@@ -77,7 +77,7 @@ func (s *screen) stackLineOf(t registry.Task, rec stackRecord) string {
 // that PR-2's branch holds: PR-1 merges it first, and PR-2's push waits for
 // it"; "" for none.
 func (s *screen) lacks(t registry.Task, rec stackRecord) string {
-	sha, ok := rec.lacksNow()
+	sha, ok := rec.LacksNow()
 	if !ok {
 		return ""
 	}
@@ -142,7 +142,7 @@ func (s *screen) readyStack(t registry.Task) (line, noPush string) {
 		return "stacked on " + rec.Key + " (dropped)", fmt.Sprintf("%s was dropped: unstack %s (s on its task card) to push it alone",
 			rec.Key, TaskKey(t))
 	case s.lacks(t, rec) != "":
-		sha, _ := rec.lacksNow()
+		sha, _ := rec.LacksNow()
 		repo, _ := s.cfg.FactoryRepo(t.Repo)
 		return fmt.Sprintf("stacked on %s, %s", rec.Key, s.lacks(t, rec)), fmt.Sprintf("waits for %s to merge %s first", rec.Key,
 			baseCommit(repo, sha))

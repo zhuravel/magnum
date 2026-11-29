@@ -50,6 +50,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [registry](#registry) | Package registry is the factory's own SQLite registry: tasks, the stage attempts that run them, questions and the operator's decisions, the prompt ledger, external effects, the event log and the CLI's requests. |
 | [registrytest](#registrytest) | Package registrytest gives tests a factory registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
+| [stacklink](#stacklink) | Package stacklink is the factory's stacks as the files and the registry rows that keep them, and the one walk of the links they hold (DECISIONS "magnum's rounds go by the factory's stack links at once"): stack.json in a stacked task's folder (Stack), held.json in each task's folder (Held: the links to the tasks it was stacked with, never removed), the stack requests the factory took and its stack records (History), and Walk, Refs and Linked over a Source. |
 | [stats](#stats) | Package stats measures how much the factory still asks of the operator: per task, the messages typed, the messages that only start a step, the answer batches, the card decisions, the operator's time on cards and the time a task waited on them, computed from the factory registry's evidence records alone (spans, inputs, questions, decisions and review rounds) and set against the baseline frozen before the first task (milestone 1's exit test); and, for a task with a published PR, the PR's quality: what the local review missed at magnum's first posted round (the escape checks) and the PR's CI failures after the publish (its CI checks). |
 | [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on; and the fix loops of the PRs the factory fixes, with your opt-out, the loop's record and the merge it holds for your y (ReadFixLoops), which the board, `magnum status` and the factory screen show, and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter), which `magnum fix --wait` follows. |
 | [fixwork](#fixwork) | Package fixwork is the fix loop's code that both daemons need: magnum's engine, which runs the loop today, and the factory, which takes it over (DECISIONS "The fix loop moves into the factory"). |
@@ -15422,7 +15423,7 @@ const ReqFinishReview = "finish_review"
 const ReqOverride = "override"
     ReqOverride is the request of your override (OverridePayload).
 
-const ReqStack = "stack"
+const ReqStack = stacklink.RequestKind
     ReqStack is a request to stack a task on another, or to undo its stack
     (StackPayload).
 
@@ -15875,7 +15876,8 @@ func StagingIdentity(cfg *config.Config, repo string) (config.Identity, error)
 
 func TaskKey(t registry.Task) string
     TaskKey names a task as the screen and the waits do: its Jira key, else
-    "task <id>".
+    "task <id>" (stacklink.Key, which magnum's review side names a linked task
+    by too).
 
 func UnstackPlan(l paths.Layout, b registry.Task) (string, error)
     UnstackPlan is the y/N of undoing task b's stack in layout l, or why not
@@ -18298,14 +18300,11 @@ type ScreenOptions struct {
     (the roles' words, the kinds' stages, the repositories) and the layout (the
     tasks' directories, the holds the daemon saved).
 
-type StackPayload struct {
-	TaskID  int64
-	On      int64 `json:",omitempty"`
-	Off     bool  `json:",omitempty"`
-	Surface string
-}
+type StackPayload = stacklink.Request
     StackPayload is a ReqStack: stack task TaskID on task On, or, with Off,
-    undo TaskID's stack. Surface is where you asked, for the record.
+    undo TaskID's stack. Surface is where you asked, for the record. It is
+    stacklink's, whose history of the links reads the requests the factory took
+    (stackHistory), as magnum's review side does.
 
 type Staging interface {
 	Refresh(ctx context.Context, repo string, open []staging.OpenPR) error
@@ -21279,6 +21278,263 @@ func (w *WaitError) Error() string
 
 ```
 
+## stacklink
+
+```text
+package stacklink // import "github.com/zhuravel/magnum/internal/factory/stacklink"
+
+Package stacklink is the factory's stacks as the files and the registry rows
+that keep them, and the one walk of the links they hold (DECISIONS "magnum's
+rounds go by the factory's stack links at once"): stack.json in a stacked task's
+folder (Stack), held.json in each task's folder (Held: the links to the tasks
+it was stacked with, never removed), the stack requests the factory took and its
+stack records (History), and Walk, Refs and Linked over a Source. The factory
+reads them from its own registry, the review side (internal/factoryread) from
+the same registry opened read only: both walk with this code, so what keeps
+Codex off a stacked task's work in the factory and what flags its PR in magnum's
+rounds never drift. It is a leaf on the standard library, so the review side
+reads it without the factory's engine, which imports magnum's.
+
+CONSTANTS
+
+const (
+	StackFile = "stack.json"
+	HeldFile  = "held.json"
+)
+    The files of a stack in a task's folder: the stack itself, in the stacked
+    task's (B's), and the links each task holds to the tasks it was stacked
+    with.
+
+const (
+	RequestKind = "stack"
+	EffectKind  = "stack_link"
+)
+    The factory registry's rows that keep the stacks: the requests of kind
+    RequestKind (a Request each), and the stack records, effects of kind
+    EffectKind keyed by LinkKey.
+
+const HeldWaitWords = "its Codex work waits until that file is right, or moved aside (the factory then writes its links back from its " +
+	"stack requests)"
+    HeldWaitWords say what the Codex work of a task waits for while a held.json
+    on the walk from it cannot be read (HeldUnreadError), and what lifts the
+    hold.
+
+
+FUNCTIONS
+
+func Key(id int64, jiraKey string) string
+    Key names a task as the factory's screen and waits do: its Jira key,
+    else "task <id>".
+
+func LinkKey(b, a int64) string
+    LinkKey is the key of the stack record of task b stacked on task a.
+
+func LinkPair(key string) (b, a int64, ok bool)
+    LinkPair is the pair a stack record's key names: b stacked on a.
+
+func Refs(ctx context.Context, src Source, t Task) (refs []PR, marked []Task, err error)
+    Refs are the PRs task t's work is tied to: its own (its pr_links row, the
+    PR works that name it, its published PR), and those of every task the walk
+    reaches from it (Walk), each once; marked are the tasks the walk reaches
+    that are marked never for Codex, PR or not (t itself is not among them:
+    its own mark is the caller's). A read that fails is err.
+
+func Walk(ctx context.Context, src Source, t Task) ([]int64, error)
+    Walk is the tasks task t is linked to by stacks, by id, each once,
+    in the order the walk meets them: every task reachable from t through the
+    links, either way and however many links away, as a mark reaches them.
+    Each task's links are the one its stack.json names, and each its held.json
+    and the stack history name (Links over the History, read once now).
+    A task met twice (a cycle, two paths) is walked once. A source that cannot
+    be read on the way (the history, a held.json: HeldUnreadError) fails it all,
+    never a shorter list: the Codex work the list is asked for waits.
+
+
+TYPES
+
+type Held struct {
+	On    int64     `json:"on"`
+	Key   string    `json:"key"`
+	Head  string    `json:"head"`
+	Sure  bool      `json:"sure"`
+	Above bool      `json:"above,omitempty"`
+	At    time.Time `json:"at"`
+}
+    Held is a link to a head of a task the branch was stacked with: its id
+    and key, the head ("" when it is unknown: a link read back from the stack
+    requests, or a task with no head yet), whether the branch's tip was seen
+    holding it (Sure; both kinds mark the task all the same), whether the task
+    was stacked on this one (Above; else this one was stacked on it), and when
+    it was written.
+
+func Links(dir string, id int64, hist History) (links, lost []Held, err error)
+    Links are task id's links: its held.json in dir, and, for each link the
+    history names and held.json does not (it is gone, it lacks that stack,
+    or it cannot be read), a link of unknown head read back from it (lost,
+    among links too); err is why held.json cannot be read.
+
+func ReadHeld(dir string) ([]Held, error)
+    ReadHeld reads held.json in dir: none (no error) when there is none;
+    an error when it cannot be read or does not parse, which no caller turns
+    into an empty list a write would then put in its place.
+
+type HeldUnreadError struct {
+	Key string
+	Err error
+}
+    HeldUnreadError is the walk's failure at a held.json that cannot be read:
+    the key of the task whose file it is, and why. Its words name the file,
+    which the Codex work waits on until it is right or moved aside.
+
+func (h HeldUnreadError) Error() string
+
+func (h HeldUnreadError) Unwrap() error
+
+type History map[int64][]Held
+    History is every task each task was ever stacked with, by task, as links of
+    unknown head, both ways (B's link to A, and A's to B, Above): the source a
+    held.json that is gone or cannot be read falls back on.
+
+func NewHistory(requests [][]byte, keys []string) History
+    NewHistory is the History of the stack requests the factory took (requests:
+    the payloads of the done requests of kind RequestKind, oldest first; an
+    unstack, or one that does not parse, names no pair) and of its stack records
+    (keys: the keys of the effects of kind EffectKind, in any state, which name
+    the pair even when its request ended failed after the stack took).
+
+type PR struct {
+	Repo   string
+	Number int
+}
+    PR is a pull request by repository ("owner/name", any case) and number.
+
+func (p PR) Same(q PR) bool
+    Same reports whether p and q are the same PR, the repository's name compared
+    case aside.
+
+func (p PR) String() string
+    String names the PR as the words do: "owner/name#N".
+
+type PRLinks struct {
+	Tasks  []Task
+	PRs    []PR
+	Marked []Task
+}
+    PRLinks are the links of a PR: its tasks (Tasks, as PRTasks finds them;
+    none for a PR the factory did not publish), the PRs of every task the walk
+    reaches from them besides the PR itself (PRs: their own tasks' other PRs
+    among them), and the tasks the walk reaches that are marked never for Codex
+    (Marked, each once; a task of the PR's own is in Tasks, its mark there).
+
+func Linked(ctx context.Context, src Source, pr PR) (PRLinks, error)
+    Linked are the links of pr (PRLinks): its tasks, and for each, Refs. A PR
+    with no task has none. A read that fails anywhere is err, never a shorter
+    answer.
+
+type Request struct {
+	TaskID  int64
+	On      int64 `json:",omitempty"`
+	Off     bool  `json:",omitempty"`
+	Surface string
+}
+    Request is a stack request: stack task TaskID on task On, or, with Off,
+    undo TaskID's stack. Surface is where you asked, for the record.
+
+type Source interface {
+	History(ctx context.Context) (History, error)
+	Dir(id int64) string
+	Task(ctx context.Context, id int64) (Task, bool, error)
+	TaskPRs(ctx context.Context, id int64) ([]PR, error)
+	PRTasks(ctx context.Context, pr PR) ([]Task, error)
+}
+    Source is where a walk reads the factory's links: its stack history
+    (History: the stack requests it took and its stack records), a task's folder
+    (Dir: its stack.json and held.json), a task by id (Task: false when there is
+    none), the PRs a task is tied to (TaskPRs: its pr_links row and the PR works
+    that name it, by repository and number) and the tasks tied to a PR (PRTasks:
+    by pr_links or a PR work's task, by id). The factory's is its registry; the
+    review side's, the same registry opened read only (internal/factoryread).
+
+type Stack struct {
+	On      int64     `json:"on"`
+	Key     string    `json:"key"`
+	Branch  string    `json:"branch"`
+	Base    string    `json:"base"`
+	Merged  string    `json:"merged,omitempty"`
+	Stacked time.Time `json:"stacked"`
+	Moved   time.Time `json:"moved,omitzero"`
+	Ended   *StackEnd `json:"ended,omitempty"`
+	Gap     *StackGap `json:"gap,omitempty"`
+}
+    Stack is stack.json: the task stacked on task On (Key its key as stacked,
+    Branch its branch), its base now (Base: On's settled head, a commit), the
+    settled head its branch holds (Merged, "" before one), when it was stacked
+    and when its base last moved, its end once On merged (Ended: the stack no
+    longer sets the base), and its newest base check (Gap). Every base it named
+    is linked in held.json as it is named, so stack.json keeps the base it sets
+    now alone.
+
+func ReadStack(dir string) (Stack, bool)
+    ReadStack reads stack.json in dir; ok is false when there is none or it does
+    not parse.
+
+func (rec Stack) BaseName() string
+    BaseName is the stack's base in words: "PR-1's head abc1234abc12".
+
+func (rec Stack) LacksNow() (string, bool)
+    LacksNow reports whether the stack's base check still says what the stacked
+    task's settled base lacks: read at its base, with a commit A's head lacks,
+    its stack not ended.
+
+type StackEnd struct {
+	At        time.Time `json:"at"`
+	Retarget  string    `json:"retarget,omitempty"`
+	Merge     string    `json:"merge,omitempty"`
+	Tried     time.Time `json:"tried,omitzero"`
+	Done      bool      `json:"done,omitempty"`
+	Line      string    `json:"line,omitempty"`
+	LineTries int       `json:"line_tries,omitempty"`
+	LineNext  time.Time `json:"line_next,omitzero"`
+}
+    StackEnd is the end of a stack once its lower task merged: when, the base
+    an unpublished task merges then, and for a published one who retargeted
+    its PR (Retarget: "github", or "factory as <login>"), what its merge of
+    the base became (Merge: the queued loop's answer, or why none), when it
+    was last tried, and whether nothing is left of it (Done); after GitHub's
+    own retarget, the step that takes the stack line out of its body (Line:
+    what it did, "" before; LineTries its failures in a row, LineNext its next
+    try after them).
+
+func (end *StackEnd) Settled() bool
+    Settled reports whether a published task's stack end left nothing to do:
+    its merge of the base done, and after GitHub's own retarget the stack line's
+    step too.
+
+type StackGap struct {
+	Head  string    `json:"head"`
+	Base  string    `json:"base"`
+	Lacks string    `json:"lacks,omitempty"`
+	At    time.Time `json:"at"`
+	Asked string    `json:"asked,omitempty"`
+}
+    StackGap is stack.json's base check: B's head (Head) and A's settled head
+    (Base) it read, the newest commit of the repository's base B's branch holds
+    that A's settled head lacks (Lacks, "" for none), when, and for a published
+    A the answer of the queue of its merge of the base (Asked, "" before one).
+
+type Task struct {
+	ID         int64
+	Key        string
+	Repo       string
+	PRNumber   int
+	CodexNever bool
+}
+    Task is a factory task as the walk reads it: its id and key (Key), its
+    repository and published PR's number (0 for none), and whether it is marked
+    never for Codex.
+
+```
+
 ## stats
 
 ```text
@@ -22198,6 +22454,46 @@ func LeaseOf(ctx context.Context, path, repo string, number int) (Lease, error)
     caller decides about (magnum's review side holds its round for a grace,
     then reviews).
 
+type Links struct {
+	// Has unexported fields.
+}
+    Links is one read of the factory's registry for its stack links (ReadLinks):
+    the stack history, the tasks (their keys, repositories, published PRs and
+    marks never for Codex, with when each mark was made), and the PRs each task
+    is tied to, read in one snapshot; the tasks' folders are read as a walk
+    meets them. It is a stacklink.Source, so a walk over it is the factory's own
+    walk of the same registry.
+
+func ReadLinks(ctx context.Context, l paths.Layout) (*Links, error)
+    ReadLinks reads the stack links of the factory of layout l from its
+    registry, read only and in one snapshot, at the call. A registry that does
+    not exist is ErrNoRegistry: no factory ever ran here, so no PR has links.
+    One that cannot be opened or read (not a database, a table it lacks,
+    a read that fails) is an error naming the factory's registry.
+
+func (s *Links) Dir(id int64) string
+    Dir is task id's folder.
+
+func (s *Links) History(context.Context) (stacklink.History, error)
+    History is the stack history the snapshot read.
+
+func (s *Links) Of(ctx context.Context, repo string, number int) (PRLinks, error)
+    Of is the links of PR number of repo ("owner/name", any case): none for a
+    PR the factory did not publish (no task is tied to it). A walk that fails on
+    the way (a held.json that cannot be read: stacklink.HeldUnreadError) is an
+    error, never a shorter answer.
+
+func (s *Links) PRTasks(_ context.Context, pr stacklink.PR) ([]stacklink.Task, error)
+    PRTasks are the tasks tied to pr (by pr_links or a PR work's task), by id,
+    as the factory's registry.PRTasks finds them.
+
+func (s *Links) Task(_ context.Context, id int64) (stacklink.Task, bool, error)
+    Task is task id as the snapshot read it; false when there is none.
+
+func (s *Links) TaskPRs(_ context.Context, id int64) ([]stacklink.PR, error)
+    TaskPRs are the PRs task id is tied to (its pr_links row and the PR works
+    that name it), by repository and number.
+
 type LocalQuestion struct {
 	registry.Question
 	History []registry.AnswerEdit
@@ -22266,6 +22562,16 @@ type PR struct {
 }
     PR names one of your PRs as the factory keys its fix work: its repository
     (owner/name, any case) and its number.
+
+type PRLinks struct {
+	stacklink.PRLinks
+	MarkedAt map[int64]time.Time
+}
+    PRLinks are a PR's links (stacklink.PRLinks: its tasks, the PRs of every
+    task the walk reaches from them, the tasks it reaches that are marked
+    never for Codex) and when each marked task among them, its own included,
+    was marked (MarkedAt, by id: the task's first codex_never event; a marked
+    task missing from it has no known time).
 
 type ReviewCycle struct {
 	ID, TaskID, WorkID    int64

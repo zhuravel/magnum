@@ -36,6 +36,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/factory/stacklink"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/jira"
@@ -2016,13 +2017,9 @@ func (e *Engine) event(ctx context.Context, taskID int64, kind, phase, text stri
 func (e *Engine) alive() { e.lastAlive = e.now().Round(0) }
 
 // TaskKey names a task as the screen and the waits do: its Jira key, else
-// "task <id>".
-func TaskKey(t registry.Task) string {
-	if t.JiraKey != "" {
-		return t.JiraKey
-	}
-	return "task " + strconv.FormatInt(t.ID, 10)
-}
+// "task <id>" (stacklink.Key, which magnum's review side names a linked
+// task by too).
+func TaskKey(t registry.Task) string { return stacklink.Key(t.ID, t.JiraKey) }
 
 // A stage that keeps failing for a cause of its own (no infrastructure's)
 // is tried again a poll after each failure (retryLater), and after

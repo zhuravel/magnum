@@ -1076,7 +1076,7 @@ func TestAFailingBodyEditStillQueuesTheMergeOfTheBase(t *testing.T) {
 	bodies := slices.Clone(r.gh.bodies)
 	r.gh.mu.Unlock()
 	end, _ = readStack(r.layout.FactoryTaskDir(b.ID))
-	if !slices.Equal(bodies, []string{kept}) || end.Ended == nil || end.Ended.Line != "taken out as zhuravel" || !end.Ended.settled() {
+	if !slices.Equal(bodies, []string{kept}) || end.Ended == nil || end.Ended.Line != "taken out as zhuravel" || !end.Ended.Settled() {
 		t.Fatalf("bodies %q, the stack's end %+v; want the line out and the end settled", bodies, end.Ended)
 	}
 	r.clock.Add(6 * time.Minute)

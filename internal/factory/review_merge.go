@@ -225,11 +225,11 @@ func (e *Engine) checkBaseMerge(ctx context.Context, t registry.Task, c Copy, re
 		// it is stacked on, as stack.json names it from the factory's own
 		// records: the merge's second parent must be it, or an ancestor of
 		// it, never a ref of the copy's or GitHub's base.
-		bm.Base = rec.baseName()
+		bm.Base = rec.BaseName()
 		var why string
 		err := git.Isolated(ctx, c.Path, func(iso string) error {
 			var err error
-			why, err = e.readBaseMerge(ctx, iso, &bm, baseTip{sha: rec.Base, name: rec.baseName()})
+			why, err = e.readBaseMerge(ctx, iso, &bm, baseTip{sha: rec.Base, name: rec.BaseName()})
 			return err
 		})
 		switch {

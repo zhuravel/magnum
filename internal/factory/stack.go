@@ -77,6 +77,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/stacklink"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
@@ -87,21 +88,18 @@ import (
 
 // ReqStack is a request to stack a task on another, or to undo its stack
 // (StackPayload).
-const ReqStack = "stack"
+const ReqStack = stacklink.RequestKind
 
 // StackPayload is a ReqStack: stack task TaskID on task On, or, with Off,
-// undo TaskID's stack. Surface is where you asked, for the record.
-type StackPayload struct {
-	TaskID  int64
-	On      int64 `json:",omitempty"`
-	Off     bool  `json:",omitempty"`
-	Surface string
-}
+// undo TaskID's stack. Surface is where you asked, for the record. It is
+// stacklink's, whose history of the links reads the requests the factory
+// took (stackHistory), as magnum's review side does.
+type StackPayload = stacklink.Request
 
 // The files of a stack in the stacked task's folder: the stack itself, and
 // what an unstack after a merge left (the merged commits B keeps).
 const (
-	stackFile     = "stack.json"
+	stackFile     = stacklink.StackFile
 	unstackedFile = "unstacked.json"
 )
 
@@ -109,59 +107,24 @@ const (
 // in magnum's words, never the body agent's.
 func stackLine(pr int) string { return fmt.Sprintf("Stacked on #%d; review that first.", pr) }
 
-// stackRecord is stack.json: the task stacked on task On (Key its key as
-// stacked, Branch its branch), its base now (Base: On's settled head, a
-// commit), the settled head its branch holds (Merged, "" before one),
-// when it was stacked and when its base last moved, its end once On
-// merged (Ended: the stack no longer sets the base), and its newest base
-// check (Gap: stack_base.go). Every base it named is linked in held.json as
-// it is named (stack_held.go), so stack.json keeps the base it sets now
-// alone.
-type stackRecord struct {
-	On      int64     `json:"on"`
-	Key     string    `json:"key"`
-	Branch  string    `json:"branch"`
-	Base    string    `json:"base"`
-	Merged  string    `json:"merged,omitempty"`
-	Stacked time.Time `json:"stacked"`
-	Moved   time.Time `json:"moved,omitzero"`
-	Ended   *stackEnd `json:"ended,omitempty"`
-	Gap     *stackGap `json:"gap,omitempty"`
-}
+// stackRecord is stack.json (stacklink.Stack): the task stacked on task On
+// (Key its key as stacked, Branch its branch), its base now (Base: On's
+// settled head, a commit), the settled head its branch holds (Merged, ""
+// before one), when it was stacked and when its base last moved, its end
+// once On merged (Ended: the stack no longer sets the base), and its newest
+// base check (Gap: stack_base.go). Every base it named is linked in
+// held.json as it is named (stack_held.go), so stack.json keeps the base it
+// sets now alone. Its type is stacklink's, whose walk of the links reads it
+// (linkedTasks), as magnum's review side does.
+type stackRecord = stacklink.Stack
 
-// stackEnd is the end of a stack once its lower task merged: when, the base
-// an unpublished task merges then, and for a published one who retargeted
-// its PR (Retarget: "github", or "factory as <login>"), what its merge of
-// the base became (Merge: the queued loop's answer, or why none), when it
-// was last tried, and whether nothing is left of it (Done); after GitHub's
-// own retarget, the step that takes the stack line out of its body (Line:
-// what it did, "" before; LineTries its failures in a row, LineNext its
-// next try after them).
-type stackEnd struct {
-	At        time.Time `json:"at"`
-	Retarget  string    `json:"retarget,omitempty"`
-	Merge     string    `json:"merge,omitempty"`
-	Tried     time.Time `json:"tried,omitzero"`
-	Done      bool      `json:"done,omitempty"`
-	Line      string    `json:"line,omitempty"`
-	LineTries int       `json:"line_tries,omitempty"`
-	LineNext  time.Time `json:"line_next,omitzero"`
-}
-
-// settled reports whether a published task's stack end left nothing to do:
-// its merge of the base done, and after GitHub's own retarget the stack
-// line's step too.
-func (end *stackEnd) settled() bool {
-	return end != nil && end.Done && (end.Retarget != "github" || end.Line != "")
-}
+// stackEnd is the end of a stack once its lower task merged
+// (stacklink.StackEnd; Settled: nothing is left of it).
+type stackEnd = stacklink.StackEnd
 
 // readStack reads stack.json in dir; ok is false when there is none or it
 // does not parse.
-func readStack(dir string) (stackRecord, bool) {
-	var rec stackRecord
-	b, err := os.ReadFile(filepath.Join(dir, stackFile))
-	return rec, err == nil && json.Unmarshal(b, &rec) == nil && rec.On > 0
-}
+func readStack(dir string) (stackRecord, bool) { return stacklink.ReadStack(dir) }
 
 // unstackedRecord is unstacked.json: the stack you undid after its task's
 // branch merged On's head (Kept), which the branch keeps.
@@ -186,14 +149,11 @@ func (e *Engine) stackOf(id int64) (stackRecord, bool) {
 	return rec, ok && rec.Ended == nil && rec.Base != ""
 }
 
-// baseName is the stack's base in words: "PR-1's head abc1234abc12".
-func (rec stackRecord) baseName() string { return rec.Key + "'s head " + short(rec.Base) }
-
 // upstreamOf is where task t's branch starts, as git reads it in its copy
 // and as words name it: origin/<base>, or for a stacked task its base.
 func (e *Engine) upstreamOf(t registry.Task, repo config.FactoryRepo) (ref, name string) {
 	if rec, ok := e.stackOf(t.ID); ok {
-		return rec.Base, rec.baseName()
+		return rec.Base, rec.BaseName()
 	}
 	return "origin/" + baseOf(repo), "origin/" + baseOf(repo)
 }
@@ -211,7 +171,7 @@ func (e *Engine) changeStart(ctx context.Context, t registry.Task, repo config.F
 		return e.baseOnGitHub(ctx, repo, c, head, also)
 	}
 	git := e.d.Git
-	b := gitHubBase{tip: rec.Base, name: rec.baseName()}
+	b := gitHubBase{tip: rec.Base, name: rec.BaseName()}
 	err := git.Isolated(ctx, c.Path, func(iso string) error {
 		switch _, err := git.RevParse(ctx, iso, b.tip); {
 		case errors.Is(err, gitx.ErrNoSuchRef):
@@ -510,7 +470,7 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 		e.log.Warn("record a stack", "task", b.ID, "err", err)
 	}
 	e.event(ctx, b.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s is stacked on %s: its base is %s, which its next pass merges", TaskKey(b),
-		TaskKey(a), rec.baseName()))
+		TaskKey(a), rec.BaseName()))
 	e.atCardAgain(ctx, b, "you stacked it on "+TaskKey(a))
 	answer := fmt.Sprintf("%s is stacked on %s at %s: %s merges it at its next pass and runs its checks again", TaskKey(b), TaskKey(a),
 		short(head), TaskKey(b))
@@ -839,7 +799,7 @@ func (e *Engine) stackMoved(ctx context.Context, t, a registry.Task, repo config
 // clone after the read.
 func (e *Engine) stackTarget(ctx context.Context, repo config.FactoryRepo, rec stackRecord) (target, name string, err error) {
 	if rec.Ended == nil {
-		return rec.Base, rec.baseName(), nil
+		return rec.Base, rec.BaseName(), nil
 	}
 	tip, why, err := e.githubBase(ctx, repo)
 	switch {
@@ -1222,7 +1182,7 @@ func (e *Engine) followStacks(ctx context.Context, tasks []registry.Task) {
 		}
 		dir := e.d.Layout.FactoryTaskDir(t.ID)
 		rec, ok := readStack(dir)
-		if !ok || rec.Ended.settled() {
+		if !ok || rec.Ended.Settled() {
 			continue
 		}
 		a, err := e.reg.TaskByID(ctx, rec.On)

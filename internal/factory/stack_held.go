@@ -36,58 +36,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/stacklink"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // heldFile is held.json in a task's folder: the links to the tasks it was
 // stacked with (heldCode), never removed.
-const heldFile = "held.json"
+const heldFile = stacklink.HeldFile
 
-// heldCode is a link to a head of a task the branch was stacked with: its
-// id and key, the head ("" when it is unknown: a link read back from the
-// stack requests, or a task with no head yet), whether the branch's tip was
-// seen holding it (Sure; both kinds mark the task all the same), whether
-// the task was stacked on this one (Above; else this one was stacked on
-// it), and when it was written.
-type heldCode struct {
-	On    int64     `json:"on"`
-	Key   string    `json:"key"`
-	Head  string    `json:"head"`
-	Sure  bool      `json:"sure"`
-	Above bool      `json:"above,omitempty"`
-	At    time.Time `json:"at"`
-}
+// heldCode is a link to a head of a task the branch was stacked with
+// (stacklink.Held): its id and key, the head ("" when it is unknown: a link
+// read back from the stack requests, or a task with no head yet), whether
+// the branch's tip was seen holding it (Sure; both kinds mark the task all
+// the same), whether the task was stacked on this one (Above; else this one
+// was stacked on it), and when it was written. Its type is stacklink's,
+// whose walk of the links reads it, as magnum's review side does.
+type heldCode = stacklink.Held
 
 // linkHistory is every task each task was ever stacked with, by task, as
-// links of unknown head (stackHistory).
-type linkHistory map[int64][]heldCode
+// links of unknown head (stackHistory: stacklink.History).
+type linkHistory = stacklink.History
 
 // readHeld reads held.json in dir: none (no error) when there is none; an
 // error when it cannot be read or does not parse, which no caller turns
 // into an empty list a write would then put in its place.
-func readHeld(dir string) ([]heldCode, error) {
-	b, err := os.ReadFile(filepath.Join(dir, heldFile))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil
-	case err != nil:
-		return nil, err
-	}
-	var held []heldCode
-	if err := json.Unmarshal(b, &held); err != nil {
-		return nil, fmt.Errorf("%s does not parse: %w", heldFile, err)
-	}
-	return held, nil
-}
+func readHeld(dir string) ([]heldCode, error) { return stacklink.ReadHeld(dir) }
 
 // noteHeld adds h to task id's held.json, unless it holds that task's head
 // already (an entry not sure is made sure by a sure h); nothing is ever
@@ -121,16 +100,13 @@ var (
 // effectStackLink is the effect kind of a stack's record in the factory
 // registry (linkStack): one per pair, keyed by both tasks' ids
 // (stackLinkKey), never pruned.
-const effectStackLink = "stack_link"
+const effectStackLink = stacklink.EffectKind
 
 // stackLinkKey is the key of the record of task b stacked on task a.
-func stackLinkKey(b, a int64) string { return fmt.Sprintf("stack-link:%d:%d", b, a) }
+func stackLinkKey(b, a int64) string { return stacklink.LinkKey(b, a) }
 
 // stackLinkPair is the pair a stack's record names: b stacked on a.
-func stackLinkPair(key string) (b, a int64, ok bool) {
-	n, err := fmt.Sscanf(key, "stack-link:%d:%d", &b, &a)
-	return b, a, err == nil && n == 2 && b > 0 && a > 0
-}
+func stackLinkPair(key string) (b, a int64, ok bool) { return stacklink.LinkPair(key) }
 
 // linkStack writes the links of task b stacked on task a at a's head head,
 // before stack.json and before any merge, turn or change of a copy: b's
@@ -241,112 +217,101 @@ func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 	if err != nil {
 		return nil, err
 	}
-	hist := linkHistory{}
-	add := func(b, a int64) {
-		for id, h := range map[int64]heldCode{b: {On: a}, a: {On: b, Above: true}} {
-			if !slices.Contains(hist[id], h) {
-				hist[id] = append(hist[id], h)
-			}
-		}
-	}
+	payloads := make([][]byte, 0, len(qs))
 	for _, q := range qs {
-		var p StackPayload
-		if json.Unmarshal(q.Payload, &p) != nil || p.Off || p.On <= 0 || p.TaskID <= 0 {
-			continue
-		}
-		add(p.TaskID, p.On)
+		payloads = append(payloads, q.Payload)
 	}
+	keys := make([]string, 0, len(efs))
 	for _, ef := range efs {
-		if b, a, ok := stackLinkPair(ef.Key); ok {
-			add(b, a)
-		}
+		keys = append(keys, ef.Key)
 	}
-	return hist, nil
+	return stacklink.NewHistory(payloads, keys), nil
 }
 
 // linkedTasks are the tasks task t is linked to by stacks, by id, each
-// once, in the order the walk meets them: every task reachable from t
-// through the links, either way and however many links away, as a mark
-// reaches them (markCodexNever, markHolders and inheritMark go link by
-// link). Each task's links are the one its stack.json names, and each its
-// held.json and the stack requests name (heldLinks over stackHistory, read
-// once now: taskRefs is asked off the loop too, by the runtime's Ask and
-// the local round). A task met twice (a cycle, two paths) is walked once.
-// A source that cannot be read on the way (the stack requests, a
-// held.json) fails it all, never a shorter list: the Codex work the list
-// is asked for waits.
+// once, in the order the walk meets them (stacklink.Walk over the factory's
+// registry and folders, linkSource): every task reachable from t through
+// the links, either way and however many links away, as a mark reaches
+// them (markCodexNever, markHolders and inheritMark go link by link). Each
+// task's links are the one its stack.json names, and each its held.json
+// and the stack requests name (heldLinks over stackHistory, read once now:
+// taskRefs is asked off the loop too, by the runtime's Ask and the local
+// round). A task met twice (a cycle, two paths) is walked once. A source
+// that cannot be read on the way (the stack requests, a held.json:
+// stacklink.HeldUnreadError) fails it all, never a shorter list: the Codex
+// work the list is asked for waits. magnum's review side walks the same
+// links with the same code (internal/factoryread), from this registry
+// opened read only, to flag a stacked task's PR at once.
 func (e *Engine) linkedTasks(ctx context.Context, t registry.Task) ([]int64, error) {
-	hist, err := e.stackHistory(ctx)
+	return stacklink.Walk(ctx, e.links(), linkTaskOf(t))
+}
+
+// linkSource is the factory's stack links as stacklink's walk reads them:
+// its registry (the stack history, the tasks, the PRs they are tied to)
+// and its tasks' folders.
+type linkSource struct{ e *Engine }
+
+// links is the engine's linkSource.
+func (e *Engine) links() linkSource { return linkSource{e: e} }
+
+func (s linkSource) History(ctx context.Context) (stacklink.History, error) {
+	return s.e.stackHistory(ctx)
+}
+
+func (s linkSource) Dir(id int64) string { return s.e.d.Layout.FactoryTaskDir(id) }
+
+func (s linkSource) Task(ctx context.Context, id int64) (stacklink.Task, bool, error) {
+	t, err := s.e.reg.TaskByID(ctx, id)
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		return stacklink.Task{}, false, nil
+	case err != nil:
+		return stacklink.Task{}, false, err
+	}
+	return linkTaskOf(t), true, nil
+}
+
+func (s linkSource) TaskPRs(ctx context.Context, id int64) ([]stacklink.PR, error) {
+	prs, err := s.e.reg.TaskPRs(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	walked, queue := []int64{t.ID}, []int64{t.ID} // every task met, and those whose links are still to read
-	add := func(id int64) {
-		if id > 0 && !slices.Contains(walked, id) {
-			walked, queue = append(walked, id), append(queue, id)
-		}
+	out := make([]stacklink.PR, 0, len(prs))
+	for _, p := range prs {
+		out = append(out, stacklink.PR{Repo: p.Repo, Number: p.Number})
 	}
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		if rec, ok := readStack(e.d.Layout.FactoryTaskDir(id)); ok {
-			add(rec.On)
-		}
-		links, _, err := e.heldLinks(registry.Task{ID: id}, hist)
-		if err != nil {
-			return nil, heldUnreadError{key: e.keyOf(ctx, t, id), err: err}
-		}
-		for _, h := range links {
-			add(h.On)
-		}
+	return out, nil
+}
+
+func (s linkSource) PRTasks(ctx context.Context, pr stacklink.PR) ([]stacklink.Task, error) {
+	ts, err := s.e.reg.PRTasks(ctx, pr.Repo, pr.Number)
+	if err != nil {
+		return nil, err
 	}
-	return walked[1:], nil
+	out := make([]stacklink.Task, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, linkTaskOf(t))
+	}
+	return out, nil
 }
 
-// heldUnreadError is the walk's failure at a held.json that cannot be read
-// (linkedTasks): the key of the task whose file it is, and why. Its words
-// name the file, which the Codex work waits on (refsUnread, linkedUnread).
-type heldUnreadError struct {
-	key string
-	err error
+// linkTaskOf is task t as stacklink's walk reads it.
+func linkTaskOf(t registry.Task) stacklink.Task {
+	return stacklink.Task{ID: t.ID, Key: TaskKey(t), Repo: t.Repo, PRNumber: t.PRNumber, CodexNever: t.CodexNever}
 }
-
-func (h heldUnreadError) Error() string {
-	return h.key + "'s " + heldFile + " cannot be read (" + h.err.Error() + ")"
-}
-
-func (h heldUnreadError) Unwrap() error { return h.err }
 
 // heldWaitWords say what the Codex work of a task waits for while a
-// held.json on the walk from it cannot be read (heldUnreadError), and what
-// lifts the hold.
-const heldWaitWords = "its Codex work waits until that file is right, or moved aside (the factory then writes its links back from its " +
-	"stack requests)"
-
-// keyOf is the key of task id, which the walk from task t met: t's own, the
-// registry's, else "task <id>" (a read that fails names it by its id).
-func (e *Engine) keyOf(ctx context.Context, t registry.Task, id int64) string {
-	if id == t.ID {
-		return TaskKey(t)
-	}
-	if lt, err := e.reg.TaskByID(ctx, id); err == nil {
-		return TaskKey(lt)
-	}
-	return fmt.Sprintf("task %d", id)
-}
+// held.json on the walk from it cannot be read (stacklink.HeldUnreadError),
+// and what lifts the hold.
+const heldWaitWords = stacklink.HeldWaitWords
 
 // heldLinks are task t's links (held.json), and, for each link the stack
 // history hist names and held.json does not (it is gone, it lacks that
 // stack, or it cannot be read), a link of unknown head read back from it
-// (lost, among links too); err is why held.json cannot be read.
+// (lost, among links too); err is why held.json cannot be read
+// (stacklink.Links).
 func (e *Engine) heldLinks(t registry.Task, hist linkHistory) (links, lost []heldCode, err error) {
-	links, err = readHeld(e.d.Layout.FactoryTaskDir(t.ID))
-	for _, l := range hist[t.ID] {
-		if !slices.ContainsFunc(links, func(h heldCode) bool { return h.On == l.On && h.Above == l.Above }) {
-			lost = append(lost, l)
-		}
-	}
-	return append(links, lost...), lost, err
+	return stacklink.Links(e.d.Layout.FactoryTaskDir(t.ID), t.ID, hist)
 }
 
 // heldBad says what is wrong with a held.json that cannot be read (err) or

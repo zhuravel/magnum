@@ -38,35 +38,20 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/stacklink"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-// stackGap is stack.json's base check: B's head (Head) and A's settled
-// head (Base) it read, the newest commit of the repository's base B's
-// branch holds that A's settled head lacks (Lacks, "" for none), when, and
-// for a published A the answer of the queue of its merge of the base
-// (Asked, "" before one).
-type stackGap struct {
-	Head  string    `json:"head"`
-	Base  string    `json:"base"`
-	Lacks string    `json:"lacks,omitempty"`
-	At    time.Time `json:"at"`
-	Asked string    `json:"asked,omitempty"`
-}
-
-// lacksNow reports whether gap, a check of stack rec, still says what the
-// stacked task's settled base lacks: read at rec's base, with a commit A's
-// head lacks.
-func (rec stackRecord) lacksNow() (string, bool) {
-	if rec.Gap == nil || rec.Gap.Lacks == "" || rec.Gap.Base != rec.Base || rec.Ended != nil {
-		return "", false
-	}
-	return rec.Gap.Lacks, true
-}
+// stackGap is stack.json's base check (stacklink.StackGap): B's head
+// (Head) and A's settled head (Base) it read, the newest commit of the
+// repository's base B's branch holds that A's settled head lacks (Lacks,
+// "" for none), when, and for a published A the answer of the queue of its
+// merge of the base (Asked, "" before one). stackRecord.LacksNow reports
+// whether it still says what B's settled base lacks.
+type stackGap = stacklink.StackGap
 
 // baseGap is stacked task t's base check at its head, for its stack rec
 // (its base A's settled head), recorded in stack.json and returned: the
@@ -95,7 +80,7 @@ func (e *Engine) baseGap(ctx context.Context, t registry.Task, rec *stackRecord,
 		}
 		return err
 	}); err != nil {
-		return stackGap{}, fmt.Errorf("the factory cannot tell whether %s holds the base %s starts from: %w", rec.baseName(), TaskKey(t), err)
+		return stackGap{}, fmt.Errorf("the factory cannot tell whether %s holds the base %s starts from: %w", rec.BaseName(), TaskKey(t), err)
 	}
 	rec.Gap = &g
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), stackFile), rec); err != nil {
@@ -103,7 +88,7 @@ func (e *Engine) baseGap(ctx context.Context, t registry.Task, rec *stackRecord,
 	}
 	if g.Lacks != "" {
 		e.event(ctx, t.ID, "stack", registry.PhaseInfo, fmt.Sprintf("%s's branch holds %s, which %s lacks: %s merges %s first, then %s "+
-			"merges its new head, and %s's push waits for it", TaskKey(t), baseCommit(repo, g.Lacks), rec.baseName(), rec.Key, baseOf(repo),
+			"merges its new head, and %s's push waits for it", TaskKey(t), baseCommit(repo, g.Lacks), rec.BaseName(), rec.Key, baseOf(repo),
 			TaskKey(t), TaskKey(t)))
 	}
 	return g, nil
@@ -240,7 +225,7 @@ func (e *Engine) mergeForStacked(ctx context.Context, a registry.Task, c Copy, r
 		return false, err
 	}
 	for i, b := range on {
-		lacks, ok := recs[i].lacksNow()
+		lacks, ok := recs[i].LacksNow()
 		if !ok {
 			continue
 		}

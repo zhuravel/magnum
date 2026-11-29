@@ -129,6 +129,7 @@ import (
 	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/factory/stacklink"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scrub"
@@ -436,30 +437,31 @@ func (e *Engine) fixerOff(ctx context.Context, ref PRRef, role config.Role) (why
 // marks the task. A read that fails is err, and the Codex work waits
 // (linkedUnread).
 func (e *Engine) linkedRefs(ctx context.Context, ref PRRef) (out []PRRef, marked []string, err error) {
-	ts, err := e.reg.PRTasks(ctx, ref.Repo, ref.Number)
+	l, err := stacklink.Linked(ctx, e.links(), stacklink.PR{Repo: ref.Repo, Number: ref.Number})
 	if err != nil {
 		return nil, nil, err
 	}
-	same := func(a PRRef) func(PRRef) bool {
-		return func(b PRRef) bool { return a.Number == b.Number && strings.EqualFold(a.Repo, b.Repo) }
+	return prRefsOf(l.PRs), taskKeys(l.Marked), nil
+}
+
+// prRefsOf are the PRs of stacklink's walk as the factory names them.
+func prRefsOf(prs []stacklink.PR) []PRRef {
+	out := make([]PRRef, 0, len(prs))
+	for _, p := range prs {
+		out = append(out, PRRef{Repo: p.Repo, Number: p.Number})
 	}
+	return out
+}
+
+// taskKeys are the keys of tasks, each once.
+func taskKeys(ts []stacklink.Task) []string {
+	var keys []string
 	for _, t := range ts {
-		refs, keys, err := e.taskRefs(ctx, t)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, r := range refs {
-			if !same(ref)(r) && !slices.ContainsFunc(out, same(r)) {
-				out = append(out, r)
-			}
-		}
-		for _, k := range keys {
-			if !slices.Contains(marked, k) {
-				marked = append(marked, k)
-			}
+		if !slices.Contains(keys, t.Key) {
+			keys = append(keys, t.Key)
 		}
 	}
-	return out, marked, nil
+	return keys
 }
 
 // linkedMarked is why Codex never works on of (a task's key, or a PR's
@@ -491,10 +493,10 @@ func linkedUnread(ref PRRef, err error) string {
 // refsUnreadWords say why the PRs a work is tied to cannot be read (err)
 // and what its Codex work waits for: a held.json on the stacks' links names
 // its task and file, and moving the file aside lifts the hold
-// (heldUnreadError); any other failure is the factory's registry's.
+// (stacklink.HeldUnreadError); any other failure is the factory's registry's.
 func refsUnreadWords(err error) string {
 	clip := func(err error) string { return textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) }
-	if h, ok := errors.AsType[heldUnreadError](err); ok {
+	if h, ok := errors.AsType[stacklink.HeldUnreadError](err); ok {
 		return ": " + clip(h) + "; " + heldWaitWords
 	}
 	return " (the factory's registry: " + clip(err) + "): its Codex work waits until it can"
@@ -570,7 +572,7 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 	return "", hold
 }
 
-// taskRefs are the PRs task t's work is tied to: its own (ownRefs), and
+// taskRefs are the PRs task t's work is tied to (stacklink.Refs): its own, and
 // those of every task the stacks' links reach from it, either way and
 // however many links away (linkedTasks, stack_held.go: a flag of A's PR is
 // a flag of the code B holds, and B's PR opens on A's branch), so a linked
@@ -580,51 +582,11 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 // t's branch too, so Codex is refused to t at once, before the tick's mark
 // of it (markStacked marks it from a marked task one link away).
 func (e *Engine) taskRefs(ctx context.Context, t registry.Task) (refs []PRRef, marked []string, err error) {
-	if refs, err = e.ownRefs(ctx, t, nil); err != nil {
-		return nil, nil, err
-	}
-	ids, err := e.linkedTasks(ctx, t)
+	prs, ts, err := stacklink.Refs(ctx, e.links(), linkTaskOf(t))
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, id := range ids {
-		lt, err := e.reg.TaskByID(ctx, id)
-		switch {
-		case errors.Is(err, registry.ErrNotFound):
-			continue
-		case err != nil:
-			return nil, nil, err
-		}
-		if lt.CodexNever {
-			marked = append(marked, TaskKey(lt))
-		}
-		if refs, err = e.ownRefs(ctx, lt, refs); err != nil {
-			return nil, nil, err
-		}
-	}
-	return refs, marked, nil
-}
-
-// ownRefs adds to refs the PRs task t itself is tied to: its pr_links row
-// and the PR works that name it (registry.TaskPRs), and its published PR,
-// each once.
-func (e *Engine) ownRefs(ctx context.Context, t registry.Task, refs []PRRef) ([]PRRef, error) {
-	prs, err := e.reg.TaskPRs(ctx, t.ID)
-	if err != nil {
-		return nil, err
-	}
-	add := func(ref PRRef) {
-		if !slices.ContainsFunc(refs, func(r PRRef) bool { return r.Number == ref.Number && strings.EqualFold(r.Repo, ref.Repo) }) {
-			refs = append(refs, ref)
-		}
-	}
-	for _, p := range prs {
-		add(PRRef{Repo: p.Repo, Number: p.Number})
-	}
-	if t.PRNumber > 0 {
-		add(PRRef{Repo: t.Repo, Number: t.PRNumber})
-	}
-	return refs, nil
+	return prRefsOf(prs), taskKeys(ts), nil
 }
 
 // taskRoundOff is why a local round with roles of task t may not run now:
