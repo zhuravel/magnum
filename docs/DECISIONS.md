@@ -21395,6 +21395,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     in-flight end removed, the setup's read the tick's, the flag of another kind. No migration and no new config key
     (the clear's time is a kv row of magnum's registry).
 
+- **`magnum open` and the whiteboard job ask the Codex flag, and a round past its pipeline is never stopped**
+  (2026-11-29, amends "magnum's rounds go by the factory's stack links at once"; the GO review of 6085fd98).
+  - `magnum open` started or resumed the judge, the named role and every always-run agent with a conversation with no
+    Codex flag check, on master before the links: on a flagged PR it could start Codex sessions in the PR's checkout,
+    against the operator's account rule. requestOpen now reads the flag as a role's start does (codexFlagNow: the
+    PR's own, or the links', read now). openRole: a role of the flag's kind named with `--role` is refused in the
+    flag's Sentence; the judge gives its place to the fallback judge (the flag's, or for a flag that cannot be read the
+    watch's), as in a round, or is refused when there is none; while the flag or the links cannot be read a Codex role is
+    refused naming the source. openRoles: the roles laid out and started lose the flag's kind, as rolesFlagged's do.
+    A Claude role opens as before. Chosen over a check inside ensureAgent: open names what it refuses before it claims
+    a slot, and the layout keeps no pane of a role that never starts.
+  - The whiteboard job asked no flag either. prepareWhiteboard (its decision, which the request's answer and the
+    skip's event carry) and whiteboardStart (its last step before the writer starts) ask flaggedRole, read now: a writer
+    of the flag's kind is refused, a Claude writer goes on. The built-in writer is Claude's.
+  - A round past its pipeline is stopped by nothing of its own: noteRoundKinds set a round's kinds and nothing cleared
+    them, so a tick between RunRound's return and afterRound (finish, auto-approval) could stop a round that had posted
+    and write "nothing of it posts", end the factory's re-review as stopped and interrupt its agents. roundReturned now
+    clears the kinds and marks the handle returned when RunRound returns; stopLinkedRounds passes over a round with no
+    kinds, and the flag, written already, rules its next round. stopClosedRound had the same shape (a close confirmed
+    in that window stopped a posted round, "round N stopped: the PR merged on GitHub"): it passes over a returned round
+    too, and the poll's close takes the PR as it does a round past its end. Chosen over a guard at the post, which the
+    engine does not see (the judge posts through its own tool).
+  - A linked PR's flag that the links set themselves (By "the factory's stack links") no longer flags the PR: the walk
+    from the PR reaches every task the walk from that PR reaches, since it reaches that PR's task, so the cause is read
+    here on its own, at its own time. Read as a flag, its write, as late as the first reader of that PR's flag, flagged
+    the PR again after a clear that had passed over its cause (found by the clear's new row: A marked, B cleared, A's
+    PR's link flag written after the clear by A's first reader).
+  - Words: a link flag's Sentence says the PR is flagged for Codex through the factory's stack links, naming the linked
+    PR or task, never that Codex flagged it, and its skip reason likewise; the clear's answer names the linked flags and
+    marks it passes over, read now (a clear while they cannot be read is refused, whatever the PR's own flag); README's
+    over-wide lines of the codexlink round are wrapped.
+  - Rows (internal/engine/codex_open_test.go, codex_links_more_test.go; stacklink, factoryread and the one-walk test):
+    open with no flag, an own flag, a link flag and links that cannot be read, with the judge, a named Codex role,
+    always-run agents of both kinds and no fallback; the whiteboard writer on an own and a link flag, and Claude's; the
+    clear against a linked task's mark and the PR's own task's mark, before and after it; row (e) with the factory
+    serving the repository; ReadLinks of no factory.db; held.json and stack.json linked out of the task folder; the
+    factory's request ending a round in flight and a hand flag letting it finish; a linked PR's flag row that cannot be
+    read; a task tied by its PR work alone; a round past its pipeline. Mutants, all killed: open without the check, the
+    whiteboard without it, the review's A (and the own task's mark), B, C, D, E, G and J, the kinds kept past
+    RunRound, stopClosedRound without the guard, the Sentence's old words, the clear naming nothing. No migration and
+    no new config key.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
