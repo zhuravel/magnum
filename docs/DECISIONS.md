@@ -37575,7 +37575,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     that never left, the role paused and its prompt to go on asking stageCodexOff. Its row and mutant: runtime's
     TestTheStageCheckStopsAFallbackModelsContinuation, killed with the check removed.
   - P3-3: a stage role's compaction is Send's loop-fresh step, the stage's own Send after stageCodexOff in the same
-    pass, which never asks mayRestart; the docs no longer say a compaction asks the guard. In the entry above,
+    pass, which never asks mayRestart; the docs no longer say a compaction asks the guard. In the landed entry "The
+    runtime's own steps with a stage role on Codex ask the stage's check" (above, left as it is), the sentence
     "restart's and fromFiles' own survive: every caller of the runtime's own checks first" holds for restart; for
     fromFiles it holds only for the runtime's own steps: on Send's loop-fresh step (deliver.go) fromFiles' own check is
     the only check of the runtime's.
