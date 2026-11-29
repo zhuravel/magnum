@@ -21401,8 +21401,10 @@ type HeldUnreadError struct {
     which the Codex work waits on until it is right or moved aside.
 
 func (h HeldUnreadError) Error() string
+    Error names the task's file and why it cannot be read.
 
 func (h HeldUnreadError) Unwrap() error
+    Unwrap is why the file cannot be read.
 
 type History map[int64][]Held
     History is every task each task was ever stacked with, by task, as links of
