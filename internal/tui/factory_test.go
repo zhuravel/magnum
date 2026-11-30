@@ -115,7 +115,7 @@ type fakeFactoryActions struct {
 	aborts    []string        // the PRs Abort was asked for
 	openPRs   []string        // the PRs OpenPR stepped into magnum's pane of
 	acceptsQA []int64         // the tasks AcceptQA was asked for
-	declines  []int64         // the tasks AcceptDeclined was asked for
+	declines  []string        // AcceptDeclined's calls: "<task>@<head>"
 	finishes  []int64         // the tasks FinishReview was asked for
 	overrides []string        // the overrides: "<task> <revision>.<question from 1> <answer>"
 	stacks    []factoryStackCall
@@ -365,10 +365,10 @@ func (a *fakeFactoryActions) AcceptQA(_ context.Context, task int64) (ActionResu
 	return ActionResult{Text: "it goes on; QA lets 1 defect the writer declined pass"}, nil
 }
 
-func (a *fakeFactoryActions) AcceptDeclined(_ context.Context, task int64) (ActionResult, error) {
+func (a *fakeFactoryActions) AcceptDeclined(_ context.Context, task int64, head string) (ActionResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.declines = append(a.declines, task)
+	a.declines = append(a.declines, fmt.Sprintf("%d@%s", task, head))
 	return ActionResult{Text: "it goes on; the local review's stop is safe now"}, nil
 }
 

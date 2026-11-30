@@ -151,7 +151,8 @@ func TestAAcceptsQAsDeclinesBehindYN(t *testing.T) {
 // At the local review's stop at the round limit or by your end, A accepts
 // the findings the writer declined in its loop, as `magnum factory retry
 // --accept-declined` does: the hints and the menu name it, the y/N names
-// what it accepts and what follows, only y sends it, and never QA's accept.
+// what it accepts and what follows, only y sends it with the head the y/N
+// named, and never QA's accept.
 func TestAAcceptsTheWritersDeclinesAtTheLocalReviewsStopBehindYN(t *testing.T) {
 	const what = "1 finding the writer declined at abc1234 (P2 app/merger.rb:120: The merger maps winner 1 to the wrong arm, " +
 		"F1 of review-1.json), and the stop is then safe: the task goes to its ready card with it under KNOWN as declined by the writer, " +
@@ -160,7 +161,7 @@ func TestAAcceptsTheWritersDeclinesAtTheLocalReviewsStopBehindYN(t *testing.T) {
 	h.src.change(func(d *FactoryData) {
 		c := d.Cards[5]
 		c.Task = fixtureRetryCard()
-		c.Task.AcceptDeclined = what
+		c.Task.AcceptDeclined, c.Task.AcceptHead = what, "abc1234def5678"
 		d.Cards[5] = c
 	})
 	h.press("ctrl+r")
@@ -177,7 +178,7 @@ func TestAAcceptsTheWritersDeclinesAtTheLocalReviewsStopBehindYN(t *testing.T) {
 		t.Fatal("A accepted before y")
 	}
 	h.press("A", "y")
-	if !slices.Equal(h.act.declines, []int64{5}) || len(h.act.acceptsQA) != 0 || len(h.act.retries) != 0 {
+	if !slices.Equal(h.act.declines, []string{"5@abc1234def5678"}) || len(h.act.acceptsQA) != 0 || len(h.act.retries) != 0 {
 		t.Errorf("declines %v, QA accepts %v, retries %v, want one accept of task 5's declines", h.act.declines, h.act.acceptsQA, h.act.retries)
 	}
 }

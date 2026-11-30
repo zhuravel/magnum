@@ -89,18 +89,33 @@ type findingRef struct {
 // String is ref in words: "F1 of review-7.json".
 func (ref findingRef) String() string { return ref.ID + " of " + reviewFile(ref.Round) }
 
-// readReviewAccepts reads review-accepted.json in dir; ok is false when
-// there is none, or it does not parse.
-func readReviewAccepts(dir string) ([]reviewAccept, bool) {
-	var accs []reviewAccept
+// readReviewAccepts reads review-accepted.json in dir: none when there is
+// none, and an error when it is there but cannot be read or does not parse:
+// the unsafe check reads that as no accept (acceptAt), and an accept refuses
+// to write over it (declinedAcceptable), which would drop every accept it
+// holds.
+func readReviewAccepts(dir string) ([]reviewAccept, error) {
 	b, err := os.ReadFile(filepath.Join(dir, reviewAcceptedFile))
-	return accs, err == nil && json.Unmarshal(b, &accs) == nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var accs []reviewAccept
+	if err := json.Unmarshal(b, &accs); err != nil {
+		return nil, fmt.Errorf("%s: %w", reviewAcceptedFile, err)
+	}
+	return accs, nil
 }
 
 // acceptAt is your accept at head in dir (review-accepted.json); ok is
-// false for none.
+// false for none, and for a file that cannot be read.
 func acceptAt(dir, head string) (reviewAccept, bool) {
-	accs, _ := readReviewAccepts(dir)
+	accs, err := readReviewAccepts(dir)
+	if err != nil {
+		return reviewAccept{}, false
+	}
 	i := slices.IndexFunc(accs, func(a reviewAccept) bool { return head != "" && a.Head == head })
 	if i < 0 {
 		return reviewAccept{}, false
@@ -213,10 +228,11 @@ type stopRepeat struct {
 }
 
 // stopRepeats are the findings of the stop's round n (findings, as the stop
-// listed them: neither a product question nor one of the declines by its
-// fingerprint) whose place (placeOf) is the place of a decline of ds, each
-// with the newest decline there; a finding at no decline's place is none of
-// them, whatever its file.
+// listed them: neither a product question, nor a P0 or P1, which keeps the
+// stop with you whatever you accept, nor one of the declines by its
+// fingerprint, named once as the decline) whose place (placeOf) is the place
+// of a decline of ds, each with the newest decline there; a finding at no
+// decline's place is none of them, whatever its file.
 func stopRepeats(n int, findings []ReviewItem, ds []loopDecline) []stopRepeat {
 	declined := map[string]bool{}
 	newest := map[string]loopDecline{}
@@ -229,7 +245,7 @@ func stopRepeats(n int, findings []ReviewItem, ds []loopDecline) []stopRepeat {
 	var out []stopRepeat
 	for _, f := range findings {
 		d, ok := newest[placeOf(f)]
-		if !ok || f.Question || placeOf(f) == "" || declined[f.Fingerprint] {
+		if !ok || f.Question || f.Severity == "P0" || f.Severity == "P1" || placeOf(f) == "" || declined[f.Fingerprint] {
 			continue
 		}
 		out = append(out, stopRepeat{Round: n, Item: f, Repeats: d})
@@ -377,6 +393,10 @@ func declinedAcceptable(ctx context.Context, reg *registry.Registry, dir string,
 			TaskKey(t), reviewRoundFile(ds.last.N), err)
 	}
 	ds.loop = append(loopCycles(cycles[:len(cycles)-1]), ds.last)
+	if _, err := readReviewAccepts(dir); err != nil {
+		return declinedStop{}, fmt.Errorf("%s: your earlier accepts cannot be read (%v), and an accept now would write over them: put %s "+
+			"back as it was, or move it aside to drop them", TaskKey(t), err, filepath.Join(dir, reviewAcceptedFile))
+	}
 	var why string
 	if ds.declines, why = loopDeclines(dir, ds.loop); why != "" {
 		return declinedStop{}, fmt.Errorf("%s: %s, and a decline read nowhere is never accepted; a plain `magnum factory retry %d` hands "+
@@ -452,28 +472,32 @@ func coveredLine(ds []loopDecline, rs []stopRepeat) string {
 // The merger maps winner 1 to the wrong arm, F1 of review-1.json), and the
 // stop is then safe: the task goes to its ready card with it under KNOWN as
 // declined by the writer, accepted by you", or "..., and the task still
-// waits on you: a P0 or P1 is open"; ok is false when A accepts nothing
-// there.
-func acceptDeclinedWhat(ctx context.Context, reg *registry.Registry, dir string, t registry.Task) (string, bool) {
+// waits on you: a P0 or P1 is open"; head is the stop's, which the y/N
+// names and the accept carries (acceptDeclined refuses another); ok is
+// false when A accepts nothing there.
+func acceptDeclinedWhat(ctx context.Context, reg *registry.Registry, dir string, t registry.Task) (what, head string, ok bool) {
 	if reg == nil || t.State != registry.TaskNeedsYou {
-		return "", false
+		return "", "", false
 	}
 	ds, err := declinedAcceptable(ctx, reg, dir, t)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
+	head = ds.last.HeadBefore
 	s := fmt.Sprintf("%s at %s (%s)", coveredWords(ds.fresh, ds.freshRepeats), short(ds.last.HeadBefore), coveredLine(ds.fresh, ds.freshRepeats))
 	if why := unsafeWhyAccepting(dir, ds.loop, ds.res, fingerprints(ds.fresh, acceptedFingerprints(dir, ds.loop))); why != "" {
-		return s + ", and the task still waits on you: " + why, true
+		return s + ", and the task still waits on you: " + why, head, true
 	}
 	return s + fmt.Sprintf(", and the stop is then safe: the task goes to its ready card with %s under KNOWN as declined by the writer, "+
-		"accepted by you", map[bool]string{true: "it", false: "them"}[len(ds.fresh)+len(ds.freshRepeats) == 1]), true
+		"accepted by you", map[bool]string{true: "it", false: "them"}[len(ds.fresh)+len(ds.freshRepeats) == 1]), head, true
 }
 
 // acceptDeclined records your acceptance, through surface (the retry's:
 // cli, screen or liaison), of the findings the writer declined in the loop
 // a stop of task t's local review ended and of the findings of its round at
-// their place (declinedAcceptable), at the head its round reviewed:
+// their place (declinedAcceptable), at the head its round reviewed, which
+// must be the head you saw them at (saw: the screen's y/N named it, the CLI
+// read it from the task as it ran), else it is refused naming both:
 // review-accepted.json with those accepted at that head before and every
 // accept at another head kept, answers.md naming them (writeAnswers), and
 // the stop decided again at once, with no round. A safe stop now
@@ -485,11 +509,15 @@ func acceptDeclinedWhat(ctx context.Context, reg *registry.Registry, dir string,
 // left (restop), and your accept stays at that head. what is the retry's
 // answer, naming every finding the accept covers, its event the review's;
 // undo puts every file back as it was (the retry's move failed).
-func (e *Engine) acceptDeclined(ctx context.Context, t registry.Task, surface string) (what string, goOn bool, undo func(), err error) {
+func (e *Engine) acceptDeclined(ctx context.Context, t registry.Task, saw, surface string) (what string, goOn bool, undo func(), err error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	ds, err := declinedAcceptable(ctx, e.reg, dir, t)
 	if err != nil {
 		return "", false, nil, err
+	}
+	if saw != ds.last.HeadBefore {
+		return "", false, nil, fmt.Errorf("%s: you accepted the declines of its local review's stop at %s, but the stop it waits at is at %s "+
+			"now: read what the accept covers there and accept again", TaskKey(t), cmp.Or(short(saw), "no head"), short(ds.last.HeadBefore))
 	}
 	blocks, _, bwhy := Blocks(ds.res)
 	rr, err := e.readRound(ctx, t, ds.last, ds.res, blocks, bwhy) // the registry has its findings: seeing them again changes nothing

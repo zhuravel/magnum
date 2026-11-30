@@ -105,11 +105,15 @@ type RetryPayload struct {
 	// AcceptDeclined is your acceptance of every finding the writer
 	// declined in the loop that the task's local review's stop for you, at
 	// the round limit or by your end, ended (`magnum factory retry
-	// --accept-declined`), at the head the stop's round reviewed
-	// (review_accept.go): the stop decides again at once, with no round, and
-	// a safe stop passes to the ready card, which names each as declined by
-	// the writer, accepted by you; any other keeps the task with you.
-	AcceptDeclined bool `json:",omitempty"`
+	// --accept-declined`), and of the findings of its round at their place,
+	// at the head the stop's round reviewed (review_accept.go): the stop
+	// decides again at once, with no round, and a safe stop passes to the
+	// ready card, which names each as declined by the writer, accepted by
+	// you; any other keeps the task with you. Head is the head you saw the
+	// stop at (the screen's y/N named it; the CLI reads the task's as it
+	// runs): the daemon refuses an accept whose head is not the stop's.
+	AcceptDeclined bool   `json:",omitempty"`
+	Head           string `json:",omitempty"`
 	// Staging is a staging env of a published task's PR (staging_qa.go):
 	// the retry walks staging QA there again, with AcceptQA accepts the bugs
 	// its newest walk found at its head (a new head blocks them again), and
@@ -582,7 +586,7 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 		}
 		same, undo = same+accepted, u
 	case p.AcceptDeclined:
-		accepted, goOn, u, err := e.acceptDeclined(ctx, t, p.Surface)
+		accepted, goOn, u, err := e.acceptDeclined(ctx, t, p.Head, p.Surface)
 		if err != nil {
 			return "", err
 		}

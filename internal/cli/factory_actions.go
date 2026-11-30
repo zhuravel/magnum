@@ -204,9 +204,9 @@ func (a *factoryActions) AcceptQA(ctx context.Context, taskID int64) (tui.Action
 // task's local review's stop at the round limit or by your end ended, at
 // the head its round reviewed, as `magnum factory retry --accept-declined`:
 // the stop decides again, and a safe one lets the task go on to its ready
-// card.
-func (a *factoryActions) AcceptDeclined(ctx context.Context, taskID int64) (tui.ActionResult, error) {
-	return a.send(ctx, factory.ReqRetry, factory.RetryPayload{TaskID: taskID, Surface: screenSurface, AcceptDeclined: true})
+// card. head is the stop's head the y/N named, which the daemon checks.
+func (a *factoryActions) AcceptDeclined(ctx context.Context, taskID int64, head string) (tui.ActionResult, error) {
+	return a.send(ctx, factory.ReqRetry, factory.RetryPayload{TaskID: taskID, Surface: screenSurface, AcceptDeclined: true, Head: head})
 }
 
 // FinishReview ends a task's local review now, as `magnum factory

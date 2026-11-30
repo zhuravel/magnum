@@ -52,8 +52,9 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 			"flagged, while one that misses a state of no acceptance check waits on you again. --accept-declined accepts every "+
 			"finding the writer declined in the loop of a local review that stopped for you at its round limit or by your end, "+
 			"at the head that stop's round reviewed, and each finding of the stop's round at the place (file and line window) of "+
-			"one of them, the same complaint under that round's title; its answer names every one (review-accepted.json keeps "+
-			"every accept at its head; answers.md names them for the later rounds): the stop "+
+			"one of them, the same complaint under that round's title, never a P0, a P1 or a product question; its answer names "+
+			"every one (review-accepted.json keeps every accept at its head; answers.md names them for the later rounds). It "+
+			"sends the task's head as it reads it, and the daemon refuses the accept, naming both, at a stop at another head. The stop "+
 			"decides again at once, with no round, and with nothing else unsafe (no P0 or P1, a verdict that does not block, no "+
 			"product question open) the stage passes to the ready card, which, like the PR body, names each place once as declined "+
 			"by the writer, accepted by you, and whose w never sends it; any other reason keeps the task with you, its line naming "+
@@ -121,6 +122,9 @@ func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, staging
 	if stagingEnv != "" {
 		then = "it takes your word on the env's staging QA"
 	}
-	return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, factory.RetryPayload{TaskID: t.ID, Surface: surface, AcceptQA: acceptQA,
-		AcceptDeclined: acceptDeclined, Staging: stagingEnv, Skip: skip}, then)
+	p := factory.RetryPayload{TaskID: t.ID, Surface: surface, AcceptQA: acceptQA, AcceptDeclined: acceptDeclined, Staging: stagingEnv, Skip: skip}
+	if acceptDeclined {
+		p.Head = t.HeadSHA // the head the task has as you run the command: the daemon refuses the accept at a stop at another
+	}
+	return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, p, then)
 }

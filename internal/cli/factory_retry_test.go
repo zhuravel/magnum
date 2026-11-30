@@ -94,8 +94,10 @@ func TestFactoryRetryAcceptQASendsYourAcceptance(t *testing.T) {
 
 // `magnum factory retry <task> --accept-declined` sends your retry with
 // your accept of the findings the writer declined at the local review's
-// stop, which only the daemon can check, through the liaison as well; with
-// --accept-qa or --staging it is refused before any request.
+// stop, which only the daemon can check, with the task's head as the command
+// reads it (the daemon refuses it at a stop at another head), through the
+// liaison as well; with --accept-qa or --staging it is refused before any
+// request.
 func TestFactoryRetryAcceptDeclinedSendsYourAccept(t *testing.T) {
 	storetest.Serial(t)
 	var got factory.RetryPayload
@@ -113,7 +115,8 @@ func TestFactoryRetryAcceptDeclinedSendsYourAccept(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12908", Kind: "bug", Repo: "example/shop",
-		State: registry.TaskNeedsYou, Stage: "local_review", WaitsWho: "you", WaitsWhat: "4 blocking findings at the round limit (8 rounds; …)"})
+		State: registry.TaskNeedsYou, Stage: "local_review", HeadSHA: strings.Repeat("a", 40), WaitsWho: "you",
+		WaitsWhat: "4 blocking findings at the round limit (8 rounds; …)"})
 	reg.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -122,8 +125,9 @@ func TestFactoryRetryAcceptDeclinedSendsYourAccept(t *testing.T) {
 		args []string
 		want factory.RetryPayload
 	}{
-		{[]string{"--accept-declined"}, factory.RetryPayload{TaskID: task.ID, Surface: "cli", AcceptDeclined: true}},
-		{[]string{"--accept-declined", "--surface", "liaison"}, factory.RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptDeclined: true}},
+		{[]string{"--accept-declined"}, factory.RetryPayload{TaskID: task.ID, Surface: "cli", AcceptDeclined: true, Head: task.HeadSHA}},
+		{[]string{"--accept-declined", "--surface", "liaison"}, factory.RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptDeclined: true,
+			Head: task.HeadSHA}},
 	} {
 		if code := dt.run("factory", append([]string{"retry", "PR-12908"}, tc.args...)...); code != 0 || got != tc.want ||
 			!strings.Contains(dt.stdout.String(), "you accepted 1 finding the writer declined") {

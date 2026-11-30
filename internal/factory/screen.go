@@ -1010,8 +1010,8 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 	}
 	if v.retry { // at a stop on the writer's declines: A (the local review's, else QA's), and e for that run's report (its shots) first
 		dir := s.l.FactoryTaskDir(t.ID)
-		if what, ok := acceptDeclinedWhat(s.ctx, s.reg, dir, t); ok {
-			c.AcceptDeclined = what
+		if what, head, ok := acceptDeclinedWhat(s.ctx, s.reg, dir, t); ok {
+			c.AcceptDeclined, c.AcceptHead = what, head
 		} else if run, a, err := qaAcceptable(dir, t); err == nil {
 			c.AcceptQA = qaAcceptWhat(dir, run, a)
 			if p := filepath.Join(dir, filepath.FromSlash(run.Dir), qaReportFile); fsx.Exists(p) {

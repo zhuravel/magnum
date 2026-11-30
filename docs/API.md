@@ -18138,11 +18138,15 @@ type RetryPayload struct {
 	// AcceptDeclined is your acceptance of every finding the writer
 	// declined in the loop that the task's local review's stop for you, at
 	// the round limit or by your end, ended (`magnum factory retry
-	// --accept-declined`), at the head the stop's round reviewed
-	// (review_accept.go): the stop decides again at once, with no round, and
-	// a safe stop passes to the ready card, which names each as declined by
-	// the writer, accepted by you; any other keeps the task with you.
-	AcceptDeclined bool `json:",omitempty"`
+	// --accept-declined`), and of the findings of its round at their place,
+	// at the head the stop's round reviewed (review_accept.go): the stop
+	// decides again at once, with no round, and a safe stop passes to the
+	// ready card, which names each as declined by the writer, accepted by
+	// you; any other keeps the task with you. Head is the head you saw the
+	// stop at (the screen's y/N named it; the CLI reads the task's as it
+	// runs): the daemon refuses an accept whose head is not the stop's.
+	AcceptDeclined bool   `json:",omitempty"`
+	Head           string `json:",omitempty"`
 	// Staging is a staging env of a published task's PR (staging_qa.go):
 	// the retry walks staging QA there again, with AcceptQA accepts the bugs
 	// its newest walk found at its head (a new head blocks them again), and
@@ -42841,10 +42845,11 @@ type FactoryActions interface {
 	AcceptQA(ctx context.Context, taskID int64) (ActionResult, error)
 	// AcceptDeclined accepts every finding the writer declined in the loop
 	// a task's local review's stop at the round limit or by your end ended,
-	// at the head its round reviewed: the stop decides again with no round,
+	// at the head its round reviewed, which is head, the one the y/N named
+	// (the factory refuses another): the stop decides again with no round,
 	// and a safe one goes to the ready card (the task card's A there, as
 	// `magnum factory retry --accept-declined`).
-	AcceptDeclined(ctx context.Context, taskID int64) (ActionResult, error)
+	AcceptDeclined(ctx context.Context, taskID int64, head string) (ActionResult, error)
 	// FinishReview ends a task's local review now: the round in flight
 	// finishes, none starts after it, and the stage ends as at the round
 	// limit (the task card's S, as `magnum factory finish-review`).
@@ -44888,8 +44893,11 @@ type TaskCard struct {
 	// safe: the task goes to its ready card ...", or "..., and the task still
 	// waits on you: a P0 or P1 is open"; magnum factory retry
 	// --accept-declined); "" for none. A card that has it offers A for it,
-	// never QA's: the factory sets at most one of the two.
+	// never QA's: the factory sets at most one of the two. AcceptHead is the
+	// head of that stop, which the y/N names and A's accept carries: the
+	// factory refuses it once the stop moved to another head.
 	AcceptDeclined string
+	AcceptHead     string
 	// FinishReview is the y/N of S, which ends the task's local review now
 	// (`magnum factory finish-review`), naming what happens: the round in
 	// flight finishes, none starts after it, a safe stop goes to the ready

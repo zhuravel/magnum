@@ -60,11 +60,11 @@ func (m *factoryModel) askAcceptQA(c TaskCard) tea.Cmd {
 // ready card, or what still keeps it with you. The question wraps over the
 // card's footer, so all of it shows before y.
 func (m *factoryModel) askAcceptDeclined(c TaskCard) tea.Cmd {
-	task, act := m.task, m.act
+	task, act, head := m.task, m.act, c.AcceptHead
 	was := m.bar.asking
 	cmd := m.ask(&factoryFollow{kind: followTask, task: task}, onRow(task, "review accept"),
 		"Accept for "+c.Key+" at its local review's stop: "+c.AcceptDeclined+"?",
-		func(ctx context.Context) (ActionResult, error) { return act.AcceptDeclined(ctx, task) })
+		func(ctx context.Context) (ActionResult, error) { return act.AcceptDeclined(ctx, task, head) })
 	if was == nil && m.bar.asking != nil {
 		m.bar.asking.wrap = true
 	}

@@ -776,8 +776,11 @@ type TaskCard struct {
 	// safe: the task goes to its ready card ...", or "..., and the task still
 	// waits on you: a P0 or P1 is open"; magnum factory retry
 	// --accept-declined); "" for none. A card that has it offers A for it,
-	// never QA's: the factory sets at most one of the two.
+	// never QA's: the factory sets at most one of the two. AcceptHead is the
+	// head of that stop, which the y/N names and A's accept carries: the
+	// factory refuses it once the stop moved to another head.
 	AcceptDeclined string
+	AcceptHead     string
 	// FinishReview is the y/N of S, which ends the task's local review now
 	// (`magnum factory finish-review`), naming what happens: the round in
 	// flight finishes, none starts after it, a safe stop goes to the ready

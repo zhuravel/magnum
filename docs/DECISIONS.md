@@ -37792,6 +37792,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     keeping the newest accept only, ExitOperator refused, the unread id skipped, the Fixed guard cut, the head guard
     cut, the daemon's refusal of both accepts cut, and of the staging env cut. No migration, no new key.
 
+- **Your accept never takes a P0, a P1 or a product question, and it carries the head you saw** (2026-11-30, the NOT GO
+  review of 1f2b77b5).
+  - The match by place took any finding of the stop's round at a decline's place, a P1 too: the y/N asked you to accept
+    the very P1 it named as keeping the task with you, review-accepted.json recorded it, and answers.md, which the
+    writer's fix turn and every later round read, told them you accepted it. stopRepeats now skips a P0 or P1, as it
+    skips a product question (yours to answer) and a decline's own fingerprint (named once, as the decline): a P0 or P1
+    keeps the stop unsafe whatever you accept, so the accept never names, records or writes it. The rule stays: your yes
+    covers the complaint the writer declined and its repeats at the same place, only what you saw named.
+  - The accept carries the head you saw the stop at: RetryPayload.Head, the screen's y/N naming and sending the stop's
+    head (TaskCard.AcceptHead), the CLI sending the task's head as it reads it when it runs (it prints no stop before
+    the request, so it takes the task as it is then). The daemon refuses an accept whose head is not the stop's,
+    naming both, as decide refuses a card's HeadSHA: a `y` left on the screen while the task went on to a new stop
+    accepts nothing it did not name. --accept-qa has the same gap and is left as it is.
+  - A review-accepted.json that is there but cannot be read: the unsafe check still reads it as no accept, and the
+    accept now refuses, naming the file, rather than writing over it and dropping every earlier accept.
+  - Rows (review_accept_test.go): a declined P2 at a place and the limit round's P1 there under another title (the y/N
+    and the answer name the decline alone, review-accepted.json and answers.md hold no P1, the task still waits naming
+    it); a product question there, answered "change it" (never named or accepted, it stays open and `w` sends it); the
+    answer of a stop round that finds the declined finding by its own fingerprint (named once); the input recorded when
+    the stop stays unsafe; answers.md's "the same place as F1 of review-3.json"; an accept read at one stop and sent at
+    the next (refused naming both heads, nothing written); an unreadable file of accepts (refused, the file as it was).
+    The CLI's payload carries the task's head, the screen's A sends the card's. Mutants, each killed alone: the P0/P1
+    skip removed, product questions taken as repeats, a decline's own fingerprint taken as a repeat, no input when the
+    stop stays unsafe, answers.md without "the same place as", the head check removed, the unreadable file written
+    over, and the head dropped by the screen's card, by its A and by the CLI. No migration, no new key.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
