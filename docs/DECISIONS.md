@@ -21473,6 +21473,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
     open's sessions, the second check of stopLinkedRounds as it was, the resume hint as it was (and the flagged-kind
     guard alone), M5, M9 (and each refusal alone), the hand set a no-op. No migration and no new config key.
 
+- **A hand step never weakens a Codex stop** (2026-11-30, amends "`magnum open` waits for the role the daemon opened,
+  and the flag is read again where each start begins"; the NOT GO review of a6f22502).
+  - The hand flag written over a link's flag (the entry above) carried `By` "magnum codex-flag", which
+    stopLinkedRounds passes over, so a hand `codex-flag set` of a PR the links had flagged, or would have, let its
+    Codex round in flight run to its end and post. The rule now: whatever the operator sets by hand on a PR, a cause
+    the factory's stack links found stays in force.
+  - The hand flag keeps the links' cause in the flag record (`link_cause`, CodexFlag.LinkCause: the words of the
+    links' flag it takes the place of), so no migration. A flag stops a round in flight unless it was set by hand
+    alone (stopsRounds), whoever wrote it last, and the set's answer says the round ends at the next tick. linkWhy
+    still counts the hand flag as the PR's own, so it still reaches the PRs linked to it. The set reads the flag now
+    (codexFlagNow), the links too: a tick's answer from before the links flagged the PR would hide theirs.
+  - A flag set by hand alone still lets the round finish, but stopLinkedRounds then asks the links of the PR at the
+    tick (linkCause, which writes nothing): a cause they find after the hand flag, or once they read again, stops the
+    round as it would have with no hand flag. The kept cause covers the other side, a cause gone or unread by the
+    tick. Each alone leaves one shape open (both rows show it).
+  - The judge a round starts again mid-round (restartJudge, its session gone) read no flag: it reads the flag now
+    first, and on a PR flagged for its kind, or while the flag or the links cannot be read, it starts no judge and
+    ends the round through stopLinkedRounds' stop (stopRoundFlagged). stopFlagged sends a PR whose flag could not be
+    read back in line for the watch's fallback judge (openFallback), as the daemon's open picks it; its next round
+    waits until the flag reads.
+  - `magnum open`: once the daemon is done, a live session of the watch's fallback judge ends the CLI's wait for a
+    Codex judge (engine.OpenFallbackFor), as the daemon starts it while it cannot read the flag or the links and
+    writes no flag then. The CLI reads the flag as the daemon does (engine.CodexFlagNow: its own record, else the
+    links read now through actDeps.FactoryLinks, factoryread.ReadLinks), writing nothing, so with no daemon it prints
+    no Codex resume hint on a PR flagged only through a link or whose links cannot be read. The screens' y/N for `o`
+    keeps the flag record alone (a link's flag is written within a tick).
+  - Rows: TestAHandFlagInTheLinksPlaceKeepsTheirStopOfARoundInFlight (the links' flag first, the set first, the
+    links unread at the tick), TestACauseTheLinksFindAfterAHandFlagStopsTheRoundInFlight (with the control that a
+    hand flag alone lets the round finish; TestTheFactorysFlagEndsARoundInFlightAndAHandFlagLetsItFinish keeps its
+    own), TestAJudgeRestartedOnAPRFlaggedMidRoundStartsNoCodexJudge (own flag, link flag, links unread, and the
+    control that restarts), TestOpenFocusesTheFallbackJudgeTheDaemonStartedForAFlagItCouldNotRead,
+    TestOpenWithNoDaemonReadsTheLinksBeforeItPrintsAResumeHint, TestBoardRowsOfAFlaggedPRSayOpenRestoresTheFallbackJudge
+    and TestPRStatesOfAFlaggedPRSayMagnumsOpenRestoresTheFallbackJudge. Mutants, all killed: today's `over`, the set
+    reading the tick's answer, the stop passing over the kept cause, no links read for a hand flag alone, restartJudge
+    without the read (and refusing without the stop), an unread flag's stop with no fallback, today's wait, today's
+    no-daemon hint (and the read passing over unread links), the screens' facts without the flag (H, H2). No new
+    config key.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
