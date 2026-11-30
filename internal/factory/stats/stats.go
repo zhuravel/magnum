@@ -66,7 +66,10 @@ const cardCap = 30 * time.Minute
 // the rounds' begin events (roundJudges). SendBacks counts the decisions
 // that sent the ready card back to the writer by the key of their reason
 // ("known" for the defects the local review left open, sent by the card's w;
-// nil for none).
+// nil for none). RulePushes counts the pushes the factory decided itself by
+// your standing rule ([factory] push_when_recommended:
+// registry.Decision.ByRule): no input of yours, so never among Decisions,
+// OperatorSecs, the take rate or SendBacks.
 type TaskStats struct {
 	TaskID   int64
 	Key      string
@@ -77,6 +80,7 @@ type TaskStats struct {
 	Typed, StepStarts, Approvals, Corrections, Access int
 	UnknownOrigin                                     int
 	AnswerBatches, Decisions, ReviewRounds            int
+	RulePushes                                        int
 	Questions                                         int
 	QuestionsFrom, QuestionsShared                    map[string]int
 	ReviewJudges                                      []string
@@ -223,6 +227,7 @@ func (t TaskStats) MarshalJSON() ([]byte, error) {
 		UnknownOrigin   int            `json:"unknown_origin"`
 		AnswerBatches   int            `json:"answer_batches"`
 		Decisions       int            `json:"decisions"`
+		RulePushes      int            `json:"rule_pushes,omitempty"`
 		ReviewRounds    int            `json:"review_rounds"`
 		ReviewJudges    []string       `json:"review_judges,omitempty"`
 		SecondOpinion   int            `json:"second_opinion,omitempty"`
@@ -237,7 +242,7 @@ func (t TaskStats) MarshalJSON() ([]byte, error) {
 		FixLoops        *FixLoops      `json:"fix_loops,omitempty"`
 		Quality         *Quality       `json:"quality,omitempty"`
 	}{t.TaskID, t.Key, t.Typed, t.StepStarts, t.Approvals, t.Corrections, t.Access, t.UnknownOrigin, t.AnswerBatches, t.Decisions,
-		t.ReviewRounds, t.ReviewJudges, t.SecondOpinion, t.SendBacks, seconds(t.OperatorSecs), seconds(t.WaitedOnYou), seconds(t.StartToReady), t.Questions, t.QuestionsFrom,
+		t.RulePushes, t.ReviewRounds, t.ReviewJudges, t.SecondOpinion, t.SendBacks, seconds(t.OperatorSecs), seconds(t.WaitedOnYou), seconds(t.StartToReady), t.Questions, t.QuestionsFrom,
 		t.QuestionsShared, t.PR.String(), t.FixLoops, t.Quality})
 }
 
@@ -608,15 +613,16 @@ func taskStats(ctx context.Context, reg *registry.Registry, t registry.Task, now
 	if err != nil {
 		return TaskStats{}, err
 	}
-	if err := sig.addTask(ctx, reg, t, questions, relays, decisions); err != nil {
+	yours, rule := splitByRule(decisions)
+	if err := sig.addTask(ctx, reg, t, questions, relays, yours); err != nil {
 		return TaskStats{}, err
 	}
 	batches, onQuestions := answeredBatches(questions)
 	asked, from, shared := questionSources(questions, relays)
-	ts := TaskStats{TaskID: t.ID, Key: taskKey(t), PR: pr, Quality: quality, AnswerBatches: batches, Decisions: len(decisions),
+	ts := TaskStats{TaskID: t.ID, Key: taskKey(t), PR: pr, Quality: quality, AnswerBatches: batches, Decisions: len(yours), RulePushes: rule,
 		Questions: asked, QuestionsFrom: from, QuestionsShared: shared,
-		ReviewRounds: len(cycles), ReviewJudges: judges, SecondOpinion: second, OperatorSecs: onQuestions + onDecisions(decisions), WaitedOnYou: waitedOnYou(spans, t, now),
-		StartToReady: startToReady(spans), SendBacks: sendBacksOf(decisions)}
+		ReviewRounds: len(cycles), ReviewJudges: judges, SecondOpinion: second, OperatorSecs: onQuestions + onDecisions(yours), WaitedOnYou: waitedOnYou(spans, t, now),
+		StartToReady: startToReady(spans), SendBacks: sendBacksOf(yours)}
 	for _, in := range inputs {
 		switch {
 		case in.Kind == registry.InputPaneTyped && in.Origin != registry.OriginHerdr:
@@ -643,6 +649,20 @@ func taskStats(ctx context.Context, reg *registry.Registry, t registry.Task, now
 		}
 	}
 	return ts, nil
+}
+
+// splitByRule are your decisions among ds and how many are pushes the
+// factory decided itself by your standing rule (Decision.ByRule), which the
+// stats count apart.
+func splitByRule(ds []registry.Decision) (yours []registry.Decision, rule int) {
+	for _, d := range ds {
+		if d.ByRule() {
+			rule++
+			continue
+		}
+		yours = append(yours, d)
+	}
+	return yours, rule
 }
 
 // sendBacksOf counts the decisions among ds that sent the card back by the
@@ -993,6 +1013,7 @@ func (r Report) Markdown() string {
 	}
 	r.questionsMarkdown(&b)
 	r.sendBacksMarkdown(&b)
+	r.rulePushesMarkdown(&b)
 	r.judgesMarkdown(&b)
 	r.fixLoopsMarkdown(&b)
 	r.qualityMarkdown(&b)
@@ -1063,6 +1084,27 @@ func (r Report) sendBacksMarkdown(b *strings.Builder) {
 	if head {
 		b.WriteString("\nEach send back counts under the key of its reason: the screen's four (wrong-cause, too-much, missed-words, thin-tests), " +
 			"a liaison's own, or known, the defects the local review left open that the ready card's w sends in one key.\n")
+	}
+}
+
+// rulePushesMarkdown is the section of the pushes the factory decided
+// itself by your standing rule, for the tasks that had one; none, no
+// section.
+func (r Report) rulePushesMarkdown(b *strings.Builder) {
+	head := false
+	for _, t := range r.Tasks {
+		if t.RulePushes == 0 {
+			continue
+		}
+		if !head {
+			b.WriteString("\n## Pushes by your standing rule\n\n| Task | Pushes |\n|---|---|\n")
+			head = true
+		}
+		fmt.Fprintf(b, "| %s | %d |\n", t.Key, t.RulePushes)
+	}
+	if head {
+		b.WriteString("\nThe factory pushed these cards itself, as they recommended the push ([factory] push_when_recommended): no input " +
+			"of yours, so Decisions, On cards and the take rate leave them out.\n")
 	}
 }
 

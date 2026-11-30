@@ -80,6 +80,16 @@ type Factory struct {
 	// goes to the writer. false: every question waits for your answer.
 	ProvisionalLoneAnswer bool `toml:"provisional_lone_answer"`
 
+	// PushWhenRecommended is your standing rule on the ready card: a card
+	// the factory recommends pushing (it offers the push, no question of the
+	// task is open and no decision is bound to it) is pushed at the next tick
+	// without your y, bound to that card as your push is, and you are told
+	// after. false (the default): every push waits for your y. A card that
+	// recommends anything else, or whose push is refused, waits for you
+	// either way (DECISIONS "Your standing rule pushes a card the factory
+	// recommends pushing").
+	PushWhenRecommended bool `toml:"push_when_recommended"`
+
 	// PastAnswers is how the questions gate uses your past answers
 	// (FactoryPastOn, the default, FactoryPastShadow or FactoryPastOff):
 	// on, a question your own answers decide (a cited answer of yours to a
@@ -1454,7 +1464,8 @@ func (c *Config) validateFactoryKinds() []error {
 				decided = true
 			}
 			if st.Type == FactoryStageEffect && st.Effect == FactoryEffectPublish && !decided {
-				bad("the %s effect must come after a %s decision stage (nothing leaves the Mac without your y)", FactoryEffectPublish, FactoryDecisionReadyPush)
+				bad("the %s effect must come after a %s decision stage (nothing leaves the Mac without your y or your standing rule, "+
+					"push_when_recommended)", FactoryEffectPublish, FactoryDecisionReadyPush)
 			}
 			if st.Type == FactoryStageQA {
 				switch {

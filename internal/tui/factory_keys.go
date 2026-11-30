@@ -1565,6 +1565,9 @@ func (m *factoryModel) doReady(c ReadyCard, i int) tea.Cmd {
 		if !c.DiffOpened.IsZero() {
 			sentence = "Push " + cmp.Or(c.Branch, key) + " and open a PR?"
 		}
+		if r := c.RulePush; r != "" { // your standing rule pushes it at the next tick anyway: the y/N says so
+			sentence += " " + strings.ToUpper(r[:1]) + r[1:] + "."
+		}
 		return m.decide(sentence, FactoryPush, "", "")
 	case readySendBack:
 		m.readies[m.task].reasons = true

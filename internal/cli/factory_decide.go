@@ -134,9 +134,11 @@ func runFactoryDecideCmd(c *Context, f factoryDecideFlags, pos []string) int {
 		fmt.Fprintf(c.Stderr, "magnum factory decide: %v\n", err)
 		return 1
 	}
-	flags, noPush := factory.ReadyFlags(c.Layout, decideConfig(c), tasks, t, card) // the screen's FLAGS, the stack's line first
+	cfg := decideConfig(c)
+	flags, noPush := factory.ReadyFlags(c.Layout, cfg, tasks, t, card) // the screen's FLAGS, the stack's line first
 	if choice == "" {
-		return printReadyCard(ctx, c, reg, t, card, tasks, flags, noPush)
+		rule := cfg != nil && cfg.Factory.PushWhenRecommended && factory.RuleRefusal(ctx, reg, cfg, t, card, noPush) == ""
+		return printReadyCard(ctx, c, reg, t, card, tasks, flags, noPush, rule)
 	}
 	if f.card != card.Revision {
 		fmt.Fprintf(c.Stderr, "magnum factory decide: card %d of %s is drawn now, not card %d: read it with `magnum factory decide %d`\n",
@@ -174,9 +176,11 @@ func printedRecommendation(ctx context.Context, reg *registry.Registry, t regist
 // flags (flags: the stack's line first, as the screen's card draws them),
 // the local review's end, the QA run's line, the PR body's file and the
 // push's sentence, or, for a card that offers no push, why (noPush) in its
-// place; tasks are the registry's.
+// place; tasks are the registry's. rule says that your standing rule pushes
+// the card by itself at the next tick (factory.RuleRefusal): a line says so,
+// and the push's sentence too.
 func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t registry.Task, card factory.ReadyCardFile, tasks []registry.Task,
-	flags []string, noPush string) int {
+	flags []string, noPush string, rule bool) int {
 	w := c.Stdout
 	fmt.Fprintf(w, "%s · card %d, drawn %s · %s, %s\n", factory.TaskKey(t), card.Revision, card.Drawn.Local().Format("Jan 2 15:04"), t.State,
 		t.WaitsWhat)
@@ -213,7 +217,14 @@ func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t r
 			card.Revision)
 		return 0
 	}
-	fmt.Fprintf(w, "\n%s\n", factory.ConfirmSentence(t, card.Copy, factory.NextQueued(tasks)))
+	if rule {
+		fmt.Fprintf(w, "rule     %s\n", factory.RulePushWords)
+	}
+	sentence := factory.ConfirmSentence(t, card.Copy, factory.NextQueued(tasks))
+	if rule { // the y/N says that the factory pushes it anyway, at the next tick
+		sentence = strings.TrimSuffix(sentence, " y/N") + " The factory pushes it by itself at the next tick, by your standing rule. y/N"
+	}
+	fmt.Fprintf(w, "\n%s\n", sentence)
 	fmt.Fprintf(w, "decide with `magnum factory decide %d push --card %d`, `send_back --card %d --reason <key> --note <text>` or "+
 		"`drop`\n", t.ID, card.Revision, card.Revision)
 	return 0

@@ -684,6 +684,45 @@ func TestStatsCountTheSendBacksByReason(t *testing.T) {
 	}
 }
 
+// A push the factory decided itself by your standing rule (its note the
+// rule's surface) is no input of yours: it counts apart, as RulePushes and
+// in a section of the markdown and rule_pushes in the JSON, never among the
+// decisions, your time on cards or the take rate. A send back whose reason's
+// key happens to read "rule" is yours.
+func TestStatsCountAPushOfYourStandingRuleApart(t *testing.T) {
+	t.Parallel()
+	r := openRegistry(t)
+	ctx := t.Context()
+	task := createTask(t, r, "PR-12961")
+	for i, d := range []registry.Decision{
+		{TaskID: task.ID, Kind: "ready_push", Choice: stats.SendBackChoice, Note: registry.DecidedByRule, Shown: t0, RecommendationShown: true},
+		{TaskID: task.ID, Kind: "ready_push", Choice: "push", Note: registry.DecidedByRule, RecommendationShown: true, RecommendationFollowed: true},
+	} {
+		d.At = t0.Add(time.Duration(i+1) * time.Hour)
+		if err := r.RecordDecision(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := stats.ComputeAt(ctx, r, time.Time{}, t0.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := only(t, rep, "PR-12961")
+	if got.Decisions != 1 || got.RulePushes != 1 || got.OperatorSecs != 30*time.Minute ||
+		!reflect.DeepEqual(got.SendBacks, map[string]int{registry.DecidedByRule: 1}) {
+		t.Errorf("PR-12961 = %+v, want your send back as the one decision and the rule's push apart", got)
+	}
+	if rep.Take == nil || rep.Take.Decisions.Of != 1 || rep.Take.Decisions.Took != 0 {
+		t.Errorf("the take %+v, want your send back alone, which did not take the recommendation", rep.Take)
+	}
+	if md := rep.Markdown(); !strings.Contains(md, "## Pushes by your standing rule") || !strings.Contains(md, "| PR-12961 | 1 |") {
+		t.Errorf("the markdown lacks the rule's pushes:\n%s", md)
+	}
+	if b, err := json.Marshal(rep); err != nil || !strings.Contains(string(b), `"rule_pushes":1`) {
+		t.Errorf("the JSON %s (%v), want rule_pushes 1", b, err)
+	}
+}
+
 // A task that never reached the ready stage has no time to ready.
 func TestStatsLeavesStartToReadyEmptyBeforeTheReadyCard(t *testing.T) {
 	t.Parallel()

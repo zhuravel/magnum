@@ -167,7 +167,7 @@ func cleanReadyCard(c ReadyCard) ReadyCard {
 	c.ScreenshotsNote, c.Ask, c.Frees = cleanText(c.ScreenshotsNote), cleanText(c.Ask), cleanText(c.Frees)
 	c.Doubts, c.Flags, c.Leftovers, c.FixedAfter = cleanAll(c.Doubts), cleanAll(c.Flags), cleanAll(c.Leftovers), cleanAll(c.FixedAfter)
 	c.Unread, c.Reasons, c.Hints = cleanAll(c.Unread), cleanAll(c.Reasons), cleanHints(c.Hints)
-	c.Copy, c.NoPush, c.Failed = cleanText(c.Copy), cleanText(c.NoPush), cleanAll(c.Failed)
+	c.Copy, c.NoPush, c.RulePush, c.Failed = cleanText(c.Copy), cleanText(c.NoPush), cleanText(c.RulePush), cleanAll(c.Failed)
 	c.QA, c.PastAnswers = cleanText(c.QA), cleanAll(c.PastAnswers) // QAReport is a path the pager opens, never drawn
 	c.Known = max(c.Known, 0)
 	c.Files = slices.Clone(c.Files)

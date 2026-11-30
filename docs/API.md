@@ -6789,6 +6789,16 @@ type Factory struct {
 	// goes to the writer. false: every question waits for your answer.
 	ProvisionalLoneAnswer bool `toml:"provisional_lone_answer"`
 
+	// PushWhenRecommended is your standing rule on the ready card: a card
+	// the factory recommends pushing (it offers the push, no question of the
+	// task is open and no decision is bound to it) is pushed at the next tick
+	// without your y, bound to that card as your push is, and you are told
+	// after. false (the default): every push waits for your y. A card that
+	// recommends anything else, or whose push is refused, waits for you
+	// either way (DECISIONS "Your standing rule pushes a card the factory
+	// recommends pushing").
+	PushWhenRecommended bool `toml:"push_when_recommended"`
+
 	// PastAnswers is how the questions gate uses your past answers
 	// (FactoryPastOn, the default, FactoryPastShadow or FactoryPastOff):
 	// on, a question your own answers decide (a cited answer of yours to a
@@ -15514,6 +15524,11 @@ const ReviewFixPrompt = "factory-review-fix.md"
     ReviewFixPrompt is the prompt of the writer's fix turn in the local review:
     the coding stage's roles get it in place of their own prompt.
 
+const RulePushWords = "the factory pushes this card by itself at the next tick: your standing rule ([factory] push_when_recommended)"
+    RulePushWords is what the ready card's push y/N and the CLI's printed card
+    say of a card your standing rule pushes (RuleRefusal ""), while the key is
+    on.
+
 const StageFixTurns = runtime.MaxStagePrompts - 1
     StageFixTurns is how many fix turns a role whose change the factory's
     checks refuse gets in its stage's attempt: the runtime's prompt cap
@@ -15524,6 +15539,11 @@ const StageFixTurns = runtime.MaxStagePrompts - 1
 
 const StagingQAPrompt = "factory-qa-staging.md"
     StagingQAPrompt is the staging walker's prompt.
+
+const SurfaceRule = registry.DecidedByRule
+    SurfaceRule is the surface of a push the factory decides itself by your
+    standing rule (factory push_when_recommended): the decision keeps it in its
+    note (registry.DecidedByRule). A request never carries it.
 
 const WithdrawnResult = "no factory daemon answered, so nothing runs it"
     WithdrawnResult is the answer the CLI fails a request of the factory's
@@ -15913,6 +15933,16 @@ func ReviewCandidateDir(l paths.Layout) string
 func ReviewSkillHash(dir string) string
     ReviewSkillHash is the hash of the judge skill the review candidate in dir
     gives a local round, as the round's review cycle records it.
+
+func RuleRefusal(ctx context.Context, reg *registry.Registry, cfg *config.Config, t registry.Task, card ReadyCardFile, noPush string) string
+    RuleRefusal is why your standing rule (factory push_when_recommended, cfg's)
+    pushes no card of task t, which waits at its ready card ("" when it pushes
+    this one at the next tick): the key is off; the card offers no push (noPush:
+    ReadyFlags' second value, the base conflicts or the stack holds it back);
+    it recommends anything but push (ReadyRecommendation, from reg); a question
+    of the task is open; or a decision is bound to the card already (its head,
+    report and diff: yours, or the rule's once). A registry that cannot be read
+    pushes nothing.
 
 func SaveSeen(l paths.Layout, at time.Time) error
     SaveSeen keeps that you saw home at at in seen.json of layout l, so it
@@ -16496,20 +16526,22 @@ func (e *Engine) Tick(ctx context.Context) error
     not the pass advances), their staging status (stagingPass, whose Refreshes
     run off the loop), the answers of the last batch of reads of the tasks'
     Jira issues (takeTracking) and the PRs' status files (writePRStatuses),
-    then each live task's advance under its own panic guard (safely), then the
-    Jira comment each task's milestone would keep, in shadow (jiraComments),
-    and the next batch of those reads, off the loop, with what the intake's
-    tries left of the tick's Jira budget (trackJira), the reads of the plans
-    of the Jira moves among them (jira_plans.go). During an infrastructure or a
-    herdr hold no task advances except on the hold's tries (a MySQL hold's try
-    comes at once when its cheap probe says MySQL answers again: probeHold),
-    and while herdr does not answer no copy a base run left detached is swept
-    (sweepDetached, each under safely too); a failure that a hold covers costs
-    its task nothing. Last, the alerts are delivered (deliverAlerts). The
-    returned error joins what failed, for the log; each step records its own.
-    A task's held wait is no error of the tick: logHeld logs it once, at WARN
-    only past heldWarnAfter. A task whose stage failed for a cause of its own is
-    advanced no sooner than a poll after the failure (retryLater).
+    then the pushes of your standing rule (pushByRule: a card it pushes goes
+    to work in the same tick), each live task's advance under its own panic
+    guard (safely), then the Jira comment each task's milestone would keep,
+    in shadow (jiraComments), and the next batch of those reads, off the loop,
+    with what the intake's tries left of the tick's Jira budget (trackJira),
+    the reads of the plans of the Jira moves among them (jira_plans.go).
+    During an infrastructure or a herdr hold no task advances except on the
+    hold's tries (a MySQL hold's try comes at once when its cheap probe says
+    MySQL answers again: probeHold), and while herdr does not answer no copy
+    a base run left detached is swept (sweepDetached, each under safely too);
+    a failure that a hold covers costs its task nothing. Last, the alerts are
+    delivered (deliverAlerts). The returned error joins what failed, for the
+    log; each step records its own. A task's held wait is no error of the tick:
+    logHeld logs it once, at WARN only past heldWarnAfter. A task whose stage
+    failed for a cause of its own is advanced no sooner than a poll after the
+    failure (retryLater).
 
 type ErrRunning struct {
 	PID  int
@@ -18873,6 +18905,12 @@ const (
     while they work, ended when they stopped, then verified or failed by the
     stage's end fact; abandoned is an attempt a restart found and gave up.
 
+const DecidedByRule = "rule"
+    DecidedByRule is the surface of a push the factory took itself by your
+    standing rule ([factory] push_when_recommended), which its decision keeps
+    in its note: a push has no reason of its own to keep there, so no column is
+    needed. The statistics count such a push apart from your decisions.
+
 const ReadyWait = "ready to push"
     ReadyWait starts what a task at its ready card waits on you for ("ready to
     push (card 2): PR-12345 a title"): the stats find the card's wait by these
@@ -19065,7 +19103,13 @@ type Decision struct {
     opened the diff (the zero time if they did not) and DiffDwell how long they
     read it. RecommendationShown and RecommendationFollowed say whether the card
     carried a recommendation and the choice took it. Patch and Proof are the
-    sha256 of the ready patch and of the proof snapshot (artifacts).
+    sha256 of the ready patch and of the proof snapshot (artifacts). Note is the
+    key of a send back's reason; a push the factory took itself by your standing
+    rule keeps DecidedByRule there (ByRule).
+
+func (d Decision) ByRule() bool
+    ByRule reports whether d is a push the factory took itself by your standing
+    rule (DecidedByRule), not a decision of yours.
 
 type Effect struct {
 	Key, Kind string
@@ -22106,6 +22150,7 @@ type TaskStats struct {
 	Typed, StepStarts, Approvals, Corrections, Access int
 	UnknownOrigin                                     int
 	AnswerBatches, Decisions, ReviewRounds            int
+	RulePushes                                        int
 	Questions                                         int
 	QuestionsFrom, QuestionsShared                    map[string]int
 	ReviewJudges                                      []string
@@ -22141,16 +22186,19 @@ type TaskStats struct {
     work after the publish (nil for a task without a PR). Questions counts
     the questions the task asked, each once whatever revisions carried it;
     QuestionsFrom counts those of one source by that source, and QuestionsShared
-    those of several by the sources joined with "+" (questionSources): what
-    each role, a second reader of the ticket's points among them, adds alone to
-    what the operator is asked, and what two readers raise both. ReviewJudges
-    is the agent kind of the judge each round of the local review ran with,
-    by cycle ("" for a round whose begin event names no judge: an older build's;
-    nil when no round names one), and SecondOpinion the cycle of the task's
-    second opinion (0 for none), from the rounds' begin events (roundJudges).
-    SendBacks counts the decisions that sent the ready card back to the writer
-    by the key of their reason ("known" for the defects the local review left
-    open, sent by the card's w; nil for none).
+    those of several by the sources joined with "+" (questionSources): what each
+    role, a second reader of the ticket's points among them, adds alone to what
+    the operator is asked, and what two readers raise both. ReviewJudges is the
+    agent kind of the judge each round of the local review ran with, by cycle
+    ("" for a round whose begin event names no judge: an older build's; nil
+    when no round names one), and SecondOpinion the cycle of the task's second
+    opinion (0 for none), from the rounds' begin events (roundJudges). SendBacks
+    counts the decisions that sent the ready card back to the writer by the key
+    of their reason ("known" for the defects the local review left open, sent
+    by the card's w; nil for none). RulePushes counts the pushes the factory
+    decided itself by your standing rule ([factory] push_when_recommended:
+    registry.Decision.ByRule): no input of yours, so never among Decisions,
+    OperatorSecs, the take rate or SendBacks.
 
 func (t TaskStats) MarshalJSON() ([]byte, error)
     MarshalJSON writes the task's stats with fixed keys and the durations in
@@ -44182,6 +44230,10 @@ type ReadyCard struct {
 	// the writer merges it"); empty: it is. The screen refuses a push then,
 	// and the card says so on the option.
 	NoPush string
+	// RulePush says that the factory pushes this card by itself at the next
+	// tick, by your standing rule ([factory] push_when_recommended): the
+	// push's y/N adds it. "" for a card the rule does not push.
+	RulePush string
 	// Failed are the checks that failed ("rubocop: 2 offenses"), drawn under
 	// PROOF behind a red ✗; the recommendation is then send back.
 	Failed []string

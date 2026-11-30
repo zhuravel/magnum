@@ -786,6 +786,31 @@ func TestFactoryProvisionalLoneAnswerIsOnByDefaultAndTakesOnlyABoolean(t *testin
 	}
 }
 
+// push_when_recommended is off by default, in the Go defaults and the
+// embedded file (every push waits for your y); a user's true turns your
+// standing rule on, and any value but a boolean is refused by the load,
+// naming the key.
+func TestFactoryPushWhenRecommendedIsOffByDefaultAndTakesOnlyABoolean(t *testing.T) {
+	for _, f := range []Factory{Defaults().Factory, mustLoadDefaults(t).Factory} {
+		if f.PushWhenRecommended {
+			t.Error("push_when_recommended = true by default, want off")
+		}
+	}
+	cfg, err := loadCommittedWithLocal(t, testLocalConfig+factoryRepoToml+"\n[factory]\npush_when_recommended = true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Factory.PushWhenRecommended || cfg.Factory.MaxActive != 3 {
+		t.Errorf("factory = %+v, want push_when_recommended on and the built-in max_active", cfg.Factory)
+	}
+	for _, bad := range []string{`"yes"`, `1`} {
+		_, err := loadCommittedWithLocal(t, testLocalConfig+factoryRepoToml+"\n[factory]\npush_when_recommended = "+bad+"\n")
+		if err == nil || !strings.Contains(err.Error(), "push_when_recommended") {
+			t.Errorf("push_when_recommended = %s: err = %v, want one naming the key", bad, err)
+		}
+	}
+}
+
 // fix_go_on is 2 by default, in the Go defaults and the embedded file; a
 // user's 0 turns the writer's extra fix turns off, and a value past 0 to
 // MaxFixGoOn is refused, naming the key.

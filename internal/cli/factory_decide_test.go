@@ -153,6 +153,37 @@ func TestFactoryDecideSendsTheRecommendationItsCardShowed(t *testing.T) {
 	}
 }
 
+// While [factory] push_when_recommended is on, the card `magnum factory
+// decide <task>` prints says that the factory pushes it by itself at the
+// next tick, on its own line and in the push's y/N, for a card the rule
+// pushes; with the key off it says nothing of it.
+func TestFactoryDecideSaysYourStandingRulePushesTheCard(t *testing.T) {
+	storetest.Serial(t)
+	dt := newFactoryStartTest(t, 250, func(registry.Request) (string, string) { return registry.RequestDone, "" })
+	seedReadyCard(t, dt)
+	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	if out := dt.stdout.String(); strings.Contains(out, "standing rule") {
+		t.Errorf("the card with the key off names the rule:\n%s", out)
+	}
+	cfg := *dt.ctx.preset
+	cfg.Factory.PushWhenRecommended = true
+	dt.ctx.preset = &cfg
+	dt.stdout.Reset()
+	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	for _, want := range []string{"rule     " + factory.RulePushWords + "\n",
+		"Push zhuravel-PR-12360-activity-points-on-copy and open the PR? This frees talkable.factory3, and PR-12388 starts. " +
+			"The factory pushes it by itself at the next tick, by your standing rule. y/N"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the card lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 // The card `magnum factory decide <task>` prints has its QA line, as the
 // screen's does: what the QA run that passed at its head found.
 func TestFactoryDecidePrintsTheCardsQALine(t *testing.T) {

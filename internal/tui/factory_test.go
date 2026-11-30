@@ -715,6 +715,29 @@ func TestSendBackAsksForAReasonKeyThenANote(t *testing.T) {
 	}
 }
 
+// While your standing rule pushes the card by itself at the next tick
+// (ReadyCard.RulePush, [factory] push_when_recommended), the push's y/N
+// says so; a card without it asks as before.
+func TestThePushQuestionSaysYourStandingRulePushesTheCard(t *testing.T) {
+	h := testFactory(t, 160, 40)
+	h.src.change(func(d *FactoryData) {
+		c := d.Cards[3]
+		r := *c.Ready
+		r.RulePush = "the factory pushes this card by itself at the next tick: your standing rule ([factory] push_when_recommended)"
+		c.Ready = &r
+		d.Cards[3] = c
+	})
+	h.press("ctrl+r")
+	h.open("PR-12360")
+	h.press("1")
+	mustContain(t, cardSquash(h.view()), "Push without reading the diff? The factory pushes this card by itself at the next tick: your "+
+		"standing rule ([factory] push_when_recommended).", "y/N")
+	h.press("n")
+	if h.act.calls() != 0 {
+		t.Fatal("the push ran without its y")
+	}
+}
+
 func TestThePushQuestionNamesWhatItFrees(t *testing.T) {
 	h := testFactory(t, 100, 40)
 	h.open("PR-12360")

@@ -929,6 +929,14 @@ provisional_lone_answer = true    # the questions gate passes on the recommended
                                   # an alert says so) and the ready card waits for its answer. Your recommended
                                   # answer closes it; another one has the judge amend the report, then reaches the
                                   # writer (past coding, the task goes back to coding). false: every question waits
+push_when_recommended = false     # your standing rule on the ready card: true pushes a card the factory recommends
+                                  # pushing (it offers the push, no question of the task is open, no decision is bound
+                                  # to it) at the next tick without your y, bound to that card's head, report and diff
+                                  # as your push is, and tells you after (its event, the task's history and an alert
+                                  # naming the PR). The screen's y/N and `magnum factory decide`'s card say so meanwhile.
+                                  # A card that recommends a send back, or whose push is refused (a stacked task whose
+                                  # task below is not pushed), waits for you; nothing is pushed while the factory is
+                                  # paused or drains. false: every push waits for your y
 past_answers = "on"               # the questions gate answers a question your own answers decide: the answerer
                                   # (fx-answerer below, Claude only) gets one turn of at most 5 minutes per batch,
                                   # is given the batch and your past answers (every answer you gave in the
@@ -1244,7 +1252,7 @@ doing = "fixing the PR"
 # `when = "wide"` skips an agents stage unless the plan touches 3 or more files, the database or security, and
 # `when = "narrow"` skips it for such a plan (no other stage type takes a when: it runs for every plan): every plan
 # gets a critic, fx-critic at xhigh on a wide one and fx-critic-narrow at high on a narrow one. A publish effect must
-# come after a ready_push decision: nothing leaves the Mac without your y.
+# come after a ready_push decision: nothing leaves the Mac without your y or your standing rule (push_when_recommended).
 
 [factory.kinds.bug]
 stages = [

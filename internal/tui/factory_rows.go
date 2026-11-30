@@ -625,6 +625,10 @@ type ReadyCard struct {
 	// the writer merges it"); empty: it is. The screen refuses a push then,
 	// and the card says so on the option.
 	NoPush string
+	// RulePush says that the factory pushes this card by itself at the next
+	// tick, by your standing rule ([factory] push_when_recommended): the
+	// push's y/N adds it. "" for a card the rule does not push.
+	RulePush string
 	// Failed are the checks that failed ("rubocop: 2 offenses"), drawn under
 	// PROOF behind a red ✗; the recommendation is then send back.
 	Failed []string

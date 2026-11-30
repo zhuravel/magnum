@@ -37818,6 +37818,70 @@ skill versions); people add theirs to the sections before it, at the end of the 
     stop stays unsafe, answers.md without "the same place as", the head check removed, the unreadable file written
     over, and the head dropped by the screen's card, by its A and by the CLI. No migration, no new key.
 
+- **Your standing rule pushes a card the factory recommends pushing. A merged or closed PR waits on nobody** (2026-11-30,
+  the operator's word: he is not the manual gate of routine steps).
+  - New key `[factory] push_when_recommended`, default false. Before it, a publish came only after your y, even when
+    the factory itself recommended the push. A key is needed because the built-in default must keep that behaviour,
+    and the rule is the operator's own choice in his config.
+  - With the key on, the factory pushes a card at the next tick that advances the tasks, before their passes. The
+    task must wait on you at its ready card. The card must recommend push (ReadyRecommendation) and offer it (no base
+    conflict, no stack that holds it back). The task has no open question, and no decision is bound to the card.
+  - The push goes through the path of your own decide (decideAt). It is bound to the card's revision and to the head,
+    report, PR body and diff that the card shows. A card drawn since, or a branch that moved, is refused as your push
+    is. The card is then drawn again: a moved head goes back through its checks to a new card, and the rule takes
+    that card in turn. The card's conditions, the stack's refusal (stackPushRefusal) and an open question that coding
+    went on also refuse it.
+  - The rule tries a card once per revision. A refused card waits on you, an event says why, and the card's own alert
+    still stands. The rule pushes nothing while the factory is paused or drains.
+  - The card waits one tick on purpose. Meanwhile the screen's push y/N and the card that `magnum factory decide`
+    prints say that the factory pushes it by itself at the next tick. The card's "ready" alert drops once the push
+    moves the task on: an alert of a task that no longer waits on you never shows.
+  - The decision keeps the new surface word `rule` (SurfaceRule, registry.DecidedByRule) in its note. A push never
+    used the note (a send back keeps its reason there), so no migration is needed. Decision.ByRule tells the rule's
+    push. It records no input of yours.
+  - The stats count these pushes apart: TaskStats.RulePushes, `rule_pushes` in the JSON, and a section of the
+    markdown. They are never among your decisions, your time on cards, the take rate of the recommendations or the
+    send backs.
+  - Three records say that the factory pushed it by your standing rule. The ready event says it. The task's history
+    says it in the span's reason ("pushed card 3 by your standing rule", then "published #N by your standing rule").
+    Once the PR opens, an alert names the PR. The alert goes the same way as the waits on you, but as news: it never
+    counts as needing you, and it stands while the PR is open or merged.
+  - A request that names the surface `rule` is refused. Only the factory takes it.
+  - These cards still wait for you: a card that recommends a send back (a check failed at the head, or the base
+    conflicts), a stacked card that the task below holds back, and every card while the key is off. The words of the
+    validation and of config.defaults.toml now say "without your y or your standing rule".
+  - Stale "needs you" lines. `magnum factory status` lists the `open.json` of every PR work. The factory's look
+    covers open PRs only, so it left the last verdict of a merged or closed PR in place for good. This showed
+    "needs_you: needs your attention (fix)" for three merged PRs and six closed sandbox PRs. Their magnum rows keep the
+    old attention and last_error after the release. The look now removes the verdict of a merged or closed PR,
+    whatever magnum's row holds. This retires the record where it is written.
+  - `magnum fix --drained` (FixInFlight, and the doctor's count) now skips the old records of a merged or closed PR.
+    These records belong to magnum's engine. Such a PR hands nothing over and starts no fix.
+  - `magnum status` already listed no attention of a released PR. The factory screen lists only your open PRs, and
+    shows a published task's merged or closed PR as merged or closed. Rows pin both.
+  - An open PR in a manual repository can have a fix loop that the factory holds for you with no last_error (magnum's
+    ineligible row takes no attention of the factory's). It showed "needs your attention (fix)" with nothing to do.
+    The attention is real: the end of the loop kept it, and the PR's head is still the head that the fixer pushed.
+    For example, the fixer pushed with findings of its local review left at the cap, which no re-review of magnum's
+    reads in a manual repository. The verdict now names it and the move (keptWhy). After "needs your attention (fix)"
+    it gives the first line of what the end left. Then it says to deal with it and lift it with `magnum fix --done
+    <ref>` (d on the screens). An attention on magnum's row keeps the words of rule 2, because magnum's status and the screens explain it.
+  - The P3s of the accept step (the review of 58678002) landed with it. An accept with no head is refused in words
+    that say the client predates the head. The event of passAtEnd counts what you accepted at its places. The
+    `--accept-qa` flag carries the head that its y/N or the CLI saw, and the daemon refuses another head or none.
+  - Rows (ready_rule_test.go): a card that recommends push is pushed once, with no input of yours, and its PR opens
+    with the event, the history and the alert that name it. A card that recommends a send back waits. A stacked card
+    whose push the stack refuses waits. A branch that moved after the card is never pushed and goes back to coding
+    for a new card. A card with an open question, or with a decision bound to it, waits. With the key off, nothing
+    changes. A request with the rule's surface is refused. The screen's y/N and the printed card say it only while
+    the key is on, and only for a card that the rule pushes. The stats count it apart.
+  - Rows for the stale lines: the look removes the verdict of a merged and of a closed PR and keeps an open PR's. The
+    morning list leaves out a merged and a closed PR with every record. `magnum status` lists no attention of a
+    released PR. The kept attention has its words.
+  - Mutants, each killed alone: the key ignored, the recommendation not checked, the head not bound, the open question
+    not checked, the bound decision not checked, the verdict of a closed PR kept, the morning list that takes a closed
+    PR, and the kept words dropped. No migration, one new key.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

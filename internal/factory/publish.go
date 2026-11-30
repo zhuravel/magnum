@@ -381,15 +381,19 @@ func (e *Engine) finishPublish(ctx context.Context, t registry.Task, sha string)
 		if err := e.askPublishedFlag(ctx, t.ID, sha); err != nil { // codex_off.go
 			return false, err
 		}
+		by := e.ruleWords(ctx, t.ID) // ready_rule.go: a push of your standing rule's says so
 		if err := e.reg.TransitionTask(ctx, t.ID, liveStates, registry.TaskPublished, func(u *registry.TaskUpdate) {
 			u.Set("pr_number", link.Number)
 			u.Set("waits_who", "")
 			u.Set("waits_what", "")
-			u.Because(fmt.Sprintf("published #%d at %s", link.Number, short(sha)))
+			u.Because(fmt.Sprintf("published #%d at %s%s", link.Number, short(sha), by))
 		}); err != nil {
 			return false, err
 		}
-		e.event(ctx, t.ID, "publish", registry.PhaseOK, fmt.Sprintf("%s#%d is open, ready for review, at %s", link.Repo, link.Number, short(sha)))
+		e.event(ctx, t.ID, "publish", registry.PhaseOK, fmt.Sprintf("%s#%d is open, ready for review, at %s%s", link.Repo, link.Number, short(sha), by))
+		if by != "" {
+			e.rulePublished(ctx, t, link, sha)
+		}
 	}
 	if e.d.Runtime != nil {
 		if err := e.d.Runtime.Park(ctx, t); err != nil {

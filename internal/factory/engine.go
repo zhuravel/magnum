@@ -557,6 +557,9 @@ type Engine struct {
 	inbox        map[int64][]runtime.Event
 	holds        map[string]*Hold
 	blockers     map[string]string
+	// ruleTried is the card revision your standing rule last tried to push,
+	// by task (ready_rule.go): it tries each card once.
+	ruleTried map[int64]int
 	// periods are the down periods of the machine's services, by their
 	// holds' keys (serviceHoldKey): what the daemon said of each
 	// (services.go), kept a while after its hold lifted for the flap rule.
@@ -962,6 +965,7 @@ func New(d Deps) *Engine {
 		lastFail:      map[int64]*stageFails{},
 		helds:         map[int64]*heldLog{},
 		publishFails:  map[int64]publishFail{},
+		ruleTried:     map[int64]int{},
 		inbox:         map[int64][]runtime.Event{},
 		holds:         map[string]*Hold{},
 		blockers:      map[string]string{},
@@ -1373,7 +1377,9 @@ func (e *Engine) endHeld(id int64, now time.Time) {
 // pass advances), their staging status (stagingPass, whose Refreshes run
 // off the loop), the answers of the last batch of reads of the tasks' Jira
 // issues (takeTracking) and the PRs' status files (writePRStatuses), then
-// each live task's advance under its own panic guard (safely), then the
+// the pushes of your standing rule (pushByRule: a card it pushes goes to
+// work in the same tick), each live task's advance under its own panic
+// guard (safely), then the
 // Jira comment each task's milestone would keep, in shadow (jiraComments),
 // and the next batch of those reads, off the loop, with what the intake's
 // tries left of the tick's Jira budget (trackJira), the reads of the plans
@@ -1470,6 +1476,11 @@ func (e *Engine) Tick(ctx context.Context) error {
 	if advance {
 		if tasks, err = e.reg.Tasks(ctx); err != nil { // the requests may have moved some
 			return fmt.Errorf("factory tick: %w", err)
+		}
+		if e.pushByRule(ctx, tasks) { // ready_rule.go: a card your standing rule pushed goes to work in this tick
+			if tasks, err = e.reg.Tasks(ctx); err != nil {
+				return fmt.Errorf("factory tick: %w", err)
+			}
 		}
 		e.raiseOldStops(ctx, tasks) // review_ask.go: a stop an older build made, its product questions never raised
 		lt := live(tasks)

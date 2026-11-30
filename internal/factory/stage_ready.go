@@ -994,8 +994,14 @@ func (e *Engine) backToCoding(ctx context.Context, t registry.Task, rw reworkRec
 	return nil
 }
 
-// decideRequest answers a ReqDecide: decide, then what it did.
+// decideRequest answers a ReqDecide: decide, then what it did. A request
+// never takes the surface of your standing rule: only the factory decides
+// as it (ready_rule.go).
 func (e *Engine) decideRequest(ctx context.Context, p DecidePayload) (string, error) {
+	if p.Surface == SurfaceRule {
+		return "", fmt.Errorf("the surface %q is the factory's own, for a push your standing rule takes (push_when_recommended): "+
+			"decide as cli, screen or liaison", SurfaceRule)
+	}
 	if err := e.decide(ctx, p); err != nil {
 		return "", err
 	}
@@ -1031,7 +1037,16 @@ func (e *Engine) decideRequest(ctx context.Context, p DecidePayload) (string, er
 // reason's key), and a drop stops the task, freeing its copy and keeping
 // its branch. A decision taken ends the wait after a failure of the task's
 // stage (retryLater), as a retry does: the tick it kicks runs the task.
-func (e *Engine) decide(ctx context.Context, p DecidePayload) error {
+func (e *Engine) decide(ctx context.Context, p DecidePayload) error { return e.decideAt(ctx, p, 0) }
+
+// decideAt is decide bound to card revision rev too (0: to none, a
+// request's: the CLI checks the revision it read, and the head and the
+// hashes bind the screen's): a card drawn since is refused. Your standing
+// rule's push (Surface SurfaceRule, ready_rule.go) is decided so: its
+// decision keeps registry.DecidedByRule in its note, it records no input of
+// yours, and its event and the task's history say the factory pushed the
+// card by your standing rule.
+func (e *Engine) decideAt(ctx context.Context, p DecidePayload, rev int) error {
 	switch p.Choice {
 	case ChoicePush, ChoiceDrop:
 	case ChoiceSendBack:
@@ -1064,6 +1079,8 @@ func (e *Engine) decide(ctx context.Context, p DecidePayload) error {
 			return fmt.Errorf("%s is %s at %s, not at its ready card", TaskKey(t), t.State, t.Stage)
 		case err != nil:
 			return fmt.Errorf("%s has no ready card to decide on: %w", TaskKey(t), err)
+		case rev > 0 && card.Revision != rev:
+			return fmt.Errorf("card %d of %s is drawn now, not card %d", card.Revision, TaskKey(t), rev)
 		}
 		if why, err := e.cardChanged(ctx, t, card, p); err != nil {
 			return err
@@ -1101,13 +1118,20 @@ func (e *Engine) decide(ctx context.Context, p DecidePayload) error {
 		proof = sha256Hex(b)
 	}
 	shown := slices.Contains(readyChoices, p.Recommended) // a value no choice has is no recommendation
+	rule := p.Surface == SurfaceRule && p.Choice == ChoicePush
 	d := registry.Decision{TaskID: t.ID, Kind: config.FactoryDecisionReadyPush, Choice: p.Choice, Note: p.Reason, HeadSHA: p.HeadSHA,
 		ReportHash: p.ReportHash, DiffHash: p.DiffHash, Shown: p.Shown, DiffOpened: p.DiffOpened, DiffDwell: p.DiffDwell, Proof: proof,
 		RecommendationShown: shown, RecommendationFollowed: shown && p.Recommended == p.Choice}
+	if rule {
+		d.Note = registry.DecidedByRule
+	}
 	if err := e.reg.RecordDecision(ctx, d); err != nil {
 		return err
 	}
 	delete(e.lastFail, t.ID)
+	if rule {
+		return e.pushedByRule(ctx, t, card)
+	}
 	surface := cmp.Or(p.Surface, "cli")
 	choice := p.Choice
 	if p.Reason != "" {

@@ -335,7 +335,7 @@ func newsAlert(text string) bool {
 	}
 	_, what, _ := strings.Cut(text, ": ")
 	return strings.HasPrefix(what, healsAlert) || strings.HasPrefix(what, goesOnAlert) || strings.HasPrefix(what, putBackAlert) ||
-		runtime.RecoveryAlert(what) || serviceLiftAlert(text)
+		runtime.RecoveryAlert(what) || serviceLiftAlert(text) || rulePushAlertOf(text)
 }
 
 // alertStands reports whether the alert ev still holds: the fix lane's
@@ -372,6 +372,9 @@ func (e *Engine) alertStands(ctx context.Context, byID map[int64]registry.Task, 
 	}
 	if heldAlert(ev.Text) { // stack_held.go: a held.json not what its stacks wrote, while it is not
 		return e.heldStillBad(t)
+	}
+	if rulePushAlertOf(ev.Text) { // ready_rule.go: the PR your standing rule pushed, while it is open or merged
+		return t.State == registry.TaskPublished || t.State == registry.TaskDone
 	}
 	if newsAlert(ev.Text) { // news of a task that went on without you: it stands while the task is at work
 		return isLive(t)

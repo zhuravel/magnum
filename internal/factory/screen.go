@@ -1464,6 +1464,9 @@ func (s *screen) readyCard(v *taskView) *tui.ReadyCard {
 	c.Flags, c.NoPush = ReadyFlags(s.l, s.cfg, s.tasks, t, *card) // screen_stack.go: the stack's line first, and why no push
 	choice, why := readyRecommendation(*card, c.Failed)
 	c.Recommended, c.Why = slices.Index(readyChoices, choice), why
+	if s.cfg != nil && s.cfg.Factory.PushWhenRecommended && RuleRefusal(s.ctx, s.reg, s.cfg, t, *card, c.NoPush) == "" { // ready_rule.go
+		c.RulePush = RulePushWords
+	}
 	return c
 }
 

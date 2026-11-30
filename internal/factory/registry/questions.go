@@ -388,7 +388,9 @@ func (r *Registry) Questions(ctx context.Context, taskID int64) ([]Question, err
 // opened the diff (the zero time if they did not) and DiffDwell how long they
 // read it. RecommendationShown and RecommendationFollowed say whether the card
 // carried a recommendation and the choice took it. Patch and Proof are the
-// sha256 of the ready patch and of the proof snapshot (artifacts).
+// sha256 of the ready patch and of the proof snapshot (artifacts). Note is
+// the key of a send back's reason; a push the factory took itself by your
+// standing rule keeps DecidedByRule there (ByRule).
 type Decision struct {
 	TaskID                        int64
 	Kind, Choice, Note            string
@@ -399,6 +401,20 @@ type Decision struct {
 	RecommendationFollowed        bool
 	Patch, Proof                  string
 }
+
+// DecidedByRule is the surface of a push the factory took itself by your
+// standing rule ([factory] push_when_recommended), which its decision keeps
+// in its note: a push has no reason of its own to keep there, so no column
+// is needed. The statistics count such a push apart from your decisions.
+const DecidedByRule = "rule"
+
+// decisionPush is the choice of a push on the ready card (the factory's
+// ChoicePush, which its test pins ByRule to).
+const decisionPush = "push"
+
+// ByRule reports whether d is a push the factory took itself by your
+// standing rule (DecidedByRule), not a decision of yours.
+func (d Decision) ByRule() bool { return d.Choice == decisionPush && d.Note == DecidedByRule }
 
 // RecordDecision stores d. Kind and Choice are required, At defaults to the
 // clock, and the task must exist (ErrNotFound).
