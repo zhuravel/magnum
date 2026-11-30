@@ -10649,14 +10649,22 @@ func NotesRoot(l paths.Layout) string
     NotesRoot is the directory holding every repository's notes, "" when l names
     no place (paths.Layout.Valid).
 
+func OpenFallbackFor(cfg *config.Config, full string, role config.Role) (config.Role, bool)
+    OpenFallbackFor is the judge the daemon's open starts in the place of role,
+    a judge of Codex's kind, on a PR of repository full whose flag or links
+    it cannot read (openFallback): the watch's judge_fallback, when it is a
+    declared judge of another kind. Once the daemon is done, the CLI's open
+    focuses its live session when the judge it asked for has none.
+
 func OpenFlaggedRole(cfg *config.Config, role config.Role, f CodexFlag, flagged bool) config.Role
     OpenFlaggedRole is the role `magnum open` opens when asked for role on
     a PR whose Codex flag is f (flagged: it has one), as the daemon's open
     does (openRole): the flag's fallback judge in place of a judge of the
     flag's kind; role otherwise (a role of that kind the daemon then refuses).
     The CLI's open waits for that role's session and focuses its pane,
-    and OpenRole names it. A flag that cannot be read is the daemon's alone:
-    the CLI reads only the PR's flag record.
+    and OpenRole names it. A flag that cannot be read names no fallback here:
+    the daemon's open starts the watch's (OpenFallbackFor), which the CLI
+    focuses once the daemon is done.
 
 func OpenHolds(ctx context.Context, st *store.Store) (map[int64]OpenHold, error)
     OpenHolds reads every PR's hold record in one query, by PR id; a record it
@@ -11235,6 +11243,13 @@ type CodexFlag struct {
 	// without the flagged kind's roles ([pipeline] judge_fallback;
 	// judge_fallback.go); "" = the PR is never reviewed again.
 	Fallback string `json:"fallback,omitempty"`
+	// LinkCause is the cause the factory's stack links found for the PR's
+	// flag (linkWhy's words), which a flag set by hand in the place of the
+	// links' keeps (requestCodexFlag): a flag that carries one ends the
+	// PR's Codex round in flight at the next tick, whoever wrote it last
+	// (stopsRounds, stopLinkedRounds). "" for none, and on the links' own
+	// flag, whose Detail is its cause.
+	LinkCause string `json:"link_cause,omitempty"`
 
 	// Has unexported fields.
 }
@@ -11242,6 +11257,15 @@ type CodexFlag struct {
     provider flagged it, the role and run it refused (none when set by hand),
     the PR's head then, the refusal's line or the operator's reason, when and by
     whom ("round 3", "magnum codex-flag").
+
+func CodexFlagNow(ctx context.Context, st *store.Store, cfg *config.Config, links func(context.Context) (*factoryread.Links, error),
+	prID int64) (CodexFlag, bool)
+    CodexFlagNow is the Codex flag of PR prID as the daemon reads it where a
+    Codex role starts (codexFlagNow): its own record in st, else the one the
+    factory's stack links give it (links reads them, as Deps.FactoryLinks does;
+    nil reads none), read now. It writes nothing: the flag the links give is the
+    one the daemon writes at its next read. A read that fails counts as a flag,
+    as the daemon's does. The CLI's `magnum open` reads a PR's flag through it.
 
 func ParseCodexFlag(s string) CodexFlag
     ParseCodexFlag reads a store.KVPRCodexFlag value. A value it cannot read is

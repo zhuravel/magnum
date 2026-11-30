@@ -284,8 +284,9 @@ const OpenFlagWords = "magnum opens no session of that kind on a flagged PR"
 // (openRole): the flag's fallback judge in place of a judge of the flag's
 // kind; role otherwise (a role of that kind the daemon then refuses). The
 // CLI's open waits for that role's session and focuses its pane, and
-// OpenRole names it. A flag that cannot be read is the daemon's alone: the
-// CLI reads only the PR's flag record.
+// OpenRole names it. A flag that cannot be read names no fallback here:
+// the daemon's open starts the watch's (OpenFallbackFor), which the CLI
+// focuses once the daemon is done.
 func OpenFlaggedRole(cfg *config.Config, role config.Role, f CodexFlag, flagged bool) config.Role {
 	if !flagged || !role.Judge || role.AgentKind() != cmpKind(f.Kind) {
 		return role
@@ -294,6 +295,22 @@ func OpenFlaggedRole(cfg *config.Config, role config.Role, f CodexFlag, flagged 
 		return fb
 	}
 	return role
+}
+
+// OpenFallbackFor is the judge the daemon's open starts in the place of
+// role, a judge of Codex's kind, on a PR of repository full whose flag or
+// links it cannot read (openFallback): the watch's judge_fallback, when it
+// is a declared judge of another kind. Once the daemon is done, the CLI's
+// open focuses its live session when the judge it asked for has none.
+func OpenFallbackFor(cfg *config.Config, full string, role config.Role) (config.Role, bool) {
+	if cfg == nil || !role.Judge || role.AgentKind() != config.KindCodex {
+		return config.Role{}, false
+	}
+	fb, ok := cfg.JudgeFallbackFor(cfg.WatchFor(full))
+	if !ok {
+		return config.Role{}, false
+	}
+	return flagFallback(cfg, CodexFlag{Kind: config.KindCodex, Fallback: fb.Name})
 }
 
 // openRoles are the roles `magnum open` lays out and starts on a PR with

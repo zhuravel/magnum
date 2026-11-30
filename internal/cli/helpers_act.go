@@ -29,6 +29,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -106,6 +107,11 @@ type actDeps struct {
 	// none), for a fix action on a PR the factory fixes (fix_route.go);
 	// nil reads it so.
 	FactoryRunning func(ctx context.Context) (int, error)
+	// FactoryLinks reads the factory's stack links from its registry, read
+	// only (factoryread.ReadLinks, as the daemon's Deps.FactoryLinks): `magnum
+	// open` reads a PR's Codex flag as the daemon does (engine.CodexFlagNow).
+	// nil reads none: the PR's own flag record alone counts.
+	FactoryLinks func(ctx context.Context) (*factoryread.Links, error)
 
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -183,6 +189,9 @@ var actNewDeps = func(c *Context, mode actMode) (*actDeps, error) {
 		return nil, err
 	}
 	d.Store, d.Herdr, d.PaneSession, d.Run, d.Cleanup, d.close = a.Store, a.Herdr, a.PaneSession, a.Runner, a.Cleanup, a.Close
+	if layout.Valid() {
+		d.FactoryLinks = func(ctx context.Context) (*factoryread.Links, error) { return factoryread.ReadLinks(ctx, layout) }
+	}
 	d.GitHub = func(id string) actGitHub {
 		if gc := a.GitHub(id); gc != nil {
 			return gc

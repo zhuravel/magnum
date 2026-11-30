@@ -735,6 +735,13 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 // the judge starts again in its pane the way startRoles started it: fresh
 // unless the round re-reviews in the judge's conversation, at the same
 // effort (judgeEffort). nil when the round has no agent judge.
+//
+// The PR's flag is read first, now (codexFlagNow: its own, or the links'):
+// on a PR flagged for the judge's kind since the round started, or while
+// the flag or the links cannot be read, no judge of that kind starts, and
+// the round ends through the stop of stopLinkedRounds (stopRoundFlagged),
+// so the PR goes back in line for the fallback judge. A judge of another
+// kind starts again as before.
 func (e *Engine) restartJudge(job *roundJob, rs roundSetup, ws agents.Workspace) func(context.Context) error {
 	i := slices.IndexFunc(rs.toRun, func(r config.Role) bool { return r.Judge && r.IsAgent() })
 	if i < 0 {
@@ -743,6 +750,14 @@ func (e *Engine) restartJudge(job *roundJob, rs roundSetup, ws agents.Workspace)
 	judge, pr := rs.toRun[i], job.pr
 	fresh, effort := rs.kind != pipeline.KindRereview, judgeEffort(effortOf(job.kind), rs.freshJudge)
 	return func(ctx context.Context) error {
+		if f, ok := e.codexFlagNow(ctx, pr.ID); ok && judge.AgentKind() == cmpKind(f.Kind) {
+			e.stopRoundFlagged(pr.ID, f)
+			why := "the PR is flagged (" + f.Short() + ")"
+			if f.unread {
+				why = f.SkipReason()
+			}
+			return fmt.Errorf("%s runs on %s, and %s: it does not start again, and the round ends", judge.Name, f.Who(), why)
+		}
 		if s, err := e.st.LiveSessionByPRRole(ctx, pr.ID, judge.Name); err == nil {
 			err := e.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive}, store.SessionLost, nil)
 			if err != nil && !errors.Is(err, store.ErrConflict) {

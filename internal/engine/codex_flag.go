@@ -83,6 +83,13 @@ type CodexFlag struct {
 	// without the flagged kind's roles ([pipeline] judge_fallback;
 	// judge_fallback.go); "" = the PR is never reviewed again.
 	Fallback string `json:"fallback,omitempty"`
+	// LinkCause is the cause the factory's stack links found for the PR's
+	// flag (linkWhy's words), which a flag set by hand in the place of the
+	// links' keeps (requestCodexFlag): a flag that carries one ends the
+	// PR's Codex round in flight at the next tick, whoever wrote it last
+	// (stopsRounds, stopLinkedRounds). "" for none, and on the links' own
+	// flag, whose Detail is its cause.
+	LinkCause string `json:"link_cause,omitempty"`
 	// unread: the registry could not say whether the PR is flagged (the
 	// read failed). It counts as flagged, but holdFlagged leaves the PR's
 	// state alone: the next tick reads again. links says, for the read of
@@ -111,6 +118,13 @@ func UnreadableCodexFlag(why string) CodexFlag {
 
 // Who names the provider that flagged the PR: "Codex".
 func (f CodexFlag) Who() string { return agents.KindName(cmp.Or(f.Kind, config.KindCodex)) }
+
+// stopsRounds reports whether the flag ends the PR's round in flight that
+// runs a role of its kind at the next tick (stopLinkedRounds): every flag
+// but one set by hand alone, which lets the round finish (`magnum abort`
+// stops it). A hand flag that carries a cause of the links (LinkCause)
+// stops it, as the links' flag it took the place of did.
+func (f CodexFlag) stopsRounds() bool { return f.By != cliFlagBy || f.LinkCause != "" }
 
 // Short is the flag in one cell: "Codex flagged · never reviewed again",
 // or "Codex flagged · judge claude-judge" for a PR that goes on with a
@@ -487,7 +501,8 @@ const ClearStandsWords = "a flag of a PR, or a mark of a task, the factory's sta
 // them) or whose task marked never for Codex published the PR (no role or
 // run, the published head), or clears its flag (clear: the CLI asked y/N
 // naming the account risk). A flagged PR waiting for a round leaves the line (holdFlagged); a
-// round in flight finishes, and the answer says how to stop it. A cleared
+// round in flight finishes on a flag set by hand alone, and the answer says how to stop it,
+// or ends at the next tick (inFlightWords). A cleared
 // PR is judged by its watch again (a PR the flag held becomes reviewed or
 // waits in line, as after any filter change).
 func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (string, error) {
@@ -546,12 +561,19 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 	kind := cmp.Or(p.Kind, config.KindCodex)
 	f := CodexFlag{Kind: kind, Role: p.Role, Run: p.Run, Head: cmp.Or(p.Head, pr.HeadSHA), Detail: reason, At: now.UTC(), By: by,
 		Fallback: e.refusalFallback(e.cfg.WatchFor(repo.FullName()), kind)}
-	prev, had := e.codexFlag(ctx, pr.ID)
+	// Read now (the links too, and a flag they give written at once): a
+	// tick's answer from before the links flagged the PR would hide theirs.
+	prev, had := e.codexFlagNow(ctx, pr.ID)
 	// A flag set by hand takes the place of one the factory's stack links
 	// set (codex_links.go): a PR linked to this one passes over a link's
 	// flag on it (linkWhy), never over the PR's own, so the hand flag
-	// reaches those PRs, even after a clear of theirs.
+	// reaches those PRs, even after a clear of theirs. It keeps the links'
+	// cause (LinkCause), so their stop of the PR's round in flight stands:
+	// a hand step never weakens a Codex stop.
 	over := had && !prev.unread && prev.By == linkFlagBy && by == cliFlagBy
+	if over {
+		f.LinkCause = prev.Detail
+	}
 	if had && !prev.unread && !over {
 		// The first flag stands: this request changes nothing, and says so
 		// (the factory's request for a PR its links flagged already).
@@ -579,27 +601,31 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 	if _, ok := e.fallbackRole(f); ok {
 		res := "flagged " + label + ": magnum reviews it without " + f.Who() + " from now on, with " + f.Fallback + " as judge (`magnum codex-flag clear " + label + "` lifts it)"
 		if e.roundActive(pr.ID) || slices.Contains(store.InFlightStates, pr.State) {
-			res += "; " + inFlightWords(by, f.Who(), label)
+			res += "; " + inFlightWords(f, label)
 		}
 		return res, nil
 	}
 	res := "flagged " + label + ": magnum never reviews it again, not even `magnum review` (`magnum codex-flag clear " + label + "` lifts it)"
 	switch {
 	case e.roundActive(pr.ID) || slices.Contains(store.InFlightStates, pr.State):
-		res += "; " + inFlightWords(by, f.Who(), label)
+		res += "; " + inFlightWords(f, label)
 	case e.holdFlagged(ctx, pr, f):
 		res += "; its waiting round was taken back"
 	}
 	return res, nil
 }
 
-// inFlightWords say what a flag set by by does to the PR's round in flight
-// (label names the PR): one set by hand lets it finish, and `magnum abort`
-// stops it; any other ends it at the next tick when it runs a role of the
-// flagged kind (who: "Codex"), as a link's does (stopLinkedRounds).
-func inFlightWords(by, who, label string) string {
-	if by == cliFlagBy {
+// inFlightWords say what flag f does to the PR's round in flight (label
+// names the PR): one set by hand alone lets it finish, and `magnum abort`
+// stops it; any other, and a hand flag that keeps the links' cause, ends it
+// at the next tick when it runs a role of the flagged kind, as a link's
+// does (stopsRounds, stopLinkedRounds).
+func inFlightWords(f CodexFlag, label string) string {
+	switch {
+	case !f.stopsRounds():
 		return "the round in flight finishes, `magnum abort " + label + "` stops it now"
+	case f.By == cliFlagBy:
+		return "the round in flight ends at the next tick if it runs a " + f.Who() + " role, as the factory's stack links flag the PR too"
 	}
-	return "the round in flight ends at the next tick if it runs a " + who + " role"
+	return "the round in flight ends at the next tick if it runs a " + f.Who() + " role"
 }

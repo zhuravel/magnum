@@ -1107,6 +1107,38 @@ func TestPRStatesOfAPRTheFactoryFixesSayMagnumsOpenRestoresNothing(t *testing.T)
 	}
 }
 
+// The screen's o asks y/N on a Codex-flagged PR as magnum's open does
+// (engine.OpenRoles): codex-judge live and claude-judge, the flag's
+// fallback, parked. Without the flag the open focuses the live judge; with
+// it the open restores claude-judge in the judge's place, so o asks.
+func TestPRStatesOfAFlaggedPRSayMagnumsOpenRestoresTheFallbackJudge(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	pr := magnumPR(t, st, 7, strings.Repeat("ab", 20), nil)
+	for role, state := range map[string]string{store.RoleJudge: store.SessionLive, "claude-judge": store.SessionParked} {
+		if _, err := st.CreateSession(ctx, store.Session{PRID: pr.ID, Role: role, State: state, AgentName: new("mg-" + role)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := PRRef{"example/shop", 7}
+	restores := func() bool {
+		t.Helper()
+		views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, []PRRef{ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return views[ref].OpenRestores
+	}
+	if restores() {
+		t.Fatal("an unflagged PR whose judge is live restores: its open focuses the pane")
+	}
+	setKV(t, st, store.KVPRCodexFlag(pr.ID), engine.CodexFlag{Kind: config.KindCodex, Role: store.RoleJudge, Run: "r-1", At: time.Now(),
+		By: "round 1", Fallback: "claude-judge"})
+	if !restores() {
+		t.Fatal("a flagged PR whose fallback judge is parked: the open restores claude-judge, so o asks")
+	}
+}
+
 // roundRun records a run of magnum's on pr in round with role at at on
 // head; a reviewID above zero makes it the run that posted that review,
 // verified 2 minutes after it was created.

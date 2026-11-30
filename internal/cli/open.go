@@ -130,7 +130,7 @@ func openMain(ctx context.Context, c *Context, d *actDeps, ref string, o openOpt
 	if err != nil {
 		return cmdFail(c, "open", err)
 	}
-	flag := openFlagOf(ctx, d.Store, t.PR.ID)
+	flag := d.openFlagNow(ctx, t.PR.ID)
 	if !named {
 		// The judge's session gone (lost or closed) and another role's
 		// parked: that conversation restores the PR, as --role would (none
@@ -159,7 +159,7 @@ func openMain(ctx context.Context, c *Context, d *actDeps, ref string, o openOpt
 	}
 	focused := false
 	if errors.Is(err, store.ErrNotFound) {
-		sess, err = openRestore(ctx, c, d, t, asked, role, label, o)
+		sess, err = openRestore(ctx, c, d, t, asked, role, label, flag, o)
 		if err == nil {
 			res.Role = sess.Role // the role the daemon opened: the fallback judge, when the flag came with the restore
 		}
@@ -240,9 +240,25 @@ func openRoleOf(ctx context.Context, st *store.Store, cfg *config.Config, prID i
 	return opened
 }
 
-// openFlagOf is the PR's Codex flag record (codexFlagOf), nil for none.
+// openFlagOf is the PR's Codex flag record (codexFlagOf), nil for none:
+// the screens' y/N for o reads it.
 func openFlagOf(ctx context.Context, st *store.Store, prID int64) *engine.CodexFlag {
 	f, ok := codexFlagOf(ctx, st, prID)
+	if !ok {
+		return nil
+	}
+	return &f
+}
+
+// openFlagNow is the PR's Codex flag as the daemon's open reads it
+// (engine.CodexFlagNow: its own record, else the factory's stack links,
+// read now; a read that fails counts), nil for none: `magnum open` resolves
+// its roles and hints by it.
+func (d *actDeps) openFlagNow(ctx context.Context, prID int64) *engine.CodexFlag {
+	if d.Store == nil || prID == 0 {
+		return nil
+	}
+	f, ok := engine.CodexFlagNow(ctx, d.Store, d.Cfg, d.FactoryLinks, prID)
 	if !ok {
 		return nil
 	}
@@ -297,17 +313,23 @@ func openHoldEnd(ctx context.Context, st *store.Store, d config.Daemon, h engine
 // errOpenDeclined); anything else gets the exact next step. asked is the
 // role the request names: role itself, or on a Codex-flagged PR the judge
 // whose place the fallback judge (role) takes, whose sessions restore the
-// PR while role has none of its own. Once the daemon answers, the PR's flag
-// is read again (it may have written a link's), and the wait is for the
-// role it opened. No hint to resume a session of the flagged kind by hand
-// is printed (openHintOf), nor after the daemon's refusal of that kind
+// PR while role has none of its own. flag is the PR's flag as openMain read
+// it, as the daemon reads it (openFlagNow: its own, or the links', read
+// now; nil for none). Once the daemon
+// answers, the flag is read again (it may have written a link's), and the
+// wait is for the role it opened; for a Codex judge asked for, a live
+// session of the watch's fallback judge ends the wait too, as the daemon
+// starts it when it cannot read the flag or the links
+// (engine.OpenFallbackFor). No hint to resume a session of the flagged kind
+// by hand is printed (openHintOf), with no daemon either and while the flag
+// cannot be read, nor after the daemon's refusal of that kind
 // (engine.OpenFlagWords).
-func openRestore(ctx context.Context, c *Context, d *actDeps, t actTarget, asked, role, label string, o openOpts) (store.Session, error) {
+func openRestore(ctx context.Context, c *Context, d *actDeps, t actTarget, asked, role, label string, flag *engine.CodexFlag,
+	o openOpts) (store.Session, error) {
 	all, err := d.Store.SessionsByPR(ctx, t.PR.ID)
 	if err != nil {
 		return store.Session{}, err
 	}
-	flag := openFlagOf(ctx, d.Store, t.PR.ID)
 	parked, latest, starting := engine.OpenSessions(all, role)
 	if parked == nil && !starting && asked != role {
 		// The fallback judge has no session of its own yet: the judge's
@@ -356,6 +378,17 @@ func openRestore(ctx context.Context, c *Context, d *actDeps, t actTarget, asked
 		fmt.Fprintf(c.Stderr, "waiting for the %s session of %s to start…\n", actRoleName(role), label)
 	}
 	deadline := d.now().Add(o.timeout)
+	// The judge the daemon starts in the place of a Codex judge asked for
+	// on a PR whose flag or links it could not read (engine.OpenFallbackFor):
+	// once it is done, that judge's live session is the one to focus when
+	// the role waited for has none.
+	var fallback string
+	if spec, err := actRoleFor(d.Cfg, t.full(), asked); err == nil {
+		if fb, ok := engine.OpenFallbackFor(d.Cfg, t.full(), spec); ok {
+			fallback = fb.Name
+		}
+	}
+	done := false
 	for {
 		sess, err := d.Store.LiveSessionByPRRole(ctx, t.PR.ID, role)
 		if err == nil && (store.Deref(sess.HerdrPaneID) != "" || store.Deref(sess.AgentName) != "") {
@@ -364,7 +397,13 @@ func openRestore(ctx context.Context, c *Context, d *actDeps, t actTarget, asked
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return store.Session{}, err
 		}
-		if reqID != 0 {
+		if done && fallback != "" && fallback != role {
+			fs, err := d.Store.LiveSessionByPRRole(ctx, t.PR.ID, fallback)
+			if err == nil && (store.Deref(fs.HerdrPaneID) != "" || store.Deref(fs.AgentName) != "") {
+				return fs, nil
+			}
+		}
+		if reqID != 0 && !done {
 			req, err := d.Store.RequestByID(ctx, reqID)
 			if err != nil {
 				return store.Session{}, err
@@ -383,9 +422,11 @@ func openRestore(ctx context.Context, c *Context, d *actDeps, t actTarget, asked
 				// The daemon read the PR's flag at the open and may have
 				// written it (a link's): the role it opened is the one to
 				// wait for.
+				done = true
 				if spec, err := actRoleFor(d.Cfg, t.full(), asked); err == nil {
-					role = openedRole(d.Cfg, spec, openFlagOf(ctx, d.Store, t.PR.ID)).Name
+					role = openedRole(d.Cfg, spec, d.openFlagNow(ctx, t.PR.ID)).Name
 				}
+				continue // the role's session, or the fallback's, may be up already
 			}
 		}
 		if o.timeout > 0 && !d.now().Before(deadline) {

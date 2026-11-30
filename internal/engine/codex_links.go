@@ -32,13 +32,22 @@ package engine
 // and one after it flags the PR again. A round in flight that runs a role
 // of the flag's kind when the PR is flagged so ends at the next tick
 // (stopLinkedRounds), posts nothing, and goes back in line for the
-// fallback judge, as a refused round does.
+// fallback judge, as a refused round does. A hand step never weakens that
+// stop: a flag set by hand in the links' place keeps their cause
+// (CodexFlag.LinkCause) and stops the round the same way, a flag set by
+// hand alone stops it once the links flag the PR, and a judge the round
+// starts again mid-round reads the flag first (now: restartJudge), ending
+// the round the same way on a flagged PR or while the flag or the links
+// cannot be read. `magnum codex-flag set` reads the flag now too, and the
+// CLI's `magnum open` reads it as the daemon does (CodexFlagNow), writing
+// nothing.
 
 import (
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -166,37 +175,92 @@ func (e *Engine) linkedFlag(ctx context.Context, prID int64, now bool) (CodexFla
 // serve the rest of the tick (no flag, or an unread one: a written flag is
 // read from the registry).
 func (e *Engine) readLinkedFlag(ctx context.Context, prID int64, now bool) (f CodexFlag, flagged, keep bool) {
+	r := e.linkCause(ctx, prID, now)
+	switch {
+	case r.unread.unread:
+		return r.unread, true, r.keep
+	case r.why == "":
+		return CodexFlag{}, false, r.keep
+	}
+	f, ok := e.writeLinkFlag(ctx, r.pr, r.repo, r.why)
+	return f, ok, false
+}
+
+// linkRead is what the factory's stack links say of a PR (linkCause): why
+// they flag it since its last clear (linkWhy's words, "" for none), or,
+// while they cannot be read, the flag that says what (unread.unread,
+// linksUnread's); keep reports whether the answer may serve the rest of
+// the tick.
+type linkRead struct {
+	pr     store.PR
+	repo   store.Repo
+	why    string
+	unread CodexFlag
+	keep   bool
+}
+
+// linkCause reads what the links say of PR prID, from the tick's read of
+// the factory's registry or, with now, one made now. It writes nothing:
+// readLinkedFlag writes the flag a cause gives, and stopLinkedRounds and
+// CodexFlagNow read the cause alone.
+func (e *Engine) linkCause(ctx context.Context, prID int64, now bool) linkRead {
+	if e.d.FactoryLinks == nil {
+		return linkRead{keep: true}
+	}
 	pr, err := e.st.PRByID(ctx, prID)
 	if errors.Is(err, store.ErrNotFound) {
-		return CodexFlag{}, false, true
+		return linkRead{keep: true}
 	}
 	if err != nil {
-		return linksUnread("magnum's registry: " + clipErr(err)), true, false
+		return linkRead{unread: linksUnread("magnum's registry: " + clipErr(err))}
 	}
 	repo, err := e.st.RepoByID(ctx, pr.RepoID)
 	if err != nil {
-		return linksUnread("magnum's registry: " + clipErr(err)), true, false
+		return linkRead{unread: linksUnread("magnum's registry: " + clipErr(err))}
 	}
 	l, has, unread := e.linksFor(ctx, pr, repo, now)
 	switch {
 	case unread != "":
-		return linksUnread(unread), true, true
+		return linkRead{unread: linksUnread(unread), keep: true}
 	case !has:
-		return CodexFlag{}, false, true
+		return linkRead{keep: true}
 	}
 	cleared, err := e.flagClearedAt(ctx, prID)
 	if err != nil {
-		return linksUnread("magnum's registry: " + clipErr(err)), true, false
+		return linkRead{unread: linksUnread("magnum's registry: " + clipErr(err))}
 	}
 	why, unread := e.linkWhy(ctx, l, cleared)
-	switch {
-	case unread != "":
-		return linksUnread(unread), true, false
-	case why == "":
-		return CodexFlag{}, false, true
+	if unread != "" {
+		return linkRead{unread: linksUnread(unread)}
 	}
-	f, ok := e.writeLinkFlag(ctx, pr, repo, why)
-	return f, ok, false
+	return linkRead{pr: pr, repo: repo, why: why, keep: why == ""}
+}
+
+// CodexFlagNow is the Codex flag of PR prID as the daemon reads it where a
+// Codex role starts (codexFlagNow): its own record in st, else the one the
+// factory's stack links give it (links reads them, as Deps.FactoryLinks
+// does; nil reads none), read now. It writes nothing: the flag the links
+// give is the one the daemon writes at its next read. A read that fails
+// counts as a flag, as the daemon's does. The CLI's `magnum open` reads a
+// PR's flag through it.
+func CodexFlagNow(ctx context.Context, st *store.Store, cfg *config.Config, links func(context.Context) (*factoryread.Links, error),
+	prID int64) (CodexFlag, bool) {
+	e := &Engine{cfg: cfg, st: st, log: slog.New(slog.DiscardHandler)}
+	e.d.Now = time.Now
+	if cfg != nil {
+		e.d.FactoryLinks = links
+	}
+	if f, ok := e.codexOwnFlag(ctx, prID); ok {
+		return f, true
+	}
+	r := e.linkCause(ctx, prID, true)
+	switch {
+	case r.unread.unread:
+		return r.unread, true
+	case r.why == "":
+		return CodexFlag{}, false
+	}
+	return e.linkFlag(r.repo, r.pr, r.why), true
 }
 
 // linksFor are the links of pr, of repo, from the factory's registry read
@@ -326,9 +390,7 @@ func (e *Engine) writeLinkFlag(ctx context.Context, pr store.PR, repo store.Repo
 	if prev, ok := e.codexOwnFlag(ctx, pr.ID); ok {
 		return prev, true
 	}
-	w := e.cfg.WatchFor(repo.FullName())
-	f := CodexFlag{Kind: config.KindCodex, Head: pr.HeadSHA, Detail: why, At: e.now().UTC(), By: linkFlagBy,
-		Fallback: e.refusalFallback(w, config.KindCodex)}
+	f := e.linkFlag(repo, pr, why)
 	if err := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f); err != nil {
 		e.keepUnwritten(pr.ID, f)
 		e.log.Warn("flag a PR through the factory's stack links: the write failed; the flag holds the PR and is written again every tick",
@@ -344,6 +406,14 @@ func (e *Engine) writeLinkFlag(ctx context.Context, pr store.PR, repo store.Repo
 	e.event(ctx, "warn", prSubject(repo, pr.Number), "pr.codex_flagged", msg, map[string]any{"by": f.By, "kind": f.Kind, "head": f.Head,
 		"fallback": f.Fallback})
 	return f, true
+}
+
+// linkFlag is the flag the links give pr, of repo, for why: Codex's kind,
+// the watch's fallback, the PR's head, the words naming the linked PR or
+// task.
+func (e *Engine) linkFlag(repo store.Repo, pr store.PR, why string) CodexFlag {
+	return CodexFlag{Kind: config.KindCodex, Head: pr.HeadSHA, Detail: why, At: e.now().UTC(), By: linkFlagBy,
+		Fallback: e.refusalFallback(e.cfg.WatchFor(repo.FullName()), config.KindCodex)}
 }
 
 // linksUnread is the flag of a PR whose links cannot be read (words: what
@@ -384,10 +454,13 @@ func (e *Engine) flagClearedAt(ctx context.Context, prID int64) (time.Time, erro
 
 // stopLinkedRounds ends, at the tick, each review round in flight that runs
 // a role of the kind its PR's flag now names, set by a link or the
-// factory's request (never by hand: such a round finishes, and `magnum
-// abort` stops it): the round's cancel, as the PR's close on GitHub stops
-// one (stopClosedRound), and afterRound then serves it (stopFlagged). A
-// round with no role of that kind goes on.
+// factory's request, or by hand in the links' place (stopsRounds): the
+// round's cancel, as the PR's close on GitHub stops one (stopClosedRound),
+// and afterRound then serves it (stopFlagged). A round with no role of that
+// kind goes on, and so does one whose PR's flag was set by hand alone
+// (`magnum abort` stops it), unless the links flag the PR now: a cause they
+// found after the hand flag, or while they could not be read, stops it as
+// it would have with no hand flag (a hand step never weakens a Codex stop).
 func (e *Engine) stopLinkedRounds(ctx context.Context) {
 	e.mu.Lock()
 	type running struct {
@@ -404,24 +477,43 @@ func (e *Engine) stopLinkedRounds(ctx context.Context) {
 	slices.SortFunc(rounds, func(a, b running) int { return cmp.Compare(a.id, b.id) })
 	for _, r := range rounds {
 		f, ok := e.codexFlag(ctx, r.id)
-		if !ok || f.unread || f.By == cliFlagBy || !slices.Contains(r.kinds, cmpKind(f.Kind)) {
+		if !ok || f.unread || !slices.Contains(r.kinds, cmpKind(f.Kind)) {
 			continue
 		}
-		e.mu.Lock()
-		h := e.rounds[r.id]
-		var cancel context.CancelFunc
-		// Asked again under the lock: a round whose pipeline returned while
-		// the flag was read (roundReturned: its kinds gone) is past its post.
-		if h != nil && !h.stop.ended && !h.stop.stopping && h.stop.flagged == nil && !h.returned && len(h.kinds) > 0 {
-			h.stop.flagged = &f
-			cancel = h.cancel
+		if !f.stopsRounds() {
+			why := e.linkCause(ctx, r.id, false).why
+			if why == "" {
+				continue
+			}
+			f.LinkCause = why
 		}
-		e.mu.Unlock()
-		if cancel != nil {
+		if e.stopRoundFlagged(r.id, f) {
 			e.log.Info("a round in flight runs a role of its PR's flagged kind: it ends now", "pr", r.id, "by", f.By)
-			cancel()
 		}
 	}
+}
+
+// stopRoundFlagged ends the PR's review round in flight for its flag f
+// (stopLinkedRounds, restartJudge): the round's cancel, and afterRound then
+// serves it (stopFlagged). It reports whether it did: a round already
+// stopping, ended, or past its pipeline is left (asked under the lock: a
+// round whose pipeline returned while the flag was read, roundReturned,
+// its kinds gone, is past its post).
+func (e *Engine) stopRoundFlagged(prID int64, f CodexFlag) bool {
+	e.mu.Lock()
+	h := e.rounds[prID]
+	var cancel context.CancelFunc
+	if h != nil && !h.open && !h.fix && !h.whiteboard && !h.stop.ended && !h.stop.stopping && h.stop.flagged == nil && !h.returned &&
+		len(h.kinds) > 0 {
+		h.stop.flagged = &f
+		cancel = h.cancel
+	}
+	e.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
 
 // cmpKind is a flag's kind ("" is Codex's).
@@ -474,7 +566,11 @@ func (e *Engine) stopFlagged(ctx context.Context, prID int64, f CodexFlag) {
 	w := e.cfg.WatchFor(repo.FullName())
 	subject, label := prSubject(repo, pr.Number), fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	round := e.activeRound(ctx, pr.ID) // read before the runs are abandoned
-	why := fmt.Sprintf("its round ran %s while the PR was flagged (%s: %s)", f.Who(), f.By, textx.Clip(f.Detail, 200))
+	cause := f.Detail
+	if f.LinkCause != "" {
+		cause = "through " + linkFlagBy + ": " + f.LinkCause
+	}
+	why := fmt.Sprintf("its round ran %s while the PR was flagged (%s: %s)", f.Who(), cmp.Or(f.By, "unread"), textx.Clip(cause, 200))
 	var done []string
 	if n := e.interruptPR(ctx, pr, w); n > 0 {
 		done = append(done, fmt.Sprintf("%d %s interrupted", n, textx.Plural(n, "agent", "agents")))
@@ -494,7 +590,7 @@ func (e *Engine) stopFlagged(ctx context.Context, prID int64, f CodexFlag) {
 	if note := e.endFixLoop(ctx, repo, pr, by); note != "" {
 		done = append(done, note) // the loop whose re-review this was
 	}
-	_, fallback := e.fallbackRole(f)
+	_, fallback := e.openFallback(w, f) // a flag that cannot be read: the watch's (restartJudge)
 	to := store.PRIneligible
 	switch {
 	case postMerge(pr):
