@@ -219,11 +219,13 @@ type ReviewSummary struct {
 	Missing   []string     `json:"missing,omitempty"`
 	// Accepted are the findings the writer declined in the loop whose
 	// decline you accepted at the head its last round reviewed (`magnum
-	// factory retry --accept-declined`, review-accepted.json), each with the
-	// risk the writer named ("" for none): neither among the leftovers nor
-	// the declined ones, the ready card and the PR body name them as
-	// declined by the writer, accepted by you, and the card's w never sends
-	// them (withAccepted).
+	// factory retry --accept-declined`, review-accepted.json), with the
+	// findings of its stop's round at their place you accepted with them,
+	// one a place (its file and line window): the newest finding there,
+	// with the newest risk the writer named there ("" for none). Neither
+	// among the leftovers nor the declined ones, the ready card and the PR
+	// body name them as declined by the writer, accepted by you, and the
+	// card's w never sends them (withAccepted).
 	Accepted []ReviewItem `json:"accepted,omitempty"`
 	// SecondJudge and SecondRound are the judge and the round of the loop's
 	// second opinion (review-second.json), "" and 0 for a loop without one.

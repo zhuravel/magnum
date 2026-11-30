@@ -540,17 +540,23 @@ func (e *Engine) letGo(ctx context.Context, p LetGoPayload) (string, error) {
 // declines the run did not walk again, or the states it could not reach;
 // it is refused when QA left you none of them. With p.AcceptDeclined it
 // accepts the findings the writer declined in the loop its local review's
-// stop at the round limit or by your end ended (acceptDeclined), and that
-// stop decides again with no round: a safe one lets the task go on, and its
-// stage passes to the ready card; any other keeps the task with you, your
-// accept recorded and kept, and the answer names what still keeps it. Both
-// accepts in one retry are refused. Your retry's record (an
+// stop at the round limit or by your end ended, and the findings of that
+// stop's round at their place (acceptDeclined), and that stop decides again
+// with no round: a safe one lets the task go on, and its stage passes to
+// the ready card; any other keeps the task with you, your accept recorded
+// and kept, and the answer names what still keeps it. Both accepts in one
+// retry are refused, and so is p.AcceptDeclined with p.Staging. Your
+// retry's record (an
 // input) is what gives a writer at its cap of fix turns more of them
 // (fixBudgetOf) and starts the runtime's ladders over: a record that fails
 // to write still lets the task go on, and the answer says so
 // (retryUnrecorded).
 func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) {
-	if p.Staging != "" { // staging_qa.go: your word on a published task's staging QA
+	switch {
+	case p.Staging != "" && p.AcceptDeclined:
+		return "", errors.New("--accept-declined accepts the writer's declines at the local review's stop: it takes no --staging, " +
+			"which is your word on a published task's staging QA")
+	case p.Staging != "": // staging_qa.go: your word on a published task's staging QA
 		return e.stagingQAAction(ctx, p)
 	}
 	switch {

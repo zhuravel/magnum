@@ -7,17 +7,21 @@ package factory
 // more. `magnum factory retry <task> --accept-declined` (the task card's A)
 // accepts every finding the writer declined in the loop that a stop at the
 // round limit, or by your end at a round's end, ended, at the head that
-// stop's round reviewed: review-accepted.json records them, unsafeWhy
+// stop's round reviewed, and with them each finding of the stop's round at
+// the place of one of them (its path and line window: placeOf), which is the
+// complaint the writer declined under the title that round gave it.
+// review-accepted.json keeps every accept, each at its head; unsafeWhy
 // passes over a decline whose fingerprint you accepted at the head the
 // loop's last round reviewed, and the stop decides again at once, with no
 // round: with nothing else unsafe (no P0 or P1, a verdict that does not
 // block, no product question open) it is a safe stop and the stage passes
-// to the ready card, which, like the PR body's Known list, names each as
-// declined by the writer, accepted by you, with the writer's risk, and
-// whose w never sends it; any other reason still keeps the task with you,
-// its line naming it, and the accept stays at that head. A decline at
-// another head, or one you did not accept, stops as before. answers.md
-// names what you accepted, as data the later rounds' agents read.
+// to the ready card, which, like the PR body's Known list, names each place
+// once as declined by the writer, accepted by you, with the writer's newest
+// risk there, and whose w never sends it; any other reason still keeps the
+// task with you, its line naming it, and the accept stays at that head. A
+// decline at another head, one you did not accept, or a finding of the
+// stop's round at another place, stops or stays open as before. answers.md
+// names every accept, as data the later rounds' agents read.
 
 import (
 	"cmp"
@@ -39,56 +43,80 @@ import (
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-// reviewAcceptedFile is review-accepted.json in the task's directory: the
-// findings the writer declined in the local review that you accepted, at
-// the head a stop's round reviewed.
+// reviewAcceptedFile is review-accepted.json in the task's directory: every
+// accept of yours of the writer's declines in the local review, oldest
+// first, each at the head the round of its stop reviewed.
 const reviewAcceptedFile = "review-accepted.json"
 
 // acceptedWords start the ready card's and the PR body's line of a finding
 // whose decline you accepted (knownLines).
 const acceptedWords = "declined by the writer, accepted by you"
 
-// reviewAccepted is review-accepted.json: at Head (the head the round of
-// the stop you accepted them at reviewed), the declines you accepted, when
-// you last accepted and where (By: the retry's surface, cli, screen or
-// liaison). An accept at another head replaces it: an accept holds at its
-// head alone.
-type reviewAccepted struct {
+// reviewAccept is one accept of review-accepted.json: at Head (the head the
+// round of the stop you accepted at reviewed), the findings you accepted,
+// when you last accepted there and where (By: the retry's surface, cli,
+// screen or liaison). An accept holds at its head alone; one at another
+// head is another entry, and every one stays (answers.md names them all).
+type reviewAccept struct {
 	Head     string            `json:"head"`
-	Findings []acceptedDecline `json:"findings"`
+	Findings []acceptedFinding `json:"findings"`
 	At       time.Time         `json:"at"`
 	By       string            `json:"by,omitempty"`
 }
 
-// acceptedDecline is a finding whose decline you accepted: the round whose
-// review-<n>.json handed it to the writer (Round, the cycle's number), its
-// id there, its fingerprint, title, path and line.
-type acceptedDecline struct {
-	Round       int    `json:"round"`
-	ID          string `json:"id"`
-	Fingerprint string `json:"fingerprint"`
-	Title       string `json:"title"`
-	Path        string `json:"path,omitempty"`
-	Line        int    `json:"line,omitempty"`
+// acceptedFinding is a finding you accepted: one the writer declined (the
+// round whose review-<n>.json handed it to the writer, Round, the cycle's
+// number, and its id there), or one of the stop's round at the place of
+// such a decline (Repeats names that decline: its round and id), with its
+// fingerprint, title, path and line.
+type acceptedFinding struct {
+	Round       int         `json:"round"`
+	ID          string      `json:"id"`
+	Fingerprint string      `json:"fingerprint"`
+	Title       string      `json:"title"`
+	Path        string      `json:"path,omitempty"`
+	Line        int         `json:"line,omitempty"`
+	Repeats     *findingRef `json:"repeats,omitempty"`
 }
 
-// readReviewAccepted reads review-accepted.json in dir; ok is false when
+// findingRef names a finding by its round (the cycle's number of its
+// review-<n>.json) and its id there.
+type findingRef struct {
+	Round int    `json:"round"`
+	ID    string `json:"id"`
+}
+
+// String is ref in words: "F1 of review-7.json".
+func (ref findingRef) String() string { return ref.ID + " of " + reviewFile(ref.Round) }
+
+// readReviewAccepts reads review-accepted.json in dir; ok is false when
 // there is none, or it does not parse.
-func readReviewAccepted(dir string) (reviewAccepted, bool) {
-	var acc reviewAccepted
+func readReviewAccepts(dir string) ([]reviewAccept, bool) {
+	var accs []reviewAccept
 	b, err := os.ReadFile(filepath.Join(dir, reviewAcceptedFile))
-	return acc, err == nil && json.Unmarshal(b, &acc) == nil
+	return accs, err == nil && json.Unmarshal(b, &accs) == nil
 }
 
-// acceptedFingerprints are the fingerprints of the findings you accepted
-// the writer's decline of at the head the last round of loop reviewed
-// (review-accepted.json in dir); nil for none.
+// acceptAt is your accept at head in dir (review-accepted.json); ok is
+// false for none.
+func acceptAt(dir, head string) (reviewAccept, bool) {
+	accs, _ := readReviewAccepts(dir)
+	i := slices.IndexFunc(accs, func(a reviewAccept) bool { return head != "" && a.Head == head })
+	if i < 0 {
+		return reviewAccept{}, false
+	}
+	return accs[i], true
+}
+
+// acceptedFingerprints are the fingerprints of the findings you accepted at
+// the head the last round of loop reviewed (review-accepted.json in dir);
+// nil for none.
 func acceptedFingerprints(dir string, loop []registry.Cycle) map[string]bool {
 	if len(loop) == 0 {
 		return nil
 	}
-	acc, ok := readReviewAccepted(dir)
-	if !ok || acc.Head == "" || acc.Head != loop[len(loop)-1].HeadBefore {
+	acc, ok := acceptAt(dir, loop[len(loop)-1].HeadBefore)
+	if !ok {
 		return nil
 	}
 	out := map[string]bool{}
@@ -117,6 +145,16 @@ func notAccepted(dir string, n int, ids, accepted map[string]bool) map[string]bo
 	return out
 }
 
+// placeOf is where finding i is, as its fingerprint has it: its path and
+// its line rounded down to the fingerprint's window ("app/credit.rb:40");
+// "" for a finding with no path, which has no place to share.
+func placeOf(i ReviewItem) string {
+	if i.Path == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s:%d", i.Path, i.Line/fingerprintWindow*fingerprintWindow)
+}
+
 // loopDecline is a finding the writer declined in a loop: the round whose
 // review-<n>.json handed it on, and the finding as that file has it, with
 // the risk the writer named (Risk, "" for none).
@@ -124,6 +162,9 @@ type loopDecline struct {
 	Round int
 	Item  ReviewItem
 }
+
+// ref is d's finding by its round and id.
+func (d loopDecline) ref() findingRef { return findingRef{Round: d.Round, ID: d.Item.ID} }
 
 // loopDeclines are the findings the writer declined in loop (its replies in
 // dir), in the loop's order and by id within a round; why says what could
@@ -162,69 +203,142 @@ func loopDeclines(dir string, loop []registry.Cycle) (out []loopDecline, why str
 	return out, ""
 }
 
-// withAccepted is sum, the end of loop (in task directory dir), with the
-// findings the writer declined in it that you accepted at the head its last
-// round reviewed (acceptedFingerprints) as its Accepted, each with the risk
-// the writer named, and taken out of its leftovers and its declined ones:
-// the ready card and the PR body name them once, as declined by the
-// writer, accepted by you.
+// stopRepeat is a finding of a stop's round (Round, its cycle's number) at
+// the place of a decline of its loop: the finding as the stop listed it,
+// and the newest decline at that place, which it repeats.
+type stopRepeat struct {
+	Round   int
+	Item    ReviewItem
+	Repeats loopDecline
+}
+
+// stopRepeats are the findings of the stop's round n (findings, as the stop
+// listed them: neither a product question nor one of the declines by its
+// fingerprint) whose place (placeOf) is the place of a decline of ds, each
+// with the newest decline there; a finding at no decline's place is none of
+// them, whatever its file.
+func stopRepeats(n int, findings []ReviewItem, ds []loopDecline) []stopRepeat {
+	declined := map[string]bool{}
+	newest := map[string]loopDecline{}
+	for _, d := range ds {
+		declined[d.Item.Fingerprint] = true
+		if p := placeOf(d.Item); p != "" {
+			newest[p] = d
+		}
+	}
+	var out []stopRepeat
+	for _, f := range findings {
+		d, ok := newest[placeOf(f)]
+		if !ok || f.Question || placeOf(f) == "" || declined[f.Fingerprint] {
+			continue
+		}
+		out = append(out, stopRepeat{Round: n, Item: f, Repeats: d})
+	}
+	return out
+}
+
+// withAccepted is sum, the end of loop (in task directory dir), with what
+// you accepted at the head its last round reviewed (acceptAt) as its
+// Accepted: the findings the writer declined in it, each with the risk the
+// writer named, and the findings of its stop's round at their place, one
+// line a place (foldPlaces); every one of them taken out of its leftovers
+// and its declined ones: the ready card and the PR body name them once, as
+// declined by the writer, accepted by you.
 func withAccepted(dir string, loop []registry.Cycle, sum ReviewSummary) ReviewSummary {
-	acc := acceptedFingerprints(dir, loop)
-	if len(acc) == 0 {
+	if len(loop) == 0 {
+		return sum
+	}
+	acc, ok := acceptAt(dir, loop[len(loop)-1].HeadBefore)
+	if !ok || len(acc.Findings) == 0 {
 		return sum
 	}
 	ds, why := loopDeclines(dir, loop)
 	if why != "" {
 		return sum
 	}
-	byFP := map[string]int{}
-	for _, d := range ds {
-		fp := d.Item.Fingerprint
-		if !acc[fp] {
-			continue
+	fps := map[string]bool{}
+	for _, f := range acc.Findings {
+		if f.Fingerprint != "" {
+			fps[f.Fingerprint] = true
 		}
-		if i, ok := byFP[fp]; ok { // declined again in a later round: its newest risk, when it named one
-			sum.Accepted[i].Risk = cmp.Or(d.Item.Risk, sum.Accepted[i].Risk)
-			continue
-		}
-		byFP[fp] = len(sum.Accepted)
-		sum.Accepted = append(sum.Accepted, d.Item)
 	}
-	if len(sum.Accepted) == 0 {
+	var items []ReviewItem // the loop's order: the declines, then the stop's round
+	for _, d := range ds {
+		if fps[d.Item.Fingerprint] {
+			items = append(items, d.Item)
+		}
+	}
+	for _, f := range acc.Findings {
+		if f.Repeats == nil {
+			continue
+		}
+		item := ReviewItem{ID: f.ID, Fingerprint: f.Fingerprint, Title: f.Title, Path: f.Path, Line: f.Line}
+		if i := slices.IndexFunc(sum.Leftovers, func(l ReviewItem) bool { return l.Fingerprint == f.Fingerprint }); i >= 0 {
+			item = sum.Leftovers[i] // as the round has it: its priority too
+		}
+		items = append(items, item)
+	}
+	if len(items) == 0 {
 		return sum
 	}
-	accepted := func(i ReviewItem) bool { _, ok := byFP[i.Fingerprint]; return ok && i.Fingerprint != "" }
-	sum.Leftovers = slices.DeleteFunc(slices.Clone(sum.Leftovers), accepted)
-	sum.Declined = slices.DeleteFunc(slices.Clone(sum.Declined), accepted)
+	sum.Accepted = foldPlaces(items)
+	taken := func(i ReviewItem) bool { return i.Fingerprint != "" && fps[i.Fingerprint] }
+	sum.Leftovers = slices.DeleteFunc(slices.Clone(sum.Leftovers), taken)
+	sum.Declined = slices.DeleteFunc(slices.Clone(sum.Declined), taken)
 	return sum
+}
+
+// foldPlaces are items (oldest first) one a place (placeOf; one with no
+// place is its own): the newest item there, with the newest risk named
+// there, in the order the places first come.
+func foldPlaces(items []ReviewItem) []ReviewItem {
+	var out []ReviewItem
+	at := map[string]int{}
+	for _, i := range items {
+		key := cmp.Or(placeOf(i), "fingerprint "+i.Fingerprint)
+		k, ok := at[key]
+		if !ok {
+			at[key] = len(out)
+			out = append(out, i)
+			continue
+		}
+		risk := cmp.Or(i.Risk, out[k].Risk)
+		out[k] = i
+		out[k].Risk = risk
+	}
+	return out
 }
 
 // declinedStop is a stop of the local review that --accept-declined takes
 // (declinedAcceptable): its cycle (last, the newest), the loop it ended,
 // its round's result (res) and end (review-end.json), its stop
 // (review-stop.json), every finding the writer declined in the loop
-// (declines) and those you did not accept at its head yet (fresh).
+// (declines) and each finding of the stop's round at the place of one
+// (repeats), and of both those you did not accept at its head yet (fresh,
+// freshRepeats).
 type declinedStop struct {
-	last     registry.Cycle
-	loop     []registry.Cycle
-	res      evalrun.LocalResult
-	end      loopEnd
-	stop     reviewStop
-	declines []loopDecline
-	fresh    []loopDecline
+	last                  registry.Cycle
+	loop                  []registry.Cycle
+	res                   evalrun.LocalResult
+	end                   loopEnd
+	stop                  reviewStop
+	declines, fresh       []loopDecline
+	repeats, freshRepeats []stopRepeat
 }
 
 // declinedAcceptable is what --accept-declined accepts of task t (its task
 // directory dir, its cycles in reg): the findings the writer declined in
 // the loop that a stop for you at the round limit, or by your end at a
 // round's end, ended, at the head that stop's round reviewed, which the
-// task still has. An error says why it accepts nothing: the task does not
+// task still has, and the findings of the stop's round at their place
+// (stopRepeats). An error says why it accepts nothing: the task does not
 // wait on you at such a stop (it is at work or waits for another cause, its
 // stop is the cap's, or one your end made between rounds, or the writer's
-// fix of it began), the stop's round or a decline cannot be read (a decline
-// read nowhere is never accepted), the writer declined nothing in the loop,
-// or you accepted every decline at that head already. The screen's A
-// offers the accept exactly when it holds. It writes nothing.
+// fix of it began, or its head moved since), the stop's round or a decline
+// cannot be read (a decline read nowhere is never accepted), the writer
+// declined nothing in the loop, or you accepted all of it at that head
+// already. The screen's A offers the accept exactly when it holds. It
+// writes nothing.
 func declinedAcceptable(ctx context.Context, reg *registry.Registry, dir string, t registry.Task) (declinedStop, error) {
 	notAtStop := fmt.Errorf("%s does not wait on you at its local review's stop at the round limit or by your end, at the head its "+
 		"round reviewed: --accept-declined accepts only the findings the writer declined in the loop such a stop ended; a plain "+
@@ -273,9 +387,11 @@ func declinedAcceptable(ctx context.Context, reg *registry.Registry, dir string,
 			"--accept-declined has none to accept (the stop waits on you for another cause: %s); a plain `magnum factory retry %d` "+
 			"hands its findings to the writer", TaskKey(t), cmp.Or(unsafeWhy(dir, ds.loop, ds.res), "see its line"), t.ID)
 	}
+	ds.repeats = stopRepeats(ds.last.N, ds.stop.Findings, ds.declines)
 	acc := acceptedFingerprints(dir, ds.loop)
 	ds.fresh = slices.DeleteFunc(slices.Clone(ds.declines), func(d loopDecline) bool { return acc[d.Item.Fingerprint] })
-	if len(ds.fresh) == 0 {
+	ds.freshRepeats = slices.DeleteFunc(slices.Clone(ds.repeats), func(r stopRepeat) bool { return acc[r.Item.Fingerprint] })
+	if len(ds.fresh)+len(ds.freshRepeats) == 0 {
 		return declinedStop{}, fmt.Errorf("%s: you accepted every finding the writer declined in this loop at %s already, and the stop "+
 			"still waits on you for another cause (%s); a plain `magnum factory retry %d` hands its findings to the writer", TaskKey(t),
 			short(ds.last.HeadBefore), cmp.Or(unsafeWhy(dir, ds.loop, ds.res), "see its line"), t.ID)
@@ -297,30 +413,47 @@ func fingerprints(ds []loopDecline, more map[string]bool) map[string]bool {
 	return out
 }
 
-// declinesLine is ds on one line: each finding's priority, place and title
-// (clipped) and its id in its round's file, the first capItemsShown, then
-// how many more.
-func declinesLine(ds []loopDecline) string {
-	var parts []string
-	for _, d := range ds[:min(len(ds), capItemsShown)] {
-		item := d.Item
-		item.Title = textx.Clip(oneLine(item.Title), 100)
-		parts = append(parts, fmt.Sprintf("%s, %s of %s", knownItem(item, false), d.Item.ID, reviewFile(d.Round)))
+// coveredWords are what an accept covers, ds the declines and rs the
+// findings of the stop's round at their place, in words: "3 findings the
+// writer declined and 1 finding of the stop's round at the place of one".
+func coveredWords(ds []loopDecline, rs []stopRepeat) string {
+	s := plural(len(ds), "finding") + " the writer declined"
+	if len(rs) > 0 {
+		s += " and " + plural(len(rs), "finding") + " of the stop's round at the place of one"
 	}
-	if n := len(ds) - capItemsShown; n > 0 {
-		parts = append(parts, fmt.Sprintf("and %d more", n))
+	return s
+}
+
+// coveredLine is every finding an accept covers on one line, the declines
+// ds and the findings of the stop's round at their place rs: each one's
+// priority, place and title (clipped) and its id in its round's file, and
+// for one of the stop's round the decline whose place it shares ("P2
+// app/models/widget.rb:109: …, F1 of review-4.json, the same place as F1 of
+// review-3.json").
+func coveredLine(ds []loopDecline, rs []stopRepeat) string {
+	line := func(i ReviewItem, ref findingRef) string {
+		i.Title = textx.Clip(oneLine(i.Title), 100)
+		return knownItem(i, false) + ", " + ref.String()
+	}
+	var parts []string
+	for _, d := range ds {
+		parts = append(parts, line(d.Item, d.ref()))
+	}
+	for _, r := range rs {
+		parts = append(parts, line(r.Item, findingRef{Round: r.Round, ID: r.Item.ID})+", the same place as "+r.Repeats.ref().String())
 	}
 	return strings.Join(parts, "; ")
 }
 
 // acceptDeclinedWhat is what the task card's A accepts at the local
 // review's stop task t waits on (declinedAcceptable, read from reg and the
-// task's directory in dir), and what follows: "1 finding the writer
-// declined at abc1234 (P2 app/merger.rb:120: The merger maps winner 1 to
-// the wrong arm, F1 of review-1.json), and the stop is then safe: the task
-// goes to its ready card with it under KNOWN as declined by the writer,
-// accepted by you", or "..., and the task still waits on you: a P0 or P1 is
-// open"; ok is false when A accepts nothing there.
+// task's directory in dir), naming every finding it covers, and what
+// follows: "1 finding the writer declined at abc1234 (P2 app/merger.rb:120:
+// The merger maps winner 1 to the wrong arm, F1 of review-1.json), and the
+// stop is then safe: the task goes to its ready card with it under KNOWN as
+// declined by the writer, accepted by you", or "..., and the task still
+// waits on you: a P0 or P1 is open"; ok is false when A accepts nothing
+// there.
 func acceptDeclinedWhat(ctx context.Context, reg *registry.Registry, dir string, t registry.Task) (string, bool) {
 	if reg == nil || t.State != registry.TaskNeedsYou {
 		return "", false
@@ -329,28 +462,29 @@ func acceptDeclinedWhat(ctx context.Context, reg *registry.Registry, dir string,
 	if err != nil {
 		return "", false
 	}
-	n := len(ds.fresh)
-	s := fmt.Sprintf("%s the writer declined at %s (%s)", plural(n, "finding"), short(ds.last.HeadBefore), declinesLine(ds.fresh))
+	s := fmt.Sprintf("%s at %s (%s)", coveredWords(ds.fresh, ds.freshRepeats), short(ds.last.HeadBefore), coveredLine(ds.fresh, ds.freshRepeats))
 	if why := unsafeWhyAccepting(dir, ds.loop, ds.res, fingerprints(ds.fresh, acceptedFingerprints(dir, ds.loop))); why != "" {
 		return s + ", and the task still waits on you: " + why, true
 	}
 	return s + fmt.Sprintf(", and the stop is then safe: the task goes to its ready card with %s under KNOWN as declined by the writer, "+
-		"accepted by you", map[bool]string{true: "it", false: "them"}[n == 1]), true
+		"accepted by you", map[bool]string{true: "it", false: "them"}[len(ds.fresh)+len(ds.freshRepeats) == 1]), true
 }
 
 // acceptDeclined records your acceptance, through surface (the retry's:
 // cli, screen or liaison), of the findings the writer declined in the loop
-// a stop of task t's local review ended (declinedAcceptable), at the head
-// its round reviewed: review-accepted.json with those accepted at that head
-// before, answers.md naming them (writeAnswers), and the stop decided again
-// at once, with no round. A safe stop now (unsafeWhy passes over the
-// declines you accepted, no product question is open) passes as one at its
-// end does (passAtEnd: the summary with them as accepted by you, the end
-// recorded safe), and goOn is true: the retry lets the task go on, and the
-// stage's next pass passes it. Any other keeps the task with you (goOn
-// false), its stop's line naming the reason that is left (restop), and
-// your accept stays at that head. what is the retry's answer, its event the
-// review's; undo puts every file back as it was (the retry's move failed).
+// a stop of task t's local review ended and of the findings of its round at
+// their place (declinedAcceptable), at the head its round reviewed:
+// review-accepted.json with those accepted at that head before and every
+// accept at another head kept, answers.md naming them (writeAnswers), and
+// the stop decided again at once, with no round. A safe stop now
+// (unsafeWhy passes over the declines you accepted, no product question is
+// open) passes as one at its end does (passAtEnd: the summary with them as
+// accepted by you, the end recorded safe), and goOn is true: the retry lets
+// the task go on, and the stage's next pass passes it. Any other keeps the
+// task with you (goOn false), its stop's line naming the reason that is
+// left (restop), and your accept stays at that head. what is the retry's
+// answer, naming every finding the accept covers, its event the review's;
+// undo puts every file back as it was (the retry's move failed).
 func (e *Engine) acceptDeclined(ctx context.Context, t registry.Task, surface string) (what string, goOn bool, undo func(), err error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	ds, err := declinedAcceptable(ctx, e.reg, dir, t)
@@ -369,26 +503,15 @@ func (e *Engine) acceptDeclined(ctx context.Context, t registry.Task, surface st
 		}
 	}()
 	head := ds.last.HeadBefore
-	acc, _ := readReviewAccepted(dir)
-	if acc.Head != head {
-		acc = reviewAccepted{Head: head}
-	}
-	for _, d := range ds.fresh {
-		if !slices.ContainsFunc(acc.Findings, func(f acceptedDecline) bool { return f.Fingerprint == d.Item.Fingerprint }) {
-			acc.Findings = append(acc.Findings, acceptedDecline{Round: d.Round, ID: d.Item.ID, Fingerprint: d.Item.Fingerprint,
-				Title: d.Item.Title, Path: d.Item.Path, Line: d.Item.Line})
-		}
-	}
-	acc.At, acc.By = e.now(), cmp.Or(surface, "cli")
-	if err = writeJSON(filepath.Join(dir, reviewAcceptedFile), acc); err != nil {
+	if err = writeJSON(filepath.Join(dir, reviewAcceptedFile), withAccept(dir, head, ds, e.now(), cmp.Or(surface, "cli"))); err != nil {
 		return "", false, nil, err
 	}
 	if err = e.writeAnswers(ctx, t); err != nil {
 		return "", false, nil, err
 	}
-	n := len(ds.fresh)
+	n := len(ds.fresh) + len(ds.freshRepeats)
 	them := map[bool]string{true: "it", false: "them"}[n == 1]
-	accepted := fmt.Sprintf("you accepted %s the writer declined at %s (%s)", plural(n, "finding"), short(head), declinesLine(ds.fresh))
+	accepted := fmt.Sprintf("you accepted %s at %s (%s)", coveredWords(ds.fresh, ds.freshRepeats), short(head), coveredLine(ds.fresh, ds.freshRepeats))
 	why := cmp.Or(unsafeWhy(dir, ds.loop, ds.res), questionsOpen(len(rr.questions)))
 	if why != "" {
 		if err = e.restop(ctx, t, ds, rr, why); err != nil {
@@ -408,6 +531,35 @@ func (e *Engine) acceptDeclined(ctx context.Context, t registry.Task, surface st
 		accepted, qaAcceptedThrough(surface), len(ds.loop), ds.last.N))
 	return fmt.Sprintf("; %s: the local review's stop is safe now, and the ready card and the PR body name %s as declined by the "+
 		"writer, accepted by you", accepted, them), true, restore, nil
+}
+
+// withAccept is review-accepted.json in dir with your accept at head of
+// stop ds's fresh declines and the fresh findings of its round at their
+// place, at time at through by: added to your accept at that head, or a new
+// one after every other, which stays.
+func withAccept(dir, head string, ds declinedStop, at time.Time, by string) []reviewAccept {
+	accs, _ := readReviewAccepts(dir)
+	i := slices.IndexFunc(accs, func(a reviewAccept) bool { return a.Head == head })
+	if i < 0 {
+		accs, i = append(accs, reviewAccept{Head: head}), len(accs)
+	}
+	acc := &accs[i]
+	add := func(f acceptedFinding) {
+		if !slices.ContainsFunc(acc.Findings, func(x acceptedFinding) bool { return x.Fingerprint == f.Fingerprint }) {
+			acc.Findings = append(acc.Findings, f)
+		}
+	}
+	for _, d := range ds.fresh {
+		add(acceptedFinding{Round: d.Round, ID: d.Item.ID, Fingerprint: d.Item.Fingerprint, Title: d.Item.Title, Path: d.Item.Path,
+			Line: d.Item.Line})
+	}
+	for _, r := range ds.freshRepeats {
+		ref := r.Repeats.ref()
+		add(acceptedFinding{Round: r.Round, ID: r.Item.ID, Fingerprint: r.Item.Fingerprint, Title: r.Item.Title, Path: r.Item.Path,
+			Line: r.Item.Line, Repeats: &ref})
+	}
+	acc.At, acc.By = at, by
+	return accs
 }
 
 // restop keeps task t with you at stop ds after your accept left it unsafe
@@ -456,20 +608,30 @@ func keepFiles(dir string, names ...string) func() {
 }
 
 // acceptedMarkdown is the part of answers.md that names the findings of the
-// local review whose decline by the writer you accepted (review-accepted.json
-// in dir), "" for none: the agents of later rounds read your word as data.
+// local review you accepted the writer's decline of, every accept of
+// review-accepted.json in dir at its head, "" for none: the agents of later
+// rounds read your word as data.
 func acceptedMarkdown(dir string) string {
-	acc, ok := readReviewAccepted(dir)
-	if !ok || len(acc.Findings) == 0 {
-		return ""
-	}
+	accs, _ := readReviewAccepts(dir)
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n## The writer's declines the operator accepted\n\nAt %s, the operator accepted the writer's decline of these "+
-		"findings of the local review: each stays as it is, and the ready card and the PR body name it as declined by the writer, "+
-		"accepted by the operator.\n\n", short(acc.Head))
-	for _, f := range acc.Findings {
-		item := ReviewItem{Title: oneLine(f.Title), Path: oneLine(f.Path), Line: f.Line}
-		fmt.Fprintf(&b, "- %s (%s of %s)\n", knownItem(item, true), f.ID, reviewFile(f.Round))
+	for _, acc := range accs {
+		if len(acc.Findings) == 0 {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\n## The writer's declines the operator accepted\n\nThe operator accepted the writer's decline of these findings " +
+				"of the local review, each at the head named, and with them a finding of the round of that stop at the same place: each " +
+				"stays as it is, and the ready card and the PR body name it as declined by the writer, accepted by the operator.\n")
+		}
+		fmt.Fprintf(&b, "\n### At %s\n\n", short(acc.Head))
+		for _, f := range acc.Findings {
+			item := ReviewItem{Title: oneLine(f.Title), Path: oneLine(f.Path), Line: f.Line}
+			where := findingRef{Round: f.Round, ID: f.ID}.String()
+			if f.Repeats != nil {
+				where += ", the same place as " + f.Repeats.String()
+			}
+			fmt.Fprintf(&b, "- %s (%s)\n", knownItem(item, true), where)
+		}
 	}
 	return b.String()
 }

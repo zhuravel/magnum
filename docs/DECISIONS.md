@@ -37753,9 +37753,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review-accepted.json; an unsafe accept going on; the accept by id alone with no head; each refusal cut (another
     wait, the cap's stop, no decline, an unreadable reply skipped); answers.md without the section; the accepted
     decline left among the leftovers, with and without knownDefects' told; A ignoring the review's accept; the card
-    without it; the CLI card without the stack; the prompt without the flag; and the daemon taking the flag as a plain
-    retry, as master's does. knownDefects' told alone survives (withAccepted already takes the finding out of the
-    leftovers): it is kept for a summary that lists one there. No migration, no new key.
+    without it; the CLI card without the stack; the prompt without the flag; and retryTask ignoring the flag, so that
+    every row that sends it fails. An older daemon never takes the flag as a plain retry: its decode refuses an
+    unknown field (DisallowUnknownFields), so the request fails with "this factory daemon predates AcceptDeclined:
+    `magnum factory install` restarts it on this build, then retry". knownDefects' told alone survives (withAccepted
+    already takes the finding out of the leftovers): it is kept for a summary that lists one there. No migration, no
+    new key.
+
+- **Your accept covers the stop's own repeat of the complaint, and every accept stays** (2026-11-30, the NOT GO review
+  of 768cd391; the operator's session ruled the match by place).
+  - The rule: your yes on a writer's decline covers the complaint the writer declined, whatever title or fingerprint a
+    later round gives it at the stop, and only that complaint, which you see named before you say yes. The judge words a
+    complaint anew each round, so each round's finding has a new fingerprint; on task 11 the stop round raised the
+    complaint the writer had declined three times under a fourth, the accept left it an open P2, KNOWN named it "still
+    open and unfixed" beside three accepted lines for the same complaint, the card's `w` sent it and the push line
+    counted it open. Now the accept also takes each finding of the stop's round (as review-stop.json lists it, no
+    product question) whose place, the fingerprint's `path:window` (placeOf), is the place of a decline it accepts:
+    review-accepted.json records it with the decline it repeats (the newest at that place, `repeats`), and the daemon's
+    answer, so the CLI's output, and the screen's y/N name every finding the accept covers, a repeat "the same place as
+    F1 of review-3.json". withAccepted moves the repeats to Accepted with the declines, so no leftover stays at that
+    place, knownDefects and `w` drop them and the push line counts none open; foldPlaces makes KNOWN and the PR body
+    name each place once, the newest finding there with the newest risk named there. A finding of the stop's round at
+    another place, in the same file or not, is never accepted. Chosen over the findings review-stop.json lists (the
+    review's other way), which would accept a complaint the writer never declined; a finding with no path has no place.
+  - review-accepted.json is a list of accepts now, each at its head (an accept at a head it already has adds to it):
+    an accept at an earlier head stays, answers.md names every one under its head, and unsafeWhy, withAccepted and the
+    refusal of what is accepted already read the accept at the head the loop's last round reviewed. No migration: it
+    is a file of the task's folder, and no build wrote the earlier shape outside a test.
+  - The daemon now refuses a retry with both Staging and AcceptDeclined, naming why: it ran staging QA and dropped the
+    accept. The refusal of the cap's stop and of your end between rounds, and the input recorded as a retry's, stay.
+  - Rows (review_accept_test.go): task 11's shape in made-up names (three declines of one complaint at one place, each
+    titled anew, the limit round's fourth title, and a second P2 at another place of the same file: no leftover at the
+    place, `w` and the push line leave it out, KNOWN and the PR body name it once with the newest risk, the control
+    stays open and `w` sends it); an accept at a head, then a decline at a new head that stops and its accept (both
+    kept, answers.md names both); your end at a round's end passed by the accept; the refusals of an id its round's file
+    lacks, of a stop whose fix closed, of a head since the stop, of both accepts and of a staging env. Mutants, each
+    killed alone: the match by fingerprint only (no repeat), the place by path alone (the window ignored), the file
+    keeping the newest accept only, ExitOperator refused, the unread id skipped, the Fixed guard cut, the head guard
+    cut, the daemon's refusal of both accepts cut, and of the staging env cut. No migration, no new key.
 
 ## Learned rules
 

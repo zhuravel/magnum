@@ -51,13 +51,16 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 			"its fix turns, and a second walk that misses only states of the acceptance checks the first missed goes on with them "+
 			"flagged, while one that misses a state of no acceptance check waits on you again. --accept-declined accepts every "+
 			"finding the writer declined in the loop of a local review that stopped for you at its round limit or by your end, "+
-			"at the head that stop's round reviewed (review-accepted.json; answers.md names them for the later rounds): the stop "+
+			"at the head that stop's round reviewed, and each finding of the stop's round at the place (file and line window) of "+
+			"one of them, the same complaint under that round's title; its answer names every one (review-accepted.json keeps "+
+			"every accept at its head; answers.md names them for the later rounds): the stop "+
 			"decides again at once, with no round, and with nothing else unsafe (no P0 or P1, a verdict that does not block, no "+
-			"product question open) the stage passes to the ready card, which, like the PR body, names each as declined by the "+
-			"writer, accepted by you, and whose w never sends it; any other reason keeps the task with you, its line naming it, "+
-			"and your accept stays at that head (a decline at another head stops again). It refuses a task that does not wait on "+
-			"you at such a stop (the cap's stop takes a plain retry: the fresh loop after it counts none of its declines), a stop "+
-			"whose loop has no decline, a reply that cannot be read, and declines you accepted at that head already. "+
+			"product question open) the stage passes to the ready card, which, like the PR body, names each place once as declined "+
+			"by the writer, accepted by you, and whose w never sends it; any other reason keeps the task with you, its line naming "+
+			"it, and your accept stays at that head (a decline at another head stops again). It refuses a task that does not wait "+
+			"on you at such a stop (the cap's stop takes a plain retry: the fresh loop after it counts none of its declines), a "+
+			"stop whose loop has no decline, a reply or a declined id that cannot be read, and what you accepted at that head "+
+			"already. "+
 			"--staging <env> is your word on "+
 			"the staging QA of a published task's PR on that env instead (an env with qa, url and sign_in set): it walks the env "+
 			"again once the PR's head is settled and live there, with --accept-qa accepts the bugs its newest walk found at its "+
