@@ -1049,9 +1049,18 @@ func (e *Engine) decide(ctx context.Context, p DecidePayload) error { return e.d
 func (e *Engine) decideAt(ctx context.Context, p DecidePayload, rev int) error {
 	switch p.Choice {
 	case ChoicePush, ChoiceDrop:
+		// No sender gives a push or a drop a reason (the CLI refuses --reason
+		// there, the screen sends none), and a push's note holds the mark of
+		// your standing rule's push alone (registry.DecidedByRule).
+		if p.Reason != "" {
+			return fmt.Errorf("a %s takes no reason, not %q: only a send back keeps one", p.Choice, p.Reason)
+		}
 	case ChoiceSendBack:
 		if !reasonKeyRe.MatchString(p.Reason) {
 			return fmt.Errorf("a send back takes the key of its reason (lowercase letters, digits, - and _), not %q", p.Reason)
+		}
+		if p.Reason == registry.DecidedByRule {
+			return fmt.Errorf("the reason %q is the mark of your standing rule's push: name the send back's reason with another key", p.Reason)
 		}
 		switch note := strings.TrimSpace(p.Note); {
 		case p.Reason == ReasonKnown && note != "":

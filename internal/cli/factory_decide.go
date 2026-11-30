@@ -137,7 +137,10 @@ func runFactoryDecideCmd(c *Context, f factoryDecideFlags, pos []string) int {
 	cfg := decideConfig(c)
 	flags, noPush := factory.ReadyFlags(c.Layout, cfg, tasks, t, card) // the screen's FLAGS, the stack's line first
 	if choice == "" {
-		rule := cfg != nil && cfg.Factory.PushWhenRecommended && factory.RuleRefusal(ctx, reg, cfg, t, card, noPush) == ""
+		// the key of your standing rule the running daemon decides with, else config.toml's
+		on, pending := factory.RuleOn(c.Layout, cfg, factoryAlive(c.Layout))
+		rule := slices.DeleteFunc([]string{factory.RuleWords(ctx, reg, c.Layout, on, t, card, noPush), pending},
+			func(w string) bool { return w == "" })
 		return printReadyCard(ctx, c, reg, t, card, tasks, flags, noPush, rule)
 	}
 	if f.card != card.Revision {
@@ -176,11 +179,12 @@ func printedRecommendation(ctx context.Context, reg *registry.Registry, t regist
 // flags (flags: the stack's line first, as the screen's card draws them),
 // the local review's end, the QA run's line, the PR body's file and the
 // push's sentence, or, for a card that offers no push, why (noPush) in its
-// place; tasks are the registry's. rule says that your standing rule pushes
-// the card by itself at the next tick (factory.RuleRefusal): a line says so,
-// and the push's sentence too.
+// place; tasks are the registry's. rule are the lines of your standing rule
+// (factory.RuleWords, and a config.toml that differs from the running
+// daemon's key: factory.RuleOn), each on a rule line; while the rule pushes
+// the card at the next tick, the push's sentence says so too.
 func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t registry.Task, card factory.ReadyCardFile, tasks []registry.Task,
-	flags []string, noPush string, rule bool) int {
+	flags []string, noPush string, rule []string) int {
 	w := c.Stdout
 	fmt.Fprintf(w, "%s · card %d, drawn %s · %s, %s\n", factory.TaskKey(t), card.Revision, card.Drawn.Local().Format("Jan 2 15:04"), t.State,
 		t.WaitsWhat)
@@ -217,11 +221,11 @@ func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t r
 			card.Revision)
 		return 0
 	}
-	if rule {
-		fmt.Fprintf(w, "rule     %s\n", factory.RulePushWords)
+	for _, l := range rule {
+		fmt.Fprintf(w, "rule     %s\n", l)
 	}
 	sentence := factory.ConfirmSentence(t, card.Copy, factory.NextQueued(tasks))
-	if rule { // the y/N says that the factory pushes it anyway, at the next tick
+	if slices.Contains(rule, factory.RulePushWords) { // the y/N says that the factory pushes it anyway, at the next tick
 		sentence = strings.TrimSuffix(sentence, " y/N") + " The factory pushes it by itself at the next tick, by your standing rule. y/N"
 	}
 	fmt.Fprintf(w, "\n%s\n", sentence)

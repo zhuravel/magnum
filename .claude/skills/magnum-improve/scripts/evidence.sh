@@ -1082,8 +1082,13 @@ if rows:
     rows.append(["all"] + counts(qs))
 table(["raised by", "asked", "answered", "answered with a recommendation", "took it", "take rate", "voided", "needless"], rows,
       "No question in the window.")
-ds = sql(f"""select kind, choice, recommendation_shown as shown, recommendation_followed as followed from decisions
+ds = sql(f"""select kind, choice, recommendation_shown as shown, recommendation_followed as followed,
+                    choice = 'push' and note = 'rule' as rule from decisions
              where julianday(at) >= julianday('{fsince}')""")
+# The pushes the factory decided itself by the standing rule ([factory] push_when_recommended: a push whose note is
+# 'rule') are no decision of yours: they count apart, never in the card decisions' take of the recommendation.
+rule = sum(1 for d in ds if d["rule"])
+ds = [d for d in ds if not d["rule"]]
 choices = {}
 for d in ds:
     choices["%s %s" % (d["kind"], d["choice"])] = choices.get("%s %s" % (d["kind"], d["choice"]), 0) + 1
@@ -1094,6 +1099,8 @@ if ds:
         sum(d["followed"] for d in ds)))
 else:
     print("Card decisions: none in the window.")
+if rule:
+    print("Pushes by the standing rule (push_when_recommended, none of them yours): %d." % rule)
 
 print("\n## Factory liaison notes (notes.md)\n")
 print("The notes.md of each task folder changed in the window, which the liaison keeps (prompts/factory-liaison.md): what")

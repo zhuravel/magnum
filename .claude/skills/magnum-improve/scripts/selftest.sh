@@ -751,8 +751,8 @@ create table task_spans (id integer primary key, task_id integer, to_state text,
   on_you integer, at text);
 create table questions (id integer primary key, task_id integer, raised_by text, state text, recommended integer,
   took_recommendation integer, flag text, asked_at text, answered_at text);
-create table decisions (id integer primary key, task_id integer, kind text, choice text, recommendation_shown integer,
-  recommendation_followed integer, at text);
+create table decisions (id integer primary key, task_id integer, kind text, choice text, note text default '',
+  recommendation_shown integer, recommendation_followed integer, at text);
 insert into tasks values (7, 'PR-12345', 'example/app', 'bug', 'published', 'publish', 4512, '2026-10-11T09:00:00Z', '2026-10-11T12:00:00Z'),
   (8, '', 'example/app', 'feature', 'needs_you', 'local_review', 0, '2026-10-11T08:00:00Z', '2026-10-11T09:45:00Z');
 insert into pr_links values (7, 'example/app', 4512, 'abc123abc123abc1', '2026-10-11T11:00:00Z');
@@ -795,6 +795,9 @@ insert into questions (task_id, raised_by, state, recommended, took_recommendati
   (8, 'fx-points', 'answered', 2, 1, 'needless', '2026-10-11T08:20:00Z', '2026-10-11T08:40:00Z');
 insert into decisions (task_id, kind, choice, recommendation_shown, recommendation_followed, at) values
   (7, 'ready_push', 'push', 0, 0, '2026-10-11T10:29:00Z');
+insert into decisions (task_id, kind, choice, note, recommendation_shown, recommendation_followed, at) values
+  (8, 'ready_push', 'push', 'rule', 1, 1, '2026-10-11T10:31:00Z'),
+  (8, 'ready_push', 'send_back', 'rule-of-three', 1, 0, '2026-10-11T09:31:00Z');
 SQL
 round=$ev/factory-tasks/7/local-review/1-local-aaa/reviews/example/app/900071/abc123abc123
 mkdir -p "$round" "$ev/factory-tasks/8"
@@ -978,7 +981,9 @@ ok "evidence.sh counts the factory's waits on you by cause, a wait of several sp
 grep -Fxq '| fx-judge | 5 | 4 | 3 | 2 | 67% | 1 | 0 |' <<<"$frows" &&
     grep -Fxq '| fx-points | 1 | 1 | 1 | 1 | 100% | 0 | 1 |' <<<"$frows" && grep -Fxq '| all | 6 | 5 | 4 | 3 | 75% | 1 | 1 |' <<<"$frows" ||
     fail "the take rate by role: $(fsect 'Factory questions' "$ev/fout/evidence.md")"
-grep -Fq 'Card decisions: 1 (ready_push push 1); a recommendation was shown on 0 and followed on 0.' "$ev/fout/evidence.md" ||
+# The standing rule's push (a push whose note is rule) is none of yours: apart, never in the decisions' take.
+grep -Fq 'Card decisions: 2 (ready_push push 1, ready_push send_back 1); a recommendation was shown on 1 and followed on 0.' \
+    "$ev/fout/evidence.md" && grep -Fq 'Pushes by the standing rule (push_when_recommended, none of them yours): 1.' "$ev/fout/evidence.md" ||
     fail "the card decisions' line: $(fsect 'Factory questions' "$ev/fout/evidence.md")"
 ok "evidence.sh gives the take rate of the recommended answers by the role that raised the question"
 

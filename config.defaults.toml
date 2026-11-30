@@ -933,10 +933,14 @@ push_when_recommended = false     # your standing rule on the ready card: true p
                                   # pushing (it offers the push, no question of the task is open, no decision is bound
                                   # to it) at the next tick without your y, bound to that card's head, report and diff
                                   # as your push is, and tells you after (its event, the task's history and an alert
-                                  # naming the PR). The screen's y/N and `magnum factory decide`'s card say so meanwhile.
+                                  # naming the PR and how many findings its body lists as known). The screen's y/N and
+                                  # `magnum factory decide`'s card say so meanwhile, with the key the running factory
+                                  # daemon read at its start: an edit takes effect at the next `magnum factory install`.
                                   # A card that recommends a send back, or whose push is refused (a stacked task whose
-                                  # task below is not pushed), waits for you; nothing is pushed while the factory is
-                                  # paused or drains. false: every push waits for your y
+                                  # task below is not pushed), waits for you; a card the rule tried and the factory
+                                  # refused is tried once, and its y/N says why it waits for you. Nothing is pushed while
+                                  # the factory is paused or drains in any way (`magnum factory install --drain`'s, a
+                                  # reboot's). false: every push waits for your y
 past_answers = "on"               # the questions gate answers a question your own answers decide: the answerer
                                   # (fx-answerer below, Claude only) gets one turn of at most 5 minutes per batch,
                                   # is given the batch and your past answers (every answer you gave in the

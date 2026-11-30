@@ -63,6 +63,10 @@ type ScreenOptions struct {
 	// start it, the last daemon's holds.json is not read, and no working
 	// mark turns.
 	DaemonDown bool
+	// DaemonPID is the running factory daemon's pid (0: none): the key of
+	// your standing rule its ready cards say is the one that daemon runs
+	// with (RuleOn), not config.toml's.
+	DaemonPID int
 	// Magnum reads the published tasks' PRs in magnum's registry
 	// (Magnum.PRStates), once per call: a published task's row then says
 	// its PR's verdict; and your own open PRs (Magnum.OwnPRs), once per
@@ -123,6 +127,12 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 	}
 	s := &screen{ctx: ctx, reg: reg, agents: agents, cfg: cmp.Or(o.Config, &config.Config{}), l: o.Layout, now: now, tasks: tasks,
 		stagings: readStagingScreen(o.Layout), down: o.DaemonDown}
+	pid := o.DaemonPID
+	if o.DaemonDown {
+		pid = 0
+	}
+	// ready_rule.go: the key of your standing rule the deciding daemon runs with
+	s.ruleOn, s.rulePending = RuleOn(o.Layout, o.Config, pid)
 	if !o.DaemonDown { // a daemon that is down holds nothing: holds.json is its last one's
 		if s.holds, err = ReadHolds(o.Layout); err != nil {
 			return d, err
@@ -234,6 +244,11 @@ type screen struct {
 	// (ScreenOptions.DaemonDown).
 	stagings map[int64]stagingScreenTask
 	down     bool
+	// ruleOn is whether your standing rule is on for the daemon that
+	// decides (RuleOn), and rulePending the words of a config.toml that
+	// differs from the running daemon's key ("" for none).
+	ruleOn      bool
+	rulePending string
 	// holds are the holds of the machine the factory daemon last saved
 	// (ReadHolds), none while it is down: a hold that stops every stage is the
 	// wait of each task with none of its own (holdBlocker).
@@ -1464,9 +1479,9 @@ func (s *screen) readyCard(v *taskView) *tui.ReadyCard {
 	c.Flags, c.NoPush = ReadyFlags(s.l, s.cfg, s.tasks, t, *card) // screen_stack.go: the stack's line first, and why no push
 	choice, why := readyRecommendation(*card, c.Failed)
 	c.Recommended, c.Why = slices.Index(readyChoices, choice), why
-	if s.cfg != nil && s.cfg.Factory.PushWhenRecommended && RuleRefusal(s.ctx, s.reg, s.cfg, t, *card, c.NoPush) == "" { // ready_rule.go
-		c.RulePush = RulePushWords
-	}
+	// ready_rule.go: the rule's words on the push's y/N, and a config.toml that differs from the running daemon's key
+	c.RulePush = strings.Join(slices.DeleteFunc([]string{RuleWords(s.ctx, s.reg, s.l, s.ruleOn, t, *card, c.NoPush), s.rulePending},
+		func(w string) bool { return w == "" }), "; ")
 	return c
 }
 

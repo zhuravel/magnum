@@ -15526,8 +15526,7 @@ const ReviewFixPrompt = "factory-review-fix.md"
 
 const RulePushWords = "the factory pushes this card by itself at the next tick: your standing rule ([factory] push_when_recommended)"
     RulePushWords is what the ready card's push y/N and the CLI's printed card
-    say of a card your standing rule pushes (RuleRefusal ""), while the key is
-    on.
+    say of a card your standing rule pushes (RuleWords), while the key is on.
 
 const StageFixTurns = runtime.MaxStagePrompts - 1
     StageFixTurns is how many fix turns a role whose change the factory's
@@ -15934,15 +15933,35 @@ func ReviewSkillHash(dir string) string
     ReviewSkillHash is the hash of the judge skill the review candidate in dir
     gives a local round, as the round's review cycle records it.
 
-func RuleRefusal(ctx context.Context, reg *registry.Registry, cfg *config.Config, t registry.Task, card ReadyCardFile, noPush string) string
-    RuleRefusal is why your standing rule (factory push_when_recommended, cfg's)
-    pushes no card of task t, which waits at its ready card ("" when it pushes
-    this one at the next tick): the key is off; the card offers no push (noPush:
-    ReadyFlags' second value, the base conflicts or the stack holds it back);
-    it recommends anything but push (ReadyRecommendation, from reg); a question
-    of the task is open; or a decision is bound to the card already (its head,
-    report and diff: yours, or the rule's once). A registry that cannot be read
-    pushes nothing.
+func RuleOn(l paths.Layout, cfg *config.Config, pid int) (on bool, pending string)
+    RuleOn is whether your standing rule is on for the factory daemon pid that
+    decides the pushes (0: none runs), as the screen and the CLI show it: the
+    key that daemon recorded in rule.json (a running daemon that recorded none
+    is of a build before the rule, which pushes nothing), else cfg's, which the
+    next daemon reads at its start. pending says that config.toml (cfg) differs
+    from the running daemon's key, and that the change takes effect at the next
+    `magnum factory install`; "" when they agree or none runs.
+
+func RuleRefusal(ctx context.Context, reg *registry.Registry, l paths.Layout, on bool, t registry.Task, card ReadyCardFile,
+	noPush string) string
+    RuleRefusal is why your standing rule pushes no card of task t, which
+    waits at its ready card ("" when it pushes this one at the next tick):
+    the key is off (on: RuleOn's, or the daemon's own); the rule tried this
+    card and the factory refused it (rule-refusal.json in the task's folder
+    in layout l); the card offers no push (noPush: ReadyFlags' second value,
+    the base conflicts or the stack holds it back); it recommends anything
+    but push (ReadyRecommendation, from reg); a question of the task is open;
+    or a decision is bound to the card already (its head, report and diff:
+    yours, or the rule's once). A registry that cannot be read pushes nothing.
+
+func RuleWords(ctx context.Context, reg *registry.Registry, l paths.Layout, on bool, t registry.Task, card ReadyCardFile, noPush string) string
+    RuleWords are what the ready card's push y/N and the CLI's printed card say
+    of your standing rule on task t's card ("" for nothing): with the key on
+    (on), that the factory pushes it by itself at the next tick (RulePushWords),
+    or, for a card the rule tried and the factory refused, that the rule could
+    not push it, why, and that it waits for you. A card the rule leaves to
+    you for any other reason (it recommends no push, the stack holds it back,
+    a question is open) says nothing of the rule.
 
 func SaveSeen(l paths.Layout, at time.Time) error
     SaveSeen keeps that you saw home at at in seen.json of layout l, so it
@@ -18300,6 +18319,19 @@ type ReviewSummary struct {
     twice after their fix, each told there only) and the reviewers a round of
     the loop went without (Missing).
 
+type RuleRecord struct {
+	PID                 int       `json:"pid"`
+	PushWhenRecommended bool      `json:"push_when_recommended"`
+	At                  time.Time `json:"at"`
+}
+    RuleRecord is rule.json beside holds.json: whether the factory daemon PID
+    runs with your standing rule on, as it read factory push_when_recommended
+    from its config at its start (At).
+
+func ReadRule(l paths.Layout) (RuleRecord, bool)
+    ReadRule is rule.json in layout l (RuleRecord); false when there is none,
+    or one that does not read.
+
 type Runtime interface {
 	Owner(ctx context.Context, t registry.Task) (store.PR, error)
 	Launch(ctx context.Context, t registry.Task, a registry.Attempt, c Copy, roles []config.Role) error
@@ -18433,6 +18465,10 @@ type ScreenOptions struct {
 	// start it, the last daemon's holds.json is not read, and no working
 	// mark turns.
 	DaemonDown bool
+	// DaemonPID is the running factory daemon's pid (0: none): the key of
+	// your standing rule its ready cards say is the one that daemon runs
+	// with (RuleOn), not config.toml's.
+	DaemonPID int
 	// Magnum reads the published tasks' PRs in magnum's registry
 	// (Magnum.PRStates), once per call: a published task's row then says
 	// its PR's verdict; and your own open PRs (Magnum.OwnPRs), once per
@@ -32881,6 +32917,11 @@ func (l Layout) FactoryQALock() string
 func (l Layout) FactoryRebootDrain() string
     FactoryRebootDrain is reboot-drain.json, the drain for a reboot `magnum
     drain` asks of the factory daemon (engine.RebootDrain), beside FactoryDrain.
+
+func (l Layout) FactoryRule() string
+    FactoryRule is rule.json, the key of the standing rule ([factory]
+    push_when_recommended) the running factory daemon read at its start (the
+    screen and the CLI show it), beside FactoryHolds.
 
 func (l Layout) FactorySaveFolders() []string
     FactorySaveFolders are the folders of saves the factory daemon prunes

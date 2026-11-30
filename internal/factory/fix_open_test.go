@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
@@ -352,6 +353,43 @@ func TestTheLookRemovesTheVerdictOfAPRGitHubMergedOrClosed(t *testing.T) {
 				t.Fatalf("a %s PR got a verdict again: %+v", gh, v)
 			}
 		})
+	}
+}
+
+// The verdict of an attention a loop's end kept says what to read whatever
+// its length: with a message as long as the live one (776 runes, five P2s
+// left at the cap), it keeps the file to read and the move whole at its end
+// and cuts the list of findings by whole findings, saying how many it left
+// out. It reads the loop's record whole, never magnum's form of it (clipped
+// to 500 runes, which loses the file). Mutant: today's clip of the whole
+// line (the file and some of the move lost).
+func TestAKeptVerdictKeepsTheFileToReadAndCutsTheFindings(t *testing.T) {
+	const file = "/state/factory/pr-work/example/shop/pr-7/local-review-4.json"
+	var named []string
+	for i, title := range []string{"An MCP type read accepts a pending confirmation of the form",
+		"A selector fill writes a field the user cannot edit in the form",
+		"A template delimiter truncates literal input before JSON encoding",
+		"The coupon setter can write a code into a hidden text field",
+		"A successful CSS fill prints the coupon code into the log"} {
+		named = append(named, fmt.Sprintf(`P2 skills/widget/scripts/route_action.sh:%d "%s"`, 70+i*8, title))
+	}
+	why := "fix: the fixer pushed b1c8daa with 5 findings of the factory's local review left at its cap, which no re-review of magnum's " +
+		"reads in a manual repository: " + strings.Join(named, ", ") + " (read " + file + ")"
+	if n := utf8.RuneCountInString(why); n < 760 || n > 800 {
+		t.Fatalf("the message is %d runes, want one as long as the live one (776)", n)
+	}
+	s := &lookStep{c: &openCand{in: lookInput{hasLoop: true, loop: fixLoop{Attention: &loopAttention{Why: why, Kept: "b1c8daa"}}}},
+		attn: fixwork.AttentionMessage(why), f: fixwork.Facts{Attention: attention.KindFix, Ref: "example/shop#7",
+			PR: store.PR{State: store.PRIneligible, HeadSHA: "b1c8daa"}}}
+	s.decide()
+	got := s.v.Why
+	if !strings.HasPrefix(got, "needs your attention (fix): the fixer pushed b1c8daa with 5 findings") || !strings.Contains(got, named[0]) ||
+		!strings.HasSuffix(got, " more (read "+file+"); deal with it, then `magnum fix --done example/shop#7` (d on the screens) lifts it") {
+		t.Fatalf("the verdict %q, want the findings cut, how many left out, and the file and the move whole", got)
+	}
+	kept := strings.Count(got, `"P2 `) + strings.Count(got, ` P2 `)
+	if !strings.Contains(got, fmt.Sprintf(" and %d more (read ", 5-kept)) || kept == 0 || kept == 5 {
+		t.Errorf("the verdict %q keeps %d of the 5 findings, want it to say how many it left out", got, kept)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
@@ -181,6 +182,53 @@ func TestFactoryDecideSaysYourStandingRulePushesTheCard(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("the card lacks %q:\n%s", want, out)
 		}
+	}
+
+	// A factory daemon runs, started with the key off (its rule.json): the
+	// card says what it does, not config.toml, and that the change takes
+	// effect at the next install.
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return os.Getpid(), nil }
+	writeRuleRecord(t, dt, factory.RuleRecord{PID: os.Getpid(), PushWhenRecommended: false})
+	dt.stdout.Reset()
+	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out = dt.stdout.String()
+	if want := "rule     config.toml sets push_when_recommended = true, the running factory daemon runs with false: the change takes " +
+		"effect at the next `magnum factory install`\n"; !strings.Contains(out, want) || strings.Contains(out, factory.RulePushWords) ||
+		strings.Contains(out, "by your standing rule. y/N") {
+		t.Errorf("the card with the daemon's key off: want %q and no promise of the push:\n%s", want, out)
+	}
+
+	// The daemon runs with the key on and refused the rule's push of card 2:
+	// the card says that the rule could not push it, why, and that it waits
+	// for you, never that the factory pushes it at the next tick.
+	writeRuleRecord(t, dt, factory.RuleRecord{PID: os.Getpid(), PushWhenRecommended: true})
+	refusal := `{"card": 2, "head": "` + strings.Repeat("c", 40) + `", "why": "the remote branch moved"}`
+	if err := os.WriteFile(filepath.Join(dt.ctx.Layout.FactoryTaskDir(1), "rule-refusal.json"), []byte(refusal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dt.stdout.Reset()
+	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out = dt.stdout.String()
+	if want := "rule     your standing rule could not push this card (the remote branch moved): it waits for you\n"; !strings.Contains(out, want) ||
+		strings.Contains(out, factory.RulePushWords) {
+		t.Errorf("the card the rule could not push: want %q:\n%s", want, out)
+	}
+}
+
+// writeRuleRecord writes rule.json, the key a factory daemon runs with, as
+// rec says it.
+func writeRuleRecord(t *testing.T, dt *daemonGroupTest, rec factory.RuleRecord) {
+	t.Helper()
+	b, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dt.ctx.Layout.FactoryRule(), b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

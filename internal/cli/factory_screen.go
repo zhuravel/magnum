@@ -256,7 +256,7 @@ func (s *factoryScreenSource) Frame(ctx context.Context) (tui.FactoryData, error
 	}
 	fpid := controlSys.FactoryAlive(s.c.Layout) // once per frame: one kill -0
 	d, err := factory.ScreenData(ctx, reg, agents, s.now(), s.lastSeen(), factory.ScreenOptions{Config: s.c.Config, Layout: s.c.Layout,
-		ReadyCards: func(id int64, c factory.ReadyCardFile) { cards[id] = c }, DaemonDown: fpid == 0, Magnum: magnum})
+		ReadyCards: func(id int64, c factory.ReadyCardFile) { cards[id] = c }, DaemonDown: fpid == 0, DaemonPID: fpid, Magnum: magnum})
 	if err != nil {
 		return d, err
 	}

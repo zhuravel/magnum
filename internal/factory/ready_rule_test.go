@@ -1,12 +1,18 @@
 package factory
 
 import (
+	"cmp"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 )
 
@@ -208,7 +214,7 @@ func TestYourStandingRuleLeavesACardWithAnOpenQuestionOrADecision(t *testing.T) 
 		Options: []registry.Option{{Label: "yes"}, {Label: "no"}}, Recommended: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if why := RuleRefusal(r.ctx, r.reg, r.cfg, r.reload(task.ID), c, ""); why != "a question of the task is open" {
+	if why := RuleRefusal(r.ctx, r.reg, r.layout, true, r.reload(task.ID), c, ""); why != "a question of the task is open" {
 		t.Errorf("the rule's refusal with a question open: %q", why)
 	}
 	r.waitsAtCard(task.ID, 3, "a question open")
@@ -221,7 +227,7 @@ func TestYourStandingRuleLeavesACardWithAnOpenQuestionOrADecision(t *testing.T) 
 		HeadSHA: c2.Head, ReportHash: c2.ReportHash, DiffHash: c2.DiffHash}); err != nil {
 		t.Fatal(err)
 	}
-	if why := RuleRefusal(r2.ctx, r2.reg, r2.cfg, r2.reload(task2.ID), c2, ""); why != "card 1 was decided already" {
+	if why := RuleRefusal(r2.ctx, r2.reg, r2.layout, true, r2.reload(task2.ID), c2, ""); why != "card 1 was decided already" {
 		t.Errorf("the rule's refusal of a decided card: %q", why)
 	}
 	r2.run(3, nil)
@@ -231,18 +237,218 @@ func TestYourStandingRuleLeavesACardWithAnOpenQuestionOrADecision(t *testing.T) 
 }
 
 // The rule's surface is the factory's own: a request that names it is
-// refused, and nothing is decided.
+// refused, and nothing is decided. Nor does a request's reason pass as the
+// rule's mark in a decision's note: a push or a drop takes no reason (no
+// sender gives one), and a send back's reason may not be the rule's word.
+// Mutant: the reason's refusal removed (the push with reason rule records
+// a push that reads as the rule's).
 func TestADecideRequestCannotTakeTheRulesSurface(t *testing.T) {
 	r := newReadyRig(t)
 	task, _ := r.toCard("PR-12957")
 	c := r.card(task.ID)
-	q := r.decideWith(DecidePayload{TaskID: task.ID, Choice: ChoicePush, HeadSHA: c.Head, ReportHash: c.ReportHash, DiffHash: c.DiffHash,
-		Surface: SurfaceRule})
-	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "is the factory's own") {
-		t.Fatalf("a request with the rule's surface: %s %q, want it refused", q.State, q.Result)
+	bound := DecidePayload{TaskID: task.ID, HeadSHA: c.Head, ReportHash: c.ReportHash, DiffHash: c.DiffHash, Surface: "cli"}
+	for _, tc := range []struct {
+		name, choice, reason, note, want string
+		surface                          string
+	}{
+		{"the rule's surface", ChoicePush, "", "", "is the factory's own", SurfaceRule},
+		{"a push with the rule's word", ChoicePush, registry.DecidedByRule, "", `a push takes no reason, not "rule"`, "cli"},
+		{"a drop with a reason", ChoiceDrop, "scope", "", `a drop takes no reason, not "scope"`, "cli"},
+		{"a send back with the rule's word", ChoiceSendBack, registry.DecidedByRule, "keep archived campaigns out",
+			`the reason "rule" is the mark of your standing rule's push`, "cli"},
+	} {
+		p := bound
+		p.Choice, p.Reason, p.Note, p.Surface = tc.choice, tc.reason, tc.note, tc.surface
+		if q := r.decideWith(p); q.State != registry.RequestFailed || !strings.Contains(q.Result, tc.want) {
+			t.Errorf("%s: %s %q, want it refused naming %q", tc.name, q.State, q.Result, tc.want)
+		}
+		if ds := r.decisionsOf(task.ID); len(ds) != 0 {
+			t.Fatalf("%s: decisions %+v, want none", tc.name, ds)
+		}
 	}
-	if ds := r.decisionsOf(task.ID); len(ds) != 0 {
-		t.Fatalf("decisions %+v, want none", ds)
+}
+
+// With the key on, the rule pushes nothing while the factory is paused or
+// drains in any way: under `magnum factory install --drain` (its drainer
+// alive), a card gets no decision and waits at its card, and once the drain
+// lifts on a daemon whose key is off nothing is pushed; under a drain for a
+// reboot and under `magnum pause`, no decision either. A push the rule
+// decided before would stand, as your y does: the next daemon publishes it.
+// Mutants, each killed alone: the pause not checked, the drains not checked.
+func TestYourStandingRulePushesNothingWhileTheFactoryIsPausedOrDrains(t *testing.T) {
+	t.Run("install's drain, then the key off", func(t *testing.T) {
+		r := newReadyRig(t)
+		task, _ := r.toCard("PR-12962")
+		r.e.drainerAlive = func(Drain) bool { return true }
+		value := r.installDrain(os.Getpid())
+		r.cfg.Factory.PushWhenRecommended = true
+		r.waitsAtCard(task.ID, 3, "under install's drain")
+		if err := LiftDrain(r.layout, value); err != nil {
+			t.Fatal(err)
+		}
+		r.cfg.Factory.PushWhenRecommended = false // the next daemon's config: you turned the rule off before the install
+		r.waitsAtCard(task.ID, 3, "the drain lifted with the key off")
+	})
+	t.Run("a reboot's drain", func(t *testing.T) {
+		r := newReadyRig(t)
+		task, _ := r.toCard("PR-12963")
+		r.rebootDrain(92, engine.DrainUntilBoot, factoryBoot)
+		r.cfg.Factory.PushWhenRecommended = true
+		r.waitsAtCard(task.ID, 3, "under a reboot's drain")
+	})
+	t.Run("magnum pause", func(t *testing.T) {
+		r := newReadyRig(t)
+		task, _ := r.toCard("PR-12964")
+		if err := WritePause(r.layout, Pause{Generation: 5, Since: r.clock.Now(), Reason: "lunch"}.Value()); err != nil {
+			t.Fatal(err)
+		}
+		r.cfg.Factory.PushWhenRecommended = true
+		r.waitsAtCard(task.ID, 3, "under magnum pause")
+	})
+}
+
+// A card the rule tried and the factory refused without drawing it again (a
+// read of the branch that fails) is tried once, across ticks: one event says
+// why, the refusal is recorded in the task's folder, and the screen's y/N
+// says that the rule could not push it, why, and that it waits for you,
+// never that the factory pushes it at the next tick. Mutant: the refusal not
+// read (the rule tries the card each tick and the card keeps promising the
+// push).
+func TestYourStandingRuleTriesACardOnceAndSaysWhyItWaits(t *testing.T) {
+	r := newReadyRig(t)
+	task, _ := r.toCard("PR-12965")
+	c := r.card(task.ID)
+	c.CopyPath = filepath.Join(t.TempDir(), "gone") // the branch's read fails: the factory refuses the push, and draws no card
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.taskFile(task.ID, readyCardFile, string(b))
+	r.cfg.Factory.PushWhenRecommended = true
+	r.waitsAtCard(task.ID, 4, "a card the factory refused")
+	refusals := slices.DeleteFunc(r.eventTexts(task.ID, "ready"), func(s string) bool {
+		return !strings.HasPrefix(s, "your standing rule pushed no card 1: ")
+	})
+	if len(refusals) != 1 {
+		t.Fatalf("the rule's refusals %q, want one: it tries a card once", refusals)
+	}
+	if rf, ok := refusedCard(r.layout.FactoryTaskDir(task.ID), c); !ok || rf.Card != 1 || rf.Head != c.Head {
+		t.Fatalf("rule-refusal.json %+v (%v), want card 1 at %s", rf, ok, short(c.Head))
+	}
+	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Cards[task.ID].Ready.RulePush; !strings.HasPrefix(got, "your standing rule could not push this card (") ||
+		!strings.HasSuffix(got, "): it waits for you") {
+		t.Errorf("the card's y/N says %q, want that the rule could not push it and that it waits for you", got)
+	}
+}
+
+// The key the screen shows is the one the running factory daemon decides
+// with (rule.json, written at its start), not config.toml's: a config.toml
+// that differs says the change takes effect at the next install, and with
+// no daemon running (or a record of another daemon's) config.toml is the
+// key.
+func TestTheRulesKeyIsTheRunningDaemonsOne(t *testing.T) {
+	r := newReadyRig(t)
+	task, _ := r.toCard("PR-12966")
+	r.cfg.Factory.PushWhenRecommended = true
+	r.e.saveRule() // the daemon started with the key on
+	rec, ok := ReadRule(r.layout)
+	if !ok || rec.PID != os.Getpid() || !rec.PushWhenRecommended {
+		t.Fatalf("rule.json %+v (%v), want this daemon's key on", rec, ok)
+	}
+	off := *r.cfg
+	off.Factory.PushWhenRecommended = false // config.toml edited since: the daemon still runs with the rule on
+	pending := "config.toml sets push_when_recommended = false, the running factory daemon runs with true: the change takes effect at " +
+		"the next `magnum factory install`"
+	for _, tc := range []struct {
+		name        string
+		cfg         *config.Config
+		pid         int
+		on          bool
+		pending, ui string
+	}{
+		{"the running daemon's key", &off, os.Getpid(), true, pending, RulePushWords + "; " + pending},
+		{"no daemon runs: config.toml", &off, 0, false, "", ""},
+		{"another daemon's record: it runs no rule", r.cfg, os.Getpid() + 1, false,
+			"config.toml sets push_when_recommended = true, the running factory daemon runs with false: the change takes effect at the " +
+				"next `magnum factory install`", ""},
+	} {
+		on, got := RuleOn(r.layout, tc.cfg, tc.pid)
+		if on != tc.on || got != tc.pending {
+			t.Errorf("%s: RuleOn = %v, %q; want %v, %q", tc.name, on, got, tc.on, tc.pending)
+		}
+		d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: tc.cfg, Layout: r.layout, DaemonPID: tc.pid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := cmp.Or(tc.ui, tc.pending); d.Cards[task.ID].Ready.RulePush != want {
+			t.Errorf("%s: the card's y/N adds %q, want %q", tc.name, d.Cards[task.ID].Ready.RulePush, want)
+		}
+	}
+}
+
+// A stacked card the stack holds back (the task below not pushed yet) says
+// nothing of the rule on its y/N, while the card below, which the rule
+// pushes, says it does; the rule pushes the task below, and once that one is
+// published it pushes the stacked card too, at its card as drawn. Mutant:
+// RuleRefusal's check of the card's no-push removed (the stacked card
+// promises the push, and the rule's one try of it is spent on a refusal).
+func TestYourStandingRulePushesAStackedCardOnceTheStackLetsIt(t *testing.T) {
+	r := newStackRig(t)
+	a, b, aHead, _ := r.stackPair("PR-12967", "PR-12968", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	r.stack(b, a)
+	r.toStackedCard(b)
+	r.cfg.Factory.PushWhenRecommended = true
+	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Cards[b.ID].Ready.RulePush; got != "" {
+		t.Errorf("the stacked card's y/N says %q, want nothing: the stack holds it back", got)
+	}
+	if got := d.Cards[a.ID].Ready.RulePush; got != RulePushWords {
+		t.Errorf("the card below's y/N says %q, want %q", got, RulePushWords)
+	}
+	r.git(r.copyDir, "switch", "--quiet", a.Branch) // the rig's one copy is A's while A publishes, as A's own copy would be
+	r.run(6, func() bool { return r.reload(a.ID).State == registry.TaskPublished })
+	pa := r.reload(a.ID)
+	if pa.State != registry.TaskPublished || r.remoteHead(pa.RemoteBranch) != aHead {
+		t.Fatalf("A %s (%q), want it pushed by the rule and published at %s", pa.State, pa.WaitsWhat, short(aHead))
+	}
+	if ds := r.decisionsOf(b.ID); len(ds) != 0 {
+		t.Fatalf("B's decisions %+v before A was published, want none", ds)
+	}
+	r.git(r.copyDir, "switch", "--quiet", b.Branch)
+	r.run(6, func() bool { return r.reload(b.ID).State == registry.TaskPublished })
+	if pb, ds := r.reload(b.ID), r.decisionsOf(b.ID); pb.State != registry.TaskPublished || len(ds) != 1 || !ds[0].ByRule() {
+		t.Fatalf("B %s waits %q with decisions %+v, want it pushed by the rule once A was published", pb.State, pb.WaitsWhat, ds)
+	}
+}
+
+// The alert of a PR the rule pushed names how many findings its body lists
+// under Known, so you read them after: a clean review with one P3 left open
+// says 1 known finding. Mutant: the count dropped.
+func TestTheRulesAlertNamesTheKnownFindingsOfThePR(t *testing.T) {
+	r := newReadyRig(t, result(nitFinding))
+	r.cfg.Factory.PushWhenRecommended = true
+	task, head := r.toCard("PR-12969")
+	if c := r.card(task.ID); len(c.Review.Leftovers) != 1 {
+		t.Fatalf("card %+v, want the P3 left open under KNOWN", c.Review)
+	}
+	r.run(6, func() bool { return r.reload(task.ID).State == registry.TaskPublished })
+	got := r.reload(task.ID)
+	want := "PR-12969: " + rulePushAlert + "example/shop#" + strconv.Itoa(got.PRNumber) + " is open, ready for review, at " + short(head) +
+		" (card 1); 1 known finding is listed in its body"
+	if alerts := r.eventTexts(task.ID, "alert"); !slices.Contains(alerts, want) {
+		t.Errorf("alerts %q, want %q", alerts, want)
+	}
+	if got := knownCount(ReviewSummary{Leftovers: make([]ReviewItem, 2), FixedAfter: make([]ReviewItem, 1)}); got !=
+		"; 2 known findings and 1 finding fixed after the review's last round are listed in its body" {
+		t.Errorf("knownCount = %q", got)
 	}
 }
 

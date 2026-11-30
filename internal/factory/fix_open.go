@@ -54,6 +54,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
@@ -143,28 +144,78 @@ type lookStep struct {
 // decide decides the verdict on the step's facts (fixwork.DecideOpen). A
 // verdict that needs you for the attention a loop's end kept, which
 // magnum's row of the PR does not hold (keptAttention, fix_manual.go), says
-// what it is and your move (keptWhy): no other line does, as magnum's
-// status and the screens explain only an attention on magnum's row.
+// what it is and your move (keptWhy), from the loop's record of it whole
+// (magnum's form of it, the step's attn, is clipped to 500 runes and can
+// lose the file it names): no other line does, as magnum's status and the
+// screens explain only an attention on magnum's row.
 func (s *lookStep) decide() {
 	s.v, s.work, s.needs = fixwork.DecideOpen(s.f)
 	if s.v.Verdict == fixwork.OpenNeedsYou && s.v.Why == fixwork.AttentionWhy(s.f.Attention) && s.attn != "" &&
 		s.f.PR.State != store.PRNeedsAttention {
-		s.v.Why = keptWhy(s.f.Attention, s.attn, s.f.Ref)
+		msg := s.attn
+		if s.c != nil && s.c.in.hasLoop && s.c.in.loop.Attention != nil && s.c.in.loop.Attention.Why != "" {
+			msg = s.c.in.loop.Attention.Why
+		}
+		s.v.Why = keptWhy(s.f.Attention, msg, s.f.Ref)
 	}
 }
 
-// keptWhyRunes bounds the kept attention's own words in the verdict.
+// keptWhyRunes bounds the kept attention's own words in the verdict, but
+// for the file it names.
 const keptWhyRunes = 400
 
 // keptWhy is the verdict's words for the attention of kind a fix loop's
-// end kept for you on PR ref (msg, as magnum would store it): rule 2's
-// words, what the end left (its first line, clipped), and the move: deal
-// with it, then `magnum fix --done` (d on the screens) lifts it, as for an
-// attention on magnum's row.
+// end kept for you on PR ref (msg, the loop's record of it): rule 2's words,
+// what the end left (its first line, its list of findings cut by whole
+// findings, saying how many it left out: clipFindings), the file it names to
+// read ("(read …/local-review-<n>.json)", kept whole at the end), and the
+// move: deal with it, then `magnum fix --done` (d on the screens) lifts it,
+// as for an attention on magnum's row.
 func keptWhy(kind, msg, ref string) string {
-	what := strings.TrimPrefix(textx.FirstLine(msg), attention.KindFix+": ")
-	return fmt.Sprintf("%s: %s; deal with it, then `magnum fix --done %s` (d on the screens) lifts it", fixwork.AttentionWhy(kind),
-		textx.Clip(oneLine(what), keptWhyRunes), ref)
+	what := oneLine(strings.TrimPrefix(textx.FirstLine(msg), attention.KindFix+": "))
+	read := ""
+	if i := strings.LastIndex(what, " (read "); i >= 0 && strings.HasSuffix(what, ")") {
+		what, read = what[:i], what[i:]
+	}
+	return fmt.Sprintf("%s: %s%s; deal with it, then `magnum fix --done %s` (d on the screens) lifts it", fixwork.AttentionWhy(kind),
+		clipFindings(what, keptWhyRunes), read, ref)
+}
+
+// findingsSep parts the findings an end lists (localLeftWords' quoted
+// titles hold no double quote).
+const findingsSep = `", `
+
+// clipFindings is s cut to about n runes: an end's words that list its findings
+// after their first ": " (each `P2 path:line "title"`, findingsSep between
+// them) keep whole findings while they fit and say how many they left out
+// ("and 3 more"); any other text is clipped (textx.Clip).
+func clipFindings(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	head, list, ok := strings.Cut(s, ": ")
+	items := strings.Split(list, findingsSep)
+	if !ok || len(items) < 2 {
+		return textx.Clip(s, n)
+	}
+	for i := range items[:len(items)-1] {
+		items[i] += `"`
+	}
+	kept, k := head+": "+items[0], 1
+	for ; k < len(items); k++ {
+		more := ""
+		if left := len(items) - k - 1; left > 0 {
+			more = fmt.Sprintf(" and %d more", left)
+		}
+		if utf8.RuneCountInString(kept+", "+items[k]+more) > n {
+			break
+		}
+		kept += ", " + items[k]
+	}
+	if k < len(items) {
+		kept += fmt.Sprintf(" and %d more", len(items)-k)
+	}
+	return kept
 }
 
 // factoryLedger is a copy of l as the factory's fix lane reads and writes

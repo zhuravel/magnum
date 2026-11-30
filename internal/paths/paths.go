@@ -289,6 +289,11 @@ func (l Layout) FactoryAlerts() string { return filepath.Join(l.factoryDir(), "a
 // factory daemon last saw them (the screen draws them), beside FactoryDB.
 func (l Layout) FactoryHolds() string { return filepath.Join(l.factoryDir(), "holds.json") }
 
+// FactoryRule is rule.json, the key of the standing rule ([factory]
+// push_when_recommended) the running factory daemon read at its start (the
+// screen and the CLI show it), beside FactoryHolds.
+func (l Layout) FactoryRule() string { return filepath.Join(l.factoryDir(), "rule.json") }
+
 // FactoryStaging is staging.json, the staging cells of the published
 // tasks' PRs as the factory daemon last read them (the screen draws them),
 // beside FactoryDB.

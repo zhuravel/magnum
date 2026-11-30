@@ -37882,6 +37882,49 @@ skill versions); people add theirs to the sections before it, at the end of the 
     not checked, the bound decision not checked, the verdict of a closed PR kept, the morning list that takes a closed
     PR, and the kept words dropped. No migration, one new key.
 
+- **Your standing rule pushes nothing under any drain, and its words never promise a push that will not come** (2026-12-01,
+  the NOT GO review of c60a0d64).
+  - The rule now pushes only while the daemon that decides runs with the key on, is not paused, and drains in no way.
+    It checked the stop's drain alone. The tick still moves the tasks under `magnum factory install --drain` and a
+    reboot's drain. So the rule decided pushes there, and the next daemon published them even with the key off.
+    pushByRule now asks drainsHeld (the stop's, install's held drain, the reboot's) beside the pause.
+  - A push the rule decided while the key was on and nothing drained stands across a restart, as your y does. This is
+    the rule: the next daemon publishes it whatever its config says.
+  - The rule tries a card once, across restarts too. A refusal of the factory's is now recorded in the task's folder
+    (rule-refusal.json: the card's revision and head, why). RuleRefusal reads it, so the daemon tries that card no
+    more. It replaces the daemon's memory of the tries (ruleTried), which a restart forgot.
+  - The card's words read the same record. RuleWords is what the push's y/N and the printed card say. For a card the
+    rule pushes, they say that the factory pushes it at the next tick. A card the rule tried and the factory refused
+    gets other words. They say that the rule did not push it, why, and that it waits for you. For any other card they
+    say nothing of the rule. Before this, a card that the factory refused without drawing it again kept promising a
+    push.
+  - The daemon reads its config once, at its start. It now records the key it runs with in rule.json beside
+    holds.json, before its pidfile. While that daemon runs, the screen and `magnum factory decide` show its key
+    (RuleOn). When none runs, they show the key of config.toml. When config.toml differs, they say that the change
+    takes effect at the next `magnum factory install`. A running daemon with no record is of a build before the rule,
+    which pushes nothing.
+  - A decide request no longer gives a push or a drop a reason, and never gives a send back the reason `rule`. No
+    sender gives a push or a drop a reason: the CLI refuses `--reason` there, and the screen sends none. Before this, a
+    hand-made push with the reason `rule` read as the rule's push.
+  - The improvement loop's evidence (evidence.sh) leaves the rule's pushes (a push whose note is `rule`) out of the
+    card decisions and their take of the recommendation, and counts them on a line of their own.
+  - The kept attention's verdict keeps the file to read and the move whole at its end. It cuts the list of findings by
+    whole findings and says how many it left out. It reads the loop's record whole, because magnum's form of it is
+    clipped to 500 runes and can lose the file.
+  - The rule still pushes a card whose recommendation says "read KNOWN, then push": an oscillation, the round limit
+    with findings open, or the cap with fixes no round reviewed. That is the operator's word. Its alert now names how
+    many findings the PR body lists as known, so he reads them after.
+  - Rows: install's drain with its drainer alive, then the drain lifted with the key off. A reboot's drain, and
+    `magnum pause`. A card refused once, with one event, the record and its y/N words. The running daemon's key against
+    config.toml, no daemon, and another daemon's record. A stacked card with no rule words until the card below is
+    published, then pushed by the rule. The alert's known count. A push and a drop with a reason, and a send back with
+    the reason `rule`. The kept verdict of a 776-rune message. The CLI's printed card under the running daemon's key
+    and after a refusal. The evidence's line in selftest.sh.
+  - Mutants, each killed alone: the pause not checked, and the drains not checked. The refusal not read, and the
+    no-push check removed. The reason's refusal removed, and a send back with `rule` taken. The running daemon's key
+    ignored, and the known count dropped. The kept verdict clipped whole, and the kept verdict from magnum's clipped
+    form. The evidence that counts the rule's pushes as yours. No migration, no new key.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

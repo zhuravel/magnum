@@ -557,9 +557,6 @@ type Engine struct {
 	inbox        map[int64][]runtime.Event
 	holds        map[string]*Hold
 	blockers     map[string]string
-	// ruleTried is the card revision your standing rule last tried to push,
-	// by task (ready_rule.go): it tries each card once.
-	ruleTried map[int64]int
 	// periods are the down periods of the machine's services, by their
 	// holds' keys (serviceHoldKey): what the daemon said of each
 	// (services.go), kept a while after its hold lifted for the flap rule.
@@ -965,7 +962,6 @@ func New(d Deps) *Engine {
 		lastFail:      map[int64]*stageFails{},
 		helds:         map[int64]*heldLog{},
 		publishFails:  map[int64]publishFail{},
-		ruleTried:     map[int64]int{},
 		inbox:         map[int64][]runtime.Event{},
 		holds:         map[string]*Hold{},
 		blockers:      map[string]string{},
@@ -1154,6 +1150,7 @@ func (e *Engine) RunLocked(ctx context.Context) error {
 	// drain, a reboot's) never reads as this pid's until its first tick
 	// ends; the controls that stay are saved once taken, below.
 	e.saveHolds()
+	e.saveRule() // ready_rule.go: the key of your standing rule this daemon runs with, which the screen and the CLI show
 	pidFile := e.d.Layout.FactoryPid()
 	if err := fsx.WriteFileAtomic(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
 		return fmt.Errorf("factory: pidfile: %w", err)
