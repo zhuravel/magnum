@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +170,57 @@ func TestFactoryDecidePrintsTheCardsQALine(t *testing.T) {
 	}
 	if out, want := dt.stdout.String(), "qa       passed with 1 defect accepted by you: 3 pages walked at ccccccc, 0 notes\n"; !strings.Contains(out, want) {
 		t.Errorf("the card lacks %q:\n%s", want, out)
+	}
+}
+
+// The card `magnum factory decide <task>` prints of a task stacked on one
+// not pushed yet draws the screen's STACK line first among its FLAGS and,
+// in place of the push's sentence and its offer, why the push waits: the
+// daemon refuses that push (stackPushRefusal), so the card never offers
+// it, nor recommends it, and a send back records no recommendation.
+func TestFactoryDecidePrintsTheStackAndNoPushOfAStackedTask(t *testing.T) {
+	storetest.Serial(t)
+	var got factory.DecidePayload
+	dt := newFactoryStartTest(t, 250, func(q registry.Request) (string, string) {
+		if err := json.Unmarshal(q.Payload, &got); err != nil {
+			t.Error(err)
+		}
+		return registry.RequestDone, "done"
+	})
+	task, _ := seedReadyCard(t, dt)
+	reg, err := registry.Open(dt.ctx.Layout.FactoryDB(), registry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12910", Kind: "bug", Repo: "talkable/talkable",
+		State: registry.TaskNeedsYou, Stage: "ready", WaitsWho: "you", WaitsWhat: "ready to push (card 1): PR-12910"})
+	reg.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"on": below.ID, "key": "PR-12910", "branch": "zhuravel-PR-12910-points", "base": strings.Repeat("a", 40),
+		"stacked": time.Date(2026, 11, 4, 8, 0, 0, 0, time.UTC)})
+	if err := os.WriteFile(filepath.Join(dt.ctx.Layout.FactoryTaskDir(task.ID), "stack.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	for _, want := range []string{"flags    stacked on PR-12910 (not pushed yet)\n         sensitive: Gemfile.lock\n",
+		"push is not offered: waits for PR-12910 to be pushed: it is stacked on it",
+		"decide with `magnum factory decide " + strconv.FormatInt(task.ID, 10) + " send_back --card 2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the card lacks %q:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"push --card", "Push zhuravel-PR-12360", "recommends push"} {
+		if strings.Contains(out, not) {
+			t.Errorf("the card of a task whose push waits has %q:\n%s", not, out)
+		}
+	}
+	if code := dt.run("factory", "decide", "PR-12360", "send_back", "--card", "2", "--reason", "scope", "--note", "keep archived out"); code != 0 ||
+		got.Choice != factory.ChoiceSendBack || got.Recommended != "" {
+		t.Fatalf("send back: exit %d, stderr %s, payload %+v, want no recommendation: the card printed none", code, dt.stderr, got)
 	}
 }

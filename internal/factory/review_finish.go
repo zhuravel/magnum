@@ -306,7 +306,7 @@ func (e *Engine) finishBetween(ctx context.Context, t registry.Task, cycles []re
 	sum := ReviewSummary{Exit: exitByYou, Rounds: len(loop), Head: t.HeadSHA, Doubts: rr.doubts, Missing: loopMissing(dir, loop), TaskRounds: last.N}
 	sum.FixedAfter, sum.Leftovers = fixedAfter(dir, last.N, rf, rr.leftovers)
 	sum.Declined = slices.SortedFunc(maps.Values(readDeclined(dir)), func(a, b ReviewItem) int { return strings.Compare(a.Fingerprint, b.Fingerprint) })
-	sum = withSecond(dir, loop, sum)
+	sum = withAccepted(dir, loop, withSecond(dir, loop, sum))
 	if err := writeJSON(filepath.Join(dir, reviewSummaryFile), sum); err != nil {
 		return true, false, err
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -128,29 +129,54 @@ func runFactoryDecideCmd(c *Context, f factoryDecideFlags, pos []string) int {
 		fmt.Fprintf(c.Stderr, "magnum factory decide: %s has no ready card: %v\n", factory.TaskKey(t), err)
 		return 1
 	}
+	tasks, err := reg.Tasks(ctx)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum factory decide: %v\n", err)
+		return 1
+	}
+	flags, noPush := factory.ReadyFlags(c.Layout, decideConfig(c), tasks, t, card) // the screen's FLAGS, the stack's line first
 	if choice == "" {
-		return printReadyCard(ctx, c, reg, t, card)
+		return printReadyCard(ctx, c, reg, t, card, tasks, flags, noPush)
 	}
 	if f.card != card.Revision {
 		fmt.Fprintf(c.Stderr, "magnum factory decide: card %d of %s is drawn now, not card %d: read it with `magnum factory decide %d`\n",
 			card.Revision, factory.TaskKey(t), f.card, t.ID)
 		return 1
 	}
-	recommended, _ := factory.ReadyRecommendation(ctx, reg, t, card) // the card you read printed it
+	recommended := printedRecommendation(ctx, reg, t, card, noPush) // the card you read printed it
 	p := factory.DecidePayload{TaskID: t.ID, Choice: choice, Reason: f.reason, Note: strings.TrimSpace(f.note), HeadSHA: card.Head,
 		ReportHash: card.ReportHash, DiffHash: card.DiffHash, Shown: read, DiffOpened: diffOpened, Surface: surface, Recommended: recommended}
 	return sendFactoryRequest(ctx, c, reg, "factory decide", factory.ReqDecide, p, "it takes your decision")
 }
 
-// printReadyCard prints task t's ready card and how to decide on it: its
-// flags, the local review's end, the QA run's line, the PR body's file and
-// the push's sentence.
-func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t registry.Task, card factory.ReadyCardFile) int {
-	tasks, err := reg.Tasks(ctx)
-	if err != nil {
-		fmt.Fprintf(c.Stderr, "magnum factory decide: %v\n", err)
-		return 1
+// decideConfig is the configuration the printed card names the base of a
+// stack's line with (factory.ReadyFlags): c's, or nil, for the base's
+// default name, when it does not load (the card prints all the same).
+func decideConfig(c *Context) *config.Config {
+	if err := c.LoadConfig(); err != nil {
+		return nil
 	}
+	return c.Config
+}
+
+// printedRecommendation is the choice task t's card prints as the
+// factory's recommendation ("" for none): none for a push the card does
+// not offer (noPush), as the screen marks none.
+func printedRecommendation(ctx context.Context, reg *registry.Registry, t registry.Task, card factory.ReadyCardFile, noPush string) string {
+	choice, _ := factory.ReadyRecommendation(ctx, reg, t, card)
+	if noPush != "" && choice == factory.ChoicePush {
+		return ""
+	}
+	return choice
+}
+
+// printReadyCard prints task t's ready card and how to decide on it: its
+// flags (flags: the stack's line first, as the screen's card draws them),
+// the local review's end, the QA run's line, the PR body's file and the
+// push's sentence, or, for a card that offers no push, why (noPush) in its
+// place; tasks are the registry's.
+func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t registry.Task, card factory.ReadyCardFile, tasks []registry.Task,
+	flags []string, noPush string) int {
 	w := c.Stdout
 	fmt.Fprintf(w, "%s · card %d, drawn %s · %s, %s\n", factory.TaskKey(t), card.Revision, card.Drawn.Local().Format("Jan 2 15:04"), t.State,
 		t.WaitsWhat)
@@ -159,7 +185,6 @@ func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t r
 	if card.Remote != "" && card.Remote != card.Branch {
 		fmt.Fprintf(w, "pushed   as %s (the local branch keeps its name)\n", card.Remote)
 	}
-	flags := card.Flags
 	if len(flags) == 0 {
 		flags = []string{"nothing flagged"}
 	}
@@ -167,16 +192,26 @@ func printReadyCard(ctx context.Context, c *Context, reg *registry.Registry, t r
 		fmt.Fprintf(w, "%-9s%s\n", map[bool]string{true: "flags", false: ""}[i == 0], l)
 	}
 	r := card.Review
-	fmt.Fprintf(w, "review   %s after %d round(s): %d left, %d declined, %d doubts\n", r.Exit, r.Rounds, len(r.Leftovers), len(r.Declined),
-		len(r.Doubts))
+	accepted := ""
+	if len(r.Accepted) > 0 {
+		accepted = fmt.Sprintf(", %d declined and accepted by you", len(r.Accepted))
+	}
+	fmt.Fprintf(w, "review   %s after %d round(s): %d left, %d declined%s, %d doubts\n", r.Exit, r.Rounds, len(r.Leftovers), len(r.Declined),
+		accepted, len(r.Doubts))
 	if card.QA != nil {
 		if line := card.QA.CardLine(); line != "" {
 			fmt.Fprintf(w, "qa       %s\n", line)
 		}
 	}
 	fmt.Fprintf(w, "body     %s\n", filepath.Join(c.Layout.FactoryTaskDir(t.ID), "pr-body.md"))
-	if choice, why := factory.ReadyRecommendation(ctx, reg, t, card); choice != "" {
+	if choice, why := factory.ReadyRecommendation(ctx, reg, t, card); choice != "" && (noPush == "" || choice != factory.ChoicePush) {
 		fmt.Fprintf(w, "factory  recommends %s: %s\n", choice, why)
+	}
+	if noPush != "" { // the daemon refuses the push: the card says why in its place, as the screen's does
+		fmt.Fprintf(w, "\npush is not offered: %s\n", noPush)
+		fmt.Fprintf(w, "decide with `magnum factory decide %d send_back --card %d --reason <key> --note <text>` or `drop`\n", t.ID,
+			card.Revision)
+		return 0
 	}
 	fmt.Fprintf(w, "\n%s\n", factory.ConfirmSentence(t, card.Copy, factory.NextQueued(tasks)))
 	fmt.Fprintf(w, "decide with `magnum factory decide %d push --card %d`, `send_back --card %d --reason <key> --note <text>` or "+

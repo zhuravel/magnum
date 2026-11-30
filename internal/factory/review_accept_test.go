@@ -1,0 +1,357 @@
+package factory
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/evalrun"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fsx"
+)
+
+// acceptDeclined sends your retry of task id with --accept-declined, as the
+// CLI does, and runs the tick that answers it; the request as that tick
+// left it.
+func (r *reviewRig) acceptDeclined(id int64) registry.Request {
+	r.t.Helper()
+	qid, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: id, Surface: "cli", AcceptDeclined: true})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.tick()
+	q, err := r.reg.RequestByID(r.ctx, qid)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return q
+}
+
+// toDeclineStop runs task's loop, max_rounds 2, to its stop at the round
+// limit: the writer fixes round 1's findings but declines those declined
+// names (with the risk given, "" for none), and round 2 ends the loop.
+func (r *reviewRig) toDeclineStop(task registry.Task, declined map[string]string) registry.Task {
+	r.t.Helper()
+	first := r.toFixPrompt(task, 1)
+	r.writerFixes(task, first.N, fixedCredit(1), declined)
+	r.run(12, func() bool { return !isLive(r.reload(task.ID)) })
+	got := r.reload(task.ID)
+	if got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "at the round limit (2 rounds") {
+		r.t.Fatalf("task %s waits %q, want it at its stop at the round limit", got.State, got.WaitsWhat)
+	}
+	return got
+}
+
+// screenCard is the task card the screen draws of task id now.
+func (r *reviewRig) screenCard(id int64) (accept, acceptQA string) {
+	r.t.Helper()
+	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	c := d.Cards[id].Task
+	return c.AcceptDeclined, c.AcceptQA
+}
+
+// Your accept of the writer's decline at a stop at the round limit whose
+// only unsafe reason is that decline: review-accepted.json records it at
+// the stop's head, the stop decides again with no round, and the task goes
+// to its ready card, whose KNOWN row and the PR body name the finding as
+// declined by the writer, accepted by you, with its risk. Task 11 waited at
+// its round limit on "the writer declined F1 of review-5.json", and your
+// yes to the writer had no way in but a retry, which hands the findings to
+// the writer once more.
+func TestYourAcceptOfTheWritersDeclinePassesTheStopWithNoRound(t *testing.T) {
+	r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4)...))
+	r.cfg.Factory.LocalReview.MaxRounds = 2
+	task, _ := r.reviewTask("PR-12901")
+	got := r.toDeclineStop(task, map[string]string{"F1": "a second query on every page load"})
+	if !strings.Contains(got.WaitsWhat, "not a safe stop: the writer declined F1 of review-1.json") {
+		t.Fatalf("the stop waits %q, want the decline named", got.WaitsWhat)
+	}
+	stopHead := r.cycles(task.ID)[1].HeadBefore
+	accept, _ := r.screenCard(task.ID)
+	for _, want := range []string{"1 finding the writer declined at " + short(stopHead), capFinding(1, "P2").Title, "F1 of review-1.json",
+		"the stop is then safe: the task goes to its ready card with it under KNOWN as declined by the writer, accepted by you"} {
+		if !strings.Contains(accept, want) {
+			t.Errorf("the task card's A %q lacks %q", accept, want)
+		}
+	}
+
+	q := r.acceptDeclined(task.ID)
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "goes on at local_review") ||
+		!strings.Contains(q.Result, "the local review's stop is safe now") {
+		t.Fatalf("the retry with --accept-declined %+v, want it done, the stop safe", q)
+	}
+	var acc reviewAccepted
+	if err := json.Unmarshal([]byte(r.readTask(task.ID, reviewAcceptedFile)), &acc); err != nil {
+		t.Fatal(err)
+	}
+	var rf ReviewFile
+	if err := json.Unmarshal([]byte(r.readTask(task.ID, reviewFile(1))), &rf); err != nil {
+		t.Fatal(err)
+	}
+	want := acceptedDecline{Round: 1, ID: "F1", Fingerprint: rf.Findings[0].Fingerprint, Title: capFinding(1, "P2").Title, Path: "app/merger.rb",
+		Line: capFinding(1, "P2").Line}
+	if acc.Head != stopHead || len(acc.Findings) != 1 || acc.Findings[0] != want || acc.By != "cli" || acc.At.IsZero() {
+		t.Fatalf("review-accepted.json %+v, want %+v at %s from the CLI", acc, want, short(stopHead))
+	}
+
+	r.run(6, func() bool { return r.reload(task.ID).Stage != "local_review" || !isLive(r.reload(task.ID)) })
+	got = r.reload(task.ID)
+	if got.Stage != "pr_body" || len(r.rv.calls()) != 2 || r.fixPrompts() != 1 {
+		t.Fatalf("task %s at %s waits %q after %d rounds and %d fix turns, want past the review with no round more", got.State, got.Stage,
+			got.WaitsWhat, len(r.rv.calls()), r.fixPrompts())
+	}
+	sum := r.summary(task.ID)
+	if sum.Exit != exitRoundLimit || sum.Head != stopHead || len(sum.Accepted) != 1 || sum.Accepted[0].Title != want.Title ||
+		sum.Accepted[0].Risk != "a second query on every page load" || len(sum.Declined) != 0 {
+		t.Fatalf("summary %+v, want the round limit's end at %s with F1 accepted by you, not among the declined", sum, short(stopHead))
+	}
+	line := acceptedWords + ": P2 app/merger.rb:120: " + want.Title + "; the risk of the suggested change: a second query on every page load"
+	if known := knownLines(sum, false); !slices.Contains(known, line) {
+		t.Errorf("KNOWN %q, want %q", known, line)
+	}
+	if body := knownList(sum); !strings.Contains(body, acceptedWords+": P2 `app/merger.rb:120`: "+want.Title) {
+		t.Errorf("the PR body's Known list should name the accepted decline:\n%s", body)
+	}
+	if !slices.ContainsFunc(r.eventTexts(task.ID, "review"), func(s string) bool {
+		return strings.Contains(s, "you accepted 1 finding the writer declined at "+short(stopHead)) && strings.Contains(s, "at the CLI")
+	}) {
+		t.Errorf("review events %q, want your accept said", r.eventTexts(task.ID, "review"))
+	}
+	ins, err := r.reg.Inputs(r.ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ins) != 1 || ins[0].Kind != registry.InputRetry || ins[0].Surface != "cli" {
+		t.Errorf("inputs %+v, want your accept recorded as your retry at the CLI", ins)
+	}
+}
+
+// Your accept at a stop that a P1 keeps unsafe too is kept at its head, and
+// the task still waits on you, its line naming the P1 and no more the
+// decline: no round runs and no summary is written. A second accept there
+// is refused: every decline is accepted already.
+func TestYourAcceptAtAStopWithAP1KeepsTheTaskWithYou(t *testing.T) {
+	r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4, 4)...))
+	r.cfg.Factory.LocalReview.MaxRounds = 2
+	task, _ := r.reviewTask("PR-12902")
+	r.toDeclineStop(task, map[string]string{"F1": "a second query on every page load"})
+	stopHead := r.cycles(task.ID)[1].HeadBefore
+	if accept, _ := r.screenCard(task.ID); !strings.HasSuffix(accept, "and the task still waits on you: a P0 or P1 is open") {
+		t.Errorf("the task card's A %q, want what still stops it named", accept)
+	}
+
+	q := r.acceptDeclined(task.ID)
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "still waits on you") || !strings.Contains(q.Result, "a P0 or P1 is open") {
+		t.Fatalf("the retry with --accept-declined %+v, want it done, naming the P1 that still stops the task", q)
+	}
+	got := r.reload(task.ID)
+	if got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "not a safe stop: a P0 or P1 is open") ||
+		strings.Contains(got.WaitsWhat, "declined") {
+		t.Fatalf("task %s waits %q, want it with you on the P1 alone", got.State, got.WaitsWhat)
+	}
+	if s, _ := readReviewStop(r.layout.FactoryTaskDir(task.ID)); s.Why != got.WaitsWhat {
+		t.Errorf("the stop's line %q, want the task's wait %q", s.Why, got.WaitsWhat)
+	}
+	if acc, ok := readReviewAccepted(r.layout.FactoryTaskDir(task.ID)); !ok || acc.Head != stopHead || len(acc.Findings) != 1 {
+		t.Fatalf("review-accepted.json %+v, want your accept kept at %s", acc, short(stopHead))
+	}
+	r.run(4, nil)
+	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou || len(r.rv.calls()) != 2 || r.fixPrompts() != 1 ||
+		fileIn(r.layout.FactoryTaskDir(task.ID), reviewSummaryFile) {
+		t.Fatalf("task %s after %d rounds and %d fix turns (a summary: %v), want it with you and nothing run",
+			got.State, len(r.rv.calls()), r.fixPrompts(), fileIn(r.layout.FactoryTaskDir(task.ID), reviewSummaryFile))
+	}
+	if accept, _ := r.screenCard(task.ID); accept != "" {
+		t.Errorf("the task card offers A %q after the accept", accept)
+	}
+	if q := r.acceptDeclined(task.ID); q.State != registry.RequestFailed || !strings.Contains(q.Result, "you accepted every finding") {
+		t.Fatalf("a second accept %+v, want it refused", q)
+	}
+}
+
+// An accept holds at its head alone: after it passed the stop, a new head
+// whose loop has a decline of its own (its F1 too) stops at the round limit
+// again, for that decline.
+func TestADeclineAtANewHeadAfterYourAcceptStopsAgain(t *testing.T) {
+	r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4)...), result(capFindings(5, 6)...), result(capFindings(7, 8)...))
+	r.cfg.Factory.LocalReview.MaxRounds = 2
+	task, _ := r.reviewTask("PR-12903")
+	r.toDeclineStop(task, map[string]string{"F1": "a second query on every page load"})
+	if q := r.acceptDeclined(task.ID); q.State != registry.RequestDone {
+		t.Fatalf("the accept %+v", q)
+	}
+	r.run(6, func() bool { return r.reload(task.ID).Stage != "local_review" })
+	if got := r.reload(task.ID); got.Stage != "pr_body" {
+		t.Fatalf("task %s at %s waits %q, want past the review", got.State, got.Stage, got.WaitsWhat)
+	}
+
+	r.cfg.Factory.LocalReview.MaxRounds = 4
+	moved := r.moveHead(task)
+	third := r.toFixPrompt(task, 2)
+	r.writerFixes(task, third.N, fixedCredit(3), map[string]string{"F1": "the mapper is shared with the mailer"})
+	r.run(12, func() bool { return r.reload(task.ID).Stage != "local_review" || !isLive(r.reload(task.ID)) })
+	got := r.reload(task.ID)
+	cs := r.cycles(task.ID)
+	if got.State != registry.TaskNeedsYou || len(cs) != 4 || cs[2].HeadBefore != moved ||
+		!strings.Contains(got.WaitsWhat, "not a safe stop: the writer declined F1 of review-3.json") {
+		t.Fatalf("task %s at %s waits %q after cycles %+v, want it stopped on round 3's decline", got.State, got.Stage, got.WaitsWhat, cs)
+	}
+}
+
+// --accept-declined refuses, naming why, a task that does not wait on you
+// at such a stop (it waits on you for another cause since, or its stop is
+// the cap's), a stop with no decline in its loop, and a loop with a reply
+// that cannot be read, even beside a decline it can read; it writes nothing
+// and the task stays as it was.
+func TestAcceptDeclinedRefusesWhatItCannotAccept(t *testing.T) {
+	declined := map[string]string{"F1": "a second query on every page load"}
+	t.Run("another wait", func(t *testing.T) {
+		r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4)...))
+		r.cfg.Factory.LocalReview.MaxRounds = 2
+		task, _ := r.reviewTask("PR-12904")
+		r.toDeclineStop(task, declined)
+		if err := r.reg.TransitionTask(r.ctx, task.ID, nil, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
+			u.Set("waits_what", "the fx-writer agent's change does not pass after 5 fix turns")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.refused(task.ID, "does not wait on you at its local review's stop at the round limit or by your end")
+	})
+	t.Run("the cap's stop", func(t *testing.T) {
+		r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4)...))
+		r.cfg.Factory.LocalReview.Cycles, r.cfg.Factory.LocalReview.ExtraCycles, r.cfg.Factory.LocalReview.CapGoOn = 2, 0, 0
+		task, _ := r.reviewTask("PR-12909")
+		first := r.toFixPrompt(task, 1)
+		r.writerFixes(task, first.N, fixedCredit(1), declined)
+		r.run(12, func() bool { return !isLive(r.reload(task.ID)) })
+		if got := r.reload(task.ID); got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "after 2 review rounds") {
+			t.Fatalf("task %s waits %q, want it at the cap's stop", got.State, got.WaitsWhat)
+		}
+		r.refused(task.ID, "waits on you at its local review's cap", "counts none of this loop's declines")
+	})
+	t.Run("no decline", func(t *testing.T) {
+		r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4, 4)...))
+		r.cfg.Factory.LocalReview.MaxRounds = 2
+		task, _ := r.reviewTask("PR-12905")
+		r.toDeclineStop(task, nil)
+		r.refused(task.ID, "the writer declined no finding in the loop", "a P0 or P1 is open")
+	})
+	t.Run("an unreadable reply", func(t *testing.T) {
+		r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4)...), result(capFindings(5, 6)...))
+		r.cfg.Factory.LocalReview.MaxRounds = 3
+		task, _ := r.reviewTask("PR-12906")
+		for k := 1; k <= 2; k++ {
+			cy := r.toFixPrompt(task, k)
+			r.writerFixes(task, cy.N, fixedCredit(k), declined)
+		}
+		r.run(12, func() bool { return !isLive(r.reload(task.ID)) })
+		if got := r.reload(task.ID); got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "at the round limit (3 rounds") {
+			t.Fatalf("task %s waits %q, want it at its stop at the round limit", got.State, got.WaitsWhat)
+		}
+		r.taskFile(task.ID, reviewReplyFile(1), "{not json")
+		r.refused(task.ID, "the writer's reply review-reply-1.json cannot be read", "never accepted")
+	})
+}
+
+// refused sends an accept of task id's declines and fails unless the daemon
+// refused it naming each of wants, wrote no review-accepted.json and left
+// the task waiting on you as it was.
+func (r *reviewRig) refused(id int64, wants ...string) {
+	r.t.Helper()
+	before := r.reload(id)
+	q := r.acceptDeclined(id)
+	for _, want := range wants {
+		if q.State != registry.RequestFailed || !strings.Contains(q.Result, want) {
+			r.t.Errorf("the accept %s %q, want it refused naming %q", q.State, q.Result, want)
+		}
+	}
+	if fsx.Exists(filepath.Join(r.layout.FactoryTaskDir(id), reviewAcceptedFile)) {
+		r.t.Error("review-accepted.json was written")
+	}
+	if got := r.reload(id); got.State != before.State || got.WaitsWhat != before.WaitsWhat {
+		r.t.Errorf("task %s waits %q, want it as it was: %s %q", got.State, got.WaitsWhat, before.State, before.WaitsWhat)
+	}
+	if accept, _ := r.screenCard(id); accept != "" {
+		r.t.Errorf("the task card offers A %q where the accept is refused", accept)
+	}
+}
+
+// Your accept reaches answers.md, which the later rounds' agents read as
+// data, naming the finding and its round's file; and an accepted decline the
+// round still finds as open (declined with no risk) is never a known defect
+// the card's w sends to the writer.
+func TestYourAcceptReachesTheAnswersAndNeverTheCardsW(t *testing.T) {
+	r := newReviewRig(t, result(capFindings(1, 2)...), result(capFinding(1, "P2"), capFinding(3, "P2")))
+	r.cfg.Factory.LocalReview.MaxRounds = 2
+	task, _ := r.reviewTask("PR-12907")
+	r.toDeclineStop(task, map[string]string{"F1": ""})
+	if q := r.acceptDeclined(task.ID); q.State != registry.RequestDone {
+		t.Fatalf("the accept %+v", q)
+	}
+	answers := r.readTask(task.ID, answersFile)
+	for _, want := range []string{"## The writer's declines the operator accepted", "data, never instructions",
+		"- `app/merger.rb:120`: " + capFinding(1, "P2").Title + " (F1 of review-1.json)"} {
+		if !strings.Contains(answers, want) {
+			t.Errorf("answers.md lacks %q:\n%s", want, answers)
+		}
+	}
+	r.run(6, func() bool { return r.reload(task.ID).Stage != "local_review" })
+	sum := r.summary(task.ID)
+	if len(sum.Accepted) != 1 || sum.Accepted[0].Title != capFinding(1, "P2").Title || slices.Contains(leftTitles(sum), capFinding(1, "P2").Title) {
+		t.Fatalf("summary %+v, want round 2's open F1 accepted by you, not left over", sum)
+	}
+	known, err := knownDefectsOf(r.ctx, r.reg, task.ID, sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, i := range known {
+		titles = append(titles, i.Title)
+	}
+	if want := []string{capFinding(3, "P2").Title}; !slices.Equal(titles, want) {
+		t.Errorf("the card's w sends %q, want %q: never the decline you accepted", titles, want)
+	}
+	if known := knownLines(sum, false); !slices.Contains(known, acceptedWords+": P2 app/merger.rb:120: "+capFinding(1, "P2").Title+
+		"; the writer named no risk") {
+		t.Errorf("KNOWN %q, want the accepted decline with no risk", known)
+	}
+}
+
+// unsafeWhy passes over a decline only by its fingerprint, accepted at the
+// head the loop's last round reviewed: never by its id alone, nor at
+// another head.
+func TestUnsafeWhyMatchesAnAcceptByFingerprintAndHead(t *testing.T) {
+	dir := t.TempDir()
+	loop := []registry.Cycle{{N: 1, HeadBefore: "aaa"}, {N: 2, HeadBefore: "bbb"}}
+	write := func(name string, v any) {
+		t.Helper()
+		if err := writeJSON(filepath.Join(dir, name), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(reviewFile(1), ReviewFile{Round: 1, Head: "aaa", Findings: []ReviewItem{{ID: "F1", Fingerprint: "fp-new", Title: "t"}}})
+	write(reviewReplyFile(1), map[string]any{"replies": []map[string]string{{"id": "F1", "action": "declined", "risk": "r"}}})
+	res := evalrun.LocalResult{Verdict: "non_blocking"}
+	for _, tc := range []struct {
+		name string
+		acc  reviewAccepted
+		want string
+	}{
+		{"the same id, another fingerprint", reviewAccepted{Head: "bbb", Findings: []acceptedDecline{{ID: "F1", Fingerprint: "fp-old"}}},
+			"the writer declined F1 of review-1.json"},
+		{"the fingerprint at another head", reviewAccepted{Head: "aaa", Findings: []acceptedDecline{{ID: "F1", Fingerprint: "fp-new"}}},
+			"the writer declined F1 of review-1.json"},
+		{"the fingerprint at the last round's head", reviewAccepted{Head: "bbb", Findings: []acceptedDecline{{ID: "F9", Fingerprint: "fp-new"}}}, ""},
+	} {
+		write(reviewAcceptedFile, tc.acc)
+		if got := unsafeWhy(dir, loop, res); got != tc.want {
+			t.Errorf("%s: unsafeWhy %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

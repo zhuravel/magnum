@@ -183,8 +183,7 @@ func (e *Engine) endAtRound(ctx context.Context, t registry.Task, st config.Fact
 			return false, err
 		}
 		head := func() string {
-			return fmt.Sprintf("%s %s (%s; verdict %s), not a safe stop: %s", plural(len(rr.live)+len(rr.questions)+len(rr.doubts), "blocking finding"),
-				end.words(), loopTrend(dir, loop), cmp.Or(res.Verdict, "none"), cmp.Or(why, "decided so before a restart"))
+			return endStopHead(dir, loop, res, rr, end, cmp.Or(why, "decided so before a restart"))
 		}
 		because := "the local review's round limit"
 		if end.By == endByYou {
@@ -195,27 +194,58 @@ func (e *Engine) endAtRound(ctx context.Context, t registry.Task, st config.Fact
 		}
 		return false, dropFinish(dir, end)
 	}
+	if err := e.passAtEnd(ctx, t, cy, loop, rr, sum, end); err != nil {
+		return false, err
+	}
+	return true, dropFinish(dir, end)
+}
+
+// endStopHead is the head of the NEEDS YOU line of a stop for you at the
+// end of loop by end (in task directory dir; its last round's result res,
+// its findings rr), not safe for why: the count, the end's words, the
+// loop's trend and the judge's verdict.
+func endStopHead(dir string, loop []registry.Cycle, res evalrun.LocalResult, rr roundRead, end loopEnd, why string) string {
+	return fmt.Sprintf("%s %s (%s; verdict %s), not a safe stop: %s", plural(len(rr.live)+len(rr.questions)+len(rr.doubts), "blocking finding"),
+		end.words(), loopTrend(dir, loop), cmp.Or(res.Verdict, "none"), why)
+}
+
+// passAtEnd passes the review stage of task t on a safe stop at the end of
+// loop by end (its last cycle cy, whose round's findings are rr; sum the
+// loop's summary as the round left it): the summary with the round's open
+// findings as its leftovers (a change you asked for that the round still
+// finds as a defect: owedChanges; exit round_limit, or ended_by_you) and
+// the declines you accepted at its head (withAccepted), the end recorded,
+// the cycle ended (end.exit) and the event said. endAtRound passes so, and
+// so does your accept of the writer's declines at a stop it made for you
+// (acceptDeclined), which decides that stop again with no round.
+func (e *Engine) passAtEnd(ctx context.Context, t registry.Task, cy registry.Cycle, loop []registry.Cycle, rr roundRead, sum ReviewSummary,
+	end loopEnd) error {
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	sum.Exit, sum.Leftovers, sum.TaskRounds = exitRoundLimit, slices.Concat(rr.leftovers, owedChanges(rr.live), rr.questions), end.Rounds
 	if end.By == endByYou {
 		sum.Exit = exitByYou
 	} else {
 		sum.Limit = end.Limit
 	}
-	sum = withSecond(dir, loop, sum)
+	sum = withAccepted(dir, loop, withSecond(dir, loop, sum))
 	if err := writeJSON(filepath.Join(dir, reviewSummaryFile), sum); err != nil {
-		return false, err
+		return err
 	}
 	if err := writeJSON(filepath.Join(dir, loopEndFile), end); err != nil {
-		return false, err
+		return err
 	}
 	if err := e.endCycle(ctx, cy, cy.HeadBefore, end.exit()); err != nil {
-		return false, err
+		return err
+	}
+	declined := "no finding declined in its loop"
+	if n := len(sum.Accepted); n > 0 {
+		declined = fmt.Sprintf("no finding declined in its loop but the %d you accepted", n)
 	}
 	e.event(ctx, t.ID, "review", registry.PhaseOK, fmt.Sprintf("the local review ended %s, after round %d (cycle %d), a safe stop (no P0 or P1, "+
-		"a verdict that does not block, no finding declined in its loop, no product question open): no round starts, and %s go to the ready card under KNOWN; "+
-		"%d declined, %d doubts", strings.TrimPrefix(end.words(), "when "), len(loop), cy.N, plural(len(sum.Leftovers), "open finding"),
-		len(sum.Declined), len(sum.Doubts)))
-	return true, dropFinish(dir, end)
+		"a verdict that does not block, %s, no product question open): no round starts, and %s go to the ready card under KNOWN; "+
+		"%d declined, %d accepted by you, %d doubts", strings.TrimPrefix(end.words(), "when "), len(loop), cy.N, declined,
+		plural(len(sum.Leftovers), "open finding"), len(sum.Declined), len(sum.Accepted), len(sum.Doubts)))
+	return nil
 }
 
 // owedChanges are a round's live findings as a safe stop leaves them for
@@ -356,9 +386,18 @@ func (e *Engine) secondHeld(dir string, cy registry.Cycle) string {
 // "" when it is: the round has a P0 or P1, new or still open
 // (highPriority), its judge's verdict blocks, or the writer declined a
 // finding it got in the loop (a reply of a round of it,
-// review-reply-<n>.json, with a risk or without). A reply that cannot be
-// read is not known to decline nothing.
+// review-reply-<n>.json, with a risk or without) that you did not accept at
+// the head the loop's last round reviewed (review-accepted.json:
+// acceptedFingerprints, by the finding's fingerprint in its round's
+// review-<n>.json). A reply that cannot be read is not known to decline
+// nothing.
 func unsafeWhy(dir string, loop []registry.Cycle, res evalrun.LocalResult) string {
+	return unsafeWhyAccepting(dir, loop, res, acceptedFingerprints(dir, loop))
+}
+
+// unsafeWhyAccepting is unsafeWhy with the declines of the findings whose
+// fingerprints accepted holds accepted.
+func unsafeWhyAccepting(dir string, loop []registry.Cycle, res evalrun.LocalResult, accepted map[string]bool) string {
 	switch {
 	case highPriority(res):
 		return "a P0 or P1 is open"
@@ -371,11 +410,15 @@ func unsafeWhy(dir string, loop []registry.Cycle, res evalrun.LocalResult) strin
 			continue
 		}
 		var rep ReviewReply
-		switch {
-		case err != nil, json.Unmarshal(b, &rep) != nil:
+		if err != nil || json.Unmarshal(b, &rep) != nil {
 			return "the writer's reply " + reviewReplyFile(cy.N) + " cannot be read"
-		case len(rep.declinedIDs()) > 0:
-			return "the writer declined " + strings.Join(slices.Sorted(maps.Keys(rep.declinedIDs())), ", ") + " of " + reviewFile(cy.N)
+		}
+		ids := rep.declinedIDs()
+		if len(ids) > 0 && len(accepted) > 0 {
+			ids = notAccepted(dir, cy.N, ids, accepted)
+		}
+		if len(ids) > 0 {
+			return "the writer declined " + strings.Join(slices.Sorted(maps.Keys(ids)), ", ") + " of " + reviewFile(cy.N)
 		}
 	}
 	return ""

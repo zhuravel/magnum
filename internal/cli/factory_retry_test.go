@@ -92,6 +92,51 @@ func TestFactoryRetryAcceptQASendsYourAcceptance(t *testing.T) {
 	}
 }
 
+// `magnum factory retry <task> --accept-declined` sends your retry with
+// your accept of the findings the writer declined at the local review's
+// stop, which only the daemon can check, through the liaison as well; with
+// --accept-qa or --staging it is refused before any request.
+func TestFactoryRetryAcceptDeclinedSendsYourAccept(t *testing.T) {
+	storetest.Serial(t)
+	var got factory.RetryPayload
+	sent := 0
+	dt := newFactoryStartTest(t, 250, func(q registry.Request) (string, string) {
+		sent++
+		got = factory.RetryPayload{}
+		if err := json.Unmarshal(q.Payload, &got); err != nil {
+			t.Error(err)
+		}
+		return registry.RequestDone, "PR-12908 goes on at local_review; you accepted 1 finding the writer declined"
+	})
+	reg, err := registry.Open(dt.ctx.Layout.FactoryDB(), registry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12908", Kind: "bug", Repo: "example/shop",
+		State: registry.TaskNeedsYou, Stage: "local_review", WaitsWho: "you", WaitsWhat: "4 blocking findings at the round limit (8 rounds; …)"})
+	reg.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want factory.RetryPayload
+	}{
+		{[]string{"--accept-declined"}, factory.RetryPayload{TaskID: task.ID, Surface: "cli", AcceptDeclined: true}},
+		{[]string{"--accept-declined", "--surface", "liaison"}, factory.RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptDeclined: true}},
+	} {
+		if code := dt.run("factory", append([]string{"retry", "PR-12908"}, tc.args...)...); code != 0 || got != tc.want ||
+			!strings.Contains(dt.stdout.String(), "you accepted 1 finding the writer declined") {
+			t.Fatalf("%v: exit %d, payload %+v, stdout %q, stderr %s", tc.args, code, got, dt.stdout, dt.stderr)
+		}
+	}
+	for _, bad := range [][]string{{"--accept-declined", "--accept-qa"}, {"--accept-declined", "--staging", "void"}} {
+		if code := dt.run("factory", append([]string{"retry", "PR-12908"}, bad...)...); code == 0 || sent != 2 {
+			t.Fatalf("%v: exit %d, %d requests; want it refused before any", bad, code, sent)
+		}
+	}
+}
+
 // `magnum factory retry <task> --staging <env>` sends your word on a
 // published task's staging QA there: a walk again, with --accept-qa its
 // bugs accepted at the head, with --skip the env skipped; --skip without

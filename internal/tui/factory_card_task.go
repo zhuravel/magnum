@@ -81,7 +81,10 @@ func (p *cardPainter) taskHints(c TaskCard) []hint {
 	if c.Retry {
 		hs = append(hs, hint{"r", "retry"})
 	}
-	if c.AcceptQA != "" {
+	switch {
+	case c.AcceptDeclined != "":
+		hs = append(hs, hint{acceptQAKey, "accept declines"})
+	case c.AcceptQA != "":
 		hs = append(hs, hint{acceptQAKey, "accept QA"})
 	}
 	if c.FinishReview != "" {

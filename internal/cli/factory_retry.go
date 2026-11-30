@@ -15,10 +15,10 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 )
 
-const factoryRetryUsage = "retry <task> [--accept-qa] [--staging <env> [--accept-qa | --skip]] [--surface cli|liaison]"
+const factoryRetryUsage = "retry <task> [--accept-qa | --accept-declined] [--staging <env> [--accept-qa | --skip]] [--surface cli|liaison]"
 
 func newFactoryRetryCmd(c *Context) *cobra.Command {
-	var acceptQA, skip bool
+	var acceptQA, acceptDeclined, skip bool
 	var stagingEnv string
 	var where whereFlags
 	cmd := newCommand("", factoryRetryUsage, "let a factory task that waits on you go on at its stage",
@@ -49,15 +49,27 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 			"ones QA could not check: the task goes on at once, no walk more, with them flagged on the card and in the PR body as "+
 			"accepted by you. A plain retry walks QA again: it hands a decline you did not accept to the writer once more, within "+
 			"its fix turns, and a second walk that misses only states of the acceptance checks the first missed goes on with them "+
-			"flagged, while one that misses a state of no acceptance check waits on you again. --staging <env> is your word on "+
+			"flagged, while one that misses a state of no acceptance check waits on you again. --accept-declined accepts every "+
+			"finding the writer declined in the loop of a local review that stopped for you at its round limit or by your end, "+
+			"at the head that stop's round reviewed (review-accepted.json; answers.md names them for the later rounds): the stop "+
+			"decides again at once, with no round, and with nothing else unsafe (no P0 or P1, a verdict that does not block, no "+
+			"product question open) the stage passes to the ready card, which, like the PR body, names each as declined by the "+
+			"writer, accepted by you, and whose w never sends it; any other reason keeps the task with you, its line naming it, "+
+			"and your accept stays at that head (a decline at another head stops again). It refuses a task that does not wait on "+
+			"you at such a stop (the cap's stop takes a plain retry: the fresh loop after it counts none of its declines), a stop "+
+			"whose loop has no decline, a reply that cannot be read, and declines you accepted at that head already. "+
+			"--staging <env> is your word on "+
 			"the staging QA of a published task's PR on that env instead (an env with qa, url and sign_in set): it walks the env "+
 			"again once the PR's head is settled and live there, with --accept-qa accepts the bugs its newest walk found at its "+
 			"head (a new head blocks them again), and with --skip ends the env skipped, which lets an env after it go on. "+
 			"--surface liaison says the factory's "+
 			"liaison runs the retry for you, on your word in its chat (the default, cli, is you by hand); the factory "+
 			"records it so, as for answer and decide.",
-		func(pos []string) int { return runFactoryRetryCmd(c, acceptQA, skip, stagingEnv, where, pos) })
+		func(pos []string) int {
+			return runFactoryRetryCmd(c, acceptQA, acceptDeclined, skip, stagingEnv, where, pos)
+		})
 	cmd.Flags().BoolVar(&acceptQA, "accept-qa", false, "accept what QA left you at the task's head: the writer's declines, its fixes or declines QA did not walk again, or the states QA could not reach")
+	cmd.Flags().BoolVar(&acceptDeclined, "accept-declined", false, "accept every finding the writer declined in the loop the local review's stop at the round limit or by your end ended, at its head")
 	cmd.Flags().StringVar(&stagingEnv, "staging", "", "a staging env of the task's published PR: walk its staging QA again (with --accept-qa: accept its bugs at the head; with --skip: skip it)")
 	cmd.Flags().BoolVar(&skip, "skip", false, "with --staging: end the env's staging QA skipped")
 	cmd.Flags().StringVar(&where.surface, "surface", cliSurface, "where you give this word: "+cliSurface+" (by hand) or "+runtime.SurfaceLiaison+
@@ -65,7 +77,7 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 	return cmd
 }
 
-func runFactoryRetryCmd(c *Context, acceptQA, skip bool, stagingEnv string, where whereFlags, pos []string) int {
+func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, stagingEnv string, where whereFlags, pos []string) int {
 	if len(pos) != 1 {
 		return inspUsage(c, "factory retry", "which task? its id or its Jira key", factoryRetryUsage)
 	}
@@ -74,6 +86,11 @@ func runFactoryRetryCmd(c *Context, acceptQA, skip bool, stagingEnv string, wher
 		return inspUsage(c, "factory retry", "--skip skips a staging env's QA: name it with --staging", factoryRetryUsage)
 	case skip && acceptQA:
 		return inspUsage(c, "factory retry", "--staging takes --accept-qa or --skip, not both", factoryRetryUsage)
+	case acceptDeclined && stagingEnv != "":
+		return inspUsage(c, "factory retry", "--accept-declined accepts the local review's declines: it takes no --staging", factoryRetryUsage)
+	case acceptDeclined && acceptQA:
+		return inspUsage(c, "factory retry", "--accept-qa accepts what QA left you, --accept-declined the local review's declines: one at a time",
+			factoryRetryUsage)
 	}
 	surface, _, err := where.resolve()
 	if err != nil {
@@ -102,5 +119,5 @@ func runFactoryRetryCmd(c *Context, acceptQA, skip bool, stagingEnv string, wher
 		then = "it takes your word on the env's staging QA"
 	}
 	return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, factory.RetryPayload{TaskID: t.ID, Surface: surface, AcceptQA: acceptQA,
-		Staging: stagingEnv, Skip: skip}, then)
+		AcceptDeclined: acceptDeclined, Staging: stagingEnv, Skip: skip}, then)
 }

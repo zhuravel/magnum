@@ -780,10 +780,12 @@ func (e *Engine) writeAsks(id int64, asks map[string]ask) error {
 
 // writeAnswers writes answers.md, every answered question of task t and
 // your answer, oldest first, then each open question coding went on the
-// recommended answer of (provisionalMarkdown), when it does not hold them
-// yet: its time is then the clock's (an amend's end fact must be newer),
-// and it is recorded as an artifact. A task you answered nothing and coding
-// went on no answer of has none.
+// recommended answer of (provisionalMarkdown), then the findings of the
+// local review whose decline by the writer you accepted (acceptedMarkdown),
+// when it does not hold them yet: its time is then the clock's (an amend's
+// end fact must be newer), and it is recorded as an artifact. A task you
+// answered nothing, coding went on no answer of and you accepted no decline
+// of has none.
 func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
 	qs, err := e.reg.Questions(ctx, t.ID)
 	if err != nil {
@@ -799,7 +801,7 @@ func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
 		return err
 	}
 	text := registry.AnswersMarkdownCited(qs, cites)
-	if more := provisionalMarkdown(qs, recs); more != "" {
+	if more := provisionalMarkdown(qs, recs) + acceptedMarkdown(dir); more != "" {
 		if text == "" {
 			text = answersHead
 		}

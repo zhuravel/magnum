@@ -1008,9 +1008,11 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 			c.WaitingFor = strings.Join(append([]string{v.pr.card}, parts[1:]...), " · ")
 		}
 	}
-	if v.retry { // at a stop on the writer's declines: A, and e for that run's report (its shots) first
+	if v.retry { // at a stop on the writer's declines: A (the local review's, else QA's), and e for that run's report (its shots) first
 		dir := s.l.FactoryTaskDir(t.ID)
-		if run, a, err := qaAcceptable(dir, t); err == nil {
+		if what, ok := acceptDeclinedWhat(s.ctx, s.reg, dir, t); ok {
+			c.AcceptDeclined = what
+		} else if run, a, err := qaAcceptable(dir, t); err == nil {
 			c.AcceptQA = qaAcceptWhat(dir, run, a)
 			if p := filepath.Join(dir, filepath.FromSlash(run.Dir), qaReportFile); fsx.Exists(p) {
 				c.QAReport = p
@@ -1459,9 +1461,7 @@ func (s *screen) readyCard(v *taskView) *tui.ReadyCard {
 	}
 	c.Failed = failedChecksOf(s.ctx, s.reg, t.ID, card.Head)
 	c.PastAnswers = pastLines(v)
-	c.NoPush = noPushOf(*card)
-	line, noPush := s.readyStack(t) // screen_stack.go: the stack's line, and its push's wait
-	c.Flags, c.NoPush = withStack(slices.Clone(c.Flags), c.NoPush, line, noPush)
+	c.Flags, c.NoPush = ReadyFlags(s.l, s.cfg, s.tasks, t, *card) // screen_stack.go: the stack's line first, and why no push
 	choice, why := readyRecommendation(*card, c.Failed)
 	c.Recommended, c.Why = slices.Index(readyChoices, choice), why
 	return c

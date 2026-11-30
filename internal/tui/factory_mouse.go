@@ -214,7 +214,7 @@ func (m factoryModel) menuItems() []menuItem {
 			})
 		}
 		return slices.Concat([]menuItem{
-			{"retry", "r", "r", acts && c.Retry}, {"accept for QA", acceptQAKey, acceptQAKey, acts && c.AcceptQA != ""},
+			{"retry", "r", "r", acts && c.Retry}, acceptItem(c, acts),
 			{"end the local review", finishKey, finishKey, acts && c.FinishReview != ""},
 			stackItem(c, acts),
 			{"diff", "d", "d", acts}, {"rate +", "+", "+", acts && c.Rate}, {"rate −", "−", "-", acts && c.Rate}, {"drop", "x", "x", acts},

@@ -304,6 +304,12 @@ type FactoryActions interface {
 	// did not walk again, and the states a walk that reached its pages could
 	// not reach (the task card's A, as `magnum factory retry --accept-qa`).
 	AcceptQA(ctx context.Context, taskID int64) (ActionResult, error)
+	// AcceptDeclined accepts every finding the writer declined in the loop
+	// a task's local review's stop at the round limit or by your end ended,
+	// at the head its round reviewed: the stop decides again with no round,
+	// and a safe one goes to the ready card (the task card's A there, as
+	// `magnum factory retry --accept-declined`).
+	AcceptDeclined(ctx context.Context, taskID int64) (ActionResult, error)
 	// FinishReview ends a task's local review now: the round in flight
 	// finishes, none starts after it, and the stage ends as at the round
 	// limit (the task card's S, as `magnum factory finish-review`).

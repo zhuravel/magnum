@@ -1165,13 +1165,14 @@ func (e *Engine) sendBack(ctx context.Context, t registry.Task, card ReadyCardFi
 // summary's order. The simplifications are suggestions, a product question
 // you answered was decided by you, and a finding the writer declined with its
 // risk or that came back twice (a later round can find either again, so it is
-// among the leftovers too) was argued or is yours to decide: none of them is
-// a defect to fix before the push. A summary written before the
-// simplifications were marked lists them among the defects (knownDefectsOf
-// reads their class from the registry).
+// among the leftovers too) was argued or is yours to decide, and one whose
+// decline you accepted (Accepted) you decided: none of them is a defect to
+// fix before the push. A summary written before the simplifications were
+// marked lists them among the defects (knownDefectsOf reads their class
+// from the registry).
 func knownDefects(sum ReviewSummary) []ReviewItem {
 	told := map[string]bool{}
-	for _, i := range slices.Concat(sum.Declined, sum.Doubts) {
+	for _, i := range slices.Concat(sum.Declined, sum.Doubts, sum.Accepted) {
 		told[i.Fingerprint] = i.Fingerprint != ""
 	}
 	return slices.DeleteFunc(slices.Clone(sum.Leftovers), func(i ReviewItem) bool {
@@ -1410,9 +1411,10 @@ func fixedAfterLines(sum ReviewSummary, code bool) []string {
 
 // knownLines are the items of the "Known" list of sum, one line each: the
 // leftovers, the findings the writer declined with the risk of the
-// suggested change, the doubts, and the reviewers a round went without.
-// code puts a finding's place in backticks (the PR body's Markdown); the
-// ready card's KNOWN row has it plain.
+// suggested change, those whose decline you accepted (with the writer's
+// risk, when it named one), the doubts, and the reviewers a round went
+// without. code puts a finding's place in backticks (the PR body's
+// Markdown); the ready card's KNOWN row has it plain.
 func knownLines(sum ReviewSummary, code bool) []string {
 	var out []string
 	for _, i := range sum.Leftovers {
@@ -1420,6 +1422,13 @@ func knownLines(sum ReviewSummary, code bool) []string {
 	}
 	for _, i := range sum.Declined {
 		out = append(out, fmt.Sprintf("declined: %s. The risk of the suggested change: %s", knownItem(i, code), oneLine(i.Risk)))
+	}
+	for _, i := range sum.Accepted {
+		risk := "the writer named no risk"
+		if r := oneLine(i.Risk); r != "" {
+			risk = "the risk of the suggested change: " + r
+		}
+		out = append(out, fmt.Sprintf("%s: %s; %s", acceptedWords, knownItem(i, code), risk))
 	}
 	for _, i := range sum.Doubts {
 		out = append(out, fmt.Sprintf("a doubt: %s (it came back twice after its fix)", knownItem(i, code)))

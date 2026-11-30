@@ -815,7 +815,9 @@ const liaisonPrompt = "factory-liaison.md"
 
 // The liaison's prompt names the task's folder and what is in it, the three
 // commands it records your word with and the flags that carry the surface
-// and the time it asked, the notes file it keeps and the dialog it asks
+// and the time it asked, the accepts of QA's leftovers and of the writer's
+// declines it adds on your word alone, the notes file it keeps and the
+// dialog it asks
 // with, and states the hard lines. It is built of paths and keys, never of
 // the ticket's text. Its commands run the factory daemon's own build
 // (.Magnum), never whatever magnum the PATH finds first.
@@ -835,6 +837,10 @@ func TestTheLiaisonsPromptNamesItsFolderAndItsCommands(t *testing.T) {
 		"AskUserQuestion", "recommend", "one decision at a time",
 		"/opt/factory/bin/magnum factory answer 1", "/opt/factory/bin/magnum factory decide 1", "/opt/factory/bin/magnum factory retry 1",
 		"--surface liaison", "--shown", "--card", "--diff-read",
+		// The accepts only the operator gives, each on their word in the chat.
+		"/opt/factory/bin/magnum factory retry 1 --accept-qa --surface liaison",
+		"/opt/factory/bin/magnum factory retry 1 --accept-declined --surface liaison",
+		"to accept the writer's declines. Only the operator accepts a finding the writer declined.",
 		// An option is recorded by its label as questions.json has it: the "(Recommended)" shown to the operator is no
 		// part of it, or the factory would count a pick of the recommendation as the operator's own words.
 		"exactly as `questions.json` has it", `without the "(Recommended)"`, "counts as the operator's own words",

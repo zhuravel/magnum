@@ -769,6 +769,15 @@ type TaskCard struct {
 	// there could not reach ("1 state QA could not reach at abc1234 (...)");
 	// "" for none, and no A then.
 	AcceptQA string
+	// AcceptDeclined is what A accepts at the local review's stop the task
+	// waits on (at the round limit or by your end): every finding the writer
+	// declined in its loop, at the head its round reviewed, and what follows
+	// ("1 finding the writer declined at abc1234 (...), and the stop is then
+	// safe: the task goes to its ready card ...", or "..., and the task still
+	// waits on you: a P0 or P1 is open"; magnum factory retry
+	// --accept-declined); "" for none. A card that has it offers A for it,
+	// never QA's: the factory sets at most one of the two.
+	AcceptDeclined string
 	// FinishReview is the y/N of S, which ends the task's local review now
 	// (`magnum factory finish-review`), naming what happens: the round in
 	// flight finishes, none starts after it, a safe stop goes to the ready

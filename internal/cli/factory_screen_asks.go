@@ -274,13 +274,14 @@ func magnumNoun(kind string, p magnumAskPayload) (noun, plan, group string) {
 // the PR of a fix kind (PRRef's fields), the task of a task kind, and what
 // tells its noun.
 type factoryAskPayload struct {
-	TaskID   int64
-	Repo     string
-	Number   int
-	DryRun   bool
-	Drop     bool
-	AcceptQA bool
-	Choice   string
+	TaskID         int64
+	Repo           string
+	Number         int
+	DryRun         bool
+	Drop           bool
+	AcceptQA       bool
+	AcceptDeclined bool
+	Choice         string
 }
 
 // factoryAsk is q, a request of the factory's, as an ask of the PR a fix
@@ -362,8 +363,11 @@ func factoryFixNoun(kind string, p factoryAskPayload) (noun, plan string) {
 func factoryTaskNoun(kind string, p factoryAskPayload) string {
 	switch kind {
 	case factory.ReqRetry:
-		if p.AcceptQA {
+		switch {
+		case p.AcceptQA:
 			return "QA accept"
+		case p.AcceptDeclined:
+			return "review accept"
 		}
 		return "retry"
 	case factory.ReqStop:

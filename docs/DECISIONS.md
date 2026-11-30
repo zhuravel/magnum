@@ -37704,6 +37704,59 @@ skill versions); people add theirs to the sections before it, at the end of the 
     of it is no file of the task's, and a held.json that reads so fails the walk, as one that does not parse. No
     migration, no new key.
 
+- **Your word on the writer's declines at a stop of the local review** (2026-11-30, the operator's ask; task 11 waited at
+  its round limit on "the writer declined F1 of review-5.json" after his later send-back replaced the answer the writer
+  kept to).
+  - unsafeWhy counted every decline in the loop as a stop that is not safe, and nothing of the operator's lifted it
+    without a writer's turn and a round more. `magnum factory retry <task> --accept-declined` (the task card's `A`, the
+    liaison on his word) accepts every finding the writer declined in the loop a stop for him at the round limit, or by
+    his end at a round's end, ended, at the head that stop's round reviewed. review-accepted.json (the task's folder, no
+    migration) keeps the head, each finding's round, id, fingerprint, title, file and line, the time and the surface;
+    nothing else of his. unsafeWhy passes over a decline whose fingerprint (its round's review-<n>.json) is accepted at
+    the head the loop's last round reviewed: a decline at another head, or one not accepted, stops as before. Chosen
+    over matching the id (F1 comes back in every round's file) and over the head of the declining round (the stop's own
+    head is what the operator looked at).
+  - The stop decides again in the request, with no round: the round's result is read again as capReview reads it
+    (readRound; seeing the findings again in their cycle changes nothing), and a safe stop passes through passAtEnd,
+    the safe end endAtRound now shares (the summary, the end recorded safe), after which the retry's go-on lets the
+    stage's next pass take endedAt's endPass. Any other unsafe reason keeps the task with him (no go-on): the stop's
+    line, in review-stop.json and the task's wait (a needs-you to needs-you transition, no alert: he is at the
+    command), names what is left, and the accept stays at that head, so a plain retry hands the findings to the writer
+    as before. Chosen over going on and letting the stage pass stop again: that needed a mark against deciding twice,
+    sent an alert for words the command's answer already gives, and could not say at once whether the task passes.
+  - The summary's new Accepted list (withAccepted, in passAtEnd and finishBetween) takes those findings out of the
+    leftovers and the declined ones; the ready card's KNOWN row and the PR body's Known list name each `declined by the
+    writer, accepted by you: …; the risk of the suggested change: …` (`the writer named no risk`), and knownDefects
+    counts them told, so the card's `w` never sends one. answers.md gets a section naming them (acceptedMarkdown, in
+    writeAnswers, which rewrites the file from the registry: an append alone would be lost at the next answer), the
+    data the later rounds' agents read.
+  - Refusals, each naming why: a task that does not wait on him at such a stop (its wait is not the stop's line, the
+    writer's fix of it began, a head since); the cap's stop, where a plain retry already gets past the declines (the
+    fresh loop after it counts none of them), and his end between rounds; a stop whose loop has no decline; a reply,
+    a round's findings or a declined id that cannot be read (a decline read nowhere is never accepted, even beside one
+    that can be); declines accepted at that head already; and --accept-qa with it. The input is a retry's (the
+    registry's CHECK on inputs.kind takes no new kind without a migration), as --accept-qa's; the review event names
+    the surface. On the screen `A` offers this accept where it holds (acceptDeclinedWhat, the daemon's own guard) and
+    QA's otherwise: the two cannot hold at one head (QA's needs a QA run at the head the review stopped at, which
+    sends the task back to the review only after a fix), so the factory sets at most one.
+  - `magnum factory decide <task>` printed a stacked task's card with no STACK line and offered a push the daemon
+    refuses (stackPushRefusal). ReadyFlags (screen_stack.go) is now the one function of the ready card's FLAGS and its
+    no push for the screen and the CLI: the CLI prints the stack's line first and, for a card with no push, `push is
+    not offered: <why>` in place of the push's sentence, and neither prints nor records a recommendation to push, as
+    the screen marks none. A config that does not load names the default base in that line.
+  - Rows: review_accept_test.go (the accept at a decline-only stop passes with no round and names it on the card, the
+    PR body and the event, with the input recorded; with a P1 the task stays, its line naming the P1, and a second
+    accept is refused; a decline at a new head after an accept stops again; the refusals; answers.md and `w`;
+    unsafeWhy by fingerprint and head), stage_agents_test.go (the liaison's prompt names the flag), tui's
+    factory_qa_test.go (A, its y/N, the hints, the menu and the help; QA's A unchanged), cli's factory_retry_test.go and
+    factory_decide_test.go (the payload and its refusals; the stacked card). Mutants killed: unsafeWhy ignoring
+    review-accepted.json; an unsafe accept going on; the accept by id alone with no head; each refusal cut (another
+    wait, the cap's stop, no decline, an unreadable reply skipped); answers.md without the section; the accepted
+    decline left among the leftovers, with and without knownDefects' told; A ignoring the review's accept; the card
+    without it; the CLI card without the stack; the prompt without the flag; and the daemon taking the flag as a plain
+    retry, as master's does. knownDefects' told alone survives (withAccepted already takes the finding out of the
+    leftovers): it is kept for a summary that lists one there. No migration, no new key.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

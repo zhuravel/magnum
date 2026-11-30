@@ -159,6 +159,7 @@ var factoryKeyHelp = []struct {
 		{"r", "retry: it goes on at its stage (y/N, when it can); on a card that offers no retry, the review of its PR, as on home"},
 		{"R z M U", "on a card with a PR: a fresh review, snooze, mute, unmute, as on home (y/N)"},
 		{acceptQAKey, "accept what QA left you at the task's head: the writer's declines, fixes QA did not walk again, states it could not reach (y/N)"},
+		{acceptQAKey, "at the local review's stop: accept the findings the writer declined in its loop, as retry --accept-declined (y/N)"},
 		{finishKey, "end its local review now, as magnum factory finish-review: the round in flight finishes, none starts after it (y/N); " +
 			"a safe stop goes to the ready card with its open findings under KNOWN, any other waits on you (a task in its local review at work)"},
 		{stackKey, "stack it on the task of its repository whose plan shares the most files with its own, as magnum factory stack: its " +

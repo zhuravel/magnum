@@ -102,6 +102,14 @@ type RetryPayload struct {
 	// at once with the states flagged, and the PR body names each as
 	// accepted by you.
 	AcceptQA bool
+	// AcceptDeclined is your acceptance of every finding the writer
+	// declined in the loop that the task's local review's stop for you, at
+	// the round limit or by your end, ended (`magnum factory retry
+	// --accept-declined`), at the head the stop's round reviewed
+	// (review_accept.go): the stop decides again at once, with no round, and
+	// a safe stop passes to the ready card, which names each as declined by
+	// the writer, accepted by you; any other keeps the task with you.
+	AcceptDeclined bool `json:",omitempty"`
 	// Staging is a staging env of a published task's PR (staging_qa.go):
 	// the retry walks staging QA there again, with AcceptQA accepts the bugs
 	// its newest walk found at its head (a new head blocks them again), and
@@ -530,7 +538,13 @@ func (e *Engine) letGo(ctx context.Context, p LetGoPayload) (string, error) {
 // again. With p.AcceptQA it accepts what QA's newest run left you at the
 // task's head (acceptQA): the defects the writer declined, its fixes or
 // declines the run did not walk again, or the states it could not reach;
-// it is refused when QA left you none of them. Your retry's record (an
+// it is refused when QA left you none of them. With p.AcceptDeclined it
+// accepts the findings the writer declined in the loop its local review's
+// stop at the round limit or by your end ended (acceptDeclined), and that
+// stop decides again with no round: a safe one lets the task go on, and its
+// stage passes to the ready card; any other keeps the task with you, your
+// accept recorded and kept, and the answer names what still keeps it. Both
+// accepts in one retry are refused. Your retry's record (an
 // input) is what gives a writer at its cap of fix turns more of them
 // (fixBudgetOf) and starts the runtime's ladders over: a record that fails
 // to write still lets the task go on, and the answer says so
@@ -539,8 +553,11 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 	if p.Staging != "" { // staging_qa.go: your word on a published task's staging QA
 		return e.stagingQAAction(ctx, p)
 	}
-	if p.Skip {
+	switch {
+	case p.Skip:
 		return "", errors.New("--skip skips a staging env's QA: name it with --staging")
+	case p.AcceptQA && p.AcceptDeclined:
+		return "", errors.New("a retry takes --accept-qa or --accept-declined, not both: QA's accept is of a QA run, the other of the local review's stop")
 	}
 	t, err := e.reg.TaskByID(ctx, p.TaskID)
 	if err != nil {
@@ -551,10 +568,21 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 	}
 	same := e.unchangedSince(ctx, t)
 	var undo func() // your acceptance goes back when the task does not go on
-	if p.AcceptQA {
+	switch {
+	case p.AcceptQA:
 		accepted, u, err := e.acceptQA(ctx, t, p.Surface)
 		if err != nil {
 			return "", err
+		}
+		same, undo = same+accepted, u
+	case p.AcceptDeclined:
+		accepted, goOn, u, err := e.acceptDeclined(ctx, t, p.Surface)
+		if err != nil {
+			return "", err
+		}
+		if !goOn { // the stop is still not safe: the task stays with you, your accept kept
+			e.recordAccept(ctx, t, p.Surface)
+			return accepted, nil
 		}
 		same, undo = same+accepted, u
 	}
@@ -569,6 +597,16 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 		same += "; " + retryUnrecorded
 	}
 	return fmt.Sprintf("%s goes on at %s", TaskKey(t), cmp.Or(t.Stage, "its first stage")) + same + e.pausedNote(), nil
+}
+
+// recordAccept records your accept of task t's writer's declines that kept
+// it with you (acceptDeclined: its stop is still not safe) as your input, a
+// retry's, as an accept that lets the task go on is recorded: through
+// surface, at the task's stage.
+func (e *Engine) recordAccept(ctx context.Context, t registry.Task, surface string) {
+	if _, err := e.recordInput(ctx, registry.Input{TaskID: t.ID, Kind: registry.InputRetry, Surface: surface, Stage: t.Stage}); err != nil {
+		e.log.Warn("record an accept of the writer's declines", "task", t.ID, "err", err)
+	}
 }
 
 // goOn lets task t, which waits on you or on a colleague you asked, go on at

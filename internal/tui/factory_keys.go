@@ -1873,7 +1873,7 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		return m.ask(&factoryFollow{kind: followStop, task: task}, onRow(task, "drop"), "Drop "+c.Key+": stop its agents, free its copy, keep the branch?",
 			func(ctx context.Context) (ActionResult, error) { return act.Stop(ctx, task) }), true
 	case acceptQAKey:
-		return m.askAcceptQA(c), true
+		return m.askAccept(c), true
 	case finishKey:
 		return m.askFinish(c), true
 	case stackKey:

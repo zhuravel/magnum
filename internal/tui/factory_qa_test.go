@@ -148,12 +148,47 @@ func TestAAcceptsQAsDeclinesBehindYN(t *testing.T) {
 	}
 }
 
+// At the local review's stop at the round limit or by your end, A accepts
+// the findings the writer declined in its loop, as `magnum factory retry
+// --accept-declined` does: the hints and the menu name it, the y/N names
+// what it accepts and what follows, only y sends it, and never QA's accept.
+func TestAAcceptsTheWritersDeclinesAtTheLocalReviewsStopBehindYN(t *testing.T) {
+	const what = "1 finding the writer declined at abc1234 (P2 app/merger.rb:120: The merger maps winner 1 to the wrong arm, " +
+		"F1 of review-1.json), and the stop is then safe: the task goes to its ready card with it under KNOWN as declined by the writer, " +
+		"accepted by you"
+	h := testFactory(t, 140, 40)
+	h.src.change(func(d *FactoryData) {
+		c := d.Cards[5]
+		c.Task = fixtureRetryCard()
+		c.Task.AcceptDeclined = what
+		d.Cards[5] = c
+	})
+	h.press("ctrl+r")
+	h.open("PR-12330")
+	mustContain(t, h.view(), "A accept declines")
+	mustNotContain(t, h.view(), "A accept QA")
+	if menu := menuState(h.m.menuItems()); !menu["accept the writer's declines"] || menu["accept for QA"] {
+		t.Errorf("the task card's menu %v, want the accept of the writer's declines alone", menu)
+	}
+	h.press("A")
+	mustContain(t, cardSquash(h.view()), "Accept for PR-12393 at its local review's stop: "+what+"?")
+	h.press("n")
+	if h.act.calls() != 0 {
+		t.Fatal("A accepted before y")
+	}
+	h.press("A", "y")
+	if !slices.Equal(h.act.declines, []int64{5}) || len(h.act.acceptsQA) != 0 || len(h.act.retries) != 0 {
+		t.Errorf("declines %v, QA accepts %v, retries %v, want one accept of task 5's declines", h.act.declines, h.act.acceptsQA, h.act.retries)
+	}
+}
+
 // The help names e on the ready card and A on the task card.
 func TestTheHelpNamesTheQAKeys(t *testing.T) {
 	h := testFactory(t, 140, 40)
 	help := ansi.Strip(strings.Join(h.m.helpContent(140), "\n"))
 	mustContain(t, help, "e the QA run's report (summary.md) in the pager, when QA walked the change (asks nothing)",
 		"A accept what QA left you at the task's head: the writer's declines, fixes QA did not walk again, states it could not reach (y/N)")
+	mustContain(t, help, "A at the local review's stop: accept the findings the writer declined in its loop, as retry --accept-declined (y/N)")
 }
 
 // testQAStop is the screen with PR-12330's task card at a stop of QA's fix

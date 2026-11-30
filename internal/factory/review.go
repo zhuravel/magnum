@@ -206,9 +206,9 @@ func (rep ReviewReply) declinedWithRisk() map[string]string {
 // (P3s, simplifications, product questions you answered, and on a clean
 // exit the findings at a blocking priority that the round's counts and
 // verdict left out), the findings the writer declined with their risks
-// (whichever round raised them), the doubts (findings that came back twice
-// after their fix, each told there only) and the reviewers a round of the
-// loop went without (Missing).
+// (whichever round raised them), the declines you accepted (Accepted), the
+// doubts (findings that came back twice after their fix, each told there
+// only) and the reviewers a round of the loop went without (Missing).
 type ReviewSummary struct {
 	Exit      string       `json:"exit"`
 	Rounds    int          `json:"rounds"`
@@ -217,6 +217,14 @@ type ReviewSummary struct {
 	Declined  []ReviewItem `json:"declined"`
 	Doubts    []ReviewItem `json:"doubts"`
 	Missing   []string     `json:"missing,omitempty"`
+	// Accepted are the findings the writer declined in the loop whose
+	// decline you accepted at the head its last round reviewed (`magnum
+	// factory retry --accept-declined`, review-accepted.json), each with the
+	// risk the writer named ("" for none): neither among the leftovers nor
+	// the declined ones, the ready card and the PR body name them as
+	// declined by the writer, accepted by you, and the card's w never sends
+	// them (withAccepted).
+	Accepted []ReviewItem `json:"accepted,omitempty"`
 	// SecondJudge and SecondRound are the judge and the round of the loop's
 	// second opinion (review-second.json), "" and 0 for a loop without one.
 	SecondJudge string `json:"second_judge,omitempty"`
@@ -1308,10 +1316,7 @@ func (e *Engine) decideRound(ctx context.Context, t registry.Task, st config.Fac
 		return false, err
 	}
 	live, questions, doubts, leftovers := rr.live, rr.questions, rr.doubts, rr.leftovers
-	// Every finding the writer declined with its risk, whichever round
-	// raised it: the ready card and the PR body's "Known" name them.
-	all := slices.SortedFunc(maps.Values(readDeclined(dir)), func(a, b ReviewItem) int { return strings.Compare(a.Fingerprint, b.Fingerprint) })
-	sum := ReviewSummary{Rounds: round, Head: cy.HeadBefore, Leftovers: leftovers, Declined: all, Doubts: doubts, Missing: loopMissing(dir, loop)}
+	sum := roundSummary(dir, cy, loop, rr)
 	end, recorded, ending := e.endBy(dir, cy)
 	switch {
 	case !rr.blocks || len(live)+len(questions)+len(doubts) == 0:
@@ -1355,6 +1360,17 @@ func (e *Engine) decideRound(ctx context.Context, t registry.Task, st config.Fac
 	e.event(ctx, t.ID, "review", registry.PhaseInfo, fmt.Sprintf("round %d (cycle %d) blocks: %s for the writer (%s)%s", round, cy.N,
 		plural(len(live), "finding"), reviewFile(cy.N), map[bool]string{true: fmt.Sprintf(", %s for you first", plural(len(questions), "question")), false: ""}[len(questions) > 0]))
 	return e.fixPhase(ctx, t, st, cy, rf)
+}
+
+// roundSummary is the summary of loop (in task directory dir) as the round
+// of its last cycle cy left it (its findings rr): its rounds, the head that
+// round reviewed, its leftovers and doubts, the reviewers a round went
+// without, and every finding the writer declined with its risk, whichever
+// round raised it (review-declined.json): the ready card and the PR body's
+// "Known" name them.
+func roundSummary(dir string, cy registry.Cycle, loop []registry.Cycle, rr roundRead) ReviewSummary {
+	all := slices.SortedFunc(maps.Values(readDeclined(dir)), func(a, b ReviewItem) int { return strings.Compare(a.Fingerprint, b.Fingerprint) })
+	return ReviewSummary{Rounds: len(loop), Head: cy.HeadBefore, Leftovers: rr.leftovers, Declined: all, Doubts: rr.doubts, Missing: loopMissing(dir, loop)}
 }
 
 // roundRead is a round's findings as decideRound reads them: sorted by
