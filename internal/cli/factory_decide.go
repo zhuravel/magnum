@@ -137,9 +137,15 @@ func runFactoryDecideCmd(c *Context, f factoryDecideFlags, pos []string) int {
 	cfg := decideConfig(c)
 	flags, noPush := factory.ReadyFlags(c.Layout, cfg, tasks, t, card) // the screen's FLAGS, the stack's line first
 	if choice == "" {
-		// the key of your standing rule the running daemon decides with, else config.toml's
-		on, pending := factory.RuleOn(c.Layout, cfg, factoryAlive(c.Layout))
-		rule := slices.DeleteFunc([]string{factory.RuleWords(ctx, reg, c.Layout, on, t, card, noPush), pending},
+		// the key of your standing rule the running daemon decides with (else config.toml's), and its holds
+		pid := factoryAlive(c.Layout)
+		v := factory.RuleView{Running: pid > 0}
+		var pending string
+		v.On, pending = factory.RuleOn(c.Layout, cfg, pid)
+		if pid > 0 {
+			v.Holds, _ = factory.ReadHolds(c.Layout) // unread: no hold known, the card says the next tick
+		}
+		rule := slices.DeleteFunc([]string{factory.RuleWords(ctx, reg, c.Layout, v, t, card, noPush), pending},
 			func(w string) bool { return w == "" })
 		return printReadyCard(ctx, c, reg, t, card, tasks, flags, noPush, rule)
 	}

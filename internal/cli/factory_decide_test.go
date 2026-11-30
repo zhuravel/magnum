@@ -172,6 +172,19 @@ func TestFactoryDecideSaysYourStandingRulePushesTheCard(t *testing.T) {
 	cfg.Factory.PushWhenRecommended = true
 	dt.ctx.preset = &cfg
 	dt.stdout.Reset()
+	// No factory daemon runs: config.toml's key is on, but no tick comes.
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return 0, nil }
+	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	if out, want := dt.stdout.String(), "rule     your standing rule pushes it when the factory daemon runs with the rule on\n"; !strings.Contains(out, want) ||
+		strings.Contains(out, factory.RulePushWords) {
+		t.Errorf("the card with no daemon: want %q and no promise of the next tick:\n%s", want, out)
+	}
+	// A daemon runs with the key on and holds nothing: the next tick pushes it.
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return os.Getpid(), nil }
+	writeRuleRecord(t, dt, factory.RuleRecord{PID: os.Getpid(), PushWhenRecommended: true})
+	dt.stdout.Reset()
 	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
 	}
@@ -182,6 +195,24 @@ func TestFactoryDecideSaysYourStandingRulePushesTheCard(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("the card lacks %q:\n%s", want, out)
 		}
+	}
+
+	// The running daemon holds a pause (its holds.json): the card says the
+	// rule pushes it once the pause lifts, never at the next tick.
+	holds := dt.ctx.Layout.FactoryHolds()
+	if err := os.WriteFile(holds, []byte(`[{"Kind": "pause", "Reason": "paused by you (lunch)"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dt.stdout.Reset()
+	if code := dt.run("factory", "decide", "PR-12360"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	if out, want := dt.stdout.String(), "rule     your standing rule pushes it once the pause lifts (paused by you (lunch))\n"; !strings.Contains(out, want) ||
+		strings.Contains(out, factory.RulePushWords) {
+		t.Errorf("the card under a pause: want %q:\n%s", want, out)
+	}
+	if err := os.Remove(holds); err != nil {
+		t.Fatal(err)
 	}
 
 	// A factory daemon runs, started with the key off (its rule.json): the

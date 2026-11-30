@@ -51,7 +51,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -59,6 +61,7 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -172,7 +175,8 @@ const keptWhyRunes = 400
 // move: deal with it, then `magnum fix --done` (d on the screens) lifts it,
 // as for an attention on magnum's row.
 func keptWhy(kind, msg, ref string) string {
-	what := oneLine(strings.TrimPrefix(textx.FirstLine(msg), attention.KindFix+": "))
+	// The redaction of the text it reads in place of (fixwork.AttentionMessage's).
+	what := oneLine(strings.TrimPrefix(textx.FirstLine(execx.Redact(msg)), attention.KindFix+": "))
 	read := ""
 	if i := strings.LastIndex(what, " (read "); i >= 0 && strings.HasSuffix(what, ")") {
 		what, read = what[:i], what[i:]
@@ -201,10 +205,17 @@ func clipFindings(s string, n int) string {
 	for i := range items[:len(items)-1] {
 		items[i] += `"`
 	}
+	// The end names a few findings and counts the rest ("and 2 more", its
+	// list's last entry): those are left out too.
+	extra := 0
+	if m := moreRe.FindStringSubmatch(items[len(items)-1]); m != nil {
+		extra, _ = strconv.Atoi(m[1])
+		items = items[:len(items)-1]
+	}
 	kept, k := head+": "+items[0], 1
 	for ; k < len(items); k++ {
 		more := ""
-		if left := len(items) - k - 1; left > 0 {
+		if left := len(items) - k - 1 + extra; left > 0 {
 			more = fmt.Sprintf(" and %d more", left)
 		}
 		if utf8.RuneCountInString(kept+", "+items[k]+more) > n {
@@ -212,11 +223,15 @@ func clipFindings(s string, n int) string {
 		}
 		kept += ", " + items[k]
 	}
-	if k < len(items) {
-		kept += fmt.Sprintf(" and %d more", len(items)-k)
+	if left := len(items) - k + extra; left > 0 {
+		kept += fmt.Sprintf(" and %d more", left)
 	}
 	return kept
 }
+
+// moreRe is the last entry of an end's list of findings that counts the
+// ones it does not name (localLeft's "and 2 more").
+var moreRe = regexp.MustCompile(`^and (\d+) more$`)
 
 // factoryLedger is a copy of l as the factory's fix lane reads and writes
 // it (fixwork.Ledger.Resolves; DECISIONS "The factory resolves people's

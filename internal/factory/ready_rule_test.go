@@ -2,7 +2,9 @@ package factory
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,8 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 // decisionsOf are task id's decisions.
@@ -403,14 +407,12 @@ func TestYourStandingRulePushesAStackedCardOnceTheStackLetsIt(t *testing.T) {
 	r.stack(b, a)
 	r.toStackedCard(b)
 	r.cfg.Factory.PushWhenRecommended = true
-	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := d.Cards[b.ID].Ready.RulePush; got != "" {
+	r.e.saveRule() // the running daemon's key: on
+	running := ScreenOptions{DaemonPID: os.Getpid()}
+	if got := r.ruleWordsOf(b.ID, running); got != "" {
 		t.Errorf("the stacked card's y/N says %q, want nothing: the stack holds it back", got)
 	}
-	if got := d.Cards[a.ID].Ready.RulePush; got != RulePushWords {
+	if got := r.ruleWordsOf(a.ID, running); got != RulePushWords {
 		t.Errorf("the card below's y/N says %q, want %q", got, RulePushWords)
 	}
 	r.git(r.copyDir, "switch", "--quiet", a.Branch) // the rig's one copy is A's while A publishes, as A's own copy would be
@@ -459,27 +461,166 @@ func TestTheRulesAlertNamesTheKnownFindingsOfThePR(t *testing.T) {
 func TestTheReadyCardSaysTheRulePushesIt(t *testing.T) {
 	r := newReadyRig(t)
 	task, head := r.toCard("PR-12958")
-	ready := func() string {
-		t.Helper()
-		d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout})
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := d.Cards[task.ID].Ready
-		if c == nil {
-			t.Fatalf("no ready card on the screen: %+v", d.Cards[task.ID])
-		}
-		return c.RulePush
-	}
-	if got := ready(); got != "" {
+	running := ScreenOptions{DaemonPID: os.Getpid()}
+	if got := r.ruleWordsOf(task.ID, running); got != "" {
 		t.Errorf("the card with the key off says %q, want nothing", got)
 	}
 	r.cfg.Factory.PushWhenRecommended = true
-	if got := ready(); got != RulePushWords {
+	r.e.saveRule() // the running daemon's key: on
+	if got := r.ruleWordsOf(task.ID, running); got != RulePushWords {
 		t.Errorf("the card with the key on says %q, want %q", got, RulePushWords)
 	}
+	// No daemon runs: no tick comes, so no promise of the next one.
+	if got, want := r.ruleWordsOf(task.ID, ScreenOptions{DaemonDown: true}),
+		"your standing rule pushes it when the factory daemon runs with the rule on"; got != want {
+		t.Errorf("the card with no daemon says %q, want %q", got, want)
+	}
+	// A pause holds the rule's push: the card says it pushes once it lifts,
+	// and the tick under it pushes nothing.
+	if err := WritePause(r.layout, Pause{Generation: 6, Since: r.clock.Now(), Reason: "lunch"}.Value()); err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	if got := r.ruleWordsOf(task.ID, running); !strings.HasPrefix(got, "your standing rule pushes it once the pause lifts (") {
+		t.Errorf("the card under a pause says %q, want the push once the pause lifts", got)
+	}
+	if err := RemovePause(r.layout); err != nil {
+		t.Fatal(err)
+	}
+	// Install's drain: the daemon that comes next decides with its own key,
+	// so the card promises nothing.
+	r.e.drainerAlive = func(Drain) bool { return true }
+	value := r.installDrain(os.Getpid())
+	r.tick()
+	if got := r.ruleWordsOf(task.ID, running); got != "" {
+		t.Errorf("the card under install's drain says %q, want no promise", got)
+	}
+	if ds := r.decisionsOf(task.ID); len(ds) != 0 {
+		t.Fatalf("decisions %+v under the pause and the drain, want none", ds)
+	}
+	if err := LiftDrain(r.layout, value); err != nil {
+		t.Fatal(err)
+	}
 	r.failCheckAt(task.ID, head)
-	if got := ready(); got != "" {
+	if got := r.ruleWordsOf(task.ID, running); got != "" {
 		t.Errorf("a card that recommends a send back says %q, want nothing", got)
+	}
+}
+
+// ruleWordsOf is what task id's ready card on the screen says of your
+// standing rule (ReadyCard.RulePush) with options o, the rig's config and
+// layout.
+func (r *readyRig) ruleWordsOf(id int64, o ScreenOptions) string {
+	r.t.Helper()
+	o.Config, o.Layout = r.cfg, r.layout
+	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, o)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	c := d.Cards[id].Ready
+	if c == nil {
+		r.t.Fatalf("no ready card on the screen: %+v", d.Cards[id])
+	}
+	return c.RulePush
+}
+
+// The rule pushes nothing it cannot read: a read of the card's checks that
+// fails leaves the card to you (a failed check of the factory's would make
+// it recommend a send back), and its y/N says that the rule could not read
+// the card's checks, never that the factory pushes it. Mutant: the read's
+// error ignored (the card reads as having no failed check and is pushed).
+func TestACardWhoseChecksCannotBeReadIsLeftToYou(t *testing.T) {
+	storetest.Serial(t)
+	r := newReadyRig(t)
+	task, _ := r.toCard("PR-12971")
+	r.cfg.Factory.PushWhenRecommended = true
+	r.e.saveRule()
+	read := taskChecks
+	t.Cleanup(func() { taskChecks = read })
+	taskChecks = func(context.Context, *registry.Registry, int64) ([]registry.Check, error) {
+		return nil, errors.New("database is locked")
+	}
+	r.waitsAtCard(task.ID, 3, "a card whose checks cannot be read")
+	if got, want := r.ruleWordsOf(task.ID, ScreenOptions{DaemonPID: os.Getpid()}),
+		"your standing rule could not read this card's checks (database is locked): it waits for you"; got != want {
+		t.Errorf("the card's y/N says %q, want %q", got, want)
+	}
+}
+
+// Each task's push asks again whether the factory drains or is paused: a
+// stop signal's drain that begins while the tick's loop runs, after the
+// first task's push, stops the second task's. Mutant: the drain read once,
+// at the top of the loop.
+func TestADrainThatBeginsMidTickStopsTheNextPush(t *testing.T) {
+	r := newReadyRig(t)
+	first, _ := r.toCard("PR-12972")
+	second := r.codingTask("PR-12973", "bug")
+	r.toCardWith(second, "app/notes.rb", map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec},
+		"spec/models/notes_spec.rb")
+	r.cfg.Factory.PushWhenRecommended = true
+	r.e.onRulePush = func(registry.Task) { r.e.draining.Store(true) } // the stop signal comes as the first push is decided
+	tasks, err := r.reg.Tasks(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.e.pushByRule(r.ctx, tasks) {
+		t.Fatal("the rule pushed nothing, want the first task's push")
+	}
+	if n1, n2 := len(r.decisionsOf(first.ID)), len(r.decisionsOf(second.ID)); n1 != 1 || n2 != 0 {
+		t.Fatalf("decisions %d and %d, want the first task's push alone: the drain began before the second's", n1, n2)
+	}
+}
+
+// A task the rule pushed reads so on the screen, never as your push: its
+// ready stage's proof and the away digest's line say "pushed by your
+// standing rule". Mutant: the decision's mark ignored (both say "you
+// pushed").
+func TestTheScreenSaysTheRulePushedTheTask(t *testing.T) {
+	r := newReadyRig(t)
+	r.cfg.Factory.PushWhenRecommended = true
+	task, _ := r.toCard("PR-12975")
+	r.run(6, func() bool { return r.reload(task.ID).State == registry.TaskPublished })
+	got := r.reload(task.ID)
+	if got.State != registry.TaskPublished {
+		t.Fatalf("task %s waits %q, want it published by the rule", got.State, got.WaitsWhat)
+	}
+	away := r.clock.Now().Add(-2 * time.Hour) // you were last seen before the push, and come back an hour after it
+	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now().Add(time.Hour), away, ScreenOptions{Config: r.cfg, Layout: r.layout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(d.Cards[task.ID].Task.Stages, func(s tui.CardStage) bool { return s.Name == "ready" })
+	if i < 0 || d.Cards[task.ID].Task.Stages[i].Proof != "pushed by your standing rule" {
+		t.Errorf("the ready stage %+v, want its proof to say the rule pushed it", d.Cards[task.ID].Task.Stages)
+	}
+	if d.Digest == nil || !slices.ContainsFunc(d.Digest.Done, func(l string) bool {
+		return strings.Contains(l, "PR-12975") && strings.Contains(l, " · pushed by your standing rule ")
+	}) {
+		t.Errorf("the digest %+v, want the task's line to say the rule pushed it", d.Digest)
+	}
+}
+
+// The alert of a PR the rule pushed is news: once the task is published it
+// still shows, in one toast that counts nobody as waiting on you, and it is
+// never dropped as a wait that ended. Mutant: alertStands' branch of the
+// rule's pushes removed (a published task is not live, so the news would be
+// settled in silence).
+func TestTheRulesPushAlertShowsOnceAsNews(t *testing.T) {
+	r := newAlertRig(t)
+	pushed := r.task("PR-12974", registry.TaskPublished, "publish")
+	r.e.alert(r.ctx, pushed.ID, "PR-12974: "+rulePushAlert+"example/shop#4512 is open, ready for review, at abc123456789 (card 1)")
+	r.tick()
+	r.after(2 * time.Minute)
+	shown := r.toasts.shown()
+	if len(shown) != 1 || shown[0].Title != "factory: nothing needs you" || !strings.Contains(shown[0].Body, "PR-12974") {
+		t.Fatalf("toasts %q, want one of news alone, naming the pushed task", shown)
+	}
+	if got := r.texts(pushed.ID, alertDropped); len(got) != 0 {
+		t.Errorf("drop events %q, want none", got)
+	}
+	r.tick()
+	r.after(10 * time.Minute)
+	if again := r.toasts.shown(); len(again) != 1 {
+		t.Errorf("toasts %q after 10 more minutes, want the one toast only", again)
 	}
 }

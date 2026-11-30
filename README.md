@@ -6989,6 +6989,17 @@ otherwise they add ``config.toml sets push_when_recommended = true, the running 
 change takes effect at the next `magnum factory install` ``. A decide request names no reason on a push or a drop,
 and never the reason `rule`, the mark of the rule's push.
 
+The card says when the rule pushes it from what the running daemon holds (`holds.json`): at the next tick when
+nothing holds it; `your standing rule pushes it once the pause lifts (<why>)` under `magnum pause`, `… once the drain
+lifts (<why>)` under a reboot's drain, `… once the hold lifts (<why>)` under a hold that stops every stage (herdr
+down, the machine's infrastructure); nothing under `magnum factory install --drain` (the daemon that comes next
+decides with its own key); and `your standing rule pushes it when the factory daemon runs with the rule on` while
+no daemon runs. The daemon asks again before each card's push, so a drain or a pause that begins during a tick
+stops the next one. The rule pushes nothing it cannot read: a card whose checks the registry cannot read waits for
+you (`your standing rule could not read this card's checks (<why>): it waits for you`). On the screen a task the
+rule pushed says so where your push would read `you pushed`: its ready stage's proof and the away digest's line say
+`pushed by your standing rule`.
+
 On your push the factory, never an agent, publishes the approved head once (the effect
 `publish:<task>:<sha>`): it checks the card's conditions again, the branch in the copy at the head you approved
 and the PR body as the card showed it, pushes to the branch and under the title the card named (a key linked

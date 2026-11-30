@@ -557,6 +557,9 @@ type Engine struct {
 	inbox        map[int64][]runtime.Event
 	holds        map[string]*Hold
 	blockers     map[string]string
+	// onRulePush, a test's when set, runs after each push your standing
+	// rule decided, before the next task's (ready_rule.go: pushByRule).
+	onRulePush func(registry.Task)
 	// periods are the down periods of the machine's services, by their
 	// holds' keys (serviceHoldKey): what the daemon said of each
 	// (services.go), kept a while after its hold lifted for the flap rule.

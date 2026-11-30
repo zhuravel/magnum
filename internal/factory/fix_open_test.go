@@ -393,6 +393,39 @@ func TestAKeptVerdictKeepsTheFileToReadAndCutsTheFindings(t *testing.T) {
 	}
 }
 
+// An end that names 5 of its 7 findings and counts the rest ("and 2 more",
+// localLeft's last entry) keeps the count whole: a verdict that keeps one
+// named finding leaves out the other 4 and the 2, "and 6 more". Mutant:
+// the trailing count read as one more finding ("and 5 more").
+func TestAKeptVerdictCountsWhatTheEndLeftUnnamed(t *testing.T) {
+	var named []string
+	for i := range 5 {
+		title := fmt.Sprintf("the widget's checkout form drops the shopper's coupon code when the page reloads after a failed payment %d", i)
+		named = append(named, fmt.Sprintf(`P2 app/widgets/checkout_form_%d.rb:%d "%s"`, i, 10+i, title))
+	}
+	msg := "fix: the fixer pushed b1c8daa with 7 findings of the factory's local review left at its cap, which no re-review of magnum's " +
+		"reads in a manual repository: " + strings.Join(append(named, "and 2 more"), ", ") + " (read /state/local-review-4.json)"
+	got := keptWhy(attention.KindFix, msg, "example/shop#7")
+	if !strings.Contains(got, named[0]) || strings.Contains(got, named[1]) ||
+		!strings.Contains(got, named[0]+" and 6 more (read /state/local-review-4.json); deal with it") {
+		t.Errorf("the verdict %q, want the first finding kept and 6 left out", got)
+	}
+}
+
+// The kept verdict goes through the redaction of the text it reads in place
+// of (fixwork.AttentionMessage's: execx.Redact): a finding that names a
+// token shows the redaction mark, never the token. Mutant: the redaction
+// removed.
+func TestAKeptVerdictRedactsAToken(t *testing.T) {
+	token := "ghp_" + "faketoken12345"
+	msg := `fix: the fixer pushed b1c8daa with 1 finding of the factory's local review left at its cap, which no re-review of magnum's ` +
+		`reads in a manual repository: P2 config/widget.yml:3 "the widget's config holds ` + token + `" (read /state/local-review-4.json)`
+	got := keptWhy(attention.KindFix, msg, "example/shop#7")
+	if strings.Contains(got, token) || !strings.Contains(got, "holds <redacted>") {
+		t.Errorf("the verdict %q, want the token redacted", got)
+	}
+}
+
 // lookDecideThread is the colleague's thread of the fixer's call you are
 // asked to decide on the shop PR.
 const lookDecideThread = 4322458360

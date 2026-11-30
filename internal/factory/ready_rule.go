@@ -17,16 +17,20 @@ package factory
 // back (stackPushRefusal) and an open question coding went on. The card
 // waits a tick first: it is drawn at a pass, the rule pushes it at the next
 // tick, so the screen's y/N and the CLI's printed card say so meanwhile
-// (RuleWords), and the alert of the card stands until the push (an alert
-// of a task that no longer waits on you is dropped). A card the rule tried
-// and the factory refused is tried once, across restarts too: the refusal
-// is recorded in the task's folder (rule-refusal.json), the event says why,
-// and the y/N and the printed card say that the rule could not push it and
-// that it waits for you. Nothing is pushed while the factory is paused
-// (`magnum pause`) or drains in any way (drainsHeld: the stop's,
-// `magnum factory install --drain`'s, a reboot's). A push the rule decided
-// while the key was on and nothing drained stands across a restart, as
-// your y does: the next daemon publishes it whatever its config says.
+// (RuleWords, from the running daemon's holds: once a pause, a drain or a
+// hold that stops every stage lifts, nothing under install's drain, when a
+// daemon runs while none does), and the alert of the card stands until the
+// push (an alert of a task that no longer waits on you is dropped). A card
+// the rule tried and the factory refused is tried once, across restarts
+// too: the refusal is recorded in the task's folder (rule-refusal.json), the
+// event says why, and the y/N and the printed card say that the rule could
+// not push it and that it waits for you; so does a card whose checks the
+// registry cannot read, which the rule never pushes. Nothing is pushed while
+// the factory is paused (`magnum pause`) or drains in any way (drainsHeld:
+// the stop's, `magnum factory install --drain`'s, a reboot's), asked again
+// before each card's push. A push the rule decided while the key was on and
+// nothing drained stands across a restart, as your y does: the next daemon
+// publishes it whatever its config says.
 //
 // The key the screen and the CLI show is the running daemon's, which reads
 // its config once, at its start: it records it in rule.json beside
@@ -183,7 +187,11 @@ func RuleRefusal(ctx context.Context, reg *registry.Registry, l paths.Layout, on
 	case reg == nil:
 		return "the factory's registry cannot be read"
 	}
-	if choice, _ := ReadyRecommendation(ctx, reg, t, card); choice != ChoicePush {
+	failed, err := failedChecksRead(ctx, reg, t.ID, card.Head) // a read that fails pushes nothing, never "none failed"
+	if err != nil {
+		return checksUnreadPrefix + textx.Clip(oneLine(err.Error()), ruleRefusalRunes)
+	}
+	if choice, _ := readyRecommendation(card, failed); choice != ChoicePush {
 		return "the card recommends " + strings.ReplaceAll(choice, "_", " ")
 	}
 	qs, err := reg.Questions(ctx, t.ID)
@@ -203,24 +211,73 @@ func RuleRefusal(ctx context.Context, reg *registry.Registry, l paths.Layout, on
 	return ""
 }
 
+// checksUnreadPrefix starts RuleRefusal's words for a card whose checks the
+// registry could not read: the rule pushes nothing it cannot read.
+const checksUnreadPrefix = "your standing rule could not read the card's checks: "
+
+// RuleView is what the screen and the CLI know of the factory daemon that
+// decides your standing rule's pushes: whether one runs (Running), the key
+// it runs with (On: RuleOn's, config.toml's while none runs) and the holds
+// it saved (Holds: holds.json, read only while it runs).
+type RuleView struct {
+	On, Running bool
+	Holds       []Hold
+}
+
 // RuleWords are what the ready card's push y/N and the CLI's printed card
-// say of your standing rule on task t's card ("" for nothing): with the key
-// on (on), that the factory pushes it by itself at the next tick
-// (RulePushWords), or, for a card the rule tried and the factory refused,
-// that the rule could not push it, why, and that it waits for you. A card
-// the rule leaves to you for any other reason (it recommends no push, the
-// stack holds it back, a question is open) says nothing of the rule.
-func RuleWords(ctx context.Context, reg *registry.Registry, l paths.Layout, on bool, t registry.Task, card ReadyCardFile, noPush string) string {
-	if !on {
+// say of your standing rule on task t's card ("" for nothing), with the key
+// on (v.On). For a card the rule tried and the factory refused, or whose
+// checks the registry could not read: that the rule could not push it (or
+// read its checks), why, and that it waits for you. For a card the rule
+// pushes, when it does (ruleWhen): at the next tick (RulePushWords), once a
+// pause, a drain for a reboot or a hold that stops every stage lifts, when
+// a factory daemon runs (none runs), and nothing under install's drain (the
+// daemon that comes next decides with its own key). A card the rule leaves
+// to you for any other reason (it recommends no push, the stack holds it
+// back, a question is open) says nothing of the rule.
+func RuleWords(ctx context.Context, reg *registry.Registry, l paths.Layout, v RuleView, t registry.Task, card ReadyCardFile, noPush string) string {
+	if !v.On {
 		return ""
 	}
 	if rf, ok := refusedCard(l.FactoryTaskDir(t.ID), card); ok {
 		return fmt.Sprintf("your standing rule could not push this card (%s): it waits for you", textx.Clip(oneLine(rf.Why), ruleRefusalRunes))
 	}
-	if RuleRefusal(ctx, reg, l, on, t, card, noPush) == "" {
-		return RulePushWords
+	switch why := RuleRefusal(ctx, reg, l, true, t, card, noPush); {
+	case strings.HasPrefix(why, checksUnreadPrefix):
+		return fmt.Sprintf("your standing rule could not read this card's checks (%s): it waits for you", strings.TrimPrefix(why, checksUnreadPrefix))
+	case why != "":
+		return ""
 	}
-	return ""
+	return ruleWhen(v)
+}
+
+// ruleWhen is when your standing rule pushes a card it pushes, as the card
+// says it from what the deciding daemon v shows: at the next tick
+// (RulePushWords) unless no daemon runs (when one runs with the rule on),
+// install's drain holds it ("": no promise, the daemon that comes next
+// decides with its own key), a drain for a reboot or a pause holds it (once
+// it lifts), or a hold stops every stage (once it lifts: the tick moves no
+// task then).
+func ruleWhen(v RuleView) string {
+	if !v.Running {
+		return "your standing rule pushes it when the factory daemon runs with the rule on"
+	}
+	for _, kind := range []string{HoldDrain, HoldReboot, HoldPause} {
+		i := slices.IndexFunc(v.Holds, func(h Hold) bool { return h.Kind == kind })
+		switch {
+		case i < 0:
+		case kind == HoldDrain:
+			return ""
+		case kind == HoldReboot:
+			return "your standing rule pushes it once the drain lifts (" + v.Holds[i].Reason + ")"
+		default:
+			return "your standing rule pushes it once the pause lifts (" + v.Holds[i].Reason + ")"
+		}
+	}
+	if i := slices.IndexFunc(v.Holds, Hold.StopsEveryStage); i >= 0 {
+		return "your standing rule pushes it once the hold lifts (" + v.Holds[i].Reason + ")"
+	}
+	return RulePushWords
 }
 
 // boundTo reports whether decision d was taken on what card shows: its
@@ -233,17 +290,23 @@ func boundTo(d registry.Decision, card ReadyCardFile) bool {
 // tasks (the registry's, read this tick) that wait on you at their ready
 // card; pushed is true when one went to work. Nothing is pushed with the
 // key off, while the factory is paused or while it drains in any way
-// (drainsHeld: the stop's, install's held drain, a reboot's).
+// (drainsHeld: the stop's, install's held drain, a reboot's), which each
+// task's push asks again.
 func (e *Engine) pushByRule(ctx context.Context, tasks []registry.Task) (pushed bool) {
-	if !e.cfg.Factory.PushWhenRecommended || e.drainsHeld() || e.ctl.pause.Load() != nil {
+	if !e.cfg.Factory.PushWhenRecommended {
 		return false
 	}
 	for _, t := range tasks {
-		if ctx.Err() != nil {
+		// Each task's push asks again: a drain or a pause that begins while
+		// the loop runs (a stop signal's) stops the next push.
+		if ctx.Err() != nil || e.drainsHeld() || e.ctl.pause.Load() != nil {
 			return pushed
 		}
 		if t.State == registry.TaskNeedsYou && strings.HasPrefix(t.WaitsWhat, readyWait) && e.pushCardByRule(ctx, tasks, t) {
 			pushed = true
+			if e.onRulePush != nil {
+				e.onRulePush(t)
+			}
 		}
 	}
 	return pushed

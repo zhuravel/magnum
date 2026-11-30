@@ -15954,14 +15954,18 @@ func RuleRefusal(ctx context.Context, reg *registry.Registry, l paths.Layout, on
     or a decision is bound to the card already (its head, report and diff:
     yours, or the rule's once). A registry that cannot be read pushes nothing.
 
-func RuleWords(ctx context.Context, reg *registry.Registry, l paths.Layout, on bool, t registry.Task, card ReadyCardFile, noPush string) string
+func RuleWords(ctx context.Context, reg *registry.Registry, l paths.Layout, v RuleView, t registry.Task, card ReadyCardFile, noPush string) string
     RuleWords are what the ready card's push y/N and the CLI's printed card say
-    of your standing rule on task t's card ("" for nothing): with the key on
-    (on), that the factory pushes it by itself at the next tick (RulePushWords),
-    or, for a card the rule tried and the factory refused, that the rule could
-    not push it, why, and that it waits for you. A card the rule leaves to
-    you for any other reason (it recommends no push, the stack holds it back,
-    a question is open) says nothing of the rule.
+    of your standing rule on task t's card ("" for nothing), with the key on
+    (v.On). For a card the rule tried and the factory refused, or whose checks
+    the registry could not read: that the rule could not push it (or read
+    its checks), why, and that it waits for you. For a card the rule pushes,
+    when it does (ruleWhen): at the next tick (RulePushWords), once a pause,
+    a drain for a reboot or a hold that stops every stage lifts, when a factory
+    daemon runs (none runs), and nothing under install's drain (the daemon that
+    comes next decides with its own key). A card the rule leaves to you for any
+    other reason (it recommends no push, the stack holds it back, a question is
+    open) says nothing of the rule.
 
 func SaveSeen(l paths.Layout, at time.Time) error
     SaveSeen keeps that you saw home at at in seen.json of layout l, so it
@@ -18331,6 +18335,15 @@ type RuleRecord struct {
 func ReadRule(l paths.Layout) (RuleRecord, bool)
     ReadRule is rule.json in layout l (RuleRecord); false when there is none,
     or one that does not read.
+
+type RuleView struct {
+	On, Running bool
+	Holds       []Hold
+}
+    RuleView is what the screen and the CLI know of the factory daemon that
+    decides your standing rule's pushes: whether one runs (Running), the key
+    it runs with (On: RuleOn's, config.toml's while none runs) and the holds it
+    saved (Holds: holds.json, read only while it runs).
 
 type Runtime interface {
 	Owner(ctx context.Context, t registry.Task) (store.PR, error)

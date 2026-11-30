@@ -37925,6 +37925,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
     ignored, and the known count dropped. The kept verdict clipped whole, and the kept verdict from magnum's clipped
     form. The evidence that counts the rule's pushes as yours. No migration, no new key.
 
+- **The words of your standing rule name the time of its push, and its push fails closed** (2026-12-01, the GO review of
+  6e5dced6: six P3s and a note, with the rule now on).
+  - The rule pushes nothing it cannot read. The recommendation read the factory's failed checks through a read that
+    counted none failed after a failed read of the registry. RuleRefusal now reads them through failedChecksRead,
+    which returns the error, and refuses the card. Its words say that the rule did not read the card's checks, and
+    that the card waits for you. The screen keeps its own reading (failedChecksOf), which counts none failed.
+  - pushByRule asks for a drain and the pause before each task's push, not once per tick. A stop signal's drain that
+    begins during the loop stops the next push.
+  - RuleWords now knows the deciding daemon's holds (RuleView: its key, whether it runs, holds.json). With no hold,
+    the words promise the next tick. Under `magnum pause` they say the rule pushes the card once the pause lifts.
+    Under a reboot's drain they say once the drain lifts, and under a hold that stops every stage they say once the
+    hold lifts. Under `magnum factory install --drain` they promise nothing, because the daemon that comes next
+    decides with its own key. With no daemon, they say that the rule pushes it once a factory daemon runs with the
+    rule on. The stop's drain is in no holds.json, and the daemon is gone soon after it.
+  - On the screen, a task the rule pushed reads so. Its ready stage's proof and the away digest's line say "pushed by
+    your standing rule", from the newest push decision. The help explains the words.
+  - The kept attention's verdict goes through execx.Redact before keptWhy. That is the redaction of the text it reads
+    in place of (fixwork.AttentionMessage's keptLine). clipFindings reads an end's trailing "and N more" and adds N to
+    what it leaves out.
+  - Rows: a card whose checks the registry does not read waits for you. A drain that begins after the first push of a
+    tick stops the second. The rule's alert, once the task is published, shows one toast and counts nobody as
+    waiting. The ready stage and the digest of a rule push. The card's words under a pause, install's drain and no
+    daemon, on the screen and on the printed card. The kept verdict's redaction of a token, and its count of 7
+    findings with one kept.
+  - Mutants, each killed alone: the read's error ignored, and the check per task removed. The rule push's alert branch
+    removed, and the decision's mark ignored on the screen. The redaction removed, and the trailing count ignored. The
+    holds ignored, the promise kept with no daemon, and the holds not read by the CLI. No migration, no new key.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

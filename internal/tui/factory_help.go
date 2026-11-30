@@ -86,6 +86,7 @@ var factoryWords = [][2]string{
 	{"ready to push", "committed on this Mac, not on GitHub"},
 	{"push + PR", "push the branch, open a PR ready for review"},
 	{"you pushed 11:02", "you said y; the factory pushed"},
+	{"pushed by your standing rule", "the card recommended the push, and the factory pushed it without your y (push_when_recommended)"},
 	{"send back with a note", "the writer tries again with your note"},
 	{"drop", "stop, free the copy, keep the branch"},
 	{"proof", "the spec failed before the fix, passes after"},

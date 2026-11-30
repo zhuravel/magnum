@@ -132,12 +132,13 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 		pid = 0
 	}
 	// ready_rule.go: the key of your standing rule the deciding daemon runs with
-	s.ruleOn, s.rulePending = RuleOn(o.Layout, o.Config, pid)
+	s.rule.On, s.rulePending = RuleOn(o.Layout, o.Config, pid)
 	if !o.DaemonDown { // a daemon that is down holds nothing: holds.json is its last one's
 		if s.holds, err = ReadHolds(o.Layout); err != nil {
 			return d, err
 		}
 	}
+	s.rule.Running, s.rule.Holds = pid > 0, s.holds
 	if reg != nil {
 		if s.tracking, err = reg.Trackings(ctx); err != nil {
 			return d, err
@@ -244,10 +245,11 @@ type screen struct {
 	// (ScreenOptions.DaemonDown).
 	stagings map[int64]stagingScreenTask
 	down     bool
-	// ruleOn is whether your standing rule is on for the daemon that
-	// decides (RuleOn), and rulePending the words of a config.toml that
-	// differs from the running daemon's key ("" for none).
-	ruleOn      bool
+	// rule is what the screen knows of the daemon that decides your
+	// standing rule's pushes (RuleView: its key, whether it runs, its
+	// holds), and rulePending the words of a config.toml that differs from
+	// the running daemon's key ("" for none).
+	rule        RuleView
 	rulePending string
 	// holds are the holds of the machine the factory daemon last saved
 	// (ReadHolds), none while it is down: a hold that stops every stage is the
@@ -1187,6 +1189,9 @@ func (s *screen) stages(v *taskView, row tui.FactoryRow) []tui.CardStage {
 		switch {
 		case ended || (at >= 0 && i < at):
 			cs.State, cs.Proof, cs.Finished = "done", stageProof(st), out2
+			if st.Type == config.FactoryStageDecision && s.pushedByRule(t.ID) { // ready_rule.go: no y of yours pushed it
+				cs.Proof = rulePushedWords
+			}
 			if st.Type == config.FactoryStageAgents && !v.tried[st.Name] {
 				cs.State, cs.Proof, cs.Finished = "skipped", "skipped", time.Time{}
 				if st.When != "" && skips == nil {
@@ -1252,6 +1257,30 @@ func (s *screen) qaStageDone(t registry.Task, state, proof string) (string, stri
 		return "skipped", "skipped: no QA ran"
 	}
 	return "skipped", "skipped: " + qaNoBlockWhy
+}
+
+// rulePushedWords say on the screen that your standing rule pushed a
+// task's card, not your y: its ready stage's proof and the away digest's
+// line.
+const rulePushedWords = "pushed by your standing rule"
+
+// pushedByRule reports whether task id's newest push decision is one your
+// standing rule took (registry.Decision.ByRule); false when the registry
+// cannot say.
+func (s *screen) pushedByRule(id int64) bool {
+	if s.reg == nil {
+		return false
+	}
+	ds, err := s.reg.Decisions(s.ctx, id)
+	if err != nil {
+		return false
+	}
+	for _, d := range slices.Backward(ds) {
+		if d.Kind == config.FactoryDecisionReadyPush && d.Choice == ChoicePush {
+			return d.ByRule()
+		}
+	}
+	return false
 }
 
 // stageProof says what made a stage done, in words.
@@ -1480,7 +1509,7 @@ func (s *screen) readyCard(v *taskView) *tui.ReadyCard {
 	choice, why := readyRecommendation(*card, c.Failed)
 	c.Recommended, c.Why = slices.Index(readyChoices, choice), why
 	// ready_rule.go: the rule's words on the push's y/N, and a config.toml that differs from the running daemon's key
-	c.RulePush = strings.Join(slices.DeleteFunc([]string{RuleWords(s.ctx, s.reg, s.l, s.ruleOn, t, *card, c.NoPush), s.rulePending},
+	c.RulePush = strings.Join(slices.DeleteFunc([]string{RuleWords(s.ctx, s.reg, s.l, s.rule, t, *card, c.NoPush), s.rulePending},
 		func(w string) bool { return w == "" }), "; ")
 	return c
 }
@@ -1567,14 +1596,29 @@ func reviewRounds(rev ReviewSummary) string {
 }
 
 // failedChecksOf are the checks the factory ran itself on task id at head
-// that failed in their newest run, one each ("lint: failed, exit 1").
+// that failed in their newest run, one each ("lint: failed, exit 1"); a
+// registry that cannot be read counts none failed, as the screen reads it
+// (your standing rule reads failedChecksRead, which fails closed).
 func failedChecksOf(ctx context.Context, reg *registry.Registry, id int64, head string) []string {
+	out, _ := failedChecksRead(ctx, reg, id, head)
+	return out
+}
+
+// taskChecks reads task id's checks from reg (Registry.Checks; a test's
+// seam for a read that fails).
+var taskChecks = func(ctx context.Context, reg *registry.Registry, id int64) ([]registry.Check, error) {
+	return reg.Checks(ctx, id)
+}
+
+// failedChecksRead is failedChecksOf with the error of a read of the
+// registry's checks that failed, which leaves nothing known.
+func failedChecksRead(ctx context.Context, reg *registry.Registry, id int64, head string) ([]string, error) {
 	if reg == nil || head == "" {
-		return nil
+		return nil, nil
 	}
-	cs, err := reg.Checks(ctx, id)
+	cs, err := taskChecks(ctx, reg, id)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	newest := map[string]registry.Check{}
 	var kinds []string
@@ -1593,7 +1637,7 @@ func failedChecksOf(ctx context.Context, reg *registry.Registry, id int64, head 
 			out = append(out, fmt.Sprintf("%s: failed, exit %d", k, c.Exit))
 		}
 	}
-	return out
+	return out, nil
 }
 
 // digest is what finished while you were away (more than awayAfter since
@@ -1622,7 +1666,11 @@ func (s *screen) digest(lastSeen time.Time, rows []tui.FactoryRow) (*tui.Digest,
 				return nil, err
 			}
 			if at := cmp.Or(l.Opened, t.Updated); at.After(lastSeen) {
-				fs = append(fs, finished{at, fmt.Sprintf("%s · you pushed %s, PR #%d", name, clock(at), cmp.Or(l.Number, t.PRNumber))})
+				who := "you pushed"
+				if s.pushedByRule(t.ID) { // ready_rule.go: no y of yours pushed it
+					who = rulePushedWords
+				}
+				fs = append(fs, finished{at, fmt.Sprintf("%s · %s %s, PR #%d", name, who, clock(at), cmp.Or(l.Number, t.PRNumber))})
 			}
 		}
 	}
