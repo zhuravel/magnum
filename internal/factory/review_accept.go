@@ -492,6 +492,25 @@ func acceptDeclinedWhat(ctx context.Context, reg *registry.Registry, dir string,
 		"accepted by you", map[bool]string{true: "it", false: "them"}[len(ds.fresh)+len(ds.freshRepeats) == 1]), head, true
 }
 
+// acceptHeadRefusal is the refusal of your accept of what (the declines of
+// the local review's stop, or what QA's newest run left you) on task t when
+// the head you saw it at (saw) is not the head where (the stop it waits at,
+// QA's newest run) is now (at); nil when they are the same. An accept with
+// no head was sent by a client older than the head an accept carries (a
+// CLI or a screen from before it): its words say so, since sending it again
+// from there is refused the same; flag is the retry's flag that accepts it.
+func acceptHeadRefusal(t registry.Task, saw, at, what, where, flag string) error {
+	switch {
+	case saw == "":
+		return fmt.Errorf("%s: your accept of %s names no head: the CLI or the screen that sent it predates the head an accept carries; "+
+			"run `magnum factory retry %d %s` (or A on the factory screen) from this build", TaskKey(t), what, t.ID, flag)
+	case saw != at:
+		return fmt.Errorf("%s: you accepted %s at %s, but %s is at %s now: read what the accept covers there and accept again",
+			TaskKey(t), what, short(saw), where, short(at))
+	}
+	return nil
+}
+
 // acceptDeclined records your acceptance, through surface (the retry's:
 // cli, screen or liaison), of the findings the writer declined in the loop
 // a stop of task t's local review ended and of the findings of its round at
@@ -515,9 +534,9 @@ func (e *Engine) acceptDeclined(ctx context.Context, t registry.Task, saw, surfa
 	if err != nil {
 		return "", false, nil, err
 	}
-	if saw != ds.last.HeadBefore {
-		return "", false, nil, fmt.Errorf("%s: you accepted the declines of its local review's stop at %s, but the stop it waits at is at %s "+
-			"now: read what the accept covers there and accept again", TaskKey(t), cmp.Or(short(saw), "no head"), short(ds.last.HeadBefore))
+	if err := acceptHeadRefusal(t, saw, ds.last.HeadBefore, "the declines of its local review's stop", "the stop it waits at",
+		"--accept-declined"); err != nil {
+		return "", false, nil, err
 	}
 	blocks, _, bwhy := Blocks(ds.res)
 	rr, err := e.readRound(ctx, t, ds.last, ds.res, blocks, bwhy) // the registry has its findings: seeing them again changes nothing

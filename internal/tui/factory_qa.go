@@ -49,10 +49,10 @@ func (m *factoryModel) askAcceptQA(c TaskCard) tea.Cmd {
 	if c.AcceptQA == "" {
 		return nil
 	}
-	task, act := m.task, m.act
+	task, act, head := m.task, m.act, c.AcceptHead
 	return m.ask(&factoryFollow{kind: followTask, task: task}, onRow(task, "QA accept"),
 		"Accept for "+c.Key+": "+c.AcceptQA+", which the PR body then names as accepted by you?",
-		func(ctx context.Context) (ActionResult, error) { return act.AcceptQA(ctx, task) })
+		func(ctx context.Context) (ActionResult, error) { return act.AcceptQA(ctx, task, head) })
 }
 
 // askAcceptDeclined asks y/N for the accept of the writer's declines task

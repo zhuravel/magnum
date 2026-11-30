@@ -75,7 +75,7 @@ func TestFactoryRetryAcceptQASendsYourAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12370", Kind: "bug", Repo: "example/shop",
+	task, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12370", Kind: "bug", Repo: "example/shop", HeadSHA: "abc1234def5678",
 		State: registry.TaskNeedsYou, Stage: "qa", WaitsWho: "you", WaitsWhat: "the writer declined 1 defect that blocks"})
 	reg.Close()
 	if err != nil {
@@ -84,7 +84,7 @@ func TestFactoryRetryAcceptQASendsYourAcceptance(t *testing.T) {
 	if code := dt.run("factory", "retry", "PR-12370", "--accept-qa"); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
 	}
-	if got != (factory.RetryPayload{TaskID: task.ID, Surface: "cli", AcceptQA: true}) || !strings.Contains(dt.stdout.String(), "accepted by you") {
+	if got != (factory.RetryPayload{TaskID: task.ID, Surface: "cli", AcceptQA: true, Head: "abc1234def5678"}) || !strings.Contains(dt.stdout.String(), "accepted by you") {
 		t.Fatalf("payload %+v, stdout %q", got, dt.stdout)
 	}
 	if code := dt.run("factory", "retry", "PR-12370"); code != 0 || got.AcceptQA {
@@ -203,7 +203,7 @@ func TestFactoryRetryRecordsTheLiaisonsSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12373", Kind: "bug", Repo: "example/shop",
+	task, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12373", Kind: "bug", Repo: "example/shop", HeadSHA: "abc1234def5678",
 		State: registry.TaskNeedsYou, Stage: "qa", WaitsWho: "you", WaitsWhat: "the writer declined 1 defect that blocks"})
 	reg.Close()
 	if err != nil {
@@ -212,7 +212,7 @@ func TestFactoryRetryRecordsTheLiaisonsSurface(t *testing.T) {
 	if code := dt.run("factory", "retry", "PR-12373", "--accept-qa", "--surface", "liaison"); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
 	}
-	if got != (factory.RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptQA: true}) {
+	if got != (factory.RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptQA: true, Head: "abc1234def5678"}) {
 		t.Fatalf("payload %+v, want the liaison's accept", got)
 	}
 	if code := dt.run("factory", "retry", "PR-12373", "--surface", "board"); code == 0 || sent != 1 {

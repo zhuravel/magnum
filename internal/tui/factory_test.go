@@ -114,7 +114,7 @@ type fakeFactoryActions struct {
 	fixOffs   []factoryFixOff // FixOff's calls
 	aborts    []string        // the PRs Abort was asked for
 	openPRs   []string        // the PRs OpenPR stepped into magnum's pane of
-	acceptsQA []int64         // the tasks AcceptQA was asked for
+	acceptsQA []string        // the tasks AcceptQA was asked for, each with the head it carried (id@head)
 	declines  []string        // AcceptDeclined's calls: "<task>@<head>"
 	finishes  []int64         // the tasks FinishReview was asked for
 	overrides []string        // the overrides: "<task> <revision>.<question from 1> <answer>"
@@ -358,10 +358,10 @@ func (a *fakeFactoryActions) prCalls() []string {
 	return slices.Clone(a.prActs)
 }
 
-func (a *fakeFactoryActions) AcceptQA(_ context.Context, task int64) (ActionResult, error) {
+func (a *fakeFactoryActions) AcceptQA(_ context.Context, task int64, head string) (ActionResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.acceptsQA = append(a.acceptsQA, task)
+	a.acceptsQA = append(a.acceptsQA, fmt.Sprintf("%d@%s", task, head))
 	return ActionResult{Text: "it goes on; QA lets 1 defect the writer declined pass"}, nil
 }
 

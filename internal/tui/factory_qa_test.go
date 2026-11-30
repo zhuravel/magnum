@@ -109,7 +109,7 @@ func TestAAcceptsQAsDeclinesBehindYN(t *testing.T) {
 	h.src.change(func(d *FactoryData) {
 		c := d.Cards[5]
 		c.Task = fixtureRetryCard()
-		c.Task.AcceptQA = "1 QA defect the writer declined at abc1234 (flow on /settings/security)"
+		c.Task.AcceptQA, c.Task.AcceptHead = "1 QA defect the writer declined at abc1234 (flow on /settings/security)", "abc1234def5678"
 		d.Cards[5] = c
 	})
 	h.press("ctrl+r")
@@ -123,7 +123,7 @@ func TestAAcceptsQAsDeclinesBehindYN(t *testing.T) {
 		t.Fatal("A accepted before y")
 	}
 	h.press("A", "y")
-	if !slices.Equal(h.act.acceptsQA, []int64{5}) || len(h.act.retries) != 0 {
+	if !slices.Equal(h.act.acceptsQA, []string{"5@abc1234def5678"}) || len(h.act.retries) != 0 {
 		t.Errorf("accepts %v, retries %v, want one accept of task 5", h.act.acceptsQA, h.act.retries)
 	}
 	if menu := menuState(h.m.menuItems()); !menu["accept for QA"] {
@@ -201,7 +201,7 @@ func testQAStop(t *testing.T) (*factoryHarness, *[]string) {
 	h.src.change(func(d *FactoryData) {
 		c := d.Cards[5]
 		c.Task = fixtureRetryCard()
-		c.Task.AcceptQA = "1 QA defect the writer declined at abc1234 (flow on /settings/security)"
+		c.Task.AcceptQA, c.Task.AcceptHead = "1 QA defect the writer declined at abc1234 (flow on /settings/security)", "abc1234def5678"
 		c.Task.QAReport = qaReport
 		d.Cards[5] = c
 	})
@@ -248,7 +248,7 @@ func TestTheMenusAcceptAsksYN(t *testing.T) {
 		t.Fatal("the menu accepted without y")
 	}
 	h.press("y")
-	if !slices.Equal(h.act.acceptsQA, []int64{5}) {
+	if !slices.Equal(h.act.acceptsQA, []string{"5@abc1234def5678"}) {
 		t.Errorf("accepts %v, want task 5's", h.act.acceptsQA)
 	}
 }

@@ -555,12 +555,18 @@ func (e *Engine) qaToldOfFixStop(ctx context.Context, t registry.Task, stop qaFi
 // those accepted at that head before (an accept holds at its head alone)
 // and the surface, writes a qa event that names the surface, and returns
 // what the retry's answer adds. A task whose newest run left none of them
-// at its head is refused: --accept-qa accepts nothing else. undo puts the
-// file back as it was (the retry's move failed).
-func (e *Engine) acceptQA(ctx context.Context, t registry.Task, surface string) (what string, undo func(), err error) {
+// at its head is refused: --accept-qa accepts nothing else. So is one
+// whose head is not the run's (saw: the head the screen's y/N named, or the
+// task's as the CLI ran; acceptHeadRefusal): what you accepted was read at
+// another head. undo puts the file back as it was (the retry's move failed).
+func (e *Engine) acceptQA(ctx context.Context, t registry.Task, saw, surface string) (what string, undo func(), err error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	run, a, err := qaAcceptable(dir, t)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := acceptHeadRefusal(t, saw, run.Head, "what QA's newest run left you", fmt.Sprintf("QA's newest run (%d)", run.N),
+		"--accept-qa"); err != nil {
 		return "", nil, err
 	}
 	path := filepath.Join(dir, qaAcceptedFile)

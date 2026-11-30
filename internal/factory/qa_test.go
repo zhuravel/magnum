@@ -2077,7 +2077,8 @@ func TestTheLiaisonsAcceptOfAStateQACouldNotReachIsTheLiaisons(t *testing.T) {
 	r.toWalker(task)
 	r.walk(task, v, map[string]string{"P1": "clean-tooltip.json"})
 	r.toYou(task)
-	qid, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptQA: true})
+	qid, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptQA: true,
+		Head: r.reload(task.ID).HeadSHA})
 	if err != nil {
 		t.Fatal(err)
 	}

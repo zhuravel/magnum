@@ -1013,7 +1013,7 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 		if what, head, ok := acceptDeclinedWhat(s.ctx, s.reg, dir, t); ok {
 			c.AcceptDeclined, c.AcceptHead = what, head
 		} else if run, a, err := qaAcceptable(dir, t); err == nil {
-			c.AcceptQA = qaAcceptWhat(dir, run, a)
+			c.AcceptQA, c.AcceptHead = qaAcceptWhat(dir, run, a), run.Head
 			if p := filepath.Join(dir, filepath.FromSlash(run.Dir), qaReportFile); fsx.Exists(p) {
 				c.QAReport = p
 			}

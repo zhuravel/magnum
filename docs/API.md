@@ -18143,8 +18143,10 @@ type RetryPayload struct {
 	// decides again at once, with no round, and a safe stop passes to the
 	// ready card, which names each as declined by the writer, accepted by
 	// you; any other keeps the task with you. Head is the head you saw the
-	// stop at (the screen's y/N named it; the CLI reads the task's as it
-	// runs): the daemon refuses an accept whose head is not the stop's.
+	// stop at, or QA's run at for AcceptQA (the screen's y/N named it; the
+	// CLI reads the task's as it runs): the daemon refuses an accept whose
+	// head is not the stop's or the run's, and one with none (a CLI or a
+	// screen older than the field).
 	AcceptDeclined bool   `json:",omitempty"`
 	Head           string `json:",omitempty"`
 	// Staging is a staging env of a published task's PR (staging_qa.go):
@@ -42842,7 +42844,9 @@ type FactoryActions interface {
 	// whose pages a QA run did not walk again, the writer's fixes a QA run
 	// did not walk again, and the states a walk that reached its pages could
 	// not reach (the task card's A, as `magnum factory retry --accept-qa`).
-	AcceptQA(ctx context.Context, taskID int64) (ActionResult, error)
+	// head is the head of QA's run the y/N named, which the factory checks
+	// (it refuses another).
+	AcceptQA(ctx context.Context, taskID int64, head string) (ActionResult, error)
 	// AcceptDeclined accepts every finding the writer declined in the loop
 	// a task's local review's stop at the round limit or by your end ended,
 	// at the head its round reviewed, which is head, the one the y/N named
@@ -44894,8 +44898,9 @@ type TaskCard struct {
 	// waits on you: a P0 or P1 is open"; magnum factory retry
 	// --accept-declined); "" for none. A card that has it offers A for it,
 	// never QA's: the factory sets at most one of the two. AcceptHead is the
-	// head of that stop, which the y/N names and A's accept carries: the
-	// factory refuses it once the stop moved to another head.
+	// head of that stop, or of the QA run AcceptQA names, which A's accept
+	// carries: the factory refuses it once the stop or the run moved to
+	// another head.
 	AcceptDeclined string
 	AcceptHead     string
 	// FinishReview is the y/N of S, which ends the task's local review now

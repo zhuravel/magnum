@@ -237,14 +237,17 @@ func (e *Engine) passAtEnd(ctx context.Context, t registry.Task, cy registry.Cyc
 	if err := e.endCycle(ctx, cy, cy.HeadBefore, end.exit()); err != nil {
 		return err
 	}
+	// The summary folds what you accepted by place (withAccepted): its
+	// count is of places, never of the findings your accept named.
+	places := plural(len(sum.Accepted), "place")
 	declined := "no finding declined in its loop"
-	if n := len(sum.Accepted); n > 0 {
-		declined = fmt.Sprintf("no finding declined in its loop but the %d you accepted", n)
+	if len(sum.Accepted) > 0 {
+		declined = "no finding declined in its loop but those you accepted, at " + places
 	}
 	e.event(ctx, t.ID, "review", registry.PhaseOK, fmt.Sprintf("the local review ended %s, after round %d (cycle %d), a safe stop (no P0 or P1, "+
 		"a verdict that does not block, %s, no product question open): no round starts, and %s go to the ready card under KNOWN; "+
-		"%d declined, %d accepted by you, %d doubts", strings.TrimPrefix(end.words(), "when "), len(loop), cy.N, declined,
-		plural(len(sum.Leftovers), "open finding"), len(sum.Declined), len(sum.Accepted), len(sum.Doubts)))
+		"%d declined, accepted by you at %s, %d doubts", strings.TrimPrefix(end.words(), "when "), len(loop), cy.N, declined,
+		plural(len(sum.Leftovers), "open finding"), len(sum.Declined), places, len(sum.Doubts)))
 	return nil
 }
 

@@ -49,7 +49,8 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 			"ones QA could not check: the task goes on at once, no walk more, with them flagged on the card and in the PR body as "+
 			"accepted by you. A plain retry walks QA again: it hands a decline you did not accept to the writer once more, within "+
 			"its fix turns, and a second walk that misses only states of the acceptance checks the first missed goes on with them "+
-			"flagged, while one that misses a state of no acceptance check waits on you again. --accept-declined accepts every "+
+			"flagged, while one that misses a state of no acceptance check waits on you again. It sends the task's head as it "+
+			"reads it, and the daemon refuses the accept, naming both, when QA's newest run is at another head. --accept-declined accepts every "+
 			"finding the writer declined in the loop of a local review that stopped for you at its round limit or by your end, "+
 			"at the head that stop's round reviewed, and each finding of the stop's round at the place (file and line window) of "+
 			"one of them, the same complaint under that round's title, never a P0, a P1 or a product question; its answer names "+
@@ -123,8 +124,8 @@ func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, staging
 		then = "it takes your word on the env's staging QA"
 	}
 	p := factory.RetryPayload{TaskID: t.ID, Surface: surface, AcceptQA: acceptQA, AcceptDeclined: acceptDeclined, Staging: stagingEnv, Skip: skip}
-	if acceptDeclined {
-		p.Head = t.HeadSHA // the head the task has as you run the command: the daemon refuses the accept at a stop at another
+	if acceptDeclined || acceptQA && stagingEnv == "" {
+		p.Head = t.HeadSHA // the head the task has as you run the command: the daemon refuses the accept at a stop or a QA run at another
 	}
 	return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, p, then)
 }

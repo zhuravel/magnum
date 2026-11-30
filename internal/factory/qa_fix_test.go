@@ -42,11 +42,18 @@ func walkWith(path string, ds ...QADefect) QAVerdict {
 // own find of the tooltip's markup.
 func escapedWalk(path string) QAVerdict { return walkWith(path, escapedFind) }
 
-// acceptQA sends your retry of task id with --accept-qa, as the CLI does,
-// and runs the tick that answers it; the request as that tick left it.
+// acceptQA sends your retry of task id with --accept-qa, as the CLI does
+// (with the task's head as the command reads it), and runs the tick that
+// answers it; the request as that tick left it.
 func (r *qaRig) acceptQA(id int64) registry.Request {
 	r.t.Helper()
-	qid, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: id, Surface: "cli", AcceptQA: true})
+	return r.acceptQAAt(id, r.reload(id).HeadSHA)
+}
+
+// acceptQAAt is acceptQA with the head you saw what QA left you at.
+func (r *qaRig) acceptQAAt(id int64, head string) registry.Request {
+	r.t.Helper()
+	qid, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: id, Surface: "cli", AcceptQA: true, Head: head})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -1050,6 +1057,45 @@ func TestTheFixEventCountsADeclineWithoutARiskAsDeclined(t *testing.T) {
 	}
 }
 
+// Your --accept-qa carries the head you saw what QA left you at (the
+// screen's y/N named it, the CLI reads the task's as it runs), as the
+// local review's accept does: one read at another head, or one with none (a
+// CLI or a screen older than the head an accept carries), is refused naming
+// why, nothing is accepted and the task waits on you as it was; at the
+// run's head it is taken.
+func TestAQAAcceptIsBoundToTheHeadYouSawItAt(t *testing.T) {
+	const elsewhere = "0123456789abcdef0123456789abcdef01234567"
+	r := newQARig(t)
+	task, head := r.qaTask("PR-12494")
+	r.toWalker(task)
+	r.walk(task, escapedWalk("/settings/security"), escapedProbes)
+	r.toWriter(task, 1)
+	r.writerFixesQA(task, 1, head, nil, map[string]string{"Q1": "the key is shared with the mailer"})
+	r.toYou(task)
+	before := r.reload(task.ID)
+	for _, tc := range []struct{ name, head, want string }{
+		{"no head", "", "your accept of what QA's newest run left you names no head: the CLI or the screen that sent it predates the head " +
+			"an accept carries; run `magnum factory retry " + fmt.Sprint(task.ID) + " --accept-qa`"},
+		{"another head", elsewhere, "you accepted what QA's newest run left you at " + short(elsewhere) + ", but QA's newest run (1) is at " +
+			short(before.HeadSHA) + " now"},
+	} {
+		q := r.acceptQAAt(task.ID, tc.head)
+		if q.State != registry.RequestFailed || !strings.Contains(q.Result, tc.want) {
+			t.Errorf("%s: the accept %s %q, want it refused naming %q", tc.name, q.State, q.Result, tc.want)
+		}
+		if got := r.reload(task.ID); got.State != before.State || got.WaitsWhat != before.WaitsWhat ||
+			fsx.Exists(filepath.Join(r.layout.FactoryTaskDir(task.ID), qaAcceptedFile)) {
+			t.Errorf("%s: task %s waits %q, want it as it was with nothing accepted", tc.name, got.State, got.WaitsWhat)
+		}
+	}
+	if q := r.acceptQA(task.ID); q.State != registry.RequestDone {
+		t.Fatalf("the accept at the run's head %+v, want it taken", q)
+	}
+	if acc, ok := readQAAccepted(r.layout.FactoryTaskDir(task.ID)); !ok || acc.Head != before.HeadSHA {
+		t.Errorf("qa-accepted.json %+v (%v), want the accept at %s", acc, ok, short(before.HeadSHA))
+	}
+}
+
 // Your accept's own record says who accepted: the qa event names the
 // liaison when it ran the retry for you, and qa-accepted.json keeps that
 // surface.
@@ -1061,7 +1107,8 @@ func TestAnAcceptSaysWhoAcceptedIt(t *testing.T) {
 	r.toWriter(task, 1)
 	r.writerFixesQA(task, 1, head, nil, map[string]string{"Q1": "the key is shared with the mailer"})
 	r.toYou(task)
-	qid, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptQA: true})
+	qid, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: task.ID, Surface: "liaison", AcceptQA: true,
+		Head: r.reload(task.ID).HeadSHA})
 	if err != nil {
 		t.Fatal(err)
 	}

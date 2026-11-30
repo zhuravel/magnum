@@ -1620,10 +1620,13 @@ func TestTheTaskCardOffersAcceptQAOnlyAtADeclineStop(t *testing.T) {
 		{atCap, ""}, {moved, ""}, {working, ""}, {accepted, ""},
 		{blocked, "1 state QA could not reach at eeeeeee (the admin's view of the page)"}, {blockedAccepted, ""}, {flagged, ""},
 	} {
-		got := d.Cards[tc.task.ID].Task.AcceptQA
-		_, _, guard := qaAcceptable(r.layout.FactoryTaskDir(tc.task.ID), tc.task)
+		got, gotHead := d.Cards[tc.task.ID].Task.AcceptQA, d.Cards[tc.task.ID].Task.AcceptHead
+		run, _, guard := qaAcceptable(r.layout.FactoryTaskDir(tc.task.ID), tc.task)
 		if got != tc.want || (got != "") != (guard == nil) {
 			t.Errorf("%s: accept %q (the accept's guard: %v), want %q", TaskKey(tc.task), got, guard, tc.want)
+		}
+		if want := map[bool]string{true: run.Head}[got != ""]; gotHead != want { // A carries the run's head, which the daemon checks
+			t.Errorf("%s: the accept's head %q, want %q", TaskKey(tc.task), gotHead, want)
 		}
 	}
 	// At the stop the task card's e opens that run's report, so you see the

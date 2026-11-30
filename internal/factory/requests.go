@@ -110,8 +110,10 @@ type RetryPayload struct {
 	// decides again at once, with no round, and a safe stop passes to the
 	// ready card, which names each as declined by the writer, accepted by
 	// you; any other keeps the task with you. Head is the head you saw the
-	// stop at (the screen's y/N named it; the CLI reads the task's as it
-	// runs): the daemon refuses an accept whose head is not the stop's.
+	// stop at, or QA's run at for AcceptQA (the screen's y/N named it; the
+	// CLI reads the task's as it runs): the daemon refuses an accept whose
+	// head is not the stop's or the run's, and one with none (a CLI or a
+	// screen older than the field).
 	AcceptDeclined bool   `json:",omitempty"`
 	Head           string `json:",omitempty"`
 	// Staging is a staging env of a published task's PR (staging_qa.go):
@@ -580,7 +582,7 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 	var undo func() // your acceptance goes back when the task does not go on
 	switch {
 	case p.AcceptQA:
-		accepted, u, err := e.acceptQA(ctx, t, p.Surface)
+		accepted, u, err := e.acceptQA(ctx, t, p.Head, p.Surface)
 		if err != nil {
 			return "", err
 		}

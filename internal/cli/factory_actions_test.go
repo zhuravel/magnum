@@ -122,8 +122,8 @@ func TestTheFactoryScreensActionsAreFactoryRequests(t *testing.T) {
 		{"rate", func() (tui.ActionResult, error) { return at.act.Rate(ctx, 7, -1, "scope", true) }, factory.ReqRate,
 			factory.RatePayload{TaskID: 7, Value: -1, Reason: "scope", DiffOpened: true, Surface: "screen"},
 			func(q registry.Request) any { return payloadOf[factory.RatePayload](t, q) }},
-		{"accept QA", func() (tui.ActionResult, error) { return at.act.AcceptQA(ctx, 7) }, factory.ReqRetry,
-			factory.RetryPayload{TaskID: 7, Surface: "screen", AcceptQA: true},
+		{"accept QA", func() (tui.ActionResult, error) { return at.act.AcceptQA(ctx, 7, "abc1234") }, factory.ReqRetry,
+			factory.RetryPayload{TaskID: 7, Surface: "screen", AcceptQA: true, Head: "abc1234"},
 			func(q registry.Request) any { return payloadOf[factory.RetryPayload](t, q) }},
 	} {
 		kicks, n := at.kicks, len(at.seen)

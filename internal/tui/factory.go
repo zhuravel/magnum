@@ -303,7 +303,9 @@ type FactoryActions interface {
 	// whose pages a QA run did not walk again, the writer's fixes a QA run
 	// did not walk again, and the states a walk that reached its pages could
 	// not reach (the task card's A, as `magnum factory retry --accept-qa`).
-	AcceptQA(ctx context.Context, taskID int64) (ActionResult, error)
+	// head is the head of QA's run the y/N named, which the factory checks
+	// (it refuses another).
+	AcceptQA(ctx context.Context, taskID int64, head string) (ActionResult, error)
 	// AcceptDeclined accepts every finding the writer declined in the loop
 	// a task's local review's stop at the round limit or by your end ended,
 	// at the head its round reviewed, which is head, the one the y/N named

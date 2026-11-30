@@ -224,7 +224,7 @@ func TestADeclineAtANewHeadAfterYourAcceptStopsAgain(t *testing.T) {
 	before := r.readTask(task.ID, reviewAcceptedFile)
 	if q := r.acceptDeclinedAt(task.ID, first); q.State != registry.RequestFailed ||
 		!strings.Contains(q.Result, "you accepted the declines of its local review's stop at "+short(first)+", but the stop it waits at is at "+
-			short(second)) {
+			short(second)+" now") {
 		t.Fatalf("an accept read at %s and sent at %s: %+v, want it refused naming both", short(first), short(second), q)
 	}
 	if after := r.readTask(task.ID, reviewAcceptedFile); after != before || r.reload(task.ID).State != registry.TaskNeedsYou {
@@ -299,6 +299,19 @@ func TestYourAcceptCoversTheStopsRepeatOfTheDeclinedComplaint(t *testing.T) {
 	if len(acc.Findings) != 4 || acc.Findings[3].Title != repeat || acc.Findings[3].Repeats == nil ||
 		*acc.Findings[3].Repeats != (findingRef{Round: 3, ID: "F1"}) {
 		t.Fatalf("review-accepted.json's accept %+v, want the three declines and round 4's repeat of F1 of review-3.json", acc)
+	}
+	// The safe stop's event counts what you accepted by place, as the
+	// summary folds it: 4 findings at one place are "at 1 place", never "the
+	// 1 you accepted" beside the accept's own 3 declines and 1 repeat.
+	var ended string
+	for _, ev := range r.events(task.ID, "review") {
+		if strings.Contains(ev.Text, "a safe stop") {
+			ended = ev.Text
+		}
+	}
+	if !strings.Contains(ended, "no finding declined in its loop but those you accepted, at 1 place,") ||
+		!strings.Contains(ended, "0 declined, accepted by you at 1 place, 0 doubts") {
+		t.Errorf("the safe stop's event %q, want what you accepted counted at 1 place", ended)
 	}
 	if answers, want := r.readTask(task.ID, answersFile), "- `app/models/widget.rb:109`: "+repeat+" (F1 of review-4.json, the same place as "+
 		"F1 of review-3.json)"; !strings.Contains(answers, want) || strings.Contains(answers, other) {
@@ -564,6 +577,11 @@ func TestAcceptDeclinedRefusesWhatItCannotAccept(t *testing.T) {
 		{"both accepts", RetryPayload{Surface: "cli", AcceptQA: true, AcceptDeclined: true}, "a retry takes --accept-qa or --accept-declined, not both"},
 		{"a staging env", RetryPayload{Surface: "cli", Staging: "void", AcceptDeclined: true}, "--accept-declined accepts the writer's declines at " +
 			"the local review's stop: it takes no --staging"},
+		// A client from before the head an accept carries sends none: sending
+		// it again from there is refused the same, so the words say to run it
+		// from this build.
+		{"no head", RetryPayload{Surface: "cli", AcceptDeclined: true}, "your accept of the declines of its local review's stop names no head: " +
+			"the CLI or the screen that sent it predates the head an accept carries; run `magnum factory retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newReviewRig(t, result(capFindings(1, 2)...), result(capFindings(3, 4)...))
