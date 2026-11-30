@@ -13539,8 +13539,11 @@ func FixInFlight(ctx context.Context, st *store.Store, cfg *config.Config, now t
     FixInFlight is the morning list (`magnum fix --drained`, the doctor): every
     PR the registry st holds fix work in flight for, by repository and number,
     with each record's action, and whether a handover waits for it (cfg names
-    the operator's own PRs and resolves the requests' refs). The daemon's own
-    reservations are not in the registry: fixQuiet adds them.
+    the operator's own PRs and resolves the requests' refs). A PR GitHub merged
+    or closed is not in it, whatever records it left: it hands nothing over,
+    no fix of it starts again, and the list would hold it as waiting on your
+    action for good. The daemon's own reservations are not in the registry:
+    fixQuiet adds them.
 
 func (u UndrainedPR) Label() string
     Label is the PR as owner/name#N.
@@ -23124,6 +23127,10 @@ func AttentionMessage(why string) string
     magnum refuses. Magnum's daemon stores it (a raise) and compares it (a lift)
     in these words, and the factory compares what you saw with them (the review
     of T4a.2, its P2-1).
+
+func AttentionWhy(kind string) string
+    AttentionWhy is rule 2's words for a PR whose attention of kind needs you:
+    "needs your attention (fix)".
 
 func AuthorsChoice(words string) string
     AuthorsChoice is words after their "The author's call" and the colon or stop

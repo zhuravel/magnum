@@ -140,8 +140,32 @@ type lookStep struct {
 	acts        *ciBatch
 }
 
-// decide decides the verdict on the step's facts (fixwork.DecideOpen).
-func (s *lookStep) decide() { s.v, s.work, s.needs = fixwork.DecideOpen(s.f) }
+// decide decides the verdict on the step's facts (fixwork.DecideOpen). A
+// verdict that needs you for the attention a loop's end kept, which
+// magnum's row of the PR does not hold (keptAttention, fix_manual.go), says
+// what it is and your move (keptWhy): no other line does, as magnum's
+// status and the screens explain only an attention on magnum's row.
+func (s *lookStep) decide() {
+	s.v, s.work, s.needs = fixwork.DecideOpen(s.f)
+	if s.v.Verdict == fixwork.OpenNeedsYou && s.v.Why == fixwork.AttentionWhy(s.f.Attention) && s.attn != "" &&
+		s.f.PR.State != store.PRNeedsAttention {
+		s.v.Why = keptWhy(s.f.Attention, s.attn, s.f.Ref)
+	}
+}
+
+// keptWhyRunes bounds the kept attention's own words in the verdict.
+const keptWhyRunes = 400
+
+// keptWhy is the verdict's words for the attention of kind a fix loop's
+// end kept for you on PR ref (msg, as magnum would store it): rule 2's
+// words, what the end left (its first line, clipped), and the move: deal
+// with it, then `magnum fix --done` (d on the screens) lifts it, as for an
+// attention on magnum's row.
+func keptWhy(kind, msg, ref string) string {
+	what := strings.TrimPrefix(textx.FirstLine(msg), attention.KindFix+": ")
+	return fmt.Sprintf("%s: %s; deal with it, then `magnum fix --done %s` (d on the screens) lifts it", fixwork.AttentionWhy(kind),
+		textx.Clip(oneLine(what), keptWhyRunes), ref)
+}
 
 // factoryLedger is a copy of l as the factory's fix lane reads and writes
 // it (fixwork.Ledger.Resolves; DECISIONS "The factory resolves people's
@@ -202,7 +226,11 @@ func (e *Engine) lookOpen(ctx context.Context) {
 // lookCand is PR work w as the look covers it this tick (ok false: it does
 // not): imported, its watch's autofix "open" (else its verdict is removed),
 // its owner row read now naming the factory with the flip the work
-// imported, and GitHub having it open in magnum's registry. A read of
+// imported, and GitHub having it open in magnum's registry. A PR GitHub
+// merged or closed has its verdict removed too: no look writes one again,
+// and the last one it wrote ("needs your attention", a required check
+// that did not run) would say forever that a PR that waits on nobody waits
+// on you (`magnum factory status` lists every work's verdict). A read of
 // magnum's registry that fails gives the PR no look in this tick.
 func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, bool) {
 	if w.ImportedAt.IsZero() {
@@ -217,6 +245,9 @@ func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, boo
 	switch {
 	case err != nil:
 		e.log.Info("fix lane: the look: no look at the PR in this tick", "work", w.ID, "err", err)
+		return openCand{}, false
+	case look.Found && prClosed(look.PR.GHState): // fix_held_merge.go: merged or closed on GitHub
+		e.dropOpen(w)
 		return openCand{}, false
 	case !look.HasOwner || !look.Owner.Factory() || !w.FlippedAt.Equal(look.Owner.At):
 		return openCand{}, false

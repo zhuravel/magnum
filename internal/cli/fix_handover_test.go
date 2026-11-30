@@ -109,6 +109,42 @@ func TestTheDrainedListNamesHisActionForEachRecord(t *testing.T) {
 	}
 }
 
+// A PR GitHub merged or closed is never on the morning list, whatever fix
+// records magnum's registry kept of it (a loop's row, a push record, a held
+// merge, magnum's push waiting for its CI) or its row's old last_error: it
+// hands nothing over and no fix of it starts again, so the list would hold
+// it as waiting on your action for good. An open PR with the same records
+// is listed. Mutant: FixInFlight takes a closed PR's records.
+func TestTheDrainedListLeavesOutAPRGitHubMergedOrClosed(t *testing.T) {
+	h := newActHarness(t)
+	at := h.now
+	records := func(pr store.PR) {
+		h.setFixRow(pr, engine.FixPhaseReviewing, 1)
+		h.setKVJSON(engine.KVPRHeldMerge(pr.ID), fixwork.HeldMerge{Repo: "talkable/talkable", Number: pr.Number, Merge: "d3d3d3d3",
+			Head: pr.HeadSHA, Base: "master", Tip: "c0c0c0c0", At: at})
+		h.setKVJSON(fmt.Sprintf("pr.%d.fix_push", pr.ID), fixwork.Push{Kind: fixwork.PushUnconfirmed, Run: "fix-1", Pushed: "b2b2b2b2", Failed: at})
+		h.setKVJSON(fmt.Sprintf("pr.%d.pushed", pr.ID), fixwork.CIPush{Head: "b2b2b2b2", At: at})
+	}
+	for n, gh := range map[int]string{21: store.GHMerged, 22: store.GHClosed, 23: store.GHOpen} {
+		pr := h.seedPR("talkable/talkable", n, store.PRNeedsAttention)
+		records(pr)
+		if err := h.st.UpdatePR(h.ctx, pr.ID, func(u *store.PRUpdate) {
+			u.Set("gh_state", gh)
+			u.Set("last_error", "fix: 1 item the fixer left needs you: https://github.com/talkable/talkable/pull/21#issuecomment-1")
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := h.cmd("fix", "--drained"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errb.String())
+	}
+	out := h.out.String()
+	actContains(t, out, "talkable#23  https://github.com/talkable/talkable/pull/23\n")
+	if strings.Contains(out, "talkable#21") || strings.Contains(out, "talkable#22") {
+		t.Errorf("a merged or closed PR is on the morning list:\n%s", out)
+	}
+}
+
 // The morning list reads the registry alone: it says that the daemon's own
 // reservations (a fix job winding down) are not in it, and names the check
 // that counts them, the handover's dry run, which the daemon answers.

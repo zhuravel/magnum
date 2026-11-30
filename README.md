@@ -3911,8 +3911,10 @@ colleague's change request and the new review request go out once every thread o
 the next review or comment of a person starts a new loop, while an item the fixer left you keeps the PR needing you.
 Magnum's registry takes no attention of the factory's on such a PR, so the factory asks for none, at a loop's end or
 when a loop cannot start: a loop's end that needs you shows in its event, its alert and the factory's verdict, which
-says "needs your attention (fix)" (for the fixer's calls alone, the items they are in need you instead) until you lift
-it or a push of yours moves the PR on. You lift it as any other attention of a fix loop's, with `d` on the board or
+says "needs your attention (fix)", then what the end left (its first line: the findings the local review's safe stop
+pushed with, a failed run) and your move ("deal with it, then `magnum fix --done <ref>` (d on the screens) lifts
+it"), as `magnum factory status` prints it (for the fixer's calls alone, the items they are in need you instead),
+until you lift it or a push of yours moves the PR on. You lift it as any other attention of a fix loop's, with `d` on the board or
 the factory screen or `magnum fix --done`: both go to the factory, whatever the end's cause (the fixer's calls, the
 local review's leftovers, the cap, a failed run), the y/N names the attention ("Mark what the fixer's loop left on #7
 done (fix: …): the factory lifts the attention it kept, no review runs?"), and only the attention you saw is lifted;
@@ -4857,7 +4859,8 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   `[factory] fix` is not `"on"`, nothing fixes a PR the factory owns or that is returning: `magnum doctor`
   warns for each that is still open, and its line no longer says that every PR can hand over.
 - `magnum fix --drained` is the morning list: every PR whose fix work keeps it from handing over, with your
-  action for each. It reads the registry alone: the daemon's own reservations of PRs (a fix job winding down)
+  action for each. A PR GitHub merged or closed is never on it, whatever records it left: it hands nothing over,
+  and no fix of it starts again. It reads the registry alone: the daemon's own reservations of PRs (a fix job winding down)
   are not in it, as its last line says; `magnum fix --handover <pr> --dry-run` asks the daemon, which counts
   them. A loop at work, a fixer's run, Magnum's push waiting for its CI (2 minutes) and a pending request end
   by themselves; a fixer's run that no loop backs (its end was never written) ends with `magnum abort <pr>`,
@@ -5512,7 +5515,9 @@ stages = [
   the cycles of an earlier handover hand nothing), the items its fixer's file left unanswered and the review it
   fixed, and the heads the factory pushed, which are never your push (no `hands_off_after_push` wait follows
   them). The verdict goes in `open.json` in the PR's folder, rewritten only when it says something else, and the
-  ledger in the PR's fix work; the factory's screen shows that verdict for a PR the factory fixes, stale by the
+  ledger in the PR's fix work; the verdict of a PR GitHub merged or closed is removed at the look's next tick, whatever
+  Magnum's row still holds (its attention, an old `last_error`), so `magnum factory status` never lists such a PR
+  as needing you; the factory's screen shows that verdict for a PR the factory fixes, stale by the
   factory's last look (`look.json`), and Magnum's for every other PR. Where a required check did not run at the
   head past `settle_max`, with nothing running there, the look reads the head's runs once for the head (every
   workflow's, as `[[repo]] ci_dispatch_as`, else the watch's poll identity; a run that has not ended, or a read

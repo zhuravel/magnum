@@ -33,7 +33,7 @@ func TestAFixInLineOverAKeptAttentionIsNotHeldByIt(t *testing.T) {
 	r.clock.Add(time.Minute)
 	r.fixTick()
 	v, ok := readOpenFile(r.e.openPath(r.work(w.ID)))
-	if !ok || v.Why == "needs your attention (fix)" || !strings.HasPrefix(v.Why, fixwork.QueuedFixWords) {
+	if !ok || strings.HasPrefix(v.Why, fixwork.AttentionWhy("fix")) || !strings.HasPrefix(v.Why, fixwork.QueuedFixWords) {
 		t.Fatalf("verdict %+v, %v: want the fix in line, not the old attention", v, ok)
 	}
 }

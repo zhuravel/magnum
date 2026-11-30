@@ -89,8 +89,14 @@ func TestASafeStopInAManualRepositorysLoopNamesTheLocalReviewsFindingsAtItsEnd(t
 				l.PR.HeadSHA, l.PR.GHUpdatedAt, l.PR.UpdatedAt = tc.second, new(now), now
 			})
 			r.fixTick()
-			if v, ok := readOpenFile(r.e.openPath(r.work(w.ID))); !ok || v.Verdict != fixwork.OpenNeedsYou || v.Why != "needs your attention (fix)" {
-				t.Errorf("verdict %+v, %v: want the end to need you", v, ok)
+			// The attention magnum's ineligible row does not hold is real while
+			// the head is the one the end pushed: the verdict needs you, naming
+			// the findings left and your move, never "needs your attention (fix)"
+			// alone, which `magnum factory status` printed with nothing to do.
+			if v, ok := readOpenFile(r.e.openPath(r.work(w.ID))); !ok || v.Verdict != fixwork.OpenNeedsYou ||
+				!strings.HasPrefix(v.Why, "needs your attention (fix): the fixer pushed ") || !strings.Contains(v.Why, want[0]) ||
+				!strings.HasSuffix(v.Why, "; deal with it, then `magnum fix --done example/shop#7` (d on the screens) lifts it") {
+				t.Errorf("verdict %+v, %v: want the end to need you, naming what it left and the move", v, ok)
 			}
 		})
 	}

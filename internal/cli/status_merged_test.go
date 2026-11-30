@@ -3,10 +3,13 @@ package cli
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -154,5 +157,52 @@ func TestStatusListsNoMergedUnreviewedPRWhenRecentClosedIsZero(t *testing.T) {
 	d.Config = nil // no config: no window to read
 	if got := mergedAttention(t, d); len(got) != 0 {
 		t.Fatalf("a status without a config lists %q", got)
+	}
+}
+
+// A PR GitHub merged or closed never shows as waiting on you, whatever its
+// row still holds: magnum keeps the attention it needed and its old
+// last_error (a fix job's) once it releases the PR, and `magnum status`
+// lists no attention of it. The open PR with the same row is listed.
+func TestStatusListsNoAttentionOfAPRGitHubMergedOrClosed(t *testing.T) {
+	st, d, now := mergedFixture(t, 24*time.Hour)
+	ctx := context.Background()
+	const why = "fix: 1 item the fixer left needs you: https://github.com/talkable/talkable/pull/12021#issuecomment-1"
+	recent := now.Add(-time.Hour)
+	for n, gh := range map[int]string{12021: store.GHMerged, 12022: store.GHClosed, 12023: store.GHOpen} {
+		_, pr := inspSeedPR(t, st, "talkable/talkable", n, store.PRNeedsAttention, func(u *store.PRUpdate) {
+			u.Set("last_error", why)
+			u.Set("reviewed_sha", mergedHead) // reviewed at its head: no "merged unreviewed" row either
+		})
+		if err := st.SetKV(ctx, engine.KVPRAttention(pr.ID), attention.KindFix); err != nil {
+			t.Fatal(err)
+		}
+		if gh == store.GHOpen {
+			continue
+		}
+		for _, to := range []string{store.PRClosed, store.PRReleasing, store.PRReleased} { // as the engine closes and releases it
+			if err := st.TransitionPR(ctx, pr.ID, nil, to, func(u *store.PRUpdate) {
+				if to == store.PRClosed {
+					u.Copy("prev_state", "state")
+					u.Set("gh_state", gh)
+					u.Set("closed_at", recent)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	r, err := statusGather(ctx, d, statusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subjects []string
+	for _, a := range r.Attention {
+		if strings.HasPrefix(a.Subject, "talkable#1202") { // the fixture's own rows aside
+			subjects = append(subjects, a.Subject)
+		}
+	}
+	if !slices.Equal(subjects, []string{"talkable#12023"}) {
+		t.Errorf("attention of %q, want the open PR's alone", subjects)
 	}
 }

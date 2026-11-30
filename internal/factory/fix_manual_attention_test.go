@@ -177,10 +177,7 @@ func TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush(t *testing.T) {
 	for range 2 {
 		r.fixTick()
 	}
-	v, ok := readOpenFile(r.e.openPath(r.work(w.ID)))
-	if !ok || v.Verdict != fixwork.OpenNeedsYou || v.Why != "needs your attention (fix)" {
-		t.Fatalf("verdict %+v, %v: want the kept attention to need you", v, ok)
-	}
+	r.wantKeptVerdict(w, "fix run failed: the fixer wrote no report")
 	if n := len(r.rt.fixerStarts()); n != 1 {
 		t.Fatalf("%d fixers started: the kept attention holds autofix", n)
 	}
@@ -190,7 +187,7 @@ func TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush(t *testing.T) {
 		l.PR.HeadSHA, l.PR.HeadChangedAt, l.PR.GHUpdatedAt, l.PR.UpdatedAt = headC, now, new(now), now
 	})
 	r.fixTick()
-	if v, ok := readOpenFile(r.e.openPath(r.work(w.ID))); !ok || v.Why == "needs your attention (fix)" {
+	if v, ok := readOpenFile(r.e.openPath(r.work(w.ID))); !ok || strings.HasPrefix(v.Why, fixwork.AttentionWhy("fix")) {
 		t.Fatalf("verdict %+v, %v: someone else's push moves the PR on", v, ok)
 	}
 }

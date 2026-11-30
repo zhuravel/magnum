@@ -325,6 +325,36 @@ func TestAReviewsUnansweredThreadIsNoNeedWhileItsLoopRuns(t *testing.T) {
 	}
 }
 
+// A PR GitHub merged or closed waits on nobody, whatever magnum's row of it
+// still holds (the attention, the old last_error of a fix): the look, which
+// covers open PRs alone and so writes no verdict of it again, removes the
+// one it wrote while the PR was open, which `magnum factory status` lists
+// (open.json of every PR work) as "needs_you: needs your attention (fix)"
+// for good. An open PR keeps its verdict. Mutant: the look leaves a closed
+// PR's verdict as it was.
+func TestTheLookRemovesTheVerdictOfAPRGitHubMergedOrClosed(t *testing.T) {
+	for _, gh := range []string{store.GHMerged, store.GHClosed} {
+		t.Run(gh, func(t *testing.T) {
+			r := newLookRig(t)
+			call := "fix: fix run failed: the fixer wrote no report at /state/fx-fixer.md"
+			r.edit(shopPR, func(l *FixLook) {
+				l.PR.State, l.PR.LastError, l.Attention = store.PRNeedsAttention, new(call), attention.KindFix
+			})
+			r.look()
+			r.wantOpen(fixwork.OpenNeedsYou, "needs your attention (fix)")
+			r.edit(shopPR, func(l *FixLook) { l.PR.GHState, l.PR.State = gh, store.PRReleased }) // the attention and last_error stay
+			r.look()
+			if v, ok := r.verdictOf(shopPR); ok {
+				t.Fatalf("a %s PR keeps its verdict %+v: it waits on nobody", gh, v)
+			}
+			r.look() // and stays without one
+			if v, ok := r.verdictOf(shopPR); ok {
+				t.Fatalf("a %s PR got a verdict again: %+v", gh, v)
+			}
+		})
+	}
+}
+
 // lookDecideThread is the colleague's thread of the fixer's call you are
 // asked to decide on the shop PR.
 const lookDecideThread = 4322458360

@@ -231,12 +231,16 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 		}
 		work, needs := openWorkOf(f)
 		v.Open, v.Needs = len(work)+len(needs), openNeeds(needs)
-		v.Verdict, v.Why = OpenNeedsYou, "needs your attention ("+f.Attention+")"
+		v.Verdict, v.Why = OpenNeedsYou, AttentionWhy(f.Attention)
 		return v, nil, needs
 	}
 	v, work, needs, _ := decideOn(f, v)
 	return v, work, needs
 }
+
+// AttentionWhy is rule 2's words for a PR whose attention of kind needs
+// you: "needs your attention (fix)".
+func AttentionWhy(kind string) string { return "needs your attention (" + kind + ")" }
 
 // What decideOn's verdict is on, for a loop beside the fixer's calls
 // (decideBeside): a fix loop that runs (onLoop), a loop's start on work or

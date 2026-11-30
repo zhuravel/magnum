@@ -56,7 +56,7 @@ func keptAtASafeStop(t *testing.T) (*settleRig, registry.PRWork) {
 		!strings.Contains(a.Why, "left at its cap, which no re-review of magnum's reads in a manual repository") {
 		t.Fatalf("the loop is %s, its attention %+v: want it held for you with the end's attention, kept", r.work(w.ID).Phase, a)
 	}
-	r.wantKeptVerdict(w)
+	r.wantKeptVerdict(w, "the fixer pushed "+headC[:7]+" with 1 finding of the factory's local review left at its cap")
 	return r.settleRig, w
 }
 
@@ -90,16 +90,20 @@ func keptAtAFailedRun(t *testing.T) (*settleRig, registry.PRWork) {
 	if a := r.loop(w.ID).Attention; r.work(w.ID).Phase != registry.PRWorkHeld || a == nil || a.Kept != headA || a.Cause != causeFailed {
 		t.Fatalf("the loop is %s, its attention %+v: want it held for you with the failed run's, kept at %s", r.work(w.ID).Phase, a, headA[:7])
 	}
-	r.wantKeptVerdict(w)
+	r.wantKeptVerdict(w, "fix run failed: the fixer wrote no report")
 	return r, w
 }
 
 // wantKeptVerdict fails unless the look's verdict of work w needs you for
-// the attention the factory kept.
-func (r *settleRig) wantKeptVerdict(w registry.PRWork) {
+// the attention the factory kept, which no other line explains: its words
+// name it (what, the start of its message) and your move, `magnum fix
+// --done` (keptWhy).
+func (r *settleRig) wantKeptVerdict(w registry.PRWork, what string) {
 	r.t.Helper()
-	if v, ok := readOpenFile(r.e.openPath(r.work(w.ID))); !ok || v.Verdict != fixwork.OpenNeedsYou || v.Why != "needs your attention (fix)" {
-		r.t.Fatalf("verdict %+v, %v: want the kept attention to need you", v, ok)
+	v, ok := readOpenFile(r.e.openPath(r.work(w.ID)))
+	if !ok || v.Verdict != fixwork.OpenNeedsYou || !strings.HasPrefix(v.Why, "needs your attention (fix): "+what) ||
+		!strings.HasSuffix(v.Why, "; deal with it, then `magnum fix --done example/shop#7` (d on the screens) lifts it") {
+		r.t.Fatalf("verdict %+v, %v: want the kept attention to need you, naming %q and the move", v, ok, what)
 	}
 }
 
@@ -220,5 +224,5 @@ func TestDoneOnAKeptAttentionDryRunsAndChecksWhatYouSaw(t *testing.T) {
 		t.Errorf("fix.acknowledged %+v, want none", evs)
 	}
 	r.fixTick()
-	r.wantKeptVerdict(w)
+	r.wantKeptVerdict(w, "the fixer pushed "+headC[:7]+" with 1 finding of the factory's local review left at its cap")
 }

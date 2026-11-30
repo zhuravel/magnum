@@ -399,8 +399,11 @@ func (e *Engine) dropHeldRequest(ctx context.Context, repo store.Repo, pr store.
 // FixInFlight is the morning list (`magnum fix --drained`, the doctor):
 // every PR the registry st holds fix work in flight for, by repository and
 // number, with each record's action, and whether a handover waits for it
-// (cfg names the operator's own PRs and resolves the requests' refs). The
-// daemon's own reservations are not in the registry: fixQuiet adds them.
+// (cfg names the operator's own PRs and resolves the requests' refs). A PR
+// GitHub merged or closed is not in it, whatever records it left: it hands
+// nothing over, no fix of it starts again, and the list would hold it as
+// waiting on your action for good. The daemon's own reservations are not
+// in the registry: fixQuiet adds them.
 func FixInFlight(ctx context.Context, st *store.Store, cfg *config.Config, now time.Time) ([]UndrainedPR, error) {
 	f, err := readFixFlight(ctx, st, 0, app.RefParser{DefaultRepo: cfg.Daemon.DefaultRepo})
 	if err != nil {
@@ -414,7 +417,7 @@ func FixInFlight(ctx context.Context, st *store.Store, cfg *config.Config, now t
 	var out []UndrainedPR
 	for _, id := range f.ids() {
 		pr, err := st.PRByID(ctx, id)
-		if err != nil {
+		if err != nil || pr.GHState == store.GHMerged || pr.GHState == store.GHClosed {
 			continue
 		}
 		repo, err := st.RepoByID(ctx, pr.RepoID)
