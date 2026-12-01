@@ -84,6 +84,13 @@ type DeltaRecord struct {
 	// Since is the first push the review does not cover: kept while From
 	// stays the reviewed commit.
 	Since time.Time `json:"since"`
+	// GitPending: the range merged the base branch in (or was rebased) and
+	// git's check of it, with GitBase as the base commit the head is built
+	// on, had no final outcome when it was measured (base_merge_git.go): a
+	// later tick measures it again once the outcome is in
+	// (settleGitAnswer).
+	GitPending bool   `json:"git_pending,omitempty"`
+	GitBase    string `json:"git_base,omitempty"`
 }
 
 // deltaCheck is one comparison of the reviewed commit with a newer head:
@@ -103,6 +110,10 @@ type deltaCheck struct {
 	commits int
 	base    string
 	rebased bool
+	// gitPending and gitBase are DeltaRecord's: git's check of a base
+	// merge had no final outcome yet.
+	gitPending bool
+	gitBase    string
 }
 
 // change says what a trivial push did, for events: "changes comments only
@@ -202,7 +213,7 @@ func (e *Engine) checkDelta(ctx context.Context, repo store.Repo, w config.Watch
 		dc.trivial, dc.classes = true, []string{DeltaEmpty}
 	}
 	if !dc.trivial && viaBase(pc) && base != "" {
-		if label := e.baseMergeDelta(ctx, repo, pr, from, &m, allowed, steers, &dc); label != "" {
+		if label := e.baseMergeDelta(ctx, repo, pr, from, &m, allowed, steers, steering, &dc); label != "" {
 			steering = label
 		}
 	}
@@ -221,24 +232,33 @@ func (e *Engine) checkDelta(ctx context.Context, repo store.Repo, w config.Watch
 //   - the head's tree: the class DeltaBase when allowed lists it, else
 //     from...to's size, as when the PR's own diff is unchanged;
 //   - another tree, merged cleanly: the head against the merge, measured
-//     and classed as a plain push (assessDelta with steers, then the links
-//     of from that steer the agents: linkedSteering, whose label it
-//     returns); trivial with DeltaBase and those classes when allowed
-//     lists them all, else a delta of that size;
+//     and classed as a plain push (assessDelta with steers); trivial with
+//     DeltaBase and those classes when allowed lists them all and nothing
+//     that steers the review agents is in play (gitSteering, whose label it
+//     returns), else a delta of that size;
 //   - conflicts: a delta of the head against the merge (gitMerge.size),
 //     never trivial.
 //
-// When git cannot answer, the PR's own diff decides as before: unchanged
+// While git's check runs (pending), the PR's own diff measures the push,
+// but never settles it: an unchanged own diff is a delta of 0 lines, not
+// DeltaBase, and the record says so (GitPending) for a later tick. When git
+// cannot answer for good, the PR's own diff decides as before: unchanged
 // is DeltaBase when allowed, a change gives its size, and an incomplete
 // comparison keeps from...to's. Either way the pr.base_merge event says
-// which rule decided (tellBaseMerge).
+// which rule decided (tellBaseMerge). rangeSteering is the first file of
+// from...to that steers the review agents (checkDelta's), "" for none.
 func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.PR, from string, m *rangeMeasure, allowed []string,
-	steers func(string) bool, dc *deltaCheck) (steering string) {
+	steers func(string) bool, rangeSteering string, dc *deltaCheck) (steering string) {
 	dc.base, dc.rebased = prBase(repo, pr), m.push.Status == "diverged"
 	baseAllowed := slices.Contains(allowed, DeltaBase)
-	e.withGit(ctx, repo, m, from, pr.HeadSHA)
+	e.withGit(repo, m, from, pr.HeadSHA)
 	g := *m.git
 	switch {
+	case g.pending:
+		dc.gitPending, dc.gitBase = true, g.base
+		if m.ownOK {
+			dc.size = m.own.size
+		}
 	case !g.answered:
 		switch {
 		case !m.ownOK:
@@ -259,18 +279,41 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 		if !trivial || !baseAllowed {
 			break
 		}
-		switch label, err := e.linkedSteering(ctx, pr, from, g.ans.Files); {
-		case err != nil:
-			e.log.Info("delta: cannot read where the links of the reviewed commit lead; the push is re-reviewed", "repo", repo.FullName(),
-				"from", textx.ShortSHA(from), "to", textx.ShortSHA(pr.HeadSHA))
-		case label != "":
-			steering = label
-		default:
+		if steering = e.gitSteering(ctx, repo, pr, from, g, rangeSteering); steering == "" {
 			dc.trivial, dc.classes, dc.files = true, slices.Sorted(slices.Values(append(classes, DeltaBase))), len(g.ans.Files)
 		}
 	}
 	e.tellBaseMerge(ctx, repo, pr, from, pr.HeadSHA, g, *dc)
 	return steering
+}
+
+// gitSteering names, for a base merge whose change beyond git's merge
+// (g's files) would be trivial, what steers the review agents in it, ""
+// for nothing: a file of the push's range from...to that steers them
+// (rangeSteering: a link or an instruction file the merge brings in), a
+// file of the change that a link or import of the reviewed commit's tree
+// leads to (linkedSteering) or of the head's tree (g's Steering, read in
+// the mirror where git's merge is). A reading that fails is one too
+// ("unread links"), and the push is re-reviewed.
+func (e *Engine) gitSteering(ctx context.Context, repo store.Repo, pr store.PR, from string, g gitMerge, rangeSteering string) string {
+	if rangeSteering != "" {
+		return rangeSteering
+	}
+	unread := func(whose, why string) string {
+		e.log.Info("delta: cannot read where the links of the "+whose+" lead; the push is re-reviewed", "repo", repo.FullName(),
+			"from", textx.ShortSHA(from), "to", textx.ShortSHA(pr.HeadSHA), "why", why)
+		return "unread links of the " + whose
+	}
+	switch label, err := e.linkedSteering(ctx, pr, from, g.ans.Files); {
+	case err != nil:
+		return unread("reviewed commit", err.Error())
+	case label != "":
+		return label
+	}
+	if g.ans.SteeringErr != "" {
+		return unread("head", g.ans.SteeringErr)
+	}
+	return targetsReach(g.ans.Steering, g.ans.Files)
 }
 
 // linkedSteering names, by its link's label, a file of the push (files: a
@@ -288,16 +331,23 @@ func (e *Engine) linkedSteering(ctx context.Context, pr store.PR, from string, f
 	if err != nil {
 		return "", err
 	}
+	return targetsReach(targets, files), nil
+}
+
+// targetsReach names, by its label, the first of targets (configLinks')
+// that a file of files (its path, or the one a rename left) lies at, under
+// or on the way to; "" for none.
+func targetsReach(targets map[string]string, files []github.FileDelta) string {
 	for _, t := range slices.Sorted(maps.Keys(targets)) {
 		for _, f := range files {
 			for _, p := range []string{f.Path, f.PreviousPath} {
 				if p != "" && (agents.UnderTarget(p, t) || agents.UnderTarget(t, p)) {
-					return targets[t], nil
+					return targets[t]
 				}
 			}
 		}
 	}
-	return "", nil
+	return ""
 }
 
 // emptyPush reports whether GitHub's comparison of the reviewed commit with
@@ -318,7 +368,8 @@ func (e *Engine) recordDelta(ctx context.Context, prID int64, from, to string, d
 	if !dc.measured {
 		return
 	}
-	rec := DeltaRecord{Version: deltaRecordVersion, From: from, To: to, DeltaSize: dc.size, Since: pushedAt.UTC()}
+	rec := DeltaRecord{Version: deltaRecordVersion, From: from, To: to, DeltaSize: dc.size, Since: pushedAt.UTC(),
+		GitPending: dc.gitPending, GitBase: dc.gitBase}
 	if prev, ok := e.deltaRecord(ctx, prID); ok && prev.From == from && !prev.Since.IsZero() {
 		rec.Since = prev.Since
 	}

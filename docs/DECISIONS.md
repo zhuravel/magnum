@@ -21582,6 +21582,56 @@ skill versions); people add theirs to the sections before it, at the end of the 
     size by the own diff, no version bump, the patch with the mirror's diff drivers, and `base` settling though the
     watch does not list it. No migration, no new config key, no new dependencies.
 
+- **git's own merge after a base merge, fix round 1: off the tick, and nothing that steers the agents settles**
+  (2026-12-02, the NOT GO review of 39f248bb; amends the entry above).
+  - P2-1: rule 3 called a push trivial on the change beyond git's merge alone, with the reviewed commit's links:
+    a link master added (`.claude/skills -> ../.agents/skills` and a skill), whose skill the author's merge then
+    edited, settled as `[base docs]`, where the own-diff rule re-reviews it. Rule 3 is now never trivial when a
+    file of the push's range (from...to, as GitHub lists it) steers the review agents (a link or an instruction
+    file the merge brings counts), nor when a link or import of the reviewed commit's tree or of the head's
+    leads to a file the change touches. The head's links are read in the mirror, where git's merge is
+    (`staging.Deps.Steering`, the engine's resolveConfigTargets over the head's tree listed there, its files read
+    there; `MergeAnswer.Steering`), since the PR's clone rarely holds a new head at the poll; a read that fails
+    keeps the re-review.
+  - P3-4 (the operator's session's ruling): git never runs on the tick. `staging.Client.Merge` starts each check
+    on the client's background group (as clones are), at most one per repository at a time, its own deadline (two
+    minutes, the identity's git env read inside it), and keeps the outcome; the engine only reads kept outcomes.
+    A check that could not run yet (the mirror being cloned, its flock busy) is tried again a minute later, at
+    most five times, the last final; any other failure is final. The engine's per-check minute and per-tick
+    budget are gone. Until the outcome is final the push is pending: measured by the PR's own diff, but never
+    settled on it, so an own diff that calls it unchanged is a delta of 0 lines (the strict side: the own diff
+    can call unchanged what git calls changed), and its delta record says so (`DeltaRecord.GitPending`,
+    `GitBase`). Each later poll of a `rereview_pending` PR with such a record asks the check (no GitHub call)
+    and, once it is final, measures the push again (`settleGitAnswer`): trivial settles, any other delta is
+    recorded at its size and the re-review timed again with it. The dispatch's look at a small delta and a delta
+    check read the same outcome. No push is ever settled by the own-diff rule while git may still answer, so none
+    needs correcting; only a final failure lets the rule before decide.
+  - P3-3: a base-merge pair whose check is pending stores no since-review size; the next polls ask the check
+    first (no comparison while it runs) and store git's numbers, or rule 5's on a final failure, at version 3.
+  - P3-1 and P3-2: rows pin that a watch without `base` never gets `[base comments]`, and that the live case's
+    resolution, after its wait, runs a delta check at git's size (the own diff's 0 lines would drop it to a full
+    round).
+  - P3-5: `[staging] mirror_dir` defaults to `<state dir>/staging`, so every review daemon checks base merges and
+    clones a treeless mirror of each watched repository there at its first base merge (the operator's is on an
+    external volume); only a dry run or a tagged App (a replay, the factory's local review) checks none.
+  - A refused fetch names the commits the remote refuses, each fetched alone after the fetch of all failed, never
+    the ones it serves.
+  - Rows: staging's TestMergeRunsTheCheckInTheBackground, TestMergeTriesACheckThatCouldNotRunAgain,
+    TestAMergeCheckReadsWhereTheHeadsLinksLead, TestAMergeCheckNamesOnlyTheCommitsTheRemoteRefuses; the engine's
+    TestABaseMergeIsCheckedOffTheTick (a poll with a check in flight returns, the push pending; the answer later
+    measures it), TestABaseMergeSettlesWhenGitsAnswerComesIn, TestAMergeThatTouchesTheAgentsInstructionsIsADelta
+    (AGENTS.md, one GitHub's listing left out, a .claude hook, an instruction file the merge brings beside a
+    comment, the review's link and skill, a skill a link of the reviewed commit or of the head leads to, a head
+    whose links cannot be read), TestAResolutionsDeltaCheckRunsAtGitsSize, the "base not skipped" case of
+    TestAMergeThatAlsoChangesACommentIsTrivialOnlyWithComments, TestTheSinceReviewSizeOfABaseMergeIsGitsAnswer
+    (nothing stored while the check runs) and TestAMergeGitCannotCheckIsMeasuredByTheOwnDiff (now through the
+    background, a check over its deadline included). Mutants, all killed: the range's steering files, the head's
+    links and their failed read each dropped, the check run inline, a pending check taken as final, the
+    since-review size stored while the check runs, no later tick reading the answer, a check that could not run
+    yet final at once, two checks of a repository at a time, a refused fetch naming every missing commit, the
+    review's survivors H and I, the check's deadline dropped, and round 0's again. No migration, no new config key,
+    no new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

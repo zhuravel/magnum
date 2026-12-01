@@ -844,31 +844,39 @@ Terraform, `{{` in YAML.
 
 A push that merges the base branch into the PR (or rebases it onto the base) is judged by what it adds
 beyond git's own merge, not by the commits it brings: when the comparison of the reviewed commit with the
-new head shows a merge commit or a divergence, Magnum asks git, in the repository's mirror under
-`[staging] mirror_dir` (the staging status's treeless bare mirror; for a watched repository without staging
-environments too), for `git merge-tree --write-tree` of the reviewed commit and the base commit the new head
-is built on (the merge base GitHub names for `<base>...<head>`; git finds the merge base of the two), after
-fetching whichever of the three commits the mirror lacks by its id. Then:
+new head shows a merge commit or a divergence, Magnum asks git, in the repository's treeless bare mirror
+under `[staging] mirror_dir` (default `<state dir>/staging`: the staging status's mirrors, where the review
+daemon clones one for each watched repository at its first base merge, staging envs or none), for `git
+merge-tree --write-tree` of the reviewed commit and the base commit the new head is built on (the merge base
+GitHub names for `<base>...<head>`; git finds the merge base of the two), after fetching whichever of the
+three commits the mirror lacks by its id. Then:
 
 - the merge is clean and is the head's tree: the push added nothing, the kind `base` ("base merge only"):
   the review stands and `pr.trivial_delta` says, e.g., "the push to 2017f29 only merges master (13 commits,
   the PR's own changes unchanged)";
 - the merge is clean and another tree: the head against it is the push's own change, a real patch, measured
-  and classed as a plain push is (comments, whitespace and docs; a file that steers the review agents, or
-  one a link of them leads to, never trivial): when the watch skips `base` and every kind it needs, the
-  review stands ("merges master and changes comments only beyond that (3 commits, 1 file)"), else it is a
-  delta of that size;
+  and classed as a plain push is (comments, whitespace and docs): when the watch skips `base` and every kind
+  it needs, the review stands ("merges master and changes comments only beyond that (3 commits, 1 file)"),
+  else it is a delta of that size; it is never trivial when a file of the push's range steers the review
+  agents (one the merge brings counts too), nor when a link or import of the reviewed commit's tree, or of
+  the head's (read in the mirror), leads to a file it changes, nor when those links cannot be read;
 - the merge conflicts: the author's resolution is code no review has seen, never `base` and never trivial,
   a delta of the head against git's merge with its conflict markers, at least one line per conflicted file.
 
 `pr.base_merge` says which rule decided. Git's answer is exact where the PR's own diff before and after the
 push cannot tell where the PR's lines sit in a file (a run of them that git's diff places elsewhere once the
-base changed next to it, a block moved between two places with the same neighbours). The first check of a
-repository with no mirror yet starts its clone in the background and never waits for it. When git cannot
-answer (no `mirror_dir`, its volume not mounted, the mirror being cloned or its lock busy for 20 seconds, a
-commit the remote lacks such as the reviewed commit after a force push, a git that fails, a check over a
-minute, or the two minutes a tick may spend on such checks spent), the PR's own diff decides as before, and
-the event says why: Magnum compares the PR's diff against its base before and after the push (two more
+base changed next to it, a block moved between two places with the same neighbours). Git never runs on the
+daemon's tick: the poll starts the check in the background (at most one per repository at a time, two
+minutes at most, the identity's git env read included) and goes on; until its answer is in, the PR's own
+diff measures the push but the review never stands on it (a delta, `pending` in the event), the
+since-review size waits, and a later poll that finds the answer measures the push again by it, settles it
+or times its re-review (and so do the dispatch's look at a small delta and a delta check). The first check
+of a repository with no mirror yet starts its clone in the background too. A check that could not run yet
+(the mirror being cloned, its lock busy for 20 seconds) is tried again a minute later, at most five times.
+When git cannot answer for good (a dry run or a replay, which check nothing, the mirror's volume not
+mounted, a commit the remote refuses such as the reviewed commit after a force push, named alone, a git that
+fails or a check over two minutes), the PR's own diff decides as before, and the event says why: Magnum
+compares the PR's diff against its base before and after the push (two more
 GitHub calls, `<base>...<reviewed>` and `<base>...<head>`), file by file, by the sequence of added and removed
 lines (context lines and hunk positions, which master's changes move, do not count); when no file's own
 change differs, the push is the kind `base`; a file without a complete patch, or a diff over GitHub's

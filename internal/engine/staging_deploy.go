@@ -106,7 +106,17 @@ func stagingDepsOf(a *app.App, b *stagingBound) staging.Deps {
 		FullClone:      b.fullClone,
 		FetchLock:      fetchLock,
 		FindPR:         b.findPR,
+		Steering:       steeringOf(b.kinds), // base_merge_git.go: where a head's links lead, in the mirror
 	}
+}
+
+// kinds are the bound engine's project kinds (Engine.projectKinds), the
+// default ones before it is bound.
+func (b *stagingBound) kinds() []string {
+	if e := b.e.Load(); e != nil {
+		return e.projectKinds()
+	}
+	return defaultKinds()
 }
 
 // fullClone is Deps.FullClone (stagingFullClone), none before the engine

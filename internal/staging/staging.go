@@ -47,6 +47,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx"
 )
 
 // Env is a staging environment: its name, which is also the GitHub
@@ -366,6 +367,19 @@ type Deps struct {
 	// it says so), for a backfilled merge whose message names the branch
 	// alone; 0 when it cannot tell. Nil: such a merge's PR is not known.
 	FindPR func(ctx context.Context, repo, branch, head string) (int, error)
+
+	// The base merges' checks' (merge_check.go).
+
+	// Steering says where the links and imports of a tree that steer the
+	// review agents lead (the review daemon's resolveConfigTargets), each
+	// target with its label: tree is a head's, listed in the mirror, and
+	// read reads its files there. A merge check reads it for a clean merge
+	// that is not the head's tree (MergeAnswer.Steering). Nil: not read,
+	// and the answer says so (SteeringErr).
+	Steering func(ctx context.Context, tree gitx.Tree, read func(paths []string) (map[string]string, error)) (map[string]string, error)
+	// MergeTimeout bounds one merge check run by Merge (0: two minutes;
+	// tests shorten it).
+	MergeTimeout time.Duration
 }
 
 // Client answers staging status from what Refresh read. It is safe for
@@ -403,6 +417,10 @@ type Client struct {
 	// checked is when Tend last checked each repository's records, by
 	// repository in lower case.
 	checked map[string]time.Time
+	// merges are the merge checks Merge started, by repository and query,
+	// and mergeBusy the repositories (lower case) one runs in.
+	merges    map[mergeKey]*mergeEntry
+	mergeBusy map[string]bool
 }
 
 // New returns a Client on d.
@@ -415,7 +433,8 @@ func New(d Deps) *Client {
 	}
 	life, end := context.WithCancel(context.Background())
 	return &Client{d: d, data: map[string]*state{}, cloning: map[string]time.Time{}, noted: map[string]bool{}, life: life, end: end,
-		envLocks: map[string]*envLock{}, sent: map[EffectID]int{}, checked: map[string]time.Time{}}
+		envLocks: map[string]*envLock{}, sent: map[EffectID]int{}, checked: map[string]time.Time{},
+		merges: map[mergeKey]*mergeEntry{}, mergeBusy: map[string]bool{}}
 }
 
 // Close stops the client's background clones and waits for them: their

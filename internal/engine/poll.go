@@ -887,6 +887,13 @@ func (e *Engine) onSeenPR(ctx context.Context, repo store.Repo, w config.Watch, 
 	if res.HeadChanged {
 		return e.onHeadChange(ctx, repo, w, pr, now)
 	}
+	// A base merge measured while git's check of it ran: its outcome may be
+	// in now (base_merge_git.go).
+	if pr.State == store.PRRereviewPending && !pr.Forced {
+		if settled, err := e.settleGitAnswer(ctx, repo, w, pr, now); settled || err != nil {
+			return err
+		}
+	}
 	// A dismissal GitHub did not answer yet, or an approval posted on a head
 	// that moved during its round (onHeadChange handles new heads).
 	e.followApproval(ctx, repo, pr)

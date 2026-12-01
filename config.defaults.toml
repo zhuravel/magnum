@@ -83,10 +83,12 @@ model_limit_cooldown = "5h"       # a model capped on its own (health pattern mo
 # skip_trivial_deltas = ["comments", "whitespace", "docs", "base", "empty"]   # a push that changes only these since
                                   # the review is not re-reviewed: the review stands for the new head; "base" is a
                                   # push that merges the base branch (or rebases onto it) and adds nothing beyond
-                                  # git's merge of the reviewed commit with the base (checked in the repository's
-                                  # mirror under [staging] mirror_dir; without one, or when git cannot answer, the
-                                  # PR's own diff against the base left as it was); a base merge that also changes
-                                  # only comments, whitespace or docs beyond git's merge needs "base" and those;
+                                  # git's merge of the reviewed commit with the base (checked off the poll in the
+                                  # repository's treeless mirror under [staging] mirror_dir, which the review daemon
+                                  # clones for each watched repository at its first base merge; when git cannot
+                                  # answer, the PR's own diff against the base left as it was); a base merge that
+                                  # also changes only comments, whitespace or docs beyond git's merge needs "base"
+                                  # and those;
                                   # "empty" is a push of commits that change no file (an empty commit to re-run CI)
                                   # ([] = re-review every push; a list without "base" re-reviews base merges, one
                                   # without "empty" such commits; [[watch]] may override; `magnum review` always
@@ -231,9 +233,11 @@ stale_after = "90s"               # no page for this long makes the stream unhea
 
 [staging]
 # mirror_dir = ""                 # one mirror per repository, <mirror_dir>/<owner>/<repo>.git; "" = <state dir>/staging.
+                                  # The review daemon also checks base merges there, so it clones a treeless mirror of
+                                  # each watched repository at its first base merge, staging envs or none.
                                   # On an external disk ("/Volumes/<name>/magnum-staging", never /Volumes or a volume's
-                                  # root): while the volume is not mounted every status is unknown, and nothing is
-                                  # created in its place
+                                  # root): while the volume is not mounted every status is unknown, a base merge is
+                                  # measured by the PR's own diff, and nothing is created in its place
 stale_cleanup = "push"            # a resolver's merge whose own lines (in neither parent) stay on a staging branch
                                   # after both PRs landed in the default branch with another combination and the
                                   # default branch was merged into the env: "push" takes those lines out with one

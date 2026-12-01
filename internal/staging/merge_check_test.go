@@ -3,6 +3,7 @@ package staging
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,26 +13,31 @@ import (
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/gitx"
 )
 
 // checkRunner records the commands a merge check runs and, for a
-// subcommand named block, waits for the command's context to end instead
-// of running it (a git that hangs).
+// subcommand named block, waits until release closes (then runs it) or
+// the command's context ends (a git that hangs).
 type checkRunner struct {
 	execx.Runner
-	mu    sync.Mutex
-	cmds  []execx.Cmd
-	block string
+	mu      sync.Mutex
+	cmds    []execx.Cmd
+	block   string
+	release chan struct{}
 }
 
 func (r *checkRunner) Run(ctx context.Context, c execx.Cmd) (execx.Result, error) {
 	r.mu.Lock()
 	r.cmds = append(r.cmds, c)
-	block := r.block
+	block, release := r.block, r.release
 	r.mu.Unlock()
 	if block != "" && slices.Contains(c.Args, block) {
-		<-ctx.Done()
-		return execx.Result{}, ctx.Err()
+		select {
+		case <-ctx.Done():
+			return execx.Result{}, ctx.Err()
+		case <-release:
+		}
 	}
 	return r.Runner.Run(ctx, c)
 }
@@ -47,6 +53,12 @@ func (r *checkRunner) with(arg string) []execx.Cmd {
 		}
 	}
 	return out
+}
+
+// isNotYet reports whether err is a failure a later check may not meet.
+func isNotYet(err error) bool {
+	_, ok := errors.AsType[notYet](err)
+	return ok
 }
 
 // mergeRig is an origin in a temp dir (master, and a PR branch merged with
@@ -206,6 +218,170 @@ func TestAMergeCheckNamesTheConflicts(t *testing.T) {
 	}
 }
 
+// When the one fetch of every missing commit fails, the check names the
+// commits the remote refuses, each fetched alone, never the ones it serves.
+func TestAMergeCheckNamesOnlyTheCommitsTheRemoteRefuses(t *testing.T) {
+	t.Parallel()
+	g := newMergeRig(t)
+	_, _, b2 := basePR(g)
+	g.merge()
+	gone := strings.Repeat("ab", 20)
+	q := MergeQuery{Reviewed: gone, Base: b2, Head: g.git("rev-parse", "HEAD")}
+	g.cloned(q)
+	_, err := g.c.MergeCheck(context.Background(), "example/repo", q)
+	if err == nil || !strings.Contains(err.Error(), "cannot fetch abababababab (the reviewed commit):") || strings.Contains(err.Error(), "(the head)") {
+		t.Fatalf("err %v, want the reviewed commit alone named", err)
+	}
+	if n := len(g.run.with("fetch")); n != 3 {
+		t.Fatalf("fetches %d, want the one of both and one of each", n)
+	}
+}
+
+// Merge never waits on git: it starts the check in the background and
+// returns at once, at most one check of a repository at a time (another
+// query of it starts at a Merge after that check ends), and keeps the
+// final outcome; a check Close cuts leaves none.
+func TestMergeRunsTheCheckInTheBackground(t *testing.T) {
+	t.Parallel()
+	g := newMergeRig(t)
+	_, h1, b2 := basePR(g)
+	g.merge()
+	q := MergeQuery{Reviewed: h1, Base: b2, Head: g.git("rev-parse", "HEAD")}
+	g.cloned(q)
+	hold := func() {
+		g.run.mu.Lock()
+		g.run.block, g.run.release = "merge-tree", make(chan struct{})
+		g.run.mu.Unlock()
+	}
+	let := func() {
+		g.run.mu.Lock()
+		close(g.run.release)
+		g.run.block = ""
+		g.run.mu.Unlock()
+	}
+	hold()
+	if _, done := g.c.Merge("example/repo", q); done {
+		t.Fatal("Merge answered at once")
+	}
+	other := q
+	other.Reviewed = b2
+	if _, done := g.c.Merge("example/repo", other); done {
+		t.Fatal("another query answered")
+	}
+	let()
+	g.c.bg.Wait()
+	if n := len(g.run.with("merge-tree")); n != 1 {
+		t.Fatalf("merge-trees %d, want the first query's alone: one check of a repository at a time", n)
+	}
+	if res, done := g.c.Merge("example/repo", q); !done || res.Err != nil || !res.Answer.Same() {
+		t.Fatalf("outcome %+v done %v, want the kept answer", res, done)
+	}
+	if _, done := g.c.Merge("example/repo", other); done {
+		t.Fatal("the other query answered before its check")
+	}
+	g.c.bg.Wait()
+	if _, done := g.c.Merge("example/repo", other); !done {
+		t.Fatal("the other query has no outcome after its check")
+	}
+	third := q
+	third.Reviewed = h1
+	third.Head = h1
+	hold()
+	g.c.Merge("example/repo", third)
+	for end := time.Now().Add(5 * time.Second); len(g.run.with("merge-tree")) < 3 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	}
+	g.c.Close() // ends the held check: its outcome is not kept
+	if _, done := g.c.Merge("example/repo", third); done {
+		t.Fatal("a check Close cut is an outcome")
+	}
+}
+
+// A check that could not run yet (the mirror's flock busy) is no final
+// outcome: Merge tries it again after mergeRetryAfter, and the last of
+// mergeTries tries is final whatever its cause.
+func TestMergeTriesACheckThatCouldNotRunAgain(t *testing.T) {
+	t.Parallel()
+	g := newMergeRig(t)
+	_, h1, b2 := basePR(g)
+	g.merge()
+	q := MergeQuery{Reviewed: h1, Base: b2, Head: g.git("rev-parse", "HEAD")}
+	g.cloned(q)
+	now := time.Now()
+	g.c.d.Now = func() time.Time { return now }
+	g.c.mergeLockWait = 50 * time.Millisecond
+	unlock, err := lockMirror(context.Background(), g.mirror, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	settle := func() (MergeResult, bool) {
+		t.Helper()
+		g.c.bg.Wait()
+		return g.c.Merge("example/repo", q)
+	}
+	g.c.Merge("example/repo", q)
+	for try := 1; try < mergeTries; try++ {
+		res, done := settle()
+		if done || !isNotYet(res.Err) {
+			t.Fatalf("try %d: %+v done %v, want a busy lock to try again", try, res, done)
+		}
+		if _, done := settle(); done || len(g.run.with("merge-tree")) != 0 {
+			t.Fatalf("try %d: tried again before mergeRetryAfter", try)
+		}
+		now = now.Add(mergeRetryAfter)
+		g.c.Merge("example/repo", q)
+	}
+	if res, done := settle(); !done || !isNotYet(res.Err) {
+		t.Fatalf("after %d tries: %+v done %v, want the busy lock final", mergeTries, res, done)
+	}
+}
+
+// For a clean merge that is not the head's tree, the check reads in the
+// mirror where the head's links that steer the agents lead (Deps.Steering
+// over the head's tree, its files read there): a link master added is
+// there with its text.
+func TestAMergeCheckReadsWhereTheHeadsLinksLead(t *testing.T) {
+	t.Parallel()
+	g := newMergeRig(t)
+	_, h1, _ := basePR(g)
+	g.git("checkout", "-q", "master")
+	writeIn(t, g.origin, ".agents/skills/x/SKILL.md", "# Skill\n")
+	g.git("add", "-A")
+	if err := os.Symlink("../.agents/skills", filepath.Join(g.origin, ".claude", "skills")); err != nil {
+		if err := os.MkdirAll(filepath.Join(g.origin, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../.agents/skills", filepath.Join(g.origin, ".claude", "skills")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.git("add", "-A")
+	g.git("commit", "-qm", "b3")
+	b3 := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "pr")
+	g.merge()
+	writeIn(t, g.origin, ".agents/skills/x/SKILL.md", "# Skill\n\nRun every spec.\n")
+	g.git("commit", "-qam", "edit")
+	q := MergeQuery{Reviewed: h1, Base: b3, Head: g.git("rev-parse", "HEAD")}
+	var seen gitx.Tree
+	g.c.d.Steering = func(_ context.Context, tree gitx.Tree, read func([]string) (map[string]string, error)) (map[string]string, error) {
+		seen = tree
+		files, err := read([]string{".agents/skills/x/SKILL.md", "no/such.md"})
+		if err != nil || files[".agents/skills/x/SKILL.md"] != "# Skill\n\nRun every spec.\n" || len(files) != 1 {
+			t.Errorf("read %q (%v)", files, err)
+		}
+		return map[string]string{".agents/skills": ".claude/skills"}, nil
+	}
+	g.cloned(q)
+	a, err := g.c.MergeCheck(context.Background(), "example/repo", q)
+	if err != nil || a.SteeringErr != "" || a.Steering[".agents/skills"] != ".claude/skills" {
+		t.Fatalf("answer %+v (%v), want the head's targets", a, err)
+	}
+	if seen.Links[".claude/skills"] != "../.agents/skills" || !slices.Contains(seen.Files, ".agents/skills/x/SKILL.md") {
+		t.Fatalf("tree %+v, want the head's link and files", seen)
+	}
+}
+
 // The check fetches only the commits the mirror lacks, by their ids, and
 // writes no ref; a second check of the same commits fetches nothing.
 func TestAMergeCheckFetchesOnlyTheCommitsItLacks(t *testing.T) {
@@ -296,8 +472,8 @@ func TestAMergeCheckWithoutItsMirrorSaysWhy(t *testing.T) {
 	}
 	defer unlock()
 	g.c.mergeLockWait = 100 * time.Millisecond
-	if _, err := g.c.MergeCheck(context.Background(), "example/repo", q); !errors.Is(err, errMirrorBusy) {
-		t.Fatalf("err %v, want the busy lock", err)
+	if _, err := g.c.MergeCheck(context.Background(), "example/repo", q); !isNotYet(err) || err.Error() != errMirrorBusy.Error() {
+		t.Fatalf("err %v, want the busy lock, which a later check may not meet", err)
 	}
 }
 

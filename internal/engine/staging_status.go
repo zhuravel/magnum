@@ -427,14 +427,17 @@ func stagingFromApp(a *app.App, b *stagingBound) Staging {
 }
 
 // mergesFromApp is the review daemon's check of base merges in the
-// repositories' mirrors (Deps.Merges, base_merge_git.go) when [staging]
-// mirror_dir is set: the staging client s when there is one, else a client
-// of its own on the same mirrors, its git (stagingRunner) and its fetch's
-// env (each repository's poll identity's), which serves only MergeCheck.
-// nil without mirror_dir, for a dry run (git's merge writes objects into
-// the mirror) and for a tagged App (a replay, the factory's local review).
+// repositories' mirrors (Deps.Merges, base_merge_git.go) under [staging]
+// mirror_dir, which Load sets to <state dir>/staging when the config names
+// none: the staging client s when there is one, else a client of its own
+// on the same mirrors, its git (stagingRunner), its fetch's env (each
+// repository's poll identity's) and b's reader of where a head's links
+// lead (Steering), which serves only Merge: a watched repository's mirror
+// is cloned there at its first base merge. nil for a dry run (git's merge
+// writes objects into the mirror) and for a tagged App (a replay, the
+// factory's local review), and without a mirror_dir (no valid layout).
 // owned: the client is its own, which the daemon's stop closes.
-func mergesFromApp(a *app.App, s Staging) (m BaseMerges, owned bool) {
+func mergesFromApp(a *app.App, s Staging, b *stagingBound) (m BaseMerges, owned bool) {
 	cfg := a.Config
 	if cfg == nil || cfg.Staging.MirrorDir == "" || a.DryRun || a.AgentTag != "" || a.Runner == nil {
 		return nil, false
@@ -450,6 +453,7 @@ func mergesFromApp(a *app.App, s Staging) (m BaseMerges, owned bool) {
 		Mirror:     staging.MirrorDir(cfg.Staging.MirrorDir),
 		MirrorRoot: staging.MirrorRoot(cfg.Staging.MirrorDir),
 		GitEnv:     ids.gitEnv,
+		Steering:   steeringOf(b.kinds),
 		Log:        a.Logger,
 	}), true
 }

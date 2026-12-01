@@ -7,7 +7,7 @@ package engine
 // talkable#12058 git placed an added blank line at the other end of the
 // PR's block once master added lines next to it: the same change read as
 // changed, and a full round re-reviewed it. For a push that merged the base
-// branch in or was rebased (viaBase), the engine now asks git, in the
+// branch in or was rebased (viaBase), the engine asks git, in the
 // repository's mirror (internal/staging's, BaseMerges), for the plain merge
 // of the reviewed commit with the base commit the new head is built on
 // (GitHub's merge base of the base branch and the head):
@@ -15,16 +15,24 @@ package engine
 //   - clean, and the head's tree: the push added nothing, the class base;
 //   - clean, another tree: the push's own change is the head against that
 //     merge, a real patch, measured and classed as a plain push is
-//     (trivial with base and the classes it needs when all are listed);
+//     (trivial with base and the classes it needs when all are listed, and
+//     no steering file in the push's range or reached by the reviewed
+//     commit's or the head's links);
 //   - conflicts: the author's resolution is code no review has seen, a
 //     delta of the head against the merge with git's markers, never 0
 //     lines and never trivial;
-//   - no answer (no mirror, a fetch or git that fails, the time it may
-//     take spent): the PR's own diff decides, as before.
+//   - a final failure (no mirror for this run, its volume not mounted, a
+//     commit the remote refuses, a git that fails or runs out of time): the
+//     PR's own diff decides, as before.
 //
-// Each check is bounded by gitMergeTimeout and a tick's checks by
-// gitMergeBudget; an answer is kept (the same three commits always merge
-// the same way), a failure for the rest of its tick.
+// git never runs on the tick (fix round 1): BaseMerges.Merge starts each
+// check in the background and the tick reads its outcome once it is final.
+// Until then the push is pending, measured by the PR's own diff but never
+// settled on it (the strict side: the own diff may call unchanged what git
+// calls changed), and its delta record says so (DeltaRecord.GitPending);
+// a later tick that finds the answer in measures the push again
+// (settleGitAnswer), and so do the dispatch's look (settleSmallDelta) and
+// the delta check's (confirmDeltaCheck).
 
 import (
 	"context"
@@ -34,32 +42,30 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-// BaseMerges answers a base merge's check in a repository's mirror:
-// *staging.Client (MergeCheck).
+// BaseMerges checks base merges in the repositories' mirrors:
+// *staging.Client. Merge never waits on git: it returns a check's final
+// outcome (done) or starts the check in the background.
 type BaseMerges interface {
-	MergeCheck(ctx context.Context, repo string, q staging.MergeQuery) (staging.MergeAnswer, error)
+	Merge(repo string, q staging.MergeQuery) (staging.MergeResult, bool)
 }
 
-// The bounds of git's checks: one check, and every check of a tick (the
-// poll's, a dispatch's, a round's end: whatever runs while it lasts).
-const (
-	gitMergeTimeout = time.Minute
-	gitMergeBudget  = 2 * time.Minute
-	// gitMergeKeep is how many answers the engine keeps; past it they are
-	// all dropped (a check of the same commits asks git again).
-	gitMergeKeep = 256
-)
+// gitMergeKeep is how many events of base merges the engine remembers it
+// told; past it they are all forgotten (an outcome may be told again).
+const gitMergeKeep = 256
 
 // gitMerge is git's answer to a base merge (mergeByGit), or why there is
-// none.
+// none: pending while its check has no final outcome yet.
 type gitMerge struct {
 	answered bool
-	why      string // no answer: why git could not give one
+	pending  bool
+	why      string // no answer: why git could not give one (yet)
 	base     string // the base commit the head is built on
 	ans      staging.MergeAnswer
 }
@@ -96,60 +102,16 @@ func (g gitMerge) lineCounts() (additions, deletions int) {
 	return additions, deletions
 }
 
-// gitMergeKey names one check: the repository and the three commits.
-type gitMergeKey struct{ repo, reviewed, base, head string }
-
-// gitMerges keeps git's answers and a tick's failures and time
-// (Engine.merges); Tick starts each tick's (reset). Rounds ask from their
-// goroutines, hence the lock.
+// gitMerges is what the engine keeps of base merges' checks
+// (Engine.merges): the events it told, and the since-review pairs that
+// wait on a check. Rounds ask from their goroutines, hence the lock.
 type gitMerges struct {
-	mu      sync.Mutex
-	answers map[gitMergeKey]staging.MergeAnswer
-	failed  map[gitMergeKey]string
-	spent   time.Duration
-	told    map[string]string // the last pr.base_merge event of each PR's range
-	// timeout and budget are gitMergeTimeout and gitMergeBudget (tests
-	// shorten them).
-	timeout, budget time.Duration
-}
-
-// reset starts a tick: its failures are asked again, and its time is new.
-func (m *gitMerges) reset() {
-	m.mu.Lock()
-	m.failed, m.spent = nil, 0
-	m.mu.Unlock()
-}
-
-// lookup is a kept answer of k or this tick's failure, and the time left
-// for a check now (0: the tick's budget is spent).
-func (m *gitMerges) lookup(k gitMergeKey) (ans staging.MergeAnswer, ok bool, why string, left time.Duration) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if a, ok := m.answers[k]; ok {
-		return a, true, "", 0
-	}
-	if w, ok := m.failed[k]; ok {
-		return staging.MergeAnswer{}, false, w, 0
-	}
-	return staging.MergeAnswer{}, false, "", min(m.timeout, max(m.budget-m.spent, 0))
-}
-
-// record keeps a check's outcome and the time it took.
-func (m *gitMerges) record(k gitMergeKey, ans staging.MergeAnswer, why string, took time.Duration) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.spent += took
-	if why != "" {
-		if m.failed == nil {
-			m.failed = map[gitMergeKey]string{}
-		}
-		m.failed[k] = why
-		return
-	}
-	if m.answers == nil || len(m.answers) >= gitMergeKeep {
-		m.answers = map[gitMergeKey]staging.MergeAnswer{}
-	}
-	m.answers[k] = ans
+	mu   sync.Mutex
+	told map[string]string // the last pr.base_merge event of each PR's range
+	// waits are the since-review pairs ("<pr>:<base>:<head>") whose
+	// check had no final outcome at their last measure, with its query:
+	// a poll asks the check (cheap) before it measures the pair again.
+	waits map[string]staging.MergeQuery
 }
 
 // tell reports whether msg is new for key (the PR's range), and keeps it.
@@ -166,68 +128,105 @@ func (m *gitMerges) tell(key, msg string) bool {
 	return true
 }
 
-// mergeByGit asks git (BaseMerges) for the merge of from, the reviewed
-// commit, with base, the base commit to is built on, and compares it with
-// to: an answer kept from before, this tick's failure, or a check bounded
-// by gitMergeTimeout and what is left of the tick's gitMergeBudget.
-func (e *Engine) mergeByGit(ctx context.Context, repo store.Repo, from, base, to string) gitMerge {
+// wait keeps (q set) or drops a since-review pair's waiting check, and
+// returns the one kept before.
+func (m *gitMerges) wait(key string, q *staging.MergeQuery) (staging.MergeQuery, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev, ok := m.waits[key]
+	switch {
+	case q == nil:
+		delete(m.waits, key)
+	case m.waits == nil || len(m.waits) >= gitMergeKeep:
+		m.waits = map[string]staging.MergeQuery{key: *q}
+	default:
+		m.waits[key] = *q
+	}
+	return prev, ok
+}
+
+// mergeByGit is git's outcome for the merge of from, the reviewed commit,
+// with base, the base commit to is built on, compared with to (BaseMerges):
+// its final answer or failure, or pending while its check runs in the
+// background (started here when it has not been).
+func (e *Engine) mergeByGit(repo store.Repo, from, base, to string) gitMerge {
 	g := gitMerge{base: base}
 	switch {
 	case e.d.Merges == nil:
-		g.why = "no mirror is configured ([staging] mirror_dir)"
+		g.why = "no mirror checks base merges in this run (a dry run or a replay)"
 		return g
 	case base == "":
 		g.why = "GitHub did not say which base commit the head is built on"
 		return g
 	}
-	k := gitMergeKey{repo.FullName(), from, base, to}
-	ans, ok, why, left := e.merges.lookup(k)
+	res, done := e.d.Merges.Merge(repo.FullName(), staging.MergeQuery{Reviewed: from, Base: base, Head: to})
 	switch {
-	case ok:
-		g.answered, g.ans = true, ans
-		return g
-	case why != "":
-		g.why = why
-		return g
-	case left <= 0:
-		g.why = "this tick's time for git (" + humanDuration(e.merges.budget) + ") is spent"
-		return g
-	}
-	cctx, cancel := context.WithTimeout(ctx, left)
-	defer cancel()
-	start := time.Now()
-	ans, err := e.d.Merges.MergeCheck(cctx, repo.FullName(), staging.MergeQuery{Reviewed: from, Base: base, Head: to})
-	took := time.Since(start)
-	switch {
-	case err == nil:
-		g.answered, g.ans = true, ans
-	case ctx.Err() != nil:
-		g.why = "the daemon is stopping"
-		return g // nothing to keep
-	case cctx.Err() != nil:
-		g.why = "git did not answer within " + humanDuration(left)
+	case !done:
+		g.pending, g.why = true, "git's answer is not in yet"
+		if res.Err != nil {
+			g.why += " (its last try: " + oneLine(res.Err.Error(), triageWhyRunes) + ")"
+		}
+	case res.Err != nil:
+		g.why = oneLine(res.Err.Error(), triageWhyRunes)
 	default:
-		g.why = oneLine(err.Error(), triageWhyRunes)
+		g.answered, g.ans = true, res.Answer
 	}
-	e.merges.record(k, g.ans, g.why, took)
 	return g
 }
 
-// withGit asks git about m's range from...to when it merged the base
-// branch in or was rebased (viaBase), with the base commit GitHub said the
-// head is built on: m's size and files are git's when it answers
+// withGit reads git's outcome for m's range from...to when it merged the
+// base branch in or was rebased (viaBase), with the base commit GitHub said
+// the head is built on: m's size and files are git's when it answered
 // (rangeMeasure.size).
-func (e *Engine) withGit(ctx context.Context, repo store.Repo, m *rangeMeasure, from, to string) {
+func (e *Engine) withGit(repo store.Repo, m *rangeMeasure, from, to string) {
 	if !viaBase(m.push) {
 		return
 	}
-	g := e.mergeByGit(ctx, repo, from, m.headBase, to)
+	g := e.mergeByGit(repo, from, m.headBase, to)
 	m.git = &g
+}
+
+// steeringOf is staging.Deps.Steering: where the links and imports of a
+// head's tree that steer the review agents lead (resolveConfigTargets, as
+// configLinks reads a head in the PR's clone), with kinds' project paths
+// (Engine.projectKinds).
+func steeringOf(kinds func() []string) func(ctx context.Context, tree gitx.Tree, read func([]string) (map[string]string, error)) (map[string]string, error) {
+	return func(ctx context.Context, tree gitx.Tree, read func([]string) (map[string]string, error)) (map[string]string, error) {
+		k := kinds()
+		return resolveConfigTargets(ctx, tree, func(p string) (string, bool) { return agentConfigPath(k, p) }, read)
+	}
+}
+
+// settleGitAnswer measures again pr's push from its reviewed commit, a base
+// merge whose delta was recorded while git's check had no final outcome
+// (DeltaRecord.GitPending), once that check's outcome is final: a trivial
+// push settles (settleTrivial, true), any other delta is recorded at its
+// new size and the re-review timed again with it (queue). Nothing while the
+// check runs, nor for a record of another range: a tick costs no GitHub
+// call until the outcome is in.
+func (e *Engine) settleGitAnswer(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, now time.Time) (bool, error) {
+	from := deref(pr.ReviewedSHA)
+	rec, ok := e.deltaRecord(ctx, pr.ID)
+	if !ok || !rec.GitPending || from == "" || rec.From != from || rec.To != pr.HeadSHA || e.d.Merges == nil {
+		return false, nil
+	}
+	if _, done := e.d.Merges.Merge(repo.FullName(), staging.MergeQuery{Reviewed: from, Base: rec.GitBase, Head: pr.HeadSHA}); !done {
+		return false, nil
+	}
+	dc := e.checkDelta(ctx, repo, w, pr, from)
+	if dc.trivial {
+		return true, e.settleTrivial(ctx, repo, pr, from, dc)
+	}
+	if !dc.measured {
+		return false, nil
+	}
+	e.recordDelta(ctx, pr.ID, from, pr.HeadSHA, dc, now)
+	return false, e.queue(ctx, pr, w, []string{pr.State}, false, now, "git's answer on the base merge")
 }
 
 // tellBaseMerge records, once per outcome of pr's range from...to, which
 // rule decided the base merge dc measured (pr.base_merge): git's merge, or
-// the PR's own diff and why git could not answer.
+// the PR's own diff and why git could not answer (yet).
 func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR, from, to string, g gitMerge, dc deltaCheck) {
 	verb := "merges " + dc.base
 	if dc.rebased {
@@ -237,6 +236,10 @@ func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR
 	data := map[string]any{"from": from, "to": to, "base": g.base}
 	var msg string
 	switch {
+	case g.pending:
+		data["rule"], data["why"] = "pending", g.why
+		msg = fmt.Sprintf("the push to %s %s; %s, so the PR's own diff measures it meanwhile and the review does not stand on it (%s)",
+			textx.ShortSHA(to), verb, g.why, deltaWords(dc))
 	case !g.answered:
 		data["rule"], data["why"] = "own_diff", g.why
 		msg = fmt.Sprintf("the push to %s %s; git cannot tell what it changes beyond that (%s), so the PR's own diff decides, as before",

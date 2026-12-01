@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -78,6 +79,13 @@ func (e *Engine) refreshSinceReview(ctx context.Context, gh GitHub, repo store.R
 		// The head is what was reviewed: nothing new.
 		next.Version = store.SinceReviewVersion
 	default:
+		waitKey := fmt.Sprintf("%d:%s:%s", pr.ID, base, pr.HeadSHA)
+		if q, ok := e.merges.wait(waitKey, nil); ok && e.d.Merges != nil {
+			if _, done := e.d.Merges.Merge(repo.FullName(), q); !done {
+				e.merges.wait(waitKey, &q)
+				return // git's check of the pair still runs: no comparison this poll
+			}
+		}
 		if *budget <= 0 {
 			return
 		}
@@ -99,9 +107,14 @@ func (e *Engine) refreshSinceReview(ctx context.Context, gh GitHub, repo store.R
 			cs := m.push.Stats
 			next.Commits, next.Files, next.Additions, next.Deletions = m.commits(), cs.Files, cs.Additions, cs.Deletions
 			if branch != "" {
-				e.withGit(ctx, repo, &m, base, pr.HeadSHA) // base_merge_git.go: the gate's check of this pair serves it
+				e.withGit(repo, &m, base, pr.HeadSHA) // base_merge_git.go: the gate's check of this pair serves it
 			}
 			switch {
+			case m.git != nil && m.git.pending:
+				// No size until git's outcome is final: the next poll asks
+				// its check, and measures the pair once it is.
+				e.merges.wait(waitKey, &staging.MergeQuery{Reviewed: base, Base: m.git.base, Head: pr.HeadSHA})
+				return
 			case m.git != nil && m.git.answered:
 				next.Files = len(m.git.ans.Files)
 				next.Additions, next.Deletions = m.git.lineCounts()

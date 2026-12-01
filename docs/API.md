@@ -11076,10 +11076,11 @@ func ParseAutoApproveRefused(v string) (AutoApproveRefused, bool)
     ParseAutoApproveRefused reads a KVPRAutoApproveRefused value.
 
 type BaseMerges interface {
-	MergeCheck(ctx context.Context, repo string, q staging.MergeQuery) (staging.MergeAnswer, error)
+	Merge(repo string, q staging.MergeQuery) (staging.MergeResult, bool)
 }
-    BaseMerges answers a base merge's check in a repository's mirror:
-    *staging.Client (MergeCheck).
+    BaseMerges checks base merges in the repositories' mirrors: *staging.Client.
+    Merge never waits on git: it returns a check's final outcome (done) or
+    starts the check in the background.
 
 type BootID struct {
 	Session string    `json:"session,omitempty"`
@@ -11495,6 +11496,13 @@ type DeltaRecord struct {
 	// Since is the first push the review does not cover: kept while From
 	// stays the reviewed commit.
 	Since time.Time `json:"since"`
+	// GitPending: the range merged the base branch in (or was rebased) and
+	// git's check of it, with GitBase as the base commit the head is built
+	// on, had no final outcome when it was measured (base_merge_git.go): a
+	// later tick measures it again once the outcome is in
+	// (settleGitAnswer).
+	GitPending bool   `json:"git_pending,omitempty"`
+	GitBase    string `json:"git_base,omitempty"`
 }
     DeltaRecord is the measured delta of a PR from its reviewed commit to a head
     (KVPRDelta). It describes the PR only while From is its reviewed_sha and To
@@ -11739,10 +11747,11 @@ type Deps struct {
 	// entries. nil = none: nothing of staging runs.
 	Staging Staging
 	// Merges checks a base merge with git's own merge in the repository's
-	// mirror (base_merge_git.go): the staging client, or, with [staging]
-	// mirror_dir set and no staging env, one of its own, which FromApp
-	// makes for the daemon. nil = none: the PR's own diff decides every
-	// base merge, as before.
+	// mirror under [staging] mirror_dir (default <state dir>/staging),
+	// off the tick (base_merge_git.go): the staging client, or, with no
+	// staging env, one of its own, which FromApp makes for the daemon.
+	// nil = none (a dry run, a tagged App): the PR's own diff decides
+	// every base merge, as before.
 	Merges BaseMerges
 
 	// Has unexported fields.
@@ -38131,15 +38140,25 @@ func (c *Client) EnvReads(repo string, envs []Env) []EnvRead
     no branch of, or could not read, is left out; without a Refresh, with one
     that failed, or with one older than StaleAfter, there are none.
 
+func (c *Client) Merge(repo string, q MergeQuery) (res MergeResult, done bool)
+    Merge is the outcome of the check of q in repo's mirror when it is final
+    (done); otherwise it starts the check in the background (MergeCheck on
+    the client's group, its own deadline, which Close ends) if none of the
+    repository's runs and none was tried within mergeRetryAfter, and returns at
+    once with done false and, after a try that could not run yet, its failure.
+    It never waits on git: the review daemon calls it on its tick.
+
 func (c *Client) MergeCheck(ctx context.Context, repo string, q MergeQuery) (MergeAnswer, error)
     MergeCheck asks the mirror of repo (owner/name) whether q's head adds
     anything beyond git's merge of q's reviewed commit with its base commit
-    (MergeAnswer). It fails, saying why, when git cannot answer now: no mirror
-    is configured or its volume is not mounted, the mirror is being cloned
-    (the first check of a repository starts that clone in the background, as a
-    Refresh does, and returns at once), its flock stayed busy for mergeLockWait,
-    a commit cannot be fetched (the reviewed commit after a force push, say), or
-    a git command fails or runs out of time (ctx's, at most mergeCheckTimeout).
+    (MergeAnswer), and runs git while it does: Merge calls it in the background.
+    It fails, saying why, when git cannot answer now: no mirror is configured
+    or its volume is not mounted, the mirror is being cloned (the first check
+    of a repository starts that clone in the background, as a Refresh does, and
+    returns at once) or its flock stayed busy for mergeLockWait (both a notYet a
+    later check may not meet), a commit cannot be fetched (the reviewed commit
+    after a force push, say), or a git command fails or runs out of time (ctx's,
+    at most mergeCheckTimeout, the identity's git env read included).
 
 func (c *Client) Plan(ctx context.Context, pr PR, envs []Env) (DeployPlan, error)
     Plan reads, never writes a journal or pushes: for each env, the current tip,
@@ -38317,6 +38336,17 @@ type Deps struct {
 	// it says so), for a backfilled merge whose message names the branch
 	// alone; 0 when it cannot tell. Nil: such a merge's PR is not known.
 	FindPR func(ctx context.Context, repo, branch, head string) (int, error)
+
+	// Steering says where the links and imports of a tree that steer the
+	// review agents lead (the review daemon's resolveConfigTargets), each
+	// target with its label: tree is a head's, listed in the mirror, and
+	// read reads its files there. A merge check reads it for a clean merge
+	// that is not the head's tree (MergeAnswer.Steering). Nil: not read,
+	// and the answer says so (SteeringErr).
+	Steering func(ctx context.Context, tree gitx.Tree, read func(paths []string) (map[string]string, error)) (map[string]string, error)
+	// MergeTimeout bounds one merge check run by Merge (0: two minutes;
+	// tests shorten it).
+	MergeTimeout time.Duration
 }
     Deps is what a Client runs on.
 
@@ -38525,6 +38555,13 @@ type MergeAnswer struct {
 	// renames are a removal and an addition. Nil when the trees are the
 	// same.
 	Files []github.FileDelta
+	// Steering is where the links and imports of Head's tree that steer
+	// the review agents lead (Deps.Steering over the head's tree in the
+	// mirror), each target with its label, read for a clean merge that is
+	// not the head's tree; SteeringErr says why they could not be read (no
+	// Deps.Steering, a tree too large to list, a git that failed).
+	Steering    map[string]string
+	SteeringErr string
 }
     MergeAnswer is git's answer to a MergeQuery.
 
@@ -38544,6 +38581,18 @@ type MergeQuery struct {
 }
     MergeQuery is what MergeCheck asks of a repository's mirror. Each is a full
     commit id.
+
+type MergeResult struct {
+	Answer MergeAnswer
+	// Err is why git could not answer; nil with an answer.
+	Err error
+	// Final: the answer, or a failure no later Merge tries again; a
+	// failure that is not final (the mirror being cloned, its flock busy)
+	// is tried again by a Merge after mergeRetryAfter, at most mergeTries
+	// times, the last of them final whatever its cause.
+	Final bool
+}
+    MergeResult is a merge check's outcome as Merge keeps it.
 
 type MissingRefError struct{ Ref string }
     MissingRefError is Git.Fetch's error when the remote has no Ref.
