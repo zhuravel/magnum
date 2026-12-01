@@ -21511,6 +21511,77 @@ skill versions); people add theirs to the sections before it, at the end of the 
     no-daemon hint (and the read passing over unread links), the screens' facts without the flag (H, H2). No new
     config key.
 
+- **git's own merge decides whether a review stands after a base merge** (2026-12-01, reverses "A push that only
+  merges the base branch is not re-reviewed"'s rejected "comparing tree contents at the merge base (needs the
+  checkout, which the poller does not have)"; the operator's choice of 2026-12-01 after three NOT GO reviews of a
+  slide of the PR's own diff, 8f2fbe31, c0633705 and 2ce10283, never landed).
+  - The live case, talkable#12058: the author merged master into a reviewed PR whose own diff stayed the same 29
+    files and lines, but in one test file git's diff placed an added blank line at the other end of the PR's block,
+    master having added a test next to it. The ordered comparison of the PR's own diff before and after counted that
+    file as changed with 0 lines, the push waited `rereview_max_wait` as "small delta 0/30", and a full round
+    re-reviewed the same change. Sliding each added or removed run along equal context lines first was the first
+    fix; each of three reviews found a real case where the slide let a review stand for code the author had moved (a
+    reorder along an equal line, a run moved beside other lines, a block moved to another place with the same
+    neighbours): the comparison of two diffs cannot know where a PR's lines sit in a file.
+  - The rule now, for a push the delta check reads as a base merge or a rebase (a merge commit in the range, or
+    GitHub's `diverged`, as before): magnum asks git in the repository's treeless bare mirror (internal/staging's,
+    the one copy of the repository the staging status, deploys and cleanups already share: `Client.MergeCheck`) for
+    `git merge-tree --write-tree` of the reviewed commit and the base commit the new head is built on (GitHub's
+    `merge_base_commit` of `<base>...<head>`, now `PushComparison.MergeBase`), git finding their merge base. Clean
+    and the head's tree: the push added nothing, the class `base`. Clean and another tree: the head against that
+    merge is the push's own change, a real patch (`diff-tree -p`, no renames, no external diff or text
+    conversion), measured and classed as a plain push is: `assessDelta` with the files that steer the agents and
+    the reviewed commit's links to them never trivial; trivial with `base` and the classes it needs when the watch
+    lists them all ("merges master and changes comments only beyond that"), else a delta of its size, which the
+    threshold, a delta check's files and the round's start event read (`rangeMeasure.size`, `files`, `withGit`).
+    Conflicts: the resolution is code no review has seen, a delta of the head against git's merge with its markers,
+    at least one line per conflicted path (a resolution in a documentation file counts no line of its own), never
+    `base`, never trivial. `pr.base_merge` records which rule decided, once per outcome of a range.
+  - Where git runs: under the mirror's flock (at most 20 seconds' wait), after fetching only the commits the mirror
+    lacks, by their ids (`fetch origin <sha>...`, the tree:0 filter, no ref written); merge-tree's and the diff's
+    lazy fetches bring the trees and blobs. The staging Git's options hold: no hook, no global, system or
+    environment config, so no merge driver or diff driver of anyone's runs. The review daemon makes a staging client
+    for these checks alone when `[staging] mirror_dir` is set and no watched repository has staging envs, closed
+    with the daemon. A repository with no mirror yet gets its clone started in the background by the first check
+    (as a Refresh starts it), which fails at once; the poll never waits on a clone.
+  - Bounds: a check gets at most a minute (and the mirror's own two-minute cap), a tick's checks two minutes in all
+    (the poll's, a dispatch's, a round's end), a check that failed is not asked again in its tick, and an answer is
+    kept (the same three commits always merge the same way), so the gate, the since-review size and a delta check
+    of the same push ask git once.
+  - Rule 5, kept: when git cannot answer (no `mirror_dir`, the volume not mounted, the mirror being cloned or its
+    lock busy, a commit the remote lacks such as the reviewed commit after a force push, a fetch or a git that
+    fails, the check's minute or the tick's two minutes spent), the PR's own diff decides exactly as before, and the
+    event says why git could not. A small delta is measured again at its dispatch (`settleSmallDelta`), where git
+    can still settle it.
+  - The since-review size of a base merge is git's answer where it has one (the files and every added and removed
+    line of the head against git's merge); `store.SinceReviewVersion` 3 measures stored sizes again once.
+  - What it means for the live case: as its own diffs showed it (the PR's test and master's inserted at the same
+    place, both kept), git's merge conflicts there, so under this rule that push is a resolution, a small delta of
+    its few lines (a delta check), not `base`; a clean merge whose own diff slid the same way settles as `base`.
+  - Rejected: keeping the slide (three NOT GO reviews), a second copy of the repository for these checks (the mirror
+    serves them), a checkout (merge-tree needs none), fetching the PR's or the base's refs (three commits by id are
+    enough), git's merge in the poll without bounds, and treating a conflict that both sides' lines resolve, kept in
+    order, as `base` (the operator's rule: a resolution is never trivial).
+  - Rows: staging's TestAMergeCheckOfAPlainMergeIsTheHeadsTree (the clone off the caller first),
+    TestAMergeCheckListsWhatTheHeadAddsBeyondTheMerge, TestAMergeCheckNamesTheConflicts,
+    TestAMergeCheckFetchesOnlyTheCommitsItLacks, TestAMergeCheckOfACommitTheRemoteLacksSaysWhich,
+    TestAMergeCheckEndsAtItsDeadline, TestAMergeCheckWithoutItsMirrorSaysWhy (the busy lock too),
+    TestAMergeCheckRunsGitWithoutHooksOrOutsideConfig, TestParsePatchFollowsTheRawList; github's
+    TestComparePushReadsTheMergeBase; the engine's, on real commits through the push path:
+    TestACleanMergeWhoseOwnDiffSlidSettlesAsBase (a small delta of 0 lines without git; a watch without `base`
+    re-reviews), TestAMergeThatMovesThePRsLinesIsADelta (the three reviews' cases),
+    TestAMergeThatAlsoChangesACommentIsTrivialOnlyWithComments, TestAMergeThatAlsoChangesACodeLineIsADeltaOfItsSize,
+    TestAConflictResolvedByKeepingBothSidesIsADelta (the live shape, and a documentation file),
+    TestAMergeThatChangesTheAgentsInstructionsIsADelta (AGENTS.md, a .claude hook, a file a .claude/skills link
+    leads to), TestAMergeGitCannotCheckIsMeasuredByTheOwnDiff (no mirror, an unmounted volume, a fetch that fails, a
+    reviewed commit the remote lacks, a merge-tree that does not answer, a tick's time spent) and
+    TestTheSinceReviewSizeOfABaseMergeIsGitsAnswer (an old record measured again). Mutants, all killed: the tree
+    comparison dropped, conflicts classed as a clean merge's change, a conflict's size without its floor, steering
+    files and the links not checked beyond the merge, a failed check taken as an answer, every commit fetched, the
+    fetch writing the remote's branches, a check without its timeout, the tick's budget ignored, the since-review
+    size by the own diff, no version bump, the patch with the mirror's diff drivers, and `base` settling though the
+    watch does not list it. No migration, no new config key, no new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

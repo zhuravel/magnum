@@ -13,7 +13,9 @@ package engine
 // moved hunk header or changed context around it leaves alone. Unchanged
 // everywhere is the trivial class base; otherwise the re-review threshold
 // measures only what changed in the PR's own diff. Anything incomplete
-// keeps the comparison of reviewed...head.
+// keeps the comparison of reviewed...head. git's own merge, in the
+// repository's mirror, decides such a push first (base_merge_git.go); this
+// comparison decides when git cannot answer.
 //
 // The rest of the round sees the push the same way (DECISIONS "A push that
 // merges the base branch is reviewed by the PR's own diff"): triage reads
@@ -73,22 +75,26 @@ func prBase(repo store.Repo, pr store.PR) string {
 // with the commit, so each is the PR's diff as of that commit. read is true
 // when both calls succeeded: d.commits counts then, even when the
 // comparison is incomplete. ok is false when a call fails or the
-// comparison is incomplete; d holds nothing else then.
-func (e *Engine) ownDiffDelta(ctx context.Context, gh GitHub, repo store.Repo, base, from, to string) (d ownDiff, read, ok bool) {
+// comparison is incomplete; d holds nothing else then. headBase is the
+// commit of base that to is built on (base...to's merge base, which git's
+// check of the merge needs: base_merge_git.go), "" when base...to was not
+// read.
+func (e *Engine) ownDiffDelta(ctx context.Context, gh GitHub, repo store.Repo, base, from, to string) (d ownDiff, headBase string, read, ok bool) {
 	before, err := e.comparePush(ctx, gh, repo, base, from)
 	if err == nil {
 		var after github.PushComparison
 		if after, err = e.comparePush(ctx, gh, repo, base, to); err == nil {
+			headBase = after.MergeBase
 			d, ok = compareOwnDiffs(before.Files, after.Files)
 			d.commits, read = ownCommits(before, after), true
 			if ok {
-				return d, true, true
+				return d, headBase, true, true
 			}
 		}
 	}
 	e.log.Info("delta: the PR's own diff cannot be compared in full; the push is measured since the review",
 		"repo", repo.FullName(), "base", base, "from", textx.ShortSHA(from), "to", textx.ShortSHA(to), "err", err)
-	return d, read, false
+	return d, headBase, read, false
 }
 
 // compareOwnDiffs compares a PR's own diff before a push (base...reviewed)

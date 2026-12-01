@@ -157,8 +157,9 @@ type fakeGH struct {
 	// number.
 	mergeCommits map[int]string
 	// merges marks the "base...head" ranges ComparePush finds a merge
-	// commit in.
-	merges map[string]bool
+	// commit in; mergeBases names their merge_base_commit.
+	merges     map[string]bool
+	mergeBases map[string]string
 	// postAs, when set, makes CreateReview list the posted review under
 	// that login in allReviews (as GitHub would) and DismissReview mark it
 	// DISMISSED there; dismissals answers ReviewDismissals by number.
@@ -504,8 +505,8 @@ func (g *fakeGH) ComparePush(ctx context.Context, owner, repo, base, head string
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	key := base + "..." + head
-	return github.PushComparison{Status: status, Commits: g.compare[key].Commits, Merge: g.merges[key], SHAs: slices.Clone(g.shas[key]),
-		Files: fs, Stats: g.compare[key]}, nil
+	return github.PushComparison{Status: status, Commits: g.compare[key].Commits, Merge: g.merges[key], MergeBase: g.mergeBases[key],
+		SHAs: slices.Clone(g.shas[key]), Files: fs, Stats: g.compare[key]}, nil
 }
 
 func (g *fakeGH) CompareFilesStatus(ctx context.Context, owner, repo, base, head string) (string, []github.FileDelta, error) {

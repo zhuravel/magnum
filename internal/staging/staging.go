@@ -393,7 +393,10 @@ type Client struct {
 	// (lockWait's default; tests shorten it).
 	lockWait     time.Duration
 	busyLockWait time.Duration // busyLockWait's, when set (tests shorten it)
-	stepping     sync.Mutex
+	// mergeLockWait is how long a merge check waits for the mirror's
+	// flock, when set (mergeLockWait's default; tests shorten it).
+	mergeLockWait time.Duration
+	stepping      sync.Mutex
 	// hook, in tests, runs at the named points of a step; an error it
 	// returns ends the Step there, as a killed process would.
 	hook func(id EffectID, step, point string) error

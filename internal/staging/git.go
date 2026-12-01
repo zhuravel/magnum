@@ -73,6 +73,11 @@ func NewGit(r execx.Runner) Git {
 	})
 }
 
+// NewGitFrom is NewGit whose mirror of a repository clones url(repo)
+// instead of GitHub's: a test of a package that runs a Client on a local
+// file:// origin, which never reaches the network.
+func NewGitFrom(r execx.Runner, url func(repo string) string) Git { return newGit(r, url) }
+
 // newGit is NewGit with the remote's URL of a repository (tests clone a
 // local file:// origin).
 func newGit(r execx.Runner, url func(repo string) string) Git {

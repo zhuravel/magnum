@@ -5712,9 +5712,12 @@ var TrivialDeltaClasses = []string{"comments", "whitespace", "docs", "base", "em
     TrivialDeltaClasses are the values of skip_trivial_deltas: a push that only
     changes comment lines, only whitespace (blank lines, re-indented code where
     indentation carries no meaning), only documentation files, or only merges
-    the base branch (or rebases onto it) and leaves the PR's own diff against
-    its base as it was (base), or consists of commits that change no file,
-    an empty commit to re-run CI (empty).
+    the base branch (or rebases onto it) and adds nothing beyond git's merge
+    of the reviewed commit with the base commit its head is built on (base;
+    when git cannot answer, the PR's own diff against its base left as it was),
+    or consists of commits that change no file, an empty commit to re-run CI
+    (empty). A base merge that also changes only comments, whitespace or docs
+    beyond git's merge is trivial with base and those.
 
 
 FUNCTIONS
@@ -11072,6 +11075,12 @@ type AutoApproveRefused struct {
 func ParseAutoApproveRefused(v string) (AutoApproveRefused, bool)
     ParseAutoApproveRefused reads a KVPRAutoApproveRefused value.
 
+type BaseMerges interface {
+	MergeCheck(ctx context.Context, repo string, q staging.MergeQuery) (staging.MergeAnswer, error)
+}
+    BaseMerges answers a base merge's check in a repository's mirror:
+    *staging.Client (MergeCheck).
+
 type BootID struct {
 	Session string    `json:"session,omitempty"`
 	Time    time.Time `json:"time,omitzero"`
@@ -11729,6 +11738,12 @@ type Deps struct {
 	// FromApp makes one when a watched repository has [[factory.repo.staging]]
 	// entries. nil = none: nothing of staging runs.
 	Staging Staging
+	// Merges checks a base merge with git's own merge in the repository's
+	// mirror (base_merge_git.go): the staging client, or, with [staging]
+	// mirror_dir set and no staging env, one of its own, which FromApp
+	// makes for the daemon. nil = none: the PR's own diff decides every
+	// base merge, as before.
+	Merges BaseMerges
 
 	// Has unexported fields.
 }
@@ -27304,6 +27319,11 @@ type PushComparison struct {
 	// listed fewer of them than Commits (more than ComparePushCommits), so
 	// a merge cannot be ruled out.
 	Merge bool
+	// MergeBase is merge_base_commit: the commit the comparison starts
+	// from, the merge base of base and head ("" when GitHub names none).
+	// Of a PR's base branch and a head, it is the base branch's commit the
+	// head is built on.
+	MergeBase string
 	// SHAs are the commits GitHub listed, oldest first: all Commits of them
 	// unless there are more than ComparePushCommits.
 	SHAs  []string
@@ -38111,6 +38131,16 @@ func (c *Client) EnvReads(repo string, envs []Env) []EnvRead
     no branch of, or could not read, is left out; without a Refresh, with one
     that failed, or with one older than StaleAfter, there are none.
 
+func (c *Client) MergeCheck(ctx context.Context, repo string, q MergeQuery) (MergeAnswer, error)
+    MergeCheck asks the mirror of repo (owner/name) whether q's head adds
+    anything beyond git's merge of q's reviewed commit with its base commit
+    (MergeAnswer). It fails, saying why, when git cannot answer now: no mirror
+    is configured or its volume is not mounted, the mirror is being cloned
+    (the first check of a repository starts that clone in the background, as a
+    Refresh does, and returns at once), its flock stayed busy for mergeLockWait,
+    a commit cannot be fetched (the reviewed commit after a force push, say), or
+    a git command fails or runs out of time (ctx's, at most mergeCheckTimeout).
+
 func (c *Client) Plan(ctx context.Context, pr PR, envs []Env) (DeployPlan, error)
     Plan reads, never writes a journal or pushes: for each env, the current tip,
     whether the PR's head merges cleanly into it (merge-tree in the mirror),
@@ -38445,6 +38475,11 @@ func NewGit(r execx.Runner) Git
     NewGit returns the real Git: a mirror is a treeless bare clone of
     https://github.com/<owner>/<repo>.git.
 
+func NewGitFrom(r execx.Runner, url func(repo string) string) Git
+    NewGitFrom is NewGit whose mirror of a repository clones url(repo) instead
+    of GitHub's: a test of a package that runs a Client on a local file://
+    origin, which never reaches the network.
+
 type GitHub interface {
 	// DeploymentsOf reads the environment's deployments, newest first, each
 	// with whether it has a success status, sending etag as If-None-Match
@@ -38472,6 +38507,43 @@ type Job struct {
 	Paths []string
 }
     Job is a failing job of a run.
+
+type MergeAnswer struct {
+	// Tree is `git merge-tree --write-tree` of Reviewed and Base, git
+	// finding their merge base: the plain merge, with git's conflict
+	// markers in each of Conflicts.
+	Tree string
+	// HeadTree is Head's tree.
+	HeadTree string
+	// Conflicts are the paths the merge could not merge, in git's order;
+	// nil when it merged cleanly.
+	Conflicts []string
+	// Files are what Head's tree changes against Tree, as GitHub lists a
+	// comparison's files: status (added, removed, modified, or changed for
+	// a mode or type change), path, the new blob and the patch's hunks ("",
+	// with no hunks, for a binary file or one with no line to show);
+	// renames are a removal and an addition. Nil when the trees are the
+	// same.
+	Files []github.FileDelta
+}
+    MergeAnswer is git's answer to a MergeQuery.
+
+func (a MergeAnswer) Same() bool
+    Same reports whether the merge is clean and is the head's tree: the push
+    added nothing beyond git's plain merge.
+
+type MergeQuery struct {
+	// Reviewed is the commit the last review covered.
+	Reviewed string
+	// Base is the base branch's commit the new head is built on (the merge
+	// base of the head and the base branch, which GitHub's comparison of
+	// the two reports).
+	Base string
+	// Head is the new head.
+	Head string
+}
+    MergeQuery is what MergeCheck asks of a repository's mirror. Each is a full
+    commit id.
 
 type MissingRefError struct{ Ref string }
     MissingRefError is Git.Fetch's error when the remote has no Ref.
@@ -39131,11 +39203,13 @@ const RetroMaxAttempts = 3
     RetroMaxAttempts is how many retros in a row may fail on a PR before the
     retro gives it up (RetroDue; `magnum retro --again` still takes it).
 
-const SinceReviewVersion = 2
+const SinceReviewVersion = 3
     SinceReviewVersion is the SinceReview.Version of a size measured with a
     merge of the base branch told apart (BaseMerged, Raw; 1), with a file GitHub
     lists without a patch or a line (an empty or binary file) compared by its
-    blob and a raw size's commits the PR's own (2).
+    blob and a raw size's commits the PR's own (2), and with a base merge's
+    files and lines what the head changes beyond git's merge of the reviewed
+    commit with the base commit it is built on, when git answers (3).
 
 const TeamReviewerPrefix = "team:"
     TeamReviewerPrefix marks a team in requested_reviewers_json ("team:<slug>").
@@ -40897,7 +40971,9 @@ type SinceReview struct {
 	ComputedAt time.Time `json:"computed_at"`
 	// BaseMerged: Base...Head merged the base branch BaseRef in (or was
 	// rebased onto it), and the counts are the PR's own: its own commits,
-	// the files whose own change differs and their own-change lines. Raw:
+	// and the files and lines Head changes beyond git's merge of Base with
+	// the base commit Head is built on (when git answered; else the files
+	// whose own change differs and their own-change lines). Raw:
 	// it did, but the PR's own diff could not be compared in full, so the
 	// files and lines are Base...Head's, the base branch's changes
 	// included; the commits are still the PR's own when both sides of its

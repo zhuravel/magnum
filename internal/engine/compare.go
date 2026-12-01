@@ -141,6 +141,13 @@ type rangeMeasure struct {
 	// comparison is incomplete (they need only the commit lists).
 	own            ownDiff
 	ownRead, ownOK bool
+	// headBase is the base branch's commit to is built on, as GitHub's
+	// comparison of the base with to names it ("" when not read): what
+	// git's check of the range merges the reviewed commit with.
+	headBase string
+	// git is git's answer for the range (withGit; nil when no caller
+	// asked): when it answered, the range's size and files are its.
+	git *gitMerge
 }
 
 // viaBase reports whether a range needs the PR's own diff to be measured:
@@ -161,7 +168,7 @@ func (e *Engine) measureRange(ctx context.Context, gh GitHub, repo store.Repo, b
 	}
 	m := rangeMeasure{push: pc}
 	if viaBase(pc) && base != "" {
-		m.own, m.ownRead, m.ownOK = e.ownDiffDelta(ctx, gh, repo, base, from, to)
+		m.own, m.headBase, m.ownRead, m.ownOK = e.ownDiffDelta(ctx, gh, repo, base, from, to)
 	}
 	return m, nil
 }
@@ -179,19 +186,27 @@ func (m rangeMeasure) commits() int {
 	return m.push.Commits
 }
 
-// size is the range's size for a threshold: the change of the PR's own
-// diff when it was compared, else from...to's (MeasureDelta).
+// size is the range's size for a threshold: the push's own change beyond
+// git's merge when git answered (gitMerge.size), else the change of the
+// PR's own diff when it was compared, else from...to's (MeasureDelta).
 func (m rangeMeasure) size() DeltaSize {
-	if m.ownOK {
+	switch {
+	case m.git != nil && m.git.answered:
+		return m.git.size()
+	case m.ownOK:
 		return m.own.size
 	}
 	return MeasureDelta(m.push.Files)
 }
 
-// files is the range as a diff to read: the files whose own change differs
-// (ownDiff.files) when the PR's own diff was compared, else from...to's.
+// files is the range as a diff to read: the head against git's merge when
+// git answered, the files whose own change differs (ownDiff.files) when the
+// PR's own diff was compared, else from...to's.
 func (m rangeMeasure) files() []github.FileDelta {
-	if m.ownOK {
+	switch {
+	case m.git != nil && m.git.answered:
+		return m.git.ans.Files
+	case m.ownOK:
 		return m.own.files
 	}
 	return m.push.Files

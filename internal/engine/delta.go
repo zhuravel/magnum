@@ -97,8 +97,9 @@ type deltaCheck struct {
 	files    int
 	size     DeltaSize
 	// commits is the push's commit count (GitHub's total_commits); base
-	// and rebased name, for the class DeltaBase, the branch the push
-	// merged (or, rebased, the one GitHub says it diverged onto).
+	// and rebased name, for the class DeltaBase and the base merge's event
+	// (baseMergeDelta), the branch the push merged (or, rebased, the one
+	// GitHub says it diverged onto).
 	commits int
 	base    string
 	rebased bool
@@ -115,6 +116,12 @@ func (dc deltaCheck) change() string {
 		verb := "merges " + dc.base
 		if dc.rebased {
 			verb = "rebases onto " + dc.base
+		}
+		if len(dc.classes) > 1 {
+			// git's merge and, beyond it, a change the push may skip.
+			rest := slices.DeleteFunc(slices.Clone(dc.classes), func(c string) bool { return c == DeltaBase })
+			return fmt.Sprintf("%s and changes %s beyond that (%d %s, %d %s)", verb, DeltaLabel(rest),
+				dc.commits, textx.Plural(dc.commits, "commit", "commits"), dc.files, textx.Plural(dc.files, "file", "files"))
 		}
 		return fmt.Sprintf("only %s (%d %s, the PR's own changes unchanged)", verb, dc.commits, textx.Plural(dc.commits, "commit", "commits"))
 	}
@@ -134,9 +141,10 @@ func (dc deltaCheck) change() string {
 // says so. Nor is a file a link of the reviewed commit's tree that steers
 // them leads to, or one on the way there (linkedSteering), and a push whose
 // reviewed commit's links magnum cannot read is not trivial either. A push trivial by
-// its own files stands as it is; otherwise an unchanged own diff is the
-// class DeltaBase, a changed one gives the size of that change, and an
-// incomplete comparison keeps the size of from...to.
+// its own files stands as it is; otherwise such a push is measured by git's
+// merge of from with the base commit the head is built on, in the
+// repository's mirror, or by the PR's own diff when git cannot answer
+// (baseMergeDelta).
 // A push of commits that change no file (emptyPush) is the class DeltaEmpty
 // when the watch allows it, ahead of the own-diff comparison.
 // A failure of the first call measures nothing, and nor does a head GitHub
@@ -193,18 +201,76 @@ func (e *Engine) checkDelta(ctx context.Context, repo store.Repo, w config.Watch
 		// No file listed, so none that steers the agents either.
 		dc.trivial, dc.classes = true, []string{DeltaEmpty}
 	}
-	switch {
-	case dc.trivial || !m.ownOK:
-	case len(m.own.changed) > 0:
-		dc.size = m.own.size
-	case slices.Contains(allowed, DeltaBase):
-		dc.trivial, dc.classes, dc.base, dc.rebased = true, []string{DeltaBase}, base, pc.Status == "diverged"
+	if !dc.trivial && viaBase(pc) && base != "" {
+		if label := e.baseMergeDelta(ctx, repo, pr, from, &m, allowed, steers, &dc); label != "" {
+			steering = label
+		}
 	}
 	if !dc.trivial && steering != "" {
 		e.log.Info("delta: the push changes the review agents' instructions; the push is re-reviewed", "repo", repo.FullName(),
 			"from", textx.ShortSHA(from), "to", textx.ShortSHA(to), "path", steering)
 	}
 	return dc
+}
+
+// baseMergeDelta measures a push from the reviewed commit from to pr's
+// head that merged pr's base branch in or was rebased onto it (m, viaBase),
+// and is not trivial by its own files, with git's merge of from and the
+// base commit the head is built on (withGit, base_merge_git.go):
+//
+//   - the head's tree: the class DeltaBase when allowed lists it, else
+//     from...to's size, as when the PR's own diff is unchanged;
+//   - another tree, merged cleanly: the head against the merge, measured
+//     and classed as a plain push (assessDelta with steers, then the links
+//     of from that steer the agents: linkedSteering, whose label it
+//     returns); trivial with DeltaBase and those classes when allowed
+//     lists them all, else a delta of that size;
+//   - conflicts: a delta of the head against the merge (gitMerge.size),
+//     never trivial.
+//
+// When git cannot answer, the PR's own diff decides as before: unchanged
+// is DeltaBase when allowed, a change gives its size, and an incomplete
+// comparison keeps from...to's. Either way the pr.base_merge event says
+// which rule decided (tellBaseMerge).
+func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.PR, from string, m *rangeMeasure, allowed []string,
+	steers func(string) bool, dc *deltaCheck) (steering string) {
+	dc.base, dc.rebased = prBase(repo, pr), m.push.Status == "diverged"
+	baseAllowed := slices.Contains(allowed, DeltaBase)
+	e.withGit(ctx, repo, m, from, pr.HeadSHA)
+	g := *m.git
+	switch {
+	case !g.answered:
+		switch {
+		case !m.ownOK:
+		case len(m.own.changed) > 0:
+			dc.size = m.own.size
+		case baseAllowed:
+			dc.trivial, dc.classes = true, []string{DeltaBase}
+		}
+	case g.same():
+		if baseAllowed {
+			dc.trivial, dc.classes = true, []string{DeltaBase}
+		}
+	case len(g.ans.Conflicts) > 0:
+		dc.size = g.size()
+	default:
+		size, classes, trivial := assessDelta(g.ans.Files, allowed, steers)
+		dc.size = size
+		if !trivial || !baseAllowed {
+			break
+		}
+		switch label, err := e.linkedSteering(ctx, pr, from, g.ans.Files); {
+		case err != nil:
+			e.log.Info("delta: cannot read where the links of the reviewed commit lead; the push is re-reviewed", "repo", repo.FullName(),
+				"from", textx.ShortSHA(from), "to", textx.ShortSHA(pr.HeadSHA))
+		case label != "":
+			steering = label
+		default:
+			dc.trivial, dc.classes, dc.files = true, slices.Sorted(slices.Values(append(classes, DeltaBase))), len(g.ans.Files)
+		}
+	}
+	e.tellBaseMerge(ctx, repo, pr, from, pr.HeadSHA, g, *dc)
+	return steering
 }
 
 // linkedSteering names, by its link's label, a file of the push (files: a

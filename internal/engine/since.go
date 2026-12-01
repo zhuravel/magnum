@@ -39,7 +39,10 @@ func (e *Engine) sinceBase(pr store.PR) (source, base string) {
 // cannot compare is stored with Error, so it is not retried): the shared
 // measure (measureRange), so a range that merged the base branch in or was
 // rebased counts only the PR's own commits, files and lines (two more
-// calls, or none after the gate's), and the raw comparison's files and
+// calls, or none after the gate's): its files and lines are what the head
+// changes beyond git's merge of the reviewed commit with the base commit
+// it is built on when git answers (withGit: the gate's answer, kept), else
+// the PR's own diff's change; and the raw comparison's files and
 // lines when the PR's own diff cannot be compared in full, its commits
 // still the PR's own when both sides were read (rangeMeasure.commits). A PR
 // nothing reviewed yet takes its whole size from the Details fetched in
@@ -95,7 +98,14 @@ func (e *Engine) refreshSinceReview(ctx context.Context, gh GitHub, repo store.R
 			e.changed("compare:"+repo.FullName(), "")
 			cs := m.push.Stats
 			next.Commits, next.Files, next.Additions, next.Deletions = m.commits(), cs.Files, cs.Additions, cs.Deletions
+			if branch != "" {
+				e.withGit(ctx, repo, &m, base, pr.HeadSHA) // base_merge_git.go: the gate's check of this pair serves it
+			}
 			switch {
+			case m.git != nil && m.git.answered:
+				next.Files = len(m.git.ans.Files)
+				next.Additions, next.Deletions = m.git.lineCounts()
+				next.BaseMerged, next.BaseRef = true, branch
 			case m.ownOK:
 				next.Files, next.Additions, next.Deletions = len(m.own.changed), m.own.additions, m.own.deletions
 				next.BaseMerged, next.BaseRef = true, branch

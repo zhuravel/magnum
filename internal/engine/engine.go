@@ -515,6 +515,15 @@ type Deps struct {
 	// FromApp makes one when a watched repository has [[factory.repo.staging]]
 	// entries. nil = none: nothing of staging runs.
 	Staging Staging
+	// Merges checks a base merge with git's own merge in the repository's
+	// mirror (base_merge_git.go): the staging client, or, with [staging]
+	// mirror_dir set and no staging env, one of its own, which FromApp
+	// makes for the daemon. nil = none: the PR's own diff decides every
+	// base merge, as before.
+	Merges BaseMerges
+	// mergesOwned: FromApp made Merges for the checks alone, so the stop
+	// closes it (closeMerges).
+	mergesOwned bool
 
 	// agentHooks is the router of the agents' hook events the engine
 	// serves (hooks.go), which FromApp makes before the pane agents'
@@ -700,6 +709,9 @@ type Engine struct {
 	logged map[string]time.Time
 	// compares are this tick's GitHub comparisons (compare.go).
 	compares compareMemo
+	// merges are git's answers to base merges, and a tick's failures and
+	// time (base_merge_git.go).
+	merges gitMerges
 	// links is this tick's read of the factory's stack links
 	// (codex_links.go).
 	stackLinks stackLinkCache
@@ -1020,6 +1032,7 @@ func New(d Deps) *Engine {
 		logged:            map[string]time.Time{},
 		cleanupTried:      map[int64]time.Time{},
 		deltaLooked:       map[int64]string{},
+		merges:            gitMerges{timeout: gitMergeTimeout, budget: gitMergeBudget},
 		curateTried:       map[int64]time.Time{},
 		criticTried:       map[int64]time.Time{},
 		netRuns:           map[string]netRun{},
@@ -1161,6 +1174,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		d.Staging = s
 		d.stagingResolver = bound.resolver // staging_resolve.go
 	}
+	d.Merges, d.mergesOwned = mergesFromApp(a, d.Staging) // base_merge_git.go
 	if a.Runner != nil && a.Config != nil {
 		// The session revealed is the panes': it shows the PR's agents.
 		terminal, herdrBin, session := a.Config.Terminal, os.Getenv("HERDR_BIN_PATH"), a.PaneSession.Name
@@ -1461,6 +1475,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	defer func() { e.tickEnded = e.now().Round(0) }()
 	var errs []error
 	e.compares.reset()   // a comparison serves the tick that made it
+	e.merges.reset()     // base_merge_git.go: a failed check of git is asked again, and the tick's time is new
 	e.stackLinks.reset() // codex_links.go: and so does a read of the factory's links
 	e.setKV(ctx, store.KVDaemonLastTick, store.FormatTime(now))
 	e.heartbeat()

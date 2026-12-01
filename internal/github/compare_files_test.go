@@ -251,6 +251,21 @@ func TestComparePushReadsStatusAndPatches(t *testing.T) {
 	}
 }
 
+// A push comparison names the commit it starts from (merge_base_commit):
+// of a PR's base branch and its head, the base commit the head is built
+// on, which the engine's check of a base merge asks git to merge.
+func TestComparePushReadsTheMergeBase(t *testing.T) {
+	c, _ := compareFilesClient(`{"status":"ahead","total_commits":1,"merge_base_commit":{"sha":"b2b2b2"},"commits":[{"sha":"c1","parents":[{"sha":"b2b2b2"}]}],"files":[]}`)
+	got, err := c.ComparePush(context.Background(), "talkable", "talkable", cmpBase, cmpHead)
+	if err != nil || got.MergeBase != "b2b2b2" {
+		t.Fatalf("merge base %q (%v), want b2b2b2", got.MergeBase, err)
+	}
+	c, _ = compareFilesClient(`{"status":"ahead","total_commits":0,"commits":[],"files":[]}`)
+	if got, err := c.ComparePush(context.Background(), "talkable", "talkable", cmpBase, cmpHead); err != nil || got.MergeBase != "" {
+		t.Fatalf("merge base %q (%v), want none", got.MergeBase, err)
+	}
+}
+
 // A push comparison carries what Compare reads of the same range, so one
 // call answers both (the engine's comparisons of a tick).
 func TestComparePushCarriesTheCompareStats(t *testing.T) {

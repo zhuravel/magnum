@@ -77,7 +77,8 @@ func (e *Engine) deltaCheckDue(ctx context.Context, w config.Watch, pr store.PR,
 // confirmDeltaCheck measures, for a round dispatched as a delta check, the
 // commits it reviews: the reviewed commit to target, the commit the
 // checkout found (measureRange as the watch's poll identity, this tick's
-// comparison when the gate made one). nil, with an event, when they no
+// comparison when the gate made one, and after a base merge git's answer
+// as the gate had it: withGit). nil, with an event, when they no
 // longer make a delta check (the checkout found a newer head that grew past
 // it) or cannot be measured: the round then runs in full.
 func (e *Engine) confirmDeltaCheck(ctx context.Context, job *roundJob, target string) *pipeline.DeltaCheck {
@@ -100,6 +101,7 @@ func (e *Engine) confirmDeltaCheck(ctx context.Context, job *roundJob, target st
 	if err != nil {
 		return drop("the commits since the review could not be measured: " + oneLine(err.Error(), triageWhyRunes))
 	}
+	e.withGit(ctx, job.repo, &m, reviewed, target) // base_merge_git.go: a base merge as the gate measured it
 	size := m.size()
 	f := eligibility.PRFacts{ReviewedSHA: reviewed, DeltaReadable: size.Readable(), DeltaLines: size.Lines, DeltaAddedFiles: size.AddedFiles}
 	if !eligibility.DeltaCheck(e.cfg.ThrottleFor(&job.watch), f) {
@@ -146,6 +148,7 @@ func (e *Engine) roundDelta(ctx context.Context, job *roundJob, rs *roundSetup) 
 		e.log.Info("round delta: compare failed; the round's start records no delta size", "pr", job.pr.ID, "err", err)
 		return roundDeltaSize{}, false
 	}
+	e.withGit(ctx, job.repo, &m, reviewed, rs.target)
 	size := m.size()
 	return roundDeltaSize{Lines: size.Lines, Files: len(m.files()), Partial: !size.Readable()}, true
 }

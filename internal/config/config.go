@@ -267,9 +267,12 @@ func (d Daemon) CooldownUntil(at *time.Time) time.Time {
 // TrivialDeltaClasses are the values of skip_trivial_deltas: a push that
 // only changes comment lines, only whitespace (blank lines, re-indented
 // code where indentation carries no meaning), only documentation files, or
-// only merges the base branch (or rebases onto it) and leaves the PR's own
-// diff against its base as it was (base), or consists of commits that change
-// no file, an empty commit to re-run CI (empty).
+// only merges the base branch (or rebases onto it) and adds nothing beyond
+// git's merge of the reviewed commit with the base commit its head is built
+// on (base; when git cannot answer, the PR's own diff against its base left
+// as it was), or consists of commits that change no file, an empty commit
+// to re-run CI (empty). A base merge that also changes only comments,
+// whitespace or docs beyond git's merge is trivial with base and those.
 var TrivialDeltaClasses = []string{"comments", "whitespace", "docs", "base", "empty"}
 
 // Usage is the [usage] section: subscription budgets the scheduler watches.

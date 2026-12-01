@@ -842,17 +842,38 @@ comment line that holds its language's interpolation counts as code, because in 
 `run:` block it runs: `#{` in Ruby and ERB, `{` in Python, `${` in JavaScript, TypeScript, Kotlin, shell and
 Terraform, `{{` in YAML.
 
-A push that merges the base branch into the PR (or rebases it onto the base) is judged by the PR's own
-diff, not by the commits it brings: when the comparison of the reviewed commit with the new head shows a
-merge commit or a divergence, Magnum compares the PR's diff against its base before and after the push
-(two more GitHub calls, `<base>...<reviewed>` and `<base>...<head>`), file by file, by the sequence of
-added and removed lines (context lines and hunk positions, which master's changes move, do not count).
-When no file's own change differs, the push is the kind `base` ("base merge only"): the review stands
-and `pr.trivial_delta` says, e.g., "the push to 2017f29 only merges master (13 commits, the PR's own
-changes unchanged)". A file without a complete patch, or a diff over GitHub's 300-file cap, makes the
-comparison incomplete, and the push is measured as any other. A daemon that starts on this rule checks
-the PRs already waiting for a re-review once more, on its first poll, and settles those a base merge
-queued.
+A push that merges the base branch into the PR (or rebases it onto the base) is judged by what it adds
+beyond git's own merge, not by the commits it brings: when the comparison of the reviewed commit with the
+new head shows a merge commit or a divergence, Magnum asks git, in the repository's mirror under
+`[staging] mirror_dir` (the staging status's treeless bare mirror; for a watched repository without staging
+environments too), for `git merge-tree --write-tree` of the reviewed commit and the base commit the new head
+is built on (the merge base GitHub names for `<base>...<head>`; git finds the merge base of the two), after
+fetching whichever of the three commits the mirror lacks by its id. Then:
+
+- the merge is clean and is the head's tree: the push added nothing, the kind `base` ("base merge only"):
+  the review stands and `pr.trivial_delta` says, e.g., "the push to 2017f29 only merges master (13 commits,
+  the PR's own changes unchanged)";
+- the merge is clean and another tree: the head against it is the push's own change, a real patch, measured
+  and classed as a plain push is (comments, whitespace and docs; a file that steers the review agents, or
+  one a link of them leads to, never trivial): when the watch skips `base` and every kind it needs, the
+  review stands ("merges master and changes comments only beyond that (3 commits, 1 file)"), else it is a
+  delta of that size;
+- the merge conflicts: the author's resolution is code no review has seen, never `base` and never trivial,
+  a delta of the head against git's merge with its conflict markers, at least one line per conflicted file.
+
+`pr.base_merge` says which rule decided. Git's answer is exact where the PR's own diff before and after the
+push cannot tell where the PR's lines sit in a file (a run of them that git's diff places elsewhere once the
+base changed next to it, a block moved between two places with the same neighbours). The first check of a
+repository with no mirror yet starts its clone in the background and never waits for it. When git cannot
+answer (no `mirror_dir`, its volume not mounted, the mirror being cloned or its lock busy for 20 seconds, a
+commit the remote lacks such as the reviewed commit after a force push, a git that fails, a check over a
+minute, or the two minutes a tick may spend on such checks spent), the PR's own diff decides as before, and
+the event says why: Magnum compares the PR's diff against its base before and after the push (two more
+GitHub calls, `<base>...<reviewed>` and `<base>...<head>`), file by file, by the sequence of added and removed
+lines (context lines and hunk positions, which master's changes move, do not count); when no file's own
+change differs, the push is the kind `base`; a file without a complete patch, or a diff over GitHub's
+300-file cap, makes that comparison incomplete, and the push is measured as any other. A small delta is
+measured again when its re-review is dispatched, so git can still settle it then.
 
 A push of commits that change no file (an empty commit to re-run CI) is the kind `empty`: when GitHub
 compares the reviewed commit with the new head as ahead of it, with at least one commit and no changed
@@ -863,7 +884,8 @@ re-reviews such a push.
 
 Any other push is measured by the same GitHub call: the changed lines that are code (not comments,
 blank lines, whitespace moves or documentation) since the reviewed commit; after a base merge or a
-rebase, only the lines that changed in the PR's own diff. An automatic re-review runs after the quiet
+rebase, only what the head changes beyond git's merge (the lines that changed in the PR's own diff when git
+cannot answer). An automatic re-review runs after the quiet
 period once that delta reaches `[daemon] rereview_min_lines` (default 30) or adds a file; a smaller
 delta waits for further pushes, at most `rereview_max_wait` (default `"2h"`) after its first push.
 `rereview_min_lines = 0` turns the threshold off, and a `[[watch]]` can override both. A force push back to
@@ -1057,7 +1079,8 @@ factory reads itself; a factory registry that cannot be read leaves the PR's che
 (`poll.factory_ci_error`).
 
 The rest of the re-review sees a base merge the same way: triage reads the PR's own diff of the files whose
-own change differs, the simplify reviewer's rerun measures that change, and the reviewers' and the judge's
+own change differs, the simplify reviewer's rerun measures that change, a delta check of a base merge names
+the files the head changes beyond git's merge (as its threshold measured them), and the reviewers' and the judge's
 prompts say the push merged the base branch, so they compare the PR's diff before and after it instead of
 reading the base branch's commits as the PR's.
 

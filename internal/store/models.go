@@ -433,7 +433,9 @@ type SinceReview struct {
 	ComputedAt time.Time `json:"computed_at"`
 	// BaseMerged: Base...Head merged the base branch BaseRef in (or was
 	// rebased onto it), and the counts are the PR's own: its own commits,
-	// the files whose own change differs and their own-change lines. Raw:
+	// and the files and lines Head changes beyond git's merge of Base with
+	// the base commit Head is built on (when git answered; else the files
+	// whose own change differs and their own-change lines). Raw:
 	// it did, but the PR's own diff could not be compared in full, so the
 	// files and lines are Base...Head's, the base branch's changes
 	// included; the commits are still the PR's own when both sides of its
@@ -449,8 +451,10 @@ type SinceReview struct {
 // SinceReviewVersion is the SinceReview.Version of a size measured with a
 // merge of the base branch told apart (BaseMerged, Raw; 1), with a file
 // GitHub lists without a patch or a line (an empty or binary file) compared
-// by its blob and a raw size's commits the PR's own (2).
-const SinceReviewVersion = 2
+// by its blob and a raw size's commits the PR's own (2), and with a base
+// merge's files and lines what the head changes beyond git's merge of the
+// reviewed commit with the base commit it is built on, when git answers (3).
+const SinceReviewVersion = 3
 
 // Slot is a checkout magnum reviews in (pool slot, per-PR worktree, or an
 // observed external repoN checkout).

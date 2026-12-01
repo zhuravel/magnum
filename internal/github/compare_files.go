@@ -61,6 +61,11 @@ type PushComparison struct {
 	// listed fewer of them than Commits (more than ComparePushCommits), so
 	// a merge cannot be ruled out.
 	Merge bool
+	// MergeBase is merge_base_commit: the commit the comparison starts
+	// from, the merge base of base and head ("" when GitHub names none).
+	// Of a PR's base branch and a head, it is the base branch's commit the
+	// head is built on.
+	MergeBase string
 	// SHAs are the commits GitHub listed, oldest first: all Commits of them
 	// unless there are more than ComparePushCommits.
 	SHAs  []string
@@ -94,9 +99,12 @@ func (c *Client) compareFiles(ctx context.Context, owner, repo, base, head strin
 		}
 	}
 	var r struct {
-		Status       string `json:"status"`
-		TotalCommits int    `json:"total_commits"`
-		Commits      []struct {
+		Status          string `json:"status"`
+		TotalCommits    int    `json:"total_commits"`
+		MergeBaseCommit struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+		Commits []struct {
 			SHA     string `json:"sha"`
 			Parents []struct {
 				SHA string `json:"sha"`
@@ -118,7 +126,7 @@ func (c *Client) compareFiles(ctx context.Context, owner, repo, base, head strin
 		return PushComparison{}, err
 	}
 	cut := len(r.Files) >= CompareFileLimit
-	out := PushComparison{Status: r.Status, Commits: r.TotalCommits, Files: make([]FileDelta, 0, len(r.Files)),
+	out := PushComparison{Status: r.Status, Commits: r.TotalCommits, MergeBase: r.MergeBaseCommit.SHA, Files: make([]FileDelta, 0, len(r.Files)),
 		Stats: CompareStats{Commits: r.TotalCommits, Files: len(r.Files)}}
 	if cut {
 		out.Stats.Files = -1

@@ -400,6 +400,7 @@ func (e *Engine) noteStagingRefresh(ctx context.Context, repo string, err error)
 // flocks are let go. No Refresh starts after it.
 func (e *Engine) stopStaging(wait time.Duration) {
 	e.stagingStop()
+	defer e.closeMerges()
 	if e.d.Staging == nil {
 		return
 	}
@@ -423,6 +424,43 @@ func stagingFromApp(a *app.App, b *stagingBound) Staging {
 		return nil
 	}
 	return staging.New(stagingDepsOf(a, b))
+}
+
+// mergesFromApp is the review daemon's check of base merges in the
+// repositories' mirrors (Deps.Merges, base_merge_git.go) when [staging]
+// mirror_dir is set: the staging client s when there is one, else a client
+// of its own on the same mirrors, its git (stagingRunner) and its fetch's
+// env (each repository's poll identity's), which serves only MergeCheck.
+// nil without mirror_dir, for a dry run (git's merge writes objects into
+// the mirror) and for a tagged App (a replay, the factory's local review).
+// owned: the client is its own, which the daemon's stop closes.
+func mergesFromApp(a *app.App, s Staging) (m BaseMerges, owned bool) {
+	cfg := a.Config
+	if cfg == nil || cfg.Staging.MirrorDir == "" || a.DryRun || a.AgentTag != "" || a.Runner == nil {
+		return nil, false
+	}
+	if s != nil {
+		if m, ok := s.(BaseMerges); ok {
+			return m, false
+		}
+	}
+	ids := &stagingIDs{a: a, warned: map[string]string{}}
+	return staging.New(staging.Deps{
+		Git:        staging.NewGit(stagingRunner{a.Runner}),
+		Mirror:     staging.MirrorDir(cfg.Staging.MirrorDir),
+		MirrorRoot: staging.MirrorRoot(cfg.Staging.MirrorDir),
+		GitEnv:     ids.gitEnv,
+		Log:        a.Logger,
+	}), true
+}
+
+// closeMerges closes the client of base merges' checks when FromApp made
+// it for them alone (Deps.mergesOwned): its background clones end. The
+// staging client's own close (stopStaging) covers the one they share.
+func (e *Engine) closeMerges() {
+	if c, ok := e.d.Merges.(interface{ Close() }); ok && e.d.mergesOwned {
+		c.Close()
+	}
 }
 
 // stagingRunner runs the mirrors' git in the C locale, since
