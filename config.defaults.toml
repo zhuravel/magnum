@@ -1525,7 +1525,11 @@ stages = [
 # ready = ["bin/rails runner 'ActiveRecord::Base.connection'"]  # round (`zsh -lc`, the slot's env), then
 # ready_timeout = "5m"                    # the probes (exit 0 = ready), all within ready_timeout, then a
 #                                         # check that the shell runs the pinned Ruby; failures go to the
-#                                         # judge, they never stop the round
+#                                         # judge, they never stop the round. The staging resolver's agent
+#                                         # runs the prepare commands too, in the merge it resolves, to load
+#                                         # the merge's schema into the slot's test database before its specs
+#                                         # (unset: it loads nothing), so keep them to the test database and
+#                                         # never migrate
 #
 #   [pool.env]
 #   WT_BRANCH = "{slot}"                  # the name your app derives its databases from

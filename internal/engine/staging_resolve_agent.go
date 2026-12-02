@@ -19,8 +19,12 @@ package engine
 // operator, with their HOME): "never push" rests on the prompt and these
 // blocks. Its
 // prompt (prompts/staging-resolve.md) names the conflicted paths, the
-// db-lock line its specs run through, the result file and, on a second
-// try, why the first one failed; it carries shas and paths, never PR text.
+// db-lock line its specs run through, the lines that load the merge's schema
+// into the slot's test database before them (the repository's prepare
+// commands: resolveLoads; none configured, it loads nothing and gives up on
+// specs the slot's schema fails, as before), the result file and, on a
+// second try, why the first one failed; it carries shas and paths, never PR
+// text.
 // The result file is data, read strictly (readResolveResult): whether the
 // agent resolved the conflicts or gave up, why, the specs it ran and how
 // they ended. A missing or invalid one gets one nudge.
@@ -41,6 +45,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -177,20 +182,50 @@ type resolveData struct {
 	Checkout      string   // the slot
 	Conflicts     []string // the conflicted paths
 	DBLockCommand string   // the line every command that touches the databases runs through
-	ResultFile    string   // where the agent writes its result
-	Try           int      // 1 or 2
-	LastWhy       string   // on try 2: why try 1 failed
+	// SchemaLoad are the lines that load the merge's schema into the
+	// checkout's test database, in order (resolveLoadLines); none when the
+	// repository configures no prepare command, and the agent loads none.
+	SchemaLoad []string
+	ResultFile string // where the agent writes its result
+	Try        int    // 1 or 2
+	LastWhy    string // on try 2: why try 1 failed
 }
 
-// resolvePrompt renders the job's prompt.
+// resolvePrompt renders the job's prompt: with the load lines of the
+// repository's prepare commands when the job offers them (SchemaLoad).
 func (e *Engine) resolvePrompt(job resolveJob, slotPath, result, lastWhy string) (string, error) {
 	p, err := e.cfg.ResolvePrompt(StagingResolvePrompt)
 	if err != nil {
 		return "", fmt.Errorf("the staging resolver's prompt cannot be read: %w", err)
 	}
+	lock := agents.DBLockLine(e.d.Layout.Binary(), slotPath, "staging-resolve")
+	var loads []string
+	if job.SchemaLoad {
+		loads = resolveLoadLines(lock, e.resolveLoads(job.Repo))
+	}
 	return agents.RenderPrompt(p, resolveData{Ref: job.label(), Target: job.Target, TargetTip: job.TargetTip, Head: job.Head,
-		Checkout: slotPath, Conflicts: job.Conflicts, DBLockCommand: agents.DBLockLine(e.d.Layout.Binary(), slotPath, "staging-resolve"),
-		ResultFile: result, Try: job.Try, LastWhy: lastWhy})
+		Checkout: slotPath, Conflicts: job.Conflicts, DBLockCommand: lock, SchemaLoad: loads, ResultFile: result, Try: job.Try, LastWhy: lastWhy})
+}
+
+// resolveLoads are the commands that load the merge's schema into a job's
+// slot: the repository's readiness prepare commands (config.ReadinessFor:
+// its [[repo]] block's, else its [[pool]]'s), which every round runs in its
+// slot before the reviewers so that its checks work, as they load the
+// checkout's schema into its own test database; the slot's next round runs
+// them again from its own checkout. Never the pool's reset_db, which loads
+// and seeds the development database too.
+func (e *Engine) resolveLoads(repo string) []string { return e.cfg.ReadinessFor(repo).Prepare }
+
+// resolveLoadLines are the lines the agent runs commands with: each through
+// the db-lock line lock, in the shell a round's readiness runs it in
+// (pipeline.ReadinessShell -lc), single-quoted whole, so a command that sets
+// a variable first runs as the round runs it.
+func resolveLoadLines(lock string, commands []string) []string {
+	out := make([]string, 0, len(commands))
+	for _, c := range commands {
+		out = append(out, lock+" "+pipeline.ReadinessShell+" -lc '"+strings.ReplaceAll(c, "'", `'\''`)+"'")
+	}
+	return out
 }
 
 // resolveNudge is the one reminder after a turn without a valid result:

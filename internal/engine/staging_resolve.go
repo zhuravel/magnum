@@ -150,6 +150,11 @@ type resolveJob struct {
 	Run           string   `json:"run,omitempty"`
 	Merge         string   `json:"merge,omitempty"`
 	Kept          bool     `json:"kept,omitempty"`
+	// SchemaLoad: the agent is offered the repository's prepare commands to
+	// load the merge's schema into the slot's test database (resolveLoads),
+	// so the slot's recorded schema was forgotten before it started
+	// (forgetSchema).
+	SchemaLoad bool `json:"schema_load,omitempty"`
 	// Cancel: the deploy cancelled it while it ran; the worker ends it.
 	Cancel bool `json:"cancel,omitempty"`
 	// Started is the Start, Began when it took its slot (resolveRunFor

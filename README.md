@@ -1975,7 +1975,10 @@ names a check for it. Default: none.
 `ready` (probes, exit 0 = ready) on a `[[pool]]` or `[[repo]]` run in the checkout before the
 reviewers, as `zsh -lc` with the slot's env and within `ready_timeout` (5m) together, followed by a
 check that the login shell runs the Ruby the checkout pins; a failure never stops the round, it tells
-the judge what will not work. A pool's `post_checkout` commands (such as
+the judge what will not work. The staging resolver's agent runs the `prepare` commands too, in the merge it
+resolves, to load the merge's schema into the slot's test database before its specs ([the
+resolver](#staging-deploys)), so keep them to the checkout's test database: never a migration. A pool's
+`post_checkout` commands (such as
 `["bundle check >/dev/null || bundle install --jobs 4", "yarn install --frozen-lockfile"]`) run in the
 slot through `mise exec` after a checkout or a release, within 30 minutes, when the checkout's lockfiles
 or the commands themselves differ from those of their last run in that slot: Gemfile.lock,
@@ -7992,7 +7995,20 @@ and no merge keeps both sides. Otherwise the fix role's agent (its kind, model a
 the deploy (`learn talkable#12204 void claude-fix`, and the agent's title ends ` - staging`), which the job's why
 names while it works (the card and `magnum staging` show it under the deploy, `resolver try 1: ...`): it
 keeps both sides' intent, edits only the conflicted paths, runs their specs through the db-lock line and gives
-up, with the reason, when the two sides contradict each other or the specs cannot run or stay red. Its pane's
+up, with the reason, when the two sides contradict each other or the specs cannot run or stay red. The merge
+brings the staging branch's schema (the migrations other PRs deployed there), which the slot's test database
+lacks, so before its specs the agent loads the merge's schema into the slot's own test database with the
+repository's `prepare` commands (its `[[repo]]` block's, else its `[[pool]]`'s, as a round's readiness takes
+them), each through the db-lock line as `zsh -lc '<command>'`, once the conflicts are resolved (a conflicted
+schema file among them) and again after a later change to a schema file. It never migrates and never loads the
+development database: the pool's `reset_db` is not offered, since it loads and seeds that one too. Before the
+agent starts, the slot's recorded schema is forgotten and `dirty_schema` set (a `slot.schema_forgotten` event),
+however the job ends, so the slot's next round reloads its databases with `reset_db` (a pool with
+`schema_paths`, `reset_db` and `reset_db_on_schema_change` on) and runs `prepare` from its own checkout, a release
+that reloads loads the base schema, and no review round runs against the staging branch's schema. A repository
+with no `prepare` command keeps the resolver as it was: nothing is loaded, the agent gives up on specs the slot's
+schema fails, and the deploy's why adds `(nothing loaded the merge's schema: <repo> configures no prepare
+command)`. Its pane's
 environment carries no GitHub token and no gh login of yours, and leaves git no way to push: no credential
 helper, git's ssh command `/usr/bin/false` and every GitHub push URL a path that does not exist; magnum's commands
 that act for you refuse to run there (`MAGNUM_STAGING_RESOLVE` is set). The agent still runs as you, with your

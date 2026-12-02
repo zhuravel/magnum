@@ -28,7 +28,11 @@ package engine
 // sides renamed apart: git leaves no marker there for the daemon's checks
 // to find), and `git merge --no-commit --no-ff <head>` leaves the same
 // conflicts in the work tree. The untracked files the slot holds before the
-// merge are noted, so the job's own are told apart.
+// merge are noted, so the job's own are told apart. When the repository
+// configures prepare commands, which the agent runs to load the merge's
+// schema into the slot's test database, the slot's recorded schema is
+// forgotten and dirty_schema set before the agent starts (forgetSchema), so
+// the slot's next round reloads its databases.
 //
 // The commit: the daemon's, never the agent's. The tree is merge-tree's
 // with each conflicted path as the agent left it in the work tree
@@ -431,8 +435,51 @@ func (w *resolveWork) prepare(ctx context.Context) error {
 	case !slices.Equal(conflicts, want):
 		return resolveFail("the checkout's merge conflicts in %s, merge-tree's in %s", listedPaths(conflicts), listedPaths(want))
 	}
+	if len(e.resolveLoads(job.Repo)) > 0 {
+		if err := w.forgetSchema(ctx, slot); err != nil {
+			return err
+		}
+		job.SchemaLoad = true
+	}
 	job.MergeTree, job.Conflicts, job.Phase = tree, want, resolvePhaseAgent
 	return w.say(ctx, fmt.Sprintf("the merge conflicts in %s in slot %s; its agent starts", textx.Count(len(want), "path", "paths"), slot.Name))
+}
+
+// forgetSchema readies slot for its agent's load of the merge's schema
+// (resolveData.SchemaLoad), before the agent can load anything, as a schema
+// change of the slot's own checkout does: its recorded schema goes
+// (Slots.ForgetSchema), so its next round reloads its databases (the pool's
+// reset_db, in a pool that reloads on a schema change: slots.LazySchema),
+// and dirty_schema is set, so a release that loads the base schema (any
+// other pool with reset_db) loads it. Each round runs the prepare commands
+// again from its own checkout too. The record stays forgotten however the
+// job ends: its agent may load the schema and give up, or stop half-way. A
+// slot.schema_forgotten event says why.
+func (w *resolveWork) forgetSchema(ctx context.Context, slot store.Slot) error {
+	e, job := w.e, w.job
+	if err := e.d.Slots.ForgetSchema(ctx, slot); err != nil {
+		return err
+	}
+	if err := e.st.UpdateSlotFields(ctx, slot.ID, func(u *store.SlotUpdate) { u.Set("dirty_schema", true) }); err != nil {
+		return err
+	}
+	e.event(ctx, "info", "slot:"+slot.Name, "slot.schema_forgotten",
+		fmt.Sprintf("the staging resolver's agent may load the schema of %s merged into %s into the slot's test database: its schema is unknown "+
+			"until its next round loads its own", job.label(), job.Target), map[string]any{"job": job.ID, "pr": job.label(), "target": job.Target})
+	return nil
+}
+
+// gaveUp is the failure of a job whose agent gave up (res): its why, and,
+// when the job offered no load of the merge's schema and the specs did not
+// pass, that nothing loaded it since the repository configures no prepare
+// command, the agent's why cut so that this fits the job's Why.
+func (w *resolveWork) gaveUp(res resolveResultFile) error {
+	const lead = "the agent gave up: "
+	if w.job.SchemaLoad || res.SpecsResult == resolveSpecsPassed {
+		return resolveFail("%s%s", lead, res.Why)
+	}
+	note := fmt.Sprintf(" (nothing loaded the merge's schema: %s configures no prepare command)", w.job.Repo)
+	return resolveFail("%s%s%s", lead, oneLine(res.Why, max(300-len(lead)-len(note), 40)), note)
 }
 
 // refuseConflicts fails the job on a conflict whose rules say give up,
@@ -471,7 +518,7 @@ func (w *resolveWork) bot(ctx context.Context) (gitx.Signature, error) {
 func (w *resolveWork) commit(ctx context.Context, res resolveResultFile) error {
 	job, e := w.job, w.e
 	if res.Outcome != resolveOutcomeResolved {
-		return resolveFail("the agent gave up: %s", res.Why)
+		return w.gaveUp(res)
 	}
 	job.Phase = resolvePhaseCommit
 	if err := w.say(ctx, "makes and checks the merge"); err != nil {

@@ -8176,6 +8176,9 @@ type Pool struct {
 	// failure never stops the round: the judge's prompt lists it, so the
 	// judge does not spend its time finding out what cannot run. A [[repo]]
 	// block's keys of the same names replace these. See Config.ReadinessFor.
+	// The staging resolver's agent runs the prepare commands too, in the
+	// merge it resolves, to load the merge's schema into the slot's test
+	// database before its specs; none, it loads nothing.
 	Prepare      []string `toml:"prepare"`
 	Ready        []string `toml:"ready"`
 	ReadyTimeout Duration `toml:"ready_timeout"`
