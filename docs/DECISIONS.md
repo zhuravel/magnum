@@ -38139,6 +38139,81 @@ skill versions); people add theirs to the sections before it, at the end of the 
     removed, and the decision's mark ignored on the screen. The redaction removed, and the trailing count ignored. The
     holds ignored, the promise kept with no daemon, and the holds not read by the CLI. No migration, no new key.
 
+- **The staging resolver loads the merge's schema into the slot's databases with the repository's prepare commands,
+  else its pool's reset_db, and the slot's next round or fix job reloads them** (2026-12-02).
+  - The failure: a staging deploy whose merge conflicted gave up on every env whose schema differs from the slot's.
+    The merge brings the staging branch's schema (other PRs' migrations deployed there), the slot's databases held the
+    schema they last loaded, every spec that touched a staging-only column failed, and the prompt forbade loading a
+    schema. The deploy failed with it.
+  - Where the load happens: the agent loads (a), not the engine between the resolution and the specs (b). The agent
+    resolves (a conflicted schema file included), runs the specs and may resolve again after a red one; a load by the
+    engine would need a turn of its own after each resolution. The prompt names the lines, and the agent runs them,
+    all of them and in order, once the conflicts are resolved, before any spec, and again after any later change to a
+    schema file. A command that fails is a reason to give up, never to work around: the agent's why names the command
+    and its exit status.
+  - Which commands: the repository's readiness `prepare` when it has one (Config.ReadinessFor: its `[[repo]]` block's,
+    else its `[[pool]]`'s, as a round takes them), each rendered by magnum as `<db-lock line> zsh -lc '<command>'`
+    (pipeline.ReadinessShell, as a round runs it, the command single-quoted whole so one that sets a variable first
+    runs too). Else the pool's `reset_db`, all of it, in order, each through the db-lock line as the release and a
+    round run it, `mise -C <slot> exec -- env <the slot's env> /bin/sh -c '<command>'` (slots.MiseExecArgs, quoted as
+    execx.Cmd shows a command): in a login shell mise's shims would put the checkout's local mise file's env over the
+    slot's, which broke the seed once. `prepare` alone did not cover the live repository: its pool and its
+    `[[repo]]` block set none, only another repository's block does (a setup script that prepares both databases), so
+    the resolver loaded nothing there and gave up as before. Adding `prepare` to its pool was no option, since it runs
+    before every review round. Its pool's `reset_db` loads the development schema, the test schema and the seed: it
+    loads and seeds the development database too, which is safe because the job forgets the slot's schema whenever
+    the load is offered (below), so the slot's next user reloads it. The `reset_db` fallback is offered only in a pool
+    whose rounds reload a slot's databases on a schema change (slots.LazySchema: `schema_paths`, `reset_db`,
+    `reset_db_on_schema_change` on): a pool that reloads at its release only would leave the PR's next rounds on the
+    staging branch's schema. Not a new key. No Rails command is in Go or in the prompt: it says only that the commands
+    are what magnum's configuration gives the checkout. It still forbids migrating, loading a database outside the
+    checkout, and installing gems or packages.
+  - The slot: when the load is offered, the job forgets the slot's recorded schema (Slots.ForgetSchema) and sets
+    `dirty_schema` before its agent starts (right after the merge is in place), says so with a `slot.schema_forgotten`
+    event, and records it (resolveJob.SchemaLoad; the prompt offers the load only then). However the job ends
+    (resolved, given up, cut, restarted), the next round of a pool that reloads on a schema change reloads its
+    databases with `reset_db` ("the schema its databases carry is unknown"), `magnum open` does (EnsureSchema), a pool
+    that reloads at its release loads the base schema there (`dirty_schema`), and each round's `prepare` loads its own
+    checkout's schema again. Forgotten whenever the load is offered, not when the agent says it loaded: the agent's
+    word is data, and one reload after a conflicted deploy is cheap beside a round on the staging schema.
+  - A fix job: the fixer runs no readiness step, so a fix job in the PR's own slot after a resolve and before any round
+    would run its specs on the staging branch's schema. Its new step `fix.schema` (fixSchema, after the guard and the
+    merge of the parent, before `fix.start`) reloads the slot's databases when their recorded schema is unknown or
+    `dirty_schema` is set, with the code `magnum open`'s claim uses (ensureSchema, taken out of claimForAt:
+    Slots.EnsureSchema, its `slot.schema_reset_failed` warning and its note). EnsureSchema reloads only in a pool that
+    reloads on a schema change and only when the databases carry another schema than the checkout's. A job that
+    claimed its slot loaded it at the claim and does not again; a failed load is no failure, as at the claim. The
+    `fix.start` event says what it did.
+  - A repository with no `prepare` command and no such `reset_db` keeps the resolver as it was: no load offered, the
+    old ban, the slot's record kept. A give-up whose specs did not pass says, after the agent's why, `(nothing loaded
+    the merge's schema: <repo> configures neither prepare nor reset_db)`, or, for a pool whose `reset_db` runs at its
+    release only, `(… configures no prepare, and its pool's reset_db runs at release only)`, the agent's why cut so
+    that the note fits the Why's 300 characters.
+  - Rows: TestTheResolversPromptLoadsTheMergesSchemaWithPrepareElseResetDB (the pool's prepare, a `[[repo]]` block's
+    with a quote in a command, the pool's `reset_db` with no prepare in order through `mise exec` with the slot's
+    env, no other list's command, the migrate ban, the order and the give-up words, no Rails word in the template, no
+    load for a job that forgot no schema), TestAResolveThatLoadsTheMergesSchemaMakesTheSlotsNextRoundReload (resolved
+    and gave up with prepare, resolved with `reset_db`: the schema unknown, `dirty_schema`, the event, the next round's
+    `reset_db`), TestAResolveWithoutLoadCommandsLoadsNoSchemaAndSaysWhy (no prepare and no `reset_db`, a `reset_db` at
+    release only; with a second try whose why is as long as a Why keeps),
+    TestAFixJobReloadsTheDatabasesThatAResolveLeftUnknown (after a resolve that loaded a schema the reload comes before
+    the fixer's prompt and the event says it; a recorded clean schema is not reloaded, a dirty one is, and an answer
+    that loaded nothing stays out of the event; a claimed slot loads once). Goldens: staging_resolve, staging_resolve_second_try, staging_resolve_load and the new
+    staging_resolve_load_reset.
+  - Mutants, each killed alone: no load lines; the pool's prepare over the `[[repo]]` block's; no db-lock line; the
+    quote not escaped; the command not quoted; the prompt's migrate ban dropped; no ForgetSchema (also with the check
+    of the record removed, by the next round's readiness alone); no `dirty_schema`; no event; the forget only on a
+    resolution; the load always offered; the forget without a load; the job's record not kept; the prompt ignoring it;
+    no note; the note with the load; the agent's why not cut for the note; the old ban dropped. Fix round 1: no
+    `reset_db` fallback; the fallback without the lazy pool's check; `reset_db` rendered as prepare's; no slot env; no
+    db-lock line on a `reset_db` line; only the first `reset_db` command; `reset_db` over prepare; the release-only
+    note; the give-up words; the order words; the forget only for prepare; the old note; the `fix.schema` step
+    removed; the reload in it removed; the reload on a clean schema; the reload on an unknown schema only; the claimed
+    slot loaded twice; the note kept out of `fix.start`; ensureSchema's failure note dropped, its notes all dropped,
+    its "loaded" filter dropped. fixSchema leaves the check of the pool and of the slot's kind to EnsureSchema: a copy
+    of it there survived its removal. One mutant survives: ensureSchema returning no error for a load that a
+    cancelled ctx cut, a branch claimForAt had before and no row covers. No migration, no new key, no new dependency.
+
 - **The review daemon deploys your own settled PRs to their stagings by itself, never a new migration** (2026-12-02,
   the operator's decisions of 2026-11-26 and 2026-12-02; amends "on your confirmed word, and only then" of the
   staging deploys). The operator decided on 2026-11-26 that magnum deploys a head by itself only when its merge adds

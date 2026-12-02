@@ -167,10 +167,13 @@ type fixJob struct {
 	// touched: the fixer may have changed the slot (its prompt was sent), so
 	// the settle and a stop put the slot back in order.
 	touched bool
-	// schema is what the job's claim did to the slot's databases ("loaded
-	// the schema of …", or why it could not; "" for none, and for a slot the
-	// PR had): fixClaim sets it, the fix.start event says it.
-	schema string
+	// schema is what the job did to the slot's databases ("loaded the schema
+	// of …", or why it could not; "" for none): fixClaim sets it for the slot
+	// it claims, the merge of the parent (parentSchema) and fixSchema for
+	// the PR's own, and the fix.start event says it. claimed: fixClaim
+	// claimed the slot, and loaded its schema then.
+	schema  string
+	claimed bool
 	// conflict is the PR's base whose tip conflicts with the head the fixer
 	// starts from (baseConflict), which the fixer merges first: prepareFix
 	// looks for a job on a review that found nothing, whose work it may be,
@@ -973,7 +976,8 @@ func sameWaitingLoop(cur, prev FixState) bool {
 }
 
 // runFix runs one fix cycle under its reservation: claim (a job whose PR
-// has no slot), guard, start and wait, then the settle (fix_settle.go).
+// has no slot), guard, the schema's reload (fixSchema), start and wait,
+// then the settle (fix_settle.go).
 // `magnum abort` cancels ctx and leaves its orders on the reservation: the
 // fixer is stopped and the loop ends quietly (stopFix). A daemon shutdown
 // cancels ctx with no order: the loop's row stays in phase fixing, which
@@ -1006,7 +1010,9 @@ func (e *Engine) runFix(ctx context.Context, job *fixJob) {
 		}
 	}
 	if err == nil && (job.mode != FixModeMerge || job.conflict.SHA != "") { // a merge the daemon made or refused needs no fixer
-		if err = steps.Step(ctx, e.st, subject, "fix.start", func(ctx context.Context) error { return e.fixStart(ctx, job) }); err != nil {
+		if err = steps.Step(ctx, e.st, subject, "fix.schema", func(ctx context.Context) error { return e.fixSchema(ctx, job) }); err != nil {
+			failed = "fix run failed: "
+		} else if err = steps.Step(ctx, e.st, subject, "fix.start", func(ctx context.Context) error { return e.fixStart(ctx, job) }); err != nil {
 			failed = "fix run failed: "
 		} else if err = steps.Step(ctx, e.st, subject, "fix.wait", func(ctx context.Context) error { return e.fixWait(ctx, job) }); err != nil {
 			failed = "fix run failed: "
@@ -1157,8 +1163,44 @@ func (e *Engine) fixClaim(ctx context.Context, job *fixJob) error {
 	if terr := e.st.TransitionSlot(fctx, slot.ID, []string{store.SlotClaimed}, store.SlotHeld, nil); terr != nil && !errors.Is(terr, store.ErrConflict) {
 		e.log.Warn("fix: hold the claimed slot", "subject", job.subject(), "slot", slot.Name, "err", terr)
 	}
-	job.schema = strings.TrimPrefix(note, "; ")
+	job.schema, job.claimed = strings.TrimPrefix(note, "; "), true
 	return err
+}
+
+// fixSchema reloads the databases of the job's pool slot, the PR's own,
+// before its fixer starts when the slot's recorded schema is unknown or
+// dirty, as `magnum open`'s claim does (ensureSchema): a staging resolve
+// that offered its agent the load of a merge's schema forgot it
+// (forgetSchema), so the databases may carry the staging branch's schema,
+// and a round's reload that failed leaves it unknown too; the fixer's specs
+// would run there. Slots.EnsureSchema reloads only in a pool that reloads a
+// slot's databases on a schema change (slots.LazySchema) and only when they
+// carry another schema than the checkout's, or one it does not know. A job
+// that claimed its slot loaded it at the claim (fixClaim). What it did joins
+// job.schema, which the fix.start event says; a load that fails is no
+// failure, as at the claim.
+func (e *Engine) fixSchema(ctx context.Context, job *fixJob) error {
+	pool := job.pool
+	if job.claimed || pool == nil || e.d.Slots == nil {
+		return nil
+	}
+	slot, err := e.st.SlotByID(ctx, job.slot.ID)
+	if err != nil {
+		return err
+	}
+	if slot.SchemaFP != nil && !slot.DirtySchema {
+		return nil
+	}
+	by := fixBy
+	if job.mode == FixModeMerge {
+		by = fixMergeBy
+	}
+	note, err := e.ensureSchema(ctx, slot, *pool, by)
+	if err != nil {
+		return err
+	}
+	job.schema = strings.Join(slices.DeleteFunc([]string{job.schema, note}, func(s string) bool { return s == "" }), "; ")
+	return nil
 }
 
 // fixGuard checks that the fixer may work in the job's slot: the slot is
@@ -1595,7 +1637,7 @@ func (e *Engine) fixStart(ctx context.Context, job *fixJob) error {
 	msg := fmt.Sprintf("%s %s (run %s, cycle %d of %d)", job.role.Name, job.fixes(), run.ID, job.state.Cycle, job.state.Cap)
 	data := map[string]any{"run": run.ID, "role": job.role.Name, "slot": job.slot.Name, "report": job.state.Report,
 		"cycle": job.state.Cycle, "cap": job.state.Cap, "by": job.state.By, "review_run": job.review.RunID, "head": job.head}
-	if job.schema != "" { // fixClaim: what the claim did to the slot's databases
+	if job.schema != "" { // fixClaim, parentSchema, fixSchema: what the job did to the slot's databases
 		msg += "; " + job.schema
 		data["schema"] = job.schema
 	}
