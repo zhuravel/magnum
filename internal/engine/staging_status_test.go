@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -366,6 +367,47 @@ func TestNoStagingEntryForAWatchedRepositoryMakesNoStagingClient(t *testing.T) {
 	}
 	if got := StagingEnvs(&watched, "example/shop"); got != nil {
 		t.Fatalf("StagingEnvs of a repository without entries = %v", got)
+	}
+}
+
+// The review daemon checks base merges in its staging client's mirrors, or
+// in a client of its own on the same mirror_dir when no watched repository
+// has staging envs (owned: its stop closes it); a dry run, a tagged App (a
+// replay, the factory's local review) and a config without mirror_dir
+// check none, so none of them clones into the operator's mirrors.
+func TestOnlyTheReviewDaemonChecksBaseMerges(t *testing.T) {
+	h := newHarness(t)
+	newApp := func(cfg *config.Config) *app.App {
+		return &app.App{Config: cfg, Runner: &execx.Fake{}, Logger: h.d.Logger}
+	}
+	cfg := *h.cfg
+	cfg.Staging.MirrorDir = filepath.Join(t.TempDir(), "staging")
+	for name, mod := range map[string]func(*app.App){
+		"a dry run":     func(a *app.App) { a.DryRun = true },
+		"a tagged App":  func(a *app.App) { a.AgentTag = "eval" },
+		"no mirror_dir": func(a *app.App) { c := *a.Config; c.Staging.MirrorDir = ""; a.Config = &c },
+	} {
+		a := newApp(&cfg)
+		mod(a)
+		if m, owned := mergesFromApp(a, nil, &stagingBound{}); m != nil || owned {
+			t.Fatalf("%s checks base merges (%T, owned %v)", name, m, owned)
+		}
+	}
+	m, owned := mergesFromApp(newApp(&cfg), nil, &stagingBound{})
+	c, ok := m.(*staging.Client)
+	if !ok || !owned {
+		t.Fatalf("without a staging client: %T, owned %v; want a client of its own", m, owned)
+	}
+	c.Close()
+	watched := cfg
+	watched.Factory.Repos = []config.FactoryRepo{{Repo: "talkable/talkable", Staging: slices.Clone(testStagings)}}
+	s := stagingFromApp(newApp(&watched), &stagingBound{})
+	if s == nil {
+		t.Fatal("no staging client")
+	}
+	defer s.Close()
+	if m, owned := mergesFromApp(newApp(&watched), s, &stagingBound{}); m != s.(BaseMerges) || owned {
+		t.Fatalf("with a staging client: %T, owned %v; want the staging client, shared", m, owned)
 	}
 }
 

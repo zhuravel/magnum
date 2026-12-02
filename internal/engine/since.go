@@ -115,7 +115,7 @@ func (e *Engine) refreshSinceReview(ctx context.Context, gh GitHub, repo store.R
 				// its check, and measures the pair once it is.
 				e.merges.wait(waitKey, &staging.MergeQuery{Reviewed: base, Base: m.git.base, Head: pr.HeadSHA})
 				return
-			case m.git != nil && m.git.answered:
+			case m.git != nil && m.git.answered && m.git.ans.FilesErr == "": // a resolution git could not read: the own diff's numbers
 				next.Files = len(m.git.ans.Files)
 				next.Additions, next.Deletions = m.git.lineCounts()
 				next.BaseMerged, next.BaseRef = true, branch

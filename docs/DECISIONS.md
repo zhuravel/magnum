@@ -21544,15 +21544,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     for these checks alone when `[staging] mirror_dir` is set and no watched repository has staging envs, closed
     with the daemon. A repository with no mirror yet gets its clone started in the background by the first check
     (as a Refresh starts it), which fails at once; the poll never waits on a clone.
-  - Bounds: a check gets at most a minute (and the mirror's own two-minute cap), a tick's checks two minutes in all
-    (the poll's, a dispatch's, a round's end), a check that failed is not asked again in its tick, and an answer is
-    kept (the same three commits always merge the same way), so the gate, the since-review size and a delta check
-    of the same push ask git once.
-  - Rule 5, kept: when git cannot answer (no `mirror_dir`, the volume not mounted, the mirror being cloned or its
-    lock busy, a commit the remote lacks such as the reviewed commit after a force push, a fetch or a git that
-    fails, the check's minute or the tick's two minutes spent), the PR's own diff decides exactly as before, and the
-    event says why git could not. A small delta is measured again at its dispatch (`settleSmallDelta`), where git
-    can still settle it.
+  - Bounds: git never runs on the daemon's tick: `Client.Merge` runs each check in the background, at most one per
+    repository at a time, with a deadline of two minutes in all (the identity's git env read and at most 20 seconds'
+    wait for the mirror's flock included); a check that could not run yet (the mirror being cloned, its flock busy)
+    is tried again a minute later, at most five times; and an outcome is kept (the same three commits always merge
+    the same way), so the gate, the since-review size and a delta check of the same push ask git once.
+  - Rule 5, kept: when git cannot answer for good (no `mirror_dir`, the volume not mounted, a commit the remote lacks
+    such as the reviewed commit after a force push, a fetch or a git that fails, a check over its two minutes, the
+    fifth try that still could not run), the PR's own diff decides exactly as before, and the event says why git
+    could not. A small delta is measured again at its dispatch (`settleSmallDelta`), where git can still settle it.
   - The since-review size of a base merge is git's answer where it has one (the files and every added and removed
     line of the head against git's merge); `store.SinceReviewVersion` 3 measures stored sizes again once.
   - What it means for the live case: as its own diffs showed it (the PR's test and master's inserted at the same
@@ -21572,15 +21572,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     re-reviews), TestAMergeThatMovesThePRsLinesIsADelta (the three reviews' cases),
     TestAMergeThatAlsoChangesACommentIsTrivialOnlyWithComments, TestAMergeThatAlsoChangesACodeLineIsADeltaOfItsSize,
     TestAConflictResolvedByKeepingBothSidesIsADelta (the live shape, and a documentation file),
-    TestAMergeThatChangesTheAgentsInstructionsIsADelta (AGENTS.md, a .claude hook, a file a .claude/skills link
+    TestAMergeThatTouchesTheAgentsInstructionsIsADelta (AGENTS.md, a .claude hook, a file a .claude/skills link
     leads to), TestAMergeGitCannotCheckIsMeasuredByTheOwnDiff (no mirror, an unmounted volume, a fetch that fails, a
-    reviewed commit the remote lacks, a merge-tree that does not answer, a tick's time spent) and
+    reviewed commit the remote lacks, a merge-tree that does not answer) and
     TestTheSinceReviewSizeOfABaseMergeIsGitsAnswer (an old record measured again). Mutants, all killed: the tree
     comparison dropped, conflicts classed as a clean merge's change, a conflict's size without its floor, steering
     files and the links not checked beyond the merge, a failed check taken as an answer, every commit fetched, the
-    fetch writing the remote's branches, a check without its timeout, the tick's budget ignored, the since-review
-    size by the own diff, no version bump, the patch with the mirror's diff drivers, and `base` settling though the
-    watch does not list it. No migration, no new config key, no new dependencies.
+    fetch writing the remote's branches, a check without its timeout, the since-review size by the own diff, no
+    version bump, the patch with the mirror's diff drivers, and `base` settling though the watch does not list it.
+    No migration, no new config key, no new dependencies.
 
 - **git's own merge after a base merge, fix round 1: off the tick, and nothing that steers the agents settles**
   (2026-12-02, the NOT GO review of 39f248bb; amends the entry above).
@@ -21631,6 +21631,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
     yet final at once, two checks of a repository at a time, a refused fetch naming every missing commit, the
     review's survivors H and I, the check's deadline dropped, and round 0's again. No migration, no new config key,
     no new dependencies.
+
+- **git's own merge after a base merge, fix round 2: a round that reads git's answer waits for it at dispatch**
+  (2026-12-02, the NOT GO review of 6849a4d2; amends the two entries above).
+  - P2-1 (the operator's session's ruling: the strict side until git answers, at dispatch too): git's answers live
+    in the daemon's memory alone, so a restart (the operator restarts on every landing), the staging client's cap
+    of 256 kept outcomes, or a check that never answered left none at the dispatch. The new check was pending, the
+    round started anyway, and the delta check read the PR's own diff: on the review's probe, a keep-both conflict
+    in list.rb and one changed line in rate.rb, "delta check (2 lines)" of rate.rb alone, where git says 5 lines in
+    both files. Now a re-review that reads git's answer (a delta check, or the dispatch's look at a small delta) does
+    not start while the check of its base merge has no final outcome (`gitWait`): the PR stays queued with the gate
+    "waits for git's check of the base merge: <why>", the log says so once, other PRs dispatch, and while it waits
+    each tick asks the check alone (no GitHub call); a range that needs no wait (no base merge, or its outcome
+    final) is measured once per run, not at each dispatch. Once the outcome is final the round starts on git's
+    size and files, or on the PR's own diff after a final failure (rule 5). The check's deadline and its five tries
+    bound the wait; without a client of these checks (a dry run, a replay) nothing waits. A delta check that meets a
+    pending check all the same (a newer head the checkout found, an answer dropped since) runs as a full round.
+  - Rejected for P2-1: storing git's size and files in the delta record. It covers a restart after an answer, but
+    not a check that never answered before the restart, nor a newer head, so the hold is needed anyway.
+  - P3-5: when merge-tree names conflicts and the read of the head against the merge then fails (the read's cap, a
+    path git quotes, a lazy fetch, the check's time), the answer keeps the conflicts (`MergeAnswer.FilesErr`): a
+    delta of at least one line per conflicted path, its size incomplete (a full re-review), never `base`. It was a
+    final failure before, so the PR's own diff could settle the resolution as `base`. The since-review size then
+    uses the PR's own diff.
+  - P3-6: the first entry's bounds and rows are corrected in place (they land together). The `pr.base_merge` event
+    of a push re-reviewed for what steers the review agents names it ("re-reviewed for what steers the review
+    agents: .claude/skills") instead of "0 code lines".
+  - Rows: the engine's TestADeltaCheckWaitsAtDispatchForGitsAnswer (the review's probe through a restart: no
+    round while the check runs, no comparison while it waits, a delta check that meets the check runs in full, then
+    a delta check of git's 5 lines in both files, and no comparison at a later dispatch of the range),
+    TestATryThatCouldNotRunKeepsThePushPending (a repository's first base merge, its mirror being cloned: the
+    keep-both resolution stays pending at the poll and at the dispatch's look, and git decides once the clone is
+    done), TestAConflictWhoseResolutionGitCannotReadStaysADelta, TestARecordedDeltaIsNotMeasuredAgain (after git's
+    answer is recorded, and for a plain push: no comparison or event at later polls, one dispatch's measure),
+    TestOnlyTheReviewDaemonChecksBaseMerges, the second poll of TestTheSinceReviewSizeOfABaseMergeIsGitsAnswer (no
+    comparison while the check runs), and the steering labels of TestAMergeThatTouchesTheAgentsInstructionsIsADelta.
+    Mutants, all killed: the dispatch's hold removed, its remembered check dropped, a range that needs no wait
+    measured again (and each of its two marks dropped), the delta check's fallback removed, the small delta's look
+    not held, the conflicts dropped on a failed read, their size not incomplete, settleGitAnswer's pending test
+    dropped, mergesFromApp without its tagged App or dry run test, the shared client owned, a try that could not
+    run taken as final, the since-review comparison while the check runs, and the steering file not named (twice).
+    No migration, no new config key, no new dependencies.
 
 ## The factory (2026-11-03)
 

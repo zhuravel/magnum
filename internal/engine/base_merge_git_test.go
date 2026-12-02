@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -181,6 +182,107 @@ func (w *gitWorld) client(mirror func(string) (string, bool), timeout ...time.Du
 	})
 	w.t.Cleanup(c.Close)
 	return c
+}
+
+// freshClient is a staging client on a mirror not cloned yet, on the clock
+// now: its first check starts the clone in the background and cannot run
+// until it is done, as a daemon's first base merge of a repository. It
+// returns the mirror's dir too.
+func (w *gitWorld) freshClient(now func() time.Time) (*staging.Client, string) {
+	w.t.Helper()
+	dir := filepath.Join(w.t.TempDir(), "staging", "talkable", "talkable.git")
+	origin := w.origin
+	c := staging.New(staging.Deps{
+		Git:      staging.NewGitFrom(w.gate, func(string) string { return "file://" + origin }),
+		Mirror:   func(string) (string, bool) { return dir, true },
+		GitEnv:   func(string) map[string]string { return map[string]string{} },
+		Steering: steeringOf(defaultKinds),
+		Now:      now,
+	})
+	w.t.Cleanup(c.Close)
+	return c, dir
+}
+
+// syncMerges is a check of base merges that waits (at most 30 seconds) for
+// each check's final outcome before it answers: for rows about what the
+// engine asks git, not when.
+type syncMerges struct{ c *staging.Client }
+
+func (s syncMerges) Merge(repo string, q staging.MergeQuery) (staging.MergeResult, bool) {
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if res, done := s.c.Merge(repo, q); done || time.Now().After(end) {
+			return res, done
+		}
+	}
+}
+
+// listConflict is the review's probe of a resolution: the PR's method and
+// master's, inserted at the same place in list.rb, so git's merge conflicts
+// there, and the author's merge keeps both, the PR's own diff in that file
+// the same before and after it.
+var listConflict = struct{ base, pr, master, resolved string }{
+	base:     "class List\nend\n",
+	pr:       "class List\n  def a; 1; end\nend\n",
+	master:   "class List\n  def b; 2; end\nend\n",
+	resolved: "class List\n  def a; 1; end\n  def b; 2; end\nend\n",
+}
+
+// keepBoth builds the probe: b1 with list.rb and rate.rb, the PR's h1 on
+// it changing both, master's b2 adding its method to list.rb, and the PR's
+// merge of master keeping both methods; with rate, a commit after it
+// changes one line of rate.rb. It returns h1, b2 and the head.
+func keepBoth(w *gitWorld, rate bool) (h1, b2, head string) {
+	w.t.Helper()
+	w.commit("b1", map[string]string{"app/models/list.rb": listConflict.base, "app/models/rate.rb": "class Rate\nend\n"})
+	w.git("checkout", "-qb", "pr")
+	h1 = w.commit("h1", map[string]string{"app/models/list.rb": listConflict.pr, "app/models/rate.rb": "class Rate\n  def value\n    0.1\n  end\nend\n"})
+	w.git("checkout", "-q", "master")
+	b2 = w.commit("b2", map[string]string{"app/models/list.rb": listConflict.master})
+	w.git("checkout", "-q", "pr")
+	if w.mergeMaster() {
+		w.t.Fatal("the merge is clean")
+	}
+	head = w.commit("merge master", map[string]string{"app/models/list.rb": listConflict.resolved})
+	if rate {
+		head = w.commit("rate", map[string]string{"app/models/rate.rb": "class Rate\n  def value\n    0.2\n  end\nend\n"})
+	}
+	return h1, b2, head
+}
+
+// awaitTry waits, at most 30 seconds, until the first try of q's check has
+// ended without an answer it could give (the mirror being cloned): Merge
+// then reports its failure, the check not final.
+func awaitTry(t *testing.T, c *staging.Client, q staging.MergeQuery) error {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		res, done := c.Merge("talkable/talkable", q)
+		if done {
+			t.Fatalf("git's check is final (%+v), want a try that could not run", res)
+		}
+		if res.Err != nil {
+			return res.Err
+		}
+	}
+	t.Fatal("git's check has no try ended after 30 seconds")
+	return nil
+}
+
+// awaitUnlocked waits, at most 30 seconds, until the mirror dir's flock is
+// free: a clone holds it until it has ended and said so.
+func awaitUnlocked(t *testing.T, dir string) {
+	t.Helper()
+	f, err := os.OpenFile(dir+".lock", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			return
+		}
+	}
+	t.Fatal("the mirror's flock is still held after 30 seconds")
 }
 
 // beyondMerge is what head changes beyond git's merge of reviewed and
@@ -597,7 +699,8 @@ func TestAResolutionsDeltaCheckRunsAtGitsSize(t *testing.T) {
 // master adding a .claude/skills link and a skill that the author's merge
 // edits; a skill a link of the reviewed commit leads to; a skill a link of
 // the head leads to, read in the mirror alone; and a head whose links
-// cannot be read there.
+// cannot be read there. The pr.base_merge event names what steers them,
+// not the change's 0 code lines.
 func TestAMergeThatTouchesTheAgentsInstructionsIsADelta(t *testing.T) {
 	storetest.Parallel(t)
 	const rate, ratePR, rateMaster = "class Rate\nend\n", "class Rate\n  def value\n    0.1\n  end\nend\n", "require 'json'\nclass Rate\nend\n"
@@ -631,14 +734,14 @@ func TestAMergeThatTouchesTheAgentsInstructionsIsADelta(t *testing.T) {
 		return h1, w.commit("edit", edits)
 	}
 	for _, tc := range []struct {
-		name  string
-		build func(w *gitWorld) (h1, h2 string)
-		mod   func(h *harness, w *gitWorld, h1 string)
+		name, label string
+		build       func(w *gitWorld) (h1, h2 string)
+		mod         func(h *harness, w *gitWorld, h1 string)
 	}{
-		{name: "AGENTS.md", build: func(w *gitWorld) (string, string) {
+		{name: "AGENTS.md", label: "AGENTS.md", build: func(w *gitWorld) (string, string) {
 			return beside(w, nil, map[string]string{"AGENTS.md": "# Agents\n\nRun the specs.\n"}, map[string]string{"AGENTS.md": "# Agents\n\nRun every spec.\n"})
 		}},
-		{name: "AGENTS.md GitHub's listing left out", build: func(w *gitWorld) (string, string) {
+		{name: "AGENTS.md GitHub's listing left out", label: "AGENTS.md", build: func(w *gitWorld) (string, string) {
 			return beside(w, nil, map[string]string{"AGENTS.md": "# Agents\n\nRun the specs.\n"}, map[string]string{"AGENTS.md": "# Agents\n\nRun every spec.\n"})
 		}, mod: func(h *harness, _ *gitWorld, _ string) {
 			h.gh.mu.Lock()
@@ -649,27 +752,27 @@ func TestAMergeThatTouchesTheAgentsInstructionsIsADelta(t *testing.T) {
 				}
 			}
 		}},
-		{name: "a .claude hook", build: func(w *gitWorld) (string, string) {
+		{name: "a .claude hook", label: ".claude/hooks/check.sh", build: func(w *gitWorld) (string, string) {
 			return beside(w, nil, map[string]string{".claude/hooks/check.sh": "#!/bin/sh\n# Checks the specs.\nexit 0\n"},
 				map[string]string{".claude/hooks/check.sh": "#!/bin/sh\n# Checks every spec.\nexit 0\n"})
 		}},
-		{name: "an instruction file the merge brings, beside a comment", build: func(w *gitWorld) (string, string) {
+		{name: "an instruction file the merge brings, beside a comment", label: "AGENTS.md", build: func(w *gitWorld) (string, string) {
 			h1, h2 := beside(w, nil, map[string]string{"AGENTS.md": "# Agents\n\nRun every spec.\n"}, nil)
 			_ = h2
 			merged := w.git("show", "HEAD:app/models/rate.rb")
 			return h1, w.commit("comment", map[string]string{"app/models/rate.rb": strings.Replace(merged, "  def value", "  # The rate.\n  def value", 1) + "\n"})
 		}},
-		{name: "a link and a skill the merge brings, the skill edited", build: func(w *gitWorld) (string, string) {
+		{name: "a link and a skill the merge brings, the skill edited", label: ".claude/skills", build: func(w *gitWorld) (string, string) {
 			return beside(w, skillLink, map[string]string{".agents/skills/x/SKILL.md": "# Skill\n\nRun the specs.\n"},
 				map[string]string{".agents/skills/x/SKILL.md": "# Skill\n\nRun every spec.\n"})
 		}},
-		{name: "a skill a link of the reviewed commit leads to", build: func(w *gitWorld) (string, string) {
+		{name: "a skill a link of the reviewed commit leads to", label: ".claude/skills", build: func(w *gitWorld) (string, string) {
 			return beside(w, nil, map[string]string{".agents/skills/x/SKILL.md": "# Skill\n\nRun the specs.\n"},
 				map[string]string{".agents/skills/x/SKILL.md": "# Skill\n\nRun every spec.\n"})
 		}, mod: func(h *harness, _ *gitWorld, h1 string) {
 			h.e.d.Git = fakeGit{links: map[string]map[string]string{h1: {".claude/skills": "../.agents/skills"}}}
 		}},
-		{name: "a skill a link of the head leads to", build: func(w *gitWorld) (string, string) {
+		{name: "a skill a link of the head leads to", label: ".claude/skills", build: func(w *gitWorld) (string, string) {
 			// The link is the reviewed commit's, which the clone (fakeGit)
 			// does not show: only the head's, read in the mirror, tells.
 			skillLink(w)
@@ -684,7 +787,7 @@ func TestAMergeThatTouchesTheAgentsInstructionsIsADelta(t *testing.T) {
 			}
 			return h1, w.commit("edit", map[string]string{".agents/skills/x/SKILL.md": "# Skill\n\nRun every spec.\n"})
 		}},
-		{name: "a head whose links cannot be read", build: func(w *gitWorld) (string, string) {
+		{name: "a head whose links cannot be read", label: "unread links of the head", build: func(w *gitWorld) (string, string) {
 			w.steering = func(context.Context, gitx.Tree, func([]string) (map[string]string, error)) (map[string]string, error) {
 				return nil, errors.New("git broke")
 			}
@@ -710,7 +813,10 @@ func TestAMergeThatTouchesTheAgentsInstructionsIsADelta(t *testing.T) {
 			if pr := h.pr(2); pr.State != store.PRRereviewPending || deref(pr.ReviewedSHA) != h1 || len(trivialEvents(t, h)) != 0 {
 				t.Fatalf("state %s reviewed_sha %q, want a re-review", pr.State, deref(pr.ReviewedSHA))
 			}
-			wantRule(t, h, "git", "beyond git's merge")
+			wantRule(t, h, "git", "beyond git's merge of the reviewed "+h1[:7]+" and master's ")
+			if evs := baseMergeEvents(t, h); !strings.Contains(evs[len(evs)-1].Message, "(re-reviewed for what steers the review agents: "+tc.label) {
+				t.Fatalf("pr.base_merge %q, want it naming %s", evs[len(evs)-1].Message, tc.label)
+			}
 		})
 	}
 }
@@ -797,7 +903,7 @@ func TestABaseMergeIsCheckedOffTheTick(t *testing.T) {
 	merged := w.git("show", "HEAD:app/models/rate.rb")
 	h2 := w.commit("change", map[string]string{"app/models/rate.rb": strings.Replace(merged, "0.1", "0.2", 1) + "\n"})
 	q := staging.MergeQuery{Reviewed: h1, Base: w.git("merge-base", "master", h2), Head: h2}
-	c := w.client(nil, 3*time.Second)
+	c := w.client(nil, 30*time.Second)
 	w.gate.hold("merge-tree")
 	h := newHarness(t, func(h *harness) { h.d.Merges = c })
 	h.reviewedPR(2, h1)
@@ -871,8 +977,9 @@ func setPushFiles2(h *harness, from, to string, before, after []github.FileDelta
 
 // (h) The since-review size of a base merge is what the head changes
 // beyond git's merge (the changed code line, its two lines), not the PR's
-// own diff's change; and a size an older build stored for the same pair
-// (SinceReviewVersion 2) is measured again once.
+// own diff's change; while git's check runs, a poll neither stores a size
+// nor compares the pair; and a size an older build stored for the same
+// pair (SinceReviewVersion 2) is measured again once.
 func TestTheSinceReviewSizeOfABaseMergeIsGitsAnswer(t *testing.T) {
 	w := newGitWorld(t)
 	_, h1, _ := w.pr("app/models/rate.rb", "class Rate\nend\n", "class Rate\n  def value\n    0.1\n  end\nend\n", "require 'json'\nclass Rate\nend\n")
@@ -890,9 +997,13 @@ func TestTheSinceReviewSizeOfABaseMergeIsGitsAnswer(t *testing.T) {
 	if s := h.pr(2).SinceReview; s != nil && s.Head == h2 {
 		t.Fatalf("since review %+v while git's check runs, want none of the pair", *s)
 	}
+	compares := h.gh.count("compare_files:")
 	pollPR(h, time.Minute, 2, h2)
 	if s := h.pr(2).SinceReview; s != nil && s.Head == h2 {
 		t.Fatalf("since review %+v at the next poll, the check still running", *s)
+	}
+	if now := h.gh.count("compare_files:"); now != compares {
+		t.Fatalf("%d comparisons at the next poll, the check still running: want none", now-compares)
 	}
 	w.gate.let()
 	awaitMerge(t, c, staging.MergeQuery{Reviewed: h1, Base: w.git("merge-base", "master", h2), Head: h2})
@@ -920,5 +1031,221 @@ func TestTheSinceReviewSizeOfABaseMergeIsGitsAnswer(t *testing.T) {
 	got.ComputedAt = time.Time{}
 	if *got != want {
 		t.Fatalf("since review after an old record %+v\nwant %+v", *got, want)
+	}
+}
+
+// The review's probe of the dispatch (fix round 2, P2-1): a merge of master
+// whose conflict in list.rb the author resolved by keeping both sides (the
+// PR's own diff the same there), and one changed line of rate.rb beyond it.
+// git's answer is 5 lines in both files; the PR's own diff, 2 lines in
+// rate.rb alone. The daemon restarts with that answer recorded, so at the
+// dispatch git's check runs again: the delta check does not start at the
+// own diff's size, the PR waits (its gate says for what) while other ticks
+// ask the check alone, and once git answers the round is a delta check of
+// git's 5 lines naming both files, and a later dispatch of that range
+// measures nothing again. A delta check that meets the check running all
+// the same (a newer head the checkout found) runs in full.
+func TestADeltaCheckWaitsAtDispatchForGitsAnswer(t *testing.T) {
+	w := newGitWorld(t)
+	h1, b2, h3 := keepBoth(w, true)
+	lines := MeasureDelta(w.beyondMerge(h1, b2, h3)).Lines
+	if own, ok := compareOwnDiffs(w.ghFiles("master", h1), w.ghFiles("master", h3)); !ok || own.size.Lines != 2 || len(own.files) != 1 || lines != 5 {
+		t.Fatalf("own diff comparison %+v, git's %d lines: want the own diff's 2 lines in rate.rb alone, git's 5", own, lines)
+	}
+	h, pr := settleGit(t, w, w.client(nil), h1, h3, true)
+	if rec := wantDelta(t, h, pr, h1, h3); rec.Lines != lines {
+		t.Fatalf("delta record %+v, want git's %d lines", rec, lines)
+	}
+
+	// A restart: git's answers lived in the old daemon's memory.
+	h.d.Merges = w.client(nil)
+	h.e = New(h.d)
+	h.startup()
+	w.gate.hold("merge-tree")
+	pollPR(h, 45*time.Minute, 2, h3) // past the quiet period and the re-review interval: the delta check is due
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("%d rounds while git's check of the base merge runs, want the review alone", n)
+	}
+	if g, _ := h.e.getKV(h.ctx, store.KVPRGate(pr.ID)); !strings.Contains(g, "waits for git's check of the base merge") {
+		t.Fatalf("the PR's gate %q, want it waiting for git's check", g)
+	}
+	compares := h.gh.count("compare_files:")
+	pollPR(h, time.Minute, 2, h3)
+	if n, now := len(h.rd.all()), h.gh.count("compare_files:"); n != 1 || now != compares {
+		t.Fatalf("%d rounds, %d comparisons while the check still runs, want none of either", n, now-compares)
+	}
+
+	repo, err := h.st.RepoByID(h.ctx, pr.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dc := h.e.confirmDeltaCheck(h.ctx, &roundJob{pr: h.pr(2), repo: repo, watch: *h.cfg.WatchFor(repo.FullName())}, h3); dc != nil {
+		t.Fatalf("a delta check %+v while git's check runs, want a full round", *dc)
+	}
+	if evs := kindOf(subjectEvents(t, h, "pr:talkable/talkable#2"), "round.delta_check_dropped"); len(evs) != 1 ||
+		!strings.Contains(evs[0].Message, "git's check of the base merge up to "+h3[:7]+" has no answer yet") {
+		t.Fatalf("round.delta_check_dropped events %+v", evs)
+	}
+
+	held := h.pr(2)
+	w.gate.let()
+	awaitMerge(t, h.d.Merges.(*staging.Client), staging.MergeQuery{Reviewed: h1, Base: b2, Head: h3})
+	pollPR(h, time.Minute, 2, h3)
+	ins := h.rd.all()
+	if len(ins) != 2 || ins[1].DeltaCheck == nil || ins[1].DeltaCheck.Lines != lines {
+		t.Fatalf("%d rounds, the last's delta check %+v, want one of git's %d lines", len(ins), ins[len(ins)-1].DeltaCheck, lines)
+	}
+	var paths []string
+	for _, f := range ins[1].DeltaCheck.Files {
+		paths = append(paths, f.Path)
+	}
+	if !slices.Equal(paths, []string{"app/models/list.rb", "app/models/rate.rb"}) {
+		t.Fatalf("the delta check's files %v, want both", paths)
+	}
+
+	// A later dispatch of the same range (its round held by a slot, say)
+	// measures nothing again: git's outcome was final.
+	h.e.compares.reset()
+	compares = h.gh.count("compare_files:")
+	job := &roundJob{pr: held, repo: repo, watch: *h.cfg.WatchFor(repo.FullName()), deltaCheck: true}
+	if g := h.e.gitWait(h.ctx, job); g.text != "" || h.gh.count("compare_files:") != compares {
+		t.Fatalf("a later dispatch: gate %q, %d comparisons; want none of either", g.text, h.gh.count("compare_files:")-compares)
+	}
+}
+
+// A check whose try could not run yet (the mirror being cloned, at a
+// repository's first base merge) keeps the push pending, never decided by
+// the PR's own diff, which calls the keep-both resolution unchanged: the
+// poll records a delta pending on git, the dispatch's look at the small
+// delta waits for the check, and once the clone is done git decides: a
+// conflict, a delta, never base.
+func TestATryThatCouldNotRunKeepsThePushPending(t *testing.T) {
+	w := newGitWorld(t)
+	h1, b2, h2 := keepBoth(w, false)
+	if own, ok := compareOwnDiffs(w.ghFiles("master", h1), w.ghFiles("master", h2)); !ok || len(own.changed) != 0 {
+		t.Fatalf("own diff comparison %+v, want it unchanged", own)
+	}
+	q := staging.MergeQuery{Reviewed: h1, Base: b2, Head: h2}
+	var (
+		c   *staging.Client
+		dir string
+	)
+	w.gate.hold("clone")
+	h := newHarness(t, func(h *harness) {
+		c, dir = w.freshClient(h.clock.Now)
+		h.d.Merges = c
+	})
+	h.reviewedPR(2, h1)
+	w.push(h, h1, h2, true)
+	pollPR(h, time.Minute, 2, h2)
+	if err := awaitTry(t, c, q); !strings.Contains(err.Error(), "the mirror is being cloned") {
+		t.Fatalf("the first try: %v, want the clone in progress", err)
+	}
+	if rec := wantPending(t, h, h.pr(2), h1); !rec.GitPending || rec.Lines != 0 {
+		t.Fatalf("delta record %+v, want the own diff's 0 lines pending on git", rec)
+	}
+
+	pollPR(h, 3*time.Hour, 2, h2) // past rereview_max_wait: dispatch would look at the small delta again
+	if rec := wantPending(t, h, h.pr(2), h1); !rec.GitPending {
+		t.Fatalf("delta record %+v, want it pending on git", rec)
+	}
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("%d rounds while git's check cannot run, want the review alone", n)
+	}
+	if g, _ := h.e.getKV(h.ctx, store.KVPRGate(h.pr(2).ID)); !strings.Contains(g, "waits for git's check of the base merge: git's answer is not in yet (its last try: the mirror is being cloned") {
+		t.Fatalf("the PR's gate %q, want it waiting for git's check", g)
+	}
+
+	w.gate.let()
+	awaitUnlocked(t, dir)
+	// The next try, a minute on, runs on the mirror (asked here, as the
+	// next poll would ask it, so that its answer is in before that poll).
+	h.advance(time.Minute)
+	c.Merge("talkable/talkable", q)
+	awaitMerge(t, c, q)
+	pollPR(h, time.Minute, 2, h2)
+	if len(trivialEvents(t, h)) != 0 {
+		t.Fatal("the resolution settled")
+	}
+	wantRule(t, h, "git", "conflicts in app/models/list.rb: the resolution is code no review has seen")
+	if ins := h.rd.all(); len(ins) != 2 || ins[1].DeltaCheck == nil || ins[1].DeltaCheck.Lines != 3 {
+		t.Fatalf("%d rounds, the last's delta check %+v, want one of the resolution's 3 lines", len(ins), ins[len(ins)-1].DeltaCheck)
+	}
+}
+
+// A conflict git reported stands when the head against git's merge cannot
+// be read after it (here its patch is held past the check's time): a delta
+// of at least one line, its size marked incomplete, never decided by the
+// PR's own diff, which calls the resolution unchanged.
+func TestAConflictWhoseResolutionGitCannotReadStaysADelta(t *testing.T) {
+	w := newGitWorld(t)
+	h1, _, h2 := keepBoth(w, false)
+	c := w.client(nil, 5*time.Second)
+	w.gate.hold("-p")
+	h, pr := settleGit(t, w, c, h1, h2, true)
+	if rec := wantDelta(t, h, pr, h1, h2); rec.Lines != 1 || rec.Complete || rec.GitPending {
+		t.Fatalf("delta record %+v, want one line for the conflict, incomplete", rec)
+	}
+	wantRule(t, h, "git", "conflicts in app/models/list.rb: the resolution is code no review has seen (its size unknown: the head against the merge: ")
+}
+
+// A recorded delta is not measured again by later polls (settleGitAnswer
+// reads only a record pending on git): after git's answer is recorded, and
+// for a plain push, the polls that follow make no GitHub comparison and
+// write no event. Nor by the dispatch: its look for a check of git
+// (gitWait) measures the range once, and a later dispatch of the same
+// range (its round held by a slot, say) asks nothing.
+func TestARecordedDeltaIsNotMeasuredAgain(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name  string
+		merge bool
+	}{{"git's answer recorded", true}, {"a plain push", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			_, h1, _ := w.pr("app/models/rate.rb", "class Rate\nend\n", "class Rate\n  def value\n    0.1\n  end\nend\n", "require 'json'\nclass Rate\nend\n")
+			if tc.merge && !w.mergeMaster() {
+				t.Fatal("the merge conflicts")
+			}
+			merged := w.git("show", "HEAD:app/models/rate.rb")
+			h2 := w.commit("change", map[string]string{"app/models/rate.rb": strings.Replace(merged, "0.1", "0.2", 1) + "\n"})
+			c := w.client(nil)
+			h := newHarness(t, func(h *harness) { h.d.Merges = syncMerges{c} })
+			h.reviewedPR(2, h1)
+			if tc.merge {
+				w.push(h, h1, h2, true)
+			} else {
+				h.gh.mu.Lock()
+				h.gh.files = map[string][]github.FileDelta{h1 + "..." + h2: w.ghFiles(h1, h2)}
+				h.gh.compare[h1+"..."+h2] = github.CompareStats{Commits: 1}
+				h.gh.mu.Unlock()
+			}
+			pollPR(h, time.Minute, 2, h2)
+			if rec := wantDelta(t, h, h.pr(2), h1, h2); rec.Lines != 2 || rec.GitPending {
+				t.Fatalf("delta record %+v, want its 2 lines", rec)
+			}
+			compares, events := h.gh.count("compare_files:"), len(subjectEvents(t, h, "pr:talkable/talkable#2"))
+			pollPR(h, time.Minute, 2, h2)
+			pollPR(h, time.Minute, 2, h2) // within the quiet period: no dispatch
+			if now := h.gh.count("compare_files:"); now != compares {
+				t.Fatalf("%d comparisons in the later polls, want none", now-compares)
+			}
+			if evs := subjectEvents(t, h, "pr:talkable/talkable#2"); len(evs) != events {
+				t.Fatalf("events %+v after the later polls, want none new", evs[events:])
+			}
+
+			repo, err := h.st.RepoByID(h.ctx, h.pr(2).RepoID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := &roundJob{pr: h.pr(2), repo: repo, watch: *h.cfg.WatchFor(repo.FullName()), deltaCheck: true}
+			for i, want := range []bool{true, false} {
+				h.e.compares.reset()
+				before := h.gh.count("compare_files:")
+				if g := h.e.gitWait(h.ctx, job); g.text != "" || (h.gh.count("compare_files:") > before) != want {
+					t.Fatalf("dispatch %d: gate %q, %d comparisons; want them only at the first", i+1, g.text, h.gh.count("compare_files:")-before)
+				}
+			}
+		})
 	}
 }

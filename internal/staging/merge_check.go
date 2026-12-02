@@ -71,6 +71,13 @@ type MergeAnswer struct {
 	// renames are a removal and an addition. Nil when the trees are the
 	// same.
 	Files []github.FileDelta
+	// FilesErr says why Files could not be read after the merge reported
+	// Conflicts (a patch over the read's cap, a path git quotes, a lazy
+	// fetch that failed, the check's time spent mid-diff): the conflicts
+	// stand, the change beyond them is unknown. Only with Conflicts: a
+	// clean merge whose change cannot be read is no answer (MergeCheck
+	// fails).
+	FilesErr string
 	// Steering is where the links and imports of Head's tree that steer
 	// the review agents lead (Deps.Steering over the head's tree in the
 	// mirror), each target with its label, read for a clean merge that is
@@ -228,7 +235,9 @@ var _ mergeGit = (*execGit)(nil)
 // mergeLockWait (both a notYet a later check may not meet), a commit
 // cannot be fetched (the reviewed commit after a force push, say), or a
 // git command fails or runs out of time (ctx's, at most
-// mergeCheckTimeout, the identity's git env read included).
+// mergeCheckTimeout, the identity's git env read included), except the
+// read of the head against a merge that conflicts: the conflicts stand
+// (MergeAnswer.FilesErr).
 func (c *Client) MergeCheck(ctx context.Context, repo string, q MergeQuery) (MergeAnswer, error) {
 	for _, sha := range []string{q.Reviewed, q.Base, q.Head} {
 		if !isOID(sha) {
@@ -400,7 +409,10 @@ func fetchMissing(ctx context.Context, g mergeGit, dir string, env map[string]st
 }
 
 // checkMerge merges q's reviewed commit with its base commit and compares
-// the result with the head's tree. The caller holds the mirror's flock.
+// the result with the head's tree. The caller holds the mirror's flock. A
+// conflict merge-tree reported stands when the head against the merge
+// cannot be read after it (FilesErr): the resolution is a delta whatever
+// its patch holds.
 func checkMerge(ctx context.Context, g mergeGit, dir string, env map[string]string, q MergeQuery) (MergeAnswer, error) {
 	tree, conflicts, err := g.mergeTree(ctx, dir, env, q.Reviewed, q.Base)
 	if err != nil {
@@ -418,10 +430,18 @@ func checkMerge(ctx context.Context, g mergeGit, dir string, env map[string]stri
 		return a, nil
 	}
 	if a.Files, err = g.treeFiles(ctx, dir, env, tree, headTree); err != nil {
+		why := gitReason(err)
+		if ctx.Err() != nil {
+			why = "the check's time ran out while git read it"
+		}
+		if len(conflicts) > 0 {
+			a.Files, a.FilesErr = nil, "the head against the merge: "+why
+			return a, nil
+		}
 		if ctx.Err() != nil {
 			return MergeAnswer{}, ctx.Err()
 		}
-		return MergeAnswer{}, fmt.Errorf("the head against the merge: %s", gitReason(err))
+		return MergeAnswer{}, fmt.Errorf("the head against the merge: %s", why)
 	}
 	return a, nil
 }

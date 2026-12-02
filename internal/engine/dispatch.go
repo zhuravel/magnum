@@ -604,6 +604,9 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 			return false, 0, g
 		}
 	}
+	if g := e.gitWait(ctx, job); g.text != "" { // base_merge_git.go: the round reads git's answer on a base merge, not in yet
+		return false, 0, g
+	}
 	if e.settleSmallDelta(ctx, job) { // delta.go: the push is trivial after all, nothing to review
 		return false, 0, gate{}
 	}

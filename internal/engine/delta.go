@@ -274,7 +274,14 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 	case len(g.ans.Conflicts) > 0:
 		dc.size = g.size()
 	default:
-		size, classes, trivial := assessDelta(g.ans.Files, allowed, steers)
+		kinds := e.projectKinds()
+		size, classes, trivial := assessDelta(g.ans.Files, allowed, func(p string) bool {
+			hit := steers(p)
+			if hit && steering == "" {
+				steering, _ = agentConfigPath(kinds, p)
+			}
+			return hit
+		})
 		dc.size = size
 		if !trivial || !baseAllowed {
 			break
@@ -283,7 +290,7 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 			dc.trivial, dc.classes, dc.files = true, slices.Sorted(slices.Values(append(classes, DeltaBase))), len(g.ans.Files)
 		}
 	}
-	e.tellBaseMerge(ctx, repo, pr, from, pr.HeadSHA, g, *dc)
+	e.tellBaseMerge(ctx, repo, pr, from, pr.HeadSHA, g, *dc, steering)
 	return steering
 }
 
@@ -499,12 +506,12 @@ func (e *Engine) fetchTrivialHead(ctx context.Context, pr store.PR) {
 // that is not that wait skips the look: a forced or requested one, a full
 // pass or an audit pass, a reply round, a CI check, a completion, a
 // re-review of the same head, a post-merge review, a continued round and a
-// dry run, which writes nothing.
+// dry run, which writes nothing. A base merge whose git check has no final
+// outcome yet does not get this look: gitWait holds its round until it has
+// one.
 func (e *Engine) settleSmallDelta(ctx context.Context, job *roundJob) bool {
 	pr := job.pr
-	if !job.smallDelta || e.d.DryRun || pr.State != store.PRRereviewPending || pr.Forced || job.requested || job.postMerge ||
-		job.complete != nil || job.ciRed || job.replies > 0 || job.sameHead || job.fullPass != "" || job.audit != "" ||
-		e.deltaLooked[pr.ID] == pr.HeadSHA {
+	if !e.looksAtSmallDelta(job) {
 		return false
 	}
 	e.deltaLooked[pr.ID] = pr.HeadSHA
@@ -518,6 +525,16 @@ func (e *Engine) settleSmallDelta(ctx context.Context, job *roundJob) bool {
 		e.warnUnlessStopped(ctx, err, "dispatch: settle a small delta", "pr", pr.ID)
 	}
 	return true
+}
+
+// looksAtSmallDelta reports whether dispatch looks again at job's push
+// before its round starts (settleSmallDelta): a re-review that waited for a
+// small delta, not looked at for this head in this run.
+func (e *Engine) looksAtSmallDelta(job *roundJob) bool {
+	pr := job.pr
+	return job.smallDelta && !e.d.DryRun && pr.State == store.PRRereviewPending && !pr.Forced && !job.requested && !job.postMerge &&
+		job.complete == nil && !job.ciRed && job.replies == 0 && !job.sameHead && job.fullPass == "" && job.audit == "" &&
+		e.deltaLooked[pr.ID] != pr.HeadSHA
 }
 
 // recordTrivial keeps a trivial skip for the card (KVPRTrivial) and records

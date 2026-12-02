@@ -20,7 +20,8 @@ package engine
 //     commit's or the head's links);
 //   - conflicts: the author's resolution is code no review has seen, a
 //     delta of the head against the merge with git's markers, never 0
-//     lines and never trivial;
+//     lines and never trivial (of unknown size when git could not read the
+//     head against the merge);
 //   - a final failure (no mirror for this run, its volume not mounted, a
 //     commit the remote refuses, a git that fails or runs out of time): the
 //     PR's own diff decides, as before.
@@ -32,7 +33,9 @@ package engine
 // calls changed), and its delta record says so (DeltaRecord.GitPending);
 // a later tick that finds the answer in measures the push again
 // (settleGitAnswer), and so do the dispatch's look (settleSmallDelta) and
-// the delta check's (confirmDeltaCheck).
+// the delta check's (confirmDeltaCheck). A round that reads the answer
+// does not start while the check runs (gitWait, fix round 2); a delta
+// check that meets one running all the same runs as a full round.
 
 import (
 	"context"
@@ -43,6 +46,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
@@ -77,11 +81,16 @@ func (g gitMerge) same() bool { return g.answered && g.ans.Same() }
 // threshold, measured as a plain push is (MeasureDelta of the head against
 // the merge); with conflicts, at least one line per conflicted path, so a
 // resolution never counts 0 (a conflict in a documentation file counts no
-// line of its own).
+// line of its own), and incomplete when git could not read the head
+// against the merge (FilesErr): the resolution's lines are unknown, so the
+// threshold cannot hold it back and no delta check reads it.
 func (g gitMerge) size() DeltaSize {
 	s := MeasureDelta(g.ans.Files)
 	if n := len(g.ans.Conflicts); n > 0 {
 		s.Lines = max(s.Lines, n)
+		if g.ans.FilesErr != "" {
+			s.Complete, s.Unread = false, max(s.Unread, n)
+		}
 	}
 	return s
 }
@@ -108,10 +117,29 @@ func (g gitMerge) lineCounts() (additions, deletions int) {
 type gitMerges struct {
 	mu   sync.Mutex
 	told map[string]string // the last pr.base_merge event of each PR's range
-	// waits are the since-review pairs ("<pr>:<base>:<head>") whose
+	// waits are the since-review pairs ("<pr>:<base>:<head>") and the
+	// rounds held at dispatch ("dispatch:<pr>:<from>:<to>", gitWait) whose
 	// check had no final outcome at their last measure, with its query:
-	// a poll asks the check (cheap) before it measures the pair again.
+	// a poll or a dispatch asks the check (cheap) before it measures the
+	// range again.
 	waits map[string]staging.MergeQuery
+	// cleared are the dispatch keys whose range needs no wait (no base
+	// merge, or its check's outcome final): a later dispatch of the same
+	// range (its round held by a slot, say) does not measure it again.
+	cleared map[string]bool
+}
+
+// clear keeps (set) or reads whether a dispatch key needs no wait.
+func (m *gitMerges) clear(key string, set bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set {
+		if m.cleared == nil || len(m.cleared) >= gitMergeKeep {
+			m.cleared = map[string]bool{}
+		}
+		m.cleared[key] = true
+	}
+	return m.cleared[key]
 }
 
 // tell reports whether msg is new for key (the PR's range), and keeps it.
@@ -162,16 +190,23 @@ func (e *Engine) mergeByGit(repo store.Repo, from, base, to string) gitMerge {
 	res, done := e.d.Merges.Merge(repo.FullName(), staging.MergeQuery{Reviewed: from, Base: base, Head: to})
 	switch {
 	case !done:
-		g.pending, g.why = true, "git's answer is not in yet"
-		if res.Err != nil {
-			g.why += " (its last try: " + oneLine(res.Err.Error(), triageWhyRunes) + ")"
-		}
+		g.pending, g.why = true, pendingWhy(res)
 	case res.Err != nil:
 		g.why = oneLine(res.Err.Error(), triageWhyRunes)
 	default:
 		g.answered, g.ans = true, res.Answer
 	}
 	return g
+}
+
+// pendingWhy says why a check with no final outcome (res) has no answer:
+// it runs, or its last try could not run yet.
+func pendingWhy(res staging.MergeResult) string {
+	why := "git's answer is not in yet"
+	if res.Err != nil {
+		why += " (its last try: " + oneLine(res.Err.Error(), triageWhyRunes) + ")"
+	}
+	return why
 }
 
 // withGit reads git's outcome for m's range from...to when it merged the
@@ -224,10 +259,75 @@ func (e *Engine) settleGitAnswer(ctx context.Context, repo store.Repo, w config.
 	return false, e.queue(ctx, pr, w, []string{pr.State}, false, now, "git's answer on the base merge")
 }
 
+// gitWait holds, at dispatch, a re-review that reads git's answer on a base
+// merge while git's check of it has no final outcome (fix round 2, the
+// operator's session's ruling: the strict side until git answers, at
+// dispatch too): a delta check, whose size and files are git's
+// (confirmDeltaCheck), and the dispatch's look at a small delta
+// (settleSmallDelta), which git's answer may settle. A restart, the
+// staging client's cap of kept outcomes, or a check that never answered
+// leaves no answer at hand, and the round would run on the PR's own diff (a
+// delta check of the files whose own change differs, a resolution left
+// out). The round does not start: the PR stays queued, other PRs dispatch,
+// and a later tick starts it once the check's outcome is final, git's
+// answer or a final failure, after which the PR's own diff decides (rule
+// 5). The check's own deadline and tries bound the wait; without a client
+// of base merges' checks (a dry run, a replay) nothing waits. The range is
+// measured as the round measures it (measureRange, the tick's comparisons,
+// withGit); while it waits, each tick asks the check alone (no GitHub
+// call), and a range that needs no wait (no base merge, or its outcome
+// final) is not measured again at a later dispatch. The log says so once,
+// and the PR's wait (the gate) each tick.
+func (e *Engine) gitWait(ctx context.Context, job *roundJob) gate {
+	pr := job.pr
+	from := deref(pr.ReviewedSHA)
+	if e.d.Merges == nil || job.postMerge || from == "" || from == pr.HeadSHA || !job.deltaCheck && !e.looksAtSmallDelta(job) {
+		return gate{}
+	}
+	key := fmt.Sprintf("dispatch:%d:%s:%s", pr.ID, from, pr.HeadSHA)
+	if e.merges.clear(key, false) {
+		return gate{}
+	}
+	if q, ok := e.merges.wait(key, nil); ok {
+		res, done := e.d.Merges.Merge(job.repo.FullName(), q)
+		if done {
+			e.merges.clear(key, true)
+			return gate{}
+		}
+		e.merges.wait(key, &q)
+		return gitWaitGate(pendingWhy(res))
+	}
+	gh := e.gh(job.watch.PollIdentity)
+	if gh == nil {
+		return gate{}
+	}
+	m, err := e.measureRange(github.WithOp(ctx, opPushDelta), gh, job.repo, job.diffBase(), from, pr.HeadSHA)
+	if err != nil {
+		return gate{} // the round's own measure decides (confirmDeltaCheck)
+	}
+	e.withGit(job.repo, &m, from, pr.HeadSHA)
+	if m.git == nil || !m.git.pending {
+		e.merges.clear(key, true)
+		return gate{}
+	}
+	e.merges.wait(key, &staging.MergeQuery{Reviewed: from, Base: m.git.base, Head: pr.HeadSHA})
+	e.log.Info("dispatch: the re-review waits for git's check of the base merge", "pr", pr.ID,
+		"from", textx.ShortSHA(from), "to", textx.ShortSHA(pr.HeadSHA), "why", m.git.why)
+	return gitWaitGate(m.git.why)
+}
+
+// gitWaitGate is gitWait's gate: why the check has no answer yet
+// (pendingWhy).
+func gitWaitGate(why string) gate {
+	return otherGate("waits for git's check of the base merge: " + why)
+}
+
 // tellBaseMerge records, once per outcome of pr's range from...to, which
 // rule decided the base merge dc measured (pr.base_merge): git's merge, or
-// the PR's own diff and why git could not answer (yet).
-func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR, from, to string, g gitMerge, dc deltaCheck) {
+// the PR's own diff and why git could not answer (yet). steering names
+// what steers the review agents in a clean merge's change, which the event
+// names in place of the change's code lines.
+func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR, from, to string, g gitMerge, dc deltaCheck, steering string) {
 	verb := "merges " + dc.base
 	if dc.rebased {
 		verb = "rebases onto " + dc.base
@@ -249,12 +349,25 @@ func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR
 		msg = fmt.Sprintf("the push to %s %s and adds nothing: %s is the head's tree", textx.ShortSHA(to), verb, merge)
 	case len(g.ans.Conflicts) > 0:
 		data["rule"], data["conflicts"] = "git", len(g.ans.Conflicts)
+		words := deltaWords(dc)
+		if g.ans.FilesErr != "" {
+			data["files_error"] = g.ans.FilesErr
+			words = fmt.Sprintf("its size unknown: %s", oneLine(g.ans.FilesErr, triageWhyRunes))
+		}
 		msg = fmt.Sprintf("the push to %s %s, and %s conflicts in %s: the resolution is code no review has seen (%s)",
-			textx.ShortSHA(to), verb, merge, listedPaths(safePaths(g.ans.Conflicts)), deltaWords(dc))
+			textx.ShortSHA(to), verb, merge, listedPaths(safePaths(g.ans.Conflicts)), words)
 	default:
 		data["rule"] = "git"
+		words := deltaWords(dc)
+		if steering != "" && !dc.trivial {
+			data["steering"] = oneLine(steering, triageWhyRunes)
+			words = "re-reviewed for what steers the review agents: " + oneLine(steering, triageWhyRunes)
+			if dc.size.Lines > 0 {
+				words += ", and " + deltaWords(dc)
+			}
+		}
 		msg = fmt.Sprintf("the push to %s %s and changes %s beyond %s (%s)", textx.ShortSHA(to), verb,
-			textx.Count(len(g.ans.Files), "file", "files"), merge, deltaWords(dc))
+			textx.Count(len(g.ans.Files), "file", "files"), merge, words)
 	}
 	data["files"], data["lines"], data["trivial"] = len(g.ans.Files), dc.size.Lines, dc.trivial
 	if e.merges.tell(fmt.Sprintf("%d:%s:%s", pr.ID, from, to), msg) {

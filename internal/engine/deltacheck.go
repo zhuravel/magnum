@@ -80,7 +80,10 @@ func (e *Engine) deltaCheckDue(ctx context.Context, w config.Watch, pr store.PR,
 // comparison when the gate made one, and after a base merge git's answer
 // as the gate had it: withGit). nil, with an event, when they no
 // longer make a delta check (the checkout found a newer head that grew past
-// it) or cannot be measured: the round then runs in full.
+// it), cannot be measured, or are a base merge whose git check has no final
+// outcome (gitWait held the round for it at dispatch; a newer head or an
+// answer dropped since meets one all the same): the round then runs in
+// full.
 func (e *Engine) confirmDeltaCheck(ctx context.Context, job *roundJob, target string) *pipeline.DeltaCheck {
 	ctx = github.WithOp(ctx, opDeltaCheck) // github_cost.go
 	reviewed := deref(job.pr.ReviewedSHA)
@@ -102,6 +105,12 @@ func (e *Engine) confirmDeltaCheck(ctx context.Context, job *roundJob, target st
 		return drop("the commits since the review could not be measured: " + oneLine(err.Error(), triageWhyRunes))
 	}
 	e.withGit(job.repo, &m, reviewed, target) // base_merge_git.go: a base merge as the gate measured it
+	if m.git != nil && m.git.pending {
+		// gitWait held the round until git answered; a newer head the
+		// checkout found, or an answer dropped since, has none: the strict
+		// side, never a check of the PR's own diff's files.
+		return drop(fmt.Sprintf("git's check of the base merge up to %s has no answer yet", textx.ShortSHA(target)))
+	}
 	size := m.size()
 	f := eligibility.PRFacts{ReviewedSHA: reviewed, DeltaReadable: size.Readable(), DeltaLines: size.Lines, DeltaAddedFiles: size.AddedFiles}
 	if !eligibility.DeltaCheck(e.cfg.ThrottleFor(&job.watch), f) {
