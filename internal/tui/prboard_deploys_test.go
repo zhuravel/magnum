@@ -218,3 +218,33 @@ func TestOnlyAFailedOrCancelledDeployFolds(t *testing.T) {
 		t.Errorf("folded %v, want the failed one only", got)
 	}
 }
+
+// Magnum's own deploys: under an env, the card says that magnum deploys
+// the head there by itself, or why it leaves the env to you; a deploy it
+// started says "by magnum" after its state, on the card and in `magnum
+// staging`. The words reach the screen cleaned.
+func TestTheCardSaysWhatMagnumsOwnDeployDoes(t *testing.T) {
+	r := stagingRows()[1]
+	r.Stagings[0].Auto = "deploys"
+	r.Stagings[1].Auto, r.Stagings[1].AutoWhy = "left", "its merge adds 1 \x1b[31mmigration: db/migrate/20261105_add_coupons.rb"
+	r.StagingDeploys = []StagingDeploy{{Effect: "void-32-20261005t100000-abcd", Env: "void", Step: "merge", Phase: "begin", State: "running",
+		By: StagingByAuto, Live: true, At: ago(time.Minute)}}
+	m := iconBoard(t, IconsUnicode, 160, 90, r)
+	m, _ = send(t, m, keyMsg("enter"))
+	v := viewOf(m)
+	mustContain(t, v,
+		"magnum deploys the head here by itself",
+		"magnum leaves it to you: its merge adds 1 migration: db/migrate/20261105_add_coupons.rb",
+		"deploy void-32-20261005t100000-abcd: running · by magnum · merge begin · 1m ago")
+	if i, j := strings.Index(v, "bart"), strings.Index(v, "magnum leaves it to you"); i < 0 || j < i {
+		t.Errorf("bart's words are not under bart:\n%s", v)
+	}
+	if got := sanitizeRow(r).Stagings[1].AutoWhy; got != "its merge adds 1 migration: db/migrate/20261105_add_coupons.rb" {
+		t.Errorf("sanitized why %q", got)
+	}
+	cli := r.StagingDeploys[0]
+	cli.By = "cli"
+	if got := StagingDeploySummary(cli, boardNow); got != "running · merge begin · 1m ago" {
+		t.Errorf("summary of yours %q", got)
+	}
+}

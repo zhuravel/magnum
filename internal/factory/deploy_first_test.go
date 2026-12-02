@@ -872,3 +872,99 @@ func TestSeveralMigrationsAreNamedByTheFirstAndCounted(t *testing.T) {
 		t.Errorf("your PR waits on %q, want %q", own.WaitsOn[0].What, want)
 	}
 }
+
+// Magnum's own deploy: PRStates and OwnPRs read a PR whose staging record
+// (the review daemon's, of its head, while the daemon ticks) says magnum
+// deploys the head on an env as deploying its head (PRState.DeployingHead),
+// with no deploy record at all and in the tick's reads too: the review
+// daemon writes that mark in the tick that finds the head settled, before
+// its look's verdict leaves the merge to you. A record that says magnum
+// left an env to you gives why (PRState.AutoLeft); one of an older head,
+// or a daemon that no longer ticks, gives neither.
+func TestPRStatesReadMagnumsOwnDeployFromTheStagingRecord(t *testing.T) {
+	l, st := magnumLayout(t)
+	head, older := strings.Repeat("ab", 20), strings.Repeat("cd", 20)
+	cfg := selfConfig()
+	cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", Base: "master", Staging: theStagings}}
+	deploys := magnumPR(t, st, 7, head, nil)
+	left := magnumPR(t, st, 8, head, nil)
+	stale := magnumPR(t, st, 9, head, nil)
+	const why = "its merge adds 1 migration: " + theMigration
+	setKV(t, st, store.KVDaemonLastTick, store.FormatTime(time.Now()))
+	setKV(t, st, engine.KVPRStaging(deploys.ID), engine.StagingRecord{Head: head, Envs: []engine.StagingEnv{
+		{Env: "void", State: "outdated", Auto: engine.StagingAutoDeploys}, {Env: "bart", State: "none"}}})
+	setKV(t, st, engine.KVPRStaging(left.ID), engine.StagingRecord{Head: head, Envs: []engine.StagingEnv{
+		{Env: "void", State: "none", Auto: engine.StagingAutoLeft, AutoWhy: why}, {Env: "bart", State: "none"}}})
+	setKV(t, st, engine.KVPRStaging(stale.ID), engine.StagingRecord{Head: older, Envs: []engine.StagingEnv{
+		{Env: "void", State: "outdated", Auto: engine.StagingAutoDeploys}, {Env: "bart", State: "none"}}})
+	refs := []PRRef{{Repo: "example/shop", Number: 7}, {Repo: "example/shop", Number: 8}, {Repo: "example/shop", Number: 9}}
+	check := func(name string, got map[int]PRState) {
+		t.Helper()
+		if v := got[7]; !v.DeployingHead || v.AutoLeft != "" {
+			t.Errorf("%s #7: deploying %v, left %q; want deploying", name, v.DeployingHead, v.AutoLeft)
+		}
+		if v := got[8]; v.DeployingHead || v.AutoLeft != "magnum leaves it to you, void: "+why {
+			t.Errorf("%s #8: deploying %v, left %q", name, v.DeployingHead, v.AutoLeft)
+		}
+		if v := got[9]; v.DeployingHead || v.AutoLeft != "" {
+			t.Errorf("%s #9 (a record of an older head): deploying %v, left %q", name, v.DeployingHead, v.AutoLeft)
+		}
+	}
+	states, err := NewMagnum(l, cfg).PRStates(t.Context(), refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byNumber := map[int]PRState{}
+	for ref, v := range states {
+		byNumber[ref.Number] = v
+	}
+	check("PRStates", byNumber)
+	prs, err := NewMagnum(l, cfg).OwnPRs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byNumber = map[int]PRState{}
+	for _, v := range prs {
+		byNumber[v.Ref.Number] = v
+	}
+	check("OwnPRs", byNumber)
+	if s := byNumber[7].Stagings; len(s) != len(theStagings) || s[0].Auto != engine.StagingAutoDeploys {
+		t.Errorf("OwnPRs #7's stagings %+v", s)
+	}
+
+	setKV(t, st, store.KVDaemonLastTick, store.FormatTime(time.Now().Add(-time.Hour)))
+	if got, err := NewMagnum(l, cfg).PRStates(t.Context(), refs[:1]); err != nil || got[refs[0]].DeployingHead {
+		t.Errorf("a daemon that no longer ticks: %+v, %v; want not deploying", got[refs[0]], err)
+	}
+}
+
+// Your PR whose staging record says magnum deploys its head (the review
+// daemon marks it so in the tick that finds the head settled, before its
+// look's verdict leaves the merge to you) waits on others, deploying, with
+// no move: never needs you, never E. One whose record says magnum left an
+// env to you keeps E first and says why after staging's words.
+func TestYourPRReadsDeployingWhileMagnumDeploysItsHead(t *testing.T) {
+	outdated := []engine.StagingEnv{{Env: "void", State: "outdated"}, {Env: "bart", State: "none"}, {Env: "bastion", State: "none"}}
+	r := stagedRig(t)
+	r.own(91, 4601, func(v *PRState) {
+		approvedIdle(v)
+		v.Files, v.Stagings, v.DeployingHead = []string{theMigration}, outdated, true
+	})
+	row := rowOf(t, r.data(time.Time{}), "#4601")
+	want := tui.WaitsOn{Who: "magnum", What: "deploying to a staging (it changes " + theMigration + ")", Short: "deploying to a staging"}
+	if row.Group != tui.GroupWaits || len(row.WaitsOn) != 1 || row.WaitsOn[0] != want || row.DeployFirst || row.Move != "" {
+		t.Errorf("the row: %+v, want WAITS ON OTHERS with %+v and no move", row, want)
+	}
+
+	const left = "magnum leaves it to you, void: its merge changes a migration that ran there: " + theMigration + " (it never runs again)"
+	r = stagedRig(t)
+	r.own(91, 4601, func(v *PRState) {
+		approvedIdle(v)
+		v.Files, v.Stagings, v.AutoLeft = []string{theMigration}, outdated, left
+	})
+	row = rowOf(t, r.data(time.Time{}), "#4601")
+	words := staging.DeployBeforeMergeWords([]string{theMigration}) + " · " + left
+	if row.Group != tui.GroupNeedsYou || !row.DeployFirst || row.Move != "E deploys to a staging" || !strings.HasPrefix(row.WaitsOn[0].What, words) {
+		t.Errorf("the row: %+v, want needs you with E first and %q", row, words)
+	}
+}

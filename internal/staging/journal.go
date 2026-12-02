@@ -58,10 +58,12 @@ type journal struct {
 	Phase string `json:"phase,omitempty"` // the step's: "" (not begun), begin or fail
 	State string `json:"state"`
 	Why   string `json:"why,omitempty"`
-	// The operator's plan: the tip, the migrations and the workflow change
-	// they saw and confirmed.
+	// The operator's plan: the tip, the migrations it adds, the ones it
+	// changes without adding them (PlanEdits) and the workflow change they
+	// saw and confirmed.
 	PlanTip        string    `json:"plan_tip"`
 	PlanMigrations []string  `json:"plan_migrations,omitempty"`
+	PlanEdits      []string  `json:"plan_migration_edits,omitempty"`
 	PlanWorkflows  bool      `json:"plan_workflows,omitempty"`
 	PlanAt         time.Time `json:"plan_at"`
 	// Tip is the tip the merge is made on; Remerges counts the merges again

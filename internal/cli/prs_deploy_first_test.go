@@ -260,3 +260,60 @@ func TestTheBoardCountsTheMigrationsInTheDeployBeforeMergeWords(t *testing.T) {
 		}
 	}
 }
+
+// Magnum's own deploy: your PR whose record says magnum deploys its head
+// on an env (the review daemon marks it so in the tick that finds the head
+// settled, before its look leaves the merge to you, and while its effect
+// runs) is deploying, a wait on others: no deploy-before-merge line, no
+// needs-you, not in --needs-me, the JSON's env saying auto. One whose
+// record says magnum left an env to you at the head keeps the line and E,
+// saying why after staging's words.
+func TestTheBoardReadsMagnumsOwnDeployAsDeploying(t *testing.T) {
+	h := newActHarness(t)
+	stagingConfig(h.d.Cfg)
+	auto := h.seedPR("talkable/talkable", 5, store.PRReviewed)
+	left := h.seedPR("talkable/talkable", 6, store.PRReviewed)
+	const migration = "db/migrate/20261109_add_index.rb"
+	now := time.Now()
+	if err := h.st.SetKV(h.ctx, store.KVDaemonLastTick, store.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	for _, pr := range []store.PR{auto, left} {
+		h.setFiles(pr, "zhuravel", &store.ReviewGate{Decision: "APPROVED"}, false, "app/models/metric.rb", migration)
+		h.setOpenVerdict(pr, engine.OpenVerdict{Verdict: engine.OpenIdle, Why: "nothing open at abc1234 · approved, merge is yours", Head: pr.HeadSHA, At: now})
+	}
+	h.setStagingRecord(auto.ID, engine.StagingRecord{Head: auto.HeadSHA, Envs: []engine.StagingEnv{
+		{Env: "void", State: "outdated", InTip: "0ld0000def5678", Behind: 1, Auto: engine.StagingAutoDeploys}, {Env: "bart", State: "none"}}})
+	const why = "its merge changes a migration that ran there: " + migration + " (it never runs again)"
+	h.setStagingRecord(left.ID, engine.StagingRecord{Head: left.HeadSHA, Envs: []engine.StagingEnv{
+		{Env: "void", State: "outdated", InTip: "0ld0000def5678", Behind: 1, Auto: engine.StagingAutoLeft, AutoWhy: why}, {Env: "bart", State: "none"}}})
+	rows := func(o prsOptions) map[int]tui.PRBoardRow {
+		t.Helper()
+		out, err := o.source(prsSource(h.st, h.d.Cfg, store.BoardFilter{}, []string{"zhuravel"}, h.d.Layout))(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		by := map[int]tui.PRBoardRow{}
+		for _, r := range out {
+			by[r.Number] = r
+		}
+		return by
+	}
+	got := rows(prsOptions{})
+	if r := got[5]; r.DeployFirst != "" || r.DeployNeedsYou() || !r.Deploying {
+		t.Errorf("#5 magnum deploys: deploy first %q, needs you %v, deploying %v; want deploying alone", r.DeployFirst, r.DeployNeedsYou(), r.Deploying)
+	}
+	if js := prsJSONOf(got[5]); js.DeployBeforeMerge != "" || js.Open == nil || js.Open.Deploy || !js.Deploying || len(js.Stagings) != 2 || js.Stagings[0].Auto != "deploys" {
+		t.Errorf("#5 --json %+v", js)
+	}
+	words := "deploy to a staging before the merge (it changes " + migration + ") · magnum leaves it to you, void: " + why
+	if r := got[6]; r.DeployFirst != words || !r.DeployNeedsYou() || r.Deploying {
+		t.Errorf("#6 left to you: deploy first %q, needs you %v, deploying %v; want %q", r.DeployFirst, r.DeployNeedsYou(), r.Deploying, words)
+	}
+	if js := prsJSONOf(got[6]); js.Deploying || js.Stagings[0].Auto != "left" || js.Stagings[0].AutoWhy != why {
+		t.Errorf("#6 --json stagings %+v", js.Stagings)
+	}
+	if needs := slices.Sorted(maps.Keys(rows(prsOptions{NeedsMe: true}))); !slices.Equal(needs, []int{6}) {
+		t.Errorf("--needs-me lists %v, want #6 alone", needs)
+	}
+}

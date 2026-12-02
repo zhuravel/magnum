@@ -142,13 +142,20 @@ type prsJSONRow struct {
 	// open.deploy says so (your own PR whose merge is yours), never on
 	// another's.
 	DeployBeforeMerge string `json:"deploy_before_merge"`
+	// Deploying says a staging deploy of the open PR's head is on its
+	// way: one of staging_deploys is live, or magnum deploys the head by
+	// itself (a staging's auto is "deploys"). The board's open tag then
+	// reads "deploying", a wait on others, and deploy_before_merge is "".
+	Deploying bool `json:"deploying"`
 }
 
 // prsJSONStagingDeploy is a staging deploy of a PR as its newest event
 // left it: its effect and env, the step and phase of that event, its state
 // (queued, running, done, failed, cancelled, needs you), why, the event's
 // words, ci.yml's run, when the event came, whether it still runs, and
-// whether it is a done no deployment confirms (pushed, not confirmed). Head
+// whether it is a done no deployment confirms (pushed, not confirmed); by
+// is who started it (cli, liaison, factory, or auto: the review daemon's
+// own decision; "" when not known). Head
 // is the PR head the effect deploys: the cards fold an ended deploy that a
 // later one of the same env and head supersedes, and the JSON keeps both.
 type prsJSONStagingDeploy struct {
@@ -161,6 +168,7 @@ type prsJSONStagingDeploy struct {
 	Why         string    `json:"why"`
 	Text        string    `json:"text"`
 	Resolver    string    `json:"resolver,omitempty"` // a live deploy's conflict: what the resolver's job does now
+	By          string    `json:"by,omitempty"`
 	RunURL      string    `json:"run_url"`
 	At          time.Time `json:"at,omitzero"`
 	Live        bool      `json:"live"`
@@ -169,12 +177,15 @@ type prsJSONStagingDeploy struct {
 
 func prsJSONStagingDeployOf(d tui.StagingDeploy) prsJSONStagingDeploy {
 	return prsJSONStagingDeploy{Effect: d.Effect, Env: d.Env, Head: d.Head, Step: d.Step, Phase: d.Phase, State: d.State, Why: d.Why, Text: d.Text,
-		Resolver: d.Resolver, RunURL: d.RunURL, At: d.At, Live: d.Live, Unconfirmed: d.Unconfirmed}
+		Resolver: d.Resolver, By: d.By, RunURL: d.RunURL, At: d.At, Live: d.Live, Unconfirmed: d.Unconfirmed}
 }
 
 // prsJSONStaging is a PR's state on one staging env: latest (live),
 // pushed (detail: ci_running, ci_failed_ours, ci_failed_not_ours,
-// waiting_jenkins, not_confirmed), outdated, none or unknown (why).
+// waiting_jenkins, not_confirmed), outdated, none or unknown (why); auto
+// is what magnum's own deploy does with the head there (tui.StagingInfo.
+// Auto): deploys (by itself) or left (to you at this head, auto_why saying
+// why), "" for neither.
 type prsJSONStaging struct {
 	Env        string    `json:"env"`
 	State      string    `json:"state"`
@@ -185,11 +196,13 @@ type prsJSONStaging struct {
 	DeployedAt time.Time `json:"deployed_at,omitzero"` // live: when the deployment that holds it was made
 	RunURL     string    `json:"run_url"`
 	Why        string    `json:"why"`
+	Auto       string    `json:"auto,omitempty"`
+	AutoWhy    string    `json:"auto_why,omitempty"`
 }
 
 func prsJSONStagingOf(s tui.StagingInfo) prsJSONStaging {
 	return prsJSONStaging{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
-		PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why}
+		PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy}
 }
 
 // prsJSONOpen is autofix = "open"'s verdict on your own PR: fixing, waits,
@@ -438,6 +451,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		Stagings:          mapList(r.Stagings, prsJSONStagingOf),
 		StagingDeploys:    mapList(r.StagingDeploys, prsJSONStagingDeployOf),
 		DeployBeforeMerge: r.DeployFirst,
+		Deploying:         r.Deploying,
 	}
 }
 

@@ -80,7 +80,8 @@ func lastLineOf(s string) string {
 // daemon planned it (ans): the envs that take the merge and the head, who
 // merges and pushes, each env whose merge conflicts and that the resolver
 // merges it first, the migrations Jenkins then runs on each env's shared
-// database, a merge that changes .github/workflows, the envs left out and
+// database, a merge that changes a migration the env already has (it never
+// runs again), a merge that changes .github/workflows, the envs left out and
 // why, and the default branch's CI while it runs. It also gives the
 // deploy's binding: those envs and what the question named of each; false
 // when no env takes the merge, the question then saying why for each.
@@ -100,13 +101,13 @@ func StagingQuestion(label string, ans engine.StagingDeployAnswer) (question str
 		envs, branches = append(envs, ep.Env), append(branches, actClean(ep.Branch))
 		if len(ep.Conflicts) > 0 { // the resolver merges it: its words without the migrations, named below
 			c := ep
-			c.Migrations, c.Workflows, c.Stale = nil, false, ""
+			c.Migrations, c.Edits, c.Workflows, c.Stale = nil, nil, false, ""
 			resolved = append(resolved, actClean(ep.Env)+" "+actClean(engine.StagingPlanSays(c)))
 		}
 		if ep.Stale != "" {
 			resolved = append(resolved, actClean(ep.Stale))
 		}
-		seen = append(seen, engine.StagingSeen{Env: ep.Env, Migrations: slices.Clone(ep.Migrations), Workflows: ep.Workflows})
+		seen = append(seen, engine.StagingSeen{Env: ep.Env, Migrations: slices.Clone(ep.Migrations), Edits: slices.Clone(ep.Edits), Workflows: ep.Workflows})
 		if len(ep.Migrations) > 0 {
 			list := actClean(strings.Join(ep.Migrations, ", "))
 			if i := slices.IndexFunc(groups, func(g migs) bool { return g.list == list }); i >= 0 {
@@ -134,6 +135,9 @@ func StagingQuestion(label string, ans engine.StagingDeployAnswer) (question str
 		parts = append(parts, "Jenkins then runs "+g.list+" on "+actJoinAnd(owners)+" shared "+dbs)
 	}
 	for _, s := range seen {
+		if len(s.Edits) > 0 {
+			parts = append(parts, actClean(s.Env+"'s merge "+engine.StagingEditWords(s.Edits)))
+		}
 		if s.Workflows {
 			parts = append(parts, s.Env+"'s merge changes .github/workflows")
 		}

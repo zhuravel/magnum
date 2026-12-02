@@ -144,6 +144,29 @@ func TestTheStagingQuestionSaysTheResolverMergesAConflict(t *testing.T) {
 	actContains(t, q, "bastion is left out (conflicts in db/schema.rb, app/models/coupon.rb)")
 }
 
+// A merge that changes a migration the env's tip already has (an edit of
+// one that ran there, which never runs again) is named in the y/N, once, also
+// beside a conflict the resolver merges, and the deploy is bound to it (the
+// daemon refuses an edit the question did not name).
+func TestTheStagingQuestionNamesAMigrationTheMergeChanges(t *testing.T) {
+	const edited = "db/migrate/20261101_add_codes.rb"
+	ans := engine.StagingDeployAnswer{Ref: "talkable/talkable#5", Head: "abc1234abc1234abc1234abc1234abc1234abc12", Pusher: "fixer-app[bot]",
+		Envs: []engine.StagingPlanEnv{
+			{Env: "void", Branch: "staging-void", Tip: "7c7c7c7", Clean: true, Edits: []string{edited}},
+			{Env: "bastion", Branch: "staging-bastion", Tip: "8d8d8d8", Conflicts: []string{"db/schema.rb"}, Resolves: true, Edits: []string{edited}},
+		}}
+	q, envs, seen, ok := StagingQuestion("talkable#5", ans)
+	if !ok || !slices.Equal(envs, []string{"void", "bastion"}) || len(seen) != 2 || !slices.Equal(seen[0].Edits, []string{edited}) ||
+		!slices.Equal(seen[1].Edits, []string{edited}) {
+		t.Fatalf("StagingQuestion = %q, %v, %+v, %v", q, envs, seen, ok)
+	}
+	actContains(t, q, "void's merge changes a migration that ran there: "+edited+" (it never runs again)",
+		"bastion's merge changes a migration that ran there: "+edited, "bastion conflicts in db/schema.rb: the resolver merges it first")
+	if n := strings.Count(q, edited); n != 2 {
+		t.Errorf("the edit is named %d times, want once per env: %q", n, q)
+	}
+}
+
 // A plan where no env takes the merge asks nothing and queues nothing: it
 // says why for each.
 func TestStagingDeployWithNothingToDeployQueuesNothing(t *testing.T) {

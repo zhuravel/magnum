@@ -1091,14 +1091,18 @@ func stagingParts(s StagingInfo, state string, now time.Time) []string {
 
 // StagingDeploySummary is d in the words of the card's STAGINGS block,
 // without its effect: its state ("not confirmed" for a done no deployment
-// confirms), the step and phase of its last event, and how long ago that
-// came ("running · push begin · 3m ago").
+// confirms), "by magnum" for the review daemon's own deploy (By auto), the
+// step and phase of its last event, and how long ago that came ("running ·
+// push begin · 3m ago").
 func StagingDeploySummary(d StagingDeploy, now time.Time) string {
 	state := cmp.Or(d.State, "unknown")
 	if d.Unconfirmed {
 		state = "not confirmed"
 	}
 	parts := []string{state}
+	if d.By == StagingByAuto {
+		parts = append(parts, "by magnum")
+	}
 	if d.Step != "" {
 		parts = append(parts, strings.TrimSpace(d.Step+" "+d.Phase))
 	}
@@ -1175,7 +1179,8 @@ func (p *prbPainter) stagingDeployStyle(d StagingDeploy) lipgloss.Style {
 
 // stagingLines are the card's STAGINGS block, width cells wide: per env
 // its glyph, its name and its words (stagingParts); under it, why it
-// cannot be told and the CI run's page, then each of the env's deploys
+// cannot be told, what magnum's own deploy does with the head there
+// (StagingAutoWords) and the CI run's page, then each of the env's deploys
 // (ds, stagingDeployLines).
 func (p *prbPainter) stagingLines(ss []StagingInfo, ds []StagingDeploy, width int) []string {
 	nameW := 0
@@ -1189,8 +1194,11 @@ func (p *prbPainter) stagingLines(ss []StagingInfo, ds []StagingDeploy, width in
 		parts := stagingParts(s, st.Render(words), p.now)
 		out = append(out, st.Render(p.g.stage[word])+" "+s.Env+spaces(nameW-ansi.StringWidth(s.Env))+"  "+
 			strings.Join(parts, p.st.Dim.Render(p.g.sep)))
-		if s.Why != "" {
-			for l := range strings.SplitSeq(lipgloss.NewStyle().Width(max(width-len(indent), 10)).Render(s.Why), "\n") {
+		for _, words := range []string{s.Why, StagingAutoWords(s)} {
+			if words == "" {
+				continue
+			}
+			for l := range strings.SplitSeq(lipgloss.NewStyle().Width(max(width-len(indent), 10)).Render(words), "\n") {
 				out = append(out, indent+p.st.Dim.Render(strings.TrimRight(l, " ")))
 			}
 		}

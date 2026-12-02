@@ -138,6 +138,16 @@ type StagingEnv struct {
 	DeployedAt time.Time `json:"deployed_at,omitzero"`
 	RunURL     string    `json:"run,omitempty"` // ci.yml's run on that merge
 	Why        string    `json:"why,omitempty"` // unknown, or what could not be told
+	// Auto is what magnum's own deploy (staging_auto.go) does with the head
+	// on this env, told with the state: StagingAutoDeploys while it deploys
+	// the head here by itself (the head is settled and the env is its
+	// target: its plan, its turn on the env, or its effect queued or
+	// running), StagingAutoLeft when it leaves the env to you at this head,
+	// AutoWhy saying why (its merge adds or changes a migration, a deploy
+	// of the head there ended failed, stopped for you or cancelled); ""
+	// otherwise, and for a PR that is not yours.
+	Auto    string `json:"auto,omitempty"`
+	AutoWhy string `json:"auto_why,omitempty"`
 }
 
 // ParseStagingRecord reads a KVPRStaging value; false when it cannot be
@@ -187,6 +197,11 @@ func (e *Engine) stagings(ctx context.Context) {
 		e.warnUnlessStopped(ctx, err, "staging: read the records")
 		return
 	}
+	autos, err := e.st.KVValues(ctx, kvStagingAutos) // staging_auto.go: the envs magnum's own deploys left to you
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "staging: read the automatic deploys' records")
+		return
+	}
 	keep, sweep := map[string]bool{}, true
 	for _, repo := range repos {
 		r, err := e.st.RepoByFullName(ctx, repo)
@@ -196,7 +211,7 @@ func (e *Engine) stagings(ctx context.Context) {
 		if err == nil {
 			var prs []store.PR
 			if prs, err = e.st.ListPRs(ctx, store.PRFilter{RepoID: r.ID, GHOpen: true}); err == nil {
-				e.tellStagings(ctx, s, repo, prs, records, keep)
+				e.tellStagings(ctx, s, r, prs, records, autos, keep)
 				continue
 			}
 		}
@@ -210,6 +225,12 @@ func (e *Engine) stagings(ctx context.Context) {
 	for _, k := range slices.Sorted(maps.Keys(records)) {
 		var id int64
 		if _, err := fmt.Sscanf(k, "pr.%d.staging", &id); err == nil && KVPRStaging(id) == k && !keep[k] {
+			e.delKV(ctx, k)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(autos)) {
+		var id int64
+		if _, err := fmt.Sscanf(k, "pr.%d.staging_auto", &id); err == nil && kvPRStagingAuto(id) == k && !keep[k] {
 			e.delKV(ctx, k)
 		}
 	}
@@ -302,21 +323,31 @@ func (e *Engine) keepStagingEnvs(ctx context.Context, s Staging, repos []string)
 
 // tellStagings starts repo's Refresh with its open PRs and, once one
 // returned in this daemon, writes each PR's status that changed from
-// records; every PR's key goes into keep.
-func (e *Engine) tellStagings(ctx context.Context, s Staging, repo string, prs []store.PR, records map[string]string, keep map[string]bool) {
+// records, with what magnum's own deploy does with its head on each env
+// (staging_auto.go: autos are the envs it left to you), and starts the one
+// automatic deploy this pass may start, off the tick; every PR's keys go
+// into keep.
+func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs []store.PR, records, autos map[string]string, keep map[string]bool) {
+	repo := r.FullName()
 	e.startStagingRefresh(ctx, s, repo, prs)
 	e.stagingMu.Lock()
 	read := e.stagingRead[strings.ToLower(repo)]
 	e.stagingMu.Unlock()
 	envs := StagingEnvs(e.cfg, repo)
+	var auto *stagingAutoPass
+	if read {
+		auto = e.newStagingAutoPass(s, r, envs, autos)
+	}
 	for _, pr := range prs {
 		k := KVPRStaging(pr.ID)
-		keep[k] = true
+		keep[k], keep[kvPRStagingAuto(pr.ID)] = true, true
 		if !read { // "no refresh yet" on every env: the record a restart left stands
 			continue
 		}
 		ss := s.Status(staging.PR{Repo: repo, Number: pr.Number, Head: pr.HeadSHA, Base: deref(pr.BaseRef)}, envs)
-		b, err := json.Marshal(stagingRecordOf(pr.HeadSHA, ss))
+		rec := stagingRecordOf(pr.HeadSHA, ss)
+		auto.mark(ctx, pr, &rec)
+		b, err := json.Marshal(rec)
 		if err != nil {
 			continue
 		}
@@ -324,6 +355,7 @@ func (e *Engine) tellStagings(ctx context.Context, s Staging, repo string, prs [
 			e.setKV(ctx, k, v)
 		}
 	}
+	auto.start(ctx, s)
 }
 
 // startStagingRefresh starts repo's Refresh with prs on a goroutine of its
@@ -618,6 +650,7 @@ func StagingFirst(files store.PRFiles, listed bool, head string, shown []Staging
 func cleanStagingEnv(e StagingEnv) StagingEnv {
 	clean := stagingClean
 	e.Env, e.State, e.Detail, e.InTip, e.Why = clean(e.Env), clean(e.State), clean(e.Detail), clean(e.InTip), clean(e.Why)
+	e.Auto, e.AutoWhy = clean(e.Auto), clean(e.AutoWhy)
 	if u := clean(e.RunURL); u != e.RunURL || !strings.HasPrefix(u, "https://") || strings.ContainsAny(u, " ") {
 		e.RunURL = ""
 	}

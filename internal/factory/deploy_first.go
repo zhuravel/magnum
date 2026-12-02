@@ -20,9 +20,12 @@ package factory
 // staging (PRState.NeverDeploys: a fork's, or a head branch master, main
 // or staging-*) gets no line, as on the board: E would be refused, and the
 // merge words stay. One whose deploy of its head is live (PRState.
-// DeployingHead: queued or running; one that stopped for you is not) is a
-// wait on others while it runs (deploying): "deploying to a staging (it
-// changes ...)", no move. Nothing here runs git.
+// DeployingHead: queued or running, or the review daemon's own deploy of it
+// on its way, engine.StagingAutoDeploying; one that stopped for you is not)
+// is a wait on others while it runs (deploying): "deploying to a staging (it
+// changes ...)", no move. An env the review daemon leaves to you
+// (PRState.AutoLeft) adds its words after staging's, and E stays the move.
+// Nothing here runs git.
 
 import (
 	"slices"
@@ -44,10 +47,12 @@ const (
 // files are paths and whose staging status is envs, with the staging
 // deploy first when staging.DeployBeforeMerge says the PR needs one: its
 // words lead the blocker's (their first clause its short form) and the
-// help line, and E is the move, with what the merge move said after it
-// (the optional calls magnum's fixer left you; its short form is E's
-// alone). Any other wait, and a PR that needs no deploy, is w.
-func deployFirst(w prWait, paths []string, envs []staging.EnvStatus) prWait {
+// help line, then why magnum's own deploy left an env to you at the head
+// (left, engine.StagingAutoLeftWords; "" for none), and E is the move, with
+// what the merge move said after it (the optional calls magnum's fixer left
+// you; its short form is E's alone). Any other wait, and a PR that needs no
+// deploy, is w.
+func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string) prWait {
 	if !w.merge {
 		return w
 	}
@@ -56,11 +61,15 @@ func deployFirst(w prWait, paths []string, envs []staging.EnvStatus) prWait {
 		return w
 	}
 	words := staging.DeployBeforeMergeWords(migrations)
+	lead := words
+	if left != "" {
+		lead += " · " + left
+	}
 	first := func(s string) string {
 		if s == "" {
 			return ""
 		}
-		return words + " · " + s
+		return lead + " · " + s
 	}
 	w.on.What, w.on.Short, w.on.Long, w.help = first(w.on.What), firstClause(words), first(w.on.Long), first(w.help)
 	move := deployMove
@@ -98,9 +107,11 @@ func deploying(w prWait, paths []string, envs []staging.EnvStatus) prWait {
 // deployWait is w, a wait on your merge, as the staging deploy of PR st
 // changes it, st's changed files being paths and its staging status envs: a
 // PR that can never deploy to a staging (st.NeverDeploys: E would be
-// refused) keeps w; while a deploy of its head runs (st.DeployingHead) it is
-// a wait on others (deploying); else the deploy comes first where the rule
-// says so (deployFirst). The board leaves its line out the same two times.
+// refused) keeps w; while a deploy of its head runs or magnum deploys the
+// head by itself (st.DeployingHead) it is a wait on others (deploying);
+// else the deploy comes first where the rule says so (deployFirst, saying
+// why magnum's own deploy left an env to you, st.AutoLeft). The board
+// leaves its line out the same two times.
 func deployWait(w prWait, st PRState, paths []string, envs []staging.EnvStatus) prWait {
 	switch {
 	case !w.merge || st.NeverDeploys:
@@ -108,7 +119,7 @@ func deployWait(w prWait, st PRState, paths []string, envs []staging.EnvStatus) 
 	case st.DeployingHead:
 		return deploying(w, paths, envs)
 	}
-	return deployFirst(w, paths, envs)
+	return deployFirst(w, paths, envs, st.AutoLeft)
 }
 
 // taskDeployFirst is deployWait on published task v's wait w, whose PR

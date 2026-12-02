@@ -114,3 +114,41 @@ func TestTheDeployLineWrapsOnANarrowCard(t *testing.T) {
 		}
 	}
 }
+
+// While a deploy of the head is on its way (Deploying: magnum deploys it by
+// itself, or a deploy of it is live), your PR whose fresh verdict is idle
+// reads "deploying", a wait on others: its tag and verdict line, never
+// needs you (the board leaves the deploy line out meanwhile). A verdict
+// that needs you for something else still does, and a stale one is still
+// looking.
+func TestYourPRReadsDeployingWhileADeployOfItsHeadIsOnItsWay(t *testing.T) {
+	m, _ := snoozeBoard(t, snzOpen, time.Time{})
+	p := m.painter()
+	r := deployFirstRow("")
+	r.Deploying = true
+	if tag := ansi.Strip(p.titleCell(r).render(nil)); !strings.Contains(tag, "open: deploying Add the index") || r.DeployNeedsYou() {
+		t.Errorf("title cell %q (needs you %v), want the deploying tag", tag, r.DeployNeedsYou())
+	}
+	if l := p.titleCell(r).render(nil); strings.Contains(l, p.pal.yellow.Render("open: deploying")) {
+		t.Errorf("the deploying tag is drawn as needing you: %q", l)
+	}
+	verdict := ""
+	for _, l := range p.cardContent(r, 160) {
+		if s := ansi.Strip(l); strings.HasPrefix(s, "verdict: ") {
+			verdict = s
+		}
+	}
+	if verdict != "verdict: deploying · nothing open at abc1234 · approved, merge is yours" {
+		t.Errorf("verdict line %q", verdict)
+	}
+	red := r
+	red.Open = &PROpen{Verdict: "needs_you", Why: "required check rspec failed at abc1234", Head: "abc1234"}
+	if tag := ansi.Strip(p.titleCell(red).render(nil)); !strings.Contains(tag, "open: needs you") {
+		t.Errorf("a verdict that needs you while deploying: %q", tag)
+	}
+	stale := r
+	stale.Open = &PROpen{Verdict: "idle", Head: "0000000", Stale: true}
+	if tag := ansi.Strip(p.titleCell(stale).render(nil)); !strings.Contains(tag, "open: looking") {
+		t.Errorf("a stale verdict while deploying: %q", tag)
+	}
+}

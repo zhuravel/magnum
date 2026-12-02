@@ -299,6 +299,37 @@ func awaitPlans(t *testing.T, f *fakeStaging, n int) {
 // voidDeploy is a deploy of PR #2 to void, as its y/N bound it.
 var voidDeploy = StagingDeployPayload{PRTarget: PRTarget{Ref: "2"}, Envs: []string{"void"}, Head: fixHead, Seen: []StagingSeen{{Env: "void"}}}
 
+// A merge that changes a migration the env's tip already has (an edit of
+// one that ran there, which never runs again) is named in the dry run's
+// answer and its words; a deploy whose question named it deploys, and one
+// whose question did not is refused ("ask again"), as an added migration is.
+func TestAStagingDeployNamesAMigrationTheMergeChanges(t *testing.T) {
+	const edited = "db/migrate/20261101_add_codes.rb"
+	f := &fakeStaging{plan: func(pr staging.PR, envs []staging.Env) (staging.DeployPlan, error) {
+		p := staging.DeployPlan{PR: pr}
+		for _, e := range envs {
+			p.Envs = append(p.Envs, staging.EnvPlan{Env: e, Tip: fakeTip, Clean: true, MigrationEdits: []string{edited}})
+		}
+		return p, nil
+	}}
+	h := deployHarness(t, f)
+	ans := deployAnswer(t, h.stagingRequest(ReqStagingDeploy, StagingDeployPayload{PRTarget: PRTarget{Ref: "2"}, Envs: []string{"void"}, DryRun: true}))
+	if len(ans.Envs) != 1 || !slices.Equal(ans.Envs[0].Edits, []string{edited}) ||
+		!strings.Contains(StagingPlanSays(ans.Envs[0]), "changes a migration that ran there: "+edited+" (it never runs again)") {
+		t.Fatalf("dry run %+v", ans.Envs)
+	}
+	r := h.stagingRequest(ReqStagingDeploy, voidDeploy)
+	if r.State != store.RequestFailed || !strings.Contains(deref(r.Result), "void now changes "+edited+", a migration that ran there, which the question did not name") {
+		t.Fatalf("%s %q: an edit the question did not name is refused", r.State, deref(r.Result))
+	}
+	named := voidDeploy
+	named.Seen = []StagingSeen{{Env: "void", Edits: []string{edited}}}
+	deployAnswer(t, h.stagingRequest(ReqStagingDeploy, named))
+	if got := f.deployCount(); got != 1 {
+		t.Fatalf("%d deploys, want the named one", got)
+	}
+}
+
 // A staging request is answered off the tick: a plan that waits (a fetch,
 // a mirror a step holds) never holds the tick. The daemon's stop cuts it
 // and leaves it pending, nothing deployed, for the next start to answer.

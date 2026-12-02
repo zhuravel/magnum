@@ -45,7 +45,7 @@ const stagingEventWait = 10 * time.Second
 
 // StagingDeployRecord is a staging deploy's effect as its newest event left
 // it: the PR (Repo, Number, Head), the env, who started it (staging's By:
-// cli, liaison or factory), the step and phase of that event, the effect's
+// cli, liaison, factory or auto), the step and phase of that event, the effect's
 // state and why, the event's words, the merge, ci.yml's run, the Seq of the
 // journal write and when the event came.
 //
@@ -160,7 +160,9 @@ func (b *stagingBound) event(eff staging.Effect, step, phase, text string) {
 // but rewrites a record missing or behind its Seq: the write after the
 // event's may have failed. An event the registry refused is not delivered
 // again; the tick mends its record from the journal
-// (tendStagingDeploys). A cleanup's event is stagingCleanupEvent's.
+// (tendStagingDeploys). A cleanup's event is stagingCleanupEvent's. The
+// events of a deploy the daemon started by itself (staging.ByAuto) say
+// "magnum's own staging deploy".
 func (e *Engine) stagingEvent(eff staging.Effect, step, phase, text string) {
 	if eff.Kind == staging.KindCleanup {
 		e.stagingCleanupEvent(eff, step, phase, text)
@@ -174,7 +176,11 @@ func (e *Engine) stagingEvent(eff staging.Effect, step, phase, text string) {
 	if phase == staging.PhaseFail {
 		level = "warn"
 	}
-	msg := execx.Redact(fmt.Sprintf("staging deploy %s of %s#%d at %s to %s: %s %s", eff.ID, eff.Repo, eff.PR.Number,
+	who := ""
+	if eff.By == staging.ByAuto { // the review daemon's own decision (staging_auto.go)
+		who = "magnum's own "
+	}
+	msg := execx.Redact(fmt.Sprintf("%sstaging deploy %s of %s#%d at %s to %s: %s %s", who, eff.ID, eff.Repo, eff.PR.Number,
 		textx.ShortSHA(eff.PR.Head), eff.Env.Name, step, phase))
 	if text != "" {
 		msg += ": " + execx.Redact(text)

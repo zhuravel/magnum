@@ -390,6 +390,12 @@ type PRBoardRow struct {
 	// it: in yellow where the deploy is your next step (DeployNeedsYou),
 	// else dimmed; the ready view leaves the PR out.
 	DeployFirst string
+	// Deploying says a deploy of the head is on its way: one in
+	// StagingDeploys is live, or magnum deploys the head by itself
+	// (StagingAutoDeploys, which marks the PR in the same tick that finds
+	// it settled, before it plans). An idle verdict then reads
+	// "deploying", a wait on others, and DeployFirst is "".
+	Deploying bool
 }
 
 // DeployNeedsYou reports whether r's staging deploy before the merge is
@@ -405,6 +411,10 @@ func (r PRBoardRow) DeployNeedsYou() bool {
 	return r.DeployFirst != "" && o != nil && !o.Stale && o.Verdict == "idle" && o.Merge
 }
 
+// StagingByAuto is staging.ByAuto, StagingDeploy.By of a deploy the review
+// daemon started by itself (the screens say "by magnum").
+const StagingByAuto = "auto"
+
 // StagingDeploy is a staging deploy of a PR on one env: its effect, the
 // step and phase of its last event, its state (queued, running, done,
 // failed, cancelled, needs you), why it ended, that event's words, ci.yml's
@@ -414,6 +424,9 @@ func (r PRBoardRow) DeployNeedsYou() bool {
 // deploys (which StagingDeploysFolded compares).
 type StagingDeploy struct {
 	Effect, Env, Head, Step, Phase, State, Why, Text, RunURL string
+	// By is who started it (staging's By: cli, liaison, factory, or
+	// StagingByAuto, the review daemon's own decision); "" when not known.
+	By string
 	// Resolver is what the resolver's job does for the live deploy's
 	// conflict ("try 1: the agent resolves ... pane w3:p1 ..."); "" when
 	// none works on it.
@@ -439,6 +452,32 @@ type StagingInfo struct {
 	PushedAt, DeployedAt time.Time
 	RunURL               string // ci.yml's run on that merge
 	Why                  string // why it is unknown, or what could not be told
+	// Auto is what magnum's own deploy does with the head here
+	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself)
+	// or "left" (it leaves the env to you at this head, AutoWhy saying
+	// why); "" for neither. StagingAutoWords says it.
+	Auto, AutoWhy string
+}
+
+// StagingAutoWords say what magnum's own deploy does with the head on s's
+// env (StagingInfo.Auto), for the card and `magnum staging`: "magnum
+// deploys the head here by itself", "magnum leaves it to you: <why>"; ""
+// for neither.
+func StagingAutoWords(s StagingInfo) string {
+	switch s.Auto {
+	case "deploys":
+		return "magnum deploys the head here by itself"
+	case "left":
+		return strings.TrimSuffix("magnum leaves it to you: "+s.AutoWhy, ": ")
+	}
+	return ""
+}
+
+// StagingAutoDeploys reports whether magnum's own deploy deploys the head
+// on one of ss (StagingInfo.Auto "deploys"): the PR is deploying, a wait
+// on others (PRBoardRow.Deploying).
+func StagingAutoDeploys(ss []StagingInfo) bool {
+	return slices.ContainsFunc(ss, func(s StagingInfo) bool { return s.Auto == "deploys" })
 }
 
 // PROpen is autofix = "open"'s verdict on your own PR as the board shows
@@ -456,11 +495,15 @@ type PROpen struct {
 }
 
 // openWord is r's verdict as the board says it: "needs you" while its
-// staging deploy before the merge is yours (DeployNeedsYou), else the
-// verdict's own word.
+// staging deploy before the merge is yours (DeployNeedsYou), "deploying"
+// for a fresh idle one while a deploy of the head is on its way
+// (Deploying: a wait on others), else the verdict's own word.
 func (r PRBoardRow) openWord() string {
-	if r.DeployNeedsYou() {
+	switch o := r.Open; {
+	case r.DeployNeedsYou():
 		return "needs you"
+	case r.Deploying && !o.Stale && o.Verdict == "idle":
+		return "deploying"
 	}
 	return r.Open.word()
 }
@@ -1016,7 +1059,7 @@ func cleanStagingDeploys(ds []StagingDeploy) []StagingDeploy {
 	for i, d := range ds {
 		d.Effect, d.Env, d.Head, d.Step, d.Phase, d.State = cleanText(d.Effect), cleanText(d.Env), cleanText(d.Head), cleanText(d.Step),
 			cleanText(d.Phase), cleanText(d.State)
-		d.Why, d.Text, d.Resolver, d.RunURL = cleanText(d.Why), cleanText(d.Text), cleanText(d.Resolver), ""
+		d.Why, d.Text, d.Resolver, d.By, d.RunURL = cleanText(d.Why), cleanText(d.Text), cleanText(d.Resolver), cleanText(d.By), ""
 		if l := cleanLinks([]CheckLink{{URL: ds[i].RunURL}}); len(l) == 1 {
 			d.RunURL = l[0].URL
 		}
@@ -1034,6 +1077,7 @@ func cleanStagings(ss []StagingInfo) []StagingInfo {
 	out := make([]StagingInfo, len(ss))
 	for i, s := range ss {
 		s.Env, s.State, s.Detail, s.InTip, s.Why = cleanText(s.Env), cleanText(s.State), cleanText(s.Detail), cleanText(s.InTip), cleanText(s.Why)
+		s.Auto, s.AutoWhy = cleanText(s.Auto), cleanText(s.AutoWhy)
 		s.RunURL = ""
 		if l := cleanLinks([]CheckLink{{URL: ss[i].RunURL}}); len(l) == 1 {
 			s.RunURL = l[0].URL

@@ -630,7 +630,8 @@ func (p *prbPainter) titleCell(r PRBoardRow) cell {
 // openTag is the tag that marks your own PR with its autofix = "open"
 // verdict ("open: needs you" in yellow, also for an idle one whose staging
 // deploy before the merge is yours, DeployNeedsYou; "open: waits", "open:
-// none" for nothing open, "open: looking" for a stale one); none on another's PR,
+// none" for nothing open, "open: deploying" for nothing open while a deploy
+// of the head is on its way, "open: looking" for a stale one); none on another's PR,
 // on a PR GitHub merged or closed, while the fixer's cell shows (fixing),
 // or for fix off, which its own tag says.
 func (p *prbPainter) openTag(r PRBoardRow) (string, lipgloss.Style, bool) {
@@ -643,7 +644,7 @@ func (p *prbPainter) openTag(r PRBoardRow) (string, lipgloss.Style, bool) {
 	case !o.Stale && o.Verdict == "needs_you", r.DeployNeedsYou():
 		return "open: " + r.openWord(), p.pal.yellow, true
 	}
-	return "open: " + o.word(), p.pal.tag, true
+	return "open: " + r.openWord(), p.pal.tag, true
 }
 
 // pinStyle colors a pin that is a word or a monochrome icon; 📌 brings

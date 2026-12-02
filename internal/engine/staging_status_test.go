@@ -65,6 +65,9 @@ type fakeStaging struct {
 	confirmErr error
 	// envReads answers EnvReads by repository.
 	envReads map[string][]staging.EnvRead
+	// listDeploys makes Effects list each effect Deploy started, queued,
+	// as the journals Deploy writes do.
+	listDeploys bool
 }
 
 func (f *fakeStaging) EnvReads(repo string, _ []staging.Env) []staging.EnvRead {
@@ -141,6 +144,13 @@ func (f *fakeStaging) Deploy(_ context.Context, plan staging.DeployPlan, by stri
 	ids := make([]staging.EffectID, len(plan.Envs))
 	for i, e := range plan.Envs {
 		ids[i] = staging.EffectID(fmt.Sprintf("%s-%d-20261005t100000-abcd", e.Env.Name, plan.PR.Number))
+		if f.listDeploys {
+			if f.effects == nil {
+				f.effects = map[string][]staging.Effect{}
+			}
+			f.effects[plan.PR.Repo] = append(f.effects[plan.PR.Repo], staging.Effect{ID: ids[i], Repo: plan.PR.Repo, Env: e.Env, PR: plan.PR, By: by,
+				State: staging.EffectQueued})
+		}
 	}
 	return ids, nil
 }

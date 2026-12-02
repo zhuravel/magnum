@@ -38139,6 +38139,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     removed, and the decision's mark ignored on the screen. The redaction removed, and the trailing count ignored. The
     holds ignored, the promise kept with no daemon, and the holds not read by the CLI. No migration, no new key.
 
+- **The review daemon deploys your own settled PRs to their stagings by itself, never a new migration** (2026-12-02,
+  the operator's decisions of 2026-11-26 and 2026-12-02; amends "on your confirmed word, and only then" of the
+  staging deploys). The operator decided on 2026-11-26 that magnum deploys a head by itself only when its merge adds
+  no migration, and that a merge that adds one still needs `E` and `y`. On 2026-12-02 he confirmed it: a migration
+  that already ran on the env with an older head of the PR is not new. `[staging] auto_deploy`, on by default, turns
+  it off. It is not in the settings screen, which has no `[staging]` key.
+  - Who: your own PRs alone, by the rule `E` applies (ownPR). A coworker's PR is never deployed by itself.
+  - Keep current: every env whose status is outdated gets the new head. First deploy: a PR on no env goes to the
+    first `[[factory.repo.staging]]` entry, alone.
+  - Only a settled head: open, not a draft, a head that can deploy (StagingNeverDeploys), its CI passed at the head
+    as magnum reads it (a check passed, none fails or runs, not all skipped, the rollup and the poll's both SUCCESS,
+    ignore_checks applied), no fix loop (magnum's row in any phase, a held fix, the factory's lease at work or
+    waiting for its re-review, a lease or row that cannot be read), and no staging effect of the PR queued or
+    running. No checks at all is no pass: right after a push GitHub may list none yet.
+  - The default branch's CI: the deploy you ask for only warns while ci.yml runs at the default branch's tip
+    (masterCIRunning, "a warning: the operator decides"). Nobody is there to weigh that warning for an automatic
+    deploy, and its reason (a production deploy may be building, and each staging build slows it) stands, so the
+    repository's automatic plans wait 2 minutes and look again.
+  - Never a migration: each target env is planned first. An env whose merge adds a migration, changes one the env's
+    tip already has (new: EnvPlan.MigrationEdits, a modify, delete or type change of a migration path; an edit of a
+    migration that ran never runs again), changes `.github/workflows`, or conflicts with no resolver is left out.
+    The others get one Deploy, by the new `staging.ByAuto` ("auto"), sent with a Seen that names each env and
+    nothing else, so stagingPlanRefusal (which now also refuses an edit the question did not name) stays the last
+    guard. A conflict goes to the resolver, as for `E`. The journal keeps the plan's edits (PlanEdits), and a tip
+    that moved since the plan and now brings an edit stops the effect for you, as an unseen migration does: this
+    also holds for your own deploys.
+  - Once per head and env: an env left out is recorded for that head (`pr.<id>.staging_auto`, dropped when the PR
+    closes), and so is an env where the newest deploy of the head ended failed, stopped for you or was cancelled,
+    whoever started it (an operator's needs-you journal would otherwise be resumed as magnum's). It is not planned
+    again at that head, and `E` stays the move. A new head starts over.
+  - Not a flood: an env where an automatic effect of any PR is queued or running takes no other, and one plan per
+    repository runs at a time, off the tick, on the staging goroutines the stop waits for.
+  - The screens, the choice: the PR reads deploying from the tick that decides it. The staging pass writes the mark
+    (StagingEnv.Auto "deploys", or "left" with AutoWhy) into the same record write as the statuses, and the pass
+    runs after the poll and before the look in the tick. So the look's idle verdict never reaches the screens before
+    the mark. The board leaves the deploy-before-merge line out and its tag reads `open: deploying` (also for a live
+    deploy of the head, which already left the line out). The factory screen reads the mark as DeployingHead (a wait
+    on others, "deploying to a staging"), also in the factory daemon's reads, one more KV read per PR. An env left to
+    you keeps `E` and the line, with why after staging's words. The card and `magnum staging` say what magnum does on
+    each env, a deploy by `auto` reads "by magnum", and its events say "magnum's own staging deploy". New events:
+    `staging.deploy_auto` and `staging.auto_left`.
+  - Rows: an outdated own PR at a settled head is deployed to exactly its outdated envs by auto, with the mark before
+    the plan returns. A PR on no env goes to the first env alone, and one pushed to an env goes nowhere new. A
+    coworker's PR is never deployed. CI running, failed or absent, a draft, a fork, a fix loop, and a live deploy of
+    the PR wait. The factory's lease, a held fix and an unread lease hold it. The default branch's CI holds the plan
+    2 minutes. An env whose merge adds or edits a migration is left with why, not planned again at that head, and
+    planned again at a new head. A workflow change and a conflict without a resolver are left, and a conflict with
+    the resolver deploys. A failed, cancelled or needs-you deploy at the head is not restarted, and is restarted at a
+    new head. Two PRs on one env give one effect, and the second deploys once it ended. The switch off starts
+    nothing. The last guard refuses an added migration, an edit and a workflow change. A moved head and a coworker's
+    PR are checked again before the plan. The staging library's plan names an edit apart from an addition, a moved
+    tip that brings an edit needs you, a moved tip that brings the edit the plan showed goes on, and Deploy takes
+    `auto`. The board, the factory screen, the card and `magnum
+    staging` rows.
+  - Mutants, each killed alone: the pass off, the targets, the first env, the none check, own, never-deploys, draft,
+    each CI condition, the live effect, each fix-loop source, the default branch's CI and its wait, each refusal of
+    the plan, the resolver, the left record and its head, the ended deploys and their head, the busy env, the first
+    job, the queued-is-busy check, the last guard, the deploying mark, the By, the recheck and the switch; the
+    screens' early return, left words, Deploying, By, the printed words and the record's fields; the library's edits
+    read, its By, the journal's PlanEdits and the unseen edit. No migration of
+    magnum's registries, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

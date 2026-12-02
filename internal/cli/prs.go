@@ -519,8 +519,9 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			row.Stagings, row.DeployFirst = boardStagings(ctx, st, cfg, r, stagingTick, inspNow())
 			if row.Stagings != nil {
 				row.StagingDeploys = stagingDeploysOf(deploys, r.Owner+"/"+r.Name, r.Number)
+				row.Deploying = tui.StagingAutoDeploys(row.Stagings) // boardStagings left its line out
 				if deployingHead(row.StagingDeploys, r.HeadSHA) {
-					row.DeployFirst = "" // the deploy E would start already runs
+					row.DeployFirst, row.Deploying = "", true // the deploy E would start already runs
 				}
 			}
 			out = append(out, row)
@@ -685,8 +686,13 @@ func daemonLastTick(ctx context.Context, st *store.Store) time.Time {
 // engine.StagingShown: unknown while there is none, of an older head, or
 // the daemon's last tick lastTick is stale at now), and staging's words
 // for a deploy before the merge (engine.StagingFirst over the head's file
-// list, pr_files: no read of GitHub or the mirror), "" when none is
-// needed or the PR can never deploy to a staging (engine.StagingNeverDeploys:
+// list, pr_files: no read of GitHub or the mirror), with why magnum's own
+// deploy left an env to you at the head after them
+// (engine.StagingAutoLeftWords); "" when none is needed, while magnum
+// deploys the head by itself (engine.StagingAutoDeploying: the review
+// daemon marks it so in the tick that finds the head settled, before its
+// look's verdict leaves the merge to you), or when the PR can never deploy
+// to a staging (engine.StagingNeverDeploys:
 // a fork's, read from its row only when the words would show); nil and ""
 // for a PR that is not open and for a repository without staging envs.
 func boardStagings(ctx context.Context, st *store.Store, cfg *config.Config, r store.BoardRow, lastTick, now time.Time) ([]tui.StagingInfo, string) {
@@ -699,20 +705,34 @@ func boardStagings(ctx context.Context, st *store.Store, cfg *config.Config, r s
 	}
 	rec, ok := readStagingRecord(ctx, st, r.PRID)
 	shown := engine.StagingShown(rec, ok, envs, r.HeadSHA, lastTick, now)
-	out := make([]tui.StagingInfo, len(shown))
-	for i, s := range shown {
-		out[i] = tui.StagingInfo{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
-			PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why}
+	out := stagingInfosOf(shown)
+	if engine.StagingAutoDeploying(shown) { // magnum deploys the head by itself: on its way, as a live deploy of it is
+		return out, ""
 	}
 	first := ""
 	if files, listed, err := st.PRFilesOf(ctx, r.PRID); err == nil { // a registry that cannot say says nothing of it
 		if ms := engine.StagingFirst(files, listed, r.HeadSHA, shown); ms != nil {
 			if pr, err := st.PRByID(ctx, r.PRID); err == nil && !engine.StagingNeverDeploys(pr) {
 				first = staging.DeployBeforeMergeWords(ms)
+				if left := engine.StagingAutoLeftWords(shown); left != "" { // why magnum's own deploy left it to you
+					first += " · " + left
+				}
 			}
 		}
 	}
 	return out, first
+}
+
+// stagingInfosOf are shown, a PR's envs as engine.StagingShown shows them,
+// as the screens draw them, with what magnum's own deploy does with the
+// head on each (StagingInfo.Auto, AutoWhy).
+func stagingInfosOf(shown []engine.StagingEnv) []tui.StagingInfo {
+	out := make([]tui.StagingInfo, len(shown))
+	for i, s := range shown {
+		out[i] = tui.StagingInfo{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
+			PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy}
+	}
+	return out
 }
 
 // stagingDeployValues is every staging deploy's record
@@ -741,7 +761,7 @@ func stagingDeploysOf(values map[string]string, repo string, number int) []tui.S
 	var out []tui.StagingDeploy
 	for _, r := range engine.StagingDeploysOf(values, repo, number) {
 		d := tui.StagingDeploy{Effect: r.Effect, Env: r.Env, Head: r.Head, Step: r.Step, Phase: r.Phase, State: r.State, Why: r.Why,
-			Text: r.Text, RunURL: r.RunURL, At: r.At, Live: r.Live(), Unconfirmed: r.Unconfirmed()}
+			Text: r.Text, By: r.By, RunURL: r.RunURL, At: r.At, Live: r.Live(), Unconfirmed: r.Unconfirmed()}
 		if d.Live {
 			d.Resolver = engine.StagingResolverSays(values, r.Effect)
 		}

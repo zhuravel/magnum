@@ -66,10 +66,12 @@ type StagingDeployPayload struct {
 }
 
 // StagingSeen is what a deploy's question named of one env's plan: its
-// migrations and whether it changes .github/workflows.
+// migrations, the migrations it changes without adding them (Edits) and
+// whether it changes .github/workflows.
 type StagingSeen struct {
 	Env        string   `json:"env"`
 	Migrations []string `json:"migrations,omitempty"`
+	Edits      []string `json:"edits,omitempty"`
 	Workflows  bool     `json:"workflows,omitempty"`
 }
 
@@ -100,11 +102,13 @@ type StagingDeployAnswer struct {
 // StagingPlanEnv is one env's plan (staging.EnvPlan): its branch and tip,
 // whether the head merges cleanly, else the conflicted paths and whether
 // the review daemon's resolver merges them (Resolves: then the env takes
-// the deploy), the migrations the merge adds, whether it changes
-// .github/workflows, and why the env takes no merge (the head there
-// already, no branch). The paths are made safe for a terminal. Stale names
-// the env's stale resolutions and whether magnum's cleanup runs first or
-// they wait for the operator (staging.EnvPlan's).
+// the deploy), the migrations the merge adds, the ones it changes without
+// adding them (Edits: staging.EnvPlan.MigrationEdits, a migration that ran
+// on the env and never runs again), whether it changes .github/workflows,
+// and why the env takes no merge (the head there already, no branch). The
+// paths are made safe for a terminal. Stale names the env's stale
+// resolutions and whether magnum's cleanup runs first or they wait for the
+// operator (staging.EnvPlan's).
 type StagingPlanEnv struct {
 	Env        string   `json:"env"`
 	Branch     string   `json:"branch"`
@@ -113,6 +117,7 @@ type StagingPlanEnv struct {
 	Conflicts  []string `json:"conflicts,omitempty"`
 	Resolves   bool     `json:"resolves,omitempty"`
 	Migrations []string `json:"migrations,omitempty"`
+	Edits      []string `json:"edits,omitempty"`
 	Workflows  bool     `json:"workflows,omitempty"`
 	Why        string   `json:"why,omitempty"`
 	Stale      string   `json:"stale,omitempty"`
@@ -367,7 +372,8 @@ func stagingPlanEnvOf(ep staging.EnvPlan, resolver bool) StagingPlanEnv {
 	}
 	return StagingPlanEnv{Env: ep.Env.Name, Branch: ep.Env.Branch, Tip: ep.Tip, Clean: ep.Clean && ep.Why == "",
 		Conflicts: clean(ep.Conflicts), Resolves: resolver && ep.Why == "" && !ep.Clean && len(ep.Conflicts) > 0,
-		Migrations: clean(ep.Migrations), Workflows: ep.Workflows, Why: stagingClean(ep.Why), Stale: stagingClean(ep.Stale)}
+		Migrations: clean(ep.Migrations), Edits: clean(ep.MigrationEdits), Workflows: ep.Workflows, Why: stagingClean(ep.Why),
+		Stale: stagingClean(ep.Stale)}
 }
 
 // stagingPlanWords says what each env would get, in one line.
@@ -381,8 +387,9 @@ func stagingPlanWords(envs []StagingPlanEnv) string {
 
 // StagingPlanSays is what one env's plan says in words: why it takes no
 // merge, its conflicts (and that the resolver merges them first), or a
-// clean merge, with the migrations it adds and its workflow changes; and
-// after it, the env's stale resolutions (StagingPlanEnv.Stale).
+// clean merge, with the migrations it adds, the ones it changes without
+// adding them and its workflow changes; and after it, the env's stale
+// resolutions (StagingPlanEnv.Stale).
 func StagingPlanSays(ep StagingPlanEnv) string {
 	if ep.Stale == "" {
 		return stagingPlanSays(ep)
@@ -405,10 +412,24 @@ func stagingPlanSays(ep StagingPlanEnv) string {
 	if n := len(ep.Migrations); n > 0 {
 		out += ", adds " + textx.Count(n, "migration", "migrations") + ": " + listedPaths(ep.Migrations)
 	}
+	if len(ep.Edits) > 0 {
+		out += ", " + StagingEditWords(ep.Edits)
+	}
 	if ep.Workflows {
 		out += ", changes .github/workflows"
 	}
 	return out
+}
+
+// StagingEditWords say that a merge changes migrations it does not add
+// (StagingPlanEnv.Edits), each of which ran on the env already and never
+// runs again: "changes a migration that ran there: db/migrate/a.rb (it
+// never runs again)".
+func StagingEditWords(edits []string) string {
+	if len(edits) == 1 {
+		return "changes a migration that ran there: " + edits[0] + " (it never runs again)"
+	}
+	return "changes " + textx.Count(len(edits), "migration", "migrations") + " that ran there: " + listedPaths(edits) + " (they never run again)"
 }
 
 // listedPaths names at most five paths, then counts the rest.
@@ -428,8 +449,10 @@ const StagingResolverWords = "the resolver merges it first (at most 2 tries)"
 // stagingPlanRefusal says why a deploy of envs does not run as asked: an
 // env that cannot take the merge now (the head there already, a conflict
 // without a resolver), and, once something was asked (seen), an env the
-// question did not show, or a merge that now adds a migration or changes
-// .github/workflows where the question did not say so.
+// question did not show, or a merge that now adds a migration, changes a
+// migration it does not add, or changes .github/workflows where the
+// question did not say so. Magnum's own deploys (staging_auto.go) send a
+// seen that names each env and nothing else, so this is their last guard.
 func stagingPlanRefusal(envs []StagingPlanEnv, seen []StagingSeen) string {
 	for _, ep := range envs {
 		switch {
@@ -452,6 +475,11 @@ func stagingPlanRefusal(envs []StagingPlanEnv, seen []StagingSeen) string {
 		for _, m := range ep.Migrations {
 			if !slices.Contains(seen[i].Migrations, m) {
 				return ep.Env + " now adds " + m + ", which the question did not name: ask again"
+			}
+		}
+		for _, m := range ep.Edits {
+			if !slices.Contains(seen[i].Edits, m) {
+				return ep.Env + " now changes " + m + ", a migration that ran there, which the question did not name: ask again"
 			}
 		}
 		if ep.Workflows && !seen[i].Workflows {

@@ -4829,6 +4829,7 @@ func StagingQuestion(label string, ans engine.StagingDeployAnswer) (question str
     planned it (ans): the envs that take the merge and the head, who merges
     and pushes, each env whose merge conflicts and that the resolver merges
     it first, the migrations Jenkins then runs on each env's shared database,
+    a merge that changes a migration the env already has (it never runs again),
     a merge that changes .github/workflows, the envs left out and why, and the
     default branch's CI while it runs. It also gives the deploy's binding: those
     envs and what the question named of each; false when no env takes the merge,
@@ -8763,6 +8764,14 @@ type Staging struct {
 	// cleanup and waits for your word (`magnum staging --clean <effect>`);
 	// StaleCleanupOff only reports it.
 	StaleCleanup string `toml:"stale_cleanup"`
+	// AutoDeploy lets the review daemon deploy your own PRs to their
+	// stagings by itself (true, the default): a settled head (open, not a
+	// draft, CI passed at it, no fix loop at work, no deploy of the PR
+	// live) goes to each env that holds an older head of the PR, and a PR
+	// on no env to the first, but only where the merge adds no migration
+	// and changes none; a merge that does stays your E and y. false: every
+	// staging deploy waits for your word, as before.
+	AutoDeploy bool `toml:"auto_deploy"`
 }
     Staging is the [staging] table: where magnum keeps the treeless mirrors that
     tell which open PRs are live on a staging environment (internal/staging).
@@ -9797,6 +9806,15 @@ const (
 	// tags a replay's.
 	LearnAgentTag = "learn"
 )
+const (
+	// StagingAutoDeploys: magnum deploys the PR's head to the env by itself.
+	StagingAutoDeploys = "deploys"
+	// StagingAutoLeft: magnum leaves the env to you at this head
+	// (StagingEnv.AutoWhy says why).
+	StagingAutoLeft = "left"
+)
+    The words of StagingEnv.Auto.
+
 const (
 	// ReqStagingDeploy plans (DryRun) or starts a staging deploy of a PR
 	// (StagingDeployPayload); its answer is StagingDeployAnswer.
@@ -10865,6 +10883,23 @@ func SkillCopyDir(state string) string
     SkillCopyDir is where the daemon keeps the copies of the judges' skills it
     took at startup (<state>/skill/<hash>/SKILL.md).
 
+func StagingAutoDeploying(shown []StagingEnv) bool
+    StagingAutoDeploying reports whether magnum deploys the head by itself
+    on one of shown's envs (a PR's record as StagingShown shows it: none for
+    another head, or a daemon that stopped ticking): the screens read the PR as
+    deploying, never as a deploy you owe.
+
+func StagingAutoLeftWords(shown []StagingEnv) string
+    StagingAutoLeftWords say which of shown's envs magnum left to you at the
+    head and why, for the line that asks the deploy of you: "magnum leaves void
+    to you: its merge adds db/migrate/a.rb"; "" for none.
+
+func StagingEditWords(edits []string) string
+    StagingEditWords say that a merge changes migrations it does not add
+    (StagingPlanEnv.Edits), each of which ran on the env already and never runs
+    again: "changes a migration that ran there: db/migrate/a.rb (it never runs
+    again)".
+
 func StagingEnvs(cfg *config.Config, repo string) []staging.Env
     StagingEnvs is repo's staging environments (config.Stagings) as
     internal/staging names them, in config order; nil for none.
@@ -10889,8 +10924,9 @@ func StagingNeverDeploys(pr store.PR) bool
 func StagingPlanSays(ep StagingPlanEnv) string
     StagingPlanSays is what one env's plan says in words: why it takes no merge,
     its conflicts (and that the resolver merges them first), or a clean merge,
-    with the migrations it adds and its workflow changes; and after it,
-    the env's stale resolutions (StagingPlanEnv.Stale).
+    with the migrations it adds, the ones it changes without adding them
+    and its workflow changes; and after it, the env's stale resolutions
+    (StagingPlanEnv.Stale).
 
 func StagingRepos(cfg *config.Config) []string
     StagingRepos lists the repositories with staging environments a [[watch]]
@@ -13364,9 +13400,9 @@ type StagingDeployRecord struct {
 }
     StagingDeployRecord is a staging deploy's effect as its newest event left
     it: the PR (Repo, Number, Head), the env, who started it (staging's By: cli,
-    liaison or factory), the step and phase of that event, the effect's state
-    and why, the event's words, the merge, ci.yml's run, the Seq of the journal
-    write and when the event came.
+    liaison, factory or auto), the step and phase of that event, the effect's
+    state and why, the event's words, the merge, ci.yml's run, the Seq of the
+    journal write and when the event came.
 
     A stale resolution's cleanup (staging.KindCleanup, staging_cleanup.go)
     keeps a record of the same key and shape, Kind saying so: Number is the
@@ -13408,6 +13444,16 @@ type StagingEnv struct {
 	DeployedAt time.Time `json:"deployed_at,omitzero"`
 	RunURL     string    `json:"run,omitempty"` // ci.yml's run on that merge
 	Why        string    `json:"why,omitempty"` // unknown, or what could not be told
+	// Auto is what magnum's own deploy (staging_auto.go) does with the head
+	// on this env, told with the state: StagingAutoDeploys while it deploys
+	// the head here by itself (the head is settled and the env is its
+	// target: its plan, its turn on the env, or its effect queued or
+	// running), StagingAutoLeft when it leaves the env to you at this head,
+	// AutoWhy saying why (its merge adds or changes a migration, a deploy
+	// of the head there ended failed, stopped for you or cancelled); ""
+	// otherwise, and for a PR that is not yours.
+	Auto    string `json:"auto,omitempty"`
+	AutoWhy string `json:"auto_why,omitempty"`
 }
     StagingEnv is a PR's state on one staging env (staging.EnvStatus, what the
     board and the CLI show of it): shas, times, a run URL and the package's own
@@ -13452,18 +13498,20 @@ type StagingPlanEnv struct {
 	Conflicts  []string `json:"conflicts,omitempty"`
 	Resolves   bool     `json:"resolves,omitempty"`
 	Migrations []string `json:"migrations,omitempty"`
+	Edits      []string `json:"edits,omitempty"`
 	Workflows  bool     `json:"workflows,omitempty"`
 	Why        string   `json:"why,omitempty"`
 	Stale      string   `json:"stale,omitempty"`
 }
     StagingPlanEnv is one env's plan (staging.EnvPlan): its branch and tip,
     whether the head merges cleanly, else the conflicted paths and whether
-    the review daemon's resolver merges them (Resolves: then the env
-    takes the deploy), the migrations the merge adds, whether it changes
-    .github/workflows, and why the env takes no merge (the head there already,
-    no branch). The paths are made safe for a terminal. Stale names the env's
-    stale resolutions and whether magnum's cleanup runs first or they wait for
-    the operator (staging.EnvPlan's).
+    the review daemon's resolver merges them (Resolves: then the env takes the
+    deploy), the migrations the merge adds, the ones it changes without adding
+    them (Edits: staging.EnvPlan.MigrationEdits, a migration that ran on the env
+    and never runs again), whether it changes .github/workflows, and why the env
+    takes no merge (the head there already, no branch). The paths are made safe
+    for a terminal. Stale names the env's stale resolutions and whether magnum's
+    cleanup runs first or they wait for the operator (staging.EnvPlan's).
 
 func (p StagingPlanEnv) Deployable() bool
     Deployable reports whether the env takes the merge: nothing stops it,
@@ -13483,10 +13531,12 @@ func ParseStagingRecord(v string) (StagingRecord, bool)
 type StagingSeen struct {
 	Env        string   `json:"env"`
 	Migrations []string `json:"migrations,omitempty"`
+	Edits      []string `json:"edits,omitempty"`
 	Workflows  bool     `json:"workflows,omitempty"`
 }
-    StagingSeen is what a deploy's question named of one env's plan: its
-    migrations and whether it changes .github/workflows.
+    StagingSeen is what a deploy's question named of one env's plan:
+    its migrations, the migrations it changes without adding them (Edits) and
+    whether it changes .github/workflows.
 
 type StaleCheck struct {
 	Stale          bool
@@ -17565,10 +17615,15 @@ type PRState struct {
 	// read); DeployingHead says a staging deploy of the PR's head is live,
 	// queued or running (the review daemon's staging.deploy.* records, as
 	// the board reads them, while its daemon runs; one that stopped for you,
-	// ended or is of an older head is not): the deploy before the merge is
-	// on its way, and E is refused until the push lands. It is read only
-	// for the screen (ScreenData asks, deployRecords), never for the tick.
-	// Stagings,
+	// ended or is of an older head is not), or that magnum deploys the head
+	// by itself (its staging record marks an env so,
+	// engine.StagingAutoDeploying: it does in the tick that finds the head
+	// settled, before its look leaves the merge to you): the deploy before
+	// the merge is on its way, and E is refused until the push lands. The
+	// live records are read only for the screen (ScreenData asks,
+	// deployRecords), never for the tick. AutoLeft says why magnum's own
+	// deploy left an env to you at the head (engine.StagingAutoLeftWords),
+	// for the deploy-first words; "" for none. Stagings,
 	// for your own PRs alone (OwnPRs: a task's are the factory daemon's
 	// own), where the PR stands on each env as the review daemon last told
 	// it (its record, engine.KVPRStaging, as engine.StagingShown shows it:
@@ -17576,6 +17631,7 @@ type PRState struct {
 	// reads, or with magnum's daemon not ticking).
 	Files         []string
 	DeployingHead bool
+	AutoLeft      string
 	Stagings      []engine.StagingEnv
 
 	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
@@ -37927,6 +37983,11 @@ const (
 	ByFactory = "factory"
 	// ByMagnum is magnum itself: a stale resolution's cleanup (cleanup.go).
 	ByMagnum = "magnum"
+	// ByAuto is the review daemon's own decision to deploy: the settled
+	// head of the operator's own PR, to an env that held an older head of
+	// it (or to the first env, for a PR on none), on a plan that adds and
+	// changes no migration (the engine's staging_auto.go).
+	ByAuto = "auto"
 )
     Who asks for a deploy (Deploy's by), recorded in the journal and every
     Event; never inferred.
@@ -38121,14 +38182,15 @@ func (c *Client) ConfirmCleanup(ctx context.Context, id EffectID) error
 
 func (c *Client) Deploy(ctx context.Context, plan DeployPlan, by string) ([]EffectID, error)
     Deploy starts, on the operator's confirmed plan, one effect per env,
-    or resumes the one of the same PR and head that needs you there;
-    by is who asked (ByCLI, ByLiaison, ByFactory). It starts all or none:
-    every env is checked first (on the allowlist, with a plan: no Why, a tip,
-    at most maxPlanPaths migrations; no live effect of the same PR at the same
-    head), and every journal is written, under the deploys dir's flock, before
-    any claim; a write that fails takes the others back. Each effect is written
-    queued and claims its env when no other effect holds or waits for it;
-    it returns at once, after the claim: Step does the rest.
+    or resumes the one of the same PR and head that needs you there; by is
+    who asked (ByCLI, ByLiaison, ByFactory, or ByAuto: the review daemon's
+    own decision). It starts all or none: every env is checked first (on the
+    allowlist, with a plan: no Why, a tip, at most maxPlanPaths migrations; no
+    live effect of the same PR at the same head), and every journal is written,
+    under the deploys dir's flock, before any claim; a write that fails takes
+    the others back. Each effect is written queued and claims its env when no
+    other effect holds or waits for it; it returns at once, after the claim:
+    Step does the rest.
 
 func (c *Client) Effects(repo string) []Effect
     Effects lists repo's effects, the newest first, from their journals:
@@ -38419,20 +38481,25 @@ type Env struct{ Name, Branch string }
     environment, and its branch, staging-<name>.
 
 type EnvPlan struct {
-	Env        Env
-	Tip        string
-	Clean      bool
-	Conflicts  []string
-	Migrations []string
-	Workflows  bool
-	Why        string
-	Stale      string
+	Env            Env
+	Tip            string
+	Clean          bool
+	Conflicts      []string
+	Migrations     []string
+	MigrationEdits []string
+	Workflows      bool
+	Why            string
+	Stale          string
 }
     EnvPlan is a deploy's plan on one env: the branch's tip, whether the PR's
-    head merges into it cleanly (else the conflicted paths), the migrations
-    the merge adds (db/migrate files it adds against the tip), and whether it
-    changes any .github/workflows path. Why says why the env has no plan (no
-    such branch, the merge could not be read, the head is on the branch already:
+    head merges into it cleanly (else the conflicted paths), the migrations the
+    merge adds (db/migrate files it adds against the tip), the ones it changes
+    without adding them (MigrationEdits: an edit, a removal or a type change of
+    a migration file the tip has, which an older head of the PR or another merge
+    brought there: Jenkins ran it, and a migration that ran never runs again,
+    so the env's database would keep the old version), and whether it changes
+    any .github/workflows path. Why says why the env has no plan (no such
+    branch, the merge could not be read, the head is on the branch already:
     "already there"); Deploy refuses such an env. The paths are as git lists
     them, not made safe for a terminal. Stale names the env's stale resolutions
     (resolution.go) and whether magnum's cleanup runs first or they wait for the
@@ -42300,6 +42367,10 @@ const LocalCheckPhrase = "local check (the judge alone on the factory's local ro
     engine's round start and dry run call it (local_check.go's localCheckWords),
     on the board's card and in `magnum status`.
 
+const StagingByAuto = "auto"
+    StagingByAuto is staging.ByAuto, StagingDeploy.By of a deploy the review
+    daemon started by itself (the screens say "by magnum").
+
 const WaitsOnYou = "you"
     WaitsOnYou is the Who of a blocker that is the operator: the one word the
     painter draws in yellow ("you:"), and the word the data writes for it (the
@@ -42420,11 +42491,22 @@ func RunWatch(ctx context.Context, fetch WatchFetch, opts WatchOptions) error
 func StageDuration(d time.Duration) string
     StageDuration renders a stage's length: "12s", "18m04s", "1h02m".
 
+func StagingAutoDeploys(ss []StagingInfo) bool
+    StagingAutoDeploys reports whether magnum's own deploy deploys the head
+    on one of ss (StagingInfo.Auto "deploys"): the PR is deploying, a wait on
+    others (PRBoardRow.Deploying).
+
+func StagingAutoWords(s StagingInfo) string
+    StagingAutoWords say what magnum's own deploy does with the head on s's env
+    (StagingInfo.Auto), for the card and `magnum staging`: "magnum deploys the
+    head here by itself", "magnum leaves it to you: <why>"; "" for neither.
+
 func StagingDeploySummary(d StagingDeploy, now time.Time) string
     StagingDeploySummary is d in the words of the card's STAGINGS block, without
     its effect: its state ("not confirmed" for a done no deployment confirms),
-    the step and phase of its last event, and how long ago that came ("running ·
-    push begin · 3m ago").
+    "by magnum" for the review daemon's own deploy (By auto), the step and phase
+    of its last event, and how long ago that came ("running · push begin · 3m
+    ago").
 
 func StagingDeployWords(d StagingDeploy) []string
     StagingDeployWords are the lines under a deploy on the card and in `magnum
@@ -44065,6 +44147,12 @@ type PRBoardRow struct {
 	// it: in yellow where the deploy is your next step (DeployNeedsYou),
 	// else dimmed; the ready view leaves the PR out.
 	DeployFirst string
+	// Deploying says a deploy of the head is on its way: one in
+	// StagingDeploys is live, or magnum deploys the head by itself
+	// (StagingAutoDeploys, which marks the PR in the same tick that finds
+	// it settled, before it plans). An idle verdict then reads
+	// "deploying", a wait on others, and DeployFirst is "".
+	Deploying bool
 }
     PRBoardRow is one pull request on the PR board. Ref is what actions receive;
     Owner, Repo and Number label the row (Ref is parsed when they are empty).
@@ -44952,6 +45040,9 @@ type StagingCell struct {
 
 type StagingDeploy struct {
 	Effect, Env, Head, Step, Phase, State, Why, Text, RunURL string
+	// By is who started it (staging's By: cli, liaison, factory, or
+	// StagingByAuto, the review daemon's own decision); "" when not known.
+	By string
 	// Resolver is what the resolver's job does for the live deploy's
 	// conflict ("try 1: the agent resolves ... pane w3:p1 ..."); "" when
 	// none works on it.
@@ -44983,6 +45074,11 @@ type StagingInfo struct {
 	PushedAt, DeployedAt time.Time
 	RunURL               string // ci.yml's run on that merge
 	Why                  string // why it is unknown, or what could not be told
+	// Auto is what magnum's own deploy does with the head here
+	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself)
+	// or "left" (it leaves the env to you at this head, AutoWhy saying
+	// why); "" for neither. StagingAutoWords says it.
+	Auto, AutoWhy string
 }
     StagingInfo is where a PR stands on one staging env.
 

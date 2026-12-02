@@ -33,8 +33,9 @@ import (
 //  2. plan: the tip and the PR's head again. A head that moved fails it; a
 //     head the tip holds already is done, "already there".
 //  3. merge: `git merge-tree --write-tree <tip> <head>`. When the tip moved
-//     since the operator's plan and the merge adds migrations, or changes
-//     .github/workflows paths, the plan did not show, it stops: needs you.
+//     since the operator's plan and the merge adds migrations, changes
+//     migrations it does not add, or changes .github/workflows paths, the
+//     plan did not show, it stops: needs you.
 //     Clean, `git commit-tree` makes [tip, head] with the bot as author and
 //     committer (CommitIdentity); a conflict goes to the Resolver (at most 2
 //     tries), whose merge enters the mirror by its objects, never a fetch.
@@ -147,6 +148,11 @@ const (
 	ByFactory = "factory"
 	// ByMagnum is magnum itself: a stale resolution's cleanup (cleanup.go).
 	ByMagnum = "magnum"
+	// ByAuto is the review daemon's own decision to deploy: the settled
+	// head of the operator's own PR, to an env that held an older head of
+	// it (or to the first env, for a PR on none), on a plan that adds and
+	// changes no migration (the engine's staging_auto.go).
+	ByAuto = "auto"
 )
 
 // The states of a resolver's job (ResolveResult.State).
@@ -202,22 +208,27 @@ type DeployPlan struct {
 
 // EnvPlan is a deploy's plan on one env: the branch's tip, whether the PR's
 // head merges into it cleanly (else the conflicted paths), the migrations
-// the merge adds (db/migrate files it adds against the tip), and whether it
-// changes any .github/workflows path. Why says why the env has no plan (no
+// the merge adds (db/migrate files it adds against the tip), the ones it
+// changes without adding them (MigrationEdits: an edit, a removal or a
+// type change of a migration file the tip has, which an older head of the
+// PR or another merge brought there: Jenkins ran it, and a migration that
+// ran never runs again, so the env's database would keep the old version),
+// and whether it changes any .github/workflows path. Why says why the env has no plan (no
 // such branch, the merge could not be read, the head is on the branch
 // already: "already there"); Deploy refuses such an env. The paths are as
 // git lists them, not made safe for a terminal. Stale names the env's stale
 // resolutions (resolution.go) and whether magnum's cleanup runs first or
 // they wait for the operator; "" for none.
 type EnvPlan struct {
-	Env        Env
-	Tip        string
-	Clean      bool
-	Conflicts  []string
-	Migrations []string
-	Workflows  bool
-	Why        string
-	Stale      string
+	Env            Env
+	Tip            string
+	Clean          bool
+	Conflicts      []string
+	Migrations     []string
+	MigrationEdits []string
+	Workflows      bool
+	Why            string
+	Stale          string
 }
 
 // Effect is a deploy effect as the screens see it: its step and state, why,
@@ -453,12 +464,13 @@ func (c *Client) tipsOf(ctx context.Context, dir string, env map[string]string, 
 }
 
 // mergeRead is what a merge of head into tip would be: merge-tree's tree,
-// its conflicted paths, the migrations it adds and the workflow paths it
-// changes.
+// its conflicted paths, the migrations it adds, the migrations it changes
+// without adding them (edits) and the workflow paths it changes.
 type mergeRead struct {
 	tree       string
 	conflicts  []string
 	migrations []string
+	edits      []string
 	workflows  []string
 }
 
@@ -507,8 +519,12 @@ func readMerge(ctx context.Context, g deployGit, dir string, env map[string]stri
 	}
 	m := mergeRead{tree: tree, conflicts: conflicts}
 	for _, ch := range changes {
-		if ch.Status == 'A' && isMigration(ch.Path) {
+		switch {
+		case !isMigration(ch.Path):
+		case ch.Status == 'A':
 			m.migrations = append(m.migrations, ch.Path)
+		default: // modified, deleted or a type change (no rename detection: a rename is a delete and an add)
+			m.edits = append(m.edits, ch.Path)
 		}
 		if isWorkflow(ch.Path) {
 			m.workflows = append(m.workflows, ch.Path)
@@ -604,12 +620,14 @@ func planEnv(ctx context.Context, g deployGit, dir string, env map[string]string
 		return ep
 	}
 	ep.Clean, ep.Conflicts, ep.Migrations, ep.Workflows = len(m.conflicts) == 0, m.conflicts, m.migrations, len(m.workflows) > 0
+	ep.MigrationEdits = m.edits
 	return ep
 }
 
 // Deploy starts, on the operator's confirmed plan, one effect per env, or
 // resumes the one of the same PR and head that needs you there; by is who
-// asked (ByCLI, ByLiaison, ByFactory). It starts all or none: every env is
+// asked (ByCLI, ByLiaison, ByFactory, or ByAuto: the review daemon's own
+// decision). It starts all or none: every env is
 // checked first (on the allowlist, with a plan: no Why, a tip, at most
 // maxPlanPaths migrations; no live effect of the same PR at the same head),
 // and every journal is written, under the deploys dir's flock, before any
@@ -622,8 +640,8 @@ func (c *Client) Deploy(ctx context.Context, plan DeployPlan, by string) ([]Effe
 		return nil, err
 	}
 	switch {
-	case by != ByCLI && by != ByLiaison && by != ByFactory:
-		return nil, fmt.Errorf("staging: a deploy asked by %q: by is cli, liaison or factory", by)
+	case by != ByCLI && by != ByLiaison && by != ByFactory && by != ByAuto:
+		return nil, fmt.Errorf("staging: a deploy asked by %q: by is cli, liaison, factory or auto", by)
 	case len(plan.Envs) == 0:
 		return nil, errors.New("staging: the plan has no env")
 	}
@@ -677,6 +695,8 @@ func (c *Client) writeEffects(ctx context.Context, root *os.Root, plan DeployPla
 			return nil, fmt.Errorf("staging: the plan for %s names no tip", oneLine(e.Name))
 		case len(ep.Migrations) > maxPlanPaths:
 			return nil, fmt.Errorf("staging: the plan for %s shows %d migrations, over %d", e.Name, len(ep.Migrations), maxPlanPaths)
+		case len(ep.MigrationEdits) > maxPlanPaths:
+			return nil, fmt.Errorf("staging: the plan for %s shows %d migration edits, over %d", e.Name, len(ep.MigrationEdits), maxPlanPaths)
 		}
 		seen[e.Name] = true
 		if err := c.allowed(pr.Repo, e, base); err != nil {
@@ -725,6 +745,7 @@ func (c *Client) writeEffects(ctx context.Context, root *os.Root, plan DeployPla
 		}
 		j.By, j.Step, j.State, j.Why = by, StepClaim, EffectQueued, "waiting for the env"
 		j.PlanTip, j.PlanMigrations, j.PlanWorkflows, j.PlanAt = ep.Tip, slices.Clone(ep.Migrations), ep.Workflows, plan.At
+		j.PlanEdits = slices.Clone(ep.MigrationEdits)
 		j.Updated = now
 		err := c.writeLocked(ctx, root, j)
 		if err == nil && c.hook != nil {

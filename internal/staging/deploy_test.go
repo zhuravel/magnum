@@ -645,8 +645,8 @@ func TestTheAllowlistRefusesProductionTheDefaultBranchAndAnUnconfiguredEnv(t *te
 	w.noPushSince(0, w.tip)
 }
 
-// Deploy refuses, starting nothing: a by that is none of cli, liaison and
-// factory; an env without a plan; the same PR at the same head already
+// Deploy refuses, starting nothing: a by that is none of cli, liaison,
+// factory and auto; an env without a plan; the same PR at the same head already
 // deploying there. Plan writes no journal.
 func TestDeployRefusesWithoutStartingAnything(t *testing.T) {
 	t.Parallel()

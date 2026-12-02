@@ -342,3 +342,29 @@ func TestStagingShowRefusesAnythingButAnEffect(t *testing.T) {
 	_, errOut := h.stagingRun(1, "--show", "void-5-20261118t110000-c2c2")
 	actContains(t, errOut, "no cleanup effect void-5-20261118t110000-c2c2 beside the staging mirrors")
 }
+
+// `magnum staging <pr>` says under each env what magnum's own deploy does
+// with the head there (it deploys it by itself, or why it leaves the env to
+// you), and a deploy magnum started by itself says "by magnum"; --json
+// carries who started each deploy.
+func TestStagingCommandSaysWhatMagnumsOwnDeployDoes(t *testing.T) {
+	h, prs := stagingHarness(t)
+	h.d.Now = func() time.Time { return h.now }
+	h.setStagingRecord(prs[7].ID, engine.StagingRecord{Head: prs[7].HeadSHA, Envs: []engine.StagingEnv{
+		{Env: "void", State: "none", Auto: engine.StagingAutoLeft, AutoWhy: "its merge adds 1 migration: db/migrate/20261105_add_coupons.rb"},
+		{Env: "bart", State: "outdated", InTip: "0ld0000aaaa1111", Behind: 2, Auto: engine.StagingAutoDeploys},
+	}})
+	h.setDeployRecord(engine.StagingDeployRecord{Effect: "bart-7-20261005t100000-abcd", Repo: "talkable/talkable", Number: 7, Head: prs[7].HeadSHA,
+		Env: "bart", By: "auto", Step: "claim", Phase: "begin", State: "queued", Seq: 1, At: h.now.Add(-time.Minute)})
+	out, _ := h.stagingRun(0, "talkable#7")
+	actContains(t, out, "magnum leaves it to you: its merge adds 1 migration: db/migrate/20261105_add_coupons.rb",
+		"magnum deploys the head here by itself", "deploy bart-7-20261005t100000-abcd: queued · by magnum · claim begin · 1m ago")
+	if strings.Index(out, "magnum deploys the head") < strings.Index(out, "bart  an older head") {
+		t.Errorf("bart's words are not under bart:\n%s", out)
+	}
+	raw, _ := h.stagingRun(0, "talkable#7", "--json")
+	var got stagingJSON
+	if err := json.Unmarshal([]byte(raw), &got); err != nil || len(got.Deploys) != 1 || got.Deploys[0].By != "auto" || got.Stagings[1].Auto != "deploys" {
+		t.Fatalf("--json %+v (%v)\n%s", got, err, raw)
+	}
+}

@@ -40,6 +40,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prview"
+	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -332,10 +333,15 @@ type PRState struct {
 	// read); DeployingHead says a staging deploy of the PR's head is live,
 	// queued or running (the review daemon's staging.deploy.* records, as
 	// the board reads them, while its daemon runs; one that stopped for you,
-	// ended or is of an older head is not): the deploy before the merge is
-	// on its way, and E is refused until the push lands. It is read only
-	// for the screen (ScreenData asks, deployRecords), never for the tick.
-	// Stagings,
+	// ended or is of an older head is not), or that magnum deploys the head
+	// by itself (its staging record marks an env so,
+	// engine.StagingAutoDeploying: it does in the tick that finds the head
+	// settled, before its look leaves the merge to you): the deploy before
+	// the merge is on its way, and E is refused until the push lands. The
+	// live records are read only for the screen (ScreenData asks,
+	// deployRecords), never for the tick. AutoLeft says why magnum's own
+	// deploy left an env to you at the head (engine.StagingAutoLeftWords),
+	// for the deploy-first words; "" for none. Stagings,
 	// for your own PRs alone (OwnPRs: a task's are the factory daemon's
 	// own), where the PR stands on each env as the review daemon last told
 	// it (its record, engine.KVPRStaging, as engine.StagingShown shows it:
@@ -343,7 +349,11 @@ type PRState struct {
 	// reads, or with magnum's daemon not ticking).
 	Files         []string
 	DeployingHead bool
+	AutoLeft      string
 	Stagings      []engine.StagingEnv
+	// shown is the review daemon's record of the PR as StagingShown shows
+	// it, read once by fillPR, for fillStaging.
+	shown []engine.StagingEnv
 
 	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
 	// words: magnum's (Short: "Codex flagged · judge claude-judge"), else,
@@ -466,7 +476,7 @@ func (m *magnumRegistry) OwnPRs(ctx context.Context) ([]PRState, error) {
 		if err := m.fillPR(ctx, st, &v, repo, pr, pass); err != nil {
 			return nil, fmt.Errorf("magnum's registry: %s#%d: %w", v.Ref.Repo, pr.Number, err)
 		}
-		m.fillStaging(ctx, st, &v, pr, pass)
+		fillStaging(&v)
 		out = append(out, v)
 	}
 	views := make([]*PRState, len(out))
@@ -477,22 +487,25 @@ func (m *magnumRegistry) OwnPRs(ctx context.Context) ([]PRState, error) {
 	return out, nil
 }
 
-// fillStaging fills your PR v (magnum's row pr), in a repository with
-// staging envs, with where it stands on each as the review daemon last
-// told it (PRState.Stagings), as the board reads it: one read of st, no
+// fillStaging fills your PR v, in a repository with staging envs, with
+// where it stands on each as the review daemon last told it
+// (PRState.Stagings), as the board reads it: the record fillPR read
+// (stagingShown); none for a repository without envs.
+func fillStaging(v *PRState) {
+	v.Stagings = v.shown
+}
+
+// stagingShown is PR pr's staging record in st (engine.KVPRStaging) as
+// engine.StagingShown shows it on envs at pass's tick: one read of st, no
 // git. A record that cannot be read is none, every env unknown, as on the
 // board: it hides no PR, and unknown asks no deploy.
-func (m *magnumRegistry) fillStaging(ctx context.Context, st *store.Store, v *PRState, pr store.PR, pass *magnumPass) {
-	envs := engine.StagingEnvs(m.cfg, v.Ref.Repo)
-	if len(envs) == 0 {
-		return
-	}
+func stagingShown(ctx context.Context, st *store.Store, envs []staging.Env, pr store.PR, pass *magnumPass) []engine.StagingEnv {
 	s, found, err := st.GetKV(ctx, engine.KVPRStaging(pr.ID))
 	var rec engine.StagingRecord
 	if found = found && err == nil; found {
 		rec, found = engine.ParseStagingRecord(s)
 	}
-	v.Stagings = engine.StagingShown(rec, found, envs, pr.HeadSHA, pass.last, pass.now)
+	return engine.StagingShown(rec, found, envs, pr.HeadSHA, pass.last, pass.now)
 }
 
 // headPaths are the paths magnum's poller listed at PR pr's head in st
@@ -703,11 +716,14 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	}
 	v.Replies = pr.PendingReplies()
 	v.NeverDeploys = engine.StagingNeverDeploys(pr)
-	if len(engine.StagingEnvs(m.cfg, v.Ref.Repo)) > 0 { // the deploy before the merge reads them (PRState.Files, DeployingHead)
+	if envs := engine.StagingEnvs(m.cfg, v.Ref.Repo); len(envs) > 0 { // the deploy before the merge reads them (PRState.Files, DeployingHead)
 		v.Files = headPaths(ctx, st, pr)
+		v.shown = stagingShown(ctx, st, envs, pr, pass)
+		v.AutoLeft = engine.StagingAutoLeftWords(v.shown)
 		// no live record is believed while magnum's daemon is down: the one that
-		// was running when it died stays so for a day, and E would only say it is down
-		v.DeployingHead = v.DaemonUp && m.deployingHead(ctx, st, v.Ref.Repo, pr)
+		// was running when it died stays so for a day, and E would only say it is
+		// down; magnum's own deploy's mark is shown only while its daemon ticks
+		v.DeployingHead = v.DaemonUp && (engine.StagingAutoDeploying(v.shown) || m.deployingHead(ctx, st, v.Ref.Repo, pr))
 	}
 	s, err := kv(engine.KVPRStalemate(pr.ID))
 	if err != nil {

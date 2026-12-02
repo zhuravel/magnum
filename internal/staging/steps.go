@@ -422,14 +422,19 @@ func (r *stepRun) plan(ctx context.Context) error {
 }
 
 // unseen is why a merge on a tip other than the plan's stops for you: it
-// adds migrations, or changes workflow paths, the plan did not show; "" when
-// it does not.
+// adds migrations, changes migrations it does not add (one that ran on the
+// env never runs again), or changes workflow paths, the plan did not show;
+// "" when it does not.
 func (r *stepRun) unseen(tip string, m mergeRead) string {
 	if tip == r.j.PlanTip {
 		return ""
 	}
 	if u := without(m.migrations, r.j.PlanMigrations); len(u) > 0 {
 		return "the tip moved since your plan, and the merge now adds migrations you did not see: " + listed(u) + "; plan again"
+	}
+	if u := without(m.edits, r.j.PlanEdits); len(u) > 0 {
+		return "the tip moved since your plan, and the merge now changes migrations you did not see: " + listed(u) +
+			" (a migration that ran on the env never runs again); plan again"
 	}
 	if len(m.workflows) > 0 && !r.j.PlanWorkflows {
 		return "the tip moved since your plan, and the merge now changes .github/workflows paths you did not see: " + listed(m.workflows) + "; plan again"

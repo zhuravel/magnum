@@ -246,6 +246,15 @@ stale_cleanup = "push"            # a resolver's merge whose own lines (in neith
                                   # word (`magnum staging --clean <effect>`); "off" only reports it. What magnum
                                   # cannot take out alone (a migration, a workflow file, lines not as written) is
                                   # always yours: `magnum staging --show <effect>` prints its lines
+auto_deploy = true                # the review daemon deploys your own PRs to their stagings by itself: a settled head
+                                  # (open, not a draft, CI passed at it with no check failing or pending, no fix loop at
+                                  # work, no deploy of the PR queued or running, the default branch's CI not running)
+                                  # goes to every env that holds an older head of the PR, and a PR on no env to the first
+                                  # [[factory.repo.staging]] entry alone; only where its merge adds no migration, changes
+                                  # none and changes no .github/workflows (such an env stays your E and y; a conflict
+                                  # goes to the resolver, as for E), once per head and env (a deploy that failed,
+                                  # stopped for you or was cancelled is not started again at that head), one automatic
+                                  # deploy queued or running per env. false: every staging deploy waits for your word
 
 # [usage]                         # the Codex budget, read from Codex's own session files: by magnum's daemon at most
                                   # once a minute, by the factory's at each launch of a stage with a Codex role and

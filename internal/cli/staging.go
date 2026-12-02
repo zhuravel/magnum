@@ -428,13 +428,7 @@ func stagingOpenPRs(ctx context.Context, st *store.Store, repo string) ([]store.
 // it (boardStagings).
 func stagingShown(ctx context.Context, st *store.Store, envs []staging.Env, pr store.PR, lastTick, now time.Time) []tui.StagingInfo {
 	rec, ok := readStagingRecord(ctx, st, pr.ID)
-	shown := engine.StagingShown(rec, ok, envs, pr.HeadSHA, lastTick, now)
-	out := make([]tui.StagingInfo, len(shown))
-	for i, s := range shown {
-		out[i] = tui.StagingInfo{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
-			PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why}
-	}
-	return out
+	return stagingInfosOf(engine.StagingShown(rec, ok, envs, pr.HeadSHA, lastTick, now))
 }
 
 func stagingJSONOf(p stagingPR) stagingJSON {
@@ -450,8 +444,9 @@ func stagingWriteJSON(c *Context, v any) int {
 }
 
 // stagingPrint prints p: its label and head, then a line per env (its name
-// and the card's words), why it cannot be told and the CI run's page
-// under it, then its deploys, a failed or cancelled one that a later deploy
+// and the card's words), why it cannot be told, what magnum's own deploy
+// does with the head there (tui.StagingAutoWords) and the CI run's page
+// under it, then its deploys (magnum's own "by magnum"), a failed or cancelled one that a later deploy
 // of the env and head supersedes as the one line the cards fold it to.
 func stagingPrint(w io.Writer, d *actDeps, p stagingPR, now time.Time) {
 	fmt.Fprintf(w, "%s at %s\n", d.actLabel(p.full, p.number), textx.ShortSHA(p.head))
@@ -463,8 +458,10 @@ func stagingPrint(w io.Writer, d *actDeps, p stagingPR, now time.Time) {
 	folded := tui.StagingDeploysFolded(p.deploys)
 	for _, s := range p.stagings {
 		fmt.Fprintf(w, "  %-*s  %s\n", nameW, s.Env, tui.StagingSummary(s, now))
-		if s.Why != "" {
-			fmt.Fprintf(w, "%s%s\n", indent, s.Why)
+		for _, words := range []string{s.Why, tui.StagingAutoWords(s)} {
+			if words != "" {
+				fmt.Fprintf(w, "%s%s\n", indent, words)
+			}
 		}
 		if s.RunURL != "" {
 			fmt.Fprintf(w, "%srun %s\n", indent, s.RunURL)

@@ -1129,7 +1129,7 @@ func Defaults() *Config {
 		GitHub:   GitHub{Transport: "gh", BudgetFloor: DefaultBudgetFloor},
 		Pipeline: Pipeline{PromptsDir: "{{repo}}/prompts", JudgeOwnPass: OwnPassParallel, RelatedLookback: Duration{14 * 24 * time.Hour}, RelatedIgnore: DefaultRelatedIgnore(), JudgeFreshAfter: Duration{90 * time.Minute}, FullPassEvery: DefaultFullPassEvery, AuditEvery: DefaultAuditEvery, ApproveAfterFullPass: DefaultApproveAfterFullPass, MaxSimplifications: DefaultMaxSimplifications, FullPassLines: DefaultFullPassLines, FullPassFiles: DefaultFullPassFiles, FullPassAfter: Duration{DefaultFullPassAfter}, JudgeFallback: DefaultJudgeFallback, FixRole: RoleClaudeFix, FixCycles: DefaultFixCycles, Autofix: AutofixNever, SettleQuiet: Duration{3 * time.Minute}, SettleMax: Duration{20 * time.Minute}, MagnumLateAfter: Duration{2 * time.Hour}, AutofixMaxLoops: DefaultAutofixMaxLoops, HandsOffAfterPush: Duration{30 * time.Minute}, FixCompactAt: DefaultFixCompactAt, WhiteboardRole: RoleClaudeWhiteboard, Spend: SpendMedium},
 		Usage:    Usage{CodexSoft: 80, CodexHard: 95},
-		Staging:  Staging{StaleCleanup: StaleCleanupPush},
+		Staging:  Staging{StaleCleanup: StaleCleanupPush, AutoDeploy: true},
 		Triage:   DefaultTriage(),
 		Learn:    DefaultLearn(),
 		Notes:    DefaultNotes(),

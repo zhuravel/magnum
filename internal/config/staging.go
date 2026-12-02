@@ -30,6 +30,14 @@ type Staging struct {
 	// cleanup and waits for your word (`magnum staging --clean <effect>`);
 	// StaleCleanupOff only reports it.
 	StaleCleanup string `toml:"stale_cleanup"`
+	// AutoDeploy lets the review daemon deploy your own PRs to their
+	// stagings by itself (true, the default): a settled head (open, not a
+	// draft, CI passed at it, no fix loop at work, no deploy of the PR
+	// live) goes to each env that holds an older head of the PR, and a PR
+	// on no env to the first, but only where the merge adds no migration
+	// and changes none; a merge that does stays your E and y. false: every
+	// staging deploy waits for your word, as before.
+	AutoDeploy bool `toml:"auto_deploy"`
 }
 
 // The values of [staging] stale_cleanup.

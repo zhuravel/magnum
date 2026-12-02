@@ -87,6 +87,29 @@ func TestAStagingDeploysEventsGoIntoTheRegistryOnceInSeqOrder(t *testing.T) {
 	}
 }
 
+// The events of a deploy magnum started by itself (staging.ByAuto) say so
+// ("magnum's own staging deploy ..."), and its record keeps who started
+// it; a deploy you asked for keeps its words.
+func TestTheEventsOfMagnumsOwnDeploySaySo(t *testing.T) {
+	h := deployHarness(t, &fakeStaging{})
+	auto := testEffect(1, staging.StepClaim, staging.EffectQueued)
+	auto.By = staging.ByAuto
+	h.e.stagingEvent(auto, staging.StepClaim, staging.PhaseBegin, "")
+	evs := h.events("staging.deploy")
+	if len(evs) != 1 || !strings.HasPrefix(evs[0].Message, "magnum's own staging deploy void-2-20261005t100000-abcd of talkable/talkable#2") {
+		t.Fatalf("events %+v", evs)
+	}
+	if r := h.stagingDeployRecords(2); len(r) != 1 || r[0].By != staging.ByAuto {
+		t.Fatalf("records %+v", r)
+	}
+	yours := testEffect(1, staging.StepClaim, staging.EffectQueued)
+	yours.ID = "bart-2-20261005t100000-abcd"
+	h.e.stagingEvent(yours, staging.StepClaim, staging.PhaseBegin, "")
+	if evs := h.events("staging.deploy"); len(evs) != 2 || !strings.HasPrefix(evs[1].Message, "staging deploy bart-2-20261005t100000-abcd") {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
 // Seq is part of an event's key: a step that runs again (a retry, a
 // resumed effect) writes the same step and phase at a later Seq, and both
 // land, the record keeping the later. A repeat of the newest Seq's event
