@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -46,6 +47,8 @@ type gitGate struct {
 	mu      sync.Mutex
 	hang    string
 	release chan struct{}
+	// fails makes the commands whose args hold it fail at once.
+	fails string
 }
 
 // hold makes the commands whose args hold arg wait until release.
@@ -63,10 +66,21 @@ func (g *gitGate) let() {
 	g.hang = ""
 }
 
+// fail makes the commands whose args hold arg fail at once, as a git that
+// cannot read.
+func (g *gitGate) fail(arg string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fails = arg
+}
+
 func (g *gitGate) Run(ctx context.Context, c execx.Cmd) (execx.Result, error) {
 	g.mu.Lock()
-	hang, release := g.hang, g.release
+	hang, release, fails := g.hang, g.release, g.fails
 	g.mu.Unlock()
+	if fails != "" && slices.Contains(c.Args, fails) {
+		return execx.Result{}, errors.New("fatal: unable to read the patch")
+	}
 	if hang != "" && slices.Contains(c.Args, hang) {
 		select {
 		case <-ctx.Done():
@@ -1070,9 +1084,11 @@ func TestADeltaCheckWaitsAtDispatchForGitsAnswer(t *testing.T) {
 		t.Fatalf("the PR's gate %q, want it waiting for git's check", g)
 	}
 	compares := h.gh.count("compare_files:")
-	pollPR(h, time.Minute, 2, h3)
-	if n, now := len(h.rd.all()), h.gh.count("compare_files:"); n != 1 || now != compares {
-		t.Fatalf("%d rounds, %d comparisons while the check still runs, want none of either", n, now-compares)
+	for i := range 2 { // each tick of the hold asks the check alone
+		pollPR(h, time.Minute, 2, h3)
+		if n, now := len(h.rd.all()), h.gh.count("compare_files:"); n != 1 || now != compares {
+			t.Fatalf("poll %d: %d rounds, %d comparisons while the check still runs, want none of either", i+1, n, now-compares)
+		}
 	}
 
 	repo, err := h.st.RepoByID(h.ctx, pr.RepoID)
@@ -1107,9 +1123,9 @@ func TestADeltaCheckWaitsAtDispatchForGitsAnswer(t *testing.T) {
 	// measures nothing again: git's outcome was final.
 	h.e.compares.reset()
 	compares = h.gh.count("compare_files:")
-	job := &roundJob{pr: held, repo: repo, watch: *h.cfg.WatchFor(repo.FullName()), deltaCheck: true}
-	if g := h.e.gitWait(h.ctx, job); g.text != "" || h.gh.count("compare_files:") != compares {
-		t.Fatalf("a later dispatch: gate %q, %d comparisons; want none of either", g.text, h.gh.count("compare_files:")-compares)
+	job := &roundJob{pr: held, repo: repo, watch: *h.cfg.WatchFor(repo.FullName()), kind: pipeline.KindRereview, deltaCheck: true}
+	if g, wait := h.e.gitWait(h.ctx, job); wait || g.text != "" || h.gh.count("compare_files:") != compares {
+		t.Fatalf("a later dispatch: wait %v gate %q, %d comparisons; want none of them", wait, g.text, h.gh.count("compare_files:")-compares)
 	}
 }
 
@@ -1173,20 +1189,146 @@ func TestATryThatCouldNotRunKeepsThePushPending(t *testing.T) {
 	}
 }
 
+// The review's probe of the dispatch (the GO review of ad9f8198, P3-1): a
+// clean merge of master that is the head's tree, measured while git's
+// check of it ran by the PR's own diff (2 lines, so a delta check is due),
+// whose check turns final between the tick's poll and its dispatch. The
+// dispatch settles the push as base, as the poll would have, and starts no
+// round; before, the round started on the record's plan, a full round once
+// its delta check dropped at 0 lines. Both ways in: the round held at an
+// earlier dispatch, and the check's outcome in at the round's first.
+func TestADispatchSettlesABaseMergeGitAnswersMeanwhile(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name string
+		held bool
+	}{{"held at an earlier dispatch", true}, {"at the first dispatch", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			_, h1, _ := w.pr("app/models/rate.rb", "class Rate\nend\n", "class Rate\n  def value\n    0.1\n  end\nend\n", "require 'json'\nclass Rate\nend\n")
+			if !w.mergeMaster() {
+				t.Fatal("the merge conflicts")
+			}
+			h2 := w.git("rev-parse", "HEAD")
+			q := staging.MergeQuery{Reviewed: h1, Base: w.git("merge-base", "master", h2), Head: h2}
+			c := w.client(nil)
+			w.gate.hold("merge-tree")
+			h := newHarness(t, func(h *harness) { h.d.Merges = c })
+			h.reviewedPR(2, h1)
+			setPushFiles2(h, h1, h2, ownBefore, ownAfterConflict, q.Base)
+			pollPR(h, time.Minute, 2, h2)
+			if rec := wantPending(t, h, h.pr(2), h1); !rec.GitPending || rec.Lines != 2 {
+				t.Fatalf("delta record %+v, want the own diff's 2 lines pending on git", rec)
+			}
+			if tc.held {
+				pollPR(h, 45*time.Minute, 2, h2) // past the quiet period and the re-review interval: the delta check is due
+				if g, _ := h.e.getKV(h.ctx, store.KVPRGate(h.pr(2).ID)); !strings.Contains(g, "waits for git's check of the base merge") {
+					t.Fatalf("the PR's gate %q, want it waiting for git's check", g)
+				}
+			} else {
+				h.advance(45 * time.Minute)
+			}
+			w.gate.let()
+			awaitMerge(t, c, q)
+			h.e.dispatch(h.ctx, h.e.observe(h.ctx)) // the tick's dispatch: its poll ran before git's answer came in
+			h.settle()
+			if n := len(h.rd.all()); n != 1 {
+				t.Fatalf("%d rounds, want the review alone", n)
+			}
+			wantSettled(t, h, h.pr(2), h2, DeltaBase)
+			wantRule(t, h, "git", "adds nothing")
+		})
+	}
+}
+
+// A delta check stopped during its judge's turn continues at once at the
+// next daemon while git's check of its base merge runs there: the continue
+// finishes a round that measured the push, so it neither waits for git nor
+// compares (the GO review of ad9f8198, P3-4).
+func TestAPausedDeltaCheckContinuesWhileGitsCheckRuns(t *testing.T) {
+	w := newGitWorld(t)
+	h1, b2, h3 := keepBoth(w, true)
+	h, pr := settleGit(t, w, w.client(nil), h1, h3, true)
+	wantDelta(t, h, pr, h1, h3)
+	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
+		if in.DeltaCheck == nil {
+			return failRound(t, errors.New("the round is no delta check"))
+		}
+		round, err := nextRound(h, in.PR.ID)
+		if err == nil {
+			err = sentJudge(h, in, round)
+		}
+		if err == nil {
+			err = shutDown(h, in.PR.ID)
+		}
+		if err != nil {
+			return failRound(t, err)
+		}
+		return pipeline.RoundResult{Outcome: pipeline.OutcomeStopped, Round: round, Error: "pipeline: round cancelled: context canceled"}, nil
+	}
+	pollPR(h, 45*time.Minute, 2, h3) // the delta check is due; the daemon stops during its judge's turn
+	if n := len(h.rd.all()); n != 2 {
+		t.Fatalf("%d rounds, want the review and the delta check", n)
+	}
+
+	// The next daemon: git's answers lived in the old one's memory, and
+	// its check of the base merge runs (held).
+	c := w.client(nil)
+	w.gate.hold("merge-tree")
+	q := staging.MergeQuery{Reviewed: h1, Base: b2, Head: h3}
+	if _, done := c.Merge("talkable/talkable", q); done {
+		t.Fatal("git's check is final at its start")
+	}
+	h.d.Merges = c
+	var started int // the comparisons made when the continue starts
+	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
+		started = h.gh.count("compare_files:")
+		if _, done := c.Merge("talkable/talkable", q); done {
+			return failRound(t, errors.New("git's check is final, want it still running when the continue starts"))
+		}
+		return pipeline.RoundResult{Outcome: pipeline.OutcomePosted, Round: in.Round, ReviewID: 202, Event: "COMMENTED", ReviewCommit: h3}, nil
+	}
+	h.e = New(h.d)
+	h.startup()
+	h.wantState(2, store.PRPaused)
+	compares := h.gh.count("compare_files:")
+	pollPR(h, time.Minute, 2, h3)
+	ins := h.rd.all()
+	if len(ins) != 3 || ins[2].Kind != pipeline.KindContinue {
+		t.Fatalf("%d rounds, the last a %s round; want the continue", len(ins), ins[len(ins)-1].Kind)
+	}
+	if n := started - compares; n != 0 {
+		t.Fatalf("%d comparisons before the continue started, want none", n)
+	}
+	h.wantState(2, store.PRReviewed)
+}
+
 // A conflict git reported stands when the head against git's merge cannot
-// be read after it (here its patch is held past the check's time): a delta
-// of at least one line, its size marked incomplete, never decided by the
-// PR's own diff, which calls the resolution unchanged.
+// be read after it (here its patch read fails): a delta of at least one
+// line, its size marked incomplete, never decided by the PR's own diff,
+// which calls the resolution unchanged; the since-review size is the PR's
+// own diff's, not an empty answer of git's.
 func TestAConflictWhoseResolutionGitCannotReadStaysADelta(t *testing.T) {
 	w := newGitWorld(t)
-	h1, _, h2 := keepBoth(w, false)
-	c := w.client(nil, 5*time.Second)
-	w.gate.hold("-p")
-	h, pr := settleGit(t, w, c, h1, h2, true)
+	h1, _, h2 := keepBoth(w, true)
+	w.gate.fail("-p")
+	h, pr := settleGit(t, w, w.client(nil), h1, h2, true)
 	if rec := wantDelta(t, h, pr, h1, h2); rec.Lines != 1 || rec.Complete || rec.GitPending {
 		t.Fatalf("delta record %+v, want one line for the conflict, incomplete", rec)
 	}
 	wantRule(t, h, "git", "conflicts in app/models/list.rb: the resolution is code no review has seen (its size unknown: the head against the merge: ")
+	// The own diff's change: the one line of rate.rb the last commit
+	// changed (the resolution of list.rb is the same in it).
+	want := store.SinceReview{Source: store.SinceFromReviewed, Base: h1, Head: h2, Commits: 3, Files: 1, Additions: 1, Deletions: 1,
+		BaseMerged: true, BaseRef: "master", Version: store.SinceReviewVersion}
+	got := pr.SinceReview
+	if got == nil {
+		t.Fatal("no since review")
+	}
+	got.ComputedAt = time.Time{}
+	if *got != want {
+		t.Fatalf("since review %+v\nwant %+v", *got, want)
+	}
 }
 
 // A recorded delta is not measured again by later polls (settleGitAnswer
@@ -1238,12 +1380,12 @@ func TestARecordedDeltaIsNotMeasuredAgain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			job := &roundJob{pr: h.pr(2), repo: repo, watch: *h.cfg.WatchFor(repo.FullName()), deltaCheck: true}
+			job := &roundJob{pr: h.pr(2), repo: repo, watch: *h.cfg.WatchFor(repo.FullName()), kind: pipeline.KindRereview, deltaCheck: true}
 			for i, want := range []bool{true, false} {
 				h.e.compares.reset()
 				before := h.gh.count("compare_files:")
-				if g := h.e.gitWait(h.ctx, job); g.text != "" || (h.gh.count("compare_files:") > before) != want {
-					t.Fatalf("dispatch %d: gate %q, %d comparisons; want them only at the first", i+1, g.text, h.gh.count("compare_files:")-before)
+				if g, wait := h.e.gitWait(h.ctx, job); wait || g.text != "" || (h.gh.count("compare_files:") > before) != want {
+					t.Fatalf("dispatch %d: wait %v gate %q, %d comparisons; want them only at the first", i+1, wait, g.text, h.gh.count("compare_files:")-before)
 				}
 			}
 		})

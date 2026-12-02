@@ -38159,8 +38159,8 @@ func (c *Client) MergeCheck(ctx context.Context, repo string, q MergeQuery) (Mer
     notYet a later check may not meet), a commit cannot be fetched (the reviewed
     commit after a force push, say), or a git command fails or runs out of time
     (ctx's, at most mergeCheckTimeout, the identity's git env read included),
-    except the read of the head against a merge that conflicts: the conflicts
-    stand (MergeAnswer.FilesErr).
+    except the reads of the head after a merge that conflicts (its tree,
+    its patch against the merge): the conflicts stand (MergeAnswer.FilesErr).
 
 func (c *Client) Plan(ctx context.Context, pr PR, envs []Env) (DeployPlan, error)
     Plan reads, never writes a journal or pushes: for each env, the current tip,
@@ -38545,7 +38545,8 @@ type MergeAnswer struct {
 	// finding their merge base: the plain merge, with git's conflict
 	// markers in each of Conflicts.
 	Tree string
-	// HeadTree is Head's tree.
+	// HeadTree is Head's tree; "" when it could not be read after the
+	// merge reported Conflicts (FilesErr).
 	HeadTree string
 	// Conflicts are the paths the merge could not merge, in git's order;
 	// nil when it merged cleanly.
@@ -38558,11 +38559,11 @@ type MergeAnswer struct {
 	// same.
 	Files []github.FileDelta
 	// FilesErr says why Files could not be read after the merge reported
-	// Conflicts (a patch over the read's cap, a path git quotes, a lazy
-	// fetch that failed, the check's time spent mid-diff): the conflicts
-	// stand, the change beyond them is unknown. Only with Conflicts: a
-	// clean merge whose change cannot be read is no answer (MergeCheck
-	// fails).
+	// Conflicts (the head's tree or its patch: a patch over the read's
+	// cap, a path git quotes, a lazy fetch that failed, the check's time
+	// spent mid-read): the conflicts stand, the change beyond them is
+	// unknown. Only with Conflicts: a clean merge whose change cannot be
+	// read is no answer (MergeCheck fails).
 	FilesErr string
 	// Steering is where the links and imports of Head's tree that steer
 	// the review agents lead (Deps.Steering over the head's tree in the

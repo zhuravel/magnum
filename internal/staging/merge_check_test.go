@@ -218,6 +218,84 @@ func TestAMergeCheckNamesTheConflicts(t *testing.T) {
 	}
 }
 
+// headReads is a git whose merge-tree answers with conflicts (or none) and
+// whose read of the head after it, its tree (commitInfo) or its patch
+// against the merge (treeFiles), fails as fails names; the other mergeGit
+// methods are never called by checkMerge.
+type headReads struct {
+	mergeGit
+	conflicts []string
+	fails     string
+	err       error
+}
+
+func (g headReads) mergeTree(context.Context, string, map[string]string, string, string) (string, []string, error) {
+	return "merged", g.conflicts, nil
+}
+
+func (g headReads) commitInfo(context.Context, string, string) (string, []string, error) {
+	if g.fails == "tree" {
+		return "", nil, g.err
+	}
+	return "head", []string{"parent"}, nil
+}
+
+func (g headReads) treeFiles(context.Context, string, map[string]string, string, string) ([]github.FileDelta, error) {
+	if g.fails == "patch" {
+		return nil, g.err
+	}
+	return []github.FileDelta{{Path: "app/rate.rb", Status: "modified"}}, nil
+}
+
+// A conflict git's merge named stands when git cannot read the head after
+// it, its tree or its patch against the merge, also when the check's time
+// runs out there: the answer keeps the conflicts and says why the change
+// beyond them is unknown (FilesErr), so the PR's own diff never decides
+// the resolution (the GO review of ad9f8198, P3-5: a failed read of the
+// head's tree dropped them). Without conflicts the check fails.
+func TestAConflictStandsWhenGitCannotReadTheHeadAfterIt(t *testing.T) {
+	t.Parallel()
+	bad := errors.New("fatal: bad object")
+	q := MergeQuery{Reviewed: "r", Base: "b", Head: "h"}
+	for _, tc := range []struct {
+		name, fails string
+		conflicts   []string
+		ended       bool
+		want        MergeAnswer
+		wantErr     string
+	}{
+		{name: "the head's tree", fails: "tree", conflicts: []string{"app/rate.rb"},
+			want: MergeAnswer{Tree: "merged", Conflicts: []string{"app/rate.rb"}, FilesErr: "the head's tree: fatal: bad object"}},
+		{name: "the head's tree at the check's end", fails: "tree", conflicts: []string{"app/rate.rb"}, ended: true,
+			want: MergeAnswer{Tree: "merged", Conflicts: []string{"app/rate.rb"}, FilesErr: "the head's tree: the check's time ran out while git read it"}},
+		{name: "the head against the merge", fails: "patch", conflicts: []string{"app/rate.rb"},
+			want: MergeAnswer{Tree: "merged", HeadTree: "head", Conflicts: []string{"app/rate.rb"}, FilesErr: "the head against the merge: fatal: bad object"}},
+		{name: "the head's tree of a clean merge", fails: "tree", wantErr: "the head's tree: fatal: bad object"},
+		{name: "the head against a clean merge", fails: "patch", wantErr: "the head against the merge: fatal: bad object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, err := context.Background(), bad
+			if tc.ended {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 0)
+				defer cancel()
+				err = ctx.Err()
+			}
+			a, gotErr := checkMerge(ctx, headReads{conflicts: tc.conflicts, fails: tc.fails, err: err}, "", nil, q)
+			if tc.wantErr != "" {
+				if gotErr == nil || gotErr.Error() != tc.wantErr || a.Tree != "" || a.Conflicts != nil {
+					t.Fatalf("answer %+v (%v), want no answer and %q", a, gotErr, tc.wantErr)
+				}
+				return
+			}
+			if gotErr != nil || a.Tree != tc.want.Tree || a.HeadTree != tc.want.HeadTree || !slices.Equal(a.Conflicts, tc.want.Conflicts) ||
+				a.Files != nil || a.FilesErr != tc.want.FilesErr {
+				t.Fatalf("answer %+v (%v)\nwant %+v", a, gotErr, tc.want)
+			}
+		})
+	}
+}
+
 // When the one fetch of every missing commit fails, the check names the
 // commits the remote refuses, each fetched alone, never the ones it serves.
 func TestAMergeCheckNamesOnlyTheCommitsTheRemoteRefuses(t *testing.T) {

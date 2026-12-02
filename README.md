@@ -862,8 +862,9 @@ three commits the mirror lacks by its id. Then:
   the head's (read in the mirror), leads to a file it changes, nor when those links cannot be read;
 - the merge conflicts: the author's resolution is code no review has seen, never `base` and never trivial,
   a delta of the head against git's merge with its conflict markers, at least one line per conflicted file;
-  when git cannot read the head against the merge after it named the conflicts (a patch too large, the
-  check's time spent), the conflicts stand and the size is unknown, so the push gets a full re-review.
+  when git cannot read the head after it named the conflicts (its tree, or its patch against the merge: a
+  patch too large, the check's time spent), the conflicts stand and the size is unknown, so the push gets a
+  full re-review.
 
 `pr.base_merge` says which rule decided. Git's answer is exact where the PR's own diff before and after the
 push cannot tell where the PR's lines sit in a file (a run of them that git's diff places elsewhere once the
@@ -875,9 +876,12 @@ since-review size waits, and a later poll that finds the answer measures the pus
 or times its re-review (and so do the dispatch's look at a small delta and a delta check). A re-review that
 reads git's answer (a delta check, or that look) does not start while the check runs: the PR waits ("waits
 for git's check of the base merge"), other PRs go first, and the round starts once git answers or fails for
-good. A restart forgets git's answers, so the check of a waiting PR runs again first. The first check
+good. An answer that comes in between a tick's poll and its dispatch is read at the dispatch first: the push
+settles or its re-review is timed again by it, and no round starts that tick. A paused round's continue
+never waits for git. A restart forgets git's answers, so the check of a waiting PR runs again first. The first check
 of a repository with no mirror yet starts its clone in the background too. A check that could not run yet
-(the mirror being cloned, its lock busy for 20 seconds) is tried again a minute later, at most five times.
+(the mirror being cloned, its lock busy for 20 seconds) is tried again a minute later, at most five times;
+waiting behind the repository's other checks is no try, so that queue bounds a PR's wait too.
 When git cannot answer for good (a dry run or a replay, which check nothing, the mirror's volume not
 mounted, a commit the remote refuses such as the reviewed commit after a force push, named alone, a git that
 fails or a check over two minutes), the PR's own diff decides as before, and the event says why: Magnum

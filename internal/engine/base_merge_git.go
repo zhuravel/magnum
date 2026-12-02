@@ -48,6 +48,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -271,49 +272,89 @@ func (e *Engine) settleGitAnswer(ctx context.Context, repo store.Repo, w config.
 // out). The round does not start: the PR stays queued, other PRs dispatch,
 // and a later tick starts it once the check's outcome is final, git's
 // answer or a final failure, after which the PR's own diff decides (rule
-// 5). The check's own deadline and tries bound the wait; without a client
-// of base merges' checks (a dry run, a replay) nothing waits. The range is
+// 5). The queue of the repository's checks (one at a time; a wait behind
+// another check is no try), then the check's own deadline and tries bound
+// the wait; without a client of base merges' checks (a dry run, a replay)
+// nothing waits. The range is
 // measured as the round measures it (measureRange, the tick's comparisons,
 // withGit); while it waits, each tick asks the check alone (no GitHub
 // call), and a range that needs no wait (no base merge, or its outcome
 // final) is not measured again at a later dispatch. The log says so once,
-// and the PR's wait (the gate) each tick.
-func (e *Engine) gitWait(ctx context.Context, job *roundJob) gate {
+// and the PR's wait (the gate) each tick. Only a re-review waits: a
+// continued judge turn (kindContinue) reads no measure of the push, so it
+// goes on at once and spends no comparison (the GO review of ad9f8198,
+// P3-4). A check whose outcome turned final since the tick's poll first
+// settles a push measured while it ran (gitAnswered). It reports whether
+// the round does not start this tick, and the gate that says why.
+func (e *Engine) gitWait(ctx context.Context, job *roundJob) (gate, bool) {
 	pr := job.pr
 	from := deref(pr.ReviewedSHA)
-	if e.d.Merges == nil || job.postMerge || from == "" || from == pr.HeadSHA || !job.deltaCheck && !e.looksAtSmallDelta(job) {
-		return gate{}
+	if e.d.Merges == nil || job.kind != pipeline.KindRereview || job.postMerge || from == "" || from == pr.HeadSHA ||
+		!job.deltaCheck && !e.looksAtSmallDelta(job) {
+		return gate{}, false
 	}
 	key := fmt.Sprintf("dispatch:%d:%s:%s", pr.ID, from, pr.HeadSHA)
 	if e.merges.clear(key, false) {
-		return gate{}
+		return gate{}, false
 	}
 	if q, ok := e.merges.wait(key, nil); ok {
 		res, done := e.d.Merges.Merge(job.repo.FullName(), q)
 		if done {
 			e.merges.clear(key, true)
-			return gate{}
+			return gate{}, e.gitAnswered(ctx, job)
 		}
 		e.merges.wait(key, &q)
-		return gitWaitGate(pendingWhy(res))
+		return gitWaitGate(pendingWhy(res)), true
 	}
 	gh := e.gh(job.watch.PollIdentity)
 	if gh == nil {
-		return gate{}
+		return gate{}, false
 	}
 	m, err := e.measureRange(github.WithOp(ctx, opPushDelta), gh, job.repo, job.diffBase(), from, pr.HeadSHA)
 	if err != nil {
-		return gate{} // the round's own measure decides (confirmDeltaCheck)
+		return gate{}, false // the round's own measure decides (confirmDeltaCheck)
 	}
 	e.withGit(job.repo, &m, from, pr.HeadSHA)
 	if m.git == nil || !m.git.pending {
 		e.merges.clear(key, true)
-		return gate{}
+		return gate{}, e.gitAnswered(ctx, job)
 	}
 	e.merges.wait(key, &staging.MergeQuery{Reviewed: from, Base: m.git.base, Head: pr.HeadSHA})
 	e.log.Info("dispatch: the re-review waits for git's check of the base merge", "pr", pr.ID,
 		"from", textx.ShortSHA(from), "to", textx.ShortSHA(pr.HeadSHA), "why", m.git.why)
-	return gitWaitGate(m.git.why)
+	return gitWaitGate(m.git.why), true
+}
+
+// gitAnswered settles, at dispatch, job's push when its delta was recorded
+// while git's check of the base merge ran (DeltaRecord.GitPending) and that
+// check's outcome turned final between the tick's poll, which would have
+// settled it (settleGitAnswer), and its dispatch: the round was planned on
+// the record's size, the PR's own diff, and would run on a push git calls
+// trivial (a full round, the delta check dropped at 0 lines: the GO review
+// of ad9f8198, P3-1). It reports whether the round does not start this
+// tick: the push settled, or its delta recorded at git's size and the
+// re-review timed again with it, which the next dispatch plans the round
+// by. A record of another range, and a measure that failed (the record
+// still pending), let the round start: its own measure reads git's final
+// outcome (confirmDeltaCheck).
+func (e *Engine) gitAnswered(ctx context.Context, job *roundJob) bool {
+	pr := job.pr
+	if pr.State != store.PRRereviewPending || pr.Forced {
+		return false
+	}
+	pending := func() bool {
+		rec, ok := e.deltaRecord(ctx, pr.ID)
+		return ok && rec.GitPending && rec.From == deref(pr.ReviewedSHA) && rec.To == pr.HeadSHA
+	}
+	if !pending() {
+		return false
+	}
+	settled, err := e.settleGitAnswer(ctx, job.repo, job.watch, pr, e.now())
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "dispatch: git's answer on the base merge", "pr", pr.ID)
+		return true // the next tick's poll tries again
+	}
+	return settled || !pending()
 }
 
 // gitWaitGate is gitWait's gate: why the check has no answer yet

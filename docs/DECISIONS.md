@@ -21644,8 +21644,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     "waits for git's check of the base merge: <why>", the log says so once, other PRs dispatch, and while it waits
     each tick asks the check alone (no GitHub call); a range that needs no wait (no base merge, or its outcome
     final) is measured once per run, not at each dispatch. Once the outcome is final the round starts on git's
-    size and files, or on the PR's own diff after a final failure (rule 5). The check's deadline and its five tries
-    bound the wait; without a client of these checks (a dry run, a replay) nothing waits. A delta check that meets a
+    size and files, or on the PR's own diff after a final failure (rule 5). The wait has two bounds: the queue of
+    the repository's checks, which run one at a time (a check that waits behind others is not a try, so about ten
+    checks of one repository at a daemon's start can each wait their turn), and then the check's own deadline and
+    its five tries; without a client of these checks (a dry run, a replay) nothing waits. A delta check that meets a
     pending check all the same (a newer head the checkout found, an answer dropped since) runs as a full round.
   - Rejected for P2-1: storing git's size and files in the delta record. It covers a restart after an answer, but
     not a check that never answered before the restart, nor a newer head, so the hold is needed anyway.
@@ -21672,6 +21674,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     dropped, mergesFromApp without its tagged App or dry run test, the shared client owned, a try that could not
     run taken as final, the since-review comparison while the check runs, and the steering file not named (twice).
     No migration, no new config key, no new dependencies.
+
+- **git's own merge after a base merge, the P3 follow-up: git's answer at dispatch settles, and a continue never
+  waits** (2026-12-02, the GO review of ad9f8198; amends the entry above).
+  - P3-1: a check whose outcome turns final between the tick's poll and its dispatch left the round planned on the
+    delta record measured while the check ran (the PR's own diff), so a push git calls the head's tree got a full
+    round. Now the dispatch first settles such a record (`gitAnswered`, through `settleGitAnswer`, as the next poll
+    would): a trivial push settles, any other delta is recorded at git's size and timed again, and no round starts
+    that tick. A measure that fails leaves the record pending and the round starts; its own measure reads git.
+  - P3-4: only a re-review waits for git (`gitWait`). A continued judge turn (`kindContinue`) reads no measure of
+    the push, skips the GitHub budget gate on purpose, and now spends no comparison and never waits.
+  - P3-5: a failed read of the head's tree after merge-tree named conflicts dropped them, as the failed read of
+    the head's patch did before fix round 2. Both reads now keep the conflicts with `MergeAnswer.FilesErr`
+    (`unreadHead`), and `HeadTree` is empty when its read failed.
+  - Rows: the engine's TestADispatchSettlesABaseMergeGitAnswersMeanwhile (the review's probe: the round held at
+    an earlier dispatch, and the outcome in at the first), TestAPausedDeltaCheckContinuesWhileGitsCheckRuns, two
+    more held polls with no comparison in TestADeltaCheckWaitsAtDispatchForGitsAnswer, and the since-review of the
+    PR's own diff in TestAConflictWhoseResolutionGitCannotReadStaysADelta (its patch read now fails at once, so the
+    row has no 5-second budget for git); staging's TestAConflictStandsWhenGitCannotReadTheHeadAfterIt. Mutants, all
+    killed: each of the dispatch's two settle calls removed, the re-review guard removed, the conflicts dropped on
+    each failed read (staging and engine), the time-out words dropped, the remembered check not put back (the
+    review's M8), and the since-review's `FilesErr` guard dropped (M5). No migration, no new config key, no new
+    dependencies.
 
 ## The factory (2026-11-03)
 
