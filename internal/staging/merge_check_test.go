@@ -288,7 +288,10 @@ func TestMergeRunsTheCheckInTheBackground(t *testing.T) {
 	third.Head = h1
 	hold()
 	g.c.Merge("example/repo", third)
-	for end := time.Now().Add(5 * time.Second); len(g.run.with("merge-tree")) < 3 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if len(g.run.with("merge-tree")) == 3 {
+			break // the third check holds the repository
+		}
 	}
 	g.c.Close() // ends the held check: its outcome is not kept
 	if _, done := g.c.Merge("example/repo", third); done {
