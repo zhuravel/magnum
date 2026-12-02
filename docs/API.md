@@ -8177,8 +8177,10 @@ type Pool struct {
 	// judge does not spend its time finding out what cannot run. A [[repo]]
 	// block's keys of the same names replace these. See Config.ReadinessFor.
 	// The staging resolver's agent runs the prepare commands too, in the
-	// merge it resolves, to load the merge's schema into the slot's test
-	// database before its specs; none, it loads nothing.
+	// merge it resolves, to load the merge's schema into the slot's
+	// databases before its specs; none, it runs ResetDB, in a pool whose
+	// ResetDBOnSchemaChange reloads its slots' databases (SchemaPaths and
+	// ResetDB set), and else it loads nothing.
 	Prepare      []string `toml:"prepare"`
 	Ready        []string `toml:"ready"`
 	ReadyTimeout Duration `toml:"ready_timeout"`

@@ -396,17 +396,37 @@ func (e *Engine) claimForAt(ctx context.Context, pr store.PR, repo store.Repo, b
 	if slot, err = e.checkoutAt(ctx, reserved, pr, pool, target); err != nil {
 		return reserved, "", err
 	}
-	note, lerr := e.d.Slots.EnsureSchema(ctx, slot, *pool)
-	switch {
-	case lerr != nil && ctx.Err() != nil:
-		return slot, "", lerr
-	case lerr != nil:
-		schemaNote = "; its databases' schema could not be loaded (the next round reloads it): " + lerr.Error()
-		e.event(ctx, "warn", "slot:"+slot.Name, "slot.schema_reset_failed", by+": "+lerr.Error(), nil)
-	case strings.HasPrefix(note, "loaded"):
+	note, err := e.ensureSchema(ctx, slot, *pool, by)
+	if err != nil {
+		return slot, "", err
+	}
+	if note != "" {
 		schemaNote = "; " + note
 	}
 	return slot, schemaNote, nil
+}
+
+// ensureSchema makes the databases of slot, a slot of pool, fit its
+// checkout for by ("magnum open", "magnum fix"), the command a failure's
+// event names (Slots.EnsureSchema: a pool that reloads a slot's databases on
+// a schema change, slots.LazySchema, runs its reset_db when they carry
+// another schema or one it does not know). note is what it did, for the
+// caller's answer: "loaded the schema of …", or why it could not, with a
+// slot.schema_reset_failed warning; "" for nothing. A load that fails is no
+// failure, the next round reloads it: only a cancelled ctx's error is
+// returned.
+func (e *Engine) ensureSchema(ctx context.Context, slot store.Slot, pool config.Pool, by string) (string, error) {
+	note, err := e.d.Slots.EnsureSchema(ctx, slot, pool)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return "", err
+	case err != nil:
+		e.event(ctx, "warn", "slot:"+slot.Name, "slot.schema_reset_failed", by+": "+err.Error(), nil)
+		note = "its databases' schema could not be loaded (the next round reloads it): " + err.Error()
+	case !strings.HasPrefix(note, "loaded"):
+		note = ""
+	}
+	return note, nil
 }
 
 // reviewedTarget is the commit a checkout of pr for a person or its fixer

@@ -20,11 +20,11 @@ package engine
 // blocks. Its
 // prompt (prompts/staging-resolve.md) names the conflicted paths, the
 // db-lock line its specs run through, the lines that load the merge's schema
-// into the slot's test database before them (the repository's prepare
-// commands: resolveLoads; none configured, it loads nothing and gives up on
-// specs the slot's schema fails, as before), the result file and, on a
-// second try, why the first one failed; it carries shas and paths, never PR
-// text.
+// into the slot's databases before them (the repository's prepare commands,
+// else its pool's reset_db: resolveLoads; none configured, it loads nothing
+// and gives up on specs the slot's schema fails, as before), the result
+// file and, on a second try, why the first one failed; it carries shas and
+// paths, never PR text.
 // The result file is data, read strictly (readResolveResult): whether the
 // agent resolved the conflicts or gave up, why, the specs it ran and how
 // they ended. A missing or invalid one gets one nudge.
@@ -45,7 +45,9 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -183,46 +185,86 @@ type resolveData struct {
 	Conflicts     []string // the conflicted paths
 	DBLockCommand string   // the line every command that touches the databases runs through
 	// SchemaLoad are the lines that load the merge's schema into the
-	// checkout's test database, in order (resolveLoadLines); none when the
-	// repository configures no prepare command, and the agent loads none.
+	// checkout's databases, in order (resolveLoadLines); none when the
+	// repository configures no load command (resolveLoads), and the agent
+	// loads none.
 	SchemaLoad []string
 	ResultFile string // where the agent writes its result
 	Try        int    // 1 or 2
 	LastWhy    string // on try 2: why try 1 failed
 }
 
-// resolvePrompt renders the job's prompt: with the load lines of the
-// repository's prepare commands when the job offers them (SchemaLoad).
-func (e *Engine) resolvePrompt(job resolveJob, slotPath, result, lastWhy string) (string, error) {
+// resolvePrompt renders the job's prompt in slot, the job's: with the load
+// lines of the repository's load commands when the job offers them
+// (SchemaLoad).
+func (e *Engine) resolvePrompt(job resolveJob, slot store.Slot, result, lastWhy string) (string, error) {
 	p, err := e.cfg.ResolvePrompt(StagingResolvePrompt)
 	if err != nil {
 		return "", fmt.Errorf("the staging resolver's prompt cannot be read: %w", err)
 	}
-	lock := agents.DBLockLine(e.d.Layout.Binary(), slotPath, "staging-resolve")
+	lock := agents.DBLockLine(e.d.Layout.Binary(), slot.Path, "staging-resolve")
 	var loads []string
 	if job.SchemaLoad {
-		loads = resolveLoadLines(lock, e.resolveLoads(job.Repo))
+		loads = e.resolveLoadLines(lock, job.Repo, slot)
 	}
 	return agents.RenderPrompt(p, resolveData{Ref: job.label(), Target: job.Target, TargetTip: job.TargetTip, Head: job.Head,
-		Checkout: slotPath, Conflicts: job.Conflicts, DBLockCommand: lock, SchemaLoad: loads, ResultFile: result, Try: job.Try, LastWhy: lastWhy})
+		Checkout: slot.Path, Conflicts: job.Conflicts, DBLockCommand: lock, SchemaLoad: loads, ResultFile: result, Try: job.Try, LastWhy: lastWhy})
 }
 
 // resolveLoads are the commands that load the merge's schema into a job's
-// slot: the repository's readiness prepare commands (config.ReadinessFor:
-// its [[repo]] block's, else its [[pool]]'s), which every round runs in its
-// slot before the reviewers so that its checks work, as they load the
-// checkout's schema into its own test database; the slot's next round runs
-// them again from its own checkout. Never the pool's reset_db, which loads
-// and seeds the development database too.
-func (e *Engine) resolveLoads(repo string) []string { return e.cfg.ReadinessFor(repo).Prepare }
+// slot. First the repository's readiness prepare commands
+// (config.ReadinessFor: its [[repo]] block's, else its [[pool]]'s), which
+// every round runs in its slot before the reviewers so that its checks
+// work; the slot's next round runs them again from its own checkout. Else,
+// for a repository with none, its pool's reset_db, all of it (reset: true),
+// when its rounds reload a slot's databases on a schema change
+// (slots.LazySchema): it loads and seeds the development database too,
+// which is safe since the job forgets the slot's schema first
+// (forgetSchema), so the slot's next round, a fix job (fixSchema) and the
+// next claim of the slot once it is free reload them from their own
+// checkout. A pool that
+// reloads at its release only would leave the PR's next rounds on the
+// staging branch's schema: none, and the agent loads nothing (noLoadWhy).
+func (e *Engine) resolveLoads(repo string) (commands []string, reset bool) {
+	if prepare := e.cfg.ReadinessFor(repo).Prepare; len(prepare) > 0 {
+		return prepare, false
+	}
+	if pool := e.cfg.PoolFor(repo); pool != nil && slots.LazySchema(*pool) {
+		return pool.ResetDB, true
+	}
+	return nil, false
+}
 
-// resolveLoadLines are the lines the agent runs commands with: each through
-// the db-lock line lock, in the shell a round's readiness runs it in
+// noLoadWhy says why resolveLoads gives repo no command, for the Why of a
+// job whose agent gave up on red specs: the keys that would give it one.
+func (e *Engine) noLoadWhy(repo string) string {
+	if pool := e.cfg.PoolFor(repo); pool != nil && len(pool.ResetDB) > 0 {
+		return repo + " configures no prepare, and its pool's reset_db runs at release only"
+	}
+	return repo + " configures neither prepare nor reset_db"
+}
+
+// resolveMise is the mise executable a reset_db load line runs: the
+// pane's, on its PATH, as the daemon's own is (app.Options.Mise unset).
+const resolveMise = "mise"
+
+// resolveLoadLines are the lines the agent runs repo's load commands
+// (resolveLoads) with in slot, in order, each through the db-lock line
+// lock. A prepare command runs in the shell a round's readiness runs it in
 // (pipeline.ReadinessShell -lc), single-quoted whole, so a command that sets
-// a variable first runs as the round runs it.
-func resolveLoadLines(lock string, commands []string) []string {
+// a variable first runs as the round runs it. A reset_db command runs as
+// the release and a round run it (slots.MiseExecArgs: `mise -C <slot> exec
+// -- env <the slot's env> /bin/sh -c <command>`): in a login shell mise's
+// shims would apply the checkout's local mise file's [env] over the slot's.
+func (e *Engine) resolveLoadLines(lock, repo string, slot store.Slot) []string {
+	commands, reset := e.resolveLoads(repo)
+	pool := e.cfg.PoolFor(repo)
 	out := make([]string, 0, len(commands))
 	for _, c := range commands {
+		if reset && pool != nil {
+			out = append(out, lock+" "+execx.Cmd{Name: resolveMise, Args: slots.MiseExecArgs(slot.Path, pool.SlotEnv(slot.Name), c)}.String())
+			continue
+		}
 		out = append(out, lock+" "+pipeline.ReadinessShell+" -lc '"+strings.ReplaceAll(c, "'", `'\''`)+"'")
 	}
 	return out
@@ -363,7 +405,7 @@ func (w *resolveWork) resolveWithAgent(ctx context.Context, deadline time.Time) 
 		if err := os.Remove(result); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return resolveResultFile{}, err
 		}
-		text, err := e.resolvePrompt(*job, slot.Path, result, w.lastWhy(ctx))
+		text, err := e.resolvePrompt(*job, slot, result, w.lastWhy(ctx))
 		if err != nil {
 			return resolveResultFile{}, resolveFail("%s", oneLine(err.Error(), 200))
 		}

@@ -1975,9 +1975,9 @@ names a check for it. Default: none.
 `ready` (probes, exit 0 = ready) on a `[[pool]]` or `[[repo]]` run in the checkout before the
 reviewers, as `zsh -lc` with the slot's env and within `ready_timeout` (5m) together, followed by a
 check that the login shell runs the Ruby the checkout pins; a failure never stops the round, it tells
-the judge what will not work. The staging resolver's agent runs the `prepare` commands too, in the merge it
-resolves, to load the merge's schema into the slot's test database before its specs ([the
-resolver](#staging-deploys)), so keep them to the checkout's test database: never a migration. A pool's
+the judge what will not work. The staging resolver's agent runs the `prepare` commands too (none: the
+pool's `reset_db`), in the merge it resolves, to load the merge's schema into the slot's databases before its
+specs ([the resolver](#staging-deploys)), so keep them to the checkout's own databases: never a migration. A pool's
 `post_checkout` commands (such as
 `["bundle check >/dev/null || bundle install --jobs 4", "yarn install --frozen-lockfile"]`) run in the
 slot through `mise exec` after a checkout or a release, within 30 minutes, when the checkout's lockfiles
@@ -3631,10 +3631,13 @@ One cycle of a loop has four steps.
    the reviewed head, the gems and the databases, so the fixer runs specs through `magnum db-lock` like a
    reviewer. If the pool took the PR's slot back after the review, the fix claims one first, as `magnum open`
    does: a free pool slot (or a new per-PR worktree), the reviewed head checked out in it and its databases
-   loaded with that head's schema, but no pin. The answer says the fixer works "in a slot it claims". The
-   `fix.start` event names the slot and says what happened to its databases, including a schema that could
-   not be loaded, which leaves the fixer's specs on the slot's last PR's schema until the next round reloads
-   it. With no slot free, `magnum fix` starts freeing one and refuses with "no free <repo> slot right now;
+   loaded with that head's schema, but no pin. The answer says the fixer works "in a slot it claims". In the
+   PR's own pool slot, when the schema its databases carry is unknown or `dirty_schema` is set (a [staging
+   resolve](#staging-deploys) that loaded a merge's schema there forgets it), the fix reloads them the same
+   way before the fixer starts, in a pool with `schema_paths`, `reset_db` and `reset_db_on_schema_change` on,
+   when they carry another schema than the reviewed head's. The `fix.start` event names the slot and says what
+   happened to its databases, including a schema that could not be loaded, which leaves the fixer's specs on
+   the schema the databases carry until the next round reloads it. With no slot free, `magnum fix` starts freeing one and refuses with "no free <repo> slot right now;
    run `magnum fix <pr>` again shortly". If another round takes the free slot first, the loop ends quietly
    with the same sentence (a `fix.ended` event and a toast, no attention). A claim that fails, or that
    `magnum abort` cuts short, ends the loop and hands the pool slot it claimed back to the pool; a per-PR worktree it made stays the PR's, as one a round made does. The claimed slot stays the PR's,
@@ -7996,19 +7999,24 @@ the deploy (`learn talkable#12204 void claude-fix`, and the agent's title ends `
 names while it works (the card and `magnum staging` show it under the deploy, `resolver try 1: ...`): it
 keeps both sides' intent, edits only the conflicted paths, runs their specs through the db-lock line and gives
 up, with the reason, when the two sides contradict each other or the specs cannot run or stay red. The merge
-brings the staging branch's schema (the migrations other PRs deployed there), which the slot's test database
-lacks, so before its specs the agent loads the merge's schema into the slot's own test database with the
-repository's `prepare` commands (its `[[repo]]` block's, else its `[[pool]]`'s, as a round's readiness takes
-them), each through the db-lock line as `zsh -lc '<command>'`, once the conflicts are resolved (a conflicted
-schema file among them) and again after a later change to a schema file. It never migrates and never loads the
-development database: the pool's `reset_db` is not offered, since it loads and seeds that one too. Before the
-agent starts, the slot's recorded schema is forgotten and `dirty_schema` set (a `slot.schema_forgotten` event),
-however the job ends, so the slot's next round reloads its databases with `reset_db` (a pool with
-`schema_paths`, `reset_db` and `reset_db_on_schema_change` on) and runs `prepare` from its own checkout, a release
-that reloads loads the base schema, and no review round runs against the staging branch's schema. A repository
-with no `prepare` command keeps the resolver as it was: nothing is loaded, the agent gives up on specs the slot's
-schema fails, and the deploy's why adds `(nothing loaded the merge's schema: <repo> configures no prepare
-command)`. Its pane's
+brings the staging branch's schema (the migrations other PRs deployed there), which the slot's databases lack,
+so before its specs the agent loads the merge's schema into the slot's own databases, once the conflicts are
+resolved (a conflicted schema file among them) and again after a later change to a schema file, with these
+commands, all of them, in order: the repository's `prepare` commands (its `[[repo]]` block's, else its
+`[[pool]]`'s, as a round's readiness takes them), each through the db-lock line as `zsh -lc '<command>'`; else,
+for a repository with none, its pool's `reset_db` (in a pool with `schema_paths`, `reset_db` and
+`reset_db_on_schema_change` on), each through the db-lock line as the release runs it, `mise -C <slot> exec --
+env <the slot's env> /bin/sh -c '<command>'`. A command that fails makes the agent give up, naming it and its exit
+status; it never works around one, never migrates and never loads a database outside the slot. Before the agent
+starts, the slot's recorded schema is forgotten and `dirty_schema` set (a `slot.schema_forgotten` event), however
+the job ends, so `reset_db` loading and seeding the development database too is safe: the slot's next round
+reloads its databases with `reset_db` and runs `prepare` from its own checkout, a fix job that starts there first
+reloads them as `magnum open` does, a release that reloads loads the base schema, and no review round or fixer runs
+against the staging branch's schema. A repository with no `prepare` command and no such `reset_db` keeps the
+resolver as it was: nothing is loaded, the agent gives up on specs the slot's schema fails, and the deploy's why
+adds `(nothing loaded the merge's schema: <repo> configures neither prepare nor reset_db)`, or, for a pool whose
+`reset_db` runs at its release only, `(... configures no prepare, and its pool's reset_db runs at release only)`.
+Its pane's
 environment carries no GitHub token and no gh login of yours, and leaves git no way to push: no credential
 helper, git's ssh command `/usr/bin/false` and every GitHub push URL a path that does not exist; magnum's commands
 that act for you refuse to run there (`MAGNUM_STAGING_RESOLVE` is set). The agent still runs as you, with your

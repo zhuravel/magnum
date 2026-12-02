@@ -1527,9 +1527,10 @@ stages = [
 #                                         # check that the shell runs the pinned Ruby; failures go to the
 #                                         # judge, they never stop the round. The staging resolver's agent
 #                                         # runs the prepare commands too, in the merge it resolves, to load
-#                                         # the merge's schema into the slot's test database before its specs
-#                                         # (unset: it loads nothing), so keep them to the test database and
-#                                         # never migrate
+#                                         # the merge's schema into the slot's databases before its specs
+#                                         # (unset: reset_db, all of it, when reset_db_on_schema_change
+#                                         # reloads the slots; else it loads nothing), so keep them to the
+#                                         # checkout's own databases and never migrate
 #
 #   [pool.env]
 #   WT_BRANCH = "{slot}"                  # the name your app derives its databases from

@@ -281,6 +281,17 @@ func stagingResolveLoadFixture() stagingResolveData {
 	return d
 }
 
+// stagingResolveResetFixture is stagingResolveFixture's first try in a
+// repository with no prepare command, whose pool's reset_db loads the
+// merge's schema, each command as the release runs it.
+func stagingResolveResetFixture() stagingResolveData {
+	d := stagingResolveFixture(1, "")
+	for _, c := range []string{"bin/rails db:schema:load", "RAILS_ENV=test bin/rails db:schema:load", "bin/rails db:seed"} {
+		d.SchemaLoad = append(d.SchemaLoad, d.DBLockCommand+" mise -C "+d.Checkout+" exec -- env WT_BRANCH=review3 /bin/sh -c '"+c+"'")
+	}
+	return d
+}
+
 func skillEditFixture() skillEditData {
 	dir, wt := "/data/learn/skill/20261009-070000", "/state/learn/wt/20261009-070000"
 	return skillEditData{Dir: dir, Worktree: wt, Inputs: dir + "/inputs.json", Pins: dir + "/pins.json", Changes: wt + "/changes.json",
@@ -853,6 +864,7 @@ func TestRenderGolden(t *testing.T) {
 		{"skill_edit", "skill-edit.md", skillEditFixture()},
 		{"staging_resolve", "staging-resolve.md", stagingResolveFixture(1, "")},
 		{"staging_resolve_load", "staging-resolve.md", stagingResolveLoadFixture()},
+		{"staging_resolve_load_reset", "staging-resolve.md", stagingResolveResetFixture()},
 		{"staging_resolve_second_try", "staging-resolve.md", stagingResolveFixture(2, "resolved app/models/concerns/featurable.rb, db/schema.rb in slot review3 (try 1): specs passed: spec/models/featurable_spec.rb")},
 		{"model_fallback_no_report", FallbackPromptName, FallbackData{Model: "sonnet", Previous: "opus", Role: "claude-simplify",
 			URL: "https://github.com/talkable/talkable/pull/11920", HeadSHA: "d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3"}},
