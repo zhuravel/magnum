@@ -241,6 +241,7 @@ func TestStagingCellsMapEachStateInTheConfigsOrder(t *testing.T) {
 		{staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailCIRunning}, "ci"},
 		{staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailCIFailedOurs}, "ci-fail"},
 		{staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailCIFailedNotOurs}, "ci"},
+		{staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailCIRunnerLost}, "ci"},
 		{staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailWaitingJenkins}, "deploying"},
 		{staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailNotConfirmed}, "deploying"},
 		{staging.EnvStatus{State: staging.StateOutdated, Behind: 2}, "outdated"},

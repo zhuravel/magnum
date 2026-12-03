@@ -42,6 +42,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +94,10 @@ const (
 	// the run covers more first-parent commits or is a later merge's, or it
 	// cannot be told (Why says so).
 	DetailCIFailedNotOurs Detail = "ci_failed_not_ours"
+	// DetailCIRunnerLost: ci.yml failed, and every failing job lost its
+	// runner (RunnerLostRun): a spot interruption, nobody's code. Why names
+	// the jobs.
+	DetailCIRunnerLost Detail = "ci_runner_lost"
 	// DetailWaitingJenkins: ci.yml passed, and the deploy has not recorded a
 	// deployment yet, less than ConfirmWait after the push.
 	DetailWaitingJenkins Detail = "waiting_jenkins"
@@ -308,6 +314,43 @@ type Job struct {
 	// annotations); empty = it names none, or they could not be read, so
 	// whether the failure is a PR's cannot be told from it.
 	Paths []string
+	// RunnerLost: an annotation of its check run tied to no file says its
+	// runner went away (github.Annotations): the machine failed, not the
+	// code. False when the annotations were not read.
+	RunnerLost bool
+}
+
+// RunnerLost is the words of a run whose every failing job lost its runner
+// (a spot interruption), before the jobs' names: an effect's Why says
+// "ci.yml failed on the merge: the runner was lost (<job>)".
+const RunnerLost = "the runner was lost"
+
+// ResolverGaveUp starts the Why of every deploy that ended because the
+// resolver did not merge its conflict: it had its tries, did not start,
+// ran over its time, failed or answered what no deploy takes.
+const ResolverGaveUp = "conflict: the resolver"
+
+// RunnerLostRun reports whether the run failed on lost runners alone: its
+// failing jobs were read, there is one at least, and every one lost its
+// runner. One red job beside a lost runner may be the code's.
+func RunnerLostRun(r *Run) bool {
+	return len(r.Failed) > 0 && !slices.ContainsFunc(r.Failed, func(j Job) bool { return !j.RunnerLost })
+}
+
+// lostJobsShown is how many job names runnerLostWhy names.
+const lostJobsShown = 3
+
+// runnerLostWhy is RunnerLost with the names of the run's failing jobs,
+// lostJobsShown at most, "+N" for the rest.
+func runnerLostWhy(r *Run) string {
+	names := make([]string, 0, lostJobsShown)
+	for _, j := range r.Failed[:min(lostJobsShown, len(r.Failed))] {
+		names = append(names, oneLine(j.Name))
+	}
+	if n := len(r.Failed) - lostJobsShown; n > 0 {
+		names = append(names, "+"+strconv.Itoa(n))
+	}
+	return RunnerLost + " (" + strings.Join(names, ", ") + ")"
 }
 
 // GitHub is what the package reads from GitHub as the poll identity.

@@ -181,7 +181,7 @@ func prsJSONStagingDeployOf(d tui.StagingDeploy) prsJSONStagingDeploy {
 }
 
 // prsJSONStaging is a PR's state on one staging env: latest (live),
-// pushed (detail: ci_running, ci_failed_ours, ci_failed_not_ours,
+// pushed (detail: ci_running, ci_failed_ours, ci_failed_not_ours, ci_runner_lost,
 // waiting_jenkins, not_confirmed), outdated, none or unknown (why); auto
 // is what magnum's own deploy does with the head there (tui.StagingInfo.
 // Auto): deploys (by itself) or left (to you at this head, auto_why saying

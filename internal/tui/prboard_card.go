@@ -1029,6 +1029,7 @@ var stagingDetails = map[string]string{
 	"ci_running":         "CI running",
 	"ci_failed_ours":     "CI failed on this PR's changes",
 	"ci_failed_not_ours": "CI failed, not on this PR's changes",
+	"ci_runner_lost":     "CI's runner was lost (a spot interruption)",
 	"waiting_jenkins":    "CI passed, waiting for Jenkins",
 	// not_confirmed claims nothing of CI: ci.yml's run may not have been
 	// read or started, which Why says.

@@ -172,3 +172,33 @@ func TestRunJobsAndAnnotationPaths(t *testing.T) {
 		t.Errorf("a limit of 1 reads %d pages of 1, want one", len(got))
 	}
 }
+
+// A check run whose runner went away (a spot interruption) says so in an
+// annotation tied to no file: "The runner has received a shutdown signal"
+// or "... lost communication with the server". Annotations reads the
+// paths, as AnnotationPaths does, and whether one such message is there,
+// in the same one call; the messages themselves are never kept. A file's
+// annotation with the same words (a test's output) is no lost runner.
+func TestAnnotationsSayWhetherTheRunnerWasLost(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		lost       bool
+		paths      []string
+	}{
+		{"shutdown", `[{"path": ".github", "message": "Process completed with exit code 1."},
+			{"path": ".github", "message": "The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled."}]`, true, []string{}},
+		{"lost communication", `[{"path": ".github", "message": "The self-hosted runner: spot-7 lost communication with the server. Verify the machine is running and has a healthy network connection."}]`, true, []string{}},
+		{"red on its own", `[{"path": "spec/a_spec.rb", "message": "expected 1, got 2"}, {"path": ".github", "message": "Process completed with exit code 1."}]`, false, []string{"spec/a_spec.rb"}},
+		{"the words in a file's annotation", `[{"path": "spec/a_spec.rb", "message": "The runner has received a shutdown signal"}]`, false, []string{"spec/a_spec.rb"}},
+	} {
+		f := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api", "repos/talkable/talkable/check-runs/101/annotations?per_page=50"},
+			Result: execx.Result{Stdout: compact(t, tc.body)}}}}
+		got, err := (&Client{Run: f}).Annotations(context.Background(), "talkable", "talkable", 101, 50)
+		if err != nil || got.RunnerLost != tc.lost || !slices.Equal(got.Paths, tc.paths) {
+			t.Errorf("%s: %+v, %v; want lost %v, paths %q", tc.name, got, err, tc.lost, tc.paths)
+		}
+		if n := len(f.Calls); n != 1 {
+			t.Errorf("%s: %d calls, want one", tc.name, n)
+		}
+	}
+}

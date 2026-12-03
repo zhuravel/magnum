@@ -522,7 +522,7 @@ func (r *stepRun) resolve(ctx context.Context) error {
 	case r.c.d.Resolver == nil:
 		return r.end(ctx, EffectFailed, "conflict: resolver not configured: "+paths)
 	case r.j.Resolves >= maxResolves:
-		return r.end(ctx, EffectFailed, fmt.Sprintf("conflict: the resolver had its %d tries: %s", maxResolves, paths))
+		return r.end(ctx, EffectFailed, fmt.Sprintf(ResolverGaveUp+" had its %d tries: %s", maxResolves, paths))
 	}
 	owner, name, _ := strings.Cut(r.repo, "/")
 	job, err := r.c.d.Resolver.Start(ctx, ResolveRequest{Repo: r.repo, Ref: owner + "/" + name + "#" + strconv.Itoa(r.j.PR.Number),
@@ -531,7 +531,7 @@ func (r *stepRun) resolve(ctx context.Context) error {
 		err = errors.New("no job")
 	}
 	if err != nil {
-		return r.end(ctx, EffectFailed, "conflict: the resolver did not start: "+oneLine(errLine(err))+": "+paths)
+		return r.end(ctx, EffectFailed, ResolverGaveUp+" did not start: "+oneLine(errLine(err))+": "+paths)
 	}
 	r.j.Job, r.j.JobAt = job, r.c.d.Now()
 	r.j.Resolves++
@@ -554,14 +554,14 @@ func (r *stepRun) resolution(ctx context.Context) error {
 	switch res.State {
 	case ResolveRunning:
 		if r.c.d.Now().Sub(r.j.JobAt) >= resolveWait {
-			return r.end(ctx, EffectFailed, "conflict: the resolver ran over "+minutes(resolveWait)+"; nothing was pushed")
+			return r.end(ctx, EffectFailed, ResolverGaveUp+" ran over "+minutes(resolveWait)+"; nothing was pushed")
 		}
 		return r.wait(fmt.Sprintf("%s: the resolver works on it (try %d)", r.conflict(), r.j.Resolves))
 	case ResolveFailed:
-		return r.end(ctx, EffectFailed, "conflict: the resolver failed: "+oneLine(res.Why))
+		return r.end(ctx, EffectFailed, ResolverGaveUp+" failed: "+oneLine(res.Why))
 	case ResolveDone:
 	default:
-		return r.end(ctx, EffectFailed, "conflict: the resolver answered "+strconv.Quote(oneLine(res.State)))
+		return r.end(ctx, EffectFailed, ResolverGaveUp+" answered "+strconv.Quote(oneLine(res.State)))
 	}
 	if !isOID(res.MergeSHA) {
 		return r.end(ctx, EffectFailed, "the resolver's merge is no sha")
@@ -1114,6 +1114,9 @@ func (r *stepRun) watch(ctx context.Context) error {
 	case newest.Conclusion == "cancelled":
 		note := "ci.yml's run on the merge was cancelled (a later push's run holds it)"
 		return on(note, note)
+	}
+	if RunnerLostRun(&newest) {
+		return r.end(ctx, EffectFailed, "ci.yml failed on the merge: "+runnerLostWhy(&newest))
 	}
 	return r.end(ctx, EffectFailed, "ci.yml failed on the merge ("+oneLine(newest.Conclusion)+")")
 }

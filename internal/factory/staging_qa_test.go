@@ -238,6 +238,9 @@ func TestStagingQAStartsOnlyOnALiveSettledHead(t *testing.T) {
 		"a fix loop":      {func(r *stagingQARig) { r.prEdit(func(p *PRState) { p.Fixing = true }) }, "a fix loop works on the PR"},
 		"not on void":     {func(r *stagingQARig) { r.stg.set("void", staging.EnvStatus{State: staging.StateNone}) }, "is not on void: E deploys it to void for QA"},
 		"pushed, waiting": {func(r *stagingQARig) { r.pushed("void", r.clock.Now().Add(-6*24*time.Hour)) }, "void has recorded no deployment since"},
+		"runner lost": {func(r *stagingQARig) {
+			r.stg.set("void", staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailCIRunnerLost, InTip: prHead})
+		}, "void's CI runner was lost on the deploy of " + short + " (a spot interruption)"},
 		"unknown": {func(r *stagingQARig) {
 			r.stg.set("void", staging.EnvStatus{State: staging.StateUnknown, Why: "no refresh yet"})
 		}, "void's staging status is unknown: no refresh yet"},

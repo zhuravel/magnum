@@ -445,15 +445,16 @@ func (e *Engine) closeStaging() {
 
 // stagingState is the screen's word for env status s: the painter's states
 // (tui.StagingCell). A pushed PR's cell says where its deploy is: CI while
-// ci.yml runs or failed on another change, ci-fail when it failed on the
-// PR's own, deploying once it passed and no deployment confirms it yet.
+// ci.yml runs, failed on another change or lost its runner, ci-fail when it
+// failed on the PR's own, deploying once it passed and no deployment
+// confirms it yet.
 func stagingState(s staging.EnvStatus) string {
 	switch s.State {
 	case staging.StateLatest:
 		return "latest"
 	case staging.StatePushed:
 		switch s.Detail {
-		case staging.DetailCIRunning, staging.DetailCIFailedNotOurs:
+		case staging.DetailCIRunning, staging.DetailCIFailedNotOurs, staging.DetailCIRunnerLost:
 			return "ci"
 		case staging.DetailCIFailedOurs:
 			return "ci-fail"

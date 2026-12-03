@@ -445,7 +445,8 @@ type StagingInfo struct {
 	// State is latest (live: the env's newest deployment holds the PR's
 	// head), pushed, outdated (an older commit of the PR is there), none or
 	// unknown; Detail says why a pushed one is not live yet: ci_running,
-	// ci_failed_ours, ci_failed_not_ours, waiting_jenkins or not_confirmed.
+	// ci_failed_ours, ci_failed_not_ours, ci_runner_lost, waiting_jenkins or
+	// not_confirmed.
 	State, Detail string
 	// InTip is the PR's commit the env's branch holds: the head, or an
 	// older one Behind commits before it.

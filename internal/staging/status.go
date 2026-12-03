@@ -449,6 +449,9 @@ func (st *state) pushed(s *EnvStatus, base string, e *envData, mi int, dep *depl
 	case r.Run.Conclusion == "cancelled":
 		s.Detail = DetailCIFailedNotOurs
 		s.Why = "ci.yml's run on the merge was cancelled"
+	case RunnerLostRun(r.Run):
+		s.Detail = DetailCIRunnerLost
+		s.Why = runnerLostWhy(r.Run) + "; " + nextPushWords(s.Env)
 	default:
 		s.Detail = DetailCIFailedNotOurs
 		prev, prevSHA, prevPos := st.previousRun(e, ri, src)
