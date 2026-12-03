@@ -186,7 +186,26 @@ type EnvStatus struct {
 	// the comparison needs is missing or failed (heldMigrations): what
 	// cannot be told is never a yes.
 	Ran int
+	// InTipLive says the env runs InTip: its deployments are readable and
+	// the newest successful one holds the merge that brought InTip in. True
+	// for latest; for outdated, whether the older commit the env holds is
+	// live there; false otherwise.
+	InTipLive bool
+	// After, AfterN, AfterMigrations and AfterRead say, for outdated, what
+	// the commits after InTip change (git diff --name-only InTip...head, a
+	// merge of the base into the PR included): at most afterShown of the
+	// paths in byte order, how many there are, every migration among them
+	// in byte order, and whether the diff was read at all (false: it failed
+	// or was not read, and the other three are empty).
+	After           []string
+	AfterN          int
+	AfterMigrations []string
+	AfterRead       bool
 }
+
+// afterShown is how many of the paths changed after an outdated env's
+// commit EnvStatus.After keeps.
+const afterShown = 3
 
 // HeadMigrationsRan reports whether s's env ran the head's migrations at
 // the older commit of the PR it holds: outdated, and Ran says a successful

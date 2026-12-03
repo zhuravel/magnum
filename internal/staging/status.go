@@ -284,18 +284,38 @@ func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 				s.Behind++
 			}
 		}
-		if dep.Readable && m.Deployed { // a deploy of the merge that brought InTip in succeeded: its migrations ran
+		s.InTipLive = dep.Readable && m.Deployed
+		after(&s, src.between(s.InTip, head))
+		if s.InTipLive { // a deploy of the merge that brought InTip in succeeded: its migrations ran
 			s.Ran = heldMigrations(base, s.InTip, head, src)
 		}
 		return s
 	}
 	if dep.Readable && m.Deployed {
-		s.State = StateLatest
+		s.State, s.InTipLive = StateLatest, true
 		return s
 	}
 	s.State = StatePushed
 	st.pushed(&s, base, e, mi, dep, now, src)
 	return s
+}
+
+// after fills s, an outdated status, with what changed since the commit
+// its env holds: since, the read of InTip...head (nil: not read; a failed
+// one says nothing either).
+func after(s *EnvStatus, since *pathsEntry) {
+	if since == nil || since.Err != "" {
+		return
+	}
+	paths := slices.Sorted(slices.Values(since.Paths))
+	paths = slices.Compact(paths)
+	s.AfterRead, s.AfterN = true, len(paths)
+	s.After = slices.Clone(paths[:min(afterShown, len(paths))])
+	for _, p := range paths {
+		if isMigration(p) {
+			s.AfterMigrations = append(s.AfterMigrations, p)
+		}
+	}
 }
 
 // heldMigrations is how many migrations the PR at head changes after base
