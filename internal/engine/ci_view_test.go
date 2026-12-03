@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,91 @@ func TestARequiredCheckOutsideTheRollupCountsWhereItRanOnThePRsBranch(t *testing
 			}
 		})
 	}
+}
+
+// liveShapeRollup is the head's rollup of the live case of 2026-12-03:
+// Pronto passed, and two skipped checks (a tagging app's, and one named for
+// the CI workflow); none of the dispatched run of ci.yml.
+func liveShapeRollup() []github.Check {
+	return []github.Check{ciCheck("Pronto", "pronto", github.CheckPassed), ciCheck("", "tag", github.CheckSkipped),
+		ciCheck("CI", "CI", github.CheckSkipped)}
+}
+
+// The live case of 2026-12-03, example/repo#7: the fixer's push ran no CI,
+// so ci.yml was started by workflow_dispatch at the head, a run in no
+// rollup. Two of its test jobs failed, and the required Completion, a job
+// that needs them, was skipped, not failed: magnum read it outside the
+// rollup as skipped and counted it as done, so the board showed CI passed
+// and the head approved. A check run that decides nothing itself (skipped,
+// neutral) now counts by its run: failed in a run that ended failed, with
+// the run's page (the board's failing list links it), pending in one that
+// still runs; a re-run that passes makes it pass (the newest run wins).
+func TestARequiredCheckSkippedInARunThatFailedIsFailed(t *testing.T) {
+	storetest.Parallel(t)
+	const runPage = "https://github.com/talkable/talkable/actions/runs/71"
+	// board is the head's checks as the board reads them: the rollup with
+	// the record of the reads outside it, ignore_checks applied.
+	board := func(h *harness) *store.CIStatus {
+		h.t.Helper()
+		pr := h.pr(2)
+		rec, err := h.st.HeadChecksOf(h.ctx, pr.ID)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		return store.SeenCI(store.WithHeadChecks(pr.CI, pr.HeadSHA, rec), pr.HeadSHA, nil)
+	}
+	t.Run("the run failed", func(t *testing.T) {
+		h, _ := newAutoHarness(t, withRequiredDispatch("Completion"), withBaseChecks(ciCheck("CI", "Completion", github.CheckPassed)))
+		h.outsideRollup("b1", []github.WorkflowRun{dispatchRun("b1", "completed", "failure")},
+			completionRun(501, dispatchSuite, 0, "completed", "skipped"))
+		reviewedSpec(h, prSpec{n: 2, head: "b1", ci: "SUCCESS", checks: liveShapeRollup()})
+		if got := h.autoRefused(2); got != ciFailsWords {
+			t.Fatalf("held back for %q, want exactly %q (posted %q)", got, ciFailsWords, h.created())
+		}
+		ci := board(h)
+		i := slices.IndexFunc(ci.Checks, func(c store.CheckResult) bool { return c.Name == "Completion" })
+		if ci.Failed != 1 || ci.State != "FAILURE" || i < 0 || ci.Checks[i].State != store.CheckFailed || ci.Checks[i].URL != runPage ||
+			ci.Checks[i].ByRun != "failure" {
+			t.Fatalf("the board's checks = %+v, want Completion failed by its run, with the run's page", ci)
+		}
+	})
+	t.Run("the run still runs", func(t *testing.T) {
+		h, _ := newAutoHarness(t, withRequiredDispatch("Completion"), withBaseChecks(ciCheck("CI", "Completion", github.CheckPassed)))
+		h.outsideRollup("b1", []github.WorkflowRun{dispatchRun("b1", "in_progress", "")},
+			completionRun(501, dispatchSuite, 0, "completed", "skipped"))
+		reviewedSpec(h, prSpec{n: 2, head: "b1", ci: "SUCCESS", checks: liveShapeRollup()})
+		if got := h.autoRefused(2); got != ciRunsWords {
+			t.Fatalf("held back for %q, want exactly %q (posted %q)", got, ciRunsWords, h.created())
+		}
+		if ci := board(h); ci.Pending != 1 || ci.State != "PENDING" {
+			t.Fatalf("the board's checks = %+v, want Completion pending while its run runs", ci)
+		}
+		before := len(h.ghCalls("head_check_runs:"))
+		h.advance(ciViewPoll)
+		h.tick()
+		if n := len(h.ghCalls("head_check_runs:")); n != before+1 {
+			t.Fatalf("head runs read %d times a poll later, want once more (%d before)", n, before)
+		}
+	})
+	t.Run("a re-run passed", func(t *testing.T) {
+		h, _ := newAutoHarness(t, withRequiredDispatch("Completion"), withBaseChecks(ciCheck("CI", "Completion", github.CheckPassed)))
+		h.outsideRollup("b1", []github.WorkflowRun{dispatchRun("b1", "completed", "failure")},
+			completionRun(501, dispatchSuite, 0, "completed", "skipped"))
+		reviewedSpec(h, prSpec{n: 2, head: "b1", ci: "SUCCESS", checks: liveShapeRollup()})
+		if got := h.created(); len(got) != 0 {
+			t.Fatalf("posted = %q on the failed run", got)
+		}
+		h.outsideRollup("b1", []github.WorkflowRun{dispatchRun("b1", "completed", "success")},
+			completionRun(501, dispatchSuite, 0, "completed", "skipped"), completionRun(502, dispatchSuite, time.Hour, "completed", "success"))
+		h.advance(ciViewRecheck)
+		h.tick()
+		if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+			t.Fatalf("posted = %q, want the approval of b1 after the passing re-run (held back for %q)", got, h.autoRefused(2))
+		}
+		if ci := board(h); ci.Failed != 0 || ci.State != "SUCCESS" {
+			t.Fatalf("the board's checks = %+v, want Completion passed", ci)
+		}
+	})
 }
 
 // Someone can re-run the workflow at the same head, so the newest run of

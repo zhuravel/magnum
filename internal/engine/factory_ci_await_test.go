@@ -208,3 +208,48 @@ func TestAFactoryRegistryThatCannotBeReadMarksNoPRWaiting(t *testing.T) {
 		t.Errorf("poll.factory_ci_error said %d times, want again once the cause came back", n)
 	}
 }
+
+// The live case of 2026-12-03, its end: the factory's fixer pushed to the
+// operator's PR, the factory started ci.yml at the head, and the run
+// failed with the required Completion skipped; magnum's poll read the head
+// while the factory's start waited and kept Completion as done, so the
+// factory's CI fix, which reads magnum's record (fixwork.HeadCI over
+// store.PR.WithHeadChecks), found nothing failed and the loop ended with
+// "the fixer pushed nothing and left you nothing". The record now keeps
+// Completion failed by its run, in ci.yml, so the factory's look starts
+// the CI fix of the head as it does for a red rollup.
+func TestTheFactorysCIFixReadsTheFailedDispatchedRunAsFailed(t *testing.T) {
+	fake := &fakeFactoryCI{}
+	h, _ := openHarness(t, findings(map[string]int{}, "COMMENTED"), withRequiredDispatch("Completion"), func(h *harness) {
+		h.d.FactoryCIOf = fake.read
+		h.dispatchedAt("in_progress", "") // the run runs, Completion has not run
+	})
+	h.openOwn(prSpec{head: fixHead, ci: "SUCCESS", checks: liveShapeRollup()})
+	h.tick() // reviewed clean
+	factoryOwns(h)
+	fake.set(factoryread.CIRecords{Start: fixwork.CIStart{Head: fixHead, Workflow: "ci.yml", At: h.clock.Now()}}, nil) // after its fixer's push
+	h.polls(1)
+	h.dispatchedAt("completed", "failure", completionRun(501, dispatchSuite, 0, "completed", "skipped"))
+	h.advance(ciViewRecheck) // a read that found no Completion stands as long; the factory's start still waits
+	h.polls(1)
+
+	const full = "talkable/talkable"
+	pr := h.pr(2)
+	rec, err := h.st.HeadChecksOf(h.ctx, pr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	required, err := h.st.RequiredChecks(h.ctx, full, h.cfg.RequiredChecks(full))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _, err := h.st.GitHubRequiredChecks(h.ctx, full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := fixwork.HeadCI(pr.WithHeadChecks(rec), required, g, h.cfg.IgnoreChecks(full), true) // the factory's FixCI and FixLook
+	if ci.Failed != "required check Completion" || len(ci.FailedRuns) != 1 || ci.FailedRuns[0].Entry != "Completion" ||
+		ci.FailedRuns[0].WorkflowFile != "ci.yml" || ci.Pending || len(ci.Missing) != 0 {
+		t.Fatalf("the factory's CI of the head = %+v (record %+v), want Completion of ci.yml failed", ci, rec)
+	}
+}

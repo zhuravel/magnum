@@ -21710,6 +21710,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review's M8), and the since-review's `FilesErr` guard dropped (M5). No migration, no new config key, no new
     dependencies.
 
+- **A required check skipped in a run that failed is failed** (2026-12-03, a live case on the operator's own PR,
+  example/repo#7 in the rows; amends "A required check that passed on the head counts where the rollup leaves it
+  out").
+  - The failure: the factory's fixer pushed to the PR, and the factory started ci.yml by workflow_dispatch, a run
+    that no rollup holds. Two test jobs failed. The required `Completion` job needs them, so GitHub marked it
+    skipped, not failed. ciView read Completion from that run as skipped and counted it as done. The board said CI
+    passed and "approved, merge is yours", and the factory's CI fix found nothing failed, so its loop ended with
+    "the fixer pushed nothing and left you nothing".
+  - The rule: a check run that ciView reads from a workflow run and that decides nothing itself (skipped, neutral,
+    any conclusion that is neither a pass nor a failure of its own) takes its state from that run (runDecides). A
+    run that ended failure, cancelled, timed_out, startup_failure or action_required fails it. A run that is queued
+    or in progress leaves it pending, read again on the poll's cadence. A run that succeeded, or one skipped as a
+    whole, leaves it as GitHub says. The newest run at the head still wins, so a re-run that passes makes it pass.
+  - The run's page: such a check keeps the run's URL and `by_run` (the run's conclusion or status) in the record
+    (store.CheckResult.ByRun, in `pr.<id>.head_checks`, no migration). The board's failing list links it, and
+    failing-checks.json keeps the URL of such a check alone, so the judge reads the run's failed jobs from it.
+  - Who reads it: every reader of a head's required checks reads the record through store.PR.WithHeadChecks. The
+    approval's CI gate (the automatic approval, its standing re-gate and the judge's approval gate) and the look's
+    CI (autofix = "open", the ci_dispatch wait, magnum's CI fix) read it through ciView. The judge's
+    failing-checks.json, the board, the factory's screen and the factory's CI fix (fixwork.HeadCI over magnum's
+    record) read the registry. Magnum's own staging deploy reads it through ciView (the next entry in "The
+    factory"). The CI follow-up (ci_red.go) read the rollup alone. It now reads the record beside it (ciRedView, no
+    GitHub read), so a required check that fails outside the rollup after the review queues the judge check.
+  - The factory's loop: with this rule the record keeps Completion failed, of ci.yml, so the factory's look starts
+    the CI fix of the head as it does for a red rollup, and its CI reader reads the failed jobs of the dispatched
+    run. Where magnum's poll did not read the head again after the run ended, the record has no Completion, and the
+    factory's own start, whose run ended failure, fails it (fixwork.CIShape3), as before. Nothing else was needed.
+  - Rows (engine): the live shape is refused by the approval's CI gate and fails on the board with the run's page;
+    the same run still in progress is pending and read again a poll later; a re-run that passed is approved and
+    passes on the board; a required check outside the rollup that fails after the review starts the judge check;
+    the factory's CI of the head reads Completion of ci.yml failed once the poll read the head while the factory's
+    start waited. (pipeline) failing-checks.json keeps the run's page for a check its run failed. Mutants, each
+    killed: the run's conclusion ignored (every engine row above); the CI follow-up without the record; the page
+    stripped for a check its run failed. No migration, no new config key, no new dependency.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
@@ -38442,6 +38477,43 @@ skill versions); people add theirs to the sections before it, at the end of the 
     no repair turn (each daemon); a repair twice (each daemon); the details under a commit line read as lines again;
     no bullet before a commit line; no period after `none`; Retell leaving the run ended; the rewrite's grace not
     from the resume. No migration, no new key, no new dependency.
+
+- **Magnum's own staging deploy reads the head's CI as the approval's gate does** (2026-12-03, the live case of
+  "A required check skipped in a run that failed is failed"; amends "The review daemon deploys your own settled PRs
+  to their stagings by itself, never a new migration").
+  - The failure: the deploy read the rollup alone (a check passed, none failed or running, both rollups SUCCESS).
+    The rollup held Pronto passed and two skipped checks, while the dispatched ci.yml run still ran with a test job
+    already failed. The deploy took the head as settled and pushed it to a shared staging. The operator set
+    `[staging] auto_deploy = false` until this landed.
+  - The rule: a head's CI passes for the deploy only where the head's checks as ciView gives them (the required
+    checks the rollup leaves out included, ignore_checks applied) have a check passed and none failed or running,
+    both rollups say SUCCESS, and the approval's CI gate (ciGateOf: required_checks, the checks GitHub requires on
+    the base) is green. CIUnknown, a missing required check, a running one and a failing head all wait, also a head
+    that fails as its base does (stagingCIWait).
+  - ci_dispatch: where the repository sets it, the deploy also waits while magnum's push or the factory's push owes
+    the start of that workflow at the head (kvPRPushed, and the factory's pushed.json, read through the new
+    factoryread.CIIn), while a start of it at the head (magnum's or the factory's) was taken and its run was not
+    seen to end, by the poll's own rule (awaitCIRuns: settle_max after the start, or its run queued or running), while
+    a run of it at the head on the PR's branch is queued or runs, and when its newest run at the head did not
+    succeed (stagingDispatchWait). The runs at the head are read in one call (github.HeadRuns) as the watch's poll
+    identity within the gates' budget (autoReadHeld): again on the poll's cadence while none was found or one runs,
+    and ciViewRecheck after it ended. A read that fails, a budget that holds and a record that cannot be read all
+    wait.
+  - Waits, not left: a head that waits is marked `waits` on its open target envs, with why (StagingAutoWaits:
+    StagingEnv.Auto and AutoWhy, "its CI has not passed at its head: <why>", and the same for a draft, a fix loop
+    or a staging effect at work). It is never left to the operator, because a re-run or a new head decides again.
+    The card and `magnum staging` say "magnum's own deploy waits: <why>". The board's `E` and needs you read `left`
+    alone, so they are as before.
+  - Rows (engine): the live race (the rollup green, the dispatched run in progress, Completion not run yet) does not
+    deploy; the run fails with Completion skipped: no deploy and no left mark; a re-run passes: the deploy goes.
+    With ci_dispatch and no required check outside the rollup, these each wait: magnum's push with no dispatch yet,
+    magnum's start, the factory's push, the factory's start whose run runs, a run that runs, a newest run that
+    failed, and the factory's records unread. None of them, or the factory's start whose run passed, deploys.
+    Without ci_dispatch, a check GitHub requires that failed in a run outside the rollup waits. (tui) the card says
+    the wait. (factoryread) CIIn reads the factory's push beside its records. Mutants, each killed: the deploy's CI
+    back to the rollup alone (the required-check row); the dispatch wait removed (seven of the dispatch rows). With
+    both, the live race and the required-check rows fail for the reasons they name. No migration, no new config
+    key, no new dependency.
 
 ## Learned rules
 

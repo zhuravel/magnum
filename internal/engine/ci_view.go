@@ -18,15 +18,22 @@ package engine
 // entry, the newest run at the head on the PR's branch of each workflow
 // file the glob matches by file or declared name, as one check of that
 // workflow. A name glob of the [[repo]] list (no check run's name) stays
-// with the rollup alone. Only GitHub Actions runs count, the newest 20 at
+// with the rollup alone. A check run of the name that decides nothing
+// itself, skipped or neutral, counts by its run (DECISIONS "A required
+// check skipped in a run that failed is failed"): failed in a run that
+// ended failed, pending in one that has not ended (a required Completion
+// job that needs the test jobs is skipped when one of them fails, and read
+// as done it let a red head read green), with the run's page. Only GitHub
+// Actions runs count, the newest 20 at
 // the head (HeadCheckRuns' one page of runs, never paged past: the runs
 // list is what gives a suite's branch and head repository). What it read
 // is kept in the registry (store.KVPRHeadChecks) and read by every reader
 // of the head's required checks through store.PR.WithHeadChecks, before
 // ignore_checks: the approval's CI gate (ciGateOf: the automatic
-// approval, its standing re-gate and the judge's approval gate) and the
-// look's CI (openCI:
-// autofix = "open"'s green head, the ci_dispatch wait), and the judge's
+// approval, its standing re-gate and the judge's approval gate), the
+// look's CI (openCI: autofix = "open"'s green head, the ci_dispatch wait,
+// magnum's CI fix), magnum's own staging deploy (stagingCIWait), the CI
+// follow-up (ciRedView, from the record alone), and the judge's
 // failing-checks.json (the pipeline's addFailingChecks), the board and the
 // factory's screen and CI fix from the registry. Reads are bounded:
 // once per head and entry, as the watch's poll identity (as the gates read
@@ -263,7 +270,9 @@ func (e *Engine) setView(id int64, s ciViewState) {
 // the newest check run of that name (newerCheckRun) whose check suite is a
 // workflow run at the head on branch whose head lives in full (never a
 // fork's) and, where GitHub's rule binds the check to app (0: any), that
-// app's; for "workflow:<glob>" the newest such workflow run of each
+// app's, in the state its run gives it where it decides nothing itself
+// (runDecides: skipped in a run that failed is failed, with the run's page
+// and ByRun); for "workflow:<glob>" the newest such workflow run of each
 // workflow file whose file or declared name the glob matches, as one check
 // of that workflow. None when nothing counts.
 func countingRuns(hr github.HeadCheckRuns, entry, branch, full string, app int64) []store.CheckResult {
@@ -314,8 +323,35 @@ func countingRuns(hr github.HeadCheckRuns, entry, branch, full string, app int64
 	if best == nil {
 		return nil
 	}
-	return []store.CheckResult{{Name: best.Name, State: checkRunState(best.Status, best.Conclusion), Workflow: of.Name, WorkflowFile: of.Workflow,
-		At: cmp.Or(best.CompletedAt, best.StartedAt), URL: best.URL}}
+	out := store.CheckResult{Name: best.Name, State: checkRunState(best.Status, best.Conclusion), Workflow: of.Name, WorkflowFile: of.Workflow,
+		At: cmp.Or(best.CompletedAt, best.StartedAt), URL: best.URL}
+	if state, ok := runDecides(*best, of); ok {
+		out.State, out.URL, out.ByRun = state, of.URL, cmp.Or(of.Conclusion, of.Status)
+	}
+	return []store.CheckResult{out}
+}
+
+// runDecides is the state check run c takes from run, its workflow run,
+// where c itself decides nothing: c ended skipped or neutral (or with any
+// other conclusion that is neither a pass nor a failure of its own: a job
+// that needs a job that failed is skipped, and a required check that is
+// such a job read as done) in a run that ended failed (failure, cancelled,
+// timed_out, startup_failure, action_required: checkRunState's failed),
+// which fails it, or in a run that has not ended, which leaves it pending.
+// ok is false where c's own state stands: c has not ended, passed or
+// failed by itself, or its run succeeded or was skipped as a whole (a
+// draft's).
+func runDecides(c github.CheckRun, run github.WorkflowRun) (string, bool) {
+	if c.Status != "completed" || c.Conclusion == "success" || checkRunState(c.Status, c.Conclusion) == store.CheckFailed {
+		return "", false
+	}
+	switch checkRunState(run.Status, run.Conclusion) {
+	case store.CheckPending:
+		return store.CheckPending, true
+	case store.CheckFailed:
+		return store.CheckFailed, true
+	}
+	return "", false
 }
 
 // newerCheckRun reports whether check run a is newer than b, two runs of

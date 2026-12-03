@@ -225,30 +225,32 @@ func TestACoworkersPRIsNeverDeployedByMagnum(t *testing.T) {
 
 // Only a settled head deploys: a head whose CI runs, failed or has no
 // check yet, a draft, a PR a fix loop works on, or one a deploy of which
-// runs waits, unmarked; so does a head that can never deploy (a fork's).
+// runs waits, its target env marked waits with why (never left to you); a
+// head that can never deploy (a fork's) gets no mark.
 func TestAnUnsettledHeadWaits(t *testing.T) {
 	storetest.Parallel(t)
 	cases := []struct {
 		name string
 		spec func(prSpec) prSpec
 		set  func(h *harness, f *fakeStaging)
+		why  string // "": no mark
 	}{
 		{name: "CI running", spec: func(s prSpec) prSpec {
 			s.ci, s.checks = "PENDING", []github.Check{specsCheck(github.CheckPending)}
 			return s
-		}},
+		}, why: "its CI has not passed at its head: 1 check has not finished"},
 		{name: "CI failed", spec: func(s prSpec) prSpec {
 			s.ci, s.checks = "FAILURE", []github.Check{specsCheck(github.CheckFailed)}
 			return s
-		}},
+		}, why: "its CI has not passed at its head: 1 check failed"},
 		{name: "no checks", spec: func(s prSpec) prSpec {
 			s.ci, s.checks = "", nil
 			return s
-		}},
+		}, why: "its CI has not passed at its head: no check passed"},
 		{name: "draft", spec: func(s prSpec) prSpec {
 			s.draft = true
 			return s
-		}},
+		}, why: "it is a draft"},
 		{name: "fork", spec: func(s prSpec) prSpec {
 			s.fork = true
 			return s
@@ -257,10 +259,10 @@ func TestAnUnsettledHeadWaits(t *testing.T) {
 			if err := h.st.SetKV(h.ctx, KVPRFix(h.pr(2).ID), rowJSON(FixState{Cycle: 1, Cap: 3, Phase: FixPhaseReviewing, Head: fixHead, StartedAt: h.clock.Now()})); err != nil {
 				h.t.Fatal(err)
 			}
-		}},
+		}, why: "a fix loop works on it"},
 		{name: "a deploy of it runs", set: func(_ *harness, f *fakeStaging) {
 			f.setEffects(autoEffect(2, fixHead, envBart, staging.ByCLI, staging.EffectRunning))
-		}},
+		}, why: "a staging effect of it is queued or running"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -278,8 +280,15 @@ func TestAnUnsettledHeadWaits(t *testing.T) {
 			if got := f.planCount(); got != 0 {
 				t.Fatalf("%d plans, want none", got)
 			}
-			if got := h.autoMarks(2); !slices.Equal(got, []string{"void=", "bart=", "bastion="}) {
-				t.Fatalf("marks %q", got)
+			want := []string{"void=", "bart=", "bastion="}
+			if c.why != "" {
+				want[0] = "void=" + StagingAutoWaits
+			}
+			if got := h.autoMarks(2); !slices.Equal(got, want) {
+				t.Fatalf("marks %q, want %q", got, want)
+			}
+			if got := h.autoWhy(2, "void"); got != c.why {
+				t.Fatalf("why %q, want %q", got, c.why)
 			}
 		})
 	}
@@ -619,8 +628,8 @@ func TestStagingCIPassedReadsTheChecksAsMagnumDoes(t *testing.T) {
 		return store.PR{HeadSHA: fixHead, CIState: new("SUCCESS"), CI: &store.CIStatus{SHA: fixHead, State: "SUCCESS", Total: 1, Passed: 1, Complete: true,
 			Checks: []store.CheckResult{{Name: "rspec", State: store.CheckPassed}}}}
 	}
-	if !h.e.stagingCIPassed("talkable/talkable", green()) {
-		t.Fatal("a passed head does not pass")
+	if why := h.e.stagingCIWait(h.ctx, "talkable/talkable", green()); why != "" {
+		t.Fatalf("a passed head does not pass: %s", why)
 	}
 	for name, change := range map[string]func(*store.PR){
 		"another commit's": func(p *store.PR) { p.CI.SHA = otherHead },
@@ -635,14 +644,14 @@ func TestStagingCIPassedReadsTheChecksAsMagnumDoes(t *testing.T) {
 	} {
 		pr := green()
 		change(&pr)
-		if h.e.stagingCIPassed("talkable/talkable", pr) {
+		if h.e.stagingCIWait(h.ctx, "talkable/talkable", pr) == "" {
 			t.Errorf("%s: passes", name)
 		}
 	}
 	vendor := green()
 	vendor.CIState, vendor.CI.State, vendor.CI.Total, vendor.CI.Failed = new("FAILURE"), "FAILURE", 2, 1
 	vendor.CI.Checks = append(vendor.CI.Checks, store.CheckResult{Name: "Vendor Gates", State: store.CheckFailed})
-	if !h.e.stagingCIPassed("talkable/talkable", vendor) {
-		t.Error("a failure ignore_checks names holds the deploy back")
+	if why := h.e.stagingCIWait(h.ctx, "talkable/talkable", vendor); why != "" {
+		t.Errorf("a failure ignore_checks names holds the deploy back: %s", why)
 	}
 }

@@ -10,8 +10,11 @@ package store
 // the head (internal/engine's ci_view.go) and keeps what it read in
 // KVPRHeadChecks; every reader of a head's required checks sees it through
 // PR.WithHeadChecks (or WithHeadChecks for the checks alone), before
-// ignore_checks: the approval's CI gate, the look's CI, the judge's
-// failing-checks.json, the board and the factory's screen and CI fix.
+// ignore_checks: the approval's CI gate, the look's CI, magnum's own
+// staging deploy, the CI follow-up, the judge's failing-checks.json, the
+// board and the factory's screen and CI fix. A check run that decides
+// nothing itself (skipped, neutral) takes its state from its workflow run
+// (CheckResult.ByRun).
 
 import (
 	"context"

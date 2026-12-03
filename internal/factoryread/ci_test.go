@@ -68,3 +68,34 @@ func TestFactoryCIRecordsThatCannotBeReadAreAnError(t *testing.T) {
 		t.Errorf("CIOf of a start that does not parse = %+v, want an error", got)
 	}
 }
+
+// Magnum's own staging deploy waits for the start of the CI workflow the
+// factory's push owes (the window between the push and the start): CIIn
+// reads the push the factory recorded in the PR work's folder (named as its
+// row names the repository) beside the row's records. No record is no
+// push, and a record that does not parse is an error, never no push.
+func TestCIInReadsTheFactorysPushBesideItsRecords(t *testing.T) {
+	ctx := context.Background()
+	l := loopsLayout(t, workRow("Example/Shop", 7, "idle", 0, "", time.Time{}, "", "", ""),
+		ciRow("7", `{"head":"c3c3c3c","workflow":"ci.yml","at":"2026-11-13T09:00:00Z"}`, `{}`))
+	got, err := CIIn(ctx, l, "example/shop", 7)
+	if err != nil || got.Push != (fixwork.CIPush{}) || got.Start.Head != "c3c3c3c" {
+		t.Fatalf("CIIn with no push = %+v, %v; want the start and no push", got, err)
+	}
+	at := time.Date(2026, 11, 13, 9, 5, 0, 0, time.UTC)
+	writeWork(t, l, "Example/Shop", 7, CIPushedFile, fixwork.CIPush{Head: "d4d4d4d", At: at})
+	got, err = CIIn(ctx, l, "example/shop", 7)
+	if err != nil || got.Push.Head != "d4d4d4d" || !got.Push.At.Equal(at) || got.Start.Head != "c3c3c3c" {
+		t.Fatalf("CIIn = %+v, %v; want the push and the start", got, err)
+	}
+	if got, err := CIOf(ctx, l.FactoryDB(), "example/shop", 7); err != nil || got.Push != (fixwork.CIPush{}) {
+		t.Errorf("CIOf = %+v, %v; want no push (CIIn alone reads it)", got, err)
+	}
+	if got, err := CIIn(ctx, l, "example/shop", 8); err != nil || got.Push != (fixwork.CIPush{}) {
+		t.Errorf("CIIn of a PR with no row = %+v, %v; want nothing", got, err)
+	}
+	writeWork(t, l, "Example/Shop", 7, CIPushedFile, "{")
+	if got, err := CIIn(ctx, l, "example/shop", 7); err == nil {
+		t.Errorf("CIIn of a push that does not parse = %+v, want an error", got)
+	}
+}
