@@ -53,7 +53,7 @@ Non-goals:
 
 Anti-goals (a failure whether or not it works):
 
-- A screen that is more complete but still contradicts itself (for example "merge is yours" while GitHub blocks the merge).
+- A screen that is more complete but still contradicts itself (for example "merge is yours" while the operator cannot merge).
 - A chat that acts on words the operator did not say, or on text from a PR.
 - A second board: colleagues' PRs show on the desk only while they wait on the operator.
 - More agents running on a machine that already swaps.
@@ -149,8 +149,8 @@ The groups are:
 
 - decide: task questions, ready cards, the fixer's calls, local review stops, QA verdicts
 - fix: failed stages, unknown outcomes after a restart, red or missing CI, attention
-- merge: GitHub allows it
-- new approval: GitHub blocks the merge and a rule wants another approval
+- merge: the operator can merge it (rule 9)
+- new approval: a rule that magnum reads wants another approval
 - review in person: a colleague's PR that waits on the operator. Both of these must be true:
   - GitHub asks the operator by name to review it (a request to a team does not count)
   - magnum reviewed it and refused to approve for a reason only a person can clear: CI workflow files, agent configuration, a file type magnum never approves, or an author magnum never approves by itself
@@ -177,11 +177,18 @@ The groups are:
 6. CI failed or missing at the head: the fix rules decide who acts.
 7. Changes requested, unanswered threads or a stalemate: by who acts next.
 8. The PR changes a migration and no environment ran it: deploy (the operator's rule).
-9. GitHub's merge state is BLOCKED: if magnum can read the blocking rule, the class names it. Otherwise the class says `"GitHub blocks the merge; magnum cannot read which rule"` with the facts it has (the approval's age in commits, unresolved threads, required CI results).
-10. GitHub's merge state allows the merge: merge, with optional calls listed as optional.
+9. Magnum judges the merge from facts it reads, not from GitHub's merge state alone:
+   - GitHub's review decision is APPROVED
+   - every CI result that the branch rules require passed at the head (the poll App reads the rules with `GET /repos/{owner}/{repo}/rules/branches/{branch}`)
+   - the PR has no conflicts
+
+   If one of these fails, the class names it (for example new approval, with the rule that wants it). If all pass, rule 10 decides.
+10. All of rule 9 passes. If GitHub's merge state allows the merge, the class is merge. If GitHub's state is BLOCKED, magnum reads whether the operator can merge past the block (`viewerCanMergeAsAdmin`, read as the operator's identity). If the operator can, the class is merge. The why then says "GitHub marks it blocked by a repository rule, and you can merge past it". If not, or if magnum cannot read it, the class says `"GitHub blocks the merge; magnum cannot read which rule"`, with the facts it has. Optional calls are listed as optional.
 11. Otherwise: waits on the reviewers asked, since the newest ask.
 
-Rule 9 before rule 10 removes "merge is yours" while GitHub blocks. `fixwork.OpenMergeIsYours` takes the merge state too, so the status comment and the board agree.
+Rules 9 and 10 remove "merge is yours" while the operator cannot merge. `fixwork.OpenMergeIsYours` takes the same facts, so the status comment and the board agree.
+
+A probe on 2026-12-03 showed why GitHub's state alone is not enough. In one repository, every approved PR read BLOCKED, 13 of 13. One had two approvals at its head and its required CI result green. GitHub let the operator merge each of them as an admin, and authors merge their own PRs past the block every day. The poll App can read the branch rules, but it cannot see who can merge past them.
 
 ### 5.4 Since
 
@@ -427,7 +434,9 @@ Hard lines, in the prompt and in the verb:
 
 Moves where a daemon pushes stay available, as they are on the cards today: the ready card's push, a merge of the parent branch, and a CI fix.
 
-A refused plan is reported, never worked around. A reply to a fixer's call posts as the operator through the fix route, as the call card does. Any other comment, review request or title change goes through `magnum comment` as the factory bot. The dry run comes first, and the draft is shown in chat. The session's permissions allow the read commands (`magnum why`, `magnum staging --json`, `gh pr view`, `gh pr diff`) and `magnum do`. They also allow read-only file tools on task folders and copies. Anything else stops at a permission prompt that waits for the operator. The co-pilot starts with `--permission-mode default` and this allowlist, because the operator's Claude Code configuration defaults to auto mode.
+A refused plan is reported, never worked around. A reply to a fixer's call posts as the operator through the fix route, as the call card does. Any other comment, review request or title change goes through `magnum comment` as the factory bot. The dry run comes first, and the draft is shown in chat. The co-pilot starts the way the operator's own sessions start. The operator's shell function `claude` already passes `--dangerously-skip-permissions`, so magnum adds no permission flag, as with the Codex wrapper. So the co-pilot can do what a plain session can do.
+
+The hard lines hold through deny rules. Claude Code enforces deny rules in every mode, bypass included. Its permission-modes page says: "Deny rules block in every mode, including `bypassPermissions`". Magnum writes the rules into a JSON file that it passes with `--settings`. The prompt and the verb (no merge move) are the other two guards.
 
 The move executor lives in the cli today (`cli.factoryActions` and `screenActions`). Orders (8) run in the factory daemon, so the dispatch of moves goes to a package that both the cli and the factory daemon import.
 
@@ -473,7 +482,7 @@ The co-pilot reads an order back in fixed words before storing it. The desk's `w
 
 - A deploy before the merge for migrations that already ran (5.5).
 - A catch-up with master. An env can lack master's migrations, which holds up a deploy of the operator's PR. Then magnum merges master into the env's staging branch, deploys it, and then deploys the PR. A toast tells the operator. The catch-up is a new staging deploy effect, with begin, ok and fail events. It runs only migrations that are already merged on master. A PR's own new migration still waits for the operator's word.
-- "Merge it" while GitHub blocks the merge (rule 9).
+- "Merge it" while the operator cannot merge (rules 9 and 10).
 - A redeploy of the operator's PR to an env that runs an older commit with no new migration. Automatic deploys keep envs current.
 - A deploy that failed on a lost runner (one retry by itself).
 - Staging QA moves that are CLI-only today (accept, retry, skip become card moves).
@@ -485,12 +494,12 @@ The co-pilot reads an order back in fixed words before storing it. The desk's `w
 Each slice lands alone through a builder, a fresh reviewer's GO and the gate, and is installed. A layout change ships only after a mock through the real painter.
 
 1. Rows that tell the truth (no AI), with:
-   - rule 9 with GitHub's merge state (and a probe of what the poll App can read of a repository's rules)
+   - rules 9 and 10, which judge the merge from what magnum reads, including the operator's power to merge past a block
    - the staging facts and words of 5.5
    - since from events
    - the why panel
    - left alone without "you:"
-   - the core of `internal/waits` (the classes, the words table and `waits.Decide`), so the why panel is not built twice
+   - the core of `internal/waits` (the classes, the words table, the staging reasons and the merge judge), so the why panel is not built twice. Slice 3 moves the rest of the precedence into `waits.Decide`.
 
    The proof is:
    - every behind cell says why
@@ -535,6 +544,7 @@ Success is measured in the evidence's units:
 - The golden fixtures.
 - How the panel reads the session's transcript and relays a digit to a guided question, within the trust rules: the relay sends only the operator's own keystroke, and magnum still answers no agent prompt by itself.
 - The exact keymap and column widths, after the mock through the real painter.
+- The exact deny rules for the co-pilot, one or more per hard line of 7.3. Examples are a merge through `gh`, a push, a database client and a cluster client.
 
 ## 12. Decisions
 
@@ -565,8 +575,8 @@ Calls made after the builder's reading, open to the operator's veto:
 - the desk and the co-pilot live in the factory's herdr session (7.1)
 - standing rules shape words only, never acts (7.4)
 - `--said` is an audit, not a gate (7.3)
+- the co-pilot runs with the permissions of the operator's own sessions, and deny rules hold the hard lines (7.3)
 
 Asked after the probe of slice 1, with what it found:
 
 - whether magnum asks a reviewer again by itself, for a PR that needs a new approval on GitHub
-- whether the operator gives the poll App a read of the branch rules. This question comes only from a probe that shows the App cannot read them. Without that read, rule 9 keeps its fallback words.
