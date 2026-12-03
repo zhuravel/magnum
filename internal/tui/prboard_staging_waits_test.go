@@ -171,3 +171,20 @@ func TestTheFactoryCardsUnreadLineCannotActOnTheTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The staging QA lines carry what the factory's QA walker found and the
+// first line of an error its record kept, neither of them cleaned there:
+// the card draws them cleaned, so a line that carries a link, a screen
+// erase or a bell does nothing to the terminal.
+func TestTheFactoryCardsStagingQALinesCannotActOnTheTerminal(t *testing.T) {
+	c := fixturePublishedCard(0)
+	c.StagingQA = []string{"void · the walk failed: " + termPayload, "bastion · waits for QA on void " + termPayload}
+	st, g := cardKit(true, IconsUnicode)
+	for _, w := range []int{100, 140} {
+		frame, _ := renderTaskCard(c, w, 0, 0, st, g, cardTaskNow)
+		mustDrawSafely(t, "the factory card's staging QA lines", frame)
+		if !strings.Contains(frame, "the walk failed") || !strings.Contains(frame, "waits for QA on void") {
+			t.Errorf("%d: the card lacks the lines:\n%s", w, frame)
+		}
+	}
+}

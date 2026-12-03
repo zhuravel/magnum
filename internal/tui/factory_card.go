@@ -184,6 +184,7 @@ func cleanTaskCard(c TaskCard) TaskCard {
 	c.AcceptDeclined, c.AcceptHead = cleanText(c.AcceptDeclined), cleanText(c.AcceptHead)
 	c.OpensNothing, c.StagingUnread = cleanText(c.OpensNothing), cleanText(c.StagingUnread)
 	c.Report, c.Learned, c.Hints = cleanAll(c.Report), cleanAll(c.Learned), cleanHints(c.Hints)
+	c.StagingQA = cleanAll(c.StagingQA)
 	c.Links, c.FixNeeds, c.Findings = cleanAll(c.Links), cleanAll(c.FixNeeds), cleanAll(c.Findings) // FixReport and QAReport are paths the pager opens, never drawn whole
 	if c.PRInfo != nil {
 		pr := *c.PRInfo
