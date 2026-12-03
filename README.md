@@ -1019,13 +1019,16 @@ re-review is a full pass once that churn reaches `full_pass_lines` lines (defaul
 baseline when that is more, or once `full_pass_after` (default `"12h"`) passed since the baseline, whatever
 the PR's size, so the first push of a workday gets a whole read; `0` turns each rule off alone. The time rule
 alone never makes a full pass of a push that only merges the base branch (git's merge of the reviewed commit
-with the base is the head, or differs from it only inside its conflict regions): the delta check of the
-resolution stays one, and the rule waits for the next push of the PR's own code; the other rules,
-`magnum review --full` and `--fresh` still apply to such a push. The rules apply in that order, after
-`magnum review --full` and `full_pass_every`, and a full pass that posts is the new baseline. `round.full_pass`
-says why one runs and which rule fired (`rule`: the key, or `requested`), `engine.round_start` says
-`re-review (full pass)` with the reason in `full_pass_reason`, the card's last round `full pass`, and the
-status comment `In progress (full pass)`. `magnum review --full <ref>` asks for one by hand.
+with the base is the head's tree, or the head is that merge commit itself and differs from git's merge only
+inside its conflict regions): the delta check of the resolution stays one, and the rule waits for the next
+push of the PR's own code; the other rules, `magnum review --full` and `--fresh` still apply to such a push.
+A commit of the PR's own after the merge, even one that changes lines inside a conflict region alone, and a
+rebase that met conflicts keep the rule: nothing tells their change from a resolution. The rules apply in
+that order, after `magnum review --full` and `full_pass_every`, and a full pass that posts is the new
+baseline. `round.full_pass` says why one runs and which rule fired (`rule`: the key, or `requested`),
+`engine.round_start` says `re-review (full pass)` with the reason in `full_pass_reason`, the card's last
+round `full pass`, and the status comment `In progress (full pass)`. `magnum review --full <ref>` asks for
+one by hand.
 
 An approval rests on a whole read of the PR, not on a chain of deltas each read on its own. A re-review of a
 PR that had `[pipeline] approve_after_full_pass` re-reviews or more since its baseline (default `2`, counted

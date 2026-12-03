@@ -713,12 +713,21 @@ func TestTheChurnKeepsAtMost500Paths(t *testing.T) {
 	}
 }
 
+// pushShape is how a push reaches its head from the reviewed commit, as
+// GitHub's comparison of the two tells it.
+type pushShape int
+
+const (
+	ownPush    pushShape = iota // the PR's own commits on the reviewed one
+	mergePush                   // a merge of master in
+	rebasePush                  // a rebase onto master: the range diverged
+)
+
 // pushSinceBaseline reviews PR #2 at h1, its first review the full-pass
 // baseline age ago at 1,200 lines in 4 files with churn lines since it,
-// pushes h2 (a merge of master, or the PR's own commits: merge false) and
-// polls once; git's check of a base merge answers on the poll, unless mods
-// set another.
-func pushSinceBaseline(t *testing.T, w *gitWorld, h1, h2 string, merge bool, age time.Duration, churn int, mods ...func(*harness)) *harness {
+// pushes h2 (shape) and polls once; git's check of a base merge answers on
+// the poll, unless mods set another.
+func pushSinceBaseline(t *testing.T, w *gitWorld, h1, h2 string, shape pushShape, age time.Duration, churn int, mods ...func(*harness)) *harness {
 	t.Helper()
 	h := fullPassHarness(t, 0, append([]func(*harness){func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} }}, mods...)...)
 	h.reviewedPR(2, h1)
@@ -733,8 +742,8 @@ func pushSinceBaseline(t *testing.T, w *gitWorld, h1, h2 string, merge bool, age
 		}
 		h.e.setKV(h.ctx, kvPRFullPassChurn(id), string(b))
 	}
-	w.push(h, h1, h2, true)
-	if !merge {
+	w.push(h, h1, h2, shape != rebasePush)
+	if shape == ownPush {
 		h.gh.mu.Lock()
 		h.gh.merges[h1+"..."+h2] = false
 		h.gh.mu.Unlock()
@@ -746,9 +755,9 @@ func pushSinceBaseline(t *testing.T, w *gitWorld, h1, h2 string, merge bool, age
 // rereviewSinceBaseline is pushSinceBaseline, then the poll past the
 // push's quiet period and the re-review interval that starts the
 // re-review; it returns the harness and the re-review's input.
-func rereviewSinceBaseline(t *testing.T, w *gitWorld, h1, h2 string, merge bool, age time.Duration, churn int) (*harness, pipeline.RoundInput) {
+func rereviewSinceBaseline(t *testing.T, w *gitWorld, h1, h2 string, shape pushShape, age time.Duration, churn int, mods ...func(*harness)) (*harness, pipeline.RoundInput) {
 	t.Helper()
-	h := pushSinceBaseline(t, w, h1, h2, merge, age, churn)
+	h := pushSinceBaseline(t, w, h1, h2, shape, age, churn, mods...)
 	pollPR(h, 45*time.Minute, 2, h2)
 	ins := h.rd.all()
 	if len(ins) != 2 {
@@ -766,7 +775,7 @@ func rereviewSinceBaseline(t *testing.T, w *gitWorld, h1, h2 string, merge bool,
 func TestABaseMergesDeltaCheckPastFullPassAfterStaysShort(t *testing.T) {
 	w := newGitWorld(t)
 	h1, _, h2 := conflictPush(t, w, "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.reworded)
-	h, in := rereviewSinceBaseline(t, w, h1, h2, true, 13*time.Hour, 0)
+	h, in := rereviewSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0)
 	if in.Kind != pipeline.KindRereview || in.FullPass || in.DeltaCheck == nil {
 		t.Fatalf("kind %s, full pass %v, delta check %v: want the base merge's delta check", in.Kind, in.FullPass, in.DeltaCheck)
 	}
@@ -776,30 +785,60 @@ func TestABaseMergesDeltaCheckPastFullPassAfterStaysShort(t *testing.T) {
 }
 
 // The time rule still makes a full pass of a push of the PR's own code 13
-// hours after the baseline: a commit on the PR's branch, and a base merge
-// whose push also brings a commit of the PR's own (a file beyond git's
-// merge, outside its conflict regions).
+// hours after the baseline: a commit on the PR's branch; a base merge whose
+// push also brings a commit of the PR's own (a file beyond git's merge,
+// outside its conflict regions); a base merge followed by a commit of the
+// PR's own that changes lines inside the conflict region alone (the GO
+// review of 009e2e51, P3-3: the head is no longer the merge commit, so the
+// push does not only merge the base branch, though it differs from git's
+// merge inside the region alone); and a rebase onto master that met
+// conflicts, resolved inside the region (no merge commit tells the
+// resolution from a commit of the PR's own).
 func TestAnOwnPushPastFullPassAfterIsStillAFullPass(t *testing.T) {
 	storetest.Parallel(t)
+	const widget = "app/javascript/__tests__/widget.test.js"
 	for _, tc := range []struct {
 		name  string
 		build func(t *testing.T, w *gitWorld) (h1, h2 string)
-		merge bool
+		shape pushShape
 	}{
 		{"a commit of the PR's own", func(_ *testing.T, w *gitWorld) (string, string) {
 			_, h1, _ := w.pr("app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master)
 			return h1, w.commit("guard", map[string]string{"app/models/coupon.rb": "class Coupon\n  def limit\n    5\n  end\nend\n"})
-		}, false},
+		}, ownPush},
 		{"a base merge with a commit of the PR's own after it", func(t *testing.T, w *gitWorld) (string, string) {
 			t.Helper()
 			h1, _, _ := conflictPush(t, w, "app/models/rate.rb", regionShape.base, regionShape.pr, regionShape.master, regionShape.right)
 			return h1, w.commit("guard", map[string]string{"app/models/coupon.rb": "class Coupon\n  def limit\n    5\n  end\nend\n"})
-		}, true},
+		}, mergePush},
+		{"a base merge with a commit of the PR's own inside the conflict region after it", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			h1, b3, _ := conflictPush(t, w, "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved)
+			later := strings.Replace(liveComment.resolved, "    campaign.rate.to_f\n", "    log_rate!\n    campaign.rate.to_f.round(2)\n", 1)
+			h2 := w.commit("own code in the region", map[string]string{"app/models/rate.rb": later})
+			if beyond := w.beyondMerge(h1, b3, h2); len(beyond) != 1 || !inRegions(beyond[0].Patch) {
+				t.Fatalf("the head against git's merge %+v, want a change inside the conflict region alone", beyond)
+			}
+			return h1, h2
+		}, mergePush},
+		{"a rebase onto master that met conflicts", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			w.commit("b0", map[string]string{"lib/master.rb": "a = 1\n"})
+			_, h1, _ := w.pr(widget, liveWidget.base, liveWidget.pr, liveWidget.master)
+			w.git("checkout", "-q", "master")
+			b3 := w.commit("b3", map[string]string{"lib/master.rb": "a = 2\n"})
+			w.git("checkout", "-q", "-b", "rebased", "master")
+			h2 := w.commit("h1 rebased", map[string]string{widget: liveWidget.reworded})
+			if beyond := w.beyondMerge(h1, b3, h2); len(beyond) != 1 || !inRegions(beyond[0].Patch) {
+				t.Fatalf("the head against git's merge %+v, want a change inside the conflict region alone", beyond)
+			}
+			return h1, h2
+		}, rebasePush},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newGitWorld(t)
 			h1, h2 := tc.build(t, w)
-			h, in := rereviewSinceBaseline(t, w, h1, h2, tc.merge, 13*time.Hour, 0)
+			h, in := rereviewSinceBaseline(t, w, h1, h2, tc.shape, 13*time.Hour, 0)
 			wantFullPass(t, tc.name, in)
 			if reason, rule, _ := fullPassWhyOf(t, h, 2); rule != "full_pass_after" || !strings.Contains(reason, "since the first review (full_pass_after 12h)") {
 				t.Fatalf("full pass reason %q, rule %q: want full_pass_after", reason, rule)
@@ -815,7 +854,7 @@ func TestAnOwnPushPastFullPassAfterIsStillAFullPass(t *testing.T) {
 func TestABaseMergePastTheSizeRulesIsStillAFullPass(t *testing.T) {
 	w := newGitWorld(t)
 	h1, _, h2 := conflictPush(t, w, "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.reworded)
-	h, in := rereviewSinceBaseline(t, w, h1, h2, true, time.Hour, 600)
+	h, in := rereviewSinceBaseline(t, w, h1, h2, mergePush, time.Hour, 600)
 	wantFullPass(t, "a base merge past full_pass_lines", in)
 	if _, rule, _ := fullPassWhyOf(t, h, 2); rule != "full_pass_lines" {
 		t.Fatalf("rule %q, want full_pass_lines", rule)
@@ -828,7 +867,7 @@ func TestABaseMergePastTheSizeRulesIsStillAFullPass(t *testing.T) {
 func TestAFreshReviewOfABaseMergePastFullPassAfterIsAFullPass(t *testing.T) {
 	w := newGitWorld(t)
 	h1, _, h2 := conflictPush(t, w, "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.reworded)
-	h := pushSinceBaseline(t, w, h1, h2, true, 13*time.Hour, 0)
+	h := pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0)
 	wantFullPass(t, "a fresh review of the base merge", reviewAgain(t, h, true))
 	if reason, rule, _ := fullPassWhyOf(t, h, 2); rule != "full_pass_after" || !strings.HasSuffix(reason, ", on magnum review --fresh") {
 		t.Fatalf("full pass reason %q, rule %q: want full_pass_after on magnum review --fresh", reason, rule)
@@ -854,14 +893,14 @@ func TestABaseMergePastFullPassAfterWaitsForGitsAnswer(t *testing.T) {
 			c := w.client(nil)
 			var h *harness
 			if restart {
-				h = pushSinceBaseline(t, w, h1, h2, true, 13*time.Hour, 0) // git answers on the poll: a delta check is recorded
-				h.d.Merges = c                                             // the answers lived in the old daemon's memory
+				h = pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0) // git answers on the poll: a delta check is recorded
+				h.d.Merges = c                                                  // the answers lived in the old daemon's memory
 				h.e = New(h.d)
 				h.startup()
 				w.gate.hold("merge-tree")
 			} else {
 				w.gate.hold("merge-tree")
-				h = pushSinceBaseline(t, w, h1, h2, true, 13*time.Hour, 0, func(h *harness) { h.d.Merges = c })
+				h = pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0, func(h *harness) { h.d.Merges = c })
 			}
 			pollPR(h, 3*time.Hour, 2, h2) // past rereview_max_wait: the push is due however small
 			if ins := h.rd.all(); len(ins) != 1 {
@@ -878,5 +917,302 @@ func TestABaseMergePastFullPassAfterWaitsForGitsAnswer(t *testing.T) {
 				t.Fatalf("the round after git's answer: delta check %v, full pass %v; want the delta check alone", in.DeltaCheck != nil, in.FullPass)
 			}
 		})
+	}
+}
+
+// The time rule spares a conflicted base merge only when the head is the
+// merge commit itself of the reviewed commit and the base commit it is
+// built on (the GO review of 009e2e51, P3-3): its two parents, in either
+// order. A commit after the merge, a rebased commit, a second merge of the
+// base, a merge of another branch, an octopus merge and a check git did not
+// answer are none.
+func TestTheHeadMergesTheBaseOnlyAsTheMergeCommitItself(t *testing.T) {
+	const reviewed, base = "r1", "b3"
+	for _, tc := range []struct {
+		name     string
+		parents  []string
+		answered bool
+		want     bool
+	}{
+		{"the merge commit", []string{reviewed, base}, true, true},
+		{"the merge made from the base's side", []string{base, reviewed}, true, true},
+		{"a commit after the merge", []string{"m1"}, true, false},
+		{"a rebased commit", []string{base}, true, false},
+		{"a second merge of the base", []string{"m1", base}, true, false},
+		{"a merge of another branch", []string{reviewed, "x1"}, true, false},
+		{"an octopus merge", []string{reviewed, base, "x1"}, true, false},
+		{"a check git did not answer", []string{reviewed, base}, false, false},
+	} {
+		g := gitMerge{answered: tc.answered, base: base, ans: staging.MergeAnswer{HeadParents: tc.parents}}
+		if got := g.headMerges(reviewed); got != tc.want {
+			t.Errorf("%s: headMerges = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// The reviewed commit as the base commit: one parent alone is no merge of the two.
+	if g := (gitMerge{answered: true, base: reviewed, ans: staging.MergeAnswer{HeadParents: []string{reviewed, "x1"}}}); g.headMerges(reviewed) {
+		t.Error("the reviewed commit as the base commit: headMerges = true, want false")
+	}
+}
+
+// bigResolution is liveComment's merge resolved with the PR's comment,
+// master's code and 40 new lines of the PR's own inside the conflict
+// region: the head differs from git's merge inside the region alone, and
+// the push is past the delta check's size (rereview_min_lines 30) by git's
+// answer and by the PR's own diff, so no wait for git's answer holds its
+// re-review and it runs as a full re-review.
+var bigResolution = func() string {
+	var steps strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&steps, "    step_%02d!\n", i+1)
+	}
+	return strings.Replace(liveComment.resolved, "    campaign.rate.to_f\n", "    campaign.rate.to_f\n"+steps.String(), 1)
+}()
+
+// waiverLogged counts the log's lines that say the time rule waited out a
+// push that only merges the base branch.
+func waiverLogged(logs *syncBuffer) int {
+	return strings.Count(logs.String(), "full_pass_after waits for a push of the PR's own code")
+}
+
+// The time rule's look at whether a push only merges the base branch costs
+// GitHub no call on a repeat, and its log says it once per push (the GO
+// review of 009e2e51, P3-1): it ran on every dispatch attempt, before the
+// quiet hours and the other gates, and measured the push each time, one
+// comparison of a push of the PR's own code and three of a base merge, also
+// while gitWait held the round for git's answer, whose ticks ask the check
+// alone. A push of the PR's own code that quiet hours hold (its full pass
+// due), a base merge that quiet hours hold once git answered (a full
+// re-review past the delta check's size), and a base merge whose delta
+// check gitWait holds: at most one comparison over their ticks, none while
+// gitWait holds the round, and the waiver logged once.
+func TestTheTimeRuleAsksGitHubOncePerPush(t *testing.T) {
+	storetest.Parallel(t)
+	held := func(t *testing.T, h *harness, h2, gate string, ticks int) {
+		t.Helper()
+		before := h.gh.count("compare")
+		for range ticks {
+			pollPR(h, 30*time.Second, 2, h2)
+		}
+		if n := h.gh.count("compare") - before; n > 1 {
+			t.Fatalf("%d comparisons over %d ticks of the hold, want at most one", n, ticks)
+		}
+		if n := len(h.rd.all()); n != 1 {
+			t.Fatalf("%d rounds during the hold, want the review alone", n)
+		}
+		if g, _ := h.e.getKV(h.ctx, store.KVPRGate(h.pr(2).ID)); !strings.Contains(g, gate) {
+			t.Fatalf("the PR's gate %q, want %q", g, gate)
+		}
+	}
+	t.Run("a push of the PR's own code held by quiet hours", func(t *testing.T) {
+		w := newGitWorld(t)
+		_, h1, _ := w.pr("app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master)
+		h2 := w.commit("guard", map[string]string{"app/models/coupon.rb": "class Coupon\n  def limit\n    5\n  end\nend\n"})
+		h := pushSinceBaseline(t, w, h1, h2, ownPush, 13*time.Hour, 0)
+		quietForEightHours(h)
+		pollPR(h, 45*time.Minute, 2, h2) // past the quiet period and the re-review interval: the full pass is due, and held
+		held(t, h, h2, "quiet hours", 20)
+	})
+	t.Run("a base merge held by quiet hours once git answered", func(t *testing.T) {
+		var logs syncBuffer
+		w := newGitWorld(t)
+		h1, b3, h2 := conflictPush(t, w, "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, bigResolution)
+		if beyond := w.beyondMerge(h1, b3, h2); len(beyond) != 1 || !inRegions(beyond[0].Patch) {
+			t.Fatalf("the head against git's merge %+v, want a change inside the conflict region alone", beyond)
+		}
+		h := pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0, func(h *harness) { h.d.Logger = newTeeLogger(t, &logs) })
+		quietForEightHours(h)
+		pollPR(h, 45*time.Minute, 2, h2)
+		held(t, h, h2, "quiet hours", 20)
+		if n := waiverLogged(&logs); n != 1 {
+			t.Fatalf("the waiver logged %d times, want once", n)
+		}
+	})
+	t.Run("a base merge whose delta check gitWait holds", func(t *testing.T) {
+		var logs syncBuffer
+		w := newGitWorld(t)
+		h1, b3, h2 := conflictPush(t, w, "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.reworded)
+		c := w.client(nil)
+		w.gate.hold("merge-tree")
+		h := pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0, func(h *harness) {
+			h.d.Merges = c
+			h.d.Logger = newTeeLogger(t, &logs)
+		})
+		pollPR(h, 3*time.Hour, 2, h2) // past rereview_max_wait: the push is due however small, and gitWait holds it
+		before := h.gh.count("compare")
+		held(t, h, h2, "waits for git's check of the base merge", 10)
+		if n := h.gh.count("compare") - before; n != 0 {
+			t.Fatalf("%d comparisons while gitWait holds the round, want none", n)
+		}
+		w.gate.let()
+		awaitMerge(t, c, staging.MergeQuery{Reviewed: h1, Base: b3, Head: h2})
+		pollPR(h, time.Minute, 2, h2)
+		if ins := h.rd.all(); len(ins) != 2 || ins[1].DeltaCheck == nil || ins[1].FullPass {
+			t.Fatalf("%d rounds, the last's delta check %v, full pass %v: want the delta check alone",
+				len(ins), ins[len(ins)-1].DeltaCheck != nil, ins[len(ins)-1].FullPass)
+		}
+		if n := waiverLogged(&logs); n != 1 {
+			t.Fatalf("the waiver logged %d times, want once", n)
+		}
+	})
+}
+
+// quietForEightHours makes the harness's quiet hours begin an hour ago and
+// end in eight: full re-reviews wait, delta checks run.
+func quietForEightHours(h *harness) {
+	now := h.clock.Now()
+	h.cfg.Daemon.QuietHours = now.Add(-time.Hour).Format("15:04") + "-" + now.Add(8*time.Hour).Format("15:04")
+}
+
+// A comparison of the PR's own diff that fails at the time rule's look
+// leaves GitHub's base commit unread, so git cannot answer: that is no
+// final answer, and the next dispatch measures the push again (the GO
+// review of 4534a357, P3-1). A base merge's delta check 13 hours after the
+// baseline, in quiet hours: on the first dispatch GitHub fails master...head
+// once, the full pass the time rule makes due waits for the quiet hours to
+// end; on the next tick the comparison works, the push only merges the base
+// branch, and the delta check runs at once.
+func TestAComparisonThatFailsAtTheTimeRulesLookIsMadeAgain(t *testing.T) {
+	w := newGitWorld(t)
+	h1, _, h2 := conflictPush(t, w, "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.reworded)
+	h := pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0)
+	quietForEightHours(h)
+	h.gh.mu.Lock()
+	listing := h.gh.files["master..."+h2]
+	delete(h.gh.files, "master..."+h2) // the fake answers 404
+	h.gh.mu.Unlock()
+	pollPR(h, 45*time.Minute, 2, h2) // past the quiet period and the re-review interval
+	if g, _ := h.e.getKV(h.ctx, store.KVPRGate(h.pr(2).ID)); len(h.rd.all()) != 1 || !strings.Contains(g, "quiet hours") {
+		t.Fatalf("%d rounds, gate %q after the failed comparison: want the full pass waiting for the quiet hours to end", len(h.rd.all()), g)
+	}
+	h.gh.mu.Lock()
+	h.gh.files["master..."+h2] = listing
+	h.gh.mu.Unlock()
+	pollPR(h, 30*time.Second, 2, h2)
+	ins := h.rd.all()
+	if len(ins) != 2 || ins[1].DeltaCheck == nil || ins[1].FullPass {
+		t.Fatalf("%d rounds, the last's delta check %v, full pass %v: want the delta check at the next tick",
+			len(ins), ins[len(ins)-1].DeltaCheck != nil, ins[len(ins)-1].FullPass)
+	}
+}
+
+// The time rule's answer for a push is kept for that head alone (the GO
+// review of 4534a357, P3-2): a base merge that only merges the base branch,
+// its full re-review held by quiet hours, then a commit of the PR's own on
+// top of it before the round starts. Its head is new, so the push is
+// measured again, and once the quiet hours end the round is the full pass
+// the time rule makes due.
+func TestAnOwnCommitAfterAHeldBaseMergeGetsTheFullPass(t *testing.T) {
+	w := newGitWorld(t)
+	h1, _, h2 := conflictPush(t, w, "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, bigResolution)
+	h := pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0)
+	quietForEightHours(h)
+	pollPR(h, 45*time.Minute, 2, h2)
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("%d rounds, want the base merge's re-review held by quiet hours", n)
+	}
+	if only, known := h.e.merges.onlyMerges(fmt.Sprintf("full_pass:%d:%s:%s", h.pr(2).ID, h1, h2), nil); !known || !only {
+		t.Fatalf("the time rule's answer for the base merge: %v (kept %v), want that it only merges the base branch", only, known)
+	}
+	h3 := w.commit("guard", map[string]string{"app/models/coupon.rb": "class Coupon\n  def limit\n    5\n  end\nend\n"})
+	w.push(h, h1, h3, true)
+	pollPR(h, time.Minute, 2, h3)
+	pollPR(h, 45*time.Minute, 2, h3)
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("%d rounds, want the re-review of the new head held by quiet hours", n)
+	}
+	pollPR(h, 8*time.Hour, 2, h3) // the quiet hours end
+	ins := h.rd.all()
+	if len(ins) != 2 || deref(h.pr(2).ReviewedSHA) != h3 {
+		t.Fatalf("rounds = %d, reviewed %q: want the re-review of %s", len(ins), deref(h.pr(2).ReviewedSHA), h3[:7])
+	}
+	wantFullPass(t, "an own commit after a held base merge", ins[1])
+	if _, rule, _ := fullPassWhyOf(t, h, 2); rule != "full_pass_after" {
+		t.Fatalf("rule %q, want full_pass_after", rule)
+	}
+}
+
+// While git's check runs, the time rule's answer is a guess (a round gitWait
+// holds counts as one that only merges the base branch) and is never kept:
+// once git answers that the head is a commit of the PR's own after the merge,
+// inside the conflict region, the next dispatch plans the round by that
+// answer, a full pass by the time rule, not the delta check gitWait held (the
+// GO review of 4534a357, P3-2; the review's probe).
+func TestAPendingGuessIsPlannedAgainByGitsAnswer(t *testing.T) {
+	w := newGitWorld(t)
+	h1, b3, _ := conflictPush(t, w, "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved)
+	later := strings.Replace(liveComment.resolved, "    campaign.rate.to_f\n", "    log_rate!\n    campaign.rate.to_f.round(2)\n", 1)
+	h2 := w.commit("own code in the region", map[string]string{"app/models/rate.rb": later})
+	c := w.client(nil)
+	w.gate.hold("merge-tree")
+	h := pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0, func(h *harness) { h.d.Merges = c })
+	pollPR(h, 3*time.Hour, 2, h2) // past rereview_max_wait: gitWait holds the look at the small delta
+	if g, _ := h.e.getKV(h.ctx, store.KVPRGate(h.pr(2).ID)); len(h.rd.all()) != 1 || !strings.Contains(g, "waits for git's check of the base merge") {
+		t.Fatalf("%d rounds, gate %q while git checks: want the round held for git's answer", len(h.rd.all()), g)
+	}
+	w.gate.let()
+	awaitMerge(t, c, staging.MergeQuery{Reviewed: h1, Base: b3, Head: h2})
+	pollPR(h, time.Minute, 2, h2)
+	pollPR(h, time.Minute, 2, h2)
+	ins := h.rd.all()
+	if len(ins) != 2 {
+		t.Fatalf("rounds = %d, want the re-review of %s", len(ins), h2[:7])
+	}
+	wantFullPass(t, "a commit of the PR's own in the region after the merge, once git answers", ins[1])
+	if _, rule, _ := fullPassWhyOf(t, h, 2); rule != "full_pass_after" {
+		t.Fatalf("rule %q, want full_pass_after", rule)
+	}
+}
+
+// While git's check of a base merge runs, a re-review that no wait for
+// git's answer holds (past the delta check's size by the PR's own diff, so
+// no delta check and no look at a small delta) gets the full pass the time
+// rule makes due: nothing tells yet that the push only merges the base
+// branch, and the round starts at once (the GO review of 009e2e51, P3-4).
+func TestALargeBaseMergePastFullPassAfterIsAFullPassWhileGitChecksIt(t *testing.T) {
+	w := newGitWorld(t)
+	h1, _, h2 := conflictPush(t, w, "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, bigResolution)
+	c := w.client(nil)
+	w.gate.hold("merge-tree")
+	defer w.gate.let()
+	h := pushSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0, func(h *harness) { h.d.Merges = c })
+	if rec, ok := h.e.deltaRecord(h.ctx, h.pr(2).ID); !ok || !rec.GitPending || rec.Lines < 30 {
+		t.Fatalf("delta record %+v, want one past the delta check's size while git's check runs", rec)
+	}
+	pollPR(h, 45*time.Minute, 2, h2)
+	ins := h.rd.all()
+	if len(ins) != 2 {
+		t.Fatalf("rounds = %d, want the re-review of %s", len(ins), h2[:7])
+	}
+	wantFullPass(t, "a large base merge while git checks it", ins[1])
+	if _, rule, _ := fullPassWhyOf(t, h, 2); rule != "full_pass_after" {
+		t.Fatalf("rule %q, want full_pass_after", rule)
+	}
+}
+
+// A base merge that git makes cleanly into the head's tree only merges the
+// base branch, also on a watch whose skip_trivial_deltas leaves out base and
+// so re-reviews it: the time rule makes no full pass of that re-review (the
+// GO review of 009e2e51, P3-4).
+func TestACleanBaseMergePastFullPassAfterOnAWatchWithoutBaseIsNoFullPass(t *testing.T) {
+	w := newGitWorld(t)
+	w.commit("b1", map[string]string{"lib/master.rb": "a = 1\n", "app/models/rate.rb": liveComment.base})
+	w.git("checkout", "-qb", "pr")
+	h1 := w.commit("h1", map[string]string{"app/models/rate.rb": liveComment.pr})
+	w.git("checkout", "-q", "master")
+	w.commit("b2", map[string]string{"lib/master.rb": "a = 2\n"})
+	w.git("checkout", "-q", "pr")
+	if !w.mergeMaster() {
+		t.Fatal("the merge conflicts")
+	}
+	h2 := w.git("rev-parse", "HEAD")
+	h, in := rereviewSinceBaseline(t, w, h1, h2, mergePush, 13*time.Hour, 0, func(h *harness) {
+		h.cfg.Daemon.SkipTrivialDeltas = []string{DeltaComments, DeltaWhitespace, DeltaDocs, DeltaEmpty}
+	})
+	wantRule(t, h, "git", "adds nothing")
+	if in.FullPass {
+		t.Fatal("the re-review of the clean base merge is a full pass, want none")
+	}
+	if evs := approvalEvents(t, h, 2, "round.full_pass"); len(evs) != 0 {
+		t.Fatalf("round.full_pass events %+v, want none", evs)
 	}
 }

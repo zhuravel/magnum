@@ -38760,9 +38760,11 @@ type MergeAnswer struct {
 	// finding their merge base: the plain merge, with git's conflict
 	// markers in each of Conflicts.
 	Tree string
-	// HeadTree is Head's tree; "" when it could not be read after the
-	// merge reported Conflicts (FilesErr).
-	HeadTree string
+	// HeadTree is Head's tree, and HeadParents its parents in order (two
+	// when Head is a merge commit); "" and nil when it could not be read
+	// after the merge reported Conflicts (FilesErr).
+	HeadTree    string
+	HeadParents []string
 	// Conflicts are the paths the merge could not merge, in git's order;
 	// nil when it merged cleanly.
 	Conflicts []string

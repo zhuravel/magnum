@@ -190,7 +190,8 @@ func TestAMergeCheckListsWhatTheHeadAddsBeyondTheMerge(t *testing.T) {
 }
 
 // A merge git cannot make cleanly names its conflicted paths, and the
-// author's resolution is the head against git's merge with its markers.
+// author's resolution is the head against git's merge with its markers;
+// the answer names the head's parents, whether it is the merge commit.
 // Where the head's links that steer the agents lead is read for it too, as
 // for a clean merge that is not the head's tree: the engine lets some
 // resolutions stand, and one a link leads to steers the review agents.
@@ -220,6 +221,9 @@ func TestAMergeCheckNamesTheConflicts(t *testing.T) {
 	a, err := g.c.MergeCheck(context.Background(), "example/repo", q)
 	if err != nil || a.Same() || !slices.Equal(a.Conflicts, []string{"app/rate.rb"}) {
 		t.Fatalf("answer %+v (%v), want the conflict", a, err)
+	}
+	if !slices.Equal(a.HeadParents, []string{h1, b2}) {
+		t.Fatalf("the head's parents %q, want the merge commit's: the reviewed commit, then master's", a.HeadParents)
 	}
 	if a.SteeringErr != "" || a.Steering["app"] != "AGENTS.md" {
 		t.Fatalf("steering %q (%q), want the head's targets", a.Steering, a.SteeringErr)

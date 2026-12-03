@@ -1507,6 +1507,65 @@ skill versions); people add theirs to the sections before it, at the end of the 
   pass, and a same-head round is never the baseline" forbids); sparing such a push from the size rules too
   (the operator kept them).
 
+- **The time rule spares a conflicted base merge only as the merge commit itself, and asks GitHub once per
+  push** (2026-12-03, the GO review of 009e2e51, P3-1, P3-3 and P3-4; amends "A push that only merges the base
+  branch never becomes a full pass by the time rule alone"). P3-3: onlyMergesBase spared any head that
+  differed from git's merge only inside its conflict regions, so a commit of the PR's own after the merge that
+  changed lines inside a region alone (the review's probe: `log_rate!` and `.round(2)` in the method master
+  rewrote, 13 hours after the baseline) got the delta check of 8 lines and no full pass, though the decision
+  spares a push that only merges the base branch and keeps the rule for one with a commit of the PR's own.
+  Now a conflicted base merge is spared only when the head is that merge commit itself: git's check names the
+  head's parents (staging.MergeAnswer.HeadParents, read with the head's tree, no git call more), and they must
+  be the reviewed commit and the base commit the head is built on, in either order (gitMerge.headMerges). A
+  merge that is the head's tree is spared as before, whatever commits reach it. So a rebase that met
+  conflicts, and a push of two merges of the base with a conflict, keep the rule: no merge commit tells their
+  resolution from a commit of the PR's own (the safe side, a full pass; the operator's word was "a push that
+  only merges the base branch"). The same text typed into the merge commit itself still cannot be told
+  apart, as the review noted. P3-1: onlyMergesBase runs on every dispatch attempt, before the quiet hours,
+  the GitHub floor, gitWait and the slot gates, and measured the push each time: one comparison per tick of a
+  push of the PR's own code that quiet hours held past `full_pass_after` (about 720 over six quiet hours at
+  the 30-second poll), three per tick of a base merge, also while gitWait held the round, whose ticks ask the
+  check alone, and its log line repeated each tick. Now its final answer is kept per PR and range
+  (gitMerges.only, in memory, bounded as the other keys are) once git's outcome is final or the push
+  has no base merge; while git's check runs its query is kept and the next dispatch asks the check alone
+  (pushGit), as gitWait does; a measure that fails is tried again at the next dispatch. The waiver is logged
+  once per range, when the answer turns final. P3-4: rows for the two branches no test held. New tests
+  TestTheTimeRuleAsksGitHubOncePerPush (an own push held by quiet hours: at most one comparison over 20
+  ticks, it was 20; a base merge held by quiet hours once git answered: at most one over 20, it was 60, the
+  waiver logged once; a delta check gitWait holds: none over 10 ticks, it was 30, then the delta check once
+  git answers, the waiver logged once), two rows of TestAnOwnPushPastFullPassAfterIsStillAFullPass (a commit of
+  the PR's own inside the conflict region after the merge; a rebase onto master that met conflicts),
+  TestTheHeadMergesTheBaseOnlyAsTheMergeCommitItself,
+  TestALargeBaseMergePastFullPassAfterIsAFullPassWhileGitChecksIt (git's check running and no wait for it
+  holding the round: the full pass) and
+  TestACleanBaseMergePastFullPassAfterOnAWatchWithoutBaseIsNoFullPass; TestAMergeCheckNamesTheConflicts checks
+  the parents. Mutants, each killed: the pending branch returning true, `g.same() ||` dropped, the merge-commit
+  check dropped, the final answer not kept, the kept answer not read, the pending query not kept after the
+  measure or after a later ask. Rejected: reading the answer from the PR's delta record (the poll writes it
+  for the re-review gate, and it holds neither git's regions nor the head's parents); a `git rev-list
+  --no-merges` of the push in the mirror, which would spare a push of two merges too (a new git call per
+  check for a rare push, whose safe side is a full pass); only fixing the words of the decision, which the
+  operator's reading does not ask for.
+
+- **A comparison of the PR's own diff that fails is no final answer of the time rule** (2026-12-03, the GO
+  review of 4534a357, P3-1 and P3-2; amends the entry above). The time rule's answer was kept for any
+  outcome but a failure of from...to; when GitHub failed one of the two comparisons of the PR's own diff,
+  measureRange still succeeded without the base commit the head is built on, git could not answer for want
+  of it ("GitHub did not say which base commit the head is built on"), and "no" was kept for the range while
+  the daemon ran. In the review's probe, a base merge's delta check in quiet hours whose master...head
+  comparison failed once on its first dispatch became a full pass held 8 hours by the quiet hours, where the
+  next tick would have spared it. Now pushGit counts a push that merged the base branch in or was rebased,
+  whose own diff was not read (rangeMeasure.ownRead), as not measured, and the next dispatch measures it
+  again. A push whose two comparisons worked while GitHub named no merge base stays final: that is GitHub's
+  answer, and measuring again would cost a comparison each tick. New tests, the first failing before:
+  TestAComparisonThatFailsAtTheTimeRulesLookIsMadeAgain (the comparison fails once on the first held
+  dispatch; the delta check runs at the next tick), TestAnOwnCommitAfterAHeldBaseMergeGetsTheFullPass (a base
+  merge spared and held by quiet hours, then a commit of the PR's own before the round starts: the full pass)
+  and TestAPendingGuessIsPlannedAgainByGitsAnswer (the review's probe: gitWait held the round, git answers
+  that the head is a commit of the PR's own after the merge, the full pass). Mutants, each killed: the key
+  without the head, the pending guess kept, a failed measure kept as "no", an own diff not read counted as
+  measured.
+
 ## Agents in panes
 
 - **Agents are launched through the user's own zsh**, so wrapper functions and aliases apply and
