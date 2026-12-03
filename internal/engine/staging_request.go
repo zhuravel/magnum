@@ -492,27 +492,46 @@ func stagingPlanRefusal(envs []StagingPlanEnv, seen []StagingSeen) string {
 // masterCIRunning warns while ci.yml runs at the tip of repo's default
 // branch in its staging mirror (a production deploy may be building, and
 // every staging build on the shared Jenkins slows it); "" otherwise, or
-// when it cannot be read.
+// when it cannot be read: the deploy you ask for only warns.
 func (e *Engine) masterCIRunning(ctx context.Context, repo store.Repo) string {
+	w, _ := e.masterCI(ctx, repo)
+	return w
+}
+
+// masterCI is masterCIRunning's warning, or the error that kept it from
+// reading the default branch's checks: its tip in the mirror, the GitHub
+// client, or the checks themselves. A repository without a mirror or a
+// watch has nothing to read: "" and no error. magnum's own deploy waits on
+// the error as on the warning (stagingAutoWaitCI).
+func (e *Engine) masterCI(ctx context.Context, repo store.Repo) (string, error) {
 	full := repo.FullName()
 	dir, ok := staging.MirrorDir(e.cfg.Staging.MirrorDir)(full)
 	w := e.cfg.WatchFor(full)
 	if !ok || w == nil {
-		return ""
+		return "", nil
 	}
 	branch := cmp.Or(repo.DefaultBranch, "master")
 	tip, err := e.d.Git.RevParse(ctx, dir, "refs/heads/"+branch)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("the tip of %s in the mirror: %w", branch, err)
+	case !fullSHA.MatchString(tip):
+		return "", fmt.Errorf("the tip of %s in the mirror is no sha", branch)
+	}
 	gh := e.gh(cmp.Or(w.PollIdentity, w.Identity))
-	if err != nil || !fullSHA.MatchString(tip) || gh == nil {
-		return ""
+	if gh == nil {
+		return "", errors.New("no GitHub client of the watch")
 	}
 	checks, err := gh.CommitChecks(ctx, repo.Owner, repo.Name, tip)
-	if err != nil || !slices.ContainsFunc(checks, func(c github.Check) bool {
+	if err != nil {
+		return "", fmt.Errorf("the checks of %s at %s: %w", branch, textx.ShortSHA(tip), err)
+	}
+	if !slices.ContainsFunc(checks, func(c github.Check) bool {
 		return c.State == github.CheckPending && c.WorkflowFile == staging.Workflow
 	}) {
-		return ""
+		return "", nil
 	}
-	return branch + "'s CI is running at " + textx.ShortSHA(tip) + ": a production deploy may be building, and every staging build slows it"
+	return branch + "'s CI is running at " + textx.ShortSHA(tip) + ": a production deploy may be building, and every staging build slows it", nil
 }
 
 // requestStagingCancel stops effect p.Effect.

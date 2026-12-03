@@ -277,11 +277,19 @@ func deployDirs(root string) []string {
 }
 
 // readJournals reads every journal in root, oldest first (Started, then
-// id); a file it cannot read is passed over.
+// id); a file it cannot read is passed over, and so is a directory it
+// cannot list (listJournals tells that apart).
 func readJournals(root *os.Root) []*journal {
+	out, _ := listJournals(root)
+	return out
+}
+
+// listJournals is readJournals, with the error of a directory it cannot
+// list.
+func listJournals(root *os.Root) ([]*journal, error) {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []*journal
 	for _, e := range entries {
@@ -299,7 +307,7 @@ func readJournals(root *os.Root) []*journal {
 		}
 		return strings.Compare(string(a.ID), string(b.ID))
 	})
-	return out
+	return out, nil
 }
 
 // flockIn opens name in root and takes its flock; wait false tries once

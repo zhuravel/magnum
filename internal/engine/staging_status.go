@@ -47,7 +47,7 @@ type Staging interface {
 	Plan(ctx context.Context, pr staging.PR, envs []staging.Env) (staging.DeployPlan, error)
 	Deploy(ctx context.Context, plan staging.DeployPlan, by string) ([]staging.EffectID, error)
 	Step(ctx context.Context) error
-	Effects(repo string) []staging.Effect
+	Effects(repo string) ([]staging.Effect, error)
 	Cancel(ctx context.Context, id staging.EffectID) error
 	// The stale resolutions' (staging_cleanup.go): their records kept and
 	// checked, their cleanups started, after each Step; and the operator's
@@ -349,7 +349,7 @@ func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs 
 		}
 		ss := s.Status(staging.PR{Repo: repo, Number: pr.Number, Head: pr.HeadSHA, Base: deref(pr.BaseRef)}, envs)
 		rec := stagingRecordOf(pr.HeadSHA, ss)
-		auto.mark(ctx, pr, ss, &rec)
+		auto.mark(ctx, pr, ss, &rec, records[k])
 		b, err := json.Marshal(rec)
 		if err != nil {
 			continue

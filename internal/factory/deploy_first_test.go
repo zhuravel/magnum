@@ -974,3 +974,76 @@ func TestYourPRReadsDeployingWhileMagnumDeploysItsHead(t *testing.T) {
 		t.Errorf("the row: %+v, want needs you with E first and %q", row, words)
 	}
 }
+
+// A mixed record on the screen: your PR, or a task's, that magnum deploys
+// to one env while it leaves another to you (DeployingHead and AutoLeft
+// both) needs you at once, E first, with the left env's words: the deploy
+// that runs on the other env does not hide them.
+func TestAPRMagnumDeploysAndLeavesToYouNeedsYouWithE(t *testing.T) {
+	const left = "magnum leaves it to you, bart: its merge changes a migration that ran there: " + theMigration + " (it never runs again)"
+	words := staging.DeployBeforeMergeWords([]string{theMigration}) + " · " + left
+	needsE := func(t *testing.T, row tui.FactoryRow) {
+		t.Helper()
+		if row.Group != tui.GroupNeedsYou || !row.DeployFirst || row.Move != "E deploys to a staging" || len(row.WaitsOn) == 0 ||
+			!strings.HasPrefix(row.WaitsOn[0].What, words) {
+			t.Errorf("the row: %+v, want needs you with E first and %q", row, words)
+		}
+	}
+	t.Run("your PR", func(t *testing.T) {
+		r := stagedRig(t)
+		r.own(91, 4601, func(v *PRState) {
+			approvedIdle(v)
+			v.Files, v.DeployingHead, v.AutoLeft = []string{theMigration}, true, left
+			v.Stagings = []engine.StagingEnv{{Env: "void", State: "outdated", Auto: engine.StagingAutoDeploys},
+				{Env: "bart", State: "outdated", Auto: engine.StagingAutoLeft}, {Env: "bastion", State: "none"}}
+		})
+		needsE(t, rowOf(t, r.data(time.Time{}), "#4601"))
+	})
+	t.Run("a task", func(t *testing.T) {
+		r := stagedRig(t)
+		task := r.publishedTask("PR-12324", 4534)
+		r.changes(task.ID, theMigration)
+		r.stagingFile(task.ID, 4534, "none", "none", "none")
+		r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead, v.AutoLeft = true, left })
+		needsE(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
+	})
+}
+
+// PRStates and OwnPRs read a mixed record (magnum deploys the head to void
+// and leaves bart to you) as both: deploying its head, and why bart is
+// left. An env left to you where a deploy of the head already runs (yours:
+// E) is on its way, not left, when the screen reads the deploy records; the
+// tick, which reads none, still names it.
+func TestPRStatesReadAMixedRecordAsDeployingAndLeft(t *testing.T) {
+	l, st := magnumLayout(t)
+	head := strings.Repeat("ab", 20)
+	cfg := selfConfig()
+	cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", Base: "master", Staging: theStagings}}
+	mixed := magnumPR(t, st, 10, head, nil)
+	running := magnumPR(t, st, 11, head, nil)
+	const why = "its merge adds 1 migration: " + theMigration
+	setKV(t, st, store.KVDaemonLastTick, store.FormatTime(time.Now()))
+	setKV(t, st, engine.KVPRStaging(mixed.ID), engine.StagingRecord{Head: head, Envs: []engine.StagingEnv{
+		{Env: "void", State: "outdated", Auto: engine.StagingAutoDeploys}, {Env: "bart", State: "none", Auto: engine.StagingAutoLeft, AutoWhy: why}}})
+	setKV(t, st, engine.KVPRStaging(running.ID), engine.StagingRecord{Head: head, Envs: []engine.StagingEnv{
+		{Env: "void", State: "none", Auto: engine.StagingAutoLeft, AutoWhy: why}, {Env: "bart", State: "none"}}})
+	setKV(t, st, engine.KVStagingDeploy("void-11-a"), engine.StagingDeployRecord{Effect: "void-11-a", Repo: "example/shop", Number: 11, Head: head,
+		Env: "void", Step: "merge", Phase: "begin", State: "running", Seq: 2, At: time.Now()})
+	refs := []PRRef{{Repo: "example/shop", Number: 10}, {Repo: "example/shop", Number: 11}}
+	for name, ctx := range map[string]context.Context{"the screen": withDeployRecords(t.Context()), "the tick": t.Context()} {
+		got, err := NewMagnum(l, cfg).PRStates(ctx, refs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := got[refs[0]]; !v.DeployingHead || v.AutoLeft != "magnum leaves it to you, bart: "+why {
+			t.Errorf("%s #10: deploying %v, left %q; want deploying and bart left", name, v.DeployingHead, v.AutoLeft)
+		}
+		wantLeft, wantDeploying := "", true
+		if name == "the tick" {
+			wantLeft, wantDeploying = "magnum leaves it to you, void: "+why, false
+		}
+		if v := got[refs[1]]; v.DeployingHead != wantDeploying || v.AutoLeft != wantLeft {
+			t.Errorf("%s #11: deploying %v, left %q; want %v, %q", name, v.DeployingHead, v.AutoLeft, wantDeploying, wantLeft)
+		}
+	}
+}

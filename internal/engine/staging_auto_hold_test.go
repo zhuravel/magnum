@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/staging"
-	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
@@ -19,17 +18,7 @@ import (
 // already live keeps its mark. Once the hold lifts, the next tick deploys.
 func TestADrainOrAPauseHoldsMagnumsOwnDeploys(t *testing.T) {
 	storetest.Parallel(t)
-	for _, c := range []struct {
-		name       string
-		hold, lift func(h *harness)
-	}{
-		{"a restart's drain", func(h *harness) { h.e.setKV(h.ctx, KVDaemonDraining, store.FormatTime(h.clock.Now())) },
-			func(h *harness) { h.e.delKV(h.ctx, KVDaemonDraining) }},
-		{"a reboot's drain", func(h *harness) { h.rebootDrain(77, DrainUntilBoot) },
-			func(h *harness) { h.e.delKV(h.ctx, KVDaemonRebootDrain) }},
-		{"magnum pause", func(h *harness) { h.e.setKV(h.ctx, store.KVDaemonPaused, "1") },
-			func(h *harness) { h.e.delKV(h.ctx, store.KVDaemonPaused) }},
-	} {
+	for _, c := range stagingAutoHolds {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeStaging{status: map[int][]staging.EnvStatus{
 				2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone),

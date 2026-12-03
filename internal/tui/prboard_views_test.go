@@ -104,6 +104,8 @@ func TestReadyViewRules(t *testing.T) {
 		{"a staging deploy comes before the merge", func(r *PRBoardRow) {
 			r.DeployFirst = "deploy to a staging before the merge (it changes db/migrate/20261109_a.rb)"
 		}, false},
+		// magnum's own deploy of the head plans or runs: no env holds it yet
+		{"a staging deploy of the head is on its way", func(r *PRBoardRow) { r.Deploying = true }, false},
 		// Without required checks CI is shown, never decides.
 		{"CI passed", func(r *PRBoardRow) { r.CI = &CIInfo{State: "passed", Total: 3, Passed: 3} }, true},
 		{"no checks", func(r *PRBoardRow) { r.CI = &CIInfo{State: "none"} }, true},
@@ -127,7 +129,7 @@ func TestReadyViewRules(t *testing.T) {
 	// The help says what ready means.
 	m, _, _ := newBoard(t, 240, 80, PRBoardOptions{})
 	m, _ = send(t, m, keyMsg("?"))
-	mustContain(t, viewOf(m), "ready: approved on the head, no changes requested, magnum not blocking, required checks passed, not a draft, no staging deploy first")
+	mustContain(t, viewOf(m), "ready: approved on the head, no changes requested, magnum not blocking, required checks passed, not a draft, no staging deploy first or on its way")
 }
 
 func TestParsePRView(t *testing.T) {

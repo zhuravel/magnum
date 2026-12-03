@@ -68,7 +68,7 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"actions. Elsewhere, or with --json, it prints the rows once; the JSON has snake_case keys, times in RFC 3339 "+
 			"(left out while unset) and durations in seconds.\n\n"+
 			"--view picks the rows: all, magnum (what magnum reviewed or is reviewing, or your review is requested on), mine (assigned to you or your "+
-			"review requested) or ready (approved, no changes requested, not a draft, no staging deploy first); on the live board it is the "+
+			"review requested) or ready (approved, no changes requested, not a draft, no staging deploy first or on its way); on the live board it is the "+
 			"view the board opens in. "+
 			"PRs GitHub merged or closed within [board] recent_closed (24h by default; \"0\" turns it off) follow the "+
 			"open ones, newest closed first, dimmed; \"merged · unreviewed\" (closed,merged,unreviewed in the printed "+
@@ -516,14 +516,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 				}
 			}
 			row.ProjectNote = agents.ProjectSentences(ctx, st, r.PRID, r.HeadSHA)
-			row.Stagings, row.DeployFirst = boardStagings(ctx, st, cfg, r, stagingTick, inspNow())
-			if row.Stagings != nil {
-				row.StagingDeploys = stagingDeploysOf(deploys, r.Owner+"/"+r.Name, r.Number)
-				row.Deploying = tui.StagingAutoDeploys(row.Stagings) // boardStagings left its line out
-				if deployingHead(row.StagingDeploys, r.HeadSHA) {
-					row.DeployFirst, row.Deploying = "", true // the deploy E would start already runs
-				}
-			}
+			row.Stagings, row.StagingDeploys, row.DeployFirst, row.Deploying = boardStagings(ctx, st, cfg, r, deploys, stagingTick, inspNow())
 			out = append(out, row)
 		}
 		// Every star in one read (star.go), before the board filters and
@@ -684,43 +677,52 @@ func daemonLastTick(ctx context.Context, st *store.Store) time.Time {
 // boardStagings is where the open PR r stands on its repository's staging
 // envs, in the config's order, from the daemon's record (engine.KVPRStaging,
 // engine.StagingShown: unknown while there is none, of an older head, or
-// the daemon's last tick lastTick is stale at now), and staging's words
-// for a deploy before the merge (engine.StagingFirst over the head's file
-// list, pr_files: no read of GitHub or the mirror), with why magnum's own
-// deploy left an env to you at the head after them
-// (engine.StagingAutoLeftWords); "" when none is needed, while magnum
-// deploys the head by itself (engine.StagingAutoDeploying: the review
-// daemon marks it so in the tick that finds the head settled, before its
-// look's verdict leaves the merge to you), or when the PR can never deploy
-// to a staging (engine.StagingNeverDeploys:
-// a fork's, read from its row only when the words would show); nil and ""
-// for a PR that is not open and for a repository without staging envs.
-func boardStagings(ctx context.Context, st *store.Store, cfg *config.Config, r store.BoardRow, lastTick, now time.Time) ([]tui.StagingInfo, string) {
+// the daemon's last tick lastTick is stale at now), its staging deploys
+// among values (stagingDeploysOf), staging's words for a deploy before the
+// merge (engine.StagingFirst over the head's file list, pr_files: no read
+// of GitHub or the mirror), with why magnum's own deploy left an env to you
+// at the head after them (engine.StagingAutoLeftWords), and whether a
+// deploy of the head is on its way (deploying): one of its deploys is live
+// (deployingEnvs), or magnum deploys the head by itself
+// (engine.StagingAutoDeploying: the review daemon marks it so in the tick
+// that finds the head settled, before its look's verdict leaves the merge
+// to you). The words are "" when none is needed, when the PR can never
+// deploy to a staging (engine.StagingNeverDeploys: a fork's, read from its
+// row only when the words would show), and while a deploy of the head is
+// on its way, unless magnum's own deploy left another env to you (an env
+// with no live deploy of the head): that env's E and words show at once,
+// beside the deploy. Nil and "" for a PR that is not open and for a
+// repository without staging envs.
+func boardStagings(ctx context.Context, st *store.Store, cfg *config.Config, r store.BoardRow, values map[string]string,
+	lastTick, now time.Time) (out []tui.StagingInfo, ds []tui.StagingDeploy, first string, deploying bool) {
 	if r.GHState != store.GHOpen {
-		return nil, ""
+		return nil, nil, "", false
 	}
 	envs := engine.StagingEnvs(cfg, r.Owner+"/"+r.Name)
 	if len(envs) == 0 {
-		return nil, ""
+		return nil, nil, "", false
 	}
 	rec, ok := readStagingRecord(ctx, st, r.PRID)
 	shown := engine.StagingShown(rec, ok, envs, r.HeadSHA, lastTick, now)
-	out := stagingInfosOf(shown)
-	if engine.StagingAutoDeploying(shown) { // magnum deploys the head by itself: on its way, as a live deploy of it is
-		return out, ""
+	out, ds = stagingInfosOf(shown), stagingDeploysOf(values, r.Owner+"/"+r.Name, r.Number)
+	live := deployingEnvs(ds, r.HeadSHA)
+	deploying = engine.StagingAutoDeploying(shown) || len(live) > 0
+	left := engine.StagingAutoLeftWords(shown, live...) // why magnum's own deploy left an env to you
+	// on its way, and no env is left to you: E would say it already deploys
+	if deploying && left == "" {
+		return out, ds, "", deploying
 	}
-	first := ""
 	if files, listed, err := st.PRFilesOf(ctx, r.PRID); err == nil { // a registry that cannot say says nothing of it
 		if ms := engine.StagingFirst(files, listed, r.HeadSHA, shown); ms != nil {
 			if pr, err := st.PRByID(ctx, r.PRID); err == nil && !engine.StagingNeverDeploys(pr) {
 				first = staging.DeployBeforeMergeWords(ms)
-				if left := engine.StagingAutoLeftWords(shown); left != "" { // why magnum's own deploy left it to you
+				if left != "" {
 					first += " · " + left
 				}
 			}
 		}
 	}
-	return out, first
+	return out, ds, first, deploying
 }
 
 // stagingInfosOf are shown, a PR's envs as engine.StagingShown shows them,
@@ -770,17 +772,24 @@ func stagingDeploysOf(values map[string]string, repo string, number int) []tui.S
 	return out
 }
 
-// deployingHead reports whether one of ds, a PR's staging deploys
+// deployingEnvs are the envs where one of ds, a PR's staging deploys
 // (stagingDeploysOf), deploys head and still runs: queued behind another
 // effect on its env, or running (the conflict resolver's work included).
-// The deploy before the merge is then on its way and E is refused ("already
-// deploying") until the push lands and a staging read says pushed, so the
-// board leaves the line out meanwhile (boardStagings' words: no needs-you,
-// no --needs-me, no deploy_before_merge). A deploy that needs you is not
-// live, it stopped for the operator, and keeps the line: E resumes it. Both
-// heads are full shas (staging's checkPR, the PR's row).
-func deployingHead(ds []tui.StagingDeploy, head string) bool {
-	return head != "" && slices.ContainsFunc(ds, func(d tui.StagingDeploy) bool { return d.Live && d.Head == head })
+// The deploy before the merge is then on its way there and E is refused
+// there ("already deploying") until the push lands and a staging read says
+// pushed, so the board leaves the line out meanwhile (boardStagings' words:
+// no needs-you, no --needs-me, no deploy_before_merge), unless magnum's own
+// deploy left another env to you. A deploy that needs you is not live, it
+// stopped for the operator, and keeps the line: E resumes it. Both heads
+// are full shas (staging's checkPR, the PR's row).
+func deployingEnvs(ds []tui.StagingDeploy, head string) []string {
+	var out []string
+	for _, d := range ds {
+		if head != "" && d.Live && d.Head == head && !slices.Contains(out, d.Env) {
+			out = append(out, d.Env)
+		}
+	}
+	return out
 }
 
 // readStagingRecord is the PR's staging record (engine.KVPRStaging); false
@@ -1387,7 +1396,7 @@ func completeViews(string) []cobra.Completion {
 		tui.ViewAll:    "every PR",
 		tui.ViewMagnum: "what magnum reviewed or is reviewing, or your review is requested on",
 		tui.ViewMine:   "assigned to you or your review requested",
-		tui.ViewReady:  "approved, no changes requested, not a draft, no staging deploy first",
+		tui.ViewReady:  "approved, no changes requested, not a draft, no staging deploy first or on its way",
 	}
 	var out []cobra.Completion
 	for _, v := range tui.PRViews() {

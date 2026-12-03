@@ -532,7 +532,7 @@ func TestAHeadAlreadyOnTheBranchIsAlreadyThere(t *testing.T) {
 		if (errs[0] == nil) == (errs[1] == nil) {
 			t.Errorf("two Deploys at once: %v, %v; want exactly one refused", errs[0], errs[1])
 		}
-		if es := a.Effects("acme/app"); len(es) != 1 {
+		if es, err := a.Effects("acme/app"); err != nil || len(es) != 1 {
 			t.Errorf("effects: %d, want 1", len(es))
 		}
 	})
@@ -584,7 +584,7 @@ func TestADeployStartsAllOrNoneAndAResumeStartsFresh(t *testing.T) {
 		if ids, err := c.Deploy(context.Background(), p, ByCLI); err == nil {
 			t.Fatalf("Deploy: %v, want the write's error", ids)
 		}
-		if es := c.Effects("acme/app"); len(es) != 0 {
+		if es, err := c.Effects("acme/app"); err != nil || len(es) != 0 {
 			t.Errorf("effects after a Deploy that failed: %+v, want none", es)
 		}
 	})

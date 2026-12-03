@@ -616,7 +616,7 @@ func TestTheAllowlistRefusesProductionTheDefaultBranchAndAnUnconfiguredEnv(t *te
 	if ids, err := c.Deploy(context.Background(), forged, ByCLI); err == nil || len(ids) != 0 {
 		t.Errorf("Deploy with production: %v %v, want refused, nothing started", ids, err)
 	}
-	if es := c.Effects("acme/app"); len(es) != 0 {
+	if es, err := c.Effects("acme/app"); err != nil || len(es) != 0 {
 		t.Errorf("effects after a refused Deploy: %+v", es)
 	}
 
@@ -637,12 +637,36 @@ func TestTheAllowlistRefusesProductionTheDefaultBranchAndAnUnconfiguredEnv(t *te
 	c2 := w.client()
 	defer c2.Close()
 	c.Close()
-	c2.Effects("acme/app")
+	_, _ = c2.Effects("acme/app")
 	e := w.drive(c2, id, ended)
 	if e.State != EffectFailed || e.Step != StepPush || !strings.Contains(e.Why, "refused") {
 		t.Errorf("an env no longer configured at the push: %+v, want failed at push, refused", e)
 	}
 	w.noPushSince(0, w.tip)
+}
+
+// Effects tells "no effect" from "not read": a mirror that never deployed
+// (no deploys directory) lists none with no error, and so does a
+// repository without a mirror; a deploys directory that cannot be opened
+// is an error, so the review daemon's own deploys decide nothing on it
+// rather than take it for an env where nothing runs.
+func TestEffectsTellsNoneFromNotRead(t *testing.T) {
+	t.Parallel()
+	w := newDeployWorld(t)
+	c := w.client()
+	defer c.Close()
+	if es, err := c.Effects("acme/app"); err != nil || len(es) != 0 {
+		t.Fatalf("a mirror that never deployed: %+v, %v; want none, no error", es, err)
+	}
+	if es, err := c.Effects("acme/other"); err != nil || len(es) != 0 {
+		t.Fatalf("a repository without a mirror: %+v, %v; want none, no error", es, err)
+	}
+	if err := os.WriteFile(deploysDir(w.mirror), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if es, err := c.Effects("acme/app"); err == nil || len(es) != 0 {
+		t.Fatalf("a deploys directory that cannot be opened: %+v, %v; want an error", es, err)
+	}
 }
 
 // Deploy refuses, starting nothing: a by that is none of cli, liaison,
@@ -671,7 +695,7 @@ func TestDeployRefusesWithoutStartingAnything(t *testing.T) {
 	if ids, err := c.Deploy(context.Background(), p, ByFactory); err == nil || !strings.Contains(err.Error(), "already deploying") {
 		t.Errorf("a second Deploy of the same PR and head: %v %v, want refused", ids, err)
 	}
-	if es := c.Effects("acme/app"); len(es) != 1 || es[0].ID != id {
+	if es, err := c.Effects("acme/app"); err != nil || len(es) != 1 || es[0].ID != id {
 		t.Errorf("effects: %+v, want only %s", es, id)
 	}
 }
@@ -785,7 +809,7 @@ func TestAKilledDeployResumesFromTheJournalAndNeverPushesTwice(t *testing.T) {
 			kill(first)
 			second := w.client()
 			defer second.Close()
-			second.Effects("acme/app") // the daemon names the repository
+			_, _ = second.Effects("acme/app") // the daemon names the repository
 			e := w.drive(second, id, func(e Effect) bool {
 				answer(e)
 				return ended(e)

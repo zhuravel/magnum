@@ -42,7 +42,8 @@ type fakeStaging struct {
 	// (or its ctx, then stepLinger more, as a push in flight finishes)
 	// when set and panics with stepPanics; closedStepping says Close ran
 	// while a Step still ran. Effects answers effects by repository.
-	// Cancel records its ids and fails with cancelErr.
+	// Cancel records its ids and fails with cancelErr. effectsErr fails
+	// Effects (journals that cannot be read).
 	plan           func(pr staging.PR, envs []staging.Env) (staging.DeployPlan, error)
 	planGate       chan struct{}
 	plans          []fakePlan
@@ -55,6 +56,7 @@ type fakeStaging struct {
 	stepPanics     bool
 	closedStepping bool
 	effects        map[string][]staging.Effect
+	effectsErr     error
 	cancels        []staging.EffectID
 	cancelErr      error
 	// Tend records the repositories of each call and fails with tendErr;
@@ -176,10 +178,13 @@ func (f *fakeStaging) Step(ctx context.Context) error {
 	return nil
 }
 
-func (f *fakeStaging) Effects(repo string) []staging.Effect {
+func (f *fakeStaging) Effects(repo string) ([]staging.Effect, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Clone(f.effects[repo])
+	if f.effectsErr != nil {
+		return nil, f.effectsErr
+	}
+	return slices.Clone(f.effects[repo]), nil
 }
 
 // planCount is how many Plans f was asked.

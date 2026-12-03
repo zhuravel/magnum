@@ -10895,10 +10895,12 @@ func StagingAutoDeploying(shown []StagingEnv) bool
     another head, or a daemon that stopped ticking): the screens read the PR as
     deploying, never as a deploy you owe.
 
-func StagingAutoLeftWords(shown []StagingEnv) string
+func StagingAutoLeftWords(shown []StagingEnv, live ...string) string
     StagingAutoLeftWords say which of shown's envs magnum left to you at the
-    head and why, for the line that asks the deploy of you: "magnum leaves void
-    to you: its merge adds db/migrate/a.rb"; "" for none.
+    head and why, for the line that asks the deploy of you: "magnum leaves it
+    to you, void: its merge adds 1 migration: db/migrate/a.rb"; "" for none.
+    An env of live, where a deploy of the head is queued or running (yours,
+    say), is not named: E would only say it already deploys there.
 
 func StagingEditWords(edits []string) string
     StagingEditWords say that a merge changes migrations it does not add
@@ -13319,7 +13321,7 @@ type Staging interface {
 	Plan(ctx context.Context, pr staging.PR, envs []staging.Env) (staging.DeployPlan, error)
 	Deploy(ctx context.Context, plan staging.DeployPlan, by string) ([]staging.EffectID, error)
 	Step(ctx context.Context) error
-	Effects(repo string) []staging.Effect
+	Effects(repo string) ([]staging.Effect, error)
 	Cancel(ctx context.Context, id staging.EffectID) error
 	// The stale resolutions' (staging_cleanup.go): their records kept and
 	// checked, their cleanups started, after each Step; and the operator's
@@ -17631,8 +17633,11 @@ type PRState struct {
 	// the merge is on its way, and E is refused until the push lands. The
 	// live records are read only for the screen (ScreenData asks,
 	// deployRecords), never for the tick. AutoLeft says why magnum's own
-	// deploy left an env to you at the head (engine.StagingAutoLeftWords),
-	// for the deploy-first words; "" for none. Stagings,
+	// deploy left an env to you at the head (engine.StagingAutoLeftWords;
+	// an env with a live deploy of the head is not left), for the
+	// deploy-first words; "" for none. A PR whose head deploys on one env
+	// and is left to you on another reads both: its deploy-first line and E
+	// show at once (deployWait). Stagings,
 	// for your own PRs alone (OwnPRs: a task's are the factory daemon's
 	// own), where the PR stands on each env as the review daemon last told
 	// it (its record, engine.KVPRStaging, as engine.StagingShown shows it:
@@ -38201,9 +38206,13 @@ func (c *Client) Deploy(ctx context.Context, plan DeployPlan, by string) ([]Effe
     other effect holds or waits for it; it returns at once, after the claim:
     Step does the rest.
 
-func (c *Client) Effects(repo string) []Effect
-    Effects lists repo's effects, the newest first, from their journals:
-    those of every process that deploys from the same mirror_dir.
+func (c *Client) Effects(repo string) ([]Effect, error)
+    Effects lists repo's effects, the newest first, from their journals: those
+    of every process that deploys from the same mirror_dir. None, with no error,
+    for a repository without a mirror or whose mirror has no deploys directory
+    yet (nothing was ever deployed from it); an error when that directory is
+    there but cannot be opened or listed, so a caller can tell "no effect" from
+    "not read". A journal it cannot read is passed over.
 
 func (c *Client) EnvReads(repo string, envs []Env) []EnvRead
     EnvReads is each of envs, in their order, as the last Refresh of repo read
@@ -42500,11 +42509,6 @@ func RunWatch(ctx context.Context, fetch WatchFetch, opts WatchOptions) error
 func StageDuration(d time.Duration) string
     StageDuration renders a stage's length: "12s", "18m04s", "1h02m".
 
-func StagingAutoDeploys(ss []StagingInfo) bool
-    StagingAutoDeploys reports whether magnum's own deploy deploys the head
-    on one of ss (StagingInfo.Auto "deploys"): the PR is deploying, a wait on
-    others (PRBoardRow.Deploying).
-
 func StagingAutoWords(s StagingInfo) string
     StagingAutoWords say what magnum's own deploy does with the head on s's env
     (StagingInfo.Auto), for the card and `magnum staging`: "magnum deploys the
@@ -44151,16 +44155,20 @@ type PRBoardRow struct {
 	// (staging.DeployBeforeMergeWords of engine.StagingFirst over the
 	// head's file list); "" otherwise, for a PR that can never deploy to a
 	// staging (engine.StagingNeverDeploys: a fork's), and while a deploy of
-	// the head in StagingDeploys is live (queued or running: E would say it
-	// is already deploying; one that needs you keeps the line). The card says
-	// it: in yellow where the deploy is your next step (DeployNeedsYou),
+	// the head is on its way (Deploying: E would say it is already
+	// deploying; one that needs you keeps the line), unless magnum's own
+	// deploy left another env to you: the line then says why
+	// (engine.StagingAutoLeftWords), and E stays the move there. The card
+	// says it: in yellow where the deploy is your next step (DeployNeedsYou),
 	// else dimmed; the ready view leaves the PR out.
 	DeployFirst string
 	// Deploying says a deploy of the head is on its way: one in
-	// StagingDeploys is live, or magnum deploys the head by itself
-	// (StagingAutoDeploys, which marks the PR in the same tick that finds
-	// it settled, before it plans). An idle verdict then reads
-	// "deploying", a wait on others, and DeployFirst is "".
+	// StagingDeploys is live, or magnum deploys the head by itself (an env
+	// of Stagings reads Auto "deploys", which the review daemon marks in
+	// the same tick that finds the head settled, before it plans). An idle
+	// verdict then reads "deploying", a wait on others, unless DeployFirst
+	// still asks E for an env magnum left to you; the ready view leaves
+	// the PR out.
 	Deploying bool
 }
     PRBoardRow is one pull request on the PR board. Ref is what actions receive;
@@ -44276,7 +44284,7 @@ const (
 	ViewAll    PRView = "all"    // every row
 	ViewMagnum PRView = "magnum" // rows magnum reviewed or is reviewing (state not baseline or ineligible), or whose review is requested from a self login
 	ViewMine   PRView = "mine"   // assigned to one of the self logins, or their review is requested
-	ViewReady  PRView = "ready"  // open, not a draft, approved on the head, nothing blocking, required checks passed, no staging deploy first
+	ViewReady  PRView = "ready"  // open, not a draft, approved on the head, nothing blocking, required checks passed, no staging deploy first or on its way
 )
     The board's views, in the order v cycles through them.
 

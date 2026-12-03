@@ -276,7 +276,7 @@ func (e *Engine) tendStagingDeploys(ctx context.Context, s Staging) {
 		repo := strings.ToLower(r.Repo)
 		effs, read := journals[repo]
 		if !read {
-			effs = s.Effects(r.Repo)
+			effs, _ = s.Effects(r.Repo) // a read that fails lists none
 			journals[repo] = effs
 		}
 		switch i := slices.IndexFunc(effs, func(f staging.Effect) bool { return string(f.ID) == r.Effect }); {
@@ -300,7 +300,7 @@ func (e *Engine) recordUnseenDeploys(ctx context.Context, s Staging, values map[
 	for _, repo := range StagingRepos(e.cfg) {
 		effs, read := journals[strings.ToLower(repo)]
 		if !read {
-			effs = s.Effects(repo)
+			effs, _ = s.Effects(repo) // a read that fails lists none
 		}
 		for _, f := range effs {
 			k := KVStagingDeploy(string(f.ID))

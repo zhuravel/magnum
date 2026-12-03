@@ -320,7 +320,8 @@ func (w *staleWorld) recordOf(merge string) *resolution {
 // cleanups are the cleanup effects of c, the newest first.
 func (w *staleWorld) cleanups(c *Client) []Effect {
 	var out []Effect
-	for _, e := range c.Effects("acme/app") {
+	es, _ := c.Effects("acme/app")
+	for _, e := range es {
 		if e.Kind == KindCleanup {
 			out = append(out, e)
 		}

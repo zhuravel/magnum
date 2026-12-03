@@ -20,7 +20,7 @@ const (
 	ViewAll    PRView = "all"    // every row
 	ViewMagnum PRView = "magnum" // rows magnum reviewed or is reviewing (state not baseline or ineligible), or whose review is requested from a self login
 	ViewMine   PRView = "mine"   // assigned to one of the self logins, or their review is requested
-	ViewReady  PRView = "ready"  // open, not a draft, approved on the head, nothing blocking, required checks passed, no staging deploy first
+	ViewReady  PRView = "ready"  // open, not a draft, approved on the head, nothing blocking, required checks passed, no staging deploy first or on its way
 )
 
 var prViewOrder = []PRView{ViewAll, ViewMagnum, ViewMine, ViewReady}
@@ -80,9 +80,11 @@ func (v PRView) has(r PRBoardRow, self map[string]bool) bool {
 // never ran. Without required checks CI does not decide: optional checks
 // are often noisy (advisory audits, statuses stuck pending). A PR whose
 // migration must go to a staging before its merge (DeployFirst) is not
-// ready, whoever merges it.
+// ready, whoever merges it, nor is one whose deploy of the head is on its
+// way (Deploying: its plan waits for its env's turn, or its deploy runs),
+// which no env holds yet.
 func readyToMerge(r PRBoardRow) bool {
-	if r.Draft || !isOpen(r) || r.DeployFirst != "" {
+	if r.Draft || !isOpen(r) || r.DeployFirst != "" || r.Deploying {
 		return false
 	}
 	approved := false

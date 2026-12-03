@@ -50,9 +50,9 @@ func lazyPool(h *harness) {
 // in this order and that a failure of one is a reason to give up, naming
 // the command and its exit status; that each can take several minutes, so
 // the agent runs it with the longest time limit its shell allows, and that
-// one a time limit cut has not finished (run again with a longer limit,
-// never worked around: an agent's shell tool may cut a command after two
-// minutes); it still forbids migrating, and its template has no Rails word.
+// one a time limit cut has not finished (run again with a longer limit, or
+// in the background until it finishes, never worked around: an agent's
+// shell tool may cut a command after two minutes); it still forbids migrating, and its template has no Rails word.
 func TestTheResolversPromptLoadsTheMergesSchemaWithPrepareElseResetDB(t *testing.T) {
 	storetest.Parallel(t)
 	shell := func(c string) string { return " zsh -lc '" + c + "'" }
@@ -121,7 +121,8 @@ func TestTheResolversPromptLoadsTheMergesSchemaWithPrepareElseResetDB(t *testing
 			case !strings.Contains(p, "give up") || !strings.Contains(p, "which command failed and its exit status"):
 				t.Errorf("the prompt does not make a failed load command a give-up that names it and its exit status:\n%s", p)
 			case !strings.Contains(p, "can take several minutes") || !strings.Contains(p, "the longest time limit your shell allows") ||
-				!strings.Contains(p, "has not finished") || !strings.Contains(p, "run it again with a longer limit"):
+				!strings.Contains(p, "has not finished") || !strings.Contains(p, "run it again with a longer limit") ||
+				!strings.Contains(p, "or run it in the background and wait for it to finish"):
 				t.Errorf("the prompt does not say that a load command takes minutes and that one a time limit cut has not finished:\n%s", p)
 			}
 			tmpl, err := f.h.cfg.ResolvePrompt(StagingResolvePrompt)
@@ -449,6 +450,59 @@ func TestAFixJobReloadsTheDatabasesThatAResolveLeftUnknown(t *testing.T) {
 			t.Errorf("the slot's databases were loaded %d times, want once, at the claim", len(ensures))
 		}
 	})
+}
+
+// A fix job that merges the PR's parent first, in a slot whose databases a
+// resolve left unknown and dirty: the merge changes no schema file, so the
+// parent merge loads nothing (parentSchema), and the job has not loaded the
+// slot yet. The reload before the fixer (fix.schema) still runs, once,
+// after the merge is told and before the fixer starts, and the fix.start
+// event says what it did.
+func TestAFixJobWhoseParentMergeChangesNoSchemaStillReloadsAResolvesSlot(t *testing.T) {
+	storetest.Parallel(t)
+	const loaded = "loaded the schema of c3c3c3c (the schema its databases carry is unknown)"
+	h, mg := mergeHarness(t, withFixerApp, lazyPool)
+	fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+	mg.behind = true // mg.schema is empty: the merge changes no schema path
+	// unknown and dirty, as a resolve's forgetSchema leaves it
+	if err := h.sl.setSchema(h.ctx, h.slot("review1").ID, "", fixHead); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.UpdateSlotFields(h.ctx, h.slot("review1").ID, func(u *store.SlotUpdate) { u.Set("dirty_schema", true) }); err != nil {
+		t.Fatal(err)
+	}
+	var afterTheMerge atomic.Bool
+	h.sl.mu.Lock()
+	h.sl.ensureNote = loaded
+	h.sl.onEnsure = func(context.Context) error {
+		_, told := h.fixEvent("fix.parent_merged")
+		afterTheMerge.Store(told)
+		return nil
+	}
+	h.sl.mu.Unlock()
+	var reloadedFirst atomic.Bool
+	fixer(h, mg.fixGit, fixPushed, func(run store.Run) string {
+		reloadedFirst.Store(slices.Contains(h.sl.all(), "ensure_schema:review1"))
+		return fixReport(run.ID, "b2b2b2b Fix the total (review comment 4100000001)", fixOneFixed, "none")
+	})
+	id := h.fix(FixPayload{})
+	h.handle()
+	h.wantDone(id)
+	if n := h.ag.count("submit:claude-fix:"); n != 1 {
+		t.Fatalf("fixer prompts = %d, want 1: %v", n, h.ag.all())
+	}
+	if ev, ok := h.fixEvent("fix.parent_merged"); !ok || strings.Contains(ev.Message, "schema") {
+		t.Errorf("fix.parent_merged = %q, %v; want the merge told, saying nothing of the schema", ev.Message, ok)
+	}
+	if ensures := slices.DeleteFunc(h.sl.all(), func(c string) bool { return c != "ensure_schema:review1" }); len(ensures) != 1 {
+		t.Fatalf("the slot's databases were loaded %d times, want once, before the fixer", len(ensures))
+	}
+	if !afterTheMerge.Load() || !reloadedFirst.Load() {
+		t.Errorf("the reload ran after the parent merge %v, before the fixer %v; want both (fix.schema)", afterTheMerge.Load(), reloadedFirst.Load())
+	}
+	if ev, ok := h.fixEvent("fix.start"); !ok || !strings.Contains(ev.Message, "; "+loaded+"; on magnum's merge of master") {
+		t.Errorf("fix.start = %q, %v; want it to say %q before the merge", ev.Message, ok, loaded)
+	}
 }
 
 // `magnum abort` cancels a fix job's context, and so does the daemon's

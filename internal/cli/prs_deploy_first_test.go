@@ -317,3 +317,59 @@ func TestTheBoardReadsMagnumsOwnDeployAsDeploying(t *testing.T) {
 		t.Errorf("--needs-me lists %v, want #6 alone", needs)
 	}
 }
+
+// A mixed record: your PR that magnum deploys to one env (void) and leaves
+// to you on another (bart) shows bart's E and words at once, beside
+// "deploying" for void: the deploy-before-merge line with why, needs you,
+// in --needs-me, deploying all the same. A left env where a deploy of the
+// head already runs (yours: E) is on its way, not left, and gives no line.
+func TestTheBoardShowsTheLeftEnvsEBesideMagnumsOwnDeploy(t *testing.T) {
+	h := newActHarness(t)
+	stagingConfig(h.d.Cfg)
+	mixed := h.seedPR("talkable/talkable", 7, store.PRReviewed)
+	running := h.seedPR("talkable/talkable", 8, store.PRReviewed)
+	const migration = "db/migrate/20261109_add_index.rb"
+	now := time.Now()
+	if err := h.st.SetKV(h.ctx, store.KVDaemonLastTick, store.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	for _, pr := range []store.PR{mixed, running} {
+		h.setFiles(pr, "zhuravel", &store.ReviewGate{Decision: "APPROVED"}, false, "app/models/metric.rb", migration)
+		h.setOpenVerdict(pr, engine.OpenVerdict{Verdict: engine.OpenIdle, Why: "nothing open at abc1234 · approved, merge is yours", Head: pr.HeadSHA, At: now})
+	}
+	const why = "its merge changes a migration that ran there: " + migration + " (it never runs again)"
+	h.setStagingRecord(mixed.ID, engine.StagingRecord{Head: mixed.HeadSHA, Envs: []engine.StagingEnv{
+		{Env: "void", State: "outdated", InTip: "0ld0000def5678", Behind: 1, Auto: engine.StagingAutoDeploys},
+		{Env: "bart", State: "outdated", InTip: "0ld0000aaaa111", Behind: 2, Auto: engine.StagingAutoLeft, AutoWhy: why}}})
+	h.setStagingRecord(running.ID, engine.StagingRecord{Head: running.HeadSHA, Envs: []engine.StagingEnv{
+		{Env: "void", State: "outdated", InTip: "0ld0000def5678", Behind: 1, Auto: engine.StagingAutoLeft, AutoWhy: why}, {Env: "bart", State: "none"}}})
+	h.setDeployRecord(engine.StagingDeployRecord{Effect: "void-8-20261109t090000-abcd", Repo: "talkable/talkable", Number: 8, Head: running.HeadSHA,
+		Env: "void", Step: "push", Phase: "begin", State: "running", Seq: 2, At: now.Add(-time.Minute).UTC().Truncate(time.Second)})
+	rows := func(o prsOptions) map[int]tui.PRBoardRow {
+		t.Helper()
+		out, err := o.source(prsSource(h.st, h.d.Cfg, store.BoardFilter{}, []string{"zhuravel"}, h.d.Layout))(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		by := map[int]tui.PRBoardRow{}
+		for _, r := range out {
+			by[r.Number] = r
+		}
+		return by
+	}
+	got := rows(prsOptions{})
+	words := "deploy to a staging before the merge (it changes " + migration + ") · magnum leaves it to you, bart: " + why
+	if r := got[7]; r.DeployFirst != words || !r.DeployNeedsYou() || !r.Deploying {
+		t.Errorf("#7 void deploys, bart left: deploy first %q, needs you %v, deploying %v; want %q, needs you, deploying",
+			r.DeployFirst, r.DeployNeedsYou(), r.Deploying, words)
+	}
+	if js := prsJSONOf(got[7]); js.DeployBeforeMerge != words || js.Open == nil || !js.Open.Deploy || !js.Deploying {
+		t.Errorf("#7 --json: deploy_before_merge %q, open %+v, deploying %v", js.DeployBeforeMerge, js.Open, js.Deploying)
+	}
+	if r := got[8]; r.DeployFirst != "" || r.DeployNeedsYou() || !r.Deploying {
+		t.Errorf("#8 left env deploying: deploy first %q, needs you %v, deploying %v; want deploying alone", r.DeployFirst, r.DeployNeedsYou(), r.Deploying)
+	}
+	if needs := slices.Sorted(maps.Keys(rows(prsOptions{NeedsMe: true}))); !slices.Equal(needs, []int{7}) {
+		t.Errorf("--needs-me lists %v, want #7 alone", needs)
+	}
+}

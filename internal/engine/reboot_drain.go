@@ -394,8 +394,10 @@ func (e *Engine) sessionsAtWork(ctx context.Context, counted func(prID int64) bo
 // holds in flight (an unreadable registry counts as one), the live sessions
 // at work that none of these holds (sessionsAtWork: a pinned PR's you type
 // into), the requests answered off the tick (a staging request, an open, an
-// abort), the staging deploys queued or running, and the staging resolver's
-// jobs that took their slot or that its worker runs. left is what the drain
+// abort), the staging deploys queued or running, magnum's own staging jobs
+// that plan (stagingAutosInFlight: a deploy may start once the plan
+// returns), and the staging resolver's jobs that took their slot or that
+// its worker runs. left is what the drain
 // does not wait for, with what the reboot does to it (rebootFixWork).
 func (e *Engine) rebootDrainWork(ctx context.Context, st *rebootState) (out, left []string) {
 	e.mu.Lock()
@@ -434,6 +436,7 @@ func (e *Engine) rebootDrainWork(ctx context.Context, st *rebootState) (out, lef
 		out = append(out, fmt.Sprintf("%d request(s) answered off the tick", answering))
 	}
 	out = append(out, e.deploysInFlight()...)
+	out = append(out, e.stagingAutosInFlight()...)
 	return append(out, e.resolvesInFlight(ctx)...), left
 }
 
@@ -446,7 +449,8 @@ func (e *Engine) deployLive(job resolveJob) bool {
 	if s == nil || job.Effect == "" {
 		return false
 	}
-	return slices.ContainsFunc(s.Effects(job.Repo), func(f staging.Effect) bool {
+	effs, _ := s.Effects(job.Repo) // a read that fails lists none
+	return slices.ContainsFunc(effs, func(f staging.Effect) bool {
 		return string(f.ID) == job.Effect && (f.State == staging.EffectQueued || f.State == staging.EffectRunning)
 	})
 }
@@ -462,7 +466,8 @@ func (e *Engine) deploysInFlight() []string {
 	}
 	var out []string
 	for _, repo := range StagingRepos(e.cfg) {
-		for _, f := range s.Effects(repo) {
+		effs, _ := s.Effects(repo) // a read that fails lists none
+		for _, f := range effs {
 			switch {
 			case f.State != staging.EffectQueued && f.State != staging.EffectRunning:
 			case f.Kind == staging.KindCleanup:

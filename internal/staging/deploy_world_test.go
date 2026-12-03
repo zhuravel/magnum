@@ -371,7 +371,11 @@ func (w *deployWorld) deploy(c *Client, n int) EffectID {
 // effect is effect id as c's Effects list it.
 func (w *deployWorld) effect(c *Client, id EffectID) Effect {
 	w.t.Helper()
-	for _, e := range c.Effects("acme/app") {
+	es, err := c.Effects("acme/app")
+	if err != nil {
+		w.t.Fatalf("Effects: %v", err)
+	}
+	for _, e := range es {
 		if e.ID == id {
 			return e
 		}

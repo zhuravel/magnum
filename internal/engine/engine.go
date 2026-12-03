@@ -999,11 +999,12 @@ type Engine struct {
 	stagingTendLogged string
 	stagingMerges     map[string]string
 	// The automatic staging deploys (staging_auto.go), under stagingMu, by
-	// lower-case repository name: the job that runs now (its PR's
-	// stagingAutoJobKey), and when the repository's deploys may start again
-	// after waiting for its default branch's CI.
-	stagingAutoBusy map[string]string
-	stagingAutoNext map[string]time.Time
+	// lower-case repository name: the job that runs now, when the
+	// repository's deploys may start again after waiting for its default
+	// branch's CI, and why its journals could not be read, last logged.
+	stagingAutoBusy   map[string]stagingAutoJob
+	stagingAutoNext   map[string]time.Time
+	stagingAutoLogged map[string]string
 }
 
 // New returns an engine over d.
@@ -1054,8 +1055,9 @@ func New(d Deps) *Engine {
 		stagingPanics:     map[string]int{},
 		stagingRetryAt:    map[string]time.Time{},
 		stagingMerges:     map[string]string{},
-		stagingAutoBusy:   map[string]string{},
+		stagingAutoBusy:   map[string]stagingAutoJob{},
 		stagingAutoNext:   map[string]time.Time{},
+		stagingAutoLogged: map[string]string{},
 	}
 	if e.agentHooks == nil {
 		e.agentHooks = &hookRouter{}

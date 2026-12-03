@@ -1138,24 +1138,36 @@ func (c *Client) endedRun(ctx context.Context, repo, dir string, root *os.Root, 
 }
 
 // Effects lists repo's effects, the newest first, from their journals:
-// those of every process that deploys from the same mirror_dir.
-func (c *Client) Effects(repo string) []Effect {
+// those of every process that deploys from the same mirror_dir. None, with
+// no error, for a repository without a mirror or whose mirror has no
+// deploys directory yet (nothing was ever deployed from it); an error when
+// that directory is there but cannot be opened or listed, so a caller can
+// tell "no effect" from "not read". A journal it cannot read is passed
+// over.
+func (c *Client) Effects(repo string) ([]Effect, error) {
 	dir, ok := c.d.Mirror(repo)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	root, err := openDeploys(dir, false)
-	if err != nil {
-		return nil
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("staging: the deploys of %s: %w", repo, err)
 	}
 	defer root.Close()
+	journals, err := listJournals(root)
+	if err != nil {
+		return nil, fmt.Errorf("staging: the deploys of %s: %w", repo, err)
+	}
 	var out []Effect
-	for _, j := range slices.Backward(readJournals(root)) {
+	for _, j := range slices.Backward(journals) {
 		if strings.EqualFold(j.Repo, repo) {
 			out = append(out, j.effect())
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Cancel stops effect id at once: a queued or running effect ends

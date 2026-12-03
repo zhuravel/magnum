@@ -385,16 +385,20 @@ type PRBoardRow struct {
 	// (staging.DeployBeforeMergeWords of engine.StagingFirst over the
 	// head's file list); "" otherwise, for a PR that can never deploy to a
 	// staging (engine.StagingNeverDeploys: a fork's), and while a deploy of
-	// the head in StagingDeploys is live (queued or running: E would say it
-	// is already deploying; one that needs you keeps the line). The card says
-	// it: in yellow where the deploy is your next step (DeployNeedsYou),
+	// the head is on its way (Deploying: E would say it is already
+	// deploying; one that needs you keeps the line), unless magnum's own
+	// deploy left another env to you: the line then says why
+	// (engine.StagingAutoLeftWords), and E stays the move there. The card
+	// says it: in yellow where the deploy is your next step (DeployNeedsYou),
 	// else dimmed; the ready view leaves the PR out.
 	DeployFirst string
 	// Deploying says a deploy of the head is on its way: one in
-	// StagingDeploys is live, or magnum deploys the head by itself
-	// (StagingAutoDeploys, which marks the PR in the same tick that finds
-	// it settled, before it plans). An idle verdict then reads
-	// "deploying", a wait on others, and DeployFirst is "".
+	// StagingDeploys is live, or magnum deploys the head by itself (an env
+	// of Stagings reads Auto "deploys", which the review daemon marks in
+	// the same tick that finds the head settled, before it plans). An idle
+	// verdict then reads "deploying", a wait on others, unless DeployFirst
+	// still asks E for an env magnum left to you; the ready view leaves
+	// the PR out.
 	Deploying bool
 }
 
@@ -471,13 +475,6 @@ func StagingAutoWords(s StagingInfo) string {
 		return strings.TrimSuffix("magnum leaves it to you: "+s.AutoWhy, ": ")
 	}
 	return ""
-}
-
-// StagingAutoDeploys reports whether magnum's own deploy deploys the head
-// on one of ss (StagingInfo.Auto "deploys"): the PR is deploying, a wait
-// on others (PRBoardRow.Deploying).
-func StagingAutoDeploys(ss []StagingInfo) bool {
-	return slices.ContainsFunc(ss, func(s StagingInfo) bool { return s.Auto == "deploys" })
 }
 
 // PROpen is autofix = "open"'s verdict on your own PR as the board shows

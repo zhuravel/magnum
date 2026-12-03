@@ -97,7 +97,7 @@ func (p *prbPainter) helpContent(width int) []string {
 	lines = append(lines, "", p.st.Section.Render("Views and filter"))
 	for _, l := range []string{
 		"magnum: reviewed or reviewing, or your review requested · mine: assigned to you or your review requested",
-		"ready: approved on the head, no changes requested, magnum not blocking, required checks passed, not a draft, no staging deploy first",
+		"ready: approved on the head, no changes requested, magnum not blocking, required checks passed, not a draft, no staging deploy first or on its way",
 		"/ words match fuzzily; state:<s> assignee:<login> author:<login> (@me: you) review:requested narrow it; " +
 			"a,b lists alternatives",
 		"O shows one owner's PRs; the factory screen's O is the same scope: both screens open in the one you left",

@@ -250,6 +250,54 @@ func TestTheStateRules(t *testing.T) {
 	}
 }
 
+// A merge whose ci.yml failed on a job that passed on the tip before (a
+// flaky job reads the same) waits for its env's next push, as the staging
+// client's deploy works: it takes a commit only once the commit's first
+// ci.yml run passed, so a rerun deploys nothing. Its Why says so after the
+// reading, so the operator is not sent to fix code the merge does not
+// touch. A failure on the PR's own paths, and the same jobs failing on the
+// tip before, say nothing of it.
+func TestAFailureNewAgainstTheTipBeforeSaysTheEnvTakesTheMergeAtItsNextPush(t *testing.T) {
+	t.Parallel()
+	const rule = "; void takes the merge only with the next push to staging-void: its deploy takes a commit only once the commit's " +
+		"first ci.yml run passed, and a rerun deploys nothing"
+	for _, tc := range []struct {
+		name   string
+		before Run
+		job    Job
+		paths  []string
+		detail Detail
+		next   bool
+	}{
+		{"a job that passed on the tip before", run("completed", "success"), Job{Name: "rspec (2)", Paths: []string{"spec/models/user_spec.rb"}},
+			[]string{"app/models/user.rb"}, DetailCIFailedOurs, true},
+		{"a job on the PR's own paths", run("completed", "success"), Job{Name: "rubocop", Paths: []string{"app/models/a.rb"}},
+			[]string{"app/models/a.rb"}, DetailCIFailedOurs, false},
+		{"the same jobs as on the tip before", run("completed", "failure", Job{Name: "rspec (2)"}),
+			Job{Name: "rspec (2)", Paths: []string{"spec/models/user_spec.rb"}}, []string{"app/models/user.rb"}, DetailCIFailedNotOurs, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScene(t)
+			s.gh.runs[s.s0] = []Run{tc.before}
+			m := s.push(10*time.Minute, s.p2)
+			s.gh.runs[m] = []Run{run("completed", "failure", tc.job)}
+			s.git.paths[s.p2] = tc.paths
+			c := s.client()
+			s.refresh(c, 7)
+			got := one(c, s.pr())
+			if got.State != StatePushed || got.Detail != tc.detail {
+				t.Fatalf("%s/%s (why %q), want pushed/%s", got.State, got.Detail, got.Why, tc.detail)
+			}
+			if said := strings.HasSuffix(got.Why, rule); said != tc.next || strings.Count(got.Why, "next push") > 1 {
+				t.Errorf("Why = %q; the next push said: %v, want %v", got.Why, said, tc.next)
+			}
+			if tc.next && !strings.HasPrefix(got.Why, "new against "+short(s.s0)+": a job failed that passed there") {
+				t.Errorf("Why = %q, want the reading first", got.Why)
+			}
+		})
+	}
+}
+
 // Without the data of a Refresh that worked, every environment is unknown,
 // and Why says why.
 func TestUnknownSaysWhy(t *testing.T) {

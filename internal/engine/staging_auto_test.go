@@ -23,15 +23,26 @@ func greenPR(n int, head string) prSpec {
 	return prSpec{n: n, head: head, author: "zhuravel", ci: "SUCCESS", checks: []github.Check{specsCheck(github.CheckPassed)}}
 }
 
+// masterTip is the default branch's tip in the staging mirror of the
+// automatic deploys' tests, whose checks (none, unless a test sets them)
+// magnum's own deploy reads before it starts.
+const masterTip = "e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4"
+
+// withMasterTip gives the staging mirror's default branch masterTip.
+func withMasterTip(h *harness) {
+	h.d.Git = tipGit{tips: map[string]string{stagingMirror + ":refs/heads/master": masterTip}}
+}
+
 // autoHarness is a daemon whose talkable/talkable has the three staging
 // envs (f its staging client), the fixer App and its mirrors under
-// /mirrors, with prs open, after the first tick's Refresh returned: the
-// next tick tells the statuses and decides magnum's own deploys. f lists
-// the effects its Deploys start (listDeploys).
+// /mirrors (its default branch at masterTip), with prs open, after the
+// first tick's Refresh returned: the next tick tells the statuses and
+// decides magnum's own deploys. f lists the effects its Deploys start
+// (listDeploys).
 func autoHarness(t *testing.T, f *fakeStaging, prs []prSpec, mods ...func(*harness)) *harness {
 	t.Helper()
 	f.listDeploys = true
-	h := newHarness(t, append([]func(*harness){withStagings(f), withFixerApp, withMirrors}, mods...)...)
+	h := newHarness(t, append([]func(*harness){withStagings(f), withFixerApp, withMirrors, withMasterTip}, mods...)...)
 	h.open(prs...)
 	h.startup()
 	h.autoTick()

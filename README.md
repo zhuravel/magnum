@@ -7896,8 +7896,11 @@ with the poll identity's credentials (the `staging-*` branches, each open PR's b
 the environment's deployments (with their ETag; a deployment counts once its newest status is a success) and
 ci.yml's runs at the merge (for a failed one, the paths its failed jobs' annotations name). A failure is the
 PR's (`ci_failed_ours`) when a failing job names a path the PR changes, or when a job failed that passed on the
-branch's tip right before the merge, on the merge's own run ("new against" it, which a flaky job reads the same);
-over a run of several first-parent commits, or on a later merge's run, a new failure may be any of theirs
+branch's tip right before the merge, on the merge's own run ("new against" it, which a flaky job reads the same:
+its why then adds that the env takes the merge only with the next push to its branch, as the env's deploy takes a
+commit only once the commit's first ci.yml run passed and a rerun deploys nothing, so the merge waits for that
+push, not for a fix of the PR); over a run of several first-parent commits, or on a later merge's run, a new
+failure may be any of theirs
 ("cannot tell whose"), and the same jobs failing there are not the PR's. The poll identity needs Deployments: read for the deployments, Actions: read for the runs and
 Checks: read for the annotations (without it, every failure reads "cannot tell"). A token without
 Deployments: read cannot confirm a deploy: a PR whose ci.yml passed, or that has no run 45 minutes after the
@@ -8016,9 +8019,10 @@ commands, all of them, in order: the repository's `prepare` commands (its `[[rep
 `[[pool]]`'s, as a round's readiness takes them), each through the db-lock line as `zsh -lc '<command>'`; else,
 for a repository with none, its pool's `reset_db`, each through the db-lock line as the release runs it, `mise -C
 <slot> exec -- env <the slot's env> /bin/sh -c '<command>'`. Each can take minutes: the prompt has the agent run
-it with the longest time limit its shell allows, and run again with a longer limit, never work around, one that a
-time limit cut short. A command that fails makes the agent give up, naming it and its exit status; it never works
-around one, never migrates and never loads a database outside the slot. Before the agent starts, the slot's
+it with the longest time limit its shell allows, and run again with a longer limit, or in the background until it
+finishes, never work around, one that a time limit cut short. A command that fails makes the agent give up, naming
+it and its exit status; it never works around one, never migrates on its own (a `prepare` command may migrate) and
+never loads a database outside the slot. Before the agent starts, the slot's
 recorded schema is forgotten and `dirty_schema` set (a `slot.schema_forgotten` event), however the job ends
 (resolved, given up, cut by its deadline, cancelled, restarted), so whatever the commands left there, a migration
 of a `prepare` that migrates or the development database `reset_db` loads and seeds, is safe: the slot's next round
@@ -8028,8 +8032,9 @@ Anywhere else nothing reloads the slot before the PR's next round, so the resolv
 loaded, the agent gives up on specs the slot's schema fails, and the deploy's why adds `(nothing loaded the merge's
 schema: <why>)`, `<why>` being `<repo> configures neither prepare nor reset_db`, `<repo> configures no prepare, and
 its pool's reset_db runs at release only`, `<repo> configures prepare, but its pool does not reload a slot's
-databases on a schema change`, or `slot <name> is a per-PR worktree: no round reloads its databases on a schema
-change`. A give-up whose specs passed (the two sides contradict each other) gets no such note.
+databases on a schema change`, `slot <name> is a per-PR worktree: no round reloads its databases on a schema
+change`, or `slot <name> is no pool slot: no round reloads its databases on a schema change` (an external
+slot). A give-up whose specs passed (the two sides contradict each other) gets no such note.
 Its pane's
 environment carries no GitHub token and no gh login of yours, and leaves git no way to push: no credential
 helper, git's ssh command `/usr/bin/false` and every GitHub push URL a path that does not exist; magnum's commands
@@ -8085,9 +8090,10 @@ decides it for each of your open PRs:
 | first deploy | a PR on no env goes to the first `[[factory.repo.staging]]` entry of its repository, alone |
 | your own base chain | the PR's base is the repository's default branch, or another open PR of yours whose own base chain ends there through your PRs alone; a stacked PR brings its base's unmerged commits, so a base that a coworker's PR heads, or any other branch, leaves the PR to you ("its base is alice's branch six (#6), not yours") |
 | a settled head | the PR is open and no draft, its head can deploy (no fork, no `master`, `main` or `staging-*` head branch), its CI passed at the head (a check passed, none fails or runs, as magnum reads them with `ignore_checks`), no fix loop works on it (magnum's, one held to start, or the factory's), and no deploy of it is queued or running |
-| a hold | a drain (`daemon-restart --drain`, a reboot's drain, a move of the panes) or `magnum pause` starts no plan and no deploy and marks nothing deploying, so the PR keeps `E`; a deploy already running goes on, and the rest start once the hold lifts |
-| plan first | each target env is planned (read only) before the PR reads deploying, as soon as the repository's plan slot is free, even while the env is busy; a clean answer is kept with the env's tip, so the PR reads deploying while it waits for its turn, and a moved tip plans again |
-| the default branch's CI | while ci.yml runs at the default branch's tip (a production deploy may be building), the deploy waits 2 minutes and looks again; the plan does not wait |
+| a hold | a drain (`daemon-restart --drain`, a reboot's drain, a move of the panes) or `magnum pause` starts no plan and no deploy and marks nothing deploying, so the PR keeps `E`; a deploy already running goes on, and the rest start once the hold lifts. A hold that begins while a plan runs stops that job: the job reads the hold again before it plans and when the plan returns, starts no deploy and records nothing, and a reboot's drain lists the plan (`magnum's own staging plan of <repo>#<n>`) until it returns |
+| plan first | each target env is planned (read only) before any deploy of it starts, as soon as the repository's plan slot is free, even while the env is busy; the PR reads deploying from the tick that sends its first plan, a clean answer is kept with the env's tip, so the PR keeps reading deploying while it waits for its turn, and a moved tip plans again |
+| the default branch's CI | while ci.yml runs at the default branch's tip (a production deploy may be building), or while its checks cannot be read (its tip in the mirror, GitHub), the deploy waits 2 minutes and looks again; the plan does not wait |
+| only on what is read | a tick that cannot read the repository's deploy journals (the folder exists but cannot be opened or listed) decides nothing for that repository: no plan, no deploy, and each PR keeps the marks of the tick before for its head |
 | never a migration | an env whose merge adds a migration, changes a migration the env already has, changes `.github/workflows`, or conflicts with no resolver to merge it is left to you at that head; the others get one deploy (`by auto`), checked against the plan's guard as your `y` is |
 | a failure that may pass | magnum cannot name its pusher, the plan fails, or the deploy does not start ("already deploying" among them): it tries again after 2, 8 and 20 minutes, and the next failure leaves the env to you at that head with the error |
 | once per head and env | an env where a deploy of the head failed, stopped for you or was cancelled (yours or magnum's) is left to you at that head; a new head starts over |
@@ -8096,11 +8102,15 @@ decides it for each of your open PRs:
 A conflict goes to the resolver, as for `E`. The PR's staging record says what magnum does on each env: the card
 and `magnum staging` say "magnum deploys the head here by itself" or "magnum leaves it to you: <why>", and
 `--json` has `auto` and `auto_why`. While magnum deploys the head, your PR reads `open: deploying` on the board
-and waits on others on the factory screen ("deploying to a staging"), never needs you. The mark is written in the
-tick that sends the head's plan, before that tick's look leaves the merge to you, so `E` never shows in needs you
-first. An env whose plan finds a migration is left to you within a tick or two. An env left to you keeps the
-deploy-before-merge line and `E`, with why after staging's words ("magnum leaves it to you, void: its merge adds
-1 migration: db/migrate/..."). Its events are `staging.deploy_auto`, `staging.auto_retry` and `staging.auto_left`,
+and waits on others on the factory screen ("deploying to a staging"), and the board's `ready` view leaves it out.
+The mark is written in the tick that sends the head's plan, before that tick's look leaves the merge to you, so a
+PR that magnum plans does not show `E` in needs you meanwhile. An env whose plan finds a migration is left to you
+within a tick or two, and `E` shows then. An env left to you keeps the deploy-before-merge line and `E`, with why
+after staging's words ("magnum leaves it to you, void: its merge adds 1 migration: db/migrate/..."), and it does
+so at once while magnum deploys the head to another env: the PR then reads deploying and needs you, on the board
+(needs you, `--needs-me`, the line) and on the factory screen, and `E` deploys the env left to you. An env left to
+you where a deploy of the head already runs (yours) is on its way, not left. Its events are `staging.deploy_auto`,
+`staging.auto_retry` and `staging.auto_left`,
 and the deploy's own events say "magnum's own staging deploy". A deploy queued behind another on its env (yours
 or magnum's) has its record from the moment it is queued, so every view reads the head as deploying before it
 claims the env.
@@ -8660,7 +8670,7 @@ PR your review is requested on, a skipped draft's included), `mine` (assigned to
 requested) and `ready`: open and not a draft, approved on the current head (a stale approval does not
 count), no changes requested, magnum's latest review not blocking,
 every required check passed (a skipped, missing or pending required check is not passed; a repository
-without required checks is not held back by its CI), and no staging deploy due before the merge (Before the merge). `v` cycles the views and `O` the owners (all, then
+without required checks is not held back by its CI), and no staging deploy due before the merge or on its way (Before the merge: a deploy of the head that is queued or runs, or that magnum plans by itself). `v` cycles the views and `O` the owners (all, then
 each user or organization with PRs, `daemon.default_repo`'s first); the title bar names both and `magnum tui --view` picks the view the
 board opens in. The owner scope is the factory screen's `O` too: magnum's registry keeps it (`screen.owner`), and
 the board and the factory screen each open in the owner the other, or the last board, left; an owner whose last

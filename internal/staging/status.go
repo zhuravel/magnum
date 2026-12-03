@@ -377,12 +377,27 @@ func (st *state) pushed(s *EnvStatus, base string, e *envData, mi int, dep *depl
 		// The run's first-parent commits, from its merge down to the tip
 		// before (merges or not); its own merge's only when ri is mi.
 		span := prevPos - e.Merges[ri].Pos
-		var ours bool
-		ours, s.Why = failureIsOurs(r.Run, src.paths(base, s.InTip), prev, prevSHA, span, ri == mi)
+		var ours, newAgainst bool
+		ours, s.Why, newAgainst = failureIsOurs(r.Run, src.paths(base, s.InTip), prev, prevSHA, span, ri == mi)
 		if ours {
 			s.Detail = DetailCIFailedOurs
 		}
+		if newAgainst {
+			s.Why += "; " + nextPushWords(s.Env)
+		}
 	}
+}
+
+// nextPushWords say the staging client's rule for a merge whose ci.yml run
+// failed on env's branch: the env's deploy takes a commit only once that
+// commit's first ci.yml run passed, so a rerun that passes deploys
+// nothing, and the env takes the merge with the next push to its branch.
+// A pushed status whose failure reads as new against the tip before (a
+// job failed that passed there, as a flaky job does) says them after its
+// why, so that the PR's code is not taken for all there is to do.
+func nextPushWords(env Env) string {
+	return env.Name + " takes the merge only with the next push to " + cmp.Or(env.Branch, "its branch") +
+		": its deploy takes a commit only once the commit's first ci.yml run passed, and a rerun deploys nothing"
 }
 
 // ciRun is the run that says the CI of the merge e.Merges[mi]: its own,
@@ -437,18 +452,18 @@ func passed(r *Run) bool {
 // prev, the run of the tip before (prevSHA; nil = none to tell against),
 // and that run is the PR's own merge's (own) with exactly one first-parent
 // commit, the merge itself, down to prevSHA (span): a flaky job reads the
-// same, so Why says "new against". Over several commits, or on a later
-// merge's run, a new failure may be any of theirs; the same jobs failing on
-// prev is not the PR's. Why says when it cannot be told: the run's jobs not
-// read, no failing job listed, the PR's paths not read, or a failing job
-// that names no path.
-func failureIsOurs(run *Run, p *pathsEntry, prev *Run, prevSHA string, span int, own bool) (bool, string) {
+// same, so Why says "new against", and newAgainst is true. Over several
+// commits, or on a later merge's run, a new failure may be any of theirs;
+// the same jobs failing on prev is not the PR's. Why says when it cannot be
+// told: the run's jobs not read, no failing job listed, the PR's paths not
+// read, or a failing job that names no path.
+func failureIsOurs(run *Run, p *pathsEntry, prev *Run, prevSHA string, span int, own bool) (ours bool, why string, newAgainst bool) {
 	const cannot = "cannot tell whether the failure is the PR's: "
 	switch {
 	case run.Failed == nil:
-		return false, cannot + "the run's jobs were not read"
+		return false, cannot + "the run's jobs were not read", false
 	case len(run.Failed) == 0:
-		return false, cannot + "the run lists no failing job"
+		return false, cannot + "the run lists no failing job", false
 	}
 	known := p != nil && p.Err == ""
 	changed := map[string]bool{}
@@ -465,7 +480,7 @@ func failureIsOurs(run *Run, p *pathsEntry, prev *Run, prevSHA string, span int,
 		}
 		for _, path := range job.Paths {
 			if changed[cleanPath(path)] {
-				return true, ""
+				return true, "", false
 			}
 		}
 	}
@@ -480,21 +495,21 @@ func failureIsOurs(run *Run, p *pathsEntry, prev *Run, prevSHA string, span int,
 			}
 			switch {
 			case !own:
-				return false, fmt.Sprintf("new against %s, on a later merge's run: cannot tell whose", short(prevSHA))
+				return false, fmt.Sprintf("new against %s, on a later merge's run: cannot tell whose", short(prevSHA)), false
 			case span != 1:
-				return false, fmt.Sprintf("new against %s, in a run of %d commits: cannot tell whose", short(prevSHA), span)
+				return false, fmt.Sprintf("new against %s, in a run of %d commits: cannot tell whose", short(prevSHA), span), false
 			}
-			return true, "new against " + short(prevSHA) + ": a job failed that passed there (a flaky job reads the same)"
+			return true, "new against " + short(prevSHA) + ": a job failed that passed there (a flaky job reads the same)", true
 		}
-		return false, "the same jobs failed on " + short(prevSHA) + ", the tip before"
+		return false, "the same jobs failed on " + short(prevSHA) + ", the tip before", false
 	}
 	switch {
 	case !known:
-		return false, cannot + "the PR's changed paths were not read"
+		return false, cannot + "the PR's changed paths were not read", false
 	case blind:
-		return false, cannot + "a failing job names no path"
+		return false, cannot + "a failing job names no path", false
 	}
-	return false, ""
+	return false, "", false
 }
 
 // cleanPath is a repository path without a leading ./ or /.

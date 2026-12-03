@@ -340,8 +340,11 @@ type PRState struct {
 	// the merge is on its way, and E is refused until the push lands. The
 	// live records are read only for the screen (ScreenData asks,
 	// deployRecords), never for the tick. AutoLeft says why magnum's own
-	// deploy left an env to you at the head (engine.StagingAutoLeftWords),
-	// for the deploy-first words; "" for none. Stagings,
+	// deploy left an env to you at the head (engine.StagingAutoLeftWords;
+	// an env with a live deploy of the head is not left), for the
+	// deploy-first words; "" for none. A PR whose head deploys on one env
+	// and is left to you on another reads both: its deploy-first line and E
+	// show at once (deployWait). Stagings,
 	// for your own PRs alone (OwnPRs: a task's are the factory daemon's
 	// own), where the PR stands on each env as the review daemon last told
 	// it (its record, engine.KVPRStaging, as engine.StagingShown shows it:
@@ -622,21 +625,25 @@ func (d *deployRecords) of(ctx context.Context, st *store.Store) map[string]stri
 	return d.values
 }
 
-// deployingHead reports whether a staging deploy of PR pr (of repository
-// full) at its head is live, queued or running, as the board reads it
-// (deployingHead in the CLI's board): from every deploy's record, read
-// once per frame, and only when the screen asked for them (deployRecords).
-// A deploy that stopped for you is not live (E resumes it), nor is one that
-// ended or one of an older head. A read that fails is no record: the line
-// stays, E refuses a deploy that runs.
-func (m *magnumRegistry) deployingHead(ctx context.Context, st *store.Store, full string, pr store.PR) bool {
+// deployingEnvs are the envs where a staging deploy of PR pr (of
+// repository full) at its head is live, queued or running, as the board
+// reads them (deployingEnvs in the CLI's board): from every deploy's
+// record, read once per frame, and only when the screen asked for them
+// (deployRecords). A deploy that stopped for you is not live (E resumes
+// it), nor is one that ended or one of an older head. A read that fails is
+// no record: the line stays, E refuses a deploy that runs.
+func (m *magnumRegistry) deployingEnvs(ctx context.Context, st *store.Store, full string, pr store.PR) []string {
 	d, _ := ctx.Value(deployRecordsKey{}).(*deployRecords)
 	if d == nil || pr.HeadSHA == "" {
-		return false
+		return nil
 	}
-	return slices.ContainsFunc(engine.StagingDeploysOf(d.of(ctx, st), full, pr.Number), func(r engine.StagingDeployRecord) bool {
-		return r.Live() && r.Head == pr.HeadSHA
-	})
+	var out []string
+	for _, r := range engine.StagingDeploysOf(d.of(ctx, st), full, pr.Number) {
+		if r.Live() && r.Head == pr.HeadSHA && !slices.Contains(out, r.Env) {
+			out = append(out, r.Env)
+		}
+	}
+	return out
 }
 
 // readPR fills v from st: magnum's row of v.Ref and its kv rows; a
@@ -719,11 +726,15 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	if envs := engine.StagingEnvs(m.cfg, v.Ref.Repo); len(envs) > 0 { // the deploy before the merge reads them (PRState.Files, DeployingHead)
 		v.Files = headPaths(ctx, st, pr)
 		v.shown = stagingShown(ctx, st, envs, pr, pass)
-		v.AutoLeft = engine.StagingAutoLeftWords(v.shown)
 		// no live record is believed while magnum's daemon is down: the one that
 		// was running when it died stays so for a day, and E would only say it is
 		// down; magnum's own deploy's mark is shown only while its daemon ticks
-		v.DeployingHead = v.DaemonUp && (engine.StagingAutoDeploying(v.shown) || m.deployingHead(ctx, st, v.Ref.Repo, pr))
+		var live []string
+		if v.DaemonUp {
+			live = m.deployingEnvs(ctx, st, v.Ref.Repo, pr)
+		}
+		v.DeployingHead = v.DaemonUp && (engine.StagingAutoDeploying(v.shown) || len(live) > 0)
+		v.AutoLeft = engine.StagingAutoLeftWords(v.shown, live...) // an env with a live deploy of the head is on its way, not left
 	}
 	s, err := kv(engine.KVPRStalemate(pr.ID))
 	if err != nil {

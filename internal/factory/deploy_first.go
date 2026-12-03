@@ -24,8 +24,9 @@ package factory
 // on its way, engine.StagingAutoDeploying; one that stopped for you is not)
 // is a wait on others while it runs (deploying): "deploying to a staging (it
 // changes ...)", no move. An env the review daemon leaves to you
-// (PRState.AutoLeft) adds its words after staging's, and E stays the move.
-// Nothing here runs git.
+// (PRState.AutoLeft) adds its words after staging's, and E stays the move,
+// even while magnum's own deploy of the head runs on another env: that
+// env's E and words show at once, as on the board. Nothing here runs git.
 
 import (
 	"slices"
@@ -108,15 +109,16 @@ func deploying(w prWait, paths []string, envs []staging.EnvStatus) prWait {
 // changes it, st's changed files being paths and its staging status envs: a
 // PR that can never deploy to a staging (st.NeverDeploys: E would be
 // refused) keeps w; while a deploy of its head runs or magnum deploys the
-// head by itself (st.DeployingHead) it is a wait on others (deploying);
-// else the deploy comes first where the rule says so (deployFirst, saying
-// why magnum's own deploy left an env to you, st.AutoLeft). The board
-// leaves its line out the same two times.
+// head by itself (st.DeployingHead) it is a wait on others (deploying),
+// unless magnum's own deploy left another env to you (st.AutoLeft): then,
+// as otherwise, the deploy comes first where the rule says so (deployFirst,
+// saying why magnum's own deploy left an env to you), and E is the move for
+// that env. The board leaves its line out the same two times.
 func deployWait(w prWait, st PRState, paths []string, envs []staging.EnvStatus) prWait {
 	switch {
 	case !w.merge || st.NeverDeploys:
 		return w
-	case st.DeployingHead:
+	case st.DeployingHead && st.AutoLeft == "":
 		return deploying(w, paths, envs)
 	}
 	return deployFirst(w, paths, envs, st.AutoLeft)

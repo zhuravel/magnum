@@ -38230,6 +38230,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the slot's kind not checked; the new note dropped; NoLoad not set; the review's A, F, R2, I and G; the time-limit
     words dropped (the engine row and the goldens); the parent merge's load not marked. No migration, no new key, no
     new dependency.
+  - Fix round 3, the P3 review of c1273d69 (2026-12-03): what is above stays, and these points add to it. A row pins
+    that a fix job whose merge of the parent changes no schema file, in a slot a resolve left unknown and dirty,
+    still reloads it: `ensure_schema` runs once, in `fix.schema`, after the merge is told and before the fixer, and
+    `fix.start` says what it did. The parent merge marks the job's load (`fixJob.ensured`) only once it ran
+    EnsureSchema. The mutant that marks it before the check of the merge's paths is killed by that row. Words: the
+    README says the agent "never migrates on its own" (a `prepare` command may migrate), and its list of reasons
+    for no load adds `slot <name> is no pool slot: …` (an external slot). The prompt's time-limit words add "or
+    run it in the background and wait for it to finish", since a shell tool's limit may not reach a long load
+    (goldens staging_resolve_load and staging_resolve_load_reset; the engine row pins the words). Mutants, each
+    killed alone: the mark before the check (M6); the background words dropped (the engine row and the golden).
+    No migration, no new key, no new dependency.
 
 - **The review daemon deploys your own settled PRs to their stagings by itself, never a new migration** (2026-12-02,
   the operator's decisions of 2026-11-26 and 2026-12-02; amends "on your confirmed word, and only then" of the
@@ -38334,6 +38345,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
       no cap and no wait; the base check, a chain of one level and the base's owner; the library's announcement and
       its queued check; the engine's record from the journal. No migration of magnum's registries, no new key, no
       new dependency.
+  - Fix round 2, the review of c278c896 (its P3s, two of its notes and follow-up 3, 2026-12-03; what is above stays
+    as it was written, and these points change it):
+    - A hold that begins while a plan runs: the job reads the hold again before it plans and when the plan returns
+      (stagingAutoHeldNow), so a drain or a pause that began meanwhile starts no deploy and records nothing, a plan
+      that failed under it included (no retry). The first tick after the lift decides again. A reboot's drain lists
+      the job while it runs (`magnum's own staging plan of <repo>#<n>`, stagingAutosInFlight), so the drain never
+      reads quiet while a deploy may still start.
+    - A mixed record: a PR that magnum deploys to one env and leaves to you on another shows the left env's `E` and
+      words at once, beside deploying. The board (the line, needs you, `--needs-me`) and the factory screen
+      (deployWait) no longer drop the left words while another env deploys. An env left to you where a deploy of the
+      head already runs (yours) is on its way, not left (StagingAutoLeftWords' live envs). The board reads its
+      deploys in boardStagings, and tui.StagingAutoDeploys went.
+    - The board's ready view leaves out a PR whose deploy of the head is on its way (PRBoardRow.Deploying), as it
+      leaves out one whose deploy comes first.
+    - The default branch's checks: for magnum's own deploy, a read that fails (the tip in the mirror, the watch's
+      GitHub client, the checks) waits stagingAutoMasterWait as a running ci.yml does, and is read again then
+      (masterCI). `E` keeps its warning only.
+    - Only on what is read: staging.Client.Effects returns an error when the repository's deploys folder exists but
+      cannot be opened or listed (a missing folder or mirror is still none). magnum's own pass then decides nothing
+      for that repository: no plan, no deploy, and each PR keeps the marks of the tick before for its head. The log
+      says it once per cause. The other readers of the effects read a failed read as none, as before.
+    - Follow-up 3: a ci.yml failure on the merge that is new against the tip before (`ci_failed_ours`, "a job failed
+      that passed there", which a flaky job reads the same) adds the staging client's rule to its why: the env takes
+      the merge only with the next push to its branch, as its deploy takes a commit only once the commit's first
+      ci.yml run passed, and a rerun deploys nothing. `magnum staging`, the card and `--json` show it.
+    - Words: the README's automatic deploys (the hold during a plan, the plan-first row, the unreadable checks and
+      journals, the mixed record, the ready view), StagingAutoLeftWords' example.
+    - Rows: each hold begins while the plan waits (with a plan that fails once, and with the checks unread), the drain
+      names the plan, the deploy after the lift; the hold read before the plan; a deploy that did not start ("already
+      deploying") and a pusher missing for one try, each tried again at the same head after 2 minutes; the base chain
+      that loops; the checks that cannot be read; the journals that cannot be read; Effects telling none from not read;
+      the next-push words; a mixed record on the board and in PRStates, and on the factory screen; the ready view.
+      Mutants, each killed alone: each of the four hold checks (before the plan, on a failed plan, before a plan's
+      answers are kept for the CI's wait, before the deploy); the drain's line; MG and MH (a failure that may pass left
+      at once); MK2 (the loop guard); the checks' read failing open; the blind pass deciding, and dropping the marks;
+      Effects saying none on an error; the next-push words dropped, and on every failure that is ours; the board's left
+      words ignored while any env deploys, and the live env not excluded; the factory's alike; the ready view without
+      Deploying. No migration, no new key, no new dependency.
 
 ## Learned rules
 

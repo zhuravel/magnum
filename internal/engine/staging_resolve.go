@@ -677,7 +677,7 @@ func (e *Engine) tendStagingResolves(ctx context.Context, s Staging) {
 			k := strings.ToLower(j.Repo)
 			effs, read := effects[k]
 			if !read && s != nil {
-				effs = s.Effects(j.Repo)
+				effs, _ = s.Effects(j.Repo) // a read that fails lists none
 				effects[k] = effs
 			}
 			on := slices.ContainsFunc(effs, func(f staging.Effect) bool {
