@@ -14,16 +14,18 @@ import (
 
 // The board's read of magnum's own deploy that waits rather than runs, and
 // of a deploy before the merge it cannot ask yet, on your approved PRs of
-// talkable/talkable, each changing a migration: a retry after a failed try is
-// deploying, and retrying (its verdict says "retrying", the env's line
-// when and which try), unless a deploy of the head runs or magnum's plan
-// is on its way on another env; a wait for the default branch's CI is
-// deploying. A record of an older head asks no deploy before the merge (it
-// may hold the head), and the card's line says why: magnum cannot read
-// the stagings yet, the head having moved since the last read.
+// example/repo (watched: the board reads the deploy records of a watched
+// repository alone), each changing a migration: a retry after a failed
+// try is deploying, and retrying (its verdict says "retrying", the env's
+// line when and which try), unless a deploy of the head runs or magnum's
+// plan is on its way on another env; a wait for the default branch's CI
+// is deploying. A record of an older head asks no deploy before the merge
+// (it may hold the head), and the card's line says why: magnum cannot
+// read the stagings yet, the head having moved since the last read.
 func TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead(t *testing.T) {
 	h := newActHarness(t)
-	h.d.Cfg.Factory.Repos = []config.FactoryRepo{{Repo: "talkable/talkable", Staging: []config.FactoryStaging{
+	h.d.Cfg.Watches = append(h.d.Cfg.Watches, config.Watch{Owner: "example", Include: []string{"repo"}, Identity: "zhuravel"})
+	h.d.Cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/repo", Staging: []config.FactoryStaging{
 		{Name: "staging-a", Branch: "staging-a"}, {Name: "staging-b", Branch: "staging-b"}}}}
 	const migration = "db/migrate/20261120090000_add_owner_to_widgets.rb"
 	retry := waits.RetryWords(1, 4, "14:20", "its plan failed: exit 1")
@@ -34,7 +36,7 @@ func TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead(t *testing.
 	marks := map[int][2]string{5: {engine.StagingAutoRetry, ""}, 6: {engine.StagingAutoMasterCI, ""}, 7: {"", ""},
 		8: {engine.StagingAutoRetry, engine.StagingAutoDeploys}, 9: {engine.StagingAutoRetry, ""}}
 	for n, m := range marks {
-		pr := h.seedPR("talkable/talkable", n, store.PRReviewed)
+		pr := h.seedPR("example/repo", n, store.PRReviewed)
 		h.setFiles(pr, "zhuravel", &store.ReviewGate{Decision: "APPROVED"}, false, "app/models/widget.rb", migration)
 		h.setOpenVerdict(pr, engine.OpenVerdict{Verdict: engine.OpenIdle, Why: "nothing open at abc1234 · approved, merge is yours", Head: pr.HeadSHA, At: now})
 		head := pr.HeadSHA
@@ -45,7 +47,7 @@ func TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead(t *testing.
 		h.setStagingRecord(pr.ID, engine.StagingRecord{Head: head, Envs: []engine.StagingEnv{
 			{Env: "staging-a", State: "none", Auto: m[0], AutoWhy: why}, {Env: "staging-b", State: "none", Auto: m[1]}}})
 		if n == 9 { // a deploy of the head runs on staging-b
-			h.setDeployRecord(engine.StagingDeployRecord{Effect: "staging-b-9-20261120t100000-abcd", Repo: "talkable/talkable", Number: 9, Head: pr.HeadSHA,
+			h.setDeployRecord(engine.StagingDeployRecord{Effect: "staging-b-9-20261120t100000-abcd", Repo: "example/repo", Number: 9, Head: pr.HeadSHA,
 				Env: "staging-b", Step: "merge", Phase: "begin", State: "running", Seq: 3, At: now.Add(-time.Minute).UTC().Truncate(time.Second)})
 		}
 	}
@@ -97,7 +99,7 @@ func TestAStaleReadsAgeIsDrawnFromTheReadTime(t *testing.T) {
 	}
 	h := newActHarness(t)
 	var b strings.Builder
-	stagingPrint(&b, h.d, stagingPR{full: "talkable/talkable", number: 5, head: strings.Repeat("ab", 20), stagings: infos}, now)
+	stagingPrint(&b, h.d, stagingPR{full: "example/repo", number: 5, head: strings.Repeat("ab", 20), stagings: infos}, now)
 	if out := b.String(); !strings.Contains(out, waits.StaleWords(40*time.Minute)) || strings.Count(out, waits.StaleWords(10*time.Minute)) != 1 {
 		t.Errorf("magnum staging prints:\n%s\nwant the age from the read time, and the old record's words", out)
 	}

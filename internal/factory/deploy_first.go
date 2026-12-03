@@ -28,8 +28,8 @@ package factory
 // is a wait on others while it runs (deploying): "deploying to a staging (it
 // changes ...)", no move; magnum's own deploy that waits for a retry or the
 // default branch's CI says so ("retrying a staging deploy (it changes ...)
-// · void: magnum's deploy failed once; it tries again at 14:20 (try 2 of
-// 4)"). An env the review daemon leaves to you
+// · staging-a: magnum's deploy failed once; it tries again at 14:20 (try 2
+// of 4)"). An env the review daemon leaves to you
 // (PRState.AutoLeft) adds its words after staging's, and E stays the move,
 // even while magnum's own deploy of the head runs on another env: that
 // env's E and words show at once, as on the board. A PR the rule asks no
