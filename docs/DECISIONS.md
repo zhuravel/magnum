@@ -38604,12 +38604,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The rule: an `outdated` env satisfies it when the PR's migration files are the same at the commit it holds
     (EnvStatus.InTip) as at the head: the same paths, the same contents. A migration added, removed or edited between
     them means the env has not run the head's migrations. A merge of the base into the PR between them brings the
-    base's own migrations, which are not the PR's and count for nothing.
+    base's own migrations, which are not the PR's and count for nothing. And the env ran them only when a deploy of
+    that commit succeeded: the env's newest successful deployment holds the merge that brought it in (that merge, or
+    a later tip with it in its history; mergeData.Deployed, which markDeployed sets for every merge of the window),
+    with the deployments readable for that env. A merge on the branch that no successful deployment holds (never
+    deployed, or its ci.yml or its deploy failed) ran nothing, and deployments that cannot be read cannot tell: both
+    keep the line. The operator ruled this on a read of the branch: without it, such an env read "both migrations ran
+    here", which was false.
   - Where it is read: the staging read (internal/staging's Refresh, which both daemons run, every git call in the
-    mirror) compares them for each outdated status (heldMigrations) and says it in EnvStatus.Ran, how many of the
-    head's migrations ran there (0: none, or they differ, or a read is missing or failed: what cannot be told is
-    never a yes). It reads git's changed paths three times, each kept in the state file's paths cache as a failed CI's
-    paths are: the head's paths after its base (first, so a PR without a migration costs nothing more), what changed
+    mirror) compares them for each outdated status whose merge is deployed (heldMigrations; an env with no such
+    deployment reads no diff for it) and says it in EnvStatus.Ran, how many of the head's migrations ran there (0:
+    none, or they differ, or no successful deployment holds the commit, or a read is missing or failed: what cannot
+    be told is never a yes). It reads git's changed paths three times, each kept in the state file's paths cache as
+    a failed CI's paths are: the head's paths after its base (first, so a PR without a migration costs nothing more), what changed
     between the two commits (`git diff --name-only InTip...head`, InTip being an ancestor of the head), and the older
     commit's paths after its base. A read is made once per commit, kept while a status uses it (prune keeps the keys
     the Refresh read), and a failed one is tried again after pathsRetry. Rejected: the callers' GitHub file list at
@@ -38630,13 +38637,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     edits a migration, adds a third or removes one does not; a merge of the base that adds the base's migration
     still does. With the fakes: each of the three reads failing does not, and is not read again within pathsRetry;
     every read kept, a second Refresh reads nothing; an env that holds no commit of the PR does not; a PR without a
-    migration reads only its head's paths. The rule's table, RanWords, the record and StagingFirst (internal/engine),
-    the board's rows and words (internal/cli, internal/tui), and the factory's task row, your PR's row, the deploy
+    migration reads only its head's paths; a later deployed tip that holds the merge does; the merge on the branch
+    but never deployed, its deploy failed, the deployments not readable (403), and an env named otherwise than its
+    branch (no deployments read for it) do not, the first three with no diff read. The rule's table, RanWords, the
+    record and StagingFirst (internal/engine), the board's rows and words (internal/cli, internal/tui), and the
+    factory's task row, your PR's row, the deploy
     that runs and the daemon down (internal/factory), with staging.json's field names. Mutants, each killed alone:
     the comparison removed (the live row fails); the comparison ignoring contents, the path sets alone (the edit row
     fails); the path sets unchecked (the remove row fails); prune dropping the comparison's reads (a second Refresh
     reads them again); the rule ignoring Ran (the live rows of staging, engine and factory fail); the factory's
-    deploying ignoring it. No migration, no new key, no new dependency.
+    deploying ignoring it; the deployed condition dropped (the never-deployed, deploy-failed, not-readable and
+    other-named rows fail); its readable half alone (the never-deployed and deploy-failed rows fail); its deployed
+    half alone (the other-named row fails). No migration, no new key, no new dependency.
 
 ## Learned rules
 

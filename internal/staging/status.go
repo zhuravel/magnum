@@ -284,7 +284,9 @@ func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 				s.Behind++
 			}
 		}
-		s.Ran = heldMigrations(base, s.InTip, head, src)
+		if dep.Readable && m.Deployed { // a deploy of the merge that brought InTip in succeeded: its migrations ran
+			s.Ran = heldMigrations(base, s.InTip, head, src)
+		}
 		return s
 	}
 	if dep.Readable && m.Deployed {
@@ -300,8 +302,9 @@ func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 // when inTip, an older commit of the PR that an env holds, has every one
 // of them as the head has it: the PR's migrations after base are the same
 // paths at inTip (none added or removed since) and none of them changed
-// between inTip and head (the same contents). The env then ran the head's
-// migrations when it took inTip. A migration the base brought in between
+// between inTip and head (the same contents). An env whose successful
+// deployment holds inTip (status asks that first) then ran the head's
+// migrations when it deployed inTip. A migration the base brought in between
 // them (a merge of the base into the PR) is not the PR's and changes
 // nothing. 0 when the PR changes no migration, when they differ, and when
 // a read src lacks or failed: what cannot be told is never a yes. It reads

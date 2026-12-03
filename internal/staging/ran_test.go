@@ -1,7 +1,9 @@
 package staging
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -50,14 +52,18 @@ func ranOrigin(t *testing.T, r *execx.Real, push func(git func(args ...string) s
 }
 
 // ranStatus is PR #1's status on void at head, read from a real treeless
-// mirror of origin.
+// mirror of origin, whose staging-void tip (the merge of A) void's newest
+// successful deployment holds.
 func ranStatus(t *testing.T, r *execx.Real, origin, head string) EnvStatus {
 	t.Helper()
 	mirror := filepath.Join(t.TempDir(), "acme", "app.git")
 	now := time.Now()
+	gh := newFakeGitHub()
+	tip := gitIn(t, r, origin, "rev-parse", "staging-void")
+	gh.deploys["void"] = []Deployment{{ID: 1, SHA: tip, Ref: tip, CreatedAt: now.Add(-time.Minute), Success: true}}
 	c := New(Deps{
 		Git:    newGit(r, func(string) string { return "file://" + origin }),
-		GitHub: newFakeGitHub(),
+		GitHub: gh,
 		Mirror: func(string) (string, bool) { return mirror, true },
 		GitEnv: func(string) map[string]string { return map[string]string{} },
 		Now:    func() time.Time { return now },
@@ -138,15 +144,16 @@ func TestAnEnvThatRanTheHeadsMigrationsAtAnOlderCommitSatisfiesTheRule(t *testin
 	}
 }
 
-// ranScene is the fakes' PR #7 with p1 on void and p2 its head, which
-// change the two migrations: GitHub's and the mirror's paths at the head
-// name them and a controller, and so do the PR's paths at p1; between p1
-// and p2 only the controller changed. Every read the comparison needs
-// works, unless a row takes it away.
+// ranScene is the fakes' PR #7 with p1 on void, by a merge void's newest
+// successful deployment is, and p2 its head, which change the two
+// migrations: GitHub's and the mirror's paths at the head name them and a
+// controller, and so do the PR's paths at p1; between p1 and p2 only the
+// controller changed. Every read the comparison needs works, unless a row
+// takes it away.
 func ranScene(t *testing.T) *scene {
 	t.Helper()
 	s := newScene(t)
-	s.push(10*time.Minute, s.p1)
+	s.deployed(s.push(10*time.Minute, s.p1))
 	paths := []string{"app/controllers/widgets_controller.rb", ranFirst, ranSecond}
 	s.git.diffs["refs/heads/master..."+s.p2] = paths
 	s.git.diffs["refs/heads/master..."+s.p1] = paths
@@ -228,12 +235,70 @@ func TestAComparisonThatCannotBeReadDoesNotSatisfyTheRule(t *testing.T) {
 	})
 }
 
+// The migrations ran on an env only where a deploy of the merge that
+// brought the older commit in succeeded: an env whose newest successful
+// deployment holds that merge (it, or a later tip with the merge in its
+// history) ran them, and satisfies the rule. One whose merge is on the
+// branch but no successful deployment holds it (never deployed: the
+// newest success is the tip before it; or its deploy failed, as when its
+// ci.yml failed) did not run them, and one whose deployments are not
+// readable cannot tell, nor can an env named otherwise than its branch
+// (staging-void read as qa), whose deployments no Refresh reads: each
+// keeps the deploy needed and Ran 0, and on void reads no diff. Before,
+// such an env read "both migrations ran here".
+func TestOnlyADeployedOlderCommitRanTheHeadsMigrations(t *testing.T) {
+	t.Parallel()
+	paths := []string{"app/controllers/widgets_controller.rb", ranFirst, ranSecond}
+	for _, tc := range []struct {
+		name string
+		set  func(s *scene)
+		env  Env // "" = void
+		ran  int
+	}{
+		{"a later tip that holds the merge is deployed", func(s *scene) {
+			s.deployed(s.push(5*time.Minute, s.commit(6*time.Minute, s.m1)))
+		}, Env{}, 2},
+		{"on the branch, never deployed", func(s *scene) {
+			s.gh.deploys["void"] = nil
+			s.deployed(s.s0)
+		}, Env{}, 0},
+		{"on the branch, its deploy failed", func(s *scene) {
+			m := s.git.refs["refs/heads/staging-void"]
+			s.gh.deploys["void"] = nil
+			s.deployed(s.s0)
+			s.gh.deploys["void"] = append([]Deployment{{ID: 9, SHA: m, Ref: m, CreatedAt: s.now.Add(-time.Minute)}}, s.gh.deploys["void"]...)
+		}, Env{}, 0},
+		{"the deployments are not readable", func(s *scene) {
+			s.gh.deployErr["void"] = fmt.Errorf("gh api: HTTP 403: %w", ErrNotReadable)
+		}, Env{}, 0},
+		{"the env's deployments are not its branch's", func(*scene) {}, Env{Name: "qa", Branch: "staging-void"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := ranScene(t)
+			tc.set(s)
+			c := s.client()
+			s.refresh(c, 7)
+			got := c.Status(s.pr(), []Env{cmp.Or(tc.env, void)})[0]
+			if got.State != StateOutdated || got.InTip != s.p1 || got.Ran != tc.ran || got.HeadMigrationsRan() != (tc.ran > 0) {
+				t.Fatalf("void: %s at %q, ran %d; want outdated at p1, ran %d", got.State, got.InTip, got.Ran, tc.ran)
+			}
+			if _, needed := DeployBeforeMerge(paths, []EnvStatus{got}); needed != (tc.ran == 0) {
+				t.Errorf("DeployBeforeMerge needed %v, want %v", needed, tc.ran == 0)
+			}
+			if n := s.git.n("ChangedPaths"); tc.ran == 0 && tc.env == (Env{}) && n != 0 {
+				t.Errorf("%d diffs read for an env that deployed no merge of the PR, want none", n)
+			}
+		})
+	}
+}
+
 // A PR that changes no migration costs the comparison one read, the head's
 // paths: nothing to compare, Ran 0.
 func TestAnOutdatedPRWithoutAMigrationReadsOnlyItsHeadsPaths(t *testing.T) {
 	t.Parallel()
 	s := newScene(t)
-	s.push(10*time.Minute, s.p1)
+	s.deployed(s.push(10*time.Minute, s.p1))
 	s.git.diffs["refs/heads/master..."+s.p2] = []string{"app/controllers/widgets_controller.rb"}
 	c := s.client()
 	if err := c.Refresh(context.Background(), "acme/app", []OpenPR{{Number: 7, Base: "master"}}); err != nil {
