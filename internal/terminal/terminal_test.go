@@ -1,0 +1,143 @@
+package terminal_test
+
+import (
+	"encoding/json"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/zhuravel/magnum/internal/terminal"
+)
+
+// The idle-shell test of the agents' start: nothing but the shell is in the
+// foreground. A pid the backend does not know arrives as 0 (herdr's null),
+// and an unknown pid never makes a pane an idle shell.
+func TestIdleShellNeedsAKnownShellInTheForeground(t *testing.T) {
+	for _, c := range []struct {
+		p    terminal.Process
+		want bool
+	}{
+		{terminal.Process{ShellPID: 0, ForegroundGroup: 0}, false},
+		{terminal.Process{ShellPID: 100, ForegroundGroup: 0}, false},
+		{terminal.Process{ShellPID: 100, ForegroundGroup: 200}, false},
+		{terminal.Process{ShellPID: 100, ForegroundGroup: 100}, true},
+	} {
+		if got := terminal.IdleShell(c.p); got != c.want {
+			t.Errorf("IdleShell(shell %d, foreground %d) = %v, want %v", c.p.ShellPID, c.p.ForegroundGroup, got, c.want)
+		}
+	}
+}
+
+// Every key magnum sends today is in the vocabulary, in magnum's spelling:
+// Claude's exit keys ("/", "e", "x", "i", "t", "enter"), the trust dialog's
+// "up" and "down", a round's "esc", the composer's "ctrl+u", an interrupt's
+// "ctrl+c" and a shell's "ctrl+d". Another backend's spelling ("Enter",
+// "escape"), a word, a space and a broken ctrl combination are not.
+func TestValidKeyTakesEveryKeyMagnumSendsToday(t *testing.T) {
+	for _, k := range []terminal.Key{"enter", "esc", "up", "down", "ctrl+c", "ctrl+u", "ctrl+d", "/", "e", "x", "i", "t", "1", "y", "é",
+		terminal.KeyEnter, terminal.KeyEsc, terminal.KeyUp, terminal.KeyDown, terminal.KeyCtrlC, terminal.KeyCtrlU} {
+		if !terminal.ValidKey(k) {
+			t.Errorf("ValidKey(%q) = false, want true", k)
+		}
+	}
+	for _, k := range []terminal.Key{"", " ", "Enter", "escape", "hello", "ctrl+", "ctrl+cc", "ctrl+1", "\x03", "ctrl+C"} {
+		if terminal.ValidKey(k) {
+			t.Errorf("ValidKey(%q) = true, want false", k)
+		}
+	}
+	if err := terminal.CheckKeys("y", "Enter"); err == nil || !strings.Contains(err.Error(), `"Enter"`) {
+		t.Errorf("CheckKeys(y, Enter) = %v, want an error naming Enter", err)
+	}
+	if err := terminal.CheckKeys(terminal.KeyCtrlC, "y", terminal.KeyEnter); err != nil {
+		t.Errorf("CheckKeys(ctrl+c, y, enter) = %v", err)
+	}
+	if err := terminal.CheckKeys(); err == nil {
+		t.Error("CheckKeys() of no key = nil, want an error: there is nothing to press")
+	}
+}
+
+// The registry's kv herdr.panes record, as every build wrote it, names no
+// backend: it reads as a herdr endpoint, and an endpoint that names none
+// writes the record as before.
+func TestAHerdrPanesRecordDecodesAsAHerdrEndpoint(t *testing.T) {
+	var ep terminal.Endpoint
+	if err := json.Unmarshal([]byte(`{"name":"reviews","socket":"/tmp/x.sock"}`), &ep); err != nil {
+		t.Fatal(err)
+	}
+	if ep.Name != "reviews" || ep.Socket != "/tmp/x.sock" || ep.BackendName() != terminal.BackendHerdr || terminal.BackendHerdr != "herdr" {
+		t.Fatalf("decoded %+v, backend %q; want reviews on /tmp/x.sock, herdr", ep, ep.BackendName())
+	}
+	b, err := json.Marshal(terminal.Endpoint{Name: "reviews", Socket: "/tmp/x.sock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"name":"reviews","socket":"/tmp/x.sock"}` {
+		t.Fatalf("marshaled %s, want the herdr.panes record with no backend key", b)
+	}
+	if got := (terminal.Endpoint{Backend: "rex"}).BackendName(); got != "rex" {
+		t.Fatalf("BackendName() of a rex endpoint = %q", got)
+	}
+}
+
+// The seam and its adapters import no daemon: the contract only the standard
+// library, the fake and the suite only the contract, each adapter only the
+// contract and its own client. (depguard is off: this test is the guard.)
+func TestTheSeamImportsNoDaemon(t *testing.T) {
+	const module = "github.com/zhuravel/magnum/"
+	for _, row := range []struct {
+		dir     string
+		allowed []string // module packages, beside the standard library
+	}{
+		{".", nil},
+	} {
+		got := imports(t, row.dir)
+		for _, imp := range got {
+			path, err := strconv.Unquote(imp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first, _, _ := strings.Cut(path, "/"); !strings.Contains(first, ".") {
+				continue // the standard library
+			}
+			if !strings.HasPrefix(path, module) || !slices.Contains(row.allowed, strings.TrimPrefix(path, module)) {
+				t.Errorf("%s imports %s; it may import only the standard library and %v", row.dir, path, row.allowed)
+			}
+		}
+	}
+}
+
+// imports lists the imports of the non-test Go files of dir.
+func imports(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	fset := token.NewFileSet()
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pf, err := parser.ParseFile(fset, f, src, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range pf.Imports {
+			out = append(out, imp.Path.Value)
+		}
+	}
+	if len(files) == 0 {
+		t.Fatalf("no Go files in %s", dir)
+	}
+	return out
+}
