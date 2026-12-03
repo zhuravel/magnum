@@ -16,7 +16,9 @@ package engine
 // is green, and, where the repository sets ci_dispatch, nothing of that
 // workflow at the head waits (stagingDispatchWait): a push of magnum's or
 // the factory's whose start of it is owed, a start of it whose run was not
-// seen to end, a run of it on the PR's branch that is queued or runs, or a
+// seen to end, for settle_max after the start (a record whose run was last
+// read running decides nothing past it), a run of it on the PR's branch
+// that is queued or runs, or a
 // newest run of it that did not succeed. A head that waits on its CI is
 // not left to the operator: the record says why (StagingAutoWaits), and a
 // re-run or a new head decides again.
@@ -127,8 +129,8 @@ func (e *Engine) stagingDispatchWait(ctx context.Context, full string, pr store.
 // head whose start ciAfterPush has not decided yet (kvPRPushed: it starts
 // the workflow ciPushGrace after the push), or the factory's (its
 // pushed.json); magnum's or the factory's start of it at the head that
-// GitHub took and whose run was not seen to end, while the poll waits for
-// that run (startWaits). A record that cannot be read waits.
+// GitHub took and whose run was not seen to end, for settle_max after the
+// start (startWaits). A record that cannot be read waits.
 func (e *Engine) stagingDispatchOwed(ctx context.Context, full string, pr store.PR, workflow string) string {
 	switch p, ok, err := readKVJSON[ciPush](ctx, e, kvPRPushed(pr.ID), "magnum's push"); {
 	case err != nil:
@@ -155,14 +157,17 @@ func (e *Engine) stagingDispatchOwed(ctx context.Context, full string, pr store.
 }
 
 // startWaits reports whether s, a start of the CI workflow, holds head at
-// now: GitHub took it at head, its run was not seen to end, and the poll
-// still waits for that run (awaitCIRuns' rule: less than settleMax since
-// the start, or its run queued or running at the last read). A start whose
-// run never showed within settleMax waits no longer: the read of the runs
-// at the head decides.
+// now: GitHub took it at head, its run was not seen to end, and less than
+// settleMax passed since the start (or since its run was found run again:
+// Moved). Past settleMax the record decides nothing, its run's state
+// included: magnum's poll and the factory stop reading a start's run once
+// the head's required check shows (the poll's own wait has that guard,
+// awaitCIRuns' Missing), so a run last read running can stay so in the
+// record for good. The read of the runs at the head (stagingRunsAt) then
+// decides, on the poll's cadence while a run of it runs.
 func startWaits(s ciStart, head string, settleMax time.Duration, now time.Time) bool {
 	return s.Head == head && !s.At.IsZero() && s.Failed == "" && !s.Run.Ended() &&
-		(now.Before(later(s.At, s.Moved).Add(settleMax)) || s.Run.Running())
+		now.Before(later(s.At, s.Moved).Add(settleMax))
 }
 
 // stagingRunsAt is the read of the runs at pr's head, of repository full,

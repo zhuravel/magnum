@@ -118,8 +118,8 @@ func TestMagnumsOwnDeployWaitsForTheCIWorkflowItsPushOwes(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		set     func(h *harness)
-		factory *factoryread.CIRecords
-		unread  bool // the factory's records cannot be read
+		factory func(now time.Time) factoryread.CIRecords // the factory's records, now the harness's start
+		unread  bool                                      // the factory's records cannot be read
 		why     string
 	}{
 		{name: "magnum's push, no run yet", set: func(h *harness) {
@@ -128,27 +128,30 @@ func TestMagnumsOwnDeployWaitsForTheCIWorkflowItsPushOwes(t *testing.T) {
 		{name: "magnum's start, its run not seen", set: func(h *harness) {
 			h.e.writeCIStart(h.ctx, h.pr(2), ciStart{Head: fixHead, Workflow: "ci.yml", At: h.clock.Now()})
 		}, why: lead + "magnum started ci.yml at its head, and its run has not ended"},
-		{name: "the factory's push, no run yet", factory: &factoryread.CIRecords{Push: fixwork.CIPush{Head: fixHead, At: ciBefore}},
-			why: lead + "the factory pushed it and starts ci.yml at it"},
-		{name: "the factory's start, its run running", factory: &factoryread.CIRecords{Start: fixwork.CIStart{Head: fixHead, Workflow: "ci.yml",
-			At: ciBefore, Run: &fixwork.CIRun{ID: 71, Status: "in_progress"}}},
-			why: lead + "the factory started ci.yml at its head, and its run has not ended"},
+		{name: "the factory's push, no run yet", factory: func(now time.Time) factoryread.CIRecords {
+			return factoryread.CIRecords{Push: fixwork.CIPush{Head: fixHead, At: now}}
+		}, why: lead + "the factory pushed it and starts ci.yml at it"},
+		{name: "the factory's start, its run running", factory: func(now time.Time) factoryread.CIRecords {
+			return factoryread.CIRecords{Start: fixwork.CIStart{Head: fixHead, Workflow: "ci.yml", At: now, Run: &fixwork.CIRun{ID: 71, Status: "in_progress"}}}
+		}, why: lead + "the factory started ci.yml at its head, and its run has not ended"},
 		{name: "a run of it runs", set: func(h *harness) { h.setHeadRuns(fixHead, running) },
 			why: lead + "ci.yml's run at its head has not ended"},
 		{name: "its newest run failed", set: func(h *harness) { h.setHeadRuns(fixHead, failed) },
 			why: lead + "ci.yml's newest run at its head ended failure"},
-		{name: "the factory's records cannot be read", factory: &factoryread.CIRecords{}, unread: true,
+		{name: "the factory's records cannot be read", factory: func(time.Time) factoryread.CIRecords { return factoryread.CIRecords{} }, unread: true,
 			why: lead + "the factory's CI records cannot be read"},
 		{name: "none of them"},
-		{name: "the factory's start, its run passed", factory: &factoryread.CIRecords{Start: fixwork.CIStart{Head: fixHead, Workflow: "ci.yml",
-			At: ciBefore, Run: &fixwork.CIRun{ID: 71, Status: "completed", Conclusion: "success"}}}},
+		{name: "the factory's start, its run passed", factory: func(now time.Time) factoryread.CIRecords {
+			return factoryread.CIRecords{Start: fixwork.CIStart{Head: fixHead, Workflow: "ci.yml", At: now,
+				Run: &fixwork.CIRun{ID: 71, Status: "completed", Conclusion: "success"}}}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeStaging{status: map[int][]staging.EnvStatus{2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone)}}
 			h := autoHarness(t, f, []prSpec{greenPR(2, fixHead)}, func(h *harness) {
 				h.cfg.Repos = append(h.cfg.Repos, config.Repo{Repo: "talkable/talkable", CIDispatch: "ci.yml"})
 				if tc.factory != nil {
-					fake := &fakeFactoryCI{recs: *tc.factory}
+					fake := &fakeFactoryCI{recs: tc.factory(h.clock.Now())}
 					if tc.unread {
 						fake.err = errors.New("factory registry: database is locked")
 					}
@@ -169,4 +172,130 @@ func TestMagnumsOwnDeployWaitsForTheCIWorkflowItsPushOwes(t *testing.T) {
 			h.wantWaits(f, tc.why)
 		})
 	}
+}
+
+// P2-2 of the review of b7611985: magnum's poll and the factory stop
+// reading a start's run once the head's required check shows, so a start
+// record can say its run runs for good (two of the factory's records did,
+// live). Past settle_max after the start such a record decides nothing:
+// the read of the runs at the head does, so a head whose newest run of
+// ci.yml passed deploys, and one whose newest run still runs waits for it.
+func TestAStartRecordLastReadRunningHoldsNothingPastSettleMax(t *testing.T) {
+	storetest.Parallel(t)
+	const lead = "its CI has not passed at its head: "
+	stale := func(now time.Time) fixwork.CIStart {
+		return fixwork.CIStart{Head: fixHead, Workflow: "ci.yml", At: now.Add(-20 * time.Hour), Run: &fixwork.CIRun{ID: 71, Status: "in_progress"}}
+	}
+	for _, tc := range []struct {
+		name    string
+		factory bool // the factory's start record, else magnum's
+		newest  github.WorkflowRun
+		why     string // "": it deploys
+	}{
+		{name: "the factory's, its newest run passed", factory: true, newest: dispatchRun(fixHead, "completed", "success")},
+		{name: "the factory's, its newest run runs", factory: true, newest: dispatchRun(fixHead, "in_progress", ""),
+			why: lead + "ci.yml's run at its head has not ended"},
+		{name: "magnum's, its newest run passed", newest: dispatchRun(fixHead, "completed", "success")},
+		{name: "magnum's, its newest run runs", newest: dispatchRun(fixHead, "in_progress", ""),
+			why: lead + "ci.yml's run at its head has not ended"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeStaging{status: map[int][]staging.EnvStatus{2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone)}}
+			h := autoHarness(t, f, []prSpec{greenPR(2, fixHead)}, func(h *harness) {
+				h.cfg.Repos = append(h.cfg.Repos, config.Repo{Repo: "talkable/talkable", CIDispatch: "ci.yml"})
+				h.setHeadRuns(fixHead, tc.newest)
+				if tc.factory {
+					h.d.FactoryCIOf = (&fakeFactoryCI{recs: factoryread.CIRecords{Start: stale(h.clock.Now())}}).read
+				}
+			})
+			if !tc.factory {
+				s := stale(h.clock.Now())
+				h.e.writeCIStart(h.ctx, h.pr(2), ciStart{Head: s.Head, Workflow: s.Workflow, At: s.At, Run: s.Run})
+			}
+			h.autoTick()
+			h.autoTick()
+			if tc.why != "" {
+				h.wantWaits(f, tc.why)
+				return
+			}
+			if got := f.autoDeploys(); !slices.Equal(got, []string{"auto:2:void"}) {
+				t.Fatalf("deploys %q, want void by auto (why %q)", got, h.autoWhy(2, "void"))
+			}
+		})
+	}
+}
+
+// P3-2 and P3-3 of the review of b7611985: the read of the runs at the
+// head that the ci_dispatch wait takes waits when it cannot tell. A read
+// GitHub fails waits, saying so, and is made again ciViewRecheck later,
+// not before; once it reads, the head deploys. While the watch's poll
+// identity's GitHub budget holds the gates' reads, the runs are not read
+// at all, and the deploy waits, saying so.
+func TestMagnumsOwnDeployWaitsWhenTheRunsAtItsHeadCannotBeRead(t *testing.T) {
+	storetest.Parallel(t)
+	const lead = "its CI has not passed at its head: "
+	dispatch := func(h *harness) {
+		h.cfg.Repos = append(h.cfg.Repos, config.Repo{Repo: "talkable/talkable", CIDispatch: "ci.yml"})
+	}
+	t.Run("the read fails", func(t *testing.T) {
+		f := &fakeStaging{status: map[int][]staging.EnvStatus{2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone)}}
+		h := autoHarness(t, f, []prSpec{greenPR(2, fixHead)}, dispatch, func(h *harness) {
+			h.gh.headRunsErr = errors.New("HTTP 502")
+		})
+		h.autoTick()
+		h.autoTick()
+		h.wantWaits(f, lead+"the runs at its head cannot be read")
+		reads := len(h.ghCalls("head_runs:"))
+		h.advance(ciViewRecheck - time.Minute)
+		h.autoTick()
+		if n := len(h.ghCalls("head_runs:")); n != reads {
+			t.Fatalf("the runs read %d more times before ciViewRecheck, want none", n-reads)
+		}
+		h.gh.mu.Lock()
+		h.gh.headRunsErr = nil
+		h.gh.mu.Unlock()
+		h.advance(time.Minute)
+		h.autoTick()
+		h.autoTick()
+		if n := len(h.ghCalls("head_runs:")); n != reads+1 {
+			t.Fatalf("the runs read %d more times at ciViewRecheck, want once", n-reads)
+		}
+		if got := f.autoDeploys(); !slices.Equal(got, []string{"auto:2:void"}) {
+			t.Fatalf("deploys %q once the runs read, want void by auto (why %q)", got, h.autoWhy(2, "void"))
+		}
+	})
+	t.Run("the budget holds", func(t *testing.T) {
+		f := &fakeStaging{status: map[int][]staging.EnvStatus{2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone)}}
+		h := autoHarness(t, f, []prSpec{greenPR(2, fixHead)}, dispatch)
+		h.lowBudget(h.cfg.WatchFor("talkable/talkable").PollIdentity, 10, h.clock.Now().Add(time.Hour))
+		reads := len(h.ghCalls("head_runs:"))
+		h.advance(ciViewPoll) // a read the first tick made is due again
+		h.autoTick()
+		h.autoTick()
+		h.wantWaits(f, lead+"magnum's GitHub budget holds its read of the runs at its head")
+		if n := len(h.ghCalls("head_runs:")); n != reads {
+			t.Fatalf("the runs read %d times while the budget holds, want none", n-reads)
+		}
+	})
+}
+
+// P3-4 of the review of b7611985: the approval's CI gate decides for the
+// deploy by itself, not only through the rollup: a check GitHub requires
+// on the base that has no run at the head, in a repository with no
+// ci_dispatch, holds the deploy (the rollup alone reads green) and says
+// which check.
+func TestMagnumsOwnDeployWaitsForACheckGitHubRequiresThatDidNotRun(t *testing.T) {
+	f := &fakeStaging{status: map[int][]staging.EnvStatus{2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone)}}
+	spec := liveShapePR()
+	spec.base = "main"
+	h := autoHarness(t, f, []prSpec{spec}, func(h *harness) {
+		for i := range h.cfg.Pools {
+			h.cfg.Pools[i].Base = "main"
+		}
+		h.d.Git = tipGit{tips: map[string]string{stagingMirror + ":refs/heads/main": masterTip}} // the default branch, main
+		h.gh.required = map[string][]string{"talkable/talkable": {"Completion"}}
+	})
+	h.autoTick()
+	h.autoTick()
+	h.wantWaits(f, "its CI has not passed at its head: required check Completion: no run at its head")
 }

@@ -21744,6 +21744,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     start waited. (pipeline) failing-checks.json keeps the run's page for a check its run failed. Mutants, each
     killed: the run's conclusion ignored (every engine row above); the CI follow-up without the record; the page
     stripped for a check its run failed. No migration, no new config key, no new dependency.
+  - Fix round 1 (2026-12-03, P2-1 and P3-1 of the review of b7611985). A stale read decided for good: once a
+    re-run passed, its Completion job posted a check of that name through the API into another workflow's suite
+    (pronto.yml's, on 17 open PRs of the live repository). Then the entry was no longer missing, ciView read it no
+    more, and store.WithHeadChecks kept adding the older read of ci.yml, failed or pending by its run, because its
+    key differs. The approval was refused, the deploy waited, the board read red, and a CI follow-up could not drop.
+    Now WithHeadChecks leaves out a read whose entry the rollup holds a check of (store.RequiredRuns), which is the
+    same rule by which the engine reads an entry only while the rollup has none. Every reader takes the record
+    through it, so the board, the factory's screen and CI fix, the gates, the deploy, the CI follow-up and
+    failing-checks.json all read the rollup's check. Rows: (engine) a run fails, its re-run passes and Completion
+    lands in pronto.yml's suite: approved, deployed and passed on the board, and the same where the last read
+    caught the re-run running; (store) the view adds neither read; (engine) a required check neutral in a failed
+    run reads failed. Mutants, each killed: the filter removed (every P2-1 row); a neutral check run decides by
+    itself.
 
 ## The factory (2026-11-03)
 
@@ -38514,6 +38527,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     back to the rollup alone (the required-check row); the dispatch wait removed (seven of the dispatch rows). With
     both, the live race and the required-check rows fail for the reasons they name. No migration, no new config
     key, no new dependency.
+  - Fix round 1 (2026-12-03, P2-2 and P3-2 to P3-4 of the review of b7611985). A start record whose run was last
+    read running held the deploy for good: magnum's poll and the factory stop reading a start's run once the head's
+    required check shows, and two of the factory's live records said in_progress for a day. startWaits now trusts
+    such a record only for settle_max after the start, its run's state included. Past that, the read of the runs at
+    the head decides, on the poll's cadence while a run of the workflow runs. The other choice, the poll's Missing
+    guard, was not taken: a repository that sets ci_dispatch with no required list has nothing missing, so a start
+    there would hold nothing even within settle_max. Rows (engine): a start record of the factory's or magnum's,
+    running past settle_max, deploys where the head's newest run passed and waits where it runs; a failed read of
+    the runs waits, is made again ciViewRecheck later and not before, and then deploys; while the poll identity's
+    budget holds, the runs are not read and the deploy waits, saying so; a check GitHub requires on the base with no
+    run at the head and no ci_dispatch waits with "no run at its head". Mutants, each killed: the record's running
+    run trusted past settle_max again; a failed read of the runs that does not wait; the read ignoring the budget;
+    the deploy ignoring the approval's CI gate (now by a deploy, not only by its words).
 
 ## Learned rules
 

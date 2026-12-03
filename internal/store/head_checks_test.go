@@ -40,6 +40,15 @@ func TestARequiredCheckReadOutsideTheRollupJoinsTheHeadsChecks(t *testing.T) {
 		{name: "a list GitHub cut short", ci: &CIStatus{SHA: "b1", Complete: false, Checks: []CheckResult{}}, h: completionOutside(CheckPassed), state: ""},
 		{name: "the rollup holds it", ci: &CIStatus{SHA: "b1", State: "SUCCESS", Complete: true, Checks: []CheckResult{{Name: "Completion",
 			State: CheckPassed, Workflow: "CI", WorkflowFile: "ci.yml"}}}, h: completionOutside(CheckFailed), state: "SUCCESS"},
+		// the live shape of 2026-12-03: a passing re-run's Completion posted
+		// through the API into another workflow's suite, after the read of
+		// the dispatched run found it failed (or pending) by its run
+		{name: "the rollup holds it in another workflow", ci: &CIStatus{SHA: "b1", State: "SUCCESS", Complete: true, ByWorkflowFile: true,
+			Checks: []CheckResult{{Name: "Completion", State: CheckPassed, Workflow: "Pronto", WorkflowFile: "pronto.yml"}}},
+			h: completionOutside(CheckFailed), state: "SUCCESS"},
+		{name: "the rollup holds it in another workflow, read running", ci: &CIStatus{SHA: "b1", State: "SUCCESS", Complete: true,
+			ByWorkflowFile: true, Checks: []CheckResult{{Name: "Completion", State: CheckPassed, Workflow: "Pronto", WorkflowFile: "pronto.yml"}}},
+			h: completionOutside(CheckPending), state: "SUCCESS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(tc.ci.Checks)

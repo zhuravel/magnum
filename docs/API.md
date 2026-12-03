@@ -39934,10 +39934,15 @@ func WithHeadChecks(ci *CIStatus, head string, h HeadChecks) *CIStatus
     ci does not hold, the counts tallied again, Total one more for each, and
     State as the rollup's would read with them: FAILURE when one failed, else
     PENDING when one runs (a rollup that fails stays FAILURE or ERROR), else
-    SUCCESS for a rollup of no checks; a rollup that passed stays as it was. ci
-    itself when h is of another head, ci is not head's whole list (Complete), or
-    h adds nothing; ci is never changed. It comes before ignore_checks (SeenCI):
-    a run ignore_checks names is left out as any other is.
+    SUCCESS for a rollup of no checks; a rollup that passed stays as it was.
+    ci itself when h is of another head, ci is not head's whole list (Complete),
+    or h adds nothing; ci is never changed. A read of an entry that ci now holds
+    a check of (RequiredRuns) adds nothing: the engine reads an entry only
+    while the rollup has no check of it, so such a read is stale (a passing
+    re-run's Completion posted through the API into another workflow's suite,
+    after a read of the dispatched run found it failed or pending by its run),
+    and ci's check decides. It comes before ignore_checks (SeenCI): a run
+    ignore_checks names is left out as any other is.
 
 func (c *CIStatus) Tally()
     Tally sets Passed, Failed, Pending, Skipped and AllSkipped from Checks (and

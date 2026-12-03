@@ -23,7 +23,11 @@ package engine
 // check skipped in a run that failed is failed"): failed in a run that
 // ended failed, pending in one that has not ended (a required Completion
 // job that needs the test jobs is skipped when one of them fails, and read
-// as done it let a red head read green), with the run's page. Only GitHub
+// as done it let a red head read green), with the run's page. A read
+// stands only while the rollup holds no check of its entry: one the rollup
+// gained since (a passing re-run's Completion posted through the API into
+// another workflow's suite) is stale, and store.WithHeadChecks leaves it
+// out, so the rollup's check decides. Only GitHub
 // Actions runs count, the newest 20 at
 // the head (HeadCheckRuns' one page of runs, never paged past: the runs
 // list is what gives a suite's branch and head repository). What it read
