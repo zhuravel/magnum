@@ -247,7 +247,8 @@ func TestCompareOwnDiffs(t *testing.T) {
 // sit (samePatch: a base merge whose conflict resolution kept the PR's
 // change keeps its review): a line more or fewer on either side, the
 // end-of-file marker on another line, a file gained or lost, a rename from
-// another path, another status, a patchless file of another blob and an
+// another path, another status, a patchless file (of the same blob too),
+// an earlier file changed beside a later one whose lines only moved, and an
 // incomplete comparison never are.
 func TestCompareOwnDiffsSaysWhenEveryFileKeptItsLines(t *testing.T) {
 	coupon := func(lines ...string) github.FileDelta {
@@ -264,6 +265,9 @@ func TestCompareOwnDiffsSaysWhenEveryFileKeptItsLines(t *testing.T) {
 	logo := func(blob string) github.FileDelta {
 		return github.FileDelta{Path: "public/logo.png", Status: "modified", BlobSHA: blob}
 	}
+	account := func(line string) github.FileDelta {
+		return github.FileDelta{Path: "app/models/account.rb", Status: "modified", Patch: "@@ -3,2 +3,3 @@ class Account\n   def plan\n" + line}
+	}
 	files := func(fs ...github.FileDelta) []github.FileDelta { return fs }
 	for _, tc := range []struct {
 		name          string
@@ -274,7 +278,6 @@ func TestCompareOwnDiffsSaysWhenEveryFileKeptItsLines(t *testing.T) {
 		{"the hunk moved", files(same), files(moved), true},
 		{"the same lines in another order", files(same), files(coupon("+    # doubled", "-    LIMIT", "+    LIMIT * 2")), true},
 		{"a renamed file as it was", files(renamed("app/models/coupon.rb")), files(renamed("app/models/coupon.rb")), true},
-		{"a patchless file of the same blob", files(same, logo("b1")), files(same, logo("b1")), true},
 		{"an added line changed", files(same), files(coupon("-    LIMIT", "+    LIMIT * 3", "+    # doubled")), false},
 		{"an added line more", files(same), files(coupon("-    LIMIT", "+    LIMIT * 2", "+    # doubled", "+    log")), false},
 		{"an added line fewer", files(same), files(coupon("-    LIMIT", "+    LIMIT * 2")), false},
@@ -286,6 +289,12 @@ func TestCompareOwnDiffsSaysWhenEveryFileKeptItsLines(t *testing.T) {
 		{"a rename from another path", files(renamed("app/models/coupon.rb")), files(renamed("app/models/deal.rb")), false},
 		{"another status", files(same), files(added), false},
 		{"a patchless file of another blob", files(same, logo("b1")), files(same, logo("b2")), false},
+		// No line to compare: a binary conflict resolved with the PR's
+		// blob reverts master's change to it (fix round 1, P2-1).
+		{"a patchless file, even of the same blob", files(same, logo("b1")), files(same, logo("b1")), false},
+		// Every changed file counts, not the last alone (fix round 1, P3-2).
+		{"an earlier file changed, a later one reordered", files(account("+    plan"), same),
+			files(account("+    tier"), coupon("+    # doubled", "-    LIMIT", "+    LIMIT * 2")), false},
 		{"a truncated patch", files(same), files(github.FileDelta{Path: same.Path, Status: "modified", Patch: same.Patch, Truncated: true}), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

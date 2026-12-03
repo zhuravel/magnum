@@ -64,7 +64,7 @@ type ownDiff struct {
 	// is only where they sit, their hunks and the context around them. It
 	// lets a base merge whose conflict resolution kept the PR's change keep
 	// its review (baseMergeDelta). Never set when the comparison is
-	// incomplete.
+	// incomplete, nor when a file of either diff has no patch.
 	samePatch bool
 }
 
@@ -120,7 +120,10 @@ func (e *Engine) ownDiffDelta(ctx context.Context, gh GitHub, repo store.Repo, b
 // change it cannot count. ok is false when the comparison is incomplete: a
 // file of either diff marked Truncated (a patch too large to send, or a
 // listing at GitHub's file cap, which marks every file). samePatch holds
-// when every changed file has the same lines on both sides (sameLines).
+// when every changed file has the same lines on both sides (sameLines) and
+// every file of either diff has a patch: one without (a binary file, a
+// mode change, a submodule, an empty file) has no line to tell whether a
+// resolution kept the PR's change, even with the same blob on both sides.
 func compareOwnDiffs(before, after []github.FileDelta) (ownDiff, bool) {
 	index := func(files []github.FileDelta, into map[string]github.FileDelta) bool {
 		for _, f := range files {
@@ -152,6 +155,10 @@ func compareOwnDiffs(before, after []github.FileDelta) (ownDiff, bool) {
 		noPatch := (inBefore && fb.Patch == "") || (inAfter && fa.Patch == "")
 		if noPatch {
 			same = fb.Patch == fa.Patch && fb.BlobSHA == fa.BlobSHA
+			// No line to compare: a binary file the resolution took from
+			// one side keeps its blob, and its status, while it reverts
+			// the other side's change (fix round 1, P2-1).
+			d.samePatch = false
 		}
 		if inBefore && inAfter && fb.Status == fa.Status && fb.PreviousPath == fa.PreviousPath && same {
 			continue

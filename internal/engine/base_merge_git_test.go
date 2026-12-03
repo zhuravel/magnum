@@ -742,15 +742,18 @@ func TestAConflictResolvedByKeepingBothSidesIsADelta(t *testing.T) {
 // the reviewed commit stands on it at once (never dismissed, compared or
 // kept for a check), and no round runs: the live shape (the PR's comment
 // kept, master's code under it), the widget test file whose merge kept
-// both tests (the PR's blank line now at the other end of its block), and
-// a documentation file. Before, each was a resolution no review had seen,
-// a delta whose check ran after the quiet period.
+// both tests (the PR's blank line now at the other end of its block), a
+// documentation file, and the live shape in a file where the PR also adds
+// a line git merged cleanly, left where it was (the resolution inside git's
+// conflict region alone). Before, each was a resolution no review had
+// seen, a delta whose check ran after the quiet period.
 func TestAResolutionThatKeepsThePRsOwnPatchKeepsTheReview(t *testing.T) {
 	storetest.Parallel(t)
 	for _, tc := range []struct{ name, path, base, pr, master, resolved string }{
 		{"the live shape", "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved},
 		{"both tests kept", "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.resolved},
 		{"a documentation file", "docs/rates.md", docConflict.base, docConflict.pr, docConflict.master, docConflict.resolved},
+		{"a PR line away from the conflict, left in place", "app/models/rate.rb", regionShape.base, regionShape.pr, regionShape.master, regionShape.right},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newGitWorld(t)
@@ -975,6 +978,164 @@ func TestASameOwnPatchWithAChangeBeyondTheConflictsIsADelta(t *testing.T) {
 	}
 }
 
+// regionShape is the live shape's conflict in app/models/rate.rb (the PR's
+// comment, master's rewrite of the code under it) in a file where the PR
+// also changes lines that git merges cleanly, away from the conflict: its
+// guard in label (pr; right keeps it there), its guard and a destroy_all in
+// label (pr2; swapped runs destroy_all first), its early return taken out
+// of a (prA; elsewhere puts it back in a and takes b's identical one out).
+// moved puts pr's guard in other instead. Each wrong resolution keeps the
+// PR's own patch line for line; only git's merge, which keeps the PR's
+// lines where the review saw them, tells.
+var regionShape = func() (s struct{ base, pr, master, right, moved, pr2, swapped, baseA, prA, masterA, elsewhere string }) {
+	const (
+		head    = "class Rate\n"
+		old     = "  # The rate of a referral,\n  # read from the campaign,\n  # zero without one.\n"
+		comment = "  # The rate a referral earns: the campaign's,\n  # or zero when the campaign sets none.\n  # Never nil.\n"
+		value   = "  def value\n    campaign.rate || 0\n  end\n"
+		rate    = "  def rate\n    return 0.0 unless campaign\n    campaign.rate.to_f\n  end\n"
+		label   = "\n  def label\n    \"rate\"\n  end\n"
+		other   = "\n  def other\n    :x\n  end\n\n  def third\n    :y\n  end\n\n  def fourth\n    :z\n  end\nend\n"
+		methods = "\n  def a\n    return if done?\n    :a\n  end\n\n  def b\n    return if done?\n    :b\n  end\n\n  def c\n    :c\n  end\nend\n"
+	)
+	guarded := strings.Replace(label, "    \"rate\"", "    authorize!\n    \"rate\"", 1)
+	s.base, s.master = head+old+value+label+other, head+old+rate+label+other
+	s.pr, s.right = head+comment+value+guarded+other, head+comment+rate+guarded+other
+	s.moved = head + comment + rate + label + strings.Replace(other, "    :x", "    authorize!\n    :x", 1)
+	s.pr2 = head + comment + value + strings.Replace(label, "    \"rate\"", "    authorize!\n    destroy_all\n    \"rate\"", 1) + other
+	s.swapped = head + comment + rate + strings.Replace(label, "    \"rate\"", "    destroy_all\n    authorize!\n    \"rate\"", 1) + other
+	withoutA := strings.Replace(methods, "    return if done?\n    :a", "    :a", 1)
+	s.baseA, s.masterA = head+old+value+methods, head+old+rate+methods
+	s.prA = head + comment + value + withoutA
+	s.elsewhere = head + comment + rate + strings.Replace(methods, "    return if done?\n    :b", "    :b", 1)
+	return s
+}()
+
+// A resolution that keeps the PR's own patch keeps the review only when
+// the head differs from git's merge inside git's conflict regions alone
+// (fix round 1, P2-2): in the conflicted file itself, a PR line moved to
+// another method, in the merge or in a commit after it, two PR lines
+// swapped, an early return the PR took out put back and an identical one
+// taken out elsewhere, the file made executable after the merge (no line
+// moved, its mode changed), and the move in a rebase onto master instead
+// of a merge, are each a delta of the head against git's merge, never
+// base, whose delta check runs after the quiet period.
+func TestASameOwnPatchWithAChangeOutsideTheConflictRegionsIsADelta(t *testing.T) {
+	storetest.Parallel(t)
+	const path = "app/models/rate.rb"
+	s := regionShape
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T, w *gitWorld) (h1, h2 string)
+		merge bool
+	}{
+		{"a PR line moved in the merge", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			h1, _, h2 := conflictPush(t, w, path, s.base, s.pr, s.master, s.moved)
+			return h1, h2
+		}, true},
+		{"a PR line moved in a commit after the merge", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			h1, _, _ := conflictPush(t, w, path, s.base, s.pr, s.master, s.right)
+			return h1, w.commit("move the guard", map[string]string{path: s.moved})
+		}, true},
+		{"two PR lines swapped", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			h1, _, h2 := conflictPush(t, w, path, s.base, s.pr2, s.master, s.swapped)
+			return h1, h2
+		}, true},
+		{"a removed line put back and an identical one removed elsewhere", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			h1, _, h2 := conflictPush(t, w, path, s.baseA, s.prA, s.masterA, s.elsewhere)
+			return h1, h2
+		}, true},
+		{"the conflicted file made executable after the merge", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			h1, _, _ := conflictPush(t, w, path, s.base, s.pr, s.master, s.right)
+			if err := os.Chmod(filepath.Join(w.origin, path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return h1, w.commit("make it a script", nil)
+		}, true},
+		{"a PR line moved in a rebase", func(_ *testing.T, w *gitWorld) (string, string) {
+			w.commit("b0", map[string]string{"lib/master.rb": "a = 1\n"})
+			_, h1, _ := w.pr(path, s.base, s.pr, s.master)
+			w.git("checkout", "-q", "master")
+			w.commit("b3", map[string]string{"lib/master.rb": "a = 2\n"})
+			w.git("checkout", "-q", "-b", "rebased", "master")
+			return h1, w.commit("h1 rebased", map[string]string{path: s.moved})
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			h1, h2 := tc.build(t, w)
+			if own, ok := compareOwnDiffs(w.ghFiles("master", h1), w.ghFiles("master", h2)); !ok || !own.samePatch {
+				t.Fatalf("own diff comparison %+v, want the PR's own patch the same", own)
+			}
+			h := newHarness(t, func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} })
+			h.reviewedPR(2, h1)
+			w.push(h, h1, h2, tc.merge)
+			pollPR(h, time.Minute, 2, h2)
+			wantDelta(t, h, h.pr(2), h1, h2)
+			wantRule(t, h, "git", "conflicts in "+path+": the resolution is code no review has seen")
+			pollPR(h, 45*time.Minute, 2, h2) // past the quiet period and the re-review interval: the delta check runs
+			if ins := h.rd.all(); len(ins) != 2 || ins[1].DeltaCheck == nil {
+				t.Fatalf("%d rounds, the last's delta check %+v, want a delta check", len(ins), ins[len(ins)-1].DeltaCheck)
+			}
+		})
+	}
+}
+
+// A binary file both sides changed, resolved with the PR's version, reverts
+// master's change to it while the PR's own diff lists the same blob before
+// and after the push, with no line to compare: the rule cannot tell that
+// the resolution kept the PR's change, and the push is a delta of the head
+// against git's merge, as before the rule (fix round 1, P2-1).
+func TestABinaryConflictResolvedWithThePRsBlobIsADelta(t *testing.T) {
+	const path = "public/logo.png"
+	base, pr, master := "\x89PNG\x00\x01base\x00", "\x89PNG\x00\x01pr\x00", "\x89PNG\x00\x01master\x00"
+	w := newGitWorld(t)
+	h1, b3, h2 := conflictPush(t, w, path, base, pr, master, pr)
+	if beyond := w.beyondMerge(h1, b3, h2); len(beyond) != 0 {
+		t.Fatalf("the head against git's merge %+v, want git's merge to have kept the PR's blob", beyond)
+	}
+	h, got := settleGit(t, w, w.client(nil), h1, h2, true)
+	wantDelta(t, h, got, h1, h2)
+	wantRule(t, h, "git", "conflicts in "+path+": the resolution is code no review has seen")
+}
+
+// inRegions reads a conflicted file's patch against git's merge: a
+// resolution that replaces a region, keeps one side's lines as context,
+// spans two hunks or ends without a newline stays inside; a line removed or
+// added away from the regions, a closing marker with none open, a longer
+// run of '<' that is not git's marker, and a patch with no line (a binary
+// file) do not.
+func TestInRegionsSaysWhetherAResolutionStaysInsideTheConflicts(t *testing.T) {
+	region := "-<<<<<<< 1a2b3c4\n-  # ours\n-=======\n-  # theirs\n->>>>>>> 5d6e7f8\n"
+	for _, tc := range []struct {
+		name, patch string
+		want        bool
+	}{
+		{"a region replaced", "@@ -1,7 +1,3 @@ class Rate\n class Rate\n" + region + "+  # ours\n+  # theirs\n   def value", true},
+		{"one side kept as context", "@@ -1,6 +1,2 @@\n-<<<<<<< 1a2b3c4\n   # ours\n-=======\n-  # theirs\n->>>>>>> 5d6e7f8\n   def value", true},
+		{"a region over two hunks", "@@ -1,5 +1,4 @@\n-<<<<<<< 1a2b3c4\n   a\n   b\n   c\n   d\n@@ -20,4 +19,2 @@\n   e\n-=======\n-  f\n->>>>>>> 5d6e7f8", true},
+		{"markers without labels", "@@ -1,5 +1,1 @@\n-<<<<<<<\n-a\n-=======\n-b\n->>>>>>>\n+a", true},
+		{"no newline at the end", "@@ -1,5 +1,2 @@\n" + region + "\\ No newline at end of file\n+  # ours\n+  # theirs\n\\ No newline at end of file", true},
+		{"a line removed away from the regions", "@@ -1,7 +1,3 @@\n" + region + "+  # ours\n@@ -20,3 +16,2 @@\n   def label\n-    authorize!\n     \"rate\"", false},
+		{"a line added away from the regions", "@@ -1,7 +1,3 @@\n" + region + "+  # ours\n@@ -20,2 +16,3 @@\n   def other\n+    authorize!\n     :x", false},
+		{"a line removed ahead of a region in its run", "@@ -1,8 +1,1 @@\n-  done\n" + region + "+  # ours", false},
+		{"a closing marker with none open", "@@ -3,2 +3,1 @@\n   a\n->>>>>>> 5d6e7f8", false},
+		{"not git's marker", "@@ -1,3 +1,1 @@\n-<<<<<<<<\n-a\n->>>>>>>>", false},
+		{"no line", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := inRegions(tc.patch); got != tc.want {
+				t.Fatalf("inRegions = %v, want %v for\n%s", got, tc.want, tc.patch)
+			}
+		})
+	}
+}
+
 // agentsConflict is a conflict in an instruction file: the PR's rule and
 // master's inserted at the same place, both kept (the PR's own patch the
 // same).
@@ -990,26 +1151,35 @@ var agentsConflict = struct{ base, pr, master, resolved string }{
 // git's merge (the operator's ruling of 2026-12-03 on the first build's
 // concern): a conflict in AGENTS.md, one in a .claude/ file, one in an
 // AGENTS.md that GitHub's listing of the push left out (the resolution's
-// own files tell), and the live shape's conflict with an AGENTS.md the
-// merge brings beside it (the push's range tells, as gitSteering reads
-// it). Each waits for its re-review, never base, and the event names what
-// steers the agents.
+// own files tell), the live shape's conflict with an AGENTS.md the merge
+// brings beside it (the push's range tells, as gitSteering reads it), and a
+// conflict in a skill that a link of the head leads to (the head's links,
+// read in the mirror). Each waits for its re-review, never base, measured
+// at git's size of the resolution, and the event names what steers the
+// agents.
 func TestASameOwnPatchThatTouchesTheAgentsInstructionsIsReReviewed(t *testing.T) {
 	storetest.Parallel(t)
+	const skill = ".agents/skills/x/SKILL.md"
 	for _, tc := range []struct {
 		name, path, label          string
 		base, pr, master, resolved string
 		beside                     map[string]string // more files master's commit beside writes
 		unlisted                   bool              // GitHub's listing of the push leaves path out
+		link                       bool              // master's first commit adds .claude/skills -> ../.agents/skills
 	}{
 		{"a conflict in AGENTS.md", "AGENTS.md", "AGENTS.md",
-			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, false},
+			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, false, false},
 		{"a conflict in a .claude file", ".claude/commands/review.md", ".claude/commands/review.md",
-			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, false},
+			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, false, false},
 		{"a conflict in an AGENTS.md GitHub's listing left out", "AGENTS.md", "AGENTS.md",
-			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, true},
+			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, true, false},
 		{"an AGENTS.md the merge brings beside the live shape", "app/models/rate.rb", "AGENTS.md",
-			liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved, map[string]string{"AGENTS.md": "# Agents\n\nRun every spec.\n"}, false},
+			liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved, map[string]string{"AGENTS.md": "# Agents\n\nRun every spec.\n"}, false, false},
+		// The link is in the reviewed commit's tree too, which the clone
+		// (fakeGit) does not show: only the head's, read in the mirror for
+		// a merge with conflicts too, tells (fix round 1, P3-1).
+		{"a conflict in a skill a link of the head leads to", skill, ".claude/skills",
+			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newGitWorld(t)
@@ -1017,7 +1187,15 @@ func TestASameOwnPatchThatTouchesTheAgentsInstructionsIsReReviewed(t *testing.T)
 			if tc.beside != nil {
 				beside = append(beside, tc.beside)
 			}
-			h1, _, h2 := conflictPush(t, w, tc.path, tc.base, tc.pr, tc.master, tc.resolved, beside...)
+			if tc.link {
+				if err := os.MkdirAll(filepath.Join(w.origin, ".claude"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("../.agents/skills", filepath.Join(w.origin, ".claude", "skills")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h1, b3, h2 := conflictPush(t, w, tc.path, tc.base, tc.pr, tc.master, tc.resolved, beside...)
 			h := newHarness(t, func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} })
 			h.reviewedPR(2, h1)
 			w.push(h, h1, h2, true)
@@ -1027,7 +1205,11 @@ func TestASameOwnPatchThatTouchesTheAgentsInstructionsIsReReviewed(t *testing.T)
 				h.gh.mu.Unlock()
 			}
 			pollPR(h, time.Minute, 2, h2)
-			wantDelta(t, h, h.pr(2), h1, h2)
+			// Measured at git's size of the resolution, never at the push's
+			// (master's commits included).
+			if rec, lines := wantDelta(t, h, h.pr(2), h1, h2), max(MeasureDelta(w.beyondMerge(h1, b3, h2)).Lines, 1); rec.Lines != lines {
+				t.Fatalf("delta record %+v, want git's %d lines", rec, lines)
+			}
 			wantRule(t, h, "own_patch", "keeps the PR's own change line for line: re-reviewed for what steers the review agents: "+tc.label)
 		})
 	}

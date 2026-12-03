@@ -258,11 +258,12 @@ func (e *Engine) checkDelta(ctx context.Context, repo store.Repo, w config.Watch
 //     returns), else a delta of that size;
 //   - conflicts, and the author's resolution keeps the PR's own change line
 //     for line (its own diff before and after the push compared in full,
-//     every file with the same added and removed lines: ownDiff.samePatch)
-//     and changes nothing beyond the conflicted paths (gitMerge.resolvedOnly):
-//     as the head's tree, the class DeltaBase when allowed lists it and
-//     nothing that steers the review agents is in play (ownPatchSteering,
-//     whose label it returns; with one, a delta of git's size);
+//     every file with a patch and the same added and removed lines:
+//     ownDiff.samePatch) and changes nothing outside git's conflict regions
+//     (gitMerge.resolvedOnly): as the head's tree, the class DeltaBase when
+//     allowed lists it and nothing that steers the review agents is in play
+//     (ownPatchSteering, whose label it returns; with one, a delta of git's
+//     size);
 //   - any other conflicts: a delta of the head against the merge
 //     (gitMerge.size), never trivial.
 //
@@ -300,8 +301,8 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 		}
 	case len(g.ans.Conflicts) > 0 && m.ownOK && m.own.samePatch && g.resolvedOnly():
 		// The operator's ruling of 2026-12-03: a resolution that keeps the
-		// PR's own change line for line, and changes nothing beyond the
-		// conflicted paths, keeps its review as a clean merge does, unless
+		// PR's own change line for line, and changes nothing outside git's
+		// conflict regions, keeps its review as a clean merge does, unless
 		// something that steers the review agents is in play. Its class is
 		// base alone, so weighStanding passes it by whatever the review
 		// leaves to fix.
