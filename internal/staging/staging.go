@@ -207,10 +207,11 @@ type EnvStatus struct {
 	AfterN          int
 	AfterMigrations []string
 	AfterRead       bool
-	// ReadAt is when the read the status was told from was made: the last
-	// good read of the repository, which a stale status's why names the
-	// age of (StaleWhy), so a screen can draw that age at its own clock.
-	// Zero without a Refresh.
+	// ReadAt is the last good read of the repository, which a stale
+	// status's why names the age of (StaleWhy), so a screen can draw that
+	// age at its own clock. A read that failed does not move it: a status
+	// told from one keeps the read before it. Zero while no Refresh read
+	// the repository well.
 	ReadAt time.Time
 }
 
@@ -553,6 +554,9 @@ func (c *Client) get(repo string) *state {
 func (c *Client) set(repo string, st *state) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if st != nil { // a failed read keeps the last good read's time
+		st.keepGoodAt(c.data[key(repo)])
+	}
 	c.data[key(repo)] = st
 }
 

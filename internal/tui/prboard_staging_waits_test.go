@@ -152,3 +152,22 @@ func TestTheFactoryCardSaysWhenItCannotReadTheStagingsYet(t *testing.T) {
 		}
 	}
 }
+
+// The unread line names the PR's migrations, whose paths are the PR's own
+// (GitHub's file list): the factory's card draws it cleaned, so a path
+// that carries a link, a screen erase or a bell does nothing to the
+// terminal, as the board's card does.
+func TestTheFactoryCardsUnreadLineCannotActOnTheTerminal(t *testing.T) {
+	c := fixturePublishedCard(0)
+	c.Stagings = []StagingCell{{Name: "staging-a", State: "unknown", Facts: &waits.EnvFacts{State: waits.StateUnknown, Why: "the head moved since the last read"}}}
+	c.StagingUnread = "it changes db/migrate/1_" + termPayload + ".rb; magnum cannot read the stagings yet " +
+		"(the head moved since the last read), so it cannot tell whether the migration ran on one"
+	st, g := cardKit(true, IconsUnicode)
+	for _, w := range []int{100, 140} {
+		frame, _ := renderTaskCard(c, w, 0, 0, st, g, cardTaskNow)
+		mustDrawSafely(t, "the factory card's unread line", frame)
+		if !strings.Contains(frame, "magnum cannot read") {
+			t.Errorf("%d: the card lacks the line:\n%s", w, frame)
+		}
+	}
+}

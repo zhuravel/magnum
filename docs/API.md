@@ -13598,7 +13598,9 @@ type StagingEnv struct {
 	// By is who pushed InTip to the env, from the PR's last deploy there
 	// (KVStagingLast) when that deploy pushed InTip: "you" (E, `magnum
 	// staging deploy`), "magnum" (its own deploy) or staging's By (liaison,
-	// factory); ByAt when that deploy ended. "" when no kept deploy did.
+	// factory); ByAt when that deploy ended, after its CI and confirmation
+	// (the cards say the push's own time, PushedAt, not this). "" when no
+	// kept deploy did.
 	By   string    `json:"by,omitempty"`
 	ByAt time.Time `json:"by_at,omitzero"`
 	// LastClass is how the PR's last deploy of its head to the env ended
@@ -13607,8 +13609,8 @@ type StagingEnv struct {
 	// when no kept deploy was of the head.
 	LastClass string `json:"last_class,omitempty"`
 	LastWhy   string `json:"last_why,omitempty"`
-	// ReadAt is when the read the env was told from was made
-	// (staging.EnvStatus.ReadAt: the repository's last good read): a screen
+	// ReadAt is the repository's last good read (staging.EnvStatus.ReadAt:
+	// a read that failed does not move it): a screen
 	// draws a stale read's age from it at its own clock
 	// (waits.ShownWhy). The record is not written again for it alone
 	// (tellStagings), so it may be older on a record whose facts did not
@@ -38889,10 +38891,11 @@ type EnvStatus struct {
 	AfterN          int
 	AfterMigrations []string
 	AfterRead       bool
-	// ReadAt is when the read the status was told from was made: the last
-	// good read of the repository, which a stale status's why names the
-	// age of (StaleWhy), so a screen can draw that age at its own clock.
-	// Zero without a Refresh.
+	// ReadAt is the last good read of the repository, which a stale
+	// status's why names the age of (StaleWhy), so a screen can draw that
+	// age at its own clock. A read that failed does not move it: a status
+	// told from one keeps the read before it. Zero while no Refresh read
+	// the repository well.
 	ReadAt time.Time
 }
     EnvStatus is a PR's state on one environment.
@@ -44556,8 +44559,10 @@ type PRBoardRow struct {
 	// the merge DeployFirst does not ask only because magnum cannot read
 	// the stagings yet (engine.StagingUnread: "it changes db/migrate/a.rb;
 	// magnum cannot read the stagings yet (the head moved since the last
-	// read), so it cannot tell whether the migration ran on one"); "" for
-	// any other, and where DeployFirst is left out. The card says it dimmed.
+	// read), so it cannot tell whether the migration ran on one"), only
+	// while the merge is your next move (MergeIsYours), as the factory says
+	// it on a wait on your merge alone; "" for any other, and where
+	// DeployFirst is left out. The card says it dimmed.
 	StagingUnread string
 }
     PRBoardRow is one pull request on the PR board. Ref is what actions receive;
@@ -44589,6 +44594,11 @@ func (r PRBoardRow) DeployNeedsYou() bool
     then say it needs you. Never on another's PR, whose merge is its author's:
     a NeedsMe there stays about the approval; nor while anything the verdict
     names comes first (needs_you, waits).
+
+func (r PRBoardRow) MergeIsYours() bool
+    MergeIsYours reports whether the merge is the operator's next move on r:
+    their own PR whose fresh verdict is idle with the merge theirs
+    (PROpen.Merge), the board's twin of the factory's wait on your merge.
 
 type PRBoardSource interface {
 	Rows(ctx context.Context) ([]PRBoardRow, error)
@@ -46160,19 +46170,19 @@ type EnvFacts struct {
     adds: the state and its detail, the PR commit the env runs (Holds) and how
     far behind it is, what the commits after it change (After, the first paths,
     AfterN how many, AfterMigrations every migration among them, AfterRead
-    whether that diff was read), whether the newest successful deployment
-    holds it (Live), how many of the head's migrations ran there (Ran),
-    who pushed it and when that deploy ended (By, ByAt), when it was deployed
-    and pushed, magnum's own deploy's disposition and words (Auto, AutoWhy)
-    with the migrations its plan's merge brings to an env it left to you
-    (AutoMigrations), how the last deploy of the head there ended (LastClass,
-    LastWhy), whether a deploy of the head runs now (HeadDeploying),
-    the migrations the PR itself changes and whether they were read
-    (PROwnMigrations, OwnRead), whether the PR is on another env (OnAnother),
-    why it cannot be told (Why), when the read it was told from was made
-    (ReadAt: a stale read's age is drawn from it; zero in a record of an older
-    build), and whether the record is too old or of another head to tell it
-    (Stale).
+    whether that diff was read), whether the newest successful deployment holds
+    it (Live), how many of the head's migrations ran there (Ran), who pushed
+    it and when that deploy ended (By, ByAt: the words say the push's own time,
+    PushedAt, never the deploy's end), when it was deployed and pushed, magnum's
+    own deploy's disposition and words (Auto, AutoWhy) with the migrations
+    its plan's merge brings to an env it left to you (AutoMigrations),
+    how the last deploy of the head there ended (LastClass, LastWhy),
+    whether a deploy of the head runs now (HeadDeploying), the migrations the
+    PR itself changes and whether they were read (PROwnMigrations, OwnRead),
+    whether the PR is on another env (OnAnother), why it cannot be told (Why),
+    the repository's last good read (ReadAt: a stale read's age is drawn from
+    it; a failed read does not move it; zero in a record of an older build),
+    and whether the record is too old or of another head to tell it (Stale).
 
 type EnvKind string
     EnvKind is what a cell shows of an env: the spec's words (5.5).

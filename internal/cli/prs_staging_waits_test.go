@@ -21,7 +21,12 @@ import (
 // plan is on its way on another env; a wait for the default branch's CI
 // is deploying. A record of an older head asks no deploy before the merge
 // (it may hold the head), and the card's line says why: magnum cannot
-// read the stagings yet, the head having moved since the last read.
+// read the stagings yet, the head having moved since the last read. The
+// line shows only where the merge is your next move (PROpen.Merge on a
+// fresh idle verdict), as the factory says it on a wait on your merge
+// alone: not on your PR still in review (#10), on a colleague's (#11), on
+// a verdict that waits (#12) or on a stale one (#13), where it would show
+// for a minute after every push (the re-review's R4).
 func TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead(t *testing.T) {
 	h := newActHarness(t)
 	h.d.Cfg.Watches = append(h.d.Cfg.Watches, config.Watch{Owner: "example", Include: []string{"repo"}, Identity: "zhuravel"})
@@ -34,13 +39,26 @@ func TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead(t *testing.
 		t.Fatal(err)
 	}
 	marks := map[int][2]string{5: {engine.StagingAutoRetry, ""}, 6: {engine.StagingAutoMasterCI, ""}, 7: {"", ""},
-		8: {engine.StagingAutoRetry, engine.StagingAutoDeploys}, 9: {engine.StagingAutoRetry, ""}}
+		8: {engine.StagingAutoRetry, engine.StagingAutoDeploys}, 9: {engine.StagingAutoRetry, ""}, 10: {"", ""}, 11: {"", ""}, 12: {"", ""}, 13: {"", ""}}
 	for n, m := range marks {
 		pr := h.seedPR("example/repo", n, store.PRReviewed)
-		h.setFiles(pr, "zhuravel", &store.ReviewGate{Decision: "APPROVED"}, false, "app/models/widget.rb", migration)
-		h.setOpenVerdict(pr, engine.OpenVerdict{Verdict: engine.OpenIdle, Why: "nothing open at abc1234 · approved, merge is yours", Head: pr.HeadSHA, At: now})
+		author, gate, verdict := "zhuravel", &store.ReviewGate{Decision: "APPROVED"}, engine.OpenIdle
+		switch n {
+		case 10:
+			gate = &store.ReviewGate{Decision: "REVIEW_REQUIRED"}
+		case 11:
+			author = "alice"
+		case 12:
+			verdict = engine.OpenWaits
+		}
+		verdictHead := pr.HeadSHA
+		if n == 13 {
+			verdictHead = "0ld0000def5678" // the head moved past the verdict: stale
+		}
+		h.setFiles(pr, author, gate, false, "app/models/widget.rb", migration)
+		h.setOpenVerdict(pr, engine.OpenVerdict{Verdict: verdict, Why: "nothing open at abc1234 · approved, merge is yours", Head: verdictHead, At: now})
 		head := pr.HeadSHA
-		if n == 7 {
+		if n == 7 || n >= 10 {
 			head = "0ld0000def5678" // the record is of an older head
 		}
 		why := map[string]string{engine.StagingAutoRetry: retry, engine.StagingAutoMasterCI: "ci.yml runs on master at e4e4e4e"}[m[0]]
@@ -59,7 +77,8 @@ func TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead(t *testing.
 	for _, r := range out {
 		rows[r.Number] = r
 	}
-	for n, want := range map[int]struct{ deploying, retrying bool }{5: {true, true}, 6: {true, false}, 7: {false, false}, 8: {true, false}, 9: {true, false}} {
+	for n, want := range map[int]struct{ deploying, retrying bool }{5: {true, true}, 6: {true, false}, 7: {false, false}, 8: {true, false}, 9: {true, false},
+		10: {false, false}, 11: {false, false}, 12: {false, false}, 13: {false, false}} {
 		r := rows[n]
 		if r.Deploying != want.deploying || r.Retrying != want.retrying || r.DeployFirst != "" || r.DeployNeedsYou() {
 			t.Errorf("#%d: deploying %v, retrying %v, deploy first %q, needs you %v; want deploying %v, retrying %v, no deploy first",

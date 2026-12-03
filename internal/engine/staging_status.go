@@ -179,7 +179,9 @@ type StagingEnv struct {
 	// By is who pushed InTip to the env, from the PR's last deploy there
 	// (KVStagingLast) when that deploy pushed InTip: "you" (E, `magnum
 	// staging deploy`), "magnum" (its own deploy) or staging's By (liaison,
-	// factory); ByAt when that deploy ended. "" when no kept deploy did.
+	// factory); ByAt when that deploy ended, after its CI and confirmation
+	// (the cards say the push's own time, PushedAt, not this). "" when no
+	// kept deploy did.
 	By   string    `json:"by,omitempty"`
 	ByAt time.Time `json:"by_at,omitzero"`
 	// LastClass is how the PR's last deploy of its head to the env ended
@@ -188,8 +190,8 @@ type StagingEnv struct {
 	// when no kept deploy was of the head.
 	LastClass string `json:"last_class,omitempty"`
 	LastWhy   string `json:"last_why,omitempty"`
-	// ReadAt is when the read the env was told from was made
-	// (staging.EnvStatus.ReadAt: the repository's last good read): a screen
+	// ReadAt is the repository's last good read (staging.EnvStatus.ReadAt:
+	// a read that failed does not move it): a screen
 	// draws a stale read's age from it at its own clock
 	// (waits.ShownWhy). The record is not written again for it alone
 	// (tellStagings), so it may be older on a record whose facts did not

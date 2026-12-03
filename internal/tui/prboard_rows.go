@@ -412,8 +412,10 @@ type PRBoardRow struct {
 	// the merge DeployFirst does not ask only because magnum cannot read
 	// the stagings yet (engine.StagingUnread: "it changes db/migrate/a.rb;
 	// magnum cannot read the stagings yet (the head moved since the last
-	// read), so it cannot tell whether the migration ran on one"); "" for
-	// any other, and where DeployFirst is left out. The card says it dimmed.
+	// read), so it cannot tell whether the migration ran on one"), only
+	// while the merge is your next move (MergeIsYours), as the factory says
+	// it on a wait on your merge alone; "" for any other, and where
+	// DeployFirst is left out. The card says it dimmed.
 	StagingUnread string
 }
 
@@ -426,8 +428,15 @@ type PRBoardRow struct {
 // whose merge is its author's: a NeedsMe there stays about the approval;
 // nor while anything the verdict names comes first (needs_you, waits).
 func (r PRBoardRow) DeployNeedsYou() bool {
+	return r.DeployFirst != "" && r.MergeIsYours()
+}
+
+// MergeIsYours reports whether the merge is the operator's next move on r:
+// their own PR whose fresh verdict is idle with the merge theirs
+// (PROpen.Merge), the board's twin of the factory's wait on your merge.
+func (r PRBoardRow) MergeIsYours() bool {
 	o := r.Open
-	return r.DeployFirst != "" && o != nil && !o.Stale && o.Verdict == "idle" && o.Merge
+	return o != nil && !o.Stale && o.Verdict == "idle" && o.Merge
 }
 
 // StagingByAuto is staging.ByAuto, StagingDeploy.By of a deploy the review

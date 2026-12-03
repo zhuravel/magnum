@@ -20,6 +20,10 @@ type state struct {
 	V   int       `json:"v"`
 	At  time.Time `json:"at"` // when it was read
 	Err string    `json:"err,omitempty"`
+	// GoodAt is, in a state whose read failed (Err), when the repository
+	// was last read well, kept from the state before it (zero while no
+	// read was good); a state read well was read well at At (goodAt).
+	GoodAt time.Time `json:"good_at,omitzero"`
 	// Cloning: a clone runs (Err says since when). CloneFails counts the
 	// clones that failed in a row, CloneErr says how the last one did, and
 	// CloneRetryAt is when the next may start.
@@ -254,9 +258,31 @@ func StaleWhy(age time.Duration) string {
 // names.
 const HeadMoved = "the head moved since the last read"
 
+// goodAt is when the repository was last read well as st tells it: At for
+// a state read well, else the last good read st keeps (GoodAt); zero for
+// nil and while no read was good.
+func (st *state) goodAt() time.Time {
+	switch {
+	case st == nil:
+		return time.Time{}
+	case st.Err == "":
+		return st.At
+	}
+	return st.GoodAt
+}
+
+// keepGoodAt gives st, a state whose read failed, the last good read prev
+// tells (goodAt) when it has none of its own: a failed read never moves
+// it. Nothing for a state read well.
+func (st *state) keepGoodAt(prev *state) {
+	if st.Err != "" && st.GoodAt.IsZero() {
+		st.GoodAt = prev.goodAt()
+	}
+}
+
 // status is where pr stands on env, the runs and paths from src.
 func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
-	s := EnvStatus{Env: env, State: StateUnknown, ReadAt: st.At}
+	s := EnvStatus{Env: env, State: StateUnknown, ReadAt: st.goodAt()}
 	switch age := now.Sub(st.At); {
 	case st.Err != "":
 		s.Why = st.Err

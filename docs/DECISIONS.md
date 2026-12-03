@@ -38972,6 +38972,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
       Survivors, both equivalent today: "off" checked before the migration reasons (migrationReason needs Auto
       left, so off can never compete), and the generic drain fallback removed (no unnamed drain kind exists).
       No migration, no new configuration key (the record gains `read_at`), no new dependency.
+  - The re-review's fix round (2026-12-04, NOT GO on one P2 and five P3s of the review of c20963a7, as the
+    orchestrator ruled them):
+    - The factory's card cleans the unread line (R1, the P2). Its paths are the PR's own (GitHub's file list),
+      and cleanTaskCard did not clean StagingUnread, so a migration's name could carry a terminal sequence onto
+      the card. A row draws a link, a screen erase and a bell through renderTaskCard. The other new strings of
+      the round reach a frame cleaned: the board's through sanitizeRow (its reflective test), the factory's
+      cells through cleanEnvFacts, which a new reflective row now holds to every string of a cell and its facts.
+    - EnvReason's table pairs a CI reason with each of magnum's own deploy states (R2): unconfirmed over off, a
+      lost runner over held, the PR's CI over master_ci, the resolver over waits, the env's CI over a retry. The
+      migration reasons between them need the env left to you, so they never met those states.
+    - Who pushed is said with the push's own time, the merge's (PushedAt), never with ByAt (R3). ByAt is when
+      the deploy that pushed ended, after its CI and confirmation: with your own deploy the env's newest, the
+      card said "pushed 13:15 by you · live in the deploy of 13:09". This replaces F5's ByAt. With no merge time
+      the words say "pushed by you". The record and the JSON keep `by_at`.
+    - The board shows the unread line only where the merge is your next move (R4): PRBoardRow.MergeIsYours, a
+      fresh idle verdict with the merge yours on your own PR, which DeployNeedsYou now shares. The factory says
+      it on a wait on your merge alone, and the board said it on any verdict, so after every push of a PR that
+      changes a migration it showed for the minute the stagings take to be read again, on colleagues' PRs too.
+      The board's source clears it once the verdicts are read, so `--json`'s `staging_unread` follows the card.
+    - The cell test file has its own placeholder rig, cellStagings (R5); the test drawn from the shared
+      stagedRig keeps theStagings, a follow-up with the other shared rigs.
+    - `read_at` is the last good read, as its docs say (R6). A failed Refresh kept only its own time, so a
+      status told from it named the failure's time. The state keeps GoodAt from the state before a failed one,
+      in memory (Client.set) and in the state file (the build's state from the file's), so the other daemon
+      reads it too; zero while no read was good.
+    - Mutants, each run alone, all killed: the factory card's line not cleaned; a cell's LastWhy or the PR's own
+      migrations not cleaned; magnum's five deploy states, together or each alone, before the CI reasons; ByAt
+      said for who pushed, or as the fallback without a merge time; the board's gate removed, or blind to the
+      merge, to a missing verdict or to a stale one; ReadAt the read's own time; the carry dropped in the setter
+      or in the build; a failed state good at its own time; the carry overwriting a kept time. One survivor,
+      equivalent: MergeIsYours without its idle check, since the board sets PROpen.Merge only on an idle verdict
+      (DeployNeedsYou had the same check before).
 
 ## Learned rules
 

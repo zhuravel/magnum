@@ -531,6 +531,11 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 		}
 		prsOpenFacts(ctx, st, cfg, owners, rows, out)
 		prsOpenVerdicts(ctx, st, owners, mc, rows, out, textx.MatchLogins(self))
+		for i := range out { // the unread line only where the merge is your next move, as the factory says it
+			if !out[i].MergeIsYours() {
+				out[i].StagingUnread = ""
+			}
+		}
 		sums, err := st.LastReviewSummaries(ctx, ids)
 		if err == nil {
 			for i := range out {
@@ -694,7 +699,9 @@ func daemonLastTick(ctx context.Context, st *store.Store) time.Time {
 // magnum's own deploy left another env to you (an env with no live deploy
 // of the head): that env's E and words show at once, beside the deploy.
 // Where they are "" only because magnum cannot read the stagings yet, the
-// card's line says so (row.StagingUnread, engine.StagingUnread). It sets
+// card's line says so (row.StagingUnread, engine.StagingUnread; the source
+// keeps it only where the merge is your next move, once the verdicts are
+// read: tui.PRBoardRow.MergeIsYours). It sets
 // row's Stagings, StagingDeploys, DeployFirst, Deploying, Retrying and
 // StagingUnread; none for a PR that is not open and for a repository
 // without staging envs.

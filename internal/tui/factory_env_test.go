@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -197,5 +198,21 @@ func TestTheFactsAreCleaned(t *testing.T) {
 	}
 	if c.Facts.By != "al\x07ice" || c.Facts.After[0] != "app/\x1b[2Jx.rb" {
 		t.Error("the cleaning changed the data's facts in place")
+	}
+}
+
+// Every string of a cell and of its facts is cleaned, the words of who
+// pushed, of magnum's own deploy, of the last deploy and of what came after
+// among them, so a field added later is covered without a list to keep.
+func TestEveryStringOfACellIsCleaned(t *testing.T) {
+	var c StagingCell
+	fillStrings(reflect.ValueOf(&c).Elem(), 0)
+	if c.Facts == nil || c.Facts.LastWhy != escPayload || len(c.Facts.After) == 0 {
+		t.Fatal("the payload did not reach the facts")
+	}
+	var bad []string
+	unsafeStrings(reflect.ValueOf(cleanStagingCells([]StagingCell{c})), "StagingCell", &bad)
+	for _, p := range bad {
+		t.Errorf("%s keeps an escape or a control character", p)
 	}
 }

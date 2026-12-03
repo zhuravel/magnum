@@ -17,16 +17,21 @@ import (
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
-// deskRecord is a review daemon's record of a PR at head on theStagings:
+// cellStagings are this file's repository's three staging environments,
+// in the config's order: placeholders, not the follow rig's theStagings.
+var cellStagings = []config.FactoryStaging{{Name: "staging-a", Branch: "staging-a"}, {Name: "staging-b", Branch: "staging-b"},
+	{Name: "staging-c", Branch: "staging-c"}}
+
+// deskRecord is a review daemon's record of a PR at head on cellStagings:
 // the first env holds an older commit one behind (live, what came after it
 // read, pushed by you, magnum's own deploys off), the second the head live,
 // the third none, the PR going to the first env first.
 func deskRecord(head, older string, at time.Time) []engine.StagingEnv {
 	return []engine.StagingEnv{
-		{Env: theStagings[0].Name, State: "outdated", InTip: older, Behind: 1, Ran: 1, Live: true, DeployedAt: at, PushedAt: at.Add(-time.Minute),
+		{Env: cellStagings[0].Name, State: "outdated", InTip: older, Behind: 1, Ran: 1, Live: true, DeployedAt: at, PushedAt: at.Add(-time.Minute),
 			After: []string{"app/models/metric.rb"}, AfterN: 1, AfterRead: true, By: "you", ByAt: at, Auto: waits.AutoOff},
-		{Env: theStagings[1].Name, State: "latest", InTip: head, Live: true, DeployedAt: at, PushedAt: at.Add(-time.Minute), By: "magnum", ByAt: at},
-		{Env: theStagings[2].Name, State: "none", Auto: waits.AutoFirst, AutoWhy: theStagings[0].Name},
+		{Env: cellStagings[1].Name, State: "latest", InTip: head, Live: true, DeployedAt: at, PushedAt: at.Add(-time.Minute), By: "magnum", ByAt: at},
+		{Env: cellStagings[2].Name, State: "none", Auto: waits.AutoFirst, AutoWhy: cellStagings[0].Name},
 	}
 }
 
@@ -45,7 +50,7 @@ func TestATaskRowAndAnOwnRowReadTheSameStagingRecord(t *testing.T) {
 	head, older := strings.Repeat("ab", 20), strings.Repeat("cd", 20)
 	at := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
 	cfg := selfConfig()
-	cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", Base: "master", Staging: theStagings}}
+	cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", Base: "master", Staging: cellStagings}}
 	pr := magnumPR(t, st, 7, head, func(g *store.GitHubPR) {
 		g.Files = &store.PRFiles{HeadSHA: head, Paths: []string{"app/a.rb", theMigration}}
 	})
@@ -94,7 +99,7 @@ func TestATaskRowAndAnOwnRowReadTheSameStagingRecord(t *testing.T) {
 	r.own(91, 4601, func(v *PRState) { v.Files, v.Stagings = []string{"app/a.rb", theMigration}, rec })
 	d := r.data(time.Time{})
 	taskRow, ownRow := rowOf(t, d, "PR-12324"), rowOf(t, d, "#4601")
-	if len(taskRow.Stagings) != len(theStagings) || !reflect.DeepEqual(taskRow.Stagings, ownRow.Stagings) {
+	if len(taskRow.Stagings) != len(cellStagings) || !reflect.DeepEqual(taskRow.Stagings, ownRow.Stagings) {
 		t.Errorf("the task's row cells %+v, your PR's %+v: want the same record's", taskRow.Stagings, ownRow.Stagings)
 	}
 	if !reflect.DeepEqual(d.Cards[task4534.ID].Task.Stagings, d.Cards[-91].Task.Stagings) {
@@ -124,7 +129,7 @@ func TestAnUnwatchedTasksCellsSayMagnumDoesNotWatchIt(t *testing.T) {
 			c.set(r)
 			d := r.data(time.Time{})
 			row := rowOf(t, d, "PR-12324")
-			if len(row.Stagings) != len(theStagings) {
+			if len(row.Stagings) != len(theStagings) { // the shared rig's envs (stagedRig)
 				t.Fatalf("cells %+v, want one per env", row.Stagings)
 			}
 			for i, cell := range row.Stagings {
@@ -152,7 +157,7 @@ func TestAnUnwatchedTasksCellsSayMagnumDoesNotWatchIt(t *testing.T) {
 // the env still holds, and no other env's; the record's word stays its
 // state.
 func TestADeployOfTheHeadReadsDeployingOnItsEnv(t *testing.T) {
-	st := PRState{Files: []string{theMigration}, DeployingEnvs: []string{theStagings[0].Name},
+	st := PRState{Files: []string{theMigration}, DeployingEnvs: []string{cellStagings[0].Name},
 		Stagings: deskRecord(prHead, olderHead, screenNow.Add(-time.Hour))}
 	cells := recordCells(st)
 	if k := waits.KindOf(*cells[0].Facts); k != waits.KindDeploying || cells[0].State != "outdated" {
@@ -163,18 +168,18 @@ func TestADeployOfTheHeadReadsDeployingOnItsEnv(t *testing.T) {
 	}
 	for _, c := range cells[1:] {
 		if c.Facts.HeadDeploying {
-			t.Errorf("%s: deploying, want only %s", c.Name, theStagings[0].Name)
+			t.Errorf("%s: deploying, want only %s", c.Name, cellStagings[0].Name)
 		}
 	}
 
 	// You pushed and pressed E at once: the record is still of the older
 	// head (each env unknown, as engine.StagingShown shows it), and the
 	// env the deploy of the new head runs on says deploying all the same.
-	moved := make([]engine.StagingEnv, len(theStagings))
-	for i, s := range theStagings {
+	moved := make([]engine.StagingEnv, len(cellStagings))
+	for i, s := range cellStagings {
 		moved[i] = engine.StagingEnv{Env: s.Name, State: "unknown", Why: staging.HeadMoved}
 	}
-	cells = recordCells(PRState{Files: []string{theMigration}, DeployingEnvs: []string{theStagings[0].Name}, Stagings: moved})
+	cells = recordCells(PRState{Files: []string{theMigration}, DeployingEnvs: []string{cellStagings[0].Name}, Stagings: moved})
 	if k := waits.KindOf(*cells[0].Facts); k != waits.KindDeploying || cells[0].State != "unknown" {
 		t.Errorf("a deploy of the head over a record of an older head: %s (%s), want deploying over unknown", k, cells[0].State)
 	}
@@ -189,11 +194,11 @@ func TestADeployOfTheHeadReadsDeployingOnItsEnv(t *testing.T) {
 func TestACellKeepsTheTimeOfItsEnvsLastGoodRead(t *testing.T) {
 	at := screenNow.Add(-40 * time.Minute)
 	cells := recordCells(PRState{Stagings: []engine.StagingEnv{
-		{Env: theStagings[0].Name, State: "unknown", Why: waits.StaleWords(10 * time.Minute), ReadAt: at}}})
+		{Env: cellStagings[0].Name, State: "unknown", Why: waits.StaleWords(10 * time.Minute), ReadAt: at}}})
 	if f := cells[0].Facts; f == nil || !f.ReadAt.Equal(at) {
 		t.Fatalf("the cell's facts %+v, want the read time %v", f, at)
 	}
-	if got, want := waits.EnvLine(theStagings[0].Name, *cells[0].Facts, screenNow), waits.StaleWords(40*time.Minute); !strings.Contains(got, want) {
+	if got, want := waits.EnvLine(cellStagings[0].Name, *cells[0].Facts, screenNow), waits.StaleWords(40*time.Minute); !strings.Contains(got, want) {
 		t.Errorf("the card's line %q, want %q", got, want)
 	}
 }

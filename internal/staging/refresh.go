@@ -166,6 +166,7 @@ func (c *Client) Refresh(ctx context.Context, repo string, open []OpenPR) error 
 	}
 	clearStaleLocks(dir, now, c.d.Log)
 	st := c.build(ctx, repo, dir, env, base, open, prev, now)
+	st.keepGoodAt(prev) // a failed read keeps the last good read's time in the state file too (set keeps it in memory)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("staging %s: refresh cut: %w", repo, err)
 	}

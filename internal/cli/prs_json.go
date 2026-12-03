@@ -156,7 +156,8 @@ type prsJSONRow struct {
 	// the merge is not asked only because magnum cannot read the stagings
 	// yet ("it changes db/migrate/...; magnum cannot read the stagings yet
 	// (the head moved since the last read), so it cannot tell whether the
-	// migration ran on one"); "" otherwise.
+	// migration ran on one"), while the merge is your next move; ""
+	// otherwise.
 	StagingUnread string `json:"staging_unread"`
 }
 

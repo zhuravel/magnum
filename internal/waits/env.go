@@ -97,17 +97,18 @@ const (
 // first paths, AfterN how many, AfterMigrations every migration among
 // them, AfterRead whether that diff was read), whether the newest
 // successful deployment holds it (Live), how many of the head's migrations
-// ran there (Ran), who pushed it and when that deploy ended (By, ByAt),
-// when it was deployed and pushed, magnum's own deploy's disposition and
+// ran there (Ran), who pushed it and when that deploy ended (By, ByAt: the
+// words say the push's own time, PushedAt, never the deploy's end), when
+// it was deployed and pushed, magnum's own deploy's disposition and
 // words (Auto, AutoWhy) with the migrations its plan's merge brings to an
 // env it left to you (AutoMigrations), how the last deploy of the head
 // there ended (LastClass, LastWhy), whether a deploy of the head runs now
 // (HeadDeploying), the migrations the PR itself changes and whether they
 // were read (PROwnMigrations, OwnRead), whether the PR is on another env
-// (OnAnother), why it cannot be told (Why), when the read it was told
-// from was made (ReadAt: a stale read's age is drawn from it; zero in a
-// record of an older build), and whether the record is too old or of
-// another head to tell it (Stale).
+// (OnAnother), why it cannot be told (Why), the repository's last good
+// read (ReadAt: a stale read's age is drawn from it; a failed read does
+// not move it; zero in a record of an older build), and whether the
+// record is too old or of another head to tell it (Stale).
 type EnvFacts struct {
 	State, Detail, Holds string
 	Behind               int
@@ -602,15 +603,15 @@ func envParts(f EnvFacts, now time.Time, base bool) []string {
 }
 
 // pushedWords say who pushed the commit f's env holds and when: "pushed
-// 13:22 by you", the time the PR's deploy that pushed it ended (ByAt),
-// else the merge that brought it in (PushedAt); with no name when no kept
-// deploy of the PR pushed it ("pushed 13:20"); "" when neither time nor
-// who is known.
+// 13:22 by you", the time of the merge that brought it in (PushedAt), the
+// push itself; never when the deploy that pushed it ended (ByAt), which
+// comes after its CI and its confirmation, so after the deployment it is
+// live in. With no name when no kept deploy of the PR pushed it ("pushed
+// 13:20"), with no time when the merge's is not known ("pushed by you");
+// "" when neither is known.
 func pushedWords(f EnvFacts, now time.Time) string {
 	w := ""
-	switch at := f.ByAt; {
-	case f.By != "" && !at.IsZero():
-		w = "pushed " + clock(at, now)
+	switch {
 	case !f.PushedAt.IsZero():
 		w = "pushed " + clock(f.PushedAt, now)
 	case f.By != "":

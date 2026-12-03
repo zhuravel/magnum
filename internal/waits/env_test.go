@@ -109,14 +109,14 @@ func TestAStaleEnvReadsUnknownWithItsWhy(t *testing.T) {
 func TestTheCardLineSaysWhatTheEnvHolds(t *testing.T) {
 	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
 	f := behind()
-	f.ByAt, f.By, f.Ran, f.Auto = time.Date(2026, 12, 3, 13, 22, 0, 0, time.Local), "you", 2, AutoOff
+	f.PushedAt, f.By, f.Ran, f.Auto = time.Date(2026, 12, 3, 13, 22, 0, 0, time.Local), "you", 2, AutoOff
 	f.DeployedAt = time.Date(2026, 12, 3, 14, 5, 0, 0, time.Local)
 	want := "staging-a: 1 behind · holds 1e882b6; the head since changes app/x.rb and spec/x_spec.rb · both migrations ran here · pushed 13:22 by you · live in the deploy of 14:05 · not caught up: automatic deploys are off"
 	if got := EnvLine("staging-a", f, now); got != want {
 		t.Errorf("line\n %q\nwant\n %q", got, want)
 	}
 	f.After, f.AfterN = []string{"app/a.rb", "app/b.rb", "app/c.rb"}, 7
-	f.ByAt = f.ByAt.AddDate(0, 0, -1)
+	f.PushedAt = f.PushedAt.AddDate(0, 0, -1)
 	if got := EnvLine("staging-a", f, now); !strings.Contains(got, "holds 1e882b6; the head since changes app/a.rb, app/b.rb, app/c.rb and 4 more ·") || !strings.Contains(got, "pushed Dec 2 13:22 by you") {
 		t.Errorf("line %q: want three paths and 4 more, the day before's clock", got)
 	}
@@ -141,7 +141,7 @@ func TestTheCardLineSaysWhatTheEnvHolds(t *testing.T) {
 	if got := EnvParts(unread, now); len(got) == 0 || got[0] != "holds 1e882b6" {
 		t.Errorf("an unread diff: parts %q, want the held commit alone", got)
 	}
-	live := EnvFacts{State: StateLatest, Holds: "a1a1a1a1a1", Live: true, DeployedAt: now.Add(-time.Hour), By: "magnum", ByAt: now.Add(-70 * time.Minute)}
+	live := EnvFacts{State: StateLatest, Holds: "a1a1a1a1a1", Live: true, DeployedAt: now.Add(-time.Hour), By: "magnum", PushedAt: now.Add(-70 * time.Minute)}
 	if got := EnvLine("staging-b", live, now); got != "staging-b: live · holds a1a1a1a · pushed 13:50 by magnum · in the deploy of 14:00" {
 		t.Errorf("live line %q", got)
 	}
@@ -220,16 +220,20 @@ func TestTheCellWordsFitTheirWidths(t *testing.T) {
 	}
 }
 
-// Who pushed the commit an env holds is said with when that push's deploy
-// ended (ByAt), and the env's newest successful deployment that holds it
-// apart, with no name: the deploy of 14:05 may be another PR's, which
+// Who pushed the commit an env holds is said with the push's own time, the
+// merge's (PushedAt), and the env's newest successful deployment that holds
+// it apart, with no name: the deploy of 14:05 may be another PR's, which
 // still holds yours (the review's F5: the card said "deployed 14:05 by
-// you" for alice's deploy). Without ByAt the push's time is the merge's
-// (PushedAt); a push nobody is named for says no name.
+// you" for alice's deploy). The end of the deploy that pushed it (ByAt) is
+// not the push: when your own deploy is the env's newest, the push of 13:00
+// comes before the deploy of 13:09 it is live in, never "pushed 13:15"
+// after it (the re-review's R3). No push time says who alone; a push
+// nobody is named for says no name.
 func TestWhoPushedIsNotPairedWithTheEnvsNewestDeployment(t *testing.T) {
 	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 3, h, m, 0, 0, time.Local) }
 	f := behind()
-	f.By, f.ByAt, f.DeployedAt = "you", time.Date(2026, 12, 3, 13, 22, 0, 0, time.Local), time.Date(2026, 12, 3, 14, 5, 0, 0, time.Local)
+	f.By, f.PushedAt, f.ByAt, f.DeployedAt = "you", at(13, 22), at(13, 40), at(14, 5)
 	parts := EnvParts(f, now)
 	if !slices.Contains(parts, "pushed 13:22 by you") || !slices.Contains(parts, "live in the deploy of 14:05") {
 		t.Errorf("parts %q: want who pushed at 13:22 and the deploy of 14:05 apart", parts)
@@ -239,11 +243,16 @@ func TestWhoPushedIsNotPairedWithTheEnvsNewestDeployment(t *testing.T) {
 			t.Errorf("part %q pairs the env's newest deployment with who pushed the PR's commit", p)
 		}
 	}
-	f.ByAt, f.PushedAt = time.Time{}, time.Date(2026, 12, 3, 13, 20, 0, 0, time.Local)
-	if parts := EnvParts(f, now); !slices.Contains(parts, "pushed 13:20 by you") {
-		t.Errorf("no ByAt: parts %q, want the merge's time", parts)
+	f.PushedAt, f.DeployedAt, f.ByAt = at(13, 0), at(13, 9), at(13, 15) // your own deploy is the env's newest
+	if parts := EnvParts(f, now); !slices.Contains(parts, "pushed 13:00 by you") || !slices.Contains(parts, "live in the deploy of 13:09") ||
+		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "13:15") }) {
+		t.Errorf("your own deploy the newest: parts %q, want the push of 13:00 and the deploy of 13:09, not the deploy's end", parts)
 	}
-	f.By, f.Live = "", false
+	f.PushedAt = time.Time{}
+	if parts := EnvParts(f, now); !slices.Contains(parts, "pushed by you") {
+		t.Errorf("no push time: parts %q, want who alone", parts)
+	}
+	f.By, f.ByAt, f.PushedAt, f.Live = "", time.Time{}, at(13, 20), false
 	if parts := EnvParts(f, now); !slices.Contains(parts, "pushed 13:20") || slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "deploy of") }) {
 		t.Errorf("no one named, not live: parts %q, want the push alone", parts)
 	}
@@ -361,6 +370,13 @@ func TestTheReasonsComeInTheirOrder(t *testing.T) {
 		{WhyEnvCIFailed, WhyNewMigration, []func(*EnvFacts){migLeft, pushed(DetailCIFailedNotOurs)}, outdated},
 		{WhyPRCIFailed, WhyNewMigration, []func(*EnvFacts){migLeft, pushed(DetailCIFailedOurs)}, outdated},
 		{WhyUnconfirmed, WhyNewMigration, []func(*EnvFacts){migLeft, pushed(DetailNotConfirmed)}, outdated},
+		// a CI fact over each of magnum's own deploy states, which can meet
+		// it (the migration reasons between them need the env left to you)
+		{WhyUnconfirmed, WhyAutoOff, []func(*EnvFacts){auto(AutoOff, ""), pushed(DetailNotConfirmed)}, outdated},
+		{WhyRunnerLost, WhyHeld, []func(*EnvFacts){auto(AutoHeld, "a restart drain"), last(LastRunnerLost)}, noLast},
+		{WhyPRCIFailed, WhyMasterCI, []func(*EnvFacts){auto(AutoMasterCI, "CI runs on 9f8e7d6"), pushed(DetailCIFailedOurs)}, outdated},
+		{WhyResolverGaveUp, WhyWaits, []func(*EnvFacts){auto(AutoWaits, "it is a draft"), last(LastResolverGaveUp)}, noLast},
+		{WhyEnvCIFailed, WhyRetry, []func(*EnvFacts){auto(AutoRetry, RetryWords(1, 4, "14:20", "exit 1")), pushed(DetailCIFailedNotOurs)}, outdated},
 		{WhyNewMigration, WhyLacksMaster, []func(*EnvFacts){migLeft, func(f *EnvFacts) {
 			f.AutoMigrations = []string{"db/migrate/20261130000000_add_x.rb", mig}
 		}}, func(f *EnvFacts) { f.PROwnMigrations = []string{"db/migrate/20261203000000_other.rb"} }},
