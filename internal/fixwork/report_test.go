@@ -153,6 +153,54 @@ func TestParseFixReportRefusesAPartialReport(t *testing.T) {
 	}
 }
 
+// wholeTail is every heading that may follow "## Needs you", each with
+// "none": a fixer that wrote it finished its report.
+const wholeTail = "## Optional calls\nnone\n## Defaults taken\nnone\n## Other reviewers\nnone\n"
+
+// A fixer that pushed its fix and took a default wrote "## Needs you" with
+// nothing under it, then every later heading: it finished its report, and
+// nothing needs the author. The report reads as whole, with no Needs you
+// entry, instead of failing the run as partial (the skill still asks for
+// "none" there).
+func TestParseFixReportReadsAnEmptyNeedsYouOfAFinishedReportAsNone(t *testing.T) {
+	const def = "2101 P2 app/models/offer.rb:42: kept the base's behavior; the other option: support blank names"
+	text := agents.ReportMarker(fixRun) + "\n## Pushed\nb2b2b2b Keep blank names out of the export\n" +
+		"## Replied\n1 thread (1 fixed, 0 already fixed, 0 not a bug, 0 won't fix)\n## Needs you\n\n" +
+		"## Optional calls\nnone\n## Defaults taken\n- " + def + "\n## Other reviewers\nnone\n"
+	got, err := ParseFixReport(text, fixRun)
+	if err != nil {
+		t.Fatalf("ParseFixReport: %v", err)
+	}
+	if len(got.NeedsYou) != 0 || len(got.Pushed) != 1 || got.Pushed[0].SHA != "b2b2b2b" || !slices.Equal(got.Defaults, []string{def}) {
+		t.Errorf("report = %+v, want the push, the default and no Needs you entry", got)
+	}
+}
+
+// An empty "## Needs you" before every later heading came is a report
+// still being written, cut after it or after some of the later headings:
+// partial, as before. An empty "## Pushed" or "## Replied" stays partial
+// in a finished report too: a commit list or a count left out may hide
+// what the fixer did.
+func TestParseFixReportKeepsAnEmptyNeedsYouPartialUntilTheReportIsFinished(t *testing.T) {
+	marker := agents.ReportMarker(fixRun)
+	head := marker + "\n## Pushed\nnothing\n## Replied\n0 threads\n"
+	cases := map[string]string{
+		"cut after Needs you":             head + "## Needs you\n",
+		"cut after the optional calls":    head + "## Needs you\n## Optional calls\nnone\n",
+		"cut after the defaults taken":    head + "## Needs you\n## Optional calls\nnone\n## Defaults taken\nnone\n",
+		"the optional calls left out":     head + "## Needs you\n## Defaults taken\nnone\n## Other reviewers\nnone\n",
+		"an empty Pushed, then the rest":  marker + "\n## Pushed\n## Replied\n0 threads\n## Needs you\nnone\n" + wholeTail,
+		"an empty Replied, then the rest": marker + "\n## Pushed\nnothing\n## Replied\n\n## Needs you\nnone\n" + wholeTail,
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseFixReport(text, fixRun); !errors.Is(err, ErrFixReportPartial) {
+				t.Errorf("err = %v, want ErrFixReportPartial", err)
+			}
+		})
+	}
+}
+
 func TestParseFixReportRefusesAReportOfAnotherRun(t *testing.T) {
 	body := "\n## Pushed\nnothing\n## Replied\n0 threads\n## Needs you\nnone\n"
 	cases := map[string]string{

@@ -38384,6 +38384,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
       words ignored while any env deploys, and the live env not excluded; the factory's alike; the ready view without
       Deploying. No migration, no new key, no new dependency.
 
+- **A finished fix report whose `## Needs you` is empty reads as `none`** (2026-12-03, fixwork's ParseFixReport, which
+  both daemons settle through).
+  - The failure: a fixer pushed its fix, took a default, wrote `## Needs you` with nothing under it and then every
+    later section. The parse failed the run as partial ("## Needs you is empty"), and the PR went to needs you with
+    nothing to decide.
+  - The rule: an empty `## Needs you` reads as `none` when every later heading (`## Optional calls`, `## Defaults
+    taken`, `## Other reviewers`) follows it, since the fixer then finished writing. A report cut after it, or with
+    one of those headings left out, is still partial, as a report still being written is. An empty `## Pushed` or
+    `## Replied` stays partial in any report: a commit list or a count left out may hide what the fixer did, and
+    magnum confirms a push by the commits the report lists. The fix skill's words stay: it still asks for `none`.
+  - Rows (internal/fixwork): the finished report with an empty Needs you reads with no entry, its push and its
+    default; a report cut after an empty Needs you, after the optional calls, after the defaults, or without the
+    optional calls stays partial, and so does an empty Pushed or Replied before every later heading. Mutants, each
+    killed alone: the lenient read removed; the later-heading condition removed; the last heading alone taken as
+    finished; Pushed and Replied made lenient too. No migration, no new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

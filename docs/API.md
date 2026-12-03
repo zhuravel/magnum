@@ -25064,7 +25064,10 @@ func ParseFixReport(text string, runID string) (FixReport, error)
     The first line must be the run's marker (agents.ReportMarker),
     else the error is ErrFixReportMarker. The three sections must all follow,
     in order, each with something under its heading, else the error is
-    ErrFixReportPartial; text before the first heading is ignored. The first
+    ErrFixReportPartial; text before the first heading is ignored. An empty "##
+    Needs you" followed by every later heading (tailHeadings: the fixer finished
+    writing) reads as "none"; an empty "## Pushed" or "## Replied" never does,
+    as a commit list or a count left out may hide what the fixer did. The first
     two sections run to the next heading. "## Needs you" runs to the next
     heading or, after a blank line, to the first line that is not a "- " entry,
     so a loose list (a blank line between entries) keeps all of its entries and
