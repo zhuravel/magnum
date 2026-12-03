@@ -257,7 +257,12 @@ func (e *Engine) settleGitAnswer(ctx context.Context, repo store.Repo, w config.
 		return false, nil
 	}
 	e.recordDelta(ctx, pr.ID, from, pr.HeadSHA, dc, now)
-	return false, e.queue(ctx, pr, w, []string{pr.State}, false, now, "git's answer on the base merge")
+	e.tellFixLeft(ctx, repo, pr, from, dc) // delta_open.go
+	why := "git's answer on the base merge"
+	if more := dc.fixLeftWords(); more != "" {
+		why += "; " + more
+	}
+	return false, e.queue(ctx, pr, w, []string{pr.State}, false, now, why)
 }
 
 // gitWait holds, at dispatch, a re-review that reads git's answer on a base
@@ -417,10 +422,18 @@ func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR
 }
 
 // deltaWords says what a delta check decided, for the base merge's event:
-// "comments only, the review stands" or "4 code lines".
+// "comments only, the review stands", "docs only, but the review it would
+// carry left 1 finding to fix before merge: re-review" (delta_open.go) or
+// "4 code lines".
 func deltaWords(dc deltaCheck) string {
-	if dc.trivial {
-		return DeltaLabel(slices.DeleteFunc(slices.Clone(dc.classes), func(c string) bool { return c == DeltaBase })) + ", the review stands"
+	beyond := func(classes []string) string {
+		return DeltaLabel(slices.DeleteFunc(slices.Clone(classes), func(c string) bool { return c == DeltaBase }))
+	}
+	switch {
+	case dc.trivial:
+		return beyond(dc.classes) + ", the review stands"
+	case dc.fixLeft != nil:
+		return fmt.Sprintf("%s, but the review it would carry %s: re-review", beyond(dc.fixLeft.classes), leftWords(dc.fixLeft.findings))
 	}
 	return textx.Count(dc.size.Lines, "code line", "code lines")
 }

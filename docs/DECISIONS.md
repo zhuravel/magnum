@@ -21710,6 +21710,58 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review's M8), and the since-review's `FilesErr` guard dropped (M5). No migration, no new config key, no new
     dependencies.
 
+- **A push of comments, whitespace or docs lets the review stand only when the review leaves nothing to fix
+  before merge** (2026-12-03, live). A colleague's PR got magnum's round 2 as COMMENTED with one P2 to fix before
+  merge (about the PR's docs), two optional P3s and two "Description: ✗" lines; eight minutes later the author
+  pushed three commits that change only docs, to answer exactly that P2. The trivial-delta rule logged "changes
+  docs only (2 files) ...; no re-review, the review stands", moved `reviewed_sha` to the new head and carried the
+  COMMENTED verdict. The PR then sat three days reviewed: nothing open on the board, no attention, no re-review,
+  no approval; the author waited on magnum, magnum on a push. Another PR was merged that way with its P2 still
+  open.
+  - Now a push trivial by classes that change the PR's own files (`comments`, `whitespace`, `docs`, alone or
+    beyond a base merge) lets the review stand only when the review that stands for the reviewed commit leaves
+    nothing to fix before merge: no P0, P1 or P2 finding, new or still open, and a verdict that approves or
+    carries only optional findings (`fixLeftBy`). "Open" is read as the card and the board count it: magnum's
+    latest posted round's `store.ReviewSummary` (its result file, `OpenProblems`: an open finding of unknown
+    priority counts), never the posted text. Otherwise the push is a delta (`weighStanding`, at the end of
+    `checkDelta` and, for a base merge, before `pr.base_merge` says whether the review stands), re-reviewed as any
+    other push under the usual queue. Its delta record says `LeftToFix`, so `rereview_min_lines` never holds it
+    (such a push has no code line by nature, so the threshold would always hold it up to `rereview_max_wait`), and
+    no delta check runs (it has no code line to check). The queue's `pr.rereview_pending` and a
+    `pr.trivial_delta_rereview` event say why: "the push changes docs only (2 files), but the review it would carry
+    left 1 finding to fix before merge: re-review". The same rule decides wherever a push is weighed: the poll,
+    git's answer on a base merge, the dispatch's look at a small delta and a push during a round.
+  - A push that only merges the base (`base`) or changes no file (`empty`) leaves the PR's own changes as they
+    were and keeps today's rule. A PR with no posted round on record (a review from before the result file) has
+    no finding on record either, and the push stands as before; a registry that cannot say makes the push a delta.
+  - A one-time heal: at its start the daemon re-reviews each PR an earlier build left standing on such a push
+    (`healTrivialSkips`): its `KVPRTrivial` skip has a class of its own files, the PR is still reviewed at the
+    skip's head, which is still its head, open and eligible, no round or job holds it, and its standing review
+    leaves something to fix. Its skip is undone as this build decides the push: `reviewed_sha` back at the skip's
+    From in the same guarded write that queues it (`queueWith`), a `LeftToFix` delta record, the skip's note gone,
+    and `pr.trivial_delta_rereview` (`healed`) and the queue say "the push to d5e7e5c (docs only, 2 files) stood on
+    the review of 3cba464, which left 1 finding to fix before merge: re-review, once". With the note gone and the
+    reviewed commit moved, a later start finds nothing to heal. No GitHub call.
+  - Rejected: a same-head re-review for the heal (the judge alone re-deciding threads with "no commits since"
+    would never read the docs the push changed); parsing the posted review's verdict line (the result file is
+    what the card and the board count); a delta check for such a push (it has no code line).
+  - Rows, failing first on the base where the behaviour changes: TestADocsPushAfterAReviewWithAP2ToFixIsReReviewed
+    (the live shape: the push was let stand; the re-review starts at the interval, not after the threshold's
+    wait), TestACommentsPushAfterAReviewWithAnOpenP1IsReReviewed,
+    TestABaseMergeWithACommentBeyondItAfterAReviewWithAP2ToFixIsReReviewed (git's answer, its event and its queue),
+    TestACommentCommitDuringAReviewThatPostsAP2ToFixIsReReviewed, TestAStartReReviewsOnceADocsPushThatStoodOnAReviewWithAP2ToFix
+    (the heal, then once); the rows that keep today's rule: TestADocsPushAfterAReviewWithOnlyOptionalFindingsStands,
+    TestABaseMergeAfterAReviewWithAP2ToFixStands, and the heal's cases of only optional findings, a base-merge
+    skip and a muted PR; TestWhatAReviewLeavesToFixBeforeMerge (the count and the classes).
+    TestALateSettleOfATrivialPushForcesItsReReview now has two cases: a fixer's docs push after optional findings
+    settles at the poll as before, and after a P2 the poll queues its re-review; the late settle forces it in both.
+    Mutants, all killed: the open-findings check removed, the rule removed (at the poll, and everywhere), `base`
+    counted as the PR's own change, open findings or the blocking verdict not counted, the threshold's bypass
+    dropped, the event and the queue's words dropped at the poll, at git's answer and at a round's end, the weighing
+    before `pr.base_merge` dropped, the heal removed, and the heal's open, class and eligibility checks, its
+    `reviewed_sha` and its note's removal each dropped. README and config.defaults.toml follow. No migration, no new
+    config key, no new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

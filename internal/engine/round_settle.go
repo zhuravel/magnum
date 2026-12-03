@@ -552,6 +552,7 @@ func (e *Engine) settleHead(ctx context.Context, job *roundJob, pr store.PR, tar
 		return s
 	}
 	e.recordDelta(ctx, pr.ID, target, pr.HeadSHA, dc, pr.HeadChangedAt)
+	e.tellFixLeft(ctx, job.repo, pr, target, dc) // delta_open.go
 	s.to, s.next = store.PRRereviewPending, e.rereviewAt(ctx, pr, job.watch, target, now)
 	return s
 }

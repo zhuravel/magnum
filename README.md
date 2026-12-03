@@ -842,6 +842,21 @@ comment line that holds its language's interpolation counts as code, because in 
 `run:` block it runs: `#{` in Ruby and ERB, `{` in Python, `${` in JavaScript, TypeScript, Kotlin, shell and
 Terraform, `{{` in YAML.
 
+Such a push lets the review stand only when that review leaves nothing to fix before merge: no P0, P1 or P2
+finding, new or still open, as the board's FINDINGS column counts them from Magnum's latest posted round, and
+a verdict that approves or carries only optional findings. An author often answers a finding about the PR's
+docs or comments with a push of docs or comments alone; letting the review stand left such a PR reviewed
+with nothing on the board, the author waiting on Magnum and Magnum on a push. When the review leaves
+something to fix, the push is re-reviewed as any other: the queue's `pr.rereview_pending` and
+`pr.trivial_delta_rereview` say why ("the push changes docs only (2 files), but the review it would carry
+left 1 finding to fix before merge: re-review"), and `rereview_min_lines` never holds it, since such a push
+has no code line. The same holds for comments, whitespace or docs beyond a base merge. A push that only
+merges the base branch (`base`) or changes no file (`empty`) leaves the PR's own changes as they were, and
+the review stands as before. At its start the daemon re-reviews, once, each PR an earlier build left
+standing on such a push: still reviewed at that head, open and eligible, its review leaving something to
+fix. Its reviewed commit goes back to the one the skip moved it from, the card's skip note goes, and
+`pr.trivial_delta_rereview` says so.
+
 A push that merges the base branch into the PR (or rebases it onto the base) is judged by what it adds
 beyond git's own merge, not by the commits it brings: when the comparison of the reviewed commit with the
 new head shows a merge commit or a divergence, Magnum asks git, in the repository's treeless bare mirror
