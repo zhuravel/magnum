@@ -59,9 +59,11 @@ type MergeAnswer struct {
 	// finding their merge base: the plain merge, with git's conflict
 	// markers in each of Conflicts.
 	Tree string
-	// HeadTree is Head's tree; "" when it could not be read after the
-	// merge reported Conflicts (FilesErr).
-	HeadTree string
+	// HeadTree is Head's tree, and HeadParents its parents in order (two
+	// when Head is a merge commit); "" and nil when it could not be read
+	// after the merge reported Conflicts (FilesErr).
+	HeadTree    string
+	HeadParents []string
 	// Conflicts are the paths the merge could not merge, in git's order;
 	// nil when it merged cleanly.
 	Conflicts []string
@@ -425,7 +427,7 @@ func checkMerge(ctx context.Context, g mergeGit, dir string, env map[string]stri
 		return MergeAnswer{}, fmt.Errorf("merge-tree: %s", gitReason(err))
 	}
 	a := MergeAnswer{Tree: tree, Conflicts: conflicts}
-	if a.HeadTree, _, err = g.commitInfo(ctx, dir, q.Head); err != nil {
+	if a.HeadTree, a.HeadParents, err = g.commitInfo(ctx, dir, q.Head); err != nil {
 		return unreadHead(ctx, a, "the head's tree", err)
 	}
 	if a.Same() {

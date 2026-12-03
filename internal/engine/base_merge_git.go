@@ -101,6 +101,16 @@ type gitMerge struct {
 // same reports whether git's plain merge is the head's tree.
 func (g gitMerge) same() bool { return g.answered && g.ans.Same() }
 
+// headMerges reports whether the head is the merge commit itself of from,
+// the reviewed commit, and the base commit it is built on: its parents are
+// those two, in either order, so the push brought no commit of the PR's
+// own before or after the merge (the GO review of 009e2e51, P3-3). A rebase
+// has no such commit, nor does a push of two merges.
+func (g gitMerge) headMerges(from string) bool {
+	p := g.ans.HeadParents
+	return g.answered && len(p) == 2 && from != g.base && slices.Contains(p, from) && slices.Contains(p, g.base)
+}
+
 // resolvedOnly reports whether the head differs from git's merge only
 // inside git's conflict regions: git read the change beyond the merge in
 // full (no FilesErr), and each of its files is one git named conflicted,
@@ -215,6 +225,12 @@ type gitMerges struct {
 	// merge, or its check's outcome final): a later dispatch of the same
 	// range (its round held by a slot, say) does not measure it again.
 	cleared map[string]bool
+	// only are the time rule's final answers (onlyMergesBase), per
+	// "full_pass:<pr>:<from>:<to>": whether the push only merges the base
+	// branch, kept once git's outcome for the range is final or the range
+	// has no base merge, so a later dispatch of it does not measure it
+	// again.
+	only map[string]bool
 }
 
 // clear keeps (set) or reads whether a dispatch key needs no wait.
@@ -228,6 +244,21 @@ func (m *gitMerges) clear(key string, set bool) bool {
 		m.cleared[key] = true
 	}
 	return m.cleared[key]
+}
+
+// onlyMerges keeps (set) or reads the time rule's final answer for key;
+// known is false when none is kept.
+func (m *gitMerges) onlyMerges(key string, set *bool) (only, known bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set != nil {
+		if m.only == nil || len(m.only) >= gitMergeKeep {
+			m.only = map[string]bool{}
+		}
+		m.only[key] = *set
+	}
+	only, known = m.only[key]
+	return only, known
 }
 
 // tell reports whether msg is new for key (the PR's range), and keeps it.
@@ -266,16 +297,21 @@ func (m *gitMerges) wait(key string, q *staging.MergeQuery) (staging.MergeQuery,
 // its final answer or failure, or pending while its check runs in the
 // background (started here when it has not been).
 func (e *Engine) mergeByGit(repo store.Repo, from, base, to string) gitMerge {
-	g := gitMerge{base: base}
 	switch {
 	case e.d.Merges == nil:
-		g.why = "no mirror checks base merges in this run (a dry run or a replay)"
-		return g
+		return gitMerge{base: base, why: "no mirror checks base merges in this run (a dry run or a replay)"}
 	case base == "":
-		g.why = "GitHub did not say which base commit the head is built on"
-		return g
+		return gitMerge{base: base, why: "GitHub did not say which base commit the head is built on"}
 	}
 	res, done := e.d.Merges.Merge(repo.FullName(), staging.MergeQuery{Reviewed: from, Base: base, Head: to})
+	return gitOutcome(base, res, done)
+}
+
+// gitOutcome is the gitMerge of a check's outcome (BaseMerges.Merge's res
+// and done) of a merge with base: pending while it is not final, else
+// git's answer or why there is none.
+func gitOutcome(base string, res staging.MergeResult, done bool) gitMerge {
+	g := gitMerge{base: base}
 	switch {
 	case !done:
 		g.pending, g.why = true, pendingWhy(res)

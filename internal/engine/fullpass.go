@@ -58,7 +58,9 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // kvPRFullPass holds the PR's last full pass that posted (fullPassRecord as
@@ -143,14 +145,12 @@ type fullPassWhy struct{ rule, text string }
 // local check: the round runs in full, however small the push, with the
 // factory's local round as its prior round (local_check.go). The time rule
 // alone never makes one of an automatic re-review whose push only merges
-// the base branch (onlyMergesBase; the operator's decision of 2026-12-03):
-// its delta check of the resolution stays one, and the rule waits for the
-// next push of the PR's own code.
+// the base branch (onlyMergesBase, which logs it; the operator's decision
+// of 2026-12-03): its delta check of the resolution stays one, and the rule
+// waits for the next push of the PR's own code.
 func (e *Engine) planFullPass(ctx context.Context, job *roundJob) {
 	why := e.fullPassDue(ctx, job)
-	if why.rule == "full_pass_after" && !job.pr.Forced && e.onlyMergesBase(ctx, job) {
-		e.log.Info("full pass: full_pass_after waits for a push of the PR's own code, this one only merges the base branch",
-			"pr", job.pr.ID, "why", why.text)
+	if why.rule == "full_pass_after" && !job.pr.Forced && e.onlyMergesBase(ctx, job, why.text) {
 		why = fullPassWhy{}
 	}
 	job.fullPass, job.fullPassRule = why.text, why.rule
@@ -199,34 +199,79 @@ func (e *Engine) fullPassDue(ctx context.Context, job *roundJob) fullPassWhy {
 }
 
 // onlyMergesBase reports whether job's push since the review only merges
-// the base branch in, or rebases onto it, as git's check of the base merge
-// tells (withGit): git's merge of the reviewed commit with the base commit
-// the head is built on is the head's tree, or differs from it only inside
-// its conflict regions (gitMerge.resolvedOnly), so no commit of the PR's
-// own code came since the review. While the check runs, a round gitWait
-// holds for the answer (a delta check, or a look at a small delta) counts
-// as one, and the next dispatch plans it again by that answer. Anything
-// else is false: no base merge in the push, no client, a measure that
-// fails, git that cannot answer.
-func (e *Engine) onlyMergesBase(ctx context.Context, job *roundJob) bool {
+// the base branch in, as git's check of the base merge tells (withGit):
+// git's merge of the reviewed commit with the base commit the head is built
+// on is the head's tree (a merge or a rebase that adds nothing), or the
+// head is that merge commit itself (gitMerge.headMerges) and differs from
+// git's merge only inside its conflict regions (gitMerge.resolvedOnly), so
+// no commit of the PR's own code came since the review. A commit of the
+// PR's own after the merge, even one that changes lines inside a conflict
+// region alone, and a rebase that met conflicts are no such push (the GO
+// review of 009e2e51, P3-3: nothing tells their change from a resolution).
+// While the check runs, a round gitWait holds for the answer (a delta
+// check, or a look at a small delta) counts as one, and the next dispatch
+// plans it again by that answer. Anything else is false: no base merge in
+// the push, no client, a measure that fails, git that cannot answer.
+//
+// It costs GitHub no call on a repeat (the GO review of 009e2e51, P3-1: it
+// runs on every dispatch attempt, before the quiet hours, the GitHub floor,
+// gitWait and the slot gates): a final answer is kept per PR and range
+// (gitMerges.onlyMerges), and while git's check runs the next dispatch asks
+// the check alone (pushGit), as gitWait does. The log says the waiver once
+// per range, when the answer turns final; why is the rule's reason.
+func (e *Engine) onlyMergesBase(ctx context.Context, job *roundJob, why string) bool {
 	from, to := deref(job.pr.ReviewedSHA), job.pr.HeadSHA
-	gh := e.gh(job.watch.PollIdentity)
-	if from == "" || from == to || gh == nil {
+	if from == "" || from == to {
 		return false
+	}
+	key := fmt.Sprintf("full_pass:%d:%s:%s", job.pr.ID, from, to)
+	if only, known := e.merges.onlyMerges(key, nil); known {
+		return only
+	}
+	g, measured := e.pushGit(ctx, job, key, from, to)
+	switch {
+	case !measured:
+		return false // the next dispatch measures it again
+	case g != nil && g.pending:
+		return job.deltaCheck || e.looksAtSmallDelta(job)
+	}
+	only := g != nil && (g.same() || g.answered && len(g.ans.Conflicts) > 0 && g.resolvedOnly() && g.headMerges(from))
+	e.merges.onlyMerges(key, &only)
+	if only {
+		e.log.Info("full pass: full_pass_after waits for a push of the PR's own code, this one only merges the base branch",
+			"pr", job.pr.ID, "from", textx.ShortSHA(from), "to", textx.ShortSHA(to), "why", why)
+	}
+	return only
+}
+
+// pushGit is git's outcome for job's push from...to, for onlyMergesBase
+// (withGit): nil when the push merged no base branch in and was no rebase;
+// measured is false when it could not be measured (no client, a comparison
+// that fails). While git's check runs, its query is kept under key
+// (gitMerges.wait), and the next call asks the check alone, with no GitHub
+// call.
+func (e *Engine) pushGit(ctx context.Context, job *roundJob, key, from, to string) (g *gitMerge, measured bool) {
+	if q, ok := e.merges.wait(key, nil); ok && e.d.Merges != nil {
+		res, done := e.d.Merges.Merge(job.repo.FullName(), q)
+		out := gitOutcome(q.Base, res, done) // base_merge_git.go
+		if out.pending {
+			e.merges.wait(key, &q)
+		}
+		return &out, true
+	}
+	gh := e.gh(job.watch.PollIdentity)
+	if gh == nil {
+		return nil, false
 	}
 	m, err := e.measureRange(github.WithOp(ctx, opFullPass), gh, job.repo, job.diffBase(), from, to)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	e.withGit(job.repo, &m, from, to) // base_merge_git.go
-	g := m.git
-	switch {
-	case g == nil:
-		return false
-	case g.pending:
-		return job.deltaCheck || e.looksAtSmallDelta(job)
+	if m.git != nil && m.git.pending {
+		e.merges.wait(key, &staging.MergeQuery{Reviewed: from, Base: m.git.base, Head: to})
 	}
-	return g.same() || g.answered && len(g.ans.Conflicts) > 0 && g.resolvedOnly()
+	return m.git, true
 }
 
 // scheduledFullPass is the first rule that makes PR prID's next re-review a
