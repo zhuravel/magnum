@@ -842,6 +842,7 @@ func TestAFreshReviewOfABaseMergePastFullPassAfterIsAFullPass(t *testing.T) {
 // once the answer says the push only merges the base branch, the round is
 // the delta check of the resolution.
 func TestABaseMergePastFullPassAfterWaitsForGitsAnswer(t *testing.T) {
+	storetest.Parallel(t)
 	for _, restart := range []bool{false, true} {
 		name := "a look at a small delta, git's check running since the push's poll"
 		if restart {
