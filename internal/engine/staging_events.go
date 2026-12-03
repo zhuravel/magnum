@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // KVStagingDeploys matches every staging deploy's record (KVStagingDeploy)
@@ -264,25 +265,25 @@ func KVStagingLast(repo string, number int, env string) string {
 // The classes of a deploy's end (StagingLast.Class).
 const (
 	// StagingLastDone: pushed, CI passed, and a deployment holds the merge.
-	StagingLastDone = "done"
+	StagingLastDone = waits.LastDone
 	// StagingLastUnconfirmed: done, but no deployment confirms the merge
 	// (staging.NotConfirmed), or a fail of its step after the push.
-	StagingLastUnconfirmed = "unconfirmed"
+	StagingLastUnconfirmed = waits.LastUnconfirmed
 	// StagingLastFailed: it failed for another reason (Why says which):
 	// CI red on the merge, a refused push, a plan or a merge that failed.
-	StagingLastFailed = "failed"
+	StagingLastFailed = waits.LastFailed
 	// StagingLastCancelled: someone cancelled it.
-	StagingLastCancelled = "cancelled"
+	StagingLastCancelled = waits.LastCancelled
 	// StagingLastRunnerLost: ci.yml failed on the merge on lost runners
 	// alone (staging.RunnerLost): a spot interruption, nobody's code.
-	StagingLastRunnerLost = "runner_lost"
+	StagingLastRunnerLost = waits.LastRunnerLost
 	// StagingLastResolverGaveUp: its merge conflicted and the resolver did
 	// not merge it (staging.ResolverGaveUp: its tries, its time, its
 	// failure).
-	StagingLastResolverGaveUp = "resolver_gave_up"
+	StagingLastResolverGaveUp = waits.LastResolverGaveUp
 	// StagingLastNeedsYou: it stopped before its push for the operator
 	// (staging.EffectNeedsYou).
-	StagingLastNeedsYou = "needs_you"
+	StagingLastNeedsYou = waits.LastNeedsYou
 )
 
 // StagingLast is a PR's last deploy to an env that ended: its effect, the

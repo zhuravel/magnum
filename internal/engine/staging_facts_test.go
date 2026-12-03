@@ -13,7 +13,33 @@ import (
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/waits"
 )
+
+// Every refusal of a PR's base starts with waits.LeftForBase, which the
+// screens tell a base not yours by: a default branch not known yet, a
+// coworker's branch, a branch no PR heads, a loop.
+func TestEveryBaseRefusalStartsWithLeftForBase(t *testing.T) {
+	stacked := func(n int, head, base, headRef, author string) prSpec {
+		p := greenPR(n, head)
+		p.base, p.headRef = base, headRef
+		if author != "" {
+			p.author = author
+		}
+		return p
+	}
+	h := autoHarness(t, &fakeStaging{}, []prSpec{stacked(5, fixHead, "six", "five", ""), stacked(6, otherHead, "master", "six", "alice"),
+		stacked(7, autoHead, "release", "seven", ""), stacked(8, fixHead, "nine", "eight", ""), stacked(9, otherHead, "eight", "nine", "")},
+		func(h *harness) { h.cfg.Staging.AutoDeploy = false })
+	prs := []store.PR{h.pr(5), h.pr(6), h.pr(7), h.pr(8), h.pr(9)}
+	p := &stagingAutoPass{e: h.e, repo: h.repo(), prs: prs}
+	unknown := &stagingAutoPass{e: h.e, repo: store.Repo{Owner: "talkable", Name: "talkable"}, prs: prs}
+	for _, why := range []string{p.stagingAutoBase(h.pr(5)), p.stagingAutoBase(h.pr(7)), p.stagingAutoBase(h.pr(8)), unknown.stagingAutoBase(h.pr(5))} {
+		if !strings.HasPrefix(why, waits.LeftForBase) {
+			t.Errorf("%q does not start with %q", why, waits.LeftForBase)
+		}
+	}
+}
 
 // The record keeps what an outdated env holds, for the cell's reason and
 // the card's line: whether its newest successful deployment holds the PR

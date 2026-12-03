@@ -93,38 +93,39 @@ import (
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The words of StagingEnv.Auto.
 const (
 	// StagingAutoDeploys: magnum deploys the PR's head to the env by itself.
-	StagingAutoDeploys = "deploys"
+	StagingAutoDeploys = waits.AutoDeploys
 	// StagingAutoLeft: magnum leaves the env to you at this head
 	// (StagingEnv.AutoWhy says why).
-	StagingAutoLeft = "left"
+	StagingAutoLeft = waits.AutoLeft
 	// StagingAutoWaits: magnum's own deploy of the head to the env waits,
 	// StagingEnv.AutoWhy saying why (its CI has not passed at its head, a
 	// draft, a fix loop at work, a staging effect of it running); a re-run,
 	// the wait's end or a new head decides again. The env is not left to
 	// you.
-	StagingAutoWaits = "waits"
+	StagingAutoWaits = waits.AutoWaits
 	// StagingAutoOff: [staging] auto_deploy is off: magnum would deploy the
 	// head to the env, but deploys nothing by itself.
-	StagingAutoOff = "off"
+	StagingAutoOff = waits.AutoOff
 	// StagingAutoHeld: a drain or your `magnum pause` holds magnum's own
 	// deploys; AutoWhy names which, and since when.
-	StagingAutoHeld = "held"
+	StagingAutoHeld = waits.AutoHeld
 	// StagingAutoRetry: a try of magnum's own deploy of the head to the env
 	// failed in a way that may pass; AutoWhy says when it tries again and
 	// why the try failed.
-	StagingAutoRetry = "retry"
+	StagingAutoRetry = waits.AutoRetry
 	// StagingAutoFirst: the PR is on no env, and magnum deploys it to the
 	// first env alone (AutoWhy names it); the others only keep current.
-	StagingAutoFirst = "first"
+	StagingAutoFirst = waits.AutoFirst
 	// StagingAutoMasterCI: the plan was clean, and the deploy waits for
 	// the default branch's CI (AutoWhy: the branch and the commit whose CI
 	// runs, or why its checks cannot be read).
-	StagingAutoMasterCI = "master_ci"
+	StagingAutoMasterCI = waits.AutoMasterCI
 )
 
 // stagingAutoOffWords are StagingAutoOff's AutoWhy.
@@ -621,7 +622,9 @@ func stagingCleanPaths(paths []string) []string {
 }
 
 // stagingAutoBase is why magnum leaves pr to you for its base, "" when it
-// may deploy it: the PR merges into the repository's default branch, or
+// may deploy it (every one starts with waits.LeftForBase, so the screens
+// tell it from the other envs left to you): the PR merges into the
+// repository's default branch, or
 // into another open PR of yours (one whose head branch, in this
 // repository, is pr's base) whose own base does, the chain read from the
 // open PRs the pass knows. A stacked PR carries its base's unmerged
@@ -631,7 +634,7 @@ func stagingCleanPaths(paths []string) []string {
 func (p *stagingAutoPass) stagingAutoBase(pr store.PR) string {
 	def := p.repo.DefaultBranch
 	if def == "" {
-		return "the repository's default branch is not known yet"
+		return waits.LeftForBase + " cannot be told yet: the repository's default branch is not known"
 	}
 	seen := map[int]bool{pr.Number: true}
 	for base := deref(pr.BaseRef); base != def; {

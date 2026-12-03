@@ -1,0 +1,490 @@
+package waits
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The states of a PR on a staging env, as the review daemon's staging
+// record holds them (staging.State).
+const (
+	StateLatest   = "latest"
+	StatePushed   = "pushed"
+	StateOutdated = "outdated"
+	StateNone     = "none"
+	StateUnknown  = "unknown"
+)
+
+// The details of a pushed PR (staging.Detail).
+const (
+	DetailCIRunning       = "ci_running"
+	DetailCIFailedOurs    = "ci_failed_ours"
+	DetailCIFailedNotOurs = "ci_failed_not_ours"
+	DetailCIRunnerLost    = "ci_runner_lost"
+	DetailWaitingJenkins  = "waiting_jenkins"
+	DetailNotConfirmed    = "not_confirmed"
+)
+
+// The dispositions of magnum's own deploy on an env (the review daemon's
+// StagingEnv.Auto): it deploys the head by itself, leaves the env to you,
+// waits (CI at the head, a draft, a fix loop, a deploy of the PR, the plan
+// slot), is off, held by a drain or a pause, tries again after a failure,
+// deploys a PR on no env to the first env alone, or waits for the default
+// branch's CI.
+const (
+	AutoDeploys  = "deploys"
+	AutoLeft     = "left"
+	AutoWaits    = "waits"
+	AutoOff      = "off"
+	AutoHeld     = "held"
+	AutoRetry    = "retry"
+	AutoFirst    = "first"
+	AutoMasterCI = "master_ci"
+)
+
+// LeftForBase starts the words of an env magnum's own deploy left to you
+// for the PR's base ("its base is alice's branch six (#6), not yours").
+const LeftForBase = "its base"
+
+// The classes of how the PR's last deploy of its head to an env ended (the
+// review daemon's StagingLast.Class).
+const (
+	LastDone           = "done"
+	LastUnconfirmed    = "unconfirmed"
+	LastFailed         = "failed"
+	LastCancelled      = "cancelled"
+	LastRunnerLost     = "runner_lost"
+	LastResolverGaveUp = "resolver_gave_up"
+	LastNeedsYou       = "needs_you"
+)
+
+// EnvFacts are what a staging cell knows of a PR on one env, from the
+// review daemon's staging record of the PR's head (StagingEnv) and what the
+// screen adds: the state and its detail, the PR commit the env runs (Holds)
+// and how far behind it is, what the commits after it change (After, the
+// first paths, AfterN how many, AfterMigrations every migration among
+// them, AfterRead whether that diff was read), whether the newest
+// successful deployment holds it (Live), how many of the head's migrations
+// ran there (Ran), who pushed it and when that deploy ended (By, ByAt),
+// when it was deployed and pushed, magnum's own deploy's disposition and
+// words (Auto, AutoWhy) with the migrations its plan's merge brings to an
+// env it left to you (AutoMigrations), how the last deploy of the head
+// there ended (LastClass, LastWhy), whether a deploy of the head runs now
+// (HeadDeploying), the migrations the PR itself changes and whether they
+// were read (PROwnMigrations, OwnRead), whether the PR is on another env
+// (OnAnother), why it cannot be told (Why), and whether the record is too
+// old or of another head to tell it (Stale).
+type EnvFacts struct {
+	State, Detail, Holds string
+	Behind               int
+	After                []string
+	AfterN               int
+	AfterMigrations      []string
+	AfterRead, Live      bool
+	Ran                  int
+	By                   string
+	ByAt                 time.Time
+	DeployedAt, PushedAt time.Time
+	Auto, AutoWhy        string
+	AutoMigrations       []string
+	LastClass, LastWhy   string
+	HeadDeploying        bool
+	PROwnMigrations      []string
+	OwnRead              bool
+	OnAnother            bool
+	Why                  string
+	Stale                bool
+}
+
+// EnvKind is what a cell shows of an env: the spec's words (5.5).
+type EnvKind string
+
+// The kinds of a cell.
+const (
+	KindLive        EnvKind = "live"
+	KindDeploying   EnvKind = "deploying"
+	KindPRCIFailed  EnvKind = "pr_ci_failed"
+	KindEnvCIFailed EnvKind = "env_ci_failed"
+	KindUnconfirmed EnvKind = "unconfirmed"
+	KindBehind      EnvKind = "behind"
+	KindNever       EnvKind = "never"
+	KindUnknown     EnvKind = "unknown"
+)
+
+// KindOf is the kind of f: unknown for a stale record or an unknown state;
+// deploying while a deploy of the head runs, whatever the env still
+// holds; live for the head on the env's newest successful deployment;
+// for a pushed head, CI failed on this PR or on the env (a lost runner
+// among them), unconfirmed, or deploying while CI and Jenkins run; behind
+// for an older commit; never for none.
+func KindOf(f EnvFacts) EnvKind {
+	switch {
+	case f.Stale || f.State == StateUnknown || f.State == "":
+		return KindUnknown
+	case f.HeadDeploying:
+		return KindDeploying
+	}
+	switch f.State {
+	case StateLatest:
+		return KindLive
+	case StatePushed:
+		switch {
+		case f.Detail == DetailCIFailedOurs:
+			return KindPRCIFailed
+		case f.Detail == DetailCIFailedNotOurs, f.Detail == DetailCIRunnerLost, f.LastClass == LastRunnerLost:
+			return KindEnvCIFailed
+		case f.Detail == DetailNotConfirmed, f.LastClass == LastUnconfirmed:
+			return KindUnconfirmed
+		}
+		return KindDeploying
+	case StateOutdated:
+		return KindBehind
+	case StateNone:
+		return KindNever
+	}
+	return KindUnknown
+}
+
+// EnvWord is the cell's word for f, wide or short (at most 19 and 7
+// columns): live, deploying, CI failed on this PR, CI failed on the env,
+// unconfirmed, N behind, never deployed, unknown.
+func EnvWord(f EnvFacts, wide bool) string {
+	pick := func(w, s string) string {
+		if wide {
+			return w
+		}
+		return s
+	}
+	switch KindOf(f) {
+	case KindLive:
+		return "live"
+	case KindDeploying:
+		return pick("deploying", "deploy")
+	case KindPRCIFailed:
+		return pick("CI failed: this PR", "CI ✗")
+	case KindEnvCIFailed:
+		return pick("CI failed: env", "env ✗")
+	case KindUnconfirmed:
+		return pick("pushed, unconfirmed", "pushed?")
+	case KindBehind:
+		if f.Behind <= 0 {
+			return pick("behind", "old")
+		}
+		n := strconv.Itoa(f.Behind)
+		return pick(n+" behind", n+" old")
+	case KindNever:
+		return pick("never deployed", "–")
+	}
+	return pick("unknown", "?")
+}
+
+// EnvWhy is why an env is not current: a closed set, each with fixed
+// words (envWords).
+type EnvWhy string
+
+// The reasons.
+const (
+	// WhyPushedAfter: the head came after the env's deploy, and magnum
+	// deploys it by itself (its plan is on its way, or it waits for its
+	// turn on the env).
+	WhyPushedAfter EnvWhy = "pushed_after"
+	// WhyAutoOff: [staging] auto_deploy is off.
+	WhyAutoOff EnvWhy = "auto_off"
+	// WhyHeld: a drain or a pause holds magnum's own deploys.
+	WhyHeld EnvWhy = "held"
+	// WhyWaits: magnum's own deploy waits (CI at the head, a draft, a fix
+	// loop, a deploy of the PR, the plan slot).
+	WhyWaits EnvWhy = "waits"
+	// WhyMasterCI: the clean plan waits for the default branch's CI.
+	WhyMasterCI EnvWhy = "master_ci"
+	// WhyNewMigration: the head adds or changes a migration of the PR's
+	// own, which needs your word.
+	WhyNewMigration EnvWhy = "new_migration"
+	// WhyLacksMaster: the env lacks migrations the default branch brought
+	// into the PR, which need your word.
+	WhyLacksMaster EnvWhy = "lacks_master"
+	// WhyResolverGaveUp: the merge conflicted and the resolver did not
+	// merge it.
+	WhyResolverGaveUp EnvWhy = "resolver_gave_up"
+	// WhyEnvCIFailed: staging CI failed on the env, not on this PR.
+	WhyEnvCIFailed EnvWhy = "env_ci_failed"
+	// WhyPRCIFailed: staging CI failed on this PR's changes.
+	WhyPRCIFailed EnvWhy = "pr_ci_failed"
+	// WhyRunnerLost: the deploy's CI runner was lost.
+	WhyRunnerLost EnvWhy = "runner_lost"
+	// WhyUnconfirmed: pushed, and no deployment confirms it.
+	WhyUnconfirmed EnvWhy = "unconfirmed"
+	// WhyTriedOnce: a deploy of the head failed, stopped for you or was
+	// cancelled.
+	WhyTriedOnce EnvWhy = "tried_once"
+	// WhyRetry: a try of magnum's own deploy failed, and it tries again.
+	WhyRetry EnvWhy = "retry"
+	// WhyNotTarget: magnum deploys a PR on no env to the first env alone,
+	// and keeps current only the envs that hold the PR.
+	WhyNotTarget EnvWhy = "not_target"
+	// WhyBaseNotYours: the PR's base is not the default branch nor a chain
+	// of your own PRs.
+	WhyBaseNotYours EnvWhy = "base_not_yours"
+	// WhyLeft: magnum's own deploy left the env to you for another reason
+	// (its merge changes .github/workflows, a conflict no resolver merges,
+	// its tries ran out), its words saying which.
+	WhyLeft EnvWhy = "left"
+	// WhyNotDecided: magnum's own deploy has not decided the head here (a
+	// PR it does not deploy, or no tick has decided it yet).
+	WhyNotDecided EnvWhy = "not_decided"
+)
+
+// envWords are the fixed words of each reason; EnvReason adds its
+// parameter after ": ".
+var envWords = map[EnvWhy]string{
+	WhyPushedAfter:    "the head came after the env's deploy, and magnum deploys it by itself",
+	WhyAutoOff:        "automatic deploys are off",
+	WhyHeld:           "magnum's own deploys are held",
+	WhyWaits:          "magnum's own deploy waits",
+	WhyMasterCI:       "magnum's own deploy waits for the default branch's CI",
+	WhyNewMigration:   "the head adds a migration, which needs your word",
+	WhyLacksMaster:    "the env lacks the default branch's migrations, which need your word",
+	WhyResolverGaveUp: "the resolver gave up on the merge's conflict",
+	WhyEnvCIFailed:    "staging CI failed on the env, not on this PR",
+	WhyPRCIFailed:     "staging CI failed on this PR's changes",
+	WhyRunnerLost:     "the deploy's CI runner was lost (a spot interruption)",
+	WhyUnconfirmed:    "pushed, but no deployment confirms it",
+	WhyTriedOnce:      "a deploy of the head failed",
+	WhyRetry:          "a try of magnum's own deploy failed, and it tries again",
+	WhyNotTarget:      "magnum deploys a PR to the first env alone, and keeps current only the envs that hold it",
+	WhyBaseNotYours:   "magnum leaves a PR whose base is not yours to you",
+	WhyLeft:           "magnum leaves it to you",
+	WhyNotDecided:     "magnum has not decided this head here yet",
+}
+
+// allWhys are the reasons, in EnvReason's order.
+var allWhys = []EnvWhy{WhyRunnerLost, WhyResolverGaveUp, WhyEnvCIFailed, WhyPRCIFailed, WhyUnconfirmed, WhyNewMigration, WhyLacksMaster,
+	WhyAutoOff, WhyHeld, WhyMasterCI, WhyWaits, WhyRetry, WhyTriedOnce, WhyNotTarget, WhyBaseNotYours, WhyLeft, WhyPushedAfter, WhyNotDecided}
+
+// pathsShown is how many paths a reason's or a line's words name.
+const pathsShown = 3
+
+// EnvReason is why f's env is not current and its words, for an env that
+// is behind, never deployed, or pushed and not live; none ("", "") for a
+// live env, one a deploy of the head runs on (whatever it still holds),
+// and an unknown one, whose Why says it. The first that holds wins: the
+// runner lost, the resolver gave up, CI failed on the env or on this PR,
+// unconfirmed, magnum left it for migrations (the PR's own, or the default
+// branch's the env lacks), automatic deploys off, held, the default
+// branch's CI, magnum waits, a retry, a deploy of the head that failed,
+// not the first target, a base not yours, left for another reason, magnum
+// deploys it (pushed after the deploy), and not decided.
+func EnvReason(f EnvFacts) (EnvWhy, string) {
+	switch KindOf(f) {
+	case KindLive, KindDeploying, KindUnknown:
+		return "", ""
+	}
+	why, param := envReason(f)
+	return why, words(why, param)
+}
+
+// envReason is EnvReason's reason and its parameter.
+func envReason(f EnvFacts) (EnvWhy, string) {
+	if why, param := ciReason(f); why != "" {
+		return why, param
+	}
+	if why, param, ok := migrationReason(f); ok {
+		return why, param
+	}
+	switch f.Auto {
+	case AutoOff:
+		return WhyAutoOff, ""
+	case AutoHeld:
+		return WhyHeld, f.AutoWhy
+	case AutoMasterCI:
+		return WhyMasterCI, f.AutoWhy
+	case AutoWaits:
+		return WhyWaits, f.AutoWhy
+	case AutoRetry:
+		return WhyRetry, f.AutoWhy
+	}
+	switch {
+	case f.LastClass == LastFailed || f.LastClass == LastCancelled || f.LastClass == LastNeedsYou:
+		return WhyTriedOnce, f.LastWhy
+	case f.Auto == AutoFirst:
+		return WhyNotTarget, firstWords(f.AutoWhy)
+	case f.Auto == AutoLeft && strings.HasPrefix(f.AutoWhy, LeftForBase):
+		return WhyBaseNotYours, f.AutoWhy
+	case f.Auto == AutoLeft:
+		return WhyLeft, f.AutoWhy
+	case f.Auto == AutoDeploys:
+		return WhyPushedAfter, ""
+	case f.Auto == "" && f.State == StateNone && f.OnAnother:
+		return WhyNotTarget, ""
+	}
+	return WhyNotDecided, ""
+}
+
+// ciReason is the reason staging's CI or the last deploy's end gives f:
+// the runner lost, the resolver gave up, CI failed on the env or on this
+// PR, unconfirmed; "" for none.
+func ciReason(f EnvFacts) (EnvWhy, string) {
+	switch {
+	case f.Detail == DetailCIRunnerLost || f.LastClass == LastRunnerLost:
+		return WhyRunnerLost, ""
+	case f.LastClass == LastResolverGaveUp:
+		return WhyResolverGaveUp, f.LastWhy
+	case f.State == StatePushed && f.Detail == DetailCIFailedNotOurs:
+		return WhyEnvCIFailed, ""
+	case f.State == StatePushed && f.Detail == DetailCIFailedOurs:
+		return WhyPRCIFailed, ""
+	case KindOf(f) == KindUnconfirmed:
+		return WhyUnconfirmed, ""
+	}
+	return "", ""
+}
+
+// migrationReason is the reason of an env magnum left to you for
+// migrations: the migrations its plan's merge brings there
+// (AutoMigrations), else, for words that name a migration, those changed
+// since the commit the env holds. One of the PR's own makes it the head's
+// (WhyNewMigration, naming the PR's); none of them, the default branch's
+// the env lacks (WhyLacksMaster). When the PR's own migrations were not
+// read, or none is listed, it is the head's: your word is needed either
+// way. False for an env not left for migrations.
+func migrationReason(f EnvFacts) (EnvWhy, string, bool) {
+	if f.Auto != AutoLeft || strings.HasPrefix(f.AutoWhy, LeftForBase) {
+		return "", "", false
+	}
+	migs := f.AutoMigrations
+	if len(migs) == 0 && strings.Contains(f.AutoWhy, "migration") {
+		migs = f.AfterMigrations
+	}
+	switch {
+	case len(migs) == 0 && !strings.Contains(f.AutoWhy, "migration"):
+		return "", "", false
+	case len(migs) == 0 || !f.OwnRead:
+		return WhyNewMigration, cmp.Or(listPaths(migs, 0), f.AutoWhy), true
+	}
+	own := slices.DeleteFunc(slices.Clone(migs), func(m string) bool { return !slices.Contains(f.PROwnMigrations, m) })
+	if len(own) > 0 {
+		return WhyNewMigration, listPaths(own, 0), true
+	}
+	return WhyLacksMaster, listPaths(migs, 0), true
+}
+
+// firstWords are WhyNotTarget's parameter for a PR on no env: the env it
+// goes to first (env), "" when not named.
+func firstWords(env string) string {
+	if env == "" {
+		return ""
+	}
+	return "it goes to " + env + " first"
+}
+
+// words are why's fixed words with param after ": ".
+func words(why EnvWhy, param string) string {
+	w := envWords[why]
+	if param = strings.TrimSpace(param); param != "" {
+		w += ": " + param
+	}
+	return w
+}
+
+// EnvLine is the card's line of the env name for f, at now: its word, the
+// commit it holds and what the commits after it change, who pushed it and
+// when (deployed when live), the migrations that ran there, and why it is
+// not current ("not caught up: <words>" for an env behind). An unknown env
+// says its Why. Clocks are local: the time of day on now's date, else the
+// date before it.
+func EnvLine(name string, f EnvFacts, now time.Time) string {
+	kind := KindOf(f)
+	parts := []string{name + ": " + EnvWord(f, true)}
+	if kind == KindUnknown {
+		if w := strings.TrimSpace(f.Why); w != "" {
+			parts = append(parts, w)
+		}
+		return strings.Join(parts, " · ")
+	}
+	if f.Holds != "" {
+		holds := "holds " + short(f.Holds)
+		if kind == KindBehind && f.AfterRead && f.AfterN > 0 {
+			holds += " (" + listPaths(f.After, f.AfterN) + ")"
+		}
+		parts = append(parts, holds)
+	}
+	if when := whenWords(f, now); when != "" {
+		parts = append(parts, when)
+	}
+	if f.Ran > 0 && kind == KindBehind {
+		parts = append(parts, ranWords(f.Ran))
+	}
+	if _, w := EnvReason(f); w != "" {
+		if kind == KindBehind {
+			w = "not caught up: " + w
+		}
+		parts = append(parts, w)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// whenWords say when the commit f's env holds got there and by whom:
+// "deployed 13:22 by you" when live, "pushed 13:22 by magnum" before; ""
+// when neither time nor who is known.
+func whenWords(f EnvFacts, now time.Time) string {
+	w := ""
+	switch {
+	case f.Live && !f.DeployedAt.IsZero():
+		w = "deployed " + clock(f.DeployedAt, now)
+	case !f.PushedAt.IsZero():
+		w = "pushed " + clock(f.PushedAt, now)
+	case f.By != "":
+		w = "pushed"
+	}
+	if w != "" && f.By != "" {
+		w += " by " + f.By
+	}
+	return w
+}
+
+// ranWords say how many of the head's migrations ran on the env at the
+// commit it holds.
+func ranWords(ran int) string {
+	switch ran {
+	case 1:
+		return "its migration ran here"
+	case 2:
+		return "both migrations ran here"
+	}
+	return "all " + strconv.Itoa(ran) + " migrations ran here"
+}
+
+// listPaths names the first pathsShown of paths and, when there are more
+// (n of them in all, or len(paths) when n is smaller), how many: "a.rb,
+// b.rb, c.rb, +4".
+func listPaths(paths []string, n int) string {
+	n = max(n, len(paths))
+	shown := paths[:min(pathsShown, len(paths))]
+	out := strings.Join(shown, ", ")
+	if rest := n - len(shown); rest > 0 {
+		if out != "" {
+			out += ", "
+		}
+		out += "+" + strconv.Itoa(rest)
+	}
+	return out
+}
+
+// short is a sha's first seven characters.
+func short(sha string) string {
+	return sha[:min(7, len(sha))]
+}
+
+// clock is when t was for a reader at now, both in local time: the time of
+// day on now's date ("15:35"), else the date before it ("Nov 16 15:35"):
+// textx.Clock's rule.
+func clock(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	if y, m, d := now.Date(); t.Year() == y && t.Month() == m && t.Day() == d {
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2 15:04")
+}
