@@ -114,6 +114,10 @@ type deltaCheck struct {
 	// merge had no final outcome yet.
 	gitPending bool
 	gitBase    string
+	// ownPatch: git's merge of a base merge conflicts, and the author's
+	// resolution keeps the PR's own change line for line (baseMergeDelta),
+	// which the pr.base_merge event names as its rule.
+	ownPatch bool
 }
 
 // change says what a trivial push did, for events: "changes comments only
@@ -236,8 +240,12 @@ func (e *Engine) checkDelta(ctx context.Context, repo store.Repo, w config.Watch
 //     DeltaBase and those classes when allowed lists them all and nothing
 //     that steers the review agents is in play (gitSteering, whose label it
 //     returns), else a delta of that size;
-//   - conflicts: a delta of the head against the merge (gitMerge.size),
-//     never trivial.
+//   - conflicts, and the author's resolution keeps the PR's own change line
+//     for line (its own diff before and after the push compared in full,
+//     every file with the same added and removed lines: ownDiff.samePatch):
+//     as the head's tree, the class DeltaBase when allowed lists it;
+//   - any other conflicts: a delta of the head against the merge
+//     (gitMerge.size), never trivial.
 //
 // While git's check runs (pending), the PR's own diff measures the push,
 // but never settles it: an unchanged own diff is a delta of 0 lines, not
@@ -268,6 +276,13 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 			dc.trivial, dc.classes = true, []string{DeltaBase}
 		}
 	case g.same():
+		if baseAllowed {
+			dc.trivial, dc.classes = true, []string{DeltaBase}
+		}
+	case len(g.ans.Conflicts) > 0 && m.ownOK && m.own.samePatch:
+		// The operator's ruling of 2026-12-03: a resolution that keeps the
+		// PR's own change line for line keeps its review, as a clean merge.
+		dc.ownPatch = true
 		if baseAllowed {
 			dc.trivial, dc.classes = true, []string{DeltaBase}
 		}

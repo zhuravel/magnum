@@ -860,11 +860,21 @@ three commits the mirror lacks by its id. Then:
   else it is a delta of that size; it is never trivial when a file of the push's range steers the review
   agents (one the merge brings counts too), nor when a link or import of the reviewed commit's tree, or of
   the head's (read in the mirror), leads to a file it changes, nor when those links cannot be read;
-- the merge conflicts: the author's resolution is code no review has seen, never `base` and never trivial,
-  a delta of the head against git's merge with its conflict markers, at least one line per conflicted file;
-  when git cannot read the head after it named the conflicts (its tree, or its patch against the merge: a
-  patch too large, the check's time spent), the conflicts stand and the size is unknown, so the push gets a
-  full re-review.
+- the merge conflicts, and the author's resolution keeps the PR's own change line for line: the PR's diff
+  against its base before the push (`<base>...<reviewed>`) and after it (`<base>...<head>`, both read for the
+  push's measure already) has the same added and removed lines in every file, in any order (a renamed file
+  as the same pair of paths; hunk positions and the context lines around them do not count). The push is
+  then a base merge as a clean one is: the kind `base`, the review and its verdict stand for the head, an
+  App's approval of the reviewed commit stands on it at once (never kept for a delta check), and no round
+  runs; `pr.base_merge` says "… conflicts in app/models/rate.rb, and the resolution keeps the PR's own
+  change line for line: the review stands" (rule `own_patch`);
+- the merge conflicts otherwise (the resolution adds a line the reviewed patch did not have, drops one the PR
+  added, or takes back a line of the base's the PR never touched; or GitHub sent part of the PR's diff
+  only, a patch too large to send): the author's resolution is code no review has seen, never `base` and
+  never trivial, a delta of the head against git's merge with its conflict markers, at least one line per
+  conflicted file; when git cannot read the head after it named the conflicts (its tree, or its patch
+  against the merge: a patch too large, the check's time spent), the conflicts stand and the size is
+  unknown, so the push gets a full re-review.
 
 `pr.base_merge` says which rule decided. Git's answer is exact where the PR's own diff before and after the
 push cannot tell where the PR's lines sit in a file (a run of them that git's diff places elsewhere once the
@@ -934,6 +944,8 @@ current or former identities is on record to build on does it become a full reco
 (`review.approval_superseded`); a check that comments, requests changes, fails or needs attention, a later
 push that makes the delta too large, or no check posted within an hour of the check becoming due (after the
 push quiet period; quiet hours do not hold the check, and a `magnum pause` counts) dismisses it then, with the reason. `delta_check = false` keeps the wait and the full round.
+A base merge whose conflict resolution keeps the PR's own change line for line is no delta at all (above): the
+review and the approval stand for the new head at once, with no check to wait for.
 
 A re-review of a head Magnum already reviewed (no new commits: `magnum review`, or a review request, to
 have it re-read an author's reply) runs the judge alone as a delta check does: no triage, reruns or own

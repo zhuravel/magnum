@@ -242,6 +242,60 @@ func TestCompareOwnDiffs(t *testing.T) {
 	}
 }
 
+// The comparison says when every file of the PR's own diff kept its added
+// and removed lines across a push, in any order and wherever its hunks
+// sit (samePatch: a base merge whose conflict resolution kept the PR's
+// change keeps its review): a line more or fewer on either side, the
+// end-of-file marker on another line, a file gained or lost, a rename from
+// another path, another status, a patchless file of another blob and an
+// incomplete comparison never are.
+func TestCompareOwnDiffsSaysWhenEveryFileKeptItsLines(t *testing.T) {
+	coupon := func(lines ...string) github.FileDelta {
+		return github.FileDelta{Path: "app/models/coupon.rb", Status: "modified",
+			Patch: "@@ -10,4 +10,5 @@ class Coupon\n   def limit\n" + strings.Join(lines, "\n") + "\n   end"}
+	}
+	same := coupon("-    LIMIT", "+    LIMIT * 2", "+    # doubled")
+	moved := same // master's lines above it and in its context
+	moved.Patch = strings.Replace(same.Patch, "@@ -10,4 +10,5 @@ class Coupon\n   def limit", "@@ -40,4 +40,5 @@ class Coupon < Base\n   def limit # the cap", 1)
+	renamed := func(from string) github.FileDelta {
+		return github.FileDelta{Path: "app/models/offer.rb", PreviousPath: from, Status: "renamed", Patch: "@@ -1,2 +1,2 @@\n-class Coupon\n+class Offer"}
+	}
+	added := github.FileDelta{Path: same.Path, Status: "added", Patch: same.Patch}
+	logo := func(blob string) github.FileDelta {
+		return github.FileDelta{Path: "public/logo.png", Status: "modified", BlobSHA: blob}
+	}
+	files := func(fs ...github.FileDelta) []github.FileDelta { return fs }
+	for _, tc := range []struct {
+		name          string
+		before, after []github.FileDelta
+		want          bool
+	}{
+		{"identical", files(same), files(same), true},
+		{"the hunk moved", files(same), files(moved), true},
+		{"the same lines in another order", files(same), files(coupon("+    # doubled", "-    LIMIT", "+    LIMIT * 2")), true},
+		{"a renamed file as it was", files(renamed("app/models/coupon.rb")), files(renamed("app/models/coupon.rb")), true},
+		{"a patchless file of the same blob", files(same, logo("b1")), files(same, logo("b1")), true},
+		{"an added line changed", files(same), files(coupon("-    LIMIT", "+    LIMIT * 3", "+    # doubled")), false},
+		{"an added line more", files(same), files(coupon("-    LIMIT", "+    LIMIT * 2", "+    # doubled", "+    log")), false},
+		{"an added line fewer", files(same), files(coupon("-    LIMIT", "+    LIMIT * 2")), false},
+		{"a removed line more", files(same), files(coupon("-    LIMIT", "-    log", "+    LIMIT * 2", "+    # doubled")), false},
+		{"the end-of-file marker on the other line", files(coupon("-    LIMIT", `\ No newline at end of file`, "+    LIMIT")),
+			files(coupon("-    LIMIT", "+    LIMIT", `\ No newline at end of file`)), false},
+		{"a file the PR no longer changes", files(same, ownBefore[1]), files(same), false},
+		{"a file the PR now changes", files(same), files(same, ownBefore[1]), false},
+		{"a rename from another path", files(renamed("app/models/coupon.rb")), files(renamed("app/models/deal.rb")), false},
+		{"another status", files(same), files(added), false},
+		{"a patchless file of another blob", files(same, logo("b1")), files(same, logo("b2")), false},
+		{"a truncated patch", files(same), files(github.FileDelta{Path: same.Path, Status: "modified", Patch: same.Patch, Truncated: true}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if d, _ := compareOwnDiffs(tc.before, tc.after); d.samePatch != tc.want {
+				t.Fatalf("same patch = %v, want %v (changed %q)", d.samePatch, tc.want, d.changed)
+			}
+		})
+	}
+}
+
 // emptyBlob is git's blob SHA of the empty file, which GitHub lists for an
 // empty file (a .keep).
 const emptyBlob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"

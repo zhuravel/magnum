@@ -18,10 +18,23 @@ package engine
 //     (trivial with base and the classes it needs when all are listed, and
 //     no steering file in the push's range or reached by the reviewed
 //     commit's or the head's links);
-//   - conflicts: the author's resolution is code no review has seen, a
-//     delta of the head against the merge with git's markers, never 0
-//     lines and never trivial (of unknown size when git could not read the
-//     head against the merge);
+//   - conflicts, and the author's resolution keeps the PR's own change
+//     line for line: the review stands as for the head's tree, the class
+//     base (the operator's ruling of 2026-12-03, DECISIONS "A base merge
+//     whose conflict resolution keeps the PR's own change keeps its
+//     review"). The PR's own diff before the push (base...reviewed) and
+//     after it (base...head), which the push's measure has read already
+//     (ownDiffDelta), compared in full, has the same added and removed
+//     lines in every file as multisets, a rename as its pair of paths
+//     (ownDiff.samePatch); only hunk positions and context differ. On the
+//     live case the author kept the PR's rewritten comment and master's
+//     rewrite of the code under it, and the rule before this one made it a
+//     delta check of 4 lines, the automatic approval 45 minutes late;
+//   - any other conflicts (a line added, dropped or reverted beyond the
+//     reviewed patch, or an own diff GitHub sent only in part): the
+//     author's resolution is code no review has seen, a delta of the head
+//     against the merge with git's markers, never 0 lines and never trivial
+//     (of unknown size when git could not read the head against the merge);
 //   - a final failure (no mirror for this run, its volume not mounted, a
 //     commit the remote refuses, a git that fails or runs out of time): the
 //     PR's own diff decides, as before.
@@ -364,10 +377,12 @@ func gitWaitGate(why string) gate {
 }
 
 // tellBaseMerge records, once per outcome of pr's range from...to, which
-// rule decided the base merge dc measured (pr.base_merge): git's merge, or
-// the PR's own diff and why git could not answer (yet). steering names
-// what steers the review agents in a clean merge's change, which the event
-// names in place of the change's code lines.
+// rule decided the base merge dc measured (pr.base_merge): git's merge
+// (own_patch when it conflicts and the resolution keeps the PR's own change
+// line for line: dc.ownPatch), or the PR's own diff and why git could not
+// answer (yet). steering names what steers the review agents in a clean
+// merge's change, which the event names in place of the change's code
+// lines.
 func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR, from, to string, g gitMerge, dc deltaCheck, steering string) {
 	verb := "merges " + dc.base
 	if dc.rebased {
@@ -388,6 +403,14 @@ func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR
 	case g.same():
 		data["rule"] = "git"
 		msg = fmt.Sprintf("the push to %s %s and adds nothing: %s is the head's tree", textx.ShortSHA(to), verb, merge)
+	case dc.ownPatch:
+		data["rule"], data["conflicts"] = "own_patch", len(g.ans.Conflicts)
+		verdict := "the review stands"
+		if !dc.trivial {
+			verdict = "the watch re-reviews base merges all the same (skip_trivial_deltas leaves out base)"
+		}
+		msg = fmt.Sprintf("the push to %s %s; %s conflicts in %s, and the resolution keeps the PR's own change line for line: %s",
+			textx.ShortSHA(to), verb, merge, listedPaths(safePaths(g.ans.Conflicts)), verdict)
 	case len(g.ans.Conflicts) > 0:
 		data["rule"], data["conflicts"] = "git", len(g.ans.Conflicts)
 		words := deltaWords(dc)

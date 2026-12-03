@@ -621,8 +621,10 @@ func TestAMergeThatAlsoChangesACodeLineIsADeltaOfItsSize(t *testing.T) {
 // liveWidget is the live case's file as its own diffs showed it: the PR
 // inserts a test, blank line first, after "  })", and master adds a test
 // at the same place. git's merge conflicts there, so the author's merge,
-// both tests kept, is a resolution.
-var liveWidget = struct{ base, pr, master, resolved string }{
+// both tests kept, is a resolution; it keeps the PR's own lines (its blank
+// line now at the other end of its block). reworded is that merge with the
+// PR's comment reworded in it.
+var liveWidget = struct{ base, pr, master, resolved, reworded string }{
 	base: "describe('widget', () => {\n  it('reads the rate', () => {\n    expect(rate()).toBe(0.1)\n  })\n})\n",
 	pr: "describe('widget', () => {\n  it('reads the rate', () => {\n    expect(rate()).toBe(0.1)\n  })\n\n  // A wrong rate falls back to the default.\n" +
 		"  it('falls back on a wrong rate', () => {\n    expect(rate('x')).toBe(0.1)\n  })\n})\n",
@@ -631,12 +633,74 @@ var liveWidget = struct{ base, pr, master, resolved string }{
 	resolved: "describe('widget', () => {\n  it('reads the rate', () => {\n    expect(rate()).toBe(0.1)\n  })\n\n  // A wrong rate falls back to the default.\n" +
 		"  it('falls back on a wrong rate', () => {\n    expect(rate('x')).toBe(0.1)\n  })\n\n" +
 		"  it('rounds the rate', () => {\n    expect(rate(0.123)).toBe(0.12)\n  })\n})\n",
+	reworded: "describe('widget', () => {\n  it('reads the rate', () => {\n    expect(rate()).toBe(0.1)\n  })\n\n  // A wrong rate reads as the default.\n" +
+		"  it('falls back on a wrong rate', () => {\n    expect(rate('x')).toBe(0.1)\n  })\n\n" +
+		"  it('rounds the rate', () => {\n    expect(rate(0.123)).toBe(0.12)\n  })\n})\n",
 }
 
-// (e) A conflict resolved by keeping both sides is code no review saw: a
-// delta, never base and never trivial, at least one line per conflicted
-// path, even where the PR's own diff is unchanged in its lines and where
-// the resolution is in a documentation file (whose lines count nothing).
+// docConflict is liveWidget's conflict in a documentation file: the PR's
+// paragraph and master's inserted at the same place, both kept (resolved),
+// or the PR's reworded in the merge (reworded).
+var docConflict = struct{ base, pr, master, resolved, reworded string }{
+	base:     "# Rates\n",
+	pr:       "# Rates\n\nThe default is 0.1.\n",
+	master:   "# Rates\n\nRates round to cents.\n",
+	resolved: "# Rates\n\nThe default is 0.1.\n\nRates round to cents.\n",
+	reworded: "# Rates\n\nThe default rate is 0.1.\n\nRates round to cents.\n",
+}
+
+// liveComment is the live case of 2026-12-03: the PR rewrites the
+// three-line comment above a method (and a string further down), master
+// rewrites the method right under the comment, so git's merge of the two
+// conflicts there, and the author's merge keeps the PR's comment and
+// master's code (resolved): the PR's own patch before the merge and after
+// it has the same lines, only their context differs. The others are
+// resolutions that change it: a line the reviewed patch did not have
+// (added), a line the PR added left out (dropped), and master's guard line,
+// which the PR never touched, taken out again (reverted: the own patch
+// gains a removed line and no added one).
+var liveComment = func() (c struct{ base, pr, master, resolved, added, dropped, reverted string }) {
+	const (
+		head    = "class Rate\n"
+		old     = "  # The rate of a referral,\n  # read from the campaign,\n  # zero without one.\n"
+		comment = "  # The rate a referral earns: the campaign's,\n  # or zero when the campaign sets none.\n  # Never nil.\n"
+		value   = "  def value\n    campaign.rate || 0\n  end\n"
+		guard   = "    return 0.0 unless campaign\n"
+		rate    = "  def rate\n" + guard + "    campaign.rate.to_f\n  end\n"
+		label   = "\n  def label\n    \"rate\"\n  end\nend\n"
+		labelPR = "\n  def label\n    \"referral rate\"\n  end\nend\n"
+	)
+	c.base, c.pr, c.master = head+old+value+label, head+comment+value+labelPR, head+old+rate+label
+	c.resolved = head + comment + rate + labelPR
+	c.added = head + comment + rate + "  alias value rate\n" + labelPR
+	c.dropped = head + strings.Replace(comment, "  # Never nil.\n", "", 1) + rate + labelPR
+	c.reverted = head + comment + strings.Replace(rate, guard, "", 1) + labelPR
+	return c
+}()
+
+// conflictPush builds a merge of master into the PR that conflicts in
+// path: b0 with lib/master.rb, the file at base on b1, the PR's h1 (pr:
+// the reviewed commit) and master's b2 (master) on it, master's b3 with a
+// code line of lib/master.rb beside (so the push is not trivial by its own
+// files), and the PR's merge of master, resolved as resolved: the head. It
+// returns h1, b3 and the head.
+func conflictPush(t *testing.T, w *gitWorld, path, base, pr, master, resolved string) (h1, b3, head string) {
+	t.Helper()
+	w.commit("b0", map[string]string{"lib/master.rb": "a = 1\n"})
+	_, h1, _ = w.pr(path, base, pr, master)
+	w.git("checkout", "-q", "master")
+	b3 = w.commit("b3", map[string]string{"lib/master.rb": "a = 2\n"})
+	w.git("checkout", "-q", "pr")
+	if w.mergeMaster() {
+		t.Fatal("the merge is clean")
+	}
+	return h1, b3, w.commit("merge master", map[string]string{path: resolved})
+}
+
+// (e) A conflict whose resolution changes the PR's own lines is code no
+// review saw: a delta, never base and never trivial, at least one line per
+// conflicted path, also where the resolution is in a documentation file
+// (whose lines count nothing).
 func TestAConflictResolvedByKeepingBothSidesIsADelta(t *testing.T) {
 	storetest.Parallel(t)
 	for _, tc := range []struct {
@@ -644,21 +708,12 @@ func TestAConflictResolvedByKeepingBothSidesIsADelta(t *testing.T) {
 		base, pr, master, resolved string
 		doc                        bool
 	}{
-		{"the live case's test file", "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.resolved, false},
-		{"a documentation file", "docs/rates.md", "# Rates\n", "# Rates\n\nThe default is 0.1.\n", "# Rates\n\nRates round to cents.\n",
-			"# Rates\n\nThe default is 0.1.\n\nRates round to cents.\n", true},
+		{"the live case's test file", "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.reworded, false},
+		{"a documentation file", "docs/rates.md", docConflict.base, docConflict.pr, docConflict.master, docConflict.reworded, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newGitWorld(t)
-			w.commit("b0", map[string]string{"lib/master.rb": "a = 1\n"})
-			_, h1, _ := w.pr(tc.path, tc.base, tc.pr, tc.master)
-			w.git("checkout", "-q", "master")
-			b2 := w.commit("b3", map[string]string{"lib/master.rb": "a = 2\n"}) // code beside, so the push is not trivial by its own files
-			w.git("checkout", "-q", "pr")
-			if w.mergeMaster() {
-				t.Fatal("the merge is clean")
-			}
-			h2 := w.commit("merge master", map[string]string{tc.path: tc.resolved})
+			h1, b2, h2 := conflictPush(t, w, tc.path, tc.base, tc.pr, tc.master, tc.resolved)
 			lines := MeasureDelta(w.beyondMerge(h1, b2, h2)).Lines
 			if tc.doc != (lines == 0) {
 				t.Fatalf("the resolution counts %d code lines of its own", lines)
@@ -672,25 +727,151 @@ func TestAConflictResolvedByKeepingBothSidesIsADelta(t *testing.T) {
 	}
 }
 
-// The live case's resolution, once it waited its quiet period, gets a
-// delta check of that file at git's size: the PR's own diff, whose lines
-// are the same, would count 0 lines, drop the check and run a full round
-// (what the live case got).
+// A conflict of a base merge keeps its review when the author's resolution
+// keeps the PR's own change line for line (the operator's ruling of
+// 2026-12-03): the PR's own patch before the push and after it has the same
+// added and removed lines in every file, wherever they sit and whatever
+// context master put around them. The review stands for the head as after
+// a clean merge (base, the card's base-merge note), the App's approval of
+// the reviewed commit stands on it at once (never dismissed, compared or
+// kept for a check), and no round runs: the live shape (the PR's comment
+// kept, master's code under it), the widget test file whose merge kept
+// both tests (the PR's blank line now at the other end of its block), and
+// a documentation file. Before, each was a resolution no review had seen,
+// a delta whose check ran after the quiet period.
+func TestAResolutionThatKeepsThePRsOwnPatchKeepsTheReview(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct{ name, path, base, pr, master, resolved string }{
+		{"the live shape", "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved},
+		{"both tests kept", "app/javascript/__tests__/widget.test.js", liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.resolved},
+		{"a documentation file", "docs/rates.md", docConflict.base, docConflict.pr, docConflict.master, docConflict.resolved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			h1, b3, h2 := conflictPush(t, w, tc.path, tc.base, tc.pr, tc.master, tc.resolved)
+			if len(w.beyondMerge(h1, b3, h2)) == 0 {
+				t.Fatal("the head is git's merge: no resolution beyond it")
+			}
+			h, app := newApprovalHarness(t, func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} })
+			approvedPR(h, 2, h1)
+			w.push(h, h1, h2, true)
+			pollPR(h, time.Minute, 2, h2)
+			pr := h.pr(2)
+			wantSettled(t, h, pr, h2, DeltaBase)
+			if evs := trivialEvents(t, h); !strings.Contains(evs[0].Message, "only merges master") {
+				t.Fatalf("pr.trivial_delta %q", evs[0].Message)
+			}
+			wantRule(t, h, "own_patch", "the push to "+h2[:7]+" merges master; git's merge of the reviewed "+h1[:7]+" and master's "+b3[:7]+
+				" conflicts in "+tc.path+", and the resolution keeps the PR's own change line for line: the review stands")
+			if v, _ := h.e.getKV(h.ctx, KVPRTrivial(pr.ID)); !strings.HasPrefix(mustTrivial(t, v).Note(), "base-merge push skipped") {
+				t.Fatalf("the card's note %q", v)
+			}
+			if deref(pr.LastReviewEvent) != "APPROVED" || deref(pr.LastReviewID) != approvalID {
+				t.Fatalf("review %v %q, want the approval carried to the head", pr.LastReviewID, deref(pr.LastReviewEvent))
+			}
+			pollPR(h, 45*time.Minute, 2, h2) // past the quiet period and the re-review interval
+			if n := len(h.rd.all()); n != 1 {
+				t.Fatalf("%d rounds, want the review alone", n)
+			}
+			h.wantState(2, store.PRReviewed)
+			if got := dismissCalls(h); len(got) != 0 || len(app.comparesMade()) != 0 {
+				t.Fatalf("dismissals %q, App compares %q", got, app.comparesMade())
+			}
+			if kept := approvalEvents(t, h, 2, "review.approval_kept_for_check"); len(kept) != 0 {
+				t.Fatalf("review.approval_kept_for_check events %+v, want the approval standing, not kept for a check", kept)
+			}
+		})
+	}
+
+	// A watch that does not skip base merges re-reviews it all the same, as
+	// it does a clean one.
+	t.Run("a watch without base", func(t *testing.T) {
+		w := newGitWorld(t)
+		h1, _, h2 := conflictPush(t, w, "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved)
+		h, pr := settleGit(t, w, w.client(nil), h1, h2, true, func(h *harness) {
+			h.cfg.Daemon.SkipTrivialDeltas = []string{DeltaComments, DeltaWhitespace, DeltaDocs, DeltaEmpty}
+		})
+		wantPending(t, h, pr, h1)
+		wantRule(t, h, "own_patch", "keeps the PR's own change line for line: the watch re-reviews base merges all the same")
+	})
+}
+
+// mustTrivial reads a KVPRTrivial value.
+func mustTrivial(t *testing.T, v string) TrivialSkip {
+	t.Helper()
+	s, ok := ParseTrivialSkip(v)
+	if !ok {
+		t.Fatalf("no trivial skip in %q", v)
+	}
+	return s
+}
+
+// A conflict whose resolution changes the PR's own patch keeps the rule
+// before the ruling: a delta of the head against git's merge, whose check
+// runs after the quiet period: a line the reviewed patch did not have, a
+// line the PR added left out, and a code line of master's the PR never
+// touched taken out again (the own patch gains a removed line and no added
+// one). So does the live shape when the PR's own patch cannot be compared
+// in full: a read of it that fails (GitHub's master...reviewed: without
+// that read git has no base commit either, and the push is measured since
+// the review) and a patch GitHub does not send.
+func TestAResolutionThatChangesThePRsOwnPatchGetsADeltaCheck(t *testing.T) {
+	storetest.Parallel(t)
+	const path = "app/models/rate.rb"
+	conflicts := "conflicts in " + path + ": the resolution is code no review has seen"
+	for _, tc := range []struct {
+		name, resolved string
+		// github changes the fake GitHub's own diffs before the poll
+		// (h1 the reviewed commit, h2 the head; its lock held).
+		github      func(h *harness, h1, h2 string)
+		rule, words string
+	}{
+		{"a line the reviewed patch did not have", liveComment.added, nil, "git", conflicts},
+		{"a line the PR added dropped", liveComment.dropped, nil, "git", conflicts},
+		{"a code line of master's reverted", liveComment.reverted, nil, "git", conflicts},
+		{"a read of the own diff that fails", liveComment.resolved, func(h *harness, h1, _ string) { delete(h.gh.files, "master..."+h1) },
+			"own_diff", "GitHub did not say which base commit the head is built on"},
+		{"a patch GitHub does not send", liveComment.resolved, func(h *harness, _, h2 string) {
+			fs := slices.Clone(h.gh.files["master..."+h2])
+			for i := range fs {
+				fs[i].Truncated = fs[i].Path == path
+			}
+			h.gh.files["master..."+h2] = fs
+		}, "git", conflicts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			h1, _, h2 := conflictPush(t, w, path, liveComment.base, liveComment.pr, liveComment.master, tc.resolved)
+			h := newHarness(t, func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} })
+			h.reviewedPR(2, h1)
+			w.push(h, h1, h2, true)
+			if tc.github != nil {
+				h.gh.mu.Lock()
+				tc.github(h, h1, h2)
+				h.gh.mu.Unlock()
+			}
+			pollPR(h, time.Minute, 2, h2)
+			wantDelta(t, h, h.pr(2), h1, h2)
+			wantRule(t, h, tc.rule, tc.words)
+			pollPR(h, 45*time.Minute, 2, h2) // past the quiet period and the re-review interval: the delta check runs
+			if ins := h.rd.all(); len(ins) != 2 || ins[1].DeltaCheck == nil {
+				t.Fatalf("%d rounds, the last's delta check %+v, want a delta check", len(ins), ins[len(ins)-1].DeltaCheck)
+			}
+		})
+	}
+}
+
+// The live case's resolution with the PR's comment reworded in it, once it
+// waited its quiet period, gets a delta check of that file at git's size:
+// the PR's own diff, whose only change is that comment, would count 0
+// lines, drop the check and run a full round (what the live case got).
 func TestAResolutionsDeltaCheckRunsAtGitsSize(t *testing.T) {
 	w := newGitWorld(t)
 	const path = "app/javascript/__tests__/widget.test.js"
-	w.commit("b0", map[string]string{"lib/master.rb": "a = 1\n"})
-	_, h1, _ := w.pr(path, liveWidget.base, liveWidget.pr, liveWidget.master)
-	w.git("checkout", "-q", "master")
-	b3 := w.commit("b3", map[string]string{"lib/master.rb": "a = 2\n"})
-	w.git("checkout", "-q", "pr")
-	if w.mergeMaster() {
-		t.Fatal("the merge is clean")
-	}
-	h2 := w.commit("merge master", map[string]string{path: liveWidget.resolved})
+	h1, b3, h2 := conflictPush(t, w, path, liveWidget.base, liveWidget.pr, liveWidget.master, liveWidget.reworded)
 	lines := MeasureDelta(w.beyondMerge(h1, b3, h2)).Lines
-	if own, ok := compareOwnDiffs(w.ghFiles("master", h1), w.ghFiles("master", h2)); !ok || own.size.Lines != 0 {
-		t.Fatalf("own diff comparison %+v, want 0 lines", own)
+	if own, ok := compareOwnDiffs(w.ghFiles("master", h1), w.ghFiles("master", h2)); !ok || own.size.Lines != 0 || len(own.changed) != 1 {
+		t.Fatalf("own diff comparison %+v, want the file changed at 0 lines", own)
 	}
 	h, pr := settleGit(t, w, w.client(nil), h1, h2, true)
 	wantDelta(t, h, pr, h1, h2)
@@ -1134,7 +1315,8 @@ func TestADeltaCheckWaitsAtDispatchForGitsAnswer(t *testing.T) {
 // the PR's own diff, which calls the keep-both resolution unchanged: the
 // poll records a delta pending on git, the dispatch's look at the small
 // delta waits for the check, and once the clone is done git decides: a
-// conflict, a delta, never base.
+// conflict whose resolution keeps the PR's own change line for line, so
+// the review stands, and no round runs.
 func TestATryThatCouldNotRunKeepsThePushPending(t *testing.T) {
 	w := newGitWorld(t)
 	h1, b2, h2 := keepBoth(w, false)
@@ -1180,12 +1362,10 @@ func TestATryThatCouldNotRunKeepsThePushPending(t *testing.T) {
 	c.Merge("talkable/talkable", q)
 	awaitMerge(t, c, q)
 	pollPR(h, time.Minute, 2, h2)
-	if len(trivialEvents(t, h)) != 0 {
-		t.Fatal("the resolution settled")
-	}
-	wantRule(t, h, "git", "conflicts in app/models/list.rb: the resolution is code no review has seen")
-	if ins := h.rd.all(); len(ins) != 2 || ins[1].DeltaCheck == nil || ins[1].DeltaCheck.Lines != 3 {
-		t.Fatalf("%d rounds, the last's delta check %+v, want one of the resolution's 3 lines", len(ins), ins[len(ins)-1].DeltaCheck)
+	wantSettled(t, h, h.pr(2), h2, DeltaBase)
+	wantRule(t, h, "own_patch", "conflicts in app/models/list.rb, and the resolution keeps the PR's own change line for line: the review stands")
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("%d rounds, want the review alone", n)
 	}
 }
 
