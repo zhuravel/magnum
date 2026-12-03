@@ -185,7 +185,12 @@ func cleanTaskCard(c TaskCard) TaskCard {
 	c.OpensNothing, c.StagingUnread = cleanText(c.OpensNothing), cleanText(c.StagingUnread)
 	c.Report, c.Learned, c.Hints = cleanAll(c.Report), cleanAll(c.Learned), cleanHints(c.Hints)
 	c.StagingQA, c.StackLine = cleanAll(c.StagingQA), cleanText(c.StackLine)
-	c.Links, c.FixNeeds, c.Findings = cleanAll(c.Links), cleanAll(c.FixNeeds), cleanAll(c.Findings) // FixReport and QAReport are paths the pager opens, never drawn whole
+	c.Links, c.FixNeeds, c.Findings = cleanAll(c.Links), cleanAll(c.FixNeeds), cleanAll(c.Findings)
+	// The painter draws none of these (a path the pager opens, a page b and t
+	// open, the words of a y/N or a note, which the footer cleans again), and
+	// only the painter's copy changes: m.data's own are what the keys use.
+	c.FixReport, c.QAReport, c.PRURL, c.IssueURL = cleanText(c.FixReport), cleanText(c.QAReport), cleanText(c.PRURL), cleanText(c.IssueURL)
+	c.FinishReview, c.Stack, c.StackNo = cleanText(c.FinishReview), cleanText(c.Stack), cleanText(c.StackNo)
 	if c.PRInfo != nil {
 		pr := *c.PRInfo
 		pr.State, pr.Review, pr.Reviewers, pr.Threads, pr.FixLoop = cleanText(pr.State), cleanText(pr.Review),
@@ -196,6 +201,7 @@ func cleanTaskCard(c TaskCard) TaskCard {
 			f.Verdict, f.Posted, f.SHA = cleanText(f.Verdict), cleanText(f.Posted), cleanText(f.SHA)
 			pr.Findings = &f
 		}
+		pr.Approvals = cleanApprovals(pr.Approvals)
 		c.PRInfo = &pr
 	}
 	c.Issue, c.JiraStatus, c.JiraPlan = cleanText(c.Issue), cleanJiraStatus(c.JiraStatus), cleanJiraPlan(c.JiraPlan)
