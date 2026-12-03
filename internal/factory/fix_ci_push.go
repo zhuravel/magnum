@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
@@ -78,8 +79,10 @@ const ciPushUnseen = 15 * ciPushGrace
 const ciRunSkew = time.Minute
 
 // ciPushedFile holds, in a PR work's folder, the last head the factory
-// pushed to the PR (fixwork.CIPush) until ciAfterPushes decided on its CI.
-const ciPushedFile = "pushed.json"
+// pushed to the PR (fixwork.CIPush) until ciAfterPushes decided on its CI;
+// magnum's own staging deploy reads it (factoryread.CIIn) and waits for the
+// start it owes.
+const ciPushedFile = factoryread.CIPushedFile
 
 // notePush records head as a push the factory confirmed on PR work w's PR
 // just now; ciAfterPushes starts its CI. A record that cannot be written is

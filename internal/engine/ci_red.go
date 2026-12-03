@@ -19,7 +19,11 @@ package engine
 // passes drops a follow-up still waiting, and a push supersedes it. The
 // checks' names are the PR's workflows' (PR content): they stay in the
 // registry, never in an event. A check the repository's ignore_checks
-// names is no failure here (ciRedOf, ciPollWorth; ignore_checks.go).
+// names is no failure here (ciRedOf, ciPollWorth; ignore_checks.go). A
+// required check magnum read at the head outside the rollup (ci_view.go's
+// record: a run started by workflow_dispatch) counts as the rollup's
+// checks do (ciRedView; DECISIONS "A required check skipped in a run that
+// failed is failed").
 
 import (
 	"context"
@@ -88,7 +92,7 @@ func ciWatched(pr store.PR) bool {
 }
 
 // ciPollWorth reports, from the row a poll upserted as magnum reads its
-// checks (seenPR: a check ignore_checks names is none), whether
+// checks (ciRedView, seenPR: a check ignore_checks names is none), whether
 // considerCIRed has anything to read: a watched head with a failed check,
 // or one waiting (a follow-up may drop).
 func ciPollWorth(pr store.PR) bool {
@@ -96,6 +100,18 @@ func ciPollWorth(pr store.PR) bool {
 		return false
 	}
 	return pr.State == store.PRRereviewPending || slices.ContainsFunc(pr.CI.Checks, failedCheck)
+}
+
+// ciRedView is pr with the required checks magnum read at its head outside
+// GitHub's rollup (headChecksAt: the engine's record, no GitHub read) for a
+// PR whose CI may call for a follow-up (ciWatched), as every reader of the
+// head's required checks sees them: a required Completion that failed in a
+// dispatched run, a run no rollup holds, is a failed check here too.
+func (e *Engine) ciRedView(ctx context.Context, pr store.PR) store.PR {
+	if !ciWatched(pr) {
+		return pr
+	}
+	return pr.WithHeadChecks(e.headChecksAt(ctx, pr))
 }
 
 // ciFollowupRecord reads the PR's record, whatever its head.
@@ -120,7 +136,8 @@ func (e *Engine) putCIFollowup(ctx context.Context, prID int64, rec ciFollowup) 
 	}
 }
 
-// ciRedOf reads what pr's CI says for its follow-up, a check its
+// ciRedOf reads what pr's CI says for its follow-up (ciRedView: the
+// required checks read outside the rollup included), a check its
 // repository's ignore_checks names being none (seenFailures: it never
 // queues a judge check, never enters the record, and one the record holds
 // from before the key fails no longer); ok is false when its CI may call
@@ -132,7 +149,7 @@ func (e *Engine) ciRedOf(ctx context.Context, pr store.PR) (ciRed, bool) {
 	if !ciWatched(pr) {
 		return ciRed{}, false
 	}
-	pr, ok := e.seenFailures(ctx, pr)
+	pr, ok := e.seenFailures(ctx, e.ciRedView(ctx, pr))
 	if !ok {
 		return ciRed{}, false
 	}

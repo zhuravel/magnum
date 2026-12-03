@@ -21,10 +21,15 @@ package engine
 //     the env, so a chain through a coworker's branch, or any other
 //     branch, leaves the PR to you, saying why.
 //   - Only a settled head (stagingAutoWait): open, not a draft, its head
-//     can deploy (StagingNeverDeploys), its CI passed at the head (a check
-//     passed and none fails or runs, as magnum reads them), no fix loop
-//     works on it (magnum's, the factory's, or one held to start), and no
-//     staging effect of it is queued or running.
+//     can deploy (StagingNeverDeploys), its CI passed at the head as the
+//     approval's CI gate reads it (staging_auto_ci.go: a check passed and
+//     none fails or runs, a required check read outside the rollup
+//     included, none missing; where the repository sets ci_dispatch, no
+//     start of that workflow owed or running and no run of it at the head
+//     that runs or did not succeed), no fix loop works on it (magnum's, the
+//     factory's, or one held to start), and no staging effect of it is
+//     queued or running. A head that waits is marked waits, with why
+//     (StagingAutoWaits), never left to you.
 //   - Never while held (stagingAutoHeld): a drain (for a restart, a reboot
 //     or a move of the panes) or your `magnum pause` starts no plan and no
 //     deploy, and marks nothing deploying; the effects already live go on.
@@ -96,6 +101,12 @@ const (
 	// StagingAutoLeft: magnum leaves the env to you at this head
 	// (StagingEnv.AutoWhy says why).
 	StagingAutoLeft = "left"
+	// StagingAutoWaits: magnum's own deploy of the head to the env waits,
+	// StagingEnv.AutoWhy saying why (its CI has not passed at its head, a
+	// draft, a fix loop at work, a staging effect of it running); a re-run,
+	// the wait's end or a new head decides again. The env is not left to
+	// you.
+	StagingAutoWaits = "waits"
 )
 
 const (
@@ -328,10 +339,12 @@ func stagingLive(state string) bool {
 // mark decides PR pr, whose statuses ss and record rec were just told, and
 // writes what magnum's own deploy does with its head into rec's envs:
 // deploys on an env its automatic effect of the head runs on; left, with
-// why, on a target env (stagingAutoTargets) it left to you; and, for a
-// settled head while nothing holds the deploys, left on every other target
-// env when its base chain is not yours (stagingAutoBase), else deploys
-// where its plan was clean or is on its way (decide). A PR that is not
+// why, on a target env (stagingAutoTargets) it left to you; while nothing
+// holds the deploys, waits, with why, on every other target env of a head
+// that is not settled (stagingAutoWait); and, for a settled head, left on
+// every other target env when its base chain is not yours
+// (stagingAutoBase), else deploys where its plan was clean or is on its
+// way (decide). A PR that is not
 // yours or that can never deploy gets no mark. A blind pass decides
 // nothing: rec keeps the marks of prev, the record the tick before wrote,
 // when it is of the same head.
@@ -359,18 +372,27 @@ func (p *stagingAutoPass) mark(ctx context.Context, pr store.PR, ss []staging.En
 			open = append(open, env.Env)
 		}
 	}
-	if len(open) == 0 || p.held || p.e.stagingAutoWait(ctx, p.repo.FullName(), pr, p.effects) != "" {
+	if len(open) == 0 || p.held {
+		return
+	}
+	if why := p.e.stagingAutoWait(ctx, p.repo.FullName(), pr, p.effects); why != "" {
+		markOpen(rec, open, StagingAutoWaits, why) // not left to you: a re-run or a new head decides again
 		return
 	}
 	if why := p.stagingAutoBase(pr); why != "" {
-		for i := range rec.Envs {
-			if slices.Contains(open, rec.Envs[i].Env) {
-				rec.Envs[i].Auto, rec.Envs[i].AutoWhy = StagingAutoLeft, stagingClean(why)
-			}
-		}
+		markOpen(rec, open, StagingAutoLeft, why)
 		return
 	}
 	p.decide(pr, ss, rec, kept, open)
+}
+
+// markOpen marks each env of rec that open names auto, with why.
+func markOpen(rec *StagingRecord, open []string, auto, why string) {
+	for i := range rec.Envs {
+		if slices.Contains(open, rec.Envs[i].Env) {
+			rec.Envs[i].Auto, rec.Envs[i].AutoWhy = auto, stagingClean(why)
+		}
+	}
 }
 
 // decide marks PR pr's open target envs (settled, nothing holds them) and
@@ -567,33 +589,28 @@ func stagingEndedWhy(f staging.Effect) string {
 
 // stagingAutoWait is why PR pr of repository full is not settled for
 // magnum's own deploy, "" when it is: a draft, its CI not passed at its
-// head, a staging effect of it queued or running among effects, a fix
-// loop at work.
+// head (stagingCIWait: as the approval's CI gate reads it), a staging
+// effect of it queued or running among effects, a fix loop at work, or,
+// where the repository sets ci_dispatch, that workflow at the head
+// (stagingDispatchWait: a start owed or running, a run that has not ended
+// or did not succeed), read last, since it may read GitHub.
 func (e *Engine) stagingAutoWait(ctx context.Context, full string, pr store.PR, effects []staging.Effect) string {
-	switch {
-	case pr.IsDraft:
+	if pr.IsDraft {
 		return "it is a draft"
-	case !e.stagingCIPassed(full, pr):
-		return "its CI has not passed at its head"
+	}
+	if why := e.stagingCIWait(ctx, full, pr); why != "" {
+		return stagingCIWords + ": " + why
+	}
+	switch {
 	case slices.ContainsFunc(effects, func(f staging.Effect) bool { return f.PR.Number == pr.Number && stagingLive(f.State) }):
 		return "a staging effect of it is queued or running"
 	case e.stagingFixAtWork(ctx, pr):
 		return "a fix loop works on it"
 	}
+	if why := e.stagingDispatchWait(ctx, full, pr); why != "" {
+		return stagingCIWords + ": " + why
+	}
 	return ""
-}
-
-// stagingCIPassed reports whether pr's CI passed at its head, as magnum
-// reads its checks (seenPR: the checks ignore_checks names are absent):
-// they were read at the head, one passed and none failed or runs, GitHub's
-// rollup of them says SUCCESS, and so does the rollup the poll read since
-// (CIState). No checks at all is no pass: right after a push GitHub may
-// list none yet.
-func (e *Engine) stagingCIPassed(full string, pr store.PR) bool {
-	pr = e.seenPR(full, pr)
-	ci := pr.CI
-	return ci != nil && ci.SHA == pr.HeadSHA && ci.Passed > 0 && ci.Failed == 0 && ci.Pending == 0 && !ci.AllSkipped &&
-		strings.EqualFold(ci.State, "SUCCESS") && pr.CIState != nil && strings.EqualFold(*pr.CIState, "SUCCESS")
 }
 
 // stagingFixAtWork reports whether a fix loop works on pr, read only: a

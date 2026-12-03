@@ -10,8 +10,11 @@ package store
 // the head (internal/engine's ci_view.go) and keeps what it read in
 // KVPRHeadChecks; every reader of a head's required checks sees it through
 // PR.WithHeadChecks (or WithHeadChecks for the checks alone), before
-// ignore_checks: the approval's CI gate, the look's CI, the judge's
-// failing-checks.json, the board and the factory's screen and CI fix.
+// ignore_checks: the approval's CI gate, the look's CI, magnum's own
+// staging deploy, the CI follow-up, the judge's failing-checks.json, the
+// board and the factory's screen and CI fix. A check run that decides
+// nothing itself (skipped, neutral) takes its state from its workflow run
+// (CheckResult.ByRun).
 
 import (
 	"context"
@@ -132,14 +135,22 @@ func (s *Store) HeadChecksByPR(ctx context.Context) (map[int64]HeadChecks, error
 // FAILURE or ERROR), else SUCCESS for a rollup of no checks; a rollup
 // that passed stays as it was. ci itself when h is of another head, ci is
 // not head's whole list (Complete), or h adds nothing; ci is never changed.
-// It comes before ignore_checks (SeenCI): a run ignore_checks names is left
-// out as any other is.
+// A read of an entry that ci now holds a check of (RequiredRuns) adds
+// nothing: the engine reads an entry only while the rollup has no check of
+// it, so such a read is stale (a passing re-run's Completion posted
+// through the API into another workflow's suite, after a read of the
+// dispatched run found it failed or pending by its run), and ci's check
+// decides. It comes before ignore_checks (SeenCI): a run ignore_checks
+// names is left out as any other is.
 func WithHeadChecks(ci *CIStatus, head string, h HeadChecks) *CIStatus {
 	if ci == nil || head == "" || h.Head != head || ci.SHA != head || !ci.Complete {
 		return ci
 	}
 	var add []CheckResult
 	for _, r := range h.Reads {
+		if len(RequiredRuns(ci.Checks, r.Entry)) > 0 { // stale: the rollup holds the entry's check now
+			continue
+		}
 		for _, run := range r.Runs {
 			k := run.Key()
 			if slices.ContainsFunc(ci.Checks, func(c CheckResult) bool { return c.Key() == k }) ||

@@ -4581,7 +4581,16 @@ themselves): where a required check names
 no check in the head's stored checks, Magnum reads the head's workflow runs (`actions/runs?head_sha=`) and
 the check runs of that name (`commits/<sha>/check-runs?check_name=`), and the newest run whose check suite
 is a workflow run at the head on the PR's branch in the repository itself (never a fork's, and never for a
-fork's PR) counts as the rollup's checks do: passed, failed or running. A check GitHub's rules bind to an
+fork's PR) counts as the rollup's checks do: passed, failed or running. A check run that decides nothing
+itself (skipped or neutral) counts by its run: it fails in a run that ended failed (failure, cancelled,
+timed out, a startup failure, action required) and is pending in a run that is queued or runs. A required
+`Completion` job that needs the test jobs is skipped when one of them fails, so it reads failed then, with
+the run's page in the board's failing list and the judge's failing checks. In a run that succeeded, or one
+skipped as a whole, it stays as GitHub says. A read outside the rollup counts only while the rollup holds no
+check of that name: once it does (a passing run's `Completion` posted through the API into another
+workflow's suite), the rollup's check decides, and the older read, failed or pending, counts no more. The CI
+follow-up (a judge check of a head whose CI turns red
+after the review) and Magnum's own staging deploy read the same record. A check GitHub's rules bind to an
 app counts only that app's run (the list of GitHub's rules an earlier build stored, without the apps, is
 read again at the next poll, not at its six-hour refresh); a `workflow:<glob>` entry counts the newest such
 run of each workflow file it matches, by its conclusion; a name glob of `required_checks` stays with the
@@ -8133,7 +8142,7 @@ decides it for each of your open PRs:
 | keep current | every env whose status is `outdated` (an older head of the PR is there) gets the new head |
 | first deploy | a PR on no env goes to the first `[[factory.repo.staging]]` entry of its repository, alone |
 | your own base chain | the PR's base is the repository's default branch, or another open PR of yours whose own base chain ends there through your PRs alone; a stacked PR brings its base's unmerged commits, so a base that a coworker's PR heads, or any other branch, leaves the PR to you ("its base is alice's branch six (#6), not yours") |
-| a settled head | the PR is open and no draft, its head can deploy (no fork, no `master`, `main` or `staging-*` head branch), its CI passed at the head (a check passed, none fails or runs, as magnum reads them with `ignore_checks`), no fix loop works on it (magnum's, one held to start, or the factory's), and no deploy of it is queued or running |
+| a settled head | the PR is open and no draft, its head can deploy (no fork, no `master`, `main` or `staging-*` head branch), its CI passed at the head as the approval's CI gate reads it (a check passed, none fails or runs, the required checks the rollup leaves out included, `ignore_checks` applied; `required_checks` and the checks GitHub requires on the base all passed; a head that fails as its base does still waits), no fix loop works on it (magnum's, one held to start, or the factory's), and no deploy of it is queued or running. Where the repository sets `ci_dispatch`, the deploy also waits while magnum's or the factory's push owes the start of that workflow, for `settle_max` after a start of it at the head whose run was not seen to end (past that, the runs at the head decide, since a start's record can keep a run it last read running), while a run of it at the head on the PR's branch is queued or runs, and when its newest run at the head did not succeed. A head that waits is marked waiting with why, never left to you; a re-run or a new head decides again |
 | a hold | a drain (`daemon-restart --drain`, a reboot's drain, a move of the panes) or `magnum pause` starts no plan and no deploy and marks nothing deploying, so the PR keeps `E`; a deploy already running goes on, and the rest start once the hold lifts. A hold that begins while a plan runs stops that job: the job reads the hold again before it plans and when the plan returns, starts no deploy and records nothing, and a reboot's drain lists the plan (`magnum's own staging plan of <repo>#<n>`) until it returns |
 | plan first | each target env is planned (read only) before any deploy of it starts, as soon as the repository's plan slot is free, even while the env is busy; the PR reads deploying from the tick that sends its first plan, a clean answer is kept with the env's tip, so the PR keeps reading deploying while it waits for its turn, and a moved tip plans again |
 | the default branch's CI | while ci.yml runs at the default branch's tip (a production deploy may be building), or while its checks cannot be read (its tip in the mirror, GitHub), the deploy waits 2 minutes and looks again; the plan does not wait |
@@ -8144,8 +8153,9 @@ decides it for each of your open PRs:
 | one at a time | an env takes no second automatic deploy while one of any PR is queued or running there, and one plan per repository runs at a time, off the tick |
 
 A conflict goes to the resolver, as for `E`. The PR's staging record says what magnum does on each env: the card
-and `magnum staging` say "magnum deploys the head here by itself" or "magnum leaves it to you: <why>", and
-`--json` has `auto` and `auto_why`. While magnum deploys the head, your PR reads `open: deploying` on the board
+and `magnum staging` say "magnum deploys the head here by itself", "magnum's own deploy waits: <why>" (for
+example "its CI has not passed at its head: 1 check failed") or "magnum leaves it to you: <why>", and
+`--json` has `auto` (`deploys`, `waits` or `left`) and `auto_why`. While magnum deploys the head, your PR reads `open: deploying` on the board
 and waits on others on the factory screen ("deploying to a staging"), and the board's `ready` view leaves it out.
 The mark is written in the tick that sends the head's plan, before that tick's look leaves the merge to you, so a
 PR that magnum plans does not show `E` in needs you meanwhile. An env whose plan finds a migration is left to you

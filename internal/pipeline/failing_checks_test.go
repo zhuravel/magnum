@@ -195,25 +195,32 @@ func TestFailingChecksLeaveOutACheckPage(t *testing.T) {
 // the engine keeps of the head (store.KVPRHeadChecks), which the
 // approval's CI gate holds on (P3-3 of the cisight review): the judge's
 // failing-checks.json takes the same view of the head, from that record
-// (store.WithHeadChecks), and reads nothing of GitHub for it. The run's
-// page stays out, and a record of another head adds nothing.
+// (store.WithHeadChecks), and reads nothing of GitHub for it. The job's
+// page stays out, and a record of another head adds nothing. A check that
+// failed by its run (skipped in a run that failed: CheckResult.ByRun)
+// keeps the run's page, GitHub's own, where the judge reads the failed
+// jobs' logs (the live case of 2026-12-03).
 func TestFailingChecksTakeTheRequiredCheckReadOutsideTheRollup(t *testing.T) {
 	at := t0.Add(-10 * time.Minute)
 	lint := store.CheckResult{Name: "Lint", State: store.CheckPassed, Workflow: "CI", WorkflowFile: "ci.yml", At: at}
 	completion := store.CheckResult{Name: "Completion", State: store.CheckFailed, Workflow: "CI", WorkflowFile: "ci.yml", At: at,
 		URL: "https://github.com/talkable/talkable/actions/runs/71/job/1"}
+	byRun := completion
+	byRun.URL, byRun.ByRun = "https://github.com/talkable/talkable/actions/runs/71", "failure"
 	for _, tc := range []struct {
-		name string
-		head string
-		want bool
+		name  string
+		head  string
+		check store.CheckResult
+		want  bool
 	}{
-		{name: "the head's record", head: target, want: true},
-		{name: "another head's record", head: head2},
+		{name: "the head's record", head: target, check: completion, want: true},
+		{name: "another head's record", head: head2, check: completion},
+		{name: "a check its run failed", head: target, check: byRun, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.setCI(store.CIStatus{SHA: target, State: "SUCCESS", Total: 1, Complete: true, Checks: []store.CheckResult{lint}})
-			h := store.HeadChecks{Head: tc.head, Reads: []store.HeadCheckRead{{Entry: "Completion", At: at, Runs: []store.CheckResult{completion}}}}
+			h := store.HeadChecks{Head: tc.head, Reads: []store.HeadCheckRead{{Entry: "Completion", At: at, Runs: []store.CheckResult{tc.check}}}}
 			if err := e.st.SetKV(e.ctx, store.KVPRHeadChecks(e.pr.ID), h.Value()); err != nil {
 				t.Fatal(err)
 			}
@@ -237,8 +244,10 @@ func TestFailingChecksTakeTheRequiredCheckReadOutsideTheRollup(t *testing.T) {
 			if err := json.Unmarshal(b, &got); err != nil {
 				t.Fatalf("%s: %v\n%s", path, err, b)
 			}
-			want := completion
-			want.URL = ""
+			want := tc.check
+			if want.ByRun == "" {
+				want.URL = ""
+			}
 			if !reflect.DeepEqual(got.Checks, []store.CheckResult{want}) || got.HeadSHA != target || !got.Complete {
 				t.Fatalf("%s = %+v, want the failed Completion read outside the rollup", FailingChecksFile, got)
 			}

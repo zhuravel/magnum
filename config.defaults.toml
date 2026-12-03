@@ -250,8 +250,11 @@ stale_cleanup = "push"            # a resolver's merge whose own lines (in neith
                                   # cannot take out alone (a migration, a workflow file, lines not as written) is
                                   # always yours: `magnum staging --show <effect>` prints its lines
 auto_deploy = true                # the review daemon deploys your own PRs to their stagings by itself: a settled head
-                                  # (open, not a draft, CI passed at it with no check failing or pending, no fix loop at
-                                  # work, no deploy of the PR queued or running) whose base is the default branch, or
+                                  # (open, not a draft, CI passed at it as the approval's CI gate reads it: no check
+                                  # failing or pending, the required checks passed, those the rollup leaves out
+                                  # included, and with ci_dispatch no run of that workflow owed, running or failed at
+                                  # the head; no fix loop at work, no deploy of the PR queued or running; a head that
+                                  # waits is marked waiting, never left to you) whose base is the default branch, or
                                   # another open PR of yours whose own base chain ends there through your PRs alone,
                                   # goes to every env that holds an older head of the PR, and a PR on no env to the first
                                   # [[factory.repo.staging]] entry alone; only where its plan (read first, before the PR
