@@ -442,8 +442,10 @@ func (e *Engine) handedMerge(ctx context.Context, job *fixJob, pg parentGit, who
 // merge from..to changed the pool's schema_paths (dirty_schema, which the
 // release reads), and, with load (a job whose fixer runs specs next),
 // loads the merged schema into the slot's databases now
-// (Slots.EnsureSchema), so they do not fall to `not run: environment`. It
-// returns what it did ("" for nothing).
+// (Slots.EnsureSchema), so they do not fall to `not run: environment`, and
+// marks the job's load done (fixJob.ensured), whatever it answered: a load
+// that failed is not tried again before the fixer (fixSchema). It returns
+// what it did ("" for nothing).
 func (e *Engine) parentSchema(ctx context.Context, job *fixJob, from, to string, load bool) string {
 	pool := job.pool
 	pg, ok := e.d.Git.(parentGit)
@@ -468,6 +470,7 @@ func (e *Engine) parentSchema(ctx context.Context, job *fixJob, from, to string,
 		return "the merge changes the schema: " + err.Error()
 	}
 	note, err := e.d.Slots.EnsureSchema(ctx, slot, *pool)
+	job.ensured = true // fixSchema does not try it again before the fixer
 	switch {
 	case err != nil:
 		e.event(ctx, "warn", "slot:"+slot.Name, "slot.schema_reset_failed", "the parent merge: "+err.Error(), nil)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -507,6 +508,37 @@ func TestAParentMergeThatChangesTheSchemaLoadsItBeforeTheFixer(t *testing.T) {
 	}
 	if ev, ok := h.fixEvent("fix.parent_merged"); !ok || !strings.Contains(ev.Message, "; loaded the schema of e7e7e7e") {
 		t.Errorf("fix.parent_merged = %q, %v", ev.Message, ok)
+	}
+}
+
+// A parent merge whose load of the merged schema failed leaves the slot's
+// schema unknown and dirty, which the reload before the fixer (fix.schema)
+// looks for. The job tried that reload a moment before, so it does not try
+// it again, which would wait as long for the same failure: the slot's
+// databases are loaded once, the fixer starts, and the fix.start event says
+// once that the load failed.
+func TestAParentMergeWhoseLoadFailedIsNotTriedAgainBeforeTheFixer(t *testing.T) {
+	h, mg := mergeHarness(t, withFixerApp, lazyPool)
+	fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+	mg.behind, mg.schema = true, []string{"db/schema.rb"}
+	h.sl.mu.Lock()
+	h.sl.ensureErr = errors.New("reset_db failed")
+	h.sl.mu.Unlock()
+	fixer(h, mg.fixGit, fixPushed, func(run store.Run) string {
+		return fixReport(run.ID, "b2b2b2b Fix the total (review comment 4100000001)", fixOneFixed, "none")
+	})
+	id := h.fix(FixPayload{})
+	h.handle()
+	h.wantDone(id)
+	if n := h.ag.count("submit:claude-fix:"); n != 1 {
+		t.Fatalf("fixer prompts = %d, want 1: %v", n, h.ag.all())
+	}
+	if ensures := slices.DeleteFunc(h.sl.all(), func(c string) bool { return c != "ensure_schema:review1" }); len(ensures) != 1 {
+		t.Errorf("the slot's databases were loaded %d times, want once, at the parent merge", len(ensures))
+	}
+	const note = "the merge changes the schema, which could not be loaded (the next round reloads it): reset_db failed"
+	if ev, ok := h.fixEvent("fix.start"); !ok || !strings.Contains(ev.Message, "; "+note) || strings.Count(ev.Message, "could not be loaded") != 1 {
+		t.Errorf("fix.start = %q, %v; want it to say %q, and once that the load failed", ev.Message, ok, note)
 	}
 }
 

@@ -170,10 +170,12 @@ type fixJob struct {
 	// schema is what the job did to the slot's databases ("loaded the schema
 	// of …", or why it could not; "" for none): fixClaim sets it for the slot
 	// it claims, the merge of the parent (parentSchema) and fixSchema for
-	// the PR's own, and the fix.start event says it. claimed: fixClaim
-	// claimed the slot, and loaded its schema then.
+	// the PR's own, and the fix.start event says it. ensured: the job ran
+	// the slot's Slots.EnsureSchema already, whatever it answered: fixClaim
+	// at the slot it claimed, or the merge of the parent that changed the
+	// schema (parentSchema); fixSchema does not run it again.
 	schema  string
-	claimed bool
+	ensured bool
 	// conflict is the PR's base whose tip conflicts with the head the fixer
 	// starts from (baseConflict), which the fixer merges first: prepareFix
 	// looks for a job on a review that found nothing, whose work it may be,
@@ -1163,7 +1165,7 @@ func (e *Engine) fixClaim(ctx context.Context, job *fixJob) error {
 	if terr := e.st.TransitionSlot(fctx, slot.ID, []string{store.SlotClaimed}, store.SlotHeld, nil); terr != nil && !errors.Is(terr, store.ErrConflict) {
 		e.log.Warn("fix: hold the claimed slot", "subject", job.subject(), "slot", slot.Name, "err", terr)
 	}
-	job.schema, job.claimed = strings.TrimPrefix(note, "; "), true
+	job.schema, job.ensured = strings.TrimPrefix(note, "; "), true
 	return err
 }
 
@@ -1176,12 +1178,17 @@ func (e *Engine) fixClaim(ctx context.Context, job *fixJob) error {
 // would run there. Slots.EnsureSchema reloads only in a pool that reloads a
 // slot's databases on a schema change (slots.LazySchema) and only when they
 // carry another schema than the checkout's, or one it does not know. A job
-// that claimed its slot loaded it at the claim (fixClaim). What it did joins
+// that ran it already does not run it again (fixJob.ensured): one that
+// claimed its slot loaded it at the claim (fixClaim), and one whose merge
+// of the parent changed the schema loaded the merge's (parentSchema), so a
+// load that failed there is not waited for twice. What it did joins
 // job.schema, which the fix.start event says; a load that fails is no
-// failure, as at the claim.
+// failure, as at the claim. A cancelled ctx (`magnum abort`, the daemon's
+// stop) cuts the load: its error is fixSchema's, and the fixer does not
+// start.
 func (e *Engine) fixSchema(ctx context.Context, job *fixJob) error {
 	pool := job.pool
-	if job.claimed || pool == nil || e.d.Slots == nil {
+	if job.ensured || pool == nil || e.d.Slots == nil {
 		return nil
 	}
 	slot, err := e.st.SlotByID(ctx, job.slot.ID)

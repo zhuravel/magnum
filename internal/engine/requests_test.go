@@ -106,6 +106,24 @@ func TestOpenRequestRestoresAParkedPR(t *testing.T) {
 	}
 }
 
+// magnum open whose claim found the slot's databases at the checkout's
+// schema loaded nothing, and says nothing of it: the answer ends at the
+// pane, with no "; " after it.
+func TestOpenWhoseClaimLoadedNothingEndsAtThePane(t *testing.T) {
+	h := newHarness(t)
+	h.parkedPR()
+	h.ag.resumeIDs = map[agents.Role]string{agents.RoleJudge: "uuid-judge"}
+	h.sl.ensureNote = "schema unchanged since b1: no reset"
+	id := h.enqueue(ReqOpen, OpenPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: 2}})
+	h.tick()
+	if r := h.request(id); r.State != store.RequestDone || !strings.HasSuffix(deref(r.Result), "codex-judge pane p-judge") {
+		t.Fatalf("open request: %+v %q; want its answer to end at the pane", r, deref(r.Result))
+	}
+	if !slices.Contains(h.sl.all(), "ensure_schema:review1") {
+		t.Fatalf("open did not check the claimed slot's schema: %v", h.sl.all())
+	}
+}
+
 // magnum open of a PR that still holds its slot leaves the slot's
 // databases alone (a person may have migrated them on purpose); only a free
 // slot it reserves, which carries its last PR's schema, gets the checkout's
