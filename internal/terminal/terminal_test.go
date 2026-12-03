@@ -95,6 +95,7 @@ func TestTheSeamImportsNoDaemon(t *testing.T) {
 	}{
 		{".", nil},
 		{"terminaltest", []string{"internal/terminal"}},
+		{"herdrterm", []string{"internal/terminal", "internal/herdr"}},
 	} {
 		got := imports(t, row.dir)
 		for _, imp := range got {
