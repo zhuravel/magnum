@@ -80,6 +80,12 @@ type fakeFixer struct {
 	promptErr    error
 	typed        map[string]bool          // by run: someone typed into the fixer's pane during it (FixerTyped)
 	onStart      func(runtime.FixerStart) // runs at each StartFixer call, before it acts (with f.mu free)
+	// retells are RetellFixer's texts ("<run>: <text>"); retellErr fails it,
+	// as a session that is gone does; onRetell runs once the run is back at
+	// work, with its id.
+	retells   []string
+	retellErr error
+	onRetell  func(id string)
 	// mayStart is the engine's holds as the runtime's ContinueFixer passes
 	// them (runtime.Deps.MayStart: a drain is a *runtime.WaitError of its
 	// who); nil holds nothing. onContinue runs at each ContinueFixer call
@@ -417,6 +423,26 @@ func (f *fakeRuntime) TellFixer(_ context.Context, id, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fixer.tells = append(f.fixer.tells, id+": "+text)
+	return nil
+}
+
+func (f *fakeRuntime) RetellFixer(_ context.Context, id, text string) error {
+	f.mu.Lock()
+	f.fixer.retells = append(f.fixer.retells, id+": "+text)
+	if err := f.fixer.retellErr; err != nil {
+		f.mu.Unlock()
+		return err
+	}
+	if st := f.fixer.runs[id]; st.State != store.RunEnded {
+		f.mu.Unlock()
+		return fmt.Errorf("retell %s: the run is %s, not ended", id, st.State)
+	}
+	f.fixer.runs[id] = runtime.FixerRunState{State: store.RunWorking}
+	hook := f.fixer.onRetell
+	f.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	return nil
 }
 

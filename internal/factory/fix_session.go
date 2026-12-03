@@ -139,6 +139,10 @@ type fixerTurn struct {
 	Outcome      string              `json:"outcome,omitempty"`
 	Resume       *fixerResume        `json:"resume,omitempty"`
 	Context      string              `json:"context,omitempty"`
+	// Repair is when the settle asked the fixer to rewrite a report that
+	// did not fit the skill's format (repairTurn): one repair per turn, and
+	// its run is waited for pipeline.TimeUpGrace from then.
+	Repair time.Time `json:"repair,omitzero"`
 	// Local is the cycle's local review (fix_local.go): nil for a cycle that
 	// runs none, whose turn pushes as before.
 	Local *cycleLocal `json:"local,omitempty"`
@@ -613,6 +617,8 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 		return
 	}
 	switch {
+	case (st.State == store.RunEnded || st.State == store.RunVerified) && e.repairTurn(ctx, w, &t):
+		return // its run is back at work: the fixer rewrites its report
 	case st.State == store.RunEnded || st.State == store.RunVerified:
 		e.endTurn(ctx, w, t, turnSettlePending, "")
 		return
@@ -628,6 +634,13 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 	}
 	e.refreshFixer(ctx, w, t)
 	now := e.now()
+	if !t.Repair.IsZero() { // the rewrite's own grace bounds its turn, not the turn's timeout
+		if !now.Before(t.Repair.Add(pipeline.TimeUpGrace)) {
+			e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it was asked to rewrite its report, which did not fit the fix skill's format, "+
+				"and did not end its turn in %s", textx.DurationWords(pipeline.TimeUpGrace)))
+		}
+		return
+	}
 	if t.Timeout <= 0 {
 		return
 	}
@@ -648,6 +661,39 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 		e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and wrote no report in %s more", textx.DurationWords(t.Timeout),
 			textx.DurationWords(pipeline.TimeUpGrace)))
 	}
+}
+
+// repairTurn gives the fixer of turn t on PR work w, whose run ended, its
+// one turn to rewrite a report whose only defect is its format
+// (fixwork.ReportDefect), as the engine's repairFixReport does: told where,
+// within its run (Runtime.RetellFixer, fixwork.RepairText), the turn's
+// record keeps when (Repair), and watchTurn waits for the run to end again,
+// pipeline.TimeUpGrace at most, before the settle reads the report again
+// (fixwork.ReportError names the place of a rewrite that still does not
+// read). It reports whether it asked: a report that reads, none, another
+// run's, a turn that had its repair, and a fixer magnum cannot tell (its
+// session gone, or no agent) go to the settle, which fails them as before.
+// fix.report_repair names the place, never the line.
+func (e *Engine) repairTurn(ctx context.Context, w registry.PRWork, t *fixerTurn) bool {
+	if !t.Repair.IsZero() {
+		return false
+	}
+	defect, ok := fixwork.ReportFileDefect(t.Report, t.Run)
+	if !ok {
+		return false
+	}
+	if err := e.d.Runtime.RetellFixer(ctx, t.Run, fixwork.RepairText(t.Report, t.Run, defect)); err != nil {
+		e.log.Info("fix lane: the fixer cannot be asked to rewrite its report", "work", w.ID, "err", err)
+		return false
+	}
+	t.Repair = e.now()
+	if err := e.writeTurn(w, *t); err != nil {
+		e.log.Warn("fix lane: record a report's repair", "work", w.ID, "err", err)
+	}
+	e.event(ctx, w.TaskID, "fix.report_repair", registry.PhaseInfo, fmt.Sprintf("%s: the fixer's report does not fit the fix "+
+		"skill's format (%s): asked it to rewrite it, waiting %s (run %s)", workKey(w), defect,
+		textx.DurationWords(pipeline.TimeUpGrace), t.Run))
+	return true
 }
 
 // pauseTurn records that the fixer's turn t on PR work w paused (why: the
@@ -674,7 +720,8 @@ func (e *Engine) pauseTurn(ctx context.Context, w registry.PRWork, t fixerTurn, 
 // report as at the turn's start: the review of T4a.2, its P3-1), its paused
 // time added to what its timeout does not count. A turn told its time was up
 // before the pause is asked for its report now, and its grace runs
-// pipeline.TimeUpGrace from the resume (its P3-2). The identity check of
+// pipeline.TimeUpGrace from the resume (its P3-2); so does the grace of a
+// turn asked to rewrite its report (repairTurn). The identity check of
 // the continue reads the env the pane was made with (turnCheckout: a fix
 // copy's env too). The continue marks the run the pause ended
 // (FixerContinue.Paused, runtime.FixerContinued) before the new run, so the
@@ -710,6 +757,9 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	text := fixContinueText
 	if !t.TimeUp.IsZero() { // told its time is up before the pause: the report now, its grace from the resume
 		text, next.TimeUp = fixContinueTimeUpText, now
+	}
+	if !t.Repair.IsZero() { // asked to rewrite its report before the pause (repairTurn): its grace from the resume
+		next.Repair = now
 	}
 	if !e.drainsHeld() { // restart.go: it goes on, and the record names it no longer
 		e.noteDrainWait(w, "", "")

@@ -549,6 +549,32 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error {
 	return nil
 }
 
+// Retell is Tell for run, whose turn ended: it types text to the agent of
+// the run's session within that run and puts the run back at work (ended
+// to working, its ended_at cleared), so the observe pass ends it again once
+// the agent ends the turn the text starts. A fix settle has its fixer
+// rewrite a report that does not fit the skill's format this way. Tell's
+// errors are its own (ErrNoSession, ErrNotAgent, ErrBlocked); a run that is
+// not ended fails the transition, and nothing is typed then.
+func (m *Manager) Retell(ctx context.Context, run store.Run, text string) error {
+	cur, err := m.d.Store.RunByID(ctx, run.ID)
+	if err != nil {
+		return fmt.Errorf("agents: retell %s: %w", run.ID, err)
+	}
+	if cur.State != store.RunEnded {
+		return fmt.Errorf("agents: retell %s: the run is %s, not ended", run.ID, cur.State)
+	}
+	if err := m.Tell(ctx, cur, text); err != nil {
+		return err
+	}
+	if err := m.d.Store.TransitionRun(ctx, run.ID, []string{store.RunEnded}, store.RunWorking, func(u *store.RunUpdate) {
+		u.Set("ended_at", nil)
+	}); err != nil {
+		return fmt.Errorf("agents: retell %s: %w", run.ID, err)
+	}
+	return nil
+}
+
 // readTranscript brings w up to date with what session sid's transcript
 // gained since the last read, starting at w's run's creation (without a
 // run, at the transcript's last turn). It reports whether the transcript

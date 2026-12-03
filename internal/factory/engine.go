@@ -140,6 +140,10 @@ type Runtime interface {
 	ContinueFixer(ctx context.Context, f runtime.FixerContinue) (runtime.FixerTurn, error)
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
+	// RetellFixer is TellFixer for a run whose turn ended: the run goes
+	// back to work until the fixer ends the turn the text starts (the
+	// rewrite of a report that does not fit the skill's format).
+	RetellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
 	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
 	// once nobody is at work in it (fix_park.go).

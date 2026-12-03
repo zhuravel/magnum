@@ -1719,10 +1719,51 @@ func (e *Engine) fixSyncLine(job *fixJob) string {
 
 // fixWait waits for the fixer's run to end, as the pipeline waits for a
 // reviewer's: a run ended (the agent idle on two ticks) is the fixer's
-// report to read; a run failed or abandoned, or a session lost, fails the
-// job. A run past the role's timeout gets the time-up line within the run
-// and TimeUpGrace more; one that still runs is interrupted and fails.
+// report to read, once a report whose only defect is its format had its
+// one repair (repairFixReport); a run failed or abandoned, or a session
+// lost, fails the job. A run past the role's timeout gets the time-up line
+// within the run and TimeUpGrace more; one that still runs is interrupted
+// and fails.
 func (e *Engine) fixWait(ctx context.Context, job *fixJob) error {
+	if err := e.fixWaitEnd(ctx, job); err != nil {
+		return err
+	}
+	return e.repairFixReport(ctx, job)
+}
+
+// repairFixReport gives the fixer of job, whose run ended, one turn to
+// rewrite a report whose only defect is its format (fixwork.ReportDefect: a
+// line that does not fit, a section missing, empty or out of order): it is
+// told where, within its run (Agents.Retell, fixwork.RepairText), and the
+// run is waited for again, pipeline.TimeUpGrace at most. A report that
+// reads, none, another run's, and a fixer magnum cannot tell (its session
+// gone, or no agent) are left to the settle, which fails them as before;
+// so is a rewrite that still does not read (fixwork.ReportError names the
+// place). fix.report_repair says so, naming the place, never the line.
+func (e *Engine) repairFixReport(ctx context.Context, job *fixJob) error {
+	path := deref(job.run.ReportPath)
+	defect, ok := fixwork.ReportFileDefect(path, job.run.ID)
+	if !ok {
+		return nil
+	}
+	if err := e.d.Agents.Retell(ctx, job.run, fixwork.RepairText(path, job.run.ID, defect)); err != nil {
+		e.log.Info("fix: the fixer cannot be asked to rewrite its report", "subject", job.subject(), "err", err)
+		return nil
+	}
+	grace := humanDuration(pipeline.TimeUpGrace)
+	e.event(ctx, "warn", job.subject(), "fix.report_repair", fmt.Sprintf("%s's report does not fit the fix skill's format (%s): "+
+		"asked it to rewrite it, waiting %s (run %s)", job.role.Name, defect, grace, job.run.ID),
+		map[string]any{"run": job.run.ID, "report": path, "defect": defect})
+	err := e.waitFixRun(ctx, job.run.ID, pipeline.TimeUpGrace)
+	if errors.Is(err, errFixTimeout) {
+		return fmt.Errorf("%s was asked to rewrite its report (%s) and did not end its turn in %s", job.role.Name, defect, grace)
+	}
+	return err
+}
+
+// fixWaitEnd waits for the fixer's run to end (fixWait), with the time-up
+// line past the role's timeout.
+func (e *Engine) fixWaitEnd(ctx context.Context, job *fixJob) error {
 	timeout := job.role.Timeout.Duration
 	err := e.waitFixRun(ctx, job.run.ID, timeout)
 	if !errors.Is(err, errFixTimeout) {

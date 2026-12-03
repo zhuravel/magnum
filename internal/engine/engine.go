@@ -186,6 +186,10 @@ type Agents interface {
 	WhiteboardPrompt(pr store.PR, role agents.Role, run store.Run, in agents.WhiteboardPromptInput) (string, error)
 	Submit(ctx context.Context, run store.Run, text string) error
 	Tell(ctx context.Context, run store.Run, text string) error
+	// Retell is Tell for a run whose turn ended: the run goes back to
+	// work until the agent ends the turn the text starts (a fixer's
+	// rewrite of a report that does not fit the skill's format).
+	Retell(ctx context.Context, run store.Run, text string) error
 	// ContextUsed reads how full a session's context is from its pane's
 	// status lines (ok false: no figure), and Compact has its agent compact
 	// its conversation and waits for that turn to end: the fix job's

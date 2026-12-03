@@ -764,6 +764,17 @@ func (r *Runtime) TellFixer(ctx context.Context, id, text string) error {
 	return r.mgr.Tell(ctx, run, text)
 }
 
+// RetellFixer types text into the ended turn of the fixer's run id, within
+// that run, and puts the run back at work (agents.Manager.Retell): the
+// rewrite of a report that does not fit the fix skill's format.
+func (r *Runtime) RetellFixer(ctx context.Context, id, text string) error {
+	run, err := r.st.RunByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	return r.mgr.Retell(ctx, run, text)
+}
+
 // ParkFixer parks the fixer of PR work id (its live sessions: a stop of its
 // loop); a fix work whose row was never made has none.
 func (r *Runtime) ParkFixer(ctx context.Context, id int64) error {

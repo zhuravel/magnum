@@ -8,7 +8,10 @@ package fixwork
 //	## Pushed
 //	<sha7> <message>              one line per commit on GitHub, the merge of
 //	                              the base first when the PR conflicted with
-//	                              it ("<sha7> Merge <base sha7>: <specs>");
+//	                              it ("<sha7> Merge <base sha7>: <specs>"),
+//	                              a "- " bullet before it read too, and the
+//	                              indented lines under it its details,
+//	                              which magnum ignores;
 //	                              or "nothing";
 //	                              or "push failed: <git's first error line>";
 //	description: <what changed>   a change to the PR description, beside the
@@ -217,8 +220,8 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSect
 	gap := false                // a blank line follows the last section's list so far
 	after := -1                 // the section after Needs you being read, -1 for Needs you's own
 	var came [tailSections]bool // which headings of tailHeadings came
-	for line := range strings.SplitSeq(rest, "\n") {
-		line = strings.TrimSpace(line)
+	for raw := range strings.SplitSeq(rest, "\n") {
+		line := strings.TrimSpace(raw)
 		if in == fixSectionNeedsYou {
 			list := &bodies[in]
 			if after >= 0 {
@@ -248,6 +251,9 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSect
 			in, next = i, next+1
 			continue
 		}
+		if in == fixSectionPushed && commitDetail(raw, line, bodies[in]) {
+			continue // a detail of the commit line above it: specs, guards, words
+		}
 		if in >= 0 && line != "" {
 			bodies[in] = append(bodies[in], line)
 		}
@@ -264,16 +270,38 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSect
 	return bodies, tail, nil
 }
 
+// commitDetail reports whether raw, a "## Pushed" line as written (line,
+// trimmed), is a detail of the commit line before it: indented (two spaces
+// or a tab) under a commit line (the last of above, the lines kept so
+// far), and no commit line itself. A fixer may list what it ran and proved
+// under a commit that way; magnum ignores it.
+func commitDetail(raw, line string, above []string) bool {
+	indented := strings.HasPrefix(raw, "  ") || strings.HasPrefix(raw, "\t")
+	return indented && line != "" && len(above) > 0 && commitLine(above[len(above)-1]) != nil && commitLine(line) == nil
+}
+
+// commitLine is fixCommitLine's match of line, a "## Pushed" line, with a
+// "- " bullet before it read too; nil for no commit line.
+func commitLine(line string) []string {
+	return fixCommitLine.FindStringSubmatch(strings.TrimPrefix(line, "- "))
+}
+
+// isWord reports whether line is word ("nothing", "none"), in any case,
+// with a period after it or none.
+func isWord(line, word string) bool {
+	return strings.EqualFold(strings.TrimSuffix(line, "."), word)
+}
+
 // readPushed reads the "## Pushed" lines: commits, a failed push,
 // description changes, or the one line "nothing".
 func (r *FixReport) readPushed(lines []string) error {
 	nothing := false
 	for i, line := range lines {
-		m := fixCommitLine.FindStringSubmatch(line)
+		m := commitLine(line)
 		switch {
 		case nothing:
 			return malformedFixLine(fixSectionPushed, line)
-		case i == 0 && strings.EqualFold(line, "nothing"):
+		case i == 0 && isWord(line, "nothing"):
 			nothing = true
 		case strings.HasPrefix(strings.ToLower(line), "push failed"):
 			r.PushFailed = true
@@ -307,7 +335,7 @@ func readEntries(heading string, lines []string) ([]string, error) {
 		switch {
 		case none:
 			return nil, malformedLine(heading, line)
-		case i == 0 && strings.EqualFold(line, "none"):
+		case i == 0 && isWord(line, "none"):
 			none = true
 		case bullet && entry != "":
 			entries = append(entries, entry)
@@ -326,5 +354,17 @@ func malformedFixLine(section int, line string) error {
 // malformedLine is the error for a line that does not fit the section under
 // heading.
 func malformedLine(heading, line string) error {
-	return fmt.Errorf("fix report: %s: unexpected line %q", heading, textx.Clip(line, maxQuotedFixLine))
+	return &FixReportLineError{Heading: heading, Line: line}
+}
+
+// FixReportLineError is ParseFixReport's error for a line of a report that
+// does not fit its section: the section's heading and the line, trimmed.
+// Its text quotes the line, cut to maxQuotedFixLine; ReportDefect names it
+// by its place alone.
+type FixReportLineError struct {
+	Heading, Line string
+}
+
+func (e *FixReportLineError) Error() string {
+	return fmt.Sprintf("fix report: %s: unexpected line %q", e.Heading, textx.Clip(e.Line, maxQuotedFixLine))
 }

@@ -38413,6 +38413,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     killed alone: the lenient read removed; the later-heading condition removed; the last heading alone taken as
     finished; Pushed and Replied made lenient too. No migration, no new key, no new dependency.
 
+- **A fix report that does not fit the skill's format only in its form gets one rewrite in the fixer's run** (2026-12-03,
+  both daemons' settles, through fixwork).
+  - The failure: a fixer committed its fix with its specs green and wrote its report, but put indented detail lines
+    (its specs, the guards it proved, a note) under its `## Pushed` commit line, wrote that line as a bullet, and wrote
+    `None.` for an empty section. The settle failed the run ("the report ... has a line that does not fit the fix
+    skill's format"), and the commit stayed held, unpushed.
+  - Read, not refused: the indented lines under a `## Pushed` commit line (two spaces or a tab, and no commit line
+    themselves) are its details, which magnum ignores; a `- ` bullet before a commit line and a period after `none` or
+    `nothing` read as well. An indented line after `nothing` still fits nothing, and an indented commit line is a
+    commit.
+  - One rewrite: a report whose only defect is its format (a line that does not fit its section, a section missing,
+    empty or out of order; fixwork.ReportDefect) is no failure at once. The settle tells the same fixer, within its
+    run, where it does not fit (`line 7, under ## Pushed`, never the line's words, which may carry the PR's) and to
+    rewrite the report in the skill's format, changing nothing else: no commit, no reply, no push
+    (fixwork.RepairText). The run goes back to work (agents.Manager.Retell: Tell, then the run from ended to working)
+    and the settle reads the report again once that turn ends, within pipeline.TimeUpGrace. One repair per run: a
+    rewrite that still does not fit fails the run as before, and the failure names the place (fixwork.ReportError). A
+    report that is not there or is another run's, and a fixer magnum cannot tell (its session gone, or no agent), fail
+    at once as before. `fix.report_repair` says so in both daemons; the factory's turn record keeps when (`repair`),
+    and while the rewrite runs its grace bounds the turn instead of the turn's timeout; a pause during the rewrite
+    gives it its grace from the resume, as a time-up line's. The engine's job keeps its one repair in memory: a
+    shutdown ends a fix job's loop (recoverFixes), so no restart asks twice.
+  - Rows: the live shape reads (internal/fixwork, made-up names); the place named, never the line; Retell puts an
+    ended run back at work until its next turn ends (internal/agents); in each daemon, a stray line rewritten by one
+    turn settles, a rewrite that still does not fit fails naming the place, and a fixer whose session is gone fails
+    at once; in the factory, a pause during the rewrite keeps its grace from the resume. Mutants, each killed alone:
+    no repair turn (each daemon); a repair twice (each daemon); the details under a commit line read as lines again;
+    no bullet before a commit line; no period after `none`; Retell leaving the run ended; the rewrite's grace not
+    from the resume. No migration, no new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

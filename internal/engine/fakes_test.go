@@ -1211,6 +1211,11 @@ type fakeAgents struct {
 	submitErr error
 	// onTell, when set, runs as Tell is called, with its run and text.
 	onTell func(run store.Run, text string)
+	// onRetell, when set, runs as Retell is called, once the run is back
+	// at work, with its run and text; retellErr fails Retell first, as a
+	// session that is gone does.
+	onRetell  func(run store.Run, text string)
+	retellErr error
 	// fixPromptErr, when set, is what FixPrompt fails with.
 	fixPromptErr error
 	// fixInputs are the inputs FixPrompt was called with, in order.
@@ -1773,6 +1778,26 @@ func (f *fakeAgents) Tell(_ context.Context, run store.Run, text string) error {
 	f.mu.Lock()
 	hook := f.onTell
 	f.mu.Unlock()
+	if hook != nil {
+		hook(run, text)
+	}
+	return nil
+}
+
+// Retell records the text typed into run's agent ("retell:<role>"), puts
+// the ended run back at work, as the manager does, and runs onRetell;
+// retellErr fails it before either.
+func (f *fakeAgents) Retell(ctx context.Context, run store.Run, text string) error {
+	f.record("retell:" + run.Role)
+	f.mu.Lock()
+	hook, err := f.onRetell, f.retellErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := f.st.TransitionRun(ctx, run.ID, []string{store.RunEnded}, store.RunWorking, func(u *store.RunUpdate) { u.Set("ended_at", nil) }); err != nil {
+		return err
+	}
 	if hook != nil {
 		hook(run, text)
 	}

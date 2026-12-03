@@ -523,13 +523,10 @@ func (e *Engine) readFixReport(job *fixJob) (FixReport, error) {
 		return FixReport{}, err
 	}
 	rep, err := ParseFixReport(string(b), job.run.ID)
-	switch {
-	case err == nil:
-		return rep, nil
-	case errors.Is(err, ErrFixReportMarker), errors.Is(err, ErrFixReportPartial):
-		return FixReport{}, fmt.Errorf("%w: %s", err, path)
+	if err != nil {
+		return FixReport{}, fixwork.ReportError(path, string(b), err)
 	}
-	return FixReport{}, fmt.Errorf("the report at %s has a line that does not fit the fix skill's format", path)
+	return rep, nil
 }
 
 // pushedHead is the head the fixer pushed: the slot's HEAD, which `git push

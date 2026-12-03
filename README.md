@@ -3659,7 +3659,12 @@ One cycle of a loop has four steps.
    auto-compaction leaves is nobody's prompt), the `fix.replied`
    event ends with "the operator typed into the fixer's pane during the run" and carries `operator_typed`,
    as does `fix.failed` (and the attention it leaves) when the settle fails, a run that wrote no report
-   among them; other kinds never say so.
+   among them; other kinds never say so. A report that does not fit the fix skill's format only in its form (a
+   line under the wrong section, a section missing, empty or out of order) gets one rewrite: the settle tells the
+   fixer, within its run, where it does not fit (`line 7, under ## Pushed`) and to rewrite only the report, with
+   no commit, reply or push (the `fix.report_repair` warning), and reads it again once that turn ends, within 5
+   minutes. A rewrite that still does not fit fails the run and names the place. Lines indented under a
+   `## Pushed` commit line are its details, which Magnum ignores.
 3. **Re-review.** A push gets a forced re-review. It skips the throttle and does not count against the daily
    cap, because the loop has its own cap. Unlike a `magnum review` you ask for, it is no act of yours, so
    the threads Magnum stopped arguing in stay flagged for you.

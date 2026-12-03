@@ -137,13 +137,10 @@ func (e *Engine) readFixReport(t fixerTurn) (fixwork.FixReport, error) {
 		return fixwork.FixReport{}, err
 	}
 	rep, err := fixwork.ParseFixReport(string(b), t.Run)
-	switch {
-	case err == nil:
-		return rep, nil
-	case errors.Is(err, fixwork.ErrFixReportMarker), errors.Is(err, fixwork.ErrFixReportPartial):
-		return fixwork.FixReport{}, fmt.Errorf("%w: %s", err, t.Report)
+	if err != nil {
+		return fixwork.FixReport{}, fixwork.ReportError(t.Report, string(b), err)
 	}
-	return fixwork.FixReport{}, fmt.Errorf("the report at %s has a line that does not fit the fix skill's format", t.Report)
+	return rep, nil
 }
 
 // confirmTurnPush confirms the push of the fixer's turn t (the file's doc):

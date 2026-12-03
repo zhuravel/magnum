@@ -2779,6 +2779,15 @@ func (m *Manager) ResumeID(ctx context.Context, prID int64, role Role) (string, 
     session_source "none"; a conversation of the role's previous kind is never
     resumed by another CLI).
 
+func (m *Manager) Retell(ctx context.Context, run store.Run, text string) error
+    Retell is Tell for run, whose turn ended: it types text to the agent of
+    the run's session within that run and puts the run back at work (ended to
+    working, its ended_at cleared), so the observe pass ends it again once the
+    agent ends the turn the text starts. A fix settle has its fixer rewrite a
+    report that does not fit the skill's format this way. Tell's errors are its
+    own (ErrNoSession, ErrNotAgent, ErrBlocked); a run that is not ended fails
+    the transition, and nothing is typed then.
+
 func (m *Manager) RolePrompt(role config.Role, promptKind string, data any) (string, error)
     RolePrompt resolves the role's prompt of a prompt kind
     (config.PromptInitial, PromptRereview, PromptContinue, PromptRecovery,
@@ -11081,6 +11090,10 @@ type Agents interface {
 	WhiteboardPrompt(pr store.PR, role agents.Role, run store.Run, in agents.WhiteboardPromptInput) (string, error)
 	Submit(ctx context.Context, run store.Run, text string) error
 	Tell(ctx context.Context, run store.Run, text string) error
+	// Retell is Tell for a run whose turn ended: the run goes back to
+	// work until the agent ends the turn the text starts (a fixer's
+	// rewrite of a report that does not fit the skill's format).
+	Retell(ctx context.Context, run store.Run, text string) error
 	// ContextUsed reads how full a session's context is from its pane's
 	// status lines (ok false: no figure), and Compact has its agent compact
 	// its conversation and waits for that turn to end: the fix job's
@@ -18489,6 +18502,10 @@ type Runtime interface {
 	ContinueFixer(ctx context.Context, f runtime.FixerContinue) (runtime.FixerTurn, error)
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
+	// RetellFixer is TellFixer for a run whose turn ended: the run goes
+	// back to work until the fixer ends the turn the text starts (the
+	// rewrite of a report that does not fit the skill's format).
+	RetellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
 	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
 	// once nobody is at work in it (fix_park.go).
@@ -21321,6 +21338,11 @@ func (r *Runtime) ResumeFixer(ctx context.Context, f FixerResume) (FixerResumed,
     made with f.Env when it has none; a resume that fails, or nothing to resume,
     starts the fixer fresh (Resumed false), as the engine's ensureAgent does.
 
+func (r *Runtime) RetellFixer(ctx context.Context, id, text string) error
+    RetellFixer types text into the ended turn of the fixer's run id, within
+    that run, and puts the run back at work (agents.Manager.Retell): the rewrite
+    of a report that does not fit the fix skill's format.
+
 func (r *Runtime) RunState(ctx context.Context, id string) (state, why string, err error)
     RunState is run id as the agents store keeps it: its state (store.Run*:
     pending, submitted or working while in flight, then ended, verified,
@@ -23974,11 +23996,37 @@ func RemarkState(state string) bool
     could answer (a loop on a clean review that pushed nothing, then a leftover
     that needed the operator).
 
+func RepairText(path, runID, defect string) string
+    RepairText is what the settle tells the fixer of run runID, within its run,
+    when its report at path does not fit the skill's format (defect,
+    ReportDefect's place): rewrite the report in that format with the same
+    content, and change nothing else.
+
 func ReplyTarget(body string) string
     ReplyTarget is the item a fixer's issue comment answers: the line under
     its quote (skills/magnum-fix/SKILL.md, section 6), the first line that is
     neither blank nor quoted ("> …"), trimmed; "" when there is none. A link to
     another item in its quote or its reply is not its target.
+
+func ReportDefect(text string, err error) (string, bool)
+    ReportDefect says where report text, which ParseFixReport refused with err,
+    does not fit the fix skill's format, by its place alone, never the fixer's
+    words (which may carry the PR's): "line 7, under ## Pushed" for a line that
+    does not fit its section, else the partial report's own words ("## Needs you
+    is empty", "no ## Replied", "found ## Needs you where ## Replied was due").
+    ok is false for a report a rewrite does not mend: one that reads (err nil),
+    and one of another run, or of none (ErrFixReportMarker).
+
+func ReportError(path, text string, err error) error
+    ReportError is the error a settle fails a fixer's run with when
+    ParseFixReport refused its report at path (text) with err: a missing or
+    partial report's own error with the path, and a line that does not fit named
+    by its place (ReportDefect), never quoted.
+
+func ReportFileDefect(path, runID string) (string, bool)
+    ReportFileDefect is ReportDefect of the report at path of run runID, as the
+    settle would read it; ok is false too for a report that cannot be read (none
+    was written), which the settle fails as before.
 
 func ReviewDescribes(dir string) bool
     ReviewDescribes reports whether the review file in dir (the judge's
@@ -25073,6 +25121,16 @@ func ParseFixReport(text string, runID string) (FixReport, error)
     so a loose list (a blank line between entries) keeps all of its entries and
     a closing remark after the sections is ignored. Any other line that does not
     fit its section is an error that quotes the line (not a sentinel).
+
+type FixReportLineError struct {
+	Heading, Line string
+}
+    FixReportLineError is ParseFixReport's error for a line of a report that
+    does not fit its section: the section's heading and the line, trimmed.
+    Its text quotes the line, cut to maxQuotedFixLine; ReportDefect names it by
+    its place alone.
+
+func (e *FixReportLineError) Error() string
 
 type FixState struct {
 	Cycle         int         `json:"cycle"`
