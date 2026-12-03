@@ -316,14 +316,10 @@ func (p *cardPainter) prSection(card TaskCard) []string {
 		row("FIX LOOP", words(nil, c.FixLoop))
 	}
 	cells := p.stagingsText(card.Stagings)
-	if slices.ContainsFunc(card.Stagings, ranCell) { // staging's words of a server that ran the head's migrations: one server a line
-		for i, c := range card.Stagings {
-			label := ""
-			if i == 0 {
-				label = "STAGINGS"
-			}
-			out = append(out, p.line(at(1, x-1, seg{label, p.st.Section}), placed{x, max(p.width-1-x, 1), p.stagingsText([]StagingCell{c})}))
-		}
+	if slices.ContainsFunc(card.Stagings, func(c StagingCell) bool { return factsOf(c) != nil || ranCell(c) }) {
+		// the review daemon's facts, or staging's words of a server that
+		// ran the head's migrations: one server a line
+		out = append(out, p.envRows(x, card.Stagings)...)
 	} else {
 		row("STAGINGS", cells)
 	}
@@ -526,7 +522,9 @@ func (p *cardPainter) jiraPlanText(jp *FactoryJiraPlan) cell {
 // on says none, in words, and an outdated one that ran the head's
 // migrations says staging's words of it after its state ("bart: outdated
 // 1h (holds 5e6f7a8, one commit behind; both migrations ran here)"; the
-// card then draws one server a line). None for no cell.
+// card then draws one server a line). None for no cell. A cell with the
+// review daemon's facts says its word here; the card draws such cells one
+// a line with their parts (envRows).
 func (p *cardPainter) stagingsText(cells []StagingCell) cell {
 	var out cell
 	for i, c := range cells {

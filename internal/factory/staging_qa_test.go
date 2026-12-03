@@ -120,11 +120,16 @@ func (r *stagingQARig) settled(head string) {
 	r.magnum.setPR(followRef, r.prAt(head))
 }
 
-// prAt is the task's PR settled at head.
+// prAt is the task's PR settled at head, live at head on every env of
+// the rig as the review daemon's record tells it (the screen's cells).
 func (r *stagingQARig) prAt(head string) *PRState {
+	var live []engine.StagingEnv
+	for _, s := range r.cfg.Stagings(followRef.Repo) {
+		live = append(live, engine.StagingEnv{Env: s.Name, State: string(staging.StateLatest), InTip: head, Live: true})
+	}
 	return &PRState{Found: true, DaemonUp: true, Watched: true, OpenWatch: true, GHState: store.GHOpen, Head: head, ReviewedSHA: head,
 		CI: &tui.CIInfo{State: "passed"}, Review: &store.ReviewSummary{SHA: head, Event: "APPROVE"},
-		Files: []string{"app/views/settings/security.html.erb"}}
+		Files: []string{"app/views/settings/security.html.erb"}, Stagings: live}
 }
 
 // live makes env's status the PR's head live there, deployed at at.

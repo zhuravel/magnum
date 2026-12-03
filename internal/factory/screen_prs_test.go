@@ -29,10 +29,12 @@ func (r *screenRig) withMagnum() *fakeMagnum {
 
 // pr makes magnum's registry say of example/talkable#number what edit
 // makes of an open PR at prHead that magnum has, in a watch under autofix =
-// "open", with its daemon up.
+// "open", with its daemon up, and the review daemon's staging record the
+// rig keeps of it (stagingRecord).
 func (r *screenRig) pr(number int, edit func(*PRState)) {
 	r.t.Helper()
-	v := PRState{Found: true, DaemonUp: true, Watched: true, OpenWatch: true, GHState: store.GHOpen, Head: prHead, State: store.PRReviewed}
+	v := PRState{Found: true, DaemonUp: true, Watched: true, OpenWatch: true, GHState: store.GHOpen, Head: prHead, State: store.PRReviewed,
+		Stagings: slices.Clone(r.stagings[number])}
 	if edit != nil {
 		edit(&v)
 	}

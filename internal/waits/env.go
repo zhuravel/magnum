@@ -49,6 +49,12 @@ const (
 // for the PR's base ("its base is alice's branch six (#6), not yours").
 const LeftForBase = "its base"
 
+// ResolverGaveUp starts staging's words of a deploy that ended because
+// the resolver did not merge its conflict ("conflict: the resolver had its
+// 2 tries: app/models/x.rb"; staging.ResolverGaveUp is the same words),
+// which the reason's own words say: its parameter is what follows them.
+const ResolverGaveUp = "conflict: the resolver"
+
 // The classes of how the PR's last deploy of its head to an env ended (the
 // review daemon's StagingLast.Class).
 const (
@@ -331,7 +337,7 @@ func ciReason(f EnvFacts) (EnvWhy, string) {
 	case f.Detail == DetailCIRunnerLost || f.LastClass == LastRunnerLost:
 		return WhyRunnerLost, ""
 	case f.LastClass == LastResolverGaveUp:
-		return WhyResolverGaveUp, f.LastWhy
+		return WhyResolverGaveUp, strings.TrimSpace(strings.TrimPrefix(f.LastWhy, ResolverGaveUp))
 	case f.State == StatePushed && f.Detail == DetailCIFailedNotOurs:
 		return WhyEnvCIFailed, ""
 	case f.State == StatePushed && f.Detail == DetailCIFailedOurs:
@@ -396,13 +402,21 @@ func words(why EnvWhy, param string) string {
 // says its Why. Clocks are local: the time of day on now's date, else the
 // date before it.
 func EnvLine(name string, f EnvFacts, now time.Time) string {
+	return strings.Join(append([]string{name + ": " + EnvWord(f, true)}, EnvParts(f, now)...), " · ")
+}
+
+// EnvParts are EnvLine's parts after the env's name and word, in its
+// order, for a surface that lays them out itself (the task card wraps
+// them): what it holds, when and by whom, the migrations that ran, why it
+// is not current; an unknown env's Why alone.
+func EnvParts(f EnvFacts, now time.Time) []string {
 	kind := KindOf(f)
-	parts := []string{name + ": " + EnvWord(f, true)}
+	var parts []string
 	if kind == KindUnknown {
 		if w := strings.TrimSpace(f.Why); w != "" {
 			parts = append(parts, w)
 		}
-		return strings.Join(parts, " · ")
+		return parts
 	}
 	if f.Holds != "" {
 		holds := "holds " + short(f.Holds)
@@ -423,7 +437,7 @@ func EnvLine(name string, f EnvFacts, now time.Time) string {
 		}
 		parts = append(parts, w)
 	}
-	return strings.Join(parts, " · ")
+	return parts
 }
 
 // whenWords say when the commit f's env holds got there and by whom:

@@ -126,7 +126,7 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 		}
 	}
 	s := &screen{ctx: ctx, reg: reg, agents: agents, cfg: cmp.Or(o.Config, &config.Config{}), l: o.Layout, now: now, tasks: tasks,
-		stagings: readStagingScreen(o.Layout), down: o.DaemonDown}
+		down: o.DaemonDown}
 	pid := o.DaemonPID
 	if o.DaemonDown {
 		pid = 0
@@ -239,12 +239,8 @@ type screen struct {
 	// oldBuild is the build magnum's daemon runs when its binary on disk is
 	// newer, as a PR's read said it (noteBuild); nil for none.
 	oldBuild *engine.Build
-	// stagings are the published tasks' staging cells as the factory
-	// daemon last wrote them (staging.json), by task id: the screen runs no
-	// Refresh and no git; down says no factory daemon runs
-	// (ScreenOptions.DaemonDown).
-	stagings map[int64]stagingScreenTask
-	down     bool
+	// down says no factory daemon runs (ScreenOptions.DaemonDown).
+	down bool
 	// rule is what the screen knows of the daemon that decides your
 	// standing rule's pushes (RuleView: its key, whether it runs, its
 	// holds), and rulePending the words of a config.toml that differs from
@@ -598,11 +594,11 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 		row.Mark = v.pr.mark // magnum's fixer at work on the PR moves too
 		v.pr.cells.fill(&row)
 		row.PR, row.DeployFirst = v.pr.pr, v.pr.deploy
+		row.Stagings = v.pr.stagings // staging_cells.go: the review daemon's record, as your own PR's row reads it
 	}
 	if t.State == registry.TaskQueued && t.WaitsWho == waitCopy {
 		row.Frees = s.frees(v)
 	}
-	row.Stagings = stagingCellsOf(s.cfg, s.stagings, t, cmp.Or(v.link.Number, t.PRNumber), s.down)
 	var qa stagingQARecord // staging_qa.go: each env's staging QA, in its cell and a line of the card
 	if t.State == registry.TaskPublished && len(row.Stagings) > 0 {
 		qa = readStagingQA(s.l.FactoryTaskDir(t.ID))

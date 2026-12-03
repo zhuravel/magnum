@@ -301,9 +301,10 @@ func (w *ownReadWatch) OwnPRs(ctx context.Context) ([]factory.PRState, error) {
 // rest of the row tells, and magnum's daemon decides the rest. A PR whose
 // factory loop kept an attention (tui.FactoryPR.KeptAttention) that
 // magnum's row does not hold has its digest as the attention d sends. Its
-// staging cells, the row's and its task card's, take what its deploy
-// records say of its head (deployCells), and d the staging envs nothing
-// deploys (stalledEnvs). In
+// staging cells are the factory's (factory.ScreenData reads the review
+// daemon's record and its live deploys of the head into them: one source
+// for every row), and d gets the staging envs nothing deploys
+// (stalledEnvs). In
 // the same opening, and from reg (the factory's registry, nil when there
 // is none), every row gets the requests the daemons hold of it and d the
 // count of those they have not answered (daemonAsks).
@@ -346,11 +347,6 @@ func (s *factoryScreenSource) prFacts(ctx context.Context, d *tui.FactoryData, r
 				f.AttentionSum = attentionSum(pr.KeptAttention)
 			}
 			pr.Facts = f
-			rows[i].Stagings = deployCells(r.Stagings, pr.StagingDeploys, f.Head) // the deploy records over the staging read
-			if c, ok := d.Cards[r.ID]; ok {
-				c.Task.Stagings = rows[i].Stagings
-				d.Cards[r.ID] = c
-			}
 		}
 		rows[i].PR = &pr
 	}

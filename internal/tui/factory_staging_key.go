@@ -9,6 +9,7 @@ package tui
 // never deploys: its staging client reads (factory.NewStaging).
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -42,11 +43,12 @@ func (m *factoryModel) stagingKey(r FactoryRow) tea.Cmd {
 
 // stagingRow is what E's chooser lists of row r: the board's row of its PR
 // with its staging envs, and each env's state in the screen's words. The
-// envs are the row's staging cells (stagingInfosOf, stagingWords); a row
-// without cells yet (the factory daemon has not written them, or reads
-// none: your own PR's) has the envs the config names for the PR's
-// repository (FactoryPR.StagingEnvs), each not read yet, which the review
-// daemon plans all the same. why is E's refusal of the row ("" for none):
+// envs are the row's staging cells (stagingInfosOf, stagingWords), each
+// said in the env's words where the cell carries its facts (1 behind,
+// never deployed); a row without cells (a screen with no read of magnum's
+// registry) has the envs the config names for the PR's repository
+// (FactoryPR.StagingEnvs), each not read yet, which the review daemon
+// plans all the same. why is E's refusal of the row ("" for none):
 // no PR in magnum's registry, else the board's (no staging envs in the
 // config, a PR merged or closed).
 func (m factoryModel) stagingRow(r FactoryRow) (row actRow, words []string, why string) {
@@ -103,11 +105,17 @@ const stagingNotRead = "not read yet"
 // stagingWords are cells' states in the factory screen's own words, as the
 // row's cell and the task card's STAGINGS line say them in their long form
 // (stageCell: "latest", "CI 12/41", "CI ✗", "deploying"), without the
-// cell's age; none and unknown in words.
+// cell's age; none and unknown in words. A cell with the review daemon's
+// facts says the env's word (waits.EnvWord: "1 behind", "pushed,
+// unconfirmed", "never deployed"), as the card's line does.
 func (m factoryModel) stagingWords(cells []StagingCell) []string {
 	p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
 	out := make([]string, len(cells))
 	for i, c := range cells {
+		if f := factsOf(c); f != nil {
+			out[i] = p.envWord(*cleanEnvFacts(f), true)
+			continue
+		}
 		c.State, c.Count, c.Seen = cleanText(c.State), cleanText(c.Count), time.Time{}
 		var b strings.Builder
 		for _, sg := range p.stageCell(c, formLong) {
@@ -177,9 +185,21 @@ func (m *factoryModel) stagingPlan(p planOf, envs []string) factoryAction {
 // on the staging branch) are pushed, and so is pushed, unconfirmed (not
 // confirmed); outdated and none are themselves;
 // any other state is unknown, since it claims nothing the cell does not.
+// A cell with the review daemon's facts gives them as the record holds
+// them: its state and detail, the commit it holds and how far behind, its
+// times, why it cannot be told, and magnum's own deploy's mark; so does a
+// cell staging QA is drawn over (its word is the QA's, stagingWords), as
+// the env still holds what the facts say.
 func stagingInfosOf(cells []StagingCell) []StagingInfo {
 	var out []StagingInfo
 	for _, c := range cells {
+		if c.Facts != nil {
+			f := cleanEnvFacts(c.Facts)
+			out = append(out, StagingInfo{Env: cleanText(c.Name), State: cmp.Or(f.State, "unknown"), Detail: f.Detail, InTip: f.Holds,
+				Behind: f.Behind, PushedAt: f.PushedAt, DeployedAt: f.DeployedAt, Why: f.Why, Auto: f.Auto, AutoWhy: f.AutoWhy,
+				Ran: cleanText(c.Ran)})
+			continue
+		}
 		s := StagingInfo{Env: cleanText(c.Name), State: "unknown"}
 		switch st := cleanText(c.State); st {
 		case "ci", "ci-fail", "deploying":

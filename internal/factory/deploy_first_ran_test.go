@@ -1,16 +1,16 @@
 package factory
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/staging"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // theSecondMigration is the second migration of the live shape's PR.
@@ -19,27 +19,14 @@ const theSecondMigration = "db/migrate/20261109010204_backfill_metric_rows.rb"
 // heldA is the older commit of the PR every env of the live shape holds.
 const heldA = "5e6f7a8a0c0ffee0000000000000000000000000"
 
-// ranCells writes staging.json as the factory daemon does: task id's PR
-// number pr outdated on each of theStagings, holding heldA one commit
-// behind the head, with ran of the head's migrations run there
-// (staging.EnvStatus.Ran), each seen an hour ago.
-func (r *screenRig) ranCells(id int64, pr, ran int) {
+// ranCells makes the review daemon's staging record of PR number pr the
+// live shape (ranRecord(ran)), which the rig's pr gives it.
+func (r *screenRig) ranCells(pr, ran int) {
 	r.t.Helper()
-	e := stagingScreenTask{PR: pr}
-	for _, s := range theStagings {
-		e.Cells = append(e.Cells, stagingFileCell{Name: s.Name, State: "outdated", Seen: screenNow.Add(-time.Hour), In: heldA, Behind: 1, Ran: ran})
+	if r.stagings == nil {
+		r.stagings = map[int][]engine.StagingEnv{}
 	}
-	b, err := json.Marshal(stagingScreen{Tasks: map[int64]stagingScreenTask{id: e}})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	p := r.layout.FactoryStaging()
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		r.t.Fatal(err)
-	}
-	if err := os.WriteFile(p, b, 0o600); err != nil {
-		r.t.Fatal(err)
-	}
+	r.stagings[pr] = ranRecord(ran)
 }
 
 // ranRecord is the review daemon's record of your PR in the live shape:
@@ -84,7 +71,7 @@ func TestAPRWhoseMigrationsRanAtAnOlderCommitKeepsTheMergeWords(t *testing.T) {
 		r := stagedRig(t)
 		task := r.publishedTask("PR-12324", 4534)
 		r.changes(task.ID, paths...)
-		r.ranCells(task.ID, 4534, 2)
+		r.ranCells(4534, 2)
 		r.pr(4534, approvedIdle)
 		d := r.data(time.Time{})
 		wantMerge(t, rowOf(t, d, "PR-12324"))
@@ -94,7 +81,7 @@ func TestAPRWhoseMigrationsRanAtAnOlderCommitKeepsTheMergeWords(t *testing.T) {
 		r := stagedRig(t)
 		task := r.publishedTask("PR-12324", 4534)
 		r.changes(task.ID, paths...)
-		r.ranCells(task.ID, 4534, 0)
+		r.ranCells(4534, 0)
 		r.pr(4534, approvedIdle)
 		d := r.data(time.Time{})
 		row := rowOf(t, d, "PR-12324")
@@ -134,15 +121,15 @@ func TestAPRWhoseMigrationsRanAtAnOlderCommitKeepsTheMergeWords(t *testing.T) {
 		r := stagedRig(t)
 		task := r.publishedTask("PR-12324", 4534)
 		r.changes(task.ID, paths...)
-		r.ranCells(task.ID, 4534, 2)
+		r.ranCells(4534, 2)
 		r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead = true })
 		wantMerge(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
 	})
-	t.Run("no factory daemon: every cell unknown, no words", func(t *testing.T) {
+	t.Run("no factory daemon: the cells are still the review daemon's record", func(t *testing.T) {
 		r := stagedRig(t)
 		task := r.publishedTask("PR-12324", 4534)
 		r.changes(task.ID, paths...)
-		r.ranCells(task.ID, 4534, 2)
+		r.ranCells(4534, 2)
 		r.pr(4534, approvedIdle)
 		d, err := ScreenData(r.ctx, r.reg, r.agents, screenNow, time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout, Magnum: r.magnum,
 			DaemonDown: true})
@@ -150,10 +137,56 @@ func TestAPRWhoseMigrationsRanAtAnOlderCommitKeepsTheMergeWords(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantMerge(t, rowOf(t, d, "PR-12324"))
-		for _, c := range d.Cards[task.ID].Task.Stagings {
-			if c.State != "unknown" || c.Ran != "" {
-				t.Errorf("the card's %s while no daemon runs: %s, ran %q; want unknown, no words", c.Name, c.State, c.Ran)
-			}
-		}
+		cardRan(t, d.Cards[task.ID].Task.Stagings, ran)
 	})
+}
+
+// The head check holds for a task's row as for your own PR's: a record the
+// review daemon wrote for an older head, which says every env ran both
+// migrations, is shown unknown ("the head moved since the last read"),
+// with no Ran words and no facts of the old head, and asks no deploy
+// before the merge until the daemon reads the new head. Before, a task's
+// cells were the factory's own file, which no read tied to a head.
+func TestATasksCellsOfARecordOfAnOlderHeadAreUnknown(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	head, older := strings.Repeat("ab", 20), strings.Repeat("cd", 20)
+	cfg := selfConfig()
+	cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", Base: "master", Staging: theStagings}}
+	paths := []string{theMigration, theSecondMigration}
+	pr := magnumPR(t, st, 7, head, func(g *store.GitHubPR) { g.Files = &store.PRFiles{HeadSHA: head, Paths: paths} })
+	setKV(t, st, store.KVDaemonLastTick, store.FormatTime(time.Now()))
+	old := ranRecord(2)
+	for i := range old {
+		old[i].Live, old[i].After, old[i].AfterN, old[i].AfterRead = true, []string{"app/a.rb"}, 1, true
+	}
+	setKV(t, st, engine.KVPRStaging(pr.ID), engine.StagingRecord{Head: older, Envs: old})
+	ref := PRRef{Repo: "example/shop", Number: 7}
+	states, err := NewMagnum(l, cfg).PRStates(ctx, []PRRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells := taskCells(cfg, ref, states[ref], true)
+	if len(cells) != len(theStagings) {
+		t.Fatalf("cells %+v, want one per env", cells)
+	}
+	for _, c := range cells {
+		if c.Facts == nil || c.Facts.State != waits.StateUnknown || c.Facts.Why != "the head moved since the last read" || c.Ran != "" ||
+			c.Facts.Ran != 0 || c.Facts.Holds != "" || c.Facts.After != nil {
+			t.Errorf("%s: %+v, facts %+v; want unknown, the head moved, nothing of the old head", c.Name, c, c.Facts)
+		}
+	}
+	if _, needed := staging.DeployBeforeMerge(paths, recordEnvs(states[ref].Stagings)); needed {
+		t.Error("a record of an older head asks the deploy before the merge")
+	}
+
+	setKV(t, st, engine.KVPRStaging(pr.ID), engine.StagingRecord{Head: head, Envs: old}) // the daemon read the new head
+	if states, err = NewMagnum(l, cfg).PRStates(ctx, []PRRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range taskCells(cfg, ref, states[ref], true) {
+		if c.Facts == nil || c.Facts.State != waits.StateOutdated || c.Facts.Ran != 2 || c.Ran == "" {
+			t.Errorf("%s of a record of the head: %+v, facts %+v; want outdated, both migrations ran", c.Name, c, c.Facts)
+		}
+	}
 }

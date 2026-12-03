@@ -38650,6 +38650,58 @@ skill versions); people add theirs to the sections before it, at the end of the 
     other-named rows fail); its readable half alone (the never-deployed and deploy-failed rows fail); its deployed
     half alone (the other-named row fails). No migration, no new key, no new dependency.
 
+- **Every staging cell on the factory's screen reads the review daemon's record, and says why an env is not current**
+  (2026-12-03, the factory desk's slice 1, part A, spec 5.5). Before, a published task's row drew the factory
+  daemon's staging.json and your own PR's row drew magnum's record: two sources, two sets of words, and an
+  `outdated` cell that never said why the env was not caught up. The GO review of the deploy-first fix also found
+  the factory's cells tied to no head and E's chooser saying only `outdated`.
+  - The facts (A1 to A3). The staging read keeps, for an outdated env, whether its commit is live there and what
+    the commits after it change (`InTipLive`, `After`, `AfterN`, `AfterMigrations`, `AfterRead`). A lost runner is
+    named from the check run's annotations tied to no file (`ci_runner_lost`; a run is runner lost only when every
+    failing job is). The review daemon's record `pr.<id>.staging` keeps per env `live`, `after*`, `by`, `by_at`,
+    the PR's last deploy there (`last_class`, `last_why`, from `staging.last.<repo>#<n>.<env>`, which outlives the
+    deploy record's day and is dropped with the PR) and every disposition of magnum's own deploy (`off`, `held`,
+    `retry`, `first`, `master_ci`, the plan slot's wait, the migrations a plan leaves to you).
+  - The words (A4). internal/waits (stdlib only) turns the facts into one closed set: EnvWord (live, deploying, CI
+    failed: this PR, CI failed: env, pushed, unconfirmed, N behind, never deployed, unknown; at most 19 columns, 7
+    short), EnvReason (the first reason that holds, in a fixed order, each with fixed words that no two share) and
+    EnvLine and EnvParts (what the env holds, what came after, who and when, the migrations that ran, the reason).
+    The resolver's prefix is said once: waits.ResolverGaveUp equals staging.ResolverGaveUp, a test holds them
+    together, and the reason trims it.
+  - One source (A5). A task's row and your PR's row both take PRState.Stagings, the record as
+    engine.StagingShown shows it, so a record of another head, no record, or a daemon that does not tick reads
+    unknown with its why, never an old state. That closes the review's first point: the head check is
+    StagingShown's, and a row of a record of an older head proves it (with the check removed, the row fails). A
+    task whose PR magnum does not watch, has not read, or whose registry read failed has every env unknown,
+    saying which (`magnum does not watch #4534`). The cells carry the facts (tui.StagingCell.Facts) and the screen
+    adds three: a deploy of the head that runs on the env (PRState.DeployingEnvs, from magnum's live deploy
+    records, believed only while its daemon runs), the migrations the PR itself changes (its head's paths) and
+    whether the PR is on another env. The factory daemon being down no longer makes the cells unknown, since they
+    are magnum's; the deploy-first rule reads them the same way.
+  - The painter. A row's cell is EnvWord in its style (live green, CI failed on the PR red, on the env and
+    unconfirmed yellow, never and unknown dim); never deployed is a dash in every form. The age is drawn at paint
+    time from the frame's clock, from 200 columns: a live env's since its deployment, a pushed head's since the
+    push; an env behind has none, since the record does not keep when it fell behind. The card draws one env a line,
+    EnvLine's parts beside the name while they fit and under it after, never cut. E's chooser says the env's
+    word and lists the facts' state, commit and distance (the review's second point); a staging QA overlay is drawn
+    over the facts on the row, and the chooser still lists what the env holds. Every string from the record goes
+    through cleanText (cleanEnvFacts), slices copied.
+  - Kept and removed. The factory daemon still writes staging.json (its readers outside the screen), but the
+    screen reads it no more (readStagingScreen, the cells of the file and their state words went). The CLI's
+    overlay of magnum's deploy records on the cells went too: DeployingEnvs and the record's `last_class`
+    (unconfirmed) say what it said. The State-only painter path stays for staging QA's states and older goldens.
+  - Rulings where the plan met the live code: runner lost is a CI failure on the env (`CI failed: env`), its card
+    line says the runner was lost; the short form of N behind is `N old`; the spec's card line "deploy needed before
+    the merge" (6.2) is left to a later part, since the needs-you line already says it; the help glosses the new
+    words in place of `latest` and `outdated`.
+  - Rows and mutants of A5, each mutant killed alone: the head check removed from StagingShown (the older-head row
+    fails); taskCells ignoring an unwatched PR (the unwatched row); HeadDeploying dropped (the deploy-of-the-head
+    row); the QA overlay drawn as facts (the overlay row, added after this mutant survived the first rows); the age
+    from the wall clock (the paint-clock row); the chooser's words ignoring the facts (the chooser row); the facts
+    not cleaned (the clean row); the PR's own migrations dropped (the shared-record row). Goldens: desk-stagings at
+    100, 120 (ASCII), 140, 140 (dark) and 200 columns, the task card's STAGINGS block at 100 and 140, and every
+    reason at 100 and 140. No migration, no new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

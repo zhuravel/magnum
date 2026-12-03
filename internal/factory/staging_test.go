@@ -174,14 +174,26 @@ func (r *followRig) countWrites() *atomic.Int32 {
 	return &n
 }
 
-// screenDown is the screen's data while no factory daemon runs.
-func (r *followRig) screenDown() tui.FactoryData {
+// fileCells are the rig's task's cells in staging.json as the daemon last
+// wrote them (its name, state and the read that first saw it); none
+// before its first write.
+func (r *followRig) fileCells() []tui.StagingCell {
 	r.t.Helper()
-	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout, DaemonDown: true})
-	if err != nil {
+	b, err := os.ReadFile(r.layout.FactoryStaging())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		r.t.Fatal(err)
 	}
-	return d
+	var f stagingScreen
+	if err := json.Unmarshal(b, &f); err != nil {
+		r.t.Fatal(err)
+	}
+	var out []tui.StagingCell
+	for _, c := range f.Tasks[r.task.ID].Cells {
+		out = append(out, tui.StagingCell{Name: c.Name, State: c.State, Seen: c.Seen})
+	}
+	return out
 }
 
 // settle waits until no Refresh the engine started runs.
@@ -197,10 +209,11 @@ func (r *followRig) settle() {
 }
 
 // screen is the factory screen's data at the rig's clock, read as the
-// screen reads it: the registry and the files the daemon wrote.
+// screen reads it: the registry, the files the daemon wrote and magnum's
+// registry (the rig's fake).
 func (r *followRig) screen() tui.FactoryData {
 	r.t.Helper()
-	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout})
+	d, err := ScreenData(r.ctx, r.reg, nil, r.clock.Now(), time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout, Magnum: r.magnum})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -260,18 +273,20 @@ func TestStagingCellsMapEachStateInTheConfigsOrder(t *testing.T) {
 	r.tick()
 	r.settle()
 	r.tick()
-	row := r.stagingRow(r.screen())
-	if got, want := cellStates(row.Stagings), []string{"void=latest", "bart=ci-fail", "bastion=outdated"}; !slices.Equal(got, want) {
-		t.Fatalf("cells %q, want %q in the config's order", got, want)
+	cells := r.fileCells()
+	if got, want := cellStates(cells), []string{"void=latest", "bart=ci-fail", "bastion=outdated"}; !slices.Equal(got, want) {
+		t.Fatalf("staging.json's cells %q, want %q in the config's order", got, want)
 	}
-	for _, c := range row.Stagings {
-		if !c.Seen.Equal(r.clock.Now()) || c.OnYou {
-			t.Errorf("%s: seen %v, on you %v; want the read %v, not on you", c.Name, c.Seen, c.OnYou, r.clock.Now())
+	for _, c := range cells {
+		if !c.Seen.Equal(r.clock.Now()) {
+			t.Errorf("%s: seen %v; want the read %v", c.Name, c.Seen, r.clock.Now())
 		}
 	}
-	card := r.screen().Cards[r.task.ID].Task
-	if !slices.Equal(cellStates(card.Stagings), cellStates(row.Stagings)) {
-		t.Errorf("the card's stagings %q, want the row's %q", cellStates(card.Stagings), cellStates(row.Stagings))
+	// the screen's row draws the review daemon's record, never the file: with
+	// none of the PR's head, every env is unknown, not read yet
+	row := r.stagingRow(r.screen())
+	if got := cellStates(row.Stagings); !slices.Equal(got, []string{"void=unknown", "bart=unknown", "bastion=unknown"}) {
+		t.Errorf("the row's cells %q, want each unknown: no record of the review daemon's", got)
 	}
 	asked := f.refreshes()
 	if len(asked) == 0 || asked[0].repo != followRef.Repo || !slices.Equal(asked[0].open, []staging.OpenPR{{Number: followRef.Number, Base: "master"}}) {
@@ -280,8 +295,7 @@ func TestStagingCellsMapEachStateInTheConfigsOrder(t *testing.T) {
 }
 
 // A repository without staging envs gets no Refresh and no cell, and
-// neither does a task without a published PR; while no factory daemon runs,
-// every cell reads unknown.
+// neither does a task without a published PR.
 func TestNoStagingCellsWithoutStagingEnvsOrAPublishedPR(t *testing.T) {
 	f := &fakeStaging{}
 	r := newFollowRig(t, func(d *Deps) { d.Staging = f })
@@ -308,17 +322,13 @@ func TestNoStagingCellsWithoutStagingEnvsOrAPublishedPR(t *testing.T) {
 			t.Errorf("a task without a published PR has cells %+v", row.Stagings)
 		}
 	}
-	if len(r.stagingRow(d).Stagings) != 3 {
-		t.Fatalf("the published task has cells %+v, want 3", r.stagingRow(d).Stagings)
+	if len(r.stagingRow(d).Stagings) != 3 || len(r.fileCells()) != 3 {
+		t.Fatalf("the published task has cells %+v (staging.json %+v), want 3", r.stagingRow(d).Stagings, r.fileCells())
 	}
 	for _, asked := range f.refreshes() {
 		if len(asked.open) != 1 || asked.open[0].Number != followRef.Number {
 			t.Errorf("Refresh asked for %+v, want the published PR alone", asked.open)
 		}
-	}
-
-	if got := cellStates(r.stagingRow(r.screenDown()).Stagings); !slices.Equal(got, []string{"void=unknown", "bart=unknown", "bastion=unknown"}) {
-		t.Errorf("cells %q while the daemon is down, want each unknown", got)
 	}
 }
 
@@ -379,7 +389,7 @@ func TestAFailedRefreshIsLoggedOncePerCause(t *testing.T) {
 	if n := strings.Count(r.log.String(), "the staging status of a repository is not read"); n != 2 {
 		t.Errorf("%d warnings for two causes, want 2:\n%s", n, r.log)
 	}
-	for _, c := range r.stagingRow(r.screen()).Stagings {
+	for _, c := range r.fileCells() {
 		if !c.Seen.IsZero() {
 			t.Errorf("%s: seen %v after failed reads alone", c.Name, c.Seen)
 		}
@@ -537,7 +547,7 @@ func TestUnchangedStagingStatesWriteNothing(t *testing.T) {
 	if st, err := os.Stat(r.statusPath()); err != nil || !st.ModTime().Equal(old) {
 		t.Errorf("the status file was written again with no state change (%v, %v)", st, err)
 	}
-	for _, c := range r.stagingRow(r.screen()).Stagings {
+	for _, c := range r.fileCells() {
 		if !c.Seen.Equal(first) {
 			t.Errorf("%s: seen %v, want the read that first saw its state, %v", c.Name, c.Seen, first)
 		}
@@ -570,7 +580,7 @@ func TestUnchangedStagingStatesWriteNothing(t *testing.T) {
 	if got := r.mustStatus(); got.UpdatedAt.Equal(status.UpdatedAt) || got.Stagings[1].State != prstatus.StagingFailed {
 		t.Errorf("the status file after the change: %+v, want bart failed and a new updated_at", got.Stagings)
 	}
-	cells := r.stagingRow(r.screen()).Stagings
+	cells := r.fileCells()
 	if !cells[0].Seen.Equal(first) || !cells[1].Seen.Equal(changed) || !cells[2].Seen.Equal(first) {
 		t.Errorf("seen %v %v %v, want void and bastion at %v, bart at the read that saw its change %v",
 			cells[0].Seen, cells[1].Seen, cells[2].Seen, first, changed)

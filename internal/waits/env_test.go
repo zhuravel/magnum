@@ -123,6 +123,16 @@ func TestTheCardLineSaysWhatTheEnvHolds(t *testing.T) {
 	}
 }
 
+// The resolver's end words are said once: the reason's own words, then
+// what staging said after its prefix.
+func TestTheResolversWordsAreSaidOnce(t *testing.T) {
+	f := behind()
+	f.LastClass, f.LastWhy = LastResolverGaveUp, ResolverGaveUp+" had its 2 tries: app/models/x.rb"
+	if _, w := EnvReason(f); w != "the resolver gave up on the merge's conflict: had its 2 tries: app/models/x.rb" {
+		t.Errorf("words %q", w)
+	}
+}
+
 // Every reason has its words, and no two reasons share them.
 func TestTheWordsAreFixed(t *testing.T) {
 	seen := map[string]EnvWhy{}

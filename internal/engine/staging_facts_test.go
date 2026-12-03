@@ -16,6 +16,14 @@ import (
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
+// The words staging ends a deploy with when the resolver gave up start as
+// waits says them, so the reason states them once.
+func TestTheResolversPrefixIsWaits(t *testing.T) {
+	if staging.ResolverGaveUp != waits.ResolverGaveUp {
+		t.Errorf("staging %q, waits %q", staging.ResolverGaveUp, waits.ResolverGaveUp)
+	}
+}
+
 // Every refusal of a PR's base starts with waits.LeftForBase, which the
 // screens tell a base not yours by: a default branch not known yet, a
 // coworker's branch, a branch no PR heads, a loop.

@@ -345,18 +345,19 @@ type PRState struct {
 	// deploy-first words; "" for none. A PR whose head deploys on one env
 	// and is left to you on another reads both: its deploy-first line and E
 	// show at once (deployWait). Stagings,
-	// for your own PRs alone (OwnPRs: a task's are the factory daemon's
-	// own), where the PR stands on each env as the review daemon last told
-	// it (its record, engine.KVPRStaging, as engine.StagingShown shows it:
-	// the config's envs in order, unknown without a record of the head that
-	// reads, or with magnum's daemon not ticking).
+	// for every such PR, a published task's and your own alike (one source
+	// for both rows' cells: recordCells), are where the PR stands on each
+	// env as the review daemon last told it (its record, engine.KVPRStaging,
+	// as engine.StagingShown shows it: the config's envs in order, unknown
+	// without a record of the head that reads, or with magnum's daemon not
+	// ticking). DeployingEnvs are the envs where a deploy of the head is
+	// live, from the same live records as DeployingHead (none without them,
+	// and none while magnum's daemon is down): their cells say deploying.
 	Files         []string
 	DeployingHead bool
 	AutoLeft      string
 	Stagings      []engine.StagingEnv
-	// shown is the review daemon's record of the PR as StagingShown shows
-	// it, read once by fillPR, for fillStaging.
-	shown []engine.StagingEnv
+	DeployingEnvs []string
 
 	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
 	// words: magnum's (Short: "Codex flagged · judge claude-judge"), else,
@@ -433,7 +434,7 @@ func (m *magnumRegistry) PRStates(ctx context.Context, refs []PRRef) (map[PRRef]
 // (config.SelfMatch, the logins magnum's look takes as yours) and whose
 // repository a [[watch]] covers (magnum polls no other, so the row of a PR
 // there tells nothing true of it), ordered by repository and number, each
-// as PRStates reads a PR, with its stagings (fillStaging), in one opening
+// as PRStates reads a PR (its stagings included), in one opening
 // of the registry. It reads and
 // never writes or migrates the registry; no registry lists nothing and
 // creates none, and neither does a config with no login of yours.
@@ -479,7 +480,6 @@ func (m *magnumRegistry) OwnPRs(ctx context.Context) ([]PRState, error) {
 		if err := m.fillPR(ctx, st, &v, repo, pr, pass); err != nil {
 			return nil, fmt.Errorf("magnum's registry: %s#%d: %w", v.Ref.Repo, pr.Number, err)
 		}
-		fillStaging(&v)
 		out = append(out, v)
 	}
 	views := make([]*PRState, len(out))
@@ -488,14 +488,6 @@ func (m *magnumRegistry) OwnPRs(ctx context.Context) ([]PRState, error) {
 	}
 	m.fillFactoryFixes(ctx, st, views)
 	return out, nil
-}
-
-// fillStaging fills your PR v, in a repository with staging envs, with
-// where it stands on each as the review daemon last told it
-// (PRState.Stagings), as the board reads it: the record fillPR read
-// (stagingShown); none for a repository without envs.
-func fillStaging(v *PRState) {
-	v.Stagings = v.shown
 }
 
 // stagingShown is PR pr's staging record in st (engine.KVPRStaging) as
@@ -725,16 +717,15 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	v.NeverDeploys = engine.StagingNeverDeploys(pr)
 	if envs := engine.StagingEnvs(m.cfg, v.Ref.Repo); len(envs) > 0 { // the deploy before the merge reads them (PRState.Files, DeployingHead)
 		v.Files = headPaths(ctx, st, pr)
-		v.shown = stagingShown(ctx, st, envs, pr, pass)
+		v.Stagings = stagingShown(ctx, st, envs, pr, pass)
 		// no live record is believed while magnum's daemon is down: the one that
 		// was running when it died stays so for a day, and E would only say it is
 		// down; magnum's own deploy's mark is shown only while its daemon ticks
-		var live []string
 		if v.DaemonUp {
-			live = m.deployingEnvs(ctx, st, v.Ref.Repo, pr)
+			v.DeployingEnvs = m.deployingEnvs(ctx, st, v.Ref.Repo, pr)
 		}
-		v.DeployingHead = v.DaemonUp && (engine.StagingAutoDeploying(v.shown) || len(live) > 0)
-		v.AutoLeft = engine.StagingAutoLeftWords(v.shown, live...) // an env with a live deploy of the head is on its way, not left
+		v.DeployingHead = v.DaemonUp && (engine.StagingAutoDeploying(v.Stagings) || len(v.DeployingEnvs) > 0)
+		v.AutoLeft = engine.StagingAutoLeftWords(v.Stagings, v.DeployingEnvs...) // an env with a live deploy of the head is on its way, not left
 	}
 	s, err := kv(engine.KVPRStalemate(pr.ID))
 	if err != nil {

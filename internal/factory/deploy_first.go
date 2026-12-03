@@ -13,11 +13,11 @@ package factory
 // (tui.FactoryRow.DeployFirst), with the y/N E already asks. A published
 // task's changed paths are those of its PR's head: its ready card's when the
 // card is of that head, else the paths magnum's poller listed at the head
-// (PRState.Files), else the card's (taskDeployFirst); its envs are its row's
-// staging cells, as the factory daemon last read them (staging.json). Your
-// own PR's are magnum's records of it, read with its row (Magnum.OwnPRs):
-// the paths the poller listed at its head and the review daemon's staging
-// record. The poller keeps a PR's first 100 paths only, so a migration past
+// (PRState.Files), else the card's (taskDeployFirst); its envs are the
+// review daemon's staging record of the PR (PRState.Stagings), the one its
+// row's cells draw. Your own PR's are magnum's records of it, read with its
+// row (Magnum.OwnPRs): the paths the poller listed at its head and the same
+// staging record. The poller keeps a PR's first 100 paths only, so a migration past
 // them gives no nudge. Only a wait on the merge changes: CI,
 // a reviewer, findings stay the next step. A PR that can never deploy to a
 // staging (PRState.NeverDeploys: a fork's, or a head branch master, main
@@ -37,7 +37,6 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/staging"
-	"github.com/zhuravel/magnum/internal/tui"
 )
 
 // The move of a PR whose staging deploy comes before its merge, long and
@@ -131,24 +130,20 @@ func deployWait(w prWait, st PRState, paths []string, envs []staging.EnvStatus) 
 }
 
 // taskDeployFirst is deployWait on published task v's wait w, whose PR
-// magnum's registry tells as st: its row's staging cells (staging.json, as
-// stagingCellsOf reads them: none in a repository without envs, each
-// unknown while no factory daemon runs) and the paths of the PR's head,
-// st.Head, the head the rest of its row and card read: the ready card's
-// (ready-card.json, the change you pushed) when it was drawn at that head,
-// else the paths magnum's poller listed there (st.Files: magnum's fixer
-// may have pushed since), else the card's, the only change known; none
-// without either. It reads the card only for a wait on the merge in a
-// repository with staging envs, of a PR that can deploy to a staging. Cells
-// not written yet (the factory daemon has not read the PR) leave the
+// magnum's registry tells as st: the review daemon's staging record of it
+// (st.Stagings, the record its row's cells draw: none in a repository
+// without envs, each env unknown without a record of the head that reads)
+// and the paths of the PR's head, st.Head, the head the rest of its row and
+// card read: the ready card's (ready-card.json, the change you pushed) when
+// it was drawn at that head, else the paths magnum's poller listed there
+// (st.Files: magnum's fixer may have pushed since), else the card's, the
+// only change known; none without either. It reads the card only for a
+// wait on the merge in a repository with staging envs, of a PR that can
+// deploy to a staging. Envs magnum cannot tell (unknown) leave the
 // deploy-first line out, but not the wait on a deploy that magnum's
 // records say runs.
 func (s *screen) taskDeployFirst(v *taskView, st PRState, w prWait) prWait {
-	if !w.merge || st.NeverDeploys {
-		return w
-	}
-	cells, _ := taskFileCells(s.cfg, s.stagings, v.t, prRef(v).Number)
-	if len(cells) == 0 && !st.DeployingHead {
+	if !w.merge || st.NeverDeploys || len(st.Stagings) == 0 && !st.DeployingHead {
 		return w
 	}
 	c, err := ReadReadyCard(s.l, v.t.ID)
@@ -163,33 +158,7 @@ func (s *screen) taskDeployFirst(v *taskView, st PRState, w prWait) prWait {
 	default:
 		return w
 	}
-	return deployWait(w, st, paths, cellEnvs(cells, s.down))
-}
-
-// cellEnvs are staging.json's cells of a task as internal/staging's
-// statuses, stagingState the other way round: latest is latest; CI, CI ✗
-// and deploying (the head on the staging branch) are pushed; outdated, with
-// the older commit its env holds and how many of the head's migrations ran
-// there (Ran), and none are themselves; any other state is unknown, and so
-// is every cell while no factory daemon runs (down), as stagingCellsOf
-// draws them.
-func cellEnvs(cells []stagingFileCell, down bool) []staging.EnvStatus {
-	out := make([]staging.EnvStatus, len(cells))
-	for i, c := range cells {
-		out[i] = staging.EnvStatus{Env: staging.Env{Name: c.Name}, State: staging.StateUnknown}
-		switch {
-		case down:
-		case c.State == "latest":
-			out[i].State = staging.StateLatest
-		case c.State == "ci", c.State == "ci-fail", c.State == "deploying":
-			out[i].State = staging.StatePushed
-		case c.State == "outdated":
-			out[i].State, out[i].InTip, out[i].Behind, out[i].Ran = staging.StateOutdated, c.In, c.Behind, c.Ran
-		case c.State == "none":
-			out[i].State = staging.StateNone
-		}
-	}
-	return out
+	return deployWait(w, st, paths, recordEnvs(st.Stagings))
 }
 
 // recordEnvs are the review daemon's staging record of a PR, as
@@ -209,26 +178,6 @@ func recordEnvs(rec []engine.StagingEnv) []staging.EnvStatus {
 		out[i] = staging.EnvStatus{Env: staging.Env{Name: e.Env}, State: st, Detail: staging.Detail(e.Detail)}
 		if st == staging.StateOutdated {
 			out[i].InTip, out[i].Behind, out[i].Ran = e.InTip, e.Behind, e.Ran
-		}
-	}
-	return out
-}
-
-// recordCells are the review daemon's staging record of your PR as its
-// row's staging cells, in the painter's words (stagingState), with no age
-// (the record keeps no time of the read that first saw a state), and
-// staging's words for an outdated one whose env ran the head's migrations
-// (tui.StagingCell.Ran).
-func recordCells(rec []engine.StagingEnv) []tui.StagingCell {
-	if len(rec) == 0 {
-		return nil
-	}
-	envs := recordEnvs(rec)
-	out := make([]tui.StagingCell, len(envs))
-	for i, e := range envs {
-		out[i] = tui.StagingCell{Name: e.Env.Name, State: stagingState(e)}
-		if e.State == staging.StateOutdated {
-			out[i].Ran = staging.RanWords(e.InTip, e.Behind, e.Ran)
 		}
 	}
 	return out

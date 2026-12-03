@@ -1,0 +1,58 @@
+ magnum factory · #4512 · bug · Deploy list on campaigns                                                                            ↻ 14:09 
+ zhuravel-PR-12320-coupon-rounding · #4512 · started 08:40
+
+ WAITING FOR  you: reply to alice
+
+ STAGINGS     staging-a: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: the deploy's CI runner was lost (a spot interruption)
+              staging-b: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you
+              not caught up: the resolver gave up on the merge's conflict: had its 2 tries: app/models/campaign.rb
+              staging-c: CI failed: env · holds a1b2c3d · pushed 13:44 by magnum · staging CI failed on the env, not on this PR
+              staging-d: CI failed: this PR · holds a1b2c3d · pushed 13:44 by magnum · staging CI failed on this PR's changes
+              staging-e: pushed, unconfirmed · holds a1b2c3d · pushed 13:44 by magnum · pushed, but no deployment confirms it
+              staging-f: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you
+              not caught up: the head adds a migration, which needs your word: db/migrate/20261202000000_add_reminder_sent_at.rb
+              staging-g: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you
+              not caught up: the env lacks the default branch's migrations, which need your word:
+              db/migrate/20261130000000_add_campaign_archived.rb
+              staging-h: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: automatic deploys are off
+              staging-i: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: magnum's own deploys are held: a restart drain since 13:40
+              staging-j: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you
+              not caught up: magnum's own deploy waits for the default branch's CI: the default branch's CI runs on 9f8e7d6
+              staging-k: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: magnum's own deploy waits: CI has not passed at a1b2c3d (2 checks run)
+              staging-l: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you
+              not caught up: a try of magnum's own deploy failed, and it tries again: try 1 failed: ci.yml failed on the merge
+              (failure); magnum tries again at 14:20
+              staging-m: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: a deploy of the head failed: ci.yml failed on the merge (failure)
+              staging-n: never deployed
+              magnum deploys a PR to the first env alone, and keeps current only the envs that hold it: it goes to staging-a first
+              staging-o: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you
+              not caught up: magnum leaves a PR whose base is not yours to you: its base is alice's branch six (#6), not yours
+              staging-p: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: magnum leaves it to you: its merge changes .github/workflows
+              staging-q: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: the head came after the env's deploy, and magnum deploys it by itself
+              staging-r: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
+              deployed 13:09 by you · not caught up: magnum has not decided this head here yet
+              staging-live: live · holds a1b2c3d · deployed 12:09 by magnum
+              staging-deploying: deploying · holds 1e882b6 · deployed 13:09 by you
+              staging-runner-lost: CI failed: env · holds a1b2c3d · pushed 13:44 by magnum
+              the deploy's CI runner was lost (a spot interruption)
+              staging-unknown: unknown · the head moved since the last read
+
+ STAGES                                                                                                                    took   finished
+  ✓ start   Jira PR-12320 read                                                                                               0s      08:40
+  ✓ coding  spec red before, green after                                                                                     0s      09:35
+  ✓ pushed  #4530 opened                                                                                                     0s      10:02
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ j k move · enter open the line · d diff · l log · + − rate · esc back · ? more

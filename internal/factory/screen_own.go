@@ -125,7 +125,7 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	cellsOf(st).fill(&row)
 	trackers := s.cfg.TrackersFor(st.Ref.Repo)
 	row.Jira, _ = config.Issue(st.Title, trackers)
-	row.PR, row.Stagings, row.DeployFirst = screenPR(st), recordCells(st.Stagings), w.deploy
+	row.PR, row.Stagings, row.DeployFirst = screenPR(st), recordCells(st), w.deploy
 	switch {
 	case off != "": // magnum leaves it alone: it asks nothing
 	case w.group == tui.GroupNeedsYou:
