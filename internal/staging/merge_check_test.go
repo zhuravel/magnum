@@ -190,7 +190,11 @@ func TestAMergeCheckListsWhatTheHeadAddsBeyondTheMerge(t *testing.T) {
 }
 
 // A merge git cannot make cleanly names its conflicted paths, and the
-// author's resolution is the head against git's merge with its markers.
+// author's resolution is the head against git's merge with its markers;
+// the answer names the head's parents, whether it is the merge commit.
+// Where the head's links that steer the agents lead is read for it too, as
+// for a clean merge that is not the head's tree: the engine lets some
+// resolutions stand, and one a link leads to steers the review agents.
 func TestAMergeCheckNamesTheConflicts(t *testing.T) {
 	t.Parallel()
 	g := newMergeRig(t)
@@ -207,10 +211,22 @@ func TestAMergeCheckNamesTheConflicts(t *testing.T) {
 	writeIn(t, g.origin, "app/rate.rb", strings.Replace(rate, "0.1", "0.2 + 0.15", 1))
 	g.git("commit", "-qam", "merge master")
 	q := MergeQuery{Reviewed: h1, Base: b2, Head: g.git("rev-parse", "HEAD")}
+	g.c.d.Steering = func(_ context.Context, tree gitx.Tree, _ func([]string) (map[string]string, error)) (map[string]string, error) {
+		if !slices.Contains(tree.Files, "app/rate.rb") {
+			t.Errorf("tree %+v, want the head's", tree)
+		}
+		return map[string]string{"app": "AGENTS.md"}, nil
+	}
 	g.cloned(q)
 	a, err := g.c.MergeCheck(context.Background(), "example/repo", q)
 	if err != nil || a.Same() || !slices.Equal(a.Conflicts, []string{"app/rate.rb"}) {
 		t.Fatalf("answer %+v (%v), want the conflict", a, err)
+	}
+	if !slices.Equal(a.HeadParents, []string{h1, b2}) {
+		t.Fatalf("the head's parents %q, want the merge commit's: the reviewed commit, then master's", a.HeadParents)
+	}
+	if a.SteeringErr != "" || a.Steering["app"] != "AGENTS.md" {
+		t.Fatalf("steering %q (%q), want the head's targets", a.Steering, a.SteeringErr)
 	}
 	if len(a.Files) != 1 || a.Files[0].Path != "app/rate.rb" || !strings.Contains(a.Files[0].Patch, "-<<<<<<< ") ||
 		!strings.Contains(a.Files[0].Patch, "+    0.2 + 0.15") {

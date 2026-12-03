@@ -59,9 +59,11 @@ type MergeAnswer struct {
 	// finding their merge base: the plain merge, with git's conflict
 	// markers in each of Conflicts.
 	Tree string
-	// HeadTree is Head's tree; "" when it could not be read after the
-	// merge reported Conflicts (FilesErr).
-	HeadTree string
+	// HeadTree is Head's tree, and HeadParents its parents in order (two
+	// when Head is a merge commit); "" and nil when it could not be read
+	// after the merge reported Conflicts (FilesErr).
+	HeadTree    string
+	HeadParents []string
 	// Conflicts are the paths the merge could not merge, in git's order;
 	// nil when it merged cleanly.
 	Conflicts []string
@@ -81,9 +83,11 @@ type MergeAnswer struct {
 	FilesErr string
 	// Steering is where the links and imports of Head's tree that steer
 	// the review agents lead (Deps.Steering over the head's tree in the
-	// mirror), each target with its label, read for a clean merge that is
-	// not the head's tree; SteeringErr says why they could not be read (no
-	// Deps.Steering, a tree too large to list, a git that failed).
+	// mirror), each target with its label, read for a merge that is not
+	// the head's tree, clean or with conflicts (a resolution the engine
+	// lets stand must not touch what such a link leads to); SteeringErr
+	// says why they could not be read (no Deps.Steering, a tree too large
+	// to list, a git that failed).
 	Steering    map[string]string
 	SteeringErr string
 }
@@ -297,7 +301,7 @@ func (c *Client) MergeCheck(ctx context.Context, repo string, q MergeQuery) (Mer
 	if err = fetchMissing(ctx, g, dir, env, q); err == nil {
 		a, err = checkMerge(ctx, g, dir, env, q)
 	}
-	if err == nil && len(a.Conflicts) == 0 && !a.Same() {
+	if err == nil && !a.Same() {
 		a.Steering, a.SteeringErr = c.headSteering(ctx, g, dir, env, q.Head)
 	}
 	if err != nil && ctx.Err() != nil {
@@ -423,7 +427,7 @@ func checkMerge(ctx context.Context, g mergeGit, dir string, env map[string]stri
 		return MergeAnswer{}, fmt.Errorf("merge-tree: %s", gitReason(err))
 	}
 	a := MergeAnswer{Tree: tree, Conflicts: conflicts}
-	if a.HeadTree, _, err = g.commitInfo(ctx, dir, q.Head); err != nil {
+	if a.HeadTree, a.HeadParents, err = g.commitInfo(ctx, dir, q.Head); err != nil {
 		return unreadHead(ctx, a, "the head's tree", err)
 	}
 	if a.Same() {

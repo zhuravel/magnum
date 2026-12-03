@@ -458,9 +458,10 @@ type Deps struct {
 	// Steering says where the links and imports of a tree that steer the
 	// review agents lead (the review daemon's resolveConfigTargets), each
 	// target with its label: tree is a head's, listed in the mirror, and
-	// read reads its files there. A merge check reads it for a clean merge
-	// that is not the head's tree (MergeAnswer.Steering). Nil: not read,
-	// and the answer says so (SteeringErr).
+	// read reads its files there. A merge check reads it for a merge that
+	// is not the head's tree, clean or with conflicts
+	// (MergeAnswer.Steering). Nil: not read, and the answer says so
+	// (SteeringErr).
 	Steering func(ctx context.Context, tree gitx.Tree, read func(paths []string) (map[string]string, error)) (map[string]string, error)
 	// MergeTimeout bounds one merge check run by Merge (0: two minutes;
 	// tests shorten it).

@@ -18,10 +18,33 @@ package engine
 //     (trivial with base and the classes it needs when all are listed, and
 //     no steering file in the push's range or reached by the reviewed
 //     commit's or the head's links);
-//   - conflicts: the author's resolution is code no review has seen, a
-//     delta of the head against the merge with git's markers, never 0
-//     lines and never trivial (of unknown size when git could not read the
-//     head against the merge);
+//   - conflicts, and the author's resolution keeps the PR's own change
+//     line for line: the review stands as for the head's tree, the class
+//     base (the operator's ruling of 2026-12-03, DECISIONS "A base merge
+//     whose conflict resolution keeps the PR's own change keeps its
+//     review"). Three conditions, all needed: the PR's own diff before the
+//     push (base...reviewed) and after it (base...head), which the push's
+//     measure has read already (ownDiffDelta), compared in full, has a
+//     patch for every file and the same added and removed lines in every
+//     file as multisets, a rename as its pair of paths (ownDiff.samePatch),
+//     only hunk positions and context differing; the head differs from
+//     git's merge only inside git's conflict regions (gitMerge.resolvedOnly,
+//     inRegions: a PR line moved or two swapped, in another file or in a
+//     conflicted one, which the own diff cannot see, is a change outside
+//     them); and nothing that steers the review agents is in play, checked
+//     as for a clean merge's change (ownPatchSteering: a resolved AGENTS.md
+//     or .claude/ file, or one a link of the head leads to, is re-reviewed
+//     for it). On the live case the author kept the PR's rewritten
+//     comment and master's rewrite of the code under it, and the rule
+//     before this one made it a delta check of 4 lines, the automatic
+//     approval 45 minutes late;
+//   - any other conflicts (a line added, dropped or reverted beyond the
+//     reviewed patch, a file of it without a patch, a change outside the
+//     conflict regions or one git could not read, or an own diff GitHub
+//     sent only in part): the author's resolution is code no review has
+//     seen, a delta of the head against the merge with git's markers,
+//     never 0 lines and never trivial (of unknown size when git could not
+//     read the head against the merge);
 //   - a final failure (no mirror for this run, its volume not mounted, a
 //     commit the remote refuses, a git that fails or runs out of time): the
 //     PR's own diff decides, as before.
@@ -78,6 +101,80 @@ type gitMerge struct {
 // same reports whether git's plain merge is the head's tree.
 func (g gitMerge) same() bool { return g.answered && g.ans.Same() }
 
+// headMerges reports whether the head is the merge commit itself of from,
+// the reviewed commit, and the base commit it is built on: its parents are
+// those two, in either order, so the push brought no commit of the PR's
+// own before or after the merge (the GO review of 009e2e51, P3-3). A rebase
+// has no such commit, nor does a push of two merges.
+func (g gitMerge) headMerges(from string) bool {
+	p := g.ans.HeadParents
+	return g.answered && len(p) == 2 && from != g.base && slices.Contains(p, from) && slices.Contains(p, g.base)
+}
+
+// resolvedOnly reports whether the head differs from git's merge only
+// inside git's conflict regions: git read the change beyond the merge in
+// full (no FilesErr), and each of its files is one git named conflicted,
+// modified with no mode change, whose patch against the merge (its markers
+// included) changes lines only inside the regions (inRegions). A change
+// outside them, in another file or in a conflicted one, is the push's own
+// beyond the resolution (a PR line moved, two swapped, an identical line
+// removed in another place), which no comparison of the PR's own diff sees:
+// it keeps a line's text, not where it sits (fix round 1, P2-2).
+func (g gitMerge) resolvedOnly() bool {
+	if g.ans.FilesErr != "" {
+		return false
+	}
+	for _, f := range g.ans.Files {
+		if !slices.Contains(g.ans.Conflicts, f.Path) || f.Status != "modified" || !inRegions(f.Patch) {
+			return false
+		}
+	}
+	return true
+}
+
+// inRegions reports whether patch, a conflicted file's change of the head
+// against git's merge with its markers, changes lines only inside the
+// merge's conflict regions: each removed line is a marker or lies between
+// a region's opening marker and its closing one, and each added line is in
+// a run of changed lines that begins inside a region or removes a marker
+// (the resolution that takes the region's place). A patch with no line (a
+// binary file) cannot say where its change sits, and is no. A marker the
+// head keeps is the PR's own change, which the own diff's comparison sees.
+func inRegions(patch string) bool {
+	if patch == "" {
+		return false
+	}
+	marker := func(l, m string) bool { return l == m || strings.HasPrefix(l, m+" ") }
+	in, run, runIn := false, false, false
+	for l := range strings.SplitSeq(patch, "\n") {
+		switch {
+		case strings.HasPrefix(l, "\\"): // "\ No newline at end of file" belongs to the run it ends
+			continue
+		case l == "" || (l[0] != '+' && l[0] != '-'):
+			run = false
+			continue
+		case !run:
+			run, runIn = true, in
+		}
+		switch body := l[1:]; {
+		case l[0] == '+':
+			if !runIn {
+				return false
+			}
+		case marker(body, "<<<<<<<"):
+			in, runIn = true, true
+		case marker(body, ">>>>>>>"):
+			if !in {
+				return false
+			}
+			in, runIn = false, true
+		case !in:
+			return false
+		}
+	}
+	return true
+}
+
 // size is the push's own change beyond git's merge for the re-review
 // threshold, measured as a plain push is (MeasureDelta of the head against
 // the merge); with conflicts, at least one line per conflicted path, so a
@@ -128,6 +225,12 @@ type gitMerges struct {
 	// merge, or its check's outcome final): a later dispatch of the same
 	// range (its round held by a slot, say) does not measure it again.
 	cleared map[string]bool
+	// only are the time rule's final answers (onlyMergesBase), per
+	// "full_pass:<pr>:<from>:<to>": whether the push only merges the base
+	// branch, kept once git's outcome for the range is final or the range
+	// has no base merge, so a later dispatch of it does not measure it
+	// again.
+	only map[string]bool
 }
 
 // clear keeps (set) or reads whether a dispatch key needs no wait.
@@ -141,6 +244,21 @@ func (m *gitMerges) clear(key string, set bool) bool {
 		m.cleared[key] = true
 	}
 	return m.cleared[key]
+}
+
+// onlyMerges keeps (set) or reads the time rule's final answer for key;
+// known is false when none is kept.
+func (m *gitMerges) onlyMerges(key string, set *bool) (only, known bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set != nil {
+		if m.only == nil || len(m.only) >= gitMergeKeep {
+			m.only = map[string]bool{}
+		}
+		m.only[key] = *set
+	}
+	only, known = m.only[key]
+	return only, known
 }
 
 // tell reports whether msg is new for key (the PR's range), and keeps it.
@@ -179,16 +297,21 @@ func (m *gitMerges) wait(key string, q *staging.MergeQuery) (staging.MergeQuery,
 // its final answer or failure, or pending while its check runs in the
 // background (started here when it has not been).
 func (e *Engine) mergeByGit(repo store.Repo, from, base, to string) gitMerge {
-	g := gitMerge{base: base}
 	switch {
 	case e.d.Merges == nil:
-		g.why = "no mirror checks base merges in this run (a dry run or a replay)"
-		return g
+		return gitMerge{base: base, why: "no mirror checks base merges in this run (a dry run or a replay)"}
 	case base == "":
-		g.why = "GitHub did not say which base commit the head is built on"
-		return g
+		return gitMerge{base: base, why: "GitHub did not say which base commit the head is built on"}
 	}
 	res, done := e.d.Merges.Merge(repo.FullName(), staging.MergeQuery{Reviewed: from, Base: base, Head: to})
+	return gitOutcome(base, res, done)
+}
+
+// gitOutcome is the gitMerge of a check's outcome (BaseMerges.Merge's res
+// and done) of a merge with base: pending while it is not final, else
+// git's answer or why there is none.
+func gitOutcome(base string, res staging.MergeResult, done bool) gitMerge {
+	g := gitMerge{base: base}
 	switch {
 	case !done:
 		g.pending, g.why = true, pendingWhy(res)
@@ -369,10 +492,12 @@ func gitWaitGate(why string) gate {
 }
 
 // tellBaseMerge records, once per outcome of pr's range from...to, which
-// rule decided the base merge dc measured (pr.base_merge): git's merge, or
-// the PR's own diff and why git could not answer (yet). steering names
-// what steers the review agents in a clean merge's change, which the event
-// names in place of the change's code lines.
+// rule decided the base merge dc measured (pr.base_merge): git's merge
+// (own_patch when it conflicts and the resolution keeps the PR's own change
+// line for line: dc.ownPatch), or the PR's own diff and why git could not
+// answer (yet). steering names what steers the review agents in a clean
+// merge's change or a kept own patch's resolution, which the event names
+// in place of the change's code lines.
 func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR, from, to string, g gitMerge, dc deltaCheck, steering string) {
 	verb := "merges " + dc.base
 	if dc.rebased {
@@ -393,6 +518,19 @@ func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR
 	case g.same():
 		data["rule"] = "git"
 		msg = fmt.Sprintf("the push to %s %s and adds nothing: %s is the head's tree", textx.ShortSHA(to), verb, merge)
+	case dc.ownPatch:
+		data["rule"], data["conflicts"] = "own_patch", len(g.ans.Conflicts)
+		verdict := "the review stands"
+		switch {
+		case dc.trivial:
+		case steering != "":
+			data["steering"] = oneLine(steering, triageWhyRunes)
+			verdict = fmt.Sprintf("re-reviewed for what steers the review agents: %s (%s)", oneLine(steering, triageWhyRunes), deltaWords(dc))
+		default:
+			verdict = "the watch re-reviews base merges all the same (skip_trivial_deltas leaves out base)"
+		}
+		msg = fmt.Sprintf("the push to %s %s; %s conflicts in %s, and the resolution keeps the PR's own change line for line: %s",
+			textx.ShortSHA(to), verb, merge, listedPaths(safePaths(g.ans.Conflicts)), verdict)
 	case len(g.ans.Conflicts) > 0:
 		data["rule"], data["conflicts"] = "git", len(g.ans.Conflicts)
 		words := deltaWords(dc)

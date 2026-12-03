@@ -15,7 +15,9 @@ package engine
 // measures only what changed in the PR's own diff. Anything incomplete
 // keeps the comparison of reviewed...head. git's own merge, in the
 // repository's mirror, decides such a push first (base_merge_git.go); this
-// comparison decides when git cannot answer.
+// comparison decides when git cannot answer, and when git's merge conflicts
+// it says whether the author's resolution kept the PR's own change line
+// for line (ownDiff.samePatch).
 //
 // The rest of the round sees the push the same way (DECISIONS "A push that
 // merges the base branch is reviewed by the PR's own diff"): triage reads
@@ -57,6 +59,13 @@ type ownDiff struct {
 	// lines are each changed file's additions plus deletions (the churn
 	// since a full pass, fullpass.go).
 	lines map[string]int
+	// samePatch: every file's own change has the same added and removed
+	// lines before and after the push, in any order (sameLines): what moved
+	// is only where they sit, their hunks and the context around them. It
+	// lets a base merge whose conflict resolution kept the PR's change keep
+	// its review (baseMergeDelta). Never set when the comparison is
+	// incomplete, nor when a file of either diff has no patch.
+	samePatch bool
 }
 
 // prBase is the branch a PR merges into: its base_ref, else the
@@ -110,7 +119,11 @@ func (e *Engine) ownDiffDelta(ctx context.Context, gh GitHub, repo store.Repo, b
 // either leaving the size incomplete), so the threshold never holds back a
 // change it cannot count. ok is false when the comparison is incomplete: a
 // file of either diff marked Truncated (a patch too large to send, or a
-// listing at GitHub's file cap, which marks every file).
+// listing at GitHub's file cap, which marks every file). samePatch holds
+// when every changed file has the same lines on both sides (sameLines) and
+// every file of either diff has a patch: one without (a binary file, a
+// mode change, a submodule, an empty file) has no line to tell whether a
+// resolution kept the PR's change, even with the same blob on both sides.
 func compareOwnDiffs(before, after []github.FileDelta) (ownDiff, bool) {
 	index := func(files []github.FileDelta, into map[string]github.FileDelta) bool {
 		for _, f := range files {
@@ -127,7 +140,7 @@ func compareOwnDiffs(before, after []github.FileDelta) (ownDiff, bool) {
 	}
 	paths := slices.AppendSeq(slices.Collect(maps.Keys(b)), maps.Keys(a))
 	slices.Sort(paths)
-	d := ownDiff{size: DeltaSize{Complete: true}, lines: map[string]int{}}
+	d := ownDiff{size: DeltaSize{Complete: true}, lines: map[string]int{}, samePatch: true}
 	for _, p := range slices.Compact(paths) {
 		fb, inBefore := b[p]
 		fa, inAfter := a[p]
@@ -142,11 +155,16 @@ func compareOwnDiffs(before, after []github.FileDelta) (ownDiff, bool) {
 		noPatch := (inBefore && fb.Patch == "") || (inAfter && fa.Patch == "")
 		if noPatch {
 			same = fb.Patch == fa.Patch && fb.BlobSHA == fa.BlobSHA
+			// No line to compare: a binary file the resolution took from
+			// one side keeps its blob, and its status, while it reverts
+			// the other side's change (fix round 1, P2-1).
+			d.samePatch = false
 		}
 		if inBefore && inAfter && fb.Status == fa.Status && fb.PreviousPath == fa.PreviousPath && same {
 			continue
 		}
 		d.changed = append(d.changed, p)
+		d.samePatch = d.samePatch && sameLines(fb, fa, old, cur)
 		f := fa
 		if inAfter {
 			d.files = append(d.files, fa)
@@ -171,6 +189,34 @@ func compareOwnDiffs(before, after []github.FileDelta) (ownDiff, bool) {
 		}
 	}
 	return d, true
+}
+
+// sameLines reports whether one file's own change (ownChange) kept its
+// lines across a push, fb before it and fa after: the same status and
+// previous path (a rename is its pair of paths), a patch on both sides (a
+// file the PR gains or loses has none on one side, and one without a patch
+// compares by its blob alone, which differs), and the same added and
+// removed lines as multisets (ownLines), wherever they sit.
+func sameLines(fb, fa github.FileDelta, before, after []string) bool {
+	return fb.Status == fa.Status && fb.PreviousPath == fa.PreviousPath && fb.Patch != "" && fa.Patch != "" &&
+		slices.Equal(ownLines(before), ownLines(after))
+}
+
+// ownLines is one file's own change (ownChange) as a sorted list of its
+// added and removed lines, a "\ No newline at end of file" marker kept on
+// the line it follows: two changes of the same lines in any order list the
+// same.
+func ownLines(change []string) []string {
+	out := make([]string, 0, len(change))
+	for _, l := range change {
+		if l[0] == '\\' && len(out) > 0 {
+			out[len(out)-1] += "\n" + l
+			continue
+		}
+		out = append(out, l)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ownLineDelta is what one file's own change before a push (its added and

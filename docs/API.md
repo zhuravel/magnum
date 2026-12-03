@@ -38729,9 +38729,10 @@ type Deps struct {
 	// Steering says where the links and imports of a tree that steer the
 	// review agents lead (the review daemon's resolveConfigTargets), each
 	// target with its label: tree is a head's, listed in the mirror, and
-	// read reads its files there. A merge check reads it for a clean merge
-	// that is not the head's tree (MergeAnswer.Steering). Nil: not read,
-	// and the answer says so (SteeringErr).
+	// read reads its files there. A merge check reads it for a merge that
+	// is not the head's tree, clean or with conflicts
+	// (MergeAnswer.Steering). Nil: not read, and the answer says so
+	// (SteeringErr).
 	Steering func(ctx context.Context, tree gitx.Tree, read func(paths []string) (map[string]string, error)) (map[string]string, error)
 	// MergeTimeout bounds one merge check run by Merge (0: two minutes;
 	// tests shorten it).
@@ -38982,9 +38983,11 @@ type MergeAnswer struct {
 	// finding their merge base: the plain merge, with git's conflict
 	// markers in each of Conflicts.
 	Tree string
-	// HeadTree is Head's tree; "" when it could not be read after the
-	// merge reported Conflicts (FilesErr).
-	HeadTree string
+	// HeadTree is Head's tree, and HeadParents its parents in order (two
+	// when Head is a merge commit); "" and nil when it could not be read
+	// after the merge reported Conflicts (FilesErr).
+	HeadTree    string
+	HeadParents []string
 	// Conflicts are the paths the merge could not merge, in git's order;
 	// nil when it merged cleanly.
 	Conflicts []string
@@ -39004,9 +39007,11 @@ type MergeAnswer struct {
 	FilesErr string
 	// Steering is where the links and imports of Head's tree that steer
 	// the review agents lead (Deps.Steering over the head's tree in the
-	// mirror), each target with its label, read for a clean merge that is
-	// not the head's tree; SteeringErr says why they could not be read (no
-	// Deps.Steering, a tree too large to list, a git that failed).
+	// mirror), each target with its label, read for a merge that is not
+	// the head's tree, clean or with conflicts (a resolution the engine
+	// lets stand must not touch what such a link leads to); SteeringErr
+	// says why they could not be read (no Deps.Steering, a tree too large
+	// to list, a git that failed).
 	Steering    map[string]string
 	SteeringErr string
 }
