@@ -41,9 +41,12 @@ package engine
 // or once full_pass_after passed since the baseline (a day by default:
 // the operator wants a whole read at least daily). A due full pass overrides a
 // delta check (planFullPass), which small pushes would otherwise renew
-// without end. A round of the reviewed head that is no full pass never
-// becomes the baseline (settleFullPass): it read no new commit, and the
-// age rule would count from it as if the PR had been read whole.
+// without end, except that the time rule alone never makes one of a push
+// that only merges the base branch (the operator's decision of 2026-12-03,
+// onlyMergesBase): the rule waits for the next push of the PR's own code.
+// A round of the reviewed head that is no full pass never becomes the
+// baseline (settleFullPass): it read no new commit, and the age rule would
+// count from it as if the PR had been read whole.
 
 import (
 	"context"
@@ -138,9 +141,18 @@ type fullPassWhy struct{ rule, text string }
 // planFullPass decides whether job, a re-review the dispatcher plans, runs
 // as a full pass (fullPassDue). One that does is no delta check and no
 // local check: the round runs in full, however small the push, with the
-// factory's local round as its prior round (local_check.go).
+// factory's local round as its prior round (local_check.go). The time rule
+// alone never makes one of an automatic re-review whose push only merges
+// the base branch (onlyMergesBase; the operator's decision of 2026-12-03):
+// its delta check of the resolution stays one, and the rule waits for the
+// next push of the PR's own code.
 func (e *Engine) planFullPass(ctx context.Context, job *roundJob) {
 	why := e.fullPassDue(ctx, job)
+	if why.rule == "full_pass_after" && !job.pr.Forced && e.onlyMergesBase(ctx, job) {
+		e.log.Info("full pass: full_pass_after waits for a push of the PR's own code, this one only merges the base branch",
+			"pr", job.pr.ID, "why", why.text)
+		why = fullPassWhy{}
+	}
 	job.fullPass, job.fullPassRule = why.text, why.rule
 	if why.text != "" {
 		job.deltaCheck = false
@@ -157,11 +169,12 @@ func (e *Engine) planFullPass(ctx context.Context, job *roundJob) {
 // full_pass_lines lines or full_pass_files files, or a quarter of the PR's
 // at the baseline when that is more; or the PR was large at the baseline
 // and full_pass_after passed since (scheduledFullPass). A delta check may
-// become one; so may a forced round with fresh sessions (`magnum review
-// --fresh`), by the same rules as an automatic re-review, its reason ending
-// ", on magnum review --fresh". A forced round without --fresh, a requested
-// round, a post-merge review, a re-review of the same head, a reply round
-// and a CI check never do.
+// become one, except by full_pass_after alone when its push only merges the
+// base branch (planFullPass); so may a forced round with fresh sessions
+// (`magnum review --fresh`), by the same rules as an automatic re-review
+// (the time rule too), its reason ending ", on magnum review --fresh". A
+// forced round without --fresh, a requested round, a post-merge review, a
+// re-review of the same head, a reply round and a CI check never do.
 func (e *Engine) fullPassDue(ctx context.Context, job *roundJob) fullPassWhy {
 	pr := job.pr
 	if job.kind != pipeline.KindRereview || postMerge(pr) {
@@ -183,6 +196,37 @@ func (e *Engine) fullPassDue(ctx context.Context, job *roundJob) fullPassWhy {
 		why.text += ", on magnum review --fresh"
 	}
 	return why
+}
+
+// onlyMergesBase reports whether job's push since the review only merges
+// the base branch in, or rebases onto it, as git's check of the base merge
+// tells (withGit): git's merge of the reviewed commit with the base commit
+// the head is built on is the head's tree, or differs from it only inside
+// its conflict regions (gitMerge.resolvedOnly), so no commit of the PR's
+// own code came since the review. While the check runs, a round gitWait
+// holds for the answer (a delta check, or a look at a small delta) counts
+// as one, and the next dispatch plans it again by that answer. Anything
+// else is false: no base merge in the push, no client, a measure that
+// fails, git that cannot answer.
+func (e *Engine) onlyMergesBase(ctx context.Context, job *roundJob) bool {
+	from, to := deref(job.pr.ReviewedSHA), job.pr.HeadSHA
+	gh := e.gh(job.watch.PollIdentity)
+	if from == "" || from == to || gh == nil {
+		return false
+	}
+	m, err := e.measureRange(github.WithOp(ctx, opFullPass), gh, job.repo, job.diffBase(), from, to)
+	if err != nil {
+		return false
+	}
+	e.withGit(job.repo, &m, from, to) // base_merge_git.go
+	g := m.git
+	switch {
+	case g == nil:
+		return false
+	case g.pending:
+		return job.deltaCheck || e.looksAtSmallDelta(job)
+	}
+	return g.same() || g.answered && len(g.ans.Conflicts) > 0 && g.resolvedOnly()
 }
 
 // scheduledFullPass is the first rule that makes PR prID's next re-review a

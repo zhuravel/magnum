@@ -1474,6 +1474,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
   reports again); moving a pending overrule's mark (a resume twice in a row would discard a snapshot the
   next read was about to settle on).
 
+- **A push that only merges the base branch never becomes a full pass by the time rule alone** (2026-12-03,
+  the operator's decision; amends "A full pass also follows churn and age, overrides a delta check, and starts
+  blind" and "A full pass at least daily while a PR moves"). `full_pass_after` (12 hours) made the first
+  re-review half a day after the baseline a full pass whatever its push, and a due full pass overrides a delta
+  check: an author who merged the base branch in the morning to resolve a conflict got every role over the
+  whole PR, when the judge's delta check of the resolution was what the push needed (Operations: "A base merge
+  whose conflict resolution keeps the PR's own change keeps its review"). The operator decided that a push
+  that only merges the base branch must not be turned into a full pass by `full_pass_after`. Now planFullPass
+  drops a due full pass whose rule is `full_pass_after` when onlyMergesBase says the push since the review
+  only merges the base branch: git's check of the base merge (withGit) says git's merge of the reviewed commit
+  with the base is the head's tree, or differs from it only inside its conflict regions
+  (gitMerge.resolvedOnly, the check that makes the push a delta check of the resolution). The round stays what
+  it would be without the rule, an info line in the log names the rule it waited out, and the baseline does
+  not move (settleFullPass moves it only on a full pass), so the rule waits for the next push of the PR's own
+  code. While git's check runs, a round that gitWait holds for the answer (a delta check, or a look at a small
+  delta) gets no full pass, and the next dispatch plans it again by the answer. Unchanged: the size rules
+  (`full_pass_lines`, `full_pass_files`, counted by the PR's own diff), `full_pass_every`,
+  `magnum review --full`, `magnum review --fresh` (a forced fresh round asked for a whole read, so its due
+  full pass runs by the time rule too), a push with a commit of the PR's own beside the merge, and a base
+  merge git cannot answer. New tests TestABaseMergesDeltaCheckPastFullPassAfterStaysShort (a conflicted base
+  merge 13 hours after the baseline: the delta check, no full pass, no `round.full_pass` event),
+  TestAnOwnPushPastFullPassAfterIsStillAFullPass (a commit of the PR's own; a base merge with a commit of the
+  PR's own after it), TestABaseMergePastTheSizeRulesIsStillAFullPass (600 lines of churn since a baseline an
+  hour old: `full_pass_lines`), TestAFreshReviewOfABaseMergePastFullPassAfterIsAFullPass and
+  TestABaseMergePastFullPassAfterWaitsForGitsAnswer (a look at a small delta, git's check running since the
+  push's poll; a delta check, git's check running again after a restart; each the delta check once git
+  answers). Mutants, each killed: the exemption removed, any rule spared, the forced guard dropped, any
+  answered base merge spared, the region check dropped, a push with no base merge spared, and either half of
+  the hold while git's check runs. Rejected: moving the baseline on the resolution's delta check (the age rule
+  would count from a round that read none of the PR's own code, which "A forced fresh round runs a due full
+  pass, and a same-head round is never the baseline" forbids); sparing such a push from the size rules too
+  (the operator kept them).
+
 ## Agents in panes
 
 - **Agents are launched through the user's own zsh**, so wrapper functions and aliases apply and

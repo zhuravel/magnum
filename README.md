@@ -996,8 +996,9 @@ the code; the candidates prompt then lists the earlier reviews, and the judge de
 It costs a first review's rounds of every role. The count is the PR's re-reviews that posted a review on new
 commits since its first review or its last full pass, read from the registry's runs, so a PR reviewed
 before the key existed counts its past re-reviews. A delta check counts, and a due full pass overrides it:
-the small push runs the full pass instead of the judge's check, so small pushes never put one off. A forced
-or requested round counts but never becomes one, except `magnum review --fresh`: its round, on a new head or
+the small push runs the full pass instead of the judge's check, so small pushes never put one off (but the
+age rule alone never makes one of a push that only merges the base branch, below). A forced or requested
+round counts but never becomes one, except `magnum review --fresh`: its round, on a new head or
 the reviewed one, runs the full pass when any rule (`full_pass_every`, or the churn and age rules below)
 makes one due, as an automatic re-review would, and the reason ends `, on magnum review --fresh`
 (talkable#11483's recovery of its reviewed head after a dead judge ran none after 34 re-reviews and never a
@@ -1016,7 +1017,11 @@ the PR's own diff before and after it, so the base branch's commits are not the 
 re-review is a full pass once that churn reaches `full_pass_lines` lines (default `500`) or touches
 `full_pass_files` files (default `10`, each file once), or a quarter of the PR's lines or files at the
 baseline when that is more, or once `full_pass_after` (default `"12h"`) passed since the baseline, whatever
-the PR's size, so the first push of a workday gets a whole read; `0` turns each rule off alone. The rules apply in that order, after
+the PR's size, so the first push of a workday gets a whole read; `0` turns each rule off alone. The time rule
+alone never makes a full pass of a push that only merges the base branch (git's merge of the reviewed commit
+with the base is the head, or differs from it only inside its conflict regions): the delta check of the
+resolution stays one, and the rule waits for the next push of the PR's own code; the other rules,
+`magnum review --full` and `--fresh` still apply to such a push. The rules apply in that order, after
 `magnum review --full` and `full_pass_every`, and a full pass that posts is the new baseline. `round.full_pass`
 says why one runs and which rule fired (`rule`: the key, or `requested`), `engine.round_start` says
 `re-review (full pass)` with the reason in `full_pass_reason`, the card's last round `full pass`, and the
