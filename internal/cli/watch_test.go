@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -177,5 +180,51 @@ func TestWatchScreenHerdrGone(t *testing.T) {
 	h.withWatchScreen(func(context.Context, tui.WatchFetch, tui.WatchOptions) error { return nil })
 	if code := h.cmd("watch", "5"); code != 0 {
 		t.Fatalf("quit: exit %d", code)
+	}
+}
+
+// watch reads its pane through the terminal seam (actDeps.Terminal), never
+// herdr's client: with a terminaltest.Fake as the seam it mirrors what the
+// fake's pane printed, reads the recent unwrapped lines it asks for in the
+// format it asks for, and ends as closed once the pane is gone.
+func TestWatchReadsThroughTheTerminalSeam(t *testing.T) {
+	h := newActHarness(t)
+	f := terminaltest.NewFake(terminal.Endpoint{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"}, terminal.Traits{Splits: true})
+	_, root, err := f.Open(h.ctx, terminal.GroupSpec{Label: "talkable-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.d.Terminal = f
+	pr := h.seedPR("talkable/talkable", 5, store.PRReviewing)
+	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", root.ID, "w_1")
+	f.Print(root.ID, "from the seam")
+	sleeps := 0
+	h.d.Sleep = func(context.Context, time.Duration) error {
+		switch sleeps++; {
+		case sleeps == 2:
+			if err := f.ClosePane(context.Background(), root.ID); err != nil {
+				t.Error(err)
+			}
+		case sleeps > 5: // a watch that never sees the close ends here
+			return errStopWatch
+		}
+		return nil
+	}
+	if code := h.cmd("watch", "5", "--ansi", "--lines", "5"); code != 1 || !strings.Contains(h.errb.String(), "("+root.ID+") closed") {
+		t.Fatalf("exit %d: %s", code, h.errb.String())
+	}
+	actContains(t, h.out.String(), "from the seam")
+	var reads int
+	for _, c := range f.Calls() {
+		if c.Method != "Read" {
+			continue
+		}
+		reads++
+		if c.Target != root.ID || !slices.Equal(c.Args, []string{"recent_unwrapped", "5", "ansi"}) {
+			t.Errorf("read %+v, want %s's last 5 recent unwrapped lines in ansi", c, root.ID)
+		}
+	}
+	if reads != 3 || len(h.hd.readOpts) > 0 {
+		t.Fatalf("%d reads through the seam (want 3: two of the pane, one that finds it closed), %d through herdr's client (want none)", reads, len(h.hd.readOpts))
 	}
 }

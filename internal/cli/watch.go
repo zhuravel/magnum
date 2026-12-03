@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -88,11 +88,7 @@ func watchMain(ctx context.Context, c *Context, d *actDeps, ref string, o watchO
 	if lines < 5 {
 		lines = 5
 	}
-	format := herdr.FormatText
-	if o.ansi {
-		format = herdr.FormatANSI
-	}
-	read := herdr.ReadOptions{Source: herdr.SourceRecentUnwrapped, Lines: lines, Format: format}
+	read := terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: lines, ANSI: o.ansi}
 	if d.screen() {
 		return watchScreen(ctx, c, d, t.PR.ID, sess, role, label, read, o)
 	}
@@ -123,15 +119,15 @@ func watchMain(ctx context.Context, c *Context, d *actDeps, ref string, o watchO
 	drawn := false
 	status := ""
 	for {
-		res, err := d.Herdr.PaneRead(ctx, pane, read)
+		res, err := d.Terminal.Read(ctx, pane, read)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return 0
-		case err != nil && herdr.IsCode(err, herdr.CodePaneNotFound):
+		case err != nil && errors.Is(err, terminal.ErrGone):
 			restore()
 			fmt.Fprintln(c.Stderr, watchPaneClosed{role: role, label: label, pane: pane})
 			return 1
-		case err != nil && errors.Is(err, herdr.ErrUnavailable):
+		case err != nil && errors.Is(err, terminal.ErrUnavailable):
 			restore()
 			return cmdFail(c, "watch", d.herdrErr(err))
 		case err != nil:
@@ -159,18 +155,18 @@ func (e watchPaneClosed) Error() string {
 // watchScreen mirrors the pane in the full-screen viewer. Each fetch reads
 // the pane as the plain loop does and the session row for the agent status;
 // a closed pane or a gone herdr ends the screen with that error.
-func watchScreen(ctx context.Context, c *Context, d *actDeps, prID int64, sess store.Session, role, label string, read herdr.ReadOptions, o watchOpts) int {
+func watchScreen(ctx context.Context, c *Context, d *actDeps, prID int64, sess store.Session, role, label string, read terminal.ReadSpec, o watchOpts) int {
 	pane, status := *sess.HerdrPaneID, store.Deref(sess.AgentStatus)
 	fetch := func(ctx context.Context) (tui.WatchFrame, error) {
 		f := tui.WatchFrame{Title: label, Role: actRoleName(role), Pane: pane, Status: status, ANSI: o.ansi}
 		if s, err := d.Store.LiveSessionByPRRole(ctx, prID, role); err == nil && store.Deref(s.HerdrPaneID) == pane {
 			f.Status = store.Deref(s.AgentStatus)
 		}
-		res, err := d.Herdr.PaneRead(ctx, pane, read)
+		res, err := d.Terminal.Read(ctx, pane, read)
 		switch {
-		case err != nil && herdr.IsCode(err, herdr.CodePaneNotFound):
+		case err != nil && errors.Is(err, terminal.ErrGone):
 			return f, tui.StopWatch(watchPaneClosed{role: role, label: label, pane: pane})
-		case err != nil && errors.Is(err, herdr.ErrUnavailable):
+		case err != nil && errors.Is(err, terminal.ErrUnavailable):
 			return f, tui.StopWatch(d.herdrErr(err))
 		case err != nil:
 			return f, err

@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal/herdrterm"
 )
 
 // actFakeHerdr records the herdr calls of the act commands.
@@ -65,6 +66,18 @@ func (f *actFakeHerdr) PaneRead(_ context.Context, _ string, o herdr.ReadOptions
 func (f *actFakeHerdr) PluginPaneOpen(_ context.Context, o herdr.PluginPaneOptions) (herdr.PluginPane, error) {
 	f.opened = append(f.opened, o)
 	return herdr.PluginPane{PluginID: o.PluginID, Entrypoint: o.Entrypoint, Pane: herdr.Pane{ID: "p_popup"}}, f.openErr
+}
+
+// actReadOnly is the act commands' fake as the herdr client behind the
+// terminal seam: it forwards PaneRead, the one call `magnum watch` makes;
+// any other call panics on the nil Client.
+type actReadOnly struct {
+	herdrterm.Client
+	f *actFakeHerdr
+}
+
+func (r actReadOnly) PaneRead(ctx context.Context, paneID string, o herdr.ReadOptions) (herdr.ReadResult, error) {
+	return r.f.PaneRead(ctx, paneID, o)
 }
 
 type actFakeGitHub struct {
@@ -174,6 +187,8 @@ func newActHarnessOn(t *testing.T, open func(testing.TB, string) *store.Store) *
 	h.c = &Context{Version: "test", Layout: layout, preset: cfg, Stdout: &h.out, Stderr: &h.errb}
 	h.d = &actDeps{
 		Cfg: cfg, Layout: layout, Store: st, Herdr: h.hd,
+		// watch reads through the seam: herdr's adapter over the same fake.
+		Terminal: herdrterm.New(actReadOnly{f: h.hd}, herdr.Session{Name: "default", Socket: cfg.Herdr.Socket}),
 		GitHub: func(id string) actGitHub {
 			if id == "zhuravel" {
 				return h.gh
