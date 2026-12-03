@@ -2007,9 +2007,12 @@ type fakeSlots struct {
 	// schema step marks it.
 	schemaChange bool
 	// ensureNote is what EnsureSchema answers (magnum open); ensureErr makes
-	// it fail instead.
+	// it fail instead. onEnsure, when set, runs within it with its ctx
+	// first, and an error it returns is EnsureSchema's (a reload that a
+	// cancel cuts).
 	ensureNote string
 	ensureErr  error
+	onEnsure   func(ctx context.Context) error
 	// reserveErr makes Reserve fail with it, after recording the call: a
 	// free slot another round took first.
 	reserveErr error
@@ -2302,8 +2305,16 @@ func (f *fakeSlots) setSchema(ctx context.Context, id int64, fp, sha string) err
 	})
 }
 
-func (f *fakeSlots) EnsureSchema(_ context.Context, slot store.Slot, _ config.Pool) (string, error) {
+func (f *fakeSlots) EnsureSchema(ctx context.Context, slot store.Slot, _ config.Pool) (string, error) {
 	f.record("ensure_schema:" + slot.Name)
+	f.mu.Lock()
+	hook := f.onEnsure
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return "", err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.ensureErr != nil {

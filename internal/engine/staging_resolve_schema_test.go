@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -46,8 +48,11 @@ func lazyPool(h *harness) {
 // exec -- env <the slot's env> /bin/sh -c`), in a pool whose rounds reload
 // a slot's databases on a schema change. The prompt says the commands run
 // in this order and that a failure of one is a reason to give up, naming
-// the command and its exit status; it still forbids migrating, and its
-// template has no Rails word.
+// the command and its exit status; that each can take several minutes, so
+// the agent runs it with the longest time limit its shell allows, and that
+// one a time limit cut has not finished (run again with a longer limit,
+// never worked around: an agent's shell tool may cut a command after two
+// minutes); it still forbids migrating, and its template has no Rails word.
 func TestTheResolversPromptLoadsTheMergesSchemaWithPrepareElseResetDB(t *testing.T) {
 	storetest.Parallel(t)
 	shell := func(c string) string { return " zsh -lc '" + c + "'" }
@@ -115,6 +120,9 @@ func TestTheResolversPromptLoadsTheMergesSchemaWithPrepareElseResetDB(t *testing
 				t.Errorf("the prompt does not say that the load's commands run in order:\n%s", p)
 			case !strings.Contains(p, "give up") || !strings.Contains(p, "which command failed and its exit status"):
 				t.Errorf("the prompt does not make a failed load command a give-up that names it and its exit status:\n%s", p)
+			case !strings.Contains(p, "can take several minutes") || !strings.Contains(p, "the longest time limit your shell allows") ||
+				!strings.Contains(p, "has not finished") || !strings.Contains(p, "run it again with a longer limit"):
+				t.Errorf("the prompt does not say that a load command takes minutes and that one a time limit cut has not finished:\n%s", p)
 			}
 			tmpl, err := f.h.cfg.ResolvePrompt(StagingResolvePrompt)
 			if err != nil || regexp.MustCompile(`(?i)rails`).MatchString(tmpl.Text) {
@@ -133,7 +141,9 @@ func TestTheResolversPromptLoadsTheMergesSchemaWithPrepareElseResetDB(t *testing
 // them at the schema it recorded before the job, so no review round runs
 // against the staging branch's schema, and a pool that reloads at its
 // release loads the base schema there. A slot.schema_forgotten event says
-// why.
+// why. The record is gone when the agent's prompt is sent, before it can
+// load anything, so a job cut after its agent loaded (its deadline, a
+// cancel, a restart) never ends with the record kept.
 func TestAResolveThatLoadsTheMergesSchemaMakesTheSlotsNextRoundReload(t *testing.T) {
 	storetest.Parallel(t)
 	for _, tc := range []struct {
@@ -141,15 +151,25 @@ func TestAResolveThatLoadsTheMergesSchemaMakesTheSlotsNextRoundReload(t *testing
 		prepare []string // the pool's prepare
 		agent   func(f *resolveFixture)
 		state   string
+		why     string // what the job's Why says ("": anything)
 	}{
-		{"resolved", []string{"bin/rails db:test:prepare"}, func(f *resolveFixture) { f.resolves("a = 2\nb = 1\n") }, staging.ResolveDone},
+		{"resolved", []string{"bin/rails db:test:prepare"}, func(f *resolveFixture) { f.resolves("a = 2\nb = 1\n") }, staging.ResolveDone, ""},
 		{"gave up", []string{"bin/rails db:test:prepare"}, func(f *resolveFixture) {
 			f.agent.onPrompt = func(a *fakeStagingAgent, _ int, _ string) {
 				a.result(f.h.t, resolveResultFile{Outcome: resolveOutcomeGaveUp, Why: "spec/a_spec.rb fails after the merge",
 					Specs: []string{"spec/a_spec.rb"}, SpecsResult: resolveSpecsFailed})
 			}
-		}, staging.ResolveFailed},
-		{"resolved with reset_db's commands", nil, func(f *resolveFixture) { f.resolves("a = 2\nb = 1\n") }, staging.ResolveDone},
+		}, staging.ResolveFailed, "the agent gave up"},
+		{"resolved with reset_db's commands", nil, func(f *resolveFixture) { f.resolves("a = 2\nb = 1\n") }, staging.ResolveDone, ""},
+		{"cut by its deadline after its agent's prompt", []string{"bin/rails db:test:prepare"}, func(f *resolveFixture) {
+			f.resolves("a = 2\nb = 1\n")
+			f.agent.mu.Lock()
+			f.agent.wait = func(context.Context, time.Time) (bool, error) {
+				f.h.advance(resolveRunFor + time.Minute)
+				return false, nil
+			}
+			f.agent.mu.Unlock()
+		}, staging.ResolveFailed, "ran over 45 minutes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newResolveFixture(t, lazyPool, func(h *harness) { h.cfg.Pools[0].Prepare = tc.prepare })
@@ -160,9 +180,17 @@ func TestAResolveThatLoadsTheMergesSchemaMakesTheSlotsNextRoundReload(t *testing
 				t.Fatal(err)
 			}
 			tc.agent(f)
+			agent := f.agent.onPrompt
+			f.agent.onPrompt = func(a *fakeStagingAgent, n int, p string) {
+				if sl, err := h.lookupSlot("review1"); err != nil || sl.SchemaFP != nil || !sl.DirtySchema {
+					t.Errorf("when the agent's prompt is sent the slot records schema %q, dirty_schema %v (%v); want unknown and set before the agent can load",
+						deref(sl.SchemaFP), sl.DirtySchema, err)
+				}
+				agent(a, n, p)
+			}
 			res := f.await(f.start(1))
-			if res.State != tc.state {
-				t.Fatalf("Result = %+v, want %s", res, tc.state)
+			if res.State != tc.state || !strings.Contains(res.Why, tc.why) {
+				t.Fatalf("Result = %+v, want %s: %s", res, tc.state, tc.why)
 			}
 			if strings.Contains(res.Why, "nothing loaded the merge's schema") {
 				t.Errorf("Why %q says nothing loaded the schema, which the agent was offered", res.Why)
@@ -191,12 +219,15 @@ func TestAResolveThatLoadsTheMergesSchemaMakesTheSlotsNextRoundReload(t *testing
 // prepare command (neither its [[pool]] nor a [[repo]] block names one) and
 // no reset_db that its pool's rounds reload a slot's databases with (none,
 // or a pool that reloads at its release only: no schema_paths, or
-// reset_db_on_schema_change off). Its prompt offers no load and forbids
-// migrating and loading a schema, the slot's recorded schema and
-// dirty_schema stay as they were, and a job whose agent gave up with its
-// specs red says, after the agent's why, that nothing loaded the merge's
-// schema and which keys would, so the deploy's why names what to
-// configure.
+// reset_db_on_schema_change off). So does one whose prepare commands would
+// load into a slot that nothing reloads before the PR's next round: a pool
+// that reloads at its release only (a prepare that migrates rather than
+// reloads would leave the staging branch's migrations there), or a per-PR
+// worktree. Its prompt offers no load and forbids migrating and loading a
+// schema, the slot's recorded schema and dirty_schema stay as they were,
+// and a job whose agent gave up with its specs red says, after the agent's
+// why, that nothing loaded the merge's schema and why, so the deploy's why
+// names what to configure.
 func TestAResolveWithoutLoadCommandsLoadsNoSchemaAndSaysWhy(t *testing.T) {
 	storetest.Parallel(t)
 	for _, tc := range []struct {
@@ -208,6 +239,8 @@ func TestAResolveWithoutLoadCommandsLoadsNoSchemaAndSaysWhy(t *testing.T) {
 			"(nothing loaded the merge's schema: talkable/talkable configures neither prepare nor reset_db)"},
 		{"a reset_db that runs at release only", func(p *config.Pool) { p.ResetDB = resetCommands },
 			"(nothing loaded the merge's schema: talkable/talkable configures no prepare, and its pool's reset_db runs at release only)"},
+		{"a prepare in a pool without schema_paths", func(p *config.Pool) { p.Prepare, p.ResetDB = []string{"bin/worktree-setup"}, resetCommands },
+			"(nothing loaded the merge's schema: talkable/talkable configures prepare, but its pool does not reload a slot's databases on a schema change)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newResolveFixture(t, func(h *harness) { tc.pool(&h.cfg.Pools[0]) })
@@ -256,6 +289,37 @@ func TestAResolveWithoutLoadCommandsLoadsNoSchemaAndSaysWhy(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a per-PR worktree", func(t *testing.T) {
+		h := newHarness(t, lazyPool, func(h *harness) { h.cfg.Pools[0].Prepare = []string{"bin/rails db:test:prepare"} })
+		perPR := store.Slot{Name: "talkable-pr-2", Kind: store.SlotKindPerPR}
+		if commands, _ := h.e.resolveLoads("talkable/talkable", perPR); len(commands) > 0 {
+			t.Errorf("a per-PR worktree is offered the load %q", commands)
+		}
+		const want = "slot talkable-pr-2 is a per-PR worktree: no round reloads its databases on a schema change"
+		if why := h.e.noLoadWhy("talkable/talkable", perPR); why != want {
+			t.Errorf("noLoadWhy = %q, want %q", why, want)
+		}
+		if commands, _ := h.e.resolveLoads("talkable/talkable", store.Slot{Name: "review1", Kind: store.SlotKindPool}); len(commands) != 1 {
+			t.Errorf("a slot of the same pool is offered %q, want its prepare", commands)
+		}
+	})
+}
+
+// A give-up whose specs passed gave up for another reason than the schema
+// (the two sides contradict each other): its Why is the agent's alone, with
+// no note that nothing loaded the merge's schema, though the repository
+// configures no load command.
+func TestAGiveUpWhoseSpecsPassedSaysNothingOfTheSchema(t *testing.T) {
+	storetest.Parallel(t)
+	f := newResolveFixture(t)
+	f.reviewed()
+	const why = "the PR sets the limit to 5 and the staging branch to 10, which no reading of their intent reconciles"
+	f.agent.onPrompt = func(a *fakeStagingAgent, _ int, _ string) {
+		a.result(f.h.t, resolveResultFile{Outcome: resolveOutcomeGaveUp, Why: why, Specs: []string{"spec/a_spec.rb"}, SpecsResult: resolveSpecsPassed})
+	}
+	if res := f.await(f.start(1)); res.State != staging.ResolveFailed || res.Why != "the agent gave up: "+why {
+		t.Fatalf("Result = %+v, want failed with the agent's why alone", res)
+	}
 }
 
 // A resolve that offered its agent the load of the merge's schema forgot
@@ -265,9 +329,10 @@ func TestAResolveWithoutLoadCommandsLoadsNoSchemaAndSaysWhy(t *testing.T) {
 // recorded schema is unknown or dirty reloads its databases before the
 // fixer starts, as magnum open's claim does (ensureSchema:
 // Slots.EnsureSchema, in a pool that reloads a slot's databases on a schema
-// change), and the fix.start event says what it did. A slot whose schema is
-// recorded and clean is not reloaded, and a job that claimed its slot loads
-// it once, at the claim.
+// change), and the fix.start event says what it did: a slot whose schema is
+// recorded but dirty, and one whose schema a round's failed reload left
+// unknown, dirty_schema clear. A slot whose schema is recorded and clean is
+// not reloaded, and a job that claimed its slot loads it once, at the claim.
 func TestAFixJobReloadsTheDatabasesThatAResolveLeftUnknown(t *testing.T) {
 	storetest.Parallel(t)
 	const loaded = "loaded the schema of c3c3c3c (the schema its databases carry is unknown)"
@@ -314,36 +379,53 @@ func TestAFixJobReloadsTheDatabasesThatAResolveLeftUnknown(t *testing.T) {
 	})
 	for _, tc := range []struct {
 		name         string
+		fp           string // the slot's recorded schema ("": unknown)
 		dirty, loads bool
+		loaded       bool // EnsureSchema loads (the fix.start event says so), else it finds the checkout's schema
 	}{
-		{"a slot whose schema is recorded and clean", false, false},
-		{"a slot whose schema is recorded but dirty", true, true},
+		{"a slot whose schema is recorded and clean", "base", false, false, false},
+		{"a slot whose schema is recorded but dirty", "base", true, true, false},
+		// A round's reload that failed leaves the schema unknown with
+		// dirty_schema clear.
+		{"a slot whose schema is unknown but not dirty", "", false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, git := fixHarness(t, lazyPool)
 			fixablePR(h, "zhuravel", map[string]int{"P2": 1})
-			if err := h.sl.setSchema(h.ctx, h.slot("review1").ID, "base", fixHead); err != nil {
+			if err := h.sl.setSchema(h.ctx, h.slot("review1").ID, tc.fp, fixHead); err != nil {
 				t.Fatal(err)
 			}
 			if err := h.st.UpdateSlotFields(h.ctx, h.slot("review1").ID, func(u *store.SlotUpdate) { u.Set("dirty_schema", tc.dirty) }); err != nil {
 				t.Fatal(err)
 			}
-			// EnsureSchema finds the databases at the checkout's schema: it
-			// loads nothing, and the fix.start event says nothing of it.
+			// EnsureSchema loads the checkout's schema, or finds the databases
+			// at it: then it loads nothing, and the fix.start event says
+			// nothing of it.
 			h.sl.mu.Lock()
 			h.sl.ensureNote = "schema unchanged since a1a1a1a: no reset"
+			if tc.loaded {
+				h.sl.ensureNote = loaded
+			}
 			h.sl.mu.Unlock()
-			fixer(h, git, "", func(run store.Run) string { return fixReport(run.ID, "nothing", fixReplied, "none") })
+			var reloadedFirst atomic.Bool
+			fixer(h, git, "", func(run store.Run) string {
+				reloadedFirst.Store(slices.Contains(h.sl.all(), "ensure_schema:review1"))
+				return fixReport(run.ID, "nothing", fixReplied, "none")
+			})
 			id := h.fix(FixPayload{})
 			h.handle()
 			h.wantDone(id)
 			if n := h.ag.count("submit:claude-fix:"); n != 1 {
 				t.Fatalf("fixer prompts = %d, want 1: %v", n, h.ag.all())
 			}
-			if calls := h.sl.all(); slices.Contains(calls, "ensure_schema:review1") != tc.loads {
-				t.Errorf("reloaded = %v, want %v: %v", !tc.loads, tc.loads, calls)
+			if reloadedFirst.Load() != tc.loads {
+				t.Errorf("reloaded before the fixer started = %v, want %v: %v", !tc.loads, tc.loads, h.sl.all())
 			}
-			if ev, ok := h.fixEvent("fix.start"); !ok || strings.Contains(ev.Message, "schema") {
+			ev, ok := h.fixEvent("fix.start")
+			switch {
+			case tc.loaded && (!ok || !strings.HasSuffix(ev.Message, "; "+loaded)):
+				t.Errorf("fix.start = %q, %v; want it to end with %q", ev.Message, ok, loaded)
+			case !tc.loaded && (!ok || strings.Contains(ev.Message, "schema")):
 				t.Errorf("fix.start = %q, %v; want it to say nothing of the schema", ev.Message, ok)
 			}
 		})
@@ -367,4 +449,61 @@ func TestAFixJobReloadsTheDatabasesThatAResolveLeftUnknown(t *testing.T) {
 			t.Errorf("the slot's databases were loaded %d times, want once, at the claim", len(ensures))
 		}
 	})
+}
+
+// `magnum abort` cancels a fix job's context, and so does the daemon's
+// stop. A reload of the slot's databases before the fixer (fixSchema) that
+// the cancel cuts is no load that failed, which the fixer would start
+// after: fixSchema returns the cancel, the fix.schema step ends
+// interrupted, no slot.schema_reset_failed warning is written, and the
+// fixer does not start.
+func TestAFixJobWhoseReloadIsCancelledStartsNoFixer(t *testing.T) {
+	storetest.Parallel(t)
+	h, git := fixHarness(t, lazyPool)
+	pr := fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+	if err := h.sl.setSchema(h.ctx, h.slot("review1").ID, "", fixHead); err != nil { // unknown: fixSchema reloads
+		t.Fatal(err)
+	}
+	h.sl.mu.Lock()
+	h.sl.onEnsure = func(ctx context.Context) error {
+		h.e.mu.Lock()
+		rh := h.e.rounds[pr.ID]
+		h.e.mu.Unlock()
+		if rh == nil {
+			return errors.New("no reservation holds the PR")
+		}
+		rh.cancel() // what an abort and the daemon's stop do to the job's context
+		<-ctx.Done()
+		return fmt.Errorf("reset_db: %w", ctx.Err())
+	}
+	h.sl.mu.Unlock()
+	fixer(h, git, "", func(run store.Run) string { return fixReport(run.ID, "nothing", fixReplied, "none") })
+	id := h.fix(FixPayload{})
+	h.handle()
+	h.wantDone(id)
+	if n := h.ag.count("submit:claude-fix:"); n != 0 {
+		t.Errorf("fixer prompts = %d after its reload was cancelled, want none: %v", n, h.ag.all())
+	}
+	rows, err := h.st.DB().QueryContext(h.ctx, "SELECT phase, message FROM events WHERE kind = ? AND step = 'fix.schema' ORDER BY id", store.KindStep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var steps []string
+	for rows.Next() {
+		var phase, msg string
+		if err := rows.Scan(&phase, &msg); err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, phase+": "+msg)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"begin: begin fix.schema", "fail: fix.schema interrupted: reset_db: context canceled"}; !slices.Equal(steps, want) {
+		t.Errorf("fix.schema's rows = %q, want %q: the cancel is fixSchema's error", steps, want)
+	}
+	if evs := h.events("slot.schema_reset_failed"); len(evs) != 0 {
+		t.Errorf("slot.schema_reset_failed = %+v: a cancelled reload is no failed one", evs)
+	}
 }

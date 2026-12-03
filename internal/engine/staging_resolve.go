@@ -153,8 +153,10 @@ type resolveJob struct {
 	// SchemaLoad: the agent is offered the repository's load commands (its
 	// prepare commands, else its pool's reset_db: resolveLoads) to load the
 	// merge's schema into the slot's databases, so the slot's recorded
-	// schema was forgotten before it started (forgetSchema).
-	SchemaLoad bool `json:"schema_load,omitempty"`
+	// schema was forgotten before it started (forgetSchema). NoLoad, when it
+	// is not, is why (noLoadWhy), which a give-up on red specs says.
+	SchemaLoad bool   `json:"schema_load,omitempty"`
+	NoLoad     string `json:"no_load,omitempty"`
 	// Cancel: the deploy cancelled it while it ran; the worker ends it.
 	Cancel bool `json:"cancel,omitempty"`
 	// Started is the Start, Began when it took its slot (resolveRunFor

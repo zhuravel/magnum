@@ -38213,6 +38213,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     its "loaded" filter dropped. fixSchema leaves the check of the pool and of the slot's kind to EnsureSchema: a copy
     of it there survived its removal. One mutant survives: ensureSchema returning no error for a load that a
     cancelled ctx cut, a branch claimForAt had before and no row covers. No migration, no new key, no new dependency.
+  - Fix round 2, the GO review's P3s (2026-12-03): the `prepare` branch is offered only where the `reset_db` fallback
+    is, in a pool slot whose pool reloads on a schema change (slots.LazySchema). In a pool that reloads at its
+    release only, or a per-PR worktree, nothing reloads the slot before the PR's next round, and a `prepare` that
+    migrates rather than reloads cannot undo the staging branch's migrations: "no review round or fixer runs against
+    the staging branch's schema" held only in such a pool. Elsewhere no load is offered, the old ban stays, and the
+    job notes why (resolveJob.NoLoad from noLoadWhy, read at the give-up: `<repo> configures prepare, but its pool
+    does not reload a slot's databases on a schema change`, `slot <name> is a per-PR worktree: …`). The prompt says
+    each load command can take minutes: the longest time limit the agent's shell allows, and a command a time limit
+    cut has not finished (run again with a longer limit, never worked around), since an agent's shell tool may cut a
+    command after two minutes. A fix job whose merge of the parent ran EnsureSchema (fixJob.ensured, as its claim
+    sets it) does not run it again in `fix.schema`, which waited twice for a load that failed. `[pool.env]`'s comment
+    says the resolver's prompt spells its values out. Rows pin what the review found unpinned: the forget before the
+    agent's prompt, and a job cut by its deadline; an unknown schema that is not dirty; an open that loaded nothing;
+    a give-up whose specs passed; a reload a cancel cuts. Mutants, each killed alone: the LazySchema check removed;
+    the slot's kind not checked; the new note dropped; NoLoad not set; the review's A, F, R2, I and G; the time-limit
+    words dropped (the engine row and the goldens); the parent merge's load not marked. No migration, no new key, no
+    new dependency.
 
 - **The review daemon deploys your own settled PRs to their stagings by itself, never a new migration** (2026-12-02,
   the operator's decisions of 2026-11-26 and 2026-12-02; amends "on your confirmed word, and only then" of the

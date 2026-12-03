@@ -21,8 +21,9 @@ package engine
 // prompt (prompts/staging-resolve.md) names the conflicted paths, the
 // db-lock line its specs run through, the lines that load the merge's schema
 // into the slot's databases before them (the repository's prepare commands,
-// else its pool's reset_db: resolveLoads; none configured, it loads nothing
-// and gives up on specs the slot's schema fails, as before), the result
+// else its pool's reset_db, in a pool slot whose pool reloads on a schema
+// change: resolveLoads; none, it loads nothing and gives up on specs the
+// slot's schema fails, as before), the result
 // file and, on a second try, why the first one failed; it carries shas and
 // paths, never PR text.
 // The result file is data, read strictly (readResolveResult): whether the
@@ -185,9 +186,9 @@ type resolveData struct {
 	Conflicts     []string // the conflicted paths
 	DBLockCommand string   // the line every command that touches the databases runs through
 	// SchemaLoad are the lines that load the merge's schema into the
-	// checkout's databases, in order (resolveLoadLines); none when the
-	// repository configures no load command (resolveLoads), and the agent
-	// loads none.
+	// checkout's databases, in order (resolveLoadLines); none when
+	// resolveLoads offers no load command for the slot, and the agent loads
+	// none.
 	SchemaLoad []string
 	ResultFile string // where the agent writes its result
 	Try        int    // 1 or 2
@@ -211,34 +212,47 @@ func (e *Engine) resolvePrompt(job resolveJob, slot store.Slot, result, lastWhy 
 		Checkout: slot.Path, Conflicts: job.Conflicts, DBLockCommand: lock, SchemaLoad: loads, ResultFile: result, Try: job.Try, LastWhy: lastWhy})
 }
 
-// resolveLoads are the commands that load the merge's schema into a job's
-// slot. First the repository's readiness prepare commands
-// (config.ReadinessFor: its [[repo]] block's, else its [[pool]]'s), which
-// every round runs in its slot before the reviewers so that its checks
-// work; the slot's next round runs them again from its own checkout. Else,
-// for a repository with none, its pool's reset_db, all of it (reset: true),
-// when its rounds reload a slot's databases on a schema change
-// (slots.LazySchema): it loads and seeds the development database too,
-// which is safe since the job forgets the slot's schema first
-// (forgetSchema), so the slot's next round, a fix job (fixSchema) and the
-// next claim of the slot once it is free reload them from their own
-// checkout. A pool that
-// reloads at its release only would leave the PR's next rounds on the
-// staging branch's schema: none, and the agent loads nothing (noLoadWhy).
-func (e *Engine) resolveLoads(repo string) (commands []string, reset bool) {
+// resolveLoads are the commands that load the merge's schema into slot, a
+// job's slot of repo, offered only in a pool slot whose pool's rounds
+// reload a slot's databases on a schema change (slots.LazySchema): the job
+// forgets the slot's schema first (forgetSchema), so the slot's next round,
+// a fix job (fixSchema) and the next claim of the slot once it is free
+// reload them from their own checkout with the pool's reset_db, whatever
+// the commands left there. First the repository's readiness prepare
+// commands (config.ReadinessFor: its [[repo]] block's, else its
+// [[pool]]'s), which every round runs in its slot before the reviewers so
+// that its checks work. Else, for a repository with none, its pool's
+// reset_db, all of it (reset: true): it loads and seeds the development
+// database too, which is safe for the same reason. A pool that reloads at
+// its release only, or a per-PR worktree, would leave the PR's next rounds
+// on the staging branch's schema (a prepare that migrates rather than
+// reloads keeps the staging branch's migrations there): none, and the
+// agent loads nothing (noLoadWhy).
+func (e *Engine) resolveLoads(repo string, slot store.Slot) (commands []string, reset bool) {
+	pool := e.cfg.PoolFor(repo)
+	if slot.Kind != store.SlotKindPool || pool == nil || !slots.LazySchema(*pool) {
+		return nil, false
+	}
 	if prepare := e.cfg.ReadinessFor(repo).Prepare; len(prepare) > 0 {
 		return prepare, false
 	}
-	if pool := e.cfg.PoolFor(repo); pool != nil && slots.LazySchema(*pool) {
-		return pool.ResetDB, true
-	}
-	return nil, false
+	return pool.ResetDB, true
 }
 
-// noLoadWhy says why resolveLoads gives repo no command, for the Why of a
-// job whose agent gave up on red specs: the keys that would give it one.
-func (e *Engine) noLoadWhy(repo string) string {
-	if pool := e.cfg.PoolFor(repo); pool != nil && len(pool.ResetDB) > 0 {
+// noLoadWhy says why resolveLoads gives a job in slot, a slot of repo, no
+// command, for the Why of a job whose agent gave up on red specs: the slot
+// that no round reloads, else the keys that would give it one.
+func (e *Engine) noLoadWhy(repo string, slot store.Slot) string {
+	pool := e.cfg.PoolFor(repo)
+	prepare := len(e.cfg.ReadinessFor(repo).Prepare) > 0
+	switch {
+	case slot.Kind == store.SlotKindPerPR:
+		return "slot " + slot.Name + " is a per-PR worktree: no round reloads its databases on a schema change"
+	case slot.Kind != store.SlotKindPool:
+		return "slot " + slot.Name + " is no pool slot: no round reloads its databases on a schema change"
+	case prepare:
+		return repo + " configures prepare, but its pool does not reload a slot's databases on a schema change"
+	case pool != nil && len(pool.ResetDB) > 0:
 		return repo + " configures no prepare, and its pool's reset_db runs at release only"
 	}
 	return repo + " configures neither prepare nor reset_db"
@@ -257,7 +271,7 @@ const resolveMise = "mise"
 // -- env <the slot's env> /bin/sh -c <command>`): in a login shell mise's
 // shims would apply the checkout's local mise file's [env] over the slot's.
 func (e *Engine) resolveLoadLines(lock, repo string, slot store.Slot) []string {
-	commands, reset := e.resolveLoads(repo)
+	commands, reset := e.resolveLoads(repo, slot)
 	pool := e.cfg.PoolFor(repo)
 	out := make([]string, 0, len(commands))
 	for _, c := range commands {

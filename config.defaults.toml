@@ -1538,14 +1538,18 @@ stages = [
 # ready = ["bin/rails runner 'ActiveRecord::Base.connection'"]  # round (`zsh -lc`, the slot's env), then
 # ready_timeout = "5m"                    # the probes (exit 0 = ready), all within ready_timeout, then a
 #                                         # check that the shell runs the pinned Ruby; failures go to the
-#                                         # judge, they never stop the round. The staging resolver's agent
-#                                         # runs the prepare commands too, in the merge it resolves, to load
-#                                         # the merge's schema into the slot's databases before its specs
-#                                         # (unset: reset_db, all of it, when reset_db_on_schema_change
-#                                         # reloads the slots; else it loads nothing), so keep them to the
-#                                         # checkout's own databases and never migrate
+#                                         # judge, they never stop the round. In a slot of a pool that
+#                                         # reloads on a schema change (schema_paths, reset_db,
+#                                         # reset_db_on_schema_change on), the staging resolver's agent runs
+#                                         # the prepare commands too (unset: reset_db, all of it), in the
+#                                         # merge it resolves, to load the merge's schema into the slot's
+#                                         # databases before its specs, and the slot's next round reloads
+#                                         # them; elsewhere it loads nothing. Keep them to the checkout's own
+#                                         # databases: the next round reloads only those
 #
-#   [pool.env]
+#   [pool.env]                            # the slots' env: their panes and commands get it, and the staging
+#                                         # resolver's prompt spells its values out (its reset_db lines), so
+#                                         # the agent's model reads them: never put a secret here
 #   WT_BRANCH = "{slot}"                  # the name your app derives its databases from
 
 # Per-PR worktrees (repos without a [[pool]]) run as workspace "magnum-pr-<N>": WT_BRANCH is exported to
