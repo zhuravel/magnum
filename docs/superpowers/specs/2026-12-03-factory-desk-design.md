@@ -499,7 +499,7 @@ Each slice lands alone through a builder, a fresh reviewer's GO and the gate, an
    - since from events
    - the why panel
    - left alone without "you:"
-   - the core of `internal/waits` (the classes, the words table and `waits.Decide`), so the why panel is not built twice
+   - the core of `internal/waits` (the classes, the words table, the staging reasons and the merge judge), so the why panel is not built twice. Slice 3 moves the rest of the precedence into `waits.Decide`.
 
    The proof is:
    - every behind cell says why
