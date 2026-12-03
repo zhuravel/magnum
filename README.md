@@ -863,13 +863,19 @@ three commits the mirror lacks by its id. Then:
 - the merge conflicts, and the author's resolution keeps the PR's own change line for line: the PR's diff
   against its base before the push (`<base>...<reviewed>`) and after it (`<base>...<head>`, both read for the
   push's measure already) has the same added and removed lines in every file, in any order (a renamed file
-  as the same pair of paths; hunk positions and the context lines around them do not count). The push is
-  then a base merge as a clean one is: the kind `base`, the review and its verdict stand for the head, an
-  App's approval of the reviewed commit stands on it at once (never kept for a delta check), and no round
-  runs; `pr.base_merge` says "… conflicts in app/models/rate.rb, and the resolution keeps the PR's own
-  change line for line: the review stands" (rule `own_patch`);
+  as the same pair of paths; hunk positions and the context lines around them do not count); the head
+  differs from git's merge only in the conflicted files (a PR line moved in another file, which the PR's
+  own diff cannot see, is a change beyond them); and nothing that steers the review agents is in play,
+  checked as for a clean merge's change (a resolved `AGENTS.md` or `.claude/` file, an instruction file the
+  merge brings, a link to one). The push is then a base merge as a clean one is: the kind `base`, the
+  review and its verdict stand for the head, an App's approval of the reviewed commit stands on it at once
+  (never kept for a delta check), and no round runs; `pr.base_merge` says "… conflicts in
+  app/models/rate.rb, and the resolution keeps the PR's own change line for line: the review stands" (rule
+  `own_patch`). With something that steers the agents in play it says "… re-reviewed for what steers the
+  review agents: AGENTS.md" instead, and the push is a delta of the resolution;
 - the merge conflicts otherwise (the resolution adds a line the reviewed patch did not have, drops one the PR
-  added, or takes back a line of the base's the PR never touched; or GitHub sent part of the PR's diff
+  added, or takes back a line of the base's the PR never touched; the head differs from git's merge in a
+  file outside the conflicts, or git cannot read it against the merge; or GitHub sent part of the PR's diff
   only, a patch too large to send): the author's resolution is code no review has seen, never `base` and
   never trivial, a delta of the head against git's merge with its conflict markers, at least one line per
   conflicted file; when git cannot read the head after it named the conflicts (its tree, or its patch

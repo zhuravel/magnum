@@ -22,16 +22,23 @@ package engine
 //     line for line: the review stands as for the head's tree, the class
 //     base (the operator's ruling of 2026-12-03, DECISIONS "A base merge
 //     whose conflict resolution keeps the PR's own change keeps its
-//     review"). The PR's own diff before the push (base...reviewed) and
-//     after it (base...head), which the push's measure has read already
-//     (ownDiffDelta), compared in full, has the same added and removed
-//     lines in every file as multisets, a rename as its pair of paths
-//     (ownDiff.samePatch); only hunk positions and context differ. On the
-//     live case the author kept the PR's rewritten comment and master's
-//     rewrite of the code under it, and the rule before this one made it a
-//     delta check of 4 lines, the automatic approval 45 minutes late;
+//     review"). Three conditions, all needed: the PR's own diff before the
+//     push (base...reviewed) and after it (base...head), which the push's
+//     measure has read already (ownDiffDelta), compared in full, has the
+//     same added and removed lines in every file as multisets, a rename as
+//     its pair of paths (ownDiff.samePatch), only hunk positions and context
+//     differing; the head differs from git's merge only in the conflicted
+//     paths (gitMerge.resolvedOnly: a PR line moved in another file, which
+//     the own diff cannot see, is a change beyond them); and nothing that
+//     steers the review agents is in play, checked as for a clean merge's
+//     change (ownPatchSteering: a resolved AGENTS.md or .claude/ file is
+//     re-reviewed for it). On the live case the author kept the PR's
+//     rewritten comment and master's rewrite of the code under it, and the
+//     rule before this one made it a delta check of 4 lines, the automatic
+//     approval 45 minutes late;
 //   - any other conflicts (a line added, dropped or reverted beyond the
-//     reviewed patch, or an own diff GitHub sent only in part): the
+//     reviewed patch, a change outside the conflicted paths or one git
+//     could not read, or an own diff GitHub sent only in part): the
 //     author's resolution is code no review has seen, a delta of the head
 //     against the merge with git's markers, never 0 lines and never trivial
 //     (of unknown size when git could not read the head against the merge);
@@ -90,6 +97,24 @@ type gitMerge struct {
 
 // same reports whether git's plain merge is the head's tree.
 func (g gitMerge) same() bool { return g.answered && g.ans.Same() }
+
+// resolvedOnly reports whether the head differs from git's merge only in
+// the paths git named conflicted: every file of the change beyond the
+// merge (its markers included) is one of them, read in full (no FilesErr).
+// A file outside them is a change of the push's own beyond the resolution
+// (a PR line moved elsewhere, say), which no comparison of the PR's own
+// diff sees.
+func (g gitMerge) resolvedOnly() bool {
+	if g.ans.FilesErr != "" {
+		return false
+	}
+	for _, f := range g.ans.Files {
+		if !slices.Contains(g.ans.Conflicts, f.Path) {
+			return false
+		}
+	}
+	return true
+}
 
 // size is the push's own change beyond git's merge for the re-review
 // threshold, measured as a plain push is (MeasureDelta of the head against
@@ -381,8 +406,8 @@ func gitWaitGate(why string) gate {
 // (own_patch when it conflicts and the resolution keeps the PR's own change
 // line for line: dc.ownPatch), or the PR's own diff and why git could not
 // answer (yet). steering names what steers the review agents in a clean
-// merge's change, which the event names in place of the change's code
-// lines.
+// merge's change or a kept own patch's resolution, which the event names
+// in place of the change's code lines.
 func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR, from, to string, g gitMerge, dc deltaCheck, steering string) {
 	verb := "merges " + dc.base
 	if dc.rebased {
@@ -406,7 +431,12 @@ func (e *Engine) tellBaseMerge(ctx context.Context, repo store.Repo, pr store.PR
 	case dc.ownPatch:
 		data["rule"], data["conflicts"] = "own_patch", len(g.ans.Conflicts)
 		verdict := "the review stands"
-		if !dc.trivial {
+		switch {
+		case dc.trivial:
+		case steering != "":
+			data["steering"] = oneLine(steering, triageWhyRunes)
+			verdict = fmt.Sprintf("re-reviewed for what steers the review agents: %s (%s)", oneLine(steering, triageWhyRunes), deltaWords(dc))
+		default:
 			verdict = "the watch re-reviews base merges all the same (skip_trivial_deltas leaves out base)"
 		}
 		msg = fmt.Sprintf("the push to %s %s; %s conflicts in %s, and the resolution keeps the PR's own change line for line: %s",

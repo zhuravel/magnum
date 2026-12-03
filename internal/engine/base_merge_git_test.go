@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -682,14 +683,19 @@ var liveComment = func() (c struct{ base, pr, master, resolved, added, dropped, 
 // path: b0 with lib/master.rb, the file at base on b1, the PR's h1 (pr:
 // the reviewed commit) and master's b2 (master) on it, master's b3 with a
 // code line of lib/master.rb beside (so the push is not trivial by its own
-// files), and the PR's merge of master, resolved as resolved: the head. It
-// returns h1, b3 and the head.
-func conflictPush(t *testing.T, w *gitWorld, path, base, pr, master, resolved string) (h1, b3, head string) {
+// files; beside, when given, are more files b3 writes), and the PR's merge
+// of master, resolved as resolved: the head. It returns h1, b3 and the
+// head.
+func conflictPush(t *testing.T, w *gitWorld, path, base, pr, master, resolved string, beside ...map[string]string) (h1, b3, head string) {
 	t.Helper()
 	w.commit("b0", map[string]string{"lib/master.rb": "a = 1\n"})
 	_, h1, _ = w.pr(path, base, pr, master)
 	w.git("checkout", "-q", "master")
-	b3 = w.commit("b3", map[string]string{"lib/master.rb": "a = 2\n"})
+	files := map[string]string{"lib/master.rb": "a = 2\n"}
+	for _, m := range beside {
+		maps.Copy(files, m)
+	}
+	b3 = w.commit("b3", files)
 	w.git("checkout", "-q", "pr")
 	if w.mergeMaster() {
 		t.Fatal("the merge is clean")
@@ -857,6 +863,148 @@ func TestAResolutionThatChangesThePRsOwnPatchGetsADeltaCheck(t *testing.T) {
 			if ins := h.rd.all(); len(ins) != 2 || ins[1].DeltaCheck == nil {
 				t.Fatalf("%d rounds, the last's delta check %+v, want a delta check", len(ins), ins[len(ins)-1].DeltaCheck)
 			}
+		})
+	}
+}
+
+// listMove is a second file of the PR beside the live shape's conflict:
+// the PR adds a log line to one method (pr), and the author's push puts
+// that line in the other method (moved). The PR's own patch keeps its
+// lines; only git's clean merge of the file, which keeps the line where
+// the review saw it, tells the move.
+var listMove = struct{ base, pr, moved string }{
+	base:  "class List\n  def a\n    1\n  end\n\n  def b\n    2\n  end\nend\n",
+	pr:    "class List\n  def a\n    log\n    1\n  end\n\n  def b\n    2\n  end\nend\n",
+	moved: "class List\n  def a\n    1\n  end\n\n  def b\n    log\n    2\n  end\nend\n",
+}
+
+// movedBeside builds the live shape's conflict in app/models/rate.rb with
+// listMove beside it: the PR's h1 changes both files, master rewrites
+// rate.rb's method (and a line of lib/master.rb), and the author's merge
+// resolves rate.rb keeping the PR's own change and moves the PR's line in
+// list.rb, in the merge itself or (later) in a commit after it. It returns
+// h1 and the head.
+func movedBeside(t *testing.T, w *gitWorld, later bool) (h1, head string) {
+	t.Helper()
+	const rate, list = "app/models/rate.rb", "app/models/list.rb"
+	w.commit("b1", map[string]string{rate: liveComment.base, list: listMove.base, "lib/master.rb": "a = 1\n"})
+	w.git("checkout", "-qb", "pr")
+	h1 = w.commit("h1", map[string]string{rate: liveComment.pr, list: listMove.pr})
+	w.git("checkout", "-q", "master")
+	w.commit("b2", map[string]string{rate: liveComment.master, "lib/master.rb": "a = 2\n"})
+	w.git("checkout", "-q", "pr")
+	if w.mergeMaster() {
+		t.Fatal("the merge is clean")
+	}
+	if later {
+		w.commit("merge master", map[string]string{rate: liveComment.resolved})
+		return h1, w.commit("move", map[string]string{list: listMove.moved})
+	}
+	return h1, w.commit("merge master", map[string]string{rate: liveComment.resolved, list: listMove.moved})
+}
+
+// A resolution that keeps the PR's own patch keeps the review only when
+// the head differs from git's merge in the conflicted paths alone (the
+// operator's ruling of 2026-12-03 on the first build's concern): the live
+// shape's conflict with a second file whose PR line the push moved to the
+// other method, in the merge itself or in a commit after it (the PR's own
+// patch the same, so only git's merge tells), and the keep-both conflict
+// whose head git cannot read against its merge (no file of the change
+// known), are each a delta of the head against git's merge, never base.
+func TestASameOwnPatchWithAChangeBeyondTheConflictsIsADelta(t *testing.T) {
+	storetest.Parallel(t)
+	moved := "conflicts in app/models/rate.rb: the resolution is code no review has seen"
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T, w *gitWorld) (h1, h2 string)
+		words string
+		check bool // its delta check runs after the quiet period
+	}{
+		{"a PR line moved in the merge", func(t *testing.T, w *gitWorld) (string, string) { return movedBeside(t, w, false) }, moved, true},
+		{"a PR line moved after the merge", func(t *testing.T, w *gitWorld) (string, string) { return movedBeside(t, w, true) }, moved, true},
+		{"a head git cannot read against its merge", func(_ *testing.T, w *gitWorld) (string, string) {
+			h1, _, h2 := keepBoth(w, false)
+			w.gate.fail("-p")
+			return h1, h2
+		}, "conflicts in app/models/list.rb: the resolution is code no review has seen (its size unknown", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			h1, h2 := tc.build(t, w)
+			if own, ok := compareOwnDiffs(w.ghFiles("master", h1), w.ghFiles("master", h2)); !ok || !own.samePatch {
+				t.Fatalf("own diff comparison %+v, want the PR's own patch the same", own)
+			}
+			h := newHarness(t, func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} })
+			h.reviewedPR(2, h1)
+			w.push(h, h1, h2, true)
+			pollPR(h, time.Minute, 2, h2)
+			wantDelta(t, h, h.pr(2), h1, h2)
+			wantRule(t, h, "git", tc.words)
+			if !tc.check {
+				return
+			}
+			pollPR(h, 45*time.Minute, 2, h2) // past the quiet period and the re-review interval: the delta check runs
+			if ins := h.rd.all(); len(ins) != 2 || ins[1].DeltaCheck == nil {
+				t.Fatalf("%d rounds, the last's delta check %+v, want a delta check", len(ins), ins[len(ins)-1].DeltaCheck)
+			}
+		})
+	}
+}
+
+// agentsConflict is a conflict in an instruction file: the PR's rule and
+// master's inserted at the same place, both kept (the PR's own patch the
+// same).
+var agentsConflict = struct{ base, pr, master, resolved string }{
+	base:     "# Agents\n",
+	pr:       "# Agents\n\nRun the specs.\n",
+	master:   "# Agents\n\nKeep it short.\n",
+	resolved: "# Agents\n\nRun the specs.\n\nKeep it short.\n",
+}
+
+// A resolution that keeps the PR's own patch is re-reviewed for what
+// steers the review agents, checked as for a clean merge's change beyond
+// git's merge (the operator's ruling of 2026-12-03 on the first build's
+// concern): a conflict in AGENTS.md, one in a .claude/ file, one in an
+// AGENTS.md that GitHub's listing of the push left out (the resolution's
+// own files tell), and the live shape's conflict with an AGENTS.md the
+// merge brings beside it (the push's range tells, as gitSteering reads
+// it). Each waits for its re-review, never base, and the event names what
+// steers the agents.
+func TestASameOwnPatchThatTouchesTheAgentsInstructionsIsReReviewed(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name, path, label          string
+		base, pr, master, resolved string
+		beside                     map[string]string // more files master's commit beside writes
+		unlisted                   bool              // GitHub's listing of the push leaves path out
+	}{
+		{"a conflict in AGENTS.md", "AGENTS.md", "AGENTS.md",
+			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, false},
+		{"a conflict in a .claude file", ".claude/commands/review.md", ".claude/commands/review.md",
+			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, false},
+		{"a conflict in an AGENTS.md GitHub's listing left out", "AGENTS.md", "AGENTS.md",
+			agentsConflict.base, agentsConflict.pr, agentsConflict.master, agentsConflict.resolved, nil, true},
+		{"an AGENTS.md the merge brings beside the live shape", "app/models/rate.rb", "AGENTS.md",
+			liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved, map[string]string{"AGENTS.md": "# Agents\n\nRun every spec.\n"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			var beside []map[string]string
+			if tc.beside != nil {
+				beside = append(beside, tc.beside)
+			}
+			h1, _, h2 := conflictPush(t, w, tc.path, tc.base, tc.pr, tc.master, tc.resolved, beside...)
+			h := newHarness(t, func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} })
+			h.reviewedPR(2, h1)
+			w.push(h, h1, h2, true)
+			if tc.unlisted {
+				h.gh.mu.Lock()
+				h.gh.files[h1+"..."+h2] = slices.DeleteFunc(slices.Clone(h.gh.files[h1+"..."+h2]), func(f github.FileDelta) bool { return f.Path == tc.path })
+				h.gh.mu.Unlock()
+			}
+			pollPR(h, time.Minute, 2, h2)
+			wantDelta(t, h, h.pr(2), h1, h2)
+			wantRule(t, h, "own_patch", "keeps the PR's own change line for line: re-reviewed for what steers the review agents: "+tc.label)
 		})
 	}
 }

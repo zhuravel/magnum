@@ -21723,40 +21723,66 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a full pass after the push quiet period, and the automatic approval came 45 minutes later or not at all. The
     ruling: a push that only merges the base branch keeps the automatic approval at once, also when git needed a
     hand-resolved conflict, as long as the PR's own change did not change.
-  - The rule now, for git's answer with conflicts: magnum compares the PR's own diff before (`<base>...<reviewed>`)
-    and after (`<base>...<head>`) the push, which the push's measure read already (`ownDiffDelta`, `compareOwnDiffs`;
-    no new GitHub call and no new git run). Compared in full, with every file's added and removed lines the same as
-    multisets (`ownDiff.samePatch`, `sameLines`: the same status and previous path, so a rename is its pair of
-    paths; a patch on both sides; a "\ No newline at end of file" marker kept on the line it follows; context lines
-    and hunk positions do not count), the push is a base merge as a clean one is: the kind `base` when the watch
-    skips it, the review and its verdict stand for the head, an App's approval stands on it at once (no quiet
-    period, no delta check, no round), and the board, the card ("base-merge push skipped") and `magnum status` read
-    as after a clean merge. `pr.base_merge` says "the push to H merges master; git's merge of the reviewed R and
-    master's M conflicts in <file>, and the resolution keeps the PR's own change line for line: the review stands",
-    its data `rule: "own_patch"` and the conflicts' count; a watch whose `skip_trivial_deltas` leaves out `base`
-    re-reviews the push, as a clean one, and the event says so.
+  - The rule now, for git's answer with conflicts, three conditions, all needed:
+    - the PR's own patch is the same: magnum compares the PR's own diff before (`<base>...<reviewed>`) and after
+      (`<base>...<head>`) the push, which the push's measure read already (`ownDiffDelta`, `compareOwnDiffs`; no new
+      GitHub call and no new git run); compared in full, every file's added and removed lines are the same as
+      multisets (`ownDiff.samePatch`, `sameLines`: the same status and previous path, so a rename is its pair of
+      paths; a patch on both sides; a "\ No newline at end of file" marker kept on the line it follows; context
+      lines and hunk positions do not count);
+    - the push changes nothing beyond the resolution: every file of the head against git's merge (its markers
+      included) is one git named conflicted, and git read them all (`gitMerge.resolvedOnly`; no `FilesErr`). A PR
+      line moved in another file, in the merge or in a commit after it, keeps the same own patch, which cannot see
+      where the line sits; git's merge, which keeps it where the review saw it, does;
+    - nothing that steers the review agents is in play, checked as for a clean merge whose change beyond git's
+      merge would be trivial (`ownPatchSteering`): a file of the resolution that steers them (an `AGENTS.md`, a
+      `.claude/` path, as `agentConfigPath` names it; one GitHub's listing of the push left out too), then
+      `gitSteering` (a file of the push's range that steers them, such as an instruction file the merge brings,
+      the reviewed commit's or the head's links to one, a reading that fails). With one in play the push is a
+      delta of the resolution (git's size), and `pr.base_merge` says "… keeps the PR's own change line for line:
+      re-reviewed for what steers the review agents: AGENTS.md (1 code line)", its data naming `steering`.
+
+    All three hold: the push is a base merge as a clean one is: the kind `base` when the watch skips it, the review
+    and its verdict stand for the head, an App's approval stands on it at once (no quiet period, no delta check, no
+    round), and the board, the card ("base-merge push skipped") and `magnum status` read as after a clean merge.
+    `pr.base_merge` says "the push to H merges master; git's merge of the reviewed R and master's M conflicts in
+    <file>, and the resolution keeps the PR's own change line for line: the review stands", its data
+    `rule: "own_patch"` and the conflicts' count; a watch whose `skip_trivial_deltas` leaves out `base` re-reviews
+    the push, as a clean one, and the event says so.
   - Any other conflict keeps the rule before (a delta of the head against git's merge, at least one line per
     conflicted path, whose delta check runs after the quiet period): a resolution that adds a line the reviewed
     patch did not have, drops a line the PR added, or takes back a line of master's the PR never touched (the own
-    patch gains a removed line only), and an own diff that cannot be compared in full (a patch GitHub does not send;
+    patch gains a removed line only); a head that differs from git's merge in a file outside the conflicts, or that
+    git cannot read against the merge; and an own diff that cannot be compared in full (a patch GitHub does not send;
     a read that fails leaves git without the head's base commit as before, so the PR's own diff rule measures the
     push since the review). While git's check runs, the push stays pending as before; once git answers with
     conflicts, the next poll or the dispatch settles it by this rule.
-  - What it does not see, by the ruling: where the PR's lines sit after the resolution (a resolution that moves a
-    PR line into master's rewritten code keeps the same own patch), which git's own rule still sees for a clean
-    merge whose head moved the PR's lines.
+  - What it does not see, by the ruling: where the PR's lines sit inside the conflicted files after the resolution
+    (a resolution that moves a PR line into master's rewritten code keeps the same own patch). The second and third
+    conditions are the operator's ruling of the same day on the first build's two concerns (a move outside the
+    conflicts, which git's rule sees for a clean merge, and instruction files, which a clean merge's change beyond
+    git's merge has checked since fix round 1).
   - Rows (the engine's, on real commits through the push path): TestAResolutionThatKeepsThePRsOwnPatchKeepsTheReview
     (the live shape, the widget test file whose merge kept both tests, a documentation file, each with the App's
     approval standing and no round 45 minutes on; a watch without `base`),
     TestAResolutionThatChangesThePRsOwnPatchGetsADeltaCheck (a line added, a line dropped, master's line reverted, a
-    read of the own diff that fails, a patch GitHub does not send), TestCompareOwnDiffsSaysWhenEveryFileKeptItsLines;
-    amended to the rule: TestAConflictResolvedByKeepingBothSidesIsADelta and TestAResolutionsDeltaCheckRunsAtGitsSize
-    now resolve with the PR's comment or line reworded, and TestATryThatCouldNotRunKeepsThePushPending settles once
-    git answers. Mutants: the patch comparison removed (the live rows fail), the added lines alone compared (the
-    revert row fails), status and previous path not compared, the order counted, the end-of-file marker as a line of
-    its own, a patchless file compared by its lines, the event's `own_patch` case dropped, and the settle dropped,
-    all killed; the `ownOK` guard dropped survives as an equivalent (`samePatch` is never set on an incomplete
-    comparison, which the truncated rows pin). No migration, no new config key, no new dependencies.
+    read of the own diff that fails, a patch GitHub does not send),
+    TestASameOwnPatchWithAChangeBeyondTheConflictsIsADelta (the live shape with a PR line of a second file moved, in
+    the merge and in a commit after it; a head git cannot read against its merge),
+    TestASameOwnPatchThatTouchesTheAgentsInstructionsIsReReviewed (a conflict in AGENTS.md, in a `.claude/` file, in
+    an AGENTS.md GitHub's listing of the push left out, and the live shape with an AGENTS.md the merge brings),
+    TestCompareOwnDiffsSaysWhenEveryFileKeptItsLines; amended to the rule:
+    TestAConflictResolvedByKeepingBothSidesIsADelta and TestAResolutionsDeltaCheckRunsAtGitsSize now resolve with
+    the PR's comment or line reworded, and
+    TestATryThatCouldNotRunKeepsThePushPending settles once git answers. Mutants: the patch comparison removed (the
+    live rows fail), the added lines alone compared (the revert row fails), status and previous path not compared,
+    the order counted, the end-of-file marker as a line of its own, a patchless file compared by its lines, the
+    event's `own_patch` case dropped, the settle dropped, the path check removed (the moved rows fail), the paths not
+    compared, the unread guard dropped (the unread row fails), the steering check removed (the four steering rows
+    fail), the resolution's own files not checked for steering (the unlisted row fails), `gitSteering` not asked (the
+    brought AGENTS.md row fails) and the steering label left out of the event, all killed; the `ownOK` guard dropped
+    survives as an equivalent (`samePatch` is never set on an incomplete comparison, which the truncated rows pin).
+    No migration, no new config key, no new dependencies.
 
 ## The factory (2026-11-03)
 
