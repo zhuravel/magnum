@@ -415,6 +415,7 @@ func cleanFactoryRow(r FactoryRow) FactoryRow {
 	r.Stagings = slices.Clone(r.Stagings)
 	for i, c := range r.Stagings {
 		r.Stagings[i].Name, r.Stagings[i].State, r.Stagings[i].Count = cleanText(c.Name), cleanText(c.State), cleanText(c.Count)
+		r.Stagings[i].Ran = cleanText(c.Ran)
 	}
 	if r.PR != nil {
 		pr := *r.PR

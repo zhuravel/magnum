@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,54 @@ func TestTaskCardSaysWhereItsPRStandsOnEachStaging(t *testing.T) {
 	c.Stagings = nil
 	if strings.Contains(plainCard(drawTask(c, 0), 100), "STAGINGS") {
 		t.Error("a card without staging cells draws a STAGINGS line")
+	}
+}
+
+// A server that holds an older commit of the PR and ran the head's
+// migrations there (StagingCell.Ran, staging's words) says so after its
+// state, and the card then draws one server a line, so no server's words
+// are cut: "bart: outdated 1m (holds 5e6f7a8, one commit behind; both
+// migrations ran here)". A server whose state is no longer outdated (a
+// deploy drawn over it) says none of them, and a card without such a
+// server keeps the one line.
+func TestTaskCardSaysWhichStagingRanTheHeadsMigrations(t *testing.T) {
+	const ran = "holds 5e6f7a8, one commit behind; both migrations ran here"
+	c := fixtureStagingCard()
+	c.Stagings = stagingCells("outdated", "outdated", "deploying")
+	for i := range c.Stagings {
+		c.Stagings[i].Ran = ran
+	}
+	lines := strings.Split(plainCard(drawTask(c, 0), 140), "\n")
+	at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "STAGINGS") })
+	if at < 0 || at+2 >= len(lines) {
+		t.Fatalf("no STAGINGS lines in %q", lines)
+	}
+	want := []string{"STAGINGS     void: outdated 1m (" + ran + ")", "bart: outdated 1m (" + ran + ")", "bastion: deploying 1m"}
+	for i, w := range want {
+		if got := strings.TrimSpace(strings.Trim(lines[at+i], "│")); got != w {
+			t.Errorf("STAGINGS line %d is %q, want %q", i, got, w)
+		}
+	}
+	c = fixtureStagingCard()
+	c.Stagings[2].Ran = ran // none: not outdated
+	if l := cardLineWith(t, plainCard(drawTask(c, 0), 100), "STAGINGS"); strings.TrimSpace(l) != "STAGINGS     void: latest 1m · bart: CI 1m · bastion: none" {
+		t.Errorf("the staging line is %q", l)
+	}
+}
+
+// The board's card says staging's words of an older head whose env ran the
+// head's migrations (StagingInfo.Ran) in place of its commit and count, as
+// the factory's card does; one without them keeps its commit and count.
+func TestTheBoardSaysWhichStagingRanTheHeadsMigrations(t *testing.T) {
+	const ran = "holds 5e6f7a8, one commit behind; both migrations ran here"
+	now := time.Now()
+	s := StagingInfo{Env: "bart", State: "outdated", InTip: "5e6f7a8a0c0ffee", Behind: 1, PushedAt: now.Add(-3 * time.Hour), Ran: ran}
+	if got, want := StagingSummary(s, now), "an older head · "+ran+" · pushed 3h ago"; got != want {
+		t.Errorf("StagingSummary = %q, want %q", got, want)
+	}
+	s.Ran = ""
+	if got, want := StagingSummary(s, now), "an older head · 5e6f7a8 · 1 commit behind · pushed 3h ago"; got != want {
+		t.Errorf("StagingSummary without the words = %q, want %q", got, want)
 	}
 }
 

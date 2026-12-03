@@ -201,6 +201,7 @@ func cleanTaskCard(c TaskCard) TaskCard {
 	c.Stagings = slices.Clone(c.Stagings)
 	for i, s := range c.Stagings {
 		c.Stagings[i].Name, c.Stagings[i].State, c.Stagings[i].Count = cleanText(s.Name), cleanText(s.State), cleanText(s.Count)
+		c.Stagings[i].Ran = cleanText(s.Ran)
 	}
 	c.StagingDeploys = cleanStagingDeploys(c.StagingDeploys)
 	c.Stages = slices.Clone(c.Stages)

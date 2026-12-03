@@ -10922,15 +10922,17 @@ func StagingEnvs(cfg *config.Config, repo string) []staging.Env
     internal/staging names them, in config order; nil for none.
 
 func StagingFirst(files store.PRFiles, listed bool, head string, shown []StagingEnv) []string
-    StagingFirst is the migrations a PR at head must take to a staging before
-    its merge: staging.DeployBeforeMerge over files, the head's file list
-    (store.PRFilesOf, which the poll writes from GitHub's Details), and shown,
-    the envs as StagingShown shows them (unknown, and a state word this build
-    does not know, hold nothing back), every one in byte order and its control
-    characters spaces; nil when it need not, or files is another head's or not
-    listed (listed false). The board says it in staging.DeployBeforeMergeWords
-    on the wait on your merge the look's idle verdict leaves (OpenMergeIsYours),
-    as the factory screen does from the same rows.
+    StagingFirst is the migrations a PR at head must take to a staging
+    before its merge: staging.DeployBeforeMerge over files, the head's file
+    list (store.PRFilesOf, which the poll writes from GitHub's Details),
+    and shown, the envs as StagingShown shows them (unknown, and a state word
+    this build does not know, hold nothing back; an outdated one whose Ran
+    says it ran the head's migrations holds nothing back either), every one
+    in byte order and its control characters spaces; nil when it need not,
+    or files is another head's or not listed (listed false). The board says it
+    in staging.DeployBeforeMergeWords on the wait on your merge the look's idle
+    verdict leaves (OpenMergeIsYours), as the factory screen does from the same
+    rows.
 
 func StagingNeverDeploys(pr store.PR) bool
     StagingNeverDeploys reports whether pr can never deploy to a staging,
@@ -13465,6 +13467,11 @@ type StagingEnv struct {
 	// outdated an older one, Behind commits before the head.
 	InTip  string `json:"in,omitempty"`
 	Behind int    `json:"behind,omitempty"`
+	// Ran is, for outdated, how many migrations the PR changes when InTip
+	// has every one of them as the head has it (staging.EnvStatus.Ran): the
+	// env ran the head's migrations, so it satisfies the deploy before the
+	// merge (StagingFirst); 0 otherwise, and in a record of an older build.
+	Ran int `json:"ran,omitempty"`
 	// PushedAt is when the merge that brought InTip in was made, and
 	// DeployedAt, for latest, when the deployment that holds it was.
 	PushedAt   time.Time `json:"pushed_at,omitzero"`
@@ -38155,13 +38162,17 @@ FUNCTIONS
 func DeployBeforeMerge(paths []string, envs []EnvStatus) (migrations []string, needed bool)
     DeployBeforeMerge reports whether a PR whose changed files are paths must
     go to a staging before its merge: it changes a migration (migrations are
-    every such path, in byte order, each once; nil for none, even when needed
-    is false), and every environment in envs was read and holds none of the PR's
-    head. An environment that is latest or pushed holds the head, and one that
-    is unknown may hold it, so either makes needed false: the needs-you line
-    says only what the mirror backs. No environments (staging not configured) is
-    never needed. The board and the factory's card share this rule and its words
-    (DeployBeforeMergeWords).
+    every such path, in byte order, each once; nil for none, even when needed is
+    false), and no environment in envs ran the head's migrations, each read. An
+    environment that is latest or pushed holds the head, one that is unknown may
+    hold it, and one that holds an older commit of the PR whose migrations are
+    the head's ran them when it took that commit (EnvStatus.HeadMigrationsRan:
+    a push after it changed no migration), so any of them makes needed false:
+    the needs-you line says only what the mirror backs. An older commit whose
+    migrations differ from the head's, or one the comparison could not tell,
+    satisfies nothing. No environments (staging not configured) is never
+    needed. The board and the factory's card share this rule and its words
+    (DeployBeforeMergeWords, RanWords).
 
 func DeployBeforeMergeWords(migrations []string) string
     DeployBeforeMergeWords is the needs-you line of a PR that DeployBeforeMerge
@@ -38191,6 +38202,15 @@ func MirrorRoot(root string) func() (dir string, ok bool)
     MirrorDir: root itself, ok false for no root, a root that is /Volumes or a
     volume's root, and a root under /Volumes/<volume> while that volume is not
     mounted (then with root). It creates nothing.
+
+func RanWords(inTip string, behind, ran int) string
+    RanWords say that an env holds an older commit of the PR at which the head's
+    migrations ran (EnvStatus.Ran: ran of them): the commit it holds (inTip),
+    how far behind the head it is (behind; none said for 0), and that the
+    migrations ran there: "holds 5e6f7a8, one commit behind; both migrations ran
+    here". The board's card and the factory's say them for such an env, which
+    satisfies DeployBeforeMerge; "" for ran 0, an env that does not satisfy it
+    so.
 
 
 TYPES
@@ -38617,8 +38637,21 @@ type EnvStatus struct {
 	PushedAt    time.Time // the merge commit that brought InTip in: its committer time
 	RunURL      string    // ci.yml's run on that merge commit (pushed, any detail), "" if none
 	Why         string    // unknown, not_confirmed because deployments are not readable, or what could not be told
+	// Ran is, for outdated, how many migrations the PR changes when InTip
+	// has every one of them as the head has it (the same paths, the same
+	// contents): the env ran the head's migrations when it took InTip, so
+	// it satisfies DeployBeforeMerge (HeadMigrationsRan). 0 when the PR
+	// changes none, when a migration was added, removed or edited between
+	// InTip and the head, and when a read the comparison needs is missing
+	// or failed (heldMigrations): what cannot be told is never a yes.
+	Ran int
 }
     EnvStatus is a PR's state on one environment.
+
+func (s EnvStatus) HeadMigrationsRan() bool
+    HeadMigrationsRan reports whether s's env ran the head's migrations at the
+    older commit of the PR it holds: outdated, and Ran says the PR's migrations
+    there are the head's.
 
 type Git interface {
 	// Base returns the branch the mirror's HEAD names: the remote's default
@@ -42613,8 +42646,10 @@ func StagingFoldedLine(d StagingDeploy) string
 func StagingSummary(s StagingInfo, now time.Time) string
     StagingSummary is s in the words of the card's STAGINGS block, without the
     env's name: its state, CI's or Jenkins' part of it, the head in the tip or
-    how far behind, and when it was deployed or pushed, relative to now ("pushed
-    · CI running · head aaa1111 · pushed 3m ago").
+    how far behind (for an older head whose migrations are the head's, staging's
+    words that they ran there: StagingInfo.Ran), and when it was deployed or
+    pushed, relative to now ("pushed · CI running · head aaa1111 · pushed 3m
+    ago").
 
 func StalemateWhat(urls []string) string
     StalemateWhat says that magnum stopped arguing in the threads at urls,
@@ -45109,6 +45144,14 @@ type StagingCell struct {
 	// OnYou marks a conflict that is out of fix tries, which is on the
 	// operator: the cell turns yellow.
 	OnYou bool
+
+	// Ran is staging's words for an "outdated" cell whose env ran the
+	// head's migrations at the older commit it holds (staging.RanWords:
+	// "holds 5e6f7a8, one commit behind; both migrations ran here"), which
+	// satisfies the deploy before the merge; "" for any other. The task
+	// card's STAGINGS block says them after the cell's state, one env a
+	// line; a cell whose state is no longer outdated says none.
+	Ran string
 }
     StagingCell is one staging server's column on a row. State is one of "none",
     "outdated", "merging", "conflict", "ci", "ci-fail" (the staging branch's CI
@@ -45163,6 +45206,12 @@ type StagingInfo struct {
 	// or "left" (it leaves the env to you at this head, AutoWhy saying
 	// why); "" for neither. StagingAutoWords says it.
 	Auto, AutoWhy string
+	// Ran is staging's words for an outdated env that ran the head's
+	// migrations at the older commit it holds (staging.RanWords: "holds
+	// 5e6f7a8, one commit behind; both migrations ran here"), which
+	// satisfies the deploy before the merge; "" for any other. The card's
+	// STAGINGS line says them in place of the commit and how far behind.
+	Ran string
 }
     StagingInfo is where a PR stands on one staging env.
 

@@ -1037,8 +1037,10 @@ var stagingDetails = map[string]string{
 
 // StagingSummary is s in the words of the card's STAGINGS block, without
 // the env's name: its state, CI's or Jenkins' part of it, the head in the
-// tip or how far behind, and when it was deployed or pushed, relative to
-// now ("pushed · CI running · head aaa1111 · pushed 3m ago").
+// tip or how far behind (for an older head whose migrations are the
+// head's, staging's words that they ran there: StagingInfo.Ran), and when
+// it was deployed or pushed, relative to now ("pushed · CI running · head
+// aaa1111 · pushed 3m ago").
 func StagingSummary(s StagingInfo, now time.Time) string {
 	return strings.Join(stagingParts(s, stagingStateWords(s), now), " · ")
 }
@@ -1071,6 +1073,10 @@ func stagingParts(s StagingInfo, state string, now time.Time) []string {
 			parts = append(parts, "head "+textx.ShortSHA(s.InTip))
 		}
 	case "outdated":
+		if s.Ran != "" { // the head's migrations ran here: staging's words say what it holds
+			parts = append(parts, s.Ran)
+			break
+		}
 		if s.InTip != "" {
 			parts = append(parts, textx.ShortSHA(s.InTip))
 		}

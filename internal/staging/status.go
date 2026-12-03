@@ -41,7 +41,9 @@ type state struct {
 	// remote has no pull ref).
 	PRErr map[int]string `json:"pr_err,omitempty"`
 	// Runs are ci.yml's runs, by merge sha; Paths the PRs' changed paths,
-	// by base...head (pathsKey); Deploys the deployments, by environment.
+	// by base...head (pathsKey), and what changed between an older commit
+	// of a PR and its head, by from..to (rangeKey); Deploys the
+	// deployments, by environment.
 	Runs    map[string]*runEntry    `json:"runs,omitempty"`
 	Paths   map[string]*pathsEntry  `json:"paths,omitempty"`
 	Deploys map[string]*deployEntry `json:"deploys,omitempty"`
@@ -138,10 +140,16 @@ type source interface {
 	run(sha string) *runEntry            // nil = not read
 	prevRun(sha string) *runEntry        // a previous tip's: its job names suffice; nil = not read
 	paths(base, head string) *pathsEntry // nil = not read
+	// between is what changed from commit from to commit to, from being an
+	// ancestor of to; nil = not read.
+	between(from, to string) *pathsEntry
 }
 
 // pathsKey is the key of a PR's changed paths: its base and head.
 func pathsKey(base, head string) string { return base + "..." + head }
+
+// rangeKey is the key of what changed from commit from to commit to.
+func rangeKey(from, to string) string { return from + ".." + to }
 
 // cached is the source of Status: only what the last Refresh read.
 type cached struct{ st *state }
@@ -150,6 +158,9 @@ func (c cached) run(sha string) *runEntry     { return c.st.Runs[sha] }
 func (c cached) prevRun(sha string) *runEntry { return c.st.Runs[sha] }
 func (c cached) paths(base, head string) *pathsEntry {
 	return c.st.Paths[pathsKey(base, head)]
+}
+func (c cached) between(from, to string) *pathsEntry {
+	return c.st.Paths[rangeKey(from, to)]
 }
 
 // Status returns where pr stands on each of envs, in their order, from the
@@ -273,6 +284,7 @@ func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 				s.Behind++
 			}
 		}
+		s.Ran = heldMigrations(base, s.InTip, head, src)
 		return s
 	}
 	if dep.Readable && m.Deployed {
@@ -282,6 +294,49 @@ func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 	s.State = StatePushed
 	st.pushed(&s, base, e, mi, dep, now, src)
 	return s
+}
+
+// heldMigrations is how many migrations the PR at head changes after base
+// when inTip, an older commit of the PR that an env holds, has every one
+// of them as the head has it: the PR's migrations after base are the same
+// paths at inTip (none added or removed since) and none of them changed
+// between inTip and head (the same contents). The env then ran the head's
+// migrations when it took inTip. A migration the base brought in between
+// them (a merge of the base into the PR) is not the PR's and changes
+// nothing. 0 when the PR changes no migration, when they differ, and when
+// a read src lacks or failed: what cannot be told is never a yes. It reads
+// the head's paths first, so a PR without a migration costs no other read.
+func heldMigrations(base, inTip, head string, src source) int {
+	atHead, ok := migrationsOf(src.paths(base, head))
+	if !ok || len(atHead) == 0 {
+		return 0
+	}
+	since := src.between(inTip, head)
+	if since == nil || since.Err != "" || slices.ContainsFunc(since.Paths, func(p string) bool {
+		_, found := slices.BinarySearch(atHead, p)
+		return found
+	}) {
+		return 0
+	}
+	if atInTip, ok := migrationsOf(src.paths(base, inTip)); !ok || !slices.Equal(atInTip, atHead) {
+		return 0
+	}
+	return len(atHead)
+}
+
+// migrationsOf is the migrations among e's paths, in byte order, each
+// once; ok is false for a read that is missing or failed.
+func migrationsOf(e *pathsEntry) (migrations []string, ok bool) {
+	if e == nil || e.Err != "" {
+		return nil, false
+	}
+	for _, p := range e.Paths {
+		if isMigration(p) {
+			migrations = append(migrations, p)
+		}
+	}
+	slices.Sort(migrations)
+	return slices.Compact(migrations), true
 }
 
 // deploysOf is the deployments read for env's branch, when they are env's:

@@ -10,6 +10,11 @@ func TestAPRThatChangesAMigrationNeedsAStagingDeployBeforeItsMerge(t *testing.T)
 		return EnvStatus{Env: Env{Name: name, Branch: "staging-" + name}, State: s}
 	}
 	paths := []string{"app/models/user.rb", "db/migrate/20261109_b.rb", "db/migrate/20261109_a.rb"}
+	ran := func(name string, n int) EnvStatus {
+		e := env(name, StateOutdated)
+		e.InTip, e.Behind, e.Ran = "5e6f7a8", 1, n
+		return e
+	}
 	for _, tc := range []struct {
 		name       string
 		paths      []string
@@ -22,6 +27,9 @@ func TestAPRThatChangesAMigrationNeedsAStagingDeployBeforeItsMerge(t *testing.T)
 		{"pushed to one staging, the deploy not confirmed yet", paths, []EnvStatus{env("void", StatePushed), env("bastion", StateNone), env("bart", StateNone)}, []string{"db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"}, false},
 		{"one staging not read: it may hold the head", paths, []EnvStatus{env("void", StateUnknown), env("bastion", StateNone), env("bart", StateNone)}, []string{"db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"}, false},
 		{"no staging read", paths, []EnvStatus{env("void", StateUnknown), env("bastion", StateUnknown)}, []string{"db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"}, false},
+		{"an older commit on one staging whose migrations are the head's: they ran there", paths, []EnvStatus{env("void", StateNone), ran("bastion", 2), env("bart", StateNone)}, []string{"db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"}, false},
+		{"older commits whose migrations differ from the head's, or cannot be told", paths, []EnvStatus{ran("void", 0), ran("bastion", 0), env("bart", StateNone)}, []string{"db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"}, true},
+		{"a count on another state counts for nothing", paths, []EnvStatus{func() EnvStatus { e := env("void", StateNone); e.Ran = 2; return e }()}, []string{"db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"}, true},
 		{"no staging configured", paths, nil, []string{"db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"}, false},
 		{"no migration", []string{"app/models/user.rb", "db/schema.rb"}, []EnvStatus{env("void", StateNone)}, nil, false},
 		{"an engine's sharded migration", []string{"engines/billing/db/sharded_migrate/20261101_index.rb"}, []EnvStatus{env("void", StateNone)}, []string{"engines/billing/db/sharded_migrate/20261101_index.rb"}, true},

@@ -174,7 +174,20 @@ type EnvStatus struct {
 	PushedAt    time.Time // the merge commit that brought InTip in: its committer time
 	RunURL      string    // ci.yml's run on that merge commit (pushed, any detail), "" if none
 	Why         string    // unknown, not_confirmed because deployments are not readable, or what could not be told
+	// Ran is, for outdated, how many migrations the PR changes when InTip
+	// has every one of them as the head has it (the same paths, the same
+	// contents): the env ran the head's migrations when it took InTip, so
+	// it satisfies DeployBeforeMerge (HeadMigrationsRan). 0 when the PR
+	// changes none, when a migration was added, removed or edited between
+	// InTip and the head, and when a read the comparison needs is missing
+	// or failed (heldMigrations): what cannot be told is never a yes.
+	Ran int
 }
+
+// HeadMigrationsRan reports whether s's env ran the head's migrations at
+// the older commit of the PR it holds: outdated, and Ran says the PR's
+// migrations there are the head's.
+func (s EnvStatus) HeadMigrationsRan() bool { return s.State == StateOutdated && s.Ran > 0 }
 
 // Commit is a commit as the mirror lists it.
 type Commit struct {

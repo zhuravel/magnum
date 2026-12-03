@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/staging"
@@ -38,6 +39,36 @@ func TestStagingFirstIsTheMigrationsOfTheHeadsFilesThatNoStagingHolds(t *testing
 		if got := StagingFirst(c.files, c.listed, c.head, c.shown); got != nil {
 			t.Errorf("%s: StagingFirst = %q, want none", name, got)
 		}
+	}
+}
+
+// The review daemon's record carries, for an outdated env, how many of the
+// PR's migrations ran there as the head has them (staging.EnvStatus.Ran),
+// and StagingFirst reads it from the record as the board shows it: such an
+// env satisfies the rule, one whose Ran is 0 (the migrations differ, or the
+// comparison could not be read) does not. The live shape: every env held
+// the PR's older commit, the push after it changed no migration, and the
+// board asked for a deploy before the merge all the same.
+func TestStagingFirstAsksNothingOfAnEnvThatRanTheHeadsMigrations(t *testing.T) {
+	ss := []staging.EnvStatus{{Env: staging.Env{Name: "void"}, State: staging.StateOutdated, InTip: "5e6f7a8", Behind: 1, Ran: 2},
+		{Env: staging.Env{Name: "bart"}, State: staging.StateNone, Ran: 2}}
+	rec := stagingRecordOf(fixHead, ss)
+	if e := rec.Envs[0]; e.Ran != 2 || e.InTip != "5e6f7a8" || e.Behind != 1 {
+		t.Errorf("the record of the outdated env: %+v, want its Ran", e)
+	}
+	if e := rec.Envs[1]; e.Ran != 0 {
+		t.Errorf("the record of an env that is none carries Ran %d", e.Ran)
+	}
+	envs := []staging.Env{{Name: "void"}, {Name: "bart"}}
+	now := time.Now()
+	shown := StagingShown(rec, true, envs, fixHead, now, now)
+	files := store.PRFiles{HeadSHA: fixHead, Paths: []string{"app/controllers/widgets_controller.rb", "db/migrate/2026_a.rb", "db/migrate/2026_b.rb"}}
+	if got := StagingFirst(files, true, fixHead, shown); got != nil {
+		t.Errorf("StagingFirst = %q, want none: void ran the head's migrations", got)
+	}
+	rec.Envs[0].Ran = 0
+	if got := StagingFirst(files, true, fixHead, StagingShown(rec, true, envs, fixHead, now, now)); !slices.Equal(got, []string{"db/migrate/2026_a.rb", "db/migrate/2026_b.rb"}) {
+		t.Errorf("StagingFirst with Ran 0 = %q, want both migrations", got)
 	}
 }
 
