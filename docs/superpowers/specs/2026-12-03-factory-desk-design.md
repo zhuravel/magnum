@@ -427,7 +427,9 @@ Hard lines, in the prompt and in the verb:
 
 Moves where a daemon pushes stay available, as they are on the cards today: the ready card's push, a merge of the parent branch, and a CI fix.
 
-A refused plan is reported, never worked around. A reply to a fixer's call posts as the operator through the fix route, as the call card does. Any other comment, review request or title change goes through `magnum comment` as the factory bot. The dry run comes first, and the draft is shown in chat. The session's permissions allow the read commands (`magnum why`, `magnum staging --json`, `gh pr view`, `gh pr diff`) and `magnum do`. They also allow read-only file tools on task folders and copies. Anything else stops at a permission prompt that waits for the operator. The co-pilot starts with `--permission-mode default` and this allowlist, because the operator's Claude Code configuration defaults to auto mode.
+A refused plan is reported, never worked around. A reply to a fixer's call posts as the operator through the fix route, as the call card does. Any other comment, review request or title change goes through `magnum comment` as the factory bot. The dry run comes first, and the draft is shown in chat. The co-pilot starts the way the operator's own sessions start. The operator's shell function `claude` already passes `--dangerously-skip-permissions`, so magnum adds no permission flag, as with the Codex wrapper. So the co-pilot can do what a plain session can do.
+
+The hard lines hold through deny rules. Claude Code enforces deny rules in every mode, bypass included. Its permission-modes page says: "Deny rules block in every mode, including `bypassPermissions`". Magnum writes the rules into a JSON file that it passes with `--settings`. The prompt and the verb (no merge move) are the other two guards.
 
 The move executor lives in the cli today (`cli.factoryActions` and `screenActions`). Orders (8) run in the factory daemon, so the dispatch of moves goes to a package that both the cli and the factory daemon import.
 
@@ -535,6 +537,7 @@ Success is measured in the evidence's units:
 - The golden fixtures.
 - How the panel reads the session's transcript and relays a digit to a guided question, within the trust rules: the relay sends only the operator's own keystroke, and magnum still answers no agent prompt by itself.
 - The exact keymap and column widths, after the mock through the real painter.
+- The exact deny rules for the co-pilot, one or more per hard line of 7.3. Examples are a merge through `gh`, a push, a database client and a cluster client.
 
 ## 12. Decisions
 
@@ -565,6 +568,7 @@ Calls made after the builder's reading, open to the operator's veto:
 - the desk and the co-pilot live in the factory's herdr session (7.1)
 - standing rules shape words only, never acts (7.4)
 - `--said` is an audit, not a gate (7.3)
+- the co-pilot runs with the permissions of the operator's own sessions, and deny rules hold the hard lines (7.3)
 
 Asked after the probe of slice 1, with what it found:
 
