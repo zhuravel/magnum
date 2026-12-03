@@ -3,9 +3,7 @@ package factory
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -48,26 +46,35 @@ func (r *screenRig) changesAt(id int64, head string, paths ...string) {
 	r.card(id, c)
 }
 
-// stagingFile writes staging.json as the factory daemon does, task id's
-// PR number pr standing in theStagings' order as states say, each seen an
-// hour ago.
-func (r *screenRig) stagingFile(id int64, pr int, states ...string) {
+// stagingRecord makes the review daemon's staging record of PR number pr
+// (PRState.Stagings, which the rig's pr gives it) stand in theStagings'
+// order as states say, in the cells' old words: latest (the head live
+// there), ci (pushed, CI runs), ci-fail (pushed, CI failed on the PR),
+// deploying (pushed, Jenkins on its way), outdated (an older head, one
+// commit behind), none and unknown.
+func (r *screenRig) stagingRecord(pr int, states ...string) {
 	r.t.Helper()
-	e := stagingScreenTask{PR: pr}
+	envs := make([]engine.StagingEnv, len(states))
 	for i, s := range states {
-		e.Cells = append(e.Cells, stagingFileCell{Name: theStagings[i].Name, State: s, Seen: screenNow.Add(-time.Hour)})
+		e := engine.StagingEnv{Env: theStagings[i].Name, State: s}
+		switch s {
+		case "latest":
+			e.InTip, e.Live = prHead, true
+		case "ci", "ci-fail", "deploying":
+			e.State, e.InTip = string(staging.StatePushed), prHead
+			e.Detail = map[string]string{"ci": string(staging.DetailCIRunning), "ci-fail": string(staging.DetailCIFailedOurs),
+				"deploying": string(staging.DetailWaitingJenkins)}[s]
+		case "outdated":
+			e.InTip, e.Behind = olderHead, 1
+		case "unknown":
+			e.Why = "not read yet"
+		}
+		envs[i] = e
 	}
-	b, err := json.Marshal(stagingScreen{Tasks: map[int64]stagingScreenTask{id: e}})
-	if err != nil {
-		r.t.Fatal(err)
+	if r.stagings == nil {
+		r.stagings = map[int][]engine.StagingEnv{}
 	}
-	p := r.layout.FactoryStaging()
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		r.t.Fatal(err)
-	}
-	if err := os.WriteFile(p, b, 0o600); err != nil {
-		r.t.Fatal(err)
-	}
+	r.stagings[pr] = envs
 }
 
 // approvedIdle makes PR v idle and approved: nothing open at its head, a
@@ -104,7 +111,7 @@ func TestAPublishedTaskWhoseMigrationIsOnNoStagingDeploysBeforeItsMerge(t *testi
 			r := stagedRig(t)
 			task := r.publishedTask("PR-12324", 4534)
 			r.changes(task.ID, "app/models/metric.rb", theMigration, "spec/models/metric_spec.rb")
-			r.stagingFile(task.ID, 4534, "none", "outdated", "none")
+			r.stagingRecord(4534, "none", "outdated", "none")
 			r.pr(4534, c.edit)
 			d := r.data(time.Time{})
 			row := rowOf(t, d, "PR-12324")
@@ -126,9 +133,11 @@ func TestAPublishedTaskWhoseMigrationIsOnNoStagingDeploysBeforeItsMerge(t *testi
 }
 
 // A staging that holds the PR's head (latest, or pushed: CI, CI ✗,
-// deploying) or may hold it (unknown, and every cell while no factory
-// daemon runs) keeps the merge words: the screen says only what the mirror
-// backs.
+// deploying) or may hold it (unknown: the review daemon's record cannot
+// tell) keeps the merge words: the screen says only what the mirror backs.
+// The cells are the review daemon's record, so a factory daemon that is
+// down changes nothing: a record that says none everywhere still puts the
+// deploy first (before, the factory's own file made every cell unknown).
 func TestAStagingThatMayHoldTheHeadKeepsTheMergeWords(t *testing.T) {
 	for name, state := range map[string]string{"latest": "latest", "pushed, CI runs": "ci", "pushed, CI failed on it": "ci-fail",
 		"deploying": "deploying", "unknown": "unknown"} {
@@ -136,7 +145,7 @@ func TestAStagingThatMayHoldTheHeadKeepsTheMergeWords(t *testing.T) {
 			r := stagedRig(t)
 			task := r.publishedTask("PR-12324", 4534)
 			r.changes(task.ID, theMigration)
-			r.stagingFile(task.ID, 4534, "none", state, "none")
+			r.stagingRecord(4534, "none", state, "none")
 			r.pr(4534, approvedIdle)
 			wantMerge(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
 		})
@@ -144,14 +153,16 @@ func TestAStagingThatMayHoldTheHeadKeepsTheMergeWords(t *testing.T) {
 	r := stagedRig(t)
 	task := r.publishedTask("PR-12324", 4534)
 	r.changes(task.ID, theMigration)
-	r.stagingFile(task.ID, 4534, "none", "none", "none")
+	r.stagingRecord(4534, "none", "none", "none")
 	r.pr(4534, approvedIdle)
 	d, err := ScreenData(r.ctx, r.reg, r.agents, screenNow, time.Time{}, ScreenOptions{Config: r.cfg, Layout: r.layout, Magnum: r.magnum,
 		DaemonDown: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantMerge(t, rowOf(t, d, "PR-12324"))
+	if row := rowOf(t, d, "PR-12324"); !row.DeployFirst || row.Move != "E deploys to a staging" {
+		t.Errorf("no factory daemon, magnum's record none everywhere: %+v, want the deploy first", row)
+	}
 }
 
 // wantMerge checks that row waits on your merge of #4534 as before.
@@ -173,13 +184,12 @@ func TestATaskWithoutAMigrationKeepsTheMergeWords(t *testing.T) {
 	for name, set := range map[string]func(r *screenRig, id int64){
 		"no migration": func(r *screenRig, id int64) {
 			r.changes(id, "app/models/metric.rb", "db/schema.rb")
-			r.stagingFile(id, 4534, "none", "none", "none")
+			r.stagingRecord(4534, "none", "none", "none")
 		},
-		"no ready card": func(r *screenRig, id int64) { r.stagingFile(id, 4534, "none", "none", "none") },
-		"no staging envs": func(r *screenRig, id int64) {
+		"no ready card": func(r *screenRig, id int64) { r.stagingRecord(4534, "none", "none", "none") },
+		"no staging envs": func(r *screenRig, id int64) { // magnum keeps no staging record there
 			r.cfg.Factory.Repos[0].Staging = nil
 			r.changes(id, theMigration)
-			r.stagingFile(id, 4534, "none", "none", "none")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -217,7 +227,7 @@ func TestOnlyTheMergeWaitPutsTheDeployFirst(t *testing.T) {
 			r := stagedRig(t)
 			task := r.publishedTask("PR-12324", 4534)
 			r.changes(task.ID, theMigration)
-			r.stagingFile(task.ID, 4534, "none", "none", "none")
+			r.stagingRecord(4534, "none", "none", "none")
 			r.pr(4534, c.edit)
 			row := rowOf(t, r.data(time.Time{}), "PR-12324")
 			if row.Move != c.move || row.DeployFirst || strings.Contains(row.WaitsOn[0].What, "deploy to a staging") {
@@ -372,7 +382,7 @@ func TestATasksPathsAreThoseOfThePRsHead(t *testing.T) {
 			if c.card != nil {
 				r.changesAt(task.ID, c.cardHead, c.card...)
 			}
-			r.stagingFile(task.ID, 4534, "none", "none", "none")
+			r.stagingRecord(4534, "none", "none", "none")
 			r.pr(4534, func(v *PRState) {
 				approvedIdle(v)
 				v.Files = c.files
@@ -397,7 +407,7 @@ func TestTheDeployFirstMoveKeepsTheOptionalCalls(t *testing.T) {
 	r := stagedRig(t)
 	task := r.publishedTask("PR-12324", 4534)
 	r.changes(task.ID, theMigration)
-	r.stagingFile(task.ID, 4534, "none", "none", "none")
+	r.stagingRecord(4534, "none", "none", "none")
 	r.pr(4534, func(v *PRState) {
 		v.HasOpen, v.Approved, v.Open = true, true, verdict(engine.OpenIdle, approvedWhy+" · 1 optional call: "+link)
 		v.Open.Optional = []string{link}
@@ -410,7 +420,9 @@ func TestTheDeployFirstMoveKeepsTheOptionalCalls(t *testing.T) {
 
 // PRStates and OwnPRs read the paths magnum's poller listed at a PR's head
 // only in a repository with staging envs, where the rule can use them: in
-// one without, neither the paths nor the staging record are read.
+// one without, neither the paths nor the staging record are read. In one
+// with, a task's PR reads the review daemon's staging record as your own
+// PR does (its row's cells draw it): before, a task's PR read none.
 func TestThePathsAreReadOnlyInARepositoryWithStagingEnvs(t *testing.T) {
 	l, st := magnumLayout(t)
 	ctx := t.Context()
@@ -427,8 +439,9 @@ func TestThePathsAreReadOnlyInARepositoryWithStagingEnvs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := got[ref]; !slices.Equal(v.Files, []string{theMigration}) || v.Stagings != nil {
-		t.Errorf("a task's PR in a repository with envs: files %q, stagings %+v; want the head's paths and no record", v.Files, v.Stagings)
+	if v := got[ref]; !slices.Equal(v.Files, []string{theMigration}) || !slices.Equal(cellStates(recordCells(v)),
+		[]string{theStagings[0].Name + "=none", theStagings[1].Name + "=unknown", theStagings[2].Name + "=unknown"}) {
+		t.Errorf("a task's PR in a repository with envs: files %q, stagings %+v; want the head's paths and its record", v.Files, v.Stagings)
 	}
 	got, err = NewMagnum(l, selfConfig()).PRStates(ctx, []PRRef{ref})
 	if err != nil {
@@ -497,7 +510,7 @@ func TestAPRThatNeverDeploysToAStagingGetsNoDeployFirstLine(t *testing.T) {
 	r := stagedRig(t)
 	task := r.publishedTask("PR-12324", 4534)
 	r.changes(task.ID, theMigration)
-	r.stagingFile(task.ID, 4534, "none", "none", "none")
+	r.stagingRecord(4534, "none", "none", "none")
 	r.pr(4534, func(v *PRState) { approvedIdle(v); v.NeverDeploys = true })
 	wantMerge(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
 
@@ -548,7 +561,7 @@ func TestADeployOfThePRsHeadThatRunsIsAWaitOnOthers(t *testing.T) {
 			r := stagedRig(t)
 			task := r.publishedTask("PR-12324", 4534)
 			r.changes(task.ID, c.paths...)
-			r.stagingFile(task.ID, 4534, "none", "none", "none")
+			r.stagingRecord(4534, "none", "none", "none")
 			r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead = true })
 			d := r.data(time.Time{})
 			row := rowOf(t, d, "PR-12324")
@@ -577,7 +590,7 @@ func TestADeployOfThePRsHeadThatRunsIsAWaitOnOthers(t *testing.T) {
 	r := stagedRig(t)
 	task := r.publishedTask("PR-12324", 4534)
 	r.changes(task.ID, theMigration)
-	r.stagingFile(task.ID, 4534, "ci", "none", "none")
+	r.stagingRecord(4534, "ci", "none", "none")
 	r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead = true })
 	waiting(t, rowOf(t, r.data(time.Time{}), "PR-12324"), "deploying to a staging (it changes "+theMigration+")")
 
@@ -585,14 +598,14 @@ func TestADeployOfThePRsHeadThatRunsIsAWaitOnOthers(t *testing.T) {
 		r := stagedRig(t)
 		task := r.publishedTask("PR-12324", 4534)
 		r.changes(task.ID, "app/models/metric.rb")
-		r.stagingFile(task.ID, 4534, "none", "none", "none")
+		r.stagingRecord(4534, "none", "none", "none")
 		r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead = true })
 		wantMerge(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
 
 		r = stagedRig(t)
 		task = r.publishedTask("PR-12324", 4534)
 		r.changes(task.ID, theMigration)
-		r.stagingFile(task.ID, 4534, "latest", "none", "none")
+		r.stagingRecord(4534, "latest", "none", "none")
 		r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead = true })
 		wantMerge(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
 	})
@@ -628,7 +641,7 @@ func TestTheMergeWordsAndTheNudgeComeBackWhenTheDeployIsNotLive(t *testing.T) {
 			r := stagedRig(t)
 			task := r.publishedTask("PR-12324", 4534)
 			r.changes(task.ID, theMigration)
-			r.stagingFile(task.ID, 4534, c.cells...)
+			r.stagingRecord(4534, c.cells...)
 			r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead = c.live })
 			c.check(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
 		})
@@ -726,9 +739,26 @@ func TestPRStatesSayWhetherADeployOfThePRsHeadRuns(t *testing.T) {
 		if v.DeployingHead != want[ref.Number] {
 			t.Errorf("PRStates #%d: deploying its head %v, want %v", ref.Number, v.DeployingHead, want[ref.Number])
 		}
+		// the env the deploy of the head runs on, which its cell says
+		if on := slices.Equal(v.DeployingEnvs, []string{theStagings[0].Name}); on != want[ref.Number] || !on && v.DeployingEnvs != nil {
+			t.Errorf("PRStates #%d: deploying on %q, want the env only while a deploy of the head is live", ref.Number, v.DeployingEnvs)
+		}
 	}
 	if got, err = NewMagnum(l, selfConfig()).PRStates(withDeployRecords(t.Context()), refs); err != nil || got[refs[0]].DeployingHead {
 		t.Errorf("a repository without staging envs: %+v, %v; want no deploy read", got[refs[0]], err)
+	}
+	// magnum's daemon down: a live record a crashed daemon left names no env
+	// on a cell, and no PR is deploying
+	if err := os.Remove(l.Pid()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = NewMagnum(l, cfg).PRStates(withDeployRecords(t.Context()), refs); err != nil || len(got) != len(refs) {
+		t.Fatalf("PRStates with the daemon down = %+v, %v", got, err)
+	}
+	for ref, v := range got {
+		if v.DaemonUp || v.DeployingHead || v.DeployingEnvs != nil {
+			t.Errorf("PRStates #%d with the daemon down: up %v, deploying %v on %q; want no deploy read", ref.Number, v.DaemonUp, v.DeployingHead, v.DeployingEnvs)
+		}
 	}
 }
 
@@ -759,8 +789,8 @@ func TestTheDaemonsTickReadsNoDeployRecords(t *testing.T) {
 // of magnum's registry, the tasks' PRs (PRStates) and yours (OwnPRs).
 func TestScreenDataAsksForTheDeployRecordsInBothReads(t *testing.T) {
 	r := stagedRig(t)
-	task := r.publishedTask("PR-12324", 4534)
-	r.stagingFile(task.ID, 4534, "none", "none", "none")
+	r.publishedTask("PR-12324", 4534)
+	r.stagingRecord(4534, "none", "none", "none")
 	r.pr(4534, approvedIdle)
 	r.own(91, 4601, approvedIdle)
 	m := &askingMagnum{Magnum: r.magnum, asked: map[string]bool{}}
@@ -857,7 +887,7 @@ func TestSeveralMigrationsAreNamedByTheFirstAndCounted(t *testing.T) {
 	r := stagedRig(t)
 	task := r.publishedTask("PR-12324", 4534)
 	r.changes(task.ID, third, "app/models/metric.rb", second, theMigration)
-	r.stagingFile(task.ID, 4534, "none", "none", "none")
+	r.stagingRecord(4534, "none", "none", "none")
 	r.pr(4534, approvedIdle)
 	none := []engine.StagingEnv{{Env: "void", State: "none"}, {Env: "bart", State: "none"}, {Env: "bastion", State: "none"}}
 	r.own(91, 4601, func(v *PRState) {
@@ -1003,7 +1033,7 @@ func TestAPRMagnumDeploysAndLeavesToYouNeedsYouWithE(t *testing.T) {
 		r := stagedRig(t)
 		task := r.publishedTask("PR-12324", 4534)
 		r.changes(task.ID, theMigration)
-		r.stagingFile(task.ID, 4534, "none", "none", "none")
+		r.stagingRecord(4534, "none", "none", "none")
 		r.pr(4534, func(v *PRState) { approvedIdle(v); v.DeployingHead, v.AutoLeft = true, left })
 		needsE(t, rowOf(t, r.data(time.Time{}), "PR-12324"))
 	})

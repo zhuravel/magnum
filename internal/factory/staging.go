@@ -8,11 +8,13 @@ package factory
 // first clones the mirror; Refresh itself reads at most once a minute),
 // never two at a time, none while the daemon drains or the disk hold is in
 // force, and one that panicked again only after a backoff; and it reads
-// each PR's statuses (Status: a pure lookup of the last Refresh). They become
-// the PR's staging cells, which the tick writes to staging.json
-// (paths.Layout.FactoryStaging) for the screen, another process that runs no
-// Refresh and no git, and its status file's stagings (pr_status.go), each
-// only when a state changed. A cell's Seen is the time of the read that
+// each PR's statuses (Status: a pure lookup of the last Refresh), which the
+// staging QA (staging_qa.go) acts on. They become the PR's staging cells,
+// which the tick writes to staging.json (paths.Layout.FactoryStaging) for
+// other readers, and its status file's stagings (pr_status.go), each only
+// when a state changed. The screen's rows no longer draw staging.json:
+// a task's row and your own PR's both draw the review daemon's record
+// (staging_cells.go). A cell's Seen is the time of the read that
 // first saw its state: a Refresh that fetched (ReadAt), never one that
 // answered from its minute's cache, so a read that changes nothing writes
 // nothing. A failed Refresh is logged once per cause. The daemon's stop
@@ -38,11 +40,9 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
-	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prstatus"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/textx"
-	"github.com/zhuravel/magnum/internal/tui"
 )
 
 // Staging is the staging status the factory reads: internal/staging's
@@ -234,7 +234,7 @@ func stagingEnvs(list []config.FactoryStaging) []staging.Env {
 // stagingPass reads the staging status of the published tasks' PRs (see
 // the file's comment): refs are their PRs (publishedRefs), states magnum's
 // view of them (followPRs; nil: none read, and a PR's base is its
-// repository's). It writes the screen's staging.json when a cell changed,
+// repository's). It writes staging.json when a cell changed,
 // and returns each task's statuses, by task id; none without a staging
 // client.
 func (e *Engine) stagingPass(tasks []registry.Task, refs map[int64]PRRef, states map[PRRef]PRState) map[int64]taskStaging {
@@ -445,15 +445,16 @@ func (e *Engine) closeStaging() {
 
 // stagingState is the screen's word for env status s: the painter's states
 // (tui.StagingCell). A pushed PR's cell says where its deploy is: CI while
-// ci.yml runs or failed on another change, ci-fail when it failed on the
-// PR's own, deploying once it passed and no deployment confirms it yet.
+// ci.yml runs, failed on another change or lost its runner, ci-fail when it
+// failed on the PR's own, deploying once it passed and no deployment
+// confirms it yet.
 func stagingState(s staging.EnvStatus) string {
 	switch s.State {
 	case staging.StateLatest:
 		return "latest"
 	case staging.StatePushed:
 		switch s.Detail {
-		case staging.DetailCIRunning, staging.DetailCIFailedNotOurs:
+		case staging.DetailCIRunning, staging.DetailCIFailedNotOurs, staging.DetailCIRunnerLost:
 			return "ci"
 		case staging.DetailCIFailedOurs:
 			return "ci-fail"
@@ -469,8 +470,9 @@ func stagingState(s staging.EnvStatus) string {
 
 // stagingScreen is staging.json (paths.Layout.FactoryStaging): the staging
 // cells of the published tasks' PRs as the factory daemon last read them,
-// by task id, each with its PR's number; the screen draws them. Its fields
-// are named here, never by the screen's Go types, so a daemon and a screen
+// by task id, each with its PR's number, for its readers (no row of the
+// screen draws them since the desk's slice 1: staging_cells.go). Its fields
+// are named here, never by the screen's Go types, so a daemon and a reader
 // of two builds read one file.
 type stagingScreen struct {
 	Tasks map[int64]stagingScreenTask `json:"tasks"`
@@ -575,58 +577,6 @@ func (e *Engine) saveStagings(tasks []registry.Task, st map[int64]taskStaging) {
 		return
 	}
 	e.stg.saved, e.stg.written, e.stg.writeErr = true, b, ""
-}
-
-// readStagingScreen is staging.json in layout l as the factory daemon last
-// wrote it: no entry before its first tick, and none for a file that does
-// not read (the next daemon writes it whole again).
-func readStagingScreen(l paths.Layout) map[int64]stagingScreenTask {
-	b, err := os.ReadFile(l.FactoryStaging())
-	if err != nil {
-		return nil
-	}
-	var f stagingScreen
-	if json.Unmarshal(b, &f) != nil {
-		return nil
-	}
-	return f.Tasks
-}
-
-// stagingCellsOf are task t's row's staging cells, from staging.json
-// (tasks): its published PR's (number n) when its repository has staging
-// envs in cfg (taskFileCells), each cell's age the time since the read that
-// first saw its state, and staging's words for an outdated one whose env
-// ran the head's migrations (tui.StagingCell.Ran). While no factory daemon
-// runs (down), every cell is unknown: no one reads them. None for another
-// PR's entry or a task without one.
-func stagingCellsOf(cfg *config.Config, tasks map[int64]stagingScreenTask, t registry.Task, n int, down bool) []tui.StagingCell {
-	file, ok := taskFileCells(cfg, tasks, t, n)
-	if !ok {
-		return nil
-	}
-	cells := make([]tui.StagingCell, len(file))
-	for i, c := range file {
-		cells[i] = tui.StagingCell{Name: c.Name, State: c.State, Seen: c.Seen}
-		switch {
-		case down:
-			cells[i].State = "unknown"
-		case c.State == "outdated":
-			cells[i].Ran = staging.RanWords(c.In, c.Behind, c.Ran)
-		}
-	}
-	return cells
-}
-
-// taskFileCells are task t's cells in staging.json (tasks), as
-// stagingCellsOf takes them: its published PR's (number n) when its
-// repository has staging envs in cfg; ok is false for another PR's entry
-// or a task without one.
-func taskFileCells(cfg *config.Config, tasks map[int64]stagingScreenTask, t registry.Task, n int) (cells []stagingFileCell, ok bool) {
-	ts, ok := tasks[t.ID]
-	if !ok || t.State != registry.TaskPublished || n <= 0 || ts.PR != n || len(cfg.Stagings(t.Repo)) == 0 {
-		return nil, false
-	}
-	return ts.Cells, true
 }
 
 // prStagings are a published PR's stagings in its status file's words at

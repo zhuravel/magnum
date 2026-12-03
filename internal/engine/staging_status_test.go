@@ -723,7 +723,7 @@ func TestStagingStaleSaysHowOldTheLastTickIs(t *testing.T) {
 // an https page, whether written or read.
 func TestAStagingRecordsWordsAreClean(t *testing.T) {
 	rec := stagingRecordOf("aaa1111", []staging.EnvStatus{{Env: staging.Env{Name: "void"}, State: staging.StatePushed,
-		Why: "spec/\x1b[31ma.rb", RunURL: "javascript:alert(1)"}})
+		Why: "spec/\x1b[31ma.rb", RunURL: "javascript:alert(1)"}}, nil)
 	if e := rec.Envs[0]; strings.ContainsRune(e.Why, '\x1b') || e.RunURL != "" {
 		t.Errorf("written %+v", e)
 	}

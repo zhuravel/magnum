@@ -159,6 +159,45 @@ type StagingEnv struct {
 	// holds the deploys, and for a PR that is not yours.
 	Auto    string `json:"auto,omitempty"`
 	AutoWhy string `json:"auto_why,omitempty"`
+	// AutoMigrations are, for an env magnum left to you at this head, the
+	// migrations its plan's merge adds or changes there (a migration the
+	// PR's base brought counts as much as one of the PR's own: the env
+	// lacks it).
+	AutoMigrations []string `json:"auto_migrations,omitempty"`
+	// Live: the env's newest successful deployment holds InTip (latest, or
+	// outdated with staging.EnvStatus.InTipLive), whose DeployedAt the
+	// record then keeps.
+	Live bool `json:"live,omitempty"`
+	// After are, for outdated, the first paths (byte order) the commits
+	// after InTip change, AfterN how many there are, AfterMigrations every
+	// migration among them, and AfterRead whether that diff was read at
+	// all (staging.EnvStatus.After...).
+	After           []string `json:"after,omitempty"`
+	AfterN          int      `json:"after_n,omitempty"`
+	AfterMigrations []string `json:"after_migrations,omitempty"`
+	AfterRead       bool     `json:"after_read,omitempty"`
+	// By is who pushed InTip to the env, from the PR's last deploy there
+	// (KVStagingLast) when that deploy pushed InTip: "you" (E, `magnum
+	// staging deploy`), "magnum" (its own deploy) or staging's By (liaison,
+	// factory); ByAt when that deploy ended, after its CI and confirmation
+	// (the cards say the push's own time, PushedAt, not this). "" when no
+	// kept deploy did.
+	By   string    `json:"by,omitempty"`
+	ByAt time.Time `json:"by_at,omitzero"`
+	// LastClass is how the PR's last deploy of its head to the env ended
+	// (StagingLast.Class: done, unconfirmed, failed, cancelled,
+	// runner_lost, resolver_gave_up, needs_you), LastWhy its words; ""
+	// when no kept deploy was of the head.
+	LastClass string `json:"last_class,omitempty"`
+	LastWhy   string `json:"last_why,omitempty"`
+	// ReadAt is the repository's last good read (staging.EnvStatus.ReadAt:
+	// a read that failed does not move it): a screen
+	// draws a stale read's age from it at its own clock
+	// (waits.ShownWhy). The record is not written again for it alone
+	// (tellStagings), so it may be older on a record whose facts did not
+	// change; a read that goes stale is written with the last good read,
+	// which stays while it is stale. Zero in a record of an older build.
+	ReadAt time.Time `json:"read_at,omitzero"`
 }
 
 // ParseStagingRecord reads a KVPRStaging value; false when it cannot be
@@ -171,20 +210,33 @@ func ParseStagingRecord(v string) (StagingRecord, bool) {
 	return r, true
 }
 
-// stagingRecordOf is the record of the statuses ss told for head.
-func stagingRecordOf(head string, ss []staging.EnvStatus) StagingRecord {
+// stagingRecordOf is the record of the statuses ss told for head, with
+// what the PR's last deploy to each env left (lasts, by env: KVStagingLast).
+func stagingRecordOf(head string, ss []staging.EnvStatus, lasts map[string]StagingLast) StagingRecord {
 	r := StagingRecord{Head: head, Envs: make([]StagingEnv, 0, len(ss))}
 	for _, s := range ss {
-		e := StagingEnv{Env: s.Env.Name, State: string(s.State), Detail: string(s.Detail), Why: s.Why}
+		e := StagingEnv{Env: s.Env.Name, State: string(s.State), Detail: string(s.Detail), Why: s.Why, ReadAt: s.ReadAt}
 		switch s.State {
 		case staging.StateLatest, staging.StatePushed, staging.StateOutdated:
 			e.InTip, e.Behind, e.PushedAt, e.RunURL = s.InTip, s.Behind, s.PushedAt, s.RunURL
 		}
 		switch s.State {
 		case staging.StateLatest:
-			e.DeployedAt = s.DeployedAt
+			e.DeployedAt, e.Live = s.DeployedAt, true
 		case staging.StateOutdated:
-			e.Ran = s.Ran
+			e.Ran, e.Live = s.Ran, s.InTipLive
+			if e.Live {
+				e.DeployedAt = s.DeployedAt
+			}
+			e.After, e.AfterN, e.AfterMigrations, e.AfterRead = slices.Clone(s.After), s.AfterN, slices.Clone(s.AfterMigrations), s.AfterRead
+		}
+		if l, ok := lasts[s.Env.Name]; ok {
+			if l.Pushed && e.InTip != "" && strings.EqualFold(l.Head, e.InTip) {
+				e.By, e.ByAt = l.By, l.At
+			}
+			if strings.EqualFold(l.Head, head) {
+				e.LastClass, e.LastWhy = l.Class, l.Why
+			}
 		}
 		r.Envs = append(r.Envs, cleanStagingEnv(e))
 	}
@@ -216,6 +268,11 @@ func (e *Engine) stagings(ctx context.Context) {
 		e.warnUnlessStopped(ctx, err, "staging: read the automatic deploys' records")
 		return
 	}
+	lasts, err := e.st.KVValues(ctx, KVStagingLasts) // staging_events.go: each PR's last deploy to each env
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "staging: read the last deploys")
+		return
+	}
 	keep, sweep := map[string]bool{}, true
 	for _, repo := range repos {
 		r, err := e.st.RepoByFullName(ctx, repo)
@@ -225,7 +282,7 @@ func (e *Engine) stagings(ctx context.Context) {
 		if err == nil {
 			var prs []store.PR
 			if prs, err = e.st.ListPRs(ctx, store.PRFilter{RepoID: r.ID, GHOpen: true}); err == nil {
-				e.tellStagings(ctx, s, r, prs, records, autos, keep)
+				e.tellStagings(ctx, s, r, prs, stagingReads{records: records, autos: autos, lasts: lasts}, keep)
 				continue
 			}
 		}
@@ -248,6 +305,18 @@ func (e *Engine) stagings(ctx context.Context) {
 			e.delKV(ctx, k)
 		}
 	}
+	for _, k := range slices.Sorted(maps.Keys(lasts)) {
+		if !keep[k] {
+			e.delKV(ctx, k)
+		}
+	}
+}
+
+// stagingReads are a tick's reads of the staging records, by key: the PRs'
+// statuses (KVPRStaging), what magnum's own deploys found
+// (kvPRStagingAuto) and each PR's last deploy to each env (KVStagingLast).
+type stagingReads struct {
+	records, autos, lasts map[string]string
 }
 
 // KVStagingEnvs holds the staging envs as the review daemon's last Refresh
@@ -337,11 +406,12 @@ func (e *Engine) keepStagingEnvs(ctx context.Context, s Staging, repos []string)
 
 // tellStagings starts repo's Refresh with its open PRs and, once one
 // returned in this daemon, writes each PR's status that changed from
-// records, with what magnum's own deploy does with its head on each env
-// (staging_auto.go: autos are the envs it left to you), and starts the one
-// automatic deploy this pass may start, off the tick; every PR's keys go
-// into keep.
-func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs []store.PR, records, autos map[string]string, keep map[string]bool) {
+// reads' records, with who pushed what each env holds and how the PR's
+// last deploy of its head there ended (reads' lasts), and what magnum's own
+// deploy does with its head on each env (staging_auto.go: reads' autos are
+// the envs it left to you), and starts the one automatic deploy this pass
+// may start, off the tick; every PR's keys go into keep.
+func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs []store.PR, reads stagingReads, keep map[string]bool) {
 	repo := r.FullName()
 	e.startStagingRefresh(ctx, s, repo, prs)
 	e.stagingMu.Lock()
@@ -350,26 +420,53 @@ func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs 
 	envs := StagingEnvs(e.cfg, repo)
 	var auto *stagingAutoPass
 	if read {
-		auto = e.newStagingAutoPass(ctx, s, r, envs, prs, autos)
+		auto = e.newStagingAutoPass(ctx, s, r, envs, prs, reads.autos)
 	}
 	for _, pr := range prs {
 		k := KVPRStaging(pr.ID)
 		keep[k], keep[kvPRStagingAuto(pr.ID)] = true, true
+		for _, env := range envs {
+			keep[KVStagingLast(repo, pr.Number, env.Name)] = true
+		}
 		if !read { // "no refresh yet" on every env: the record a restart left stands
 			continue
 		}
 		ss := s.Status(staging.PR{Repo: repo, Number: pr.Number, Head: pr.HeadSHA, Base: deref(pr.BaseRef)}, envs)
-		rec := stagingRecordOf(pr.HeadSHA, ss)
-		auto.mark(ctx, pr, ss, &rec, records[k])
-		b, err := json.Marshal(rec)
-		if err != nil {
-			continue
-		}
-		if v := string(b); records[k] != v {
+		rec := stagingRecordOf(pr.HeadSHA, ss, stagingLastsOf(reads.lasts, repo, pr.Number, envs))
+		auto.mark(ctx, pr, ss, &rec, reads.records[k])
+		if v, changed := stagingRecordChanged(rec, reads.records[k]); changed {
 			e.setKV(ctx, k, v)
 		}
 	}
 	auto.start(ctx, s)
+}
+
+// stagingRecordChanged is rec as KVPRStaging's value, and whether it
+// differs from prev, the value the registry holds, in more than its read
+// times: a new read that tells the same writes nothing, so the records are
+// not written again at every Refresh.
+func stagingRecordChanged(rec StagingRecord, prev string) (string, bool) {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return "", false
+	}
+	v := string(b)
+	if v == prev {
+		return v, false
+	}
+	old, ok := ParseStagingRecord(prev)
+	if !ok || len(old.Envs) != len(rec.Envs) {
+		return v, true
+	}
+	same := rec
+	same.Envs = slices.Clone(rec.Envs)
+	for i := range same.Envs {
+		same.Envs[i].ReadAt = old.Envs[i].ReadAt
+	}
+	if b, err := json.Marshal(same); err == nil && string(b) == prev {
+		return v, false
+	}
+	return v, true
 }
 
 // startStagingRefresh starts repo's Refresh with prs on a goroutine of its
@@ -605,7 +702,7 @@ func StagingShown(rec StagingRecord, ok bool, envs []staging.Env, head string, l
 	case !ok:
 		why = "not read yet"
 	case rec.Head != head:
-		why = "the head moved since the last read"
+		why = staging.HeadMoved
 	}
 	out := make([]StagingEnv, len(envs))
 	for i, env := range envs {
@@ -637,20 +734,7 @@ func StagingFirst(files store.PRFiles, listed bool, head string, shown []Staging
 	if !listed || files.HeadSHA != head || len(shown) == 0 {
 		return nil
 	}
-	envs := make([]staging.EnvStatus, len(shown))
-	for i, s := range shown {
-		st := staging.State(s.State)
-		switch st {
-		case staging.StateLatest, staging.StatePushed, staging.StateOutdated, staging.StateNone:
-		default:
-			st = staging.StateUnknown
-		}
-		envs[i] = staging.EnvStatus{Env: staging.Env{Name: s.Env}, State: st}
-		if st == staging.StateOutdated {
-			envs[i].InTip, envs[i].Behind, envs[i].Ran = s.InTip, s.Behind, s.Ran
-		}
-	}
-	ms, needed := staging.DeployBeforeMerge(files.Paths, envs)
+	ms, needed := staging.DeployBeforeMerge(files.Paths, StagingStatusesOf(shown))
 	if !needed {
 		return nil
 	}
@@ -663,12 +747,55 @@ func StagingFirst(files store.PRFiles, listed bool, head string, shown []Staging
 	return ms
 }
 
+// StagingUnread is staging's line for a PR at head whose deploy before the
+// merge StagingFirst does not ask only because envs magnum cannot read may
+// hold the head (staging.UnreadBeforeMerge over files and shown, its
+// control characters spaces): "it changes db/migrate/a.rb; magnum cannot
+// read the stagings yet (the head moved since the last read), so it cannot
+// tell whether the migration ran on one". "" otherwise, and when files is
+// another head's or not listed. The board's card and the factory's card
+// say it.
+func StagingUnread(files store.PRFiles, listed bool, head string, shown []StagingEnv) string {
+	if !listed || files.HeadSHA != head || len(shown) == 0 {
+		return ""
+	}
+	return stagingClean(staging.UnreadBeforeMerge(files.Paths, StagingStatusesOf(shown)))
+}
+
+// StagingStatusesOf are shown, a PR's envs as StagingShown shows them, as
+// internal/staging's statuses for its rules (DeployBeforeMerge,
+// UnreadBeforeMerge): a state word this build does not know is unknown,
+// keeping its why; an outdated one keeps the older commit its env holds
+// and how many of the head's migrations ran there (Ran).
+func StagingStatusesOf(shown []StagingEnv) []staging.EnvStatus {
+	out := make([]staging.EnvStatus, len(shown))
+	for i, s := range shown {
+		st := staging.State(s.State)
+		switch st {
+		case staging.StateLatest, staging.StatePushed, staging.StateOutdated, staging.StateNone:
+		default:
+			st = staging.StateUnknown
+		}
+		out[i] = staging.EnvStatus{Env: staging.Env{Name: s.Env}, State: st, Detail: staging.Detail(s.Detail), Why: s.Why}
+		if st == staging.StateOutdated {
+			out[i].InTip, out[i].Behind, out[i].Ran = s.InTip, s.Behind, s.Ran
+		}
+	}
+	return out
+}
+
 // cleanStagingEnv is e with no control character in its words (a failing
 // job's paths come from the PR's files) and its run only as an https page.
 func cleanStagingEnv(e StagingEnv) StagingEnv {
 	clean := stagingClean
 	e.Env, e.State, e.Detail, e.InTip, e.Why = clean(e.Env), clean(e.State), clean(e.Detail), clean(e.InTip), clean(e.Why)
 	e.Auto, e.AutoWhy = clean(e.Auto), clean(e.AutoWhy)
+	e.By, e.LastClass, e.LastWhy = clean(e.By), clean(e.LastClass), clean(e.LastWhy)
+	for _, l := range [][]string{e.AutoMigrations, e.After, e.AfterMigrations} {
+		for i, p := range l {
+			l[i] = clean(p)
+		}
+	}
 	if u := clean(e.RunURL); u != e.RunURL || !strings.HasPrefix(u, "https://") || strings.ContainsAny(u, " ") {
 		e.RunURL = ""
 	}

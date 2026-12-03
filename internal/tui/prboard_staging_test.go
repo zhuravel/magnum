@@ -152,6 +152,9 @@ func TestStagingSummaryIsTheCardsWords(t *testing.T) {
 	if got := StagingSummary(StagingInfo{Env: "void", State: "pushed", Detail: "waiting_jenkins"}, boardNow); got != "pushed · CI passed, waiting for Jenkins" {
 		t.Errorf("waiting for Jenkins: %q", got)
 	}
+	if got := StagingSummary(StagingInfo{Env: "void", State: "pushed", Detail: "ci_runner_lost"}, boardNow); got != "pushed · CI's runner was lost (a spot interruption)" {
+		t.Errorf("runner lost: %q", got)
+	}
 }
 
 // not_confirmed claims nothing of CI: internal/staging also sets it when

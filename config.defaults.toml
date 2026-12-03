@@ -264,7 +264,8 @@ auto_deploy = true                # the review daemon deploys your own PRs to th
                                   # cancelled is not started again at that head), one automatic deploy queued or
                                   # running per env, never while the default branch's CI runs, a drain or `magnum pause`
                                   # holds; a plan or a start that fails is tried again after 2, 8 and 20 minutes, then
-                                  # left to you. false: every staging deploy waits for your word
+                                  # left to you. false: every staging deploy waits for your word, and the envs magnum
+                                  # would deploy say so ("automatic deploys are off")
 
 # [usage]                         # the Codex budget, read from Codex's own session files: by magnum's daemon at most
                                   # once a minute, by the factory's at each launch of a stage with a Codex role and

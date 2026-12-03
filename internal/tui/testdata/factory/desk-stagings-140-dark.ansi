@@ -1,0 +1,18 @@
+ [1;94mmagnum factory[m[37m · [mall repos[37m · [mtalkable                                                                memory full: new tasks wait[37m · [m[37m↻ 14:09[m 
+ [1;93m● 3 tasks and 2 PRs need you[m[37m, 5 decisions[m[37m · [m[37m5 wait on others, 2 at work[m[37m · [m[37m1 left alone[m[37m · [m[37m1 done today[m                [1;93m1 rule to approve (L)[m 
+
+ [1;96mNEEDS YOU[m                                  [1;37mWAITS ON[m                       [1;37mYOUR MOVE[m        [1;37mSTAGING-A[m            [1;37mSTAGING-B[m            [1;37mWAITED[m
+› [7m● PR-12310  #4512   Deploy list on camp…  you: reply · agent: staging-b  post reply       1 behind             live                     2h[m
+  [1;93m●[m [94mPR-12345[m          Credit expiry remin…  [1;93myou:[m 3 questions               answer them                                                   [1;93m41m[m
+  [1;93m●[m [94mPR-12360[m          Custom activities l…  [1;93myou:[m ready to push             diff, then push                                               12m
+  [1;93m●[m [94mPR-12400[m  [94m#4602[m   Coupon rounding       [1;93myou:[m 1 item needs you          b threads        [1;93mpushed, unconfirmed[m  1 behind                25m
+  [1;93m●[m           [94m#4603[m   Referral export col…  [1;93myou:[m nothing open at a1b2c3d   merge it         [1;93mCI failed: env[m       1 behind                 5m
+
+ [1;96mWAITS ON OTHERS[m
+  [94m⣷[m [94mPR-12371[m          Coupon CSV export t…  [94magent:[m finding the cause                                                                      9m
+  [37m◷[m [94mPR-12330[m  [94m#4527[m   Advocate offer emai…  [94mrev-ann:[m review of #4527                        deploying            1 behind                 3h
+  [37m◷[m [94mPR-12388[m          Weekly gem upgrades   memory: full                                                                                 18m
+  [94m⣷[m           [94m#4612[m   Weekly gem upgrades   [94magent:[m magnum fixes #4612                       [1;91mCI failed: this PR[m   1 behind                 3h
+[90m──[m [92m✓ 14:02 you said MFA done → staging-b deploy resumed[m [90m────────────────────────────────────────────────────────────────────────[m[37m ▼ 3 more [m[90m──[m
+ alice: "Do we need the deploy list for archived campaigns too?" · also: agent fixing staging-b
+ [1;94menter[m [37mread and reply[m[37m · [m[1;94ma[m [37moldest ask[m[37m · [m[1;94mo[m [37mpane fixing staging-b[m[37m · [m[1;94mn[m [37mnew task[m[37m · [m[1;94m?[m [37mmore[m

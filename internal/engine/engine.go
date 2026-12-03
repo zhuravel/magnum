@@ -1007,9 +1007,10 @@ type Engine struct {
 	// The automatic staging deploys (staging_auto.go), under stagingMu, by
 	// lower-case repository name: the job that runs now, when the
 	// repository's deploys may start again after waiting for its default
-	// branch's CI, and why its journals could not be read, last logged.
+	// branch's CI (with that wait's words), and why its journals could not
+	// be read, last logged.
 	stagingAutoBusy   map[string]stagingAutoJob
-	stagingAutoNext   map[string]time.Time
+	stagingAutoNext   map[string]stagingMasterWait
 	stagingAutoLogged map[string]string
 	// stagingRuns is the automatic deploys' read of the runs at each PR's
 	// head (staging_auto_ci.go), by PR id, under stagingMu.
@@ -1065,7 +1066,7 @@ func New(d Deps) *Engine {
 		stagingRetryAt:    map[string]time.Time{},
 		stagingMerges:     map[string]string{},
 		stagingAutoBusy:   map[string]stagingAutoJob{},
-		stagingAutoNext:   map[string]time.Time{},
+		stagingAutoNext:   map[string]stagingMasterWait{},
 		stagingAutoLogged: map[string]string{},
 	}
 	if e.agentHooks == nil {

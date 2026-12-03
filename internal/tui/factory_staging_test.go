@@ -175,7 +175,7 @@ func TestTheBoardSaysWhichStagingRanTheHeadsMigrations(t *testing.T) {
 func TestTheHelpGlossesTheStagingCells(t *testing.T) {
 	h := testFactory(t, 140, 80)
 	help := ansi.Strip(strings.Join(h.m.helpContent(140), "\n"))
-	mustContain(t, help, "VOID, BART", "CI ✗", "deploying", "outdated", "QA ✗ 2", "needs you")
+	mustContain(t, help, "VOID, BART", "CI failed: this PR", "CI ✗", "env ✗", "deploying", "1 behind", "never deployed", "QA ✗ 2", "needs you")
 }
 
 // The factory's staging QA shows in one cell per env on the row (walking,

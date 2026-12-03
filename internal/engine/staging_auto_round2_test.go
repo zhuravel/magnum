@@ -15,18 +15,45 @@ import (
 
 // stagingAutoHolds are the holds of magnum's own deploys, each with its
 // lift: a restart's drain, a reboot's (whose acknowledgement names the work
-// it waits for) and your `magnum pause`.
+// it waits for), a move of magnum's panes to another herdr session and
+// your `magnum pause`. A move restarts the daemon at its first idle tick
+// (restarts: true), so the rows that tick under the hold, or begin it while
+// a job runs, leave it out: it is the daemon's config, due from its start.
 var stagingAutoHolds = []struct {
-	name       string
-	reboot     bool
-	hold, lift func(h *harness)
+	name             string
+	reboot, restarts bool
+	hold, lift       func(h *harness)
 }{
-	{"a restart's drain", false, func(h *harness) { h.e.setKV(h.ctx, KVDaemonDraining, store.FormatTime(h.clock.Now())) },
+	{"a restart's drain", false, false, func(h *harness) { h.e.setKV(h.ctx, KVDaemonDraining, store.FormatTime(h.clock.Now())) },
 		func(h *harness) { h.e.delKV(h.ctx, KVDaemonDraining) }},
-	{"a reboot's drain", true, func(h *harness) { h.rebootDrain(77, DrainUntilBoot) },
+	{"a reboot's drain", true, false, func(h *harness) { h.rebootDrain(77, DrainUntilBoot) },
 		func(h *harness) { h.e.delKV(h.ctx, KVDaemonRebootDrain) }},
-	{"magnum pause", false, func(h *harness) { h.e.setKV(h.ctx, store.KVDaemonPaused, "1") },
+	{"a move of magnum's panes", false, true, movePanesHold,
+		func(h *harness) { h.cfg.Herdr.ReviewSession, h.cfg.Herdr.ReviewSocket = "", "" }},
+	{"magnum pause", false, false, func(h *harness) { h.e.setKV(h.ctx, store.KVDaemonPaused, "1") },
 		func(h *harness) { h.e.delKV(h.ctx, store.KVDaemonPaused) }},
+}
+
+// movePanesHold makes a move of magnum's panes due on h's running daemon:
+// its herdr ids are your session's (withPanesInYours on its Deps), and the
+// config names session reviews.
+func movePanesHold(h *harness) {
+	h.e.d.PaneSession, h.cfg.Herdr.Socket = yourPanes, yourPanes.Socket
+	h.moveToReviews()
+}
+
+// A move of magnum's panes holds magnum's own deploys in its own words,
+// not a drain's that names none (the review's F8: a copy of draining's
+// cases that lost the move would still hold, but say nothing of it).
+func TestAMoveOfThePanesHoldsMagnumsOwnDeploysSayingSo(t *testing.T) {
+	h := autoHarness(t, &fakeStaging{}, []prSpec{greenPR(2, fixHead)})
+	if why := h.e.stagingHeldWhy(h.ctx); why != "" {
+		t.Fatalf("held before the move: %q", why)
+	}
+	movePanesHold(h)
+	if why := h.e.stagingHeldWhy(h.ctx); why != "moving magnum's panes from herdr session default to reviews" {
+		t.Errorf("held by %q, want the move", why)
+	}
 }
 
 // planWork is the line a reboot's drain names magnum's own plan of PR #2
@@ -45,6 +72,9 @@ const planWork = "magnum's own staging plan of talkable/talkable#2"
 func TestAHoldThatBeginsWhileMagnumsPlanRunsStopsItsJob(t *testing.T) {
 	storetest.Parallel(t)
 	for _, c := range stagingAutoHolds {
+		if c.restarts { // a move is due from the daemon's start: it never begins while a plan runs
+			continue
+		}
 		for _, v := range []string{"", ", a plan that fails", ", the checks unread"} {
 			fails, unread := v == ", a plan that fails", v == ", the checks unread"
 			name := c.name + v
@@ -264,8 +294,8 @@ func TestMagnumsOwnDeployWaitsWhenTheDefaultBranchsChecksCannotBeRead(t *testing
 	if got := f.deployCount(); got != 0 {
 		t.Fatalf("deploys %q a minute after the wait began", f.autoDeploys())
 	}
-	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=deploys", "bart=", "bastion="}) {
-		t.Fatalf("marks %q", got)
+	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=" + StagingAutoMasterCI, "bart=" + StagingAutoFirst, "bastion=" + StagingAutoFirst}) || !strings.Contains(h.autoWhy(2, "void"), "the default branch's checks cannot be read") {
+		t.Fatalf("marks %q (%q): the clean plan waits for the default branch's checks", got, h.autoWhy(2, "void"))
 	}
 	h.advance(time.Minute)
 	h.autoTick()

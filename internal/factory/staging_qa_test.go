@@ -120,11 +120,16 @@ func (r *stagingQARig) settled(head string) {
 	r.magnum.setPR(followRef, r.prAt(head))
 }
 
-// prAt is the task's PR settled at head.
+// prAt is the task's PR settled at head, live at head on every env of
+// the rig as the review daemon's record tells it (the screen's cells).
 func (r *stagingQARig) prAt(head string) *PRState {
+	var live []engine.StagingEnv
+	for _, s := range r.cfg.Stagings(followRef.Repo) {
+		live = append(live, engine.StagingEnv{Env: s.Name, State: string(staging.StateLatest), InTip: head, Live: true})
+	}
 	return &PRState{Found: true, DaemonUp: true, Watched: true, OpenWatch: true, GHState: store.GHOpen, Head: head, ReviewedSHA: head,
 		CI: &tui.CIInfo{State: "passed"}, Review: &store.ReviewSummary{SHA: head, Event: "APPROVE"},
-		Files: []string{"app/views/settings/security.html.erb"}}
+		Files: []string{"app/views/settings/security.html.erb"}, Stagings: live}
 }
 
 // live makes env's status the PR's head live there, deployed at at.
@@ -238,6 +243,9 @@ func TestStagingQAStartsOnlyOnALiveSettledHead(t *testing.T) {
 		"a fix loop":      {func(r *stagingQARig) { r.prEdit(func(p *PRState) { p.Fixing = true }) }, "a fix loop works on the PR"},
 		"not on void":     {func(r *stagingQARig) { r.stg.set("void", staging.EnvStatus{State: staging.StateNone}) }, "is not on void: E deploys it to void for QA"},
 		"pushed, waiting": {func(r *stagingQARig) { r.pushed("void", r.clock.Now().Add(-6*24*time.Hour)) }, "void has recorded no deployment since"},
+		"runner lost": {func(r *stagingQARig) {
+			r.stg.set("void", staging.EnvStatus{State: staging.StatePushed, Detail: staging.DetailCIRunnerLost, InTip: prHead})
+		}, "void's CI runner was lost on the deploy of " + short + " (a spot interruption)"},
 		"unknown": {func(r *stagingQARig) {
 			r.stg.set("void", staging.EnvStatus{State: staging.StateUnknown, Why: "no refresh yet"})
 		}, "void's staging status is unknown: no refresh yet"},

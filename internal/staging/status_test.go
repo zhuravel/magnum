@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,39 +12,49 @@ import (
 )
 
 // scene is acme/app with master (m0, m1), PR 7 off m1 (p1, then the head
-// p2) and staging-void, whose base s0 holds another PR's merge.
+// p2) and staging-void (env, unless newSceneOn names another), whose base
+// s0 holds another PR's merge.
 type scene struct {
 	*world
 	m1, p1, p2, s0 string
+	env            Env
 }
 
 func newScene(t *testing.T) *scene {
 	t.Helper()
+	return newSceneOn(t, void)
+}
+
+// newSceneOn is the scene with env in place of void.
+func newSceneOn(t *testing.T, env Env) *scene {
+	t.Helper()
 	w := newWorld(t)
 	m := w.chain("", 2, 30*24*time.Hour)
 	other := w.commit(6*24*time.Hour, m[1])
-	s := &scene{world: w, m1: m[1]}
+	s := &scene{world: w, m1: m[1], env: env}
 	s.s0 = w.merge(5*24*time.Hour, m[1], other)
 	p := w.chain(m[1], 2, 3*time.Hour)
 	s.p1, s.p2 = p[0], p[1]
 	w.ref("refs/heads/master", m[1])
 	w.ref("refs/pull/7/head", s.p2)
-	w.ref("refs/heads/staging-void", s.s0)
+	w.ref("refs/heads/"+env.Branch, s.s0)
 	return s
 }
 
-// push merges commit into staging-void ago before now, and returns the merge.
+// push merges commit into the env's branch ago before now, and returns the
+// merge.
 func (s *scene) push(ago time.Duration, commit string) string {
-	tip := s.git.refs["refs/heads/staging-void"]
+	tip := s.git.refs["refs/heads/"+s.env.Branch]
 	m := s.merge(ago, tip, commit)
-	s.ref("refs/heads/staging-void", m)
+	s.ref("refs/heads/"+s.env.Branch, m)
 	return m
 }
 
-// deployed records a successful deployment of void at sha.
+// deployed records a successful deployment of the env at sha.
 func (s *scene) deployed(sha string) {
-	s.gh.deploys["void"] = append([]Deployment{{ID: int64(len(s.gh.deploys["void"]) + 1), SHA: sha, Ref: sha,
-		CreatedAt: s.now.Add(-time.Minute), Success: true}}, s.gh.deploys["void"]...)
+	n := s.env.Name
+	s.gh.deploys[n] = append([]Deployment{{ID: int64(len(s.gh.deploys[n]) + 1), SHA: sha, Ref: sha,
+		CreatedAt: s.now.Add(-time.Minute), Success: true}}, s.gh.deploys[n]...)
 }
 
 func (s *scene) pr() PR { return PR{Repo: "acme/app", Number: 7, Head: s.p2, Base: "master"} }
@@ -383,7 +394,7 @@ func TestCommitsNilAreTheMirrorsBaseToPullHead(t *testing.T) {
 			got.State, got.InTip, got.Behind, got.Why)
 	}
 	explicit := one(c, PR{Repo: "acme/app", Number: 7, Head: p3, Base: "master", Commits: []string{s.p1, s.p2, pm, p3}})
-	if explicit != got {
+	if !reflect.DeepEqual(explicit, got) {
 		t.Errorf("explicit commits: %+v, want the derived answer %+v", explicit, got)
 	}
 }

@@ -158,6 +158,83 @@ func TestOldDataIsStale(t *testing.T) {
 	}
 }
 
+// Every status keeps when the read it was told from was made (ReadAt), so
+// a screen draws a stale read's age at its own clock: a stale status's
+// why is StaleWhy of that age, and its ReadAt the last good read.
+func TestAStatusKeepsTheTimeOfItsRead(t *testing.T) {
+	t.Parallel()
+	s := newScene(t)
+	s.deployed(s.push(20*time.Minute, s.p2))
+	c := s.client()
+	s.refresh(c, 7)
+	read := s.now
+	if got := one(c, s.pr()); !got.ReadAt.Equal(read) {
+		t.Errorf("a fresh status read at %v, want %v", got.ReadAt, read)
+	}
+	s.now = s.now.Add(StaleAfter + 2*time.Minute)
+	got := one(c, s.pr())
+	if got.State != StateUnknown || got.Why != StaleWhy(StaleAfter+2*time.Minute) || !got.ReadAt.Equal(read) {
+		t.Errorf("stale: %s %q read at %v, want unknown %q read at %v", got.State, got.Why, got.ReadAt, StaleWhy(StaleAfter+2*time.Minute), read)
+	}
+	if !strings.HasPrefix(got.Why, StaleRead+" ") {
+		t.Errorf("%q does not start with %q", got.Why, StaleRead)
+	}
+}
+
+// A failed read does not move ReadAt: a status told from it keeps the last
+// good read's time, as `read_at` says (the re-review's R6): in a client
+// whose fetch fails after another's good read (the other daemon's, from
+// the state file), in the client that read well, which takes the failed
+// state from the file, and on a failure that is never written (the dir is
+// no longer magnum's mirror); while no read was good there is none.
+func TestAFailedReadKeepsTheLastGoodReadsTime(t *testing.T) {
+	t.Parallel()
+	s := newScene(t)
+	s.deployed(s.push(20*time.Minute, s.p2))
+	dir := t.TempDir() + "/mirror.git"
+	c := s.clientAt(dir)
+	open := []OpenPR{{Number: 7, Base: "master"}}
+	failed := func(cl *Client, why string) {
+		t.Helper()
+		if err := cl.Refresh(context.Background(), s.pr().Repo, open); err == nil {
+			t.Errorf("%s: Refresh returned no error", why)
+		}
+	}
+	fetchFails := errors.New("fatal: unable to access the remote: Could not resolve host")
+	s.git.fetchErr = fetchFails
+	failed(c, "a failed fetch")
+	if got := one(c, s.pr()); !got.ReadAt.IsZero() {
+		t.Errorf("no good read yet: read at %v, want none", got.ReadAt)
+	}
+	s.git.fetchErr = nil
+	s.now = s.now.Add(RefreshEvery)
+	s.refresh(c, 7)
+	good := s.now
+	s.git.fetchErr = fetchFails
+	s.now = s.now.Add(RefreshEvery)
+	other := s.clientAt(dir)
+	failed(other, "another client's failed fetch")
+	failed(c, "the failed state from the file")
+	for name, cl := range map[string]*Client{"the client whose fetch failed": other, "the client that read well": c} {
+		if got := one(cl, s.pr()); got.State != StateUnknown || !strings.Contains(got.Why, "fetch failed") || !got.ReadAt.Equal(good) {
+			t.Errorf("%s: %s %q read at %v, want unknown naming the fetch, read well at %v", name, got.State, got.Why, got.ReadAt, good)
+		}
+	}
+	s.git.fetchErr = nil
+	s.now = s.now.Add(RefreshEvery)
+	if err := os.MkdirAll(dir, 0o700); err != nil { // a dir with no marker: not magnum's
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, markerFile)); err == nil {
+		t.Fatal("the fake mirror has a marker")
+	}
+	s.git.absent = true
+	failed(c, "a dir that is not magnum's mirror")
+	if got := one(c, s.pr()); !strings.Contains(got.Why, "not magnum's mirror") || !got.ReadAt.Equal(good) {
+		t.Errorf("not magnum's mirror: %q read at %v, want read well at %v", got.Why, got.ReadAt, good)
+	}
+}
+
 // Close stops a background clone (its context ends, so execx ends git's
 // process group) and waits for it; a closed client starts no clone.
 func TestCloseStopsTheBackgroundCloneAndWaits(t *testing.T) {

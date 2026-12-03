@@ -1,0 +1,18 @@
+ magnum factory · all repos · talkable                        memory full: new tasks wait · ↻ 14:09 
+ ● 3 tasks and 2 PRs need you, 5 decisions · 5 wait on others · 1 left alone… 1 rule to approve (L) 
+
+ NEEDS YOU                                    WAITS ON                       YOUR MOVE        WAITED
+› ● #4512    Deploy list on campaigns         you: reply · agent: staging-b  post reply           2h
+  ● PR-12345 Credit expiry reminder email     you: 3 questions               answer them         41m
+  ● PR-12360 Custom activities lose points…   you: ready to push             diff, then push     12m
+  ● #4602    Coupon rounding                  you: 1 item needs you          b threads           25m
+  ● #4603    Referral export column order     you: nothing open at a1b2c3d   merge it             5m
+
+ WAITS ON OTHERS
+  ⣷ PR-12371 Coupon CSV export times out      agent: finding the cause                            9m
+  ◷ PR-12330 Advocate offer email locale      rev-ann: review of #4527                            3h
+  ◷ PR-12388 Weekly gem upgrades              memory: full                                       18m
+  ⣷ #4612    Weekly gem upgrades              agent: magnum fixes #4612                           3h
+── ✓ 14:02 you said MFA done → staging-b deploy resumed ──────────────────────────────── ▼ 3 more ──
+ alice: "Do we need the deploy list for archived campaigns too?" · also: agent fixing staging-b
+ enter read and reply · a oldest ask · o pane fixing staging-b · n new task · ? more

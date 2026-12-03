@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // KVStagingDeploys matches every staging deploy's record (KVStagingDeploy)
@@ -238,11 +239,156 @@ func stagingDeployRecordOf(eff staging.Effect, step, phase, text string, now tim
 		Seq: eff.Seq, At: cmp.Or(eff.Updated, now), Cleans: eff.Cleans, Paths: slices.Clone(eff.Paths), Await: eff.Await, CI: eff.CI}
 }
 
-// putStagingDeploy writes rec as the record k, redacted.
+// putStagingDeploy writes rec as the record k, redacted, and, for a deploy
+// that ended, the PR's last deploy to its env (keepStagingLast).
 func (e *Engine) putStagingDeploy(ctx context.Context, k string, rec StagingDeployRecord) {
 	if b, err := json.Marshal(rec); err == nil {
 		e.setKV(ctx, k, execx.Redact(string(b)))
 	}
+	if rec.Kind == "" && !rec.Live() {
+		e.keepStagingLast(ctx, rec)
+	}
+}
+
+// KVStagingLasts matches every KVStagingLast in one KVValues read.
+const KVStagingLasts = "staging.last.*"
+
+// KVStagingLast holds how PR number of repo's last deploy to env ended
+// (StagingLast as JSON), past the day a deploy's record stays: who pushed
+// the commit an env holds, and how a deploy of the head ended there. The
+// review daemon alone writes it, and drops it once the PR is no longer
+// open. One per PR and env, so another PR's deploy to the env keeps it.
+func KVStagingLast(repo string, number int, env string) string {
+	return fmt.Sprintf("staging.last.%s#%d.%s", strings.ToLower(repo), number, env)
+}
+
+// The classes of a deploy's end (StagingLast.Class).
+const (
+	// StagingLastDone: pushed, CI passed, and a deployment holds the merge.
+	StagingLastDone = waits.LastDone
+	// StagingLastUnconfirmed: done, but no deployment confirms the merge
+	// (staging.NotConfirmed), or a fail of its step after the push.
+	StagingLastUnconfirmed = waits.LastUnconfirmed
+	// StagingLastFailed: it failed for another reason (Why says which):
+	// CI red on the merge, a refused push, a plan or a merge that failed.
+	StagingLastFailed = waits.LastFailed
+	// StagingLastCancelled: someone cancelled it.
+	StagingLastCancelled = waits.LastCancelled
+	// StagingLastRunnerLost: ci.yml failed on the merge on lost runners
+	// alone (staging.RunnerLost): a spot interruption, nobody's code.
+	StagingLastRunnerLost = waits.LastRunnerLost
+	// StagingLastResolverGaveUp: its merge conflicted and the resolver did
+	// not merge it (staging.ResolverGaveUp: its tries, its time, its
+	// failure).
+	StagingLastResolverGaveUp = waits.LastResolverGaveUp
+	// StagingLastNeedsYou: it stopped before its push for the operator
+	// (staging.EffectNeedsYou).
+	StagingLastNeedsYou = waits.LastNeedsYou
+)
+
+// StagingLast is a PR's last deploy to an env that ended: its effect, the
+// head it deployed, who asked (StagingByWords), when it ended, its class
+// and words, and whether it pushed its merge (Pushed: past its push step,
+// or done).
+type StagingLast struct {
+	Repo   string    `json:"repo"`
+	PR     int       `json:"pr"`
+	Env    string    `json:"env"`
+	Effect string    `json:"effect"`
+	Head   string    `json:"head"`
+	By     string    `json:"by,omitempty"`
+	At     time.Time `json:"at"`
+	Class  string    `json:"class"`
+	Why    string    `json:"why,omitempty"`
+	Pushed bool      `json:"pushed,omitempty"`
+}
+
+// parseStagingLast reads a KVStagingLast value; false when it cannot be
+// read or names no head.
+func parseStagingLast(v string) (StagingLast, bool) {
+	var l StagingLast
+	if json.Unmarshal([]byte(v), &l) != nil || l.Head == "" {
+		return StagingLast{}, false
+	}
+	return l, true
+}
+
+// StagingByWords is who asked for a deploy as the screens say it: "you"
+// for staging.ByCLI (E, `magnum staging deploy`), "magnum" for
+// staging.ByAuto, staging's own word otherwise (liaison, factory).
+func StagingByWords(by string) string {
+	switch by {
+	case staging.ByCLI:
+		return "you"
+	case staging.ByAuto:
+		return "magnum"
+	}
+	return by
+}
+
+// stagingLastClass is the class of r, a deploy's record that ended; ""
+// for one that runs.
+func stagingLastClass(r StagingDeployRecord) string {
+	switch r.State {
+	case staging.EffectDone:
+		if r.Unconfirmed() {
+			return StagingLastUnconfirmed
+		}
+		return StagingLastDone
+	case staging.EffectCancelled:
+		return StagingLastCancelled
+	case staging.EffectNeedsYou:
+		return StagingLastNeedsYou
+	case staging.EffectFailed:
+		switch {
+		case strings.Contains(r.Why, staging.RunnerLost):
+			return StagingLastRunnerLost
+		case strings.HasPrefix(r.Why, staging.ResolverGaveUp):
+			return StagingLastResolverGaveUp
+		}
+		return StagingLastFailed
+	}
+	return ""
+}
+
+// keepStagingLast writes ended deploy rec as its PR's last deploy to its
+// env, unless the record holds a deploy that ended later (a late event of
+// an older effect leaves it). The caller holds stagingEventMu, or writes
+// from the tick (mendStagingDeploy holds it too).
+func (e *Engine) keepStagingLast(ctx context.Context, rec StagingDeployRecord) {
+	class := stagingLastClass(rec)
+	if class == "" || rec.Number <= 0 || rec.Head == "" {
+		return
+	}
+	k := KVStagingLast(rec.Repo, rec.Number, rec.Env)
+	if v, ok := e.getKV(ctx, k); ok {
+		if prev, ok := parseStagingLast(v); ok && prev.At.After(rec.At) {
+			return
+		}
+	}
+	pushed := rec.State == staging.EffectDone || rec.Step == staging.StepWatch || rec.Step == staging.StepConfirm
+	l := StagingLast{Repo: rec.Repo, PR: rec.Number, Env: rec.Env, Effect: rec.Effect, Head: rec.Head, By: StagingByWords(rec.By), At: rec.At,
+		Class: class, Why: stagingClean(rec.Why), Pushed: pushed}
+	if b, err := json.Marshal(l); err == nil {
+		e.setKV(ctx, k, execx.Redact(string(b)))
+	}
+}
+
+// stagingLastsOf are PR number of repo's last deploys among values (a
+// KVValues read of KVStagingLasts), by env of envs.
+func stagingLastsOf(values map[string]string, repo string, number int, envs []staging.Env) map[string]StagingLast {
+	var out map[string]StagingLast
+	for _, env := range envs {
+		l, ok := parseStagingLast(values[KVStagingLast(repo, number, env.Name)])
+		if !ok || l.PR != number || l.Env != env.Name || !strings.EqualFold(l.Repo, repo) {
+			continue
+		}
+		if out == nil {
+			out = map[string]StagingLast{}
+		}
+		out[env.Name] = l
+	}
+	return out
 }
 
 // tendStagingDeploys keeps the deploys' records true to their journals

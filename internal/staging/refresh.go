@@ -166,6 +166,7 @@ func (c *Client) Refresh(ctx context.Context, repo string, open []OpenPR) error 
 	}
 	clearStaleLocks(dir, now, c.d.Log)
 	st := c.build(ctx, repo, dir, env, base, open, prev, now)
+	st.keepGoodAt(prev) // a failed read keeps the last good read's time in the state file too (set keeps it in memory)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("staging %s: refresh cut: %w", repo, err)
 	}
@@ -779,6 +780,9 @@ type reader struct {
 	// ran and diffed are what this Refresh already read.
 	ran    map[string]*runEntry
 	diffed map[string]*pathsEntry
+	// wordReads is how many diffs for the card's words alone this Refresh
+	// read that the last did not (betweenWords: at most afterReads).
+	wordReads int
 }
 
 // pathlessRuns is a GitHub that also reads a run's failed jobs without
@@ -879,6 +883,32 @@ func (r *reader) between(from, to string) *pathsEntry {
 	return r.diff(rangeKey(from, to), from, to)
 }
 
+// afterReads is how many diffs of what changed after an outdated env's
+// commit, for the card's words alone, one Refresh reads that it did not
+// read before (betweenWords): the first Refresh after an install would
+// otherwise compare every outdated PR on every env, colleagues' PRs among
+// them, in one burst of git. The rest wait for a later Refresh, which
+// reads the first ones no more (the cache keeps them).
+const afterReads = 6
+
+func (r *reader) betweenWords(from, to string) *pathsEntry {
+	key := rangeKey(from, to)
+	if _, ok := r.diffed[key]; !ok && !r.cachedDiff(key) {
+		if r.wordReads >= afterReads {
+			return nil
+		}
+		r.wordReads++
+	}
+	return r.diff(key, from, to)
+}
+
+// cachedDiff reports whether diff answers key from the last Refresh's
+// read, with no git.
+func (r *reader) cachedDiff(key string) bool {
+	prev := r.st.Paths[key]
+	return prev != nil && (prev.Err == "" || r.now.Sub(prev.ReadAt) < pathsRetry)
+}
+
 // diff is git's changed paths of from...to, kept under key: this Refresh's
 // read, else the last one (a failed one only within pathsRetry), else
 // git's.
@@ -887,7 +917,7 @@ func (r *reader) diff(key, from, to string) *pathsEntry {
 		return e
 	}
 	prev := r.st.Paths[key]
-	if prev != nil && (prev.Err == "" || r.now.Sub(prev.ReadAt) < pathsRetry) {
+	if r.cachedDiff(key) {
 		r.diffed[key] = prev
 		return prev
 	}

@@ -14,53 +14,15 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
-// A staging cell reads the PR's deploy records over the staging read:
-// while a deploy of the head runs on an env the read has not seen the push
-// on yet, the cell says deploying; once the deploy's confirm step gave up
-// (pushed, not confirmed: no deployment holds its merge), the cell says
-// unconfirmed where the read says deploying, which it would say with no end.
-// A deploy of another head changes nothing, and latest and CI stay as the
-// read says them, an unconfirmed record beside them included (a deployment
-// that came after the confirm step gave up holds the head). Before, a cell said outdated while the deploy ran, and
-// deploying for good once it gave up.
-func TestAStagingCellReadsTheDeployRecordOfTheHead(t *testing.T) {
-	const head, old = "a1a1a1a1", "b2b2b2b2"
-	at := time.Date(2026, 11, 26, 21, 17, 0, 0, time.UTC)
-	seen := at.Add(-time.Hour)
-	cells := []tui.StagingCell{{Name: "void", State: "outdated", Seen: seen}, {Name: "bart", State: "deploying", Seen: seen},
-		{Name: "bastion", State: "deploying", Seen: seen}, {Name: "nine", State: "latest", Seen: seen}, {Name: "ten", State: "ci", Seen: seen},
-		{Name: "eleven", State: "latest", Seen: seen}, {Name: "twelve", State: "ci", Seen: seen}}
-	ds := []tui.StagingDeploy{
-		{Env: "void", Head: head, State: "running", Live: true, At: at},
-		{Env: "bart", Head: head, State: "done", Unconfirmed: true, At: at},
-		{Env: "bart", Head: head, State: "failed", At: at.Add(-time.Hour)}, // an older try
-		{Env: "bastion", Head: old, State: "done", Unconfirmed: true, At: at},
-		{Env: "nine", Head: head, State: "running", Live: true, At: at},
-		{Env: "ten", Head: head, State: "running", Live: true, At: at},
-		{Env: "eleven", Head: head, State: "done", Unconfirmed: true, At: at}, // a deployment came after all: the read says latest
-		{Env: "twelve", Head: head, State: "done", Unconfirmed: true, At: at},
-	}
-	got := deployCells(cells, ds, head)
-	want := []tui.StagingCell{{Name: "void", State: "deploying"}, {Name: "bart", State: "unconfirmed", Seen: at},
-		{Name: "bastion", State: "deploying", Seen: seen}, {Name: "nine", State: "latest", Seen: seen}, {Name: "ten", State: "ci", Seen: seen},
-		{Name: "eleven", State: "latest", Seen: seen}, {Name: "twelve", State: "ci", Seen: seen}}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("%s: %+v, want %+v", want[i].Name, got[i], want[i])
-		}
-	}
-	if cells[0].State != "outdated" {
-		t.Errorf("the read's cells changed in place: %+v", cells[0])
-	}
-}
-
-// The frame's row of your PR, and its card, take the cell from the deploy
-// record of its head: the staging read says deploying on void (pushed, no
-// deployment), magnum's deploy there ended pushed, not confirmed, so the
-// cell says unconfirmed; and the frame carries void as stalled, from the
-// review daemon's record of the envs.
+// The frame's row of your PR, and its card, take the cell from the review
+// daemon's record alone: the staging read says pushed on the env (no
+// deployment yet), and the record keeps that magnum's deploy of the head
+// there ended pushed, not confirmed (its last class), so the cell's facts
+// say unconfirmed, with no overlay of the CLI's own; and the frame carries
+// the env as stalled, from the review daemon's record of the envs.
 func TestTheFrameReadsAGaveUpDeployIntoItsRowsCell(t *testing.T) {
 	storetest.Serial(t)
 	dt := newDaemonGroupTest(t)
@@ -93,7 +55,7 @@ func TestTheFrameReadsAGaveUpDeployIntoItsRowsCell(t *testing.T) {
 	}
 	own := factory.PRState{Ref: factory.PRRef{Repo: "example/widget", Number: 12}, ID: up.PR.ID, Title: "a PR", Found: true, DaemonUp: true,
 		Watched: true, GHState: store.GHOpen, State: store.PRReviewed, AuthorLogin: "zhuravel", Head: head,
-		Stagings: []engine.StagingEnv{{Env: "void", State: "pushed", Detail: "not_confirmed"}}}
+		Stagings: []engine.StagingEnv{{Env: "void", State: "pushed", Detail: "waiting_jenkins", LastClass: engine.StagingLastUnconfirmed}}}
 	src := &factoryScreenSource{c: loaded(t, dt.ctx), now: time.Now, magnum: ownOnlyMagnum{own: []factory.PRState{own}}}
 	defer src.close()
 	d, err := src.Frame(ctx)
@@ -107,11 +69,14 @@ func TestTheFrameReadsAGaveUpDeployIntoItsRowsCell(t *testing.T) {
 		if r.PR == nil || r.PR.Ref != "example/widget#12" {
 			continue
 		}
-		if len(r.Stagings) != 1 || r.Stagings[0].State != "unconfirmed" {
-			t.Errorf("the row's cells %+v, want void unconfirmed", r.Stagings)
+		unconfirmed := func(cells []tui.StagingCell) bool {
+			return len(cells) == 1 && cells[0].Facts != nil && waits.KindOf(*cells[0].Facts) == waits.KindUnconfirmed
 		}
-		if c := d.Cards[r.ID].Task.Stagings; len(c) != 1 || c[0].State != "unconfirmed" {
-			t.Errorf("its card's cells %+v, want void unconfirmed", c)
+		if !unconfirmed(r.Stagings) {
+			t.Errorf("the row's cells %+v, want the env unconfirmed", r.Stagings)
+		}
+		if c := d.Cards[r.ID].Task.Stagings; !unconfirmed(c) {
+			t.Errorf("its card's cells %+v, want the env unconfirmed", c)
 		}
 		return
 	}

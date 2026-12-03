@@ -412,11 +412,7 @@ func cleanFactoryRow(r FactoryRow) FactoryRow {
 		r.WaitsOn[i] = WaitsOn{Who: cleanText(w.Who), What: cleanText(w.What), OnYou: w.OnYou,
 			Short: cleanText(w.Short), Long: cleanText(w.Long), Since: w.Since}
 	}
-	r.Stagings = slices.Clone(r.Stagings)
-	for i, c := range r.Stagings {
-		r.Stagings[i].Name, r.Stagings[i].State, r.Stagings[i].Count = cleanText(c.Name), cleanText(c.State), cleanText(c.Count)
-		r.Stagings[i].Ran = cleanText(c.Ran)
-	}
+	r.Stagings = cleanStagingCells(r.Stagings)
 	if r.PR != nil {
 		pr := *r.PR
 		pr.Ref, pr.Off = cleanText(pr.Ref), cleanText(pr.Off)
@@ -774,8 +770,12 @@ func percentOf(count string) string {
 	return strconv.Itoa((x*100+y/2)/y) + "%"
 }
 
-// stageCell is one staging cell in a form: the words of the spec's table (9.C).
+// stageCell is one staging cell in a form: its facts' words (factsCell),
+// else the words of the spec's table (9.C) for its state.
 func (p *factoryPainter) stageCell(c StagingCell, form factoryForm) cell {
+	if f := factsOf(c); f != nil {
+		return p.factsCell(*f, form)
+	}
 	short, ascii := form == formShort, p.ascii()
 	pick := func(full, brief string) string {
 		if short {

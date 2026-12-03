@@ -3,6 +3,7 @@ package staging
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -34,6 +35,58 @@ func DeployBeforeMerge(paths []string, envs []EnvStatus) (migrations []string, n
 	return migrations, !slices.ContainsFunc(envs, func(e EnvStatus) bool {
 		return e.State == StateLatest || e.State == StatePushed || e.State == StateUnknown || e.HeadMigrationsRan()
 	})
+}
+
+// UnreadBeforeMerge is the line of a PR whose deploy before the merge
+// DeployBeforeMerge does not ask only because envs magnum cannot read
+// (unknown) may hold the head: the PR changes a migration, no env is
+// latest or pushed, and none ran the head's migrations. The rule stays as
+// it is (NEEDS YOU is not asked on a may), and the line says why there is
+// no deploy-first line: the migrations (MigrationWords), that the
+// stagings cannot be read yet, and why when an unknown env's why names one
+// (the head moved since the last read, the head not fetched yet, a stale
+// read): "it changes db/migrate/a.rb; magnum cannot read the stagings yet
+// (the head moved since the last read), so it cannot tell whether the
+// migration ran on one". The board's card and the factory's card say it;
+// "" otherwise.
+func UnreadBeforeMerge(paths []string, envs []EnvStatus) string {
+	migrations, needed := DeployBeforeMerge(paths, envs)
+	if needed || len(migrations) == 0 || !slices.ContainsFunc(envs, func(e EnvStatus) bool { return e.State == StateUnknown }) ||
+		slices.ContainsFunc(envs, func(e EnvStatus) bool {
+			return e.State == StateLatest || e.State == StatePushed || e.HeadMigrationsRan()
+		}) {
+		return ""
+	}
+	cannot := "magnum cannot read the stagings yet"
+	for _, e := range envs {
+		if why := unreadWhy(e); why != "" {
+			cannot += " (" + why + ")"
+			break
+		}
+	}
+	ran := "the migration ran"
+	if len(migrations) > 1 {
+		ran = "the migrations ran"
+	}
+	return MigrationWords(migrations) + "; " + cannot + ", so it cannot tell whether " + ran + " on one"
+}
+
+// unreadWhy is why e, an env magnum cannot read, cannot be read, in the
+// words UnreadBeforeMerge names: the head moved since the last read, the
+// head not fetched yet, the last read stale; "" for any other why and any
+// other state.
+func unreadWhy(e EnvStatus) string {
+	switch {
+	case e.State != StateUnknown:
+		return ""
+	case e.Why == HeadMoved:
+		return HeadMoved
+	case strings.Contains(e.Why, " is not fetched yet"):
+		return "the head is not fetched yet"
+	case strings.HasPrefix(e.Why, "stale:"):
+		return "the last read is stale"
+	}
+	return ""
 }
 
 // RanWords say that an env holds an older commit of the PR at which the
