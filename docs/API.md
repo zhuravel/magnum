@@ -42646,9 +42646,10 @@ type ReadSpec struct {
 	Lines  int
 	ANSI   bool
 }
-    ReadSpec is what Read returns: Source, its last Lines lines (0: the
-    backend's default; Visible is the whole screen), with the terminal's color
-    escapes when ANSI is set.
+    ReadSpec is what Read returns: Source; for Recent and RecentUnwrapped its
+    last Lines lines (0: the backend's default), while Visible is the whole
+    screen and a caller passes it no Lines (magnum's visible reads pass none);
+    with the terminal's color escapes when ANSI is set.
 
 type Reader interface {
 	// Read returns the pane's text as r says. A pane that is gone is
