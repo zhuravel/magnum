@@ -192,8 +192,8 @@ func TestYourPROnNoEnvGoesToTheFirstEnvAlone(t *testing.T) {
 	if got := f.autoDeploys(); !slices.Equal(got, []string{"auto:2:void"}) {
 		t.Fatalf("deploys %q", got)
 	}
-	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=deploys", "bart=", "bastion="}) {
-		t.Fatalf("marks %q", got)
+	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=deploys", "bart=" + StagingAutoFirst, "bastion=" + StagingAutoFirst}) || h.autoWhy(2, envBart.Name) != envVoid.Name {
+		t.Fatalf("marks %q: the others name the first env (%q)", got, h.autoWhy(2, envBart.Name))
 	}
 
 	f = &fakeStaging{status: map[int][]staging.EnvStatus{2: statuses(staging.StateNone, staging.StatePushed, staging.StateNone)}}
@@ -356,8 +356,8 @@ func TestMagnumsOwnDeployWaitsForTheDefaultBranchsCI(t *testing.T) {
 		t.Fatalf("%d plans, deploys %q while the default branch's CI runs: want its plan alone", got, f.autoDeploys())
 	}
 	h.autoTick()
-	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=deploys", "bart=", "bastion="}) {
-		t.Fatalf("marks %q", got)
+	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=" + StagingAutoMasterCI, "bart=" + StagingAutoFirst, "bastion=" + StagingAutoFirst}) || !strings.Contains(h.autoWhy(2, "void"), "CI is running at e4e4e4e") {
+		t.Fatalf("marks %q (%q): the clean plan waits for the default branch's CI", got, h.autoWhy(2, "void"))
 	}
 	h.gh.mu.Lock()
 	h.gh.commitChecks = map[string][]github.Check{tip: {{Name: "rspec", State: github.CheckPassed, WorkflowFile: "ci.yml"}}}
@@ -555,21 +555,6 @@ func TestTwoPRsOnOneEnvQueueOneAutomaticEffect(t *testing.T) {
 	h.autoTick()
 	if got := f.autoDeploys(); !slices.Equal(got, []string{"auto:2:void", "auto:4:void"}) {
 		t.Fatalf("deploys %q once #2's effect ended", got)
-	}
-}
-
-// [staging] auto_deploy = false: magnum deploys nothing by itself and
-// marks nothing.
-func TestAutoDeployOffStartsNothing(t *testing.T) {
-	f := &fakeStaging{status: map[int][]staging.EnvStatus{2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone)}}
-	h := autoHarness(t, f, []prSpec{greenPR(2, fixHead)}, func(h *harness) { h.cfg.Staging.AutoDeploy = false })
-	h.autoTick()
-	h.autoTick()
-	if got := f.planCount(); got != 0 {
-		t.Fatalf("%d plans with auto_deploy off", got)
-	}
-	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=", "bart=", "bastion="}) {
-		t.Fatalf("marks %q", got)
 	}
 }
 

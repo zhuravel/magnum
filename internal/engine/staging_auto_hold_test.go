@@ -13,7 +13,8 @@ import (
 
 // A drain (a restart's or a reboot's) and your `magnum pause` hold
 // magnum's own deploys as they hold the other automatic work: no plan, no
-// deploy, no deploys mark (the PR keeps E), even for a PR whose plan was
+// deploy, no deploys mark (the PR keeps E; its env reads held, with what
+// holds it), even for a PR whose plan was
 // clean before the hold and that waits for its turn; an effect of it
 // already live keeps its mark. Once the hold lifts, the next tick deploys.
 func TestADrainOrAPauseHoldsMagnumsOwnDeploys(t *testing.T) {
@@ -36,10 +37,10 @@ func TestADrainOrAPauseHoldsMagnumsOwnDeploys(t *testing.T) {
 			if got := f.planCount(); got != 0 {
 				t.Fatalf("%d plans under %s", got, c.name)
 			}
-			if got := h.autoMarks(2); !slices.Equal(got, []string{"void=", "bart=", "bastion="}) {
-				t.Fatalf("#2's marks under %s %q: it keeps E", c.name, got)
+			if got := h.autoMarks(2); !slices.Equal(got, []string{"void=" + StagingAutoHeld, "bart=", "bastion="}) || h.autoWhy(2, "void") == "" {
+				t.Fatalf("#2's marks under %s %q: held, with what holds it, and it keeps E", c.name, got)
 			}
-			if got := h.autoMarks(6); !slices.Equal(got, []string{"void=", "bart=", "bastion="}) {
+			if got := h.autoMarks(6); !slices.Equal(got, []string{"void=", "bart=", "bastion=" + StagingAutoHeld}) {
 				t.Fatalf("#6's marks under %s %q: its clean plan waits, and it keeps E", c.name, got)
 			}
 			if got := h.autoMarks(4); !slices.Equal(got, []string{"void=", "bart=deploys", "bastion="}) {
@@ -83,8 +84,8 @@ func TestAPRWaitingForItsTurnIsPlannedBeforeItReadsDeploying(t *testing.T) {
 	if got := f.autoDeploys(); !slices.Equal(got, []string{"auto:2:void"}) {
 		t.Fatalf("deploys %q", got)
 	}
-	if got := h.autoMarks(3); !slices.Equal(got, []string{"void=", "bart=", "bastion="}) {
-		t.Fatalf("#3's marks before its plan %q: it keeps E until a plan says magnum deploys it", got)
+	if got := h.autoMarks(3); !slices.Equal(got, []string{"void=" + StagingAutoWaits, "bart=", "bastion="}) || h.autoWhy(3, "void") != stagingSlotWords {
+		t.Fatalf("#3's marks before its plan %q (%q): it waits for the plan slot, and keeps E until a plan says magnum deploys it", got, h.autoWhy(3, "void"))
 	}
 	h.advance(time.Minute)
 	h.autoTick()
@@ -108,7 +109,8 @@ func TestAPRWaitingForItsTurnIsPlannedBeforeItReadsDeploying(t *testing.T) {
 
 // While a PR's plan is in flight (here one that outlasts a tick), the PR
 // keeps reading deploying on the envs it plans, and no other PR of the
-// repository is marked: one plan per repository at a time, and a PR reads
+// repository reads deploying (it waits for the plan slot, saying so): one
+// plan per repository at a time, and a PR reads
 // deploying only once its plan is on its way. Once the plan returned, the
 // other PR is planned and deployed.
 func TestAPlanInFlightKeepsItsPRDeployingAndMarksNoOther(t *testing.T) {
@@ -128,8 +130,8 @@ func TestAPlanInFlightKeepsItsPRDeployingAndMarksNoOther(t *testing.T) {
 		if got := h.autoMarks(2); !slices.Equal(got, []string{"void=deploys", "bart=", "bastion="}) {
 			t.Fatalf("#2's marks while its plan is in flight %q", got)
 		}
-		if got := h.autoMarks(3); !slices.Equal(got, []string{"void=", "bart=", "bastion="}) {
-			t.Fatalf("#3's marks while #2's plan is in flight %q: no plan of it is on its way", got)
+		if got := h.autoMarks(3); !slices.Equal(got, []string{"void=", "bart=" + StagingAutoWaits, "bastion="}) {
+			t.Fatalf("#3's marks while #2's plan is in flight %q: no plan of it is on its way, it waits for the slot", got)
 		}
 	}
 	close(gate)
@@ -221,8 +223,8 @@ func TestAPlanThatFailsOnceIsTriedAgainAtTheSameHead(t *testing.T) {
 	if got := f.planCount(); got != 1 {
 		t.Fatalf("%d plans a minute after the failure, want the wait", got)
 	}
-	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=", "bart=", "bastion="}) {
-		t.Fatalf("marks while the next try waits %q", got)
+	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=" + StagingAutoRetry, "bart=", "bastion="}) || !strings.Contains(h.autoWhy(2, "void"), "try 1 failed: its plan failed: fetch origin: connection reset; magnum tries again at ") {
+		t.Fatalf("marks while the next try waits %q (%q)", got, h.autoWhy(2, "void"))
 	}
 	h.advance(time.Minute)
 	h.autoTick()

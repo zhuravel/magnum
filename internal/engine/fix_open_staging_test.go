@@ -52,7 +52,7 @@ func TestStagingFirstIsTheMigrationsOfTheHeadsFilesThatNoStagingHolds(t *testing
 func TestStagingFirstAsksNothingOfAnEnvThatRanTheHeadsMigrations(t *testing.T) {
 	ss := []staging.EnvStatus{{Env: staging.Env{Name: "void"}, State: staging.StateOutdated, InTip: "5e6f7a8", Behind: 1, Ran: 2},
 		{Env: staging.Env{Name: "bart"}, State: staging.StateNone, Ran: 2}}
-	rec := stagingRecordOf(fixHead, ss)
+	rec := stagingRecordOf(fixHead, ss, nil)
 	if e := rec.Envs[0]; e.Ran != 2 || e.InTip != "5e6f7a8" || e.Behind != 1 {
 		t.Errorf("the record of the outdated env: %+v, want its Ran", e)
 	}

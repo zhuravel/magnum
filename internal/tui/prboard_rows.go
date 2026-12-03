@@ -460,8 +460,12 @@ type StagingInfo struct {
 	// Auto is what magnum's own deploy does with the head here
 	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself),
 	// "waits" (it waits at this head, AutoWhy saying why, and decides
-	// again when that ends) or "left" (it leaves the env to you at this
-	// head, AutoWhy saying why); "" for none. StagingAutoWords says it.
+	// again when that ends), "left" (it leaves the env to you at this
+	// head, AutoWhy saying why), "off" ([staging] auto_deploy = false),
+	// "held" (a drain or a pause), "retry" (a try failed; it tries again),
+	// "first" (the PR goes to the first env alone, AutoWhy naming it) or
+	// "master_ci" (the default branch's CI runs); "" for none.
+	// StagingAutoWords says it.
 	Auto, AutoWhy string
 	// Ran is staging's words for an outdated env that ran the head's
 	// migrations at the older commit it holds (staging.RanWords: "holds
@@ -483,6 +487,16 @@ func StagingAutoWords(s StagingInfo) string {
 		return strings.TrimSuffix("magnum's own deploy waits: "+s.AutoWhy, ": ")
 	case "left":
 		return strings.TrimSuffix("magnum leaves it to you: "+s.AutoWhy, ": ")
+	case "off":
+		return "magnum's own deploys are off"
+	case "held":
+		return strings.TrimSuffix("magnum's own deploy is held: "+s.AutoWhy, ": ")
+	case "retry":
+		return strings.TrimSuffix("magnum's own deploy failed once: "+s.AutoWhy, ": ")
+	case "first":
+		return strings.TrimSuffix("magnum deploys a PR on no env to the first alone: "+s.AutoWhy, ": ")
+	case "master_ci":
+		return strings.TrimSuffix("magnum's own deploy waits for the default branch's CI: "+s.AutoWhy, ": ")
 	}
 	return ""
 }

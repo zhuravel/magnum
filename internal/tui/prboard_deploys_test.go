@@ -250,3 +250,20 @@ func TestTheCardSaysWhatMagnumsOwnDeployDoes(t *testing.T) {
 		t.Errorf("summary of yours %q", got)
 	}
 }
+
+// Each disposition of magnum's own deploy has its words on the card: off,
+// held with what holds it, a retry with when, the first env alone, and the
+// default branch's CI.
+func TestEveryDispositionOfMagnumsOwnDeployHasWords(t *testing.T) {
+	for _, c := range []struct{ auto, why, want string }{
+		{"off", "magnum's own deploys are off ([staging] auto_deploy = false)", "magnum's own deploys are off"},
+		{"held", "your magnum pause", "magnum's own deploy is held: your magnum pause"},
+		{"retry", "try 1 failed: its plan failed; magnum tries again at 13:22", "magnum's own deploy failed once: try 1 failed: its plan failed; magnum tries again at 13:22"},
+		{"first", "staging-a", "magnum deploys a PR on no env to the first alone: staging-a"},
+		{"master_ci", "master's CI is running at e4e4e4e", "magnum's own deploy waits for the default branch's CI: master's CI is running at e4e4e4e"},
+	} {
+		if got := StagingAutoWords(StagingInfo{Auto: c.auto, AutoWhy: c.why}); got != c.want {
+			t.Errorf("%s: %q, want %q", c.auto, got, c.want)
+		}
+	}
+}

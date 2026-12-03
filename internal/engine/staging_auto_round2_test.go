@@ -264,8 +264,8 @@ func TestMagnumsOwnDeployWaitsWhenTheDefaultBranchsChecksCannotBeRead(t *testing
 	if got := f.deployCount(); got != 0 {
 		t.Fatalf("deploys %q a minute after the wait began", f.autoDeploys())
 	}
-	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=deploys", "bart=", "bastion="}) {
-		t.Fatalf("marks %q", got)
+	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=" + StagingAutoMasterCI, "bart=" + StagingAutoFirst, "bastion=" + StagingAutoFirst}) || !strings.Contains(h.autoWhy(2, "void"), "the default branch's checks cannot be read") {
+		t.Fatalf("marks %q (%q): the clean plan waits for the default branch's checks", got, h.autoWhy(2, "void"))
 	}
 	h.advance(time.Minute)
 	h.autoTick()
