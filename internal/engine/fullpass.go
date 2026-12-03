@@ -247,9 +247,11 @@ func (e *Engine) onlyMergesBase(ctx context.Context, job *roundJob, why string) 
 // pushGit is git's outcome for job's push from...to, for onlyMergesBase
 // (withGit): nil when the push merged no base branch in and was no rebase;
 // measured is false when it could not be measured (no client, a comparison
-// that fails). While git's check runs, its query is kept under key
-// (gitMerges.wait), and the next call asks the check alone, with no GitHub
-// call.
+// that fails: from...to, or for a base merge a comparison of the PR's own
+// diff, which names the base commit git's check merges with, so git could
+// not answer for want of it; the GO review of 4534a357, P3-1). While git's
+// check runs, its query is kept under key (gitMerges.wait), and the next
+// call asks the check alone, with no GitHub call.
 func (e *Engine) pushGit(ctx context.Context, job *roundJob, key, from, to string) (g *gitMerge, measured bool) {
 	if q, ok := e.merges.wait(key, nil); ok && e.d.Merges != nil {
 		res, done := e.d.Merges.Merge(job.repo.FullName(), q)
@@ -264,7 +266,7 @@ func (e *Engine) pushGit(ctx context.Context, job *roundJob, key, from, to strin
 		return nil, false
 	}
 	m, err := e.measureRange(github.WithOp(ctx, opFullPass), gh, job.repo, job.diffBase(), from, to)
-	if err != nil {
+	if err != nil || viaBase(m.push) && !m.ownRead {
 		return nil, false
 	}
 	e.withGit(job.repo, &m, from, to) // base_merge_git.go

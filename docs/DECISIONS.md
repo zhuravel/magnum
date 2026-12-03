@@ -1526,7 +1526,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   push of the PR's own code that quiet hours held past `full_pass_after` (about 720 over six quiet hours at
   the 30-second poll), three per tick of a base merge, also while gitWait held the round, whose ticks ask the
   check alone, and its log line repeated each tick. Now its final answer is kept per PR and range
-  (gitMerges.onlyMerges, in memory, bounded as the other keys are) once git's outcome is final or the push
+  (gitMerges.only, in memory, bounded as the other keys are) once git's outcome is final or the push
   has no base merge; while git's check runs its query is kept and the next dispatch asks the check alone
   (pushGit), as gitWait does; a measure that fails is tried again at the next dispatch. The waiver is logged
   once per range, when the answer turns final. P3-4: rows for the two branches no test held. New tests
@@ -1546,6 +1546,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   --no-merges` of the push in the mirror, which would spare a push of two merges too (a new git call per
   check for a rare push, whose safe side is a full pass); only fixing the words of the decision, which the
   operator's reading does not ask for.
+
+- **A comparison of the PR's own diff that fails is no final answer of the time rule** (2026-12-03, the GO
+  review of 4534a357, P3-1 and P3-2; amends the entry above). The time rule's answer was kept for any
+  outcome but a failure of from...to; when GitHub failed one of the two comparisons of the PR's own diff,
+  measureRange still succeeded without the base commit the head is built on, git could not answer for want
+  of it ("GitHub did not say which base commit the head is built on"), and "no" was kept for the range while
+  the daemon ran. In the review's probe, a base merge's delta check in quiet hours whose master...head
+  comparison failed once on its first dispatch became a full pass held 8 hours by the quiet hours, where the
+  next tick would have spared it. Now pushGit counts a push that merged the base branch in or was rebased,
+  whose own diff was not read (rangeMeasure.ownRead), as not measured, and the next dispatch measures it
+  again. A push whose two comparisons worked while GitHub named no merge base stays final: that is GitHub's
+  answer, and measuring again would cost a comparison each tick. New tests, the first failing before:
+  TestAComparisonThatFailsAtTheTimeRulesLookIsMadeAgain (the comparison fails once on the first held
+  dispatch; the delta check runs at the next tick), TestAnOwnCommitAfterAHeldBaseMergeGetsTheFullPass (a base
+  merge spared and held by quiet hours, then a commit of the PR's own before the round starts: the full pass)
+  and TestAPendingGuessIsPlannedAgainByGitsAnswer (the review's probe: gitWait held the round, git answers
+  that the head is a commit of the PR's own after the merge, the full pass). Mutants, each killed: the key
+  without the head, the pending guess kept, a failed measure kept as "no", an own diff not read counted as
+  measured.
 
 ## Agents in panes
 
