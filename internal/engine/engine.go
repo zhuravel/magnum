@@ -1587,6 +1587,7 @@ func (e *Engine) startup(ctx context.Context) {
 	e.startHeldFixes(ctx)         // fix_held.go: the `magnum fix` requests a drain held for this start
 	e.retryParked(ctx)            // retry_parked.go: what failed rounds parked under another build, config or prompts
 	e.reclassifyIneligible(ctx)
+	e.healTrivialSkips(ctx) // delta_open.go: the pushes an earlier build let stand on a review with something to fix
 	e.recoverWhiteboards(ctx)
 	// whiteboard_pending.go: the whiteboards the drain this start ended skipped.
 	e.startPendingWhiteboards(ctx, "after the restart")

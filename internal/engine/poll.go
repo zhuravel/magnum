@@ -768,6 +768,13 @@ func claimableState(pr store.PR) string {
 // timers eligibility.Throttle gives (forced PRs are due now). headChanged
 // also restarts pending_since and the retry budget.
 func (e *Engine) queue(ctx context.Context, pr store.PR, w config.Watch, from []string, headChanged bool, now time.Time, why string) error {
+	return e.queueWith(ctx, pr, w, from, headChanged, now, why, nil)
+}
+
+// queueWith is queue whose transition also applies more (nil: nothing
+// more), a caller's own guards and columns in the same write.
+func (e *Engine) queueWith(ctx context.Context, pr store.PR, w config.Watch, from []string, headChanged bool, now time.Time, why string,
+	more func(*store.PRUpdate)) error {
 	to := claimableState(pr)
 	f := e.factsFor(ctx, pr, w, now)
 	if headChanged || pr.PendingSince == nil {
@@ -787,6 +794,9 @@ func (e *Engine) queue(ctx context.Context, pr store.PR, w config.Watch, from []
 			u.Set("next_eligible_at", nil)
 		} else {
 			u.Set("next_eligible_at", td.NextEligibleAt)
+		}
+		if more != nil {
+			more(u)
 		}
 	})
 	if err != nil {
@@ -943,6 +953,7 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 	switch pr.State {
 	case store.PRBaseline, store.PRIneligible, store.PRNeedsAttention, store.PRReviewed,
 		store.PRQueued, store.PRRereviewPending:
+		why := "new head " + textx.ShortSHA(pr.HeadSHA)
 		if !pr.Forced {
 			if dec := e.classify(ctx, w, pr, now); !dec.Eligible {
 				return e.markIneligible(ctx, pr, []string{pr.State}, dec.Reason, true, now)
@@ -951,15 +962,20 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 				return e.alreadyReviewed(ctx, repo, pr)
 			}
 			// A push of comments, whitespace or docs only: the review
-			// stands for the new head (and its approval with it).
-			if handled, err := e.settlePush(ctx, repo, w, pr); handled {
+			// stands for the new head (and its approval with it), unless
+			// it leaves something to fix before merge (delta_open.go).
+			settled, more, err := e.settlePush(ctx, repo, w, pr)
+			if settled {
 				return err
+			}
+			if more != "" {
+				why += "; " + more
 			}
 		}
 		// An App approval of an older commit goes before the re-review is
 		// queued.
 		e.followApproval(ctx, repo, pr)
-		return e.queue(ctx, pr, w, []string{pr.State}, true, now, "new head "+textx.ShortSHA(pr.HeadSHA))
+		return e.queue(ctx, pr, w, []string{pr.State}, true, now, why)
 	case store.PRClaiming, store.PRReviewing, store.PRVerifying, store.PRPaused:
 		e.followApproval(ctx, repo, pr)
 		// The round in flight reviews the old head: while its reviewers run

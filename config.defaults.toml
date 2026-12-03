@@ -81,7 +81,10 @@ model_limit_cooldown = "5h"       # a model capped on its own (health pattern mo
                                   # more than this far off; the next round resumes them; pinned or held slots,
                                   # needs_attention and recent human activity keep them
 # skip_trivial_deltas = ["comments", "whitespace", "docs", "base", "empty"]   # a push that changes only these since
-                                  # the review is not re-reviewed: the review stands for the new head; "base" is a
+                                  # the review is not re-reviewed: the review stands for the new head; a push of
+                                  # comments, whitespace or docs only while that review leaves something to fix
+                                  # before merge (a P0, P1 or P2, new or still open, or a blocking verdict) is
+                                  # re-reviewed all the same, and rereview_min_lines never holds it; "base" is a
                                   # push that merges the base branch (or rebases onto it) and adds nothing beyond
                                   # git's merge of the reviewed commit with the base (checked off the poll in the
                                   # repository's treeless mirror under [staging] mirror_dir, which the review daemon

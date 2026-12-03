@@ -800,6 +800,24 @@ func TestAResolutionThatKeepsThePRsOwnPatchKeepsTheReview(t *testing.T) {
 		wantPending(t, h, pr, h1)
 		wantRule(t, h, "own_patch", "keeps the PR's own change line for line: the watch re-reviews base merges all the same")
 	})
+
+	// Such a push is the class base alone: it leaves the PR's own changes
+	// as they were, so the review stands for it whatever it leaves to fix,
+	// as for a clean base merge (delta_open.go's rule is for a push that
+	// changes the PR's own files).
+	t.Run("after a review with a P2 to fix", func(t *testing.T) {
+		w := newGitWorld(t)
+		h1, _, h2 := conflictPush(t, w, "app/models/rate.rb", liveComment.base, liveComment.pr, liveComment.master, liveComment.resolved)
+		h := newHarness(t, func(h *harness) { h.d.Merges = syncMerges{w.client(nil)} })
+		recordReviewResult(h, h.reviewedPR(2, h1), reviewFixP2)
+		w.push(h, h1, h2, true)
+		pollPR(h, time.Minute, 2, h2)
+		wantSettled(t, h, h.pr(2), h2, DeltaBase)
+		wantRule(t, h, "own_patch", "keeps the PR's own change line for line: the review stands")
+		if evs := rereviewEvents(t, h); len(evs) != 0 {
+			t.Fatalf("pr.trivial_delta_rereview events %+v, want none", evs)
+		}
+	})
 }
 
 // mustTrivial reads a KVPRTrivial value.
@@ -920,8 +938,14 @@ func TestASameOwnPatchWithAChangeBeyondTheConflictsIsADelta(t *testing.T) {
 		words string
 		check bool // its delta check runs after the quiet period
 	}{
-		{"a PR line moved in the merge", func(t *testing.T, w *gitWorld) (string, string) { return movedBeside(t, w, false) }, moved, true},
-		{"a PR line moved after the merge", func(t *testing.T, w *gitWorld) (string, string) { return movedBeside(t, w, true) }, moved, true},
+		{"a PR line moved in the merge", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			return movedBeside(t, w, false)
+		}, moved, true},
+		{"a PR line moved after the merge", func(t *testing.T, w *gitWorld) (string, string) {
+			t.Helper()
+			return movedBeside(t, w, true)
+		}, moved, true},
 		{"a head git cannot read against its merge", func(_ *testing.T, w *gitWorld) (string, string) {
 			h1, _, h2 := keepBoth(w, false)
 			w.gate.fail("-p")
