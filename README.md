@@ -3655,7 +3655,8 @@ One cycle of a loop has four steps.
    GitHub shows that commit as the PR's head (the poll identity's view of the PR, else `git ls-remote` of the
    branch). Magnum then puts the slot on the pushed head, or back on the reviewed head when nothing was
    pushed. The fixer's local commits survive only on GitHub. When you typed into the fixer's pane while its
-   run was in flight (a Claude fixer's transcript shows a prompt typed after Magnum's), the `fix.replied`
+   run was in flight (a Claude fixer's transcript shows a prompt typed after Magnum's; the summary an
+   auto-compaction leaves is nobody's prompt), the `fix.replied`
    event ends with "the operator typed into the fixer's pane during the run" and carries `operator_typed`,
    as does `fix.failed` (and the attention it leaves) when the settle fails, a run that wrote no report
    among them; other kinds never say so.

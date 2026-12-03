@@ -863,7 +863,9 @@ type (
 		TurnOrigin any `json:"turnOrigin"`
 		Origin     any `json:"origin"`
 		// IsCompactSummary marks the user entry a compaction leaves (its
-		// summary of the conversation): ClaudeUserTurns returns no such turn.
+		// summary of the conversation, which Claude Code records with
+		// turnOrigin "human"): it starts no turn (prompt), so nobody typed
+		// it, and ClaudeUserTurns returns no such turn.
 		IsCompactSummary bool `json:"isCompactSummary"`
 		// IsAPIErrorMessage marks the assistant entry Claude Code writes
 		// itself when it gives up on an API call: the turn ends there.
@@ -898,9 +900,10 @@ func (e *tEntry) endsTurn() bool {
 // prompt is the text of a user entry that starts a turn: a prompt typed
 // into the pane or a task notification, as a string or a first text block
 // (not a tool result, not text Claude Code adds itself, not the line esc
-// writes into the turn it ends).
+// writes into the turn it ends, not the summary a compaction leaves, which
+// an auto-compaction writes in the middle of magnum's own turn).
 func (e *tEntry) prompt(blocks []tBlock) (string, bool) {
-	if e.Type != "user" || e.IsMeta || len(blocks) == 0 || blocks[0].Type != "text" || e.interruption(blocks[0].Text) {
+	if e.Type != "user" || e.IsMeta || e.IsCompactSummary || len(blocks) == 0 || blocks[0].Type != "text" || e.interruption(blocks[0].Text) {
 		return "", false
 	}
 	return blocks[0].Text, true

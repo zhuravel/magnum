@@ -5302,6 +5302,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestATurnEndInTheTranscriptOrRolloutMakesTheHookStateIdle, TestThePassesTallyTheHookStatesAgreementPerKind and
   TestStatusShowsHowOftenTheHookStateAgreedWithHerdr.
 
+- **An auto-compaction's summary is nobody's typing** (2026-12-03, internal/agents' transcript read).
+  - The failure: a fixer's Claude session compacted itself in the middle of magnum's turn. Claude Code wrote the
+    summary as a user entry with `isCompactSummary`, `turnOrigin` "human" and no `origin`, stamped after magnum's
+    prompt, so the transcript read took it for a prompt someone typed: both daemons' settles said "the operator typed
+    into the fixer's pane during the run", and outside a run the observer could take it for a person and start a
+    human cooldown.
+  - The rule: a compaction's summary starts no turn (`tEntry.prompt`), so it is nobody's typing in TypedDuringRun and
+    in humanTurn, and ClaudeUserTurns drops it through the same check. `isVisibleInTranscriptOnly` alone is not read:
+    nothing shows it is never a typed prompt.
+  - Rows: an auto-compaction's summary in magnum's turn reads as no typing; a prompt typed after it still does; the
+    summary with no run in flight starts no human cooldown. Mutant: the compaction check removed, killed. No
+    migration, no new key, no new dependency.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

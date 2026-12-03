@@ -133,6 +133,32 @@ func TestAPromptTypedAfterAnInterruptedTurnIsAHuman(t *testing.T) {
 	}
 }
 
+// compactSummary is the user entry an auto-compaction leaves: its summary
+// of the conversation, which Claude Code records with turnOrigin "human"
+// and no origin, shown in the transcript only.
+func compactSummary(at time.Time) tline {
+	l := userPrompt(at, "This session is being continued from a previous conversation that ran out of context.")
+	l["isCompactSummary"], l["isVisibleInTranscriptOnly"], l["turnOrigin"] = true, true, "human"
+	return l
+}
+
+// An auto-compaction while the agent works on with no run in flight leaves
+// its summary, which Claude Code records as the human's: it is nobody's
+// typing, so no cooldown starts. A prompt typed after it is a human's.
+func TestAnAutoCompactionsSummaryIsNoHuman(t *testing.T) {
+	e := newEnv(t)
+	tr := e.claudeTranscript()
+	e.interruptedReview(tr, false)
+	e.workingTicks(2, "while the subagents work")
+	tr.add(compactSummary(e.clock.Now()))
+	e.workingTicks(6, "after an auto-compaction's summary")
+	tr.add(humanPrompt(e.clock.Now(), "What are the subagents doing?"))
+	e.clock.Add(30 * time.Second)
+	if o := e.observe()[RoleClaude]; o.Kind != ObsHumanActive {
+		t.Fatalf("a prompt typed after the summary = %q, want %q", o.Kind, ObsHumanActive)
+	}
+}
+
 // After a daemon restart no transcript watch is left: the run-less watch
 // scans back for the last turn start, passes over the interrupt line and
 // finds magnum's prompt, so the agent's work is still nobody's.
@@ -307,6 +333,18 @@ func TestTypedDuringRunReadsAPromptTypedAfterMagnumsPrompt(t *testing.T) {
 			tr.add(humanPrompt(at, reviewPrompt))
 			tr.addAll(absorbed(at.Add(time.Minute), at.Add(70*time.Second), typed))
 			tr.add(assistantSays(at.Add(2*time.Minute), "Report written."), turnEnded(at.Add(2*time.Minute)))
+		}, true},
+		// An auto-compaction in the middle of magnum's turn leaves its summary
+		// as a user entry Claude Code records as the human's, stamped well
+		// after magnum's prompt: nobody typed it.
+		{"an auto-compaction's summary in magnum's turn", func(tr *transcript, at time.Time) {
+			tr.add(humanPrompt(at, reviewPrompt), compactSummary(at.Add(time.Minute)),
+				assistantSays(at.Add(2*time.Minute), "Report written."), turnEnded(at.Add(2*time.Minute)))
+		}, false},
+		{"a prompt typed after an auto-compaction's summary", func(tr *transcript, at time.Time) {
+			tr.add(humanPrompt(at, reviewPrompt), compactSummary(at.Add(time.Minute)),
+				assistantSays(at.Add(90*time.Second), "Pushed."), turnEnded(at.Add(90*time.Second)),
+				humanPrompt(at.Add(2*time.Minute), typed), assistantSays(at.Add(3*time.Minute), "Renamed."), turnEnded(at.Add(3*time.Minute)))
 		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -106,7 +106,7 @@ func ClaudeUserTurns(path string, since time.Time) ([]UserTurn, error) {
 			return true
 		}
 		text, ok := e.prompt(blocks)
-		if !ok || e.IsCompactSummary || cliOutput(text) {
+		if !ok || cliOutput(text) {
 			return true // no prompt, or one Claude Code wrote itself: no turn of anybody's
 		}
 		before := said.turn()
