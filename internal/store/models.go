@@ -339,6 +339,15 @@ type CheckResult struct {
 	// check run's on GitHub, a status's target); "" for none, and in a read
 	// of an earlier build. Whoever posts the check sets it.
 	URL string `json:"url,omitempty"`
+	// ByRun is set where a required check magnum read outside GitHub's
+	// rollup takes its state from its workflow run, because the check run
+	// itself decides nothing (skipped or neutral, as a job whose needed job
+	// failed is skipped): the run's conclusion where it ended failed
+	// (failure, cancelled, timed_out, ...), its status (queued,
+	// in_progress, ...) where it has not ended. URL is then the run's page,
+	// GitHub's own. "" where the check run's own state stands, and for
+	// every check of the rollup.
+	ByRun string `json:"by_run,omitempty"`
 }
 
 // CheckResult.State values (github.Check's).
@@ -377,7 +386,7 @@ func (c CIStatus) equal(o CIStatus) bool {
 		c.ByWorkflowFile == o.ByWorkflowFile && c.Merge == o.Merge &&
 		slices.EqualFunc(c.Checks, o.Checks, func(a, b CheckResult) bool {
 			return a.Name == b.Name && a.State == b.State && a.Workflow == b.Workflow && a.WorkflowFile == b.WorkflowFile &&
-				a.Status == b.Status && a.At.Equal(b.At) && a.URL == b.URL
+				a.Status == b.Status && a.At.Equal(b.At) && a.URL == b.URL && a.ByRun == b.ByRun
 		})
 }
 

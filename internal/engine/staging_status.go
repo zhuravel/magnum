@@ -151,9 +151,12 @@ type StagingEnv struct {
 	// queued or running), StagingAutoLeft when it leaves the env to you at
 	// this head, AutoWhy saying why (its merge adds or changes a migration,
 	// a deploy of the head there ended failed, stopped for you or
-	// cancelled, its tries failed, its base is not your own); "" otherwise,
-	// while a drain or a pause holds the deploys, and for a PR that is not
-	// yours.
+	// cancelled, its tries failed, its base is not your own),
+	// StagingAutoWaits when the env is its target but the head is not
+	// settled, AutoWhy saying why (its CI has not passed at its head, with
+	// the reason; a draft; a fix loop at work; a staging effect of it
+	// running), never left to you; "" otherwise, while a drain or a pause
+	// holds the deploys, and for a PR that is not yours.
 	Auto    string `json:"auto,omitempty"`
 	AutoWhy string `json:"auto_why,omitempty"`
 }

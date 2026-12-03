@@ -37,6 +37,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -213,13 +214,13 @@ func (e *Engine) factoryCIWaits(ctx context.Context, full string, pr store.PR, d
 	return start || r.Head == pr.HeadSHA && r.RerunWaits(now, settleMax), true
 }
 
-// factoryCIReader is Deps.FactoryCIOf over the factory's registry at path
-// (factoryread.CIOf, read only, across processes): a registry, a table or a
-// row that is not there gives no records, and one that cannot be read is an
-// error.
-func factoryCIReader(path string) func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error) {
+// factoryCIReader is Deps.FactoryCIOf over the factory's registry and PR
+// work folders of layout l (factoryread.CIIn, read only, across processes):
+// a registry, a table, a row or a push record that is not there gives no
+// records, and one that cannot be read is an error.
+func factoryCIReader(l paths.Layout) func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error) {
 	return func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error) {
-		return factoryread.CIOf(ctx, path, repo, number)
+		return factoryread.CIIn(ctx, l, repo, number)
 	}
 }
 

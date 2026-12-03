@@ -227,6 +227,7 @@ func TestTheCardSaysWhatMagnumsOwnDeployDoes(t *testing.T) {
 	r := stagingRows()[1]
 	r.Stagings[0].Auto = "deploys"
 	r.Stagings[1].Auto, r.Stagings[1].AutoWhy = "left", "its merge adds 1 \x1b[31mmigration: db/migrate/20261105_add_coupons.rb"
+	r.Stagings[2].Auto, r.Stagings[2].AutoWhy = "waits", "its CI has not passed at its head: 1 check failed"
 	r.StagingDeploys = []StagingDeploy{{Effect: "void-32-20261005t100000-abcd", Env: "void", Step: "merge", Phase: "begin", State: "running",
 		By: StagingByAuto, Live: true, At: ago(time.Minute)}}
 	m := iconBoard(t, IconsUnicode, 160, 90, r)
@@ -235,6 +236,7 @@ func TestTheCardSaysWhatMagnumsOwnDeployDoes(t *testing.T) {
 	mustContain(t, v,
 		"magnum deploys the head here by itself",
 		"magnum leaves it to you: its merge adds 1 migration: db/migrate/20261105_add_coupons.rb",
+		"magnum's own deploy waits: its CI has not passed at its head: 1 check failed",
 		"deploy void-32-20261005t100000-abcd: running · by magnum · merge begin · 1m ago")
 	if i, j := strings.Index(v, "bart"), strings.Index(v, "magnum leaves it to you"); i < 0 || j < i {
 		t.Errorf("bart's words are not under bart:\n%s", v)

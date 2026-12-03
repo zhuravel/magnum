@@ -376,3 +376,33 @@ func TestTheJudgeCheckRunsInQuietHoursPastTheCapAndTheInterval(t *testing.T) {
 		t.Fatalf("rounds today = %d, want %d", pr.RoundsToday, reviewed.RoundsToday)
 	}
 }
+
+// The live case of 2026-12-03 reaches the CI follow-up too: the run of
+// ci.yml started by workflow_dispatch at the reviewed head, a run no rollup
+// holds, failed after the review's judge was prompted, its required
+// Completion skipped beside two failed test jobs. magnum's read outside the
+// rollup keeps Completion failed by its run (ci_view.go), and the poll
+// reads that record beside the rollup, so the failure queues the judge
+// check of the head as a failed check of the rollup does.
+func TestARequiredCheckReadOutsideTheRollupThatFailsAfterTheReviewStartsAJudgeCheck(t *testing.T) {
+	h := newHarness(t, withRequiredDispatch("Completion"))
+	ciReviewedPR(h)
+	h.advance(10 * time.Minute)
+	completed := h.clock.Now().Add(-time.Minute).UTC()
+	h.outsideRollup("b1", []github.WorkflowRun{dispatchRun("b1", "completed", "failure")},
+		completionRun(501, dispatchSuite, completed.Add(-time.Minute).Sub(ciBefore), "completed", "skipped"))
+	h.e.ciView(h.ctx, "talkable/talkable", h.pr(2)) // a reader's read at the head: the gates', the look's, the deploy's
+	h.tick()
+
+	if red := approvalEvents(t, h, 2, "pr.ci_red"); len(red) != 1 {
+		t.Fatalf("pr.ci_red events: %+v, want the judge check of the failed run's Completion", red)
+	}
+	ins := h.rd.all()
+	if len(ins) != 2 || !ins[1].CIRed || ins[1].TargetSHA != "b1" {
+		t.Fatalf("rounds = %d, want the judge check of b1", len(ins))
+	}
+	rec, ok := ciFollowupOfPR(t, h)
+	if !ok || len(rec.Checks) != 1 || rec.Checks[0] != (ciFailure{Workflow: "CI", Name: "Completion", At: completed}) {
+		t.Fatalf("follow-up record = %+v (%v), want Completion failed when its run ended", rec, ok)
+	}
+}

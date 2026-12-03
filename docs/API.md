@@ -9827,6 +9827,12 @@ const (
 	// StagingAutoLeft: magnum leaves the env to you at this head
 	// (StagingEnv.AutoWhy says why).
 	StagingAutoLeft = "left"
+	// StagingAutoWaits: magnum's own deploy of the head to the env waits,
+	// StagingEnv.AutoWhy saying why (its CI has not passed at its head, a
+	// draft, a fix loop at work, a staging effect of it running); a re-run,
+	// the wait's end or a new head decides again. The env is not left to
+	// you.
+	StagingAutoWaits = "waits"
 )
     The words of StagingEnv.Auto.
 
@@ -11782,13 +11788,15 @@ type Deps struct {
 	// factory worked the PR.
 	FixLeaseOf func(ctx context.Context, repo string, number int) (FixLease, error)
 	// FactoryCIOf reads the factory's own CI records of a PR, the PR Number
-	// of repo ("owner/name"), from the factory's registry, read only
-	// (factoryread.CIOf, which FromApp sets for the daemon;
-	// fix_open_ci.go's factoryCIWaits): for a PR the factory fixes, the
-	// poll reads its checks on every poll while the factory's start of its
-	// CI workflow, or its re-run of a run that started no job, waits, as
-	// it does for magnum's own, and reads none of its runs. nil = no
-	// reader: the poll reads magnum's own records of every PR, as before.
+	// of repo ("owner/name"), from the factory's registry and its push
+	// record, read only (factoryread.CIIn, which FromApp sets for the
+	// daemon; fix_open_ci.go's factoryCIWaits): for a PR the factory fixes,
+	// the poll reads its checks on every poll while the factory's start of
+	// its CI workflow, or its re-run of a run that started no job, waits, as
+	// it does for magnum's own, and reads none of its runs; magnum's own
+	// staging deploy waits for the start the factory's push owes and for
+	// its run (staging_auto_ci.go). nil = no reader: the poll reads
+	// magnum's own records of every PR, as before.
 	FactoryCIOf func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error)
 	// FactoryCycleOf reads a round of the factory's local review by its
 	// cycle's id (review_cycles.id) from the factory's registry, read only
@@ -13486,9 +13494,12 @@ type StagingEnv struct {
 	// queued or running), StagingAutoLeft when it leaves the env to you at
 	// this head, AutoWhy saying why (its merge adds or changes a migration,
 	// a deploy of the head there ended failed, stopped for you or
-	// cancelled, its tries failed, its base is not your own); "" otherwise,
-	// while a drain or a pause holds the deploys, and for a PR that is not
-	// yours.
+	// cancelled, its tries failed, its base is not your own),
+	// StagingAutoWaits when the env is its target but the head is not
+	// settled, AutoWhy saying why (its CI has not passed at its head, with
+	// the reason; a draft; a fix loop at work; a staging effect of it
+	// running), never left to you; "" otherwise, while a drain or a pause
+	// holds the deploys, and for a PR that is not yours.
 	Auto    string `json:"auto,omitempty"`
 	AutoWhy string `json:"auto_why,omitempty"`
 }
@@ -22428,6 +22439,10 @@ const (
 )
     The kinds of a task's files the retro's classifier reads (TaskFile.Kind).
 
+const CIPushedFile = "pushed.json"
+    CIPushedFile is the factory's record of its last push in a PR work's folder
+    (the factory's fix_ci_push.go), kept until its CI start decided on the push.
+
 const FixEventsMax = 200
     FixEventsMax bounds the events one FixEventsAfter returns: a follower that
     reads them each poll reads the rest at the next.
@@ -22496,6 +22511,7 @@ TYPES
 type CIRecords struct {
 	Start fixwork.CIStart
 	Rerun fixwork.CIRerun
+	Push  fixwork.CIPush
 }
     CIRecords are the factory's own CI records of one of your PRs, as magnum
     reads them from the factory's PR work row (pr_work, registry.PRWork) for
@@ -22503,7 +22519,16 @@ type CIRecords struct {
     waits"): its start of the PR's CI workflow at a head (Start: the look's or
     the one after its push, pr_work.ci_dispatch_json) and its read of the head's
     runs with its re-run of the one that started no job (Rerun: ci_rerun_json),
-    in fixwork's types; zero for none.
+    in fixwork's types; zero for none. Push is the factory's last push to the PR
+    whose CI start it has not decided yet (the PR work's pushed.json, which CIIn
+    alone reads: magnum's own staging deploy waits for the start the push owes);
+    zero for none.
+
+func CIIn(ctx context.Context, l paths.Layout, repo string, number int) (CIRecords, error)
+    CIIn is CIOf of the factory's registry of layout l, with the push whose CI
+    start the factory has not decided yet (Push: pushed.json in the PR work's
+    folder, named as its row names the repository). No such record is no push;
+    one that cannot be read or does not parse is an error.
 
 func CIOf(ctx context.Context, path, repo string, number int) (CIRecords, error)
     CIOf reads the CI records of PR number of repo ("owner/name", any case)
@@ -39948,10 +39973,15 @@ func WithHeadChecks(ci *CIStatus, head string, h HeadChecks) *CIStatus
     ci does not hold, the counts tallied again, Total one more for each, and
     State as the rollup's would read with them: FAILURE when one failed, else
     PENDING when one runs (a rollup that fails stays FAILURE or ERROR), else
-    SUCCESS for a rollup of no checks; a rollup that passed stays as it was. ci
-    itself when h is of another head, ci is not head's whole list (Complete), or
-    h adds nothing; ci is never changed. It comes before ignore_checks (SeenCI):
-    a run ignore_checks names is left out as any other is.
+    SUCCESS for a rollup of no checks; a rollup that passed stays as it was.
+    ci itself when h is of another head, ci is not head's whole list (Complete),
+    or h adds nothing; ci is never changed. A read of an entry that ci now holds
+    a check of (RequiredRuns) adds nothing: the engine reads an entry only
+    while the rollup has no check of it, so such a read is stale (a passing
+    re-run's Completion posted through the API into another workflow's suite,
+    after a read of the dispatched run found it failed or pending by its run),
+    and ci's check decides. It comes before ignore_checks (SeenCI): a run
+    ignore_checks names is left out as any other is.
 
 func (c *CIStatus) Tally()
     Tally sets Passed, Failed, Pending, Skipped and AllSkipped from Checks (and
@@ -40002,6 +40032,15 @@ type CheckResult struct {
 	// check run's on GitHub, a status's target); "" for none, and in a read
 	// of an earlier build. Whoever posts the check sets it.
 	URL string `json:"url,omitempty"`
+	// ByRun is set where a required check magnum read outside GitHub's
+	// rollup takes its state from its workflow run, because the check run
+	// itself decides nothing (skipped or neutral, as a job whose needed job
+	// failed is skipped): the run's conclusion where it ended failed
+	// (failure, cancelled, timed_out, ...), its status (queued,
+	// in_progress, ...) where it has not ended. URL is then the run's page,
+	// GitHub's own. "" where the check run's own state stands, and for
+	// every check of the rollup.
+	ByRun string `json:"by_run,omitempty"`
 }
     CheckResult is one check run or commit status of a CIStatus.
 
@@ -42612,7 +42651,8 @@ func StageDuration(d time.Duration) string
 func StagingAutoWords(s StagingInfo) string
     StagingAutoWords say what magnum's own deploy does with the head on s's env
     (StagingInfo.Auto), for the card and `magnum staging`: "magnum deploys the
-    head here by itself", "magnum leaves it to you: <why>"; "" for neither.
+    head here by itself", "magnum's own deploy waits: <why>", "magnum leaves it
+    to you: <why>"; "" for none.
 
 func StagingDeploySummary(d StagingDeploy, now time.Time) string
     StagingDeploySummary is d in the words of the card's STAGINGS block, without
@@ -45202,9 +45242,10 @@ type StagingInfo struct {
 	RunURL               string // ci.yml's run on that merge
 	Why                  string // why it is unknown, or what could not be told
 	// Auto is what magnum's own deploy does with the head here
-	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself)
-	// or "left" (it leaves the env to you at this head, AutoWhy saying
-	// why); "" for neither. StagingAutoWords says it.
+	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself),
+	// "waits" (it waits at this head, AutoWhy saying why, and decides
+	// again when that ends) or "left" (it leaves the env to you at this
+	// head, AutoWhy saying why); "" for none. StagingAutoWords says it.
 	Auto, AutoWhy string
 	// Ran is staging's words for an outdated env that ran the head's
 	// migrations at the older commit it holds (staging.RanWords: "holds

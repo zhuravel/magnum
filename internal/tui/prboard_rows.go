@@ -457,9 +457,10 @@ type StagingInfo struct {
 	RunURL               string // ci.yml's run on that merge
 	Why                  string // why it is unknown, or what could not be told
 	// Auto is what magnum's own deploy does with the head here
-	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself)
-	// or "left" (it leaves the env to you at this head, AutoWhy saying
-	// why); "" for neither. StagingAutoWords says it.
+	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself),
+	// "waits" (it waits at this head, AutoWhy saying why, and decides
+	// again when that ends) or "left" (it leaves the env to you at this
+	// head, AutoWhy saying why); "" for none. StagingAutoWords says it.
 	Auto, AutoWhy string
 	// Ran is staging's words for an outdated env that ran the head's
 	// migrations at the older commit it holds (staging.RanWords: "holds
@@ -471,12 +472,14 @@ type StagingInfo struct {
 
 // StagingAutoWords say what magnum's own deploy does with the head on s's
 // env (StagingInfo.Auto), for the card and `magnum staging`: "magnum
-// deploys the head here by itself", "magnum leaves it to you: <why>"; ""
-// for neither.
+// deploys the head here by itself", "magnum's own deploy waits: <why>",
+// "magnum leaves it to you: <why>"; "" for none.
 func StagingAutoWords(s StagingInfo) string {
 	switch s.Auto {
 	case "deploys":
 		return "magnum deploys the head here by itself"
+	case "waits":
+		return strings.TrimSuffix("magnum's own deploy waits: "+s.AutoWhy, ": ")
 	case "left":
 		return strings.TrimSuffix("magnum leaves it to you: "+s.AutoWhy, ": ")
 	}
