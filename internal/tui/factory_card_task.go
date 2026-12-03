@@ -323,6 +323,11 @@ func (p *cardPainter) prSection(card TaskCard) []string {
 	} else {
 		row("STAGINGS", cells)
 	}
+	if card.StagingUnread != "" { // why no deploy-first line asks yet: a note, never a step of yours
+		for _, l := range wrapText(card.StagingUnread, p.wrapW(x), 3) {
+			out = append(out, p.line(placed{x, max(p.width-1-x, 1), cell{{l, p.st.Dim}}}))
+		}
+	}
 	if len(card.StagingDeploys) > 0 {
 		if cells.width() == 0 { // no server's cell: the label stands over the deploys alone
 			out = append(out, p.line(at(1, x-1, seg{"STAGINGS", p.st.Section})))

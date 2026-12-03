@@ -80,7 +80,7 @@ func recordCells(st PRState) []tui.StagingCell {
 	if len(st.Stagings) == 0 {
 		return nil
 	}
-	envs := recordEnvs(st.Stagings)
+	envs := engine.StagingStatusesOf(st.Stagings)
 	own, _ := staging.DeployBeforeMerge(st.Files, nil)
 	out := make([]tui.StagingCell, len(envs))
 	for i, e := range envs {
@@ -99,8 +99,9 @@ func recordCells(st PRState) []tui.StagingCell {
 	return out
 }
 
-// envFacts are the facts the review daemon's record e keeps of an env,
-// its state state (recordEnvs': a word this build does not know is
+// envFacts are the facts the review daemon's record e keeps of an env
+// (the time of its last good read included), its state state (as
+// engine.StagingStatusesOf reads it: a word this build does not know is
 // unknown), as internal/waits takes them; copies, so no cell shares a
 // slice with the record.
 func envFacts(e engine.StagingEnv, state staging.State) waits.EnvFacts {
@@ -108,5 +109,5 @@ func envFacts(e engine.StagingEnv, state staging.State) waits.EnvFacts {
 		After: slices.Clone(e.After), AfterN: e.AfterN, AfterMigrations: slices.Clone(e.AfterMigrations), AfterRead: e.AfterRead,
 		Live: e.Live, Ran: e.Ran, By: e.By, ByAt: e.ByAt, DeployedAt: e.DeployedAt, PushedAt: e.PushedAt,
 		Auto: e.Auto, AutoWhy: e.AutoWhy, AutoMigrations: slices.Clone(e.AutoMigrations), LastClass: e.LastClass, LastWhy: e.LastWhy,
-		Why: e.Why}
+		Why: e.Why, ReadAt: e.ReadAt}
 }

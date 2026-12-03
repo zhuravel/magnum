@@ -207,6 +207,11 @@ type EnvStatus struct {
 	AfterN          int
 	AfterMigrations []string
 	AfterRead       bool
+	// ReadAt is when the read the status was told from was made: the last
+	// good read of the repository, which a stale status's why names the
+	// age of (StaleWhy), so a screen can draw that age at its own clock.
+	// Zero without a Refresh.
+	ReadAt time.Time
 }
 
 // afterShown is how many of the paths changed after an outdated env's

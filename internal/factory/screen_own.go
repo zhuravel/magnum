@@ -118,7 +118,7 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	if (st.State == store.PRNeedsAttention || st.Stalemate) && !st.Fixing && st.FixHeld == "" && w.group != tui.GroupNeedsYou {
 		w = attentionWait(st, n)
 	}
-	w = deployWait(w, st, st.Files, recordEnvs(st.Stagings))
+	w = deployWait(w, st, st.Files, engine.StagingStatusesOf(st.Stagings))
 	key := s.ownKey(st.Ref)
 	row := tui.FactoryRow{ID: -st.ID, Key: key, GitHub: fmt.Sprintf("#%d", n), Repo: st.Ref.Repo, Title: st.Title,
 		WaitsOn: []tui.WaitsOn{w.on}, Since: cmp.Or(w.since, st.ActivityAt, st.UpdatedAt), Group: tui.GroupYours, Mark: tui.MarkWaits}
@@ -137,7 +137,7 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	row.Help = cmp.Or(w.help, w.on.Who+": "+cmp.Or(w.on.Long, w.on.What))
 	card := tui.TaskCard{Key: key, Title: st.Title, Repo: st.Ref.Repo, PR: fmt.Sprintf("#%d", n), PRURL: cmp.Or(st.URL, githubPR(st.Ref)),
 		WaitingFor: cmp.Or(w.card, w.on.Who+": "+w.on.What), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
-		PRInfo: cardPR(st, s.clock()), Stagings: row.Stagings}
+		PRInfo: cardPR(st, s.clock()), Stagings: row.Stagings, StagingUnread: w.unread}
 	card.Issue, card.IssueURL = config.Issue(st.Title, trackers)
 	cards := tui.FactoryCards{Task: card}
 	if w.calls != nil && row.Group == tui.GroupNeedsYou {

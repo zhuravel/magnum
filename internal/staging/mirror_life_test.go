@@ -158,6 +158,29 @@ func TestOldDataIsStale(t *testing.T) {
 	}
 }
 
+// Every status keeps when the read it was told from was made (ReadAt), so
+// a screen draws a stale read's age at its own clock: a stale status's
+// why is StaleWhy of that age, and its ReadAt the last good read.
+func TestAStatusKeepsTheTimeOfItsRead(t *testing.T) {
+	t.Parallel()
+	s := newScene(t)
+	s.deployed(s.push(20*time.Minute, s.p2))
+	c := s.client()
+	s.refresh(c, 7)
+	read := s.now
+	if got := one(c, s.pr()); !got.ReadAt.Equal(read) {
+		t.Errorf("a fresh status read at %v, want %v", got.ReadAt, read)
+	}
+	s.now = s.now.Add(StaleAfter + 2*time.Minute)
+	got := one(c, s.pr())
+	if got.State != StateUnknown || got.Why != StaleWhy(StaleAfter+2*time.Minute) || !got.ReadAt.Equal(read) {
+		t.Errorf("stale: %s %q read at %v, want unknown %q read at %v", got.State, got.Why, got.ReadAt, StaleWhy(StaleAfter+2*time.Minute), read)
+	}
+	if !strings.HasPrefix(got.Why, StaleRead+" ") {
+		t.Errorf("%q does not start with %q", got.Why, StaleRead)
+	}
+}
+
 // Close stops a background clone (its context ends, so execx ends git's
 // process group) and waits for it; a closed client starts no clone.
 func TestCloseStopsTheBackgroundCloneAndWaits(t *testing.T) {

@@ -188,6 +188,14 @@ type StagingEnv struct {
 	// when no kept deploy was of the head.
 	LastClass string `json:"last_class,omitempty"`
 	LastWhy   string `json:"last_why,omitempty"`
+	// ReadAt is when the read the env was told from was made
+	// (staging.EnvStatus.ReadAt: the repository's last good read): a screen
+	// draws a stale read's age from it at its own clock
+	// (waits.ShownWhy). The record is not written again for it alone
+	// (tellStagings), so it may be older on a record whose facts did not
+	// change; a read that goes stale is written with the last good read,
+	// which stays while it is stale. Zero in a record of an older build.
+	ReadAt time.Time `json:"read_at,omitzero"`
 }
 
 // ParseStagingRecord reads a KVPRStaging value; false when it cannot be
@@ -205,7 +213,7 @@ func ParseStagingRecord(v string) (StagingRecord, bool) {
 func stagingRecordOf(head string, ss []staging.EnvStatus, lasts map[string]StagingLast) StagingRecord {
 	r := StagingRecord{Head: head, Envs: make([]StagingEnv, 0, len(ss))}
 	for _, s := range ss {
-		e := StagingEnv{Env: s.Env.Name, State: string(s.State), Detail: string(s.Detail), Why: s.Why}
+		e := StagingEnv{Env: s.Env.Name, State: string(s.State), Detail: string(s.Detail), Why: s.Why, ReadAt: s.ReadAt}
 		switch s.State {
 		case staging.StateLatest, staging.StatePushed, staging.StateOutdated:
 			e.InTip, e.Behind, e.PushedAt, e.RunURL = s.InTip, s.Behind, s.PushedAt, s.RunURL
@@ -424,15 +432,39 @@ func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs 
 		ss := s.Status(staging.PR{Repo: repo, Number: pr.Number, Head: pr.HeadSHA, Base: deref(pr.BaseRef)}, envs)
 		rec := stagingRecordOf(pr.HeadSHA, ss, stagingLastsOf(reads.lasts, repo, pr.Number, envs))
 		auto.mark(ctx, pr, ss, &rec, reads.records[k])
-		b, err := json.Marshal(rec)
-		if err != nil {
-			continue
-		}
-		if v := string(b); reads.records[k] != v {
+		if v, changed := stagingRecordChanged(rec, reads.records[k]); changed {
 			e.setKV(ctx, k, v)
 		}
 	}
 	auto.start(ctx, s)
+}
+
+// stagingRecordChanged is rec as KVPRStaging's value, and whether it
+// differs from prev, the value the registry holds, in more than its read
+// times: a new read that tells the same writes nothing, so the records are
+// not written again at every Refresh.
+func stagingRecordChanged(rec StagingRecord, prev string) (string, bool) {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return "", false
+	}
+	v := string(b)
+	if v == prev {
+		return v, false
+	}
+	old, ok := ParseStagingRecord(prev)
+	if !ok || len(old.Envs) != len(rec.Envs) {
+		return v, true
+	}
+	same := rec
+	same.Envs = slices.Clone(rec.Envs)
+	for i := range same.Envs {
+		same.Envs[i].ReadAt = old.Envs[i].ReadAt
+	}
+	if b, err := json.Marshal(same); err == nil && string(b) == prev {
+		return v, false
+	}
+	return v, true
 }
 
 // startStagingRefresh starts repo's Refresh with prs on a goroutine of its
@@ -668,7 +700,7 @@ func StagingShown(rec StagingRecord, ok bool, envs []staging.Env, head string, l
 	case !ok:
 		why = "not read yet"
 	case rec.Head != head:
-		why = "the head moved since the last read"
+		why = staging.HeadMoved
 	}
 	out := make([]StagingEnv, len(envs))
 	for i, env := range envs {
@@ -700,20 +732,7 @@ func StagingFirst(files store.PRFiles, listed bool, head string, shown []Staging
 	if !listed || files.HeadSHA != head || len(shown) == 0 {
 		return nil
 	}
-	envs := make([]staging.EnvStatus, len(shown))
-	for i, s := range shown {
-		st := staging.State(s.State)
-		switch st {
-		case staging.StateLatest, staging.StatePushed, staging.StateOutdated, staging.StateNone:
-		default:
-			st = staging.StateUnknown
-		}
-		envs[i] = staging.EnvStatus{Env: staging.Env{Name: s.Env}, State: st}
-		if st == staging.StateOutdated {
-			envs[i].InTip, envs[i].Behind, envs[i].Ran = s.InTip, s.Behind, s.Ran
-		}
-	}
-	ms, needed := staging.DeployBeforeMerge(files.Paths, envs)
+	ms, needed := staging.DeployBeforeMerge(files.Paths, StagingStatusesOf(shown))
 	if !needed {
 		return nil
 	}
@@ -724,6 +743,43 @@ func StagingFirst(files store.PRFiles, listed bool, head string, shown []Staging
 		ms[i] = stagingClean(m)
 	}
 	return ms
+}
+
+// StagingUnread is staging's line for a PR at head whose deploy before the
+// merge StagingFirst does not ask only because envs magnum cannot read may
+// hold the head (staging.UnreadBeforeMerge over files and shown, its
+// control characters spaces): "it changes db/migrate/a.rb; magnum cannot
+// read the stagings yet (the head moved since the last read), so it cannot
+// tell whether the migration ran on one". "" otherwise, and when files is
+// another head's or not listed. The board's card and the factory's card
+// say it.
+func StagingUnread(files store.PRFiles, listed bool, head string, shown []StagingEnv) string {
+	if !listed || files.HeadSHA != head || len(shown) == 0 {
+		return ""
+	}
+	return stagingClean(staging.UnreadBeforeMerge(files.Paths, StagingStatusesOf(shown)))
+}
+
+// StagingStatusesOf are shown, a PR's envs as StagingShown shows them, as
+// internal/staging's statuses for its rules (DeployBeforeMerge,
+// UnreadBeforeMerge): a state word this build does not know is unknown,
+// keeping its why; an outdated one keeps the older commit its env holds
+// and how many of the head's migrations ran there (Ran).
+func StagingStatusesOf(shown []StagingEnv) []staging.EnvStatus {
+	out := make([]staging.EnvStatus, len(shown))
+	for i, s := range shown {
+		st := staging.State(s.State)
+		switch st {
+		case staging.StateLatest, staging.StatePushed, staging.StateOutdated, staging.StateNone:
+		default:
+			st = staging.StateUnknown
+		}
+		out[i] = staging.EnvStatus{Env: staging.Env{Name: s.Env}, State: st, Detail: staging.Detail(s.Detail), Why: s.Why}
+		if st == staging.StateOutdated {
+			out[i].InTip, out[i].Behind, out[i].Ran = s.InTip, s.Behind, s.Ran
+		}
+	}
+	return out
 }
 
 // cleanStagingEnv is e with no control character in its words (a failing

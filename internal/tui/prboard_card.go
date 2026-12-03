@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zhuravel/magnum/internal/textx"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // boardNavHints are the keys of the help's "Move and view" section.
@@ -335,6 +336,11 @@ func (p *prbPainter) cardContent(r PRBoardRow, inner int) []string {
 		}
 		for l := range strings.SplitSeq(lipgloss.NewStyle().Width(inner).Render(line), "\n") { // wrapped: a migration's path is long, and the offer comes last
 			add(style.Render(l))
+		}
+	}
+	if r.StagingUnread != "" { // why no deploy-first line asks yet: a note, never a step of yours
+		for l := range strings.SplitSeq(lipgloss.NewStyle().Width(inner).Render(oneLine(r.StagingUnread)), "\n") {
+			add(p.st.Dim.Render(l))
 		}
 	}
 	if r.NeedsMe != "" && r.ApproveAs == nil { // A refuses: no auto_approve_as to approve as
@@ -1186,7 +1192,8 @@ func (p *prbPainter) stagingDeployStyle(d StagingDeploy) lipgloss.Style {
 
 // stagingLines are the card's STAGINGS block, width cells wide: per env
 // its glyph, its name and its words (stagingParts); under it, why it
-// cannot be told, what magnum's own deploy does with the head there
+// cannot be told (a stale read's age drawn at paint time:
+// waits.ShownWhy), what magnum's own deploy does with the head there
 // (StagingAutoWords) and the CI run's page, then each of the env's deploys
 // (ds, stagingDeployLines).
 func (p *prbPainter) stagingLines(ss []StagingInfo, ds []StagingDeploy, width int) []string {
@@ -1201,7 +1208,7 @@ func (p *prbPainter) stagingLines(ss []StagingInfo, ds []StagingDeploy, width in
 		parts := stagingParts(s, st.Render(words), p.now)
 		out = append(out, st.Render(p.g.stage[word])+" "+s.Env+spaces(nameW-ansi.StringWidth(s.Env))+"  "+
 			strings.Join(parts, p.st.Dim.Render(p.g.sep)))
-		for _, words := range []string{s.Why, StagingAutoWords(s)} {
+		for _, words := range []string{waits.ShownWhy(s.Why, s.ReadAt, p.now), StagingAutoWords(s)} {
 			if words == "" {
 				continue
 			}

@@ -741,6 +741,13 @@ type TaskCard struct {
 	// the PR's lines (each server's state and how long it has stood); none:
 	// no line.
 	Stagings []StagingCell
+	// StagingUnread is staging's line of a PR whose deploy before the merge
+	// is not asked only because magnum cannot read the stagings yet
+	// (staging.UnreadBeforeMerge: "it changes db/migrate/a.rb; magnum
+	// cannot read the stagings yet (the head moved since the last read), so
+	// it cannot tell whether the migration ran on one"), drawn dim under
+	// the STAGINGS line; "": no line.
+	StagingUnread string
 	// StagingDeploys are the PR's staging deploys magnum's daemon runs or
 	// ran in the last day (its row's FactoryPR.StagingDeploys), drawn under
 	// the STAGINGS line in the board card's words; none: no lines.

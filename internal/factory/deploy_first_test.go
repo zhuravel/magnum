@@ -747,6 +747,19 @@ func TestPRStatesSayWhetherADeployOfThePRsHeadRuns(t *testing.T) {
 	if got, err = NewMagnum(l, selfConfig()).PRStates(withDeployRecords(t.Context()), refs); err != nil || got[refs[0]].DeployingHead {
 		t.Errorf("a repository without staging envs: %+v, %v; want no deploy read", got[refs[0]], err)
 	}
+	// magnum's daemon down: a live record a crashed daemon left names no env
+	// on a cell, and no PR is deploying
+	if err := os.Remove(l.Pid()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = NewMagnum(l, cfg).PRStates(withDeployRecords(t.Context()), refs); err != nil || len(got) != len(refs) {
+		t.Fatalf("PRStates with the daemon down = %+v, %v", got, err)
+	}
+	for ref, v := range got {
+		if v.DaemonUp || v.DeployingHead || v.DeployingEnvs != nil {
+			t.Errorf("PRStates #%d with the daemon down: up %v, deploying %v on %q; want no deploy read", ref.Number, v.DaemonUp, v.DeployingHead, v.DeployingEnvs)
+		}
+	}
 }
 
 // Only the screen reads the deploy records: a read of the registry without

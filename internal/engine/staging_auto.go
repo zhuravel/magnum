@@ -232,11 +232,31 @@ func (r stagingAutoRecord) cleanOn(env, tip string) bool {
 // PR as deploying, never as a deploy you owe. A deploy whose clean plan
 // waits for the default branch's CI (StagingAutoMasterCI), and one that
 // tries again after a failure that may pass (StagingAutoRetry, minutes
-// away), are on their way too.
+// away), are on their way too; the screens say what those wait for
+// (StagingAutoWaiting).
 func StagingAutoDeploying(shown []StagingEnv) bool {
 	return slices.ContainsFunc(shown, func(e StagingEnv) bool {
 		return e.Auto == StagingAutoDeploys || e.Auto == StagingAutoMasterCI || e.Auto == StagingAutoRetry
 	})
+}
+
+// StagingAutoWaiting is the env of shown whose mark says what magnum's own
+// deploy of the head waits for while no deploy of it runs (none on live,
+// the envs where one is queued or running, and no env marked
+// StagingAutoDeploys): a retry after a failed try (StagingAutoRetry, its
+// AutoWhy saying when and which try) before the default branch's CI
+// (StagingAutoMasterCI); false for none. The board and the factory say it
+// in its own words, a retry never as plain deploying.
+func StagingAutoWaiting(shown []StagingEnv, live ...string) (StagingEnv, bool) {
+	if len(live) > 0 || slices.ContainsFunc(shown, func(e StagingEnv) bool { return e.Auto == StagingAutoDeploys }) {
+		return StagingEnv{}, false
+	}
+	for _, auto := range []string{StagingAutoRetry, StagingAutoMasterCI} {
+		if i := slices.IndexFunc(shown, func(e StagingEnv) bool { return e.Auto == auto }); i >= 0 {
+			return shown[i], true
+		}
+	}
+	return StagingEnv{}, false
 }
 
 // StagingAutoLeftWords say which of shown's envs magnum left to you at the
@@ -375,6 +395,9 @@ func (e *Engine) stagingAutosInFlight() []string {
 	return out
 }
 
+// stagingDrainHold is stagingHeldWhy's words for a drain it does not name.
+const stagingDrainHold = "the daemon drains"
+
 // stagingAutoHeld reports whether magnum's own deploys hold, as the other
 // automatic work does: a drain (draining: for a restart, a reboot or a
 // move of the panes, each of which waits for the deploys that run) or your
@@ -386,7 +409,9 @@ func (e *Engine) stagingAutoHeld(ctx context.Context) bool {
 // stagingHeldWhy is what holds magnum's own deploys now (stagingAutoHeld),
 // "" for nothing: a move of the panes, a drain for a reboot, a drain for a
 // restart (since when it began) or your `magnum pause` (with its reason),
-// as draining and userPause read them.
+// as draining and userPause read them; a drain draining tells that none
+// of these names (one added there later) holds them too, in words of its
+// own, so this copy of draining's cases never lets a deploy start in one.
 func (e *Engine) stagingHeldWhy(ctx context.Context) string {
 	if w := e.panesMoving(); w != "" {
 		return w
@@ -400,6 +425,9 @@ func (e *Engine) stagingHeldWhy(ctx context.Context) string {
 			w += " since " + waitClock(d.Since, e.now())
 		}
 		return w
+	}
+	if e.draining(ctx) {
+		return stagingDrainHold
 	}
 	if e.userPause(ctx) == "" {
 		return ""
@@ -602,11 +630,19 @@ func stagingAutoOthers(envs []StagingEnv) []string {
 }
 
 // stagingRetryWords are the AutoWhy of an env whose automatic deploy tries
-// again after rt's failure: when (a clock, as at now) and why the try
-// failed.
+// again after rt's failure, in waits' words (waits.RetryWords): how many
+// tries failed in a row, when the next starts (a clock, as at now), which
+// try that is of the tries in all (stagingAutoTries) and why the last
+// failed: "magnum's deploy failed once; it tries again at 14:20 (try 2 of
+// 4): its plan failed: exit 1".
 func stagingRetryWords(rt stagingAutoRetry, now time.Time) string {
-	return fmt.Sprintf("try %d failed: %s; magnum tries again at %s", rt.Fails, oneLine(rt.Why, 200), waitClock(rt.At, now))
+	return waits.RetryWords(rt.Fails, stagingAutoTries, waitClock(rt.At, now), oneLine(rt.Why, 200))
 }
+
+// stagingAutoTries is how many tries magnum's own deploy of a head on an
+// env makes in all before it leaves the env to you: the first, and one
+// after each of stagingAutoBackoff's waits.
+var stagingAutoTries = len(stagingAutoBackoff) + 1
 
 // stagingCleanPaths are paths with their words made safe for a terminal,
 // in a new slice; nil for none.

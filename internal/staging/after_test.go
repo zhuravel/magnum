@@ -121,6 +121,97 @@ func TestAFailedDiffReadLeavesTheAfterFactsUnread(t *testing.T) {
 	}
 }
 
+// capScene is the scene on envA with n PRs from 7 on, each a commit
+// behind on envA: PR 7 its p1, every other PR its own two commits off m1,
+// the first on envA by its own merge, and what changed after it read
+// (app/x.rb). It returns the PRs.
+func capScene(t *testing.T, n int) (*scene, []PR) {
+	t.Helper()
+	s := newSceneOn(t, envA)
+	var prs []PR
+	for i := range n {
+		p1, p2 := s.p1, s.p2
+		if i > 0 {
+			c := s.chain(s.m1, 2, 3*time.Hour)
+			p1, p2 = c[0], c[1]
+			s.ref(pullRef(7+i), p2)
+		}
+		s.push(time.Duration(30-i)*time.Minute, p1)
+		s.git.diffs[p1+"..."+p2] = []string{"app/x.rb"}
+		prs = append(prs, PR{Repo: "acme/app", Number: 7 + i, Head: p2, Base: "master"})
+	}
+	return s, prs
+}
+
+// afterRead counts the PRs of prs whose status on envA read what changed
+// after the commit it holds.
+func afterRead(t *testing.T, c *Client, prs []PR) int {
+	t.Helper()
+	n := 0
+	for _, pr := range prs {
+		got := c.Status(pr, []Env{envA})[0]
+		if got.State != StateOutdated {
+			t.Fatalf("#%d: %s %q, want outdated", pr.Number, got.State, got.Why)
+		}
+		switch {
+		case got.AfterRead && got.AfterN == 1:
+			n++
+		case got.AfterRead || got.After != nil || got.AfterN != 0:
+			t.Errorf("#%d: after %q (%d, read %v): an unread diff says something", pr.Number, got.After, got.AfterN, got.AfterRead)
+		}
+	}
+	return n
+}
+
+// One Refresh reads at most afterReads diffs of what changed after an
+// env's commit that it did not read before (the review's F13: the first
+// Refresh after an install compared every outdated PR and env, colleagues'
+// PRs among them, in one burst of git). The rest say nothing of it
+// (AfterRead false) until a later Refresh reads them, which reads the
+// first ones no more.
+func TestARefreshReadsAFewNewDiffsAtATime(t *testing.T) {
+	t.Parallel()
+	s, prs := capScene(t, afterReads+2)
+	c := s.client()
+	numbers := make([]int, len(prs))
+	for i, pr := range prs {
+		numbers[i] = pr.Number
+	}
+	s.refresh(c, numbers...)
+	if got := afterRead(t, c, prs); got != afterReads {
+		t.Errorf("after the first Refresh %d diffs read, want %d", got, afterReads)
+	}
+	s.now = s.now.Add(RefreshEvery)
+	s.refresh(c, numbers...)
+	if got := afterRead(t, c, prs); got != len(prs) {
+		t.Errorf("after the second Refresh %d diffs read, want all %d", got, len(prs))
+	}
+}
+
+// The diff the migrations that ran need is read past the cap: whether an
+// env ran the head's migrations is a decision (the deploy before the
+// merge), not words, so a PR whose diffs come after the cap's still says
+// its env ran them, and its words read the same diff.
+func TestTheMigrationsThatRanAreReadPastTheCap(t *testing.T) {
+	t.Parallel()
+	const mig = "db/migrate/20261201000000_add_x.rb"
+	s, prs := capScene(t, afterReads+1)
+	last := prs[len(prs)-1]
+	s.deployed(s.git.refs["refs/heads/"+envA.Branch]) // the tip holds every PR's older commit
+	p1 := s.git.commits[last.Head].Parents[0]
+	s.git.paths[last.Head], s.git.paths[p1] = []string{mig, "app/x.rb"}, []string{mig}
+	c := s.client()
+	numbers := make([]int, len(prs))
+	for i, pr := range prs {
+		numbers[i] = pr.Number
+	}
+	s.refresh(c, numbers...)
+	got := c.Status(last, []Env{envA})[0]
+	if got.State != StateOutdated || got.Ran != 1 || !got.AfterRead {
+		t.Errorf("#%d past the cap: %s, ran %d, after read %v; want outdated, its migration ran, its words read", last.Number, got.State, got.Ran, got.AfterRead)
+	}
+}
+
 // The latest env is live; one the head is pushed to but no deployment
 // holds is not.
 func TestALatestEnvIsLiveAndAPushedOneIsNot(t *testing.T) {

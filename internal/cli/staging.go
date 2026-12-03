@@ -27,6 +27,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 const stagingUsage = "staging [<pr>] [--json] [--deploy <env,env|all> [--dry-run] [--yes]] [--cancel <effect>] [--clean <effect> [--yes]] " +
@@ -458,7 +459,7 @@ func stagingPrint(w io.Writer, d *actDeps, p stagingPR, now time.Time) {
 	folded := tui.StagingDeploysFolded(p.deploys)
 	for _, s := range p.stagings {
 		fmt.Fprintf(w, "  %-*s  %s\n", nameW, s.Env, tui.StagingSummary(s, now))
-		for _, words := range []string{s.Why, tui.StagingAutoWords(s)} {
+		for _, words := range []string{waits.ShownWhy(s.Why, s.ReadAt, now), tui.StagingAutoWords(s)} {
 			if words != "" {
 				fmt.Fprintf(w, "%s%s\n", indent, words)
 			}

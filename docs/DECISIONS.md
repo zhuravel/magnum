@@ -38710,6 +38710,69 @@ skill versions); people add theirs to the sections before it, at the end of the 
     not cleaned (the clean row); the PR's own migrations dropped (the shared-record row). Goldens: desk-stagings at
     100, 120 (ASCII), 140, 140 (dark) and 200 columns, the task card's STAGINGS block at 100 and 140, and every
     reason at 100 and 140. No migration, no new key, no new dependency.
+  - The review's fix round (2026-12-03, 14 P3 findings of the review of 0b51813e, as the orchestrator ruled them):
+    - A deploy before the merge that unknown envs keep from being asked (F1). The rule keeps "unknown may hold
+      it": NEEDS YOU is not asked on a may. The cards say why instead: staging.UnreadBeforeMerge gives one line
+      when the PR changes a migration, no env is latest, pushed or ran the head's migrations, and an env is
+      unknown, naming why when an unknown env's why tells it (the head moved, not fetched yet, a stale read).
+      The board's card (engine.StagingUnread, dimmed) and the factory's task and PR cards (under STAGINGS,
+      dimmed) draw it. The factory now reads the record's envs through engine.StagingStatusesOf, which keeps
+      the why; recordEnvs went. The full answer stays spec 5.3 rule 1, in slice 3.
+    - The keep and the sweep of `staging.last.*` have rows (F2): two ticks keep the key, a closed PR drops it, a
+      failed repository read keeps it.
+    - The last deploy's class speaks only over a read without a live detail of its own (F3): runner lost only
+      over a failed CI detail on the env (`ci_failed_not_ours`, `ci_runner_lost`), never over the PR's own
+      failure, so the word and the reason agree; unconfirmed only over `waiting_jenkins` or `not_confirmed`. A
+      re-run of CI after a lost runner reads deploying while it runs.
+    - A deploy of the head reads deploying before unknown (F4): pushed and E pressed at once, the record still
+      of the older head, the cell says deploying.
+    - Who pushed is not paired with the env's newest deployment (F5): `pushed 13:22 by you` (ByAt; PushedAt
+      without it) and, apart and with no name, `live in the deploy of 14:05` (`in the deploy of` on a live env).
+      On a shared env the newest deployment may be another PR's that still holds this one.
+    - The board's words for off, held, a retry, the first env and the default branch's CI are waits.AutoWords,
+      the factory card's own (F6); the try count is said once.
+    - New test rows name placeholder envs (staging-a, staging-b) in their own rigs, and the desk mock's replacer
+      takes the shared fixture's names from stagingCells rather than naming them (F7). The shared rigs keep
+      their names: renaming them waits until Parts B and C land (a follow-up).
+    - A drain stagingHeldWhy does not name still holds magnum's own deploys, saying "the daemon drains" (F8), and
+      the pane move is a row of the holds' table. The generic case has no live trigger today, so its mutant
+      survives as equivalent.
+    - A retry wait no longer reads as plain deploying (F9). On master an env that was not clean in a retry's wait
+      had no mark, so the screens asked for E; since A3 it is marked `retry` and counts as deploying, which can
+      be the right call for minutes, but the screens now say it: waits.RetryWords ("magnum's deploy failed once;
+      it tries again at 14:20 (try 2 of 4): <why>", the real limit: stagingAutoBackoff's 3 waits after the
+      first try, 4 tries), the board's verdict `retrying` (PRBoardRow.Retrying), the factory's wait "retrying a
+      staging deploy (it changes …) · <env>: <when and which try>". A master CI wait still reads deploying, with
+      the CI's words after it on the factory screen. engine.StagingAutoWaiting is the one rule both read: a
+      retry or the default branch's CI only while no deploy of the head runs and no plan is on its way.
+    - Cancelled and stopped for you have their own reasons (F10), WhyCancelled and WhyNeedsYou, after WhyTriedOnce.
+    - EnvReason's order has a table with one row per adjacent pair and an unread own-migrations row (F11).
+    - The record keeps when each env was last read well (`read_at`, F12), and the factory's card, the board's
+      card and `magnum staging` draw a stale read's age from it at their own clock (waits.ShownWhy); a record of
+      an older build without it keeps the tick's words. A new read time alone does not rewrite the record.
+    - A Refresh reads at most 6 comparisons for what came after an env's commit that it has not read before
+      (F13); the rest read AfterRead false, with no words, until a later Refresh. The read of which migrations
+      ran is not capped, and runs first.
+    - The daemon-down row of the live deploy records asserts DeployingEnvs is nil (F14).
+    - Mutants, each run alone, killed unless named: waits (the last class always applied; deploying after
+      unknown; the old pairing of deployed and by; cancelled as tried once; a failed deploy before magnum's
+      waits; unread own migrations read; ShownWhy off; the retry's words not said whole), staging (the cap
+      removed; the migrations read through the cap; ReadAt unset; the head-moved why dropped; the ran guard
+      dropped from UnreadBeforeMerge), engine (the keep of the lasts removed; the sweep forced; the lasts never
+      swept; the pane move dropped from stagingHeldWhy; the old retry words; ReadAt not copied; the record
+      rewritten for its read time), factory (the daemon-down read of the live records; the retry and CI words
+      dropped; a live deploy or a plan on its way ignored; the unread line dropped from deployFirst, the task
+      card or your PR's card; ReadAt not copied into the cells), tui (the retrying word dropped; the board's own
+      sentences for the new codes; the unread line not drawn on the board's card or the factory's, not cleaned,
+      not dimmed) and cli (Retrying never set, set for a master CI wait, set beside a live deploy or a plan on its
+      way; the unread line dropped; the JSON's `retrying` and `read_at` not mapped). The board's JSON gains
+      `retrying`, `staging_unread` and each staging's `read_at`. One survived the first rows and was then killed:
+      the board's read ignoring the live deploys (a row with a deploy of the head running beside the retry). The
+      stale age drawn from the tick's words on the board's card or in `magnum staging`, and ReadAt not copied to
+      the board's envs: killed.
+      Survivors, both equivalent today: "off" checked before the migration reasons (migrationReason needs Auto
+      left, so off can never compete), and the generic drain fallback removed (no unnamed drain kind exists).
+      No migration, no new configuration key (the record gains `read_at`), no new dependency.
 
 ## Learned rules
 

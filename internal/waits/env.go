@@ -56,6 +56,28 @@ const LeftForBase = "its base"
 // which the reason's own words say: its parameter is what follows them.
 const ResolverGaveUp = "conflict: the resolver"
 
+// StaleRead starts staging's why of an env whose last good read is too old
+// ("stale: the last good read is 12m0s old"; staging.StaleRead is the same
+// words, and StaleWords says the whole why as staging does): ShownWhy draws
+// its age again at paint time from the record's read time.
+const StaleRead = "stale: the last good read is"
+
+// StaleWords are staging's why of a read that is age old (StaleRead).
+func StaleWords(age time.Duration) string {
+	return StaleRead + " " + age.Round(time.Minute).String() + " old"
+}
+
+// ShownWhy is why, an unknown env's why, as a screen draws it at now: a
+// stale read's age from readAt, the time of the last good read the record
+// keeps (StaleWords); why as it is for any other why, and for a record of
+// an older build, which keeps no read time.
+func ShownWhy(why string, readAt, now time.Time) string {
+	if readAt.IsZero() || !strings.HasPrefix(why, StaleRead+" ") {
+		return why
+	}
+	return StaleWords(max(now.Sub(readAt), 0))
+}
+
 // The classes of how the PR's last deploy of its head to an env ended (the
 // review daemon's StagingLast.Class).
 const (
@@ -82,8 +104,10 @@ const (
 // there ended (LastClass, LastWhy), whether a deploy of the head runs now
 // (HeadDeploying), the migrations the PR itself changes and whether they
 // were read (PROwnMigrations, OwnRead), whether the PR is on another env
-// (OnAnother), why it cannot be told (Why), and whether the record is too
-// old or of another head to tell it (Stale).
+// (OnAnother), why it cannot be told (Why), when the read it was told
+// from was made (ReadAt: a stale read's age is drawn from it; zero in a
+// record of an older build), and whether the record is too old or of
+// another head to tell it (Stale).
 type EnvFacts struct {
 	State, Detail, Holds string
 	Behind               int
@@ -103,6 +127,7 @@ type EnvFacts struct {
 	OwnRead              bool
 	OnAnother            bool
 	Why                  string
+	ReadAt               time.Time
 	Stale                bool
 }
 
@@ -121,29 +146,30 @@ const (
 	KindUnknown     EnvKind = "unknown"
 )
 
-// KindOf is the kind of f: unknown for a stale record or an unknown state;
-// deploying while a deploy of the head runs, whatever the env still
-// holds; live for the head on the env's newest successful deployment;
-// for a pushed head, CI failed on this PR or on the env (a lost runner
-// among them), unconfirmed, or deploying while CI and Jenkins run; behind
-// for an older commit; never for none.
+// KindOf is the kind of f: deploying while a deploy of the head runs,
+// whatever the env still holds and whatever the record (a stale one, one
+// of an older head, none) says; unknown for a stale record or an unknown
+// state; live for the head on the env's newest successful deployment; for
+// a pushed head, CI failed on this PR or on the env (a lost runner among
+// them), unconfirmed, or deploying while CI and Jenkins run; behind for an
+// older commit; never for none.
 func KindOf(f EnvFacts) EnvKind {
 	switch {
-	case f.Stale || f.State == StateUnknown || f.State == "":
-		return KindUnknown
 	case f.HeadDeploying:
 		return KindDeploying
+	case unknown(f):
+		return KindUnknown
 	}
 	switch f.State {
 	case StateLatest:
 		return KindLive
 	case StatePushed:
-		switch {
+		switch last := lastClass(f); {
 		case f.Detail == DetailCIFailedOurs:
 			return KindPRCIFailed
-		case f.Detail == DetailCIFailedNotOurs, f.Detail == DetailCIRunnerLost, f.LastClass == LastRunnerLost:
+		case f.Detail == DetailCIFailedNotOurs, f.Detail == DetailCIRunnerLost, last == LastRunnerLost:
 			return KindEnvCIFailed
-		case f.Detail == DetailNotConfirmed, f.LastClass == LastUnconfirmed:
+		case f.Detail == DetailNotConfirmed, last == LastUnconfirmed:
 			return KindUnconfirmed
 		}
 		return KindDeploying
@@ -153,6 +179,37 @@ func KindOf(f EnvFacts) EnvKind {
 		return KindNever
 	}
 	return KindUnknown
+}
+
+// unknown reports whether f's record cannot tell the env: too old, of
+// another head, or a state that is unknown or not known to this build.
+func unknown(f EnvFacts) bool {
+	switch f.State {
+	case StateLatest, StatePushed, StateOutdated, StateNone:
+		return f.Stale
+	}
+	return true
+}
+
+// lastClass is how the last deploy of the head ended (f.LastClass) as far
+// as the read lets it speak: a read of the head pushed to the env says how
+// its CI and Jenkins stand now, so the class adds only what that read
+// cannot tell, a lost runner over a CI failure it does not lay on the PR
+// and an unconfirmed deploy over Jenkins's wait or no confirmation (a
+// re-run after a lost runner reads as its CI does); "" over any other
+// detail. An env that does not hold the head, and a pushed read with no
+// detail (an older build's), take the class as it is.
+func lastClass(f EnvFacts) string {
+	if f.State != StatePushed || f.Detail == "" {
+		return f.LastClass
+	}
+	switch {
+	case f.LastClass == LastRunnerLost && (f.Detail == DetailCIFailedNotOurs || f.Detail == DetailCIRunnerLost):
+		return f.LastClass
+	case f.LastClass == LastUnconfirmed && (f.Detail == DetailWaitingJenkins || f.Detail == DetailNotConfirmed):
+		return f.LastClass
+	}
+	return ""
 }
 
 // EnvWord is the cell's word for f, wide or short (at most 19 and 7
@@ -224,10 +281,14 @@ const (
 	WhyRunnerLost EnvWhy = "runner_lost"
 	// WhyUnconfirmed: pushed, and no deployment confirms it.
 	WhyUnconfirmed EnvWhy = "unconfirmed"
-	// WhyTriedOnce: a deploy of the head failed, stopped for you or was
-	// cancelled.
+	// WhyTriedOnce: a deploy of the head failed.
 	WhyTriedOnce EnvWhy = "tried_once"
-	// WhyRetry: a try of magnum's own deploy failed, and it tries again.
+	// WhyCancelled: a deploy of the head was cancelled.
+	WhyCancelled EnvWhy = "cancelled"
+	// WhyNeedsYou: a deploy of the head stopped for you.
+	WhyNeedsYou EnvWhy = "needs_you"
+	// WhyRetry: a try of magnum's own deploy failed, and it tries again
+	// (RetryWords say when, and which try).
 	WhyRetry EnvWhy = "retry"
 	// WhyNotTarget: magnum deploys a PR on no env to the first env alone,
 	// and keeps current only the envs that hold the PR.
@@ -260,7 +321,9 @@ var envWords = map[EnvWhy]string{
 	WhyRunnerLost:     "the deploy's CI runner was lost (a spot interruption)",
 	WhyUnconfirmed:    "pushed, but no deployment confirms it",
 	WhyTriedOnce:      "a deploy of the head failed",
-	WhyRetry:          "a try of magnum's own deploy failed, and it tries again",
+	WhyCancelled:      "a deploy of the head was cancelled",
+	WhyNeedsYou:       "a deploy of the head stopped for you",
+	WhyRetry:          "magnum's deploy failed, and it tries again",
 	WhyNotTarget:      "magnum deploys a PR to the first env alone, and keeps current only the envs that hold it",
 	WhyBaseNotYours:   "magnum leaves a PR whose base is not yours to you",
 	WhyLeft:           "magnum leaves it to you",
@@ -269,7 +332,67 @@ var envWords = map[EnvWhy]string{
 
 // allWhys are the reasons, in EnvReason's order.
 var allWhys = []EnvWhy{WhyRunnerLost, WhyResolverGaveUp, WhyEnvCIFailed, WhyPRCIFailed, WhyUnconfirmed, WhyNewMigration, WhyLacksMaster,
-	WhyAutoOff, WhyHeld, WhyMasterCI, WhyWaits, WhyRetry, WhyTriedOnce, WhyNotTarget, WhyBaseNotYours, WhyLeft, WhyPushedAfter, WhyNotDecided}
+	WhyAutoOff, WhyHeld, WhyMasterCI, WhyWaits, WhyRetry, WhyTriedOnce, WhyCancelled, WhyNeedsYou, WhyNotTarget, WhyBaseNotYours, WhyLeft,
+	WhyPushedAfter, WhyNotDecided}
+
+// retryStart starts RetryWords, which a retry's reason says whole.
+const retryStart = "magnum's deploy failed "
+
+// RetryWords are the review daemon's words (the env's AutoWhy) of a retry
+// of magnum's own deploy: how many tries failed in a row (fails, said
+// once), when the next starts (at, a clock), which try that is of how many
+// in all (tries), and why the last failed: "magnum's deploy failed once;
+// it tries again at 14:20 (try 2 of 4): ci.yml failed on the merge
+// (failure)". The reason says them whole, the board as the factory.
+func RetryWords(fails, tries int, at, why string) string {
+	times := strconv.Itoa(fails) + " times"
+	switch fails {
+	case 1:
+		times = "once"
+	case 2:
+		times = "twice"
+	}
+	w := retryStart + times + "; it tries again at " + at + " (try " + strconv.Itoa(fails+1) + " of " + strconv.Itoa(tries) + ")"
+	if why = strings.TrimSpace(why); why != "" {
+		w += ": " + why
+	}
+	return w
+}
+
+// RetryShort are RetryWords without why the last try failed, for a row's
+// wait ("magnum's deploy failed once; it tries again at 14:20 (try 2 of
+// 4)"); words of an older build as they are.
+func RetryShort(words string) string {
+	if !strings.HasPrefix(words, retryStart) {
+		return words
+	}
+	if i := strings.Index(words, "): "); i >= 0 {
+		return words[:i+1]
+	}
+	return words
+}
+
+// AutoWords are the words a surface says of magnum's own deploy on an env
+// (auto, the env's Auto, with its AutoWhy, why) for the dispositions this
+// set's reasons name alone: off, held, the default branch's CI, a retry and
+// the first env, in the reason's own words (the board's card and `magnum
+// staging` say them as the factory's card does); "" for any other, whose
+// words a surface keeps.
+func AutoWords(auto, why string) string {
+	switch auto {
+	case AutoOff:
+		return words(WhyAutoOff, "")
+	case AutoHeld:
+		return words(WhyHeld, why)
+	case AutoMasterCI:
+		return words(WhyMasterCI, why)
+	case AutoRetry:
+		return words(WhyRetry, why)
+	case AutoFirst:
+		return words(WhyNotTarget, firstWords(why))
+	}
+	return ""
+}
 
 // pathsShown is how many paths a reason's or a line's words name.
 const pathsShown = 3
@@ -282,8 +405,11 @@ const pathsShown = 3
 // unconfirmed, magnum left it for migrations (the PR's own, or the default
 // branch's the env lacks), automatic deploys off, held, the default
 // branch's CI, magnum waits, a retry, a deploy of the head that failed,
-// not the first target, a base not yours, left for another reason, magnum
-// deploys it (pushed after the deploy), and not decided.
+// was cancelled or stopped for you, not the first target, a base not
+// yours, left for another reason, magnum deploys it (pushed after the
+// deploy), and not decided. The class of the last deploy of the head
+// speaks only where the read of a pushed head has no detail of its own
+// (lastClass).
 func EnvReason(f EnvFacts) (EnvWhy, string) {
 	switch KindOf(f) {
 	case KindLive, KindDeploying, KindUnknown:
@@ -313,9 +439,13 @@ func envReason(f EnvFacts) (EnvWhy, string) {
 	case AutoRetry:
 		return WhyRetry, f.AutoWhy
 	}
-	switch {
-	case f.LastClass == LastFailed || f.LastClass == LastCancelled || f.LastClass == LastNeedsYou:
+	switch last := lastClass(f); {
+	case last == LastFailed:
 		return WhyTriedOnce, f.LastWhy
+	case last == LastCancelled:
+		return WhyCancelled, f.LastWhy
+	case last == LastNeedsYou:
+		return WhyNeedsYou, f.LastWhy
 	case f.Auto == AutoFirst:
 		return WhyNotTarget, firstWords(f.AutoWhy)
 	case f.Auto == AutoLeft && strings.HasPrefix(f.AutoWhy, LeftForBase):
@@ -334,10 +464,10 @@ func envReason(f EnvFacts) (EnvWhy, string) {
 // the runner lost, the resolver gave up, CI failed on the env or on this
 // PR, unconfirmed; "" for none.
 func ciReason(f EnvFacts) (EnvWhy, string) {
-	switch {
-	case f.Detail == DetailCIRunnerLost || f.LastClass == LastRunnerLost:
+	switch last := lastClass(f); {
+	case f.Detail == DetailCIRunnerLost || last == LastRunnerLost:
 		return WhyRunnerLost, ""
-	case f.LastClass == LastResolverGaveUp:
+	case last == LastResolverGaveUp:
 		return WhyResolverGaveUp, strings.TrimSpace(strings.TrimPrefix(f.LastWhy, ResolverGaveUp))
 	case f.State == StatePushed && f.Detail == DetailCIFailedNotOurs:
 		return WhyEnvCIFailed, ""
@@ -387,10 +517,16 @@ func firstWords(env string) string {
 	return "it goes to " + env + " first"
 }
 
-// words are why's fixed words with param after ": ".
+// words are why's fixed words with param after ": "; a retry's param
+// that is RetryWords says it whole (the count, the clock and the try are
+// its own, which the fixed words cannot say).
 func words(why EnvWhy, param string) string {
 	w := envWords[why]
-	if param = strings.TrimSpace(param); param != "" {
+	param = strings.TrimSpace(param)
+	if why == WhyRetry && strings.HasPrefix(param, retryStart) {
+		return param
+	}
+	if param != "" {
 		w += ": " + param
 	}
 	return w
@@ -400,9 +536,13 @@ func words(why EnvWhy, param string) string {
 // commit it holds and what the head changed since ("holds 1e882b6; the
 // head since changes a.rb and b_spec.rb": the paths are the head's, never
 // files the env holds), the migrations that ran there, who pushed it and
-// when (deployed when live), and why it is not current ("not caught up:
-// <words>" for an env behind). An unknown env says its Why. Clocks are
-// local: the time of day on now's date, else the date before it.
+// when ("pushed 13:22 by you"), the env's newest successful deployment
+// that holds it, apart and with no name ("live in the deploy of 14:05":
+// it may be another PR's, which still holds this one), and why it is not
+// current ("not caught up: <words>" for an env behind). An env whose
+// record cannot tell it says its Why alone (a stale read's age drawn at
+// now: ShownWhy). Clocks are local: the time of day on now's date, else
+// the date before it.
 func EnvLine(name string, f EnvFacts, now time.Time) string {
 	return strings.Join(append([]string{name + ": " + EnvWord(f, true)}, EnvParts(f, now)...), " · ")
 }
@@ -410,8 +550,9 @@ func EnvLine(name string, f EnvFacts, now time.Time) string {
 // EnvParts are EnvLine's parts after the env's name and word, in its
 // order, for a surface that lays them out itself (the task card wraps
 // them): what it holds and what the head changed since, the migrations
-// that ran, when and by whom, why it is not current; an unknown env's Why
-// alone. The head's changes are named by their whole paths.
+// that ran, who pushed it and when, the deployment it is live in, why it
+// is not current; the Why alone of an env whose record cannot tell it
+// (deploying or not). The head's changes are named by their whole paths.
 func EnvParts(f EnvFacts, now time.Time) []string { return envParts(f, now, false) }
 
 // EnvPartsShort are EnvParts with the head's changes since the held commit
@@ -425,8 +566,8 @@ func EnvPartsShort(f EnvFacts, now time.Time) []string { return envParts(f, now,
 func envParts(f EnvFacts, now time.Time, base bool) []string {
 	kind := KindOf(f)
 	var parts []string
-	if kind == KindUnknown {
-		if w := strings.TrimSpace(f.Why); w != "" {
+	if unknown(f) { // nothing of an older head, nor of a read too old, even while a deploy of the head runs
+		if w := strings.TrimSpace(ShownWhy(f.Why, f.ReadAt, now)); w != "" {
 			parts = append(parts, w)
 		}
 		return parts
@@ -445,8 +586,11 @@ func envParts(f EnvFacts, now time.Time, base bool) []string {
 	if f.Ran > 0 && kind == KindBehind {
 		parts = append(parts, ranWords(f.Ran))
 	}
-	if when := whenWords(f, now); when != "" {
-		parts = append(parts, when)
+	if pushed := pushedWords(f, now); pushed != "" {
+		parts = append(parts, pushed)
+	}
+	if live := liveWords(f, kind, now); live != "" {
+		parts = append(parts, live)
 	}
 	if _, w := EnvReason(f); w != "" {
 		if kind == KindBehind {
@@ -457,14 +601,16 @@ func envParts(f EnvFacts, now time.Time, base bool) []string {
 	return parts
 }
 
-// whenWords say when the commit f's env holds got there and by whom:
-// "deployed 13:22 by you" when live, "pushed 13:22 by magnum" before; ""
-// when neither time nor who is known.
-func whenWords(f EnvFacts, now time.Time) string {
+// pushedWords say who pushed the commit f's env holds and when: "pushed
+// 13:22 by you", the time the PR's deploy that pushed it ended (ByAt),
+// else the merge that brought it in (PushedAt); with no name when no kept
+// deploy of the PR pushed it ("pushed 13:20"); "" when neither time nor
+// who is known.
+func pushedWords(f EnvFacts, now time.Time) string {
 	w := ""
-	switch {
-	case f.Live && !f.DeployedAt.IsZero():
-		w = "deployed " + clock(f.DeployedAt, now)
+	switch at := f.ByAt; {
+	case f.By != "" && !at.IsZero():
+		w = "pushed " + clock(at, now)
 	case !f.PushedAt.IsZero():
 		w = "pushed " + clock(f.PushedAt, now)
 	case f.By != "":
@@ -474,6 +620,22 @@ func whenWords(f EnvFacts, now time.Time) string {
 		w += " by " + f.By
 	}
 	return w
+}
+
+// liveWords say which of the env's deployments holds the commit f's env
+// holds, when its newest successful one does (Live): "live in the deploy
+// of 14:05" for an env behind or deploying, "in the deploy of 14:05" for a
+// live one, whose word says live already. No name: the deployment may be
+// another PR's, which still holds this one. "" when not live there, or
+// its time is not known.
+func liveWords(f EnvFacts, kind EnvKind, now time.Time) string {
+	switch {
+	case !f.Live || f.DeployedAt.IsZero():
+		return ""
+	case kind == KindLive:
+		return "in the deploy of " + clock(f.DeployedAt, now)
+	}
+	return "live in the deploy of " + clock(f.DeployedAt, now)
 }
 
 // ranWords say how many of the head's migrations ran on the env at the

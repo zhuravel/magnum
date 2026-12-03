@@ -26,10 +26,16 @@ package factory
 // DeployingHead: queued or running, or the review daemon's own deploy of it
 // on its way, engine.StagingAutoDeploying; one that stopped for you is not)
 // is a wait on others while it runs (deploying): "deploying to a staging (it
-// changes ...)", no move. An env the review daemon leaves to you
+// changes ...)", no move; magnum's own deploy that waits for a retry or the
+// default branch's CI says so ("retrying a staging deploy (it changes ...)
+// · void: magnum's deploy failed once; it tries again at 14:20 (try 2 of
+// 4)"). An env the review daemon leaves to you
 // (PRState.AutoLeft) adds its words after staging's, and E stays the move,
 // even while magnum's own deploy of the head runs on another env: that
-// env's E and words show at once, as on the board. Nothing here runs git.
+// env's E and words show at once, as on the board. A PR the rule asks no
+// deploy of only because envs magnum cannot read yet may hold its head
+// keeps its merge, and its card says why there is no deploy-first line
+// (staging.UnreadBeforeMerge). Nothing here runs git.
 
 import (
 	"slices"
@@ -37,6 +43,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/staging"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The move of a PR whose staging deploy comes before its merge, long and
@@ -54,13 +61,16 @@ const (
 // (left, engine.StagingAutoLeftWords; "" for none), and E is the move, with
 // what the merge move said after it (the optional calls magnum's fixer left
 // you; its short form is E's alone). Any other wait, and a PR that needs no
-// deploy, is w.
+// deploy, is w; one that needs none only because envs magnum cannot read
+// yet may hold its head gets staging's line of it for its card (unread,
+// staging.UnreadBeforeMerge).
 func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string) prWait {
 	if !w.merge {
 		return w
 	}
 	migrations, needed := staging.DeployBeforeMerge(paths, envs)
 	if !needed {
+		w.unread = staging.UnreadBeforeMerge(paths, envs)
 		return w
 	}
 	words := staging.DeployBeforeMergeWords(migrations)
@@ -97,17 +107,43 @@ func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string
 // decides again); stopped for you, the deploy-first line comes back with E.
 // A PR that changes no migration, or whose migrations an env already ran
 // (latest, or an older commit of the PR whose migrations are the head's:
-// staging.EnvStatus.HeadMigrationsRan), keeps w.
-func deploying(w prWait, paths []string, envs []staging.EnvStatus) prWait {
+// staging.EnvStatus.HeadMigrationsRan), keeps w. While no deploy of the
+// head runs, magnum's own deploy that waits says what for (autoWait): a
+// retry after a failed try reads "retrying a staging deploy", never plain
+// deploying.
+func deploying(w prWait, st PRState, paths []string, envs []staging.EnvStatus) prWait {
 	migrations, _ := staging.DeployBeforeMerge(paths, envs)
 	if len(migrations) == 0 || slices.ContainsFunc(envs, func(e staging.EnvStatus) bool {
 		return e.State == staging.StateLatest || e.HeadMigrationsRan()
 	}) {
 		return w
 	}
-	d := waitsWait(waitMagnum, "deploying to a staging ("+staging.MigrationWords(migrations)+")", "deploying to a staging", "")
+	short, what := "deploying to a staging", ""
+	if s, words := autoWait(st); s != "" {
+		short, what = s, " · "+words
+	}
+	d := waitsWait(waitMagnum, short+" ("+staging.MigrationWords(migrations)+")"+what, short, "")
 	d.since = w.since
 	return d
+}
+
+// autoWait is what magnum's own deploy of PR st's head waits for while no
+// deploy of it runs (engine.StagingAutoWaiting over its record and
+// st.DeployingEnvs, as the board reads it): its short words and the env's,
+// in internal/waits' words: a retry after a failed try ("retrying a
+// staging deploy"; when, and which try: waits.RetryShort of the env's
+// AutoWhy, without why the try failed), else the default branch's CI
+// ("deploying to a staging", the CI's words after it). "" while a deploy
+// runs, and for neither.
+func autoWait(st PRState) (short, words string) {
+	e, ok := engine.StagingAutoWaiting(st.Stagings, st.DeployingEnvs...)
+	switch {
+	case !ok:
+		return "", ""
+	case e.Auto == engine.StagingAutoRetry:
+		return "retrying a staging deploy", e.Env + ": " + waits.RetryShort(waits.AutoWords(e.Auto, e.AutoWhy))
+	}
+	return "deploying to a staging", e.Env + ": " + waits.AutoWords(e.Auto, e.AutoWhy)
 }
 
 // deployWait is w, a wait on your merge, as the staging deploy of PR st
@@ -124,7 +160,7 @@ func deployWait(w prWait, st PRState, paths []string, envs []staging.EnvStatus) 
 	case !w.merge || st.NeverDeploys:
 		return w
 	case st.DeployingHead && st.AutoLeft == "":
-		return deploying(w, paths, envs)
+		return deploying(w, st, paths, envs)
 	}
 	return deployFirst(w, paths, envs, st.AutoLeft)
 }
@@ -158,27 +194,5 @@ func (s *screen) taskDeployFirst(v *taskView, st PRState, w prWait) prWait {
 	default:
 		return w
 	}
-	return deployWait(w, st, paths, recordEnvs(st.Stagings))
-}
-
-// recordEnvs are the review daemon's staging record of a PR, as
-// engine.StagingShown shows it, as internal/staging's statuses: a state
-// word this build does not know is unknown; an outdated one keeps the older
-// commit its env holds and how many of the head's migrations ran there
-// (Ran).
-func recordEnvs(rec []engine.StagingEnv) []staging.EnvStatus {
-	out := make([]staging.EnvStatus, len(rec))
-	for i, e := range rec {
-		st := staging.State(e.State)
-		switch st {
-		case staging.StateLatest, staging.StatePushed, staging.StateOutdated, staging.StateNone:
-		default:
-			st = staging.StateUnknown
-		}
-		out[i] = staging.EnvStatus{Env: staging.Env{Name: e.Env}, State: st, Detail: staging.Detail(e.Detail)}
-		if st == staging.StateOutdated {
-			out[i].InTip, out[i].Behind, out[i].Ran = e.InTip, e.Behind, e.Ran
-		}
-	}
-	return out
+	return deployWait(w, st, paths, engine.StagingStatusesOf(st.Stagings))
 }

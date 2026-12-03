@@ -37,7 +37,7 @@ const (
 func deskBehind(edit func(f *waits.EnvFacts)) *waits.EnvFacts {
 	f := &waits.EnvFacts{State: waits.StateOutdated, Holds: deskSHA, Behind: 1, Live: true, AfterRead: true,
 		After: []string{"app/mailers/reminder_mailer.rb", "spec/mailers/reminder_mailer_spec.rb"}, AfterN: 2,
-		DeployedAt: factoryNow.Add(-time.Hour), PushedAt: factoryNow.Add(-70 * time.Minute), By: "you"}
+		DeployedAt: factoryNow.Add(-time.Hour), PushedAt: factoryNow.Add(-70 * time.Minute), By: "you", ByAt: factoryNow.Add(-70 * time.Minute)}
 	if edit != nil {
 		edit(f)
 	}
@@ -48,11 +48,11 @@ func deskBehind(edit func(f *waits.EnvFacts)) *waits.EnvFacts {
 func deskKinds() map[string]*waits.EnvFacts {
 	pushed := func(detail, last string) *waits.EnvFacts {
 		return &waits.EnvFacts{State: waits.StatePushed, Detail: detail, Holds: deskHead, PushedAt: factoryNow.Add(-25 * time.Minute), By: "magnum",
-			LastClass: last}
+			ByAt: factoryNow.Add(-25 * time.Minute), LastClass: last}
 	}
 	return map[string]*waits.EnvFacts{
 		"live": {State: waits.StateLatest, Holds: deskHead, Live: true, DeployedAt: factoryNow.Add(-2 * time.Hour),
-			PushedAt: factoryNow.Add(-130 * time.Minute), By: "magnum"},
+			PushedAt: factoryNow.Add(-130 * time.Minute), By: "magnum", ByAt: factoryNow.Add(-130 * time.Minute)},
 		"deploying":   deskBehind(func(f *waits.EnvFacts) { f.HeadDeploying, f.Auto = true, waits.AutoDeploys }),
 		"unconfirmed": pushed(waits.DetailWaitingJenkins, waits.LastUnconfirmed),
 		"runner lost": pushed(waits.DetailCIRunnerLost, ""),
@@ -89,8 +89,10 @@ func deskReasons() []*waits.EnvFacts {
 		auto(waits.AutoHeld, "a restart drain since 13:40"),
 		auto(waits.AutoMasterCI, "the default branch's CI runs on 9f8e7d6"),
 		auto(waits.AutoWaits, "CI has not passed at a1b2c3d (2 checks run)"),
-		auto(waits.AutoRetry, "try 1 failed: ci.yml failed on the merge (failure); magnum tries again at 14:20"),
+		auto(waits.AutoRetry, waits.RetryWords(1, 4, "14:20", "ci.yml failed on the merge (failure)")),
 		last(waits.LastFailed, "ci.yml failed on the merge (failure)"),
+		last(waits.LastCancelled, ""),
+		last(waits.LastNeedsYou, "the resolver asks you about app/models/campaign.rb"),
 		{State: waits.StateNone, Auto: waits.AutoFirst, AutoWhy: "staging-a"},
 		left("its base is alice's branch six (#6), not yours"),
 		left("its merge changes .github/workflows"),
@@ -145,9 +147,15 @@ func fixtureDesk() factoryFrame {
 	return f
 }
 
-// deskEnv is s with fixtureHome's env names as the desk's placeholders.
+// deskEnv is s with the shared fixtures' env names (stagingCells', in
+// their order) as the desk's placeholders: staging-a, staging-b and
+// staging-c.
 func deskEnv(s string) string {
-	return strings.NewReplacer("bastion", "staging-c", "bart", "staging-b", "void", "staging-a").Replace(s)
+	var pairs []string
+	for i, c := range stagingCells("", "", "") {
+		pairs = append(pairs, c.Name, fmt.Sprintf("staging-%c", 'a'+i))
+	}
+	return strings.NewReplacer(pairs...).Replace(s)
 }
 
 // fixtureDeskCard is #4512's card: its two envs, one a line.

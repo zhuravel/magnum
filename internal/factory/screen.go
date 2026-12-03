@@ -609,6 +609,9 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 	cards := tui.FactoryCards{Task: s.taskCard(v, row)}
 	cards.Task.Stagings, cards.Task.JiraStatus, cards.Task.JiraPlan = row.Stagings, row.JiraStatus, jiraPlanOf(s.cfg, s.plans, t)
 	cards.Task.StagingQA = stagingQALines(s.cfg, t, qa)
+	if v.pr != nil && len(row.Stagings) > 0 { // why no deploy-first line asks yet (deployFirst)
+		cards.Task.StagingUnread = v.pr.unread
+	}
 	switch {
 	case s.onQuestions(v): // the task's own questions win the slot
 		cards.Question = s.questionCard(v)

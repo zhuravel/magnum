@@ -4,8 +4,8 @@
  WAITING FOR  you: reply to alice
 
  STAGINGS     staging-a: 1 behind · holds 1e882b6; the head since changes reminder_mailer.rb and reminder_mailer_spec.rb
-              both migrations ran here · deployed 13:09 by you · not caught up: automatic deploys are off
-              staging-b: live · holds a1b2c3d · deployed 12:09 by magnum
+              both migrations ran here · pushed 12:59 by you · live in the deploy of 13:09 · not caught up: automatic deploys are off
+              staging-b: live · holds a1b2c3d · pushed 11:59 by magnum · in the deploy of 12:09
 
  STAGES                                                                                                                    took   finished
   ✓ start   Jira PR-12320 read                                                                                               0s      08:40

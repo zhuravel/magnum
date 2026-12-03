@@ -10963,7 +10963,7 @@ func StagingAutoDeploying(shown []StagingEnv) bool
     as deploying, never as a deploy you owe. A deploy whose clean plan waits
     for the default branch's CI (StagingAutoMasterCI), and one that tries again
     after a failure that may pass (StagingAutoRetry, minutes away), are on their
-    way too.
+    way too; the screens say what those wait for (StagingAutoWaiting).
 
 func StagingAutoLeftWords(shown []StagingEnv, live ...string) string
     StagingAutoLeftWords say which of shown's envs magnum left to you at the
@@ -11029,6 +11029,22 @@ func StagingStale(lastTick, now time.Time) string
     now, its last tick being lastTick: "the daemon has not run" (zero), "stale:
     the daemon's last tick is 1h old" (more than staging.StaleAfter ago);
     "" while they do.
+
+func StagingStatusesOf(shown []StagingEnv) []staging.EnvStatus
+    StagingStatusesOf are shown, a PR's envs as StagingShown shows them,
+    as internal/staging's statuses for its rules (DeployBeforeMerge,
+    UnreadBeforeMerge): a state word this build does not know is unknown,
+    keeping its why; an outdated one keeps the older commit its env holds and
+    how many of the head's migrations ran there (Ran).
+
+func StagingUnread(files store.PRFiles, listed bool, head string, shown []StagingEnv) string
+    StagingUnread is staging's line for a PR at head whose deploy before the
+    merge StagingFirst does not ask only because envs magnum cannot read may
+    hold the head (staging.UnreadBeforeMerge over files and shown, its control
+    characters spaces): "it changes db/migrate/a.rb; magnum cannot read the
+    stagings yet (the head moved since the last read), so it cannot tell whether
+    the migration ran on one". "" otherwise, and when files is another head's or
+    not listed. The board's card and the factory's card say it.
 
 func StateOf(c store.NotesContent) notes.State
     StateOf is a version's content as a notes state.
@@ -13591,10 +13607,27 @@ type StagingEnv struct {
 	// when no kept deploy was of the head.
 	LastClass string `json:"last_class,omitempty"`
 	LastWhy   string `json:"last_why,omitempty"`
+	// ReadAt is when the read the env was told from was made
+	// (staging.EnvStatus.ReadAt: the repository's last good read): a screen
+	// draws a stale read's age from it at its own clock
+	// (waits.ShownWhy). The record is not written again for it alone
+	// (tellStagings), so it may be older on a record whose facts did not
+	// change; a read that goes stale is written with the last good read,
+	// which stays while it is stale. Zero in a record of an older build.
+	ReadAt time.Time `json:"read_at,omitzero"`
 }
     StagingEnv is a PR's state on one staging env (staging.EnvStatus, what the
     board and the CLI show of it): shas, times, a run URL and the package's own
     words, never PR text.
+
+func StagingAutoWaiting(shown []StagingEnv, live ...string) (StagingEnv, bool)
+    StagingAutoWaiting is the env of shown whose mark says what magnum's own
+    deploy of the head waits for while no deploy of it runs (none on live, the
+    envs where one is queued or running, and no env marked StagingAutoDeploys):
+    a retry after a failed try (StagingAutoRetry, its AutoWhy saying when and
+    which try) before the default branch's CI (StagingAutoMasterCI); false for
+    none. The board and the factory say it in its own words, a retry never as
+    plain deploying.
 
 func StagingShown(rec StagingRecord, ok bool, envs []staging.Env, head string, lastTick, now time.Time) []StagingEnv
     StagingShown is what a reader shows of a PR's staging status, per env of
@@ -38274,6 +38307,10 @@ const (
 )
     The fixed numbers of the rules.
 
+const HeadMoved = "the head moved since the last read"
+    HeadMoved is the why of an env whose record the review daemon read for an
+    older head than the PR's (its StagingShown), which UnreadBeforeMerge names.
+
 const KindCleanup = "cleanup"
     KindCleanup is the kind of an effect that cleans a stale resolution
     (cleanup.go).
@@ -38292,6 +38329,11 @@ const RunnerLost = "the runner was lost"
     RunnerLost is the words of a run whose every failing job lost its runner
     (a spot interruption), before the jobs' names: an effect's Why says "ci.yml
     failed on the merge: the runner was lost (<job>)".
+
+const StaleRead = "stale: the last good read is"
+    StaleRead starts the why of a status whose last good read is older than
+    StaleAfter (StaleWhy); waits.StaleRead is the same words, which a screen
+    draws the age of again at its own clock (EnvStatus.ReadAt).
 
 const WhyNotReadable = "deployments not readable (Deployments: read on the poll App)"
     WhyNotReadable is EnvStatus.Why of a pushed PR whose environment's
@@ -38372,6 +38414,23 @@ func RunnerLostRun(r *Run) bool
     RunnerLostRun reports whether the run failed on lost runners alone:
     its failing jobs were read, there is one at least, and every one lost its
     runner. One red job beside a lost runner may be the code's.
+
+func StaleWhy(age time.Duration) string
+    StaleWhy is the why of a status whose last good read is age old: "stale:
+    the last good read is 12m0s old".
+
+func UnreadBeforeMerge(paths []string, envs []EnvStatus) string
+    UnreadBeforeMerge is the line of a PR whose deploy before the merge
+    DeployBeforeMerge does not ask only because envs magnum cannot read
+    (unknown) may hold the head: the PR changes a migration, no env is latest or
+    pushed, and none ran the head's migrations. The rule stays as it is (NEEDS
+    YOU is not asked on a may), and the line says why there is no deploy-first
+    line: the migrations (MigrationWords), that the stagings cannot be read yet,
+    and why when an unknown env's why names one (the head moved since the last
+    read, the head not fetched yet, a stale read): "it changes db/migrate/a.rb;
+    magnum cannot read the stagings yet (the head moved since the last read),
+    so it cannot tell whether the migration ran on one". The board's card and
+    the factory's card say it; "" otherwise.
 
 
 TYPES
@@ -38829,6 +38888,11 @@ type EnvStatus struct {
 	AfterN          int
 	AfterMigrations []string
 	AfterRead       bool
+	// ReadAt is when the read the status was told from was made: the last
+	// good read of the repository, which a stale status's why names the
+	// age of (StaleWhy), so a screen can draw that age at its own clock.
+	// Zero without a Refresh.
+	ReadAt time.Time
 }
     EnvStatus is a PR's state on one environment.
 
@@ -42815,7 +42879,9 @@ func StagingAutoWords(s StagingInfo) string
     StagingAutoWords say what magnum's own deploy does with the head on s's env
     (StagingInfo.Auto), for the card and `magnum staging`: "magnum deploys the
     head here by itself", "magnum's own deploy waits: <why>", "magnum leaves it
-    to you: <why>"; "" for none.
+    to you: <why>", and for off, held, a retry, the first env and the default
+    branch's CI the factory card's own words (waits.AutoWords: a retry says when
+    and which try, once); "" for none.
 
 func StagingDeploySummary(d StagingDeploy, now time.Time) string
     StagingDeploySummary is d in the words of the card's STAGINGS block, without
@@ -44475,6 +44541,19 @@ type PRBoardRow struct {
 	// still asks E for an env magnum left to you; the ready view leaves
 	// the PR out.
 	Deploying bool
+	// Retrying says Deploying is only magnum's own deploy waiting to try
+	// again after a failed try (an env of Stagings reads Auto "retry", no
+	// deploy of the head runs and no plan is on its way:
+	// engine.StagingAutoWaiting): the verdict then reads "retrying", and
+	// the env's line says when and which try.
+	Retrying bool
+	// StagingUnread is staging's line of an open PR whose deploy before
+	// the merge DeployFirst does not ask only because magnum cannot read
+	// the stagings yet (engine.StagingUnread: "it changes db/migrate/a.rb;
+	// magnum cannot read the stagings yet (the head moved since the last
+	// read), so it cannot tell whether the migration ran on one"); "" for
+	// any other, and where DeployFirst is left out. The card says it dimmed.
+	StagingUnread string
 }
     PRBoardRow is one pull request on the PR board. Ref is what actions receive;
     Owner, Repo and Number label the row (Ref is parsed when they are empty).
@@ -45419,6 +45498,10 @@ type StagingInfo struct {
 	PushedAt, DeployedAt time.Time
 	RunURL               string // ci.yml's run on that merge
 	Why                  string // why it is unknown, or what could not be told
+	// ReadAt is when the env was last read well (engine.StagingEnv.ReadAt):
+	// the card draws a stale read's age from it at paint time
+	// (waits.ShownWhy); zero for a record of an older build.
+	ReadAt time.Time
 	// Auto is what magnum's own deploy does with the head here
 	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself),
 	// "waits" (it waits at this head, AutoWhy saying why, and decides
@@ -45535,6 +45618,13 @@ type TaskCard struct {
 	// the PR's lines (each server's state and how long it has stood); none:
 	// no line.
 	Stagings []StagingCell
+	// StagingUnread is staging's line of a PR whose deploy before the merge
+	// is not asked only because magnum cannot read the stagings yet
+	// (staging.UnreadBeforeMerge: "it changes db/migrate/a.rb; magnum
+	// cannot read the stagings yet (the head moved since the last read), so
+	// it cannot tell whether the migration ran on one"), drawn dim under
+	// the STAGINGS line; "": no line.
+	StagingUnread string
 	// StagingDeploys are the PR's staging deploys magnum's daemon runs or
 	// ran in the last day (its row's FactoryPR.StagingDeploys), drawn under
 	// the STAGINGS line in the board card's words; none: no lines.
@@ -45964,23 +46054,41 @@ const ResolverGaveUp = "conflict: the resolver"
     tries: app/models/x.rb"; staging.ResolverGaveUp is the same words), which
     the reason's own words say: its parameter is what follows them.
 
+const StaleRead = "stale: the last good read is"
+    StaleRead starts staging's why of an env whose last good read is too old
+    ("stale: the last good read is 12m0s old"; staging.StaleRead is the same
+    words, and StaleWords says the whole why as staging does): ShownWhy draws
+    its age again at paint time from the record's read time.
+
 
 FUNCTIONS
 
+func AutoWords(auto, why string) string
+    AutoWords are the words a surface says of magnum's own deploy on an env
+    (auto, the env's Auto, with its AutoWhy, why) for the dispositions this
+    set's reasons name alone: off, held, the default branch's CI, a retry and
+    the first env, in the reason's own words (the board's card and `magnum
+    staging` say them as the factory's card does); "" for any other, whose words
+    a surface keeps.
+
 func EnvLine(name string, f EnvFacts, now time.Time) string
-    EnvLine is the card's line of the env name for f, at now: its word,
-    the commit it holds and what the head changed since ("holds 1e882b6;
-    the head since changes a.rb and b_spec.rb": the paths are the head's,
-    never files the env holds), the migrations that ran there, who pushed it
-    and when (deployed when live), and why it is not current ("not caught up:
-    <words>" for an env behind). An unknown env says its Why. Clocks are local:
+    EnvLine is the card's line of the env name for f, at now: its word, the
+    commit it holds and what the head changed since ("holds 1e882b6; the head
+    since changes a.rb and b_spec.rb": the paths are the head's, never files the
+    env holds), the migrations that ran there, who pushed it and when ("pushed
+    13:22 by you"), the env's newest successful deployment that holds it, apart
+    and with no name ("live in the deploy of 14:05": it may be another PR's,
+    which still holds this one), and why it is not current ("not caught up:
+    <words>" for an env behind). An env whose record cannot tell it says its
+    Why alone (a stale read's age drawn at now: ShownWhy). Clocks are local:
     the time of day on now's date, else the date before it.
 
 func EnvParts(f EnvFacts, now time.Time) []string
     EnvParts are EnvLine's parts after the env's name and word, in its order,
     for a surface that lays them out itself (the task card wraps them):
     what it holds and what the head changed since, the migrations that ran,
-    when and by whom, why it is not current; an unknown env's Why alone.
+    who pushed it and when, the deployment it is live in, why it is not current;
+    the Why alone of an env whose record cannot tell it (deploying or not).
     The head's changes are named by their whole paths.
 
 func EnvPartsShort(f EnvFacts, now time.Time) []string
@@ -45994,6 +46102,28 @@ func EnvWord(f EnvFacts, wide bool) string
     EnvWord is the cell's word for f, wide or short (at most 19 and 7 columns):
     live, deploying, CI failed on this PR, CI failed on the env, unconfirmed,
     N behind, never deployed, unknown.
+
+func RetryShort(words string) string
+    RetryShort are RetryWords without why the last try failed, for a row's wait
+    ("magnum's deploy failed once; it tries again at 14:20 (try 2 of 4)");
+    words of an older build as they are.
+
+func RetryWords(fails, tries int, at, why string) string
+    RetryWords are the review daemon's words (the env's AutoWhy) of a retry of
+    magnum's own deploy: how many tries failed in a row (fails, said once), when
+    the next starts (at, a clock), which try that is of how many in all (tries),
+    and why the last failed: "magnum's deploy failed once; it tries again at
+    14:20 (try 2 of 4): ci.yml failed on the merge (failure)". The reason says
+    them whole, the board as the factory.
+
+func ShownWhy(why string, readAt, now time.Time) string
+    ShownWhy is why, an unknown env's why, as a screen draws it at now: a stale
+    read's age from readAt, the time of the last good read the record keeps
+    (StaleWords); why as it is for any other why, and for a record of an older
+    build, which keeps no read time.
+
+func StaleWords(age time.Duration) string
+    StaleWords are staging's why of a read that is age old (StaleRead).
 
 
 TYPES
@@ -46017,6 +46147,7 @@ type EnvFacts struct {
 	OwnRead              bool
 	OnAnother            bool
 	Why                  string
+	ReadAt               time.Time
 	Stale                bool
 }
     EnvFacts are what a staging cell knows of a PR on one env, from the review
@@ -46033,8 +46164,10 @@ type EnvFacts struct {
     LastWhy), whether a deploy of the head runs now (HeadDeploying),
     the migrations the PR itself changes and whether they were read
     (PROwnMigrations, OwnRead), whether the PR is on another env (OnAnother),
-    why it cannot be told (Why), and whether the record is too old or of another
-    head to tell it (Stale).
+    why it cannot be told (Why), when the read it was told from was made
+    (ReadAt: a stale read's age is drawn from it; zero in a record of an older
+    build), and whether the record is too old or of another head to tell it
+    (Stale).
 
 type EnvKind string
     EnvKind is what a cell shows of an env: the spec's words (5.5).
@@ -46052,12 +46185,13 @@ const (
     The kinds of a cell.
 
 func KindOf(f EnvFacts) EnvKind
-    KindOf is the kind of f: unknown for a stale record or an unknown state;
-    deploying while a deploy of the head runs, whatever the env still holds;
-    live for the head on the env's newest successful deployment; for a pushed
-    head, CI failed on this PR or on the env (a lost runner among them),
-    unconfirmed, or deploying while CI and Jenkins run; behind for an older
-    commit; never for none.
+    KindOf is the kind of f: deploying while a deploy of the head runs,
+    whatever the env still holds and whatever the record (a stale one, one of an
+    older head, none) says; unknown for a stale record or an unknown state; live
+    for the head on the env's newest successful deployment; for a pushed head,
+    CI failed on this PR or on the env (a lost runner among them), unconfirmed,
+    or deploying while CI and Jenkins run; behind for an older commit; never for
+    none.
 
 type EnvWhy string
     EnvWhy is why an env is not current: a closed set, each with fixed words
@@ -46094,10 +46228,14 @@ const (
 	WhyRunnerLost EnvWhy = "runner_lost"
 	// WhyUnconfirmed: pushed, and no deployment confirms it.
 	WhyUnconfirmed EnvWhy = "unconfirmed"
-	// WhyTriedOnce: a deploy of the head failed, stopped for you or was
-	// cancelled.
+	// WhyTriedOnce: a deploy of the head failed.
 	WhyTriedOnce EnvWhy = "tried_once"
-	// WhyRetry: a try of magnum's own deploy failed, and it tries again.
+	// WhyCancelled: a deploy of the head was cancelled.
+	WhyCancelled EnvWhy = "cancelled"
+	// WhyNeedsYou: a deploy of the head stopped for you.
+	WhyNeedsYou EnvWhy = "needs_you"
+	// WhyRetry: a try of magnum's own deploy failed, and it tries again
+	// (RetryWords say when, and which try).
 	WhyRetry EnvWhy = "retry"
 	// WhyNotTarget: magnum deploys a PR on no env to the first env alone,
 	// and keeps current only the envs that hold the PR.
@@ -46123,9 +46261,11 @@ func EnvReason(f EnvFacts) (EnvWhy, string)
     the resolver gave up, CI failed on the env or on this PR, unconfirmed,
     magnum left it for migrations (the PR's own, or the default branch's the env
     lacks), automatic deploys off, held, the default branch's CI, magnum waits,
-    a retry, a deploy of the head that failed, not the first target, a base not
-    yours, left for another reason, magnum deploys it (pushed after the deploy),
-    and not decided.
+    a retry, a deploy of the head that failed, was cancelled or stopped for you,
+    not the first target, a base not yours, left for another reason, magnum
+    deploys it (pushed after the deploy), and not decided. The class of the last
+    deploy of the head speaks only where the read of a pushed head has no detail
+    of its own (lastClass).
 
 ```
 

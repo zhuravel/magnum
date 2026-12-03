@@ -516,7 +516,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 				}
 			}
 			row.ProjectNote = agents.ProjectSentences(ctx, st, r.PRID, r.HeadSHA)
-			row.Stagings, row.StagingDeploys, row.DeployFirst, row.Deploying = boardStagings(ctx, st, cfg, r, deploys, stagingTick, inspNow())
+			boardStagings(ctx, st, cfg, r, deploys, stagingTick, inspNow(), &row)
 			out = append(out, row)
 		}
 		// Every star in one read (star.go), before the board filters and
@@ -686,54 +686,82 @@ func daemonLastTick(ctx context.Context, st *store.Store) time.Time {
 // (deployingEnvs), or magnum deploys the head by itself
 // (engine.StagingAutoDeploying: the review daemon marks it so in the tick
 // that finds the head settled, before its look's verdict leaves the merge
-// to you). The words are "" when none is needed, when the PR can never
-// deploy to a staging (engine.StagingNeverDeploys: a fork's, read from its
-// row only when the words would show), and while a deploy of the head is
-// on its way, unless magnum's own deploy left another env to you (an env
-// with no live deploy of the head): that env's E and words show at once,
-// beside the deploy. Nil and "" for a PR that is not open and for a
-// repository without staging envs.
+// to you), and whether that is only magnum's own deploy waiting to try
+// again (row.Retrying, engine.StagingAutoWaiting). The words are "" when
+// none is needed, when the PR can never deploy to a staging
+// (engine.StagingNeverDeploys: a fork's, read from its row only when the
+// words would show), and while a deploy of the head is on its way, unless
+// magnum's own deploy left another env to you (an env with no live deploy
+// of the head): that env's E and words show at once, beside the deploy.
+// Where they are "" only because magnum cannot read the stagings yet, the
+// card's line says so (row.StagingUnread, engine.StagingUnread). It sets
+// row's Stagings, StagingDeploys, DeployFirst, Deploying, Retrying and
+// StagingUnread; none for a PR that is not open and for a repository
+// without staging envs.
 func boardStagings(ctx context.Context, st *store.Store, cfg *config.Config, r store.BoardRow, values map[string]string,
-	lastTick, now time.Time) (out []tui.StagingInfo, ds []tui.StagingDeploy, first string, deploying bool) {
+	lastTick, now time.Time, row *tui.PRBoardRow) {
 	if r.GHState != store.GHOpen {
-		return nil, nil, "", false
+		return
 	}
 	envs := engine.StagingEnvs(cfg, r.Owner+"/"+r.Name)
 	if len(envs) == 0 {
-		return nil, nil, "", false
+		return
 	}
 	rec, ok := readStagingRecord(ctx, st, r.PRID)
 	shown := engine.StagingShown(rec, ok, envs, r.HeadSHA, lastTick, now)
-	out, ds = stagingInfosOf(shown), stagingDeploysOf(values, r.Owner+"/"+r.Name, r.Number)
+	ds := stagingDeploysOf(values, r.Owner+"/"+r.Name, r.Number)
+	row.Stagings, row.StagingDeploys = stagingInfosOf(shown), ds
 	live := deployingEnvs(ds, r.HeadSHA)
-	deploying = engine.StagingAutoDeploying(shown) || len(live) > 0
+	row.Deploying = engine.StagingAutoDeploying(shown) || len(live) > 0
+	if e, waiting := engine.StagingAutoWaiting(shown, live...); waiting && e.Auto == engine.StagingAutoRetry {
+		row.Retrying = true
+	}
 	left := engine.StagingAutoLeftWords(shown, live...) // why magnum's own deploy left an env to you
 	// on its way, and no env is left to you: E would say it already deploys
-	if deploying && left == "" {
-		return out, ds, "", deploying
+	if row.Deploying && left == "" {
+		return
 	}
-	if files, listed, err := st.PRFilesOf(ctx, r.PRID); err == nil { // a registry that cannot say says nothing of it
-		if ms := engine.StagingFirst(files, listed, r.HeadSHA, shown); ms != nil {
-			if pr, err := st.PRByID(ctx, r.PRID); err == nil && !engine.StagingNeverDeploys(pr) {
-				first = staging.DeployBeforeMergeWords(ms)
-				if left != "" {
-					first += " · " + left
-				}
-			}
+	row.DeployFirst, row.StagingUnread = boardDeployFirst(ctx, st, r, shown, left)
+}
+
+// boardDeployFirst is staging's words for open PR r's deploy before the
+// merge, over shown, its envs as engine.StagingShown shows them, with left
+// (engine.StagingAutoLeftWords) after them, and the line of one it asks no
+// deploy of only because magnum cannot read the stagings yet
+// (engine.StagingUnread); both "" for a PR that can never deploy to a
+// staging, and when the registry cannot say.
+func boardDeployFirst(ctx context.Context, st *store.Store, r store.BoardRow, shown []engine.StagingEnv, left string) (first, unread string) {
+	files, listed, err := st.PRFilesOf(ctx, r.PRID)
+	if err != nil { // a registry that cannot say says nothing of it
+		return "", ""
+	}
+	ms, unread := engine.StagingFirst(files, listed, r.HeadSHA, shown), engine.StagingUnread(files, listed, r.HeadSHA, shown)
+	if ms == nil && unread == "" {
+		return "", ""
+	}
+	if pr, err := st.PRByID(ctx, r.PRID); err != nil || engine.StagingNeverDeploys(pr) {
+		return "", ""
+	}
+	if ms != nil {
+		first = staging.DeployBeforeMergeWords(ms)
+		if left != "" {
+			first += " · " + left
 		}
 	}
-	return out, ds, first, deploying
+	return first, unread
 }
 
 // stagingInfosOf are shown, a PR's envs as engine.StagingShown shows them,
 // as the screens draw them, with what magnum's own deploy does with the
-// head on each (StagingInfo.Auto, AutoWhy), and staging's words for an
-// outdated env that ran the head's migrations (StagingInfo.Ran).
+// head on each (StagingInfo.Auto, AutoWhy), when each was last read well
+// (StagingInfo.ReadAt: a stale read's age is drawn from it), and staging's
+// words for an outdated env that ran the head's migrations
+// (StagingInfo.Ran).
 func stagingInfosOf(shown []engine.StagingEnv) []tui.StagingInfo {
 	out := make([]tui.StagingInfo, len(shown))
 	for i, s := range shown {
 		out[i] = tui.StagingInfo{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
-			PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy}
+			PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, ReadAt: s.ReadAt, Auto: s.Auto, AutoWhy: s.AutoWhy}
 		if s.State == string(staging.StateOutdated) {
 			out[i].Ran = staging.RanWords(s.InTip, s.Behind, s.Ran)
 		}

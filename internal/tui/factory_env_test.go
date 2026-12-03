@@ -28,14 +28,15 @@ func envNever() StagingCell {
 
 // The task card draws one line per env from the review daemon's facts, as
 // internal/waits words it (EnvLine): its word, what it holds and what the
-// head changed since, the migrations that ran there, who put it there and
-// when, and why it is not current. On a narrow card a part that does not fit goes under
-// the line, never cut. Before, the card said "staging-a: outdated 1m" with no
-// reason.
+// head changed since, the migrations that ran there, who pushed it and
+// when, the env's newest deployment that holds it, and why it is not
+// current, on a card wide enough for it. On a narrow card a part that does
+// not fit goes under the line, never cut. Before, the card said
+// "staging-a: outdated 1m" with no reason.
 func TestTheCardDrawsOneLinePerEnvWithItsReason(t *testing.T) {
 	c := fixtureStagingCard()
 	c.Stagings = []StagingCell{envBehind(), envNever()}
-	lines := strings.Split(plainCard(drawTask(c, 0), 200), "\n")
+	lines := strings.Split(plainCard(drawTask(c, 0), 240), "\n")
 	at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(strings.Trim(l, "│")), "STAGINGS") })
 	if at < 0 || at+1 >= len(lines) {
 		t.Fatalf("no STAGINGS lines in %q", lines)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/waits"
 )
@@ -164,5 +165,35 @@ func TestADeployOfTheHeadReadsDeployingOnItsEnv(t *testing.T) {
 		if c.Facts.HeadDeploying {
 			t.Errorf("%s: deploying, want only %s", c.Name, theStagings[0].Name)
 		}
+	}
+
+	// You pushed and pressed E at once: the record is still of the older
+	// head (each env unknown, as engine.StagingShown shows it), and the
+	// env the deploy of the new head runs on says deploying all the same.
+	moved := make([]engine.StagingEnv, len(theStagings))
+	for i, s := range theStagings {
+		moved[i] = engine.StagingEnv{Env: s.Name, State: "unknown", Why: staging.HeadMoved}
+	}
+	cells = recordCells(PRState{Files: []string{theMigration}, DeployingEnvs: []string{theStagings[0].Name}, Stagings: moved})
+	if k := waits.KindOf(*cells[0].Facts); k != waits.KindDeploying || cells[0].State != "unknown" {
+		t.Errorf("a deploy of the head over a record of an older head: %s (%s), want deploying over unknown", k, cells[0].State)
+	}
+	if k := waits.KindOf(*cells[1].Facts); k != waits.KindUnknown {
+		t.Errorf("an env no deploy runs on, of an older head's record: %s, want unknown", k)
+	}
+}
+
+// A cell keeps when its env was last read well (the record's ReadAt), so
+// the card draws a stale read's age at paint time, not the age the tick
+// wrote into its why.
+func TestACellKeepsTheTimeOfItsEnvsLastGoodRead(t *testing.T) {
+	at := screenNow.Add(-40 * time.Minute)
+	cells := recordCells(PRState{Stagings: []engine.StagingEnv{
+		{Env: theStagings[0].Name, State: "unknown", Why: waits.StaleWords(10 * time.Minute), ReadAt: at}}})
+	if f := cells[0].Facts; f == nil || !f.ReadAt.Equal(at) {
+		t.Fatalf("the cell's facts %+v, want the read time %v", f, at)
+	}
+	if got, want := waits.EnvLine(theStagings[0].Name, *cells[0].Facts, screenNow), waits.StaleWords(40*time.Minute); !strings.Contains(got, want) {
+		t.Errorf("the card's line %q, want %q", got, want)
 	}
 }

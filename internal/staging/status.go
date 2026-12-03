@@ -143,6 +143,11 @@ type source interface {
 	// between is what changed from commit from to commit to, from being an
 	// ancestor of to; nil = not read.
 	between(from, to string) *pathsEntry
+	// betweenWords is between for the words of a card alone (what changed
+	// after an outdated env's commit): a Refresh reads at most afterReads
+	// of them it did not read before, and leaves the rest unread (nil)
+	// until a later one.
+	betweenWords(from, to string) *pathsEntry
 }
 
 // pathsKey is the key of a PR's changed paths: its base and head.
@@ -162,6 +167,7 @@ func (c cached) paths(base, head string) *pathsEntry {
 func (c cached) between(from, to string) *pathsEntry {
 	return c.st.Paths[rangeKey(from, to)]
 }
+func (c cached) betweenWords(from, to string) *pathsEntry { return c.between(from, to) }
 
 // Status returns where pr stands on each of envs, in their order, from the
 // last Refresh of pr.Repo: no git, no network. Without a Refresh (or with
@@ -232,15 +238,31 @@ func (c *Client) EnvReads(repo string, envs []Env) []EnvRead {
 	return out
 }
 
+// StaleRead starts the why of a status whose last good read is older than
+// StaleAfter (StaleWhy); waits.StaleRead is the same words, which a screen
+// draws the age of again at its own clock (EnvStatus.ReadAt).
+const StaleRead = "stale: the last good read is"
+
+// StaleWhy is the why of a status whose last good read is age old: "stale:
+// the last good read is 12m0s old".
+func StaleWhy(age time.Duration) string {
+	return fmt.Sprintf("%s %s old", StaleRead, age.Round(time.Minute))
+}
+
+// HeadMoved is the why of an env whose record the review daemon read for
+// an older head than the PR's (its StagingShown), which UnreadBeforeMerge
+// names.
+const HeadMoved = "the head moved since the last read"
+
 // status is where pr stands on env, the runs and paths from src.
 func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
-	s := EnvStatus{Env: env, State: StateUnknown}
+	s := EnvStatus{Env: env, State: StateUnknown, ReadAt: st.At}
 	switch age := now.Sub(st.At); {
 	case st.Err != "":
 		s.Why = st.Err
 		return s
 	case age > StaleAfter:
-		s.Why = fmt.Sprintf("stale: the last good read is %s old", age.Round(time.Minute))
+		s.Why = StaleWhy(age)
 		return s
 	}
 	e := st.Envs[env.Branch]
@@ -285,10 +307,10 @@ func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 			}
 		}
 		s.InTipLive = dep.Readable && m.Deployed
-		after(&s, src.between(s.InTip, head))
 		if s.InTipLive { // a deploy of the merge that brought InTip in succeeded: its migrations ran
-			s.Ran = heldMigrations(base, s.InTip, head, src)
+			s.Ran = heldMigrations(base, s.InTip, head, src) // a decision: its diff is read past afterReads, and the words below reuse it
 		}
+		after(&s, src.betweenWords(s.InTip, head))
 		return s
 	}
 	if dep.Readable && m.Deployed {

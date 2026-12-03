@@ -109,14 +109,15 @@ func TestAStaleEnvReadsUnknownWithItsWhy(t *testing.T) {
 func TestTheCardLineSaysWhatTheEnvHolds(t *testing.T) {
 	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
 	f := behind()
-	f.DeployedAt, f.By, f.Ran, f.Auto = time.Date(2026, 12, 3, 13, 22, 0, 0, time.Local), "you", 2, AutoOff
-	want := "staging-a: 1 behind · holds 1e882b6; the head since changes app/x.rb and spec/x_spec.rb · both migrations ran here · deployed 13:22 by you · not caught up: automatic deploys are off"
+	f.ByAt, f.By, f.Ran, f.Auto = time.Date(2026, 12, 3, 13, 22, 0, 0, time.Local), "you", 2, AutoOff
+	f.DeployedAt = time.Date(2026, 12, 3, 14, 5, 0, 0, time.Local)
+	want := "staging-a: 1 behind · holds 1e882b6; the head since changes app/x.rb and spec/x_spec.rb · both migrations ran here · pushed 13:22 by you · live in the deploy of 14:05 · not caught up: automatic deploys are off"
 	if got := EnvLine("staging-a", f, now); got != want {
 		t.Errorf("line\n %q\nwant\n %q", got, want)
 	}
 	f.After, f.AfterN = []string{"app/a.rb", "app/b.rb", "app/c.rb"}, 7
-	f.DeployedAt = f.DeployedAt.AddDate(0, 0, -1)
-	if got := EnvLine("staging-a", f, now); !strings.Contains(got, "holds 1e882b6; the head since changes app/a.rb, app/b.rb, app/c.rb and 4 more ·") || !strings.Contains(got, "deployed Dec 2 13:22 by you") {
+	f.ByAt = f.ByAt.AddDate(0, 0, -1)
+	if got := EnvLine("staging-a", f, now); !strings.Contains(got, "holds 1e882b6; the head since changes app/a.rb, app/b.rb, app/c.rb and 4 more ·") || !strings.Contains(got, "pushed Dec 2 13:22 by you") {
 		t.Errorf("line %q: want three paths and 4 more, the day before's clock", got)
 	}
 	for _, c := range []struct {
@@ -140,8 +141,8 @@ func TestTheCardLineSaysWhatTheEnvHolds(t *testing.T) {
 	if got := EnvParts(unread, now); len(got) == 0 || got[0] != "holds 1e882b6" {
 		t.Errorf("an unread diff: parts %q, want the held commit alone", got)
 	}
-	live := EnvFacts{State: StateLatest, Holds: "a1a1a1a1a1", Live: true, DeployedAt: now.Add(-time.Hour), By: "magnum"}
-	if got := EnvLine("staging-b", live, now); got != "staging-b: live · holds a1a1a1a · deployed 14:00 by magnum" {
+	live := EnvFacts{State: StateLatest, Holds: "a1a1a1a1a1", Live: true, DeployedAt: now.Add(-time.Hour), By: "magnum", ByAt: now.Add(-70 * time.Minute)}
+	if got := EnvLine("staging-b", live, now); got != "staging-b: live · holds a1a1a1a · pushed 13:50 by magnum · in the deploy of 14:00" {
 		t.Errorf("live line %q", got)
 	}
 	if got := EnvLine("staging-b", EnvFacts{State: StateNone}, now); !strings.HasPrefix(got, "staging-b: never deployed · magnum has not decided") {
@@ -216,5 +217,265 @@ func TestTheCellWordsFitTheirWidths(t *testing.T) {
 		if w := EnvWord(f, false); len([]rune(w)) > 7 || w == "" {
 			t.Errorf("%s/%s short %q", f.State, f.Detail, w)
 		}
+	}
+}
+
+// Who pushed the commit an env holds is said with when that push's deploy
+// ended (ByAt), and the env's newest successful deployment that holds it
+// apart, with no name: the deploy of 14:05 may be another PR's, which
+// still holds yours (the review's F5: the card said "deployed 14:05 by
+// you" for alice's deploy). Without ByAt the push's time is the merge's
+// (PushedAt); a push nobody is named for says no name.
+func TestWhoPushedIsNotPairedWithTheEnvsNewestDeployment(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
+	f := behind()
+	f.By, f.ByAt, f.DeployedAt = "you", time.Date(2026, 12, 3, 13, 22, 0, 0, time.Local), time.Date(2026, 12, 3, 14, 5, 0, 0, time.Local)
+	parts := EnvParts(f, now)
+	if !slices.Contains(parts, "pushed 13:22 by you") || !slices.Contains(parts, "live in the deploy of 14:05") {
+		t.Errorf("parts %q: want who pushed at 13:22 and the deploy of 14:05 apart", parts)
+	}
+	for _, p := range parts {
+		if strings.Contains(p, "14:05") && strings.Contains(p, "you") {
+			t.Errorf("part %q pairs the env's newest deployment with who pushed the PR's commit", p)
+		}
+	}
+	f.ByAt, f.PushedAt = time.Time{}, time.Date(2026, 12, 3, 13, 20, 0, 0, time.Local)
+	if parts := EnvParts(f, now); !slices.Contains(parts, "pushed 13:20 by you") {
+		t.Errorf("no ByAt: parts %q, want the merge's time", parts)
+	}
+	f.By, f.Live = "", false
+	if parts := EnvParts(f, now); !slices.Contains(parts, "pushed 13:20") || slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "deploy of") }) {
+		t.Errorf("no one named, not live: parts %q, want the push alone", parts)
+	}
+}
+
+// The class of the last deploy of the head speaks only where the read has
+// no live detail of its own (the review's F3): a lost runner only over a
+// failed CI the read does not lay on the PR, an unconfirmed deploy only
+// over Jenkins's wait or no confirmation. A re-run after a lost runner
+// reads as its CI does (deploying), never red for the whole re-run; an env
+// that does not hold the head takes the class as it is.
+func TestALastClassSpeaksOnlyOverAReadWithoutALiveDetail(t *testing.T) {
+	pushed := func(detail, last string) EnvFacts {
+		return EnvFacts{State: StatePushed, Detail: detail, Holds: "a1b2c3d", LastClass: last}
+	}
+	behindLost := behind()
+	behindLost.LastClass = LastRunnerLost
+	for _, c := range []struct {
+		name string
+		f    EnvFacts
+		kind EnvKind
+		why  EnvWhy
+	}{
+		{"a re-run after a lost runner", pushed(DetailCIRunning, LastRunnerLost), KindDeploying, ""},
+		{"Jenkins waits after a lost runner", pushed(DetailWaitingJenkins, LastRunnerLost), KindDeploying, ""},
+		{"a lost runner over a CI failure on the env", pushed(DetailCIFailedNotOurs, LastRunnerLost), KindEnvCIFailed, WhyRunnerLost},
+		{"a lost runner under a CI failure on the PR", pushed(DetailCIFailedOurs, LastRunnerLost), KindPRCIFailed, WhyPRCIFailed},
+		{"CI runs again after an unconfirmed deploy", pushed(DetailCIRunning, LastUnconfirmed), KindDeploying, ""},
+		{"Jenkins waits after an unconfirmed deploy", pushed(DetailWaitingJenkins, LastUnconfirmed), KindUnconfirmed, WhyUnconfirmed},
+		{"no confirmation after a failed deploy", pushed(DetailNotConfirmed, LastFailed), KindUnconfirmed, WhyUnconfirmed},
+		{"a pushed read of an older build, no detail", pushed("", LastRunnerLost), KindEnvCIFailed, WhyRunnerLost},
+		{"an env behind after a lost runner", behindLost, KindBehind, WhyRunnerLost},
+	} {
+		if got := KindOf(c.f); got != c.kind {
+			t.Errorf("%s: kind %s, want %s", c.name, got, c.kind)
+		}
+		if why, _ := EnvReason(c.f); why != c.why {
+			t.Errorf("%s: reason %s, want %s", c.name, why, c.why)
+		}
+	}
+}
+
+// A deploy of the head that runs reads deploying before anything a record
+// of an older head, or no record, could say (the review's F4: you push and
+// press E at once, and the cell said unknown while the row said
+// deploying). The line says the record's why alone, nothing of the old
+// head.
+func TestADeployOfTheHeadReadsDeployingOverAnOlderHeadsRecord(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
+	f := behind()
+	f.Stale, f.Why, f.HeadDeploying, f.By, f.ByAt = true, "the head moved since the last read", true, "you", now.Add(-time.Hour)
+	if got := EnvWord(f, true); got != "deploying" {
+		t.Errorf("word %q, want deploying", got)
+	}
+	if got := EnvParts(f, now); !slices.Equal(got, []string{"the head moved since the last read"}) {
+		t.Errorf("parts %q, want the record's why alone", got)
+	}
+	if got := EnvWord(EnvFacts{State: StateUnknown, Why: "not read yet", HeadDeploying: true}, false); got != "deploy" {
+		t.Errorf("an unknown env with a deploy of the head: short word %q, want deploy", got)
+	}
+}
+
+// A deploy of the head that ended without the env says how it ended: it
+// failed, it was cancelled, or it stopped for you (the review's F10: a
+// cancelled deploy read "a deploy of the head failed").
+func TestHowTheLastDeployEndedIsSaid(t *testing.T) {
+	for _, c := range []struct {
+		last  string
+		why   EnvWhy
+		words string
+	}{
+		{LastFailed, WhyTriedOnce, "a deploy of the head failed: ci.yml failed"},
+		{LastCancelled, WhyCancelled, "a deploy of the head was cancelled: ci.yml failed"},
+		{LastNeedsYou, WhyNeedsYou, "a deploy of the head stopped for you: ci.yml failed"},
+	} {
+		f := behind()
+		f.Auto, f.LastClass, f.LastWhy = AutoLeft, c.last, "ci.yml failed"
+		if why, words := EnvReason(f); why != c.why || words != c.words {
+			t.Errorf("%s: %s %q, want %s %q", c.last, why, words, c.why, c.words)
+		}
+	}
+}
+
+// The reasons' order, one row per adjacent pair of reasons that one
+// record can hold together (spec 5.3, the review's F11): with both, the
+// first in EnvReason's order wins, and without the winner's fact the other
+// is said. Pairs whose facts share one field cannot meet, so they have no
+// row: the CI reasons among themselves (one Detail, or a LastClass the
+// read's detail overrules), off, held, the default branch's CI, waits and
+// retry (one Auto), failed, cancelled and stopped for you (one LastClass),
+// not the first target, a base not yours, left and magnum deploys it (one
+// Auto), and not decided (no Auto at all). Off before the migrations is no
+// pair either: the migrations are said only of an env magnum left to you.
+func TestTheReasonsComeInTheirOrder(t *testing.T) {
+	const mig = "db/migrate/20261202000000_add_y.rb"
+	migLeft := func(f *EnvFacts) {
+		f.Auto, f.AutoWhy, f.AutoMigrations, f.PROwnMigrations, f.OwnRead = AutoLeft, "its merge adds 1 migration: "+mig, []string{mig}, []string{mig}, true
+	}
+	auto := func(code, why string) func(f *EnvFacts) { return func(f *EnvFacts) { f.Auto, f.AutoWhy = code, why } }
+	last := func(class string) func(f *EnvFacts) {
+		return func(f *EnvFacts) { f.LastClass, f.LastWhy = class, "ci.yml failed on the merge (failure)" }
+	}
+	pushed := func(detail string) func(f *EnvFacts) {
+		return func(f *EnvFacts) { f.State, f.Detail, f.Behind = StatePushed, detail, 0 }
+	}
+	outdated := func(f *EnvFacts) { f.State, f.Detail, f.Behind = StateOutdated, "", 1 }
+	noLast := func(f *EnvFacts) { f.LastClass, f.LastWhy = "", "" }
+	for _, c := range []struct {
+		winner, loser EnvWhy
+		facts         []func(f *EnvFacts)
+		drop          func(f *EnvFacts) // takes the winner's fact away
+	}{
+		{WhyRunnerLost, WhyNewMigration, []func(*EnvFacts){migLeft, last(LastRunnerLost)}, noLast},
+		{WhyResolverGaveUp, WhyNewMigration, []func(*EnvFacts){migLeft, last(LastResolverGaveUp)}, noLast},
+		{WhyEnvCIFailed, WhyNewMigration, []func(*EnvFacts){migLeft, pushed(DetailCIFailedNotOurs)}, outdated},
+		{WhyPRCIFailed, WhyNewMigration, []func(*EnvFacts){migLeft, pushed(DetailCIFailedOurs)}, outdated},
+		{WhyUnconfirmed, WhyNewMigration, []func(*EnvFacts){migLeft, pushed(DetailNotConfirmed)}, outdated},
+		{WhyNewMigration, WhyLacksMaster, []func(*EnvFacts){migLeft, func(f *EnvFacts) {
+			f.AutoMigrations = []string{"db/migrate/20261130000000_add_x.rb", mig}
+		}}, func(f *EnvFacts) { f.PROwnMigrations = []string{"db/migrate/20261203000000_other.rb"} }},
+		{WhyAutoOff, WhyTriedOnce, []func(*EnvFacts){auto(AutoOff, ""), last(LastFailed)}, auto("", "")},
+		{WhyHeld, WhyTriedOnce, []func(*EnvFacts){auto(AutoHeld, "a restart drain"), last(LastFailed)}, auto("", "")},
+		{WhyMasterCI, WhyTriedOnce, []func(*EnvFacts){auto(AutoMasterCI, "CI runs on 9f8e7d6"), last(LastFailed)}, auto("", "")},
+		{WhyWaits, WhyTriedOnce, []func(*EnvFacts){auto(AutoWaits, "it is a draft"), last(LastFailed)}, auto("", "")},
+		{WhyRetry, WhyTriedOnce, []func(*EnvFacts){auto(AutoRetry, RetryWords(1, 4, "14:20", "exit 1")), last(LastFailed)}, auto("", "")},
+		{WhyNeedsYou, WhyNotTarget, []func(*EnvFacts){auto(AutoFirst, "staging-a"), last(LastNeedsYou)}, noLast},
+		{WhyCancelled, WhyBaseNotYours, []func(*EnvFacts){auto(AutoLeft, LeftForBase+" is alice's branch six (#6), not yours"), last(LastCancelled)}, noLast},
+		{WhyTriedOnce, WhyLeft, []func(*EnvFacts){auto(AutoLeft, "its merge changes .github/workflows"), last(LastFailed)}, noLast},
+		{WhyTriedOnce, WhyPushedAfter, []func(*EnvFacts){auto(AutoDeploys, ""), last(LastFailed)}, noLast},
+		{WhyTriedOnce, WhyNotTarget, []func(*EnvFacts){func(f *EnvFacts) { f.State, f.Holds, f.Behind, f.OnAnother = StateNone, "", 0, true }, last(LastFailed)}, noLast},
+	} {
+		f := behind()
+		for _, set := range c.facts {
+			set(&f)
+		}
+		if why, _ := EnvReason(f); why != c.winner {
+			t.Errorf("%s over %s: %s", c.winner, c.loser, why)
+		}
+		c.drop(&f)
+		if why, _ := EnvReason(f); why != c.loser {
+			t.Errorf("%s over %s, without the first: %s (the row does not hold both)", c.winner, c.loser, why)
+		}
+	}
+}
+
+// The PR's own migrations, not read, say nothing of whose a migration is:
+// one the plan's merge brings is the head's (your word is needed either
+// way), never the default branch's on the strength of a list that was not
+// read (the review's F11: a mutant that took unread files as read called a
+// migration of the PR's the default branch's).
+func TestUnreadOwnMigrationsAreTheHeads(t *testing.T) {
+	const master = "db/migrate/20261130000000_add_x.rb"
+	f := behind()
+	f.Auto, f.AutoWhy, f.AutoMigrations, f.PROwnMigrations, f.OwnRead = AutoLeft, "its merge adds 1 migration: "+master, []string{master}, nil, false
+	if why, words := EnvReason(f); why != WhyNewMigration || !strings.Contains(words, master) {
+		t.Errorf("unread: %s %q, want %s naming it", why, words, WhyNewMigration)
+	}
+	f.OwnRead = true
+	if why, _ := EnvReason(f); why != WhyLacksMaster {
+		t.Errorf("read, none of the PR's own: %s, want %s", why, WhyLacksMaster)
+	}
+}
+
+// A retry of magnum's own deploy says that magnum tries again, when, and
+// which try of how many, the count of failures once (the review's F6 and
+// F9: the board said "magnum's own deploy failed once: try 2 failed"). The
+// board's words for the codes this part added are the factory's: the same
+// table (AutoWords).
+func TestARetrySaysItsTryOnce(t *testing.T) {
+	for _, c := range []struct {
+		fails int
+		want  string
+	}{
+		{1, "magnum's deploy failed once; it tries again at 14:20 (try 2 of 4): ci.yml failed on the merge (failure)"},
+		{2, "magnum's deploy failed twice; it tries again at 14:20 (try 3 of 4): ci.yml failed on the merge (failure)"},
+		{3, "magnum's deploy failed 3 times; it tries again at 14:20 (try 4 of 4): ci.yml failed on the merge (failure)"},
+	} {
+		w := RetryWords(c.fails, 4, "14:20", "ci.yml failed on the merge (failure)")
+		if w != c.want {
+			t.Errorf("%d fails: %q, want %q", c.fails, w, c.want)
+		}
+		f := behind()
+		f.Auto, f.AutoWhy = AutoRetry, w
+		if why, words := EnvReason(f); why != WhyRetry || words != w {
+			t.Errorf("%d fails: reason %s %q, want %s %q", c.fails, why, words, WhyRetry, w)
+		}
+		if got := RetryShort(w); got != strings.TrimSuffix(c.want, ": ci.yml failed on the merge (failure)") {
+			t.Errorf("%d fails: short %q", c.fails, got)
+		}
+	}
+	old := behind()
+	old.Auto, old.AutoWhy = AutoRetry, "try 1 failed: exit 1; magnum tries again at 14:20" // an older build's words
+	if _, words := EnvReason(old); words != "magnum's deploy failed, and it tries again: try 1 failed: exit 1; magnum tries again at 14:20" {
+		t.Errorf("an older build's retry: %q", words)
+	}
+	for _, code := range []string{AutoOff, AutoHeld, AutoRetry, AutoFirst, AutoMasterCI} {
+		f := behind()
+		f.Auto, f.AutoWhy = code, "staging-a"
+		if code == AutoRetry {
+			f.AutoWhy = RetryWords(1, 4, "14:20", "exit 1")
+		}
+		if _, words := EnvReason(f); AutoWords(code, f.AutoWhy) != words || words == "" {
+			t.Errorf("%s: the board's %q, the factory's %q", code, AutoWords(code, f.AutoWhy), words)
+		}
+	}
+	for _, code := range []string{"", AutoDeploys, AutoWaits, AutoLeft, "a future code"} {
+		if got := AutoWords(code, "why"); got != "" {
+			t.Errorf("%q: %q, want none (the board keeps its own words)", code, got)
+		}
+	}
+}
+
+// A stale read's age is drawn at paint time from the read time the record
+// keeps (the review's F12), so it grows with the screen's clock between
+// the daemon's writes; a record of an older build, with no read time,
+// keeps the words the daemon wrote, and a why that is not a stale read is
+// said as it is.
+func TestAStaleReadsAgeIsDrawnAtPaintTime(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
+	f := EnvFacts{State: StateUnknown, Why: StaleWords(12 * time.Minute), ReadAt: now.Add(-12 * time.Minute)}
+	if got := EnvParts(f, now.Add(30*time.Minute)); !slices.Equal(got, []string{"stale: the last good read is 42m0s old"}) {
+		t.Errorf("parts %q, want the age at the paint's clock", got)
+	}
+	f.ReadAt = time.Time{}
+	if got := EnvParts(f, now.Add(30*time.Minute)); !slices.Equal(got, []string{"stale: the last good read is 12m0s old"}) {
+		t.Errorf("no read time: parts %q, want the stored words", got)
+	}
+	g := EnvFacts{State: StateUnknown, Why: "the head moved since the last read", ReadAt: now.Add(-time.Hour)}
+	if got := EnvParts(g, now); !slices.Equal(got, []string{"the head moved since the last read"}) {
+		t.Errorf("another why: parts %q", got)
+	}
+	if got := ShownWhy(f.Why, now.Add(-time.Hour), now); got != "stale: the last good read is 1h0m0s old" {
+		t.Errorf("ShownWhy %q", got)
 	}
 }

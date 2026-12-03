@@ -147,6 +147,17 @@ type prsJSONRow struct {
 	// itself (a staging's auto is "deploys"). The board's open tag then
 	// reads "deploying", a wait on others, and deploy_before_merge is "".
 	Deploying bool `json:"deploying"`
+	// Retrying says deploying is only magnum's own deploy waiting to try
+	// again after a failed try (a staging's auto is "retry", no deploy of the
+	// head runs and no plan is on its way): the board's open tag reads
+	// "retrying".
+	Retrying bool `json:"retrying"`
+	// StagingUnread is staging's line of an open PR whose deploy before
+	// the merge is not asked only because magnum cannot read the stagings
+	// yet ("it changes db/migrate/...; magnum cannot read the stagings yet
+	// (the head moved since the last read), so it cannot tell whether the
+	// migration ran on one"); "" otherwise.
+	StagingUnread string `json:"staging_unread"`
 }
 
 // prsJSONStagingDeploy is a staging deploy of a PR as its newest event
@@ -202,11 +213,14 @@ type prsJSONStaging struct {
 	// migrations at the older commit it holds (tui.StagingInfo.Ran), which
 	// satisfies the deploy before the merge; left out otherwise.
 	Ran string `json:"ran,omitempty"`
+	// ReadAt is when the env was last read well (a stale read's age is
+	// drawn from it); left out for a record of an older build.
+	ReadAt time.Time `json:"read_at,omitzero"`
 }
 
 func prsJSONStagingOf(s tui.StagingInfo) prsJSONStaging {
 	return prsJSONStaging{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
-		PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy, Ran: s.Ran}
+		PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy, Ran: s.Ran, ReadAt: s.ReadAt}
 }
 
 // prsJSONOpen is autofix = "open"'s verdict on your own PR: fixing, waits,
@@ -456,6 +470,8 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		StagingDeploys:    mapList(r.StagingDeploys, prsJSONStagingDeployOf),
 		DeployBeforeMerge: r.DeployFirst,
 		Deploying:         r.Deploying,
+		Retrying:          r.Retrying,
+		StagingUnread:     r.StagingUnread,
 	}
 }
 

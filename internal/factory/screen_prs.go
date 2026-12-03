@@ -77,6 +77,10 @@ type prWait struct {
 	stagings []tui.StagingCell
 	// merge and deploy: see above.
 	merge, deploy bool
+	// unread is staging's line of a wait on your merge that asks no deploy
+	// first only because magnum cannot read the stagings yet (deployFirst,
+	// staging.UnreadBeforeMerge), for the card's STAGINGS; "" for none.
+	unread string
 }
 
 // prCells are an open PR's cells on its row: its CI, magnum's findings and

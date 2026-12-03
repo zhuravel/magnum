@@ -20,6 +20,9 @@ import (
 func TestADrainOrAPauseHoldsMagnumsOwnDeploys(t *testing.T) {
 	storetest.Parallel(t)
 	for _, c := range stagingAutoHolds {
+		if c.restarts { // its first idle tick under the hold restarts the daemon
+			continue
+		}
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeStaging{status: map[int][]staging.EnvStatus{
 				2: statuses(staging.StateOutdated, staging.StateNone, staging.StateNone),
@@ -223,7 +226,7 @@ func TestAPlanThatFailsOnceIsTriedAgainAtTheSameHead(t *testing.T) {
 	if got := f.planCount(); got != 1 {
 		t.Fatalf("%d plans a minute after the failure, want the wait", got)
 	}
-	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=" + StagingAutoRetry, "bart=", "bastion="}) || !strings.Contains(h.autoWhy(2, "void"), "try 1 failed: its plan failed: fetch origin: connection reset; magnum tries again at ") {
+	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=" + StagingAutoRetry, "bart=", "bastion="}) || !strings.Contains(h.autoWhy(2, "void"), "magnum's deploy failed once; it tries again at ") || !strings.Contains(h.autoWhy(2, "void"), " (try 2 of 4): its plan failed: fetch origin: connection reset") {
 		t.Fatalf("marks while the next try waits %q (%q)", got, h.autoWhy(2, "void"))
 	}
 	h.advance(time.Minute)
