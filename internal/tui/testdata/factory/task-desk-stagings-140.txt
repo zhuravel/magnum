@@ -3,8 +3,8 @@
 
  WAITING FOR  you: reply to alice
 
- STAGINGS     staging-a: 1 behind · holds 1e882b6 (app/mailers/reminder_mailer.rb, spec/mailers/reminder_mailer_spec.rb)
-              deployed 13:09 by you · not caught up: automatic deploys are off
+ STAGINGS     staging-a: 1 behind · holds 1e882b6; the head since changes reminder_mailer.rb and reminder_mailer_spec.rb
+              both migrations ran here · deployed 13:09 by you · not caught up: automatic deploys are off
               staging-b: live · holds a1b2c3d · deployed 12:09 by magnum
 
  STAGES                                                                                                                    took   finished

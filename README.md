@@ -6344,12 +6344,14 @@ reads magnum's deploy records of the PR once a frame and believes them only whil
 The task card and your PR's card draw one env a line under STAGINGS, in the words of the review daemon's facts:
 
 ```
-STAGINGS  staging-a: 1 behind · holds 1e882b6 (app/x.rb, spec/x_spec.rb) · deployed 13:22 by you · both migrations ran here · not caught up: automatic deploys are off
+STAGINGS  staging-a: 1 behind · holds 1e882b6; the head since changes app/x.rb and spec/x_spec.rb · both migrations ran here · deployed 13:22 by you · not caught up: automatic deploys are off
           staging-b: live · holds a1b2c3d · deployed 12:09 by magnum
 ```
 
-A line says the env's word, the commit it holds and the first three paths the commits after it change, who
-deployed it and when, the migrations that ran there, and why the env is not current. The reason is one of a
+A line says the env's word, the commit it holds and what the head changed since (the first three paths, then
+`and 4 more`: the head's changes, not files the env holds), the migrations that ran there, who deployed it and
+when, and why the env is not current. A card too narrow to name the paths whole beside the env's name names them
+by base name (`reminder_mailer.rb`), except a base name two of them share. The reason is one of a
 closed set: the deploy's CI runner was lost, the resolver gave up on the merge's conflict, CI failed on the env or
 on the PR, no deployment confirms the push, the head adds a migration or the env lacks the default branch's
 migrations (each needs your word), automatic deploys are off, magnum's own deploys are held, magnum's deploy waits
@@ -6389,8 +6391,8 @@ or is `unknown` (every cell while magnum's daemon does not tick; a factory daemo
 the cells are magnum's record) keeps the merge as the move: the line says only what the record backs. So does an env
 behind whose older commit has the PR's migrations as the head has them (the same paths and contents) and was
 deployed there with success (as the board reads it: Before the merge, under staging): its migrations ran there, and
-the env's STAGINGS line on the card says so (`staging-b: 1 behind · holds 5e6f7a8 (app/a.rb) · both migrations ran
-here`); a migration added, removed or edited since, or
+the env's STAGINGS line on the card says so (`staging-b: 1 behind · holds 5e6f7a8; the head since changes app/a.rb ·
+both migrations ran here`); a migration added, removed or edited since, or
 an older commit that no successful deployment holds, keeps the line. CI, a
 reviewer or findings stay the next step before it. A PR that can never deploy to a staging (its head lives in a fork,
 or its head branch is `master`, `main` or `staging-*`: the deploy's own refusal) gets no line, so `E` is not offered

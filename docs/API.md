@@ -45969,17 +45969,26 @@ FUNCTIONS
 
 func EnvLine(name string, f EnvFacts, now time.Time) string
     EnvLine is the card's line of the env name for f, at now: its word,
-    the commit it holds and what the commits after it change, who pushed it and
-    when (deployed when live), the migrations that ran there, and why it is not
-    current ("not caught up: <words>" for an env behind). An unknown env says
-    its Why. Clocks are local: the time of day on now's date, else the date
-    before it.
+    the commit it holds and what the head changed since ("holds 1e882b6;
+    the head since changes a.rb and b_spec.rb": the paths are the head's,
+    never files the env holds), the migrations that ran there, who pushed it
+    and when (deployed when live), and why it is not current ("not caught up:
+    <words>" for an env behind). An unknown env says its Why. Clocks are local:
+    the time of day on now's date, else the date before it.
 
 func EnvParts(f EnvFacts, now time.Time) []string
     EnvParts are EnvLine's parts after the env's name and word, in its order,
-    for a surface that lays them out itself (the task card wraps them): what it
-    holds, when and by whom, the migrations that ran, why it is not current;
-    an unknown env's Why alone.
+    for a surface that lays them out itself (the task card wraps them):
+    what it holds and what the head changed since, the migrations that ran,
+    when and by whom, why it is not current; an unknown env's Why alone.
+    The head's changes are named by their whole paths.
+
+func EnvPartsShort(f EnvFacts, now time.Time) []string
+    EnvPartsShort are EnvParts with the head's changes since the held commit
+    named by base name ("reminder_mailer.rb" for app/mailers/reminder_mailer.rb;
+    a base name two of them share stays whole), for a card too narrow to
+    say them whole beside the env's name. Nothing else changes: a reason's
+    migrations keep their paths.
 
 func EnvWord(f EnvFacts, wide bool) string
     EnvWord is the cell's word for f, wide or short (at most 19 and 7 columns):

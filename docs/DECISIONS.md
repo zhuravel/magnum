@@ -38694,6 +38694,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     line says the runner was lost; the short form of N behind is `N old`; the spec's card line "deploy needed before
     the merge" (6.2) is left to a later part, since the needs-you line already says it; the help glosses the new
     words in place of `latest` and `outdated`.
+  - The operator's reword of the mock (2026-12-03). `holds 1e882b6 (a.rb, b_spec.rb)` read as if the env held
+    those files: the line says `holds 1e882b6; the head since changes a.rb and b_spec.rb` (one path alone; three as
+    `a.rb, b.rb and c.rb`; more as `a.rb, b.rb, c.rb and 4 more`), and the migrations that ran there follow as their
+    own part (`· both migrations ran here`), before who deployed it and when. The reasons' path lists take the same
+    words. Paths: whole while the part fits beside the env's name on the card's line (EnvLine always whole), else by
+    base name (waits.EnvPartsShort), a base name two of them share kept whole: at 140 columns the mock's mailer
+    paths fit beside the name again, and the full path, which tells two `campaign.rb` apart, stays where there is
+    room. Mutants: the card never naming by base name (the 140 row fails), always naming by base name (the 200 row
+    fails).
   - Rows and mutants of A5, each mutant killed alone: the head check removed from StagingShown (the older-head row
     fails); taskCells ignoring an unwatched PR (the unwatched row); HeadDeploying dropped (the deploy-of-the-head
     row); the QA overlay drawn as facts (the overlay row, added after this mutant survived the first rows); the age

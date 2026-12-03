@@ -1,6 +1,7 @@
 package waits
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,20 +100,45 @@ func TestAStaleEnvReadsUnknownWithItsWhy(t *testing.T) {
 	}
 }
 
-// The card's line says what the env holds, what came after it, who put it
-// there and when, the migrations that ran, and why it is not current.
+// The card's line says what the env holds, what the head changed since,
+// the migrations that ran there, who put it there and when, and why it is
+// not current. The paths are the head's changes after the held commit,
+// never files the env holds (the operator's reword of the mock,
+// 2026-12-03: "holds 1e882b6 (a.rb, b_spec.rb)" read as if the env held
+// them).
 func TestTheCardLineSaysWhatTheEnvHolds(t *testing.T) {
 	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
 	f := behind()
 	f.DeployedAt, f.By, f.Ran, f.Auto = time.Date(2026, 12, 3, 13, 22, 0, 0, time.Local), "you", 2, AutoOff
-	want := "staging-a: 1 behind · holds 1e882b6 (app/x.rb, spec/x_spec.rb) · deployed 13:22 by you · both migrations ran here · not caught up: automatic deploys are off"
+	want := "staging-a: 1 behind · holds 1e882b6; the head since changes app/x.rb and spec/x_spec.rb · both migrations ran here · deployed 13:22 by you · not caught up: automatic deploys are off"
 	if got := EnvLine("staging-a", f, now); got != want {
 		t.Errorf("line\n %q\nwant\n %q", got, want)
 	}
 	f.After, f.AfterN = []string{"app/a.rb", "app/b.rb", "app/c.rb"}, 7
 	f.DeployedAt = f.DeployedAt.AddDate(0, 0, -1)
-	if got := EnvLine("staging-a", f, now); !strings.Contains(got, "(app/a.rb, app/b.rb, app/c.rb, +4)") || !strings.Contains(got, "deployed Dec 2 13:22 by you") {
-		t.Errorf("line %q: want three paths and +4, the day before's clock", got)
+	if got := EnvLine("staging-a", f, now); !strings.Contains(got, "holds 1e882b6; the head since changes app/a.rb, app/b.rb, app/c.rb and 4 more ·") || !strings.Contains(got, "deployed Dec 2 13:22 by you") {
+		t.Errorf("line %q: want three paths and 4 more, the day before's clock", got)
+	}
+	for _, c := range []struct {
+		after []string
+		n     int
+		want  string
+	}{
+		{[]string{"app/a.rb"}, 1, "holds 1e882b6; the head since changes app/a.rb"},
+		{[]string{"app/a.rb", "app/b.rb", "app/c.rb"}, 3, "holds 1e882b6; the head since changes app/a.rb, app/b.rb and app/c.rb"},
+		{[]string{"app/a.rb", "app/b.rb", "app/c.rb"}, 4, "holds 1e882b6; the head since changes app/a.rb, app/b.rb, app/c.rb and 1 more"},
+		{nil, 0, "holds 1e882b6"},
+	} {
+		g := behind()
+		g.After, g.AfterN, g.AfterRead = c.after, c.n, true
+		if got := EnvParts(g, now); len(got) == 0 || got[0] != c.want {
+			t.Errorf("%d paths: parts %q, want first %q", c.n, got, c.want)
+		}
+	}
+	unread := behind()
+	unread.AfterRead = false
+	if got := EnvParts(unread, now); len(got) == 0 || got[0] != "holds 1e882b6" {
+		t.Errorf("an unread diff: parts %q, want the held commit alone", got)
 	}
 	live := EnvFacts{State: StateLatest, Holds: "a1a1a1a1a1", Live: true, DeployedAt: now.Add(-time.Hour), By: "magnum"}
 	if got := EnvLine("staging-b", live, now); got != "staging-b: live · holds a1a1a1a · deployed 14:00 by magnum" {
@@ -120,6 +146,31 @@ func TestTheCardLineSaysWhatTheEnvHolds(t *testing.T) {
 	}
 	if got := EnvLine("staging-b", EnvFacts{State: StateNone}, now); !strings.HasPrefix(got, "staging-b: never deployed · magnum has not decided") {
 		t.Errorf("none line %q", got)
+	}
+}
+
+// A card too narrow for the head's changes by their whole paths names them
+// by base name (EnvPartsShort), but a base name two of them share stays
+// whole, and nothing else in the line changes: the migrations a reason
+// names keep their paths.
+func TestANarrowCardNamesTheHeadsChangesByBaseName(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local)
+	f := behind()
+	f.After, f.AfterN = []string{"app/mailers/reminder_mailer.rb", "spec/mailers/reminder_mailer_spec.rb"}, 2
+	f.Auto, f.AutoWhy, f.AutoMigrations = AutoLeft, "", []string{"db/migrate/20261130000000_add_x.rb"}
+	short, full := EnvPartsShort(f, now), EnvParts(f, now)
+	if short[0] != "holds 1e882b6; the head since changes reminder_mailer.rb and reminder_mailer_spec.rb" {
+		t.Errorf("short parts %q", short)
+	}
+	if full[0] != "holds 1e882b6; the head since changes app/mailers/reminder_mailer.rb and spec/mailers/reminder_mailer_spec.rb" {
+		t.Errorf("full parts %q", full)
+	}
+	if !slices.Equal(short[1:], full[1:]) || !strings.Contains(short[len(short)-1], "db/migrate/20261130000000_add_x.rb") {
+		t.Errorf("the rest differs or lost the migration's path:\n %q\n %q", short, full)
+	}
+	f.After, f.AfterN = []string{"app/models/campaign.rb", "app/serializers/campaign.rb", "app/x.rb"}, 5
+	if got := EnvPartsShort(f, now)[0]; got != "holds 1e882b6; the head since changes app/models/campaign.rb, app/serializers/campaign.rb, x.rb and 2 more" {
+		t.Errorf("a shared base name: %q", got)
 	}
 }
 

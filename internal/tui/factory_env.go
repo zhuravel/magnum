@@ -5,8 +5,8 @@ package tui
 // waits.EnvWord (live, deploying, CI failed on this PR or on the env,
 // pushed and unconfirmed, N behind, never deployed, unknown), a wide row
 // adds its age from the frame's clock, and the task card draws one line
-// per env (waits.EnvParts: what it holds, when and by whom, the
-// migrations that ran, why it is not current). A staging QA overlay (a qa
+// per env (waits.EnvParts: what it holds and what the head changed since,
+// the migrations that ran, when and by whom, why it is not current). A staging QA overlay (a qa
 // state) is drawn over the facts as before.
 
 import (
@@ -95,7 +95,7 @@ func envSince(f waits.EnvFacts, k waits.EnvKind) time.Time {
 
 // envRows are the card's STAGINGS lines of cells from column x, one env
 // a line: its name and word in the cell's style, then its parts
-// (waits.EnvParts) on the line while they fit and wrapped under it after;
+// (envParts) on the line while they fit and wrapped under it after;
 // a cell without facts (a staging QA overlay) is its row's cell.
 func (p *cardPainter) envRows(x int, cells []StagingCell) []string {
 	var out []string
@@ -111,7 +111,7 @@ func (p *cardPainter) envRows(x int, cells []StagingCell) []string {
 		}
 		head := cell{{c.Name + ": ", noStyle}, {p.envWord(*f, true), p.envStyle(waits.KindOf(*f))}}
 		var more []seg
-		for _, part := range waits.EnvParts(*f, p.now) {
+		for _, part := range p.envParts(head, x, *f) {
 			more = append(more, seg{part, noStyle})
 		}
 		cl, under := p.besides(x, head, more...)
@@ -119,6 +119,20 @@ func (p *cardPainter) envRows(x int, cells []StagingCell) []string {
 		out = append(out, under...)
 	}
 	return out
+}
+
+// envParts are f's parts on the card beside head, the env's name and word,
+// from column x: the head's changes by their whole paths (waits.EnvParts)
+// when the first part fits beside head on the line, as besides lays it,
+// else by base name (waits.EnvPartsShort), so a narrow card spends fewer
+// columns on them (at 140 they fit beside the name again; a part still too
+// long wraps at its spaces, never inside a path).
+func (p *cardPainter) envParts(head cell, x int, f waits.EnvFacts) []string {
+	parts := waits.EnvParts(f, p.now)
+	if len(parts) == 0 || append(slices.Clone(head), p.sepSeg(), seg{parts[0], noStyle}).width() <= p.width-1-x {
+		return parts
+	}
+	return waits.EnvPartsShort(f, p.now)
 }
 
 // cleanStagingCells is a copy of cells with their text cleaned, their

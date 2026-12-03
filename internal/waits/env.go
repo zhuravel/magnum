@@ -2,6 +2,7 @@ package waits
 
 import (
 	"cmp"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -396,20 +397,32 @@ func words(why EnvWhy, param string) string {
 }
 
 // EnvLine is the card's line of the env name for f, at now: its word, the
-// commit it holds and what the commits after it change, who pushed it and
-// when (deployed when live), the migrations that ran there, and why it is
-// not current ("not caught up: <words>" for an env behind). An unknown env
-// says its Why. Clocks are local: the time of day on now's date, else the
-// date before it.
+// commit it holds and what the head changed since ("holds 1e882b6; the
+// head since changes a.rb and b_spec.rb": the paths are the head's, never
+// files the env holds), the migrations that ran there, who pushed it and
+// when (deployed when live), and why it is not current ("not caught up:
+// <words>" for an env behind). An unknown env says its Why. Clocks are
+// local: the time of day on now's date, else the date before it.
 func EnvLine(name string, f EnvFacts, now time.Time) string {
 	return strings.Join(append([]string{name + ": " + EnvWord(f, true)}, EnvParts(f, now)...), " · ")
 }
 
 // EnvParts are EnvLine's parts after the env's name and word, in its
 // order, for a surface that lays them out itself (the task card wraps
-// them): what it holds, when and by whom, the migrations that ran, why it
-// is not current; an unknown env's Why alone.
-func EnvParts(f EnvFacts, now time.Time) []string {
+// them): what it holds and what the head changed since, the migrations
+// that ran, when and by whom, why it is not current; an unknown env's Why
+// alone. The head's changes are named by their whole paths.
+func EnvParts(f EnvFacts, now time.Time) []string { return envParts(f, now, false) }
+
+// EnvPartsShort are EnvParts with the head's changes since the held commit
+// named by base name ("reminder_mailer.rb" for
+// app/mailers/reminder_mailer.rb; a base name two of them share stays
+// whole), for a card too narrow to say them whole beside the env's name.
+// Nothing else changes: a reason's migrations keep their paths.
+func EnvPartsShort(f EnvFacts, now time.Time) []string { return envParts(f, now, true) }
+
+// envParts are EnvParts, the head's changes by base name when base.
+func envParts(f EnvFacts, now time.Time, base bool) []string {
 	kind := KindOf(f)
 	var parts []string
 	if kind == KindUnknown {
@@ -421,15 +434,19 @@ func EnvParts(f EnvFacts, now time.Time) []string {
 	if f.Holds != "" {
 		holds := "holds " + short(f.Holds)
 		if kind == KindBehind && f.AfterRead && f.AfterN > 0 {
-			holds += " (" + listPaths(f.After, f.AfterN) + ")"
+			after := f.After
+			if base {
+				after = baseNames(after)
+			}
+			holds += "; the head since changes " + listPaths(after, f.AfterN)
 		}
 		parts = append(parts, holds)
 	}
-	if when := whenWords(f, now); when != "" {
-		parts = append(parts, when)
-	}
 	if f.Ran > 0 && kind == KindBehind {
 		parts = append(parts, ranWords(f.Ran))
+	}
+	if when := whenWords(f, now); when != "" {
+		parts = append(parts, when)
 	}
 	if _, w := EnvReason(f); w != "" {
 		if kind == KindBehind {
@@ -471,18 +488,43 @@ func ranWords(ran int) string {
 	return "all " + strconv.Itoa(ran) + " migrations ran here"
 }
 
-// listPaths names the first pathsShown of paths and, when there are more
-// (n of them in all, or len(paths) when n is smaller), how many: "a.rb,
-// b.rb, c.rb, +4".
+// listPaths names the first pathsShown of paths, whole (the card wraps a
+// long part under its line and never cuts it, and two paths can share a
+// base name), in words, and when there are more (n of them in all, or
+// len(paths) when n is smaller) how many: "a.rb", "a.rb and b.rb", "a.rb,
+// b.rb and c.rb", "a.rb, b.rb, c.rb and 4 more"; "5 files" when none is
+// named.
 func listPaths(paths []string, n int) string {
 	n = max(n, len(paths))
 	shown := paths[:min(pathsShown, len(paths))]
-	out := strings.Join(shown, ", ")
-	if rest := n - len(shown); rest > 0 {
-		if out != "" {
-			out += ", "
+	rest := n - len(shown)
+	switch {
+	case len(shown) == 0 && n == 1:
+		return "1 file"
+	case len(shown) == 0:
+		return strconv.Itoa(n) + " files"
+	case rest > 0:
+		return strings.Join(shown, ", ") + " and " + strconv.Itoa(rest) + " more"
+	case len(shown) == 1:
+		return shown[0]
+	}
+	return strings.Join(shown[:len(shown)-1], ", ") + " and " + shown[len(shown)-1]
+}
+
+// baseNames are paths by their base names, but for a base name two of the
+// first pathsShown share (both stay whole): only those are said.
+func baseNames(paths []string) []string {
+	paths = paths[:min(pathsShown, len(paths))]
+	count := map[string]int{}
+	for _, p := range paths {
+		count[path.Base(p)]++
+	}
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p
+		if b := path.Base(p); count[b] == 1 {
+			out[i] = b
 		}
-		out += "+" + strconv.Itoa(rest)
 	}
 	return out
 }

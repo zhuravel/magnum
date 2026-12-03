@@ -156,6 +156,11 @@ func fixtureDeskCard() TaskCard {
 	c.Key, c.Title, c.PR = "#4512", "Deploy list on campaigns", "#4512"
 	c.WaitingFor = "you: reply to alice"
 	c.Stagings = fixtureDesk().Rows[0].Stagings
+	if f := c.Stagings[0].Facts; f != nil { // the head's two migrations ran at the held commit: its words follow what the head changed
+		ran := *f
+		ran.Ran = 2
+		c.Stagings[0].Facts = &ran
+	}
 	return c
 }
 

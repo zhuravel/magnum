@@ -27,9 +27,9 @@ func envNever() StagingCell {
 }
 
 // The task card draws one line per env from the review daemon's facts, as
-// internal/waits words it (EnvLine): its word, what it holds and what came
-// after, who put it there and when, the migrations that ran there and why
-// it is not current. On a narrow card a part that does not fit goes under
+// internal/waits words it (EnvLine): its word, what it holds and what the
+// head changed since, the migrations that ran there, who put it there and
+// when, and why it is not current. On a narrow card a part that does not fit goes under
 // the line, never cut. Before, the card said "staging-a: outdated 1m" with no
 // reason.
 func TestTheCardDrawsOneLinePerEnvWithItsReason(t *testing.T) {
@@ -56,7 +56,11 @@ func TestTheCardDrawsOneLinePerEnvWithItsReason(t *testing.T) {
 
 	narrow := plainCard(drawTask(c, 0), 100)
 	flat := strings.Join(strings.Fields(strings.ReplaceAll(narrow, "│", " ")), " ")
-	for _, part := range waits.EnvParts(*envBehind().Facts, cardTaskNow) {
+	parts := waits.EnvParts(*envBehind().Facts, cardTaskNow)
+	if !strings.Contains(flat, parts[0]) { // too narrow for the whole paths: their base names
+		parts = waits.EnvPartsShort(*envBehind().Facts, cardTaskNow)
+	}
+	for _, part := range parts {
 		if !strings.Contains(flat, part) {
 			t.Errorf("the narrow card cut %q:\n%s", part, narrow)
 		}
@@ -65,6 +69,33 @@ func TestTheCardDrawsOneLinePerEnvWithItsReason(t *testing.T) {
 		if w := ansi.StringWidth(l); w > 100 {
 			t.Errorf("line %d is %d cells wide: %q", i, w, l)
 		}
+	}
+}
+
+// The head's changes since the held commit are named by their whole paths
+// when the env's line holds them beside its name, and by base name on a
+// card too narrow for that, so the line says it on the env's first line
+// rather than wrapping it under: the operator's call on the mock,
+// 2026-12-03.
+func TestTheHeadsChangesAreNamedByBaseNameOnANarrowCard(t *testing.T) {
+	c := fixtureStagingCard()
+	env := envBehind()
+	env.Facts.After = []string{"app/mailers/reminder_mailer.rb", "spec/mailers/reminder_mailer_spec.rb"}
+	c.Stagings = []StagingCell{env}
+	line := func(width int) string {
+		lines := strings.Split(plainCard(drawTask(c, 0), width), "\n")
+		at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(strings.Trim(l, "│")), "STAGINGS") })
+		if at < 0 {
+			t.Fatalf("no STAGINGS line at %d: %q", width, lines)
+		}
+		return lines[at]
+	}
+	const whole = "staging-a: 1 behind · holds 1e882b6; the head since changes app/mailers/reminder_mailer.rb and spec/mailers/reminder_mailer_spec.rb"
+	if got := line(200); !strings.Contains(got, whole) {
+		t.Errorf("at 200 %q, want the whole paths beside the name", got)
+	}
+	if got := line(140); !strings.Contains(got, "staging-a: 1 behind · holds 1e882b6; the head since changes reminder_mailer.rb and reminder_mailer_spec.rb") {
+		t.Errorf("at 140 %q, want the base names beside the name", got)
 	}
 }
 
