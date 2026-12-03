@@ -998,6 +998,14 @@ type Engine struct {
 	// the newest).
 	stagingStepLogged string
 	stagingEventMu    sync.Mutex
+	// The merge facts (merge_facts.go): the repositories whose reads run
+	// now and the cause of each one's failed rules read last logged, by
+	// lower-case name, under mergeMu; mergeWG waits for the reads in
+	// flight, which run on the tick's context.
+	mergeMu     sync.Mutex
+	mergeBusy   map[string]bool
+	mergeLogged map[string]string
+	mergeWG     sync.WaitGroup
 	// stagingTendLogged is the cause of the failed Tend of the staging
 	// resolutions last logged, and stagingMerges the merge commits of the
 	// merged PRs a record names, by stagingMergeKey (staging_cleanup.go),
@@ -1068,6 +1076,8 @@ func New(d Deps) *Engine {
 		stagingAutoBusy:   map[string]stagingAutoJob{},
 		stagingAutoNext:   map[string]stagingMasterWait{},
 		stagingAutoLogged: map[string]string{},
+		mergeBusy:         map[string]bool{},
+		mergeLogged:       map[string]string{},
 	}
 	if e.agentHooks == nil {
 		e.agentHooks = &hookRouter{}
@@ -1434,6 +1444,7 @@ func (e *Engine) shutdown() {
 		e.editWG.Wait()
 		e.gateWG.Wait()
 		e.memWG.Wait()
+		e.mergeWG.Wait()       // merge_facts.go
 		e.waitScratchSweep()   // scratch.go
 		e.waitShellPATHRetry() // shell_path.go
 		close(done)
@@ -1441,7 +1452,7 @@ func (e *Engine) shutdown() {
 	select {
 	case <-done:
 	case <-time.After(shutdownWait):
-		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate, the memory sample, the scratch sweep or the retry of the login shell's PATH did not stop within 30s")
+		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate, the memory sample, the merge facts' reads, the scratch sweep or the retry of the login shell's PATH did not stop within 30s")
 	}
 	e.noteRetroRunning(context.Background()) // a retro that stopped no longer holds the CLI
 	e.dropHeavy()                            // Run's worker stopped before the shutdown: what it left queued

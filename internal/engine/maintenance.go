@@ -208,8 +208,9 @@ func (e *Engine) reconcile(ctx context.Context) error {
 // audit events and handled requests older than them are deleted, once per
 // reconcile; so are the retro's and the skill editor's run directories and
 // the notes curations' scratch directories past their 30 days (pruneRetro,
-// pruneEdits, pruneCurations), and the slots' saves past their 14 days
-// (pruneSaves).
+// pruneEdits, pruneCurations), the slots' saves past their 14 days
+// (pruneSaves), and the merge-past records of the PRs no longer open
+// (sweepMergePasts).
 // Nothing else is pruned: the notes' versions and proposals, the findings,
 // the misses and the judges' results stay in the registry. A dry run keeps
 // everything.
@@ -220,8 +221,9 @@ func (e *Engine) prune(ctx context.Context) error {
 	e.pruneRetro()
 	e.pruneEdits()
 	e.pruneCurations()
-	e.pruneCritiques() // notes_critic.go
-	e.pruneSaves()     // slot_saves.go
+	e.pruneCritiques()     // notes_critic.go
+	e.pruneSaves()         // slot_saves.go
+	e.sweepMergePasts(ctx) // merge_facts.go: the records of PRs no longer open
 	keepEvents, keepRequests := e.cfg.Daemon.KeepEvents.Duration, e.cfg.Daemon.KeepRequests.Duration
 	if keepEvents <= 0 && keepRequests <= 0 {
 		return nil
