@@ -1,0 +1,448 @@
+// Package terminaltest holds a hermetic terminal.Backend (Fake) and the
+// contract suite (Conformance) that the fake, the herdr adapter and every
+// later adapter pass.
+package terminaltest
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/zhuravel/magnum/internal/terminal"
+)
+
+// ScreenRows is the height of a fake pane's screen: a Visible read shows its
+// last ScreenRows lines.
+const ScreenRows = 24
+
+// historyLines is how many lines a fake pane keeps; a Recent read that asks
+// past what was dropped is Truncated.
+const historyLines = 1000
+
+// Call is one call made to a Fake: its method, the pane or group it names
+// ("" for List and Open), and its other arguments as text.
+type Call struct {
+	Method string
+	Target string
+	Args   []string
+}
+
+// Fake is an in-memory terminal.Backend. Its ids are g<n> for groups and
+// p<n> for panes. It is safe for concurrent use.
+type Fake struct {
+	ep terminal.Endpoint
+	tr terminal.Traits
+
+	mu      sync.Mutex
+	stopped bool
+	groups  []*fakeGroup
+	panes   []*fakePane
+	ngroup  int
+	npane   int
+	pid     int
+	calls   []Call
+	fails   map[string]error
+}
+
+type fakeGroup struct{ id, label string }
+
+type fakePane struct {
+	id, group, label, cwd string
+	program               string
+	status                terminal.Status
+	kind                  string
+	lines                 []string
+	dropped               int
+	rev                   uint64
+	shell                 int
+	fg                    []terminal.Proc
+	typed                 []string
+}
+
+var _ terminal.Backend = (*Fake)(nil)
+
+// NewFake is a Fake of endpoint ep with traits tr, its server running and
+// no pane open.
+func NewFake(ep terminal.Endpoint, tr terminal.Traits) *Fake {
+	return &Fake{ep: ep, tr: tr, pid: 1000, fails: map[string]error{}}
+}
+
+// Harness is the fake as Conformance drives it.
+func (f *Fake) Harness() Harness {
+	return Harness{
+		Backend: f, Rows: ScreenRows,
+		Print: f.Print, SetForeground: f.SetForeground, Typed: f.Typed, Stop: f.Stop, Restart: f.Restart,
+		Block: func(pane string) { f.SetStatus(pane, "claude", terminal.StatusBlocked) },
+	}
+}
+
+// Endpoint is the endpoint NewFake was given.
+func (f *Fake) Endpoint() terminal.Endpoint { return f.ep }
+
+// Traits are the traits NewFake was given: they decide what Restart keeps.
+func (f *Fake) Traits() terminal.Traits { return f.tr }
+
+// call records a call and answers whether it may go on: not while the
+// server is stopped (ErrNoServer), nor while its method is told to fail
+// (Fail), nor once ctx is done. f.mu is held.
+func (f *Fake) call(ctx context.Context, method, target string, args ...string) error {
+	f.calls = append(f.calls, Call{Method: method, Target: target, Args: args})
+	switch {
+	case f.stopped:
+		return fmt.Errorf("terminaltest %s: %w: %w", method, terminal.ErrUnavailable, terminal.ErrNoServer)
+	case f.fails[method] != nil:
+		return f.fails[method]
+	}
+	return ctx.Err()
+}
+
+// pane is the live pane id, or ErrGone. f.mu is held.
+func (f *Fake) pane(method, id string) (*fakePane, error) {
+	for _, p := range f.panes {
+		if p.id == id {
+			return p, nil
+		}
+	}
+	return nil, fmt.Errorf("terminaltest %s: %w: no pane %s", method, terminal.ErrGone, id)
+}
+
+// mustPane is the live pane id for a test's own helper, which a pane the
+// fake does not have panics: the test named the wrong one.
+func (f *Fake) mustPane(helper, id string) *fakePane {
+	p, err := f.pane(helper, id)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
+
+func (f *Fake) newPane(group, cwd string) *fakePane {
+	f.npane++
+	f.pid++
+	p := &fakePane{id: "p" + strconv.Itoa(f.npane), group: group, cwd: cwd, shell: f.pid}
+	f.panes = append(f.panes, p)
+	return p
+}
+
+func (p *fakePane) view() terminal.Pane {
+	return terminal.Pane{ID: p.id, Group: p.group, Label: p.label, Cwd: p.cwd, ForegroundCwd: p.cwd, Program: p.program,
+		Status: p.status, Kind: p.kind}
+}
+
+// List is every group and every pane, in the order they were made.
+func (f *Fake) List(ctx context.Context) (terminal.View, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "List", ""); err != nil {
+		return terminal.View{}, err
+	}
+	var v terminal.View
+	for _, g := range f.groups {
+		v.Groups = append(v.Groups, terminal.Group{ID: g.id, Label: g.label})
+	}
+	for _, p := range f.panes {
+		v.Panes = append(v.Panes, p.view())
+	}
+	return v, nil
+}
+
+// Get is one pane.
+func (f *Fake) Get(ctx context.Context, pane string) (terminal.Pane, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Get", pane); err != nil {
+		return terminal.Pane{}, err
+	}
+	p, err := f.pane("Get", pane)
+	if err != nil {
+		return terminal.Pane{}, err
+	}
+	return p.view(), nil
+}
+
+// Open makes a group and its root shell.
+func (f *Fake) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Open", "", g.Label, g.Cwd); err != nil {
+		return terminal.Group{}, terminal.Pane{}, err
+	}
+	f.ngroup++
+	grp := &fakeGroup{id: "g" + strconv.Itoa(f.ngroup), label: g.Label}
+	f.groups = append(f.groups, grp)
+	root := f.newPane(grp.id, g.Cwd)
+	return terminal.Group{ID: grp.id, Label: grp.label}, root.view(), nil
+}
+
+// Split adds a shell to the anchor's group.
+func (f *Fake) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Split", anchor, string(s.Place), s.Cwd); err != nil {
+		return terminal.Pane{}, err
+	}
+	if s.Place != "" && s.Place != terminal.Right && s.Place != terminal.Below {
+		return terminal.Pane{}, fmt.Errorf("terminaltest Split: unknown place %q", s.Place)
+	}
+	a, err := f.pane("Split", anchor)
+	if err != nil {
+		return terminal.Pane{}, err
+	}
+	return f.newPane(a.group, s.Cwd).view(), nil
+}
+
+// Label sets a pane's label.
+func (f *Fake) Label(ctx context.Context, pane, label string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Label", pane, label); err != nil {
+		return err
+	}
+	p, err := f.pane("Label", pane)
+	if err != nil {
+		return err
+	}
+	p.label = label
+	return nil
+}
+
+// ClosePane closes one pane; a group whose last pane closes closes with it,
+// as herdr's workspace does.
+func (f *Fake) ClosePane(ctx context.Context, pane string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "ClosePane", pane); err != nil {
+		return err
+	}
+	p, err := f.pane("ClosePane", pane)
+	if err != nil {
+		return err
+	}
+	f.panes = slices.DeleteFunc(f.panes, func(q *fakePane) bool { return q == p })
+	if !slices.ContainsFunc(f.panes, func(q *fakePane) bool { return q.group == p.group }) {
+		f.groups = slices.DeleteFunc(f.groups, func(g *fakeGroup) bool { return g.id == p.group })
+	}
+	return nil
+}
+
+// CloseGroup closes a group and its panes.
+func (f *Fake) CloseGroup(ctx context.Context, group string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "CloseGroup", group); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(f.groups, func(g *fakeGroup) bool { return g.id == group }) {
+		return fmt.Errorf("terminaltest CloseGroup: %w: no group %s", terminal.ErrGone, group)
+	}
+	f.groups = slices.DeleteFunc(f.groups, func(g *fakeGroup) bool { return g.id == group })
+	f.panes = slices.DeleteFunc(f.panes, func(p *fakePane) bool { return p.group == group })
+	return nil
+}
+
+// Run types line and Enter: Typed shows "run:<line>".
+func (f *Fake) Run(ctx context.Context, pane, line string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Run", pane, line); err != nil {
+		return err
+	}
+	p, err := f.pane("Run", pane)
+	if err != nil {
+		return err
+	}
+	p.typed = append(p.typed, "run:"+line)
+	return nil
+}
+
+// Keys presses keys: Typed shows "key:<key>" for each. A key outside the
+// vocabulary refuses them all.
+func (f *Fake) Keys(ctx context.Context, pane string, keys ...terminal.Key) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	args := make([]string, len(keys))
+	for i, k := range keys {
+		args[i] = string(k)
+	}
+	if err := f.call(ctx, "Keys", pane, args...); err != nil {
+		return err
+	}
+	if err := terminal.CheckKeys(keys...); err != nil {
+		return err
+	}
+	p, err := f.pane("Keys", pane)
+	if err != nil {
+		return err
+	}
+	for _, k := range args {
+		p.typed = append(p.typed, "key:"+k)
+	}
+	return nil
+}
+
+// Read returns what Print printed: a Visible read the last ScreenRows lines
+// (Lines aside), any other the last Lines lines kept (0: all of them).
+func (f *Fake) Read(ctx context.Context, pane string, r terminal.ReadSpec) (terminal.Screen, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	format := "text"
+	if r.ANSI {
+		format = "ansi"
+	}
+	if err := f.call(ctx, "Read", pane, string(r.Source), strconv.Itoa(r.Lines), format); err != nil {
+		return terminal.Screen{}, err
+	}
+	p, err := f.pane("Read", pane)
+	if err != nil {
+		return terminal.Screen{}, err
+	}
+	n, truncated := len(p.lines), false
+	switch r.Source {
+	case terminal.Visible:
+		n = min(n, ScreenRows)
+	case "", terminal.Recent, terminal.RecentUnwrapped:
+		if r.Lines > 0 && r.Lines <= n {
+			n = r.Lines
+		} else {
+			truncated = p.dropped > 0
+		}
+	default:
+		return terminal.Screen{}, fmt.Errorf("terminaltest Read: unknown source %q", r.Source)
+	}
+	return terminal.Screen{Text: strings.Join(p.lines[len(p.lines)-n:], "\n"), Revision: p.rev, Truncated: truncated}, nil
+}
+
+// Process is the pane's shell, and in its foreground what SetForeground
+// put there, else the shell.
+func (f *Fake) Process(ctx context.Context, pane string) (terminal.Process, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Process", pane); err != nil {
+		return terminal.Process{}, err
+	}
+	p, err := f.pane("Process", pane)
+	if err != nil {
+		return terminal.Process{}, err
+	}
+	pi := terminal.Process{ShellPID: p.shell, ForegroundGroup: p.shell, TTY: "/dev/ttys" + strconv.Itoa(p.shell),
+		Foreground: []terminal.Proc{{PID: p.shell, Name: "zsh", Argv: []string{"-zsh"}, Cwd: p.cwd}}}
+	if len(p.fg) > 0 {
+		pi.ForegroundGroup, pi.Foreground = p.fg[0].PID, slices.Clone(p.fg)
+	}
+	return pi, nil
+}
+
+// Print writes text to the pane's screen, a line at a time, and moves its
+// revision.
+func (f *Fake) Print(pane, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.mustPane("Print", pane)
+	p.lines = append(p.lines, strings.Split(strings.TrimSuffix(text, "\n"), "\n")...)
+	if over := len(p.lines) - historyLines; over > 0 {
+		p.lines, p.dropped = slices.Clone(p.lines[over:]), p.dropped+over
+	}
+	p.rev++
+}
+
+// SetForeground puts procs in the pane's foreground, the first one leading
+// its process group; none makes it an idle shell again.
+func (f *Fake) SetForeground(pane string, procs ...terminal.Proc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mustPane("SetForeground", pane).fg = slices.Clone(procs)
+}
+
+// SetStatus has the pane's program report itself as program, in state st,
+// with no kind.
+func (f *Fake) SetStatus(pane, program string, st terminal.Status) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.mustPane("SetStatus", pane)
+	p.program, p.status, p.kind = program, st, ""
+}
+
+// SetBlocked has the pane's program report itself blocked, of kind kind
+// (permission, question or auth).
+func (f *Fake) SetBlocked(pane, program, kind string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.mustPane("SetBlocked", pane)
+	p.program, p.status, p.kind = program, terminal.StatusBlocked, kind
+}
+
+// Typed is what Run ("run:<line>") and Keys ("key:<key>") typed into the
+// pane, in order; nil for a pane the fake does not have.
+func (f *Fake) Typed(pane string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, err := f.pane("Typed", pane)
+	if err != nil {
+		return nil
+	}
+	return slices.Clone(p.typed)
+}
+
+// Fail makes every call of method (a Backend method's name: "Read") fail
+// with err, until Fail(method, nil).
+func (f *Fake) Fail(method string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		delete(f.fails, method)
+		return
+	}
+	f.fails[method] = err
+}
+
+// Calls is every call made so far, in order.
+func (f *Fake) Calls() []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+// Stop stops the server: every call fails with ErrNoServer until Restart.
+func (f *Fake) Stop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = true
+}
+
+// Restart starts the server again, with its groups and panes. Without
+// Traits.IDsSurviveRestart they get new ids, numbered from 1 again in the
+// reverse order, so an old id names another pane or none; without
+// Traits.ProgramsSurviveRestart every pane is a fresh shell (a new pid) with
+// no program.
+func (f *Fake) Restart() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = false
+	if !f.tr.IDsSurviveRestart {
+		f.renumber()
+	}
+	if !f.tr.ProgramsSurviveRestart {
+		for _, p := range f.panes {
+			f.pid++
+			p.shell, p.fg, p.program, p.status, p.kind = f.pid, nil, "", "", ""
+		}
+	}
+}
+
+// renumber gives every group and pane a new id, from 1 in the reverse
+// order. f.mu is held.
+func (f *Fake) renumber() {
+	ids := map[string]string{}
+	f.ngroup, f.npane = 0, 0
+	for _, g := range slices.Backward(f.groups) {
+		f.ngroup++
+		ids[g.id], g.id = "g"+strconv.Itoa(f.ngroup), "g"+strconv.Itoa(f.ngroup)
+	}
+	for _, p := range slices.Backward(f.panes) {
+		f.npane++
+		p.id, p.group = "p"+strconv.Itoa(f.npane), ids[p.group]
+	}
+}

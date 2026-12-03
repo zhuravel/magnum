@@ -94,6 +94,7 @@ func TestTheSeamImportsNoDaemon(t *testing.T) {
 		allowed []string // module packages, beside the standard library
 	}{
 		{".", nil},
+		{"terminaltest", []string{"internal/terminal"}},
 	} {
 		got := imports(t, row.dir)
 		for _, imp := range got {
@@ -119,11 +120,13 @@ func imports(t *testing.T, dir string) []string {
 		t.Fatal(err)
 	}
 	var out []string
+	read := 0
 	fset := token.NewFileSet()
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
+		read++
 		src, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -136,7 +139,7 @@ func imports(t *testing.T, dir string) []string {
 			out = append(out, imp.Path.Value)
 		}
 	}
-	if len(files) == 0 {
+	if read == 0 {
 		t.Fatalf("no Go files in %s", dir)
 	}
 	return out
