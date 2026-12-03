@@ -381,8 +381,14 @@ func unconfirmedFix(t *testing.T) (*harness, *fixGit, store.PR) {
 // report's "## Needs you", to the author.
 func unconfirmedFixWith(t *testing.T, needs string) (*harness, *fixGit, store.PR) {
 	t.Helper()
+	return unconfirmedFixOf(t, needs, map[string]int{"P2": 1})
+}
+
+// unconfirmedFixOf is unconfirmedFixWith whose review posted findings.
+func unconfirmedFixOf(t *testing.T, needs string, findings map[string]int) (*harness, *fixGit, store.PR) {
+	t.Helper()
 	h, git := fixHarness(t)
-	pr := fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+	pr := fixablePR(h, "zhuravel", findings)
 	git.lostPush = true
 	fixerBy(h, git, func(run store.Run) (string, string) {
 		return fixPushed, fixReport(run.ID, "b2b2b2b Guard the nil owner", fixReplied, needs)

@@ -64,29 +64,44 @@ func confirmingFix(t *testing.T, pushed, needs string, before func(h *harness), 
 }
 
 // A fixer's push of comments, whitespace or docs alone that failed as
-// unconfirmed is settled late as any push, with its forced re-review: the
-// poll that finds it settles it as a trivial push first (reviewed at the
-// head, no round), which is no review of it.
+// unconfirmed is settled late as any push, with its forced re-review. When
+// the review it answers left only optional findings, the poll that finds it
+// settles it as a trivial push first (reviewed at the head, no round),
+// which is no review of it; when the review left a P2 to fix, the poll
+// queues the push's re-review itself (delta_open.go), and the late settle
+// forces it all the same.
 func TestALateSettleOfATrivialPushForcesItsReReview(t *testing.T) {
-	h, _, pr := unconfirmedFix(t)
-	h.gh.mu.Lock()
-	if h.gh.files == nil {
-		h.gh.files = map[string][]github.FileDelta{}
-	}
-	h.gh.files[fixHead+"..."+fixPushed] = docsOnly
-	h.gh.compare[fixHead+"..."+fixPushed] = github.CompareStats{Commits: 1}
-	h.gh.mu.Unlock()
-	h.gh.setHead("talkable/talkable", 2, fixPushed)
-	if err := h.e.poll(h.ctx); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	if n := len(trivialEvents(t, h)); n != 1 {
-		t.Fatalf("pr.trivial_delta events = %d, want the poll's", n)
-	}
-	h.wantPushedSettle(pr, 1)
-	if n := len(h.fixEvents("fix.push_confirmed_late")); n != 1 {
-		t.Errorf("fix.push_confirmed_late events = %d, want 1", n)
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name     string
+		findings map[string]int
+		event    string // the poll's event on the push
+	}{
+		{"after optional findings", map[string]int{"P3": 1}, "pr.trivial_delta"},
+		{"after a P2 to fix", map[string]int{"P2": 1}, "pr.trivial_delta_rereview"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, pr := unconfirmedFixOf(t, "none", tc.findings)
+			h.gh.mu.Lock()
+			if h.gh.files == nil {
+				h.gh.files = map[string][]github.FileDelta{}
+			}
+			h.gh.files[fixHead+"..."+fixPushed] = docsOnly
+			h.gh.compare[fixHead+"..."+fixPushed] = github.CompareStats{Commits: 1}
+			h.gh.mu.Unlock()
+			h.gh.setHead("talkable/talkable", 2, fixPushed)
+			if err := h.e.poll(h.ctx); err != nil {
+				t.Fatal(err)
+			}
+			h.settle()
+			if n := len(kindOf(subjectEvents(t, h, "pr:talkable/talkable#2"), tc.event)); n != 1 {
+				t.Fatalf("%s events = %d, want the poll's", tc.event, n)
+			}
+			h.wantPushedSettle(pr, 1)
+			if n := len(h.fixEvents("fix.push_confirmed_late")); n != 1 {
+				t.Errorf("fix.push_confirmed_late events = %d, want 1", n)
+			}
+		})
 	}
 }
 

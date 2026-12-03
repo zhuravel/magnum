@@ -6,7 +6,9 @@ package engine
 // comments. Before a re-review is queued, and before a review whose head
 // moved during its round asks for one, the poller compares the reviewed
 // commit with the new head; a trivial delta moves reviewed_sha to the head,
-// carrying the last verdict, and queues nothing.
+// carrying the last verdict, and queues nothing. A push of comments,
+// whitespace or docs is trivial only while the review it would carry leaves
+// nothing to fix before merge (delta_open.go).
 
 import (
 	"context"
@@ -91,6 +93,12 @@ type DeltaRecord struct {
 	// (settleGitAnswer).
 	GitPending bool   `json:"git_pending,omitempty"`
 	GitBase    string `json:"git_base,omitempty"`
+	// LeftToFix: the push is trivial by its classes and changes the PR's
+	// own files (comments, whitespace, docs), but the review it would
+	// carry leaves findings to fix before merge, so it is re-reviewed
+	// (delta_open.go): the re-review threshold never holds it (deltaFacts),
+	// as it has no code line by nature.
+	LeftToFix bool `json:"left_to_fix,omitempty"`
 }
 
 // deltaCheck is one comparison of the reviewed commit with a newer head:
@@ -114,6 +122,10 @@ type deltaCheck struct {
 	// merge had no final outcome yet.
 	gitPending bool
 	gitBase    string
+	// fixLeft is set when the push is trivial by its classes but the
+	// review it would carry leaves something to fix before merge
+	// (weighStanding): then trivial is false.
+	fixLeft *standingLeft
 }
 
 // change says what a trivial push did, for events: "changes comments only
@@ -158,6 +170,9 @@ func (dc deltaCheck) change() string {
 // (baseMergeDelta).
 // A push of commits that change no file (emptyPush) is the class DeltaEmpty
 // when the watch allows it, ahead of the own-diff comparison.
+// A push trivial by classes that change the PR's own files (comments,
+// whitespace, docs) is a delta after all when the review it would carry
+// leaves something to fix before merge (weighStanding, delta_open.go).
 // A failure of the first call measures nothing, and nor does a head GitHub
 // finds behind the reviewed commit (a force push back to an ancestor: no
 // commit and no file to measure, while the review discusses code the push
@@ -217,6 +232,7 @@ func (e *Engine) checkDelta(ctx context.Context, repo store.Repo, w config.Watch
 			steering = label
 		}
 	}
+	e.weighStanding(ctx, repo, pr, from, &dc) // delta_open.go
 	if !dc.trivial && steering != "" {
 		e.log.Info("delta: the push changes the review agents' instructions; the push is re-reviewed", "repo", repo.FullName(),
 			"from", textx.ShortSHA(from), "to", textx.ShortSHA(to), "path", steering)
@@ -290,6 +306,7 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 			dc.trivial, dc.classes, dc.files = true, slices.Sorted(slices.Values(append(classes, DeltaBase))), len(g.ans.Files)
 		}
 	}
+	e.weighStanding(ctx, repo, pr, from, dc) // delta_open.go: before the event says whether the review stands
 	e.tellBaseMerge(ctx, repo, pr, from, pr.HeadSHA, g, *dc, steering)
 	return steering
 }
@@ -376,7 +393,7 @@ func (e *Engine) recordDelta(ctx context.Context, prID int64, from, to string, d
 		return
 	}
 	rec := DeltaRecord{Version: deltaRecordVersion, From: from, To: to, DeltaSize: dc.size, Since: pushedAt.UTC(),
-		GitPending: dc.gitPending, GitBase: dc.gitBase}
+		GitPending: dc.gitPending, GitBase: dc.gitBase, LeftToFix: dc.fixLeft != nil}
 	if prev, ok := e.deltaRecord(ctx, prID); ok && prev.From == from && !prev.Since.IsZero() {
 		rec.Since = prev.Since
 	}
@@ -399,13 +416,14 @@ func (e *Engine) deltaRecord(ctx context.Context, prID int64) (DeltaRecord, bool
 }
 
 // deltaFacts fills f's delta from KVPRDelta when it measured f's reviewed
-// commit against the PR's head.
+// commit against the PR's head, unless the push has a finding left to fix
+// (LeftToFix): the threshold then knows no delta, and holds nothing.
 func (e *Engine) deltaFacts(ctx context.Context, pr store.PR, f *eligibility.PRFacts) {
 	if f.ReviewedSHA == "" {
 		return
 	}
 	rec, ok := e.deltaRecord(ctx, pr.ID)
-	if !ok || rec.From != f.ReviewedSHA || rec.To != pr.HeadSHA {
+	if !ok || rec.From != f.ReviewedSHA || rec.To != pr.HeadSHA || rec.LeftToFix {
 		return
 	}
 	f.DeltaKnown, f.DeltaReadable = rec.Complete, rec.Readable()
@@ -416,18 +434,22 @@ func (e *Engine) deltaFacts(ctx context.Context, pr store.PR, f *eligibility.PRF
 // a trivial one (checkDelta) settles the PR, reviewed at the new head with
 // the last verdict, nothing queued and no approval dismissed (the approval
 // still describes the code); any other measured delta is kept for the
-// re-review threshold. It reports whether it settled the PR.
-func (e *Engine) settlePush(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR) (bool, error) {
+// re-review threshold. It reports whether it settled the PR and, for a
+// push trivial by its classes that the review it would carry leaves
+// something to fix in (weighStanding), why it is re-reviewed, for the
+// queue, after pr.trivial_delta_rereview.
+func (e *Engine) settlePush(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR) (settled bool, why string, err error) {
 	from := deref(pr.ReviewedSHA)
 	if from == "" || from == pr.HeadSHA {
-		return false, nil
+		return false, "", nil
 	}
 	dc := e.checkDelta(ctx, repo, w, pr, from)
 	if !dc.trivial {
 		e.recordDelta(ctx, pr.ID, from, pr.HeadSHA, dc, e.now())
-		return false, nil
+		e.tellFixLeft(ctx, repo, pr, from, dc)
+		return false, dc.fixLeftWords(), nil
 	}
-	return true, e.settleTrivial(ctx, repo, pr, from, dc)
+	return true, "", e.settleTrivial(ctx, repo, pr, from, dc)
 }
 
 // settleTrivial settles pr, whose head is a trivial push (dc) since its
@@ -518,6 +540,7 @@ func (e *Engine) settleSmallDelta(ctx context.Context, job *roundJob) bool {
 	from := deref(pr.ReviewedSHA)
 	dc := e.checkDelta(ctx, job.repo, job.watch, pr, from)
 	if !dc.trivial {
+		e.tellFixLeft(ctx, job.repo, pr, from, dc) // delta_open.go
 		return false
 	}
 	if err := e.settleTrivial(ctx, job.repo, pr, from, dc); err != nil {

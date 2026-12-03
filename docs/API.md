@@ -11566,6 +11566,12 @@ type DeltaRecord struct {
 	// (settleGitAnswer).
 	GitPending bool   `json:"git_pending,omitempty"`
 	GitBase    string `json:"git_base,omitempty"`
+	// LeftToFix: the push is trivial by its classes and changes the PR's
+	// own files (comments, whitespace, docs), but the review it would
+	// carry leaves findings to fix before merge, so it is re-reviewed
+	// (delta_open.go): the re-review threshold never holds it (deltaFacts),
+	// as it has no code line by nature.
+	LeftToFix bool `json:"left_to_fix,omitempty"`
 }
     DeltaRecord is the measured delta of a PR from its reviewed commit to a head
     (KVPRDelta). It describes the PR only while From is its reviewed_sha and To
