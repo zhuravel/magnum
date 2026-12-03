@@ -665,12 +665,45 @@ func (c *Client) Deploy(ctx context.Context, plan DeployPlan, by string) ([]Effe
 	if err != nil {
 		return nil, err
 	}
-	for _, ep := range plan.Envs {
+	for i, ep := range plan.Envs {
 		if _, _, err := c.claim(ctx, pr.Repo, dir, root, ep.Env.Name); err != nil {
 			c.d.Log.Warn("staging: a deploy's env not claimed", "repo", pr.Repo, "env", ep.Env.Name, "err", errLine(err))
 		}
+		c.announceQueued(ctx, pr.Repo, dir, root, ids[i])
 	}
 	return ids, nil
+}
+
+// announceQueued says, in one event, that effect id waits for its env
+// behind another effect: its claim did not take the env. Its journal keeps
+// its step and phase, so the claim that comes later begins as any other.
+// The event lets the review daemon record the queued deploy at once, for
+// every by, so the views show the PR's head deploying before its claim. An
+// effect no longer queued (its claim took the env, or another client's
+// since) says nothing.
+func (c *Client) announceQueued(ctx context.Context, repo, dir string, root *os.Root, id EffectID) {
+	f, _, err := flockIn(ctx, root, effectLockName(id), true)
+	if err != nil {
+		c.d.Log.Warn("staging: a queued deploy not announced", "repo", repo, "effect", id, "err", errLine(err))
+		return
+	}
+	j, err := readJournal(root, id)
+	if err != nil || j.State != EffectQueued {
+		unflock(f)
+		return
+	}
+	r := &stepRun{c: c, repo: repo, dir: dir, root: root, j: j}
+	r.loaded()
+	r.event(StepClaim, PhaseBegin, "queued: waiting for "+j.Env.Name)
+	err = r.save()
+	unflock(f)
+	if err != nil {
+		if !errors.Is(err, errHook) {
+			c.d.Log.Warn("staging: a queued deploy not announced", "repo", repo, "effect", id, "err", errLine(err))
+		}
+		return
+	}
+	r.flush()
 }
 
 // writeEffects checks the plan's envs and writes their journals, queued,

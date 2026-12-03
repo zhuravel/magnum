@@ -17,7 +17,8 @@ import (
 // autoHead is a later head of PR #2 in the automatic deploys' tests.
 const autoHead = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
 
-// greenPR is the operator's own PR #n at head, its CI passed there.
+// greenPR is the operator's own PR #n at head into the repository's
+// default branch (the pool's base, master), its CI passed there.
 func greenPR(n int, head string) prSpec {
 	return prSpec{n: n, head: head, author: "zhuravel", ci: "SUCCESS", checks: []github.Check{specsCheck(github.CheckPassed)}}
 }
@@ -317,9 +318,10 @@ func TestAFixAtWorkHoldsMagnumsOwnDeploy(t *testing.T) {
 }
 
 // While the default branch's ci.yml runs at its tip (a production deploy
-// may be building), magnum's own deploy waits for it: no plan, and none
-// for two minutes; once it ended, the head deploys. The PR reads deploying
-// meanwhile, a wait on others.
+// may be building), magnum's own deploy waits for it: the head is planned
+// (a plan is read only) but not deployed, and nothing is tried again for
+// two minutes; once the CI ended, the head deploys. The PR reads deploying
+// meanwhile (its plan was clean), a wait on others.
 func TestMagnumsOwnDeployWaitsForTheDefaultBranchsCI(t *testing.T) {
 	const tip = "e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4"
 	f := &fakeStaging{}
@@ -330,9 +332,10 @@ func TestMagnumsOwnDeployWaitsForTheDefaultBranchsCI(t *testing.T) {
 	h.gh.commitChecks = map[string][]github.Check{tip: {{Name: "rspec", State: github.CheckPending, WorkflowFile: "ci.yml"}}}
 	h.gh.mu.Unlock()
 	h.autoTick()
-	if got := f.planCount(); got != 0 {
-		t.Fatalf("%d plans while the default branch's CI runs", got)
+	if got := f.planCount(); got != 1 || f.deployCount() != 0 {
+		t.Fatalf("%d plans, deploys %q while the default branch's CI runs: want its plan alone", got, f.autoDeploys())
 	}
+	h.autoTick()
 	if got := h.autoMarks(2); !slices.Equal(got, []string{"void=deploys", "bart=", "bastion="}) {
 		t.Fatalf("marks %q", got)
 	}
@@ -341,8 +344,8 @@ func TestMagnumsOwnDeployWaitsForTheDefaultBranchsCI(t *testing.T) {
 	h.gh.mu.Unlock()
 	h.advance(time.Minute)
 	h.autoTick()
-	if got := f.planCount(); got != 0 {
-		t.Fatalf("%d plans a minute after the wait began", got)
+	if got := f.planCount(); got != 1 || f.deployCount() != 0 {
+		t.Fatalf("%d plans, deploys %q a minute after the wait began", got, f.autoDeploys())
 	}
 	h.advance(time.Minute)
 	h.autoTick()
@@ -503,7 +506,8 @@ func TestADeployThatEndedIsNotRestartedAtItsHead(t *testing.T) {
 }
 
 // Not a flood: two of your PRs outdated on one env give one automatic
-// effect there; the other reads deploying, a wait, and deploys once that
+// effect there; the other is planned beside it (a plan is read only), its
+// clean plan makes it read deploying, a wait, and it deploys once that
 // effect ended.
 func TestTwoPRsOnOneEnvQueueOneAutomaticEffect(t *testing.T) {
 	f := &fakeStaging{status: map[int][]staging.EnvStatus{
@@ -582,12 +586,12 @@ func TestMagnumsOwnDeployChecksThePRAgainBeforeItPlans(t *testing.T) {
 	h := autoHarness(t, f, []prSpec{greenPR(2, fixHead), alice}, func(h *harness) { h.cfg.Staging.AutoDeploy = false })
 	moved := h.pr(2)
 	moved.HeadSHA = autoHead
-	h.e.autoDeploy(h.ctx, f, stagingAutoJob{repo: h.repo(), pr: moved, envs: []staging.Env{envVoid}})
-	h.e.autoDeploy(h.ctx, f, stagingAutoJob{repo: h.repo(), pr: h.pr(3), envs: []staging.Env{envVoid}})
+	h.e.autoDeploy(h.ctx, f, stagingAutoJob{repo: h.repo(), pr: moved, envs: []staging.Env{envVoid}, deploy: []string{"void"}, fresh: true})
+	h.e.autoDeploy(h.ctx, f, stagingAutoJob{repo: h.repo(), pr: h.pr(3), envs: []staging.Env{envVoid}, deploy: []string{"void"}, fresh: true})
 	if got := f.planCount(); got != 0 {
 		t.Fatalf("%d plans", got)
 	}
-	h.e.autoDeploy(h.ctx, f, stagingAutoJob{repo: h.repo(), pr: h.pr(2), envs: []staging.Env{envVoid}})
+	h.e.autoDeploy(h.ctx, f, stagingAutoJob{repo: h.repo(), pr: h.pr(2), envs: []staging.Env{envVoid}, deploy: []string{"void"}, fresh: true})
 	if got := f.autoDeploys(); !slices.Equal(got, []string{"auto:2:void"}) {
 		t.Fatalf("deploys %q of the PR as the tick chose it", got)
 	}

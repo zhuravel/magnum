@@ -38275,6 +38275,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     screens' early return, left words, Deploying, By, the printed words and the record's fields; the library's edits
     read, its By, the journal's PlanEdits and the unseen edit. No migration of
     magnum's registries, no new dependency.
+  - Fix round 1 (the review's two P2s, its P3s, one follow-up and the operator's base rule; what is above stays as
+    it was written, and these points change it):
+    - The confirm of a plan carries its edits: `tui.StagingSeen` gains `Edits`, which the screen's plan and deploy
+      copy, so `E` on an env whose merge edits a migration that ran there deploys on the confirm the screen asked.
+    - A hold: a drain (a restart's, a reboot's or a move of the panes) and `magnum pause` hold magnum's own deploys,
+      as they hold the other automatic work. While held, no plan starts, no deploy starts and nothing is marked
+      deploying, so the PR keeps `E`. An automatic effect that is already live keeps its mark and goes on. The deploy
+      starts after the hold lifts.
+    - Plan before mark: an env reads deploys only once this head's plan on it came back clean, or while that plan
+      is in flight. Plan is read only, so a PR is planned as soon as the repository's plan slot is free, even while
+      its env is busy or the default branch's CI runs. The CI now holds the deploy alone. The record keeps the clean
+      answer with the tip it was planned on (`Clean`), and a moved tip plans again. Before, a PR that waited for its
+      turn read deploying and showed `E` only after its plan found a migration, maybe an hour later; now a left env
+      shows `E` and its words within a tick or two.
+    - Retries: a failure that may pass (magnum cannot name its pusher, the plan fails or times out, the deploy does
+      not start, "already deploying" among them) is tried again after 2, 8 and 20 minutes (`Retry`, with a
+      `staging.auto_retry` event). The next failure leaves the env to you at that head with the last error and the
+      tries. A refusal (a migration, an edit, a workflow change, no merge, the last guard) stays final at once. A
+      daemon stop records nothing.
+    - A queued record: a deploy queued behind another on its env now says so in one event when Deploy writes it
+      (`queued: waiting for <env>`, step claim, phase begin), for every By. So the review daemon records
+      `staging.deploy.<effect>` at once, and `magnum staging`, the board and the factory screen read the head as
+      deploying before the claim. The tick also writes a record for a live deploy whose journal it reads and that
+      has none, which covers the deploys queued before this build.
+    - Only your own base chain (the operator's ruling of this round): magnum deploys a PR whose base is the
+      repository's default branch, or another open PR of yours whose own base chain ends there through your PRs
+      alone. A stacked PR carries its base's unmerged commits into the env, and the operator's rule is never a
+      coworker's PR. So a base that another author's PR heads, a branch no open PR heads, an unknown default branch
+      or a loop leaves the PR to you, with words such as "its base is alice's branch six (#6), not yours". The chain
+      is read from the open PRs the engine knows.
+    - Rows, each failing first on e9d4a6d7 for its reason: the plan's confirm with edits; each hold, with the
+      deploy after the lift; a second PR planned while it waits, left within two ticks; a plan that fails once and
+      deploys after the backoff; a plan that fails four times and leaves the env with the error; the base chain on
+      the default branch, on yours, on alice's, through alice's, and on a branch no PR heads; the library's queued
+      event; the engine's record from the journal. The sweep of a closed PR's record and the three views of a
+      queued record passed on the base and guard what was there. Two rows came from mutants that first survived:
+      a plan in flight keeps its PR deploying and marks no other PR, and a moved tip plans a waiting PR again.
+      Mutants, each killed alone: both copies of the edits; each hold's check and the mark's hold; the mark before
+      the plan, the mark while the plan is in flight, the plan slot and the kept tip; the sweep's delete; no retry,
+      no cap and no wait; the base check, a chain of one level and the base's owner; the library's announcement and
+      its queued check; the engine's record from the journal. No migration of magnum's registries, no new key, no
+      new dependency.
 
 ## Learned rules
 

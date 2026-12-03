@@ -140,12 +140,15 @@ type StagingEnv struct {
 	Why        string    `json:"why,omitempty"` // unknown, or what could not be told
 	// Auto is what magnum's own deploy (staging_auto.go) does with the head
 	// on this env, told with the state: StagingAutoDeploys while it deploys
-	// the head here by itself (the head is settled and the env is its
-	// target: its plan, its turn on the env, or its effect queued or
-	// running), StagingAutoLeft when it leaves the env to you at this head,
-	// AutoWhy saying why (its merge adds or changes a migration, a deploy
-	// of the head there ended failed, stopped for you or cancelled); ""
-	// otherwise, and for a PR that is not yours.
+	// the head here by itself (the head is settled, nothing holds the
+	// deploys, and the env is its target: its plan on its way, its plan
+	// clean on the env's tip while it waits for its turn, or its effect
+	// queued or running), StagingAutoLeft when it leaves the env to you at
+	// this head, AutoWhy saying why (its merge adds or changes a migration,
+	// a deploy of the head there ended failed, stopped for you or
+	// cancelled, its tries failed, its base is not your own); "" otherwise,
+	// while a drain or a pause holds the deploys, and for a PR that is not
+	// yours.
 	Auto    string `json:"auto,omitempty"`
 	AutoWhy string `json:"auto_why,omitempty"`
 }
@@ -336,7 +339,7 @@ func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs 
 	envs := StagingEnvs(e.cfg, repo)
 	var auto *stagingAutoPass
 	if read {
-		auto = e.newStagingAutoPass(s, r, envs, autos)
+		auto = e.newStagingAutoPass(ctx, s, r, envs, prs, autos)
 	}
 	for _, pr := range prs {
 		k := KVPRStaging(pr.ID)
@@ -346,7 +349,7 @@ func (e *Engine) tellStagings(ctx context.Context, s Staging, r store.Repo, prs 
 		}
 		ss := s.Status(staging.PR{Repo: repo, Number: pr.Number, Head: pr.HeadSHA, Base: deref(pr.BaseRef)}, envs)
 		rec := stagingRecordOf(pr.HeadSHA, ss)
-		auto.mark(ctx, pr, &rec)
+		auto.mark(ctx, pr, ss, &rec)
 		b, err := json.Marshal(rec)
 		if err != nil {
 			continue

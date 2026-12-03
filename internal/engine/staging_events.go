@@ -286,6 +286,42 @@ func (e *Engine) tendStagingDeploys(ctx context.Context, s Staging) {
 			e.delKV(ctx, k)
 		}
 	}
+	e.recordUnseenDeploys(ctx, s, values, journals, now)
+}
+
+// recordUnseenDeploys writes the record of each live deploy of the
+// staging repositories that has none (values are the records), from its
+// journal (journals: those tendStagingDeploys read, by lower-case
+// repository; the others read here): a queued deploy announces itself in
+// an event when Deploy writes it, but an event the registry refused, or a
+// deploy queued by a client older than that event, left none, so no view
+// would show it until its claim.
+func (e *Engine) recordUnseenDeploys(ctx context.Context, s Staging, values map[string]string, journals map[string][]staging.Effect, now time.Time) {
+	for _, repo := range StagingRepos(e.cfg) {
+		effs, read := journals[strings.ToLower(repo)]
+		if !read {
+			effs = s.Effects(repo)
+		}
+		for _, f := range effs {
+			k := KVStagingDeploy(string(f.ID))
+			if f.Kind != "" || !stagingLive(f.State) || values[k] != "" {
+				continue
+			}
+			e.recordUnseenDeploy(ctx, k, f, now)
+		}
+	}
+}
+
+// recordUnseenDeploy writes record k of live effect eff from its journal,
+// unless an event wrote it meanwhile.
+func (e *Engine) recordUnseenDeploy(ctx context.Context, k string, eff staging.Effect, now time.Time) {
+	e.stagingEventMu.Lock()
+	defer e.stagingEventMu.Unlock()
+	if _, ok := e.getKV(ctx, k); ok {
+		return
+	}
+	e.log.Info("staging: a live deploy had no record: written from its journal", "effect", eff.ID, "seq", eff.Seq, "state", eff.State)
+	e.putStagingDeploy(ctx, k, stagingDeployRecordOf(eff, stagingClean(eff.Step), "", "", now))
 }
 
 // mendStagingDeploy rewrites the record k from its effect's journal (eff),

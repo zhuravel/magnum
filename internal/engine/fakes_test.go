@@ -72,6 +72,9 @@ type prSpec struct {
 	base      string
 	noBaseOid bool
 	noBase    bool
+	// headRef is the PR's head branch ("" = feature): another PR's base
+	// for a stack.
+	headRef string
 	// files are the paths Details lists for the head (nil = no list);
 	// filesTruncated makes it report a cut-off list (FilesComplete false),
 	// renamed one with a rename (FilesRenamed).
@@ -909,7 +912,7 @@ func (g *fakeGH) Details(ctx context.Context, owner, repo string, numbers []int)
 			d := github.PRDetails{NodeID: fmt.Sprintf("PR_%s_%d", full, n), Number: n, Title: fmt.Sprintf("PR %d", n), AuthorAssociation: assoc,
 				URL: fmt.Sprintf("https://github.com/%s/pull/%d", full, n), AuthorLogin: author, AuthorType: cmp.Or(p.authorType, "User"),
 				Labels: p.labels, LabelsComplete: !p.labelsTruncated, LatestReviewsComplete: !p.reviewsTruncated,
-				HeadRefName: "feature", BaseRefName: specBase(p), State: "OPEN", IsDraft: p.draft, IsCrossRepository: p.fork,
+				HeadRefName: cmp.Or(p.headRef, "feature"), BaseRefName: specBase(p), State: "OPEN", IsDraft: p.draft, IsCrossRepository: p.fork,
 				HeadRefOid: p.head, BaseRefOid: cmp.Or(g.baseOid, fakeBaseOid), Assignees: append([]string{}, p.assignees...),
 				ReviewRequests: []github.Reviewer{}, LatestReviews: append([]github.LatestReview{}, p.reviews...),
 				Additions: cmp.Or(p.additions, 10*n), Deletions: n, ChangedFiles: cmp.Or(p.changedFiles, n), Commits: 1,

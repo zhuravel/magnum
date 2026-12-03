@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 // stagingRun runs `magnum staging args...`, wanting exit code want, and
@@ -366,5 +367,38 @@ func TestStagingCommandSaysWhatMagnumsOwnDeployDoes(t *testing.T) {
 	var got stagingJSON
 	if err := json.Unmarshal([]byte(raw), &got); err != nil || len(got.Deploys) != 1 || got.Deploys[0].By != "auto" || got.Stagings[1].Auto != "deploys" {
 		t.Fatalf("--json %+v (%v)\n%s", got, err, raw)
+	}
+}
+
+// A deploy queued behind another PR's on its env has its record from the
+// moment it is queued (the library's "queued: waiting for <env>" event,
+// for every by): `magnum staging <pr>` prints it queued, --json carries it
+// live, and the board reads the PR's head as deploying, its
+// deploy-before-merge line left out, as it does once the deploy claims the
+// env.
+func TestADeployQueuedBehindAnotherPRsIsReadAsDeployingTheHead(t *testing.T) {
+	h, prs := stagingHarness(t)
+	h.d.Now = func() time.Time { return h.now }
+	h.setDeployRecord(engine.StagingDeployRecord{Effect: "void-5-20261005t095000-abcd", Repo: "talkable/talkable", Number: 5, Head: prs[5].HeadSHA,
+		Env: "void", By: "cli", Step: "merge", Phase: "begin", State: "running", Seq: 3, At: h.now.Add(-2 * time.Minute)})
+	for _, by := range []string{"cli", "liaison", "factory", "auto"} {
+		h.setDeployRecord(engine.StagingDeployRecord{Effect: "void-7-20261005t100000-abcd", Repo: "talkable/talkable", Number: 7, Head: prs[7].HeadSHA,
+			Env: "void", By: by, Step: "claim", Phase: "begin", State: "queued", Why: "waiting for the env", Text: "queued: waiting for void",
+			Seq: 1, At: h.now.Add(-time.Minute)})
+		out, _ := h.stagingRun(0, "talkable#7")
+		actContains(t, out, "deploy void-7-20261005t100000-abcd: queued")
+		raw, _ := h.stagingRun(0, "talkable#7", "--json")
+		var got stagingJSON
+		if err := json.Unmarshal([]byte(raw), &got); err != nil || len(got.Deploys) != 1 || got.Deploys[0].State != "queued" || got.Deploys[0].By != by {
+			t.Fatalf("by %s: --json %+v (%v)\n%s", by, got, err, raw)
+		}
+		rows, err := prsSource(h.st, h.d.Cfg, store.BoardFilter{}, []string{"zhuravel"}, h.d.Layout)(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(rows, func(r tui.PRBoardRow) bool { return r.Number == 7 })
+		if i < 0 || !rows[i].Deploying || len(rows[i].StagingDeploys) != 1 || !rows[i].StagingDeploys[0].Live {
+			t.Fatalf("by %s: the board's #7 %+v, want its head deploying", by, rows)
+		}
 	}
 }

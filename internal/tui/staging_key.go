@@ -27,11 +27,13 @@ type StagingAsked struct {
 }
 
 // StagingSeen is what a deploy's question named of one env's plan: the
-// migrations Jenkins then runs, and whether the merge changes
+// migrations Jenkins then runs, the ones the merge changes that ran there
+// already (Edits: they never run again), and whether the merge changes
 // .github/workflows.
 type StagingSeen struct {
 	Env        string
 	Migrations []string
+	Edits      []string
 	Workflows  bool
 }
 

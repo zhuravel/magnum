@@ -14,24 +14,39 @@ package engine
 //     repository's [[factory.repo.staging]] entries, in config order,
 //     alone; the others only by keeping current (an env you deployed it to
 //     by hand).
-//   - Only a settled head (stagingAutoWait): the PR is yours (ownPR, the
-//     rule E applies), open, not a draft, its head can deploy
-//     (StagingNeverDeploys), its CI passed at the head (a check passed and
-//     none fails or runs, as magnum reads them), no fix loop works on it
-//     (magnum's, the factory's, or one held to start), and no staging
-//     effect of it is queued or running. While the default branch's CI
-//     runs at its tip in the mirror (masterCIRunning: a production deploy
-//     may be building, and every staging build on the shared Jenkins slows
-//     it) the plan waits: nobody is there to weigh that warning.
-//   - Never a migration: the target envs are planned first, and only those
-//     whose merge takes (clean, or a conflict the resolver merges, as for
-//     E), adds no migration, changes none it does not add (an edit of a
-//     migration that ran there, which would never run again) and changes no
-//     .github/workflows are deployed, by staging.ByAuto with a Seen that
-//     names each env and nothing else, so stagingPlanRefusal stays the last
-//     guard. An env left out is recorded for that head
+//   - Only your own work (stagingAutoBase): the PR is yours (ownPR, the
+//     rule E applies), and its base is the repository's default branch, or
+//     another open PR of yours whose own base chain ends there through
+//     your PRs alone. A stacked PR carries its base's unmerged commits into
+//     the env, so a chain through a coworker's branch, or any other
+//     branch, leaves the PR to you, saying why.
+//   - Only a settled head (stagingAutoWait): open, not a draft, its head
+//     can deploy (StagingNeverDeploys), its CI passed at the head (a check
+//     passed and none fails or runs, as magnum reads them), no fix loop
+//     works on it (magnum's, the factory's, or one held to start), and no
+//     staging effect of it is queued or running.
+//   - Never while held (stagingAutoHeld): a drain (for a restart, a reboot
+//     or a move of the panes) or your `magnum pause` starts no plan and no
+//     deploy, and marks nothing deploying; the effects already live go on.
+//   - Never a migration: an env is planned before it is marked deploying.
+//     Only an env whose merge takes (clean, or a conflict the resolver
+//     merges, as for E), adds no migration, changes none it does not add
+//     (an edit of a migration that ran there, which would never run again)
+//     and changes no .github/workflows is deployed, by staging.ByAuto with
+//     a Seen that names each env and nothing else, so stagingPlanRefusal
+//     stays the last guard. An env left out is recorded for that head
 //     (kvPRStagingAuto): it is not planned again at that head, and its E
-//     stays yours, the record saying why.
+//     stays yours, the record saying why. A clean answer is kept with the
+//     tip it was planned on: the PR reads deploying while it waits for its
+//     turn, and a moved tip plans again. Plan is read only, so a PR is
+//     planned as soon as the repository's plan slot is free, its env busy
+//     or not; the default branch's CI (masterCIRunning: a production
+//     deploy may be building, and every staging build on the shared
+//     Jenkins slows it) holds the deploy alone, stagingAutoMasterWait at a
+//     time: nobody is there to weigh that warning.
+//   - A failure that may pass (the pusher, the plan or the deploy's start
+//     failed) is tried again after stagingAutoBackoff's waits; the try
+//     after the last leaves the env to you at that head, with the error.
 //   - Once per head and env: an env where a deploy of the head ended
 //     failed, stopped for you or cancelled, whoever started it, is left to
 //     you at that head; a new head starts over.
@@ -48,6 +63,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -77,20 +93,38 @@ const (
 	stagingAutoMasterWait = 2 * time.Minute
 )
 
+// stagingAutoBackoff are the waits after the failures in a row of magnum's
+// own deploy of a head on an env that may pass (its pusher, its plan or its
+// start failed) before it tries again: three tries again within half an
+// hour; the failure after the last leaves the env to you at that head.
+var stagingAutoBackoff = []time.Duration{2 * time.Minute, 8 * time.Minute, 20 * time.Minute}
+
 // kvStagingAutos matches every kvPRStagingAuto in one KVValues read.
 const kvStagingAutos = "pr.*.staging_auto"
 
-// kvPRStagingAuto holds the envs magnum's own deploy left to you at a head
-// of the PR (stagingAutoRecord as JSON), written once its plan said so,
-// dropped once the PR is no longer open; a record of an older head counts
-// for nothing.
+// kvPRStagingAuto holds what magnum's own deploy found of a head of the PR
+// (stagingAutoRecord as JSON), written by its plans and starts, dropped
+// once the PR is no longer open; a record of an older head counts for
+// nothing.
 func kvPRStagingAuto(prID int64) string { return fmt.Sprintf("pr.%d.staging_auto", prID) }
 
-// stagingAutoRecord is a PR's kvPRStagingAuto: the head and, by env, why
-// magnum left the env to you at it.
+// stagingAutoRecord is a PR's kvPRStagingAuto at its head, by env: why
+// magnum left the env to you (Left), the tip its plan was clean on, which
+// it deploys at its turn (Clean), and the failures in a row that may pass
+// (Retry).
 type stagingAutoRecord struct {
-	Head string            `json:"head"`
-	Left map[string]string `json:"left"`
+	Head  string                      `json:"head"`
+	Left  map[string]string           `json:"left,omitempty"`
+	Clean map[string]string           `json:"clean,omitempty"`
+	Retry map[string]stagingAutoRetry `json:"retry,omitempty"`
+}
+
+// stagingAutoRetry is an env's failures in a row that may pass: how many,
+// when the next try may start, and the last one's words.
+type stagingAutoRetry struct {
+	Fails int       `json:"fails"`
+	At    time.Time `json:"at"`
+	Why   string    `json:"why"`
 }
 
 // parseStagingAutoRecord reads a kvPRStagingAuto value; false when it
@@ -101,6 +135,32 @@ func parseStagingAutoRecord(v string) (stagingAutoRecord, bool) {
 		return stagingAutoRecord{}, false
 	}
 	return r, true
+}
+
+// stagingAutoRecordAt is the record v holds of head, its maps made; an
+// empty one of head when v holds none, or one of another head.
+func stagingAutoRecordAt(v, head string) stagingAutoRecord {
+	r, ok := parseStagingAutoRecord(v)
+	if !ok || !strings.EqualFold(r.Head, head) {
+		r = stagingAutoRecord{Head: head}
+	}
+	if r.Left == nil {
+		r.Left = map[string]string{}
+	}
+	if r.Clean == nil {
+		r.Clean = map[string]string{}
+	}
+	if r.Retry == nil {
+		r.Retry = map[string]stagingAutoRetry{}
+	}
+	return r
+}
+
+// cleanOn reports whether env's plan was clean on tip, the env's tip as
+// the status read it ("" when the read gave none: the answer stands).
+func (r stagingAutoRecord) cleanOn(env, tip string) bool {
+	at := r.Clean[env]
+	return at != "" && (tip == "" || strings.EqualFold(at, tip))
 }
 
 // StagingAutoDeploying reports whether magnum deploys the head by itself on
@@ -128,37 +188,55 @@ func StagingAutoLeftWords(shown []StagingEnv) string {
 }
 
 // stagingAutoPass is one tick's automatic deploys of a repository's PRs:
-// its effects (one read of their journals), the envs magnum left to you
-// (autos: every kvPRStagingAuto value), the envs an automatic effect holds
-// (busy), whether a plan may start (free: none of the repository's runs,
-// and its wait for the default branch's CI is over), and the one it starts
-// (job). Nil when the automatic deploys are off.
+// its open PRs (prs, for the base chains), its effects (one read of their
+// journals), every kvPRStagingAuto value (autos), the envs an automatic
+// effect holds (busy), whether a drain or a pause holds it (held: mark
+// decides nothing then), whether a plan may start (free: no job of the
+// repository runs), the PR whose job
+// runs now (planning, stagingAutoJobKey), whether the default branch's CI
+// holds its deploys (waitCI), and the job it starts. Nil when the automatic
+// deploys are off.
 type stagingAutoPass struct {
-	e       *Engine
-	repo    store.Repo
-	envs    []staging.Env
-	effects []staging.Effect
-	autos   map[string]string
-	busy    map[string]bool
-	free    bool
-	job     *stagingAutoJob
+	e        *Engine
+	repo     store.Repo
+	envs     []staging.Env
+	prs      []store.PR
+	effects  []staging.Effect
+	autos    map[string]string
+	busy     map[string]bool
+	held     bool
+	free     bool
+	planning string
+	waitCI   bool
+	job      *stagingAutoJob
 }
 
-// stagingAutoJob is one automatic deploy to plan and start: PR pr of repo,
-// at its head, to envs.
+// stagingAutoJob is one automatic plan and deploy: PR pr of repo, at its
+// head, planned on envs and deployed to those of them deploy names that
+// the plan finds clean; fresh says one of envs has no answer at that head
+// yet (it is planned even while the default branch's CI holds the
+// deploys).
 type stagingAutoJob struct {
-	repo store.Repo
-	pr   store.PR
-	envs []staging.Env
+	repo   store.Repo
+	pr     store.PR
+	envs   []staging.Env
+	deploy []string
+	fresh  bool
 }
 
-// newStagingAutoPass is repository r's pass this tick, its envs envs; nil
-// when [staging] auto_deploy is off.
-func (e *Engine) newStagingAutoPass(s Staging, r store.Repo, envs []staging.Env, autos map[string]string) *stagingAutoPass {
+// stagingAutoJobKey names pr's job at its head in Engine.stagingAutoBusy.
+func stagingAutoJobKey(pr store.PR) string {
+	return fmt.Sprintf("%d@%s", pr.Number, strings.ToLower(pr.HeadSHA))
+}
+
+// newStagingAutoPass is repository r's pass this tick, its envs envs and
+// its open PRs prs; nil when [staging] auto_deploy is off.
+func (e *Engine) newStagingAutoPass(ctx context.Context, s Staging, r store.Repo, envs []staging.Env, prs []store.PR, autos map[string]string) *stagingAutoPass {
 	if !e.cfg.Staging.AutoDeploy || len(envs) == 0 {
 		return nil
 	}
-	p := &stagingAutoPass{e: e, repo: r, envs: envs, effects: s.Effects(r.FullName()), autos: autos, busy: map[string]bool{}}
+	p := &stagingAutoPass{e: e, repo: r, envs: envs, prs: prs, effects: s.Effects(r.FullName()), autos: autos, busy: map[string]bool{},
+		held: e.stagingAutoHeld(ctx)}
 	for _, f := range p.effects {
 		if f.Kind == "" && f.By == staging.ByAuto && stagingLive(f.State) {
 			p.busy[f.Env.Name] = true
@@ -166,9 +244,19 @@ func (e *Engine) newStagingAutoPass(s Staging, r store.Repo, envs []staging.Env,
 	}
 	k := strings.ToLower(r.FullName())
 	e.stagingMu.Lock()
-	p.free = !e.stagingAutoBusy[k] && !e.now().Before(e.stagingAutoNext[k])
+	p.planning = e.stagingAutoBusy[k]
+	p.waitCI = e.now().Before(e.stagingAutoNext[k])
 	e.stagingMu.Unlock()
+	p.free = p.planning == ""
 	return p
+}
+
+// stagingAutoHeld reports whether magnum's own deploys hold, as the other
+// automatic work does: a drain (draining: for a restart, a reboot or a
+// move of the panes, each of which waits for the deploys that run) or your
+// `magnum pause`. The effects already live go on.
+func (e *Engine) stagingAutoHeld(ctx context.Context) bool {
+	return e.draining(ctx) || e.userPause(ctx) != ""
 }
 
 // stagingLive reports whether an effect in state still runs: queued or
@@ -177,21 +265,22 @@ func stagingLive(state string) bool {
 	return state == staging.EffectQueued || state == staging.EffectRunning
 }
 
-// mark decides PR pr, whose statuses rec holds as just told, and writes
-// what magnum's own deploy does with its head into rec's envs: deploys on
-// an env its automatic effect of the head runs on, and on each target env
-// (stagingAutoTargets) of a settled head (stagingAutoWait) that it did not
-// leave to you; left, with why, on a target env it left to you. The first
-// PR of the pass with a target env no automatic effect holds becomes its
-// job, when a plan may start (the pass tells open PRs alone). A PR that is
-// not yours or that can never deploy gets no mark.
-func (p *stagingAutoPass) mark(ctx context.Context, pr store.PR, rec *StagingRecord) {
+// mark decides PR pr, whose statuses ss and record rec were just told, and
+// writes what magnum's own deploy does with its head into rec's envs:
+// deploys on an env its automatic effect of the head runs on; left, with
+// why, on a target env (stagingAutoTargets) it left to you; and, for a
+// settled head while nothing holds the deploys, left on every other target
+// env when its base chain is not yours (stagingAutoBase), else deploys
+// where its plan was clean or is on its way (decide). A PR that is not
+// yours or that can never deploy gets no mark.
+func (p *stagingAutoPass) mark(ctx context.Context, pr store.PR, ss []staging.EnvStatus, rec *StagingRecord) {
 	if p == nil || !p.e.ownPR(pr) || StagingNeverDeploys(pr) {
 		return
 	}
 	targets := stagingAutoTargets(rec.Envs)
-	left := p.left(pr)
-	var want []string
+	kept := stagingAutoRecordAt(p.autos[kvPRStagingAuto(pr.ID)], pr.HeadSHA)
+	left := p.left(pr, kept)
+	var open []string
 	for i := range rec.Envs {
 		env := &rec.Envs[i]
 		switch {
@@ -201,25 +290,81 @@ func (p *stagingAutoPass) mark(ctx context.Context, pr store.PR, rec *StagingRec
 		case left[env.Env] != "":
 			env.Auto, env.AutoWhy = StagingAutoLeft, stagingClean(left[env.Env])
 		default:
-			want = append(want, env.Env)
+			open = append(open, env.Env)
 		}
 	}
-	if len(want) == 0 || p.e.stagingAutoWait(ctx, p.repo.FullName(), pr, p.effects) != "" {
+	if len(open) == 0 || p.held || p.e.stagingAutoWait(ctx, p.repo.FullName(), pr, p.effects) != "" {
 		return
 	}
-	var free []staging.Env
-	for i := range rec.Envs {
-		if !slices.Contains(want, rec.Envs[i].Env) {
-			continue
+	if why := p.stagingAutoBase(pr); why != "" {
+		for i := range rec.Envs {
+			if slices.Contains(open, rec.Envs[i].Env) {
+				rec.Envs[i].Auto, rec.Envs[i].AutoWhy = StagingAutoLeft, stagingClean(why)
+			}
 		}
-		rec.Envs[i].Auto = StagingAutoDeploys
-		if j := slices.IndexFunc(p.envs, func(e staging.Env) bool { return e.Name == rec.Envs[i].Env }); j >= 0 && !p.busy[p.envs[j].Name] {
-			free = append(free, p.envs[j])
+		return
+	}
+	p.decide(pr, ss, rec, kept, open)
+}
+
+// decide marks PR pr's open target envs (settled, nothing holds them) and
+// picks the pass's job: an env whose plan was clean on its tip reads
+// deploys (it waits for its turn) and is deployed once its env is free, no
+// failure waits for its next try and the default branch's CI does not
+// hold it; one whose plan is on its way reads deploys; one not planned at
+// this head (or whose tip moved) is planned. The first PR of the pass with
+// an env to plan or to deploy becomes its job, when the plan slot is free,
+// and its envs it plans read deploys.
+func (p *stagingAutoPass) decide(pr store.PR, ss []staging.EnvStatus, rec *StagingRecord, kept stagingAutoRecord, open []string) {
+	now := p.e.now()
+	flying := p.planning == stagingAutoJobKey(pr)
+	var plan, deploy, unplanned []string
+	for _, env := range open {
+		waits := kept.Retry[env].At.After(now)
+		switch {
+		case kept.cleanOn(env, stagingTipOf(ss, env)):
+			markStagingAuto(rec, env)
+			if !waits && !p.busy[env] && !p.waitCI {
+				plan, deploy = append(plan, env), append(deploy, env)
+			}
+		case waits:
+		case flying:
+			markStagingAuto(rec, env)
+		default:
+			plan, unplanned = append(plan, env), append(unplanned, env)
+			if !p.busy[env] && !p.waitCI {
+				deploy = append(deploy, env)
+			}
 		}
 	}
-	if p.free && p.job == nil && len(free) > 0 {
-		p.job = &stagingAutoJob{repo: p.repo, pr: pr, envs: free}
+	if !p.free || p.job != nil || len(plan) == 0 {
+		return
 	}
+	job := &stagingAutoJob{repo: p.repo, pr: pr, deploy: deploy, fresh: len(unplanned) > 0}
+	for _, env := range p.envs {
+		if slices.Contains(plan, env.Name) {
+			job.envs = append(job.envs, env)
+		}
+	}
+	p.job = job
+	for _, env := range unplanned {
+		markStagingAuto(rec, env) // its plan is on its way
+	}
+}
+
+// markStagingAuto marks env of rec deploys.
+func markStagingAuto(rec *StagingRecord, env string) {
+	if i := slices.IndexFunc(rec.Envs, func(e StagingEnv) bool { return e.Env == env }); i >= 0 {
+		rec.Envs[i].Auto, rec.Envs[i].AutoWhy = StagingAutoDeploys, ""
+	}
+}
+
+// stagingTipOf is env's tip as ss read it; "" when ss has none.
+func stagingTipOf(ss []staging.EnvStatus, env string) string {
+	if i := slices.IndexFunc(ss, func(s staging.EnvStatus) bool { return s.Env.Name == env }); i >= 0 {
+		return ss[i].Tip
+	}
+	return ""
 }
 
 // stagingAutoTargets are the envs of a PR's statuses envs (in the config's
@@ -240,6 +385,48 @@ func stagingAutoTargets(envs []StagingEnv) []string {
 	return out
 }
 
+// stagingAutoBase is why magnum leaves pr to you for its base, "" when it
+// may deploy it: the PR merges into the repository's default branch, or
+// into another open PR of yours (one whose head branch, in this
+// repository, is pr's base) whose own base does, the chain read from the
+// open PRs the pass knows. A stacked PR carries its base's unmerged
+// commits into the env, and the operator's rule is never a coworker's
+// work: a base that another author's PR heads, a branch no open PR heads,
+// or a chain that loops leaves it to you.
+func (p *stagingAutoPass) stagingAutoBase(pr store.PR) string {
+	def := p.repo.DefaultBranch
+	if def == "" {
+		return "the repository's default branch is not known yet"
+	}
+	seen := map[int]bool{pr.Number: true}
+	for base := deref(pr.BaseRef); base != def; {
+		var next *store.PR
+		for i := range p.prs {
+			q := &p.prs[i]
+			if q.IsCrossRepo || q.Number == pr.Number || deref(q.HeadRef) != base {
+				continue
+			}
+			if !p.e.ownPR(*q) {
+				return fmt.Sprintf("its base is %s's branch %s (#%d), not yours", oneLine(deref(q.AuthorLogin), 60), oneLine(base, 100), q.Number)
+			}
+			if next == nil {
+				next = q
+			}
+		}
+		switch {
+		case base == "":
+			return "its base branch is not known"
+		case next == nil:
+			return "its base " + oneLine(base, 100) + " is neither the default branch nor an open PR of yours"
+		case seen[next.Number]:
+			return fmt.Sprintf("its bases loop (#%d)", next.Number)
+		}
+		seen[next.Number] = true
+		base = deref(next.BaseRef)
+	}
+	return ""
+}
+
 // deploying reports whether an automatic effect of pr at its head is
 // queued or running on env.
 func (p *stagingAutoPass) deploying(pr store.PR, env string) bool {
@@ -250,14 +437,11 @@ func (p *stagingAutoPass) deploying(pr store.PR, env string) bool {
 }
 
 // left is why magnum leaves each env to you at pr's head, by env: what its
-// plan found (kvPRStagingAuto, of that head), and an env whose newest
+// plans and tries found (kept, of that head), and an env whose newest
 // deploy of the head ended failed, stopped for you or cancelled, whoever
 // asked for it.
-func (p *stagingAutoPass) left(pr store.PR) map[string]string {
-	out := map[string]string{}
-	if r, ok := parseStagingAutoRecord(p.autos[kvPRStagingAuto(pr.ID)]); ok && strings.EqualFold(r.Head, pr.HeadSHA) {
-		maps.Copy(out, r.Left)
-	}
+func (p *stagingAutoPass) left(pr store.PR, kept stagingAutoRecord) map[string]string {
+	out := maps.Clone(kept.Left)
 	newest := map[string]staging.Effect{}
 	for _, f := range p.effects {
 		if f.Kind != "" || f.PR.Number != pr.Number || !strings.EqualFold(f.PR.Head, pr.HeadSHA) {
@@ -357,15 +541,15 @@ func (p *stagingAutoPass) start(ctx context.Context, s Staging) {
 }
 
 // startStagingAuto plans and starts job on a goroutine of its own
-// (stagingWG, cut by the stop), unless a plan of its repository runs.
+// (stagingWG, cut by the stop), unless a job of its repository runs.
 func (e *Engine) startStagingAuto(ctx context.Context, s Staging, job stagingAutoJob) {
 	k := strings.ToLower(job.repo.FullName())
 	e.stagingMu.Lock()
-	if e.stagingAutoBusy[k] || ctx.Err() != nil || e.stagingCtx.Err() != nil {
+	if e.stagingAutoBusy[k] != "" || ctx.Err() != nil || e.stagingCtx.Err() != nil {
 		e.stagingMu.Unlock()
 		return
 	}
-	e.stagingAutoBusy[k] = true
+	e.stagingAutoBusy[k] = stagingAutoJobKey(job.pr)
 	e.stagingMu.Unlock()
 	e.stagingWG.Go(func() {
 		defer func() {
@@ -382,13 +566,21 @@ func (e *Engine) startStagingAuto(ctx context.Context, s Staging, job stagingAut
 	})
 }
 
-// autoDeploy plans job's PR on its envs and deploys it, by staging.ByAuto,
-// to those its plan lets magnum deploy by itself (stagingAutoRefusal),
-// leaving the others to you at that head (leaveStagingAuto). It checks the
-// PR again first: a head that moved, or a PR E would refuse, waits for the
-// next tick's decision; while the default branch's CI runs, the
-// repository's plans wait stagingAutoMasterWait. A failure to plan or to
-// start leaves the envs to you at that head, saying why.
+// stagingAutoStopped reports whether ctx, a job's, ended because the
+// daemon stops (cancelled), not because the job ran out its time: a stop
+// records nothing, a timeout is a failure that may pass.
+func stagingAutoStopped(ctx context.Context) bool {
+	return ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded)
+}
+
+// autoDeploy plans job's PR on its envs, keeps each env's answer at that
+// head (clean on its tip, or left to you: stagingAutoRefusal), and
+// deploys, by staging.ByAuto, the clean envs job.deploy names. It checks
+// the PR again first: a head that moved, or a PR E would refuse, waits for
+// the next tick's decision. While the default branch's CI runs, the
+// repository's deploys wait stagingAutoMasterWait (a job with nothing to
+// plan waits before it plans). A failure that may pass (stagingAutoFailed)
+// is tried again later; the daemon's stop records nothing.
 func (e *Engine) autoDeploy(ctx context.Context, s Staging, job stagingAutoJob) {
 	repo, full := job.repo, job.repo.FullName()
 	label := fmt.Sprintf("%s#%d", full, job.pr.Number)
@@ -396,12 +588,8 @@ func (e *Engine) autoDeploy(ctx context.Context, s Staging, job stagingAutoJob) 
 	if err != nil || e.stagingDeployRefusal(pr, label, StagingDeployPayload{Head: job.pr.HeadSHA}) != "" { // E's refusal, the moved head's among them
 		return
 	}
-	if w := e.masterCIRunning(ctx, repo); w != "" {
-		e.stagingMu.Lock()
-		e.stagingAutoNext[strings.ToLower(full)] = e.now().Add(stagingAutoMasterWait)
-		e.stagingMu.Unlock()
-		e.log.Info("staging: magnum's own deploy waits for the default branch's CI", "pr", label, "why", w)
-		return
+	if !job.fresh && e.stagingAutoWaitCI(ctx, repo, label) {
+		return // every env's plan was clean: nothing to plan before the deploy may start
 	}
 	names := make([]string, len(job.envs))
 	for i, env := range job.envs {
@@ -409,30 +597,53 @@ func (e *Engine) autoDeploy(ctx context.Context, s Staging, job stagingAutoJob) 
 	}
 	id, _, err := e.stagingFixer(full)
 	if err != nil {
-		e.leaveStagingAuto(ctx, repo, pr, leftAll(names, "magnum cannot push it: "+oneLine(err.Error(), 300)), "warn")
+		e.stagingAutoFailed(ctx, repo, pr, names, "magnum cannot push it: "+oneLine(err.Error(), 300))
 		return
 	}
 	plan, err := s.Plan(ctx, staging.PR{Repo: full, Number: pr.Number, Head: pr.HeadSHA, Base: deref(pr.BaseRef), HeadRef: deref(pr.HeadRef)}, job.envs)
 	if err != nil {
-		if ctx.Err() == nil {
-			e.leaveStagingAuto(ctx, repo, pr, leftAll(names, "its plan failed: "+oneLine(err.Error(), 300)), "warn")
+		if !stagingAutoStopped(ctx) {
+			e.stagingAutoFailed(ctx, repo, pr, names, "its plan failed: "+oneLine(err.Error(), 300))
 		}
 		return
 	}
 	take, shown, left := e.stagingAutoTakes(plan)
-	e.leaveStagingAuto(ctx, repo, pr, left, "info")
-	if len(take) == 0 {
+	e.keepStagingAutoPlan(ctx, repo, pr, take, left)
+	var now []staging.EnvPlan
+	var nowShown []StagingPlanEnv
+	for i, ep := range take {
+		if slices.Contains(job.deploy, ep.Env.Name) {
+			now, nowShown = append(now, ep), append(nowShown, shown[i])
+		}
+	}
+	if len(now) == 0 || (job.fresh && e.stagingAutoWaitCI(ctx, repo, label)) {
 		return
 	}
-	e.startAutoEffects(ctx, s, repo, pr, plan, take, shown, id.Login)
+	e.startAutoEffects(ctx, s, repo, pr, plan, now, nowShown, id.Login)
+}
+
+// stagingAutoWaitCI reports whether repo's default branch's CI runs
+// (masterCIRunning), and then holds the repository's automatic deploys
+// stagingAutoMasterWait, saying so in the log.
+func (e *Engine) stagingAutoWaitCI(ctx context.Context, repo store.Repo, label string) bool {
+	w := e.masterCIRunning(ctx, repo)
+	if w == "" {
+		return false
+	}
+	e.stagingMu.Lock()
+	e.stagingAutoNext[strings.ToLower(repo.FullName())] = e.now().Add(stagingAutoMasterWait)
+	e.stagingMu.Unlock()
+	e.log.Info("staging: magnum's own deploy waits for the default branch's CI", "pr", label, "why", w)
+	return true
 }
 
 // startAutoEffects starts the effects of take, the envs of plan magnum
-// deploys by itself (shown, as the answer to a deploy carries them), by
-// staging.ByAuto, pushed as pusher, after stagingPlanRefusal with a seen
-// that names each env and nothing else (the last guard: a merge that adds
-// or changes a migration or changes a workflow is refused), and records
-// it.
+// deploys by itself now (shown, as the answer to a deploy carries them),
+// by staging.ByAuto, pushed as pusher, after stagingPlanRefusal with a
+// seen that names each env and nothing else (the last guard: a merge that
+// adds or changes a migration or changes a workflow is refused, and left
+// to you), and records it; a start that fails may pass
+// (stagingAutoFailed).
 func (e *Engine) startAutoEffects(ctx context.Context, s Staging, repo store.Repo, pr store.PR, plan staging.DeployPlan,
 	take []staging.EnvPlan, shown []StagingPlanEnv, pusher string) {
 	names := make([]string, len(shown))
@@ -447,11 +658,16 @@ func (e *Engine) startAutoEffects(ctx context.Context, s Staging, repo store.Rep
 	plan.Envs = take
 	ids, err := s.Deploy(ctx, plan, staging.ByAuto)
 	if err != nil {
-		if ctx.Err() == nil {
-			e.leaveStagingAuto(ctx, repo, pr, leftAll(names, "its deploy did not start: "+oneLine(err.Error(), 300)), "warn")
+		if !stagingAutoStopped(ctx) {
+			e.stagingAutoFailed(ctx, repo, pr, names, "its deploy did not start: "+oneLine(err.Error(), 300))
 		}
 		return
 	}
+	e.updateStagingAuto(ctx, pr, func(r *stagingAutoRecord) {
+		for _, env := range names {
+			delete(r.Retry, env)
+		}
+	})
 	effects := make([]string, len(ids))
 	for i, id := range ids {
 		effects[i] = string(id)
@@ -507,34 +723,91 @@ func stagingAutoRefusal(pe StagingPlanEnv) string {
 	return ""
 }
 
+// updateStagingAuto applies edit to pr's kvPRStagingAuto at its head (an
+// empty one when it holds another head's) and writes it.
+func (e *Engine) updateStagingAuto(ctx context.Context, pr store.PR, edit func(r *stagingAutoRecord)) {
+	k := kvPRStagingAuto(pr.ID)
+	v, _ := e.getKV(ctx, k)
+	r := stagingAutoRecordAt(v, pr.HeadSHA)
+	edit(&r)
+	if b, err := json.Marshal(r); err == nil {
+		e.setKV(ctx, k, string(b))
+	}
+}
+
+// keepStagingAutoPlan keeps a plan's answers at pr's head: each env of
+// take was clean on its tip, and each env of left is left to you
+// (leaveStagingAuto).
+func (e *Engine) keepStagingAutoPlan(ctx context.Context, repo store.Repo, pr store.PR, take []staging.EnvPlan, left map[string]string) {
+	if len(take) > 0 {
+		e.updateStagingAuto(ctx, pr, func(r *stagingAutoRecord) {
+			for _, ep := range take {
+				r.Clean[ep.Env.Name] = ep.Tip
+			}
+		})
+	}
+	e.leaveStagingAuto(ctx, repo, pr, left, "info")
+}
+
 // leaveStagingAuto records that magnum leaves each env of left to you at
-// pr's head, with why (kvPRStagingAuto, beside what it left there before
+// pr's head, with why (kvPRStagingAuto, beside what it found there before
 // at that head), and says so in an event per env at level: the next tick
 // marks the env left, and E stays yours.
 func (e *Engine) leaveStagingAuto(ctx context.Context, repo store.Repo, pr store.PR, left map[string]string, level string) {
 	if len(left) == 0 {
 		return
 	}
-	k := kvPRStagingAuto(pr.ID)
-	r, ok := stagingAutoRecord{}, false
-	if v, found := e.getKV(ctx, k); found {
-		r, ok = parseStagingAutoRecord(v)
-	}
-	if !ok || !strings.EqualFold(r.Head, pr.HeadSHA) {
-		r = stagingAutoRecord{Head: pr.HeadSHA}
-	}
-	if r.Left == nil {
-		r.Left = map[string]string{}
-	}
+	e.updateStagingAuto(ctx, pr, func(r *stagingAutoRecord) {
+		for env, why := range left {
+			r.Left[env] = stagingClean(why)
+			delete(r.Clean, env)
+			delete(r.Retry, env)
+		}
+	})
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	for _, env := range slices.Sorted(maps.Keys(left)) {
 		why := stagingClean(left[env])
-		r.Left[env] = why
 		e.event(ctx, level, prSubject(repo, pr.Number), "staging.auto_left",
 			"magnum leaves "+label+" at "+textx.ShortSHA(pr.HeadSHA)+" on "+env+" to you: "+why,
 			map[string]any{"env": env, "head": pr.HeadSHA, "why": why})
 	}
-	if b, err := json.Marshal(r); err == nil {
-		e.setKV(ctx, k, string(b))
+}
+
+// stagingAutoFailed records a failure of magnum's own deploy of pr's head
+// on each of envs that may pass (why): the env's failures in a row grow by
+// one, and its next try waits stagingAutoBackoff's wait for them; the
+// failure after the last wait leaves the env to you at that head, with
+// why and the tries. Each says so in an event.
+func (e *Engine) stagingAutoFailed(ctx context.Context, repo store.Repo, pr store.PR, envs []string, why string) {
+	why = stagingClean(why)
+	now := e.now()
+	tries := map[string]stagingAutoRetry{}
+	e.updateStagingAuto(ctx, pr, func(r *stagingAutoRecord) {
+		for _, env := range envs {
+			rt := r.Retry[env]
+			rt.Fails++
+			rt.Why = why
+			if rt.Fails > len(stagingAutoBackoff) {
+				delete(r.Retry, env)
+			} else {
+				rt.At = now.Add(stagingAutoBackoff[rt.Fails-1])
+				r.Retry[env] = rt
+			}
+			tries[env] = rt
+		}
+	})
+	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
+	gave := map[string]string{}
+	for _, env := range slices.Sorted(maps.Keys(tries)) {
+		rt := tries[env]
+		if rt.Fails > len(stagingAutoBackoff) {
+			gave[env] = fmt.Sprintf("%s (%s)", why, textx.Count(rt.Fails, "try", "tries"))
+			continue
+		}
+		e.event(ctx, "info", prSubject(repo, pr.Number), "staging.auto_retry",
+			fmt.Sprintf("magnum tries its deploy of %s at %s to %s again at %s (try %d failed): %s", label, textx.ShortSHA(pr.HeadSHA), env,
+				waitClock(rt.At, now), rt.Fails, why),
+			map[string]any{"env": env, "head": pr.HeadSHA, "why": why, "fails": rt.Fails, "at": rt.At})
 	}
+	e.leaveStagingAuto(ctx, repo, pr, gave, "warn")
 }

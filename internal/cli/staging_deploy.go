@@ -331,7 +331,7 @@ func (s *screenActions) StagingPlan(ctx context.Context, ref string, envs []stri
 		}
 		ask, asked = q, &tui.StagingAsked{Envs: deploy, Head: ans.Head}
 		for _, sn := range seen {
-			asked.Seen = append(asked.Seen, tui.StagingSeen{Env: sn.Env, Migrations: sn.Migrations, Workflows: sn.Workflows})
+			asked.Seen = append(asked.Seen, tui.StagingSeen{Env: sn.Env, Migrations: sn.Migrations, Edits: sn.Edits, Workflows: sn.Workflows})
 		}
 		return 0
 	})
@@ -350,7 +350,7 @@ func (s *screenActions) StagingDeploy(ctx context.Context, ref string, asked tui
 		}
 		p := engine.StagingDeployPayload{PRTarget: t.prTarget(), Envs: asked.Envs, Head: asked.Head, Seen: []engine.StagingSeen{}}
 		for _, sn := range asked.Seen {
-			p.Seen = append(p.Seen, engine.StagingSeen{Env: sn.Env, Migrations: sn.Migrations, Workflows: sn.Workflows})
+			p.Seen = append(p.Seen, engine.StagingSeen{Env: sn.Env, Migrations: sn.Migrations, Edits: sn.Edits, Workflows: sn.Workflows})
 		}
 		return stagingSendDeploy(ctx, c, d, d.actLabel(t.full(), t.PR.Number), p, d.quick().Wait, false)
 	})

@@ -15,17 +15,25 @@ import (
 // stagingMigration is the migration the fake daemon's plan of void adds.
 const stagingMigration = "db/migrate/20261105_add_coupons.rb"
 
+// stagingEdit is the migration the fake daemon's plan of void changes,
+// one that ran there, when the test asks for it.
+const stagingEdit = "db/migrate/20261101_add_codes.rb"
+
 // stagingPlanOf is the fake daemon's answer to a staging deploy of p: void
-// merges cleanly and adds stagingMigration, bart has the head already; a
-// deploy starts an effect per env it names.
-func stagingPlanOf(t *testing.T, p engine.StagingDeployPayload, head string) string {
+// merges cleanly and adds stagingMigration (and, with edits, changes
+// stagingEdit), bart has the head already; a deploy starts an effect per
+// env it names.
+func stagingPlanOf(t *testing.T, p engine.StagingDeployPayload, head string, edits bool) string {
 	t.Helper()
 	ans := engine.StagingDeployAnswer{Ref: "talkable/talkable#5", Head: head, DryRun: p.DryRun, Pusher: "fixer-app[bot]", AskedBy: "zhuravel"}
 	for _, env := range p.Envs {
 		switch env {
 		case "void", engine.StagingAll:
-			ans.Envs = append(ans.Envs, engine.StagingPlanEnv{Env: "void", Branch: "staging-void", Tip: "7c7c7c7", Clean: true,
-				Migrations: []string{stagingMigration}})
+			ep := engine.StagingPlanEnv{Env: "void", Branch: "staging-void", Tip: "7c7c7c7", Clean: true, Migrations: []string{stagingMigration}}
+			if edits {
+				ep.Edits = []string{stagingEdit}
+			}
+			ans.Envs = append(ans.Envs, ep)
 		}
 		switch env {
 		case "bart", engine.StagingAll:
@@ -48,8 +56,9 @@ func stagingPlanOf(t *testing.T, p engine.StagingDeployPayload, head string) str
 }
 
 // stagingDaemon answers each pending staging request as the daemon does:
-// a deploy with stagingPlanOf, a cancel with its words.
-func (h *actHarness) stagingDaemon(head string) {
+// a deploy with stagingPlanOf (void's merge changing stagingEdit too when
+// edits), a cancel with its words.
+func (h *actHarness) stagingDaemon(head string, edits ...bool) {
 	h.onSleep = func(h *actHarness) {
 		for _, r := range h.requests() {
 			if r.State != store.RequestPending {
@@ -57,7 +66,7 @@ func (h *actHarness) stagingDaemon(head string) {
 			}
 			res := "cancelled staging deploy void-5-x"
 			if r.Kind == engine.ReqStagingDeploy {
-				res = stagingPlanOf(h.t, actDecode[engine.StagingDeployPayload](h.t, r.Payload), head)
+				res = stagingPlanOf(h.t, actDecode[engine.StagingDeployPayload](h.t, r.Payload), head, slices.Contains(edits, true))
 			}
 			if err := h.st.CompleteRequest(h.ctx, r.ID, store.RequestDone, res); err != nil {
 				h.t.Fatal(err)
@@ -305,6 +314,24 @@ func TestScreenStagingDeployPlansThenDeploysBoundToThePlan(t *testing.T) {
 	}
 	if res, err := acts.StagingPlan(ctx, "talkable#5", []string{"bart"}); err == nil || res.Ask != "" || !strings.Contains(err.Error(), "nothing to deploy") {
 		t.Errorf("a plan with nothing to deploy = %+v, %v", res, err)
+	}
+
+	// void's merge also changes a migration that ran there: the question
+	// names it, and the y binds it, so the daemon's guard takes the deploy
+	// (a Seen without it is refused: "which the question did not name").
+	h.stagingDaemon(prs[5].HeadSHA, true)
+	res, err = acts.StagingPlan(ctx, "talkable#5", []string{"void"})
+	if err != nil || !strings.Contains(res.Ask, "void's merge changes a migration that ran there: "+stagingEdit) ||
+		res.Staging == nil || len(res.Staging.Seen) != 1 || !slices.Equal(res.Staging.Seen[0].Edits, []string{stagingEdit}) {
+		t.Fatalf("the plan with an edit = %+v, %v", res, err)
+	}
+	if res, err = acts.StagingDeploy(ctx, "talkable#5", *res.Staging); err != nil || res.Ask != "" {
+		t.Fatalf("the deploy with an edit = %+v, %v", res, err)
+	}
+	reqs = h.requests()
+	if p := actDecode[engine.StagingDeployPayload](t, reqs[len(reqs)-1].Payload); p.DryRun || len(p.Seen) != 1 ||
+		!slices.Equal(p.Seen[0].Edits, []string{stagingEdit}) || !slices.Equal(p.Seen[0].Migrations, []string{stagingMigration}) {
+		t.Fatalf("the deploy's payload %+v: want the edit the question named", p)
 	}
 }
 

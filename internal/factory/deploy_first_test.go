@@ -678,7 +678,8 @@ func TestPRStatesSayWhichPRsNeverDeployToAStaging(t *testing.T) {
 // (PRState.DeployingHead), from the records the board reads (the review
 // daemon's staging.deploy.* rows), in a repository with staging envs, when
 // the screen asks for them (deployRecords on the context): a deploy queued
-// or running for the head is; one that stopped for you (needs you), one that
+// (behind another PR's on its env included, from the record its queuing
+// wrote) or running for the head is; one that stopped for you (needs you), one that
 // ended, one of an older head and another PR's are not, and the line they
 // leave stays. A repository without staging envs reads none.
 func TestPRStatesSayWhetherADeployOfThePRsHeadRuns(t *testing.T) {
@@ -691,7 +692,7 @@ func TestPRStatesSayWhetherADeployOfThePRsHeadRuns(t *testing.T) {
 		setKV(t, st, engine.KVStagingDeploy(effect), engine.StagingDeployRecord{Effect: effect, Repo: "example/shop", Number: n, Head: head,
 			Env: "void", Step: "merge", Phase: "begin", State: state, Seq: 2, At: time.Now()})
 	}
-	want := map[int]bool{7: true, 8: true, 9: false, 10: false, 11: false, 12: false}
+	want := map[int]bool{7: true, 8: true, 9: false, 10: false, 11: false, 12: false, 13: true}
 	for n := range want {
 		magnumPR(t, st, n, head, nil)
 	}
@@ -701,6 +702,11 @@ func TestPRStatesSayWhetherADeployOfThePRsHeadRuns(t *testing.T) {
 	deploy("void-10-a", 10, head, "done")
 	deploy("void-11-a", 11, older, "running")
 	deploy("void-99-a", 99, head, "running") // another PR's: #12 has none
+	// #13's, queued behind #99's, as the library's event records it when
+	// Deploy queues it, before any claim.
+	setKV(t, st, engine.KVStagingDeploy("void-13-a"), engine.StagingDeployRecord{Effect: "void-13-a", Repo: "example/shop", Number: 13, Head: head,
+		Env: "void", By: "auto", Step: "claim", Phase: "begin", State: "queued", Why: "waiting for the env", Text: "queued: waiting for void",
+		Seq: 1, At: time.Now()})
 	prs, err := NewMagnum(l, cfg).OwnPRs(ctx)
 	if err != nil || len(prs) != len(want) {
 		t.Fatalf("OwnPRs = %+v, %v; want %d PRs", prs, err, len(want))

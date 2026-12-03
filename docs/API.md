@@ -13451,12 +13451,15 @@ type StagingEnv struct {
 	Why        string    `json:"why,omitempty"` // unknown, or what could not be told
 	// Auto is what magnum's own deploy (staging_auto.go) does with the head
 	// on this env, told with the state: StagingAutoDeploys while it deploys
-	// the head here by itself (the head is settled and the env is its
-	// target: its plan, its turn on the env, or its effect queued or
-	// running), StagingAutoLeft when it leaves the env to you at this head,
-	// AutoWhy saying why (its merge adds or changes a migration, a deploy
-	// of the head there ended failed, stopped for you or cancelled); ""
-	// otherwise, and for a PR that is not yours.
+	// the head here by itself (the head is settled, nothing holds the
+	// deploys, and the env is its target: its plan on its way, its plan
+	// clean on the env's tip while it waits for its turn, or its effect
+	// queued or running), StagingAutoLeft when it leaves the env to you at
+	// this head, AutoWhy saying why (its merge adds or changes a migration,
+	// a deploy of the head there ended failed, stopped for you or
+	// cancelled, its tries failed, its base is not your own); "" otherwise,
+	// while a drain or a pause holds the deploys, and for a PR that is not
+	// yours.
 	Auto    string `json:"auto,omitempty"`
 	AutoWhy string `json:"auto_why,omitempty"`
 }
@@ -45090,10 +45093,12 @@ type StagingInfo struct {
 type StagingSeen struct {
 	Env        string
 	Migrations []string
+	Edits      []string
 	Workflows  bool
 }
     StagingSeen is what a deploy's question named of one env's plan:
-    the migrations Jenkins then runs, and whether the merge changes
+    the migrations Jenkins then runs, the ones the merge changes that ran
+    there already (Edits: they never run again), and whether the merge changes
     .github/workflows.
 
 type StalledEnv struct {

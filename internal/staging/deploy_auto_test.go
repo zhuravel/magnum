@@ -160,3 +160,44 @@ func TestAMergeThatStillEditsTheMigrationThePlanShowedGoesOn(t *testing.T) {
 		t.Errorf("the merge's parents are %q, want the moved tip %s first", parents, short(moved))
 	}
 }
+
+// deliveredOf are the events delivered of effect id, whole.
+func (w *deployWorld) deliveredOf(id EffectID) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	for _, d := range w.delivered {
+		if strings.HasPrefix(d, "{ID:"+string(id)+" ") {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// A deploy queued behind another one on its env says so in one event when
+// Deploy writes it, its state queued, so the review daemon records it and
+// every view shows it deploying the PR's head before its claim; a deploy
+// that claims its env at once says nothing of a queue.
+func TestADeployQueuedBehindAnotherSaysSoWhenItIsQueued(t *testing.T) {
+	t.Parallel()
+	w := newDeployWorld(t)
+	c := w.client()
+	defer c.Close()
+	first := w.deploy(c, 1)
+	ids, err := c.Deploy(context.Background(), w.plan(c, 9), ByAuto)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("Deploy: %v, %v", ids, err)
+	}
+	if e := w.effect(c, ids[0]); e.State != EffectQueued {
+		t.Fatalf("the second deploy: %+v, want queued behind %s", e, first)
+	}
+	got := w.deliveredOf(ids[0])
+	if len(got) != 1 || !strings.Contains(got[0], " State:queued ") || !strings.HasSuffix(got[0], " claim begin queued: waiting for void") {
+		t.Fatalf("the queued deploy's events %q, want one that says it waits for void", got)
+	}
+	for _, d := range w.deliveredOf(first) {
+		if strings.Contains(d, "queued:") {
+			t.Errorf("the deploy that claimed void at once: %q", d)
+		}
+	}
+}
