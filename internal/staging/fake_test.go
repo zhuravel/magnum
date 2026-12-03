@@ -19,6 +19,7 @@ type fakeGit struct {
 	commits  map[string]Commit   // by sha
 	refs     map[string]string   // the remote's refs, by full name
 	paths    map[string][]string // ChangedPaths by head
+	diffs    map[string][]string // ChangedPaths by base...head, before paths; a nil list fails the read
 	missing  map[string]bool     // refs a fetch says the remote lacks
 	fetchErr error               // every fetch fails with it
 	calls    map[string]int      // by method
@@ -34,7 +35,7 @@ type fakeGit struct {
 
 func newFakeGit() *fakeGit {
 	return &fakeGit{base: "master", commits: map[string]Commit{}, refs: map[string]string{},
-		paths: map[string][]string{}, missing: map[string]bool{}, calls: map[string]int{}}
+		paths: map[string][]string{}, diffs: map[string][]string{}, missing: map[string]bool{}, calls: map[string]int{}}
 }
 
 func (g *fakeGit) count(method string) {
@@ -214,6 +215,12 @@ func (g *fakeGit) ChangedPaths(_ context.Context, dir string, env map[string]str
 	g.count("ChangedPaths")
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if p, ok := g.diffs[base+"..."+head]; ok {
+		if p == nil {
+			return nil, fmt.Errorf("no diff of %s...%s", base, head)
+		}
+		return p, nil
+	}
 	p, ok := g.paths[head]
 	if !ok {
 		return nil, fmt.Errorf("no paths for %s", head)

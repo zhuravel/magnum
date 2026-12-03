@@ -278,7 +278,8 @@ func (p *cardPainter) taskBody(c TaskCard) (lines []string, cursor int) {
 // CI, findings and approvals in the board's cells, as home's columns draw
 // them, the CI with why GitHub blocks the merge and the failed jobs'
 // pages under it (ciLinkRows); then STAGINGS, the PR on each staging
-// server (stagingsText) and under it the PR's staging deploys
+// server (stagingsText; one server a line when one ran the head's
+// migrations at an older commit) and under it the PR's staging deploys
 // (stagingDeployRows), and JIRA, where its issue stands (jiraText), why
 // its last read failed and Jira done while the PR is open (jiraDoneOpen),
 // with or without the PR's lines; a blank line after them.
@@ -315,7 +316,17 @@ func (p *cardPainter) prSection(card TaskCard) []string {
 		row("FIX LOOP", words(nil, c.FixLoop))
 	}
 	cells := p.stagingsText(card.Stagings)
-	row("STAGINGS", cells)
+	if slices.ContainsFunc(card.Stagings, ranCell) { // staging's words of a server that ran the head's migrations: one server a line
+		for i, c := range card.Stagings {
+			label := ""
+			if i == 0 {
+				label = "STAGINGS"
+			}
+			out = append(out, p.line(at(1, x-1, seg{label, p.st.Section}), placed{x, max(p.width-1-x, 1), p.stagingsText([]StagingCell{c})}))
+		}
+	} else {
+		row("STAGINGS", cells)
+	}
 	if len(card.StagingDeploys) > 0 {
 		if cells.width() == 0 { // no server's cell: the label stands over the deploys alone
 			out = append(out, p.line(at(1, x-1, seg{"STAGINGS", p.st.Section})))
@@ -512,7 +523,10 @@ func (p *cardPainter) jiraPlanText(jp *FactoryJiraPlan) cell {
 // stagingsText is the card's STAGINGS line: each staging server's name and
 // its cell as a wide row draws it, the state and how long it has stood
 // ("void: latest 3m · bart: CI 12m · bastion: none"); a server the PR is not
-// on says none, in words. None for no cell.
+// on says none, in words, and an outdated one that ran the head's
+// migrations says staging's words of it after its state ("bart: outdated
+// 1h (holds 5e6f7a8, one commit behind; both migrations ran here)"; the
+// card then draws one server a line). None for no cell.
 func (p *cardPainter) stagingsText(cells []StagingCell) cell {
 	var out cell
 	for i, c := range cells {
@@ -525,9 +539,16 @@ func (p *cardPainter) stagingsText(cells []StagingCell) cell {
 			continue
 		}
 		out = append(out, p.stageCell(c, formLong)...)
+		if ranCell(c) {
+			out = append(out, seg{" (" + c.Ran + ")", p.st.Dim})
+		}
 	}
 	return out
 }
+
+// ranCell reports whether c is an outdated server that ran the head's
+// migrations at the older commit it holds (StagingCell.Ran).
+func ranCell(c StagingCell) bool { return c.State == "outdated" && c.Ran != "" }
 
 // stagingDeployRows are the PR's staging deploys under the card's STAGINGS
 // line, from column x, in the board card's words and colors

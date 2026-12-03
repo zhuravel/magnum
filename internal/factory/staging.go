@@ -484,11 +484,17 @@ type stagingScreenTask struct {
 
 // stagingFileCell is one cell of staging.json: its env's name, its state in
 // the painter's words (stagingState) and the time of the read that first
-// saw it (zero before a read).
+// saw it (zero before a read); for an outdated one, the older commit of the
+// PR its env holds, how many commits behind the head, and how many
+// migrations ran there as the head has them (staging.EnvStatus.Ran; left
+// out for 0, and in a file of an older build).
 type stagingFileCell struct {
-	Name  string    `json:"name"`
-	State string    `json:"state"`
-	Seen  time.Time `json:"seen"`
+	Name   string    `json:"name"`
+	State  string    `json:"state"`
+	Seen   time.Time `json:"seen"`
+	In     string    `json:"in,omitempty"`
+	Behind int       `json:"behind,omitempty"`
+	Ran    int       `json:"ran,omitempty"`
 }
 
 // saveStagings writes staging.json from the tick's statuses st of tasks
@@ -512,6 +518,9 @@ func (e *Engine) saveStagings(tasks []registry.Task, st map[int64]taskStaging) {
 		cells := make([]stagingFileCell, len(ts.envs))
 		for i, s := range ts.envs {
 			c := stagingFileCell{Name: s.Env.Name, State: stagingState(s), Seen: read}
+			if s.State == staging.StateOutdated {
+				c.In, c.Behind, c.Ran = s.InTip, s.Behind, s.Ran
+			}
 			if m != nil && m.pr == ts.ref.Number && i < len(m.cells) {
 				if p := m.cells[i]; p.Name == c.Name && p.State == c.State && !p.Seen.IsZero() {
 					c.Seen = p.Seen
@@ -585,22 +594,39 @@ func readStagingScreen(l paths.Layout) map[int64]stagingScreenTask {
 
 // stagingCellsOf are task t's row's staging cells, from staging.json
 // (tasks): its published PR's (number n) when its repository has staging
-// envs in cfg, each cell's age the time since the read that first saw its
-// state. While no factory daemon runs (down), every cell is unknown: no
-// one reads them. None for another PR's entry or a task without one.
+// envs in cfg (taskFileCells), each cell's age the time since the read that
+// first saw its state, and staging's words for an outdated one whose env
+// ran the head's migrations (tui.StagingCell.Ran). While no factory daemon
+// runs (down), every cell is unknown: no one reads them. None for another
+// PR's entry or a task without one.
 func stagingCellsOf(cfg *config.Config, tasks map[int64]stagingScreenTask, t registry.Task, n int, down bool) []tui.StagingCell {
-	ts, ok := tasks[t.ID]
-	if !ok || t.State != registry.TaskPublished || n <= 0 || ts.PR != n || len(cfg.Stagings(t.Repo)) == 0 {
+	file, ok := taskFileCells(cfg, tasks, t, n)
+	if !ok {
 		return nil
 	}
-	cells := make([]tui.StagingCell, len(ts.Cells))
-	for i, c := range ts.Cells {
+	cells := make([]tui.StagingCell, len(file))
+	for i, c := range file {
 		cells[i] = tui.StagingCell{Name: c.Name, State: c.State, Seen: c.Seen}
-		if down {
+		switch {
+		case down:
 			cells[i].State = "unknown"
+		case c.State == "outdated":
+			cells[i].Ran = staging.RanWords(c.In, c.Behind, c.Ran)
 		}
 	}
 	return cells
+}
+
+// taskFileCells are task t's cells in staging.json (tasks), as
+// stagingCellsOf takes them: its published PR's (number n) when its
+// repository has staging envs in cfg; ok is false for another PR's entry
+// or a task without one.
+func taskFileCells(cfg *config.Config, tasks map[int64]stagingScreenTask, t registry.Task, n int) (cells []stagingFileCell, ok bool) {
+	ts, ok := tasks[t.ID]
+	if !ok || t.State != registry.TaskPublished || n <= 0 || ts.PR != n || len(cfg.Stagings(t.Repo)) == 0 {
+		return nil, false
+	}
+	return ts.Cells, true
 }
 
 // prStagings are a published PR's stagings in its status file's words at

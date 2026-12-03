@@ -578,10 +578,13 @@ func TestUnchangedStagingStatesWriteNothing(t *testing.T) {
 
 // staging.json names its fields itself (name, state, seen), never by the Go
 // names of the screen's types: a daemon and a screen of two builds read one
-// file.
+// file. An outdated cell adds the older commit its env holds, how far
+// behind, and how many of the head's migrations ran there (in, behind,
+// ran), which the screen's deploy-first rule and the card's words read.
 func TestTheStagingFileNamesItsOwnFields(t *testing.T) {
 	r, f := newStagingRig(t)
-	f.set("void", staging.EnvStatus{State: staging.StateLatest})
+	f.set("void", staging.EnvStatus{State: staging.StateLatest, InTip: "aaa1111", Ran: 2})
+	f.set("bart", staging.EnvStatus{State: staging.StateOutdated, InTip: "5e6f7a8", Behind: 1, Ran: 2})
 	r.tick()
 	b, err := os.ReadFile(r.layout.FactoryStaging())
 	if err != nil {
@@ -603,6 +606,11 @@ func TestTheStagingFileNamesItsOwnFields(t *testing.T) {
 	keys := slices.Sorted(maps.Keys(cells[0]))
 	if !slices.Equal(keys, []string{"name", "seen", "state"}) || cells[0]["name"] != "void" || cells[0]["state"] != "latest" {
 		t.Errorf("a cell %v, want name, state and seen", cells[0])
+	}
+	keys = slices.Sorted(maps.Keys(cells[1]))
+	if !slices.Equal(keys, []string{"behind", "in", "name", "ran", "seen", "state"}) || cells[1]["in"] != "5e6f7a8" ||
+		cells[1]["behind"] != float64(1) || cells[1]["ran"] != float64(2) {
+		t.Errorf("an outdated cell %v, want in, behind and ran besides", cells[1])
 	}
 }
 

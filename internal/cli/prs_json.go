@@ -198,11 +198,15 @@ type prsJSONStaging struct {
 	Why        string    `json:"why"`
 	Auto       string    `json:"auto,omitempty"`
 	AutoWhy    string    `json:"auto_why,omitempty"`
+	// Ran is staging's words for an outdated env that ran the head's
+	// migrations at the older commit it holds (tui.StagingInfo.Ran), which
+	// satisfies the deploy before the merge; left out otherwise.
+	Ran string `json:"ran,omitempty"`
 }
 
 func prsJSONStagingOf(s tui.StagingInfo) prsJSONStaging {
 	return prsJSONStaging{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
-		PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy}
+		PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy, Ran: s.Ran}
 }
 
 // prsJSONOpen is autofix = "open"'s verdict on your own PR: fixing, waits,

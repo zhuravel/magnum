@@ -414,7 +414,7 @@ func (c *Client) build(ctx context.Context, repo, dir string, env map[string]str
 			st.status(PR{Repo: repo, Number: n, Head: st.PRs[n].Head, Base: st.PRs[n].Base}, Env{Name: e.Env, Branch: branch}, now, r)
 		}
 	}
-	st.prune()
+	st.prune(r.diffed)
 	return st
 }
 
@@ -427,9 +427,10 @@ func nonNil[V any](m map[string]V) map[string]V {
 }
 
 // prune drops the caches nothing in st refers to any more: the runs of
-// tips no window holds, the paths of ranges no fetched PR has, the
+// tips no window holds, the paths of ranges no fetched PR has and no
+// status of this Refresh read (used: an outdated PR's older commit), the
 // deployments of environments the remote no longer has.
-func (st *state) prune() {
+func (st *state) prune(used map[string]*pathsEntry) {
 	merges, ranges, envs := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, e := range st.Envs {
 		envs[e.Env] = true
@@ -441,7 +442,10 @@ func (st *state) prune() {
 		ranges[pathsKey(p.Base, p.Head)] = true
 	}
 	maps.DeleteFunc(st.Runs, func(sha string, _ *runEntry) bool { return !merges[sha] })
-	maps.DeleteFunc(st.Paths, func(key string, _ *pathsEntry) bool { return !ranges[key] })
+	maps.DeleteFunc(st.Paths, func(key string, _ *pathsEntry) bool {
+		_, read := used[key]
+		return !ranges[key] && !read
+	})
 	maps.DeleteFunc(st.Deploys, func(env string, _ *deployEntry) bool { return !envs[env] })
 }
 
@@ -865,7 +869,20 @@ func (r *reader) read(sha string, prev *runEntry, namesOnly bool) *runEntry {
 }
 
 func (r *reader) paths(base, head string) *pathsEntry {
-	key := pathsKey(base, head)
+	if !validBranch(base) {
+		return nil
+	}
+	return r.diff(pathsKey(base, head), "refs/heads/"+base, head)
+}
+
+func (r *reader) between(from, to string) *pathsEntry {
+	return r.diff(rangeKey(from, to), from, to)
+}
+
+// diff is git's changed paths of from...to, kept under key: this Refresh's
+// read, else the last one (a failed one only within pathsRetry), else
+// git's.
+func (r *reader) diff(key, from, to string) *pathsEntry {
 	if e, ok := r.diffed[key]; ok {
 		return e
 	}
@@ -877,10 +894,7 @@ func (r *reader) paths(base, head string) *pathsEntry {
 	if r.ctx.Err() != nil {
 		return prev
 	}
-	if !validBranch(base) {
-		return nil
-	}
-	files, err := r.c.d.Git.ChangedPaths(r.ctx, r.dir, r.env, "refs/heads/"+base, head)
+	files, err := r.c.d.Git.ChangedPaths(r.ctx, r.dir, r.env, from, to)
 	e := &pathsEntry{Paths: files, ReadAt: r.now}
 	if err != nil {
 		e = &pathsEntry{Err: errLine(err), ReadAt: r.now}
