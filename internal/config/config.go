@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // Duration is a time.Duration that unmarshals from Go syntax ("30s", "5m",
@@ -64,6 +65,7 @@ type Config struct {
 	Daemon     Daemon     `toml:"daemon"`
 	Herdr      Herdr      `toml:"herdr"`
 	Terminal   Terminal   `toml:"terminal"`
+	Panes      Panes      `toml:"panes"`
 	GitHub     GitHub     `toml:"github"`
 	Pipeline   Pipeline   `toml:"pipeline"`
 	Usage      Usage      `toml:"usage"`
@@ -997,7 +999,7 @@ func LoadWithOptions(layout paths.Layout, file string, opts LoadOptions) (*Confi
 }
 
 // applyOverlay merges the user config: [[identity]], [[watch]], [[pool]]
-// and [[repo]] entries are appended; keys present under [daemon], [herdr], [terminal],
+// and [[repo]] entries are appended; keys present under [daemon], [herdr], [terminal], [panes],
 // [github], [pipeline], [usage], [triage], [learn], [notes], [board], [webhooks], [jira], [staging] and [factory] override the committed values key by key,
 // and [spend.<level>] tables merge into the base's by level, role and key (mergeSpendLevels).
 // Its [kinds.<name>] keys and [[role]] blocks are returned for buildPipeline:
@@ -1020,6 +1022,7 @@ func (c *Config) applyOverlay(path string, data []byte) (*layer, error) {
 	overlaySection(md, "daemon", &c.Daemon, &o.Daemon)
 	overlaySection(md, "herdr", &c.Herdr, &o.Herdr)
 	overlaySection(md, "terminal", &c.Terminal, &o.Terminal)
+	overlaySection(md, "panes", &c.Panes, &o.Panes)
 	overlaySection(md, "github", &c.GitHub, &o.GitHub)
 	overlaySection(md, "pipeline", &c.Pipeline, &o.Pipeline)
 	overlaySection(md, "usage", &c.Usage, &o.Usage)
@@ -1132,6 +1135,7 @@ func Defaults() *Config {
 		},
 		Herdr:    Herdr{Socket: "~/.config/herdr/herdr.sock", Notify: true},
 		Terminal: Terminal{App: "Terminal", Session: "default", Mouse: true, Icons: "unicode"},
+		Panes:    Panes{Backend: terminal.BackendHerdr},
 		GitHub:   GitHub{Transport: "gh", BudgetFloor: DefaultBudgetFloor},
 		Pipeline: Pipeline{PromptsDir: "{{repo}}/prompts", JudgeOwnPass: OwnPassParallel, RelatedLookback: Duration{14 * 24 * time.Hour}, RelatedIgnore: DefaultRelatedIgnore(), JudgeFreshAfter: Duration{90 * time.Minute}, FullPassEvery: DefaultFullPassEvery, AuditEvery: DefaultAuditEvery, ApproveAfterFullPass: DefaultApproveAfterFullPass, MaxSimplifications: DefaultMaxSimplifications, FullPassLines: DefaultFullPassLines, FullPassFiles: DefaultFullPassFiles, FullPassAfter: Duration{DefaultFullPassAfter}, JudgeFallback: DefaultJudgeFallback, FixRole: RoleClaudeFix, FixCycles: DefaultFixCycles, Autofix: AutofixNever, SettleQuiet: Duration{3 * time.Minute}, SettleMax: Duration{20 * time.Minute}, MagnumLateAfter: Duration{2 * time.Hour}, AutofixMaxLoops: DefaultAutofixMaxLoops, HandsOffAfterPush: Duration{30 * time.Minute}, FixCompactAt: DefaultFixCompactAt, WhiteboardRole: RoleClaudeWhiteboard, Spend: SpendMedium},
 		Usage:    Usage{CodexSoft: 80, CodexHard: 95},
