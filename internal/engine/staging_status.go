@@ -132,6 +132,11 @@ type StagingEnv struct {
 	// outdated an older one, Behind commits before the head.
 	InTip  string `json:"in,omitempty"`
 	Behind int    `json:"behind,omitempty"`
+	// Ran is, for outdated, how many migrations the PR changes when InTip
+	// has every one of them as the head has it (staging.EnvStatus.Ran): the
+	// env ran the head's migrations, so it satisfies the deploy before the
+	// merge (StagingFirst); 0 otherwise, and in a record of an older build.
+	Ran int `json:"ran,omitempty"`
 	// PushedAt is when the merge that brought InTip in was made, and
 	// DeployedAt, for latest, when the deployment that holds it was.
 	PushedAt   time.Time `json:"pushed_at,omitzero"`
@@ -175,8 +180,11 @@ func stagingRecordOf(head string, ss []staging.EnvStatus) StagingRecord {
 		case staging.StateLatest, staging.StatePushed, staging.StateOutdated:
 			e.InTip, e.Behind, e.PushedAt, e.RunURL = s.InTip, s.Behind, s.PushedAt, s.RunURL
 		}
-		if s.State == staging.StateLatest {
+		switch s.State {
+		case staging.StateLatest:
 			e.DeployedAt = s.DeployedAt
+		case staging.StateOutdated:
+			e.Ran = s.Ran
 		}
 		r.Envs = append(r.Envs, cleanStagingEnv(e))
 	}
@@ -618,9 +626,10 @@ func StagingShown(rec StagingRecord, ok bool, envs []staging.Env, head string, l
 // before its merge: staging.DeployBeforeMerge over files, the head's file
 // list (store.PRFilesOf, which the poll writes from GitHub's Details), and
 // shown, the envs as StagingShown shows them (unknown, and a state word
-// this build does not know, hold nothing back), every one in byte order and
-// its control characters spaces; nil when it need not, or files is another
-// head's or not listed (listed false). The board says it in
+// this build does not know, hold nothing back; an outdated one whose Ran
+// says it ran the head's migrations holds nothing back either), every one
+// in byte order and its control characters spaces; nil when it need not,
+// or files is another head's or not listed (listed false). The board says it in
 // staging.DeployBeforeMergeWords on the wait on your merge the look's idle
 // verdict leaves (OpenMergeIsYours), as the factory screen does from the
 // same rows.
@@ -637,6 +646,9 @@ func StagingFirst(files store.PRFiles, listed bool, head string, shown []Staging
 			st = staging.StateUnknown
 		}
 		envs[i] = staging.EnvStatus{Env: staging.Env{Name: s.Env}, State: st}
+		if st == staging.StateOutdated {
+			envs[i].InTip, envs[i].Behind, envs[i].Ran = s.InTip, s.Behind, s.Ran
+		}
 	}
 	ms, needed := staging.DeployBeforeMerge(files.Paths, envs)
 	if !needed {

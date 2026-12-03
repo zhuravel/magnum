@@ -462,6 +462,12 @@ type StagingInfo struct {
 	// again when that ends) or "left" (it leaves the env to you at this
 	// head, AutoWhy saying why); "" for none. StagingAutoWords says it.
 	Auto, AutoWhy string
+	// Ran is staging's words for an outdated env that ran the head's
+	// migrations at the older commit it holds (staging.RanWords: "holds
+	// 5e6f7a8, one commit behind; both migrations ran here"), which
+	// satisfies the deploy before the merge; "" for any other. The card's
+	// STAGINGS line says them in place of the commit and how far behind.
+	Ran string
 }
 
 // StagingAutoWords say what magnum's own deploy does with the head on s's
@@ -1077,7 +1083,7 @@ func cleanStagings(ss []StagingInfo) []StagingInfo {
 	out := make([]StagingInfo, len(ss))
 	for i, s := range ss {
 		s.Env, s.State, s.Detail, s.InTip, s.Why = cleanText(s.Env), cleanText(s.State), cleanText(s.Detail), cleanText(s.InTip), cleanText(s.Why)
-		s.Auto, s.AutoWhy = cleanText(s.Auto), cleanText(s.AutoWhy)
+		s.Auto, s.AutoWhy, s.Ran = cleanText(s.Auto), cleanText(s.AutoWhy), cleanText(s.Ran)
 		s.RunURL = ""
 		if l := cleanLinks([]CheckLink{{URL: ss[i].RunURL}}); len(l) == 1 {
 			s.RunURL = l[0].URL

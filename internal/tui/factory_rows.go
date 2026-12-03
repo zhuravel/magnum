@@ -313,6 +313,14 @@ type StagingCell struct {
 	// OnYou marks a conflict that is out of fix tries, which is on the
 	// operator: the cell turns yellow.
 	OnYou bool
+
+	// Ran is staging's words for an "outdated" cell whose env ran the
+	// head's migrations at the older commit it holds (staging.RanWords:
+	// "holds 5e6f7a8, one commit behind; both migrations ran here"), which
+	// satisfies the deploy before the merge; "" for any other. The task
+	// card's STAGINGS block says them after the cell's state, one env a
+	// line; a cell whose state is no longer outdated says none.
+	Ran string
 }
 
 // FactoryJiraStatus is where a task's Jira issue stands, as the factory

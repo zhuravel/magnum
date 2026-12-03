@@ -6353,13 +6353,19 @@ The changed files are those of the PR's head, never from a git call: a published
 change you pushed) when the card is of that head, else the files magnum's poller listed there (magnum's fixer may have
 pushed since), else the card's; your PR's are the files the poller listed at its head (a list that cannot be read is
 none, and hides no PR). One env that holds the head (`latest`, `CI`, `CI ✗`, `deploying`) or is not read (`?`, every
-cell while no factory daemon runs) keeps the merge as the move: the line says only what the mirror backs. CI, a
+cell while no factory daemon runs) keeps the merge as the move: the line says only what the mirror backs. So does an
+`outdated` env whose older commit has the PR's migrations as the head has them (the same paths and contents) and was
+deployed there with success (as the board reads it: Before the merge, under staging): its migrations ran there, and
+the card's STAGINGS block draws one server a line and says so after its state (`bart: outdated 1h (holds 5e6f7a8,
+one commit behind; both migrations ran here)`), in the board's words; a migration added, removed or edited since, or
+an older commit that no successful deployment holds, keeps the line. CI, a
 reviewer or findings stay the next step before it. A PR that can never deploy to a staging (its head lives in a fork,
 or its head branch is `master`, `main` or `staging-*`: the deploy's own refusal) gets no line, so `E` is not offered
 where the daemon would refuse it. While a staging deploy of the head runs (queued behind another deploy to its env, or
 running), a PR that changes a migration is a wait on others, not on you: its WAITS ON says `magnum: deploying to a
 staging (it changes db/migrate/…)`, with the same count words, it has no move and it sits in WAITS ON OTHERS, as the
-board's PR leaves its needs-you list, so it never says `merge is yours` before a staging ran the migration. It stays
+board's PR leaves its needs-you list, so it never says `merge is yours` before a staging ran the migration (an env
+that ran the head's migrations at an older commit already did, so such a PR keeps the merge words). It stays
 so when the push has landed and the env reads `CI`, until the deploy is not live. When the deploy ends done, the
 staging holds the head and the merge words come back. When it stops for you, the deploy-first line comes back with
 `E`, which resumes it, as it does for a deploy of an older head. With magnum's daemon down no live deploy is believed
@@ -8271,7 +8277,17 @@ puts it in WAITS ON OTHERS then, as `magnum: deploying to a staging (it changes 
 deploying`. So does a head magnum deploys by itself ([Automatic deploys](#automatic-deploys)), from the tick that
 decides it on. A deploy of the head that stopped for you keeps the line (E resumes it), as does one of an older head,
 and an env magnum's own deploy left to you adds why after the line's words. Nothing new reads GitHub or the mirror
-for it.
+for it. An `outdated` env ran the head's migrations when the env's newest successful deployment holds the merge
+that brought the older commit in, and the PR's migration files are the same at that commit as at the head (the same
+paths, the same contents: the pushes since changed no migration, which a merge of the base that brings the base's own
+migrations does not count against): it takes the line away too, and its STAGINGS line says so in place of the
+commit and count (`an older head · holds 5e6f7a8, one commit behind; both migrations ran here · pushed 3h ago`). The
+staging read compares them in the mirror, as it reads the PR's paths for a failed CI: git's diff of the head's paths
+after its base, of what changed between the two commits and of the older commit's paths after its base, each read
+once per commit and kept while it is in use. A migration added, removed or edited since, an older commit on the
+branch that no successful deployment holds (never deployed, or its CI or deploy failed), deployments that cannot be
+read, and a comparison that could not be read keep the line, as before. `--json` (`magnum tui`, `magnum staging`)
+has those words as the env's `ran`, left out for any other env.
 
 **Deploying, on your word.** `magnum staging <pr> --deploy void,bastion` (or `all`), and `E` on the board's and the
 dashboard's row (and on the factory screen's rows and cards, the same request), deploy your own PR (coworkers' PRs get a gate of their own later) through the [staging

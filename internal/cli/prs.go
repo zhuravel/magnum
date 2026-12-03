@@ -727,12 +727,16 @@ func boardStagings(ctx context.Context, st *store.Store, cfg *config.Config, r s
 
 // stagingInfosOf are shown, a PR's envs as engine.StagingShown shows them,
 // as the screens draw them, with what magnum's own deploy does with the
-// head on each (StagingInfo.Auto, AutoWhy).
+// head on each (StagingInfo.Auto, AutoWhy), and staging's words for an
+// outdated env that ran the head's migrations (StagingInfo.Ran).
 func stagingInfosOf(shown []engine.StagingEnv) []tui.StagingInfo {
 	out := make([]tui.StagingInfo, len(shown))
 	for i, s := range shown {
 		out[i] = tui.StagingInfo{Env: s.Env, State: s.State, Detail: s.Detail, InTip: s.InTip, Behind: s.Behind,
 			PushedAt: s.PushedAt, DeployedAt: s.DeployedAt, RunURL: s.RunURL, Why: s.Why, Auto: s.Auto, AutoWhy: s.AutoWhy}
+		if s.State == string(staging.StateOutdated) {
+			out[i].Ran = staging.RanWords(s.InTip, s.Behind, s.Ran)
+		}
 	}
 	return out
 }

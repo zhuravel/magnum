@@ -1,8 +1,11 @@
 package factory
 
 // A PR that waits on your merge, changes a migration and is on no staging
-// needs a staging deploy first (staging.DeployBeforeMerge, which names every
-// migration it changes: the first, and how many more): a staging
+// (none holds its head, and none holds an older commit of it whose
+// migrations are the head's: staging.EnvStatus.Ran, whose words the card's
+// STAGINGS line says) needs a staging deploy first
+// (staging.DeployBeforeMerge, which names every migration it changes: the
+// first, and how many more): a staging
 // deploy is where the migration runs before production (Jenkins migrates
 // on it), and the PR template asks for one. Its row and card on home then
 // say the deploy first, in staging's words (DeployBeforeMergeWords), and
@@ -93,11 +96,14 @@ func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string
 // pushed: CI runs, the migration has not), until the deploy is not live:
 // done, the staging holds the head and the merge words come back (the rule
 // decides again); stopped for you, the deploy-first line comes back with E.
-// A PR that changes no migration, or that an env already holds (latest, so
-// the migration ran there), keeps w.
+// A PR that changes no migration, or whose migrations an env already ran
+// (latest, or an older commit of the PR whose migrations are the head's:
+// staging.EnvStatus.HeadMigrationsRan), keeps w.
 func deploying(w prWait, paths []string, envs []staging.EnvStatus) prWait {
 	migrations, _ := staging.DeployBeforeMerge(paths, envs)
-	if len(migrations) == 0 || slices.ContainsFunc(envs, func(e staging.EnvStatus) bool { return e.State == staging.StateLatest }) {
+	if len(migrations) == 0 || slices.ContainsFunc(envs, func(e staging.EnvStatus) bool {
+		return e.State == staging.StateLatest || e.HeadMigrationsRan()
+	}) {
 		return w
 	}
 	d := waitsWait(waitMagnum, "deploying to a staging ("+staging.MigrationWords(migrations)+")", "deploying to a staging", "")
@@ -141,7 +147,7 @@ func (s *screen) taskDeployFirst(v *taskView, st PRState, w prWait) prWait {
 	if !w.merge || st.NeverDeploys {
 		return w
 	}
-	cells := stagingCellsOf(s.cfg, s.stagings, v.t, prRef(v).Number, s.down)
+	cells, _ := taskFileCells(s.cfg, s.stagings, v.t, prRef(v).Number)
 	if len(cells) == 0 && !st.DeployingHead {
 		return w
 	}
@@ -157,25 +163,29 @@ func (s *screen) taskDeployFirst(v *taskView, st PRState, w prWait) prWait {
 	default:
 		return w
 	}
-	return deployWait(w, st, paths, cellEnvs(cells))
+	return deployWait(w, st, paths, cellEnvs(cells, s.down))
 }
 
-// cellEnvs are staging cells as internal/staging's statuses, stagingState
-// the other way round: latest is latest; CI, CI ✗ and deploying (the head
-// on the staging branch) are pushed; outdated and none are themselves; any
-// other state is unknown.
-func cellEnvs(cells []tui.StagingCell) []staging.EnvStatus {
+// cellEnvs are staging.json's cells of a task as internal/staging's
+// statuses, stagingState the other way round: latest is latest; CI, CI ✗
+// and deploying (the head on the staging branch) are pushed; outdated, with
+// the older commit its env holds and how many of the head's migrations ran
+// there (Ran), and none are themselves; any other state is unknown, and so
+// is every cell while no factory daemon runs (down), as stagingCellsOf
+// draws them.
+func cellEnvs(cells []stagingFileCell, down bool) []staging.EnvStatus {
 	out := make([]staging.EnvStatus, len(cells))
 	for i, c := range cells {
 		out[i] = staging.EnvStatus{Env: staging.Env{Name: c.Name}, State: staging.StateUnknown}
-		switch c.State {
-		case "latest":
+		switch {
+		case down:
+		case c.State == "latest":
 			out[i].State = staging.StateLatest
-		case "ci", "ci-fail", "deploying":
+		case c.State == "ci", c.State == "ci-fail", c.State == "deploying":
 			out[i].State = staging.StatePushed
-		case "outdated":
-			out[i].State = staging.StateOutdated
-		case "none":
+		case c.State == "outdated":
+			out[i].State, out[i].InTip, out[i].Behind, out[i].Ran = staging.StateOutdated, c.In, c.Behind, c.Ran
+		case c.State == "none":
 			out[i].State = staging.StateNone
 		}
 	}
@@ -184,7 +194,9 @@ func cellEnvs(cells []tui.StagingCell) []staging.EnvStatus {
 
 // recordEnvs are the review daemon's staging record of a PR, as
 // engine.StagingShown shows it, as internal/staging's statuses: a state
-// word this build does not know is unknown.
+// word this build does not know is unknown; an outdated one keeps the older
+// commit its env holds and how many of the head's migrations ran there
+// (Ran).
 func recordEnvs(rec []engine.StagingEnv) []staging.EnvStatus {
 	out := make([]staging.EnvStatus, len(rec))
 	for i, e := range rec {
@@ -195,13 +207,18 @@ func recordEnvs(rec []engine.StagingEnv) []staging.EnvStatus {
 			st = staging.StateUnknown
 		}
 		out[i] = staging.EnvStatus{Env: staging.Env{Name: e.Env}, State: st, Detail: staging.Detail(e.Detail)}
+		if st == staging.StateOutdated {
+			out[i].InTip, out[i].Behind, out[i].Ran = e.InTip, e.Behind, e.Ran
+		}
 	}
 	return out
 }
 
 // recordCells are the review daemon's staging record of your PR as its
-// row's staging cells, in the painter's words (stagingState), with no age:
-// the record keeps no time of the read that first saw a state.
+// row's staging cells, in the painter's words (stagingState), with no age
+// (the record keeps no time of the read that first saw a state), and
+// staging's words for an outdated one whose env ran the head's migrations
+// (tui.StagingCell.Ran).
 func recordCells(rec []engine.StagingEnv) []tui.StagingCell {
 	if len(rec) == 0 {
 		return nil
@@ -210,6 +227,9 @@ func recordCells(rec []engine.StagingEnv) []tui.StagingCell {
 	out := make([]tui.StagingCell, len(envs))
 	for i, e := range envs {
 		out[i] = tui.StagingCell{Name: e.Env.Name, State: stagingState(e)}
+		if e.State == staging.StateOutdated {
+			out[i].Ran = staging.RanWords(e.InTip, e.Behind, e.Ran)
+		}
 	}
 	return out
 }
