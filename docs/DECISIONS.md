@@ -21739,8 +21739,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     skip's head, which is still its head, open and eligible, no round or job holds it, and its standing review
     leaves something to fix. Its skip is undone as this build decides the push: `reviewed_sha` back at the skip's
     From in the same guarded write that queues it (`queueWith`), a `LeftToFix` delta record, the skip's note gone,
-    and `pr.trivial_delta_rereview` (`healed`) and the queue say "the push to d5e7e5c (docs only, 2 files) stood on
-    the review of 3cba464, which left 1 finding to fix before merge: re-review, once". With the note gone and the
+    and `pr.trivial_delta_rereview` (`healed`) and the queue say "the push to 2b3c4d5 (docs only, 2 files) stood on
+    the review of 1a2b3c4, which left 1 finding to fix before merge: re-review, once". With the note gone and the
     reviewed commit moved, a later start finds nothing to heal. No GitHub call.
   - Rejected: a same-head re-review for the heal (the judge alone re-deciding threads with "no commits since"
     would never read the docs the push changed); parsing the posted review's verdict line (the result file is
