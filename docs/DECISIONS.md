@@ -39034,6 +39034,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Mutants, each run alone, all killed: the StagingQA lines or the STACK line not cleaned; the Milestone not
     cleaned; the asks copied without a clone (the data changed in place); the two cleanText calls of the marks
     and the log removed (the traced test).
+  - "pushed <time> by <who>" no longer pairs a name and a time of two pushes (P3-2). The name is the PR's last
+    deploy that pushed the env's commit, matched by the head (EnvFacts.By); the time is the merge that brought
+    the commit in (PushedAt, R3). When the env got the commit back by a push outside magnum, at 15:00 after your
+    deploy that ended at 13:15, the card said "pushed 15:00 by you". A deploy cannot have made a merge newer
+    than its own end, so pushedWords drops the name when ByAt is set and before PushedAt: "pushed 15:00". An
+    unknown end (zero ByAt), an end with the merge or after it, and an unknown merge time keep the name. This
+    also gives EnvFacts.ByAt a reader. TestWhoPushedIsNotNamedForAPushNewerThanTheDeploy, failing first; two
+    mutants, each run alone, killed (the end taken as the merge's time or earlier; a zero end dropping the
+    name).
   - No migration, no new key, no new dependency.
 
 ## Learned rules
