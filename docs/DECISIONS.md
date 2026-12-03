@@ -5407,6 +5407,81 @@ skill versions); people add theirs to the sections before it, at the end of the 
     summary with no run in flight starts no human cooldown. Mutant: the compaction check removed, killed. No
     migration, no new key, no new dependency.
 
+- **A backend-neutral seam for magnum's panes, with herdr unchanged** (2026-12-04, seam slice 1).
+  - Why: the operator wants magnum to run its panes in Rex and in herdr-core (the core of the new Herdr app)
+    beside herdr later. `internal/terminal` (standard library only) writes down once, in magnum's own types, what
+    any program that runs magnum's panes must do, and a later adapter implements it: endpoints, groups and panes
+    by opaque ids, a one-call listing, layout, shell input and keys, screen reads, process info, the error
+    classes and a key vocabulary in magnum's spelling (`ValidKey`: a named key, ctrl+<a-z> or one printable
+    character; "Enter" and "escape" are other backends' spellings, which adapters translate).
+  - The rules it keeps. A label is for display alone and never an address: Rex takes two panes of one label and
+    then finds neither by it, so agent names stay in magnum's registry. `Run` types one line and Enter and never
+    reports that a program started (that is slice 2's driver); it may fail with `ErrBlocked` where a backend
+    refuses a program waiting on a dialog. `Run` and `Keys` may block (herdr-core holds input while a person
+    types), and fail with `ErrUncertain` only when input may have arrived; any other error of theirs proves that
+    nothing was typed. A screen's `Revision` changes whenever its `Text` does, and stays while nothing changes
+    (watch's redraw depends on both). `Visible` is the screen alone. A pane's `Status` is its program's own
+    report, a hint. `Kind` is "" unless the status is blocked and the backend reports why (permission, question
+    or auth): both new backends report it, herdr does not (the orchestrator's ruling 2). `ErrNoServer` always
+    comes with `ErrUnavailable`; `ErrUnavailable` alone means the server may be up. An unknown pid is 0 and never
+    an idle shell. `Traits` carry the three differences the contract does not hide: splits, ids across a
+    restart and programs across a restart (herdr: splits; Rex: splits and ids; herdr-core: ids and programs).
+  - herdr by delegation: `herdrterm` makes, for each method, the one `*herdr.Client` call magnum makes today, with
+    the same arguments, and keeps herdr's error in the chain under the contract's class, so `herdr.IsCode`,
+    `herdr.NoServer` and `errors.Is` of `herdr.ErrUnavailable` still answer: the not-found codes are `ErrGone`,
+    no server `ErrUnavailable` and `ErrNoServer`, another socket it cannot reach `ErrUnavailable` alone, the
+    client's timeout and herdr's own `ErrTimeout`, unknown_method `ErrUnsupported`, agent_blocked `ErrBlocked`;
+    ui_busy and the other codes keep none. `Run` and `Keys` add `ErrUncertain` for a timeout, and also for a
+    cancel or an answer lost after the request went out (the client's `context.Canceled` and its "connection
+    closed without a response"), which are lost answers too; never for a dial that failed or another answer of
+    herdr's. That assumes herdr refuses a request before it types any of it: slice 3 checks it.
+  - What moves in slice 1: both daemons open their panes through `app.OpenTerminal`, which reads the new
+    `[panes] backend` and returns the same client as before plus its view through the seam (`App.Terminal`;
+    the factory daemon's runtime client comes from it too); and `magnum watch` reads through `terminal.Reader`
+    (text and revision, gone and unavailable), its words unchanged. The key is `[panes]`, not `[terminal]` (your
+    own view and the app that hosts it) nor `[herdr]` (its sockets and toasts): "herdr" by default, "" read as
+    herdr, anything else refused, Rex and herdr-core named as planned. The user layer overrides it as every other
+    table. What stays, and why: `agents.Herdr` keeps its 18 methods and herdr's types (the 2026-11-12
+    boundary), and `agents.Manager`, `engine.Herdr` and `engine.Agents`, the slot guard and the inventory,
+    `pipeline.Keys`, the toasts, focus, popups and doctor's ping stay on herdr's client: moving them is the
+    70-file change the operator declined, and slice 3's bridge implements `agents.Herdr` on the seam instead.
+    Left out of the seam on purpose: herdr's agent calls (slice 2's driver), wait_for_output (a polling helper
+    in slice 3), focus and reveal, toasts, sidebar tokens, plugin popups, server.stop, the saved session, ping and
+    schema; their callers keep type-asserting them, so on another backend those features skip.
+  - The agent driver and the delivery-intent record wait for slice 2: together over 3,000 lines, a new state
+    machine against herdr's own agent calls, herdr's status still the truth, and a migration. Slice 1 declares
+    no driver interface either.
+  - Tests: TestIdleShellNeedsAKnownShellInTheForeground, TestValidKeyTakesEveryKeyMagnumSendsToday,
+    TestAHerdrPanesRecordDecodesAsAHerdrEndpoint, TestTheSeamImportsNoDaemon (the contract imports the standard
+    library alone, the fake and suite the contract, the adapter the contract and herdr); the contract suite
+    `terminaltest.Conformance` (thirteen cases) in TestTheFakeKeepsTheTerminalContract (herdr's, Rex's and
+    herdr-core's traits) and TestHerdrKeepsTheTerminalContract (an in-memory herdr whose ids start again from 1
+    after a restart), TestTheFakeRecordsEveryCallInOrder, TestAFailedMethodFailsUntilCleared;
+    TestEachMethodIsTheOneHerdrCallMagnumMakesToday (13 rows, each exactly one herdr call),
+    TestARefusalBeforeTheCallMakesNoHerdrCall, TestHerdrErrorsKeepTheirCodeAndGainOneClass,
+    TestASnapshotListsWorkspacesAsGroupsAndDropsNoPane, TestAReadAndAProcessInfoComeThroughAsHerdrGaveThem,
+    TestTheHerdrBackendNamesItsSessionAndItsTraits; TestThePanesBackendDefaultsToHerdr,
+    TestAnEmptyOrAbsentPanesBackendIsHerdr, TestOnlyTheHerdrBackendIsBuilt;
+    TestTheTerminalSeamIsThePaneSessionsServer, TestOpenTerminalRefusesABackendItDoesNotBuild,
+    TestTheFactoryDaemonOpensItsPanesThroughThePanesBackend; TestWatchReadsThroughTheTerminalSeam, beside the six
+    watch tests, unchanged, now reaching their herdr fake through the adapter. Mutants, all killed: an error
+    class dropped (tab_not_found's ErrGone, no server's ErrNoServer, a timeout's ErrUncertain), pid 0 taken as
+    known, herdr's foreground group read from the shell's pid, "Enter" taken as a key, a revision that stays
+    while the text changes (in the adapter and in the fake), a group made up for an unlisted workspace, a herdr
+    tab listed as a group, and the user layer's `[panes]` not overlaid.
+  - Next: slice 2, the agents' evidence in shadow (a driver that starts agents in an idle shell, knows readiness,
+    delivers by paste and Enter, writes a delivery-intent record and checks the transcript's proof; herdr still
+    decides; one store migration). Slice 3, the bridge: `agents.Herdr` on `terminal.Backend` plus the driver,
+    with a polling WaitIdleShell and a regex WaitOutput; it maps each pane's program status (OSC 7501, which
+    Claude Code 2.1.295+ and Codex 0.163+ send by themselves) into the herdr-typed snapshot's agent status, so
+    the existing observe logic runs unchanged on the new backends; who decides, the driver or that status,
+    stays the operator's later call. Slice 4, the first adapter (Rex or herdr-core, by the operator's check of
+    the app) on the same suite; slice 5, the endpoint record names its backend and the switch drains both
+    daemons; slice 6, the second adapter; slice 7, authority on the new backends by slice 2's numbers. Their
+    questions come to the operator one at a time, when each slice starts.
+  - No migration (kv herdr.panes stays as every build wrote it, and reads as a herdr endpoint), no herdr call
+    added, removed or changed, no new dependency; one new key, `[panes] backend`.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

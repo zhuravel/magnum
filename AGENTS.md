@@ -149,6 +149,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/steps` | resumable multi-step side effects |
 | `internal/agents` | herdr sessions: start, prompt, observe, trust and permission prompts, titles; Wake, an agent's hook as a hint to look at its pane now |
 | `internal/agenthooks` | the agents' own hook events (stdlib only): the event, `magnum hook-event`'s parser, the datagram sender, the daemons' listener; the hook script's header (`hooks/magnum-agent-hook.sh`) |
+| `internal/terminal`, `herdrterm`, `terminaltest` | the backend-neutral contract of magnum's panes (stdlib only): endpoints, groups and panes by opaque id, a one-call listing, layout, shell input and keys, screen reads, process info, the error classes and the key vocabulary, and `Traits` for what differs; herdr's adapter by delegation, one `*herdr.Client` call per method (`herdrterm`); the fake and the contract suite every adapter passes (`terminaltest`). `[panes] backend` picks it (herdr alone today, `app.OpenTerminal`); `magnum watch` reads through it, and `agents.Herdr` stays herdr's |
 | `internal/slots`, `cleanup`, `inventory` | pool slots, per-PR worktrees, guards, orphan detection |
 | `internal/notes` | repository notes: limits, states and snapshots, the lock, curation proposals and their checks |
 | `internal/store`, `sqlitetest` | SQLite registry, migrations under `migrations/`, compare-and-set transitions; tests' private in-memory SQLite databases, loaded from a migrated image (`storetest`'s and `registrytest`'s registries, the store's own tests) |
