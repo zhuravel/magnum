@@ -875,11 +875,32 @@ three commits the mirror lacks by its id. Then:
   else it is a delta of that size; it is never trivial when a file of the push's range steers the review
   agents (one the merge brings counts too), nor when a link or import of the reviewed commit's tree, or of
   the head's (read in the mirror), leads to a file it changes, nor when those links cannot be read;
-- the merge conflicts: the author's resolution is code no review has seen, never `base` and never trivial,
-  a delta of the head against git's merge with its conflict markers, at least one line per conflicted file;
-  when git cannot read the head after it named the conflicts (its tree, or its patch against the merge: a
-  patch too large, the check's time spent), the conflicts stand and the size is unknown, so the push gets a
-  full re-review.
+- the merge conflicts, and the author's resolution keeps the PR's own change line for line: the PR's diff
+  against its base before the push (`<base>...<reviewed>`) and after it (`<base>...<head>`, both read for the
+  push's measure already) has a patch for every file and the same added and removed lines in every file, in
+  any order (a renamed file as the same pair of paths; hunk positions and the context lines around them do not
+  count; a binary file, a mode change or another file without a patch has no line to compare, so it never
+  qualifies); the head differs from git's merge only inside git's conflict regions, between the markers of the
+  conflicted files (a PR line moved, two swapped or an identical line removed in another place, in another
+  file or in a conflicted one, which the PR's own diff cannot see, is a change outside them, and so is a mode
+  change); and nothing that steers the review agents is in play, checked as for a clean merge's change (a
+  resolved `AGENTS.md` or `.claude/` file, an instruction file the merge brings, a link of the reviewed commit
+  or of the head to one). The push is then a base merge as a clean one is: the kind `base`, the review and its
+  verdict stand for the head (whatever the review leaves to fix, since the PR's own changes stay as they
+  were), an App's approval of the reviewed commit stands on it at once (never kept for a delta check), and no
+  round runs; `pr.base_merge` says "… conflicts in app/models/rate.rb, and the resolution keeps the PR's own
+  change line for line: the review stands" (rule `own_patch`). With something that steers the agents in play
+  it says "… re-reviewed for what steers the review agents: AGENTS.md" instead, and the push is a delta of the
+  resolution. Where lines sit inside a conflict region is the resolution's own choice, which this rule does
+  not read;
+- the merge conflicts otherwise (the resolution adds a line the reviewed patch did not have, drops one the PR
+  added, or takes back a line of the base's the PR never touched; the head differs from git's merge outside
+  the conflict regions, or git cannot read it against the merge; a file of the PR's diff has no patch; or
+  GitHub sent part of the PR's diff only, a patch too large to send): the author's resolution is code no
+  review has seen, never `base` and never trivial, a delta of the head against git's merge with its conflict
+  markers, at least one line per conflicted file; when git cannot read the head after it named the conflicts
+  (its tree, or its patch against the merge: a patch too large, the check's time spent), the conflicts stand
+  and the size is unknown, so the push gets a full re-review.
 
 `pr.base_merge` says which rule decided. Git's answer is exact where the PR's own diff before and after the
 push cannot tell where the PR's lines sit in a file (a run of them that git's diff places elsewhere once the
@@ -949,6 +970,8 @@ current or former identities is on record to build on does it become a full reco
 (`review.approval_superseded`); a check that comments, requests changes, fails or needs attention, a later
 push that makes the delta too large, or no check posted within an hour of the check becoming due (after the
 push quiet period; quiet hours do not hold the check, and a `magnum pause` counts) dismisses it then, with the reason. `delta_check = false` keeps the wait and the full round.
+A base merge whose conflict resolution keeps the PR's own change line for line is no delta at all (above): the
+review and the approval stand for the new head at once, with no check to wait for.
 
 A re-review of a head Magnum already reviewed (no new commits: `magnum review`, or a review request, to
 have it re-read an author's reply) runs the judge alone as a delta check does: no triage, reruns or own
@@ -973,8 +996,9 @@ the code; the candidates prompt then lists the earlier reviews, and the judge de
 It costs a first review's rounds of every role. The count is the PR's re-reviews that posted a review on new
 commits since its first review or its last full pass, read from the registry's runs, so a PR reviewed
 before the key existed counts its past re-reviews. A delta check counts, and a due full pass overrides it:
-the small push runs the full pass instead of the judge's check, so small pushes never put one off. A forced
-or requested round counts but never becomes one, except `magnum review --fresh`: its round, on a new head or
+the small push runs the full pass instead of the judge's check, so small pushes never put one off (but the
+age rule alone never makes one of a push that only merges the base branch, below). A forced or requested
+round counts but never becomes one, except `magnum review --fresh`: its round, on a new head or
 the reviewed one, runs the full pass when any rule (`full_pass_every`, or the churn and age rules below)
 makes one due, as an automatic re-review would, and the reason ends `, on magnum review --fresh`
 (talkable#11483's recovery of its reviewed head after a dead judge ran none after 34 re-reviews and never a
@@ -993,7 +1017,11 @@ the PR's own diff before and after it, so the base branch's commits are not the 
 re-review is a full pass once that churn reaches `full_pass_lines` lines (default `500`) or touches
 `full_pass_files` files (default `10`, each file once), or a quarter of the PR's lines or files at the
 baseline when that is more, or once `full_pass_after` (default `"12h"`) passed since the baseline, whatever
-the PR's size, so the first push of a workday gets a whole read; `0` turns each rule off alone. The rules apply in that order, after
+the PR's size, so the first push of a workday gets a whole read; `0` turns each rule off alone. The time rule
+alone never makes a full pass of a push that only merges the base branch (git's merge of the reviewed commit
+with the base is the head, or differs from it only inside its conflict regions): the delta check of the
+resolution stays one, and the rule waits for the next push of the PR's own code; the other rules,
+`magnum review --full` and `--fresh` still apply to such a push. The rules apply in that order, after
 `magnum review --full` and `full_pass_every`, and a full pass that posts is the new baseline. `round.full_pass`
 says why one runs and which rule fired (`rule`: the key, or `requested`), `engine.round_start` says
 `re-review (full pass)` with the reason in `full_pass_reason`, the card's last round `full pass`, and the

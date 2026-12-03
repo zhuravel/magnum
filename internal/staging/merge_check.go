@@ -81,9 +81,11 @@ type MergeAnswer struct {
 	FilesErr string
 	// Steering is where the links and imports of Head's tree that steer
 	// the review agents lead (Deps.Steering over the head's tree in the
-	// mirror), each target with its label, read for a clean merge that is
-	// not the head's tree; SteeringErr says why they could not be read (no
-	// Deps.Steering, a tree too large to list, a git that failed).
+	// mirror), each target with its label, read for a merge that is not
+	// the head's tree, clean or with conflicts (a resolution the engine
+	// lets stand must not touch what such a link leads to); SteeringErr
+	// says why they could not be read (no Deps.Steering, a tree too large
+	// to list, a git that failed).
 	Steering    map[string]string
 	SteeringErr string
 }
@@ -297,7 +299,7 @@ func (c *Client) MergeCheck(ctx context.Context, repo string, q MergeQuery) (Mer
 	if err = fetchMissing(ctx, g, dir, env, q); err == nil {
 		a, err = checkMerge(ctx, g, dir, env, q)
 	}
-	if err == nil && len(a.Conflicts) == 0 && !a.Same() {
+	if err == nil && !a.Same() {
 		a.Steering, a.SteeringErr = c.headSteering(ctx, g, dir, env, q.Head)
 	}
 	if err != nil && ctx.Err() != nil {

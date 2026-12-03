@@ -122,6 +122,10 @@ type deltaCheck struct {
 	// merge had no final outcome yet.
 	gitPending bool
 	gitBase    string
+	// ownPatch: git's merge of a base merge conflicts, and the author's
+	// resolution keeps the PR's own change line for line (baseMergeDelta),
+	// which the pr.base_merge event names as its rule.
+	ownPatch bool
 	// fixLeft is set when the push is trivial by its classes but the
 	// review it would carry leaves something to fix before merge
 	// (weighStanding): then trivial is false.
@@ -252,8 +256,16 @@ func (e *Engine) checkDelta(ctx context.Context, repo store.Repo, w config.Watch
 //     DeltaBase and those classes when allowed lists them all and nothing
 //     that steers the review agents is in play (gitSteering, whose label it
 //     returns), else a delta of that size;
-//   - conflicts: a delta of the head against the merge (gitMerge.size),
-//     never trivial.
+//   - conflicts, and the author's resolution keeps the PR's own change line
+//     for line (its own diff before and after the push compared in full,
+//     every file with a patch and the same added and removed lines:
+//     ownDiff.samePatch) and changes nothing outside git's conflict regions
+//     (gitMerge.resolvedOnly): as the head's tree, the class DeltaBase when
+//     allowed lists it and nothing that steers the review agents is in play
+//     (ownPatchSteering, whose label it returns; with one, a delta of git's
+//     size);
+//   - any other conflicts: a delta of the head against the merge
+//     (gitMerge.size), never trivial.
 //
 // While git's check runs (pending), the PR's own diff measures the push,
 // but never settles it: an unchanged own diff is a delta of 0 lines, not
@@ -287,6 +299,22 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 		if baseAllowed {
 			dc.trivial, dc.classes = true, []string{DeltaBase}
 		}
+	case len(g.ans.Conflicts) > 0 && m.ownOK && m.own.samePatch && g.resolvedOnly():
+		// The operator's ruling of 2026-12-03: a resolution that keeps the
+		// PR's own change line for line, and changes nothing outside git's
+		// conflict regions, keeps its review as a clean merge does, unless
+		// something that steers the review agents is in play. Its class is
+		// base alone, so weighStanding passes it by whatever the review
+		// leaves to fix.
+		dc.ownPatch = true
+		if !baseAllowed {
+			break
+		}
+		if steering = e.ownPatchSteering(ctx, repo, pr, from, g, steers, rangeSteering); steering != "" {
+			dc.size = g.size()
+			break
+		}
+		dc.trivial, dc.classes = true, []string{DeltaBase}
 	case len(g.ans.Conflicts) > 0:
 		dc.size = g.size()
 	default:
@@ -309,6 +337,25 @@ func (e *Engine) baseMergeDelta(ctx context.Context, repo store.Repo, pr store.P
 	e.weighStanding(ctx, repo, pr, from, dc) // delta_open.go: before the event says whether the review stands
 	e.tellBaseMerge(ctx, repo, pr, from, pr.HeadSHA, g, *dc, steering)
 	return steering
+}
+
+// ownPatchSteering names, for a base merge whose conflict resolution keeps
+// the PR's own change line for line (baseMergeDelta), what steers the
+// review agents in play, "" for nothing: a file the resolution changes
+// that steers them (steers: an AGENTS.md, a .claude/ path, as
+// agentConfigPath names it, one GitHub's listing of the push left out
+// too), else what gitSteering names for a clean merge whose change beyond
+// git's merge would be trivial (the push's range, the reviewed commit's
+// and the head's links, a reading that fails).
+func (e *Engine) ownPatchSteering(ctx context.Context, repo store.Repo, pr store.PR, from string, g gitMerge,
+	steers func(string) bool, rangeSteering string) string {
+	for _, f := range g.ans.Files {
+		if steers(f.Path) {
+			name, _ := agentConfigPath(e.projectKinds(), f.Path)
+			return name
+		}
+	}
+	return e.gitSteering(ctx, repo, pr, from, g, rangeSteering)
 }
 
 // gitSteering names, for a base merge whose change beyond git's merge
