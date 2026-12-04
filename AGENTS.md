@@ -28,8 +28,8 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
   classes (`internal/linear`) reads the path of a file holding a personal API key (never the key) and an issue's key
   from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and `MAGNUM_LIVE_LINEAR_KEY`. `MAGNUM_LIVE_HERDR_CORE`'s test of the adapter
   (`internal/terminal/hcterm`) is not read-only: it runs the hc binary at `MAGNUM_LIVE_HERDR_CORE_BIN`, starts its own
-  `magnum-live-<random>` session of herdr-core with shell programs only, and at the end, also on failure, stops it
-  and removes that session's folder under `~/.local/state/herdr-core` alone.
+  `magnum-live-<random>` session of herdr-core with shell programs only, its state (socket included) in a folder of
+  its own under /tmp (`XDG_STATE_HOME`), and at the end, also on failure, stops it and removes that folder.
 - **Prompts are loaded at daemon startup.** The daemon reads `prompts/*.md` and copies
   `skills/magnum-review/SKILL.md` and `skills/magnum-fix/SKILL.md` (to `<state dir>/skill/<hash>/`; a
   binary without a checkout uses the prompts and skills it embeds) once, when it starts, right after

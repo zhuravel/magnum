@@ -22,6 +22,8 @@ import (
 type liveCore struct {
 	t                         *testing.T
 	bin, session, state, work string
+	xdg                       string // the core's XDG_STATE_HOME, in work
+	usual                     string // where the core keeps a session's state by default, which it must not use
 	socket                    string
 }
 
@@ -39,11 +41,12 @@ func (c *liveCore) dir() string {
 // MAGNUM_LIVE_HERDR_CORE=1 runs the adapter against a real herdr-core, the
 // binary MAGNUM_LIVE_HERDR_CORE_BIN names, in a core session of its own
 // (magnum-live-<random>) with plain shell programs (printf, seq, cat, sleep).
-// hc keeps a session's state in ~/.local/state/herdr-core/<session> and has
-// no setting to move it: the cleanup stops that session and removes exactly
-// that directory, also when the test fails. It never names another session
-// (default, or the app check's): every hc command it runs has HC_SESSION set
-// and no HC_SOCKET.
+// hc keeps a session's state, its socket included, in
+// $XDG_STATE_HOME/herdr-core/<session> (~/.local/state by default): the test
+// sets XDG_STATE_HOME to a folder of its own under /tmp, and the cleanup
+// stops the session and removes that folder, also when the test fails. It
+// never names another session (default, or the app check's): every hc
+// command it runs has HC_SESSION and XDG_STATE_HOME set and no HC_SOCKET.
 func TestLiveHerdrCore(t *testing.T) {
 	if os.Getenv("MAGNUM_LIVE_HERDR_CORE") != "1" {
 		t.Skip("set MAGNUM_LIVE_HERDR_CORE=1 and MAGNUM_LIVE_HERDR_CORE_BIN to run against a real herdr-core")
@@ -252,13 +255,19 @@ func startLiveCore(t *testing.T) *liveCore {
 		t.Fatal(err)
 	}
 	session := "magnum-live-" + randHex(3)
-	c := &liveCore{t: t, bin: bin, session: session, state: filepath.Join(home, ".local", "state", "herdr-core", session)}
-	if _, err := os.Stat(c.state); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("%s exists already (%v): not this test's", c.state, err)
+	c := &liveCore{t: t, bin: bin, session: session, usual: filepath.Join(home, ".local", "state", "herdr-core", session)}
+	if _, err := os.Stat(c.usual); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s exists already (%v): not this test's", c.usual, err)
 	}
-	if c.work, err = os.MkdirTemp("/tmp", session+"-"); err != nil {
+	// The work folder is under /tmp with a short name, not t.TempDir(): the
+	// socket's path (work/s/herdr-core/<session>/<session>.sock, with /tmp
+	// read as /private/tmp) must stay under 104 bytes, and hc refuses a
+	// longer one (kind usage); macOS's t.TempDir() alone is longer.
+	if c.work, err = os.MkdirTemp("/tmp", "hc-"+strings.TrimPrefix(session, "magnum-live-")+"-"); err != nil {
 		t.Fatal(err)
 	}
+	c.xdg = filepath.Join(c.work, "s")
+	c.state = filepath.Join(c.xdg, "herdr-core", session)
 	t.Cleanup(func() { os.RemoveAll(c.work) }) // after the core stopped: cleanups run last first
 	t.Cleanup(c.remove)
 	t.Logf("hc: %s", strings.TrimSpace(string(c.hc("--version"))))
@@ -279,39 +288,56 @@ func (c *liveCore) hc(args ...string) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, args...)
-	cmd.Env = []string{"HC_SESSION=" + c.session}
-	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG"} {
-		if v, ok := os.LookupEnv(k); ok {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
-	}
+	cmd.Env = c.env()
 	out, err := cmd.Output()
 	if err != nil {
-		c.t.Fatalf("hc %s: %v (%s)", strings.Join(args, " "), err, out)
+		var stderr []byte
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			stderr = ee.Stderr
+		}
+		c.t.Fatalf("hc %s: %v (%s%s)", strings.Join(args, " "), err, out, stderr)
 	}
 	return out
 }
 
+// env is the environment of every hc command of the test: its session, its
+// state folder in the work folder (hc and its core keep their state, socket
+// included, under XDG_STATE_HOME), and none of the variables that would aim
+// hc elsewhere (HC_SOCKET, XDG_RUNTIME_DIR).
+func (c *liveCore) env() []string {
+	env := []string{"HC_SESSION=" + c.session, "XDG_STATE_HOME=" + c.xdg}
+	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
 // remove stops the session's core (its terminals end with it) and removes
-// its state directory, the one this test made, by its full name.
+// its state folder, the one this test made in its work folder. A state
+// folder of the session in the default place means the core did not honor
+// XDG_STATE_HOME: the test fails and removes that folder alone, by its full
+// name.
 func (c *liveCore) remove() {
 	t := c.t
-	if !strings.HasPrefix(c.session, "magnum-live-") || filepath.Base(c.state) != c.session {
+	if !strings.HasPrefix(c.session, "magnum-live-") || filepath.Base(c.state) != c.session || filepath.Base(c.usual) != c.session {
 		t.Errorf("refusing to remove %s: not a live test's session", c.state)
 		return
 	}
 	cmd := exec.Command(c.bin, "server", "stop", "--json")
-	cmd.Env = []string{"HC_SESSION=" + c.session}
-	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG"} {
-		if v, ok := os.LookupEnv(k); ok {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
-	}
+	cmd.Env = c.env()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("hc server stop of %s: %v (%s)", c.session, err, out)
 	}
 	if err := os.RemoveAll(c.state); err != nil {
 		t.Errorf("remove %s: %v", c.state, err)
+	}
+	if _, err := os.Stat(c.usual); err == nil {
+		t.Errorf("the core kept %s's state in %s, not in XDG_STATE_HOME", c.session, c.usual)
+		if err := os.RemoveAll(c.usual); err != nil {
+			t.Errorf("remove %s: %v", c.usual, err)
+		}
 	}
 	time.Sleep(500 * time.Millisecond)
 	if out, err := exec.Command("ps", "-axo", "pid=,args=").Output(); err == nil {
@@ -324,9 +350,10 @@ func (c *liveCore) remove() {
 	t.Logf("stopped %s and removed %s", c.session, c.state)
 }
 
+// randHex is 2n random hex digits.
 func randHex(n int) string {
 	b := make([]byte, n)
-	rand.Read(b)
+	_, _ = rand.Read(b) // never fails: crypto/rand.Read crashes the program instead
 	return hex.EncodeToString(b)
 }
 

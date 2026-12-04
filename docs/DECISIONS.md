@@ -5557,8 +5557,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAProcessIsTheShellAndItsForegroundLeader, TestTheTerminalsCarryTheirSpaceTabAndLabels,
     TestTheEndpointsSocketAloneReachesTheCore, TestTheHerdrCoreBackendNamesItsSpaceAndItsTraits. TestLiveHerdrCore
     (`MAGNUM_LIVE_HERDR_CORE=1`, the binary from `MAGNUM_LIVE_HERDR_CORE_BIN`) starts its own `magnum-live-*`
-    session, runs shell programs only, and removes exactly that session's state folder at the end. Its terminals
-    work in folders under /tmp: a shell that Herdr Core.app starts in a folder on a removable volume hung before its
+    session, runs shell programs only, and keeps the session's state (its socket too) in a folder of its own under
+    /tmp, through `XDG_STATE_HOME`, which hc and its core honor (probed: nothing appears under `~/.local/state`).
+    The cleanup stops the session and removes that folder, also on failure, and fails the test if the default
+    state folder of the session appears. The folder's name is short because hc refuses a socket path over 103
+    bytes, and macOS reads /tmp as /private/tmp. Its terminals work in folders under /tmp: a shell that Herdr Core.app starts in a folder on a removable volume hung before its
     prompt (macOS asks the app for Removable Volumes access). Twenty mutants, all killed: wrong classes for
     not_found and blocked, a name taken as an address, a group label taken as a group id, status mis-mapped three
     ways, Visible reading history, Run, Keys and Split without their checks, a capital let through, another space's
