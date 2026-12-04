@@ -5595,22 +5595,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `MAGNUM_LIVE_HERDR_CORE_BIN`) starts its own `magnum-live-*` session, runs shell programs only, and keeps the
     session's state (its socket too) in a folder of its own under /tmp, through `XDG_STATE_HOME`, which hc and its
     core honor (probed: nothing appears under `~/.local/state`). Its panes' shells (the operator's login zsh) start
-    with an empty `ZDOTDIR` of its own and `HISTFILE` /dev/null, so nothing it types reaches his shell history and
-    none of his startup files runs. The cleanup stops the session within 30 s and removes that folder, also on
-    failure. It fails the test if the default state folder of the session appears, or if the entries of
-    `~/.local/state/herdr-core` (by name, and that folder's own time) differ from the start's; an entry's own time
-    is logged, since a running session writes there. The folder's name is short because hc refuses a socket path
-    over 103 bytes, and macOS reads /tmp as /private/tmp. Its terminals work in folders under /tmp: a shell that
-    Herdr Core.app starts in a folder on a removable volume hung before its prompt (macOS asks the app for Removable
-    Volumes access). Mutants, all killed: wrong classes for not_found and blocked, a name taken as an address, a
-    group label taken as a group id, status mis-mapped three ways, Visible reading history, Run, Keys and Split
-    without their checks, a capital let through, another space's terminal accepted, a finished terminal taken as
-    live, input with no answer not uncertain, a missing socket not no server, a full queue taken as no server, a
-    malformed or cancelled answer to input not uncertain, and List without its own space filter; and from fix
-    round 1 the review's four (CloseGroup without its own space and tab check, Truncated as `!complete` alone,
-    CloseGroup stopping at a terminal gone meanwhile, unavailable on input not uncertain) and the round's own (the
-    context's error dropped while dialing or reading, no hello, no generation in it, another generation accepted, a
-    hello's failure counted as uncertain, an unknown kind on input taken as nothing typed).
+    with an empty `ZDOTDIR` of its own, so none of his startup files runs and nothing it types reaches his shell
+    history: macOS's /etc/zshrc sets `HISTFILE` under `ZDOTDIR` (over the /dev/null the test also passes), and
+    the test checks the shell's own `$HISTFILE`. The cleanup stops the session within 30 s and removes that
+    folder, also on failure. It fails the test if the default state folder of the session appears, or if the
+    entries of `~/.local/state/herdr-core` (by name, and that folder's own time) differ from the start's; an entry's
+    own time is logged, since a running session writes there. The folder's name is short because hc refuses a
+    socket path over 103 bytes, and macOS reads /tmp as /private/tmp. Its terminals work in folders under /tmp: a
+    shell that Herdr Core.app starts in a folder on a removable volume hung before its prompt (macOS asks the app
+    for Removable Volumes access). Mutants, all killed: wrong classes for not_found and blocked, a name taken as an
+    address, a group label taken as a group id, status mis-mapped three ways, Visible reading history, Run, Keys
+    and Split without their checks, a capital let through, another space's terminal accepted, a finished terminal
+    taken as live, input with no answer not uncertain, a missing socket not no server, a full queue taken as no
+    server, a malformed or cancelled answer to input not uncertain, and List without its own space filter; and
+    from fix round 1 the review's four (CloseGroup without its own space and tab check, Truncated as `!complete`
+    alone, CloseGroup stopping at a terminal gone meanwhile, unavailable on input not uncertain) and the round's
+    own (the context's error dropped while reading, a connection at the context's deadline not taken as it, no
+    hello, no generation in it, another generation accepted, a hello's failure counted as uncertain, an unknown
+    kind on input taken as nothing typed, unsupported_generation without a class). Dropping the context's error
+    while dialing changes nothing today: Go's dialer keeps it in its own error, and the adapter's wrap is for a
+    dialer that would not.
   - No migration, no new key, no new dependency.
 
 ## Screens and commands
