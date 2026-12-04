@@ -562,6 +562,9 @@ func TestWhoAPublishedPRWaitsOnInTheStatusFile(t *testing.T) {
 	verdict := func(v, why string, approved bool) PRState {
 		p := up
 		p.HasOpen, p.Open, p.Approved = true, engine.OpenVerdict{Verdict: v, Why: why, Head: prHead}, approved
+		if approved { // as magnum reads it: an approval is its review gate's
+			p.Gate = &store.ReviewGate{Decision: "APPROVED"}
+		}
 		return p
 	}
 	published := registry.Task{ID: 1, State: registry.TaskPublished, PRNumber: 4530}

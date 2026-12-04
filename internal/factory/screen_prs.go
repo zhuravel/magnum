@@ -41,6 +41,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // prWait is what a published task waits on, by its PR: its group and mark
@@ -644,7 +645,7 @@ func outcomeOf(st PRState) (what, count string, problems bool) {
 // CI first (failed: you; running, or a required check that has not run:
 // CI, until c.settle after the push, when it did not run and is yours to
 // start, as the look's rule 11 has it); then GitHub's review gate: approved or no review required, your
-// merge; changes asked, your answer, or the reviewers who asked for them
+// merge as the merge judge has it (mergeWait); changes asked, your answer, or the reviewers who asked for them
 // once you asked each again (changesWait); the reviewers asked, with how
 // long ago; nobody asked, you to ask one. A gate magnum has not read waits
 // on the reviewers. since is the newest ask of the reviewers it waits on.
@@ -680,43 +681,109 @@ func nextWait(st PRState, n int, clean string, ci bool, c prClock) prWait {
 			return waitsWait(waitCI, with(next), name+" has not run", "")
 		}
 	}
-	merge := func(next string) prWait {
-		w := youWait(with(next), "approved, merge is yours", "")
-		w.move, w.moveShort, w.merge = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true
-		return w
-	}
 	g := st.Gate
 	switch {
 	case g == nil:
 		return waitsWait(waitReviewers, with("no approval yet"), "no approval yet", "")
 	case g.Decision == "APPROVED":
 		if by := opinionsOf(g, "APPROVED"); by != "" {
-			return merge("approved by " + by + ", merge is yours")
+			return mergeWait(st, n, "approved by "+by+", merge is yours", with, c)
 		}
-		return merge("approved, merge is yours")
+		return mergeWait(st, n, "approved, merge is yours", with, c)
 	case g.Decision == "CHANGES_REQUESTED":
 		return changesWait(st, with, c)
 	case g.Decision == "":
-		w := merge("no review required, merge is yours")
-		w.on.Short = "merge is yours"
+		w := mergeWait(st, n, "no review required, merge is yours", with, c)
+		if w.merge {
+			w.on.Short = "merge is yours"
+		}
 		return w
 	case len(st.Asked) > 0:
-		names := make([]string, len(st.Asked))
-		var since time.Time
-		for i, a := range st.Asked {
-			names[i] = a.Who
-			if !a.At.IsZero() {
-				names[i] += " " + shortAge(max(c.now.Sub(a.At), 0)) + " ago"
-				since = later(since, a.At)
-			}
-		}
-		next := "asked " + andList(names)
+		next, since := askedWords(st.Asked, c.now)
 		w := waitsWait(waitReviewers, with(next), next, "")
 		w.since = since
 		return w
 	}
 	w := youWait(with("no reviewer asked"), "no reviewer asked", "")
 	w.move, w.moveShort = "ask a reviewer", "ask one"
+	return w
+}
+
+// askedWords are the reviewers asked (asked) in words, each with how long
+// ago at now when the timeline names the ask ("asked rev-ann 40m ago"),
+// and the newest ask (zero when none is dated).
+func askedWords(asked []ReviewAsk, now time.Time) (string, time.Time) {
+	names := make([]string, len(asked))
+	var since time.Time
+	for i, a := range asked {
+		names[i] = a.Who
+		if !a.At.IsZero() {
+			names[i] += " " + shortAge(max(now.Sub(a.At), 0)) + " ago"
+			since = later(since, a.At)
+		}
+	}
+	return "asked " + andList(names), since
+}
+
+// mergeWait is the wait of PR #n whose review gate leaves the merge to you
+// (words: "approved by rev-ann, merge is yours"; with puts magnum's side
+// before them), as the merge judge has it (PRState.judgeMerge, spec 5.3
+// rules 9 and 10): your merge, the move "merge #n on GitHub" (merge: a
+// staging deploy may come first), when GitHub allows it or you can merge
+// past its block, the words then saying why the block does not hold you;
+// otherwise the judge's own wait (blockedMergeWait), never "merge is
+// yours".
+func mergeWait(st PRState, n int, words string, with func(string) string, c prClock) prWait {
+	v := st.judgeMerge(c.now)
+	if !v.Class.Yours() {
+		return blockedMergeWait(st, v, with, c)
+	}
+	if v.Class == waits.MergePast {
+		words += ": " + v.Why
+	}
+	w := youWait(with(words), "approved, merge is yours", "")
+	w.move, w.moveShort, w.merge = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true
+	return w
+}
+
+// blockedMergeWait is the wait of a PR whose review gate allows the merge
+// while the merge judge's verdict v does not leave it to you (with puts
+// magnum's side before the judge's words): a new approval (newApprovalWait),
+// a required check that has not passed at the head (on CI), a review
+// GitHub still wants (on the reviewers), a conflict with the base (yours),
+// and a merge GitHub blocks that magnum cannot tell you can merge past:
+// yours, its long form the facts magnum read and when, b opening the PR.
+func blockedMergeWait(st PRState, v waits.MergeVerdict, with func(string) string, c prClock) prWait {
+	switch v.Class {
+	case waits.NewApproval:
+		return newApprovalWait(st, v, with, c)
+	case waits.ChecksOwed:
+		return waitsWait(waitCI, with(v.Why), v.Why, "")
+	case waits.NoApproval:
+		return waitsWait(waitReviewers, with(v.Why), v.Why, "")
+	case waits.Conflicts:
+		w := youWait(with(v.Why), v.Why, "")
+		w.move, w.moveShort = "resolve the conflicts with the base", "fix conflicts"
+		return w
+	}
+	w := youWait(with(v.Why), clauseShort(v.Why), v.Long())
+	w.move, w.moveShort = moveOpen.long, moveOpen.short
+	return w
+}
+
+// newApprovalWait is the wait of a PR whose branch rules want an approval
+// after its last push, which no approval is of (waits.NewApproval; v.Login
+// approved an older commit): with nobody asked, yours to ask v.Login again;
+// else on the reviewers asked, since the newest ask.
+func newApprovalWait(st PRState, v waits.MergeVerdict, with func(string) string, c prClock) prWait {
+	if len(st.Asked) == 0 {
+		w := youWait(with(v.Why), clauseShort(v.Why), "")
+		w.move, w.moveShort = "ask "+v.Login+" again", "ask again"
+		return w
+	}
+	next, since := askedWords(st.Asked, c.now)
+	w := waitsWait(waitReviewers, with(v.Why+" · "+next), next, "")
+	w.since = since
 	return w
 }
 
@@ -1072,9 +1139,11 @@ func heldFixWait(st PRState, n int) prWait {
 const reopenMove = "reopen it, or x drops the task"
 
 // verdictWait is the wait of a PR whose verdict st.Open tells its state.
-// An idle one that no person approved waits as
-// nextWait says, once magnum read GitHub's review gate: on the reviewers
-// asked, else on you to ask one. One that needs you gives the move of its
+// An idle approved one is your merge in the verdict's words while they say
+// the merge is yours and the merge judge agrees (PRState.judgeMerge);
+// otherwise, and when no person approved it, it waits as nextWait says,
+// once magnum read GitHub's review gate: on the merge as the judge has it,
+// on the reviewers asked, else on you to ask one. One that needs you gives the move of its
 // reason (reasonMove).
 func verdictWait(st PRState, n int, c prClock) prWait {
 	waits, you := waitsWait, youWait
@@ -1092,7 +1161,9 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 		}
 		return reasonWait(st, fixerWait(st, w))
 	case engine.OpenIdle:
-		if st.Approved {
+		// the look's words of the merge stand only while the merge judge
+		// agrees: a later read rebuilds them (nextWait), never an old "merge is yours"
+		if st.Approved && st.judgeMerge(c.now).Class.Yours() && strings.Contains(o.Why, "merge is yours") {
 			w := you(o.Why, short, "")
 			w.move, w.moveShort, w.merge = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true
 			if len(o.Optional) > 0 { // the optional calls magnum's fixer left you, seen at the merge

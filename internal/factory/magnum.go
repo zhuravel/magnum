@@ -44,6 +44,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // magnumRegistry is Magnum over magnum's registry and its daemon's pidfile
@@ -319,6 +320,13 @@ type PRState struct {
 	OpenRestores              bool
 	OpenHold                  time.Duration
 
+	// Merge are the facts the merge judge decides the PR's merge from
+	// (engine.ReadMergeFacts: GitHub's merge state and review decision, the
+	// approvals, the checks at the head, the branch rules and whether you
+	// can merge past GitHub's block, as magnum last read them): the row's
+	// merge words (mergeWaitOf) rest on waits.JudgeMerge over them.
+	Merge waits.MergeFacts
+
 	// NeverDeploys says the PR can never deploy to a staging, whoever asks
 	// (engine.StagingNeverDeploys: its head lives in a fork, or its head
 	// branch is master, main or staging-*): the deploy before the merge is
@@ -375,6 +383,15 @@ func (v PRState) decision() string {
 		return ""
 	}
 	return v.Gate.Decision
+}
+
+// judgeMerge is the merge judge's verdict of v's merge at now
+// (waits.JudgeMerge over v.Merge), with the review decision, the head and
+// the draft v's row shows.
+func (v PRState) judgeMerge(now time.Time) waits.MergeVerdict {
+	f := v.Merge
+	f.Decision, f.Head, f.Draft = v.decision(), v.Head, v.Draft
+	return waits.JudgeMerge(f, now)
 }
 
 // ReviewAsk is a review asked of Who ("rev-ann", "team:<slug>") that is
@@ -683,6 +700,9 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	}
 	ci := store.WithHeadChecks(pr.CI, pr.HeadSHA, outside)
 	v.CI = prview.CI(store.SeenCI(ci, pr.HeadSHA, ignore), pr.HeadSHA, req, prview.Merge{Draft: pr.IsDraft, Decision: v.decision()})
+	if v.Merge, err = engine.ReadMergeFacts(ctx, st, m.cfg, repo.FullName(), pr); err != nil {
+		return err
+	}
 	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
 	if err != nil {
 		return err

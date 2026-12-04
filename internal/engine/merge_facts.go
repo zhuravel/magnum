@@ -27,6 +27,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -273,6 +274,57 @@ func (e *Engine) mergePastWanted(ctx context.Context, pr store.PR, rules RepoRul
 		return false
 	}
 	return len(waits.OwedChecks(rules.Rules.RequiredChecks, MergeChecks(store.WithHeadChecks(pr.CI, pr.HeadSHA, outside), pr.HeadSHA))) == 0
+}
+
+// ReadMergeFacts are the facts of pr's merge (of repository full) that
+// magnum's registry st holds, for the merge judge (waits.JudgeMerge): the
+// review decision, the head and the draft (fixwork.MergeOf), GitHub's merge
+// state as the last read of the PR's checks kept it (an older head's too:
+// a block GitHub kept through a push still blocks), the latest approval of
+// each reviewer, the checks at the head with those read outside the rollup,
+// the rules of its base branch as the poll recorded them (none for another
+// branch, or before a read that worked), whether you can merge past the
+// block, and whether cfg declares no gh identity for its watch to read
+// that with. A registry that fails is an error, beside the facts pr itself
+// tells (its merge state, approvals and checks in the rollup), which still
+// judge: a block GitHub reads stays a block nothing tells you can pass.
+func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR) (waits.MergeFacts, error) {
+	var f waits.MergeFacts
+	if pr.CI != nil {
+		f.MergeState = pr.CI.Merge
+	}
+	f.Checks = MergeChecks(pr.CI, pr.HeadSHA)
+	for _, r := range pr.LatestReviews {
+		if r.State == "APPROVED" {
+			f.Approvals = append(f.Approvals, waits.Approval{Login: r.Login, Commit: r.CommitSHA, At: deref(r.SubmittedAt)})
+		}
+	}
+	if cfg != nil {
+		if w := cfg.WatchFor(full); w != nil {
+			f.NoOperator = cfg.OperatorIdentity(*w) == nil
+		}
+	}
+	f = fixwork.MergeOf(f, pr)
+	outside, err := st.HeadChecksOf(ctx, pr.ID)
+	if err != nil {
+		return f, err
+	}
+	f.Checks = MergeChecks(store.WithHeadChecks(pr.CI, pr.HeadSHA, outside), pr.HeadSHA)
+	raw, found, err := st.GetKV(ctx, KVRepoRules(full))
+	if err != nil {
+		return f, err
+	}
+	if r, ok := ParseRepoRules(raw); found && ok && r.Branch == deref(pr.BaseRef) && !r.ReadAt.IsZero() {
+		f.Rules = &waits.RulesFacts{RequiredChecks: r.Rules.RequiredChecks, Approvals: r.Rules.Approvals, LastPushApproval: r.Rules.LastPushApproval}
+		f.RulesReadAt = r.ReadAt
+	}
+	if raw, found, err = st.GetKV(ctx, KVPRMergePast(pr.ID)); err != nil {
+		return f, err
+	}
+	if p, ok := ParseMergePast(raw); found && ok {
+		f.MergePast = &waits.MergePastFacts{Head: p.Head, Can: p.Can, At: p.At, Err: p.Err}
+	}
+	return f, nil
 }
 
 // MergeChecks are the checks of ci at head as the merge judge reads them

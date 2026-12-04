@@ -11,6 +11,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The settle waits settle_quiet after the PR's last activity: a reviewer
@@ -239,6 +240,54 @@ func TestIdleOnABaseThatRequiresNoReviewLeavesTheMergeToYou(t *testing.T) {
 		f.PR.ReviewGate = c.gate
 		v, _, _ := DecideOpen(f)
 		wantVerdict(t, v, OpenIdle, c.why)
+	}
+}
+
+// The idle verdict says the merge is yours only when the merge judge says
+// you can merge (the desk's rules 9 and 10), so the board, the status file
+// and the factory's rows agree: GitHub's block you can merge past is yours
+// with its words; a block magnum cannot read, an approval a last push rule
+// does not count, or a required check owed is not, in the judge's words
+// with no clock (a clock would change the verdict at every read).
+func TestTheIdleVerdictSaysTheMergeIsYoursOnlyWhenTheJudgeDoes(t *testing.T) {
+	read := openNow.Add(-30 * time.Minute)
+	blocked := waits.MergeFacts{MergeState: "BLOCKED", Rules: &waits.RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1}, RulesReadAt: read,
+		Checks: []waits.Check{{Name: "Completion", State: waits.CheckPassed}}}
+	can := blocked
+	can.MergePast = &waits.MergePastFacts{Head: fixHead, Can: true, At: read}
+	stale := can
+	stale.Rules = &waits.RulesFacts{RequiredChecks: []string{"Completion"}, LastPushApproval: true}
+	stale.Approvals = []waits.Approval{{Login: "rev-ann", Commit: strings.Repeat("b9", 20), At: read}}
+	owed := can
+	owed.Checks = nil
+	for _, c := range []struct {
+		name  string
+		merge waits.MergeFacts
+		yours bool
+		why   string
+	}{
+		{"an earlier build's facts", waits.MergeFacts{}, true, "nothing open at a1a1a1a · approved, merge is yours"},
+		{"GitHub allows it", waits.MergeFacts{MergeState: "CLEAN"}, true, "nothing open at a1a1a1a · approved, merge is yours"},
+		{"you can merge past the block", can, true, "nothing open at a1a1a1a · approved, merge is yours: " + waits.MergePastWhy},
+		{"a block magnum cannot read", blocked, false, "nothing open at a1a1a1a · " + waits.BlockedWhy},
+		{"an approval of an older commit", stale, false,
+			"nothing open at a1a1a1a · rev-ann's approval is of b9b9b9b: the branch rules want an approval after the last push"},
+		{"a required check owed", owed, false, "nothing open at a1a1a1a · Completion has not passed at a1a1a1a"},
+	} {
+		f := idleFacts()
+		f.Merge = c.merge
+		v, _, _ := DecideOpen(f)
+		if v.Verdict != OpenIdle || v.Why != c.why {
+			t.Errorf("%s: %s %q, want idle %q", c.name, v.Verdict, v.Why, c.why)
+		}
+		if got := OpenMergeIsYours(f.PR.ReviewGate, OpenMerge(f)); got != c.yours {
+			t.Errorf("%s: merge is yours = %v, want %v", c.name, got, c.yours)
+		}
+	}
+	f := idleFacts()
+	f.Merge, f.Now = can, read.Add(waits.MergePastBound+time.Minute) // the reads stopped: the block is no longer known to be yours
+	if v, _, _ := DecideOpen(f); !strings.HasSuffix(v.Why, " · "+waits.BlockedWhy) {
+		t.Errorf("reads past their bound: %q", v.Why)
 	}
 }
 

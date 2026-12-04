@@ -32,6 +32,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 const prsUsage = "[--repo owner/name|name] [--view all|magnum|mine|ready] [--sort updated|last-review|reviewer-activity|requested|changes|state] [--desc] [--all] [--needs-me] [--auto-approved] [--json] [--limit N]"
@@ -530,7 +531,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			}
 		}
 		prsOpenFacts(ctx, st, cfg, owners, rows, out)
-		prsOpenVerdicts(ctx, st, owners, mc, rows, out, textx.MatchLogins(self))
+		prsOpenVerdicts(ctx, st, cfg, owners, mc, rows, out, textx.MatchLogins(self))
 		for i := range out { // the unread line only where the merge is your next move, as the factory says it
 			if !out[i].MergeIsYours() {
 				out[i].StagingUnread = ""
@@ -621,11 +622,13 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, owne
 // four polls old, the PR's head moved past the verdict or its row changed
 // after it; Merge marks a verdict idle with the merge yours
 // (engine.OpenMergeIsYours over the PR's review gate, which the verdict
-// read: a later row is stale), where the board puts a staging deploy first
+// read: a later row is stale, and the merge judge over its merge facts,
+// engine.ReadMergeFacts: never a merge GitHub blocks that you cannot merge
+// past), where the board puts a staging deploy first
 // (tui.PRBoardRow.DeployNeedsYou). A registry that cannot say leaves them
 // unmarked rather than the board.
-func prsOpenVerdicts(ctx context.Context, st *store.Store, owners fixOwners, mc daemonClock, rows []store.BoardRow, out []tui.PRBoardRow,
-	mine func(string) bool) {
+func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, mc daemonClock,
+	rows []store.BoardRow, out []tui.PRBoardRow, mine func(string) bool) {
 	now := inspNow()
 	for i, r := range rows {
 		if r.GHState != store.GHOpen || !mine(r.Author) {
@@ -643,9 +646,10 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, owners fixOwners, mc 
 		if err != nil {
 			continue
 		}
+		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head,
 			Stale: v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
-			Merge: v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate)}
+			Merge: v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now))}
 	}
 }
 

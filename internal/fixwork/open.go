@@ -65,7 +65,10 @@ package fixwork
 //     with the base the look could not check is unknown;
 //  12. otherwise the PR is idle: nothing open at its head. It says whether
 //     the merge is the operator's (OpenMergeIsYours: approved, or a base
-//     that requires no review) and names the operator's optional calls
+//     that requires no review, and the merge judge, waits.JudgeMerge over
+//     Facts.Merge, says the operator can merge: GitHub allows it, or
+//     blocks it and the operator can merge past the block), else why not
+//     in the judge's words, and names the operator's optional calls
 //     still open (P3 author's calls a fixer left them, fix_optional.go),
 //     which are never work and hold nothing. A migration that must go to a
 //     staging before the merge keeps it idle: the screens put that deploy
@@ -85,6 +88,7 @@ import (
 	"github.com/zhuravel/magnum/internal/eligibility"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // Facts are what DecideOpen decides from, all gathered by the look:
@@ -178,6 +182,14 @@ type Facts struct {
 	// factory's look sets it), which words that send you to a command name
 	// (a manual repository's red CI: `magnum review <Ref>`); "" names none.
 	Ref string
+	// Merge are the facts of the PR's merge that GitHub's review gate does
+	// not tell (GitHub's merge state, the approvals, the checks at the head,
+	// the branch rules and whether you can merge past GitHub's block, as
+	// magnum's poll recorded them: engine.ReadMergeFacts); rule 12 judges
+	// them (OpenMerge), taking the decision, the head and the draft from
+	// PR. Zero facts are an earlier build's: no merge state, so the review
+	// decision alone decides, as before.
+	Merge waits.MergeFacts
 }
 
 // Settle are the [pipeline] keys of autofix = "open".
@@ -506,13 +518,21 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 // CI pass.
 func idleWords(f Facts, short string) (why string, optional []string) {
 	why = "nothing open at " + short
+	m := OpenMerge(f)
 	switch g := f.PR.ReviewGate; {
-	case !OpenMergeIsYours(g):
+	case g == nil || g.Decision != "APPROVED" && g.Decision != "":
 		why += " · no approval yet"
-	case g.Decision == "APPROVED":
-		why += " · approved, merge is yours"
-	default: // the base requires no review
-		why += " · no review required, merge is yours"
+	case !OpenMergeIsYours(g, m): // the judge's words, never its facts: their clocks would move the verdict at every read
+		why += " · " + m.Why
+	default:
+		yours := "approved, merge is yours"
+		if g.Decision == "" { // the base requires no review
+			yours = "no review required, merge is yours"
+		}
+		if m.Class == waits.MergePast {
+			yours += ": " + m.Why
+		}
+		why += " · " + yours
 	}
 	if f.Approved != "" && f.AfterCount > 0 {
 		why += " · " + textx.Count(f.AfterCount, "commit", "commits") + " after the approval"
@@ -539,14 +559,34 @@ func ciFailedAt(f Facts, short string) string {
 	return s
 }
 
-// OpenMergeIsYours reports whether GitHub's review gate g leaves the
-// merge of an own PR with nothing open to the operator (rule 12's "merge
-// is yours"): approved, or read with no decision (a base that requires no
-// review); not before magnum read it (nil), nor while it still wants a
-// review or changes. The board reads it with the look's idle verdict, as
-// the factory screen's wait on your merge does.
-func OpenMergeIsYours(g *store.ReviewGate) bool {
-	return g != nil && (g.Decision == "APPROVED" || g.Decision == "")
+// OpenMergeIsYours reports whether GitHub's review gate g and the merge
+// judge's verdict m leave the merge of an own PR with nothing open to the
+// operator (rule 12's "merge is yours"): approved, or read with no
+// decision (a base that requires no review), and m says the operator can
+// merge (waits.MergeYours, or waits.MergePast: past GitHub's block); not
+// before magnum read the gate (nil), nor while it still wants a review or
+// changes, nor while GitHub blocks the merge and magnum cannot read that
+// the operator can merge past it. The board reads it with the look's idle
+// verdict, as the factory screen's wait on your merge does, so the status
+// and the rows agree.
+func OpenMergeIsYours(g *store.ReviewGate, m waits.MergeVerdict) bool {
+	return g != nil && (g.Decision == "APPROVED" || g.Decision == "") && m.Class.Yours()
+}
+
+// OpenMerge is the merge judge's verdict on f's PR at f.Now: f.Merge with
+// the review decision, the head and the draft of f.PR.
+func OpenMerge(f Facts) waits.MergeVerdict {
+	return waits.JudgeMerge(MergeOf(f.Merge, f.PR), f.Now)
+}
+
+// MergeOf is m with the review decision (GitHub's gate's), the head and
+// the draft of pr.
+func MergeOf(m waits.MergeFacts, pr store.PR) waits.MergeFacts {
+	m.Head, m.Draft, m.Decision = pr.HeadSHA, pr.IsDraft, ""
+	if g := pr.ReviewGate; g != nil {
+		m.Decision = g.Decision
+	}
+	return m
 }
 
 // offWords is why the look leaves a PR alone, by its off reason.
