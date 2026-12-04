@@ -101,12 +101,14 @@ type Backend interface {
 	ClosePane(ctx context.Context, pane string) error
 	// CloseGroup closes a group and every pane in it, and no other.
 	CloseGroup(ctx context.Context, group string) error
-	// Run types line, one line with no line break, and then Enter. It may
-	// fail with ErrBlocked where the backend refuses a program that waits on
-	// a dialog. It never reports that a program started.
+	// Run types line, one line with no line break, and then Enter. A line
+	// with a line break is refused (ErrInvalidInput, CheckLine) before any of
+	// it is typed. It may fail with ErrBlocked where the backend refuses a
+	// program that waits on a dialog. It never reports that a program
+	// started.
 	Run(ctx context.Context, pane, line string) error
 	// Keys presses keys, in order. A key outside the vocabulary (ValidKey)
-	// is refused before any is pressed.
+	// is refused (ErrInvalidInput, CheckKeys) before any is pressed.
 	Keys(ctx context.Context, pane string, keys ...Key) error
 	// Process is the pane's shell and what runs in its foreground.
 	Process(ctx context.Context, pane string) (Process, error)

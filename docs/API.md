@@ -42442,7 +42442,11 @@ The rules every backend keeps:
     input may have arrived; any other error of theirs proves that nothing was
     typed.
   - A Screen's Revision changes whenever its Text does, for the same ReadSpec;
-    a backend that keeps no revision derives one.
+    it may also change when the Text did not, so a caller that must know
+    compares the texts. A backend that keeps no revision derives one.
+  - A restart keeps a pane's label, and its group's, where it keeps the pane:
+    its id (Traits.IDsSurviveRestart) or its program. Where it keeps neither,
+    nothing of the pane is promised.
   - Visible is the screen alone, never the history above it.
   - A Pane's Status is its program's own report: a hint, not the truth.
 
@@ -42478,19 +42482,29 @@ var (
 	ErrUncertain = errors.New("terminal input may have arrived")
 	// ErrUnsupported: the backend has no such call.
 	ErrUnsupported = errors.New("terminal call not supported")
+	// ErrInvalidInput: Run or Keys refused its input before typing any of
+	// it (a line with a line break, a key outside the vocabulary), so
+	// nothing was typed and the backend was never called.
+	ErrInvalidInput = errors.New("terminal input refused")
 )
-    The error classes of the contract. An adapter wraps its backend's error in
-    the class it is (fmt.Errorf("%w: %w", class, err)), so the backend's own
-    error stays in the chain for its callers, and a caller asks errors.Is of the
-    class.
+    The error classes of the contract. An adapter adds the class to its
+    backend's error chain and keeps the backend's message as it is:
+    the backend's own error stays in the chain for its callers, a caller asks
+    errors.Is of the class, and what a caller prints is the backend's words.
 
 
 FUNCTIONS
 
 func CheckKeys(keys ...Key) error
     CheckKeys is nil when keys are one or more keys of the vocabulary, else an
-    error naming the first key that is not: an adapter's Keys calls it before it
-    presses any.
+    ErrInvalidInput naming the first key that is not: an adapter's Keys calls it
+    before it presses any.
+
+func CheckLine(line string) error
+    CheckLine is nil when line is one line, else an ErrInvalidInput: a line
+    break (\n or \r) would have the shell run a second command. An adapter's Run
+    calls it before it types any of the line. The error says where the break is,
+    never the line: a command line can hold a value of the pane's environment.
 
 func IdleShell(p Process) bool
     IdleShell reports whether nothing but the pane's shell is in its foreground,
@@ -42529,12 +42543,14 @@ type Backend interface {
 	ClosePane(ctx context.Context, pane string) error
 	// CloseGroup closes a group and every pane in it, and no other.
 	CloseGroup(ctx context.Context, group string) error
-	// Run types line, one line with no line break, and then Enter. It may
-	// fail with ErrBlocked where the backend refuses a program that waits on
-	// a dialog. It never reports that a program started.
+	// Run types line, one line with no line break, and then Enter. A line
+	// with a line break is refused (ErrInvalidInput, CheckLine) before any of
+	// it is typed. It may fail with ErrBlocked where the backend refuses a
+	// program that waits on a dialog. It never reports that a program
+	// started.
 	Run(ctx context.Context, pane, line string) error
 	// Keys presses keys, in order. A key outside the vocabulary (ValidKey)
-	// is refused before any is pressed.
+	// is refused (ErrInvalidInput, CheckKeys) before any is pressed.
 	Keys(ctx context.Context, pane string, keys ...Key) error
 	// Process is the pane's shell and what runs in its foreground.
 	Process(ctx context.Context, pane string) (Process, error)
@@ -42664,8 +42680,8 @@ type Screen struct {
 	Truncated bool
 }
     Screen is Read's answer. Revision changes whenever Text does (for the same
-    ReadSpec); Truncated says the backend kept fewer lines than the read asked
-    for.
+    ReadSpec), and may change when it did not; Truncated says the backend kept
+    fewer lines than the read asked for.
 
 type Source string
     Source is the part of a pane Read returns: the screen alone (Visible),
@@ -42698,13 +42714,16 @@ type Traits struct {
 	// Splits: a group lays its panes out side by side. Without it Place is a
 	// hint and a group is a label the backend keeps on its panes.
 	Splits bool
-	// IDsSurviveRestart: a pane and a group keep their ids when the server
-	// starts again. Without it the ids start again from the first, so an
-	// old id names another pane or none.
+	// IDsSurviveRestart: a pane and a group keep their ids, and their
+	// labels, when the server starts again. Without it the ids may start
+	// again from the first, so an old id names another pane or none.
 	IDsSurviveRestart bool
-	// ProgramsSurviveRestart: what ran in a pane still runs, with its pid,
-	// after the server starts again. Without it the programs ended with the
-	// server.
+	// ProgramsSurviveRestart is a hint: what ran in a pane may still run,
+	// with its pid, after the server starts again. How the server stopped
+	// decides it (herdr-core's programs outlive a restart of its core, but
+	// not its server stop or a reboot), and a backend without it may bring a
+	// program back (Rex's resume rules), so a caller never starts or skips a
+	// program on its strength: it asks the pane's Process first.
 	ProgramsSurviveRestart bool
 }
     Traits are the differences between the backends that the contract does not
@@ -42775,7 +42794,8 @@ func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (ter
     recent_unwrapped), the format ansi or text.
 
 func (b *Backend) Run(ctx context.Context, id, line string) error
-    Run is pane.send_input of line and Enter, in one call.
+    Run is pane.send_input of line and Enter, in one call, once line is one
+    line.
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is pane.split: Right is herdr's "right", Below its "down".
@@ -42940,7 +42960,10 @@ type Harness struct {
 	// Typed is what Run ("run:<line>") and Keys ("key:<key>") typed into
 	// the pane, in order.
 	Typed func(pane string) []string
-	// Stop stops the server; Restart starts it again.
+	// Stop stops the server; Restart starts it again. For a backend that
+	// claims Traits.ProgramsSurviveRestart, Restart is the kind of restart
+	// that keeps the programs (herdr-core: its core alone, not its server
+	// stop).
 	Stop, Restart func()
 	// Block has the pane's program report itself blocked, with no kind; nil
 	// skips the case that needs it.

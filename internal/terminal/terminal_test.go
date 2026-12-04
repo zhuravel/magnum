@@ -2,6 +2,7 @@ package terminal_test
 
 import (
 	"encoding/json"
+	"errors"
 	"go/parser"
 	"go/token"
 	"os"
@@ -29,6 +30,33 @@ func TestIdleShellNeedsAKnownShellInTheForeground(t *testing.T) {
 	} {
 		if got := terminal.IdleShell(c.p); got != c.want {
 			t.Errorf("IdleShell(shell %d, foreground %d) = %v, want %v", c.p.ShellPID, c.p.ForegroundGroup, got, c.want)
+		}
+	}
+}
+
+// Run's line is one line: a line break in it (\n or \r, which a shell runs
+// as a second command) is refused as invalid input, which proves nothing
+// was typed, and the error does not quote the line (a command line can hold
+// a value of the pane's environment). A key outside the vocabulary is
+// refused the same way.
+func TestALineBreakIsRefusedAsInvalidInput(t *testing.T) {
+	for _, line := range []string{"", "echo hello", "claude --resume 0845dfb5", "printf 'a\\nb'"} {
+		if err := terminal.CheckLine(line); err != nil {
+			t.Errorf("CheckLine(%q) = %v, want nil", line, err)
+		}
+	}
+	for _, line := range []string{"echo a\necho b", "echo token-1234\r", "\r\n", "\n"} {
+		err := terminal.CheckLine(line)
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("CheckLine(%q) = %v, want ErrInvalidInput", line, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "token-1234") {
+			t.Errorf("CheckLine's error quotes the line: %v", err)
+		}
+	}
+	for _, keys := range [][]terminal.Key{{"y", "Enter"}, {}} {
+		if err := terminal.CheckKeys(keys...); !errors.Is(err, terminal.ErrInvalidInput) {
+			t.Errorf("CheckKeys(%q) = %v, want ErrInvalidInput", keys, err)
 		}
 	}
 }

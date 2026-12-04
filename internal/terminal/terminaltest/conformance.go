@@ -51,6 +51,7 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("a busy pane is not an idle shell", s.busyCase)
 	t.Run("run types one line and keys presses keys, in order", s.typedCase)
 	t.Run("a key outside the vocabulary is refused before any input", s.badKeyCase)
+	t.Run("a line with a line break is refused before any input", s.lineBreakCase)
 	t.Run("a restart keeps the ids and the programs the traits claim", s.restartCase)
 	t.Run("a stopped server is no server to every call", s.stoppedCase)
 	t.Run("a backend that cannot report a kind leaves it empty", s.kindCase)
@@ -302,12 +303,27 @@ func (s suite) badKeyCase(t *testing.T) {
 	_, root := openGroup(t, h, "talkable-5")
 	for _, keys := range [][]terminal.Key{{"y", "Enter"}, {"escape"}, {}} {
 		err := h.Backend.Keys(ctx, root.ID, keys...)
-		if err == nil || errors.Is(err, terminal.ErrUncertain) {
-			t.Errorf("Keys(%q) = %v, want a refusal that proves nothing was typed", keys, err)
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("Keys(%q) = %v, want ErrInvalidInput, a refusal that proves nothing was typed", keys, err)
 		}
 	}
 	if got := h.Typed(root.ID); len(got) > 0 {
 		t.Fatalf("refused keys typed %q", got)
+	}
+}
+
+func (s suite) lineBreakCase(t *testing.T) {
+	h := s.open(t)
+	ctx := t.Context()
+	_, root := openGroup(t, h, "talkable-5")
+	for _, line := range []string{"echo a\necho b", "echo a\r", "echo a\r\n"} {
+		err := h.Backend.Run(ctx, root.ID, line)
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("Run(%q) = %v, want ErrInvalidInput, a refusal that proves nothing was typed", line, err)
+		}
+	}
+	if got := h.Typed(root.ID); len(got) > 0 {
+		t.Fatalf("refused lines typed %q", got)
 	}
 }
 

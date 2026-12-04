@@ -119,8 +119,12 @@ func (b *Backend) CloseGroup(ctx context.Context, group string) error {
 	return classify(b.c.WorkspaceClose(ctx, group))
 }
 
-// Run is pane.send_input of line and Enter, in one call.
+// Run is pane.send_input of line and Enter, in one call, once line is one
+// line.
 func (b *Backend) Run(ctx context.Context, id, line string) error {
+	if err := terminal.CheckLine(line); err != nil {
+		return err
+	}
 	return input(b.c.PaneRun(ctx, id, line))
 }
 

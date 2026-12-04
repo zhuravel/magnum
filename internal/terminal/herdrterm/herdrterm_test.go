@@ -77,12 +77,16 @@ func TestEachMethodIsTheOneHerdrCallMagnumMakesToday(t *testing.T) {
 	}
 }
 
-// A key outside the vocabulary, or an unknown place, never reaches herdr.
+// A key outside the vocabulary, a line with a line break (pane.send_input
+// would run it as two commands) or an unknown place never reaches herdr.
 func TestARefusalBeforeTheCallMakesNoHerdrCall(t *testing.T) {
 	f := newFakeHerdr()
 	b := herdrterm.New(f, herdr.Session{Name: "reviews"})
-	if err := b.Keys(t.Context(), "w1:p1", "y", "Enter"); err == nil {
-		t.Fatal("Keys(y, Enter) was taken: herdr's own spelling is not magnum's")
+	if err := b.Keys(t.Context(), "w1:p1", "y", "Enter"); !errors.Is(err, terminal.ErrInvalidInput) {
+		t.Fatalf("Keys(y, Enter) = %v, want ErrInvalidInput: herdr's own spelling is not magnum's", err)
+	}
+	if err := b.Run(t.Context(), "w1:p1", "echo a\necho b"); !errors.Is(err, terminal.ErrInvalidInput) {
+		t.Fatalf("Run of two lines = %v, want ErrInvalidInput", err)
 	}
 	if _, err := b.Split(t.Context(), "w1:p1", terminal.PaneSpec{Place: "diagonal"}); err == nil {
 		t.Fatal("Split took the place \"diagonal\"")

@@ -250,6 +250,9 @@ func (f *Fake) Run(ctx context.Context, pane, line string) error {
 	if err := f.call(ctx, "Run", pane, line); err != nil {
 		return err
 	}
+	if err := terminal.CheckLine(line); err != nil {
+		return err
+	}
 	p, err := f.pane("Run", pane)
 	if err != nil {
 		return err
