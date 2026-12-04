@@ -35,7 +35,7 @@ func TestTheHelpListsOnlyWhatExists(t *testing.T) {
 	}
 	for _, kept := range []string{"investigate", "judge", "critic", "narrow critic", "questions", "reproduction", "coding", "local review",
 		"pr body", "ready", "publish", "step in", "memory full: new tasks wait", "you pushed 11:02", "push + PR",
-		"VOID, BART", "latest", "CI, CI ✗", "deploying", "outdated", "– and ?"} {
+		"VOID, BART", "live 2h", "CI failed: this PR", "CI failed: env", "deploying", "pushed, unconfirmed", "1 behind", "– and unknown"} {
 		if !words[kept] {
 			t.Errorf("the help lacks %q", kept)
 		}

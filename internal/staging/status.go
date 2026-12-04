@@ -20,6 +20,10 @@ type state struct {
 	V   int       `json:"v"`
 	At  time.Time `json:"at"` // when it was read
 	Err string    `json:"err,omitempty"`
+	// GoodAt is, in a state whose read failed (Err), when the repository
+	// was last read well, kept from the state before it (zero while no
+	// read was good); a state read well was read well at At (goodAt).
+	GoodAt time.Time `json:"good_at,omitzero"`
 	// Cloning: a clone runs (Err says since when). CloneFails counts the
 	// clones that failed in a row, CloneErr says how the last one did, and
 	// CloneRetryAt is when the next may start.
@@ -143,6 +147,11 @@ type source interface {
 	// between is what changed from commit from to commit to, from being an
 	// ancestor of to; nil = not read.
 	between(from, to string) *pathsEntry
+	// betweenWords is between for the words of a card alone (what changed
+	// after an outdated env's commit): a Refresh reads at most afterReads
+	// of them it did not read before, and leaves the rest unread (nil)
+	// until a later one.
+	betweenWords(from, to string) *pathsEntry
 }
 
 // pathsKey is the key of a PR's changed paths: its base and head.
@@ -162,6 +171,7 @@ func (c cached) paths(base, head string) *pathsEntry {
 func (c cached) between(from, to string) *pathsEntry {
 	return c.st.Paths[rangeKey(from, to)]
 }
+func (c cached) betweenWords(from, to string) *pathsEntry { return c.between(from, to) }
 
 // Status returns where pr stands on each of envs, in their order, from the
 // last Refresh of pr.Repo: no git, no network. Without a Refresh (or with
@@ -232,15 +242,53 @@ func (c *Client) EnvReads(repo string, envs []Env) []EnvRead {
 	return out
 }
 
+// StaleRead starts the why of a status whose last good read is older than
+// StaleAfter (StaleWhy); waits.StaleRead is the same words, which a screen
+// draws the age of again at its own clock (EnvStatus.ReadAt).
+const StaleRead = "stale: the last good read is"
+
+// StaleWhy is the why of a status whose last good read is age old: "stale:
+// the last good read is 12m0s old".
+func StaleWhy(age time.Duration) string {
+	return fmt.Sprintf("%s %s old", StaleRead, age.Round(time.Minute))
+}
+
+// HeadMoved is the why of an env whose record the review daemon read for
+// an older head than the PR's (its StagingShown), which UnreadBeforeMerge
+// names.
+const HeadMoved = "the head moved since the last read"
+
+// goodAt is when the repository was last read well as st tells it: At for
+// a state read well, else the last good read st keeps (GoodAt); zero for
+// nil and while no read was good.
+func (st *state) goodAt() time.Time {
+	switch {
+	case st == nil:
+		return time.Time{}
+	case st.Err == "":
+		return st.At
+	}
+	return st.GoodAt
+}
+
+// keepGoodAt gives st, a state whose read failed, the last good read prev
+// tells (goodAt) when it has none of its own: a failed read never moves
+// it. Nothing for a state read well.
+func (st *state) keepGoodAt(prev *state) {
+	if st.Err != "" && st.GoodAt.IsZero() {
+		st.GoodAt = prev.goodAt()
+	}
+}
+
 // status is where pr stands on env, the runs and paths from src.
 func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
-	s := EnvStatus{Env: env, State: StateUnknown}
+	s := EnvStatus{Env: env, State: StateUnknown, ReadAt: st.goodAt()}
 	switch age := now.Sub(st.At); {
 	case st.Err != "":
 		s.Why = st.Err
 		return s
 	case age > StaleAfter:
-		s.Why = fmt.Sprintf("stale: the last good read is %s old", age.Round(time.Minute))
+		s.Why = StaleWhy(age)
 		return s
 	}
 	e := st.Envs[env.Branch]
@@ -284,18 +332,38 @@ func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 				s.Behind++
 			}
 		}
-		if dep.Readable && m.Deployed { // a deploy of the merge that brought InTip in succeeded: its migrations ran
-			s.Ran = heldMigrations(base, s.InTip, head, src)
+		s.InTipLive = dep.Readable && m.Deployed
+		if s.InTipLive { // a deploy of the merge that brought InTip in succeeded: its migrations ran
+			s.Ran = heldMigrations(base, s.InTip, head, src) // a decision: its diff is read past afterReads, and the words below reuse it
 		}
+		after(&s, src.betweenWords(s.InTip, head))
 		return s
 	}
 	if dep.Readable && m.Deployed {
-		s.State = StateLatest
+		s.State, s.InTipLive = StateLatest, true
 		return s
 	}
 	s.State = StatePushed
 	st.pushed(&s, base, e, mi, dep, now, src)
 	return s
+}
+
+// after fills s, an outdated status, with what changed since the commit
+// its env holds: since, the read of InTip...head (nil: not read; a failed
+// one says nothing either).
+func after(s *EnvStatus, since *pathsEntry) {
+	if since == nil || since.Err != "" {
+		return
+	}
+	paths := slices.Sorted(slices.Values(since.Paths))
+	paths = slices.Compact(paths)
+	s.AfterRead, s.AfterN = true, len(paths)
+	s.After = slices.Clone(paths[:min(afterShown, len(paths))])
+	for _, p := range paths {
+		if isMigration(p) {
+			s.AfterMigrations = append(s.AfterMigrations, p)
+		}
+	}
 }
 
 // heldMigrations is how many migrations the PR at head changes after base
@@ -429,6 +497,9 @@ func (st *state) pushed(s *EnvStatus, base string, e *envData, mi int, dep *depl
 	case r.Run.Conclusion == "cancelled":
 		s.Detail = DetailCIFailedNotOurs
 		s.Why = "ci.yml's run on the merge was cancelled"
+	case RunnerLostRun(r.Run):
+		s.Detail = DetailCIRunnerLost
+		s.Why = runnerLostWhy(r.Run) + "; " + nextPushWords(s.Env)
 	default:
 		s.Detail = DetailCIFailedNotOurs
 		prev, prevSHA, prevPos := st.previousRun(e, ri, src)

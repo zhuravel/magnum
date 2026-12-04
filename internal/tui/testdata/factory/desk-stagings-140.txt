@@ -1,0 +1,18 @@
+ magnum factory · all repos · talkable                                                                memory full: new tasks wait · ↻ 14:09 
+ ● 3 tasks and 2 PRs need you, 5 decisions · 5 wait on others, 2 at work · 1 left alone · 1 done today                1 rule to approve (L) 
+
+ NEEDS YOU                                  WAITS ON                       YOUR MOVE        STAGING-A            STAGING-B            WAITED
+› ● PR-12310  #4512   Deploy list on camp…  you: reply · agent: staging-b  post reply       1 behind             live                     2h
+  ● PR-12345          Credit expiry remin…  you: 3 questions               answer them                                                   41m
+  ● PR-12360          Custom activities l…  you: ready to push             diff, then push                                               12m
+  ● PR-12400  #4602   Coupon rounding       you: 1 item needs you          b threads        pushed, unconfirmed  1 behind                25m
+  ●           #4603   Referral export col…  you: nothing open at a1b2c3d   merge it         CI failed: env       1 behind                 5m
+
+ WAITS ON OTHERS
+  ⣷ PR-12371          Coupon CSV export t…  agent: finding the cause                                                                      9m
+  ◷ PR-12330  #4527   Advocate offer emai…  rev-ann: review of #4527                        deploying            1 behind                 3h
+  ◷ PR-12388          Weekly gem upgrades   memory: full                                                                                 18m
+  ⣷           #4612   Weekly gem upgrades   agent: magnum fixes #4612                       CI failed: this PR   1 behind                 3h
+── ✓ 14:02 you said MFA done → staging-b deploy resumed ──────────────────────────────────────────────────────────────────────── ▼ 3 more ──
+ alice: "Do we need the deploy list for archived campaigns too?" · also: agent fixing staging-b
+ enter read and reply · a oldest ask · o pane fixing staging-b · n new task · ? more

@@ -295,8 +295,9 @@ func (l Layout) FactoryHolds() string { return filepath.Join(l.factoryDir(), "ho
 func (l Layout) FactoryRule() string { return filepath.Join(l.factoryDir(), "rule.json") }
 
 // FactoryStaging is staging.json, the staging cells of the published
-// tasks' PRs as the factory daemon last read them (the screen draws them),
-// beside FactoryDB.
+// tasks' PRs as the factory daemon last read them, beside FactoryDB, kept
+// for readers outside the screen (whose rows draw the review daemon's
+// record instead).
 func (l Layout) FactoryStaging() string { return filepath.Join(l.factoryDir(), "staging.json") }
 
 // FactoryWork is work.json, the work the factory daemon runs that a restart

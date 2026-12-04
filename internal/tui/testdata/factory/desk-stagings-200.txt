@@ -1,0 +1,18 @@
+ magnum factory · all repos · talkable                                                                                                                 memory full: new tasks wait (swap 91%) · ↻ 14:09 
+ ● 3 tasks and 2 PRs need you, 5 decisions · 5 wait on others, 2 at work · 1 left alone · 1 done today                                                                            1 rule to approve (L) 
+
+ NEEDS YOU                                      WAITS ON                                                          YOUR MOVE                     STAGING-A                STAGING-B                WAITED
+› ● PR-12310  #4512   Deploy list on campaigns  you: reply to alice · agent: fixing 2 conflicts in staging-b      post the drafted reply        1 behind                 live 2h                      2h
+  ● PR-12345          Credit expiry reminder…   you: 3 questions before coding · first: when is it sent?          answer 3 questions                                                                 41m
+  ● PR-12360          Custom activities lose…   you: ready to push · 3 files +48 −6, 1 not in the plan            read the diff, then push                                                           12m
+  ● PR-12400  #4602   Coupon rounding           you: 1 item needs you: 1 thread of a person                       b opens the threads           pushed, unconfirmed 25m  1 behind                    25m
+  ●           #4603   Referral export column…   you: nothing open at a1b2c3d · approved, merge is yours           merge #4603 on GitHub         CI failed: env 25m       1 behind                     5m
+
+ WAITS ON OTHERS
+  ⣷ PR-12371          Coupon CSV export times…  agent: finding the cause · reproduced, history read                                                                                                   9m
+  ◷ PR-12330  #4527   Advocate offer email lo…  rev-ann: review of #4527, requested 3h ago                                                      deploying                1 behind                     3h
+  ◷ PR-12388          Weekly gem upgrades       memory: full (swap 91%), starts when swap is under 80%                                                                                               18m
+  ⣷           #4612   Weekly gem upgrades       agent: magnum fixes #4612 (cycle 1 of 5)                                                        CI failed: this PR 25m   1 behind                     3h
+── ✓ 14:02 you said MFA done → staging-b deploy resumed ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ▼ 3 more ──
+ alice on #4512, 2h ago: "Do we need the deploy list for archived campaigns too, or only for live ones?" · reply drafted · also: agent fixing 2 conflicts in staging-b, try 1 of 2, 10m
+ enter read and reply · a oldest ask · o pane fixing staging-b · n new task · ? more

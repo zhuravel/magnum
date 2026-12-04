@@ -853,6 +853,8 @@ func (e *Engine) liveWhy(ctx context.Context, t registry.Task, st PRState, s sta
 		why = name + "'s CI failed on the PR's merge"
 	case staging.DetailCIFailedNotOurs:
 		why = name + "'s CI failed on another change"
+	case staging.DetailCIRunnerLost:
+		why = name + "'s CI runner was lost on the deploy of " + short + " (a spot interruption)"
 	default:
 		why = name + " has recorded no deployment of " + short + " yet"
 	}

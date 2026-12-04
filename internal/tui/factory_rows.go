@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The data of the factory's home screen. The painter (factory_view.go) draws
@@ -294,7 +296,13 @@ type WaitsOn struct {
 	Since time.Time
 }
 
-// StagingCell is one staging server's column on a row. State is one of
+// StagingCell is one staging server's column on a row. A cell of the
+// review daemon's staging record carries its Facts, which the painter
+// draws in internal/waits' words (EnvWord on the row, EnvLine a line on
+// the task card), its age from the frame's clock; State then stays its
+// state in the words below, which a staging QA overlay replaces (a qa
+// state is drawn over the facts). A cell without Facts is drawn from
+// State alone, one of
 // "none", "outdated", "merging", "conflict", "ci", "ci-fail" (the staging
 // branch's CI failed on the PR's own change), "deploying", "unconfirmed"
 // (magnum's deploy of the head pushed, and its confirm step gave up on a
@@ -321,6 +329,15 @@ type StagingCell struct {
 	// card's STAGINGS block says them after the cell's state, one env a
 	// line; a cell whose state is no longer outdated says none.
 	Ran string
+
+	// Facts are what the review daemon's staging record says of the PR on
+	// this env, with what the factory adds (a deploy of the head that runs,
+	// the PR's own migrations, whether it is on another env); nil for a
+	// cell drawn from State alone. An env the record cannot tell is unknown
+	// with Facts.Why ("magnum does not watch #4534", "the head moved since
+	// the last read"). Nothing in them is relative to a clock: the painter
+	// draws ages and clocks from its own.
+	Facts *waits.EnvFacts
 }
 
 // FactoryJiraStatus is where a task's Jira issue stands, as the factory
@@ -724,6 +741,13 @@ type TaskCard struct {
 	// the PR's lines (each server's state and how long it has stood); none:
 	// no line.
 	Stagings []StagingCell
+	// StagingUnread is staging's line of a PR whose deploy before the merge
+	// is not asked only because magnum cannot read the stagings yet
+	// (staging.UnreadBeforeMerge: "it changes db/migrate/a.rb; magnum
+	// cannot read the stagings yet (the head moved since the last read), so
+	// it cannot tell whether the migration ran on one"), drawn dim under
+	// the STAGINGS line; "": no line.
+	StagingUnread string
 	// StagingDeploys are the PR's staging deploys magnum's daemon runs or
 	// ran in the last day (its row's FactoryPR.StagingDeploys), drawn under
 	// the STAGINGS line in the board card's words; none: no lines.

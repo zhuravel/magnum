@@ -44,6 +44,9 @@ type screenRig struct {
 	// magnum is magnum's registry as the data reads it (ScreenOptions.Magnum);
 	// nil: the data reads none.
 	magnum *fakeMagnum
+	// stagings are the review daemon's staging records of the PRs by
+	// number (stagingRecord), which pr gives the PR it makes.
+	stagings map[int][]engine.StagingEnv
 }
 
 func newScreenRig(t *testing.T) *screenRig {

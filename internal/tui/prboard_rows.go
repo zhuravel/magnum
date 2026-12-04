@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // FindingsInfo is what magnum's latest posted review of a PR concluded.
@@ -400,6 +402,21 @@ type PRBoardRow struct {
 	// still asks E for an env magnum left to you; the ready view leaves
 	// the PR out.
 	Deploying bool
+	// Retrying says Deploying is only magnum's own deploy waiting to try
+	// again after a failed try (an env of Stagings reads Auto "retry", no
+	// deploy of the head runs and no plan is on its way:
+	// engine.StagingAutoWaiting): the verdict then reads "retrying", and
+	// the env's line says when and which try.
+	Retrying bool
+	// StagingUnread is staging's line of an open PR whose deploy before
+	// the merge DeployFirst does not ask only because magnum cannot read
+	// the stagings yet (engine.StagingUnread: "it changes db/migrate/a.rb;
+	// magnum cannot read the stagings yet (the head moved since the last
+	// read), so it cannot tell whether the migration ran on one"), only
+	// while the merge is your next move (MergeIsYours), as the factory says
+	// it on a wait on your merge alone; "" for any other, and where
+	// DeployFirst is left out. The card says it dimmed.
+	StagingUnread string
 }
 
 // DeployNeedsYou reports whether r's staging deploy before the merge is
@@ -411,8 +428,15 @@ type PRBoardRow struct {
 // whose merge is its author's: a NeedsMe there stays about the approval;
 // nor while anything the verdict names comes first (needs_you, waits).
 func (r PRBoardRow) DeployNeedsYou() bool {
+	return r.DeployFirst != "" && r.MergeIsYours()
+}
+
+// MergeIsYours reports whether the merge is the operator's next move on r:
+// their own PR whose fresh verdict is idle with the merge theirs
+// (PROpen.Merge), the board's twin of the factory's wait on your merge.
+func (r PRBoardRow) MergeIsYours() bool {
 	o := r.Open
-	return r.DeployFirst != "" && o != nil && !o.Stale && o.Verdict == "idle" && o.Merge
+	return o != nil && !o.Stale && o.Verdict == "idle" && o.Merge
 }
 
 // StagingByAuto is staging.ByAuto, StagingDeploy.By of a deploy the review
@@ -445,7 +469,8 @@ type StagingInfo struct {
 	// State is latest (live: the env's newest deployment holds the PR's
 	// head), pushed, outdated (an older commit of the PR is there), none or
 	// unknown; Detail says why a pushed one is not live yet: ci_running,
-	// ci_failed_ours, ci_failed_not_ours, waiting_jenkins or not_confirmed.
+	// ci_failed_ours, ci_failed_not_ours, ci_runner_lost, waiting_jenkins or
+	// not_confirmed.
 	State, Detail string
 	// InTip is the PR's commit the env's branch holds: the head, or an
 	// older one Behind commits before it.
@@ -456,11 +481,19 @@ type StagingInfo struct {
 	PushedAt, DeployedAt time.Time
 	RunURL               string // ci.yml's run on that merge
 	Why                  string // why it is unknown, or what could not be told
+	// ReadAt is when the env was last read well (engine.StagingEnv.ReadAt):
+	// the card draws a stale read's age from it at paint time
+	// (waits.ShownWhy); zero for a record of an older build.
+	ReadAt time.Time
 	// Auto is what magnum's own deploy does with the head here
 	// (engine.StagingEnv.Auto): "deploys" (it deploys the head by itself),
 	// "waits" (it waits at this head, AutoWhy saying why, and decides
-	// again when that ends) or "left" (it leaves the env to you at this
-	// head, AutoWhy saying why); "" for none. StagingAutoWords says it.
+	// again when that ends), "left" (it leaves the env to you at this
+	// head, AutoWhy saying why), "off" ([staging] auto_deploy = false),
+	// "held" (a drain or a pause), "retry" (a try failed; it tries again),
+	// "first" (the PR goes to the first env alone, AutoWhy naming it) or
+	// "master_ci" (the default branch's CI runs); "" for none.
+	// StagingAutoWords says it.
 	Auto, AutoWhy string
 	// Ran is staging's words for an outdated env that ran the head's
 	// migrations at the older commit it holds (staging.RanWords: "holds
@@ -473,7 +506,9 @@ type StagingInfo struct {
 // StagingAutoWords say what magnum's own deploy does with the head on s's
 // env (StagingInfo.Auto), for the card and `magnum staging`: "magnum
 // deploys the head here by itself", "magnum's own deploy waits: <why>",
-// "magnum leaves it to you: <why>"; "" for none.
+// "magnum leaves it to you: <why>", and for off, held, a retry, the first
+// env and the default branch's CI the factory card's own words
+// (waits.AutoWords: a retry says when and which try, once); "" for none.
 func StagingAutoWords(s StagingInfo) string {
 	switch s.Auto {
 	case "deploys":
@@ -483,7 +518,7 @@ func StagingAutoWords(s StagingInfo) string {
 	case "left":
 		return strings.TrimSuffix("magnum leaves it to you: "+s.AutoWhy, ": ")
 	}
-	return ""
+	return waits.AutoWords(s.Auto, s.AutoWhy)
 }
 
 // PROpen is autofix = "open"'s verdict on your own PR as the board shows
@@ -503,11 +538,14 @@ type PROpen struct {
 // openWord is r's verdict as the board says it: "needs you" while its
 // staging deploy before the merge is yours (DeployNeedsYou), "deploying"
 // for a fresh idle one while a deploy of the head is on its way
-// (Deploying: a wait on others), else the verdict's own word.
+// (Deploying: a wait on others; "retrying" while magnum's own deploy only
+// waits to try again, Retrying), else the verdict's own word.
 func (r PRBoardRow) openWord() string {
 	switch o := r.Open; {
 	case r.DeployNeedsYou():
 		return "needs you"
+	case r.Deploying && r.Retrying && !o.Stale && o.Verdict == "idle":
+		return "retrying"
 	case r.Deploying && !o.Stale && o.Verdict == "idle":
 		return "deploying"
 	}
@@ -1051,7 +1089,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	}
 	r.Stagings = cleanStagings(r.Stagings)
 	r.StagingDeploys = cleanStagingDeploys(r.StagingDeploys)
-	r.DeployFirst = cleanText(r.DeployFirst)
+	r.DeployFirst, r.StagingUnread = cleanText(r.DeployFirst), cleanText(r.StagingUnread)
 	return r
 }
 

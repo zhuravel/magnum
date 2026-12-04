@@ -42,6 +42,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +94,10 @@ const (
 	// the run covers more first-parent commits or is a later merge's, or it
 	// cannot be told (Why says so).
 	DetailCIFailedNotOurs Detail = "ci_failed_not_ours"
+	// DetailCIRunnerLost: ci.yml failed, and every failing job lost its
+	// runner (RunnerLostRun): a spot interruption, nobody's code. Why names
+	// the jobs.
+	DetailCIRunnerLost Detail = "ci_runner_lost"
 	// DetailWaitingJenkins: ci.yml passed, and the deploy has not recorded a
 	// deployment yet, less than ConfirmWait after the push.
 	DetailWaitingJenkins Detail = "waiting_jenkins"
@@ -186,7 +192,32 @@ type EnvStatus struct {
 	// the comparison needs is missing or failed (heldMigrations): what
 	// cannot be told is never a yes.
 	Ran int
+	// InTipLive says the env runs InTip: its deployments are readable and
+	// the newest successful one holds the merge that brought InTip in. True
+	// for latest; for outdated, whether the older commit the env holds is
+	// live there; false otherwise.
+	InTipLive bool
+	// After, AfterN, AfterMigrations and AfterRead say, for outdated, what
+	// the commits after InTip change (git diff --name-only InTip...head, a
+	// merge of the base into the PR included): at most afterShown of the
+	// paths in byte order, how many there are, every migration among them
+	// in byte order, and whether the diff was read at all (false: it failed
+	// or was not read, and the other three are empty).
+	After           []string
+	AfterN          int
+	AfterMigrations []string
+	AfterRead       bool
+	// ReadAt is the last good read of the repository, which a stale
+	// status's why names the age of (StaleWhy), so a screen can draw that
+	// age at its own clock. A read that failed does not move it: a status
+	// told from one keeps the read before it. Zero while no Refresh read
+	// the repository well.
+	ReadAt time.Time
 }
+
+// afterShown is how many of the paths changed after an outdated env's
+// commit EnvStatus.After keeps.
+const afterShown = 3
 
 // HeadMigrationsRan reports whether s's env ran the head's migrations at
 // the older commit of the PR it holds: outdated, and Ran says a successful
@@ -289,6 +320,43 @@ type Job struct {
 	// annotations); empty = it names none, or they could not be read, so
 	// whether the failure is a PR's cannot be told from it.
 	Paths []string
+	// RunnerLost: an annotation of its check run tied to no file says its
+	// runner went away (github.Annotations): the machine failed, not the
+	// code. False when the annotations were not read.
+	RunnerLost bool
+}
+
+// RunnerLost is the words of a run whose every failing job lost its runner
+// (a spot interruption), before the jobs' names: an effect's Why says
+// "ci.yml failed on the merge: the runner was lost (<job>)".
+const RunnerLost = "the runner was lost"
+
+// ResolverGaveUp starts the Why of every deploy that ended because the
+// resolver did not merge its conflict: it had its tries, did not start,
+// ran over its time, failed or answered what no deploy takes.
+const ResolverGaveUp = "conflict: the resolver"
+
+// RunnerLostRun reports whether the run failed on lost runners alone: its
+// failing jobs were read, there is one at least, and every one lost its
+// runner. One red job beside a lost runner may be the code's.
+func RunnerLostRun(r *Run) bool {
+	return len(r.Failed) > 0 && !slices.ContainsFunc(r.Failed, func(j Job) bool { return !j.RunnerLost })
+}
+
+// lostJobsShown is how many job names runnerLostWhy names.
+const lostJobsShown = 3
+
+// runnerLostWhy is RunnerLost with the names of the run's failing jobs,
+// lostJobsShown at most, "+N" for the rest.
+func runnerLostWhy(r *Run) string {
+	names := make([]string, 0, lostJobsShown)
+	for _, j := range r.Failed[:min(lostJobsShown, len(r.Failed))] {
+		names = append(names, oneLine(j.Name))
+	}
+	if n := len(r.Failed) - lostJobsShown; n > 0 {
+		names = append(names, "+"+strconv.Itoa(n))
+	}
+	return RunnerLost + " (" + strings.Join(names, ", ") + ")"
 }
 
 // GitHub is what the package reads from GitHub as the poll identity.
@@ -486,6 +554,9 @@ func (c *Client) get(repo string) *state {
 func (c *Client) set(repo string, st *state) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if st != nil { // a failed read keeps the last good read's time
+		st.keepGoodAt(c.data[key(repo)])
+	}
 	c.data[key(repo)] = st
 }
 

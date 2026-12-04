@@ -286,15 +286,19 @@ func TestOnlyADeployedOlderCommitRanTheHeadsMigrations(t *testing.T) {
 			if _, needed := DeployBeforeMerge(paths, []EnvStatus{got}); needed != (tc.ran == 0) {
 				t.Errorf("DeployBeforeMerge needed %v, want %v", needed, tc.ran == 0)
 			}
-			if n := s.git.n("ChangedPaths"); tc.ran == 0 && tc.env == (Env{}) && n != 0 {
-				t.Errorf("%d diffs read for an env that deployed no merge of the PR, want none", n)
+			// what changed since the older commit is read for every outdated
+			// env (EnvStatus.After); the comparison's own reads only where a
+			// merge of the PR was deployed
+			if n := s.git.n("ChangedPaths"); tc.ran == 0 && tc.env == (Env{}) && n != 1 {
+				t.Errorf("%d diffs read for an env that deployed no merge of the PR, want what changed since alone", n)
 			}
 		})
 	}
 }
 
 // A PR that changes no migration costs the comparison one read, the head's
-// paths: nothing to compare, Ran 0.
+// paths: nothing to compare, Ran 0. What changed since the older commit
+// is read besides, once, for the env's facts (EnvStatus.After).
 func TestAnOutdatedPRWithoutAMigrationReadsOnlyItsHeadsPaths(t *testing.T) {
 	t.Parallel()
 	s := newScene(t)
@@ -307,8 +311,8 @@ func TestAnOutdatedPRWithoutAMigrationReadsOnlyItsHeadsPaths(t *testing.T) {
 	if got := one(c, s.pr()); got.State != StateOutdated || got.Ran != 0 {
 		t.Errorf("void: %s, ran %d; want outdated, ran 0", got.State, got.Ran)
 	}
-	if n := s.git.n("ChangedPaths"); n != 1 {
-		t.Errorf("%d diffs read, want the head's paths alone", n)
+	if n := s.git.n("ChangedPaths"); n != 2 {
+		t.Errorf("%d diffs read, want the head's paths and what changed since the older commit", n)
 	}
 }
 

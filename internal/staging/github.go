@@ -137,8 +137,8 @@ func failedRun(r *Run) bool {
 }
 
 // failedJobs is the failed jobs of run id, with their annotations' paths
-// (Checks: read) when withPaths; nil when the jobs cannot be read, empty
-// when none failed.
+// and whether their runner was lost (Checks: read; one call per job) when
+// withPaths; nil when the jobs cannot be read, empty when none failed.
 func failedJobs(ctx context.Context, c *github.Client, owner, name string, runID int64, withPaths bool) []Job {
 	jobs, err := c.RunJobs(ctx, owner, name, runID)
 	if err != nil {
@@ -151,8 +151,8 @@ func failedJobs(ctx context.Context, c *github.Client, owner, name string, runID
 		}
 		job := Job{Name: j.Name, Paths: []string{}}
 		if withPaths && len(out) < maxFailedJobs {
-			if paths, err := c.AnnotationPaths(ctx, owner, name, j.ID, github.MaxAnnotations); err == nil {
-				job.Paths = paths
+			if a, err := c.Annotations(ctx, owner, name, j.ID, github.MaxAnnotations); err == nil {
+				job.Paths, job.RunnerLost = a.Paths, a.RunnerLost
 			}
 		}
 		out = append(out, job)

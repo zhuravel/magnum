@@ -3,6 +3,7 @@ package staging
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestAPRThatChangesAMigrationNeedsAStagingDeployBeforeItsMerge(t *testing.T) {
@@ -79,6 +80,51 @@ func TestDeployBeforeMergeListsEveryMigrationInByteOrder(t *testing.T) {
 	}
 	if got, needed := DeployBeforeMerge([]string{"db/migrate/1_a.rb", "db/migrate/1_a.rb"}, none); !slices.Equal(got, []string{"db/migrate/1_a.rb"}) || !needed {
 		t.Errorf("DeployBeforeMerge with a path twice = %q, %v; want it once", got, needed)
+	}
+}
+
+// A PR that changes migrations, whose deploy before the merge the rule does
+// not ask only because envs magnum cannot read may hold the head, gets a
+// line that says so, and why when one fits (the review's F1: the row said
+// "merge is yours" with no word of a migration that ran nowhere). The rule
+// itself stays: unknown may hold the head, and NEEDS YOU is not asked. No
+// line when an env holds the head or ran its migrations, when the rule asks
+// the deploy, and when the PR changes no migration.
+func TestAnUnreadStagingSaysWhyTheDeployIsNotAsked(t *testing.T) {
+	const a, b = "db/migrate/20261109_a.rb", "db/migrate/20261109_b.rb"
+	env := func(name string, s State, why string) EnvStatus {
+		return EnvStatus{Env: Env{Name: name, Branch: name}, State: s, Why: why}
+	}
+	paths := []string{"app/models/user.rb", b, a}
+	ran := env("staging-b", StateOutdated, "")
+	ran.InTip, ran.Behind, ran.Ran = "5e6f7a8", 1, 2
+	for _, tc := range []struct {
+		name  string
+		paths []string
+		envs  []EnvStatus
+		want  string
+	}{
+		{"the head moved since the last read", paths, []EnvStatus{env("staging-a", StateUnknown, HeadMoved), env("staging-b", StateUnknown, HeadMoved)},
+			"it changes db/migrate/20261109_a.rb and 1 more migration; magnum cannot read the stagings yet (the head moved since the last read), so it cannot tell whether the migrations ran on one"},
+		{"the head not fetched yet", []string{a}, []EnvStatus{env("staging-a", StateUnknown, "PR #7's head a1b2c3d is not fetched yet: the next Refresh fetches it"), env("staging-b", StateNone, "")},
+			"it changes db/migrate/20261109_a.rb; magnum cannot read the stagings yet (the head is not fetched yet), so it cannot tell whether the migration ran on one"},
+		{"a stale read", []string{a}, []EnvStatus{env("staging-a", StateUnknown, StaleWhy(12*time.Minute))},
+			"it changes db/migrate/20261109_a.rb; magnum cannot read the stagings yet (the last read is stale), so it cannot tell whether the migration ran on one"},
+		{"a why that names nothing", []string{a}, []EnvStatus{env("staging-a", StateUnknown, "gh api: HTTP 502")},
+			"it changes db/migrate/20261109_a.rb; magnum cannot read the stagings yet, so it cannot tell whether the migration ran on one"},
+		{"an env holds the head", paths, []EnvStatus{env("staging-a", StateUnknown, HeadMoved), env("staging-b", StateLatest, "")}, ""},
+		{"an env pushed", paths, []EnvStatus{env("staging-a", StateUnknown, HeadMoved), env("staging-b", StatePushed, "")}, ""},
+		{"an env ran the migrations", paths, []EnvStatus{env("staging-a", StateUnknown, HeadMoved), ran}, ""},
+		{"the rule asks the deploy", paths, []EnvStatus{env("staging-a", StateNone, "")}, ""},
+		{"no migration", []string{"app/models/user.rb"}, []EnvStatus{env("staging-a", StateUnknown, HeadMoved)}, ""},
+		{"no staging", paths, nil, ""},
+	} {
+		if _, needed := DeployBeforeMerge(tc.paths, tc.envs); needed && tc.want != "" {
+			t.Errorf("%s: the rule asks the deploy", tc.name)
+		}
+		if got := UnreadBeforeMerge(tc.paths, tc.envs); got != tc.want {
+			t.Errorf("%s:\n %q\nwant\n %q", tc.name, got, tc.want)
+		}
 	}
 }
 

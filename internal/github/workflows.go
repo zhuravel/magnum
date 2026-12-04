@@ -337,37 +337,62 @@ const MaxAnnotations = 50
 // ("Process completed with exit code 1.").
 const annotationNoFile = ".github"
 
+// runnerLostWords are the words of the annotation GitHub ties to no file
+// when a job's runner went away (a spot interruption, a runner stopped
+// mid-job): a failure of the machine, not of the code.
+var runnerLostWords = []string{"The runner has received a shutdown signal", "lost communication with the server"}
+
+// Annotations is what the annotations of one check run say: the repository
+// paths they name, in their order without repeats, and whether one tied to
+// no file says the job's runner was lost.
+type Annotations struct {
+	Paths      []string
+	RunnerLost bool
+}
+
 // AnnotationPaths lists the repository paths the annotations of check run
-// id of owner/repo name, in their order without repeats: GET
-// /repos/{o}/{r}/check-runs/{id}/annotations, one page of limit (1 to
+// id of owner/repo name: Annotations' Paths.
+func (c *Client) AnnotationPaths(ctx context.Context, owner, repo string, checkRunID int64, limit int) ([]string, error) {
+	a, err := c.Annotations(ctx, owner, repo, checkRunID, limit)
+	return a.Paths, err
+}
+
+// Annotations reads the annotations of check run id of owner/repo name:
+// GET /repos/{o}/{r}/check-runs/{id}/annotations, one page of limit (1 to
 // MaxAnnotations). The identity needs Checks: read (an App; Actions: read
 // covers the runs and jobs only). An annotation tied to no file (path
-// ".github") names none, and no annotation's message is read: it may quote
-// a PR.
-func (c *Client) AnnotationPaths(ctx context.Context, owner, repo string, checkRunID int64, limit int) ([]string, error) {
+// ".github") names no path; its message is only matched against
+// runnerLostWords, and no message is kept: one tied to a file may quote a
+// PR, and is never matched.
+func (c *Client) Annotations(ctx context.Context, owner, repo string, checkRunID int64, limit int) (Annotations, error) {
 	if err := checkRepo(owner, repo); err != nil {
-		return nil, err
+		return Annotations{}, err
 	}
 	if checkRunID <= 0 {
-		return nil, fmt.Errorf("github: invalid check run %d", checkRunID)
+		return Annotations{}, fmt.Errorf("github: invalid check run %d", checkRunID)
 	}
 	limit = min(max(limit, 1), MaxAnnotations)
 	var data []struct {
-		Path string `json:"path"`
+		Path    string `json:"path"`
+		Message string `json:"message"`
 	}
 	path := fmt.Sprintf("repos/%s/%s/check-runs/%d/annotations?per_page=%d", owner, repo, checkRunID, limit)
 	op := fmt.Sprintf("annotations %s/%s#%d", owner, repo, checkRunID)
 	if err := c.rest(ctx, op, "GET", path, nil, false, &data); err != nil {
-		return nil, err
+		return Annotations{}, err
 	}
-	paths := []string{}
+	out := Annotations{Paths: []string{}}
 	for _, a := range data {
-		if a.Path == "" || a.Path == annotationNoFile || slices.Contains(paths, a.Path) {
+		if a.Path == annotationNoFile {
+			out.RunnerLost = out.RunnerLost || slices.ContainsFunc(runnerLostWords, func(w string) bool { return strings.Contains(a.Message, w) })
 			continue
 		}
-		paths = append(paths, a.Path)
+		if a.Path == "" || slices.Contains(out.Paths, a.Path) {
+			continue
+		}
+		out.Paths = append(out.Paths, a.Path)
 	}
-	return paths, nil
+	return out, nil
 }
 
 // recentRunsPage is how many runs RecentRuns reads: the newest of one

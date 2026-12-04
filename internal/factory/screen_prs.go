@@ -72,8 +72,15 @@ type prWait struct {
 	// no open PR of it.
 	pr   *tui.FactoryPR
 	info *tui.CardPR
+	// stagings are the PR's staging cells, from the review daemon's record
+	// of it (taskCells): unknown, saying why, where magnum cannot tell.
+	stagings []tui.StagingCell
 	// merge and deploy: see above.
 	merge, deploy bool
+	// unread is staging's line of a wait on your merge that asks no deploy
+	// first only because magnum cannot read the stagings yet (deployFirst,
+	// staging.UnreadBeforeMerge), for the card's STAGINGS; "" for none.
+	unread string
 }
 
 // prCells are an open PR's cells on its row: its CI, magnum's findings and
@@ -191,6 +198,7 @@ func (s *screen) readPRs(m Magnum, lastSeen time.Time) error {
 		if ok && err == nil {
 			w.cells, w.pr, w.info = cellsOf(st), screenPR(st), cardPR(st, s.clock())
 		}
+		w.stagings = taskCells(s.cfg, prRef(v), st, ok && err == nil)
 		v.pr = &w
 		v.group = w.group
 		if w.since.After(v.since) {

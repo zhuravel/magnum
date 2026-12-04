@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // deployRow is #31 of stagingRows with a deploy to bart running at its
@@ -248,5 +250,28 @@ func TestTheCardSaysWhatMagnumsOwnDeployDoes(t *testing.T) {
 	cli.By = "cli"
 	if got := StagingDeploySummary(cli, boardNow); got != "running · merge begin · 1m ago" {
 		t.Errorf("summary of yours %q", got)
+	}
+}
+
+// Each disposition of magnum's own deploy has its words on the card: off,
+// held with what holds it, a retry with when and which try (the count said
+// once), the first env alone, and the default branch's CI, in the waits
+// words the factory's card says (waits.AutoWords): no surface builds its
+// own sentence.
+func TestEveryDispositionOfMagnumsOwnDeployHasWords(t *testing.T) {
+	retry := waits.RetryWords(2, 4, "13:22", "its plan failed")
+	for _, c := range []struct{ auto, why, want string }{
+		{"off", "magnum's own deploys are off ([staging] auto_deploy = false)", "automatic deploys are off"},
+		{"held", "your magnum pause", "magnum's own deploys are held: your magnum pause"},
+		{"retry", retry, "magnum's deploy failed twice; it tries again at 13:22 (try 3 of 4): its plan failed"},
+		{"first", "staging-a", "magnum deploys a PR to the first env alone, and keeps current only the envs that hold it: it goes to staging-a first"},
+		{"master_ci", "master's CI is running at e4e4e4e", "magnum's own deploy waits for the default branch's CI: master's CI is running at e4e4e4e"},
+	} {
+		if want := waits.AutoWords(c.auto, c.why); c.want != want {
+			t.Errorf("%s: the factory says %q, the board's row wants %q", c.auto, want, c.want)
+		}
+		if got := StagingAutoWords(StagingInfo{Auto: c.auto, AutoWhy: c.why}); got != c.want {
+			t.Errorf("%s: %q, want %q", c.auto, got, c.want)
+		}
 	}
 }

@@ -159,6 +159,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/cli`, `internal/tui`, `prview` | cobra commands, Bubble Tea v2 screens; a PR's CI and findings as the board and the factory screen both draw them |
 | `internal/settings`, `confedit` | the settings screen's core (`magnum settings`): the typed allowlist of settings, the plan, the commit and the history of config.toml; the in-place TOML editor that keeps every byte of the file an edit does not touch |
 | `internal/attention`, `notify` | why a PR needs the user; toasts and herdr sidebar tokens |
+| `internal/waits` | the factory screen's closed sets of words (stdlib only): a staging env's facts as the review daemon records them, its word, the one reason it is not current and its card line |
 | `internal/usage` | how much of an agent CLI's budget is used, and its pace |
 | `internal/github`, `identity`, `herdr`, `gitx`, `mysqlx`, `execx` | the outside world, each behind a fake |
 | `internal/webhooks` | magnum-relay's journal of the GitHub App's deliveries, read with curl (the token on stdin): `[webhooks]` shadow mode's source |
