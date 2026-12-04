@@ -12,7 +12,8 @@
 #     hand picks the rest and skips the resolved commit, a re-pick never
 #     duplicates an entry, and a migration the registry lacks is dry-run and
 #     not built;
-#   - restart.sh: its arguments and the drain it runs;
+#   - restart.sh: its arguments and the drain it runs, and daemon-restart's exit 3 (restarted, no tick yet), after
+#     which --migration still resumes;
 #   - eval-at.sh: its arguments, run directory, worktree, build and log, the
 #     cleanup on a failure, a failing baseline's non-zero exit, the guards
 #     one case each (from $(cat <file>) in zsh and bash, or as one argument),
@@ -104,7 +105,11 @@ daemon-restart)
     echo "draining (pid 1): no new rounds start; waiting for 1 round(s) in flight (at most 30m0s): example/app#1 (reviewing)"
     echo "draining: 1 round(s) in flight after 15s: example/app#1 (reviewing)"
     echo "drained after 20s: no round in flight"
-    echo "restarted the daemon" ;;
+    echo "restarted the daemon"
+    if [ -n "${FAKE_RESTART_EXIT:-}" ]; then
+        echo "magnum daemon-restart: warning: the new daemon has not ticked in 90s" >&2
+        exit "$FAKE_RESTART_EXIT"
+    fi ;;
 eval)
     if [ "$2" = baseline ]; then
         if [ -n "${FAKE_BASELINE_EXIT:-}" ]; then
@@ -330,6 +335,29 @@ has "draining (pid 1)" && has "restarted the daemon" && ! has "draining: 1 round
 run "$scripts/restart.sh" --max-wait 2h
 [[ $rc == 0 && $(tr '\n' ' ' <"$FAKE_MAGNUM_ARGS") == "daemon-restart --drain --timeout 2h " ]] || fail "--max-wait 2h is the drain's timeout"
 ok "restart.sh drains with --max-wait as the bound (default 30m) and refuses bad arguments"
+
+# daemon-restart's exit 3: the daemon restarted on the build, but the new one has not ticked in 90 s. restart.sh says
+# so and exits 3; with --migration it still lifts its pause (the restart is done), and only another failure is the
+# older schema's.
+FAKE_RESTART_EXIT=3 run "$scripts/restart.sh"
+[[ $rc == 3 ]] && has "has not ticked in 90s" && has "restart: restarted on the build, but the new daemon has not ticked" ||
+    fail "restart.sh passes daemon-restart's exit 3 on and says the restart is done"
+if command -v sqlite3 >/dev/null; then
+    sqlite3 "$tmp/rounds.db" "create table repos (id integer, owner text, name text);
+        create table prs (repo_id integer, number integer, state text);"
+    : >"$FAKE_MAGNUM_ARGS"
+    MAGNUM_DB=$tmp/rounds.db RESTART_SETTLE=0 FAKE_RESTART_EXIT=3 run "$scripts/restart.sh" --migration
+    args=$(tr '\n' ' ' <"$FAKE_MAGNUM_ARGS")
+    [[ $rc == 3 && $args == *"daemon-restart --drain --timeout "*"resume --review --keep-drain"* ]] &&
+        has "has not ticked" && ! has "older schema" ||
+        fail "restart.sh --migration resumes after daemon-restart's exit 3 and exits 3"
+    : >"$FAKE_MAGNUM_ARGS"
+    MAGNUM_DB=$tmp/rounds.db RESTART_SETTLE=0 FAKE_RESTART_EXIT=1 run "$scripts/restart.sh" --migration
+    args=$(tr '\n' ' ' <"$FAKE_MAGNUM_ARGS")
+    [[ $rc == 1 && $args != *resume* ]] && has "older schema" ||
+        fail "restart.sh --migration stops on another failed restart, its pause kept"
+fi
+ok "restart.sh exits 3 for a restart whose new daemon has not ticked, and --migration still resumes"
 
 # 7. eval-at.sh.
 run_dir=$tmp/run

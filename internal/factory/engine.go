@@ -1416,10 +1416,10 @@ func (e *Engine) endHeld(id int64, now time.Time) {
 // whose stage failed for a cause of its own is advanced no sooner than a
 // poll after the failure (retryLater).
 func (e *Engine) Tick(ctx context.Context) error {
-	e.beat() // stall.go: the loop is alive, and again when the tick ends
-	defer e.beat()
+	e.beat() // stall.go: the loop is alive
 	now := e.now()
-	e.saveTick(now) // stall.go: tick.json, the last tick the CLI reads
+	e.saveTick(now, time.Time{}) // stall.go: tick.json, the tick's start the CLI reads,
+	defer e.endTick(now)         // and its end
 	e.prevTick, e.tickAt = e.tickAt, now
 	e.ticks++
 	e.holdTry = false

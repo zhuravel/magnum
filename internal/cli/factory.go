@@ -79,7 +79,7 @@ func newFactoryInstallCmd(c *Context) *cobra.Command {
 			"`magnum factory status` and the factory's screen show it as a hold. ctrl+c, or closing the terminal, stops "+
 			"the wait and lifts the drain, and the factory daemon lifts a drain whose command is gone (its pid and start "+
 			"name it). A factory daemon of an older build keeps no record of its work, so the install is refused for it "+
-			"unless --now. Once the job is loaded it waits up to 90s for the new factory daemon's first tick (its tick.json); "+
+			"unless --now. Once the job is loaded it waits up to 90s for the new factory daemon's first tick to end (its tick.json, written by a new pid); "+
 			"when none comes it warns that the new daemon has not ticked, names a volume other than the boot volume the "+
 			"factory's copies are on (macOS may be waiting for you to allow magnum access to it), keeps the install and exits 3. "+
 			"--dry-run prints the plist and the launchctl calls.",
@@ -147,7 +147,10 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 		lift()
 		return 1
 	}
-	began := daemonSys.now() // first_tick.go: a tick after this moment is the new daemon's
+	// first_tick.go: a tick that ends after this moment, under a pid other
+	// than the daemon's the install stops, is the new daemon's.
+	began := daemonSys.now()
+	old, _ := daemonSys.factoryPID(c.Layout)
 	if err := launchd.Install(ctx, run, uid, path, plist); err != nil {
 		lift()
 		return fail("%v\nfix: check `launchctl print gui/%d/%s`, %s and %s, then re-run magnum factory install",
@@ -158,7 +161,7 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 		fmt.Fprintf(out, "launchd: %s\n", describeLaunchdState(st))
 	}
 	fmt.Fprintf(out, "logs: %s (launchd's stdout/stderr: %s)\n", c.Layout.FactoryLog(), factoryLaunchdLog(c.Layout))
-	return awaitFirstTick(ctx, c, "factory install", factoryFirstTick(c), began)
+	return awaitFirstTick(ctx, c, "factory install", factoryFirstTick(c, old), began)
 }
 
 func newFactoryUninstallCmd(c *Context) *cobra.Command {

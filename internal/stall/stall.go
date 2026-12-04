@@ -18,6 +18,7 @@
 package stall
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"sync/atomic"
@@ -42,11 +43,27 @@ const FirstTickWait = 90 * time.Second
 func After(interval time.Duration) time.Duration { return max(MinAfter, 3*interval) }
 
 // Heartbeat is when a loop last ticked, safe for concurrent use: the loop
-// beats it, the watchdog reads it, and neither waits for the other.
-type Heartbeat struct{ at atomic.Pointer[time.Time] }
+// beats it, the watchdog reads it, and neither waits for the other. A beat
+// is any sign of life (a tick's start or end); End also records that a
+// tick ended, which alone ends a stall.
+type Heartbeat struct{ at, ended atomic.Pointer[time.Time] }
 
 // Beat records a tick at t.
 func (h *Heartbeat) Beat(t time.Time) { h.at.Store(&t) }
+
+// End records a tick's end at t, which is a beat too.
+func (h *Heartbeat) End(t time.Time) {
+	h.ended.Store(&t)
+	h.Beat(t)
+}
+
+// Ended is the last tick's end (zero for none).
+func (h *Heartbeat) Ended() time.Time {
+	if t := h.ended.Load(); t != nil {
+		return *t
+	}
+	return time.Time{}
+}
 
 // Last is the last tick (zero for none).
 func (h *Heartbeat) Last() time.Time {
@@ -54,6 +71,14 @@ func (h *Heartbeat) Last() time.Time {
 		return *t
 	}
 	return time.Time{}
+}
+
+// Watch is w looking at h: its Last is h's last beat and its Ended h's
+// last tick's end, so only a tick's end ends a stall. A daemon builds its
+// watchdog with it.
+func (h *Heartbeat) Watch(w Watchdog) *Watchdog {
+	w.Last, w.Ended = h.Last, h.Ended
+	return &w
 }
 
 // Seams are a daemon's watchdog seams. Now is its clock and its
@@ -66,6 +91,8 @@ type Seams struct {
 	Now     func() time.Time
 	Wait    func(ctx context.Context, d time.Duration) error
 	Volumes func() []string
+	// NameWithin bounds the lookup of Volumes (0: NameWithin).
+	NameWithin time.Duration
 }
 
 // Clock is the time on Now, else time.Now.
@@ -76,19 +103,37 @@ func (s Seams) Clock() time.Time {
 	return time.Now()
 }
 
-// Named are the volumes Volumes names (none without it).
+// NameWithin is how long a stall's words wait for the volumes they name:
+// the lookup reads the mount table and lstats folders of the boot volume,
+// and a folder macOS guards could hold even that, so past it the stall is
+// said without them.
+const NameWithin = 2 * time.Second
+
+// Named are the volumes Volumes names (none without it), looked up within
+// NameWithin (or the seam's own bound): none when the lookup takes longer,
+// which then ends on its own goroutine.
 func (s Seams) Named() []string {
 	if s.Volumes == nil {
 		return nil
 	}
-	return s.Volumes()
+	got := make(chan []string, 1)
+	go func() { got <- s.Volumes() }()
+	bound := time.NewTimer(cmp.Or(s.NameWithin, NameWithin))
+	defer bound.Stop()
+	select {
+	case v := <-got:
+		return v
+	case <-bound.C:
+		return nil
+	}
 }
 
 // Watchdog looks at a loop's heartbeat every LookEvery, on its own
 // goroutine (Run): a loop whose last beat is After old or older is stalled,
-// and Stalled is called once with its age; the next beat ends the stall,
-// and Recovered is called once with the time from the last beat before it
-// to the one that ended it. A loop that never beat is not looked at. Now
+// and Stalled is called once with its age; the next beat (with Ended, the
+// next tick's end: a tick that begins may block again) ends the stall, and
+// Recovered is called once with the time from the last beat before it to
+// the one that ended it. A loop that never beat is not looked at. Now
 // and the beats must be read off one clock: time.Now's monotonic reading in
 // a daemon, so a sleep of the Mac (which stops it) is never a stall.
 type Watchdog struct {
@@ -97,6 +142,9 @@ type Watchdog struct {
 	Now       func() time.Time
 	Stalled   func(age time.Duration)
 	Recovered func(stalled time.Duration)
+	// Ended is the last tick's end, which alone ends a stall (nil: any
+	// beat does).
+	Ended func() time.Time
 	// Wait waits d between two looks, and returns ctx's error once it
 	// ends; nil: a timer.
 	Wait func(ctx context.Context, d time.Duration) error
@@ -119,9 +167,13 @@ func (w *Watchdog) Run(ctx context.Context) {
 func (w *Watchdog) Look() {
 	last := w.Last()
 	if w.stalled {
-		if last.After(w.since) {
+		end := last
+		if w.Ended != nil {
+			end = w.Ended()
+		}
+		if end.After(w.since) {
 			w.stalled = false
-			w.Recovered(last.Sub(w.since))
+			w.Recovered(end.Sub(w.since))
 		}
 		return
 	}

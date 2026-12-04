@@ -11,6 +11,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/stall"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // stallRig is the watchdog's seams for a test: its own clock, which only
@@ -140,6 +141,11 @@ func TestTheWatchdogToastsOnceWhileATickIsStuck(t *testing.T) {
 		return strings.Contains(log.String(), "level=WARN") && strings.Contains(log.String(), "has not ticked")
 	})
 
+	// The stuck tick began but has not ended: daemon-restart waits for an end.
+	if v, ok, _ := h.st.GetKV(h.ctx, store.KVDaemonTickEnded); ok {
+		t.Fatalf("daemon.tick_ended = %q while the first tick is stuck, want none", v)
+	}
+
 	for range 5 { // the stall goes on: no toast storm
 		rig.add(10 * time.Minute)
 		rig.look(t)
@@ -153,6 +159,10 @@ func TestTheWatchdogToastsOnceWhileATickIsStuck(t *testing.T) {
 	eventually(t, "the loop's recovery in the log", func() bool {
 		rig.look(t)
 		return strings.Contains(log.String(), "stalled for 55m1s and has recovered")
+	})
+	eventually(t, "the tick's end in the registry", func() bool {
+		_, ok, _ := h.st.GetKV(h.ctx, store.KVDaemonTickEnded)
+		return ok
 	})
 	if n := len(h.nh.titles("stalled")); n != 1 {
 		t.Fatalf("%d stall toasts after the recovery, want 1", n)

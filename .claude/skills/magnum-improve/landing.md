@@ -53,6 +53,12 @@ Both wait at most `--max-wait` (default `30m`; after it nothing is restarted) an
 every 5 minutes. Run either in the background and check its output when it finishes. Then make sure that `magnum status` shows no
 pauses and no build mismatch, and read the warn and error lines of the daemon log since the restart.
 
+Exit status 3, from `restart.sh` as from `magnum daemon-restart` and `magnum factory install`, means that the restart is
+done but the new daemon has not ticked within 90 s. `restart.sh --migration` still resumes automatic reviews then. Read
+the warning above it: when it names a volume, macOS may be waiting for an answer to its access prompt, and `magnum
+doctor`'s signature row says why. Do not restart again for it. In a chain, `&&` stops at a 3, so run `magnum factory
+install --drain` after a `daemon-restart` that exited 3 anyway.
+
 The factory daemon is a second daemon with its own launchd job. It loads its prompts (`prompts/factory-*.md`) and
 writes this build's review skill as its local review's candidate when it starts. So a landing in `internal/factory`,
 in a factory prompt, or in the review skill or prompts that the local review uses is live there only after

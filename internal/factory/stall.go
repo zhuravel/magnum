@@ -30,10 +30,14 @@ import (
 )
 
 // TickRecord is tick.json (paths.Layout.FactoryTick): the pid of the
-// factory daemon that wrote it and when its last tick began.
+// factory daemon that wrote it, when its last tick began and, once that
+// tick ended, when (zero while it runs: a tick may block inside its
+// stages, so `factory install` waits for the new daemon's first tick to
+// end).
 type TickRecord struct {
-	PID int       `json:"pid"`
-	At  time.Time `json:"at"`
+	PID   int       `json:"pid"`
+	At    time.Time `json:"at"`
+	Ended time.Time `json:"ended,omitzero"`
 }
 
 // ReadTick reads the factory daemon's last tick in layout l; ok is false
@@ -53,10 +57,15 @@ func ReadTick(l paths.Layout) (TickRecord, bool, error) {
 	return r, true, nil
 }
 
-// saveTick writes tick.json for the tick that begins at now; a write that
-// fails is logged once, until one works again.
-func (e *Engine) saveTick(now time.Time) {
-	b, _ := json.Marshal(TickRecord{PID: os.Getpid(), At: now.Round(0).UTC()})
+// saveTick writes tick.json for the tick that began at at and, once it
+// ended, ended at ended (zero while it runs); a write that fails is logged
+// once, until one works again.
+func (e *Engine) saveTick(at, ended time.Time) {
+	rec := TickRecord{PID: os.Getpid(), At: at.Round(0).UTC()}
+	if !ended.IsZero() {
+		rec.Ended = ended.Round(0).UTC()
+	}
+	b, _ := json.Marshal(rec)
 	path := e.d.Layout.FactoryTick()
 	err := os.MkdirAll(filepath.Dir(path), 0o700)
 	if err == nil {
@@ -74,18 +83,25 @@ func (e *Engine) saveTick(now time.Time) {
 // beat records that the loop is alive now.
 func (e *Engine) beat() { e.loopBeat.Beat(e.d.Stall.Clock()) }
 
+// endTick records that the tick that began at at ended: tick.json's end,
+// which `factory install` waits for (a tick that began may block inside its
+// stages), and the heartbeat's end, which alone ends a stall.
+func (e *Engine) endTick(at time.Time) {
+	e.saveTick(at, e.now())
+	e.loopBeat.End(e.d.Stall.Clock())
+}
+
 // goStallWatch starts the watchdog on a goroutine of its own and returns
 // its stop, which ends it and waits for it.
 func (e *Engine) goStallWatch(ctx context.Context) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	w := &stall.Watchdog{
-		Last:      e.loopBeat.Last,
+	w := e.loopBeat.Watch(stall.Watchdog{
 		After:     stall.After(e.poll()),
 		Now:       e.d.Stall.Clock,
 		Wait:      e.d.Stall.Wait,
 		Stalled:   func(age time.Duration) { e.loopStalled(ctx, age) },
 		Recovered: e.loopRecovered,
-	}
+	})
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		defer func() {

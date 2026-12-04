@@ -96,8 +96,8 @@ func newDaemonRestartCmd(c *Context) *cobra.Command {
 			"stops the daemon it finishes even after ctrl+c, so the daemon is not left down. "+fmt.Sprintf("It waits %s for the new daemon "+
 			"(launchd's %s throttle, and more); when none runs and launchd reports that it cannot spawn the job (spawn failed, last exit "+
 			"code 78), it reloads the job once, as `magnum install` does (launchctl bootout, then bootstrap of the same plist), unless a "+
-			"daemon runs by then, and waits again. Once a new daemon runs it waits up to 90s for its first tick (daemon.last_tick in "+
-			"the registry); when none comes it warns that the new daemon has not ticked, names a volume other than the boot "+
+			"daemon runs by then, and waits again. Once a new daemon runs it waits up to 90s for its first tick to end "+
+			"(daemon.tick_ended in the registry, written by a new pid); when none comes it warns that the new daemon has not ticked, names a volume other than the boot "+
 			"volume the slots are on (macOS may be waiting for you to allow magnum access to it), keeps the restart and exits 3.",
 			launchdStartWait, launchdThrottle),
 		func(pos []string) int { return runDaemonRestartCmd(c, pos, f) })
@@ -166,7 +166,7 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 	began := daemonSys.now()
 	awaitTick := func() int {
 		endDrain()
-		return awaitFirstTick(ctx, c, "daemon-restart", reviewFirstTick(c), began)
+		return awaitFirstTick(ctx, c, "daemon-restart", reviewFirstTick(c, pid, st.PID), began)
 	}
 	if st.Loaded() {
 		fmt.Fprintln(out, "restarting: the restart finishes even after ctrl+c, so the daemon is not left down")

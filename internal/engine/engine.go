@@ -1495,7 +1495,7 @@ func (e *Engine) observeUntilIdle(ctx context.Context) {
 			return
 		}
 		e.observe(ctx)
-		e.beat() // stall.go: a --once daemon's loop is these passes now
+		e.loopBeat.End(e.stallNow()) // stall.go: a --once daemon's loop is these passes now
 	}
 	e.roundWG.Wait()
 }
@@ -1508,8 +1508,8 @@ func (e *Engine) observeUntilIdle(ctx context.Context) {
 // version (ErrRestartForLearn), a saved config (ErrRestartForConfig) or a
 // move of magnum's panes to another herdr session (ErrRestartForPanes).
 func (e *Engine) Tick(ctx context.Context) error {
-	e.beat() // stall.go: the loop is alive, and again when the tick ends
-	defer e.beat()
+	e.beat()             // stall.go: the loop is alive,
+	defer e.endTick(ctx) // and its tick ends
 	if changed, err := e.st.SchemaChanged(ctx); err != nil {
 		e.warnUnlessStopped(ctx, err, "read schema version")
 	} else if changed {

@@ -6,17 +6,19 @@ package cli
 // in an open() on the external volume their slots and copies are on, while
 // macOS waited for someone to allow the new build's access to it, and the
 // restart said "restarted … running". So after the start the command reads
-// the daemon's last tick (the review daemon's daemon.last_tick in its
+// the daemon's last tick (the review daemon's daemon.tick_ended in its
 // registry, the factory's tick.json) every daemonPollEvery, for
-// stall.FirstTickWait. A tick after the restart began ends the wait; none
+// stall.FirstTickWait. A tick of the new daemon that ended after the
+// restart began ends the wait (one that only began may block inside its
+// work: the review daemon's first tick blocked so); none
 // is a warning, with the volumes macOS may be holding, and exitNoTick. The
 // restart itself stays as it is: nothing is rolled back or tried again.
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
@@ -41,21 +43,25 @@ type firstTick struct {
 	work   func(*config.Config) []string
 }
 
-// reviewFirstTick is the review daemon's: daemon.last_tick in its registry.
-func reviewFirstTick(c *Context) firstTick {
+// reviewFirstTick is the review daemon's: daemon.tick_ended in its
+// registry, under a daemon.pid none of old (the daemons the restart
+// stopped). A tick counts once it ended: one that only began may block
+// inside its work, on the volume macOS holds.
+func reviewFirstTick(c *Context, old ...int) firstTick {
 	return firstTick{name: daemonReview, log: c.Layout.DaemonLog(), work: (*config.Config).ReviewWorkPaths,
 		ticked: func(ctx context.Context, began time.Time) bool {
 			t, err := daemonSys.reviewTick(ctx, c)
-			return err == nil && t.After(began)
+			return err == nil && t.Ended.After(began) && !slices.Contains(old, t.PID)
 		}}
 }
 
-// factoryFirstTick is the factory daemon's: its tick.json.
-func factoryFirstTick(c *Context) firstTick {
+// factoryFirstTick is the factory daemon's: a tick of its tick.json that
+// ended, written by a pid other than old (the daemon the install stopped).
+func factoryFirstTick(c *Context, old int) firstTick {
 	return firstTick{name: daemonFactory, log: c.Layout.FactoryLog(), work: (*config.Config).FactoryWorkPaths,
 		ticked: func(_ context.Context, began time.Time) bool {
 			rec, ok, err := daemonSys.factoryTick(c.Layout)
-			return err == nil && ok && rec.At.After(began)
+			return err == nil && ok && rec.Ended.After(began) && rec.PID != old
 		}}
 }
 
@@ -97,9 +103,17 @@ func loadedConfig(c *Context) *config.Config {
 	return c.Config
 }
 
+// reviewTick is the review daemon's last tick as the registry records it:
+// when it ended, and the pid of the daemon that wrote it (as its start
+// recorded it).
+type reviewTick struct {
+	Ended time.Time
+	PID   int
+}
+
 // reviewTick reads the review daemon's last tick (ReviewTick, else
 // readReviewTick).
-func (s daemonGroupSys) reviewTick(ctx context.Context, c *Context) (time.Time, error) {
+func (s daemonGroupSys) reviewTick(ctx context.Context, c *Context) (reviewTick, error) {
 	if s.ReviewTick != nil {
 		return s.ReviewTick(ctx, c)
 	}
@@ -124,23 +138,23 @@ func (s daemonGroupSys) volumes(ps []string) []string {
 	return stall.System().Volumes(ps)
 }
 
-// readReviewTick is the review daemon's last tick, daemon.last_tick in its
-// registry opened read-only (zero when there is none, or no registry).
-func readReviewTick(ctx context.Context, c *Context) (time.Time, error) {
+// readReviewTick is the review daemon's last tick, daemon.tick_ended and
+// daemon.pid in its registry opened read-only (zero when there are none, or
+// no registry).
+func readReviewTick(ctx context.Context, c *Context) (reviewTick, error) {
 	db, err := c.registryReadOnly()
 	if db == nil || err != nil {
-		return time.Time{}, err
+		return reviewTick{}, err
 	}
 	defer db.Close()
-	ctx, cancel := context.WithTimeout(ctx, completeTimeout)
-	defer cancel()
-	var v string
-	err = db.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", store.KVDaemonLastTick).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, nil
+	rows := map[string]string{}
+	readControlKV(ctx, db, rows)
+	var t reviewTick
+	if v, ok := rows[store.KVDaemonTickEnded]; ok {
+		if t.Ended, err = store.ParseTime(v); err != nil {
+			return reviewTick{}, err
+		}
 	}
-	if err != nil {
-		return time.Time{}, err
-	}
-	return store.ParseTime(v)
+	t.PID, _ = strconv.Atoi(rows[store.KVDaemonPid])
+	return t, nil
 }

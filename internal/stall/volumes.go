@@ -59,9 +59,13 @@ func (d Detector) Volumes(paths []string) []string {
 	}
 	var at map[string]Mount
 	if err == nil {
-		at = make(map[string]Mount, len(mounts))
-		for _, m := range mounts {
-			at[filepath.Clean(m.Dir)] = m
+		at = make(map[string]Mount, 2*len(mounts))
+		for _, m := range mounts { // by its spelling, and by its folded case
+			m.Dir = filepath.Clean(m.Dir)
+			at[m.Dir] = m
+			if k := foldKey(m.Dir); at[k].Dir == "" {
+				at[k] = m
+			}
 		}
 	}
 	var out []string
@@ -107,17 +111,17 @@ func (d Detector) walk(p string, at map[string]Mount) (next string, done bool, v
 			continue
 		}
 		here := filepath.Join(cur, part)
-		if m, ok := at[here]; ok && !m.Boot {
-			return "", true, here // never looked at: it is the volume
+		if m, ok := mountAt(at, here); ok && !m.Boot {
+			return "", true, m.Dir // never looked at: it is the volume, as the table spells it
 		}
 		fi, err := d.Lstat(here)
 		if err != nil {
-			return "", true, byPath(p)
+			return "", true, spelled(byPath(p), at)
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
 			to, err := d.Readlink(here)
 			if err != nil {
-				return "", true, byPath(p)
+				return "", true, spelled(byPath(p), at)
 			}
 			if !filepath.IsAbs(to) {
 				to = filepath.Join(cur, to)
@@ -129,13 +133,36 @@ func (d Detector) walk(p string, at map[string]Mount) (next string, done bool, v
 	return "", true, ""
 }
 
+// spelled is the volume v as the mount table spells it when it is mounted
+// (v in another case), else v.
+func spelled(v string, at map[string]Mount) string {
+	if m, ok := mountAt(at, v); ok && v != "" {
+		return m.Dir
+	}
+	return v
+}
+
+// mountAt is the mount at the folder dir: by its spelling, else in any
+// case, since a Mac's volumes ignore case (/volumes/work is /Volumes/Work).
+func mountAt(at map[string]Mount, dir string) (Mount, bool) {
+	if m, ok := at[dir]; ok {
+		return m, true
+	}
+	m, ok := at[foldKey(dir)]
+	return m, ok
+}
+
+// foldKey is the key of a mount point in any case: a NUL never ends a path
+// on a Mac, so it never meets a spelling.
+func foldKey(dir string) string { return "\x00" + strings.ToLower(dir) }
+
 // byPath is the volume p names by its path alone: /Volumes/<name> for a
-// path under it, "" for any other.
+// path under it (in any case), "" for any other.
 func byPath(p string) string {
-	rest, ok := strings.CutPrefix(p, volumesDir+"/")
-	if !ok {
+	if len(p) <= len(volumesDir) || !strings.EqualFold(p[:len(volumesDir)+1], volumesDir+"/") {
 		return ""
 	}
+	rest := p[len(volumesDir)+1:]
 	name, _, _ := strings.Cut(rest, "/")
 	if name == "" || name == "." || name == ".." {
 		return ""

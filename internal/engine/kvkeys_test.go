@@ -18,6 +18,7 @@ func TestEveryKVKeyTheEngineWritesKeepsItsString(t *testing.T) {
 		// store's keys, under the one name the engine uses.
 		{"store.KVDaemonStartedAt", store.KVDaemonStartedAt, "daemon.started_at"},
 		{"store.KVDaemonLastTick", store.KVDaemonLastTick, "daemon.last_tick"},
+		{"store.KVDaemonTickEnded", store.KVDaemonTickEnded, "daemon.tick_ended"},
 		{"store.KVDaemonLastPoll", store.KVDaemonLastPoll, "daemon.last_poll"},
 		{"store.KVDaemonLastReconcile", store.KVDaemonLastReconcile, "daemon.last_reconcile"},
 		{"store.KVDaemonPid", store.KVDaemonPid, "daemon.pid"},

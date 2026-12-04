@@ -38,11 +38,23 @@ const (
 const signIdentity = "magnum local signing"
 
 // makeIdentityFix is the fix of a build with no valid identity to sign
-// with: make one, or import one, as the README's Development section says.
-const makeIdentityFix = "make the code-signing identity `make build` signs with (SIGN_IDENTITY, default \"" + signIdentity + "\"): " +
+// with: make one, or import one, as the README's Development section says,
+// and trust it for code signing, which neither does by itself (a
+// certificate that is not trusted for it keeps no grant: 2026-12-04).
+var makeIdentityFix = "make the code-signing identity `make build` signs with (SIGN_IDENTITY, default \"" + signIdentity + "\"): " +
 	"a self-signed certificate of type Code Signing with that name in Keychain Access (Certificate Assistant), " +
-	"or `security import <file>.p12 -T /usr/bin/codesign`; then `make build`, `magnum daemon-restart --drain` and " +
-	"`magnum factory install --drain`, and allow magnum once more when macOS asks"
+	"or `security import <file>.p12 -T /usr/bin/codesign`; then " + trustStep(signIdentity) + "; then `make build`, " +
+	"`magnum daemon-restart --drain` and `magnum factory install --drain`, and allow magnum once more when macOS asks"
+
+// trustStep is how you trust the certificate of the identity name for code
+// signing: exported to a temporary file, trusted with add-trusted-cert,
+// which asks for your password once, and the file removed.
+func trustStep(name string) string {
+	return "trust its certificate for code signing (it asks for your password once): " +
+		"`f=$(mktemp) && security find-certificate -c \"" + name + "\" -p > \"$f\" && " +
+		"security add-trusted-cert -p codeSign -k ~/Library/Keychains/login.keychain-db \"$f\"; rm -f \"$f\"` " +
+		"(or in Keychain Access, the certificate's Get Info > Trust > Code Signing: Always Trust)"
+}
 
 // doctorSignature warns when the binary launchd runs keeps no grant of
 // macOS's across rebuilds, and a configured slot or factory copy is on a
@@ -101,10 +113,7 @@ func doctorIdentity(ctx context.Context, d doctorDeps, bin, authority string, vo
 		detail += " (the keychain holds no identity of that name)"
 	case strings.Contains(why, "NOT_TRUSTED"):
 		detail += " (" + why + ": its certificate is not trusted for code signing)"
-		fix = "trust its certificate for code signing (it asks for your password once): " +
-			"`security find-certificate -c \"" + authority + "\" -p > magnum-signing.pem`, then " +
-			"`security add-trusted-cert -p codeSign -k ~/Library/Keychains/login.keychain-db magnum-signing.pem`; " +
-			"`magnum doctor` then passes, and macOS keeps your next answer across rebuilds"
+		fix = trustStep(authority) + "; `magnum doctor` then passes, and macOS keeps your next answer across rebuilds"
 	case why != "":
 		detail += " (" + why + ")"
 	}

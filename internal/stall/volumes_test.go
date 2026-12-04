@@ -24,8 +24,8 @@ type fakeFS struct {
 func (f *fakeFS) touch(path string) {
 	f.t.Helper()
 	f.looked = append(f.looked, path)
-	for _, v := range f.forbidden {
-		if path == v || strings.HasPrefix(path, v+"/") {
+	for _, v := range f.forbidden { // in any case: a Mac's volumes ignore it
+		if p, v := strings.ToLower(path), strings.ToLower(v); p == v || strings.HasPrefix(p, v+"/") {
 			f.t.Fatalf("looked at %s, on the volume %s", path, v)
 		}
 	}
@@ -77,6 +77,17 @@ func detector(f *fakeFS, mounts func() ([]Mount, error)) Detector {
 func TestAPathOnAnotherVolumeIsNamedWithoutTouchingIt(t *testing.T) {
 	f := &fakeFS{t: t, dirs: []string{"/Volumes"}, forbidden: []string{"/Volumes/Work"}}
 	got := detector(f, macMounts).Volumes([]string{"/Volumes/Work/review/talkable.review1", "/Volumes/Work/factory/shop1"})
+	if !slices.Equal(got, []string{"/Volumes/Work"}) {
+		t.Fatalf("volumes = %v, want [/Volumes/Work]", got)
+	}
+}
+
+// A path that spells the mount point in another case (a Mac's volumes
+// ignore case) is on that volume all the same, named as the mount table
+// spells it, and its mount point is never looked at.
+func TestAPathInAnotherCaseIsNamedWithoutTouchingTheVolume(t *testing.T) {
+	f := &fakeFS{t: t, dirs: []string{"/Volumes"}, forbidden: []string{"/Volumes/Work"}}
+	got := detector(f, macMounts).Volumes([]string{"/volumes/work/review/talkable.review1"})
 	if !slices.Equal(got, []string{"/Volumes/Work"}) {
 		t.Fatalf("volumes = %v, want [/Volumes/Work]", got)
 	}

@@ -278,6 +278,7 @@ type statusDaemon struct {
 	LaunchdPID    int        `json:"launchd_pid,omitempty"`
 	StartedAt     *time.Time `json:"started_at,omitempty"`
 	LastTick      *time.Time `json:"last_tick,omitempty"`
+	TickEnded     *time.Time `json:"tick_ended,omitempty"` // when its last tick ended (store.KVDaemonTickEnded)
 	LastPoll      *time.Time `json:"last_poll,omitempty"`
 	LastReconcile *time.Time `json:"last_reconcile,omitempty"`
 	HerdrUp       *bool      `json:"herdr_up,omitempty"` // as the daemon last saw it

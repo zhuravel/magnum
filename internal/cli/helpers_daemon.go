@@ -70,11 +70,12 @@ type daemonGroupSys struct {
 	// nil means Context.writeRestartEvent, the registry's write (which may
 	// wait for a busy registry).
 	RestartEvent func(ctx context.Context, c *Context, level, kind, msg string)
-	// ReviewTick reads the review daemon's last tick (the registry's
-	// daemon.last_tick, read-only; zero for none) and FactoryTick the
-	// factory daemon's (factory.ReadTick), which daemon-restart and
-	// `factory install` wait on (first_tick.go); nil means the real reads.
-	ReviewTick  func(ctx context.Context, c *Context) (time.Time, error)
+	// ReviewTick reads the end of the review daemon's last tick and the
+	// pid its start recorded (the registry's daemon.tick_ended and
+	// daemon.pid, read-only; zero for none) and FactoryTick the factory
+	// daemon's (factory.ReadTick), which daemon-restart and `factory
+	// install` wait on (first_tick.go); nil means the real reads.
+	ReviewTick  func(ctx context.Context, c *Context) (reviewTick, error)
 	FactoryTick func(l paths.Layout) (factory.TickRecord, bool, error)
 	// Volumes names the volumes other than the boot volume that paths are
 	// on (stall.Detector.Volumes); nil means this machine's mount table.

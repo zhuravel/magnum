@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/stall"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // stallNow is the watchdog's clock and the heartbeat's.
@@ -25,18 +26,25 @@ func (e *Engine) stallNow() time.Time { return e.d.Stall.Clock() }
 // beat records that the loop is alive now.
 func (e *Engine) beat() { e.loopBeat.Beat(e.stallNow()) }
 
+// endTick records that a tick ended: daemon.tick_ended in the registry,
+// which daemon-restart waits for (a tick that began may block inside its
+// work), and the heartbeat's end, which alone ends a stall.
+func (e *Engine) endTick(ctx context.Context) {
+	e.setKV(ctx, store.KVDaemonTickEnded, store.FormatTime(e.now()))
+	e.loopBeat.End(e.stallNow())
+}
+
 // goStallWatch starts the watchdog on a goroutine of its own and returns
 // its stop, which ends it and waits for it.
 func (e *Engine) goStallWatch(ctx context.Context) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	w := &stall.Watchdog{
-		Last:      e.loopBeat.Last,
+	w := e.loopBeat.Watch(stall.Watchdog{
 		After:     stall.After(e.cfg.Daemon.PollInterval.Duration),
 		Now:       e.stallNow,
 		Wait:      e.d.Stall.Wait,
 		Stalled:   e.loopStalled,
 		Recovered: e.loopRecovered,
-	}
+	})
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		e.safely(ctx, "loop watchdog", "", func() { w.Run(ctx) }, nil)

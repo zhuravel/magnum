@@ -54,7 +54,10 @@ func TestDaemonRestartWarnsWhenTheNewDaemonDoesNotTick(t *testing.T) {
 			daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
 			old := time.Now().Add(-2 * time.Hour)
 			reads := 0
-			daemonSys.ReviewTick = func(context.Context, *Context) (time.Time, error) { reads++; return old, nil }
+			daemonSys.ReviewTick = func(context.Context, *Context) (reviewTick, error) {
+				reads++
+				return reviewTick{Ended: old, PID: 100}, nil
+			}
 			slept := time.Duration(0)
 			daemonSys.Sleep = func(_ context.Context, d time.Duration) error { slept += d; return nil }
 			var asked [][]string
@@ -100,12 +103,12 @@ func TestDaemonRestartWaitsForTheNewDaemonsFirstTick(t *testing.T) {
 	)
 	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
 	reads := 0
-	daemonSys.ReviewTick = func(context.Context, *Context) (time.Time, error) {
+	daemonSys.ReviewTick = func(context.Context, *Context) (reviewTick, error) {
 		reads++
 		if reads < 4 {
-			return time.Now().Add(-time.Minute), nil // the old daemon's
+			return reviewTick{Ended: time.Now().Add(-time.Minute), PID: 100}, nil // the old daemon's
 		}
-		return time.Now(), nil
+		return reviewTick{Ended: time.Now(), PID: 200}, nil
 	}
 	if code := dt.run("daemon-restart"); code != 0 {
 		t.Fatalf("exit %d; stderr: %s", code, dt.stderr)
@@ -119,26 +122,75 @@ func TestDaemonRestartWaitsForTheNewDaemonsFirstTick(t *testing.T) {
 }
 
 // The real read of the review daemon's tick is the registry's
-// daemon.last_tick, which the new daemon's first tick writes.
+// daemon.tick_ended, which the new daemon's first tick writes when it ends,
+// beside the daemon.pid its start wrote. A tick that only began
+// (daemon.last_tick) may block inside its work, on the volume macOS holds,
+// and one that ended under the old daemon's pid is the old daemon's: neither
+// counts.
 func TestDaemonRestartReadsTheFirstTickFromTheRegistry(t *testing.T) {
-	var st *store.Store
-	write := execx.Rule{Prefix: []string{"launchctl", "kickstart"}, Fn: func(execx.Cmd) (execx.Result, error) {
-		// the new daemon's first tick, written as launchd starts it
-		return execx.Result{}, st.SetKV(context.Background(), store.KVDaemonLastTick, store.FormatTime(time.Now().Add(time.Second)))
-	}}
-	dt := newDaemonGroupTest(t,
-		launchctlPrintSequence(launchctlPrint("running", 100), launchctlPrint("running", 100), launchctlPrint("running", 200)), write)
-	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
-	daemonSys.ReviewTick = nil
-	st = storetest.OpenFile(t, dt.ctx.Layout.DB())
-	if err := st.SetKV(context.Background(), store.KVDaemonLastTick, store.FormatTime(time.Now().Add(-time.Hour))); err != nil {
-		t.Fatal(err)
+	soon := func() string { return store.FormatTime(time.Now().Add(time.Second)) }
+	for _, c := range []struct {
+		name string
+		kv   map[string]string // what the new daemon writes as launchd starts it
+		code int
+	}{
+		{"a tick that ended", map[string]string{store.KVDaemonPid: "200", store.KVDaemonTickEnded: soon()}, 0},
+		{"a tick that only began", map[string]string{store.KVDaemonPid: "200", store.KVDaemonLastTick: soon()}, exitNoTick},
+		{"the old daemon's tick", map[string]string{store.KVDaemonTickEnded: soon()}, exitNoTick},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var st *store.Store
+			write := execx.Rule{Prefix: []string{"launchctl", "kickstart"}, Fn: func(execx.Cmd) (execx.Result, error) {
+				for k, v := range c.kv {
+					if err := st.SetKV(context.Background(), k, v); err != nil {
+						return execx.Result{}, err
+					}
+				}
+				return execx.Result{}, nil
+			}}
+			dt := newDaemonGroupTest(t,
+				launchctlPrintSequence(launchctlPrint("running", 100), launchctlPrint("running", 100), launchctlPrint("running", 200)), write)
+			daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+			daemonSys.ReviewTick = nil
+			st = storetest.OpenFile(t, dt.ctx.Layout.DB())
+			old := store.FormatTime(time.Now().Add(-time.Hour))
+			for k, v := range map[string]string{store.KVDaemonPid: "100", store.KVDaemonLastTick: old, store.KVDaemonTickEnded: old} {
+				if err := st.SetKV(context.Background(), k, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code := dt.run("daemon-restart"); code != c.code {
+				t.Fatalf("exit %d, want %d; stdout: %s\nstderr: %s", code, c.code, dt.stdout, dt.stderr)
+			}
+			if ticked := strings.Contains(dt.stdout.String(), "the new review daemon ticked"); ticked != (c.code == 0) {
+				t.Fatalf("stdout: %s", dt.stdout)
+			}
+		})
 	}
-	if code := dt.run("daemon-restart"); code != 0 {
-		t.Fatalf("exit %d; stderr: %s", code, dt.stderr)
-	}
-	if !strings.Contains(dt.stdout.String(), "the new review daemon ticked") {
-		t.Fatalf("stdout: %s", dt.stdout)
+}
+
+// factory install counts a tick of tick.json that ended after the install
+// began, under a pid other than the old daemon's (250): one that only began
+// may block inside its stages, and the old daemon's may end a tick after
+// the install began, before launchd stops it.
+func TestFactoryInstallCountsATickThatTheNewDaemonEnded(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		rec  func() factory.TickRecord
+		code int
+	}{
+		{"ended", func() factory.TickRecord { return factory.TickRecord{PID: 251, At: time.Now(), Ended: time.Now()} }, 0},
+		{"only began", func() factory.TickRecord { return factory.TickRecord{PID: 251, At: time.Now()} }, exitNoTick},
+		{"the old daemon's", func() factory.TickRecord { return factory.TickRecord{PID: 250, At: time.Now(), Ended: time.Now()} }, exitNoTick},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dt, _ := factoryInstallTest(t)
+			writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 250, Work: []factory.WorkItem{}})
+			daemonSys.FactoryTick = func(paths.Layout) (factory.TickRecord, bool, error) { return c.rec(), true, nil }
+			if code := dt.run("factory", "install"); code != c.code {
+				t.Fatalf("exit %d, want %d; stdout: %s\nstderr: %s", code, c.code, dt.stdout, dt.stderr)
+			}
+		})
 	}
 }
 
@@ -193,7 +245,7 @@ func TestFactoryInstallWaitsForTheNewDaemonsFirstTick(t *testing.T) {
 		if reads < 3 {
 			return factory.TickRecord{}, false, nil
 		}
-		return factory.TickRecord{PID: os.Getpid(), At: time.Now()}, true, nil
+		return factory.TickRecord{PID: os.Getpid(), At: time.Now(), Ended: time.Now()}, true, nil
 	}
 	if code := dt.run("factory", "install"); code != 0 {
 		t.Fatalf("exit %d; stderr: %s", code, dt.stderr)
@@ -211,7 +263,7 @@ func TestTheNoTickWarningNamesNoVolumeWhenNoneIsUsed(t *testing.T) {
 		daemonRuleOK([]string{"launchctl", "kickstart", "-k", "gui/501/zhuravel.magnum"}, ""),
 	)
 	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
-	daemonSys.ReviewTick = func(context.Context, *Context) (time.Time, error) { return time.Time{}, nil }
+	daemonSys.ReviewTick = func(context.Context, *Context) (reviewTick, error) { return reviewTick{}, nil }
 	if code := dt.run("daemon-restart"); code != exitNoTick {
 		t.Fatalf("exit %d, want %d", code, exitNoTick)
 	}
@@ -238,12 +290,12 @@ func TestDaemonRestartLiftsItsDrainBeforeItWaitsForTheFirstTick(t *testing.T) {
 		return nil
 	}
 	reads := 0
-	daemonSys.ReviewTick = func(context.Context, *Context) (time.Time, error) {
+	daemonSys.ReviewTick = func(context.Context, *Context) (reviewTick, error) {
 		reads++
 		if v, held := draining(t, dt); held {
 			t.Errorf("read %d of the first tick: the drain %q still holds", reads, v)
 		}
-		return time.Now(), nil
+		return reviewTick{Ended: time.Now(), PID: 200}, nil
 	}
 	if code := dt.run("daemon-restart", "--drain"); code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)

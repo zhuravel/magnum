@@ -483,7 +483,7 @@ func storeKV(ctx context.Context, st *store.Store) func(string) (string, bool) {
 // controlKVKeys are the review daemon's kv rows reviewControlOf reads.
 var controlKVKeys = []string{engine.KVDaemonBuild, store.KVDaemonPaused, store.KVDaemonPausedReason, store.KVDaemonPausedUntil,
 	engine.KVDaemonPausedAt, engine.KVDaemonRebootDrain, engine.KVDaemonDrainAck, engine.KVDaemonDraining, engine.KVDaemonControls,
-	store.KVDaemonPid, store.KVDaemonLastTick, store.KVDaemonStartedAt}
+	store.KVDaemonPid, store.KVDaemonLastTick, store.KVDaemonTickEnded, store.KVDaemonStartedAt}
 
 // reviewControlRO is the review daemon's state read from its registry
 // opened read-only (the factory's status and screen, which open no

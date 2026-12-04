@@ -20,6 +20,10 @@ const (
 	KVDaemonLastPoll      = "daemon.last_poll"      // store.FormatTime
 	KVDaemonLastReconcile = "daemon.last_reconcile" // store.FormatTime
 	KVDaemonPid           = "daemon.pid"
+	// KVDaemonTickEnded is when the daemon's last tick ended (store.FormatTime):
+	// a tick that began (KVDaemonLastTick) may block inside its work, and
+	// daemon-restart waits for the new daemon's first tick to end.
+	KVDaemonTickEnded = "daemon.tick_ended"
 	// KVDaemonPaused is "1" while automation is paused (magnum pause);
 	// KVDaemonPausedReason and KVDaemonPausedUntil (optional) explain it.
 	KVDaemonPaused       = "daemon.paused"

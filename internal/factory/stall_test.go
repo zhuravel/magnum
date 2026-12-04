@@ -121,8 +121,8 @@ func TestTheFactoryWatchdogToastsOnceWhileATickIsStuck(t *testing.T) {
 	}
 
 	rec, ok, err := ReadTick(h.layout)
-	if err != nil || !ok || rec.PID != os.Getpid() || !rec.At.Equal(t0) {
-		t.Fatalf("tick.json = %+v, %v, %v; want this pid's tick at %s, written as the tick began", rec, ok, err, t0)
+	if err != nil || !ok || rec.PID != os.Getpid() || !rec.At.Equal(t0) || !rec.Ended.IsZero() {
+		t.Fatalf("tick.json = %+v, %v, %v; want this pid's tick at %s, written as the tick began and not ended", rec, ok, err, t0)
 	}
 
 	rig.add(4 * time.Minute)
@@ -156,6 +156,11 @@ func TestTheFactoryWatchdogToastsOnceWhileATickIsStuck(t *testing.T) {
 	eventually(t, "the loop's recovery in the log", func() bool {
 		rig.look(t)
 		return strings.Contains(log.String(), "stalled for 55m0s and has recovered")
+	})
+	// The tick that ended says so: `factory install` waits for that.
+	eventually(t, "the tick's end in tick.json", func() bool {
+		rec, ok, err := ReadTick(h.layout)
+		return err == nil && ok && rec.PID == os.Getpid() && !rec.Ended.IsZero() && !rec.Ended.Before(rec.At)
 	})
 	(<-sigs) <- syscall.SIGTERM
 	select {

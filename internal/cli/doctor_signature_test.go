@@ -82,6 +82,22 @@ func onlyReads(t *testing.T, d doctorDeps) {
 	}
 }
 
+// trustFix fails t unless fix trusts the certificate of the identity name
+// for code signing: exported with find-certificate to a temporary file,
+// trusted with add-trusted-cert (your password, once), the file removed.
+func trustFix(t *testing.T, fix, name string) {
+	t.Helper()
+	for _, w := range []string{"mktemp", `security find-certificate -c "` + name + `" -p > "$f"`,
+		`security add-trusted-cert -p codeSign -k ~/Library/Keychains/login.keychain-db "$f"`, `rm -f "$f"`, "password"} {
+		if !strings.Contains(fix, w) {
+			t.Fatalf("fix %q lacks %q", fix, w)
+		}
+	}
+	if strings.Contains(fix, "magnum-signing.pem") {
+		t.Fatalf("fix %q leaves a file in the current folder", fix)
+	}
+}
+
 // An ad-hoc signed bin/magnum (a build without the keychain's
 // SIGN_IDENTITY) with the slots on an external volume warns: each rebuild
 // is a new program to macOS, which asks again for access to the volume,
@@ -101,6 +117,10 @@ func TestDoctorWarnsThatAnAdhocBuildIsAskedAgainForTheVolume(t *testing.T) {
 			t.Fatalf("fix %q lacks %q: it must say how to make or import the identity", cs[0].Fix, w)
 		}
 	}
+	// A certificate made or imported so is not trusted for code signing
+	// (the 2026-12-04 cause): the fix trusts it too, or the next rebuild
+	// is asked again.
+	trustFix(t, cs[0].Fix, "magnum local signing")
 	if len(*asked) != 1 || !slices.Contains((*asked)[0], "/Volumes/Work/shop.review1") || !slices.Contains((*asked)[0], "/Users/alice/shop.factory1") {
 		t.Fatalf("volumes asked for %v, want the slots and the copies", *asked)
 	}
@@ -142,10 +162,9 @@ func TestDoctorWarnsThatABuildSignedWithAnUntrustedIdentityIsAskedAgain(t *testi
 			t.Fatalf("detail %q lacks %q", cs[0].Detail, w)
 		}
 	}
-	for _, w := range []string{"security add-trusted-cert -p codeSign -k ~/Library/Keychains/login.keychain-db", "password"} {
-		if !strings.Contains(cs[0].Fix, w) {
-			t.Fatalf("fix %q lacks %q", cs[0].Fix, w)
-		}
+	trustFix(t, cs[0].Fix, "magnum local signing")
+	if strings.Contains(cs[0].Fix, "Certificate Assistant") {
+		t.Fatalf("fix %q makes a new identity for one the keychain holds", cs[0].Fix)
 	}
 	onlyReads(t, d)
 

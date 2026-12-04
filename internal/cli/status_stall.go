@@ -51,15 +51,17 @@ func stallOf(last time.Time, interval time.Duration, now time.Time, vols func() 
 	return &controlStall{Since: last, Volumes: vols()}
 }
 
-// reviewStall is the review daemon's stall: quiet since its last tick or
-// its start (daemon.last_tick, daemon.started_at), whichever is later,
-// under [daemon] poll_interval; nil when it does not run.
-func reviewStall(running bool, lastTick, startedAt *time.Time, cfg *config.Config, now time.Time, volumes func([]string) []string) *controlStall {
+// reviewStall is the review daemon's stall: quiet since the latest of
+// marks, the times its last tick began and ended and it started
+// (daemon.last_tick, daemon.tick_ended, daemon.started_at; nil for one not
+// written), under [daemon] poll_interval; nil when it does not run. So a
+// stuck tick that ended ends the stall before the next one begins.
+func reviewStall(running bool, cfg *config.Config, now time.Time, volumes func([]string) []string, marks ...*time.Time) *controlStall {
 	if !running {
 		return nil
 	}
 	var last time.Time
-	for _, t := range []*time.Time{lastTick, startedAt} {
+	for _, t := range marks {
 		if t != nil && t.After(last) {
 			last = *t
 		}
@@ -72,9 +74,10 @@ func reviewStall(running bool, lastTick, startedAt *time.Time, cfg *config.Confi
 }
 
 // factoryStall is the factory daemon pid's stall: quiet since its last tick
-// (tick.json, when pid wrote it) or its start (its pidfile's time),
-// whichever is later, under [factory] poll; nil when it does not run, and
-// when no tick.json is there (a build before it, which writes none).
+// began or ended (tick.json, when pid wrote it) or its start (its pidfile's
+// time), whichever is latest, under [factory] poll; nil when it does not
+// run, and when no tick.json is there (a build before it, which writes
+// none).
 func factoryStall(l paths.Layout, pid int, cfg *config.Config, now time.Time, volumes func([]string) []string) *controlStall {
 	if pid <= 0 {
 		return nil
@@ -86,6 +89,9 @@ func factoryStall(l paths.Layout, pid int, cfg *config.Config, now time.Time, vo
 	var last time.Time
 	if rec.PID == pid {
 		last = rec.At
+		if rec.Ended.After(last) {
+			last = rec.Ended
+		}
 	}
 	if fi, err := os.Stat(l.FactoryPid()); err == nil && fi.ModTime().After(last) {
 		last = fi.ModTime()
@@ -113,7 +119,8 @@ func factoryStatusStalls(ctx context.Context, c *Context, dcs []daemonControl, n
 			readControlKV(ctx, db, rows)
 			db.Close()
 		}
-		review.Stall = reviewStall(true, rowTime(rows, store.KVDaemonLastTick), rowTime(rows, store.KVDaemonStartedAt), cfg, now, daemonSys.volumes)
+		review.Stall = reviewStall(true, cfg, now, daemonSys.volumes,
+			rowTime(rows, store.KVDaemonLastTick), rowTime(rows, store.KVDaemonTickEnded), rowTime(rows, store.KVDaemonStartedAt))
 	}
 	fac.Stall = factoryStall(c.Layout, fac.PID, cfg, now, daemonSys.volumes)
 }

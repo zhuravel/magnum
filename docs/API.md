@@ -6220,8 +6220,10 @@ func (c *Config) FactoryRole(name string) (Role, bool)
     role takes no alias).
 
 func (c *Config) FactoryWorkPaths() []string
-    FactoryWorkPaths are the paths the factory daemon's work opens: each
-    [[factory.repo]]'s first copy and its main clone, as ReviewWorkPaths.
+    FactoryWorkPaths are the paths the factory daemon's work opens:
+    each [[factory.repo]]'s first copy and its main clone, each [[watch]]'s
+    clone_root (where a fix's claim clones a repository) and, when a repository
+    has a staging env, [staging] mirror_dir, as ReviewWorkPaths.
 
 func (c *Config) FixCyclesFor(w *Watch) int
     FixCyclesFor is the fix_cycles that apply to w's PRs: the watch's when it
@@ -6416,9 +6418,11 @@ func (c *Config) ReviewHerdr() herdr.Session
 
 func (c *Config) ReviewWorkPaths() []string
     ReviewWorkPaths are the paths the review daemon's work opens: each
-    [[pool]]'s first slot and its main clone, in the order they are configured
-    ("" left out; nil for a nil config). Their volumes are what macOS asks
-    magnum's access to (internal/stall).
+    [[pool]]'s first slot and its main clone, each [[watch]]'s clone_root
+    (where it clones a repository it has no clone of) and [staging] mirror_dir
+    (its base merges' mirrors), in the order they are configured ("" left out;
+    nil for a nil config). Their volumes are what macOS asks magnum's access to
+    (internal/stall).
 
 func (c *Config) RoleByNameOrAlias(w *Watch, s string) (Role, bool)
     RoleByNameOrAlias finds one of the watch's roles by name or alias (case and
@@ -19066,11 +19070,14 @@ type ThreadReplier interface {
     thread (the engine's threadReplier; *github.Client).
 
 type TickRecord struct {
-	PID int       `json:"pid"`
-	At  time.Time `json:"at"`
+	PID   int       `json:"pid"`
+	At    time.Time `json:"at"`
+	Ended time.Time `json:"ended,omitzero"`
 }
     TickRecord is tick.json (paths.Layout.FactoryTick): the pid of the factory
-    daemon that wrote it and when its last tick began.
+    daemon that wrote it, when its last tick began and, once that tick ended,
+    when (zero while it runs: a tick may block inside its stages, so `factory
+    install` waits for the new daemon's first tick to end).
 
 func ReadTick(l paths.Layout) (TickRecord, bool, error)
     ReadTick reads the factory daemon's last tick in layout l; ok is false when
@@ -39416,6 +39423,12 @@ const MinAfter = 5 * time.Minute
     MinAfter is the shortest stall: a loop that has not ticked for this long
     (and for three of its intervals) is stalled.
 
+const NameWithin = 2 * time.Second
+    NameWithin is how long a stall's words wait for the volumes they name:
+    the lookup reads the mount table and lstats folders of the boot volume,
+    and a folder macOS guards could hold even that, so past it the stall is said
+    without them.
+
 
 VARIABLES
 
@@ -39480,13 +39493,26 @@ type Heartbeat struct {
 	// Has unexported fields.
 }
     Heartbeat is when a loop last ticked, safe for concurrent use: the loop
-    beats it, the watchdog reads it, and neither waits for the other.
+    beats it, the watchdog reads it, and neither waits for the other. A beat
+    is any sign of life (a tick's start or end); End also records that a tick
+    ended, which alone ends a stall.
 
 func (h *Heartbeat) Beat(t time.Time)
     Beat records a tick at t.
 
+func (h *Heartbeat) End(t time.Time)
+    End records a tick's end at t, which is a beat too.
+
+func (h *Heartbeat) Ended() time.Time
+    Ended is the last tick's end (zero for none).
+
 func (h *Heartbeat) Last() time.Time
     Last is the last tick (zero for none).
+
+func (h *Heartbeat) Watch(w Watchdog) *Watchdog
+    Watch is w looking at h: its Last is h's last beat and its Ended h's last
+    tick's end, so only a tick's end ends a stall. A daemon builds its watchdog
+    with it.
 
 type Mount struct {
 	Dir  string
@@ -39500,6 +39526,8 @@ type Seams struct {
 	Now     func() time.Time
 	Wait    func(ctx context.Context, d time.Duration) error
 	Volumes func() []string
+	// NameWithin bounds the lookup of Volumes (0: NameWithin).
+	NameWithin time.Duration
 }
     Seams are a daemon's watchdog seams. Now is its clock and its heartbeat's
     (nil: time.Now, whose monotonic reading a sleep of the Mac stops, so a sleep
@@ -39511,7 +39539,9 @@ func (s Seams) Clock() time.Time
     Clock is the time on Now, else time.Now.
 
 func (s Seams) Named() []string
-    Named are the volumes Volumes names (none without it).
+    Named are the volumes Volumes names (none without it), looked up within
+    NameWithin (or the seam's own bound): none when the lookup takes longer,
+    which then ends on its own goroutine.
 
 type Watchdog struct {
 	Last      func() time.Time
@@ -39519,19 +39549,23 @@ type Watchdog struct {
 	Now       func() time.Time
 	Stalled   func(age time.Duration)
 	Recovered func(stalled time.Duration)
+	// Ended is the last tick's end, which alone ends a stall (nil: any
+	// beat does).
+	Ended func() time.Time
 	// Wait waits d between two looks, and returns ctx's error once it
 	// ends; nil: a timer.
 	Wait func(ctx context.Context, d time.Duration) error
 
 	// Has unexported fields.
 }
-    Watchdog looks at a loop's heartbeat every LookEvery, on its own
-    goroutine (Run): a loop whose last beat is After old or older is stalled,
-    and Stalled is called once with its age; the next beat ends the stall,
-    and Recovered is called once with the time from the last beat before it to
-    the one that ended it. A loop that never beat is not looked at. Now and the
-    beats must be read off one clock: time.Now's monotonic reading in a daemon,
-    so a sleep of the Mac (which stops it) is never a stall.
+    Watchdog looks at a loop's heartbeat every LookEvery, on its own goroutine
+    (Run): a loop whose last beat is After old or older is stalled, and Stalled
+    is called once with its age; the next beat (with Ended, the next tick's end:
+    a tick that begins may block again) ends the stall, and Recovered is called
+    once with the time from the last beat before it to the one that ended it.
+    A loop that never beat is not looked at. Now and the beats must be read off
+    one clock: time.Now's monotonic reading in a daemon, so a sleep of the Mac
+    (which stops it) is never a stall.
 
 func (w *Watchdog) Look()
     Look is one look at the heartbeat, at Now.
@@ -39693,6 +39727,10 @@ const (
 	KVDaemonLastPoll      = "daemon.last_poll"      // store.FormatTime
 	KVDaemonLastReconcile = "daemon.last_reconcile" // store.FormatTime
 	KVDaemonPid           = "daemon.pid"
+	// KVDaemonTickEnded is when the daemon's last tick ended (store.FormatTime):
+	// a tick that began (KVDaemonLastTick) may block inside its work, and
+	// daemon-restart waits for the new daemon's first tick to end.
+	KVDaemonTickEnded = "daemon.tick_ended"
 	// KVDaemonPaused is "1" while automation is paused (magnum pause);
 	// KVDaemonPausedReason and KVDaemonPausedUntil (optional) explain it.
 	KVDaemonPaused       = "daemon.paused"

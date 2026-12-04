@@ -241,3 +241,50 @@ func TestFactoryStatusSaysAStalledFactoryDaemon(t *testing.T) {
 	actContains(t, dt.stdout.String(), "factory  running · pid 250 · stalled: the factory daemon has not ticked in 2 hours (since "+
 		inspClock(time.Now(), last)+"); macOS may be waiting for you to allow magnum access to /Volumes/Work")
 }
+
+// TestStatusCountsTheEndOfAStuckTick: a tick that was stuck for hours and
+// has just ended (the prompt answered) ends the stall at once, before the
+// next tick begins, for both daemons: their last tick began hours ago, but
+// it ended a minute ago.
+func TestStatusCountsTheEndOfAStuckTick(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	for k, v := range map[string]string{
+		store.KVDaemonLastTick:  store.FormatTime(now.Add(-2 * time.Hour)),
+		store.KVDaemonTickEnded: store.FormatTime(now.Add(-time.Minute)),
+	} {
+		if err := st.SetKV(ctx, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := d.Layout
+	if err := os.MkdirAll(filepath.Dir(l.FactoryPid()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.FactoryPid(), []byte("250\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := now.Add(-3 * time.Hour)
+	if err := os.Chtimes(l.FactoryPid(), started, started); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(factory.TickRecord{PID: 250, At: now.Add(-2 * time.Hour), Ended: now.Add(-time.Minute)})
+	if err := os.MkdirAll(filepath.Dir(l.FactoryTick()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.FactoryTick(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.Factory = func(context.Context) (daemonControl, bool) {
+		return daemonControl{Name: daemonFactory, Running: true, PID: 250}, true
+	}
+	var asked []string
+	d.Volumes = workVolume(&asked)
+	r, err := statusGather(ctx, d, statusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Daemons) != 2 || r.Daemons[0].Stall != nil || r.Daemons[1].Stall != nil {
+		t.Fatalf("daemons whose stuck tick ended a minute ago read as stalled: review %+v, factory %+v", r.Daemons[0].Stall, r.Daemons[len(r.Daemons)-1].Stall)
+	}
+}

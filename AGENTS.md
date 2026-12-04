@@ -51,6 +51,9 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
   `make build && bin/magnum factory install --drain`, which waits for the local review rounds, checks,
   claims and talks in flight and starts it on the new build (plain `install` refuses while they run,
   `--now` cuts them), and until then the factory CLI refuses to migrate the factory registry under it.
+  Both `daemon-restart` and `factory install` exit 3 when the restart is done but the new daemon has not
+  ticked within 90 s (the warning names a volume macOS may be holding): a `&&` chain stops there, so run
+  the next restart anyway, and never restart again for the 3 alone.
 - **Latest Go and latest dependencies.** Charm v2 (`charm.land/*`), never the v1 modules; `os.Root`
   for root-confined file writes; `slices`, `maps`, `min`, `max`. No new dependencies without a reason
   in the commit message.

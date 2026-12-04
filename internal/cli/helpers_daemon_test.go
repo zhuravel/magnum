@@ -70,9 +70,9 @@ func newDaemonGroupTest(t *testing.T, rules ...execx.Rule) *daemonGroupTest {
 		},
 		// The new daemons tick at once, and no volume is read off the
 		// machine: a test of the first tick's wait sets its own.
-		ReviewTick: func(context.Context, *Context) (time.Time, error) { return time.Now(), nil },
+		ReviewTick: func(context.Context, *Context) (reviewTick, error) { return reviewTick{Ended: time.Now(), PID: 1}, nil },
 		FactoryTick: func(paths.Layout) (factory.TickRecord, bool, error) {
-			return factory.TickRecord{PID: 1, At: time.Now()}, true, nil
+			return factory.TickRecord{PID: 1, At: time.Now(), Ended: time.Now()}, true, nil
 		},
 		Volumes: func([]string) []string { return nil },
 	}

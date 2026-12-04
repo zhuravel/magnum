@@ -2,6 +2,7 @@ package stall
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -109,6 +110,57 @@ func TestAWatchdogSaysAStallOnceAndTheRecoveryOnce(t *testing.T) {
 	w.Look()
 	if s, _ := rec.counts(); s != 2 {
 		t.Fatalf("a second stall said %d times in all, want 2", s)
+	}
+}
+
+// A tick that begins and blocks again ends no stall (2026-12-04: the review
+// daemon's startup blocked 14 minutes, then its first tick began and
+// blocked for three hours): the stall ends when a tick ends, said once,
+// and no second stall is said for the tick that began.
+func TestAStallEndsWhenATickEndsNotWhenOneBegins(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 12, 4, 5, 37, 0, 0, time.UTC)}
+	var beat Heartbeat
+	beat.End(clock.Now())
+	rec := &watchRecord{}
+	w := beat.Watch(Watchdog{After: 5 * time.Minute, Now: clock.Now, Stalled: rec.stalled, Recovered: rec.recover}) // as the daemons build theirs
+	clock.Add(5 * time.Minute)
+	w.Look()
+	beat.Beat(clock.Now()) // a tick begins, and blocks again
+	for range 3 {
+		clock.Add(10 * time.Minute)
+		w.Look()
+	}
+	if s, r := rec.counts(); s != 1 || r != 0 {
+		t.Fatalf("a tick that only began: %d stalls, %d recoveries, want 1 and 0", s, r)
+	}
+	beat.End(clock.Now()) // the tick ends
+	w.Look()
+	w.Look()
+	if s, r := rec.counts(); s != 1 || r != 1 || rec.recovered[0] != 35*time.Minute {
+		t.Fatalf("after the tick ended: %d stalls, recoveries %v, want 1 and one of 35m", s, rec.recovered)
+	}
+}
+
+// The volume lookup of a stall's words is bounded: one that blocks (a path
+// in a folder macOS guards, or a lookup slower than the toast must be)
+// names no volume after NameWithin, and the stall is said all the same.
+func TestTheVolumesOfAStallAreLookedUpWithinABound(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	s := Seams{Volumes: func() []string { <-block; return []string{"/Volumes/Work"} }, NameWithin: 20 * time.Millisecond}
+	done := make(chan []string, 1)
+	go func() { done <- s.Named() }()
+	select {
+	case got := <-done:
+		if got != nil {
+			t.Fatalf("a lookup that blocks named %v, want none", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Named waited for a lookup that blocks")
+	}
+	s = Seams{Volumes: func() []string { return []string{"/Volumes/Work"} }, NameWithin: time.Minute}
+	if got := s.Named(); !slices.Equal(got, []string{"/Volumes/Work"}) {
+		t.Fatalf("a lookup that answers named %v, want [/Volumes/Work]", got)
 	}
 }
 
