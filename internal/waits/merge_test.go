@@ -85,6 +85,10 @@ func TestAnUnreadRuleNeverSaysMergeIsYoursWhileBlocked(t *testing.T) {
 		fact string
 	}{
 		{"rules unread", func(f *MergeFacts) { f.Rules, f.RulesReadAt = nil, time.Time{} }, "magnum has not read the branch rules yet"},
+		{"the rules read never worked", func(f *MergeFacts) {
+			f.Rules, f.RulesReadAt, f.RulesFailedAt = nil, time.Time{}, mergeNow.Add(-10*time.Minute)
+		},
+			"magnum's read of the branch rules failed at 14:50"},
 		{"rules too old", func(f *MergeFacts) { f.RulesReadAt = mergeNow.Add(-2*time.Hour - time.Minute) },
 			"magnum read the branch rules at 12:59, over 2 hours ago"},
 		{"the merge-past read failed, no answer of the head", func(f *MergeFacts) {

@@ -320,6 +320,17 @@ func TestThePRKeysSayWhatTheyDoToTheFactorysLoop(t *testing.T) {
 		t.Errorf("M asks %q, want %q", got, want)
 	}
 	h.press("n")
+	// muted, the PR's row stays on you for its merge (Off is ""), and
+	// autofix refuses a muted PR: r promises it nothing (the review of
+	// 94f895e2, P3-5)
+	h.facts("PR-12320", FactoryPRFacts{State: "reviewed", GHState: "OPEN", Head: factoryHead, Reviewed: factoryHead, Autofix: true, Muted: true})
+	h.press("g")
+	h.selectRow("PR-12320")
+	h.press("r")
+	if got := h.m.bar.question(); !strings.HasPrefix(got, "Review PR-12320's #4530 now") || strings.Contains(got, "autofix") {
+		t.Errorf("r on the muted PR asks %q, want the review without autofix", got)
+	}
+	h.press("n")
 	h.wantPRCalls()
 }
 

@@ -824,7 +824,7 @@ func (e *Engine) requestMute(ctx context.Context, p TargetPayload, mute bool) (s
 
 const (
 	// skipMuted is the skip reason of a muted PR: eligibility.Classify's.
-	skipMuted = "muted"
+	skipMuted = mutedReason
 	// muteReasonRunes bounds a mute's reason.
 	muteReasonRunes = 200
 )

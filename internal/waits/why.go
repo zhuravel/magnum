@@ -20,13 +20,16 @@ type WhyFacts struct {
 	Move       string
 }
 
-// The fixed words of the why lines.
+// The fixed words of the why lines. WhyMutedFmt ends the not automatic
+// line of a muted PR whose merge is yours (with its number): the mute
+// holds magnum's own work, never your merge.
 const (
 	WhyWaitsFmt   = "waits on %s"
 	WhySinceFmt   = " since %s"
 	WhyBeganFmt   = " (%s)"
 	WhyAloneFmt   = "left alone: %s"
 	WhyNotAutoFmt = "not automatic: %s"
+	WhyMutedFmt   = " · #%d is muted: magnum starts no review or fix on it"
 	WhyNowFmt     = "now: %s"
 	WhyAfterFmt   = "after %s: %s"
 	WhyThenFmt    = "then: %s"

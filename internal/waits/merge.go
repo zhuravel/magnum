@@ -27,8 +27,10 @@ import (
 // "" when not known), the latest approval of each
 // reviewer with its commit, the required checks at the head as magnum's CI
 // wait reads them, the branch rules as magnum last read them and when (nil
-// and zero: never), whether you can merge past GitHub's block (nil: not
-// read), whether the PR is a draft, NoOperator: the config declares no gh
+// and zero: never), when magnum's last try to read them failed
+// (RulesFailedAt; zero when it worked or was never made), whether you can
+// merge past GitHub's block (nil: not read), whether the PR is a draft,
+// NoOperator: the config declares no gh
 // identity to read the merge past the block with, and OtherBase: the PR's
 // base when it is not the branch whose rules magnum reads (the default
 // branch), "" otherwise.
@@ -39,6 +41,7 @@ type MergeFacts struct {
 	CI                         RequiredCI
 	Rules                      *RulesFacts
 	RulesReadAt                time.Time
+	RulesFailedAt              time.Time
 	MergePast                  *MergePastFacts
 	Draft                      bool
 	NoOperator                 bool
@@ -214,9 +217,10 @@ func lastPushVerdict(f MergeFacts) (MergeVerdict, bool) {
 }
 
 // blockedFacts are what magnum read of a merge GitHub blocks: the branch
-// rules and whether you can merge past the block, each with when, and last
-// when magnum last read either ("magnum last read it at <clock>"), when it
-// read any. A PR into another base than the one whose rules magnum reads
+// rules and whether you can merge past the block, each with when (a rules
+// read that never worked: when it last failed), and last when magnum last
+// read either ("magnum last read it at <clock>"), when it read any. A PR
+// into another base than the one whose rules magnum reads
 // says so, and nothing of the merge past (the rules of its base decide it);
 // one whose base requires no review says nothing of the merge past, which
 // magnum reads only of an approved PR.
@@ -227,6 +231,8 @@ func blockedFacts(f MergeFacts, now time.Time) []string {
 	var facts []string
 	var last time.Time
 	switch {
+	case (f.Rules == nil || f.RulesReadAt.IsZero()) && !f.RulesFailedAt.IsZero():
+		facts, last = append(facts, "magnum's read of the branch rules failed at "+clock(f.RulesFailedAt, now)), f.RulesFailedAt
 	case f.Rules == nil || f.RulesReadAt.IsZero():
 		facts = append(facts, "magnum has not read the branch rules yet")
 	case now.Sub(f.RulesReadAt) > RulesBound:

@@ -64,11 +64,13 @@ func whyCause(row *tui.FactoryRow, actor waits.Actor) (who, cause string) {
 }
 
 // taskWhy sets task v's row's class and why lines (whyOf): its PR's wait's
-// for a published task whose PR magnum read; else the task's own
-// (taskClass), whose words are its help line's.
+// for a published task whose PR magnum read (with the mute of a muted PR
+// whose merge is yours: mutedWhy); else the task's own (taskClass), whose
+// words are its help line's.
 func (s *screen) taskWhy(v *taskView, row *tui.FactoryRow) {
 	if v.pr != nil {
 		whyOf(row, v.pr.class, v.pr.cause, s.now)
+		mutedWhy(row, *v.pr)
 		return
 	}
 	whyOf(row, s.taskClass(v), "", s.now)

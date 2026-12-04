@@ -767,6 +767,13 @@ func TestAResumedPublishNeverForces(t *testing.T) {
 			t.Fatalf("task %s waits %q; remote %q", got.State, got.WaitsWhat, r.remoteHead(task.Branch))
 		}
 		r.movedBy(task.ID, becauseBranchMoved)
+		// Your head and your card did not change: the branch holds another
+		// head (the review of fd93cae8, P3-1), and the why says the rule
+		// that holds, never that they changed.
+		if row, _ := r.screenRow(got); len(row.Why) != 3 || !strings.Contains(row.Why[1], "to a new branch or one at that head") ||
+			strings.Contains(row.Why[1], "changed since") {
+			t.Errorf("why %q: want the branch the factory publishes to, and no head or card that changed", row.Why)
+		}
 	})
 	t.Run("PR of the branch", func(t *testing.T) {
 		r := newReadyRig(t)

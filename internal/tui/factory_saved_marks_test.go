@@ -184,3 +184,18 @@ func TestWhatTheDaemonsHoldCannotActOnTheTerminal(t *testing.T) {
 	mustDrawSafely(t, "the log", h.view())
 	mustContain(t, h.view(), "At the daemons", "deploy", "refused", "deploy to void")
 }
+
+// The task card says the row's mark first under WAITING FOR, and the mark
+// carries words the daemons wrote (their answer to a request): the card
+// draws it through markText, which cleans it, as home's row does, so a link,
+// a screen erase or a bell in one does nothing to the terminal.
+func TestTheTaskCardsMarkOfWhatTheDaemonsHoldCannotActOnTheTerminal(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	now := h.clock.at
+	ended := now.Add(-time.Minute)
+	h.asksOn("PR-12320", []FactoryAsk{{Daemon: AskMagnum, ID: 812, Noun: "deploy " + termPayload, State: RequestFailed,
+		At: now.Add(-13 * time.Minute), Ended: ended, Words: "refused " + termPayload}}, nil)
+	h.open("PR-12320")
+	mustDrawSafely(t, "the task card", h.view())
+	mustContain(t, h.view(), "WAITING FOR", "deploy link refused "+ended.Format("15:04"), "(! says why)") // the mark is on the card, cleaned as the row says it
+}

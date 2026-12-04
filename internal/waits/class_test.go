@@ -123,7 +123,7 @@ func TestABlockedMergeTakesTheClassOfItsCause(t *testing.T) {
 	if got := Info(ClassBehind).NotAuto; got != "magnum never updates a branch with its base by itself" {
 		t.Errorf("behind its base is not automatic because %q", got)
 	}
-	if got := Info(ClassMergeUnread).Now; got != "magnum reads the merge state at the head at its next poll" {
+	if got := Info(ClassMergeUnread).Now; got != "magnum reads the merge state at the head again in a few minutes" {
 		t.Errorf("an unread merge state: now %q", got)
 	}
 }

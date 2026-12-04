@@ -9297,6 +9297,11 @@ const (
     Reason prefixes of two rules (ThrottleDecision.Rule is the code to tell the
     rules apart by).
 
+const ReasonMuted = "muted"
+    ReasonMuted is Classify's Reason for a muted PR, the skip reason magnum's
+    registry keeps for a PR ineligible for its mute alone (`magnum ignore` keeps
+    its own, the engine's SkipIgnored).
+
 
 FUNCTIONS
 
@@ -11050,10 +11055,11 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
     the review decision, the head and the draft (fixwork.MergeOf), GitHub's
     merge state as the last read of the PR's checks kept it and the head it was
     read at (the judge takes another head's as unknown), the approvals GitHub's
-    review decision counts (mergeApprovals), the required checks at the head as
-    magnum's CI wait reads them (mergeCI), the rules of its base branch as the
-    poll recorded them (none before a read that worked; none for a base other
-    than the branch whose rules the poll reads, which OtherBase names), whether
+    review decision counts (mergeApprovals), the required checks at the head
+    as magnum's CI wait reads them (mergeCI), the rules of its base branch as
+    the poll recorded them (none before a read that worked; none for a base
+    other than the branch whose rules the poll reads, which OtherBase names)
+    and when the poll's last try to read them failed (RulesFailedAt), whether
     you can merge past the block, and whether cfg declares no gh identity for
     its watch to read that with. A registry that fails is an error, beside the
     facts pr itself tells (its merge state and approvals), which still judge:
@@ -17944,7 +17950,7 @@ type PRState struct {
 	Found, DaemonUp, Watched, OpenWatch   bool
 	GHState                               string
 	MergedAt, ClosedAt                    *time.Time
-	Draft, Muted                          bool
+	Draft, Muted, Forced                  bool
 	Head, ReviewedSHA, State, AuthorLogin string
 	SkipReason                            string
 	UpdatedAt                             time.Time
@@ -18058,9 +18064,12 @@ type PRState struct {
     the repository, so a PR not found yet will be; OpenWatch that the watch
     runs autofix = "open", so a PR without a verdict has one still to come.
     GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin,
-    SkipReason (why magnum does not review the PR, in its own words:
-    the watch rule that skips it, or the Codex flag that holds it), Muted
-    (you muted the PR, or ignored it) and UpdatedAt are magnum's row (prs);
+    SkipReason (why magnum does not review the PR, in its own words: the watch
+    rule that skips it, or the Codex flag that holds it), Muted (you muted the
+    PR, or ignored it), Forced (a round you asked for, `magnum review` or a
+    fix loop's re-review, is queued or runs on it: a mute does not stop it,
+    so magnum's wait reads a mute only without it, Muted && !Forced,
+    and so does the screen: mutedOff) and UpdatedAt are magnum's row (prs);
     Approved that GitHub's review gate says APPROVED. Open is the autofix =
     "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
     tells the PR's state (OpenVerdict.Stale: magnum's last tick long ago or its
@@ -18080,7 +18089,8 @@ type PRState struct {
     page; FixOff says you switched it out of autofix (engine.KVPRFixOff),
     and FixHeld when the fix magnum holds for it starts (engine.KVPRFixHeld,
     in engine.HeldFixStarts' words: "when the GitHub budget recovers"; "" when
-    none is held). For a PR the factory fixes (its owner row names it), Fix,
+    none is held, and for an autofix held on a PR you muted since, whose start
+    drops it: heldBy). For a PR the factory fixes (its owner row names it), Fix,
     Fixing, FixOff, FixHeld and HeldMerge are the factory's own, as its verdict
     is (fillFactoryFixes): its loop it runs, with its own phase (local_review,
     pushing and a next cycle queued among them) and the factory's fixer role,
@@ -48088,11 +48098,14 @@ const (
 	WhyBeganFmt   = " (%s)"
 	WhyAloneFmt   = "left alone: %s"
 	WhyNotAutoFmt = "not automatic: %s"
+	WhyMutedFmt   = " · #%d is muted: magnum starts no review or fix on it"
 	WhyNowFmt     = "now: %s"
 	WhyAfterFmt   = "after %s: %s"
 	WhyThenFmt    = "then: %s"
 )
-    The fixed words of the why lines.
+    The fixed words of the why lines. WhyMutedFmt ends the not automatic line of
+    a muted PR whose merge is yours (with its number): the mute holds magnum's
+    own work, never your merge.
 
 const LeftForBase = "its base"
     LeftForBase starts the words of an env magnum's own deploy left to you for
@@ -48577,6 +48590,7 @@ type MergeFacts struct {
 	CI                         RequiredCI
 	Rules                      *RulesFacts
 	RulesReadAt                time.Time
+	RulesFailedAt              time.Time
 	MergePast                  *MergePastFacts
 	Draft                      bool
 	NoOperator                 bool
@@ -48589,11 +48603,12 @@ type MergeFacts struct {
     as an earlier build's read) and the head it was read at (MergeStateHead,
     "" when not known), the latest approval of each reviewer with its commit,
     the required checks at the head as magnum's CI wait reads them, the branch
-    rules as magnum last read them and when (nil and zero: never), whether you
-    can merge past GitHub's block (nil: not read), whether the PR is a draft,
-    NoOperator: the config declares no gh identity to read the merge past the
-    block with, and OtherBase: the PR's base when it is not the branch whose
-    rules magnum reads (the default branch), "" otherwise.
+    rules as magnum last read them and when (nil and zero: never), when magnum's
+    last try to read them failed (RulesFailedAt; zero when it worked or was
+    never made), whether you can merge past GitHub's block (nil: not read),
+    whether the PR is a draft, NoOperator: the config declares no gh identity to
+    read the merge past the block with, and OtherBase: the PR's base when it is
+    not the branch whose rules magnum reads (the default branch), "" otherwise.
 
 type MergePastFacts struct {
 	Head    string

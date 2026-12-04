@@ -27,6 +27,7 @@ type mergeReads struct {
 	rules    map[string]github.BranchRules
 	rulesErr error
 	hang     bool // the rules read waits for its context to end
+	pastHang bool // the merge-past read waits for its context to end
 	can      map[string]bool
 	canErr   error
 	calls    []string
@@ -64,10 +65,14 @@ func (c mergeClient) BranchRules(ctx context.Context, owner, repo, branch string
 	return r, nil
 }
 
-func (c mergeClient) CanMergeAsAdmin(_ context.Context, _, _ string, number int) (bool, error) {
+func (c mergeClient) CanMergeAsAdmin(ctx context.Context, _, _ string, number int) (bool, error) {
 	c.m.mu.Lock()
 	defer c.m.mu.Unlock()
 	c.m.calls = append(c.m.calls, fmt.Sprintf("past %s #%d", c.id, number))
+	if c.m.pastHang {
+		<-ctx.Done()
+		return false, fmt.Errorf("github merge as admin: %w", ctx.Err())
+	}
 	if c.m.canErr != nil {
 		return false, c.m.canErr
 	}
@@ -560,5 +565,245 @@ func TestTheMergeStateOfAnOlderHeadIsUnknown(t *testing.T) {
 	}
 	if v := waits.JudgeMerge(f, h.clock.Now()); f.MergeStateHead != "b0" || v.Class != waits.BlockedUnknown {
 		t.Errorf("an older head's state: read at %q, the judge says %s %q", f.MergeStateHead, v.Class, v.Why)
+	}
+}
+
+// A merge state GitHub was still computing is read again (the review of
+// e920f9bc, P3-A). The poll reads a PR's Details again only when something
+// on it moves, so your approved PR whose last read found UNKNOWN said
+// "GitHub is still computing whether it can merge" for hours and never got
+// its merge-past read, though GitHub computed BLOCKED a minute later. Now
+// the poll reads such a PR's Details again 5 minutes after the read that
+// found UNKNOWN, with nothing else moved, and the merge-past read follows:
+// at most once per 5 minutes while GitHub still says UNKNOWN, and never
+// for a colleague's PR, one GitHub's review decision does not approve or a
+// draft, whose merge the judge does not leave to you either way (the
+// review of 378e6cf0, P3-4: no test held the draft out).
+func TestAMergeStateGitHubWasStillComputingIsReadAgainMinutesLater(t *testing.T) {
+	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}}
+	h := newHarness(t, withMergeReads(m))
+	t0 := h.clock.Now()
+	unknown := func(n int, head string) prSpec {
+		p := blockedPR(n, head)
+		p.merge, p.updated = "UNKNOWN", t0
+		return p
+	}
+	computed, still, colleagues, review, drafted := unknown(2, "b1"), unknown(5, "e1"), unknown(3, "c1"), unknown(4, "d1"), unknown(6, "f1")
+	colleagues.author = "alice"
+	review.gate = &github.ReviewGate{Decision: "REVIEW_REQUIRED"}
+	drafted.draft = true
+	h.open(computed, still, colleagues, review, drafted)
+	h.startup()
+	h.tick()
+	f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := waits.JudgeMerge(f, h.clock.Now()); v.Why != waits.UnknownWhy {
+		t.Fatalf("after the read that found UNKNOWN the judge says %s %q, want %q", v.Class, v.Why, waits.UnknownWhy)
+	}
+	if pr := h.pr(6); !pr.IsDraft || pr.CI == nil || pr.CI.Merge != "UNKNOWN" || pr.CI.SHA != "f1" {
+		t.Fatalf("#6: draft %v, CI %+v; want a draft whose merge state was read UNKNOWN at f1", pr.IsDraft, pr.CI)
+	}
+	before := map[int]int{2: h.detailsReads(2), 3: h.detailsReads(3), 4: h.detailsReads(4), 5: h.detailsReads(5), 6: h.detailsReads(6)}
+	computed.merge, colleagues.merge, review.merge, drafted.merge = "BLOCKED", "BLOCKED", "BLOCKED", "BLOCKED" // GitHub computed it; nothing else moved
+	h.open(computed, still, colleagues, review, drafted)
+	h.advance(time.Minute)
+	h.tick()
+	for n, b := range before {
+		if got := h.detailsReads(n); got != b {
+			t.Errorf("#%d: %d Details reads a minute after UNKNOWN, want none yet", n, got-b)
+		}
+	}
+	h.advance(4 * time.Minute)
+	h.tick()
+	for n, want := range map[int]int{2: 1, 5: 1, 3: 0, 4: 0, 6: 0} {
+		if got := h.detailsReads(n) - before[n]; got != want {
+			t.Errorf("#%d: %d Details reads 5 minutes after UNKNOWN, want %d", n, got, want)
+		}
+	}
+	if pr := h.pr(2); pr.CI == nil || pr.CI.Merge != "BLOCKED" {
+		t.Fatalf("#2's merge state %+v, want BLOCKED read again", pr.CI)
+	}
+	if p, ok := h.mergePast(2); !ok || p.Head != "b1" || !p.Can {
+		t.Fatalf("#2's merge past %+v %v, want read once GitHub computed BLOCKED", p, ok)
+	}
+	if f, err = ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2)); err != nil {
+		t.Fatal(err)
+	}
+	if v := waits.JudgeMerge(f, h.clock.Now()); v.Class != waits.MergePast {
+		t.Errorf("once read again the judge says %s %q, want the merge past the block", v.Class, v.Why)
+	}
+	h.advance(time.Minute)
+	h.tick()
+	if got := h.detailsReads(5) - before[5]; got != 1 {
+		t.Errorf("#5, still UNKNOWN: %d Details reads 6 minutes after, want 1 (one per 5 minutes)", got)
+	}
+	h.advance(4 * time.Minute)
+	h.tick()
+	if got := h.detailsReads(5) - before[5]; got != 2 {
+		t.Errorf("#5, still UNKNOWN: %d Details reads 10 minutes after, want 2", got)
+	}
+	if got := h.detailsReads(2) - before[2]; got != 1 {
+		t.Errorf("#2, BLOCKED: %d Details reads, want only the one that found it computed", got)
+	}
+}
+
+// A review gate an earlier build read has approvals with no time (the review
+// of e920f9bc, P3-B: the gate's submittedAt is read from 2026-12-04 on), and
+// nothing reads a PR's Details again until it moves: WAITED counted from
+// the CI pass or magnum's review, and the newest approval was the first in
+// GitHub's order, so a last-push rule asked the older approver again. Such
+// an approval takes its time from GitHub's latest reviews, where the same
+// login approved the same commit. Where a later comment replaced it there,
+// it stays without a time, never the comment's.
+func TestAnApprovalOfAnOlderGateTakesItsTimeFromTheLatestReviews(t *testing.T) {
+	m := &mergeReads{rules: map[string]github.BranchRules{"main": {Approvals: 1, LastPushApproval: true}}, can: map[string]bool{"zhuravel": true}}
+	h := newHarness(t, withMergeReads(m))
+	now := h.clock.Now()
+	older, newer, commented := now.Add(-5*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Hour)
+	spec := blockedPR(2, "b2")
+	spec.gate = &github.ReviewGate{Decision: "APPROVED", Complete: true, Opinions: []github.LatestReview{ // no submittedAt: an earlier build's read
+		{State: "APPROVED", AuthorLogin: "alice", AuthorType: "User", CommitOid: "b0"},
+		{State: "APPROVED", AuthorLogin: "rev-ann", AuthorType: "User", CommitOid: "b1"},
+		{State: "APPROVED", AuthorLogin: "bob", AuthorType: "User", CommitOid: "b1"}}}
+	spec.reviews = []github.LatestReview{
+		{State: "APPROVED", AuthorLogin: "alice", AuthorType: "User", CommitOid: "b0", SubmittedAt: older},
+		{State: "APPROVED", AuthorLogin: "rev-ann", AuthorType: "User", CommitOid: "b1", SubmittedAt: newer},
+		{State: "COMMENTED", AuthorLogin: "bob", AuthorType: "User", CommitOid: "b1", SubmittedAt: commented}}
+	h.open(spec)
+	h.startup()
+	h.tick()
+	f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []waits.Approval{{Login: "alice", Commit: "b0", At: older}, {Login: "rev-ann", Commit: "b1", At: newer}, {Login: "bob", Commit: "b1"}}
+	if !slices.EqualFunc(f.Approvals, want, func(a, b waits.Approval) bool { return a.Login == b.Login && a.Commit == b.Commit && a.At.Equal(b.At) }) {
+		t.Errorf("approvals %+v, want %+v", f.Approvals, want)
+	}
+	if v := waits.JudgeMerge(f, now); v.Class != waits.NewApproval || v.Login != "rev-ann" {
+		t.Errorf("the judge says %s %q, asking %q; want a new approval from rev-ann, the newest approver", v.Class, v.Why, v.Login)
+	}
+}
+
+// A merge-past read that the pass's 2-minute limit cuts short is a failed
+// read, as the rules read is (the review of e920f9bc, P3-C: only the rules
+// read hung in TestAReadThatTimesOutBacksOffLikeAFailedRead, so testing the
+// stop on the pass's context survived for this read): it is recorded with
+// its try and why, and tried again 5 minutes later, never at every poll.
+func TestAMergePastReadThatTimesOutBacksOffLikeAFailedRead(t *testing.T) {
+	storetest.Serial(t) // swaps mergeReadTimeout
+	defer func(d time.Duration) { mergeReadTimeout = d }(mergeReadTimeout)
+	mergeReadTimeout = 50 * time.Millisecond
+	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}, pastHang: true}
+	h := newHarness(t, withMergeReads(m))
+	h.open(blockedPR(2, "b1"))
+	h.startup()
+	t0 := h.clock.Now()
+	h.tick()
+	if p, ok := h.mergePast(2); !ok || !p.TriedAt.Equal(t0) || p.Err == "" || p.Can || !p.At.IsZero() {
+		t.Fatalf("record = %+v %v, want the timeout recorded as a failed read at %s", p, ok, t0)
+	}
+	h.advance(30 * time.Second)
+	h.tick()
+	if n := m.count("past "); n != 1 {
+		t.Errorf("the merge past read %d times within 5 minutes of a timeout: %v", n, m.seen())
+	}
+	h.advance(5 * time.Minute)
+	h.tick()
+	if n := m.count("past "); n != 2 {
+		t.Errorf("the merge past read %d times 5 minutes after a timeout, want 2: %v", n, m.seen())
+	}
+}
+
+// A rules read that never worked says so with its time (the review of
+// e920f9bc, P3-D): "magnum has not read the branch rules yet" was the
+// facts' word for a read magnum keeps trying and that keeps failing.
+func TestARulesReadThatNeverWorkedSaysItFailed(t *testing.T) {
+	m := &mergeReads{rulesErr: errors.New("github rules: HTTP 502"), can: map[string]bool{"zhuravel": true}}
+	h := newHarness(t, withMergeReads(m))
+	h.open(blockedPR(2, "b1"))
+	h.startup()
+	t0 := h.clock.Now()
+	h.tick()
+	f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Rules != nil || !f.RulesFailedAt.Equal(t0) {
+		t.Fatalf("facts: rules %+v, failed at %v; want no rules and the failed read at %s", f.Rules, f.RulesFailedAt, t0)
+	}
+	v := waits.JudgeMerge(f, h.clock.Now())
+	if slices.Contains(v.Facts, "magnum has not read the branch rules yet") ||
+		!slices.ContainsFunc(v.Facts, func(s string) bool { return strings.HasPrefix(s, "magnum's read of the branch rules failed at ") }) {
+		t.Errorf("the judge's facts %q, want the failed read of the rules", v.Facts)
+	}
+}
+
+// A merge-past read that keeps failing is logged once while its cause
+// stays (the review of e920f9bc, P3-D: it was logged at Info at every try,
+// every 5 minutes per PR), and again once it worked and failed anew, as
+// the rules read is.
+func TestAFailingMergePastReadIsLoggedOncePerFailure(t *testing.T) {
+	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}, canErr: errors.New("github merge as admin: HTTP 502")}
+	h, buf := quietHarness(t, withMergeReads(m))
+	h.open(blockedPR(2, "b1"))
+	h.startup()
+	logged := func() int {
+		return strings.Count(buf.String(), "whether you can merge past GitHub's block cannot be read")
+	}
+	h.tick()
+	for range 3 {
+		h.advance(5 * time.Minute)
+		h.tick()
+	}
+	if n := m.count("past "); n != 4 {
+		t.Fatalf("%d merge-past reads, want 4 (one per 5 minutes)", n)
+	}
+	if n := logged(); n != 1 {
+		t.Errorf("%d log lines for 4 failed reads with one cause, want 1", n)
+	}
+	m.fail(nil, nil)
+	h.advance(61 * time.Minute)
+	h.tick()
+	m.fail(nil, errors.New("github merge as admin: HTTP 502"))
+	h.advance(61 * time.Minute)
+	h.tick()
+	if n := logged(); n != 2 {
+		t.Errorf("%d log lines after a read that worked and a new failure, want 2", n)
+	}
+}
+
+// The cause of a failing merge-past read last logged goes with the PR's
+// record when the sweep drops it (the review of 378e6cf0, P3-4: no test
+// held it), so a PR reopened later logs the same failure again, once.
+func TestTheLoggedCauseOfAMergePastReadGoesWithItsRecord(t *testing.T) {
+	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}, canErr: errors.New("github merge as admin: HTTP 502")}
+	h, buf := quietHarness(t, withMergeReads(m))
+	h.open(blockedPR(2, "b1"))
+	h.startup()
+	logged := func() int {
+		return strings.Count(buf.String(), "whether you can merge past GitHub's block cannot be read")
+	}
+	h.tick()
+	if n := logged(); n != 1 {
+		t.Fatalf("%d log lines for the first failed read, want 1", n)
+	}
+	id := h.pr(2).ID
+	h.closeOnGitHub(2, "CLOSED")
+	h.e.sweepMergePasts(h.ctx)
+	if _, ok, _ := h.st.GetKV(h.ctx, KVPRMergePast(id)); ok {
+		t.Fatal("the record of the closed PR stays")
+	}
+	delete(h.gh.closed, 2)
+	h.open(blockedPR(2, "b1"))
+	h.advance(time.Minute)
+	h.tick()
+	if n := m.count("past "); n != 2 {
+		t.Fatalf("%d merge-past reads, want 2: before the close and after the reopen", n)
+	}
+	if n := logged(); n != 2 {
+		t.Errorf("%d log lines after the reopened PR's read failed with the same cause, want 2", n)
 	}
 }

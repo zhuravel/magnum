@@ -40209,6 +40209,146 @@ skill versions); people add theirs to the sections before it, at the end of the 
     check a write into a declared because's own fields. Such words read as the generic class, so the
     screen stays honest.
   - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk follow-ups: four reviews left small gaps. They are part B's fix round (e920f9bc), the card
+  cleaning (ea82b550), part C's follow-up (fd93cae8) and the gate's timeout (b19da02e). This batch closes
+  them. Each behaviour fix has a test that failed first.
+  - P3-A: if GitHub was still computing a merge state, magnum reads it again.
+    - Before, the poll read a PR's Details again only after a move on the PR. So your approved PR
+      whose last read found UNKNOWN kept "GitHub is still computing whether it can merge" until it changed.
+      It also got no merge-past read.
+    - Now the poll also asks for the Details of such a PR. The PR must be your own (ownPR) and not a draft.
+      GitHub's review decision must approve it, or its base must require no review. Its merge state must be
+      UNKNOWN at its head.
+    - The ask comes 5 minutes after the later of two times: the stored Details read (details_at) and the
+      poll's last ask (Engine.mergeUnreadAt). The registry moves details_at only with a change. The asks
+      live in memory, and a restart costs one read.
+    - The ask goes into the poll's one Details call. A PR that GitHub keeps UNKNOWN costs one Details entry
+      per 5 minutes. A colleague's PR costs nothing.
+    - merge_unread's now line says "magnum reads the merge state at the head again in a few minutes". This is
+      true of both its causes. A state of another head is read at the next poll, because its head moved.
+    - Rejected: a read at every poll while UNKNOWN, which only GitHub bounds. Also rejected: only a time in
+      UnknownWhy's words. That says the state is old, but the merge-past line stays lost.
+  - P3-B: an approval of a review gate read before 2026-12-04 has no time. It now takes its time from
+    GitHub's latest reviews: the same login's APPROVED review of the same commit (approvedAt). When a later
+    review replaced it there, it keeps no time, and never takes the later review's time. Rejected: a new
+    detailsEpoch. Its read covers only the PRs that magnum reviewed at their head, and your own PRs often
+    are not such PRs.
+  - P3-C: the three mutants that survived the review of e920f9bc are killed.
+    - taskDeployFirst that tests the merge judge in place of the approval:
+      TestAPublishedTasksDeployComesFirstWhateverTheMergeJudgeSays. It checks a published task's row in
+      every class of the judge. Five of the six fail with the mutant.
+    - The board's unread staging line kept only where the merge is yours: #14 of
+      TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead. That PR is approved at its merge
+      step, and GitHub blocks its merge.
+    - The merge-past read's stop tested on the pass's context:
+      TestAMergePastReadThatTimesOutBacksOffLikeAFailedRead.
+    - The fix round's entry above counts "the stop tested on the pass's context" among the killed mutants.
+      Until this test, that was true for the rules read only.
+  - P3-D: a rules read that never worked says "magnum's read of the branch rules failed at <clock>"
+    (MergeFacts.RulesFailedAt, from RepoRules.TriedAt of a record with Err). Before, it said "magnum has not
+    read the branch rules yet". The failed try counts as magnum's last read. A failing merge-past read is
+    now logged once while its cause stays, as the rules read is (mergeLogChanged, by the record's key). The
+    log's memory goes with the record. Before, it was logged at Info at every try.
+  - P3-1 of ea82b550: the reflective cleaning test of the task card and the factory row now also fills and
+    checks two more kinds of field. These are the unexported strings of this package's own types, and the
+    `any` fields. The test lists by path the unexported text that the screen builds itself, each with why it
+    is safe (unsanitizedUnexported). The list holds the rule, the keys of a y/N, the mark's words and
+    daemon, and the rating's ask and reasons. A new field fails until its cleaner names it or the list
+    holds it.
+  - P3-2 of ea82b550: TestTheTaskCardsMarkOfWhatTheDaemonsHoldCannotActOnTheTerminal draws the task card's
+    mark. If waitingRows draws the mark raw, the test fails.
+  - P3-1 of fd93cae8: branch_moved's not-automatic line now says the rule. The rule holds for each cause,
+    such as a remote branch at a head the factory did not push. The new line:
+    "the factory publishes only the head and the card you pushed, to a new branch or one at that head, and
+    that no longer holds". Before, it
+    ended "and they changed since", which was false for that cause.
+  - P3-4 of fd93cae8: the publish's doc comment tells a PR that differs apart from a branch that moved.
+  - P3-5 of fd93cae8: a PR you muted reads as muted without a fresh look, whatever its row's state (offOf).
+    The look also puts a mute first. A mute keeps a reviewed PR's state. With findings open under autofix =
+    "open", its row said "magnum's fixer takes them". But autofix starts no loop on a muted PR. Now the
+    README's "also while magnum's look is not fresh" is true.
+  - P3-7 of fd93cae8: muted's then line names what else can hold the PR: "magnum reviews the head once you
+    unmute it, unless it reviewed that head already or a watch rule or a Codex flag holds it". Rejected:
+    to read such a PR as not_reviewed. The look does not do that, because it puts the mute first.
+  - P3-8 of fd93cae8: tests now pin the four setup paths that no test pinned. If a path goes back to the
+    generic class, its test fails.
+    - The proof's run at the head: two rows of TestAMissingOrNotExecutableCommandGoesToYou.
+    - A precheck command that does not start: rows for the lint and for the precheck's own specs run.
+    - The precheck's base run of the specs that are red at the head:
+      TestABaseRunOfThePrechecksSpecsThatCannotRunGoesToYou.
+    - failSetup's first-failure guard: TestALaterCommandThatCannotRunKeepsTheEarlierFailuresClass. A lint
+      fault comes first, then a specs command that does not start. The result keeps becauseCheckYours.
+    - The guard shows only on the precheck's result. A lint hang spends the cap before the specs run. In the
+      task's flow, the stage asks a fault as a question (becauseQuestions) before checksBecause.
+      TestATaskKeepsTheEarlierFailuresClassWhenALaterCommandCannotRun pins that flow.
+  - AGENTS.md's gate section no longer says that the whole suite takes about 40 seconds without -race.
+    internal/factory alone takes about 7 to 8 minutes in the gate.
+  - Not changed, as ruled: setup_missing for a command that the writer's change broke, a setup failure
+    followed by kept changes, and the width test without the move.
+  - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk follow-ups, fix round 1: the review of 378e6cf0 found one P2 and six P3s. The operator
+  ruled on them, and on P3-6 he answered "Merge stays on you": a mute hides only magnum's own work.
+  - P2-1: the fix of fd93cae8's P3-5 read every muted PR without a fresh look as "left alone". That was
+    false while work you asked for ran or waited on the PR.
+    - `magnum review` forces a round on a muted PR, and dispatch skips only a PR that is muted and not
+      forced. A `magnum fix` held for the GitHub budget starts when the budget recovers, whatever the mute.
+    - PRState now has Forced, read from the existing prs.forced column (no schema change). The screen reads
+      the mute as magnum's wait does, with the held fix too: Muted && !Forced && FixHeld == "" (mutedOff).
+    - Such a PR's row says what magnum's row says: the review next, the round at work, or the fixer that
+      takes the findings when the budget recovers. A fresh verdict that says the mute reads the same way.
+    - Test, failing first: TestAMutedPRWithWorkYouAskedForSaysTheWork, with a queued and a running forced
+      round, a held fix, and a queued forced round under a fresh verdict. TestPRStatesReadsARoundYouForcedOnAMutedPR
+      pins the read of the column.
+  - P3-6: a muted PR whose merge is yours (the merge judge leaves it to you, as magnum's row says it) stays
+    in NEEDS YOU. It keeps the words, the move and the WAITED of the same PR unmuted, and its why's first
+    line ends "· #4642 is muted: magnum starts no review or fix on it" (mutedNote). A muted PR with
+    findings stays LEFT ALONE, and f still fixes them there.
+    - This holds with or without a fresh look, and on a task's PR too.
+    - Test, failing first: TestAMutedPRWhoseMergeIsYoursStaysOnYou. It compares each muted row with its
+      unmuted twin.
+  - P3-1: mergeUnread's comment now says that the judge also puts a required check owed and a last-push
+    approval before the merge state. Such a PR is still asked again, at a cost of one Details entry per 5
+    minutes while GitHub keeps UNKNOWN, and its row keeps saying the check or the approval.
+  - P3-3: the reason for TaskCard.rule in the cleaning test names factoryBar.show, the busy label and the
+    held plans' marker. The last two come from the screen's own words and the rows' cleaned keys.
+  - P3-4: the two surviving mutants are killed. A draft row of
+    TestAMergeStateGitHubWasStillComputingIsReadAgainMinutesLater holds the draft out of the re-read.
+    TestTheLoggedCauseOfAMergePastReadGoesWithItsRecord makes a PR reopened after the sweep log the same
+    failure again.
+  - Not changed, as ruled: P3-2, the per-PR phases of the re-read's asks.
+  - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk follow-ups, fix round 2: the review of 94f895e2 found one P2 and five P3s, and the
+  operator ruled on them and on the builder's two concerns.
+  - P2-1: the engine moves a muted PR to ineligible with the skip reason "muted" when you mute it while a
+    round waits, and at every push after the mute. Most muted PRs are on that path, and their rows read
+    LEFT ALONE even when the merge was yours.
+    - mutedOnly now counts a PR that is ineligible for the mute alone (eligibility.ReasonMuted, newly
+      exported). A PR that `magnum ignore` hides (skip reason "ignored"), a baseline PR, and a PR that a
+      watch rule or a Codex flag skips are not counted.
+    - mutedWait judges the merge of such a PR without the review that magnum will not do. At a head that
+      magnum reviewed, magnum's outcome stands for magnum's side. At another head the mute does:
+      "#4671 is muted · approved by rev-ann, merge is yours". offOf, the row's wait and the clause all read
+      the same function, so they agree.
+    - Test, failing first: the review's probe rows in TestAMutedPRWhoseMergeIsYoursStaysOnYou, without a
+      look, under a fresh muted verdict, and on a task's PR, with an ignored row that stays LEFT ALONE.
+  - Concern 1 and P3-1: the hold record names who held the fix ("by"). The screen now reads an autofix
+    held on a muted PR as no held fix, because autofix refuses a muted PR at its start and drops the hold.
+    A `magnum fix` held for the budget still reads as the fixer's work. Test, failing first:
+    TestPRStatesReadsAnAutofixHeldOnAMutedPRAsNoFix.
+  - Concern 2 and P3-2: the mute's clause moved from the why's first line to the end of its "not
+    automatic" line (waits.WhyMutedFmt). The first line keeps the cause, and on a merge past GitHub's
+    block it was 176 columns. The width test checks the clause with a six-digit PR number in each class
+    that a merge left to you takes: merge_yours, merge_past and deploy_first. The screen test checks the
+    merge-past row.
+  - P3-3: TestAMutedPRWhoseMergeIsYoursStaysOnYou has a forced row and a held-fix row whose merge is
+    yours, and asserts that neither says the mute. The reviewer's mutant (mutedOnly for mutedOff) now
+    fails.
+  - P3-4: rowWait reads a forced round that waits (queued or rereview_pending) as "review of #N". Before,
+    `magnum review` of a head that magnum reviewed showed magnum's last outcome, muted or not. Test,
+    failing first: two rows in TestAMutedPRWithWorkYouAskedForSaysTheWork.
+  - P3-5: `r` on a muted PR no longer says "autofix may take what it finds", because autofix refuses a
+    muted PR. Test, failing first: TestThePRKeysSayWhatTheyDoToTheFactorysLoop.
+  - No migration, no new configuration key, no new key binding, no new dependency.
 - **The fixer's call card draws its call in parts** (2026-12-04, the call card's variant B: the screen and
   the fixer's parts). Before, the card drew a call as the fixer's one long entry: its title twice, the
   options cut at 200 runes with "…" (fixwork.ChoiceOptions), and the reply posted was the cut label, so the

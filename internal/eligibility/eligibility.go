@@ -110,6 +110,11 @@ type PRFacts struct {
 	Pinned bool // slot/session hold; informational, neither decision reads it
 }
 
+// ReasonMuted is Classify's Reason for a muted PR, the skip reason magnum's
+// registry keeps for a PR ineligible for its mute alone (`magnum ignore`
+// keeps its own, the engine's SkipIgnored).
+const ReasonMuted = "muted"
+
 // Decision is Classify's verdict.
 type Decision struct {
 	Eligible bool
@@ -131,7 +136,7 @@ type Decision struct {
 func Classify(w config.Watch, f PRFacts) Decision {
 	switch {
 	case f.Muted:
-		return reject("muted")
+		return reject(ReasonMuted)
 	case w.ManualRepo(f.Repo):
 		return reject("manual repository (manual_repos)")
 	case w.BotsSkipped() && isBot(f) && !f.AllowedBot:

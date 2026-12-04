@@ -717,6 +717,11 @@ type Engine struct {
 	// repositories wholeSeeded names.
 	wholeRetry  map[wholeKey]*wholeRetry
 	wholeSeeded map[int64]bool
+	// mergeUnreadAt is, by PR, when the poll last asked again for the
+	// Details of a PR whose merge state GitHub was still computing
+	// (withMergeUnread, merge_facts.go). Tick goroutine only; a restart
+	// empties it, which costs each such PR one read.
+	mergeUnreadAt map[int64]time.Time
 	// logged: when each repeating error was last logged (logOnce, util.go).
 	logged map[string]time.Time
 	// compares are this tick's GitHub comparisons (compare.go).
@@ -1007,8 +1012,9 @@ type Engine struct {
 	stagingStepLogged string
 	stagingEventMu    sync.Mutex
 	// The merge facts (merge_facts.go): the repositories whose reads run
-	// now and the cause of each one's failed rules read last logged, by
-	// lower-case name, under mergeMu; mergeWG waits for the reads in
+	// now, by lower-case name, and the cause last logged of each one's
+	// failed rules read (by that name) and of each PR's failed merge-past
+	// read (by its record's key), under mergeMu; mergeWG waits for the reads in
 	// flight, which run on the tick's context.
 	mergeMu     sync.Mutex
 	mergeBusy   map[string]bool
