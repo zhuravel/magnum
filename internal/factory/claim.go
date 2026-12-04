@@ -313,7 +313,7 @@ func (e *Engine) claimFailed(ctx context.Context, t registry.Task, run *claimRun
 		delete(e.claimWaits, t.ID)
 		e.claimMu.Unlock()
 		e.event(ctx, t.ID, "claim", registry.PhaseFail, what)
-		e.toOperator(ctx, t, what, "a claim's switch was refused")
+		e.toOperator(ctx, t, what, becauseClaimRefused)
 		return heldError{who: waitsYou, what: what}
 	}
 	what := claimWaitWhat(err)

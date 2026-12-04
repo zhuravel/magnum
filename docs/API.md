@@ -17853,6 +17853,7 @@ type PRState struct {
 	MergedAt, ClosedAt                    *time.Time
 	Draft                                 bool
 	Head, ReviewedSHA, State, AuthorLogin string
+	SkipReason                            string
 	UpdatedAt                             time.Time
 	Approved                              bool
 	Open                                  engine.OpenVerdict
@@ -17959,18 +17960,19 @@ type PRState struct {
 	// Has unexported fields.
 }
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
-    Found says the registry has the PR; DaemonUp that magnum's daemon runs
-    (its pidfile names a live process); Watched that a [[watch]] of the
-    config covers the repository, so a PR not found yet will be; OpenWatch
-    that the watch runs autofix = "open", so a PR without a verdict has one
-    still to come. GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA,
-    State, AuthorLogin and UpdatedAt are magnum's row (prs); Approved that
-    GitHub's review gate says APPROVED. Open is the autofix = "open" verdict
-    (engine.KVPROpen) when HasOpen, and Stale says it no longer tells the PR's
-    state (OpenVerdict.Stale: magnum's last tick long ago or its daemon down,
-    another head, a row changed since). Fix is the fix loop that runs
-    (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing in
-    a thread; Attention is why magnum parked the PR in needs_attention (its
+    Found says the registry has the PR; DaemonUp that magnum's daemon runs (its
+    pidfile names a live process); Watched that a [[watch]] of the config covers
+    the repository, so a PR not found yet will be; OpenWatch that the watch runs
+    autofix = "open", so a PR without a verdict has one still to come. GHState,
+    MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin, SkipReason
+    (why magnum does not review the PR, in its own words: the watch rule that
+    skips it, or the Codex flag that holds it) and UpdatedAt are magnum's row
+    (prs); Approved that GitHub's review gate says APPROVED. Open is the autofix
+    = "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
+    tells the PR's state (OpenVerdict.Stale: magnum's last tick long ago or its
+    daemon down, another head, a row changed since). Fix is the fix loop that
+    runs (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing
+    in a thread; Attention is why magnum parked the PR in needs_attention (its
     kind) and AttentionMsg its summary in magnum's words, never the PR's text.
     FixReport is the fixer's report a fix job's attention names (readable under
     magnum's reviews directory, where the factory's fixer writes its report too;
@@ -45355,6 +45357,14 @@ type FactoryRow struct {
 	// for you" counts by Since.
 	Began     time.Time
 	BeganWhat string
+	// Class is the class of the row's wait (waits.Class: one row of the
+	// class table, "merge_yours", "ci_runs", "muted"), and Why its why
+	// lines (waits.WhyLines, at most 3): whom it waits on since when with
+	// its cause, why magnum did not do it or what the one who acts does
+	// now, and what follows the move. The why panel under home's list draws
+	// Why for the row under the cursor.
+	Class string
+	Why   []string
 
 	// Jira is the Jira key of a task keyed by its GitHub number, for the wide
 	// screen's JIRA cell. Empty: the Key, unless the Key is the GitHub number.
@@ -47500,6 +47510,18 @@ const (
 )
     The fixed words of an onset: what the fact that began the wait was.
 
+const (
+	WhyWaitsFmt   = "waits on %s"
+	WhySinceFmt   = " since %s"
+	WhyBeganFmt   = " (%s)"
+	WhyAloneFmt   = "left alone: %s"
+	WhyNotAutoFmt = "not automatic: %s"
+	WhyNowFmt     = "now: %s"
+	WhyAfterFmt   = "after %s: %s"
+	WhyThenFmt    = "then: %s"
+)
+    The fixed words of the why lines.
+
 const LeftForBase = "its base"
     LeftForBase starts the words of an env magnum's own deploy left to you for
     the PR's base ("its base is alice's branch six (#6), not yours").
@@ -47597,14 +47619,218 @@ func ShownWhy(why string, readAt, now time.Time) string
 func StaleWords(age time.Duration) string
     StaleWords are staging's why of a read that is age old (StaleRead).
 
+func WhyLines(c Class, f WhyFacts, now time.Time) []string
+    WhyLines are the lines that say why a wait of class c is (spec 6.1's why
+    panel) at now, three at most: (1) the cause, whom it waits on and since
+    when, with the fact that began it ("waits on you since 14:05 (rev-ann
+    approved): approved by rev-ann, merge is yours"); a class left alone says
+    it is left alone and why, with no since and naming no one ("left alone:
+    #12 is muted"); a task that is done says its words alone; (2) on you, or
+    left alone, why magnum did not do it ("not automatic: magnum never merges"),
+    else what the one who acts does now ("now: CI runs at the head"); (3) what
+    follows the move ("after merge #12 on GitHub: GitHub merges the PR, …"),
+    or with no move what follows ("then: …"); none when the class says nothing
+    follows. A class the table does not know has the first line alone.
+
 
 TYPES
+
+type Actor string
+    Actor is who acts now on a wait of a class.
+
+const (
+	ActorYou       Actor = "you"
+	ActorMagnum    Actor = "magnum"
+	ActorFactory   Actor = "factory"
+	ActorCI        Actor = "ci"
+	ActorGitHub    Actor = "github"
+	ActorReviewers Actor = "reviewers"
+	ActorAuthor    Actor = "author"
+	ActorNobody    Actor = "nobody"
+)
+    The actors.
+
+func (a Actor) Words() string
+    Words is actor a as the why's first line names it ("waits on the factory"):
+    a plain word, never a column's.
 
 type Approval struct {
 	Login, Commit string
 	At            time.Time
 }
     Approval is a reviewer's latest approval: who, of which commit, when.
+
+type Class string
+    Class is the kind of a wait: one row of the table (Info).
+
+const (
+	ClassQuestions    Class = "task_questions"
+	ClassReadyCard    Class = "ready_card"
+	ClassAgentDialog  Class = "agent_dialog"
+	ClassAgentStuck   Class = "agent_stuck"
+	ClassStageFailed  Class = "stage_failed"
+	ClassChecksFailed Class = "checks_failed"
+	ClassGitHubDown   Class = "github_down"
+	ClassLeftChanges  Class = "left_changes"
+	ClassCopyState    Class = "copy_state"
+	ClassSetup        Class = "setup_missing"
+	ClassBranchMoved  Class = "branch_moved"
+	ClassStepMissing  Class = "step_missing"
+	ClassBaseMerge    Class = "base_merge"
+	ClassStackOrder   Class = "stack_order"
+	ClassAgentFile    Class = "agent_file"
+	ClassTracker      Class = "tracker"
+	ClassNoLogin      Class = "no_login"
+	ClassKeyTaken     Class = "key_taken"
+	ClassClaimRefused Class = "claim_refused"
+	ClassQA           Class = "qa_needs_you"
+	ClassQADefects    Class = "qa_defects"
+	ClassReviewFailed Class = "review_failed"
+	ClassReviewStop   Class = "review_stop"
+	ClassUnknown      Class = "unknown_delivery"
+	ClassLetGo        Class = "let_go"
+	ClassFailedTwice  Class = "failed_twice"
+	ClassTaskYours    Class = "task_needs_you"
+	ClassUnreadable   Class = "task_unreadable"
+
+	ClassTaskWorks   Class = "task_works"
+	ClassFactoryHeld Class = "factory_held"
+	ClassQueued      Class = "queued"
+	ClassAgentLimit  Class = "agent_limit"
+	ClassTrackerWait Class = "tracker_wait"
+	ClassAskedInJira Class = "asked_in_issue"
+	ClassDone        Class = "done"
+)
+    The classes of a task's wait. On you, each as true as the stops it stands
+    for: its questions, its ready card, an agent's dialog the factory does
+    not answer, an agent whose recoveries ran out, a step that kept failing,
+    the factory's checks that kept crashing, GitHub that did not answer for
+    30 minutes, changes a check, a base run or a round left, a copy not as
+    a stage needs it, a config or a machine that lacks what a step needs,
+    a branch or a card that changed after your push, a step before the stage
+    that did not pass, the base the writer could not merge, a stacked task whose
+    lower task is not pushed or lacks a commit of the base its branch holds,
+    an agent's file not valid after its nudge, the issue's tracker, no login
+    for the branch, a key that already has a task, a claim's switch refused,
+    QA that could not run or judge, QA's defects the writer did not fix, the
+    local review that could not run or finish, its stop, a prompt whose delivery
+    is unknown, a prompt you let go (whose turn the factory does not watch),
+    a task the factory's code panicked on twice, a stop the factory knows no
+    safe next step for (and a cause this build does not name), and a task the
+    screen cannot read. On others: the task at work (its agents or steps,
+    or its next step until you leave a pane of it), a hold of the factory, the
+    queue for a copy, an agent CLI's limit or login, the issue's tracker that
+    has not answered yet, a question you asked someone in the issue (its author,
+    mostly), and a task that is done.
+
+const (
+	ClassUnread    Class = "registry_unread"
+	ClassNotPicked Class = "not_picked_up"
+	ClassClosed    Class = "pr_closed"
+	ClassClosing   Class = "pr_closing"
+	ClassUnwatched Class = "repo_unwatched"
+
+	ClassMuted       Class = "muted"
+	ClassDraft       Class = "draft"
+	ClassFork        Class = "fork"
+	ClassNotWatched  Class = "not_watched"
+	ClassBaseline    Class = "baseline"
+	ClassNotReviewed Class = "not_reviewed"
+
+	ClassDaemonDown       Class = "daemon_down"
+	ClassLooking          Class = "looking"
+	ClassReviewing        Class = "reviewing"
+	ClassReviewNext       Class = "review_next"
+	ClassFixing           Class = "fixing"
+	ClassFactoryFixing    Class = "factory_fixing"
+	ClassRereview         Class = "rereview"
+	ClassFixStarting      Class = "fix_starting"
+	ClassFixHeld          Class = "fix_held"
+	ClassAttention        Class = "attention"
+	ClassStalemate        Class = "stalemate"
+	ClassFixerItems       Class = "fixer_items"
+	ClassFixerCalls       Class = "fixer_calls"
+	ClassCIMissing        Class = "ci_missing"
+	ClassCIFix            Class = "ci_fix"
+	ClassCIYours          Class = "ci_yours"
+	ClassThreads          Class = "threads"
+	ClassReply            Class = "reply_waits"
+	ClassReviewOwed       Class = "review_owed"
+	ClassReviewLate       Class = "review_late"
+	ClassFindings         Class = "findings"
+	ClassLoopsUsed        Class = "loops_used"
+	ClassVerdictYou       Class = "verdict_needs_you"
+	ClassFixerTakes       Class = "fixer_takes"
+	ClassCIRuns           Class = "ci_runs"
+	ClassCIUnread         Class = "ci_unread"
+	ClassCIStarting       Class = "ci_starting"
+	ClassNoApproval       Class = "no_approval_yet"
+	ClassAsked            Class = "reviewers_asked"
+	ClassAskedAgain       Class = "changes_asked_again"
+	ClassChanges          Class = "changes_requested"
+	ClassNoneAsked        Class = "no_reviewer_asked"
+	ClassSettling         Class = "settling"
+	ClassLookWaits        Class = "look_waits"
+	ClassMergeYours       Class = "merge_yours"
+	ClassMergePast        Class = "merge_past"
+	ClassNewApproval      Class = "new_approval"
+	ClassNewApprovalAsked Class = "new_approval_asked"
+	ClassChecksOwed       Class = "checks_owed"
+	ClassConflicts        Class = "conflicts"
+	ClassBehind           Class = "behind_base"
+	ClassMergeUnread      Class = "merge_unread"
+	ClassMergeDraft       Class = "merge_draft"
+	ClassBlockedUnknown   Class = "blocked_unknown"
+	ClassReviewWanted     Class = "review_wanted"
+
+	ClassDeployFirst Class = "deploy_first"
+	ClassDeploying   Class = "deploying"
+)
+    The classes of a PR's wait: magnum's registry not read, a PR magnum
+    has not picked up, closed (on you, or within its grace for a reopen),
+    in a repository magnum does not watch; left alone (muted, a draft, a head
+    in a fork, your own PR a watch leaves out, open before magnum's first sync,
+    one magnum does not review); magnum's daemon down, its look owed, its round,
+    its review to come, its fix loop at work (magnum's, or the factory's on a PR
+    it fixes), re-reviewing its push, starting, or held in line; an attention, a
+    stalemate, the items and the calls the fixer left you; a verdict that needs
+    you by its reason (a check that did not run, a failed one the CI fix may or
+    may not take, threads, a reply of magnum's, magnum's review owed or late,
+    findings, the loops used, any other); CI that runs or is not read yet; the
+    reviewers (no approval read yet, asked, asked again after their changes),
+    changes asked of you, no reviewer asked; the look's own waits (settling,
+    a step that moves by itself); the merge judge's classes, its block by cause
+    (behind the base, a merge state not read at the head, a draft, a rule magnum
+    cannot read); and the staging deploy before the merge, or under way.
+
+func Classes() []Class
+    Classes are every class of the table, in its order.
+
+func MergeWaitClass(v MergeVerdict, asked bool) Class
+    MergeWaitClass is the class of a wait at the merge step that the merge
+    judge's verdict v decides: asked says a reviewer was asked since,
+    so a new approval waits on the reviewers, not on you. A merge the judge
+    cannot leave to you takes the class of its cause: a branch behind its base,
+    a merge state GitHub is still computing or magnum read at another head,
+    a draft, a block whose rule magnum cannot read.
+
+type ClassInfo struct {
+	Actor     Actor
+	NotAuto   string
+	Now       string
+	After     string
+	LeftAlone bool
+}
+    ClassInfo is a class's row of the table: who acts now (Actor); on you,
+    the rule that keeps magnum from doing it (NotAuto: "magnum never merges");
+    on anyone else, what they do now (Now); what happens after the move and who
+    acts next (After; "" for a wait with nothing after it, as a task that is
+    done); and whether magnum leaves the entry alone (LeftAlone: it waits on
+    nobody, and NotAuto says why magnum leaves it).
+
+func Info(c Class) ClassInfo
+    Info is class c's row of the table; the zero ClassInfo for a class the table
+    does not know.
 
 type EnvFacts struct {
 	State, Detail, Holds string
@@ -47854,6 +48080,20 @@ type RulesFacts struct {
     RulesFacts are what the branch rules ask of a PR beside its checks (the
     required checks are RequiredCI's): the approvals it needs, and whether the
     last push must be approved.
+
+type WhyFacts struct {
+	Who, Cause string
+	Since      time.Time
+	Began      string
+	Move       string
+}
+    WhyFacts are what a wait's why lines say beside its class (WhyLines):
+    who the row names as acting ("you", "magnum", "CI", "rev-ann"; "" for the
+    class's actor in its words, "the factory"; unused for a class left alone),
+    what waits in its own words (Cause: the row's help line, the words a stop,
+    a question or the fixer left), since when (Since; zero: not known) and the
+    fact that began it (Began: "rev-ann approved"; "" for none), and the row's
+    move ("" for none).
 
 ```
 

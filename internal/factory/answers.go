@@ -417,7 +417,7 @@ func (e *Engine) linkedTicket(ctx context.Context, t *registry.Task) (ready bool
 		}
 	}
 	if r.read == nil {
-		e.toOperator(ctx, *t, r.off+", so the factory cannot read "+t.JiraKey, r.name+" is off")
+		e.toOperator(ctx, *t, r.off+", so the factory cannot read "+t.JiraKey, becauseTrackerOff)
 		return false, nil
 	}
 	since, err := e.linkedAt(ctx, *t)
@@ -441,7 +441,7 @@ func (e *Engine) linkedTicket(ctx context.Context, t *registry.Task) (ready bool
 		return false, e.askIssueAgain(ctx, *t, keyCause(r, t.JiraKey, err), r)
 	case err != nil:
 		delete(e.jiraTries, t.ID)
-		e.toOperator(ctx, *t, keyCause(r, t.JiraKey, err).Error(), r.name+" refused the key")
+		e.toOperator(ctx, *t, keyCause(r, t.JiraKey, err).Error(), becauseTrackerRefused)
 		return false, nil
 	}
 	delete(e.jiraTries, t.ID)
@@ -544,7 +544,7 @@ func (e *Engine) askIssueAgain(ctx context.Context, t registry.Task, cause error
 		}
 	}
 	if last.ID == 0 { // linked with no question asked: nothing to ask again
-		e.toOperator(ctx, t, cause.Error(), r.name+" refused the key")
+		e.toOperator(ctx, t, cause.Error(), becauseTrackerRefused)
 		return nil
 	}
 	if last.State != registry.QuestionOpen || last.Revision != t.QuestionRev {

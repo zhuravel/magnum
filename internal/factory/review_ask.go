@@ -54,12 +54,12 @@ func stopQuestions(s reviewStop) []ReviewItem {
 // raiseStop raises the product questions stop s of task t wrote as the
 // review stage's questions (askQuestions: one revision, nothing asked
 // twice) and moves t to you (moveForStop).
-func (e *Engine) raiseStop(ctx context.Context, t registry.Task, s reviewStop, because string) error {
+func (e *Engine) raiseStop(ctx context.Context, t registry.Task, s reviewStop, b because) error {
 	open, err := e.askStopQuestions(ctx, t)
 	if err != nil {
 		return err
 	}
-	return e.moveForStop(ctx, t, s, open, because)
+	return e.moveForStop(ctx, t, s, open, b)
 }
 
 // askStopQuestions asks task t's questions files' questions it has not
@@ -82,7 +82,7 @@ func (e *Engine) askStopQuestions(ctx context.Context, t registry.Task) ([]regis
 // moveForStop moves task t to you for stop s, its open questions open: on
 // them when your answers are the stop's go-on (waitForAnswers: the NEEDS
 // YOU line names them, with an alert), else on the stop's line.
-func (e *Engine) moveForStop(ctx context.Context, t registry.Task, s reviewStop, open []registry.Question, because string) error {
+func (e *Engine) moveForStop(ctx context.Context, t registry.Task, s reviewStop, open []registry.Question, b because) error {
 	if s.ByAnswers && len(open) > 0 {
 		cur, err := e.reg.TaskByID(ctx, t.ID)
 		if err != nil {
@@ -90,7 +90,7 @@ func (e *Engine) moveForStop(ctx context.Context, t registry.Task, s reviewStop,
 		}
 		return e.waitForAnswers(ctx, cur, open)
 	}
-	e.toOperator(ctx, t, s.Why, because)
+	e.toOperator(ctx, t, s.Why, b)
 	return nil
 }
 
@@ -107,7 +107,7 @@ func (e *Engine) stopTold(ctx context.Context, t registry.Task, s reviewStop) (b
 	if s.ByAnswers && len(open) == 0 {
 		return true, nil
 	}
-	return false, e.moveForStop(ctx, t, s, open, "the local review stopped for you")
+	return false, e.moveForStop(ctx, t, s, open, becauseReviewStopped)
 }
 
 // stopQuestionsWhat is the wait of task t on open, its open questions on

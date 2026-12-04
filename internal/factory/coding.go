@@ -88,7 +88,7 @@ func (e *Engine) startCoding(ctx context.Context, t *registry.Task, c Copy) erro
 	fail := func(err error) error {
 		e.event(ctx, t.ID, "branch", registry.PhaseFail, t.Branch+" in "+c.Name+": "+textx.Clip(textx.FirstLine(err.Error()), 300))
 		if files, line, ok := refusal(err); ok { // a file of yours in the way: never written over, and yours to move
-			return needsYou{refusedWhat(c.Name, files, line) + retryHint(*t)}
+			return needsYou{refusedWhat(c.Name, files, line) + retryHint(*t), becauseFileInWay}
 		}
 		return err
 	}
@@ -583,7 +583,7 @@ func (e *Engine) provenHead(ctx context.Context, t *registry.Task, c Copy) (p *e
 		if ec.n++; ec.n >= envCrashTries {
 			delete(e.envCrashed, t.ID)
 			return operatorProblem(*t, precheckFile, fmt.Sprintf("precheck: %s, %d times at %s; fix: %s", crash.Error(), ec.n,
-				short(bh.Head), crash.fix())), "", false, nil
+				short(bh.Head), crash.fix()), becauseChecksFailing), "", false, nil
 		}
 		e.envCrashed[t.ID] = ec
 		e.envFails = append(e.envFails, taskFailure{task: *t, err: crash})
@@ -596,7 +596,7 @@ func (e *Engine) provenHead(ctx context.Context, t *registry.Task, c Copy) (p *e
 			e.dropCheck(t.ID)
 			e.checkRanToItsEnd(t.ID)
 			return operatorProblem(*t, "the checks", fmt.Sprintf("the factory's checks of %s did not run to their end "+
-				"%d times: %s", short(bh.Head), n, clipEnd(textx.FirstLine(scrub.Text(res.Err.Error())), 240))), "", false, nil
+				"%d times: %s", short(bh.Head), n, clipEnd(textx.FirstLine(scrub.Text(res.Err.Error())), 240)), becauseChecksFailing), "", false, nil
 		}
 		e.retryCheck(ctx, t, res.Err)
 		return nil, "", true, nil // a wait: a check that did not run to its end runs again after checkRetry
@@ -642,10 +642,10 @@ type envCrashes struct {
 }
 
 // operatorProblem is an end problem of task t's checks that needs you
-// (the configuration's or the machine's, never the writer's): why, then the
-// retry that lets the task go on once you fixed it (retryHint).
-func operatorProblem(t registry.Task, file, why string) *endProblem {
-	return &endProblem{file: file, why: why + retryHint(t), operator: true}
+// (the configuration's or the machine's, never the writer's), for b: why,
+// then the retry that lets the task go on once you fixed it (retryHint).
+func operatorProblem(t registry.Task, file, why string, b because) *endProblem {
+	return &endProblem{file: file, why: why + retryHint(t), operator: true, b: b}
 }
 
 // forYouProblem is the end problem of task t's checks res, whose failure
@@ -655,9 +655,9 @@ func operatorProblem(t registry.Task, file, why string) *endProblem {
 func forYouProblem(t registry.Task, file string, res checkResult) *endProblem {
 	if res.Proof.passedOrNone() && res.Precheck != nil && res.Precheck.fault != nil {
 		q := faultQuestion(*res.Precheck.fault)
-		return &endProblem{file: file, why: res.why(), operator: true, ask: &q}
+		return &endProblem{file: file, why: res.why(), operator: true, ask: &q, b: becauseCheckYours}
 	}
-	return operatorProblem(t, file, res.why())
+	return operatorProblem(t, file, res.why(), becauseCheckYours)
 }
 
 // keptFirst is provenHead's guard before it reads the tree: while task t
@@ -682,7 +682,7 @@ func (e *Engine) keptFirst(ctx context.Context, t *registry.Task) (p *endProblem
 				e.checkRanToItsEnd(t.ID)
 				e.clearPrecheckWait(ctx, t)
 				return operatorProblem(*t, "the checks", fmt.Sprintf("the factory's checks of %s did not run to their end "+
-					"%d times: %s", short(x.head), n, clipEnd(textx.FirstLine(scrub.Text(res.Err.Error())), 240))), false, nil
+					"%d times: %s", short(x.head), n, clipEnd(textx.FirstLine(scrub.Text(res.Err.Error())), 240)), becauseChecksFailing), false, nil
 			}
 		}
 		e.dropCheck(t.ID)
@@ -698,7 +698,7 @@ func (e *Engine) keptFirst(ctx context.Context, t *registry.Task) (p *endProblem
 		return nil, false, err
 	case why != "":
 		e.clearPrecheckWait(ctx, t)
-		return operatorProblem(*t, keptFile, why), false, nil
+		return operatorProblem(*t, keptFile, why, becauseKept), false, nil
 	}
 	return nil, false, nil
 }

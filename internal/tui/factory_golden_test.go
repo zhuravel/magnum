@@ -114,6 +114,7 @@ func TestFactoryHomeNeverOverflows(t *testing.T) {
 		"home": {fixtureHome(), factoryNow}, "nothing": {fixtureNothing(), factoryNothingNow},
 		"ten": {fixtureTen(), factoryNow}, "one": {fixtureOne(), factoryNow}, "empty": {fixtureEmpty(), factoryNow},
 		"digest": {fixtureDigest(), factoryDigestNow}, "repos": {fixtureTwoRepos(), factoryNow},
+		"why": {fixtureWhy(), factoryNow}, "ten-why": {withWhy(fixtureTen(), false), factoryNow},
 	}
 	for name, c := range frames {
 		for _, mode := range []IconMode{IconsUnicode, IconsNerd, IconsASCII} {
@@ -358,8 +359,8 @@ func TestFactoryAShortListScrollsToTheCursorAndCountsWhatIsBelow(t *testing.T) {
 	if !strings.Contains(lines[3], "WAITS ON") {
 		t.Errorf("the column names scrolled away: %q", lines[3])
 	}
-	if strings.Contains(lines[len(lines)-3], "more") {
-		t.Errorf("the cursor is on the last row, so nothing is below: %q", lines[len(lines)-3])
+	if strings.Contains(lines[ruleIndex(lines)], "more") {
+		t.Errorf("the cursor is on the last row, so nothing is below: %q", lines[ruleIndex(lines)])
 	}
 	f.Cursor = 0
 	top, _ := factoryFrameOf(f, 100, 10, true, IconsUnicode, factoryNow)
@@ -476,7 +477,7 @@ func TestHomeCollapsesTenTasks(t *testing.T) {
 				t.Errorf("%d: %s is drawn %v and named in a more line %v, want exactly one:\n%s", w, r.Key, drawn, named[r.Key], plain)
 			}
 		}
-		if rule := lines[len(lines)-3]; strings.Contains(rule, "more") {
+		if rule := lines[ruleIndex(lines)]; strings.Contains(rule, "more") {
 			t.Errorf("%d: collapsed groups leave nothing below the screen, but the rule reads %q", w, rule)
 		}
 		tall, tallRows := factoryFrameOf(fixtureTen(), w, 50, true, IconsUnicode, factoryNow)
@@ -577,7 +578,7 @@ func TestHomeNeverHidesARowBehindTheColumnNames(t *testing.T) {
 		}
 		return 0
 	}
-	for name, base := range map[string]factoryFrame{"home": fixtureHome(), "ten": fixtureTen()} {
+	for name, base := range map[string]factoryFrame{"home": fixtureHome(), "ten": fixtureTen(), "why": fixtureWhy(), "ten-why": withWhy(fixtureTen(), false)} {
 		for _, w := range []int{100, 140} {
 			for h := 8; h <= 16; h++ {
 				for cur := range base.Rows {
@@ -596,7 +597,7 @@ func TestHomeNeverHidesARowBehindTheColumnNames(t *testing.T) {
 							named += n
 						}
 					}
-					up, down := count(above, lines[3]), count(below, lines[len(lines)-3])
+					up, down := count(above, lines[3]), count(below, lines[ruleIndex(lines)])
 					if got := len(rowLines) + named + up + down; got != len(f.Rows) {
 						t.Errorf("%s %dx%d cursor %d: %d drawn + %d named + %d above + %d below = %d, want %d:\n%s",
 							name, w, h, cur, len(rowLines), named, up, down, got, len(f.Rows), ansi.Strip(frame))

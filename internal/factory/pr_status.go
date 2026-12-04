@@ -40,6 +40,7 @@ import (
 	"github.com/zhuravel/magnum/internal/prstatus"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // statusTask is a task whose PR's status file the tick writes: the task,
@@ -367,7 +368,9 @@ func fixLoopOf(st PRState, fix FixRecord) prstatus.FixLoop {
 // nowOf is who task t's PR waits on and the task's stage, in the file's
 // words: an ended task's end, waiting on nobody; a published one's PR
 // waits as its row on the screen says (publishedWait, by magnum's view st
-// at c, a closed PR waiting c.grace for a reopen).
+// at c, a closed PR waiting c.grace for a reopen). A PR magnum leaves alone
+// (a mute, a draft, one it does not review), whose row names no one, waits
+// on nobody, as the screen says (spec 5.6: the surfaces agree).
 func nowOf(t registry.Task, st PRState, c prClock) prstatus.Now {
 	switch t.State {
 	case registry.TaskDone:
@@ -377,7 +380,11 @@ func nowOf(t registry.Task, st PRState, c prClock) prstatus.Now {
 	case registry.TaskFailed:
 		return prstatus.Now{Who: prstatus.WhoNone, Stage: prstatus.StageFailed}
 	}
-	return prstatus.Now{Who: whoOf(publishedWait(t, st.Ref, st, c).on.Who), Stage: prstatus.StagePublished}
+	w := publishedWait(t, st.Ref, st, c)
+	if waits.Info(w.class).LeftAlone {
+		return prstatus.Now{Who: prstatus.WhoNone, Stage: prstatus.StagePublished}
+	}
+	return prstatus.Now{Who: whoOf(w.on.Who), Stage: prstatus.StagePublished}
 }
 
 // whoOf is who a published task's row waits on (publishedWait) in the

@@ -119,6 +119,8 @@ const (
 	factoryRepoShort = 6   // ... once the staging cells go short
 	factoryTop       = 3   // the title, the chips and a blank above the body
 	factoryBottom    = 3   // the rule, the help line and the hints below it
+	factoryWhy       = 3   // the why panel under the list, in place of the help line (whyShown)
+	factoryWhyList   = 6   // the fewest list lines the panel leaves: a shorter screen keeps the help line instead
 	factoryMoveFloor = 24  // YOUR MOVE's floor: "read the diff, then push" (a longer step, "b opens it: re-run CI on GitHub, or push", widens it)
 	factoryMoveShort = 15  // ... and on a narrow screen the room of the longest short form, "diff, then push" and "e report · b PR"
 	factoryMoveWide  = 28  // YOUR MOVE on a wide screen: the longest step and a little air
@@ -407,7 +409,7 @@ func cleanFactoryRow(r FactoryRow) FactoryRow {
 	r.Key, r.GitHub, r.Jira, r.Title, r.Repo = cleanText(r.Key), cleanText(r.GitHub), cleanText(r.Jira), cleanText(r.Title), cleanText(r.Repo)
 	r.Move, r.MoveShort, r.Frees = cleanText(r.Move), cleanText(r.MoveShort), cleanText(r.Frees)
 	r.Help, r.HelpShort, r.HelpLong = cleanText(r.Help), cleanText(r.HelpShort), cleanText(r.HelpLong)
-	r.BeganWhat = cleanText(r.BeganWhat)
+	r.BeganWhat, r.Class, r.Why = cleanText(r.BeganWhat), cleanText(r.Class), cleanAll(r.Why)
 	r.WaitsOn = slices.Clone(r.WaitsOn)
 	for i, w := range r.WaitsOn {
 		r.WaitsOn[i] = WaitsOn{Who: cleanText(w.Who), What: cleanText(w.What), OnYou: w.OnYou,
@@ -986,10 +988,11 @@ func stagingNamed(r FactoryRow, name string) (StagingCell, bool) {
 }
 
 // waitedCell is how long the row has waited (FactoryRow.Waited: from its
-// onset, else its since), right-aligned in its column.
+// onset, else its since), right-aligned in its column; nothing for a row in
+// LEFT ALONE, on which nothing waits (spec rule 3: no since).
 func (p *factoryPainter) waitedCell(r FactoryRow) cell {
 	since := r.Waited()
-	if since.IsZero() {
+	if since.IsZero() || r.Group == GroupYours {
 		return nil
 	}
 	d := max(p.now.Sub(since), 0)
@@ -1883,12 +1886,51 @@ func (p *factoryPainter) emptyLine() string {
 	return spaces((p.width-ansi.StringWidth(text))/2) + text
 }
 
+// homeBody is how many lines home's list has at height beside ask lines of
+// a question that wraps, and whether the why panel shows under it: some row
+// of the list carries why lines (why, FactoryRow.Why), a row is under the
+// cursor (selected), no filter is being typed (typing), and the list keeps
+// factoryWhyList lines beside the panel. The panel's lines past the help
+// line's one come off the list. The painter draws by it and the screen's
+// page keys step by it (factoryModel.homeList), so the two never differ.
+func homeBody(height, ask int, selected, typing, why bool) (list int, panel bool) {
+	list = height - factoryTop - factoryBottom - ask
+	if panel = why && selected && !typing && list-factoryWhy >= factoryWhyList; panel {
+		list -= factoryWhy - 1
+	}
+	return max(list, 1), panel
+}
+
+// hasWhy reports whether row r carries why lines.
+func hasWhy(r FactoryRow) bool { return len(r.Why) > 0 }
+
+// whyPanel is the why panel's factoryWhy lines for the row under the
+// cursor (spec 6.1): whom it waits on since when with its cause, why magnum
+// did not do it or what the one who acts does now, and what follows the
+// move, the first plain and the others dim. A row without why lines says
+// its help line in their place.
+func (p *factoryPainter) whyPanel() []string {
+	r := p.rows[p.cursor]
+	why := r.Why
+	if len(why) == 0 {
+		why = []string{r.helpText(p.helpForm())}
+	}
+	out := make([]string, factoryWhy)
+	for i, l := range why[:min(len(why), factoryWhy)] {
+		if l = truncate(" "+l, p.width); i > 0 {
+			l = p.st.Dim.Render(l)
+		}
+		out[i] = l
+	}
+	return out
+}
+
 func (p *factoryPainter) render(height int) (string, map[int64]int) {
 	empty := len(p.rows) == 0 && !p.digestDone()
 	narrowedEmpty := empty && p.f.all != nil && len(p.counted) > 0 // the chips still count what it hides
-	bodyH := 0
+	bodyH, why := 0, false
 	if height > 0 {
-		bodyH = max(height-factoryTop-factoryBottom-len(p.f.ask), 1)
+		bodyH, why = homeBody(height, len(p.f.ask), p.cursor >= 0, p.f.input != nil, slices.ContainsFunc(p.rows, hasWhy))
 	}
 	bands := p.bands()
 	if height > 0 {
@@ -1974,8 +2016,15 @@ func (p *factoryPainter) render(height int) (string, map[int64]int) {
 	if p.f.input != nil { // the filter as it is typed
 		help = truncate(" "+p.st.Accent.Render("/ ")+typedLineCell(*p.f.input, max(p.width-3, 1), p.st.Accent).render(nil), p.width)
 	}
+	if why {
+		lines = append(lines, p.whyPanel()...)
+	}
 	lines = append(lines, p.f.ask...)
-	lines = append(lines, p.base.footerRule(p.width, msg, below), help, p.hintsLine())
+	lines = append(lines, p.base.footerRule(p.width, msg, below))
+	if !why { // the panel says more than the help line
+		lines = append(lines, help)
+	}
+	lines = append(lines, p.hintsLine())
 	if height > 0 && len(lines) > height {
 		lines = lines[:height]
 	}

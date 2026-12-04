@@ -59,6 +59,7 @@ func (r *reviewRig) toCap(task registry.Task, n int) {
 	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou {
 		r.t.Fatalf("task %s waits %q after %d rounds, want it at the cap", got.State, got.WaitsWhat, len(r.rv.calls()))
 	}
+	r.movedBy(task.ID, becauseReviewCap)
 }
 
 // The cap round's blocking findings are written to review-<n>.json, as a

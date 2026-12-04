@@ -108,10 +108,12 @@ type AcceptanceCheck struct {
 // with why. merge names the base a turn back from the ready card did not
 // merge (a change problem with one fix turn, then you). command is the
 // command of a change problem's failure, as the checks ran it, which its
-// fix turn asks the writer to run until it passes ("" for none).
+// fix turn asks the writer to run until it passes ("" for none). b is why
+// an operator problem needs you (its because).
 type endProblem struct {
 	file, why        string
 	change, operator bool
+	b                because
 	merge            string
 	command          string
 	// ask is the question a problem of yours asks in place of its wait (a

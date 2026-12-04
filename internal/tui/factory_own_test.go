@@ -74,11 +74,11 @@ func fixtureYours() factoryFrame {
 			{
 				ID: -76, Key: "#4606", GitHub: "#4606", Title: "Old sync job cleanup",
 				Group: GroupYours, Mark: MarkWaits,
-				WaitsOn: []WaitsOn{{Who: WaitsOnYou, What: "#4606 is yours to follow: it was open before magnum first synced the repository",
-					Short: "#4606 is yours to follow", OnYou: true}},
+				WaitsOn: []WaitsOn{{What: "#4606 is from before magnum: it was open before magnum first synced the repository",
+					Short: "#4606 is from before magnum"}},
 				Since: factoryAgo(now, 26*time.Hour),
-				Help:  "you: #4606 is yours to follow: it was open before magnum first synced the repository",
-				PR:    &FactoryPR{Ref: "example/talkable#4606", Off: "#4606 is yours to follow: it was open before magnum first synced the repository"},
+				Help:  "#4606 is from before magnum: it was open before magnum first synced the repository",
+				PR:    &FactoryPR{Ref: "example/talkable#4606", Off: "#4606 is from before magnum: it was open before magnum first synced the repository"},
 			},
 			{
 				ID: 6, Key: "PR-12302", GitHub: "#4519", Title: "Remove old sync job",
@@ -281,11 +281,17 @@ func TestThePRRowsKeysOnHome(t *testing.T) {
 	}
 }
 
-// The help glosses LEFT ALONE, and says where your other PRs are.
+// The help glosses LEFT ALONE (what puts a PR there, and that nothing waits
+// on you), WAITED (from the event that began the wait) and the why panel,
+// each whole on a 140-column screen.
 func TestTheHelpGlossesYourPRs(t *testing.T) {
 	h := testFactory(t, 140, 50)
-	mustContain(t, ansi.Strip(strings.Join(h.m.helpContent(140), "\n")),
-		"LEFT ALONE  your PRs magnum's look leaves alone (a baseline, fix off): they ask nothing; the others sit with the tasks")
+	help := ansi.Strip(strings.Join(h.m.helpContent(140), "\n"))
+	mustContain(t, help,
+		"LEFT ALONE  muted, a draft, a fork's head, open before magnum watched, not watched, not reviewed: no one named, no WAITED",
+		"WAITED  how long it waited, since what began it (a review, CI's pass, an approval, a push after the approval), else its last change",
+		"waits on you since 12:09  the why panel of the row under the cursor: who, since when, why (a short screen keeps the help line)",
+		"not automatic:, now:  in the panel: why magnum did not do it, or what the one who acts does now; after: what follows the move")
 }
 
 // withFixOff adds to the screen's data your PR #4607, switched out of
@@ -294,7 +300,7 @@ func withFixOff(h *factoryHarness) {
 	h.src.change(func(d *FactoryData) {
 		off := "fix is off for #4607 (F turns it on)"
 		d.Rows = append(d.Rows, FactoryRow{ID: -77, Key: "#4607", GitHub: "#4607", Title: "Widget copy", Group: GroupYours,
-			Mark: MarkWaits, WaitsOn: []WaitsOn{{Who: WaitsOnYou, What: off, OnYou: true}}, Since: factoryAgo(factoryNow, 30*time.Hour),
+			Mark: MarkWaits, WaitsOn: []WaitsOn{{What: off}}, Since: factoryAgo(factoryNow, 30*time.Hour),
 			PR: &FactoryPR{Ref: "example/talkable#4607", FixOff: true, Off: off}})
 	})
 	h.press("ctrl+r")
@@ -349,7 +355,7 @@ func TestShiftFOnABaselinePRRowSaysWhyAndRunsNothing(t *testing.T) {
 	h.selectRow("#4606")
 	h.press("F")
 	v := h.view()
-	mustContain(t, v, "#4606 is yours to follow: it was open before magnum first synced the repository")
+	mustContain(t, v, "#4606 is from before magnum: it was open before magnum first synced the repository")
 	mustNotContain(t, v, "y/N")
 	if h.act.calls() != 0 {
 		t.Error("F on a baseline PR ran something")

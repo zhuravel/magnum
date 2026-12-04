@@ -177,6 +177,6 @@ func (e *Engine) decideOldWalk(ctx context.Context, t registry.Task, run qaRun) 
 	if n := qaRowAt(dir, run.Head, qaBlockedOnly); qaBlockedOnly(res) && n >= qaInARow && qaSameStops(dir, run, res) {
 		return res.Outcome, e.passBlocked(ctx, t, run, res, n)
 	}
-	e.toOperator(ctx, t, qaYouWhat(t, dir, res), "QA could not judge the change")
+	e.toOperator(ctx, t, qaYouWhat(t, dir, res), becauseQAUnjudged)
 	return res.Outcome, nil
 }

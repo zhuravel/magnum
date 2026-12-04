@@ -300,7 +300,7 @@ func (e *Engine) finishBetween(ctx context.Context, t registry.Task, cycles []re
 			return true, false, err
 		}
 		e.event(ctx, t.ID, "review", registry.PhaseFail, end.Why)
-		e.toOperator(ctx, t, end.Why, "you ended the local review")
+		e.toOperator(ctx, t, end.Why, becauseYouEnded)
 		return true, false, nil
 	}
 	sum := ReviewSummary{Exit: exitByYou, Rounds: len(loop), Head: t.HeadSHA, Doubts: rr.doubts, Missing: loopMissing(dir, loop), TaskRounds: last.N}

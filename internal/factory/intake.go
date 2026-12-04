@@ -586,7 +586,7 @@ func (e *Engine) didNotAnswer(ctx context.Context, t registry.Task, w *jiraTry, 
 	*r.left = 0 // the other tasks that wait for this tracker would wait for one that does not answer too
 	if !now.Before(giveUp) {
 		delete(e.jiraTries, t.ID)
-		e.toOperator(ctx, t, r.name+" did not answer for "+shortAge(jiraGiveUp), r.name+" did not answer")
+		e.toOperator(ctx, t, r.name+" did not answer for "+shortAge(jiraGiveUp), becauseTrackerSilent)
 		return
 	}
 	w.next = now.Add(jiraBackoff(w.tries))
@@ -610,7 +610,7 @@ func (e *Engine) retryJira(ctx context.Context, t registry.Task) error {
 	r, ok := e.readerFor(t)
 	if !ok { // its key's tracker is none the factory reads now (the config changed)
 		delete(e.jiraTries, t.ID)
-		e.toOperator(ctx, t, "the factory reads no "+t.JiraKey+" issue now: its tracker is neither Jira's nor Linear's", "its tracker is read no more")
+		e.toOperator(ctx, t, "the factory reads no "+t.JiraKey+" issue now: its tracker is neither Jira's nor Linear's", becauseTrackerGone)
 		return nil
 	}
 	w, due := e.tryOf(t, t.Created, r)
@@ -623,7 +623,7 @@ func (e *Engine) retryJira(ctx context.Context, t registry.Task) error {
 			e.event(ctx, t.ID, "intake", registry.PhaseInfo, "[jira] is off; "+goesOnNote)
 			return e.goOnFromWords(ctx, t, nil, "[jira] is off")
 		}
-		e.toOperator(ctx, t, r.off+", so the factory cannot read "+t.JiraKey, r.name+" is off")
+		e.toOperator(ctx, t, r.off+", so the factory cannot read "+t.JiraKey, becauseTrackerOff)
 		return nil
 	}
 	if t.JiraKey == "" {
@@ -638,7 +638,7 @@ func (e *Engine) retryJira(ctx context.Context, t registry.Task) error {
 		return nil
 	case err != nil:
 		delete(e.jiraTries, t.ID)
-		e.toOperator(ctx, t, keyCause(r, t.JiraKey, err).Error(), r.name+" refused the key")
+		e.toOperator(ctx, t, keyCause(r, t.JiraKey, err).Error(), becauseTrackerRefused)
 		return nil
 	}
 	delete(e.jiraTries, t.ID)
@@ -654,7 +654,7 @@ func (e *Engine) retryJira(ctx context.Context, t registry.Task) error {
 func (e *Engine) startTicket(ctx context.Context, t registry.Task, tk jira.Ticket, picked bool, r keyReader) error {
 	login, err := e.operatorLogin(t.Repo)
 	if err != nil {
-		e.toOperator(ctx, t, err.Error(), "no login for the branch")
+		e.toOperator(ctx, t, err.Error(), becauseNoLogin)
 		return nil
 	}
 	kind, why := t.Kind, "kept from the start"
@@ -852,11 +852,7 @@ func (e *Engine) writeData(ctx context.Context, t registry.Task, kind, name stri
 		e.event(ctx, t.ID, "intake", registry.PhaseFail, err.Error())
 		what := "the factory could not write " + name
 		if terr := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskQueued, registry.TaskActive, registry.TaskWaiting},
-			registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
-				u.Set("waits_who", waitsYou)
-				u.Set("waits_what", what)
-				u.Because("a data file failed")
-			}); terr != nil {
+			registry.TaskNeedsYou, func(u *registry.TaskUpdate) { toYou(u, what, becauseDataFile) }); terr != nil {
 			e.log.Warn("move a task whose data file failed to NEEDS YOU", "task", t.ID, "err", terr)
 		} else {
 			e.alert(ctx, t.ID, TaskKey(t)+": you: "+what)
