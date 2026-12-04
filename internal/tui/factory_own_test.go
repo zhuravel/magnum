@@ -74,11 +74,11 @@ func fixtureYours() factoryFrame {
 			{
 				ID: -76, Key: "#4606", GitHub: "#4606", Title: "Old sync job cleanup",
 				Group: GroupYours, Mark: MarkWaits,
-				WaitsOn: []WaitsOn{{What: "#4606 is yours to follow: it was open before magnum first synced the repository",
-					Short: "#4606 is yours to follow"}},
+				WaitsOn: []WaitsOn{{What: "#4606 is from before magnum: it was open before magnum first synced the repository",
+					Short: "#4606 is from before magnum"}},
 				Since: factoryAgo(now, 26*time.Hour),
-				Help:  "#4606 is yours to follow: it was open before magnum first synced the repository",
-				PR:    &FactoryPR{Ref: "example/talkable#4606", Off: "#4606 is yours to follow: it was open before magnum first synced the repository"},
+				Help:  "#4606 is from before magnum: it was open before magnum first synced the repository",
+				PR:    &FactoryPR{Ref: "example/talkable#4606", Off: "#4606 is from before magnum: it was open before magnum first synced the repository"},
 			},
 			{
 				ID: 6, Key: "PR-12302", GitHub: "#4519", Title: "Remove old sync job",
@@ -288,8 +288,8 @@ func TestTheHelpGlossesYourPRs(t *testing.T) {
 	h := testFactory(t, 140, 50)
 	help := ansi.Strip(strings.Join(h.m.helpContent(140), "\n"))
 	mustContain(t, help,
-		"LEFT ALONE  muted, a draft, a fork's head, open before magnum watched, or not watched: nothing waits on you (no you:, no WAITED)",
-		"WAITED  how long it has waited, from the event that began the wait (an approval, CI's pass, a deploy's end), else its last change",
+		"LEFT ALONE  muted, a draft, a fork's head, open before magnum watched, not watched, not reviewed: no one named, no WAITED",
+		"WAITED  how long it waited, since what began it (a review, CI's pass, an approval, a push after the approval), else its last change",
 		"waits on you since 12:09  the why panel of the row under the cursor: who, since when, why (a short screen keeps the help line)",
 		"not automatic:, now:  in the panel: why magnum did not do it, or what the one who acts does now; after: what follows the move")
 }
@@ -355,7 +355,7 @@ func TestShiftFOnABaselinePRRowSaysWhyAndRunsNothing(t *testing.T) {
 	h.selectRow("#4606")
 	h.press("F")
 	v := h.view()
-	mustContain(t, v, "#4606 is yours to follow: it was open before magnum first synced the repository")
+	mustContain(t, v, "#4606 is from before magnum: it was open before magnum first synced the repository")
 	mustNotContain(t, v, "y/N")
 	if h.act.calls() != 0 {
 		t.Error("F on a baseline PR ran something")

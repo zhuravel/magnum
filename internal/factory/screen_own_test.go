@@ -400,7 +400,7 @@ func TestAnOwnPRWithoutAVerdictSaysWhatMagnumDid(t *testing.T) {
 		t.Errorf("an own PR magnum reviewed at its head: %+v (%+v)", row, row.PR)
 	}
 	for key, want := range map[string]string{"#4712": "magnum's watch rules skip #4712",
-		"#4713": "#4713 was open before magnum first synced the repository"} {
+		"#4713": "#4713 is from before magnum: it was open before magnum first synced the repository"} {
 		row := rowOf(t, d, key)
 		if row.Group != tui.GroupYours || row.PR.Off != want || row.WaitsOn[0].What != want || row.Move != "" {
 			t.Errorf("%s: %+v (%+v), want it dim in LEFT ALONE: %q", key, row, row.PR, want)

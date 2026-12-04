@@ -1337,13 +1337,13 @@ func offWait(off string, n int) string {
 	case engine.OpenOffDraft:
 		return fmt.Sprintf("#%d is a draft: magnum looks at it once it is ready", n)
 	case engine.OpenOffFork:
-		return fmt.Sprintf("#%d's head lives in a fork, where magnum fixes nothing", n)
+		return fmt.Sprintf("#%d's head is in a fork: magnum fixes nothing there", n)
 	case engine.OpenOffIncludeOwn:
 		return fmt.Sprintf("#%d is left out: its watch skips your own PRs (include_own)", n)
 	case engine.OpenOffMuted:
 		return fmt.Sprintf("#%d is muted", n)
 	case engine.OpenOffBaseline:
-		return fmt.Sprintf("#%d was open before magnum first synced the repository", n)
+		return fmt.Sprintf("#%d is from before magnum: it was open before magnum first synced the repository", n)
 	}
 	return fmt.Sprintf("magnum's watch rules skip #%d", n)
 }

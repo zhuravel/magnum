@@ -18,11 +18,12 @@ import (
 // TestFactoryDeskWhyMock writes the desk's Part C frames for the operator
 // to look at, into the directory MAGNUM_DESK_MOCK names (skipped without
 // it), from the data the factory's TestDeskWhyMockData wrote there
-// (data.json), drawn by the real screen: home at 100, 140 and 200 columns, the
-// why panel on a merge past GitHub's block, on a staging deploy before a
-// merge, on a task's questions and on a row left alone, home on a short
-// screen (no panel), the help's words, and every class's why lines
-// (classes.txt).
+// (data.json), drawn by the real screen: home at 100, 140 and 200 columns,
+// the why panel on a merge past GitHub's block, on a staging deploy before a
+// merge, on a task's questions, on a stage that failed, on an agent's
+// dialog, on a branch that moved, on a cause this build does not declare
+// and on a row left alone, home on a short screen (no panel), the help's
+// words, and every class's why lines (classes.txt).
 func TestFactoryDeskWhyMock(t *testing.T) {
 	dir := os.Getenv("MAGNUM_DESK_MOCK")
 	if dir == "" {
@@ -48,7 +49,8 @@ func TestFactoryDeskWhyMock(t *testing.T) {
 	for _, w := range []int{100, 140, 200} {
 		h := mockFactory(t, in.Data, in.Now, w, tall)
 		write(fmt.Sprintf("home-%d.txt", w), h.view())
-		for name, key := range map[string]string{"merge-past": "PR-12324", "staging": "PR-12350", "question": "PR-12345", "left-alone": "#4601"} {
+		for name, key := range map[string]string{"merge-past": "PR-12324", "staging": "PR-12350", "question": "PR-12345", "left-alone": "#4601",
+			"stage-failed": "PR-12346", "agent-dialog": "PR-12360", "branch-moved": "PR-12361", "generic": "PR-12347"} {
 			h.selectMock(key, len(in.Data.Rows))
 			write(fmt.Sprintf("why-%s-%d.txt", name, w), h.view())
 		}
@@ -87,14 +89,13 @@ func (h *factoryHarness) selectMock(key string, n int) {
 }
 
 // classesListing is every class of waits' table with its actor and its why
-// lines for a wait that began an hour before now, on its actor, for the
-// cause "<cause>" and the move "<your move>".
+// lines for a wait that began an hour before now, on its actor (in the
+// actor's words), for the cause "<cause>" and the move "<your move>".
 func classesListing(now time.Time) string {
 	var b strings.Builder
 	for _, c := range waits.Classes() {
 		info := waits.Info(c)
-		who := string(info.Actor)
-		f := waits.WhyFacts{Who: who, Cause: "<cause>", Since: now.Add(-time.Hour), Move: "<your move>"}
+		f := waits.WhyFacts{Cause: "<cause>", Since: now.Add(-time.Hour), Move: "<your move>"}
 		fmt.Fprintf(&b, "%s (%s)\n", c, info.Actor)
 		for _, l := range waits.WhyLines(c, f, now) {
 			fmt.Fprintf(&b, "  %s\n", l)

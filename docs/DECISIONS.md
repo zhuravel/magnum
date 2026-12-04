@@ -39277,6 +39277,49 @@ skill versions); people add theirs to the sections before it, at the end of the 
     ignores the panel, the span's reason dropped, the status file blind to LEFT ALONE, a merge past classed as
     a plain merge, a panel that ignores the cursor, and the help line kept beside the panel.
   - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk C, fix round 1: every why line is true, the reasons of a move to you are typed, and LEFT
+  ALONE names no one anywhere. The review of Part C found the panel's words false too often: about forty
+  stops shared "an agent needs you", whose lines claimed a dialog for a stage that kept failing; text
+  matchers read the class from the span's words; LEFT ALONE's panel said "nothing waits on you"; and the
+  panel dropped the help line's specific words. A false "not automatic" line is worse than none.
+  - Typed reasons. Every reason the factory gives for a move to you is declared once in
+    internal/factory/because.go as a because: its class and its words. toOperator, the local review's stops,
+    QA's fix loop's, an agents stage's needsYou, an operator's end problem and toYou take one. The span still
+    keeps the words, which only the screen reads, so there is no migration. The screen reads the class back
+    by an exact lookup, and words that this build does not declare (an older build's) read as the generic
+    class. The text matchers are gone, with their dead second_judge branch. A go/ast test fails a move that
+    passes anything but a declared because, a because built outside because.go, a wait on you set outside
+    toYou, and a transition to you that gives words of its own. A table test holds each because to its class.
+  - The class of a task on you is the one of the newest span of its run on you whose words a because
+    declares (onYouClass). A later span with other words, such as a stay that marks Codex never or a wait a
+    hold set, no longer turns the row generic.
+  - True classes. "an agent needs you" splits into agent_dialog, agent_stuck, agent_file, checks_failed,
+    copy_state, setup_missing, branch_moved, step_missing, base_merge, stack_order, qa_defects and
+    review_failed, plus task_needs_you, the generic class, whose lines claim only that the factory stopped
+    and knows no safe next step by itself. PRs gain reply_waits, review_late, behind_base, merge_unread (on
+    magnum: it reads the merge state again at its next poll), merge_draft and factory_fixing (the factory's
+    own fix loop, on the factory). A blocked merge takes the class of its cause by the judge's Why.
+    ReasonLoopsUsedCI is loops_used. The review's table of true words replaces the vague and the false lines.
+  - Line 1 of the panel says the help line's words (a failed stage's error and its fix, a task's first
+    question, a PR's long wait), after "waits on <who> since <when>:". This departs from Task 11, whose
+    first line said the recorded cause ("a stage that keeps failing"), because the panel takes the help
+    line's place and must lose nothing of it. A merge keeps its merge clause, whose magnum side the onset
+    and the class say. A wait on a column word (agent, copy, usage, memory) names its actor in words ("waits
+    on the factory"), and the column word stays in the cause.
+  - LEFT ALONE. Its panel says "left alone: <why>", and no line says "you:" or "waits on you". Its words
+    call no one to act: "#4601 is muted", "#4602 is a draft: magnum looks at it once it is ready", "#4606 is
+    from before magnum: it was open before magnum first synced the repository". The PR status file says
+    such a PR waits on nobody (prstatus.WhoNone), as the screen does, instead of on its author. The help's
+    gloss lists "not reviewed" and says the row names no one and shows no WAITED.
+  - The page step and the panel's fit come from one function (homeBody), which the painter draws by and
+    the screen's page keys step by, beside a question's lines too. Before, the two disagreed by the
+    question's lines and when no row was under the cursor.
+  - Mutants, each run alone, all killed: a because's class changed, a call site that passes another
+    declared because, a need reason of the wrong class (ReasonThread as findings), the page step without
+    the panel, a frame cache that hashes the frame with the cursor at 0, the page step blind to a
+    question's lines, the task why's first line from the recorded words, and the class read from the newest
+    span on you whatever its words. The panel at 100 columns stays as it was, for the operator's ruling.
+  - No migration, no new configuration key, no new key binding, no new dependency.
 
 ## Learned rules
 

@@ -104,6 +104,28 @@ func TestEveryBecauseHasItsClass(t *testing.T) {
 	}
 }
 
+// classOnYou is the class the screen reads for task id on you: the class
+// of the because that moved it there (onYouClass of its spans). The tests
+// of each family of moves to you check it, so a move that passes another
+// declared because fails there.
+func (h *harness) classOnYou(id int64) waits.Class {
+	h.t.Helper()
+	spans, err := h.reg.Spans(h.ctx, id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return onYouClass(spans)
+}
+
+// movedBy fails the test unless task id is on you with the class of
+// because b.
+func (h *harness) movedBy(id int64, b because) {
+	h.t.Helper()
+	if got := h.classOnYou(id); got != b.class {
+		h.t.Errorf("task %d is on you as %s, want %s (%q)", id, got, b.class, b.words)
+	}
+}
+
 // A task on you keeps the class of the because that moved it there: a
 // later span of the same run on you with words no because declares (a
 // stay that marks Codex never, a wait set by a hold) leaves it, and a run

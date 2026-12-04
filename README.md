@@ -7357,7 +7357,7 @@ with "· 1 optional call: <link>" after it for each optional call magnum's fixer
 or `reviewers: nothing open at a1b2c3d · asked rev-ann 17h ago` (the reviewers asked and not yet answered, with how
 long ago; with nobody asked it needs you, `you: nothing open at a1b2c3d · no reviewer asked`, your move `ask a
 reviewer`), and, in LEFT ALONE as your PR in that state, why when magnum leaves the PR alone or does not review it
-(`#4530 is a draft: mark it ready`, `#4530 is muted: U unmutes it`). Fix off is not that: magnum
+(`#4530 is a draft: magnum looks at it once it is ready`, `#4530 is muted`). Fix off is not that: magnum
 still reviews the PR, so its row says what magnum's row says (below) and its long form and help line add `· fix is
 off for #4530 (F turns it on)`. A verdict that no longer
 tells the PR's state (magnum's last tick four poll intervals ago, another head, a PR row that changed since), or
@@ -7432,11 +7432,22 @@ under the cursor. The first says whom it waits on, since when (the onset, with t
 cause: `waits on you since 08:35 (CI passed at a1b2c3d): GitHub marks it blocked by a repository rule, and you can
 merge past it`. The second says `not automatic: magnum never merges` for a class on you, or `now: ` and what the one
 who acts does now for a class on others. The third says what follows the move: `after merge #4534 on GitHub: GitHub
-merges the PR, and nothing more waits on it`. A task the factory moved to you names the cause it recorded when it
-did (`a stage that keeps failing`, `the ready card`, `questions wait for your answers`). A row left alone says
-`left alone, nothing waits on you:` and why. The panel takes the help line's place while the list keeps 6 lines
-beside it and a question's lines, which is 15 lines or more without a question. A shorter screen, and a filter
-being typed, keep the help line. The page keys step by the list beside the panel.
+merges the PR, and nothing more waits on it`. The first line says the help line's words, whose place the panel
+takes: a failed stage's error and its fix, a task's first question, a PR's long wait. A wait on the factory's own
+work names the factory, not a column word (`waits on the factory since 13:00: copy: starts after PR-12388`). A
+task the factory moved to you takes the class of the reason it passed then, one of the reasons the factory
+declares (`internal/factory/because.go`): an agent's dialog, a stuck agent, an agent's file not valid after its
+nudge, a stage or the publish that kept failing, the checks that kept failing to run, GitHub that did not answer,
+changes left in the copy, a copy not as the stage needs it, a configuration or machine that lacks what the step
+needs, a branch that moved after your push, a step before the stage that did not pass, the base the writer could
+not merge, a stack's order, the issue's tracker, QA, the local review's failures and stops, and more. A reason
+this build does not declare, an older build's, reads as the generic class, which says only that the factory
+stopped and knows no safe next step by itself. A blocked merge takes the class of its cause: a branch behind its
+base, a merge state magnum reads again at its next poll, a draft, else the block GitHub names. A row left alone
+says `left alone: ` and why (`left alone: #4601 is muted`), and no line of it says `you:` or `waits on you`. The
+panel takes the help line's place while the list keeps 6 lines beside it and a question's lines, which is 15
+lines or more without a question. A shorter screen, and a filter being typed, keep the help line. The page keys
+step by the list the screen draws, beside the panel and a question's lines.
 
 A published task is never DONE TODAY on the day of its PR any more: its PR is open. Each tick follows the PRs, whether or not it
 advances: a merged PR makes its task done (DONE TODAY, `merged 14:02` at the PR's merge time, so a PR merged
@@ -7589,12 +7600,13 @@ opens its report, which the factory's fixer writes under Magnum's reviews direct
 says so on the row's long form, its help line and the card's FIX LOOP line, never with Magnum's rows of the PR. A PR magnum's look leaves alone (a baseline, a mute, a watch whose `include_own` is false; without a
 fresh verdict, a baseline or one magnum does not review, whatever the watch's autofix) waits in LEFT ALONE, as a
 published task's PR in that state does, between WAITS ON OTHERS and DONE TODAY, oldest first, dim, with why
-(`#4606 is yours to follow: it was open before magnum first synced the repository`, `#4607 is muted: U on the
-board unmutes it`), after the others, so a short screen folds it first: it asks nothing, so a baseline open for
+(`#4606 is from before magnum: it was open before magnum first synced the repository`, `#4607 is muted`), after
+the others, so a short screen folds it first: it asks nothing, so a baseline open for
 weeks never sits in NEEDS YOU. Fix off is not left alone: magnum still reviews the PR, and its row waits as
 magnum's outcome says, with `· fix is off for #4607 (F turns it on)` on its long form and help line. A row in LEFT
-ALONE names no one: its WAITS ON, its help line and its card say why magnum leaves it alone without `you:`
-(`#4606 is yours to follow: …`), and it shows no WAITED, since nothing waits on you there. The chip counts both kinds that need you (`1 task
+ALONE names no one: its WAITS ON, its help line, its card and its why panel say why magnum leaves it alone
+without `you:` (`#4606 is from before magnum: …`), and it shows no WAITED, since nothing waits on you there; its
+PR's status comment says it waits on nobody. The chip counts both kinds that need you (`1 task
 and 2 PRs need you`, or `2 PRs need you`), the rows that wait on others with those an agent or magnum's fixer
 works on now, the moving mark (`5 wait on others, 2 at work`), and your PRs magnum leaves alone apart (`4 left
 alone`), never as at work; a narrow chip gives up `today`, then its `at work`, before it is cut. The window title

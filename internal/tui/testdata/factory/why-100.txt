@@ -17,8 +17,8 @@
 
 
 
- waits on you since 12:09: reply to alice
- not automatic: magnum answers no reviewer's thread for you
+ waits on you since 12:09: alice on #4512: "Do we need the deploy list for archived campaigns too?"…
+ not automatic: the fixer handed this thread to you, or answered it twice and answers it no more
  after post the drafted reply: magnum reads the threads again
 ── ✓ 14:02 you said MFA done → bart deploy resumed ─────────────────────────────────────────────────
  enter read and reply · a oldest ask · o pane fixing bart · n new task · ? more

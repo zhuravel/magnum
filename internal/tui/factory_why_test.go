@@ -19,22 +19,33 @@ import (
 // of the help line, whose words it says more of.
 
 // whyOf are the why lines of fixture row r in class c, as the factory
-// builds them (waits.WhyLines at factoryNow).
+// builds them (waits.WhyLines at factoryNow): the first says the help
+// line's words, after the "who: " of a blocker it names (you, magnum, a
+// person); a blocker in a column word (agent, memory) gives way to the
+// class's actor.
 func whyOf(r FactoryRow, c waits.Class, cause string) []string {
 	var who, what string
 	if len(r.WaitsOn) > 0 {
 		who, what = r.WaitsOn[0].Who, r.WaitsOn[0].What
 	}
-	return waits.WhyLines(c, waits.WhyFacts{Who: who, Cause: cmp.Or(cause, what), Since: r.Waited(), Began: r.BeganWhat, Move: r.Move}, factoryNow)
+	help := r.Help
+	switch a := waits.Info(c).Actor; {
+	case who == WaitsOnYou || who == "magnum" || a == waits.ActorReviewers || a == waits.ActorAuthor:
+		help = strings.TrimPrefix(help, who+": ")
+	default:
+		who = ""
+	}
+	return waits.WhyLines(c, waits.WhyFacts{Who: who, Cause: cmp.Or(cause, help, what), Since: r.Waited(), Began: r.BeganWhat, Move: r.Move},
+		factoryNow)
 }
 
 // whyClasses are the classes of fixtureHome's rows, by id, and the causes
-// the factory would say first ("" for the row's blocker).
+// the factory would say first ("" for the row's help line).
 var whyClasses = map[int64]struct {
 	class waits.Class
 	cause string
 }{
-	1: {waits.ClassThreads, ""}, 2: {waits.ClassQuestions, "questions wait for your answers"}, 3: {waits.ClassReadyCard, "the ready card"},
+	1: {waits.ClassThreads, ""}, 2: {waits.ClassQuestions, ""}, 3: {waits.ClassReadyCard, ""},
 	4: {waits.ClassTaskWorks, ""}, 5: {waits.ClassAsked, ""}, 6: {waits.ClassFactoryHeld, ""}, 7: {waits.ClassDone, ""},
 }
 
@@ -91,11 +102,11 @@ func TestThePanelExplainsTheRowUnderTheCursor(t *testing.T) {
 		if at := rowLines[f.Rows[0].ID]; at >= rule-3 {
 			t.Errorf("%d: the cursor's row is drawn at line %d, inside or under the panel", w, at)
 		}
-		if strings.Contains(ansi.Strip(frame), "Do we need the deploy list") {
-			t.Errorf("%d: the help line is drawn beside the panel:\n%s", w, ansi.Strip(frame))
+		if strings.Count(ansi.Strip(frame), "Do we need the deploy list") != 1 { // the panel says it, the help line not again
+			t.Errorf("%d: the help line's words are not said once, in the panel:\n%s", w, ansi.Strip(frame))
 		}
 	}
-	if !strings.HasPrefix(f.Rows[0].Why[0], "waits on you since 12:09: reply to alice") ||
+	if !strings.HasPrefix(f.Rows[0].Why[0], `waits on you since 12:09: alice on #4512: "Do we need the deploy list`) ||
 		f.Rows[0].Why[1] != "not automatic: "+waits.Info(waits.ClassThreads).NotAuto {
 		t.Errorf("the fixture's why lines are not the class table's: %q", f.Rows[0].Why)
 	}
@@ -113,7 +124,7 @@ func TestThePanelFollowsTheCursor(t *testing.T) {
 			if r.Group == GroupDone {
 				continue // the digest's done row: its own words
 			}
-			if got := strings.Contains(plain, r.Why[0]); got != (i == cur) {
+			if got := strings.Contains(plain, truncate(" "+r.Why[0], 140)); got != (i == cur) {
 				t.Errorf("cursor on %s: %s's why drawn %v:\n%s", f.Rows[cur].Key, r.Key, got, plain)
 			}
 		}
@@ -308,7 +319,7 @@ func TestACursorMoveRedrawsThePanel(t *testing.T) {
 		twin := rows[0]
 		twin.ID, twin.Key, twin.GitHub = 9, "#4513", "#4513"
 		twin.Why = slices.Clone(twin.Why)
-		twin.Why[0] = strings.Replace(twin.Why[0], "reply to alice", "reply to rev-ann", 1)
+		twin.Why[0] = strings.Replace(twin.Why[0], "alice on #4512", "rev-ann on #4513", 1)
 		d.Rows = slices.Insert(rows, 1, twin)
 	})
 	h.press("ctrl+r", "g")
@@ -321,7 +332,7 @@ func TestACursorMoveRedrawsThePanel(t *testing.T) {
 	if r, ok := h.m.selectedRow(); !ok || r.Key != "#4513" {
 		t.Fatalf("j did not move to the twin row: %v", r.Key)
 	}
-	if second := panel(); second == first || !strings.Contains(second, "reply to rev-ann") {
+	if second := panel(); second == first || !strings.Contains(second, "rev-ann on #4513") {
 		t.Errorf("after j the panel says %q, before it %q", second, first)
 	}
 }
@@ -343,7 +354,7 @@ func TestALeftAloneRowSaysNoYouAndNoWaited(t *testing.T) {
 		if strings.Contains(row, "you:") || strings.HasSuffix(row, "1d") || strings.HasSuffix(row, "26h") {
 			t.Errorf("%d: the left alone row says you: or how long it waited: %q", w, row)
 		}
-		if !strings.Contains(row, "#4606 is yours to follow") {
+		if !strings.Contains(row, "#4606 is from before magnum") {
 			t.Errorf("%d: the left alone row does not say why: %q", w, row)
 		}
 		if help := lines[len(lines)-2]; strings.Contains(help, "you:") {

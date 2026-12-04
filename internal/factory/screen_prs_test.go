@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // prHead is the head of the screen tests' PRs: a1b2c3d, short.
@@ -747,7 +748,7 @@ func TestATasksPRAndYoursInOneOffStateShareAGroup(t *testing.T) {
 			v.Open.Off = engine.OpenOffMuted
 		}, tui.GroupYours, "", "#%d is muted", ""},
 		"a baseline without a fresh verdict": {func(v *PRState) { v.OpenWatch, v.State = false, store.PRBaseline }, tui.GroupYours,
-			"", "#%d was open before magnum first synced the repository", ""},
+			"", "#%d is from before magnum: it was open before magnum first synced the repository", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newScreenRig(t)
@@ -987,5 +988,31 @@ func TestAPRRowListsTheDefaultsTheFixersTook(t *testing.T) {
 	}
 	if w := rowOf(t, d, "PR-12351").WaitsOn[0]; strings.Contains(w.Long, "default taken") {
 		t.Errorf("a row with no default says %q", w.Long)
+	}
+}
+
+// Each reason a PR needs you for takes the class whose words are true of
+// it: a thread the fixer handed you is not a reply of magnum's that waits
+// for your answer, a late review is not one that never came, and the day's
+// loops used up are the same class whether findings or a CI fix were the
+// work. A reason the table does not place, and two reasons of different
+// classes, read as the generic verdict on you.
+func TestEveryNeedReasonHasItsClass(t *testing.T) {
+	for reason, want := range map[fixwork.NeedReason]waits.Class{
+		fixwork.ReasonCIMissing: waits.ClassCIMissing, fixwork.ReasonCIFix: waits.ClassCIFix, fixwork.ReasonCIYours: waits.ClassCIYours,
+		fixwork.ReasonNoReview: waits.ClassReviewOwed, fixwork.ReasonMagnumLate: waits.ClassReviewLate, fixwork.ReasonReply: waits.ClassReply,
+		fixwork.ReasonThread: waits.ClassThreads, fixwork.ReasonRemark: waits.ClassVerdictYou, fixwork.ReasonConflict: waits.ClassConflicts,
+		fixwork.ReasonFindings: waits.ClassFindings, fixwork.ReasonLoopsUsed: waits.ClassLoopsUsed,
+		fixwork.ReasonLoopsUsedCI: waits.ClassLoopsUsed, fixwork.ReasonRefused: waits.ClassVerdictYou,
+	} {
+		if got := needsClass([]fixwork.OpenNeed{{Reason: reason}, {Reason: reason}}); got != want {
+			t.Errorf("%s: class %s, want %s", reason, got, want)
+		}
+		if waits.Info(want).Actor != waits.ActorYou {
+			t.Errorf("%s: class %s does not wait on you", reason, want)
+		}
+	}
+	if got := needsClass([]fixwork.OpenNeed{{Reason: fixwork.ReasonThread}, {Reason: fixwork.ReasonConflict}}); got != waits.ClassVerdictYou {
+		t.Errorf("a thread and a conflict: class %s, want %s", got, waits.ClassVerdictYou)
 	}
 }

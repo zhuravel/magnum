@@ -7,7 +7,7 @@ package factory
 // follows the move. A PR's wait names its class where the screen decides
 // it (prWait.class); a task's class comes from its state and its wait
 // (taskClass), and for a task the factory moved to you, from the because
-// it recorded then (the span's reason, read back exactly: operatorClass).
+// it recorded then (the span's reason, read back exactly: onYouClass).
 // The first line says the help line's words, which the panel takes the
 // place of: a stage's error and its fix, a task's first question, a PR's
 // long wait, every item the fixer left.
@@ -92,7 +92,7 @@ func onYouClass(spans []registry.Span) waits.Class {
 // taskClass is the class of task v's own wait (a published task's PR has
 // its own, prWait.class): done; published, its PR closed past its grace on
 // you, else magnum's review of it to come; its questions on you (or coding
-// going on one of them); its ready card; another cause on you (operatorClass
+// going on one of them); its ready card; another cause on you (onYouClass
 // of the span's reason); the factory's own work; else by whom it waits on
 // (waitClass), a hold that stops its every stage, an agent at work, the
 // factory's own step.

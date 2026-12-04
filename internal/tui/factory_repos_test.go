@@ -97,11 +97,11 @@ func fixtureTwoRepos() factoryFrame {
 			{
 				ID: -76, Key: "widget#4606", GitHub: "#4606", Repo: "example/widget", Title: "Old sync job cleanup",
 				Group: GroupYours, Mark: MarkWaits,
-				WaitsOn: []WaitsOn{{What: "#4606 is yours to follow: it was open before magnum first synced the repository",
-					Short: "#4606 is yours to follow"}},
+				WaitsOn: []WaitsOn{{What: "#4606 is from before magnum: it was open before magnum first synced the repository",
+					Short: "#4606 is from before magnum"}},
 				Since: factoryAgo(now, 26*time.Hour),
-				Help:  "#4606 is yours to follow: it was open before magnum first synced the repository",
-				PR:    &FactoryPR{Ref: "example/widget#4606", Off: "#4606 is yours to follow: it was open before magnum first synced the repository"},
+				Help:  "#4606 is from before magnum: it was open before magnum first synced the repository",
+				PR:    &FactoryPR{Ref: "example/widget#4606", Off: "#4606 is from before magnum: it was open before magnum first synced the repository"},
 			},
 			{
 				ID: 7, Key: "PR-12302", GitHub: "#4519", Repo: "example/talkable", Title: "Remove old sync job",

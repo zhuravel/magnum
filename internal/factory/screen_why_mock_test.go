@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
 // TestDeskWhyMockData writes home's data as the factory's screen builds it
 // for the desk's Part C mock, into the directory MAGNUM_DESK_MOCK names
-// (skipped without it): whyRig's tasks and PRs, a task's PR whose migration
+// (skipped without it): whyRig's tasks and PRs, tasks on you for an agent's
+// dialog, a branch that moved and a gh identity, a task's PR whose migration
 // no staging env ran (a staging deploy before the merge), and your PRs whose
 // CI failed, that nobody was asked to review, whose CI runs and whose
 // reviewer was asked, on the staging envs staging-a, staging-b and
@@ -30,6 +32,19 @@ func TestDeskWhyMockData(t *testing.T) {
 	r := newScreenRig(t)
 	r.cfg.Factory.Repos[0].Staging = envs
 	whyRigOn(r)
+	r.at(25 * time.Minute)
+	for _, m := range []struct {
+		key, title, what string
+		b                because
+	}{
+		{"PR-12360", "Points on copy", "the fx-writer agent shows a prompt the factory does not know: Allow this edit of db/seeds.rb?",
+			becauseAgentDialog},
+		{"PR-12361", "Cart totals", "origin/PR-12361 moved after your push: its head is 9f8e7d6, not a1b2c3d", becauseBranchMoved},
+		{"PR-12362", "Widget copy", "gh acts as alice, not zhuravel: run gh auth switch, then r", becauseNoIdentity},
+	} {
+		task := r.task(m.key, "bug", m.title, registry.TaskActive, "publish", "", "")
+		r.move(task, registry.TaskNeedsYou, waitsYou, m.what, func(u *registry.TaskUpdate) { u.Because(m.b.words) })
+	}
 	record := func(pr int, states ...string) {
 		r.stagingRecord(pr, states...)
 		for i := range r.stagings[pr] {

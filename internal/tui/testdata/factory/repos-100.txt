@@ -13,7 +13,7 @@
   ◷ talka…  #4611    Cart totals in…   reviewers: asked rev-bob 2h ago   ✓   ✔ clean   ✔ 2 ⟳     10m
 
  LEFT ALONE
-  ◷ widget  #4606    Old sync job cl…  #4606 is yours to follow
+  ◷ widget  #4606    Old sync job cl…  #4606 is from before magnum
 
  DONE TODAY
   ✓ talka…  PR-12302 Remove old sync…  nothing: merged 13:20

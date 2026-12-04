@@ -1123,6 +1123,7 @@ func TestAMissingFindingsFileGetsOneNudgeThenNeedsYou(t *testing.T) {
 		t.Fatalf("task %s, waits %q: %q; want needs_you, you: the fx-cause agent wrote no valid findings-fx-cause.md: missing",
 			got.State, got.WaitsWho, got.WaitsWhat)
 	}
+	h.movedBy(task.ID, becauseAgentFile)
 	if n := len(h.rt.promptsTo("fx-cause")); n != 2 {
 		t.Fatalf("fx-cause got %d prompts, want no second nudge", n)
 	}
@@ -1255,19 +1256,22 @@ func TestTheRuntimesEventsMoveTheTaskWithPlainReasons(t *testing.T) {
 		kind         runtime.EventKind
 		role, reason string
 		want         string
+		by           because // the class the screen reads for it
 	}{
 		{runtime.EventBlocked, "fx-repro", "dialog: Allow this edit of db/seeds.rb?",
-			"the fx-repro agent shows a prompt the factory does not know: Allow this edit of db/seeds.rb?"},
+			"the fx-repro agent shows a prompt the factory does not know: Allow this edit of db/seeds.rb?", becauseAgentDialog},
 		{runtime.EventLost, "fx-history", "no progress after 3 recoveries", "1 question before investigate goes on: the fx-history agent's " +
-			"pane was lost: no progress after 3 recoveries: start the role again, give a direction or drop the task?"},
-		{runtime.EventStuck, "fx-repro", "Running bin/rspec spec/models/campaign_copy_spec.rb", "the fx-repro agent is stuck: Running bin/rspec spec/models/campaign_copy_spec.rb"},
+			"pane was lost: no progress after 3 recoveries: start the role again, give a direction or drop the task?", becauseQuestions},
+		{runtime.EventStuck, "fx-repro", "Running bin/rspec spec/models/campaign_copy_spec.rb",
+			"the fx-repro agent is stuck: Running bin/rspec spec/models/campaign_copy_spec.rb", becauseAgentStuck},
 		{runtime.EventNoProgress, "fx-history", "no progress: the same failure 3 times", "1 question before investigate goes on: the " +
 			"fx-history agent makes no progress: the same failure 3 times: give a direction, start the role in a fresh session or drop " +
-			"the task?"},
+			"the task?", becauseQuestions},
 		{runtime.EventHooksTrust, "fx-cause", "codex: hooks need review (Trust all, in the pane or by running codex once)",
-			"the fx-cause agent: hooks need review (Trust all, in the pane or by running codex once)"},
-		{runtime.EventRefused, "fx-repro", "claude: a usage policy warning", "the fx-repro agent was refused: claude: a usage policy warning"},
-		{runtime.EventVolumeDenied, "fx-repro", deniedLine, deniedLine},
+			"the fx-cause agent: hooks need review (Trust all, in the pane or by running codex once)", becauseAgentDialog},
+		{runtime.EventRefused, "fx-repro", "claude: a usage policy warning", "the fx-repro agent was refused: claude: a usage policy warning",
+			becauseStageStopped},
+		{runtime.EventVolumeDenied, "fx-repro", deniedLine, deniedLine, becauseVolumeDenied},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			h := newHarness(t)
@@ -1279,6 +1283,7 @@ func TestTheRuntimesEventsMoveTheTaskWithPlainReasons(t *testing.T) {
 			if got.State != registry.TaskNeedsYou || got.WaitsWho != "you" || got.WaitsWhat != tc.want {
 				t.Fatalf("task %s waits %q: %q; want needs_you, you: %s", got.State, got.WaitsWho, got.WaitsWhat, tc.want)
 			}
+			h.movedBy(task.ID, tc.by)
 			if evs := h.events(task.ID, "advance"); len(evs) != 0 {
 				t.Fatalf("advance failures %+v, want none", evs)
 			}

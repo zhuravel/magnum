@@ -10,9 +10,10 @@ package factory
 // problem of yours (operatorProblem), and the moves to you that set the
 // wait themselves (toYou). A go/ast test (because_test.go) fails a move
 // that passes anything else, and the screen reads the class back from the
-// words by an exact lookup (operatorClass): no text is matched. A span
-// whose words this build does not declare (an older build's, or none)
-// reads as the generic class, whose words claim nothing it cannot know.
+// words by an exact lookup (operatorClass, onYouClass): no text is
+// matched. A span whose words this build does not declare (an older
+// build's, or none) reads as the generic class, whose words claim nothing
+// it cannot know.
 
 import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
