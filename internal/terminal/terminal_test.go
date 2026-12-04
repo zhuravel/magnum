@@ -5,6 +5,7 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -113,20 +114,30 @@ func TestAHerdrPanesRecordDecodesAsAHerdrEndpoint(t *testing.T) {
 }
 
 // The seam and its adapters import no daemon: the contract only the standard
-// library, the fake and the suite only the contract, each adapter only the
-// contract and its own client. (depguard is off: this test is the guard.)
+// library, the fake and the suite only the contract, and every other package
+// under internal/terminal (an adapter: herdrterm today) only the contract and
+// a backend's client. The test walks the tree, so a new adapter is held to
+// the rule without a new row. (depguard is off: this test is the guard.)
 func TestTheSeamImportsNoDaemon(t *testing.T) {
 	const module = "github.com/zhuravel/magnum/"
-	for _, row := range []struct {
-		dir     string
-		allowed []string // module packages, beside the standard library
-	}{
-		{".", nil},
-		{"terminaltest", []string{"internal/terminal"}},
-		{"herdrterm", []string{"internal/terminal", "internal/herdr"}},
-	} {
-		got := imports(t, row.dir)
-		for _, imp := range got {
+	clients := []string{"internal/herdr"} // the backends' clients, which an adapter may import
+	allowed := func(dir string) []string {
+		switch dir {
+		case ".":
+			return nil
+		case "terminaltest":
+			return []string{"internal/terminal"}
+		}
+		return append([]string{"internal/terminal"}, clients...)
+	}
+	dirs := packageDirs(t)
+	for _, want := range []string{".", "terminaltest", "herdrterm"} {
+		if !slices.Contains(dirs, want) {
+			t.Fatalf("the walk found the packages %q, without %s", dirs, want)
+		}
+	}
+	for _, dir := range dirs {
+		for _, imp := range imports(t, dir) {
 			path, err := strconv.Unquote(imp)
 			if err != nil {
 				t.Fatal(err)
@@ -134,11 +145,39 @@ func TestTheSeamImportsNoDaemon(t *testing.T) {
 			if first, _, _ := strings.Cut(path, "/"); !strings.Contains(first, ".") {
 				continue // the standard library
 			}
-			if !strings.HasPrefix(path, module) || !slices.Contains(row.allowed, strings.TrimPrefix(path, module)) {
-				t.Errorf("%s imports %s; it may import only the standard library and %v", row.dir, path, row.allowed)
+			if !strings.HasPrefix(path, module) || !slices.Contains(allowed(dir), strings.TrimPrefix(path, module)) {
+				t.Errorf("%s imports %s; it may import only the standard library and %v", dir, path, allowed(dir))
 			}
 		}
 	}
+}
+
+// packageDirs are the directories under internal/terminal, this one too
+// ("."), that hold a package's non-test Go files; testdata and the
+// directories go build ignores are left out.
+func packageDirs(t *testing.T) []string {
+	t.Helper()
+	var dirs []string
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		if name := d.Name(); path != "." && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+			return filepath.SkipDir
+		}
+		files, err := filepath.Glob(filepath.Join(path, "*.go"))
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(files, func(f string) bool { return !strings.HasSuffix(f, "_test.go") }) {
+			dirs = append(dirs, filepath.ToSlash(path))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dirs
 }
 
 // imports lists the imports of the non-test Go files of dir.
