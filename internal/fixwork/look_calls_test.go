@@ -3,6 +3,7 @@ package fixwork
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // The fixtures of the look's calls: magnum's thread 5000 on PR #2, whose P2
@@ -43,8 +45,9 @@ func TestALookCallComesFromTheNewestReportThatNamesTheThread(t *testing.T) {
 	call := CallReport{Path: "/r/call.md", NeedsYou: []string{"4999 description: not fixed. the title", callEntry}, Ended: callAt}
 	other := CallReport{Path: "/r/other.md", NeedsYou: []string{"5001 P2 app/a.rb:1: not fixed. The author's call: (a) x, or (b) y?"},
 		Ended: callAt.Add(10 * time.Minute)}
-	want := LookCall{Thread: callThread, URL: callURL, Report: "/r/call.md", At: callAt, Dated: LookCallRunEnd, Entry: callEntry}
-	if got, ok := LookCallOf(callThread, callURL, []CallReport{call, older, other}, raised); !ok || got != want {
+	want := LookCall{Thread: callThread, URL: callURL, Report: "/r/call.md", At: callAt, Dated: LookCallRunEnd, Entry: callEntry,
+		Options: EntryOptions(callEntry)}
+	if got, ok := LookCallOf(callThread, callURL, []CallReport{call, older, other}, raised); !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("the call = %+v, %v; want the newest report's %+v", got, ok, want)
 	}
 	for _, tc := range []struct {
@@ -54,9 +57,11 @@ func TestALookCallComesFromTheNewestReportThatNamesTheThread(t *testing.T) {
 		ok      bool
 	}{
 		{"its file's time without a run's end", []CallReport{{Path: "/r/call.md", NeedsYou: []string{callEntry}, Written: callAt}},
-			LookCall{Thread: callThread, URL: callURL, Report: "/r/call.md", At: callAt, Dated: LookCallFileTime, Entry: callEntry}, true},
+			LookCall{Thread: callThread, URL: callURL, Report: "/r/call.md", At: callAt, Dated: LookCallFileTime, Entry: callEntry,
+				Options: EntryOptions(callEntry)}, true},
 		{"a report made after the raise", []CallReport{older, {Path: "/r/late.md", NeedsYou: []string{callEntry}, Ended: raised.Add(time.Minute)}},
-			LookCall{Thread: callThread, URL: callURL, Report: "/r/old.md", At: older.Ended, Dated: LookCallRunEnd, Entry: older.NeedsYou[0]}, true},
+			LookCall{Thread: callThread, URL: callURL, Report: "/r/old.md", At: older.Ended, Dated: LookCallRunEnd, Entry: older.NeedsYou[0],
+				Options: EntryOptions(older.NeedsYou[0])}, true},
 		{"a newer report that names it with no options", []CallReport{call, {Path: "/r/new.md", Ended: callAt.Add(time.Minute),
 			NeedsYou: []string{"5000 P2 app/jobs/import.rb:12: not fixed. declined: (a) costs a query and (b) adds none"}}}, LookCall{}, false},
 		{"an author's call with no options", []CallReport{{Path: "/r/call.md", Ended: callAt,
@@ -66,15 +71,66 @@ func TestALookCallComesFromTheNewestReportThatNamesTheThread(t *testing.T) {
 		{"no report names it", []CallReport{other}, LookCall{}, false},
 		{"no time", []CallReport{{Path: "/r/call.md", NeedsYou: []string{callEntry}}}, LookCall{}, false},
 	} {
-		if got, ok := LookCallOf(callThread, callURL, tc.reports, raised); ok != tc.ok || got != tc.want {
+		if got, ok := LookCallOf(callThread, callURL, tc.reports, raised); ok != tc.ok || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, %v; want %+v, %v", tc.name, got, ok, tc.want, tc.ok)
 		}
 	}
-	dirty := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{strings.Replace(callEntry, "(a) Keep", "(a)\x1b[31m Keep", 1) +
-		" " + strings.Repeat("z", 2100)}}
+	// The words after the options' sentence are cut; the options are whole.
+	inline := "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: (a)\x1b[31m keep the import, or (b) move it? "
+	dirty := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{inline + strings.Repeat("z", 2100)}}
 	if got, ok := LookCallOf(callThread, callURL, []CallReport{dirty}, raised); !ok || strings.Contains(got.Entry, "\x1b") ||
 		len([]rune(got.Entry)) != lookCallMax || !strings.HasSuffix(got.Entry, "…") {
 		t.Errorf("the dirty call = %q, %v; want its words cleaned and cut at %d runes", got.Entry, ok, lookCallMax)
+	}
+	// A last option past callOptionMax runes is no whole option: the call
+	// offers none, and the look records none (EntryOptions).
+	long := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{callEntry + " " + strings.Repeat("z", 2100)}}
+	if got, ok := LookCallOf(callThread, callURL, []CallReport{long}, raised); ok {
+		t.Errorf("a call whose last option runs past the bound = %q, want none", got.Entry)
+	}
+}
+
+// A look call whose entry runs past its cut keeps its options whole: they
+// are read from the whole entry, before the cut, and kept beside it
+// (LookCall.Options), so the look records the call (the review of
+// 05fdddab, P2-2: an entry of 2429 runes in the live shape, each of its
+// three options whole and under callOptionMax).
+func TestALookCallWhoseEntryPassesItsCutKeepsItsOptionsWhole(t *testing.T) {
+	a := "(a) Keep the nightly import as the one source. " + strings.Repeat("It runs at two and holds the lock. ", 25)
+	b := "(b) Move the import into the hourly job. " + strings.Repeat("The nightly one goes. ", 30)
+	c := "(c) Run both imports for a week. " + strings.Repeat("Then drop one of them. ", 30)
+	entry := "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: which import to keep? " + a + b + c
+	r := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{entry}}
+	got, ok := LookCallOf(callThread, callURL, []CallReport{r}, callAt.Add(time.Hour))
+	want := EntryOptions(entry)
+	if !ok || len(want) != 3 || !slices.Equal(got.Options, want) || !slices.Equal(got.Offers(), want) {
+		t.Fatalf("the call = %+v, %v; want it recorded with its three options whole: %q", got, ok, want)
+	}
+	if n := len([]rune(entry)); n <= lookCallMax || len([]rune(got.Entry)) != lookCallMax {
+		t.Errorf("the entry of %d runes is kept as %d, want it cut at %d", n, len([]rune(got.Entry)), lookCallMax)
+	}
+}
+
+// A look call offers the options it keeps (LookCall.Offers). One recorded
+// before they were kept offers its entry's, but none when its entry ends
+// in the mark its record's cut leaves: that cut may have reached its last
+// option, and only there is "…" a cut of magnum's (the review of
+// 05fdddab, P3-1).
+func TestALookCallOffersTheOptionsItKeeps(t *testing.T) {
+	old := LookCall{Thread: callThread, Entry: callEntry}
+	if got := old.Offers(); len(got) != 2 || !slices.Equal(got, EntryOptions(callEntry)) {
+		t.Errorf("a call recorded before its options were kept offers %q, want its entry's two", got)
+	}
+	cut := LookCall{Thread: callThread, Entry: textx.Clip(callEntry, len([]rune(callEntry))-10)}
+	if !strings.Contains(cut.Entry, "(b) Move") || !strings.HasSuffix(cut.Entry, "…") {
+		t.Fatalf("the cut entry %q, want it cut inside option (b)", cut.Entry)
+	}
+	if got := cut.Offers(); got != nil {
+		t.Errorf("a call recorded before its options were kept, its entry cut, offers %q, want none", got)
+	}
+	kept := LookCall{Thread: callThread, Entry: cut.Entry, Options: []string{"(a) keep it as is…", "(b) move it"}}
+	if got := kept.Offers(); !slices.Equal(got, kept.Options) {
+		t.Errorf("a call that keeps its options offers %q, want them", got)
 	}
 }
 
@@ -124,7 +180,7 @@ func TestTheLooksCallsFollowItsRaise(t *testing.T) {
 	}
 	l := raisedLedger(recorded)
 	l.SyncLookCalls(true, find)
-	if asked != 0 || !slices.Equal(l.LookCalls, []LookCall{recorded}) {
+	if asked != 0 || !reflect.DeepEqual(l.LookCalls, []LookCall{recorded}) {
 		t.Errorf("a recorded call: %+v after %d finds, want it kept as recorded", l.LookCalls, asked)
 	}
 	l = raisedLedger()
@@ -133,7 +189,7 @@ func TestTheLooksCallsFollowItsRaise(t *testing.T) {
 		t.Errorf("a look that neither raised nor read found %+v", l.LookCalls)
 	}
 	l.SyncLookCalls(true, find)
-	if asked != 1 || !slices.Equal(l.LookCalls, []LookCall{recorded}) {
+	if asked != 1 || !reflect.DeepEqual(l.LookCalls, []LookCall{recorded}) {
 		t.Errorf("a look that read: %+v after %d finds, want the call found", l.LookCalls, asked)
 	}
 	l.Raised = []string{"thread:4100@4100", "conflict:a1a1a1a1a1a1"}
@@ -158,7 +214,7 @@ func TestALookCallCountsWhileItsKeyIsRaised(t *testing.T) {
 	}
 	msg := l.RaisedMsg
 	pr := store.PR{State: store.PRNeedsAttention, LastError: &msg}
-	if got := l.RaisedCalls(pr, attention.KindFix); !slices.Equal(got, []LookCall{recorded}) {
+	if got := l.RaisedCalls(pr, attention.KindFix); !reflect.DeepEqual(got, []LookCall{recorded}) {
 		t.Errorf("the calls shown = %+v, want the recorded one", got)
 	}
 	other := "fix: 1 finding needs your call: /r/call.md"

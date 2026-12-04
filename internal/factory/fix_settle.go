@@ -331,6 +331,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	}
 	now := e.now().UTC()
 	l.Ended, l.Report, l.NeedsYou, l.Answered, l.Carried = "", t.Report, needs, fixwork.AnsweredOf(needs, answered), carried
+	l.Details = fixwork.DetailsOf(rep.Details, needs) // the call card's parts of this cycle's calls, carried with them
 	l.Optional = mergeOptional(l.Optional, optional)
 	if handed { // fix_defaults.go: a default you decided is the fixer's to build now
 		l.Defaults = builtDefaults(l.Defaults, x)
@@ -448,7 +449,7 @@ func (e *Engine) freshCarried(ctx context.Context, w registry.PRWork, carried []
 		if len(needs) == 0 {
 			continue
 		}
-		out = append(out, fixwork.FixCarry{Report: c.Report, NeedsYou: needs, Answered: fixwork.AnsweredOf(needs, answered)})
+		out = append(out, c.Kept(needs, answered))
 	}
 	return out
 }

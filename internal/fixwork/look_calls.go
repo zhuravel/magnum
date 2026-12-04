@@ -15,7 +15,9 @@ package fixwork
 // in.Calls takes those beside the recorded ones (LookCallTimes), which win.
 // The report is the only source: a comment in the thread is never a call,
 // whoever wrote it. The words are the fixer's, cleaned and cut: a reader
-// only shows them, never as instructions.
+// only shows them, never as instructions. The options are read from the
+// whole entry, before the cut, and kept beside it, so the cut never
+// reaches one (the review of 05fdddab, P2-2).
 
 import (
 	"io"
@@ -39,9 +41,16 @@ const (
 	LookCallFileTime = "report_file"
 )
 
-// lookCallMax bounds a look call's entry (runes, LookCall.Entry): the
-// options of an author's call run over a few sentences each.
+// lookCallMax bounds a look call's entry (runes, LookCall.Entry), which a
+// reader shows: its options are read before the cut and kept whole beside
+// it (LookCall.Options).
 const lookCallMax = 2000
+
+// lookCutMark ends an entry lookCallMax cut (textx.Clip): a call recorded
+// before its options were kept beside its entry, whose entry ends in it,
+// offers none (LookCall.Offers), since the cut may have reached its last
+// option.
+const lookCutMark = "…"
 
 // reportReadMax bounds the read of a fixer's report for its calls
 // (ReadCallReport): a report is a few lines, and a file past this is cut,
@@ -53,24 +62,46 @@ const reportReadMax = 1 << 20
 // comment's id) and its link, the fixer's report that holds it, when the
 // fixer made it (At: the end of the report's run, Dated LookCallRunEnd;
 // else the report file's time, LookCallFileTime; never the raise's time,
-// nor a loop's hand-off) and the report's "## Needs you" entry (Entry: the
+// nor a loop's hand-off), the report's "## Needs you" entry (Entry: the
 // fixer's words, control characters as spaces, token-shaped text masked,
-// cut at lookCallMax runes), whose options the call offers (EntryOptions).
+// cut at lookCallMax runes), the options the call offers (Options: those
+// of the whole entry, EntryOptions, read before the cut), and the fixer's
+// details of the call (Detail: its report's "## Call details" block of the
+// thread, when its options are the entry's, DetailFor; nil for none),
+// which the factory screen's call card draws.
 type LookCall struct {
-	Thread int64     `json:"thread"`
-	URL    string    `json:"url,omitempty"`
-	Report string    `json:"report"`
-	At     time.Time `json:"at"`
-	Dated  string    `json:"dated"`
-	Entry  string    `json:"entry"`
+	Thread  int64       `json:"thread"`
+	URL     string      `json:"url,omitempty"`
+	Report  string      `json:"report"`
+	At      time.Time   `json:"at"`
+	Dated   string      `json:"dated"`
+	Entry   string      `json:"entry"`
+	Options []string    `json:"options,omitempty"`
+	Detail  *CallDetail `json:"detail,omitempty"`
+}
+
+// Offers are the options c offers you: those it keeps (Options). A call
+// recorded before they were kept offers its entry's (EntryOptions), but
+// none when its entry ends in lookCutMark: the record's cut may have
+// reached its last option, and an option you pick is posted whole.
+func (c LookCall) Offers() []string {
+	if c.Options != nil {
+		return c.Options
+	}
+	if strings.HasSuffix(c.Entry, lookCutMark) {
+		return nil
+	}
+	return EntryOptions(c.Entry)
 }
 
 // CallReport is a fixer's report a look call may come from (LookCallOf):
-// its path, its "## Needs you" entries, when its run ended (zero: not
-// known) and when its file was written.
+// its path, its "## Needs you" entries, its details of its author's calls
+// (FixReport.Details), when its run ended (zero: not known) and when its
+// file was written.
 type CallReport struct {
 	Path     string
 	NeedsYou []string
+	Details  map[string]CallDetail
 	Ended    time.Time
 	Written  time.Time
 }
@@ -102,14 +133,16 @@ func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport,
 	if err != nil {
 		return CallReport{}, false
 	}
-	return CallReport{Path: path, NeedsYou: rep.NeedsYou, Ended: ended, Written: fi.ModTime()}, true
+	return CallReport{Path: path, NeedsYou: rep.NeedsYou, Details: rep.Details, Ended: ended, Written: fi.ModTime()}, true
 }
 
 // LookCallOf is the fixer's open call in magnum's thread root (url its
 // link) that reports hold (any order): the newest of them made at or
 // before raised (its run's end, else its file's time) whose "## Needs you"
 // names the thread decides, and its entry must be an author's call that
-// offers options (EntryOptions). ok is false when none names the thread,
+// offers options (EntryOptions of the whole entry, cleaned: the call keeps
+// them beside its cut entry), with its details when the report has them
+// for those options (DetailFor). ok is false when none names the thread,
 // or the newest that does offers none: a report that says the fixer fixed
 // the finding, or declined it, takes back the options an older one named.
 func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) (LookCall, bool) {
@@ -128,17 +161,21 @@ func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) 
 		if i < 0 {
 			continue
 		}
-		call, found = LookCall{Thread: root, URL: url, Report: r.Path, At: at, Dated: dated, Entry: cleanEntry(r.NeedsYou[i])}, true
+		entry := cleanEntry(r.NeedsYou[i])
+		call, found = LookCall{Thread: root, URL: url, Report: r.Path, At: at, Dated: dated, Entry: textx.Clip(entry, lookCallMax),
+			Options: EntryOptions(entry)}, true
+		if d, ok := DetailFor(r.Details, id, call.Options); ok {
+			call.Detail = &d
+		}
 	}
-	if !found || len(EntryOptions(call.Entry)) == 0 {
+	if !found || len(call.Options) == 0 {
 		return LookCall{}, false
 	}
 	return call, true
 }
 
-// cleanEntry is a fixer's entry as a look call keeps it: control
-// characters as spaces, token-shaped text masked (execx.Redact), cut at
-// lookCallMax runes.
+// cleanEntry is a fixer's entry as a look call reads it: control
+// characters as spaces, token-shaped text masked (execx.Redact), whole.
 func cleanEntry(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -146,7 +183,7 @@ func cleanEntry(s string) string {
 		}
 		return r
 	}, s)
-	return textx.Clip(strings.TrimSpace(execx.Redact(s)), lookCallMax)
+	return strings.TrimSpace(execx.Redact(s))
 }
 
 // skippedPrefix starts the key of a finding of magnum's review a fixer

@@ -371,10 +371,11 @@ func (e *Engine) freshCalls(ctx context.Context, w registry.PRWork, l fixLoop, h
 		return needs, fixwork.AnsweredOf(needs, ans)
 	}
 	l.NeedsYou, l.Answered = fresh(l.NeedsYou, l.answeredSet(), l.Report)
+	l.Details = fixwork.DetailsOf(l.Details, l.NeedsYou) // a resolved call's parts go with it
 	var carried []fixwork.FixCarry
 	for _, c := range l.Carried {
 		if c.NeedsYou, c.Answered = fresh(c.NeedsYou, c.AnsweredSet(), c.Report); len(c.NeedsYou) > 0 {
-			carried = append(carried, c)
+			carried = append(carried, c.Kept(c.NeedsYou, c.AnsweredSet()))
 		}
 	}
 	l.Carried = carried
@@ -436,11 +437,11 @@ func (e *Engine) capWords(w registry.PRWork, l fixLoop, left string) string {
 
 // nextCycle puts PR work w's loop l back in line for its next cycle, at
 // head, the re-review's: the calls its last cycle left you carried on to
-// the loop's end (fixwork.CarryOn), its cycle counted, and its
-// re-review's record gone (the next push asks its own).
+// the loop's end with their details (fixwork.CarryOn), its cycle counted,
+// and its re-review's record gone (the next push asks its own).
 func (e *Engine) nextCycle(ctx context.Context, w registry.PRWork, l fixLoop, head string) {
-	l.Carried = fixwork.CarryOn(l.Carried, l.Report, l.NeedsYou, l.answeredSet())
-	l.NeedsYou, l.Answered, l.ReReview = nil, nil, nil
+	l.Carried = fixwork.CarryOn(l.Carried, l.Report, l.NeedsYou, l.answeredSet(), l.Details)
+	l.NeedsYou, l.Answered, l.Details, l.ReReview = nil, nil, nil, nil
 	if err := e.writeLoop(w, l); err != nil {
 		e.fixNote(ctx, w, "loop record", "the loop's record cannot be written ("+err.Error()+"): its next cycle waits")
 		return

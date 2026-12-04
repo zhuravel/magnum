@@ -16,8 +16,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // authorsCallWords start the fix skill's words of an author's call after
@@ -35,13 +33,16 @@ func AuthorsChoice(words string) string {
 }
 
 // The bounds of an author's call's options (ChoiceOptions): at least two
-// markers, at most seven, each option cut at callOptionMax runes, or at
-// sentenceOptionMax for options written as sentences, which run longer.
+// markers, at most seven, and no option past callOptionMax runes. An
+// option you pick is posted as your reply, word for word, so one is never
+// cut: one past the bound offers none. Options are read from the fixer's
+// whole words, never from words magnum cut (a look call keeps the options
+// of its whole entry: LookCall.Options), so an option that ends in "…" is
+// the fixer's own.
 const (
-	callOptionsMin    = 2
-	callOptionsMax    = 7
-	callOptionMax     = 200
-	sentenceOptionMax = 600
+	callOptionsMin = 2
+	callOptionsMax = 7
+	callOptionMax  = 1000
 )
 
 // callMarkerRe finds a marker of an option, a letter or a digit in
@@ -58,19 +59,19 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 //     marker's sentence), they are read from that sentence alone, from the
 //     first marker to the first "?" or ". " after it, whichever comes
 //     first (a marker after it is not read): each option is its marker and
-//     its text up to the next marker, without a trailing ", or", ", and",
-//     ";" or ","; the last ends where the sentence does, without a stop
-//     that ends the words; each is cut at callOptionMax runes;
+//     its text up to the next marker, without the words that join it to
+//     the next one (trimOption); the last ends where the sentence does,
+//     without a stop that ends the words;
 //   - as sentences of their own (the second marker starts a sentence: it
 //     follows ". ", "? " or "! "), each option runs over its sentences to
 //     the next marker that starts a sentence, and the last one to the end
 //     of the words, without the stop that ends it; a marker inside a
-//     sentence is the option's text, not an option; each is cut at
-//     sentenceOptionMax runes.
+//     sentence is the option's text, not an option.
 //
-// Either way every marker read must be the next one, two to seven of them:
-// fewer than two, a marker out of order or after a gap, or more than seven
-// give none, never a wrong one, and your own words answer them.
+// Either way every marker read must be the next one, two to seven of them,
+// and every option whole (wholeOptions): fewer than two, a marker out of
+// order or after a gap, more than seven, or an option past callOptionMax
+// runes give none, never a wrong one, and your own words answer them.
 func ChoiceOptions(words string) []string {
 	marks := callMarkerRe.FindAllStringSubmatchIndex(words, -1)
 	first := slices.IndexFunc(marks, func(l []int) bool { m := words[l[2]:l[3]]; return m == "a" || m == "1" })
@@ -135,9 +136,9 @@ func inlineOptions(words string, marks [][]int) []string {
 		} else {
 			text = lastOption(sentence[at:])
 		}
-		out[k] = textx.Clip(trimOption(text), callOptionMax)
+		out[k] = trimOption(text)
 	}
-	return out
+	return wholeOptions(out)
 }
 
 // sentenceOptions are the options of words written as sentences of their
@@ -154,9 +155,20 @@ func sentenceOptions(words string, marks [][]int) []string {
 		if k+1 < len(starts) {
 			end = starts[k+1]
 		}
-		out[k] = textx.Clip(strings.TrimSuffix(trimOption(words[at:end]), "."), sentenceOptionMax)
+		out[k] = strings.TrimSuffix(trimOption(words[at:end]), ".")
 	}
-	return out
+	return wholeOptions(out)
+}
+
+// wholeOptions are options when each is whole, as your reply posts it:
+// none when one is past callOptionMax runes.
+func wholeOptions(options []string) []string {
+	for _, o := range options {
+		if utf8.RuneCountInString(o) > callOptionMax {
+			return nil
+		}
+	}
+	return options
 }
 
 // optionsSentence is words up to the end of the sentence that names the
@@ -185,10 +197,12 @@ func lastOption(s string) string {
 }
 
 // trimOption is an option's text without the words that join it to the
-// next one: a trailing ", or", ", and", ";" or ",".
+// next one: a trailing ", or", ", and", "; or", "; and", " or", " and",
+// ";" or ",". An option never ends in "or" or "and" as a word of its own:
+// the next marker follows them.
 func trimOption(s string) string {
 	s = strings.TrimSpace(s)
-	for _, end := range []string{", or", ", and", ";", ","} {
+	for _, end := range []string{", or", ", and", "; or", "; and", " or", " and", ";", ","} {
 		s = strings.TrimSpace(strings.TrimSuffix(s, end))
 	}
 	return s

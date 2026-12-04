@@ -163,7 +163,7 @@ func CarriedLeft(carried []FixCarry, entries []string, took LaterWork, heldOpen 
 		if len(kept) == 0 {
 			continue
 		}
-		out = append(out, FixCarry{Report: c.Report, NeedsYou: kept, Answered: AnsweredOf(kept, c.AnsweredSet())})
+		out = append(out, c.Kept(kept, c.AnsweredSet()))
 	}
 	return out
 }

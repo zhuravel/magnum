@@ -1,0 +1,25 @@
+ magnum factory · #4602 · the fixer left you a call                                                                                esc back 
+ Coupon rounding · left 28m ago · claude-fix starts after your y
+
+   P1   Coupon codes repeat across offers
+        app/models/offer.rb:88 · claude-fix: not fixed
+
+  WHY IT IS YOURS · the fixer took no default
+   ! Option (a) needs a backfill on every store
+   · The export's column order is the merchants' contract
+   ! Option (b) keeps it
+
+  THE AUTHOR'S CALL · pick one
+   1  (a) keep one code per campaign:
+          · store the code on the campaign row
+          · drop the per-offer copy (offers.code)
+          · backfill it from the newest offer
+          · point the export at the campaign (app/exports/coupons.rb:61) so a merchant's file keeps one
+            column
+
+   2  (b) keep a code per offer and show the campaign's in the export header
+
+   3  Type your own answer
+   4  Won't fix (say why)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1-4 pick · j k move · enter take · b thread · e claude-fix.md · d done on GitHub · esc back

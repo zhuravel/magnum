@@ -10,7 +10,11 @@ import (
 // The options are the fixer's words read as data: markers in order with
 // no gap, each at the start or after a space, two to seven of them; an
 // option of one sentence runs to the next marker without the words that
-// join it, the last to its first ". " or "?", each cut at 200 runes.
+// join it ("; or" too), the last to its first ". " or "?", each whole:
+// an option is posted as your reply, so one is never cut, and one past
+// callOptionMax runes offers none. An option the fixer itself ends with
+// "…" is an option: only a look call's record cuts an entry (the review
+// of 05fdddab, P3-1).
 // Anything else offers none, never a wrong one. (A1's rows, moved from the
 // factory's screen with the rule.)
 func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
@@ -41,7 +45,14 @@ func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
 		{"a trailing question", "(a) decide it as a whole, or (b) keep the fields? Either way the import changes", []string{
 			"(a) decide it as a whole", "(b) keep the fields"}},
 		{"a stop that ends the words", "(a) keep it; (b) drop it.", []string{"(a) keep it", "(b) drop it"}},
-		{"a 300-rune option", "(a) " + long + ", or (b) drop it?", []string{"(a) " + strings.Repeat("x", 195) + "…", "(b) drop it"}},
+		{"a 300-rune option", "(a) " + long + ", or (b) drop it?", []string{"(a) " + long, "(b) drop it"}},
+		{"an option past the bound", "(a) " + strings.Repeat("x", 1100) + ", or (b) drop it?", nil},
+		{"the fixer's own ellipsis last", "(a) keep it, or (b) drop the old ra…", []string{"(a) keep it", "(b) drop the old ra…"}},
+		{"the fixer's own ellipsis first", "which one? (a) keep it as is… (b) move it.", []string{"(a) keep it as is…", "(b) move it"}},
+		{"joined by a semicolon and or", "(1) keep x for merchants, then build the page; or (2) keep y. The notes say nothing",
+			[]string{"(1) keep x for merchants, then build the page", "(2) keep y"}},
+		{"joined by a semicolon and and", "(a) keep x; and (b) keep y?", []string{"(a) keep x", "(b) keep y"}},
+		{"joined by or alone", "(a) keep x or (b) keep y?", []string{"(a) keep x", "(b) keep y"}},
 	} {
 		if got := ChoiceOptions(tc.words); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
@@ -118,7 +129,9 @@ func TestACallsOptionsAsSentencesRunToTheNextMarkerThatStartsASentence(t *testin
 		{"seven markers", letters(7), []string{"(a) Option 1. It says more", "(b) Option 2. It says more", "(c) Option 3. It says more",
 			"(d) Option 4. It says more", "(e) Option 5. It says more", "(f) Option 6. It says more", "(g) Option 7. It says more"}},
 		{"eight markers", letters(8), nil},
-		{"a 700-rune option", "(a) " + strings.Repeat("y", 700) + ". (b) Drop it.", []string{"(a) " + strings.Repeat("y", 595) + "…", "(b) Drop it"}},
+		{"a 700-rune option", "(a) " + strings.Repeat("y", 700) + ". (b) Drop it.", []string{"(a) " + strings.Repeat("y", 700), "(b) Drop it"}},
+		{"an option past the bound", "(a) " + strings.Repeat("y", 1100) + ". (b) Drop it.", nil},
+		{"an option that ends in the fixer's ellipsis", "(a) Keep it. (b) Drop the old ra…", []string{"(a) Keep it", "(b) Drop the old ra…"}},
 		{"A1's sentences of their own", "(a) X. (b) Y. Which?", []string{"(a) X", "(b) Y. Which?"}},
 	} {
 		if got := ChoiceOptions(tc.words); !slices.Equal(got, tc.want) {

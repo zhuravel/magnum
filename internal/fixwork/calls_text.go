@@ -288,14 +288,15 @@ func NeedsYouNames(entries []string) []string {
 	return names
 }
 
-// CarryOn is carried with the calls of the cycle at report (needs, and the
-// threads among them answered asks only to resolve) after it, as the next
-// cycle takes them on; carried itself when that cycle left none.
-func CarryOn(carried []FixCarry, report string, needs []string, answered map[string]bool) []FixCarry {
+// CarryOn is carried with the calls of the cycle at report (needs, the
+// threads among them answered asks only to resolve, and the fixer's
+// details of its author's calls, details, by comment id) after it, as the
+// next cycle takes them on; carried itself when that cycle left none.
+func CarryOn(carried []FixCarry, report string, needs []string, answered map[string]bool, details map[string]CallDetail) []FixCarry {
 	if len(needs) == 0 {
 		return carried
 	}
-	return append(slices.Clone(carried), FixCarry{Report: report, NeedsYou: slices.Clone(needs), Answered: AnsweredOf(needs, answered)})
+	return append(slices.Clone(carried), FixCarry{Report: report, Details: details}.Kept(slices.Clone(needs), answered))
 }
 
 // LoopCalls are the calls of a loop's end: those carried from its earlier

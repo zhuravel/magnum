@@ -3,6 +3,7 @@ package factory
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -127,8 +128,8 @@ func TestTheFactorysDecideTakesTheCallItsLookRaisedFromMagnumsReport(t *testing.
 		t.Fatalf("the ledger's look calls = %+v, want the raised thread's", l.LookCalls)
 	}
 	want := fixwork.LookCall{Thread: lookCallThread, URL: lookCallURL, Report: filepath.Join(r.layout.ReviewDir("example", "shop", 7, headA), "claude-fix.md"),
-		At: ended, Dated: fixwork.LookCallRunEnd, Entry: lookCallEntry}
-	if got := l.LookCalls[0]; got != want {
+		At: ended, Dated: fixwork.LookCallRunEnd, Entry: lookCallEntry, Options: fixwork.EntryOptions(lookCallEntry)}
+	if got := l.LookCalls[0]; !reflect.DeepEqual(got, want) {
 		t.Errorf("the look call = %+v, want %+v", got, want)
 	}
 	if w := r.work(r.w.ID); !w.WorkedAt.IsZero() {
@@ -141,7 +142,7 @@ func TestTheFactorysDecideTakesTheCallItsLookRaisedFromMagnumsReport(t *testing.
 		t.Fatalf("the dry run %s %q, want your reply planned", dry.State, dry.Result)
 	}
 	r.look() // a look that reads nothing keeps the record as it is
-	if got := r.ledger().LookCalls; !slices.Equal(got, []fixwork.LookCall{want}) {
+	if got := r.ledger().LookCalls; !reflect.DeepEqual(got, []fixwork.LookCall{want}) {
 		t.Errorf("the next look's record = %+v, want it kept", got)
 	}
 }
@@ -157,8 +158,9 @@ func TestTheFactorysLookRecordsTheCallOfItsOwnCycle(t *testing.T) {
 			r.t.Fatal(err)
 		}
 	})
-	want := []fixwork.LookCall{{Thread: lookCallThread, URL: lookCallURL, Report: report, At: ended, Dated: fixwork.LookCallRunEnd, Entry: lookCallEntry}}
-	if got := r.ledger().LookCalls; !slices.Equal(got, want) {
+	want := []fixwork.LookCall{{Thread: lookCallThread, URL: lookCallURL, Report: report, At: ended, Dated: fixwork.LookCallRunEnd, Entry: lookCallEntry,
+		Options: fixwork.EntryOptions(lookCallEntry)}}
+	if got := r.ledger().LookCalls; !reflect.DeepEqual(got, want) {
 		t.Errorf("the look calls = %+v, want %+v", got, want)
 	}
 }
@@ -203,7 +205,7 @@ func TestTheImportCarriesTheLooksCallsAndMagnumsReportsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.ImportedAt.IsZero() || !slices.Equal(w.Ledger.LookCalls, []fixwork.LookCall{call}) {
+	if w.ImportedAt.IsZero() || !reflect.DeepEqual(w.Ledger.LookCalls, []fixwork.LookCall{call}) {
 		t.Fatalf("the imported ledger's look calls = %+v, want magnum's", w.Ledger.LookCalls)
 	}
 
