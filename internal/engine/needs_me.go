@@ -26,7 +26,8 @@ const needsMeToastWindow = 30 * 24 * time.Hour
 var kindNeedsMe = notify.Kind{One: "PR needs your approval", Many: "PRs need your approval"}
 
 // reviewGate is the registry's form of the Details' review gate: the
-// opinions' logins in Account form (an App's keeps "[bot]"); nil when GitHub
+// opinions' logins in Account form (an App's keeps "[bot]"), with when each
+// was submitted (in UTC, as the latest reviews keep it); nil when GitHub
 // returned none.
 func reviewGate(g *github.ReviewGate) *store.ReviewGate {
 	if g == nil {
@@ -34,7 +35,11 @@ func reviewGate(g *github.ReviewGate) *store.ReviewGate {
 	}
 	out := &store.ReviewGate{Decision: g.Decision, Complete: g.Complete, Opinions: make([]store.LatestReview, 0, len(g.Opinions))}
 	for _, o := range g.Opinions {
-		out.Opinions = append(out.Opinions, store.LatestReview{Login: github.Account(o.AuthorLogin, o.AuthorType), State: o.State, CommitSHA: o.CommitOid})
+		r := store.LatestReview{Login: github.Account(o.AuthorLogin, o.AuthorType), State: o.State, CommitSHA: o.CommitOid}
+		if !o.SubmittedAt.IsZero() {
+			r.SubmittedAt = new(o.SubmittedAt.UTC())
+		}
+		out.Opinions = append(out.Opinions, r)
 	}
 	return out
 }

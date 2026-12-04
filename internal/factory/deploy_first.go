@@ -43,6 +43,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/staging"
+	"github.com/zhuravel/magnum/internal/tui"
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
@@ -53,10 +54,12 @@ const (
 	deployMoveShort = "E deploys it"
 )
 
-// deployFirst is w, a wait on your merge (w.merge) of a PR whose changed
-// files are paths and whose staging status is envs, with the staging
-// deploy first when staging.DeployBeforeMerge says the PR needs one: its
-// words lead the blocker's (their first clause its short form) and the
+// deployFirst is w, a wait at the merge step of an approved PR (w.approved:
+// whatever the merge judge says, since the desk's rule 8 comes before its
+// rules 9 and 10) whose changed files are paths and whose staging status is
+// envs, with the staging deploy first when staging.DeployBeforeMerge says
+// the PR needs one: a wait on you, whose words lead the blocker's (their
+// first clause its short form, the judge's words kept after them) and the
 // help line, then why magnum's own deploy left an env to you at the head
 // (left, engine.StagingAutoLeftWords; "" for none), and E is the move, with
 // what the merge move said after it (the optional calls magnum's fixer left
@@ -65,7 +68,7 @@ const (
 // yet may hold its head gets staging's line of it for its card (unread,
 // staging.UnreadBeforeMerge).
 func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string) prWait {
-	if !w.merge {
+	if !w.approved {
 		return w
 	}
 	migrations, needed := staging.DeployBeforeMerge(paths, envs)
@@ -84,6 +87,7 @@ func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string
 		}
 		return lead + " · " + s
 	}
+	w.group, w.mark, w.on.Who, w.on.OnYou = tui.GroupNeedsYou, tui.MarkNeedsYou, waitsYou, true // a wait on CI or the reviewers too: the deploy is yours first
 	w.on.What, w.on.Short, w.on.Long, w.help = first(w.on.What), firstClause(words), first(w.on.Long), first(w.help)
 	move := deployMove
 	if _, rest, ok := strings.Cut(w.move, " · "); ok { // what the merge move said after it: the optional calls
@@ -93,8 +97,9 @@ func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string
 	return w
 }
 
-// deploying is w, a wait on your merge (w.merge) while a staging deploy of
-// the PR's head runs (queued or running), of a PR whose changed files are
+// deploying is w, a wait at the merge step of an approved PR (w.approved)
+// while a staging deploy of the PR's head runs (queued or running), of a
+// PR whose changed files are
 // paths and whose staging status is envs: a wait on others, not on you,
 // "deploying to a staging (it changes <the migrations>)" in the rule's
 // count words (staging.MigrationWords), with no move, for magnum's daemon
@@ -157,7 +162,7 @@ func autoWait(st PRState) (short, words string) {
 // that env. The board leaves its line out the same two times.
 func deployWait(w prWait, st PRState, paths []string, envs []staging.EnvStatus) prWait {
 	switch {
-	case !w.merge || st.NeverDeploys:
+	case !w.approved || st.NeverDeploys:
 		return w
 	case st.DeployingHead && st.AutoLeft == "":
 		return deploying(w, st, paths, envs)
@@ -179,7 +184,7 @@ func deployWait(w prWait, st PRState, paths []string, envs []staging.EnvStatus) 
 // deploy-first line out, but not the wait on a deploy that magnum's
 // records say runs.
 func (s *screen) taskDeployFirst(v *taskView, st PRState, w prWait) prWait {
-	if !w.merge || st.NeverDeploys || len(st.Stagings) == 0 && !st.DeployingHead {
+	if !w.approved || st.NeverDeploys || len(st.Stagings) == 0 && !st.DeployingHead {
 		return w
 	}
 	c, err := ReadReadyCard(s.l, v.t.ID)

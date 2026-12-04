@@ -96,6 +96,9 @@ type prSpec struct {
 	// fork makes the PR's head live in another repository (Radar's and
 	// Details' IsCrossRepository).
 	fork bool
+	// merge is the Details' merge state (github.PRDetails.MergeState: "" =
+	// GitHub did not say).
+	merge string
 }
 
 type fakeGH struct {
@@ -936,7 +939,7 @@ func (g *fakeGH) Details(ctx context.Context, owner, repo string, numbers []int)
 				d.Files, d.FilesComplete, d.FilesRenamed = slices.Clone(files), !p.filesTruncated, p.renamed
 			}
 			d.ActivityAt = p.activity
-			d.ReviewGate = p.gate
+			d.ReviewGate, d.MergeState = p.gate, p.merge
 			d.Remarks = slices.Clone(p.remarks)
 			out[n] = d
 		}
@@ -2906,6 +2909,7 @@ func (h *harness) stop() {
 		e.gateWG.Wait()
 		h.runs.Wait()
 		e.memWG.Wait()
+		e.mergeWG.Wait()
 		e.stagingWG.Wait()
 		e.sweepWG.Wait()
 		e.shellWG.Wait()
@@ -2991,6 +2995,7 @@ func (h *harness) settleWork() {
 	h.e.gateWG.Wait()
 	h.e.drainHeavy(h.ctx)
 	h.e.memWG.Wait()   // a memory sample the health check started
+	h.e.mergeWG.Wait() // the merge facts' reads a poll started
 	h.e.sweepWG.Wait() // a scratch sweep the reconcile started
 	h.e.toastWG.Wait() // urgent toasts run in goroutines
 }

@@ -4491,6 +4491,34 @@ could not check the PR's merge with its base (a failed fetch): the conflict is t
 the start waits and is tried again too. A dry-run
 daemon reads and decides, but writes nothing and starts nothing.
 
+"Merge is yours" rests on more than GitHub's review decision, because a repository whose admins merge past
+its rules reads BLOCKED on every approved PR. Magnum judges the merge of your own PRs (the factory's among
+them), never a colleague's. The required checks are the ones Magnum's CI wait reads: `required_checks`, else
+GitHub's list for the default branch (its rulesets, else its classic branch protection), without the checks
+`ignore_checks` names. After each poll of a repository with open PRs, Magnum reads, off the tick, the rules
+GitHub applies to its default branch beside those checks (kv `repo.<owner>/<repo>.rules`: the approvals,
+whether the last push must be approved; once an hour). For your own PR whose review decision is APPROVED, whose
+merge GitHub marks BLOCKED at its head and whose required checks passed there, it then reads as your gh
+identity (never the App) whether you can merge past the block (kv `pr.<id>.merge_past`: the head, the answer
+and when, and when a read was last tried and why it failed; once per head and again after an hour; none while
+your GitHub budget is low). A failed read, or one cut short by the read's 2-minute limit, is tried again 5
+minutes later and never replaces the last answer of the same head. The approvals are each reviewer's latest
+approval or changes request among those with write access, which GitHub's review decision counts, so a later
+comment never hides an approval. The merge is yours when GitHub allows it at the head, or when it blocks it and
+Magnum read at the head, within 2 hours and with rules read within 2 hours, that you can merge past the block
+("approved, merge is yours: GitHub marks it blocked by a repository rule, and you can merge past it").
+Otherwise the idle verdict, the board's merge mark and the factory screen say why: a required check that has
+not passed at the head (it waits on CI), an approval of an older commit where the rules want the last push
+approved ("rev-ann's approval is of b9b9b9b: …"; ask rev-ann again, or it waits on the reviewers you asked), a
+conflict, "GitHub is still computing whether it can merge" (GitHub's UNKNOWN), "magnum read GitHub's merge
+state at b9b9b9b, not at a1b2c3d" (the state of an older head), or "GitHub blocks the merge; magnum cannot read
+which rule", whose long form on the factory screen lists what Magnum read and when ("magnum last read it at
+14:05"), with `b` opening the PR. A PR into another base than the default branch says "magnum reads no branch
+rules of the base <base>", and one whose base requires no review says nothing of the merge past, which Magnum
+reads only of an approved PR. The card's CI line says a block of your own PR in the same words. No merge state
+recorded (an earlier build's read) leaves the review decision to decide, as before. A migration that no staging
+ran goes to a staging first whatever the judge says of the merge (Before the merge).
+
 What a loop was handed is remembered by key: the items of the `external-threads.json` its fixer got (never
 the look's own read), Magnum's review it worked on, Magnum's rebuttals and the conflict. The look tracks a
 PR's loops from its first look at the PR: a loop that ended before (an `f` while autofix was not `"open"`)
@@ -6489,7 +6517,7 @@ worked says so (`no read of it has worked yet`), and Jira done while the PR is o
 the factory's read alone (the status's name, cleaned to one short line), never ticket text. A title
 that starts with the issue key its row's key cell shows leaves it out (`[PR-12400] Coupon rounding` beside
 `PR-12400` reads `Coupon rounding`). NEEDS YOU, WAITS ON OTHERS and LEFT ALONE each list their rows oldest wait
-first. The help (`?`) glosses only the words the screen draws. The task
+first (a merge by its onset, below). The help (`?`) glosses only the words the screen draws. The task
 card's facts start with the repository and the PR's number (`example/talkable #4530`), then the branch. When the rows do not fit, the last group folds first, from its end, into a line such as `+2 more:
 PR-12345, PR-12346`; NEEDS YOU and the selected row never fold, and when folding is not enough the list
 scrolls. The window title counts the tasks that need you (`factory · 3 need you`, `factory · nothing waits on
@@ -7391,7 +7419,11 @@ first, its move `E` (**A staging deploy before the merge**, above). A fix loop s
 starts (its row in magnum's registry), before the look's next verdict says `fixing`. WAITED counts from when the PR began to wait as it does (the
 verdict's `since`, or the newest ask of the reviewers it waits on when that is later, a loop's start, the close),
 or from the publish or a reopen when that is later, so a PR that
-came to need you while you were away is "new for you" in the digest. A published task
+came to need you while you were away is "new for you" in the digest. A wait on your merge counts from its onset
+instead, the time of the fact that made it true, which no restart moves: the latest of Magnum's review at the head,
+the required checks passing there and the newest approval; a merge that wants a new approval counts from the first
+push after the approved commit (its `pr.head_changed` events). WAITED and the order within a group take the onset,
+the digest's "new for you" still takes the since; a row without the onset's facts keeps its WAITED. A published task
 is never DONE TODAY on the day of its PR any more: its PR is open. Each tick follows the PRs, whether or not it
 advances: a merged PR makes its task done (DONE TODAY, `merged 14:02` at the PR's merge time, so a PR merged
 before today is not DONE TODAY even when the tick saw it today; its Jira key is free again, and it ends as
@@ -7587,8 +7619,11 @@ Why GitHub blocks the merge: the poll reads GitHub's merge state of the PR (`mer
 checks, and the card's CI line says it only when GitHub blocks the merge: `it conflicts with its base`, `its branch
 is behind its base`, else what magnum knows of the block: a draft, the required checks that failed, did not run or
 have not finished (`Completion did not run`), `a required approval is missing` or `changes are requested` (GitHub's
-review decision). A block none of those explains is `a rule magnum does not read` (conversations to resolve, a
-deployment, signed commits: the PR's merge box on GitHub says which). GitHub's word on an older commit than the
+review decision). On your own PR, whose merge magnum judges (Before the merge), a block none of those explains
+is said in the merge judge's words, as the row says it: `GitHub marks it blocked by a repository rule, and you can
+merge past it` once magnum read at the head that you can, `GitHub blocks the merge; magnum cannot read which rule`
+before. On a colleague's PR it is `a rule magnum does not read` (conversations to resolve, a deployment, signed
+commits: the PR's merge box on GitHub says which). GitHub's word on an older commit than the
 head, and a merge state GitHub has not computed yet, say nothing, and a merge GitHub calls clean never turns a
 required check that did not run green. Each failed job's page is the one GitHub links: a GitHub Actions job's, the
 check run page of another app, a commit status's target (only an http or https address is drawn). `magnum prs
@@ -8585,9 +8620,10 @@ posting identity and every `gh` identity) carry autofix = `"open"`'s verdict: a 
 needs you` in yellow, `open: waits`, `open: fixing` when the fixer's cell does not already say so, `open: none`
 when nothing is open, `open: off`, and `open: looking` while the verdict no longer tells the PR's state: magnum's
 last tick four poll intervals ago, another head, a PR row that changed since), a `verdict: waits · settling until
-21:13` line under the card's header, and `"open": {"verdict", "why", "head", "stale", "deploy"}` in `tui --json` (null on
-another's PR and on one without a verdict; `deploy` is true while the verdict leaves the merge to you but a staging
-deploy comes first, Before the merge; every other key stays). `[board] own_prs` says where they are listed:
+21:13` line under the card's header, and `"open": {"verdict", "why", "head", "stale", "approved", "deploy"}` in `tui
+--json` (null on another's PR and on one without a verdict; `approved` is true while the verdict idles with the PR
+approved, or with no review required, whatever the merge judge says of the merge; `deploy` is true while such a PR
+waits for a staging deploy first, Before the merge; every other key stays). `[board] own_prs` says where they are listed:
 `"board"` (the default) keeps them here as above; `"factory"` leaves your open PRs that are not drafts, in a
 repository a `[[watch]]` covers, out of the board's open PRs, the live board and the printed rows alike, since the
 factory screen lists them (Factory, above), and the status rule says `3 of your PRs are on the factory

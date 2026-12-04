@@ -407,6 +407,7 @@ func cleanFactoryRow(r FactoryRow) FactoryRow {
 	r.Key, r.GitHub, r.Jira, r.Title, r.Repo = cleanText(r.Key), cleanText(r.GitHub), cleanText(r.Jira), cleanText(r.Title), cleanText(r.Repo)
 	r.Move, r.MoveShort, r.Frees = cleanText(r.Move), cleanText(r.MoveShort), cleanText(r.Frees)
 	r.Help, r.HelpShort, r.HelpLong = cleanText(r.Help), cleanText(r.HelpShort), cleanText(r.HelpLong)
+	r.BeganWhat = cleanText(r.BeganWhat)
 	r.WaitsOn = slices.Clone(r.WaitsOn)
 	for i, w := range r.WaitsOn {
 		r.WaitsOn[i] = WaitsOn{Who: cleanText(w.Who), What: cleanText(w.What), OnYou: w.OnYou,
@@ -984,12 +985,14 @@ func stagingNamed(r FactoryRow, name string) (StagingCell, bool) {
 	return r.Stagings[i], true
 }
 
-// waitedCell is how long the row has waited, right-aligned in its column.
+// waitedCell is how long the row has waited (FactoryRow.Waited: from its
+// onset, else its since), right-aligned in its column.
 func (p *factoryPainter) waitedCell(r FactoryRow) cell {
-	if r.Since.IsZero() {
+	since := r.Waited()
+	if since.IsZero() {
 		return nil
 	}
-	d := max(p.now.Sub(r.Since), 0)
+	d := max(p.now.Sub(since), 0)
 	text, style := shortAge(d), noStyle
 	if r.Group == GroupNeedsYou && d > factoryLate {
 		style = p.st.Warn

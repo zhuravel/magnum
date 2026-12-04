@@ -44,6 +44,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // magnumRegistry is Magnum over magnum's registry and its daemon's pidfile
@@ -319,6 +320,18 @@ type PRState struct {
 	OpenRestores              bool
 	OpenHold                  time.Duration
 
+	// Merge are the facts the merge judge decides the PR's merge from
+	// (engine.ReadMergeFacts: GitHub's merge state and review decision, the
+	// approvals, the checks at the head, the branch rules and whether you
+	// can merge past GitHub's block, as magnum last read them): the row's
+	// merge words (mergeWait) rest on waits.JudgeMerge over them. Pushes
+	// are the heads the PR's branch moved to, oldest first (its
+	// pr.head_changed events, engine.HeadPushes), read only while the judge
+	// says its merge waits on a new approval: that wait's onset
+	// (waits.NewApprovalOnset); nil otherwise.
+	Merge  waits.MergeFacts
+	Pushes []waits.Push
+
 	// NeverDeploys says the PR can never deploy to a staging, whoever asks
 	// (engine.StagingNeverDeploys: its head lives in a fork, or its head
 	// branch is master, main or staging-*): the deploy before the merge is
@@ -375,6 +388,29 @@ func (v PRState) decision() string {
 		return ""
 	}
 	return v.Gate.Decision
+}
+
+// judgeMerge is the merge judge's verdict of v's merge at now
+// (waits.JudgeMerge over v.Merge), with the review decision, the head and
+// the draft v's row shows.
+func (v PRState) judgeMerge(now time.Time) waits.MergeVerdict {
+	f := v.Merge
+	f.Decision, f.Head, f.Draft = v.decision(), v.Head, v.Draft
+	return waits.JudgeMerge(f, now)
+}
+
+// mergeOnset is since when v's merge, left to you, waits, with what began
+// it (waits.MergeOnset): magnum's review at the head, the required checks
+// passing there (the list magnum's CI wait reads: v.Merge.CI) and the
+// newest approval; zero and "" when v holds none of them.
+func (v PRState) mergeOnset() (time.Time, string) {
+	f := v.Merge
+	f.Head = v.Head
+	var review time.Time
+	if v.Review != nil && v.Review.SHA == v.Head {
+		review = v.Review.At
+	}
+	return waits.MergeOnset(f, review)
 }
 
 // ReviewAsk is a review asked of Who ("rev-ann", "team:<slug>") that is
@@ -681,8 +717,12 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	if err != nil {
 		return err
 	}
+	if err := fillMerge(ctx, st, m.cfg, v, repo, pr, pass.now); err != nil {
+		return err
+	}
+	judged := v.judgeMerge(pass.now) // the card's block line says the judge's words where magnum's own facts explain nothing
 	ci := store.WithHeadChecks(pr.CI, pr.HeadSHA, outside)
-	v.CI = prview.CI(store.SeenCI(ci, pr.HeadSHA, ignore), pr.HeadSHA, req, prview.Merge{Draft: pr.IsDraft, Decision: v.decision()})
+	v.CI = prview.CI(store.SeenCI(ci, pr.HeadSHA, ignore), pr.HeadSHA, req, prview.Merge{Draft: pr.IsDraft, Decision: v.decision(), Judged: &judged})
 	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
 	if err != nil {
 		return err
@@ -753,6 +793,21 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 		}
 	}
 	return nil
+}
+
+// fillMerge fills v with the facts of pr's merge (engine.ReadMergeFacts,
+// under cfg) and, while the merge judge at now says it waits on a new
+// approval, the heads its branch moved to (engine.HeadPushes): that wait's
+// onset, read for no other PR.
+func fillMerge(ctx context.Context, st *store.Store, cfg *config.Config, v *PRState, repo store.Repo, pr store.PR, now time.Time) error {
+	var err error
+	if v.Merge, err = engine.ReadMergeFacts(ctx, st, cfg, repo.FullName(), pr); err != nil {
+		return err
+	}
+	if v.judgeMerge(now).Class == waits.NewApproval {
+		v.Pushes, err = engine.HeadPushes(ctx, st, repo, pr.Number)
+	}
+	return err
 }
 
 // fillFixer fills v (magnum's row of id v.ID in st) with what the fix

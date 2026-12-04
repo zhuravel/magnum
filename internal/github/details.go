@@ -175,8 +175,9 @@ type ReviewGate struct {
 	Decision string
 	// Opinions are latestOpinionatedReviews(writersOnly: true): the latest
 	// approval or changes request (DISMISSED once dismissed) of each
-	// reviewer with write access, which is what Decision counts; never nil.
-	// SubmittedAt is not read.
+	// reviewer with write access, which is what Decision counts, with when
+	// it was submitted; never nil. A later COMMENTED review never replaces
+	// one here, as it does in latestReviews.
 	Opinions []LatestReview
 	// Complete is true when Opinions is every one (one page of at most 100).
 	Complete bool
@@ -327,7 +328,7 @@ const detailsFragment = `fragment PRDetails on PullRequest {
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } } }
   latestReviews(first: 100) { totalCount pageInfo { hasNextPage } nodes { state submittedAt author { login __typename } commit { oid } } }
   reviewDecision
-  latestOpinionatedReviews(first: 100, writersOnly: true) { totalCount pageInfo { hasNextPage } nodes { state author { login __typename } commit { oid } } }
+  latestOpinionatedReviews(first: 100, writersOnly: true) { totalCount pageInfo { hasNextPage } nodes { state submittedAt author { login __typename } commit { oid } } }
   timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 10) { nodes { ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } } } }
   activity: timelineItems(last: 10, itemTypes: [` + activityTypes + `]) { nodes { __typename ... on PullRequestReview { id submittedAt author { login __typename } authorAssociation } ... on IssueComment { createdAt author { login __typename } authorAssociation } ` + activityEvents + ` } }
   replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation ` + reviewCommentsFields + ` } }
@@ -457,9 +458,10 @@ type detailsJSON struct {
 	LatestOpinionatedReviews *struct {
 		connInfo
 		Nodes []struct {
-			State  string     `json:"state"`
-			Author *actorJSON `json:"author"`
-			Commit *struct {
+			State       string     `json:"state"`
+			SubmittedAt time.Time  `json:"submittedAt"`
+			Author      *actorJSON `json:"author"`
+			Commit      *struct {
 				Oid string `json:"oid"`
 			} `json:"commit"`
 		} `json:"nodes"`
@@ -749,7 +751,7 @@ func (d detailsJSON) reviewGate() *ReviewGate {
 		g.Decision = *d.ReviewDecision
 	}
 	for _, n := range o.Nodes {
-		r := LatestReview{State: n.State}
+		r := LatestReview{State: n.State, SubmittedAt: n.SubmittedAt}
 		if n.Author != nil {
 			r.AuthorLogin, r.AuthorType = n.Author.Login, n.Author.Typename
 		}

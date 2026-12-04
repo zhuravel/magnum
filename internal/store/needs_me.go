@@ -22,7 +22,7 @@ type ReviewGate struct {
 	// Opinions are the latest approval or changes request (DISMISSED once
 	// dismissed) of each reviewer with write access, which Decision counts
 	// (GitHub's latestOpinionatedReviews, writersOnly); Login in Account
-	// form, SubmittedAt not read.
+	// form. SubmittedAt is nil in a gate read before 2026-12-04.
 	Opinions []LatestReview `json:"opinions"`
 	// Complete is true when Opinions is every one (GitHub returns at most
 	// 100).

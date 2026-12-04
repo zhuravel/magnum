@@ -837,13 +837,13 @@ func (m factoryModel) nextDecision() (int64, bool) {
 		return 0, false
 	}
 	slices.SortStableFunc(rows, func(a, b FactoryRow) int {
-		if a.Since.IsZero() != b.Since.IsZero() { // a task without a time comes last
-			if a.Since.IsZero() {
+		if a.Waited().IsZero() != b.Waited().IsZero() { // a task without a time comes last
+			if a.Waited().IsZero() {
 				return 1
 			}
 			return -1
 		}
-		return a.Since.Compare(b.Since)
+		return a.Waited().Compare(b.Waited())
 	})
 	return rows[0].ID, true
 }

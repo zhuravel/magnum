@@ -236,6 +236,10 @@ func (e *Engine) lookOpen(ctx context.Context, c *openCand, pauses []openHold, r
 	}
 	_, f.CILow = e.githubLow(e.cfg.CIDispatchAs(repo.FullName()))
 	f.Approved, f.AfterCount = e.openApproval(ctx, *c.w, pr, &l)
+	var err error // merge_facts.go: rule 12's merge judge; a failed read keeps what the PR's row tells, never "merge is yours" past a block
+	if f.Merge, err = ReadMergeFacts(ctx, e.st, e.cfg, repo.FullName(), pr); err != nil {
+		e.warnUnlessStopped(ctx, err, "autofix open: the merge facts", "subject", prSubject(repo, pr.Number))
+	}
 	l.Starts = slices.DeleteFunc(l.Starts, func(at time.Time) bool { return now.Sub(at) >= 24*time.Hour })
 	if !e.d.DryRun && e.openLift(ctx, repo, pr, &l, f) { // fix_open_needs.go: you answered what the look raised, or its reviewer approved it
 		pr.State, pr.LastError = store.PRReviewed, nil

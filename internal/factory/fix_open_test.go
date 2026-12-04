@@ -20,6 +20,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The factory's look (fix_open.go): the ports of the engine's
@@ -754,5 +755,40 @@ func TestTheLooksVerdictCarriesNoPRText(t *testing.T) {
 	var v fixwork.OpenVerdict
 	if err := json.Unmarshal(b, &v); err != nil || v.Verdict == "" {
 		t.Errorf("the verdict does not read: %s (%v)", b, err)
+	}
+}
+
+// The factory's look judges the merge over the facts magnum read (FixLook's
+// Merge), as the engine's look does: your approved PR, idle, whose merge
+// GitHub marks BLOCKED is "merge is yours" only once magnum read at its head
+// that you can merge past the block; without that read the verdict says
+// GitHub blocks the merge.
+func TestTheFactorysLookFollowsTheMergeJudge(t *testing.T) {
+	for name, c := range map[string]struct {
+		past *waits.MergePastFacts
+		why  string
+	}{
+		"no merge-past read":    {nil, "nothing open at aaaaaaa · " + waits.BlockedWhy},
+		"you can merge past it": {&waits.MergePastFacts{Head: headA, Can: true}, "nothing open at aaaaaaa · approved, merge is yours: " + waits.MergePastWhy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newLookRig(t)
+			read := r.clock.Now().Add(-30 * time.Minute)
+			r.edit(shopPR, func(l *FixLook) {
+				l.PR.ReviewGate = &store.ReviewGate{Decision: "APPROVED"}
+				l.Merge = waits.MergeFacts{MergeState: "BLOCKED", RulesReadAt: read,
+					Rules:     &waits.RulesFacts{Approvals: 1},
+					CI:        waits.RequiredCI{PassedAt: read},
+					Approvals: []waits.Approval{{Login: "rev-ann", Commit: headA, At: read}}}
+				if c.past != nil {
+					p := *c.past
+					p.At = read
+					l.Merge.MergePast = &p
+				}
+			})
+			r.tick()
+			r.tick()
+			r.wantOpen(fixwork.OpenIdle, c.why)
+		})
 	}
 }
