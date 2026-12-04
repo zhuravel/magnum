@@ -85,6 +85,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr today; Rex and herdr-core are planned): what any such backend must do, in magnum's own types. |
+| [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
 | [terminaltest](#terminaltest) | Package terminaltest holds a hermetic terminal.Backend (Fake) and the contract suite (Conformance) that the fake, the herdr adapter and every later adapter pass. |
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
@@ -43131,6 +43132,118 @@ type View struct {
 	Panes  []Pane
 }
     View is List's answer: every group and every pane.
+
+```
+
+## hcterm
+
+```text
+package hcterm // import "github.com/zhuravel/magnum/internal/terminal/hcterm"
+
+Package hcterm is the terminal contract on herdr-core (`hc`, the core of the
+Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one
+answer per connection, the API `hc schema` describes (protocol generation 1).
+It reaches the core through Endpoint.Socket alone, never through the caller's
+environment (HC_SOCKET, HC_SESSION), and starts no core: every hc command
+starts one when none runs, so the CLI could never report that no core runs.
+The CLI also has no environment for a new terminal (`hc run` has no --env) and
+lists no labels (`hc ls --json`).
+
+The mapping. One core session holds all of magnum's named sessions, each a Herdr
+app space: the Endpoint's Name is the space, its Socket the core's. A group is a
+Herdr app tab and a pane a core terminal: the core has neither spaces nor tabs
+nor splits, so the adapter keeps them as labels on each terminal (herdr.space,
+herdr.tab, which the app places terminals by), and the labels of its own for
+what the app does not read (the group's and the pane's display labels). A pane's
+id is the terminal's address (t7), which the core never reuses and keeps across
+a restart; never its name.
+
+CONSTANTS
+
+const BackendName = "herdr-core"
+    BackendName is herdr-core's name, as Endpoint.Backend says it.
+
+
+TYPES
+
+type Backend struct {
+	// Has unexported fields.
+}
+    Backend is a space of a herdr-core session as a terminal.Backend.
+
+func New(ep terminal.Endpoint) (*Backend, error)
+    New is the backend of the space ep.Name in the core whose socket is
+    ep.Socket; its Endpoint names herdr-core as its backend. A space and a
+    socket are both needed.
+
+func (b *Backend) CloseGroup(ctx context.Context, group string) error
+    CloseGroup is terminal.kill and terminal.rm of every terminal of the space
+    labeled with the group's tab, after terminal.list of them (finished ones
+    too, which it removes). A group with no live terminal is gone.
+
+func (b *Backend) ClosePane(ctx context.Context, id string) error
+    ClosePane is terminal.kill (hangup, then terminate and kill) and terminal.rm
+    of a live terminal of the space, after terminal.get. A terminal of the space
+    whose program has finished is removed too, and gone.
+
+func (b *Backend) Endpoint() terminal.Endpoint
+    Endpoint is the space and its core's socket.
+
+func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
+    Get is terminal.get.
+
+func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
+    Keys is terminal.keys of keys, after terminal.get, once each is in the
+    vocabulary and one hc presses (hcKey). magnum's spelling of a named key and
+    of ctrl+<a-z> is hc's.
+
+func (b *Backend) Label(ctx context.Context, id, label string) error
+    Label is terminal.label of the pane's label ("" removes it), after
+    terminal.get.
+
+func (b *Backend) List(ctx context.Context) (terminal.View, error)
+    List is terminal.list of the live terminals labeled with the space:
+    each terminal a pane, each tab among them a group, labeled as its first pane
+    says. A terminal of the space with no tab keeps an empty group, and no group
+    is made up for it.
+
+func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
+    Open is terminal.run of the core's shell in Cwd with Env, labeled for a new
+    tab of the space: its id minted here. Focus is the app's: the core shows
+    nothing.
+
+func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error)
+    Process is terminal.get's pid, the shell's, and its foreground: the leader
+    of the terminal's foreground process group, which hc samples about twice a
+    second and reports none of for a moment after the start (0, never an idle
+    shell). hc reports no TTY.
+
+func (b *Backend) Read(ctx context.Context, id string, rs terminal.ReadSpec) (terminal.Screen, error)
+    Read is terminal.read, after terminal.get. Visible asks for no lines:
+    the screen. Recent and RecentUnwrapped (and "") ask for Lines lines of
+    history above the screen and keep the last Lines lines of what comes back;
+    with no Lines, hc's default, the screen. hc's text is unwrapped and plain,
+    so Recent reads as RecentUnwrapped and ANSI gives no escapes. The revision
+    is the text's own hash: the core keeps none. Truncated is hc's incomplete
+    read (history it no longer keeps, or the screen alone of a full-screen
+    program at work) that holds fewer lines than asked.
+
+func (b *Backend) Run(ctx context.Context, id, line string) error
+    Run is terminal.send of line (a paste, then Enter), after terminal.get,
+    once line is one line. hc holds it while a person types in a viewer (up to
+    its draft_wait, 60 s by default) and refuses a program that reports itself
+    blocked (ErrBlocked) before typing any of it.
+
+func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
+    Split is terminal.run of a shell labeled with the anchor's tab, after
+    terminal.get of the anchor. Place is checked and then left to the app:
+    the core has no layout.
+
+func (b *Backend) Traits() terminal.Traits
+    Traits are herdr-core's: no splits (a tab's layout is the app's own), and a
+    core that starts again keeps every terminal's address, labels and program (a
+    planned restart, a crash, SIGTERM; not `hc server stop`, a lost holder or a
+    reboot).
 
 ```
 

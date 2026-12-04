@@ -5512,6 +5512,111 @@ skill versions); people add theirs to the sections before it, at the end of the 
   no lines is the read of `RecentUnwrapped` alone. Fake.Run's doc and the traits test's doc comment are put right.
   No migration, no new key, no new dependency; `Run` has no live caller yet (slice 3).
 
+- **herdr-core's adapter on the terminal seam** (2026-12-04, `internal/terminal/hcterm`). No caller uses it yet:
+  `[panes] backend` still builds herdr alone, and slice 5 wires the others.
+  - Why the socket and not the hc CLI: every hc command starts a core when none runs, also with `HC_SOCKET` set
+    (probed on hc 0.1.23), so through the CLI the adapter could never say `ErrNoServer` and each call could start a
+    core. `hc run` also has no `--env`, and `hc ls --json` has no labels (List would cost a call per terminal). So
+    `New` takes the Endpoint alone, no binary path, and the adapter speaks the core's JSON-RPC 2.0 over
+    `Endpoint.Socket`, one connection per call, as herdr's client dials its own socket. It never reads
+    `HC_SOCKET` or `HC_SESSION`.
+  - The protocol generation (fix round 1). Each connection says `hello {"generation":1}` before its request. A core
+    that refuses generation 1 (kind unsupported_generation, "this core speaks generation 2") or answers another is
+    `ErrUnsupported`, with both generations or the core's version in the error, so a core that a Herdr app update
+    moved to another generation is never read with generation 1's shapes (a record without `state` would make every
+    pane look gone). hc keeps a connection open after a refused hello and answers what comes next (probed), so the
+    adapter waits for the hello's answer before it sends its request.
+  - The mapping. One core session holds magnum's named sessions: an Endpoint is a space of it (`Name`) on the core's
+    socket (`Socket`). A group is a tab, kept as the labels `herdr.space` and `herdr.tab` on each terminal (the Herdr
+    app places terminals by them); the tab's id is minted (`mg-` and random text), and the group's display label is
+    `magnum.group`. A pane is a terminal, its id the terminal's address (t7), which the core never reuses and keeps
+    across a restart. A terminal's name is never an address: hc resolves a name too, so Get refuses an answer whose
+    address is not the id, and one from another space. Every terminal starts the core's own shell with `herdr.seen`
+    0 (the app's mark for a terminal a client started). List shows the Endpoint's space alone, filtered by the core
+    and again by the adapter. Splits is false, so `Place` is checked (`CheckPlace`) and then left to the app.
+    `Status` is the program's own OSC 7501 report, its kind only when blocked, and a word outside the five is
+    unknown. A finished terminal is gone for every method; ClosePane and CloseGroup remove its record.
+  - Errors: one class per failure, the core's words kept (`hc <method>: <message> (kind <kind>)`). The kinds
+    not_found and finished are `ErrGone`, blocked `ErrBlocked`, unavailable `ErrUnavailable`, unknown_method and
+    unsupported_generation `ErrUnsupported`. A missing socket, or a socket no core is bound to, is `ErrNoServer` with
+    `ErrUnavailable`. A bound socket that refuses (a full accept queue) and a socket the process cannot open are
+    `ErrUnavailable` alone. A deadline is `ErrTimeout`. A call its context ended keeps the context's error in its
+    chain (`context.Canceled`, `context.DeadlineExceeded`), while it dials and while it waits for the answer, as
+    herdr's client and the contract's fake do: magnum tells a cancel from a failure by it (a round cut by a push
+    restarts only on `context.Canceled`).
+  - Input that may have arrived (fix round 1). `Run` and `Keys` add `ErrUncertain` when the request may have gone out
+    and no readable answer came back (a timeout, a cancel, a dropped connection, a malformed answer), and for every
+    error kind but those hc gives only before it types: not_found, finished, blocked, invalid_params,
+    status_mismatch, config, machine_unknown and unknown_method (hc checks the method before anything runs). So a
+    cancelled send, an unavailable core, a kind a later hc adds and an error with no kind are uncertain: a wrong
+    "nothing typed" can make a caller type a prompt twice, a wrong "uncertain" only marks it sent. A failed dial and
+    a failed hello are never uncertain: the request has not gone out.
+  - Input: `Run` calls `CheckLine`, `Keys` calls `CheckKeys` and then refuses a key hc does not press as it is
+    (`ErrInvalidInput`): a capital (hc types y for "Y"), a character outside ASCII, and punctuation hc does not
+    name. Every key magnum sends today passes. `Read` refuses an unknown source before any call too. hc holds a
+    send while a person types in a viewer (up to 60 s) and refuses a program that reports itself blocked before it
+    types anything (`ErrBlocked`).
+  - Reads: `Visible` asks for the screen (no lines). `Recent`, `RecentUnwrapped` and "" ask for `Lines` lines of
+    history and keep the last `Lines`; with no `Lines`, the screen. hc's text is plain and unwrapped, so `Recent`
+    reads as `RecentUnwrapped` and `ANSI` is ignored. `Revision` is an FNV-64a hash of the text, because the core
+    keeps none. `Truncated` is hc's incomplete read that holds fewer lines than asked.
+  - Process: the shell's pid and the leader of the foreground process group, which hc samples about twice a second.
+    hc reports no TTY and no other member of the group.
+  - Open, for the contract (slice 2): herdr-core says no server while its programs live, in two cases. During
+    `hc server restart`, which each update of the Herdr app also runs, the core's socket is missing for about 0.36 s
+    (probed: ENOENT). After a core crash or SIGTERM, no core runs until something starts one, which this adapter
+    never does: for minutes, or for good (hc-linux-probe.md, section 8). Through both, hc's holder keeps every
+    terminal, its program and its pid; only `hc server stop` and a reboot end them. The adapter then says
+    `ErrNoServer`, whose doc promises no panes, and from the socket alone it cannot tell these cases from a stop.
+    Until the contract says that with `ProgramsSurviveRestart` an `ErrNoServer` proves nothing about the programs,
+    the bridge must not do any of these on `ErrNoServer` from herdr-core:
+    - release slots;
+    - mark sessions lost;
+    - lay out new panes and resume agents, which would run a second agent beside one that lives on in the holder;
+    - let the worktree guard count "no pane processes" for that session (it holds off as unknown), or cleanup can
+      remove a checkout an agent still works in;
+    - send again a `Run` or `Keys` that came back `ErrUncertain` (a restart that cut a send is an EOF).
+
+    It may retry with a backoff, start the core after a grace of a few seconds (`hc server start` adopts the holder)
+    and, once List answers, carry on with the same ids.
+  - Tests: TestHerdrCoreKeepsTheTerminalContract runs the suite against a fake core on a Unix socket whose answers
+    are shaped like hc's; TestEachMethodIsTheCoreCallsItNeeds, TestARefusalBeforeTheCallMakesNoCoreCall,
+    TestEveryKeyMagnumSendsTodayIsOneTheCorePresses, TestTheCoresErrorsGainOneClassAndKeepTheirWords,
+    TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived, TestTheSocketsFailuresSayWhetherInputMayHaveArrived,
+    TestAnEndpointIsItsSpaceAlone, TestAnIdIsATerminalsAddressNeverItsName, TestAFinishedTerminalIsGone,
+    TestStatusIsTheProgramsOwnReport, TestAReadIsTheScreenOrTheLastLinesAskedFor,
+    TestAProcessIsTheShellAndItsForegroundLeader, TestTheTerminalsCarryTheirSpaceTabAndLabels,
+    TestTheEndpointsSocketAloneReachesTheCore, TestTheHerdrCoreBackendNamesItsSpaceAndItsTraits; and from fix
+    round 1 TestEachCallSaysHelloInGenerationOneFirst (the fake also fails any request on a connection that said
+    no hello), TestACoreOfAnotherGenerationIsUnsupported, TestAHelloWithNoAnswerSentNothing,
+    TestCloseGroupKillsItsOwnSpaceAndTabAlone, TestCloseGroupGoesOnPastATerminalThatWentMeanwhile and
+    TestTruncatedIsAnIncompleteReadShortOfTheLinesAsked, with the context's error and the kinds' rows added to the
+    socket and input tests. TestLiveHerdrCore (`MAGNUM_LIVE_HERDR_CORE=1`, the binary from
+    `MAGNUM_LIVE_HERDR_CORE_BIN`) starts its own `magnum-live-*` session, runs shell programs only, and keeps the
+    session's state (its socket too) in a folder of its own under /tmp, through `XDG_STATE_HOME`, which hc and its
+    core honor (probed: nothing appears under `~/.local/state`). Its panes' shells (the operator's login zsh) start
+    with an empty `ZDOTDIR` of its own, so none of his startup files runs and nothing it types reaches his shell
+    history: macOS's /etc/zshrc sets `HISTFILE` under `ZDOTDIR` (over the /dev/null the test also passes), and
+    the test checks the shell's own `$HISTFILE`. The cleanup stops the session within 30 s and removes that
+    folder, also on failure. It fails the test if the default state folder of the session appears, or if the
+    entries of `~/.local/state/herdr-core` (by name, and that folder's own time) differ from the start's; an entry's
+    own time is logged, since a running session writes there. The folder's name is short because hc refuses a
+    socket path over 103 bytes, and macOS reads /tmp as /private/tmp. Its terminals work in folders under /tmp: a
+    shell that Herdr Core.app starts in a folder on a removable volume hung before its prompt (macOS asks the app
+    for Removable Volumes access). Mutants, all killed: wrong classes for not_found and blocked, a name taken as an
+    address, a group label taken as a group id, status mis-mapped three ways, Visible reading history, Run, Keys
+    and Split without their checks, a capital let through, another space's terminal accepted, a finished terminal
+    taken as live, input with no answer not uncertain, a missing socket not no server, a full queue taken as no
+    server, a malformed or cancelled answer to input not uncertain, and List without its own space filter; and
+    from fix round 1 the review's four (CloseGroup without its own space and tab check, Truncated as `!complete`
+    alone, CloseGroup stopping at a terminal gone meanwhile, unavailable on input not uncertain) and the round's
+    own (the context's error dropped while reading, a connection at the context's deadline not taken as it, no
+    hello, no generation in it, another generation accepted, a hello's failure counted as uncertain, an unknown
+    kind on input taken as nothing typed, unsupported_generation without a class). Dropping the context's error
+    while dialing changes nothing today: Go's dialer keeps it in its own error, and the adapter's wrap is for a
+    dialer that would not.
+  - No migration, no new key, no new dependency.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
