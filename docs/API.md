@@ -17853,6 +17853,7 @@ type PRState struct {
 	MergedAt, ClosedAt                    *time.Time
 	Draft                                 bool
 	Head, ReviewedSHA, State, AuthorLogin string
+	SkipReason                            string
 	UpdatedAt                             time.Time
 	Approved                              bool
 	Open                                  engine.OpenVerdict
@@ -17959,18 +17960,19 @@ type PRState struct {
 	// Has unexported fields.
 }
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
-    Found says the registry has the PR; DaemonUp that magnum's daemon runs
-    (its pidfile names a live process); Watched that a [[watch]] of the
-    config covers the repository, so a PR not found yet will be; OpenWatch
-    that the watch runs autofix = "open", so a PR without a verdict has one
-    still to come. GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA,
-    State, AuthorLogin and UpdatedAt are magnum's row (prs); Approved that
-    GitHub's review gate says APPROVED. Open is the autofix = "open" verdict
-    (engine.KVPROpen) when HasOpen, and Stale says it no longer tells the PR's
-    state (OpenVerdict.Stale: magnum's last tick long ago or its daemon down,
-    another head, a row changed since). Fix is the fix loop that runs
-    (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing in
-    a thread; Attention is why magnum parked the PR in needs_attention (its
+    Found says the registry has the PR; DaemonUp that magnum's daemon runs (its
+    pidfile names a live process); Watched that a [[watch]] of the config covers
+    the repository, so a PR not found yet will be; OpenWatch that the watch runs
+    autofix = "open", so a PR without a verdict has one still to come. GHState,
+    MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin, SkipReason
+    (why magnum does not review the PR, in its own words: the watch rule that
+    skips it, or the Codex flag that holds it) and UpdatedAt are magnum's row
+    (prs); Approved that GitHub's review gate says APPROVED. Open is the autofix
+    = "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
+    tells the PR's state (OpenVerdict.Stale: magnum's last tick long ago or its
+    daemon down, another head, a row changed since). Fix is the fix loop that
+    runs (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing
+    in a thread; Attention is why magnum parked the PR in needs_attention (its
     kind) and AttentionMsg its summary in magnum's words, never the PR's text.
     FixReport is the fixer's report a fix job's attention names (readable under
     magnum's reviews directory, where the factory's fixer writes its report too;
@@ -47686,6 +47688,7 @@ const (
 	ClassReviewFailed Class = "review_failed"
 	ClassReviewStop   Class = "review_stop"
 	ClassUnknown      Class = "unknown_delivery"
+	ClassLetGo        Class = "let_go"
 	ClassFailedTwice  Class = "failed_twice"
 	ClassTaskYours    Class = "task_needs_you"
 	ClassUnreadable   Class = "task_unreadable"
@@ -47701,21 +47704,24 @@ const (
     The classes of a task's wait. On you, each as true as the stops it stands
     for: its questions, its ready card, an agent's dialog the factory does
     not answer, an agent whose recoveries ran out, a step that kept failing,
-    the factory's checks that kept crashing, GitHub that did not answer for 30
-    minutes, changes a check, a base run or a round left, a copy not as a stage
-    needs it, a config or a machine that lacks what a step needs, a branch
-    or a card that changed after your push, a step before the stage that did
-    not pass, the base the writer could not merge, a stacked task whose lower
-    task is not pushed, an agent's file not valid after its nudge, the issue's
-    tracker, no login for the branch, a key that already has a task, a claim's
-    switch refused, QA that could not run or judge, QA's defects the writer did
-    not fix, the local review that could not run or finish, its stop, a prompt
-    whose delivery is unknown, a task the factory's code panicked on twice,
-    a stop the factory knows no safe next step for (and a cause this build does
-    not name), and a task the screen cannot read. On others: the task at work,
-    a hold of the factory, the queue for a copy, an agent CLI's limit or login,
-    the issue's tracker that has not answered yet, a question you asked someone
-    in the issue (its author, mostly), and a task that is done.
+    the factory's checks that kept crashing, GitHub that did not answer for
+    30 minutes, changes a check, a base run or a round left, a copy not as
+    a stage needs it, a config or a machine that lacks what a step needs,
+    a branch or a card that changed after your push, a step before the stage
+    that did not pass, the base the writer could not merge, a stacked task whose
+    lower task is not pushed or lacks a commit of the base its branch holds,
+    an agent's file not valid after its nudge, the issue's tracker, no login
+    for the branch, a key that already has a task, a claim's switch refused,
+    QA that could not run or judge, QA's defects the writer did not fix, the
+    local review that could not run or finish, its stop, a prompt whose delivery
+    is unknown, a prompt you let go (whose turn the factory does not watch),
+    a task the factory's code panicked on twice, a stop the factory knows no
+    safe next step for (and a cause this build does not name), and a task the
+    screen cannot read. On others: the task at work (its agents or steps,
+    or its next step until you leave a pane of it), a hold of the factory, the
+    queue for a copy, an agent CLI's limit or login, the issue's tracker that
+    has not answered yet, a question you asked someone in the issue (its author,
+    mostly), and a task that is done.
 
 const (
 	ClassUnread    Class = "registry_unread"
