@@ -20,10 +20,11 @@
  "reviewDecision":null,
  "latestOpinionatedReviews":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}},
 "p405":{"id":"PR_405","number":405,"title":"t","url":"https://github.com/talkable/talkable/pull/405","author":{"login":"alice","__typename":"User"},"state":"OPEN","isDraft":false,"headRefOid":"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5","updatedAt":"2026-10-06T09:00:00Z",
- "latestReviews":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+ "latestReviews":{"totalCount":1,"pageInfo":{"hasNextPage":false},"nodes":[
+  {"state":"COMMENTED","submittedAt":"2026-10-06T08:30:00Z","author":{"login":"rev-ann","__typename":"User"},"commit":{"oid":"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}]},
  "reviewDecision":"APPROVED",
  "latestOpinionatedReviews":{"totalCount":1,"pageInfo":{"hasNextPage":false},"nodes":[
-  {"state":"APPROVED","author":{"login":"rev-ann","__typename":"User"},"commit":{"oid":"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}]}},
+  {"state":"APPROVED","submittedAt":"2026-10-06T08:00:00Z","author":{"login":"rev-ann","__typename":"User"},"commit":{"oid":"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}]}},
 "p406":{"id":"PR_406","number":406,"title":"t","url":"https://github.com/talkable/talkable/pull/406","author":{"login":"alice","__typename":"User"},"state":"OPEN","isDraft":false,"headRefOid":"e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6","updatedAt":"2026-10-06T09:00:00Z",
  "latestReviews":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
  "reviewDecision":"CHANGES_REQUESTED",

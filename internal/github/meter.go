@@ -74,6 +74,7 @@ var callKinds = func() [][2]string {
 		{"retitle", "retitle"},
 		{"review answers", "review answers"},
 		{"rules", "branch rules"},
+		{"merge as admin", "merge as admin"},
 		{"branch protection", "branch protection"},
 		{"radar", "radar"},
 		{"reply to review comment", "reply"},

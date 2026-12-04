@@ -291,6 +291,9 @@ func (e *Engine) pollRepo(ctx context.Context, w config.Watch, gh GitHub, rr git
 	}
 	e.dropStaleHeldMerges(ctx, repo, held, details) // after the rows took the radar's heads and bases and the confirmed closes
 	e.settlePushes(ctx, repo, rr.PRs)               // fix_confirm.go: the fixers' pushes GitHub did not confirm, on the heads it lists now
+	if len(rr.PRs) > 0 {
+		e.readMergeFacts(ctx, w, gh, repo, cmp.Or(rr.DefaultBranch, repo.DefaultBranch), now) // merge_facts.go: off the tick, on the rows the Details updated
+	}
 
 	if firstSync && len(errs) == 0 {
 		repoRow.FirstSyncedAt = new(now)
@@ -948,7 +951,7 @@ func (e *Engine) eligibleWhy(ctx context.Context, w config.Watch, pr store.PR) s
 func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, now time.Time) error {
 	subject := prSubject(repo, pr.Number)
 	e.recordPush(ctx, pr.ID, now)
-	e.event(ctx, "info", subject, "pr.head_changed", "new head "+textx.ShortSHA(pr.HeadSHA), map[string]any{"head_sha": pr.HeadSHA, "state": pr.State})
+	e.event(ctx, "info", subject, KindHeadChanged, "new head "+textx.ShortSHA(pr.HeadSHA), map[string]any{"head_sha": pr.HeadSHA, "state": pr.State})
 	e.supersedeCIRed(ctx, repo, pr) // ci_red.go
 	e.supersedeCompletion(ctx, pr)  // complete.go
 	switch pr.State {

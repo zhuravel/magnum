@@ -11,6 +11,7 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // Phases of a fix loop (FixState.Phase).
@@ -195,9 +196,16 @@ func ParseFixReport(text string, runID string) (FixReport, error) {
 // (fixwork.FixNeedsAsked).
 func FixNeedsAsked(msg string, entries []string) []string { return fixwork.FixNeedsAsked(msg, entries) }
 
-// OpenMergeIsYours reports whether GitHub's review gate g leaves the merge
-// of an own PR with nothing open to the operator (fixwork.OpenMergeIsYours).
-func OpenMergeIsYours(g *store.ReviewGate) bool { return fixwork.OpenMergeIsYours(g) }
+// OpenMergeIsYours reports whether GitHub's review gate g and the merge
+// judge's verdict m leave the merge of an own PR with nothing open to the
+// operator (fixwork.OpenMergeIsYours).
+func OpenMergeIsYours(g *store.ReviewGate, m waits.MergeVerdict) bool {
+	return fixwork.OpenMergeIsYours(g, m)
+}
+
+// OpenApproved reports whether GitHub's review gate g allows the merge of
+// an own PR, whatever the merge judge says (fixwork.OpenApproved).
+func OpenApproved(g *store.ReviewGate) bool { return fixwork.OpenApproved(g) }
 
 // OptionalCallsWords names the optional calls whose links are links
 // (fixwork.OptionalCallsWords).

@@ -474,6 +474,7 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	if !s.again { // the approval moves no start
 		f.Approved, f.AfterCount = e.openApproval(ctx, s)
 	}
+	f.Merge = look.Merge // rule 12's merge judge, over the facts magnum read
 }
 
 // lookCI is rule 11's facts of the CI of magnum's PR ci for PR work w
