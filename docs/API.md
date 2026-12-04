@@ -88,6 +88,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
 | [herdrshim](#herdrshim) | Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr) and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge that lets the code written against herdr run its panes on another backend, unchanged. |
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
+| [rexterm](#rexterm) | Package rexterm is the terminal contract on Rex (Superlogical's terminal server, 1.0.1), through its CLI: an Endpoint is one Rex session on one server, a group is a window of that session, a pane is a block. |
 | [terminaltest](#terminaltest) | Package terminaltest holds a hermetic terminal.Backend (Fake) and the contract suite (Conformance) that the fake, the herdr adapter and every later adapter pass. |
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
@@ -43487,6 +43488,133 @@ type Client interface {
 }
     Client is the part of *herdr.Client the adapter calls: 11 of the 18 methods
     of agents.Herdr, with their signatures.
+
+```
+
+## rexterm
+
+```text
+package rexterm // import "github.com/zhuravel/magnum/internal/terminal/rexterm"
+
+Package rexterm is the terminal contract on Rex (Superlogical's terminal server,
+1.0.1), through its CLI: an Endpoint is one Rex session on one server,
+a group is a window of that session, a pane is a block. Every call runs the rex
+binary against the endpoint's socket (-S), autostart off and no REX_* variable
+of magnum's own environment (cli.go). API calls run in a Lua script of one rex
+process (`rex do --json`), several to a script, so List is one process however
+many panes there are; screens come from `rex capture`, input from `rex send` and
+`rex send-key`. Rex's own error stays in the chain under the contract's class
+(errors.go). It logs nothing.
+
+CONSTANTS
+
+const BackendRex = "rex"
+    BackendRex is Rex's name: Endpoint.Backend of every rexterm backend.
+
+
+TYPES
+
+type Backend struct {
+	// Has unexported fields.
+}
+    Backend is one Rex session as a terminal.Backend: its windows are the
+    groups, their blocks the panes.
+
+func New(bin string, ep terminal.Endpoint) (*Backend, error)
+    New is the backend of the Rex session ep.Name on the server whose socket is
+    ep.Socket (a path, or unix:// and a path), run through the rex binary bin (a
+    path, or a name on PATH). The session need not exist: Open makes it.
+
+func (b *Backend) CloseGroup(ctx context.Context, group string) error
+    CloseGroup is session.close_window. The session stays when its last window
+    closes.
+
+func (b *Backend) ClosePane(ctx context.Context, id string) error
+    ClosePane is block.close: the program in it ends; a window whose last block
+    closes closes with it.
+
+func (b *Backend) Endpoint() terminal.Endpoint
+    Endpoint is the Rex session.
+
+func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
+    Get is session.list_blocks, for the block's window and label, and the
+    block's program status, process and title, in one script.
+
+func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
+    Keys presses keys in order: each run of named and control keys is one `rex
+    send-key` (Rex's spelling: escape for esc), each run of printable characters
+    one `rex send` of the characters, since send-key reads them on a US keyboard
+    (Y comes as y, ? is no key). After a call that typed, a failure is also
+    ErrUncertain.
+
+func (b *Backend) Label(ctx context.Context, id, label string) error
+    Label is session.set_block_label. Rex keeps no empty label: "" gives the
+    block its default ("Block" and its id's last 8 digits), which reads as "".
+
+func (b *Backend) List(ctx context.Context) (terminal.View, error)
+    List is one Lua script: session.view, then each block's program status,
+    process and title. A session that does not exist yet has no groups.
+
+func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
+    Open is session.new_window in the endpoint's session, its root block a shell
+    in g.Cwd with g.Env; when the session does not exist, session.create makes
+    it with that window.
+
+func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error)
+    Process is com.superlogical.terminal.process: the shell is the process
+    the block started (on macOS, the one under login), the foreground Rex's
+    foreground process, with its first argument alone (Rex returns no other).
+
+func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (terminal.Screen, error)
+    Read is `rex capture` of the block, which always returns the whole
+    scrollback (Rex has no capture of the last lines or of the screen alone):
+    Recent is its last Lines rows as the screen wraps them, RecentUnwrapped (and
+    "") its last Lines lines with soft wraps joined (0: all of them), Visible
+    the rows of the screen alone. ANSI reads Rex's vt format. The revision is a
+    hash of the text: Rex keeps none per read.
+
+func (b *Backend) Run(ctx context.Context, id, line string) error
+    Run is one `rex send` of line and a carriage return (Enter), the text on
+    rex's stdin, never in its arguments, once CheckLine takes the line (one
+    printable line) and id is a full block id.
+
+func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
+    Split is session.new_split of the anchor: Right beside it (Rex's
+    horizontal), Below under it (vertical), after it either way. Any other place
+    is refused (CheckPlace) before rex runs.
+
+func (b *Backend) Traits() terminal.Traits
+    Traits are Rex's: it splits; its ids and labels outlive a server restart;
+    whether a program comes back after one is Rex's resume rules, magnum's
+    server's configuration, so it is not claimed.
+
+type Error struct {
+	// Op is the CLI command (send, capture, do) or the API method.
+	Op string
+	// Exit is rex's exit status: 1 a failed request, 2 a bad command line,
+	// 3 a target it did not find, 4 no connection to the server; 0 for an
+	// API call's error inside a script that ran; -1 when rex did not exit
+	// on its own (it did not start, or the context ended it).
+	Exit int
+	// Msg is Rex's message as it wrote it.
+	Msg string
+	// Status and Code are the API's answer in the message ("(status=404
+	// code=not_found)"); 0 and "" when it carries none.
+	Status int
+	Code   string
+	// Target is the session a "session target ... not found" names.
+	Target string
+	// Has unexported fields.
+}
+    Error is a rex call that failed, in Rex's words: the CLI's message (its
+    stderr's first line) and exit status, or the API's error of one call in
+    a script. Its message never holds the text sent to a pane or a pane's
+    environment value (redact).
+
+func (e *Error) Error() string
+
+func (e *Error) Unwrap() error
+    Unwrap is why rex did not run: exec's error, or the context's.
 
 ```
 
