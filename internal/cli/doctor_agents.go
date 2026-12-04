@@ -169,8 +169,29 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 		default:
 			wrappers = append(wrappers, doctorPlainBinary(d, kind, k))
 		}
+		if onPath && k.NoDaemonFlag() != "" {
+			wrappers = append(wrappers, doctorNoDaemon(ctx, d, kind, k.NoDaemonFlag()))
+		}
 	}
 	return append(out, wrappers...)
+}
+
+// doctorNoDaemon is the "<kind> daemon" line of a kind with no_daemon args
+// (config.Kind.NoDaemon), from the probe the daemons run before a launch
+// (agents.Manager.NoDaemon): OK when the CLI's help lists the flag, so
+// every launch and resume passes it; a warning, saying what the probe
+// found, when the help does not list it or could not be read, so the lines
+// go without it, as before it.
+func doctorNoDaemon(ctx context.Context, d doctorDeps, kind, flag string) doctorCheck {
+	name := kind + " daemon"
+	ok, why := d.Agents.NoDaemon(ctx, kind)
+	if ok {
+		return doctorOK(name, fmt.Sprintf("%s: every %s launch and resume passes it, so no session runs in a shared background server started from another terminal's environment",
+			why, kind))
+	}
+	return doctorWarned(name, fmt.Sprintf("%s: %s launches and resumes go without %s, as before it", why, kind, flag),
+		fmt.Sprintf("update %s to a version whose help lists %s (Codex 0.173.0 does), then restart the daemons, which read the help at their first launch; [kinds.%s] no_daemon = [] stops asking",
+			kind, flag, kind))
 }
 
 // doctorLogin runs a kind's login check (config.Kind.LoginArgv, read by

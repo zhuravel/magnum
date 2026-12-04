@@ -54,10 +54,20 @@ func (f *fakeDoctorHerdr) Call(_ context.Context, method string, _, out any) err
 type fakeDoctorAgents struct {
 	wrapper   map[string]bool
 	codexHome string // every role's Codex home
+	// noDaemon is NoDaemon's answer per kind; a kind not in it has its
+	// help list the flag.
+	noDaemon map[string]string
 }
 
 func (f *fakeDoctorAgents) Wrapper(_ context.Context, kind string) (bool, error) {
 	return f.wrapper[kind], nil
+}
+
+func (f *fakeDoctorAgents) NoDaemon(_ context.Context, kind string) (bool, string) {
+	if why, ok := f.noDaemon[kind]; ok {
+		return false, why
+	}
+	return true, "`" + kind + " --help` and `" + kind + " resume --help` list --no-daemon"
 }
 
 func (f *fakeDoctorAgents) CodexHome(config.Role) string { return f.codexHome }
@@ -169,6 +179,37 @@ func TestDoctorShellProbesHaveNoTerminal(t *testing.T) {
 	}
 }
 
+// Doctor says in one line whether the Codex launches pass --no-daemon, so
+// none runs in a shared background server started from another terminal's
+// environment: what the probe of the help found, and, when the help does
+// not list the flag or could not be read, that the lines go without it and
+// what to do. A kind without no_daemon args (claude) and a CLI not on PATH
+// get no such line.
+func TestDoctorSaysWhetherCodexLaunchesPassNoDaemon(t *testing.T) {
+	_, d, _, ag := doctorFixture(t)
+	m := doctorByName(doctorAgentChecks(context.Background(), d))
+	c := m["codex daemon"]
+	if c.Status != "PASS" || !strings.Contains(c.Detail, "`codex --help` and `codex resume --help` list --no-daemon: every codex launch and resume passes it") {
+		t.Fatalf("codex daemon = %+v", c)
+	}
+	if _, ok := m["claude daemon"]; ok {
+		t.Fatalf("claude daemon = %+v, want no line (claude has no no_daemon args)", m["claude daemon"])
+	}
+	for _, why := range []string{"`codex --help` does not list --no-daemon", "`codex --help` failed: exec: \"codex\": executable file not found in $PATH"} {
+		ag.noDaemon = map[string]string{config.KindCodex: why}
+		c := doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]
+		if c.Status != "WARN" || c.Detail != why+": codex launches and resumes go without --no-daemon, as before it" ||
+			!strings.Contains(c.Fix, "update codex to a version whose help lists --no-daemon") || !strings.Contains(c.Fix, "restart the daemons") {
+			t.Fatalf("codex daemon (%s) = %+v", why, c)
+		}
+	}
+	fake := d.Run.(*execx.Fake)
+	fake.Rules = append([]execx.Rule{{Prefix: []string{"zsh", "-ic", "whence -w codex"}, Result: execx.Result{Stdout: []byte("codex: none\n")}}}, fake.Rules...)
+	if c, ok := doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]; ok {
+		t.Fatalf("codex daemon without codex on PATH = %+v, want no line", c)
+	}
+}
+
 // A zsh probe that does not answer is not a missing CLI: the fix says what
 // to check in the shell's startup, and the login check says why it did not run.
 func TestDoctorShellProbeTimeoutSaysWhatToCheck(t *testing.T) {
@@ -191,7 +232,7 @@ func TestDoctorHealthy(t *testing.T) {
 	want := map[string]string{
 		"config": "PASS", "herdr": "PASS", "herdr version": "WARN", "herdr methods": "PASS",
 		"codex": "PASS", "claude": "PASS", "codex login": "PASS", "claude login": "PASS", "codex wrapper": "PASS", "claude wrapper": "PASS",
-		"skill": "PASS", "prompts": "PASS", "gh": "PASS", "identity zhuravel": "PASS", "identity talkable-app": "WARN",
+		"codex daemon": "PASS", "skill": "PASS", "prompts": "PASS", "gh": "PASS", "identity zhuravel": "PASS", "identity talkable-app": "WARN",
 		"mysql": "PASS", "clone talkable/talkable": "PASS", "origin talkable/talkable": "PASS",
 		"mise exec": "PASS", "login shell": "PASS", "disk": "PASS", "codex staging": "PASS", "launchd": "PASS", "plugin": "PASS", "registry": "PASS",
 		"memory": "PASS",

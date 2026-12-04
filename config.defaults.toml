@@ -621,6 +621,13 @@ status_comment_note = ""          # a line of yours under the status comment whi
 #                                     # binary runs like the wrapper, without approval prompts or sandbox
 #                                     # (magnum answers prompts No; a sandboxed judge cannot post); doctor
 #                                     # fails a plain binary without it
+# no_daemon = ["--no-daemon"]         # every launch and resume, a wrapper's too, once: Codex 0.173 otherwise
+#                                     # attaches a session to one shared background server per CODEX_HOME,
+#                                     # which runs its commands in the environment it started with (another
+#                                     # terminal's identity, TMPDIR and hook socket); passed only when
+#                                     # `codex --help` and `codex resume --help` list it (an older Codex
+#                                     # refuses the flag), and `magnum doctor` says which; a zsh function that
+#                                     # passes it itself needs [] (a flag given twice stops Codex); [] = never
 # resume = ["resume", "{session}", "-c", "tui.resume_cwd=current"]   # the slot's directory, not the one the session
 #                                     # recorded (Codex 0.162 asks otherwise, and magnum does not answer)
 # model = ["--model", "{model}"]

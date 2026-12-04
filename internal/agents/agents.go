@@ -293,6 +293,9 @@ type Manager struct {
 
 	mu      sync.Mutex
 	wrapper map[string]bool // kind -> wrapper function detected (auto mode cache)
+	// noDaemon is each kind's answer to whether its CLI takes its
+	// no_daemon args (NoDaemon).
+	noDaemon map[string]noDaemonAnswer
 	// health holds each kind's compiled classifier rules ("" = the defaults).
 	health map[string][]healthRule
 	// tick counts ObserveSnapshot calls; titles is the namer's state per
@@ -395,7 +398,7 @@ func New(d Deps) *Manager {
 	if d.Sleep != nil {
 		sleep = d.Sleep
 	}
-	return &Manager{d: d, sleep: sleep, wrapper: map[string]bool{}, health: map[string][]healthRule{},
+	return &Manager{d: d, sleep: sleep, wrapper: map[string]bool{}, noDaemon: map[string]noDaemonAnswer{}, health: map[string][]healthRule{},
 		titles: map[int64]*titleState{}, denies: map[int64]*denyState{}, liveAt: map[int64]time.Time{}, idleFrom: map[int64]time.Time{},
 		switching: map[int64]bool{}, compacting: map[int64]bool{}, sidMissing: map[string]bool{}, rolloutWarned: map[int64]bool{},
 		recovered: map[int64]string{}, recoverLogged: map[int64]bool{}, rolloutHeld: map[string]bool{},

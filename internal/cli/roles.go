@@ -502,6 +502,12 @@ func rolesKinds(c *Context, cfg *config.Config, o rolesOpts) int {
 		fmt.Fprintf(tw, "  rename:\t%s\n", inspOrDash(k.Rename))
 		fmt.Fprintf(tw, "  start:\t%s\n", args(k.Start))
 		fmt.Fprintf(tw, "  args:\t%s\n", args(k.Args))
+		noDaemon := "-"
+		if k.NoDaemonFlag() != "" {
+			noDaemon = args(k.NoDaemon) + " (every launch and resume, a wrapper's too, when the CLI's help lists " + k.NoDaemonFlag() +
+				"; `magnum doctor` says whether yours does)"
+		}
+		fmt.Fprintf(tw, "  no daemon:\t%s\n", noDaemon)
 		fmt.Fprintf(tw, "  session:\t%s\n", k.SessionSource)
 		fmt.Fprintf(tw, "  permission prompts:\t%s\n", inspOrDash(k.OnPermissionPrompt))
 		fmt.Fprintf(tw, "  model switch:\t%s\n", rolesModelSwitch(k))
@@ -509,8 +515,9 @@ func rolesKinds(c *Context, cfg *config.Config, o rolesOpts) int {
 			if r.IsShell() || r.Kind != name {
 				continue
 			}
+			// As a CLI whose help lists the no_daemon flag gets it (the line above says when).
 			argv := k.Argv(config.LaunchArgs{Title: config.PlaceholderTitle, Model: r.Model, Effort: r.Effort,
-				Subagents: r.MaxSubagents, Wrapper: k.Wrapper == config.WrapperTrue, Extra: r.Args})
+				Subagents: r.MaxSubagents, Wrapper: k.Wrapper == config.WrapperTrue, NoDaemon: true, Extra: r.Args})
 			fmt.Fprintf(tw, "  starts %s:\t%s\n", r.Name, strings.Join(append([]string{name}, argv...), " "))
 		}
 		tw.Flush()

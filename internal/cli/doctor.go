@@ -96,6 +96,7 @@ type doctorHerdr interface {
 // doctorAgents is the part of *agents.Manager doctor uses.
 type doctorAgents interface {
 	Wrapper(ctx context.Context, kind string) (bool, error)
+	NoDaemon(ctx context.Context, kind string) (bool, string)
 	CodexHome(role config.Role) string
 }
 

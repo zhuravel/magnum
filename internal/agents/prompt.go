@@ -257,6 +257,7 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 		// pane, which herdr's code does not carry.
 		if line := m.paneError(ctx, store.Deref(sess.HerdrPaneID)); line != "" {
 			perr = fmt.Errorf("%w"+paneShows+"%s", perr, line) // PaneErrorOf reads it back
+			m.noDaemonRefused(m.sessionKind(sess), line)
 		}
 	}
 	// The prompt may have been delivered: record it whatever ctx does now.

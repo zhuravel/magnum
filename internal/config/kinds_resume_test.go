@@ -52,3 +52,67 @@ func TestExitKeysDefaultToSlashExitForClaudeOnly(t *testing.T) {
 	_, err := loadFiles(t, t.TempDir(), map[string]string{"config.toml": minimalConfig + "[kinds.claude]\nexit_keys = [\"/\", \" \"]\n"})
 	wantError(t, err, "exit_keys")
 }
+
+// Codex 0.173 attaches an interactive launch to a shared background server
+// whose commands run in the environment it started with. The codex kind
+// passes --no-daemon to every launch and resume whose CLI takes it
+// (LaunchArgs.NoDaemon), a wrapper's line too, after `resume <id>`, where
+// `codex resume` parses it; a line that carries it already (resume, start,
+// args without a wrapper, the role's args) gets it once, a CLI that does
+// not take it gets none, and so does a kind with no_daemon = [].
+func TestArgvPassesNoDaemonOnceWhereTheCLITakesIt(t *testing.T) {
+	codex := DefaultKinds()[KindCodex]
+	if !slices.Equal(codex.NoDaemon, []string{"--no-daemon"}) || codex.NoDaemonFlag() != "--no-daemon" {
+		t.Fatalf("codex no_daemon = %q, flag %q", codex.NoDaemon, codex.NoDaemonFlag())
+	}
+	for _, name := range []string{KindClaude, KindDroid, KindOMP} {
+		if k := DefaultKinds()[name]; len(k.NoDaemon) != 0 || len(k.Argv(LaunchArgs{NoDaemon: true})) != len(k.Argv(LaunchArgs{})) {
+			t.Errorf("%s no_daemon = %q, want none", name, k.NoDaemon)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(k *Kind)
+		a    LaunchArgs
+		want int
+	}{
+		{"launch", nil, LaunchArgs{NoDaemon: true}, 1},
+		{"wrapper", nil, LaunchArgs{NoDaemon: true, Wrapper: true}, 1},
+		{"resume", nil, LaunchArgs{Session: "u-1", NoDaemon: true}, 1},
+		{"a CLI that does not take it", nil, LaunchArgs{Session: "u-1"}, 0},
+		{"start carries it", func(k *Kind) { k.Start = []string{"--search", "--no-daemon"} }, LaunchArgs{NoDaemon: true}, 1},
+		{"args carry it", func(k *Kind) { k.Args = append(k.Args, "--no-daemon") }, LaunchArgs{NoDaemon: true}, 1},
+		{"args under a wrapper", func(k *Kind) { k.Args = append(k.Args, "--no-daemon") }, LaunchArgs{NoDaemon: true, Wrapper: true}, 1},
+		{"the role's args carry it", nil, LaunchArgs{NoDaemon: true, Extra: []string{"--no-daemon"}}, 1},
+		{"resume carries it", func(k *Kind) { k.Resume = append(k.Resume, "--no-daemon") }, LaunchArgs{Session: "u-1", NoDaemon: true}, 1},
+		{"no_daemon = []", func(k *Kind) { k.NoDaemon = nil }, LaunchArgs{NoDaemon: true}, 0},
+	} {
+		k := codex
+		k.Start, k.Args, k.Resume = slices.Clone(k.Start), slices.Clone(k.Args), slices.Clone(k.Resume)
+		if tc.edit != nil {
+			tc.edit(&k)
+		}
+		got := k.Argv(tc.a)
+		if n := len(slices.DeleteFunc(slices.Clone(got), func(a string) bool { return a != "--no-daemon" })); n != tc.want {
+			t.Errorf("%s: argv %q passes --no-daemon %d times, want %d", tc.name, got, n, tc.want)
+		}
+	}
+	for _, wrapper := range []bool{false, true} {
+		got := codex.Argv(LaunchArgs{Session: "u-1", NoDaemon: true, Wrapper: wrapper})
+		if got[0] != "resume" || got[1] != "u-1" || slices.Index(got, "--no-daemon") < 2 {
+			t.Errorf("resume argv %q (wrapper %v): the flag must follow `resume <id>`", got, wrapper)
+		}
+	}
+
+	// A [kinds.codex] block keeps the default unless it sets no_daemon; [] turns it off.
+	cfg := mustLoad(t, map[string]string{"config.toml": minimalConfig + "[kinds.codex]\nstart = [\"--search\"]\n"})
+	if k, _ := cfg.KindSpec(KindCodex); !slices.Equal(k.NoDaemon, []string{"--no-daemon"}) {
+		t.Errorf("codex no_daemon with start set = %q, want the default", k.NoDaemon)
+	}
+	cfg = mustLoad(t, map[string]string{"config.toml": minimalConfig + "[kinds.codex]\nno_daemon = []\n"})
+	if k, _ := cfg.KindSpec(KindCodex); len(k.NoDaemon) != 0 {
+		t.Errorf("codex no_daemon = %q, want none", k.NoDaemon)
+	}
+	_, err := loadFiles(t, t.TempDir(), map[string]string{"config.toml": minimalConfig + "[kinds.codex]\nno_daemon = [\"no-daemon\"]\n"})
+	wantError(t, err, "no_daemon")
+}

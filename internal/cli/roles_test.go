@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -364,7 +365,14 @@ func TestRolesKinds(t *testing.T) {
 			"-c project_doc_max_bytes=0 instead when it changes only AGENTS.md or AGENTS.override.md (no AGENTS.md of the checkout); else its MCP servers: off "+
 			`(first -c mcp_servers.{server}.url="https://mcp.invalid" for a url server and -c mcp_servers.{server}.command="true" for a command server that your config does not declare)`,
 		"--setting-sources user when the PR changes .mcp.json, or a .claude/, CLAUDE.md, CLAUDE.local.md or AGENTS.md in any directory "+
-			"(the session loads your user settings only)\n")
+			"(the session loads your user settings only)\n",
+		"no daemon:", "--no-daemon (every launch and resume, a wrapper's too, when the CLI's help lists --no-daemon; `magnum doctor` says whether yours does)\n")
+	if !regexp.MustCompile(`(?m)^  starts codex-judge: +codex .* --no-daemon( |$)`).MatchString(out) {
+		t.Errorf("the codex judge's line lacks --no-daemon:\n%s", out)
+	}
+	if regexp.MustCompile(`(?m)^  starts claude-review: .*--no-daemon`).MatchString(out) {
+		t.Errorf("the claude line carries --no-daemon:\n%s", out)
+	}
 	if i, j := strings.Index(out, "droid (used by"), strings.Index(out, "omp (no role"); i < 0 || j < i {
 		t.Errorf("kinds the roles use come first:\n%s", out)
 	}
