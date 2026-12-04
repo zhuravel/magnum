@@ -185,7 +185,7 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 		if c := cmp.Compare(a.Group, b.Group); c != 0 || a.Group == tui.GroupDone {
 			return c
 		}
-		return a.Since.Compare(b.Since) // NEEDS YOU (as `a` walks it), WAITS ON OTHERS and LEFT ALONE: the oldest wait first
+		return a.Waited().Compare(b.Waited()) // NEEDS YOU (as `a` walks it), WAITS ON OTHERS and LEFT ALONE: the oldest wait first, by its onset
 	})
 	d.Repos = s.repos()
 	switch {
@@ -592,6 +592,8 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 	}
 	if v.pr != nil {
 		row.Mark = v.pr.mark // magnum's fixer at work on the PR moves too
+		// the onset of its PR's wait (spec 5.4): WAITED counts from it
+		row.Began, row.BeganWhat = v.pr.began, v.pr.beganWhat
 		v.pr.cells.fill(&row)
 		row.PR, row.DeployFirst = v.pr.pr, v.pr.deploy
 		row.Stagings = v.pr.stagings // staging_cells.go: the review daemon's record, as your own PR's row reads it

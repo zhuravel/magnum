@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // CI is a PR's CIInfo at head, by its repository's required checks req
@@ -86,10 +87,11 @@ func CI(ci *store.CIStatus, head string, req store.RequiredChecks, m Merge) *tui
 // behind its base, or a block (BLOCKED, DRAFT) that magnum's facts explain
 // as far as they go (a draft, the required checks that failed, did not
 // run or have not finished, the reviews GitHub's gate still wants), else
-// a rule magnum does not read (conversations to resolve, a deployment,
-// signed commits: what the PR's merge box lists); "" for a merge GitHub
-// does not block or has not computed (UNKNOWN), and for an older commit's
-// read.
+// the merge judge's words of a PR whose merge magnum judges (m.Judged,
+// judgedBlock), else a rule magnum does not read (conversations to
+// resolve, a deployment, signed commits: what the PR's merge box lists);
+// "" for a merge GitHub does not block or has not computed (UNKNOWN), and
+// for an older commit's read.
 func mergeBlock(state string, out *tui.CIInfo, m Merge) string {
 	if out.Stale {
 		return ""
@@ -125,6 +127,9 @@ func mergeBlock(state string, out *tui.CIInfo, m Merge) string {
 		case "CHANGES_REQUESTED":
 			why = append(why, "changes are requested")
 		}
+		if len(why) == 0 && m.Judged != nil && m.Judged.Why != "" {
+			return judgedBlock(*m.Judged)
+		}
 		if len(why) == 0 {
 			why = []string{"a rule magnum does not read"}
 		}
@@ -132,6 +137,17 @@ func mergeBlock(state string, out *tui.CIInfo, m Merge) string {
 		return ""
 	}
 	return "GitHub blocks the merge: " + strings.Join(why, ", ")
+}
+
+// judgedBlock is the merge judge's verdict v of a block magnum's own facts
+// do not explain, as the card's line: the judge's own sentence where it
+// names GitHub's block (a merge past it, a block magnum cannot read), else
+// its words after "GitHub blocks the merge: ".
+func judgedBlock(v waits.MergeVerdict) string {
+	if v.Class == waits.MergePast || v.Class == waits.BlockedUnknown {
+		return v.Why
+	}
+	return "GitHub blocks the merge: " + v.Why
 }
 
 // andList joins names as a sentence does: "a", "a and b", "a, b and c".
@@ -146,10 +162,13 @@ func andList(names []string) string {
 // blocks its merge (tui.CIInfo.Blocked): whether it is a draft, and
 // GitHub's review decision (store.ReviewGate.Decision: APPROVED,
 // CHANGES_REQUESTED or REVIEW_REQUIRED; "" when its base requires no
-// review or magnum has not read the gate).
+// review or magnum has not read the gate), and the merge judge's verdict of
+// a PR whose merge magnum judges (your own; nil for a colleague's), whose
+// words say a block magnum's own facts do not explain.
 type Merge struct {
 	Draft    bool
 	Decision string
+	Judged   *waits.MergeVerdict
 }
 
 // ciState folds counts into a board state: a failure wins, then anything

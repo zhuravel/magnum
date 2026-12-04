@@ -24,6 +24,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // MagnumFixes is magnum's registry as the fix lane reads it: FixOwner, the
@@ -558,7 +559,8 @@ func (m *magnumRegistry) FixCI(ctx context.Context, ref PRRef, configured []stri
 // while the PR needs attention (engine.KVPRAttention; "" for none), the
 // links of its stalemate's threads (engine.KVPRStalemate) and the
 // identities magnum reviewed the PR as before its own
-// (engine.KVPRFormerIdentities).
+// (engine.KVPRFormerIdentities), and the facts of its merge as the merge
+// judge reads them (engine.ReadMergeFacts).
 type FixLook struct {
 	FixCIPR
 	Owner     fixwork.FixOwner
@@ -567,6 +569,7 @@ type FixLook struct {
 	Attention string
 	Stalemate []string
 	Former    []string
+	Merge     waits.MergeFacts
 }
 
 // fixPR is l as the fixer's start reads a PR (FixPR), for the look's read
@@ -682,6 +685,9 @@ func (m *magnumRegistry) lookOf(ctx context.Context, st *store.Store, repo store
 		return fail(err)
 	} else if has {
 		out.Former = engine.FormerIdentities(raw)
+	}
+	if out.Merge, err = engine.ReadMergeFacts(ctx, st, m.cfg, repo.FullName(), out.PR); err != nil {
+		return fail(err)
 	}
 	return out, nil
 }

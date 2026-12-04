@@ -32,6 +32,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 const prsUsage = "[--repo owner/name|name] [--view all|magnum|mine|ready] [--sort updated|last-review|reviewer-activity|requested|changes|state] [--desc] [--all] [--needs-me] [--auto-approved] [--json] [--limit N]"
@@ -414,6 +415,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 		panes := readFixerPanes(ctx, st, layout, owners, mc, inspNow()) // fixer_panes.go: one read of each daemon's sessions
 		out := make([]tui.PRBoardRow, 0, len(rows))
 		ids := make([]int64, 0, len(rows))
+		mine := textx.MatchLogins(self)
 		for _, r := range rows {
 			ids = append(ids, r.PRID)
 			row := prsBoardRow(r, self)
@@ -437,8 +439,9 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			// A required check magnum read at the head outside the rollup
 			// counts, and a check ignore_checks names is absent, as the
 			// approval's gates read the checks; GitHub's block of the merge
-			// reads the review gate of the same Details read.
-			merge := prview.Merge{Draft: r.Draft}
+			// reads the review gate of the same Details read, and the merge
+			// judge's words say a block of your own PR the rest leaves unsaid.
+			merge := prview.Merge{Draft: r.Draft, Judged: prsJudged(ctx, st, cfg, r, mine)}
 			if r.ReviewGate != nil {
 				merge.Decision = r.ReviewGate.Decision
 			}
@@ -530,9 +533,9 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			}
 		}
 		prsOpenFacts(ctx, st, cfg, owners, rows, out)
-		prsOpenVerdicts(ctx, st, owners, mc, rows, out, textx.MatchLogins(self))
-		for i := range out { // the unread line only where the merge is your next move, as the factory says it
-			if !out[i].MergeIsYours() {
+		prsOpenVerdicts(ctx, st, cfg, owners, mc, rows, out, mine)
+		for i := range out { // the unread line only at your merge step, whatever the merge judge says, as the factory says it
+			if !out[i].AtMergeStep() {
 				out[i].StagingUnread = ""
 			}
 		}
@@ -544,7 +547,6 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 				}
 			}
 		}
-		mine := textx.MatchLogins(self)
 		refused, _ := st.NoApprovalReviews(ctx) // a registry that cannot say counts no gate's comment
 		for i, r := range rows {
 			if r.ReviewGate != nil {
@@ -609,6 +611,27 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, owne
 	}
 }
 
+// prsJudged is the merge judge's verdict of r's merge (engine.ReadMergeFacts
+// at now), for the card's line of a block magnum's own facts do not explain
+// (prview.Merge.Judged): only of your own open PR (mine) whose merge GitHub
+// marks BLOCKED, the PRs magnum judges; nil for every other, and for one
+// whose registry cannot say, which keeps "a rule magnum does not read".
+func prsJudged(ctx context.Context, st *store.Store, cfg *config.Config, r store.BoardRow, mine func(string) bool) *waits.MergeVerdict {
+	if r.GHState != store.GHOpen || r.CI == nil || r.CI.Merge != "BLOCKED" || !mine(r.Author) {
+		return nil
+	}
+	pr, err := st.PRByID(ctx, r.PRID)
+	if err != nil {
+		return nil
+	}
+	f, err := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr)
+	if err != nil {
+		return nil
+	}
+	v := waits.JudgeMerge(f, inspNow())
+	return &v
+}
+
 // prsOpenVerdicts marks your own open PRs (mine: their author is one of
 // your logins) with autofix = "open"'s verdict, by who fixes the PR
 // (owners, fix_owners.go): the factory's of a PR it fixes (open.json in its
@@ -621,11 +644,15 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, owne
 // four polls old, the PR's head moved past the verdict or its row changed
 // after it; Merge marks a verdict idle with the merge yours
 // (engine.OpenMergeIsYours over the PR's review gate, which the verdict
-// read: a later row is stale), where the board puts a staging deploy first
-// (tui.PRBoardRow.DeployNeedsYou). A registry that cannot say leaves them
+// read: a later row is stale, and the merge judge over its merge facts,
+// engine.ReadMergeFacts: never a merge GitHub blocks that you cannot merge
+// past); Approved marks a verdict idle whose review gate allows the merge,
+// whatever the judge says (engine.OpenApproved), where the board puts a
+// staging deploy first (tui.PRBoardRow.DeployNeedsYou: the desk's rule 8
+// before its rules 9 and 10). A registry that cannot say leaves them
 // unmarked rather than the board.
-func prsOpenVerdicts(ctx context.Context, st *store.Store, owners fixOwners, mc daemonClock, rows []store.BoardRow, out []tui.PRBoardRow,
-	mine func(string) bool) {
+func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, mc daemonClock,
+	rows []store.BoardRow, out []tui.PRBoardRow, mine func(string) bool) {
 	now := inspNow()
 	for i, r := range rows {
 		if r.GHState != store.GHOpen || !mine(r.Author) {
@@ -643,9 +670,11 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, owners fixOwners, mc 
 		if err != nil {
 			continue
 		}
+		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head,
-			Stale: v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
-			Merge: v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate)}
+			Stale:    v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
+			Merge:    v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now)),
+			Approved: v.Verdict == engine.OpenIdle && engine.OpenApproved(pr.ReviewGate)}
 	}
 }
 

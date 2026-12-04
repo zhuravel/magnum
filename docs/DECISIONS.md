@@ -39250,6 +39250,101 @@ skill versions); people add theirs to the sections before it, at the end of the 
     mutants, each run alone, killed (the end taken as the merge's time or earlier; a zero end dropping the
     name).
   - No migration, no new key, no new dependency.
+- **"Merge is yours" rests on the merge judge, and a merge row waits since the fact that made it true**
+  (2026-12-04, the factory desk's slice 1, part B, spec 5.3 rules 9 and 10, 5.4 and 6.1). On a repository whose
+  admins merge past its rules, GitHub reads BLOCKED on every approved PR (the probe of 2026-12-03), so its merge
+  state alone cannot say whether you can merge. Before, the look said "approved, merge is yours" on every
+  approved PR with nothing open, also while GitHub blocked the merge for a reason magnum did not read. A merge
+  row's WAITED counted from the look's last verdict, and a restart of either daemon moved it.
+  - This supersedes one rejection of "A PR's CI line links its failed jobs and says why GitHub blocks the merge"
+    (2026-11-08): the block on home's row and its move. "Merge it" on a PR that you cannot merge sent you to
+    GitHub for nothing, so the row now says why the merge waits. The row stays one line. The reading of
+    `mergeable` stays rejected: the judge reads the merge state and the facts beside it.
+  - The reads (B6, B7). github.BranchRules reads the rules that GitHub applies to a branch, merged over every
+    ruleset (the highest count of approvals, the union of the checks, any flag that one ruleset sets). A failed
+    read is an error, never rules that require nothing. github.CanMergeAsAdmin reads `viewerCanMergeAsAdmin` as
+    the identity that asks. The review daemon keeps them off the tick, on a goroutine per repository (mergeWG),
+    in two kv records: `repo.<owner>/<repo>.rules` (once an hour per repository and branch, the poll identity) and
+    `pr.<id>.merge_past` (the operator's gh identity, never the App, only for an approved PR that GitHub marks
+    BLOCKED at a head where every required check passed, once per head and again after an hour). A failed read
+    keeps the last good rules beside its error, and records a merge past as failed with `can` false. The prune
+    sweeps the merge-past records of closed PRs.
+  - The judge (B8). waits.JudgeMerge (stdlib only) decides one class from the facts, in this order: a draft and a
+    review that GitHub still wants, a conflict, then, with rules read within RulesBound (2h), a required check
+    that did not pass at the head (ChecksOwed) and an approval of an older commit under a last-push rule
+    (NewApproval, which names the approver). A merge state that allows the merge is MergeYours. BLOCKED is
+    MergePast only with a merge-past read at the head that worked, said `can` and is within MergePastBound (2h).
+    Any less is BlockedUnknown ("GitHub blocks the merge; magnum cannot read which rule"), with the facts and
+    when magnum last read them as the long form. Every reader takes the same verdict: the look's idle words
+    (rule 12, engine and factory, through fixwork.OpenMergeIsYours), the board's merge mark, the factory's
+    waits (mergeWait, blockedMergeWait, newApprovalWait) and the status comment's Who.
+  - The onset (B9). waits.MergeOnset is the latest of magnum's review at the head, the required checks passing
+    there and the newest approval, each named ("rev-ann approved"). waits.NewApprovalOnset is the first push
+    after the approved commit, from the PR's `pr.head_changed` events. FactoryRow.Began and BeganWhat carry it
+    (cleaned with the row). WAITED, the order within a group and `a`'s walk use the onset, else the since. The
+    digest's "new for you" still counts by the since, because a merge whose approval came before you left is
+    still new when the look says so after.
+  - Rulings where the code differs from the plan. PRState holds one waits.MergeFacts (Merge) instead of a field
+    per fact. A draft is BlockedUnknown with "GitHub merges no draft". The onset's required checks are the
+    branch rules' checks, or every check at the head before the rules were read; the configured
+    `required_checks` patterns are not used. The pushes are read only for a PR that the judge says waits on a
+    new approval. When the approved commit is not among the pushes (retention dropped it), the onset is the
+    first push after the approval's time. verdictWait keeps the look's words only when the live judge agrees
+    with them, else it builds the wait again through nextWait, which in that short case drops the optional
+    calls and "N commits after the approval". BeganWhat is carried and cleaned but not drawn yet: part C draws
+    it.
+  - Mutants, each run alone. Killed: rules past their bound, or unread, treated as read; a failed merge-past
+    read treated as `can`, in the judge and in the engine's record; a merge past of another head, in the judge
+    and in the engine's keep; the onset taken from the verdict's since (a restart moves it); the digest counted
+    by the onset; the sort, the WAITED cell and the cleaning of the onset's words; the pushes read on every PR;
+    the judge ignored by the status comment and the idle words. Four survived the first tests and were then
+    killed by a new test each: the merge outside autofix = "open" with a moved onset
+    (TestAMergeWithoutAVerdictBeganAtTheSameFacts), the board's merge mark blind to the judge
+    (TestTheBoardsMergeMarkFollowsTheMergeJudge), and the engine's and the factory's look blind to the merge
+    facts (TestTheLooksIdleVerdictFollowsTheMergeJudge, TestTheFactorysLookFollowsTheMergeJudge). No survivors.
+  - No migration (kv records), no new configuration key, no new dependency.
+- **The merge judge after its review: the deploy first, magnum's own required checks, kept answers and true
+  facts** (2026-12-04, the factory desk's slice 1, part B, fix round 1, the review of df217837). The review
+  found one P2 and nine P3s. The orchestrator's rulings bind; P3-4 (rebuilt words drop the optional calls for
+  about one tick) is accepted with no change.
+  - This supersedes the part B entry above where they differ: the deploy-first rule, the required checks of
+    the judge and the onset, the rules record's checks, and a failed merge-past read that records `can` false.
+  - P2-1. Rule 8 (deploy to a staging first) is decided before the merge judge, for every approved PR whatever
+    its class. Before, only a merge the judge left to you deployed first, so a merge magnum could not judge
+    sent you to GitHub's button without the deploy. The factory's wait at the merge step carries `approved`;
+    the board has PROpen.Approved and PRBoardRow.AtMergeStep, and the JSON has `open.approved`.
+  - P3-1. The judge and the onset take the required checks from magnum's CI wait (waits.RequiredCI from
+    fixwork.HeadCI over store.RequiredChecks): the configured patterns, else GitHub's list (rulesets, else
+    classic branch protection), without `ignore_checks`. Before, the judge read the rulesets' checks by exact
+    name, so an ignored third-party check made every approved PR wait on CI. The rules record keeps only
+    what that list lacks: the approvals and the last-push rule.
+  - P3-2. A failed merge-past read keeps the last answer of the same head (Can, At) beside TriedAt and Err.
+    Both reads are tried again 5 minutes after a failure (mergeRetryEvery), well inside their 2-hour bounds.
+    Only the daemon's context ending is a stop: a read that the pass's 2-minute limit cuts short is a failed
+    read, recorded and backed off.
+  - P3-3. Only your own PRs get the merge-past read, since the judge judges only those (the factory publishes
+    as you). The rules stay a read of their own, one REST call per repository per hour. Folding them into the
+    required-checks read would change that read's 6-hour refresh and its identity, a larger change than one
+    shared cache.
+  - P3-5. The approvals come from the review gate's opinions (latestOpinionatedReviews, writersOnly), which
+    GitHub's review decision counts, with their submittedAt. A later COMMENTED review hides an approval in
+    latestReviews, so the judge asked again a reviewer whose approval GitHub still counts.
+  - P3-6. GitHub's UNKNOWN, and a merge state read at another head (MergeFacts.MergeStateHead), are
+    BlockedUnknown with their own words, never a merge GitHub allows. A conflict read at an older head is no
+    conflict at the head.
+  - P3-7. The facts say what is true. A PR into another base than the default branch says "magnum reads no
+    branch rules of the base <base>" (MergeFacts.OtherBase) and nothing of the merge past. A PR whose base
+    requires no review gets no merge-past read, and its facts say nothing of it.
+  - P3-8. The card's CI line of a block that magnum's own facts do not explain uses the judge's words on your
+    own PR (prview.Merge.Judged), so it never says "a rule magnum does not read" beside "you can merge past
+    it". A colleague's PR keeps those words.
+  - P3-9. Two new tests kill the two surviving mutants: the rules of the default branch used for a stacked PR
+    (TestAStackedPRIsNotJudgedByTheDefaultBranchsRules) and magnum's review of an older head taken for the
+    onset (TestAReviewOfAnOlderHeadIsNotTheOnset).
+  - Each fix has a test that failed first. The mutants run by hand were all killed: the stop tested on the
+    pass's context, a failure that overwrites the kept answer, the merge-past read for a colleague's PR, the
+    approvals from latestReviews, and the base check of the rules.
+  - No migration (kv records; the gate's opinions gain a time), no new configuration key, no new dependency.
 
 ## Learned rules
 
