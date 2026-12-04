@@ -320,9 +320,13 @@ func TestLiveHerdrCore(t *testing.T) {
 // sendWhole holds Send to its word on a real core: a text of many lines, an
 // empty one among them, reaches the program whole as one bracketed paste,
 // and then exactly one Enter. The program is cat -v, after a printf turned
-// bracketed paste on and stty turned the line discipline's echo, line
+// bracketed paste on and reported the status idle (Send types only into an
+// idle program here), and stty turned the line discipline's echo, line
 // editing and CR-to-NL off: it prints each byte as it reads it, the paste's
-// marks as ^[[200~ and ^[[201~ and an Enter as ^M.
+// marks as ^[[200~ and ^[[201~ and an Enter as ^M. A sh -c runs them, so the
+// shell of the pane is never the foreground between the report and cat (hc
+// clears a status whenever it finds that shell there). First, a Send into
+// the bare shell is refused with nothing typed.
 func sendWhole(t *testing.T, c *liveCore, b *hcterm.Backend, anchor string) {
 	t.Helper()
 	ctx := t.Context()
@@ -331,10 +335,12 @@ func sendWhole(t *testing.T, c *liveCore, b *hcterm.Backend, anchor string) {
 		t.Fatal(err)
 	}
 	waitPrompt(t, b, p.ID)
-	if err := b.Run(ctx, p.ID, `printf '\033[?2004h'; stty -icanon -echo -icrnl; cat -v`); err != nil {
+	sendToShell(t, b, p.ID)
+	if err := b.Run(ctx, p.ID, `sh -c 'printf "\033[?2004h\033]7501;state=idle:app=fake\033\\\\"; stty -icanon -echo -icrnl; exec cat -v'`); err != nil {
 		t.Fatal(err)
 	}
 	waitBusy(t, b, p.ID, "cat")
+	waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusIdle })
 	start := time.Now()
 	if err := b.Send(ctx, p.ID, "hello from alice\nsecond line\n\nlast line"); err != nil {
 		t.Fatal(err)
@@ -353,9 +359,30 @@ func sendWhole(t *testing.T, c *liveCore, b *hcterm.Backend, anchor string) {
 		t.Fatal(err)
 	}
 	waitIdle(t, b, p.ID)
+	// The program that reported idle ended: once the core sampled its shell
+	// back in the foreground, the status is cleared, and a Send is refused.
+	waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == "" })
+	sendToShell(t, b, p.ID)
 	if err := b.ClosePane(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// sendToShell holds Send to a pane whose shell alone runs: ErrNotReady, with
+// nothing typed (the core's status_mismatch: the shell reports no status).
+// The proof is the screen: a shell at its prompt echoes what it reads, and
+// the Send's text never shows there.
+func sendToShell(t *testing.T, b *hcterm.Backend, id string) {
+	t.Helper()
+	err := b.Send(t.Context(), id, "echo should-not-run\necho second-line")
+	if !errors.Is(err, terminal.ErrNotReady) || errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send to a pane whose shell alone runs = %v, want ErrNotReady with nothing typed", err)
+	}
+	time.Sleep(time.Second) // a paste and its Enter would show within it
+	if s := read(t, b, id, terminal.ReadSpec{Source: terminal.Visible}); strings.Contains(s.Text, "should-not-run") {
+		t.Fatalf("the shell's screen after a refused Send shows its text: %q", s.Text)
+	}
+	t.Logf("Send to a pane whose shell alone runs = %v; its screen never shows the text", err)
 }
 
 // statusTimes holds StatusAt and Turn to the core's own: a program that

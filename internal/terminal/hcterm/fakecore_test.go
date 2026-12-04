@@ -400,21 +400,30 @@ func (f *fakeCore) read(t *fakeTerm, p map[string]any) (any, map[string]any) {
 	return map[string]any{"complete": complete, "how": how, "text": strings.Join(t.lines[len(t.lines)-n:], "\n")}, nil
 }
 
-// send is hc 0.1.23's terminal.send (probed): a blocked program refuses it
-// with nothing typed unless force; else it pastes the text ("paste:<text>")
-// and presses Enter ("key:enter", the byte terminal.keys' enter types)
-// without a second look at the status.
+// send is hc 0.1.23's terminal.send (probed, and read in its source): a
+// blocked program refuses it with nothing typed unless force; with an "if",
+// a program whose status's word is another, or that reports none, refuses it
+// with nothing typed (status_mismatch); else it pastes the text
+// ("paste:<text>") and presses Enter ("key:enter", the byte terminal.keys'
+// enter types) without a second look at the status.
 func (f *fakeCore) send(t *fakeTerm, p map[string]any) (any, map[string]any) {
 	if t.state != "live" {
 		return nil, finished(t)
 	}
-	if force, _ := p["force"].(bool); t.status["state"] == "blocked" && !force {
+	word, _ := t.status["state"].(string)
+	if force, _ := p["force"].(bool); word == "blocked" && !force {
 		why, _ := t.status["kind"].(string)
 		if why == "" {
 			why = "waiting"
 		}
 		return nil, hcErr(-32000, "blocked", fmt.Sprintf("typing would answer its dialog; read its screen first (hc read %s), or --force", t.address),
 			fmt.Sprintf("%s is blocked (%s)", t.address, why))
+	}
+	if want, ok := p["if"].(string); ok && word != want {
+		if word == "" {
+			word = "silent"
+		}
+		return nil, hcErr(-32000, "status_mismatch", "nothing was typed", fmt.Sprintf("%s is %s, not %s", t.address, word, want))
 	}
 	text, _ := p["text"].(string)
 	t.typed = append(t.typed, "paste:"+text, "key:enter")
@@ -550,11 +559,17 @@ func (f *fakeCore) clear(addr string) {
 }
 
 // setForeground runs procs in the terminal's foreground, the first leading
-// its process group; none makes its shell the foreground again.
+// its process group; none makes its shell the foreground again, which clears
+// the status its program reported, as hc 0.1.23's foreground watch does
+// (foreground.rs; the fake at once, hc at its next sample).
 func (f *fakeCore) setForeground(addr string, procs ...terminal.Proc) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.term(addr).fg = slices.Clone(procs)
+	t := f.term(addr)
+	if len(procs) == 0 && len(t.fg) > 0 && t.status != nil {
+		f.report(t, nil)
+	}
+	t.fg = slices.Clone(procs)
 }
 
 // setStatus has the terminal's program report status (OSC 7501); nil clears

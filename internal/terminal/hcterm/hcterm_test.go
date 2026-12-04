@@ -41,8 +41,8 @@ func TestTheHerdrCoreBackendNamesItsSpaceAndItsTraits(t *testing.T) {
 	if got, want := b.Endpoint(), (terminal.Endpoint{Backend: "herdr-core", Name: "reviews", Socket: f.path}); got != want {
 		t.Fatalf("Endpoint() = %+v, want %+v", got, want)
 	}
-	if got := b.Traits(); got != (terminal.Traits{IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true}) {
-		t.Fatalf("Traits() = %+v, want ids and programs that survive a restart, status times and turns, and no splits", got)
+	if got := b.Traits(); got != (terminal.Traits{IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true, SendsOnlyAtRest: true}) {
+		t.Fatalf("Traits() = %+v, want ids and programs that survive a restart, status times and turns, a Send only to a program at rest, and no splits", got)
 	}
 	if got, hellos := f.requests(), f.helloes(); len(got)+len(hellos) > 0 {
 		t.Fatalf("core requests %+v and hellos %+v, want none", got, hellos)
@@ -61,13 +61,17 @@ type want struct {
 	params map[string]any
 }
 
+// agentProc is the program a test's Send prompts, in its terminal's
+// foreground: Send types nothing where the shell alone runs.
+var agentProc = terminal.Proc{PID: 4343, Name: "claude", Argv: []string{"claude"}}
+
 // Each method is the core calls it needs, with the params it needs: a pane's
 // method reads the terminal first (it must be a live terminal of the space,
 // named by its address), Open and Split start the core's own shell labeled
 // for the Herdr app, a close kills and then removes. Run and Send are one
-// terminal.send each, never forced; a recent read asks for no history while
-// the screen (120 rows) holds its lines, and past the screen for the lines
-// beyond it alone.
+// terminal.send each, never forced, Send's only to a program whose status is
+// still the idle it read (if "idle"); a recent read asks for no history while the screen (120 rows)
+// holds its lines, and past the screen for the lines beyond it alone.
 func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 	env := map[string]string{"MAGNUM_AGENT": "mg-talkable-5-judge"}
 	dir := t.TempDir()
@@ -107,7 +111,7 @@ func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 		{"Send", func(ctx context.Context, b *hcterm.Backend, g string) error {
 			return b.Send(ctx, "t1", "Review PR #12 at 4f2a91c.\n\tRead the diff first.\n\nThen post.")
 		}, []want{get, {"terminal.send", map[string]any{"terminal": "t1", "text": "Review PR #12 at 4f2a91c.\n\tRead the diff first.\n\nThen post.",
-			"force": false}}}},
+			"force": false, "if": "idle"}}}},
 		{"Keys", func(ctx context.Context, b *hcterm.Backend, g string) error {
 			return b.Keys(ctx, "t1", "ctrl+c", "y", "enter")
 		},
@@ -140,6 +144,8 @@ func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 			if err != nil || root.ID != "t1" {
 				t.Fatalf("Open = %+v, %v", root, err)
 			}
+			f.setForeground("t1", agentProc) // Send prompts a program at rest, never the shell
+			f.setStatus("t1", map[string]any{"state": "idle"})
 			f.clearRequests()
 			if err := row.call(t.Context(), b, g.ID); err != nil {
 				t.Fatal(err)
@@ -246,7 +252,7 @@ func classesOf(err error) []string {
 	for name, class := range map[string]error{
 		"ErrNoServer": terminal.ErrNoServer, "ErrUnavailable": terminal.ErrUnavailable, "ErrGone": terminal.ErrGone,
 		"ErrBlocked": terminal.ErrBlocked, "ErrTimeout": terminal.ErrTimeout, "ErrUncertain": terminal.ErrUncertain,
-		"ErrUnsupported": terminal.ErrUnsupported, "ErrInvalidInput": terminal.ErrInvalidInput,
+		"ErrUnsupported": terminal.ErrUnsupported, "ErrInvalidInput": terminal.ErrInvalidInput, "ErrNotReady": terminal.ErrNotReady,
 	} {
 		if errors.Is(err, class) {
 			out = append(out, name)
@@ -333,7 +339,8 @@ func TestTheCoresErrorsGainOneClassAndKeepTheirWords(t *testing.T) {
 // What the core answers to the input itself. Only a kind hc checks before it
 // types proves that nothing was typed: a blocked program (ErrBlocked), a
 // terminal gone or finished meanwhile (ErrGone), bad params, a status that
-// does not match, a config error, an unknown machine, an unknown method. Any
+// does not match (ErrNotReady: Send's rest word), a config error, an unknown
+// machine, an unknown method. Any
 // other kind may come after typing (a cancelled send, an unavailable core, a
 // kind hc adds later, none at all), and so may an answer that cannot be read:
 // ErrUncertain beside the kind's own class.
@@ -353,7 +360,7 @@ func TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived(t *testing.T) {
 		{"not_found", `{"error":{"code":-32000,"data":{"hint":"see ` + "`hc ls --all`" + `","kind":"not_found"},"message":"no terminal \"t1\""},"id":1,"jsonrpc":"2.0"}`,
 			[]string{"ErrGone"}},
 		{"status_mismatch", `{"error":{"code":-32000,"data":{"hint":"hc get t1","kind":"status_mismatch"},"message":"t1 is working, not idle"},"id":1,"jsonrpc":"2.0"}`,
-			nil},
+			[]string{"ErrNotReady"}},
 		{"config", `{"error":{"code":-32000,"data":{"hint":"check config.toml","kind":"config"},"message":"config.toml: invalid draft_wait"},"id":1,"jsonrpc":"2.0"}`,
 			nil},
 		{"machine_unknown", `{"error":{"code":-32000,"data":{"hint":"hc machine ls","kind":"machine_unknown"},"message":"no machine \"staging-a\""},"id":1,"jsonrpc":"2.0"}`,
@@ -1140,6 +1147,8 @@ func TestTheHelloHasItsOwnBoundAndTheInputNone(t *testing.T) {
 	if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
+	f.setForeground("t1", agentProc) // Send prompts a program at rest
+	f.setStatus("t1", map[string]any{"state": "idle"})
 	calls := []struct {
 		name string
 		call func(context.Context) error
@@ -1264,13 +1273,17 @@ func TestListAndGetReadTheForeground(t *testing.T) {
 		want         terminal.Foreground
 	}{
 		{"its shell", `"pid":4101,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Shell: true, Name: "zsh"}},
+			terminal.Foreground{Known: true, Shell: true, Name: "zsh", Argv0: "-zsh"}},
 		{"a program", `"pid":4101,"foreground":{"pid":4242,"name":"claude","argv":["claude"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Name: "claude"}},
+			terminal.Foreground{Known: true, Name: "claude", Argv0: "claude"}},
+		{"a program named by its version", `"pid":4101,"foreground":{"pid":4243,"name":"2.1.336","argv":["claude","--name","PR #5"],"cwd":"/tmp"}`,
+			terminal.Foreground{Known: true, Name: "2.1.336", Argv0: "claude"}},
+		{"a program with no argv", `"pid":4101,"foreground":{"pid":4244,"name":"codex","argv":[],"cwd":"/tmp"}`,
+			terminal.Foreground{Known: true, Name: "codex"}},
 		{"not sampled yet", `"pid":4101`, terminal.Foreground{Known: true}},
 		{"not sampled yet, null", `"pid":4101,"foreground":null`, terminal.Foreground{Known: true}},
 		{"no pid known", `"pid":null,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Name: "zsh"}},
+			terminal.Foreground{Known: true, Name: "zsh", Argv0: "-zsh"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for _, p := range getAndList(t, f, b, c.fields) {
@@ -1404,5 +1417,58 @@ func TestSendToABlockedProgramTypesNothing(t *testing.T) {
 	}
 	if got, want := f.typed(root.ID), []string{"paste:Review PR #12.\nThen post.", "key:enter"}; !slices.Equal(got, want) {
 		t.Fatalf("typed %q, want the text as one paste and one Enter: %q", got, want)
+	}
+}
+
+// Send asks hc to type only while the program's status is still the one at
+// rest that the terminal's read showed: done after a turn the program ended,
+// else idle. A program that reports working or error, or reports nothing (a
+// shell), gets nothing, ErrNotReady alone in hc's words, and hc is asked for
+// idle, which it refuses for them; Run asks for no status.
+func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	_, root, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setForeground(root.ID, agentProc)
+	for _, c := range []struct {
+		state, asked string
+		typed        bool
+	}{{"idle", "idle", true}, {"done", "done", true}, {"working", "idle", false}, {"error", "idle", false}, {"", "idle", false}} {
+		if c.state == "" {
+			f.setStatus(root.ID, nil)
+		} else {
+			f.setStatus(root.ID, map[string]any{"app": "claude", "state": c.state})
+		}
+		f.clearRequests()
+		before := len(f.typed(root.ID))
+		err := b.Send(t.Context(), root.ID, "Review PR #12.\nThen post.")
+		var asked any
+		for _, r := range f.requests() {
+			if r.Method == "terminal.send" {
+				asked = r.Params["if"]
+			}
+		}
+		typed := len(f.typed(root.ID)) > before
+		switch {
+		case asked != c.asked:
+			t.Errorf("Send to a program that reports %q asked hc for %v, want %q", c.state, asked, c.asked)
+		case c.typed && (err != nil || !typed):
+			t.Errorf("Send to a program that reports %q = %v, typed %v; want the text", c.state, err, typed)
+		case !c.typed && (!slices.Equal(classesOf(err), []string{"ErrNotReady"}) || typed || !strings.Contains(err.Error(), "not idle")):
+			t.Errorf("Send to a program that reports %q = %v in %v, typed %v; want ErrNotReady alone in hc's words, nothing typed",
+				c.state, err, classesOf(err), typed)
+		}
+	}
+	f.clearRequests()
+	if err := b.Run(t.Context(), root.ID, "echo hello"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range f.requests() {
+		if _, ok := r.Params["if"]; r.Method == "terminal.send" && ok {
+			t.Errorf("Run asked hc for a status: %v", r.Params)
+		}
 	}
 }

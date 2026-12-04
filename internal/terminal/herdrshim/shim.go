@@ -12,14 +12,21 @@
 //
 // A pane runs an agent while its foreground is not its shell and either its
 // Names source names it (the registry's rows: the name and kind magnum
-// started it under) or its program, or a process in its foreground, is one
-// of Options.Programs (an agent magnum did not start). The agent's status is
+// started it under; a row still starting only where its kind runs in a
+// foreground the backend showed) or its program, or a process in its
+// foreground by its name or its argv0's base name, is one of
+// Options.Programs (an agent magnum did not start). The agent's status is
 // the pane's, its program's own report.
 //
-// The agent calls (AgentStart, AgentPrompt, AgentRead, AgentSendKeys,
-// AgentRename) are not built yet: each answers herdr's unknown_method. It
-// imports the contract and herdr's types alone, reads no registry, hook or
-// transcript, and logs nothing of its own.
+// The agent calls are the driver (driver.go): AgentStart types the kind and
+// its quoted args into a proven idle shell and waits for the agent to be
+// ready; AgentPrompt sends a prompt only to an agent that reports no dialog
+// and is at rest (idle or done), or at work where the backend's Send looks
+// at the status again before its Enter (Rex), never into a bare shell, and
+// acks it by a status newer than the send; AgentRead and AgentSendKeys find
+// the agent's pane by its name; AgentRename does nothing (the registry holds
+// the name). It imports the contract and herdr's types alone, reads no
+// registry, hook or transcript, and logs nothing of its own.
 package herdrshim
 
 import (
@@ -40,8 +47,12 @@ import (
 // zero: herdr's client polls its idle shell this often.
 const DefaultPoll = 250 * time.Millisecond
 
-// Named is an agent the registry knows: its name, its kind and its pane.
-type Named struct{ Name, Kind, Pane string }
+// Named is an agent the registry knows: its name, its kind and its pane, and
+// whether its row is still starting (the agent not yet seen running).
+type Named struct {
+	Name, Kind, Pane string
+	Starting         bool
+}
 
 // Names lists the agents the registry knows. A Named with no name or no pane
 // names nothing; the first Named of a pane names it.
@@ -115,7 +126,6 @@ const (
 	mAgentStart   = "agent.start"
 	mAgentPrompt  = "agent.prompt"
 	mAgentRead    = "agent.read"
-	mAgentRename  = "agent.rename"
 	mAgentSendKey = "agent.send_keys"
 )
 
@@ -244,36 +254,6 @@ func processInfo(paneID string, p terminal.Process) herdr.ProcessInfo {
 		pi.Foreground = append(pi.Foreground, hp)
 	}
 	return pi
-}
-
-// AgentStart is not built yet: herdr's unknown_method.
-func (s *Shim) AgentStart(context.Context, herdr.AgentStartOptions) (herdr.AgentStarted, error) {
-	return herdr.AgentStarted{}, notBuilt(mAgentStart)
-}
-
-// AgentPrompt is not built yet: herdr's unknown_method, nothing typed.
-func (s *Shim) AgentPrompt(context.Context, string, string, *herdr.PromptWait) (herdr.AgentInfo, error) {
-	return herdr.AgentInfo{}, notBuilt(mAgentPrompt)
-}
-
-// AgentRead is not built yet: herdr's unknown_method.
-func (s *Shim) AgentRead(context.Context, string, herdr.ReadOptions) (herdr.ReadResult, error) {
-	return herdr.ReadResult{}, notBuilt(mAgentRead)
-}
-
-// AgentRename is not built yet: herdr's unknown_method.
-func (s *Shim) AgentRename(context.Context, string, string) error { return notBuilt(mAgentRename) }
-
-// AgentSendKeys is not built yet: herdr's unknown_method, nothing pressed.
-func (s *Shim) AgentSendKeys(context.Context, string, ...string) error {
-	return notBuilt(mAgentSendKey)
-}
-
-// notBuilt is the agent calls' refusal: herdr's answer to a method its
-// server does not have.
-func notBuilt(method string) error {
-	return &herdr.Error{Method: method, Code: herdr.CodeUnknownMethod,
-		Message: "the terminal bridge drives no agent yet: its agent calls are not built"}
 }
 
 // wallClock is the wall clock: Sleep is a timer ctx cuts short.

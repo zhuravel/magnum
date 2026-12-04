@@ -70,7 +70,8 @@ func (b *Backend) Endpoint() terminal.Endpoint { return b.ep }
 // or a reboot); and each terminal's record says when its program's status
 // word last changed (status_ms) and its turn, both kept through a restart.
 func (b *Backend) Traits() terminal.Traits {
-	return terminal.Traits{Splits: false, IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true}
+	return terminal.Traits{Splits: false, IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true,
+		SendsOnlyAtRest: true}
 }
 
 // record is the part of the core's terminal record the adapter reads
@@ -274,16 +275,18 @@ func (b *Backend) remove(ctx context.Context, addr string) error {
 }
 
 // Run is send of line, once line is one line (CheckLine): on hc a line run is
-// a paste of it and then Enter, the bytes Send of that line would type.
+// a paste of it and then Enter, the bytes Send of that line would type. It
+// asks no status: a line goes to a shell, which reports none.
 func (b *Backend) Run(ctx context.Context, id, line string) error {
 	if err := terminal.CheckLine(line); err != nil {
 		return err
 	}
-	return b.send(ctx, id, line)
+	return b.send(ctx, id, line, false)
 }
 
 // Send is send of text, once it is a text Send may paste (CheckText; nothing
-// is asked of the core, not even a hello, when it is not).
+// is asked of the core, not even a hello, when it is not), to a program that
+// reports itself at rest alone, idle or done (Traits.SendsOnlyAtRest).
 //
 // What hc 0.1.23 promises of terminal.send, and what it does not (probed):
 //   - It looks at the program's status in the same step as it types the
@@ -302,24 +305,51 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 //     Enter when it reports a status and did not (at once when it reports
 //     none). The caller's context alone bounds it: one that ends after the
 //     request went out is ErrUncertain, with the text perhaps typed.
+//
+// So Send asks hc to type only into a program whose status is still the one
+// at rest that terminal.get just read: done when it read done (a turn the
+// program ended), else idle (if, checked in the same step as the paste, after
+// a person's draft is held). A program at rest at its prompt opens no dialog
+// between the paste and the Enter, and one that went working meanwhile (a
+// person sent their draft) is refused. Any other status, or none, is
+// ErrNotReady with nothing typed (status_mismatch): a program that reports
+// working or error, or reports nothing, is never prompted here. The same
+// check keeps a text out of a shell: hc clears a program's status once its
+// shell is back in the foreground (it samples the foreground every 500 ms,
+// so a program that ended within the last half second still reads as its
+// last status).
 func (b *Backend) Send(ctx context.Context, id, text string) error {
 	if err := terminal.CheckText(text); err != nil {
 		return err
 	}
-	return b.send(ctx, id, text)
+	return b.send(ctx, id, text, true)
 }
 
 // send is terminal.send of text (a paste, then Enter), never forced, after
-// terminal.get of a live terminal of the space. An answer of a kind hc gives
-// before it types (blocked, finished, not_found) proves nothing was typed;
-// any other failure after the request went out is ErrUncertain (call,
-// kindClasses).
-func (b *Backend) send(ctx context.Context, id, text string) error {
+// terminal.get of a live terminal of the space; atRest asks hc to type only
+// while the program's status is the word at rest it has (restWord). An
+// answer of a kind hc gives before it types (blocked, status_mismatch,
+// finished, not_found) proves nothing was typed; any other failure after the
+// request went out is ErrUncertain (call, kindClasses).
+func (b *Backend) send(ctx context.Context, id, text string, atRest bool) error {
 	r, err := b.live(ctx, id)
 	if err != nil {
 		return err
 	}
-	return b.call(ctx, "terminal.send", map[string]any{"terminal": r.Address, "text": text, "force": false}, nil)
+	params := map[string]any{"terminal": r.Address, "text": text, "force": false}
+	if atRest {
+		params["if"] = restWord(r)
+	}
+	return b.call(ctx, "terminal.send", params, nil)
+}
+
+// restWord is the status a Send asks hc to type at: done when r's program
+// reports done, else idle, which hc refuses for any status but idle.
+func restWord(r record) string {
+	if r.Status != nil && r.Status.State == string(terminal.StatusDone) {
+		return string(terminal.StatusDone)
+	}
+	return string(terminal.StatusIdle)
 }
 
 // Keys is terminal.keys of keys, after terminal.get, once each is in the
@@ -501,7 +531,8 @@ func pane(r record) terminal.Pane {
 
 // foreground is what List and Get say of the record's foreground: always
 // known, since the core reads it with them. Shell is IdleShell of Process of
-// the same record, so the two never disagree; Name is the leader's name. A
+// the same record, so the two never disagree; Name is the leader's name and
+// Argv0 the first of its argv (the record's foreground carries both). A
 // foreground the core has not sampled yet (none for about a quarter of a
 // second after a start) is no shell and has no name: the answer Process
 // would give, which knows no more than the record, so a caller gains nothing
@@ -512,6 +543,9 @@ func foreground(r record) terminal.Foreground {
 	fg := terminal.Foreground{Known: true, Shell: terminal.IdleShell(process(r))}
 	if r.Foreground != nil {
 		fg.Name = r.Foreground.Name
+		if len(r.Foreground.Argv) > 0 {
+			fg.Argv0 = r.Foreground.Argv[0]
+		}
 	}
 	return fg
 }

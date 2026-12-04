@@ -192,7 +192,7 @@ func (d blockDetails) pane(id, window, label string) terminal.Pane {
 	p.Foreground = terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi)}
 	if fg := d.Process.Foreground; fg != nil {
 		p.ForegroundCwd = fg.Cwd
-		p.Foreground.Name = fg.Name
+		p.Foreground.Name, p.Foreground.Argv0 = fg.Name, fg.Argv0
 	}
 	rep := d.Status.report()
 	p.Program, p.Status, p.Kind, p.StatusAt = rep.program, rep.status, rep.kind, rep.at

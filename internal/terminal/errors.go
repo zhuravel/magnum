@@ -25,8 +25,18 @@ var (
 	// ended, or an id of another server or of before a restart).
 	ErrGone = errors.New("terminal pane or group gone")
 	// ErrBlocked: the backend refused input for a program that waits on a
-	// dialog. Send always refuses it where the program reports it; Run may.
+	// dialog. Send always refuses it where the program reports it before the
+	// paste; after the paste only where the backend looks again before its
+	// Enter (herdr-core cannot, so magnum's Send there types only into a
+	// program that reports itself at rest: Traits.SendsOnlyAtRest). Run may.
 	ErrBlocked = errors.New("terminal program blocked")
+	// ErrNotReady: Send typed nothing because the pane's program cannot take
+	// a text now: its shell alone runs there (the program ended, or never
+	// started: a shell would run each line of the text as a command), or,
+	// on a backend that types only into a program that reports itself at
+	// rest (Traits.SendsOnlyAtRest), the program reports a status other than
+	// idle or done, or none.
+	ErrNotReady = errors.New("terminal program not ready for text")
 	// ErrTimeout: the call ran out of time, the client's or the backend's.
 	ErrTimeout = errors.New("terminal call timed out")
 	// ErrUncertain: Run, Send or Keys failed after input may have arrived (a

@@ -20,7 +20,7 @@ func TestTheFakeKeepsTheTerminalContract(t *testing.T) {
 	for name, tr := range map[string]terminal.Traits{
 		"herdr":                     {Splits: true},
 		"rex":                       {Splits: true, IDsSurviveRestart: true, StatusTimes: true},
-		"herdr-core":                {IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true},
+		"herdr-core":                {IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true, SendsOnlyAtRest: true},
 		"renumbered, programs kept": {Splits: true, ProgramsSurviveRestart: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,6 +114,7 @@ func TestTheFakeRecordsEveryCallInOrder(t *testing.T) {
 	must(t, f.Label(ctx, p.ID, "judge"))
 	must(t, f.Run(ctx, p.ID, "echo hello"))
 	must(t, f.Keys(ctx, p.ID, terminal.KeyCtrlC, "y"))
+	f.SetForeground(p.ID, terminal.Proc{PID: 4343, Name: "claude"}) // Send prompts a program, never the shell
 	must(t, f.Send(ctx, p.ID, "Review PR #12.\nThen post."))
 	if err := f.Keys(ctx, p.ID, "Enter"); err == nil {
 		t.Fatal("Keys(Enter) was taken")
