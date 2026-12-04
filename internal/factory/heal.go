@@ -88,7 +88,7 @@ func (e *Engine) panicked(ctx context.Context, t registry.Task, r any, stack []b
 	e.panics[t.ID]++
 	if e.panics[t.ID] >= maxPanics {
 		delete(e.panics, t.ID)
-		e.toOperator(ctx, t, "the factory failed twice on this task", "panic")
+		e.toOperator(ctx, t, "the factory failed twice on this task", becausePanic)
 	}
 	return fmt.Errorf("task %d: %w: %s", t.ID, errPanicked, msg)
 }

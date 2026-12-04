@@ -127,6 +127,7 @@ func TestAnUnsafeStopAtMaxRoundsWaitsOnYou(t *testing.T) {
 			if !strings.Contains(got.WaitsWhat, "at the round limit (2 rounds") || !strings.Contains(got.WaitsWhat, capFinding(3, "P2").Title) {
 				t.Errorf("the wait %q should name the round limit and the findings", got.WaitsWhat)
 			}
+			r.movedBy(task.ID, becauseRoundLimit)
 			if gs := r.goOnsOf(task.ID); len(gs) != 0 || r.fixPrompts() != 1 || fileIn(r.layout.FactoryTaskDir(task.ID), reviewSummaryFile) {
 				t.Errorf("go-ons %+v, %d writer prompts, a summary: want none past round 1's fix", gs, r.fixPrompts())
 			}

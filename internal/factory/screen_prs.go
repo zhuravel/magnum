@@ -61,6 +61,12 @@ import (
 // decision calls the fixer left you (callCard; nil for none), which the
 // row's card slot of questions takes.
 type prWait struct {
+	// class is the wait's row of the class table (waits.Class), and cause
+	// what its why lines say first, when that is not the blocker's What
+	// (whyOf): the merge's words without magnum's side, the judge's long
+	// form of a block.
+	class           waits.Class
+	cause           string
 	group           tui.FactoryGroup
 	mark            tui.FactoryMark
 	on              tui.WaitsOn
@@ -275,18 +281,18 @@ func (s *screen) prWaitOf(v *taskView, st PRState, read bool, err error) prWait 
 	looking := fmt.Sprintf("looking at #%d", prRef(v).Number)
 	switch {
 	case !read && waitsOnYou(t): // the tick's own wait on you (a close past the grace) stands
-		return youWait(t.WaitsWhat, clauseShort(t.WaitsWhat), "")
+		return youWait(waits.ClassClosed, t.WaitsWhat, clauseShort(t.WaitsWhat), "")
 	case !read:
 		why := "magnum's registry cannot be read"
 		if err != nil {
 			why += ": " + textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200)
 		}
-		return waitsWait(waitMagnum, looking, "", looking+": "+why)
+		return waitsWait(waits.ClassUnread, waitMagnum, looking, "", looking+": "+why)
 	case !st.Found && st.Watched && st.DaemonUp && !v.since.IsZero() && s.now.Sub(v.since) > pickupFor(s.clock()):
 		// published long enough ago that magnum's poll should have found it
 		ref := prRef(v)
 		what := fmt.Sprintf("magnum has not picked #%d up since %s", ref.Number, when(v.since, s.now))
-		w := youWait(fmt.Sprintf("%s: `magnum review %s#%d` asks for it", what, ref.Repo, ref.Number), what, "")
+		w := youWait(waits.ClassNotPicked, fmt.Sprintf("%s: `magnum review %s#%d` asks for it", what, ref.Repo, ref.Number), what, "")
 		w.move, w.moveShort = fmt.Sprintf("magnum review %s#%d", ref.Repo, ref.Number), "magnum review"
 		return w
 	}
@@ -323,18 +329,19 @@ func (s *screen) clock() prClock { return clockOf(s.cfg, s.now) }
 func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 	n := ref.Number
 	closedYou := func() prWait {
-		w := youWait(fmt.Sprintf("PR #%d closed without a merge", n), "", fmt.Sprintf("PR #%d closed without a merge: %s", n, reopenMove))
+		w := youWait(waits.ClassClosed, fmt.Sprintf("PR #%d closed without a merge", n), "", fmt.Sprintf("PR #%d closed without a merge: %s", n, reopenMove))
 		w.move, w.moveShort = reopenMove, "reopen or x"
 		return w
 	}
 	switch {
 	case !st.Found && !st.Watched: // nothing tells the task when you did
 		what := fmt.Sprintf("magnum does not watch %s: merge or close #%d yourself, then x drops the task", ref.Repo, n)
-		w := youWait(what, clauseShort(what), "")
+		w := youWait(waits.ClassUnwatched, what, clauseShort(what), "")
 		w.move, w.moveShort = fmt.Sprintf("merge or close #%d, then x drops the task", n), "then x"
 		return w
 	case st.GHState == store.GHMerged:
-		return prWait{group: tui.GroupDone, mark: tui.MarkDone, on: tui.WaitsOn{Who: waitNothing, What: "merged " + clock(cmp.Or(store.Deref(st.MergedAt), t.Updated))}}
+		return prWait{class: waits.ClassDone, group: tui.GroupDone, mark: tui.MarkDone,
+			on: tui.WaitsOn{Who: waitNothing, What: "merged " + clock(cmp.Or(store.Deref(st.MergedAt), t.Updated))}}
 	case st.GHState == store.GHClosed:
 		closed := cmp.Or(store.Deref(st.ClosedAt), t.Updated)
 		until := closed.Add(c.grace)
@@ -347,7 +354,7 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 			return w
 		}
 		what := fmt.Sprintf("#%d closed %s; the task waits until %s for a reopen", n, clock(closed), clock(until))
-		w := waitsWait(waitMagnum, what, clauseShort(what), "")
+		w := waitsWait(waits.ClassClosing, waitMagnum, what, clauseShort(what), "")
 		w.since = closed
 		return w
 	}
@@ -399,16 +406,15 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	fresh := st.HasOpen && !st.Stale
 	switch off := offOf(st); {
 	case off != "":
-		w := youWait(off, clauseShort(off), "")
-		w.group, w.mark = tui.GroupYours, tui.MarkWaits
+		w := aloneWait(offClassOf(st), off)
 		if fresh {
 			w.since = cmp.Or(st.Open.Since, st.Open.At)
 		}
 		return w
 	case !st.DaemonUp:
-		return waitsWait("magnum", "daemon down", "", fmt.Sprintf("magnum's daemon is down: nothing looks at #%d", n))
+		return waitsWait(waits.ClassDaemonDown, "magnum", "daemon down", "", fmt.Sprintf("magnum's daemon is down: nothing looks at #%d", n))
 	case !st.Found:
-		return waitsWait("magnum", looking, "", "")
+		return waitsWait(waits.ClassLooking, "magnum", looking, "", "")
 	case st.Fixing:
 		w := fixingWait(st, n)
 		w.since = st.Fix.StartedAt
@@ -438,7 +444,7 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	case st.HasOpen || st.OpenWatch: // the look owes a verdict: a stale one, or one still to come
 		owed, why := lookOwed(st, c)
 		if why == "" {
-			w := waitsWait(waitMagnum, looking, "", "")
+			w := waitsWait(waits.ClassLooking, waitMagnum, looking, "", "")
 			w.since = owed
 			return w
 		}
@@ -519,7 +525,7 @@ func when(t, now time.Time) string {
 func rowWait(st PRState, n int, c prClock) prWait {
 	w := rowWaitOf(st, n, c)
 	if st.FixOff {
-		note := offWait(engine.OpenOffFixOff, n)
+		note := offWait(engine.OpenOffFixOff, n, "")
 		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + note
 		if w.help != "" {
 			w.help += " · " + note
@@ -537,14 +543,13 @@ func rowWaitOf(st PRState, n int, c prClock) prWait {
 		if st.State == store.PRBaseline {
 			why = engine.OpenOffBaseline
 		}
-		what := offWait(why, n)
-		return youWait(what, clauseShort(what), "")
+		return aloneWait(offClass(why), offWait(why, n, st.SkipReason))
 	case slices.Contains(store.InFlightStates, st.State):
-		w := waitsWait(waitMagnum, "magnum reviews "+short+" now", "", "")
+		w := waitsWait(waits.ClassReviewing, waitMagnum, "magnum reviews "+short+" now", "", "")
 		w.since = st.HeadChangedAt
 		return w
 	case st.ReviewedSHA == "" || st.ReviewedSHA != st.Head:
-		return waitsWait(waitMagnum, fmt.Sprintf("review of #%d", n), "", "")
+		return waitsWait(waits.ClassReviewNext, waitMagnum, fmt.Sprintf("review of #%d", n), "", "")
 	}
 	what, count, problems := outcomeOf(st)
 	since := st.HeadChangedAt
@@ -554,9 +559,9 @@ func rowWaitOf(st PRState, n int, c prClock) prWait {
 	var w prWait
 	switch takes, ok := fixerTakes(st, c); {
 	case problems && ok:
-		w = waitsWait(waitMagnum, what+" · magnum's fixer takes them"+takes, count, "")
+		w = waitsWait(waits.ClassFixerTakes, waitMagnum, what+" · magnum's fixer takes them"+takes, count, "")
 	case problems:
-		w = youWait(what+" · f fixes them", count, "")
+		w = youWait(waits.ClassFindings, what+" · f fixes them", count, "")
 		w.move, w.moveShort = "f fixes them", "f"
 	default:
 		w = nextWait(st, n, what, true, c)
@@ -669,7 +674,7 @@ func nextWait(st PRState, n int, clean string, ci bool, c prClock) prWait {
 			if name != "" {
 				next += ": " + name
 			}
-			w := youWait(with(next), next, "")
+			w := youWait(waits.ClassCIFix, with(next), next, "")
 			w.move, w.moveShort = "fix the CI", "fix CI"
 			return w
 		case "pending":
@@ -677,25 +682,25 @@ func nextWait(st PRState, n int, clean string, ci bool, c prClock) prWait {
 			if p := cmp.Or(progress, name); p != "" {
 				next += ": " + p
 			}
-			return waitsWait(waitCI, with(next), next, "")
+			return waitsWait(waits.ClassCIRuns, waitCI, with(next), next, "")
 		case "stale":
 			next := "CI of " + textx.ShortSHA(st.Head) + " not read yet"
-			return waitsWait(waitCI, with(next), next, "")
+			return waitsWait(waits.ClassCIUnread, waitCI, with(next), next, "")
 		case "missing":
 			if c.now.Sub(st.HeadChangedAt) > c.settle { // nothing starts it but you (the look's rule 11 does under autofix = "open")
 				next := name + " did not run at " + textx.ShortSHA(st.Head) + ": run its workflow on the PR's branch, or push"
-				w := youWait(with(next), name+" did not run", "")
+				w := youWait(waits.ClassCIMissing, with(next), name+" did not run", "")
 				w.move, w.moveShort = "run its workflow, or push", "run its CI"
 				return w
 			}
 			next := name + " has not run at " + textx.ShortSHA(st.Head)
-			return waitsWait(waitCI, with(next), name+" has not run", "")
+			return waitsWait(waits.ClassCIStarting, waitCI, with(next), name+" has not run", "")
 		}
 	}
 	g := st.Gate
 	switch {
 	case g == nil:
-		return waitsWait(waitReviewers, with("no approval yet"), "no approval yet", "")
+		return waitsWait(waits.ClassNoApproval, waitReviewers, with("no approval yet"), "no approval yet", "")
 	case g.Decision == "APPROVED":
 		if by := opinionsOf(g, "APPROVED"); by != "" {
 			return mergeWait(st, n, "approved by "+by+", merge is yours", with, c)
@@ -711,11 +716,11 @@ func nextWait(st PRState, n int, clean string, ci bool, c prClock) prWait {
 		return w
 	case len(st.Asked) > 0:
 		next, since := askedWords(st.Asked, c.now)
-		w := waitsWait(waitReviewers, with(next), next, "")
+		w := waitsWait(waits.ClassAsked, waitReviewers, with(next), next, "")
 		w.since = since
 		return w
 	}
-	w := youWait(with("no reviewer asked"), "no reviewer asked", "")
+	w := youWait(waits.ClassNoneAsked, with("no reviewer asked"), "no reviewer asked", "")
 	w.move, w.moveShort = "ask a reviewer", "ask one"
 	return w
 }
@@ -754,7 +759,11 @@ func mergeWait(st PRState, n int, words string, with func(string) string, c prCl
 	if v.Class == waits.MergePast {
 		words += ": " + v.Why
 	}
-	w := youWait(with(words), "approved, merge is yours", "")
+	w := youWait(waits.MergeWaitClass(v, false), with(words), "approved, merge is yours", "")
+	w.cause = words
+	if v.Class == waits.MergePast { // the block you can merge past is the cause; the move says the merge
+		w.cause = v.Why
+	}
 	w.move, w.moveShort, w.merge, w.approved = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true, true
 	w.began, w.beganWhat = st.mergeOnset()
 	return w
@@ -765,22 +774,31 @@ func mergeWait(st PRState, n int, words string, with func(string) string, c prCl
 // magnum's side before the judge's words): a new approval (newApprovalWait),
 // a required check that has not passed at the head (on CI), a review
 // GitHub still wants (on the reviewers), a conflict with the base (yours),
-// and a merge GitHub blocks that magnum cannot tell you can merge past:
-// yours, its long form the facts magnum read and when, b opening the PR.
+// a merge state GitHub is still computing or magnum read at another head
+// (on magnum, which reads it again at its next poll), and a merge GitHub
+// blocks that magnum cannot tell you can merge past, in the class of its
+// cause (waits.MergeWaitClass: a branch behind its base, a draft, a rule
+// magnum cannot read): yours, its long form the facts magnum read and
+// when, b opening the PR.
 func blockedMergeWait(st PRState, v waits.MergeVerdict, with func(string) string, c prClock) prWait {
 	switch v.Class {
 	case waits.NewApproval:
 		return newApprovalWait(st, v, with, c)
 	case waits.ChecksOwed:
-		return waitsWait(waitCI, with(v.Why), v.Why, "")
+		return waitsWait(waits.ClassChecksOwed, waitCI, with(v.Why), v.Why, "")
 	case waits.NoApproval:
-		return waitsWait(waitReviewers, with(v.Why), v.Why, "")
+		return waitsWait(waits.ClassReviewWanted, waitReviewers, with(v.Why), v.Why, "")
 	case waits.Conflicts:
-		w := youWait(with(v.Why), v.Why, "")
+		w := youWait(waits.ClassConflicts, with(v.Why), v.Why, "")
 		w.move, w.moveShort = "resolve the conflicts with the base", "fix conflicts"
 		return w
 	}
-	w := youWait(with(v.Why), clauseShort(v.Why), v.Long())
+	class := waits.MergeWaitClass(v, false)
+	if class == waits.ClassMergeUnread {
+		return waitsWait(class, "magnum", with(v.Why), clauseShort(v.Why), v.Long())
+	}
+	w := youWait(class, with(v.Why), clauseShort(v.Why), v.Long())
+	w.cause = cmp.Or(v.Long(), v.Why)
 	w.move, w.moveShort = moveOpen.long, moveOpen.short
 	return w
 }
@@ -795,11 +813,11 @@ func newApprovalWait(st PRState, v waits.MergeVerdict, with func(string) string,
 	f.Head = st.Head
 	var w prWait
 	if len(st.Asked) == 0 {
-		w = youWait(with(v.Why), clauseShort(v.Why), "")
+		w = youWait(waits.ClassNewApproval, with(v.Why), clauseShort(v.Why), "")
 		w.move, w.moveShort = "ask "+v.Login+" again", "ask again"
 	} else {
 		next, since := askedWords(st.Asked, c.now)
-		w = waitsWait(waitReviewers, with(v.Why+" · "+next), next, "")
+		w = waitsWait(waits.ClassNewApprovalAsked, waitReviewers, with(v.Why+" · "+next), next, "")
 		w.since = since
 	}
 	w.began, w.beganWhat = waits.NewApprovalOnset(f, v.Login, st.Pushes)
@@ -846,14 +864,14 @@ func changesWait(st PRState, with func(string) string, c prClock) prWait {
 		if !since.IsZero() {
 			next += " " + shortAge(max(c.now.Sub(since), 0)) + " ago"
 		}
-		w := waitsWait(waitReviewers, with(next), "asked "+who+" again", "")
+		w := waitsWait(waits.ClassAskedAgain, waitReviewers, with(next), "asked "+who+" again", "")
 		w.since = since
 		return w
 	case g.Complete && len(again) > 0:
 		by = andList(left)
 	}
 	by = cmp.Or(by, "a reviewer")
-	w := youWait(with(by+" asked for changes"), by+" asked for changes", "")
+	w := youWait(waits.ClassChanges, with(by+" asked for changes"), by+" asked for changes", "")
 	w.move, w.moveShort = "answer "+by, "answer them"
 	return w
 }
@@ -934,10 +952,10 @@ func attentionWait(st PRState, n int) prWait {
 	var w prWait
 	if st.State == store.PRNeedsAttention {
 		msg := cmp.Or(st.AttentionMsg, st.Attention, "needs attention")
-		w = fixerWait(st, youWait("magnum: "+msg, "magnum: "+firstClause(msg), ""))
+		w = fixerWait(st, youWait(waits.ClassAttention, "magnum: "+msg, "magnum: "+firstClause(msg), ""))
 	} else {
 		what := fmt.Sprintf("magnum stopped arguing on #%d: the thread is yours", n)
-		w = youWait(what, clauseShort(what), "")
+		w = youWait(waits.ClassStalemate, what, clauseShort(what), "")
 	}
 	w.since = st.UpdatedAt
 	return reasonWait(st, w)
@@ -977,6 +995,7 @@ func fixerWait(st PRState, w prWait) prWait {
 	if !st.Fixing && st.FixHeld == "" {
 		if w.calls = callCard(st, fixer); w.calls != nil {
 			n := len(w.calls.Questions)
+			w.class = waits.ClassFixerCalls
 			w.move, w.moveShort = "enter answers its call", "enter call"
 			if n > 1 {
 				w.move, w.moveShort = fmt.Sprintf("enter answers its %d calls", n), "enter calls"
@@ -994,26 +1013,49 @@ func fixerWait(st PRState, w prWait) prWait {
 	if n := len(items) - 1; n > 0 {
 		more = fmt.Sprintf(" · %d more", n)
 	}
-	look := w.on
+	look, class := w.on, w.class
+	if w.calls == nil {
+		w.class = waits.ClassFixerItems
+	}
 	w.on = tui.WaitsOn{Who: waitsYou, OnYou: true, Short: textx.Clip(items[0], fixerItemShort),
 		What: textx.Clip(items[0], fixerItemWhat) + more, Long: fixer + ": " + textx.Clip(items[0], fixerItemLong) + more}
 	left := fmt.Sprintf("%s: %s left you %s", waitsYou, fixer, plural(len(items), "item"))
 	w.needs, w.help, w.card = items, left+": "+strings.Join(items, " · "), left+": e opens its report"
 	if st.heldBeside { // the look's raise beside a held loop's calls (fillOwnedFixer): its items stay the row's words, its lift their step
-		w.on, w.help = look, look.What+": "+attention.LookLift+"; "+w.help
+		w.on, w.help, w.class = look, look.What+": "+attention.LookLift+"; "+w.help, class
 	}
 	return w
 }
 
-// waitsWait is a wait on others: who, and what in its three forms.
-func waitsWait(who, what, short, long string) prWait {
-	return prWait{group: tui.GroupWaits, mark: tui.MarkWaits, on: tui.WaitsOn{Who: who, What: what, Short: short, Long: long}}
+// waitsWait is a wait of class c on others: who, and what in its three
+// forms.
+func waitsWait(c waits.Class, who, what, short, long string) prWait {
+	return prWait{class: c, group: tui.GroupWaits, mark: tui.MarkWaits, on: tui.WaitsOn{Who: who, What: what, Short: short, Long: long}}
 }
 
-// youWait is a wait on you: what in its three forms.
-func youWait(what, short, long string) prWait {
-	return prWait{group: tui.GroupNeedsYou, mark: tui.MarkNeedsYou,
+// youWait is a wait of class c on you: what in its three forms.
+func youWait(c waits.Class, what, short, long string) prWait {
+	return prWait{class: c, group: tui.GroupNeedsYou, mark: tui.MarkNeedsYou,
 		on: tui.WaitsOn{Who: waitsYou, What: what, Short: short, Long: long, OnYou: true}}
+}
+
+// aloneWait is a wait of class c that magnum leaves alone (a class
+// waits.Info says is LeftAlone: muted, a draft, a head in a fork, not
+// watched, open before magnum's first sync, not reviewed), what saying
+// why: LEFT ALONE, waiting on nobody, asking nothing of you, so its blocker
+// names no one (no "you:", spec rule 3).
+func aloneWait(c waits.Class, what string) prWait {
+	return prWait{class: c, group: tui.GroupYours, mark: tui.MarkWaits, on: tui.WaitsOn{What: what, Short: clauseShort(what)}}
+}
+
+// blockerWords is blocker w as a help line or a card says it, with what
+// for its words: "who: what", or what alone for a blocker that names no
+// one (a PR magnum's look leaves alone).
+func blockerWords(w tui.WaitsOn, what string) string {
+	if w.Who == "" {
+		return what
+	}
+	return w.Who + ": " + what
 }
 
 // fixingWait is the fix loop at work on PR #n (st.Fix: magnum's, or the
@@ -1025,7 +1067,8 @@ func youWait(what, short, long string) prWait {
 // waits in line)": factoryread.PhaseDoing). A loop that pushed and waits on
 // magnum's re-review of its push waits on magnum, its fixer resting
 // (rereviewWait). The factory's loop that has sent no turn yet waits to
-// start (startingWait): no agent works.
+// start (startingWait): no agent works. Its class names who acts: magnum's
+// fixer, or the factory's on a PR it fixes (st.owned).
 func fixingWait(st PRState, n int) prWait {
 	if st.Fix.Phase == engine.FixPhaseReviewing {
 		return rereviewWait(st, n)
@@ -1045,7 +1088,11 @@ func fixingWait(st PRState, n int) prWait {
 	}
 	what += carriedWaits(st) // fix_reversal.go: the calls the loop carries while it runs
 	what += FixItemsLeft(st.Open, st.HasOpen && !st.Stale)
-	w := waitsWait("agent", what, clauseShort(what), "")
+	class := waits.ClassFixing
+	if st.owned {
+		class = waits.ClassFactoryFixing
+	}
+	w := waitsWait(class, "agent", what, clauseShort(what), "")
 	w.mark = tui.MarkWorking
 	return w
 }
@@ -1056,7 +1103,7 @@ func fixingWait(st PRState, n int) prWait {
 // never as an agent at work.
 func startingWait(st PRState, n int) prWait {
 	what := fmt.Sprintf("the fix loop of #%d is %s", n, fixwork.StartingCycle(st.Fix.StartWait, st.Fix.Cycle, st.Fix.Cap))
-	return waitsWait("factory", what, clauseShort(what), "")
+	return waitsWait(waits.ClassFixStarting, "factory", what, clauseShort(what), "")
 }
 
 // rereviewWait is the fix loop on PR #n (magnum's, or the factory's of a PR
@@ -1081,7 +1128,7 @@ func rereviewWait(st PRState, n int) prWait {
 	what := fmt.Sprintf("magnum re-reviews #%d at %s", n, at)
 	switch {
 	case rereviewRuns(st):
-		w := waitsWait(waitMagnum, what+cycle+carriedWaits(st), clauseShort(what+cycle), "")
+		w := waitsWait(waits.ClassRereview, waitMagnum, what+cycle+carriedWaits(st), clauseShort(what+cycle), "")
 		w.mark = tui.MarkWorking
 		return w
 	case slices.Contains(store.InFlightStates, st.State):
@@ -1095,7 +1142,7 @@ func rereviewWait(st PRState, n int) prWait {
 	default:
 		what += " next: its round waits to start"
 	}
-	return waitsWait(waitMagnum, what+cycle+carriedWaits(st), clauseShort(what+cycle), "")
+	return waitsWait(waits.ClassRereview, waitMagnum, what+cycle+carriedWaits(st), clauseShort(what+cycle), "")
 }
 
 // FixItemsLeft says, after the words of a fix loop at work on a PR whose
@@ -1151,7 +1198,7 @@ func rereviewRuns(st PRState) bool {
 // starts.
 func heldFixWait(st PRState, n int) prWait {
 	what := fmt.Sprintf("magnum's fixer takes #%d %s", n, st.FixHeld)
-	return waitsWait(waitMagnum, what, fmt.Sprintf("magnum's fixer takes #%d", n), "")
+	return waitsWait(waits.ClassFixHeld, waitMagnum, what, fmt.Sprintf("magnum's fixer takes #%d", n), "")
 }
 
 // reopenMove is your move on a task whose PR closed without a merge.
@@ -1163,16 +1210,15 @@ const reopenMove = "reopen it, or x drops the task"
 // otherwise, and when no person approved it, it waits as nextWait says,
 // once magnum read GitHub's review gate: on the merge as the judge has it,
 // on the reviewers asked, else on you to ask one. One that needs you gives the move of its
-// reason (reasonMove).
+// reason (reasonMove), and the class of its needs (needsClass).
 func verdictWait(st PRState, n int, c prClock) prWait {
-	waits, you := waitsWait, youWait
 	o := st.Open
 	short := clauseShort(o.Why)
 	switch o.Verdict {
 	case engine.OpenFixing:
 		return fixingWait(st, n)
 	case engine.OpenNeedsYou:
-		w := you(o.Why, short, "")
+		w := youWait(needsClass(o.Needs), o.Why, short, "")
 		for _, need := range o.Needs {
 			if need.URL != "" {
 				w.links = append(w.links, need.URL)
@@ -1182,8 +1228,14 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 	case engine.OpenIdle:
 		// the look's words of the merge stand only while the merge judge
 		// agrees: a later read rebuilds them (nextWait), never an old "merge is yours"
-		if st.Approved && st.judgeMerge(c.now).Class.Yours() && strings.Contains(o.Why, "merge is yours") {
-			w := you(o.Why, short, "")
+		if v := st.judgeMerge(c.now); st.Approved && v.Class.Yours() && strings.Contains(o.Why, "merge is yours") {
+			w := youWait(waits.MergeWaitClass(v, false), o.Why, short, "")
+			if _, merge, ok := strings.Cut(o.Why, " · "); ok { // the merge's words, without magnum's side
+				w.cause = merge
+			}
+			if v.Class == waits.MergePast { // the block you can merge past is the cause; the move says the merge
+				w.cause = v.Why
+			}
 			w.move, w.moveShort, w.merge, w.approved = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true, true
 			w.began, w.beganWhat = st.mergeOnset()
 			if len(o.Optional) > 0 { // the optional calls magnum's fixer left you, seen at the merge
@@ -1193,45 +1245,112 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 			return w
 		}
 		if st.Gate == nil {
-			return waits(waitReviewers, o.Why, short, "")
+			return waitsWait(waits.ClassNoApproval, waitReviewers, o.Why, short, "")
 		}
 		clean, _, _ := strings.Cut(o.Why, " · ")
 		return nextWait(st, n, clean, false, c)
 	case engine.OpenOff:
-		what := offWait(o.Off, n)
-		return you(what, clauseShort(what), "")
+		return aloneWait(offClass(o.Off), offWait(o.Off, n, st.SkipReason))
 	case engine.OpenWaits:
-		who := "magnum"
+		who, class := "magnum", waits.ClassLookWaits
 		switch {
 		case strings.HasPrefix(o.Why, "CI "):
-			who = waitCI
+			who, class = waitCI, waits.ClassCIRuns
 		case strings.HasPrefix(o.Why, "settling"):
-			who = waitReviewers
+			who, class = waitReviewers, waits.ClassSettling
 		}
-		return waits(who, o.Why, short, "")
+		return waitsWait(class, who, o.Why, short, "")
 	}
 	looking := fmt.Sprintf("looking at #%d", n) // unknown, or a verdict this build does not know
-	return waits("magnum", looking, "", looking+": "+o.Why)
+	return waitsWait(waits.ClassLooking, "magnum", looking, "", looking+": "+o.Why)
 }
 
-// offWait is why magnum's look leaves PR #n alone (OpenVerdict.Off), as
-// your move on it: the row's F turns fix on.
-func offWait(off string, n int) string {
+// needsClass is the class of a verdict that needs you for needs: the class
+// of their reason when they all ask the same step (reasonClass's, and a
+// conflict with the base), else a verdict that needs you (mixed needs, a
+// remark, a refused start, or none).
+func needsClass(needs []fixwork.OpenNeed) waits.Class {
+	class := waits.Class("")
+	for _, n := range needs {
+		c := needClassOf(n.Reason)
+		if class != "" && c != class {
+			return waits.ClassVerdictYou
+		}
+		class = c
+	}
+	return cmp.Or(class, waits.ClassVerdictYou)
+}
+
+// needClassOf is the class of a need of reason.
+func needClassOf(reason fixwork.NeedReason) waits.Class {
+	switch reason {
+	case fixwork.ReasonCIMissing:
+		return waits.ClassCIMissing
+	case fixwork.ReasonCIYours:
+		return waits.ClassCIYours
+	case fixwork.ReasonCIFix:
+		return waits.ClassCIFix
+	case fixwork.ReasonThread:
+		return waits.ClassThreads
+	case fixwork.ReasonReply:
+		return waits.ClassReply
+	case fixwork.ReasonNoReview:
+		return waits.ClassReviewOwed
+	case fixwork.ReasonMagnumLate:
+		return waits.ClassReviewLate
+	case fixwork.ReasonFindings:
+		return waits.ClassFindings
+	case fixwork.ReasonLoopsUsed, fixwork.ReasonLoopsUsedCI:
+		return waits.ClassLoopsUsed
+	case fixwork.ReasonConflict:
+		return waits.ClassConflicts
+	}
+	return waits.ClassVerdictYou
+}
+
+// offClass is the class of a PR magnum's look leaves alone for why
+// (OpenVerdict.Off): left alone, each with its own words (fix off is no
+// such reason: magnum still reviews the PR).
+func offClass(why string) waits.Class {
+	switch why {
+	case engine.OpenOffMuted:
+		return waits.ClassMuted
+	case engine.OpenOffDraft:
+		return waits.ClassDraft
+	case engine.OpenOffFork:
+		return waits.ClassFork
+	case engine.OpenOffIncludeOwn:
+		return waits.ClassNotWatched
+	case engine.OpenOffBaseline:
+		return waits.ClassBaseline
+	}
+	return waits.ClassNotReviewed
+}
+
+// offWait is why magnum's look leaves PR #n alone (OpenVerdict.Off): fix
+// off, with its move (the row's F turns fix on); any other reason (a row
+// LEFT ALONE) as a plain fact that asks nothing of you, a PR magnum does
+// not review with skip, magnum's own words for why (PRState.SkipReason: the
+// watch rule that skips it, or the Codex flag that holds it).
+func offWait(off string, n int, skip string) string {
 	switch off {
 	case engine.OpenOffFixOff:
 		return fmt.Sprintf("fix is off for #%d (F turns it on)", n)
 	case engine.OpenOffDraft:
-		return fmt.Sprintf("#%d is a draft: mark it ready", n)
+		return fmt.Sprintf("#%d is a draft: magnum looks at it once it is ready", n)
 	case engine.OpenOffFork:
-		return fmt.Sprintf("#%d's head lives in a fork: magnum fixes nothing there, so its feedback is yours", n)
+		return fmt.Sprintf("#%d's head is in a fork: magnum fixes nothing there", n)
 	case engine.OpenOffIncludeOwn:
-		return fmt.Sprintf("#%d is yours to follow: its watch leaves your own PRs out (include_own)", n)
+		return fmt.Sprintf("#%d is left out: its watch skips your own PRs (include_own)", n)
 	case engine.OpenOffMuted:
-		return fmt.Sprintf("#%d is muted: U unmutes it", n)
+		return fmt.Sprintf("#%d is muted", n)
 	case engine.OpenOffBaseline:
-		return fmt.Sprintf("#%d is yours to follow: it was open before magnum first synced the repository", n)
+		return fmt.Sprintf("#%d is from before magnum: it was open before magnum first synced the repository", n)
 	}
-	return fmt.Sprintf("#%d is yours to follow: magnum does not review it", n)
+	if skip = textx.Clip(oneLine(skip), 200); skip != "" {
+		return fmt.Sprintf("magnum does not review #%d: %s", n, skip)
+	}
+	return fmt.Sprintf("magnum does not review #%d", n)
 }
 
 // firstClause is s up to its first clause's end (": ", "; ", " · " or "

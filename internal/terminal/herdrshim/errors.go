@@ -34,8 +34,8 @@ func onKeys(method string) call { return call{method, herdr.CodePaneNotFound, he
 //
 //   - ErrInvalidInput: herdr's refusal of a request (invalid_key for keys,
 //     invalid_request otherwise), which no caller retries: nothing was typed.
-//   - ErrUncertain: herdr's own timeout code, the answer magnum never sends
-//     again after; it comes before the reach classes, since input that may
+//   - ErrUncertain: a timeout, the answer magnum never sends again after
+//     (uncertain); it comes before the reach classes, since input that may
 //     have arrived must not read as a server that took none.
 //   - ErrNoServer: herdr.ErrUnavailable with ECONNREFUSED, a stale socket's
 //     dial (herdr.NoServer).
@@ -54,7 +54,7 @@ func herdrError(c call, err error) error {
 	case errors.Is(err, terminal.ErrInvalidInput):
 		return &herdr.Error{Method: c.method, Code: c.invalid, Message: err.Error()}
 	case errors.Is(err, terminal.ErrUncertain):
-		return &herdr.Error{Method: c.method, Code: herdr.CodeTimeout, Message: err.Error()}
+		return uncertain(c.method, err)
 	case errors.Is(err, terminal.ErrNoServer):
 		return fmt.Errorf("herdr %s: %w: %w (%s)", c.method, herdr.ErrUnavailable, syscall.ECONNREFUSED, err.Error())
 	case errors.Is(err, terminal.ErrUnavailable):
@@ -69,6 +69,25 @@ func herdrError(c call, err error) error {
 		return &herdr.Error{Method: c.method, Code: herdr.CodeUnknownMethod, Message: err.Error()}
 	}
 	return fmt.Errorf("herdr %s: %w", c.method, err)
+}
+
+// uncertain is err, input that may have arrived, as herdr's client says it:
+// a cancel stays context.Canceled; a deadline, the caller's or the
+// backend's own (ErrTimeout), is herdr.ErrTimeout, with the context's
+// DeadlineExceeded where it was one; any other (an answer lost) is herdr's
+// own timeout code. None keeps the backend's chain, so a reach class in it
+// (ErrNoServer, ErrUnavailable) never reads as a server that took nothing;
+// the backend's words stay in the message.
+func uncertain(method string, err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("herdr %s: %w (%s)", method, context.Canceled, err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("herdr %s: %w: %w (%s)", method, herdr.ErrTimeout, context.DeadlineExceeded, err.Error())
+	case errors.Is(err, terminal.ErrTimeout):
+		return fmt.Errorf("herdr %s: %w (%s)", method, herdr.ErrTimeout, err.Error())
+	}
+	return &herdr.Error{Method: method, Code: herdr.CodeTimeout, Message: err.Error()}
 }
 
 // ctxError is herdr's client's error for a wait the caller's context ended:

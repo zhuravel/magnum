@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -49,9 +50,14 @@ func namesOf(list ...herdrshim.Named) herdrshim.Names {
 // shell back in the foreground ends the agent at once, whatever its
 // program's last status said, and the pane shows no agent and an unknown
 // status (herdr's for a pane without one); so does a pane that runs some
-// other program.
+// other program. The shim reads a foreground from List and Get where the
+// backend shows it, else from Process: the agents are the same.
 func TestAnAgentIsListedOnlyWhileItsProgramRuns(t *testing.T) {
-	r := newRig(t)
+	eachForeground(t, anAgentIsListedOnlyWhileItsProgramRuns)
+}
+
+func anAgentIsListedOnlyWhileItsProgramRuns(t *testing.T, r *rig) {
+	t.Helper()
 	g, p := r.open("talkable-11920", 6)
 	judge, review, foreign, byProgram, stale, vim := p[0], p[1], p[2], p[3], p[4], p[5]
 	s := r.shim.ForNames(namesOf(
@@ -142,11 +148,28 @@ func TestAnAgentsStatusIsItsPanesStatus(t *testing.T) {
 	}
 }
 
-// A snapshot of 30 panes in 3 groups is 31 backend calls: one List and one
-// Process per pane (an agent needs its foreground); the Names source is
-// the registry, no backend call.
-func TestASnapshotOfThirtyPanesIsOneListAndAProcessPerPane(t *testing.T) {
-	r := newRig(t)
+// A snapshot of 30 panes in 3 groups is one backend call, its List, where
+// the List shows each pane's foreground (Rex, herdr-core); where it does not
+// (herdr), it is 31: the List and one Process per pane, since an agent needs
+// its foreground. The Names source is the registry, no backend call.
+func TestASnapshotOfThirtyPanesIsOneListOrAProcessPerPaneMore(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		hidden bool
+		want   int
+	}{{"the list shows the foreground", false, 0}, {"only Process shows the foreground", true, 30}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			if c.hidden {
+				r.readsNoForeground()
+			}
+			snapshotOfThirtyPanes(t, r, c.want)
+		})
+	}
+}
+
+func snapshotOfThirtyPanes(t *testing.T, r *rig, wantProcs int) {
+	t.Helper()
 	var all []string
 	for i := range 3 {
 		_, p := r.open(fmt.Sprintf("talkable-%d", i+1), 10)
@@ -173,8 +196,8 @@ func TestASnapshotOfThirtyPanesIsOneListAndAProcessPerPane(t *testing.T) {
 		}
 	}
 	t.Logf("a snapshot of %d panes: %d backend calls (%d List, %d Process)", len(all), len(calls), lists, procs)
-	if lists != 1 || procs != 30 || len(calls) != 31 {
-		t.Fatalf("a snapshot of 30 panes made the calls %v, want one List and 30 Process", calls)
+	if lists != 1 || procs != wantProcs || len(calls) != 1+wantProcs {
+		t.Fatalf("a snapshot of 30 panes made the calls %v, want one List and %d Process", calls, wantProcs)
 	}
 	if len(snap.Panes) != 30 || len(snap.Workspaces) != 3 || len(snap.Tabs) != 3 || len(snap.Agents) != 10 {
 		t.Fatalf("snapshot: %d panes, %d workspaces, %d tabs, %d agents; want 30, 3, 3, 10", len(snap.Panes), len(snap.Workspaces), len(snap.Tabs), len(snap.Agents))
@@ -182,6 +205,45 @@ func TestASnapshotOfThirtyPanesIsOneListAndAProcessPerPane(t *testing.T) {
 	for _, w := range snap.Workspaces {
 		if w.PaneCount != 10 || w.TabCount != 1 || w.ActiveTabID != w.ID {
 			t.Errorf("workspace %+v, want 10 panes in its one tab, its own id", w)
+		}
+	}
+}
+
+// Where the List shows some panes' foreground and not others', the shim
+// asks Process of the others alone; PaneGet is one Get where the Get shows
+// the pane's foreground, else a Get and its Process.
+func TestTheShimAsksProcessOnlyOfAPaneWhoseForegroundTheListDoesNotShow(t *testing.T) {
+	r := newRig(t)
+	_, p := r.open("talkable-1", 4)
+	r.runs(p[1], "claude", 7101, terminal.StatusWorking)
+	r.runs(p[2], "codex", 7102, terminal.StatusIdle)
+	r.readsNoForeground(p[2], p[3])
+	n := len(r.fake.Calls())
+	snap := snapshot(t, r.ctx, r.shim)
+	var asked []string
+	for _, c := range r.callsSince(n) {
+		asked = append(asked, c.Method+" "+c.Target)
+	}
+	slices.Sort(asked) // the Process calls run at once, in any order
+	if want := []string{"List ", "Process " + p[2], "Process " + p[3]}; !slices.Equal(asked, want) {
+		t.Fatalf("a snapshot whose list hides two foregrounds asked %q, want %q", asked, want)
+	}
+	if a, ok := agentIn(snap, p[1]); !ok || a.Agent != "claude" {
+		t.Errorf("the pane whose list shows claude lists %+v (%v), want claude", a, ok)
+	}
+	if a, ok := agentIn(snap, p[2]); !ok || a.Agent != "codex" {
+		t.Errorf("the pane whose Process shows codex lists %+v (%v), want codex", a, ok)
+	}
+	if len(snap.Agents) != 2 {
+		t.Errorf("agents %+v, want two", snap.Agents)
+	}
+	for pane, want := range map[string][]string{p[1]: {"Get"}, p[2]: {"Get", "Process"}} {
+		n := len(r.fake.Calls())
+		if _, err := r.shim.PaneGet(r.ctx, pane); err != nil {
+			t.Fatal(err)
+		}
+		if got := methods(r.callsSince(n)); !slices.Equal(got, want) {
+			t.Errorf("PaneGet(%s) asked %v, want %v", pane, got, want)
 		}
 	}
 }
@@ -252,6 +314,7 @@ func TestATitleIsTheStrippedTerminalTitle(t *testing.T) {
 func TestASnapshotFailsRatherThanLoseAnAgent(t *testing.T) {
 	r := newRig(t)
 	g, p := r.open("talkable-1", 2)
+	r.readsNoForeground()
 	ghost := &ghostPane{Fake: r.fake, pane: terminal.Pane{ID: "p99", Group: g}}
 	snap := snapshot(t, r.ctx, herdrshim.New(ghost, herdrshim.Options{Clock: r.clock}))
 	if len(snap.Panes) != 2 || snap.Workspaces[0].PaneCount != 2 {
@@ -271,6 +334,59 @@ func TestASnapshotFailsRatherThanLoseAnAgent(t *testing.T) {
 	if _, err := s.PaneGet(r.ctx, p[0]); !errors.Is(err, broken) {
 		t.Fatalf("names that fail: PaneGet err = %v, want the names' error", err)
 	}
+}
+
+// One pane's failure fails the snapshot in its own class, though the cancel
+// it makes cuts the other panes' Process calls first in the panes' order: a
+// stopped server reads as no server, never as a cancel.
+func TestAnotherPanesFailureIsNotHiddenByTheCancelItMakes(t *testing.T) {
+	r := newRig(t)
+	_, p := r.open("talkable-1", 3)
+	b := &failsOne{unknownForeground: unknownForeground{Fake: r.fake}, pane: p[2],
+		err: fmt.Errorf("rex: %w: %w: the server went", terminal.ErrUnavailable, terminal.ErrNoServer)}
+	_, err := herdrshim.New(b, herdrshim.Options{Clock: r.clock}).Snapshot(r.ctx)
+	if !herdr.NoServer(err) || errors.Is(err, context.Canceled) {
+		t.Fatalf("Snapshot with %s's server gone and the others cut = %v, want no server and no cancel", p[2], err)
+	}
+	if got := b.cut.Load(); got != 2 {
+		t.Fatalf("%d Process calls were cut by the cancel, want the other two: the test proves nothing", got)
+	}
+}
+
+// A pane the registry names twice is named by its first Named.
+func TestTheFirstNamedOfAPaneNamesIt(t *testing.T) {
+	eachForeground(t, func(t *testing.T, r *rig) {
+		t.Helper()
+		_, p := r.open("talkable-1", 1)
+		r.runs(p[0], "claude", 7201, terminal.StatusWorking)
+		s := r.shim.ForNames(namesOf(herdrshim.Named{Name: "mg-talkable-1-judge", Kind: "claude", Pane: p[0]},
+			herdrshim.Named{Name: "mg-talkable-1-review", Kind: "codex", Pane: p[0]}))
+		if a, ok := agentIn(snapshot(t, r.ctx, s), p[0]); !ok || a.Name != "mg-talkable-1-judge" || a.Agent != "claude" {
+			t.Fatalf("the agent of a pane named twice = %+v (%v), want its first name, mg-talkable-1-judge, a claude", a, ok)
+		}
+		if got, err := s.PaneGet(r.ctx, p[0]); err != nil || got.Agent != "claude" {
+			t.Fatalf("PaneGet of a pane named twice = %+v, %v; want its first kind, claude", got, err)
+		}
+	})
+}
+
+// failsOne is a backend that reads no foreground with its List and whose
+// Process of pane fails with err, at once, while every other pane's waits
+// for its context to end (counted in cut).
+type failsOne struct {
+	unknownForeground
+	pane string
+	err  error
+	cut  atomic.Int32
+}
+
+func (b *failsOne) Process(ctx context.Context, pane string) (terminal.Process, error) {
+	if pane == b.pane {
+		return terminal.Process{}, b.err
+	}
+	<-ctx.Done()
+	b.cut.Add(1)
+	return terminal.Process{}, fmt.Errorf("rex: %w", ctx.Err())
 }
 
 // ForNames gives a copy: the shim it was made from names no agent, and a

@@ -461,7 +461,11 @@ func TestAFailedPutBackNeverHandsTheTreeToTheWriter(t *testing.T) {
 	for _, tc := range []struct {
 		name, says string
 		once       bool
-	}{{"it fails, then you come into the pane", "fx-writer pane", true}, {"it fails every time", "index.lock", false}} {
+		by         because
+	}{
+		{"it fails, then you come into the pane", "fx-writer pane", true, becauseCheckYours},
+		{"it fails every time", "index.lock", false, becauseKept},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newCodingRig(t)
 			r.redOnMaster()
@@ -485,6 +489,7 @@ func TestAFailedPutBackNeverHandsTheTreeToTheWriter(t *testing.T) {
 			if got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "README") || !strings.Contains(got.WaitsWhat, tc.says) {
 				t.Fatalf("task %s waits %q; want needs_you naming README and %q", got.State, got.WaitsWhat, tc.says)
 			}
+			r.movedBy(task.ID, tc.by)
 			r.noTreeForTheWriter()
 			if s := r.read("README"); s != "written during the head spec run\n" {
 				t.Fatalf("README = %q, want it as the spec run left it", s)
@@ -559,6 +564,7 @@ func TestAKeptRecordThatCannotBeReadOrWrittenWaitsOnYou(t *testing.T) {
 		if n := len(r.rt.promptsTo("fx-writer")); n != 0 {
 			t.Fatalf("the writer got %d prompts beside an unreadable %s", n, keptFile)
 		}
+		r.movedBy(task.ID, becauseCheckLeft)
 	})
 	t.Run("a kept.json the factory could not write", func(t *testing.T) {
 		r := newCodingRig(t)

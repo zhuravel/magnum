@@ -29,8 +29,9 @@ func TestHerdrCoreKeepsTheTerminalContract(t *testing.T) {
 
 // The backend names its space, its core's socket and herdr-core, and
 // herdr-core's traits (no splits; a restart of the core keeps ids and
-// programs), and asks the core nothing for either. An endpoint without a
-// space or a socket is refused.
+// programs; a status's time and turn are the core's), and asks the core
+// nothing for either, not even a hello. An endpoint without a space or a
+// socket is refused.
 func TestTheHerdrCoreBackendNamesItsSpaceAndItsTraits(t *testing.T) {
 	f := newFakeCore(t)
 	b, err := hcterm.New(terminal.Endpoint{Backend: "herdr", Name: "reviews", Socket: f.path})
@@ -40,11 +41,11 @@ func TestTheHerdrCoreBackendNamesItsSpaceAndItsTraits(t *testing.T) {
 	if got, want := b.Endpoint(), (terminal.Endpoint{Backend: "herdr-core", Name: "reviews", Socket: f.path}); got != want {
 		t.Fatalf("Endpoint() = %+v, want %+v", got, want)
 	}
-	if got := b.Traits(); got != (terminal.Traits{IDsSurviveRestart: true, ProgramsSurviveRestart: true}) {
-		t.Fatalf("Traits() = %+v, want ids and programs that survive a restart, and no splits", got)
+	if got := b.Traits(); got != (terminal.Traits{IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true}) {
+		t.Fatalf("Traits() = %+v, want ids and programs that survive a restart, status times and turns, and no splits", got)
 	}
-	if got := f.requests(); len(got) > 0 {
-		t.Fatalf("core requests %+v, want none", got)
+	if got, hellos := f.requests(), f.helloes(); len(got)+len(hellos) > 0 {
+		t.Fatalf("core requests %+v and hellos %+v, want none", got, hellos)
 	}
 	for _, ep := range []terminal.Endpoint{{Socket: f.path}, {Name: "reviews"}} {
 		if _, err := hcterm.New(ep); err == nil {
@@ -63,7 +64,10 @@ type want struct {
 // Each method is the core calls it needs, with the params it needs: a pane's
 // method reads the terminal first (it must be a live terminal of the space,
 // named by its address), Open and Split start the core's own shell labeled
-// for the Herdr app, a close kills and then removes.
+// for the Herdr app, a close kills and then removes. Run and Send are one
+// terminal.send each, never forced; a recent read asks for no history while
+// the screen (120 rows) holds its lines, and past the screen for the lines
+// beyond it alone.
 func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 	env := map[string]string{"MAGNUM_AGENT": "mg-talkable-5-judge"}
 	dir := t.TempDir()
@@ -99,15 +103,23 @@ func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 			[]want{{"terminal.list", map[string]any{"all": true, "labels": map[string]any{"herdr.space": "reviews", "herdr.tab": "<group>"}}},
 				{"terminal.kill", map[string]any{"terminal": "t1"}}, {"terminal.rm", map[string]any{"terminal": "t1"}}}},
 		{"Run", func(ctx context.Context, b *hcterm.Backend, g string) error { return b.Run(ctx, "t1", "echo hello") },
-			[]want{get, {"terminal.send", map[string]any{"terminal": "t1", "text": "echo hello"}}}},
+			[]want{get, {"terminal.send", map[string]any{"terminal": "t1", "text": "echo hello", "force": false}}}},
+		{"Send", func(ctx context.Context, b *hcterm.Backend, g string) error {
+			return b.Send(ctx, "t1", "Review PR #12 at 4f2a91c.\n\tRead the diff first.\n\nThen post.")
+		}, []want{get, {"terminal.send", map[string]any{"terminal": "t1", "text": "Review PR #12 at 4f2a91c.\n\tRead the diff first.\n\nThen post.",
+			"force": false}}}},
 		{"Keys", func(ctx context.Context, b *hcterm.Backend, g string) error {
 			return b.Keys(ctx, "t1", "ctrl+c", "y", "enter")
 		},
 			[]want{get, {"terminal.keys", map[string]any{"terminal": "t1", "keys": []any{"ctrl+c", "y", "enter"}}}}},
-		{"Read recent unwrapped", func(ctx context.Context, b *hcterm.Backend, g string) error {
+		{"Read recent unwrapped, within the screen", func(ctx context.Context, b *hcterm.Backend, g string) error {
 			_, err := b.Read(ctx, "t1", terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 80})
 			return err
 		}, []want{get, {"terminal.read", map[string]any{"terminal": "t1", "lines": float64(80)}}}},
+		{"Read recent unwrapped, past the screen", func(ctx context.Context, b *hcterm.Backend, g string) error {
+			_, err := b.Read(ctx, "t1", terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 125})
+			return err
+		}, []want{get, {"terminal.read", map[string]any{"terminal": "t1", "lines": float64(125)}}}},
 		{"Read recent, no lines", func(ctx context.Context, b *hcterm.Backend, g string) error {
 			_, err := b.Read(ctx, "t1", terminal.ReadSpec{Source: terminal.Recent})
 			return err
@@ -172,9 +184,10 @@ func replaceGroup(params map[string]any, id string) map[string]any {
 }
 
 // A key outside magnum's vocabulary, one herdr-core does not press (a
-// shifted sign, a letter outside ASCII), a line with a line break, an
-// unknown place or an unknown source never reach the core: nothing is typed
-// and the refusal says so (ErrInvalidInput, never ErrUncertain).
+// shifted sign, a letter outside ASCII), a line with a line break, a text
+// Send may not paste, an unknown place or an unknown source never reach the
+// core, not even its hello: nothing is typed and the refusal says so
+// (ErrInvalidInput, never ErrUncertain).
 func TestARefusalBeforeTheCallMakesNoCoreCall(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
@@ -190,14 +203,19 @@ func TestARefusalBeforeTheCallMakesNoCoreCall(t *testing.T) {
 			t.Errorf("Run(%q) = %v, want ErrInvalidInput", line, err)
 		}
 	}
+	for _, text := range []string{"", "a\rb", "a\x1b[201~echo b", "a\x7f", "a\xe9"} {
+		if err := b.Send(ctx, "t1", text); !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("Send(%q) = %v, want ErrInvalidInput", text, err)
+		}
+	}
 	if _, err := b.Split(ctx, "t1", terminal.PaneSpec{Place: "diagonal"}); !errors.Is(err, terminal.ErrInvalidInput) {
 		t.Errorf("Split at the place \"diagonal\" = %v, want ErrInvalidInput: Place is a hint, an unknown one still refused", err)
 	}
 	if _, err := b.Read(ctx, "t1", terminal.ReadSpec{Source: "scrollback"}); err == nil {
 		t.Error("Read took the source \"scrollback\"")
 	}
-	if got := f.requests(); len(got) > 0 {
-		t.Fatalf("core requests %+v, want none", got)
+	if got, hellos := f.requests(), f.helloes(); len(got)+len(hellos) > 0 {
+		t.Fatalf("core requests %+v and hellos %+v, want none: a refusal makes no connection", got, hellos)
 	}
 }
 
@@ -249,7 +267,7 @@ func every(ctx context.Context, b *hcterm.Backend, g string) map[string]error {
 	_, errProcess := b.Process(ctx, "t1")
 	return map[string]error{"List": errList, "Get": errGet, "Open": errOpen, "Split": errSplit, "Read": errRead, "Process": errProcess,
 		"Label": b.Label(ctx, "t1", "judge"), "ClosePane": b.ClosePane(ctx, "t1"), "CloseGroup": b.CloseGroup(ctx, g),
-		"Run": b.Run(ctx, "t1", "echo hello"), "Keys": b.Keys(ctx, "t1", terminal.KeyEnter)}
+		"Run": b.Run(ctx, "t1", "echo hello"), "Keys": b.Keys(ctx, "t1", terminal.KeyEnter), "Send": b.Send(ctx, "t1", "hello\nfrom alice")}
 }
 
 // coreMethods are the core's methods the adapter calls.
@@ -360,7 +378,8 @@ func TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived(t *testing.T) {
 			}
 			f.fail("terminal.send", fakeAnswer{line: c.line})
 			f.fail("terminal.keys", fakeAnswer{line: c.line})
-			for m, err := range map[string]error{"Run": b.Run(t.Context(), "t1", "echo hello"), "Keys": b.Keys(t.Context(), "t1", "y")} {
+			for m, err := range map[string]error{"Run": b.Run(t.Context(), "t1", "echo hello"), "Keys": b.Keys(t.Context(), "t1", "y"),
+				"Send": b.Send(t.Context(), "t1", "hello\nfrom alice")} {
 				if got := classesOf(err); err == nil || !slices.Equal(got, c.want) {
 					t.Errorf("%s = %v in %v, want %v", m, err, got, c.want)
 				}
@@ -488,6 +507,7 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 			for m, err := range map[string]error{
 				"Run":  call(func(ctx context.Context) error { return b.Run(ctx, "t1", "echo hello") }),
 				"Keys": call(func(ctx context.Context) error { return b.Keys(ctx, "t1", "y") }),
+				"Send": call(func(ctx context.Context) error { return b.Send(ctx, "t1", "hello\nfrom alice") }),
 			} {
 				if got := classesOf(err); err == nil || !slices.Equal(got, c.input) {
 					t.Errorf("%s = %v in %v, want %v", m, err, got, c.input)
@@ -567,12 +587,14 @@ func TestAnEndpointIsItsSpaceAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := terminal.View{
-		Groups: []terminal.Group{{ID: g.ID, Label: "talkable-5"}, {ID: "7"}},
-		Panes:  []terminal.Pane{r, {ID: loose}, {ID: apps, Group: "7"}},
+		Groups:   []terminal.Group{{ID: g.ID, Label: "talkable-5"}, {ID: "7"}},
+		Panes:    []terminal.Pane{r, {ID: loose}, {ID: apps, Group: "7"}},
+		Instance: "a1d33657636bf2d43a9751c4270ab92a",
 	}
 	for i := range v.Panes { // the core's live facts, which the test does not pin
-		v.Panes[i].Cwd, v.Panes[i].ForegroundCwd, v.Panes[i].Title = "", "", ""
+		v.Panes[i].Cwd, v.Panes[i].ForegroundCwd, v.Panes[i].Title, v.Panes[i].Foreground = "", "", "", terminal.Foreground{}
 	}
+	want.Panes[0].Foreground = terminal.Foreground{}
 	want.Panes[0].Cwd, want.Panes[0].Title = "", ""
 	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("List of reviews\n got %+v\nwant %+v", v, want)
@@ -582,6 +604,9 @@ func TestAnEndpointIsItsSpaceAlone(t *testing.T) {
 	}
 	if err := reviews.Run(ctx, fr.ID, "echo hello"); !errors.Is(err, terminal.ErrGone) || len(f.typed(fr.ID)) > 0 {
 		t.Errorf("Run of factory's pane on reviews = %v, typed %q; want ErrGone and nothing typed", err, f.typed(fr.ID))
+	}
+	if err := reviews.Send(ctx, fr.ID, "hello\nfrom alice"); !errors.Is(err, terminal.ErrGone) || len(f.typed(fr.ID)) > 0 {
+		t.Errorf("Send to factory's pane on reviews = %v, typed %q; want ErrGone and nothing typed", err, f.typed(fr.ID))
 	}
 	if err := reviews.ClosePane(ctx, fr.ID); !errors.Is(err, terminal.ErrGone) {
 		t.Errorf("ClosePane of factory's pane on reviews = %v, want ErrGone", err)
@@ -619,6 +644,9 @@ func TestAnIdIsATerminalsAddressNeverItsName(t *testing.T) {
 	if err := b.Keys(ctx, "judge", "y"); !errors.Is(err, terminal.ErrGone) {
 		t.Errorf("Keys(judge) = %v, want ErrGone", err)
 	}
+	if err := b.Send(ctx, "judge", "hello\nfrom alice"); !errors.Is(err, terminal.ErrGone) {
+		t.Errorf("Send(judge) = %v, want ErrGone", err)
+	}
 	if err := b.ClosePane(ctx, "judge"); !errors.Is(err, terminal.ErrGone) {
 		t.Errorf("ClosePane(judge) = %v, want ErrGone", err)
 	}
@@ -655,7 +683,8 @@ func TestAFinishedTerminalIsGone(t *testing.T) {
 	_, errProcess := b.Process(ctx, id)
 	_, errSplit := b.Split(ctx, id, terminal.PaneSpec{Cwd: t.TempDir()})
 	errs := map[string]error{"Get": errGet, "Read": errRead, "Process": errProcess, "Split": errSplit,
-		"Label": b.Label(ctx, id, "judge"), "Run": b.Run(ctx, id, "echo hello"), "Keys": b.Keys(ctx, id, terminal.KeyEnter)}
+		"Label": b.Label(ctx, id, "judge"), "Run": b.Run(ctx, id, "echo hello"), "Keys": b.Keys(ctx, id, terminal.KeyEnter),
+		"Send": b.Send(ctx, id, "hello\nfrom alice")}
 	for m, err := range errs {
 		if !errors.Is(err, terminal.ErrGone) || errors.Is(err, terminal.ErrUncertain) {
 			t.Errorf("%s of a finished terminal = %v, want ErrGone", m, err)
@@ -680,6 +709,14 @@ func TestAFinishedTerminalIsGone(t *testing.T) {
 	}
 	if err := b.CloseGroup(ctx, g.ID); !errors.Is(err, terminal.ErrGone) {
 		t.Fatalf("CloseGroup of a group closed already = %v, want ErrGone", err)
+	}
+	// A core whose list answers a finished terminal too (one that lists them
+	// all) still shows the live ones alone.
+	f.fail("terminal.list", fakeAnswer{line: `{"id":1,"jsonrpc":"2.0","result":{"hidden_finished":0,"machines":[],"terminals":[` +
+		`{"address":"t9","labels":{"herdr.space":"reviews","herdr.tab":"mg-x"},"pid":4200,"state":"finished","status":null},` +
+		`{"address":"t10","labels":{"herdr.space":"reviews","herdr.tab":"mg-y"},"pid":4201,"state":"live","status":null}]}}`})
+	if v, err := b.List(ctx); err != nil || len(v.Panes) != 1 || v.Panes[0].ID != "t10" || len(v.Groups) != 1 || v.Groups[0].ID != "mg-y" {
+		t.Fatalf("List of an answer with a finished terminal = %+v, %v; want t10 and its group alone", v, err)
 	}
 }
 
@@ -904,10 +941,17 @@ func TestEachCallSaysHelloInGenerationOneFirst(t *testing.T) {
 	}
 }
 
+// firstCall is the core method each of every's calls sends first: the one
+// whose hello a core of another generation refuses.
+var firstCall = map[string]string{"List": "terminal.list", "Get": "terminal.get", "Open": "terminal.run", "Split": "terminal.get",
+	"Read": "terminal.get", "Process": "terminal.get", "Label": "terminal.get", "ClosePane": "terminal.get", "CloseGroup": "terminal.list",
+	"Run": "terminal.get", "Keys": "terminal.get", "Send": "terminal.get"}
+
 // A core that does not speak generation 1 is unsupported, never read with
 // generation 1's shapes: every method fails with ErrUnsupported alone, the
-// error names both generations (or the core's version), and the request
-// never goes out, so Run and Keys typed nothing and are not uncertain.
+// error names the call's method and its hello and both generations (or the
+// core's version), and the request never goes out, so Run, Keys and Send
+// typed nothing and are not uncertain.
 func TestACoreOfAnotherGenerationIsUnsupported(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -935,6 +979,9 @@ func TestACoreOfAnotherGenerationIsUnsupported(t *testing.T) {
 				if got := classesOf(err); !slices.Equal(got, []string{"ErrUnsupported"}) {
 					t.Errorf("%s = %v in %v, want unsupported alone", m, err, got)
 					continue
+				}
+				if want := "hc " + firstCall[m] + ": hello: "; !strings.HasPrefix(err.Error(), want) {
+					t.Errorf("%s = %q, want it to name its call and the hello, %q", m, err.Error(), want)
 				}
 				for _, w := range c.words {
 					if !strings.Contains(err.Error(), w) {
@@ -1043,26 +1090,319 @@ func TestTruncatedIsAnIncompleteReadShortOfTheLinesAsked(t *testing.T) {
 }
 
 // A hello that gets no answer is a call that sent nothing: a timeout, never
-// uncertain, also for Run and Keys, with the context's error kept.
+// uncertain, also for the input itself (the hello of Run's and Send's
+// terminal.send, of Keys' terminal.keys, after their terminal.get), with the
+// context's error kept, and the error names the call whose hello it was.
 func TestAHelloWithNoAnswerSentNothing(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
 	if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	f.fail("hello", fakeAnswer{hang: true})
-	for m, call := range map[string]func(context.Context) error{
-		"Run":  func(ctx context.Context) error { return b.Run(ctx, "t1", "echo hello") },
-		"Keys": func(ctx context.Context) error { return b.Keys(ctx, "t1", "y") },
+	for _, c := range []struct {
+		name, method string
+		call         func(context.Context) error
+	}{
+		{"Run", "terminal.send", func(ctx context.Context) error { return b.Run(ctx, "t1", "echo hello") }},
+		{"Keys", "terminal.keys", func(ctx context.Context) error { return b.Keys(ctx, "t1", "y") }},
+		{"Send", "terminal.send", func(ctx context.Context) error { return b.Send(ctx, "t1", "hello\nfrom alice") }},
 	} {
+		f.fail("hello", fakeAnswer{hang: true, once: true, skip: 1}) // the terminal.get's hello answers, the input's does not
 		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-		err := call(ctx)
+		err := c.call(ctx)
 		cancel()
 		if got := classesOf(err); !slices.Equal(got, []string{"ErrTimeout"}) || !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("%s = %v in %v, want a timeout alone with the context's error", m, err, got)
+			t.Errorf("%s = %v in %v, want a timeout alone with the context's error", c.name, err, got)
+		}
+		if want := "hc " + c.method + ": hello: "; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s = %v, want it to name its call's hello, %q", c.name, err, want)
 		}
 	}
 	if typed := f.typed("t1"); len(typed) > 0 {
 		t.Errorf("typed %q, want nothing", typed)
+	}
+	if reqs := f.requests(); slices.ContainsFunc(reqs, func(r fakeReq) bool { return r.Method == "terminal.send" || r.Method == "terminal.keys" }) {
+		t.Errorf("the core got %v, want no input", reqs)
+	}
+}
+
+// The hello has a bound of its own, the input's request none but the
+// caller's: a hello that gets no answer fails at its bound when the caller's
+// context has no deadline (Run's, Send's and Keys' never do), a timeout that
+// sent nothing; and once it answered, a send or keys the core holds past
+// that bound (a person typing in a viewer, up to hc's draft_wait of 60 s)
+// still succeeds.
+func TestTheHelloHasItsOwnBoundAndTheInputNone(t *testing.T) {
+	const bound = 100 * time.Millisecond
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	hcterm.SetHelloWait(b, bound)
+	if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	calls := []struct {
+		name string
+		call func(context.Context) error
+	}{
+		{"Run", func(ctx context.Context) error { return b.Run(ctx, "t1", "echo hello") }},
+		{"Keys", func(ctx context.Context) error { return b.Keys(ctx, "t1", "y") }},
+		{"Send", func(ctx context.Context) error { return b.Send(ctx, "t1", "hello\nfrom alice") }},
+	}
+	f.fail("terminal.send", fakeAnswer{delay: 4 * bound})
+	f.fail("terminal.keys", fakeAnswer{delay: 4 * bound})
+	for _, c := range calls {
+		if err := c.call(t.Context()); err != nil {
+			t.Errorf("%s that the core held %v, past the hello's bound of %v = %v, want it done", c.name, 4*bound, bound, err)
+		}
+	}
+	if got, want := f.typed("t1"), []string{"paste:echo hello", "key:enter", "key:y", "paste:hello\nfrom alice", "key:enter"}; !slices.Equal(got, want) {
+		t.Errorf("typed %q, want %q", got, want)
+	}
+	for _, c := range calls {
+		f.fail("hello", fakeAnswer{hang: true, once: true, skip: 1})
+		ctx, cancel := context.WithCancel(t.Context()) // no deadline: the hello's own bound alone ends it
+		done := make(chan error, 1)
+		start := time.Now()
+		go func() { done <- c.call(ctx) }()
+		select {
+		case err := <-done:
+			if got := classesOf(err); !slices.Equal(got, []string{"ErrTimeout"}) || errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s whose hello got no answer = %v in %v, want a timeout alone, and no context's error: its context has no deadline", c.name, err, got)
+			}
+			if took := time.Since(start); took < bound {
+				t.Errorf("%s failed after %v, before the hello's bound of %v", c.name, took, bound)
+			}
+		case <-time.After(30 * bound):
+			t.Errorf("%s whose hello got no answer still waits after %v: the hello has no bound of its own", c.name, 30*bound)
+			cancel()
+			<-done
+		}
+		cancel()
+	}
+}
+
+// A request that cannot be encoded is never sent: the call makes no
+// connection (no hello, no request), and input that fails so typed nothing
+// (not uncertain).
+func TestARequestThatDoesNotEncodeSentNothing(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	for _, method := range []string{"terminal.send", "terminal.keys", "terminal.get"} {
+		err := hcterm.CallForTest(t.Context(), b, method, map[string]any{"terminal": "t1", "text": make(chan int)})
+		if err == nil || len(classesOf(err)) > 0 || !strings.HasPrefix(err.Error(), "hc "+method+": ") {
+			t.Errorf("%s of params that do not encode = %v in %v, want an error of no class, named for %s", method, err, classesOf(err), method)
+		}
+	}
+	if got, hellos := f.requests(), f.helloes(); len(got)+len(hellos) > 0 {
+		t.Fatalf("core requests %+v and hellos %+v, want none", got, hellos)
+	}
+}
+
+// canned is a fake core's answer of a terminal record of space reviews (t1
+// in tab mg-1), with fields, raw JSON, beside the address and the labels:
+// for terminal.get alone, or listed for terminal.list.
+func canned(fields string, listed bool) string {
+	rec := `{"address":"t1","labels":{"herdr.space":"reviews","herdr.tab":"mg-1"},"state":"live",` + fields + `}`
+	if listed {
+		return `{"id":1,"jsonrpc":"2.0","result":{"hidden_finished":0,"machines":[],"terminals":[` + rec + `]}}`
+	}
+	return `{"id":1,"jsonrpc":"2.0","result":` + rec + `}`
+}
+
+// getAndList are Get's and List's pane t1 from a core that answers each with
+// the record fields says.
+func getAndList(t *testing.T, f *fakeCore, b *hcterm.Backend, fields string) []terminal.Pane {
+	t.Helper()
+	f.fail("terminal.get", fakeAnswer{line: canned(fields, false)})
+	f.fail("terminal.list", fakeAnswer{line: canned(fields, true)})
+	p, err := b.Get(t.Context(), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := b.List(t.Context())
+	if err != nil || len(v.Panes) != 1 {
+		t.Fatalf("List = %+v, %v; want t1", v, err)
+	}
+	return []terminal.Pane{p, v.Panes[0]}
+}
+
+// A pane's StatusAt is when its program's status word last changed by the
+// core's clock (status_ms, its milliseconds), zero when it never said, and
+// its Turn the core's turn, the times the word left working. List and Get
+// read them alike.
+func TestStatusAtAndTurnAreTheCoresOwn(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	for _, c := range []struct {
+		fields string
+		at     time.Time
+		turn   uint64
+	}{
+		{`"pid":4101,"status":{"app":"claude","state":"idle"},"status_ms":1796365298054,"turn":7`, time.UnixMilli(1796365298054), 7},
+		{`"pid":4101,"status":{"app":"claude","state":"working"},"status_ms":1796365301067,"turn":7`, time.UnixMilli(1796365301067), 7},
+		{`"pid":4101,"status":null,"status_ms":null,"turn":0`, time.Time{}, 0},
+		{`"pid":4101,"status":null,"status_ms":1796365527847,"turn":1`, time.UnixMilli(1796365527847), 1}, // a program that went
+	} {
+		for _, p := range getAndList(t, f, b, c.fields) {
+			if !p.StatusAt.Equal(c.at) || p.Turn != c.turn {
+				t.Errorf("a record of %s = StatusAt %v, Turn %d; want %v, %d", c.fields, p.StatusAt, p.Turn, c.at, c.turn)
+			}
+		}
+	}
+}
+
+// List and Get read a pane's foreground from the record (Foreground.Known):
+// an idle shell when its foreground leader is the terminal's own process (as
+// Process's IdleShell says), else the leader's name; a foreground the core
+// has not sampled yet (none for about a quarter of a second after a start),
+// or a terminal whose pid it does not know, is no shell and has no name yet.
+func TestListAndGetReadTheForeground(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	for _, c := range []struct {
+		name, fields string
+		want         terminal.Foreground
+	}{
+		{"its shell", `"pid":4101,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
+			terminal.Foreground{Known: true, Shell: true, Name: "zsh"}},
+		{"a program", `"pid":4101,"foreground":{"pid":4242,"name":"claude","argv":["claude"],"cwd":"/tmp"}`,
+			terminal.Foreground{Known: true, Name: "claude"}},
+		{"not sampled yet", `"pid":4101`, terminal.Foreground{Known: true}},
+		{"not sampled yet, null", `"pid":4101,"foreground":null`, terminal.Foreground{Known: true}},
+		{"no pid known", `"pid":null,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
+			terminal.Foreground{Known: true, Name: "zsh"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, p := range getAndList(t, f, b, c.fields) {
+				if p.Foreground != c.want {
+					t.Errorf("Foreground of a record of %s = %+v, want %+v", c.fields, p.Foreground, c.want)
+				}
+			}
+			f.fail("terminal.get", fakeAnswer{line: canned(c.fields, false)})
+			pi, err := b.Process(t.Context(), "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if terminal.IdleShell(pi) != c.want.Shell {
+				t.Errorf("Process = %+v, an idle shell %v; Foreground's Shell %v: one reading", pi, terminal.IdleShell(pi), c.want.Shell)
+			}
+		})
+	}
+}
+
+// List's Instance is the core's id, the hello's core.id on the connection
+// that answered it: the same across Lists and the core's restart, and
+// another once the core's state was wiped (its addresses start from t1
+// again, so an id of before names another terminal).
+func TestTheInstanceIsTheCoresID(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	ctx := t.Context()
+	list := func() terminal.View {
+		t.Helper()
+		v, err := b.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if _, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if v := list(); v.Instance != "a1d33657636bf2d43a9751c4270ab92a" {
+		t.Fatalf("List's instance = %q, want the core's id", v.Instance)
+	}
+	f.restart()
+	if v := list(); v.Instance != "a1d33657636bf2d43a9751c4270ab92a" {
+		t.Fatalf("List's instance after the core's restart = %q, want the core's id", v.Instance)
+	}
+	f.wipe()
+	f.restart()
+	if v := list(); v.Instance != "5f0c2be1d8a9437e6b02c1f4a7d3e980" {
+		t.Fatalf("List's instance after the core's state was wiped = %q, want its new id", v.Instance)
+	}
+}
+
+// A recent read of Lines lines asks the core for Lines lines of history
+// above the screen (terminal.read's lines), whatever the screen holds, and
+// returns the last Lines lines of the answer. A screen that a clear left with
+// less text than its rows (none, or one line under a long history) still
+// gives a whole read of Lines lines, the rest from the history: never a short
+// one that is not Truncated and could hide a done marker. A read of no lines
+// is the screen.
+func TestARecentReadIsItsLastLinesEvenOverAClearedScreen(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	ctx := t.Context()
+	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, 2000)
+	for i := range lines {
+		lines[i] = "row-" + strconv.Itoa(i+1)
+	}
+	f.print(root.ID, strings.Join(lines, "\n"))
+	last := func(n int) []string { return slices.Clone(lines[len(lines)-n:]) }
+	read := func(screen string, rs terminal.ReadSpec, history float64, want []string) {
+		t.Helper()
+		f.clearRequests()
+		s, err := b.Read(ctx, root.ID, rs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs := f.requests()
+		if len(reqs) != 2 || reqs[1].Method != "terminal.read" {
+			t.Fatalf("Read(%+v) of %s sent %v, want terminal.get and terminal.read", rs, screen, reqs)
+		}
+		if asked, _ := reqs[1].Params["lines"].(float64); asked != history {
+			t.Errorf("Read(%+v) of %s asked for %v lines of history, want %v", rs, screen, asked, history)
+		}
+		if got := strings.Split(s.Text, "\n"); !slices.Equal(got, want) || s.Truncated {
+			t.Errorf("Read(%+v) of %s = %d lines, %q to %q, truncated %v; want %d, %q to %q",
+				rs, screen, len(got), got[0], got[len(got)-1], s.Truncated, len(want), want[0], want[len(want)-1])
+		}
+	}
+	read("a full screen", terminal.ReadSpec{Source: terminal.Recent, Lines: 3}, 3, last(3))
+	read("a full screen", terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 3}, 3, last(3))
+	read("a full screen", terminal.ReadSpec{Lines: 3}, 3, last(3))
+	read("a full screen", terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: fakeRows + 7}, fakeRows+7, last(fakeRows+7))
+	read("a full screen", terminal.ReadSpec{Source: terminal.Recent}, 0, last(fakeRows))
+
+	f.clear(root.ID)
+	read("a cleared screen", terminal.ReadSpec{Source: terminal.Recent, Lines: 50}, 50, last(50))
+	f.print(root.ID, "DONE 4f2a91c")
+	read("a cleared screen with one line", terminal.ReadSpec{Source: terminal.Recent, Lines: 50}, 50, append(last(49), "DONE 4f2a91c"))
+	read("a cleared screen with one line", terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: fakeRows + 7}, fakeRows+7,
+		append(last(fakeRows+6), "DONE 4f2a91c"))
+	read("a cleared screen with one line", terminal.ReadSpec{Source: terminal.Recent}, 0, []string{"DONE 4f2a91c"})
+}
+
+// Send to a program that reports itself blocked on a dialog, of a kind or of
+// none, types nothing: hc refuses it before the paste (kind blocked), and the
+// error says so in hc's words, with nothing uncertain.
+func TestSendToABlockedProgramTypesNothing(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	_, root, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []map[string]any{{"app": "claude", "state": "blocked", "kind": "permission"}, {"app": "codex", "state": "blocked"}} {
+		f.setStatus(root.ID, st)
+		err := b.Send(t.Context(), root.ID, "Review PR #12.\nThen post.")
+		if got := classesOf(err); !slices.Equal(got, []string{"ErrBlocked"}) || !strings.Contains(err.Error(), root.ID+" is blocked") {
+			t.Errorf("Send to a program blocked (%v) = %v in %v, want ErrBlocked alone in hc's words", st, err, got)
+		}
+	}
+	if got := f.typed(root.ID); len(got) > 0 {
+		t.Fatalf("typed %q into a blocked program", got)
+	}
+	f.setStatus(root.ID, map[string]any{"app": "claude", "state": "idle"})
+	if err := b.Send(t.Context(), root.ID, "Review PR #12.\nThen post."); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.typed(root.ID), []string{"paste:Review PR #12.\nThen post.", "key:enter"}; !slices.Equal(got, want) {
+		t.Fatalf("typed %q, want the text as one paste and one Enter: %q", got, want)
 	}
 }

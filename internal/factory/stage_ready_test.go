@@ -499,6 +499,7 @@ func TestThePRBodyIsDraftedBeforeTheCard(t *testing.T) {
 		c.Revision != 1 || c.Head != head || c.Title != "PR-12380 title" || c.Branch != task.Branch {
 		t.Fatalf("task %s at %s waits %q; card %+v", task.State, task.Stage, task.WaitsWhat, c)
 	}
+	r.movedBy(task.ID, becauseReadyCard)
 	if c.ReportHash == "" || c.DiffHash == "" || len(c.Review.Leftovers) != 1 {
 		t.Fatalf("card %+v, want the hashes it binds to and the review's leftover", c)
 	}
@@ -572,6 +573,7 @@ func TestNoCardOrPushWithoutACleanReviewOfTheHead(t *testing.T) {
 			if r.remoteHead(task.Branch) != "" || len(r.gh.createCalls()) != 0 {
 				t.Fatal("something was pushed or opened")
 			}
+			r.movedBy(task.ID, becauseNotReady)
 		})
 	}
 }
@@ -629,6 +631,7 @@ func TestThreeMergesOfTheBaseInARowNeedYou(t *testing.T) {
 		!strings.Contains(got.WaitsWhat, "app/credit.rb") {
 		t.Fatalf("task %s at %s waits %q, want you after %d merges of the base in a row", got.State, got.Stage, got.WaitsWhat, maxBaseMerges)
 	}
+	r.movedBy(task.ID, becauseBaseConflict)
 	if n := len(r.rt.promptsTo("fx-writer")); n != 1 {
 		t.Fatalf("the writer got %d prompts, want no merge turn more", n)
 	}

@@ -201,8 +201,10 @@ type PRRef struct {
 // config covers the repository, so a PR not found yet will be; OpenWatch
 // that the watch runs autofix = "open", so a PR without a verdict has one
 // still to come. GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA,
-// State, AuthorLogin and UpdatedAt are magnum's row (prs); Approved that
-// GitHub's review gate says APPROVED. Open is the autofix = "open" verdict
+// State, AuthorLogin, SkipReason (why magnum does not review the PR, in its
+// own words: the watch rule that skips it, or the Codex flag that holds
+// it) and UpdatedAt are magnum's row (prs); Approved that GitHub's review
+// gate says APPROVED. Open is the autofix = "open" verdict
 // (engine.KVPROpen) when HasOpen, and Stale says it no longer tells the
 // PR's state (OpenVerdict.Stale: magnum's last tick long ago or its daemon
 // down, another head, a row changed since). Fix is the fix loop that runs
@@ -266,6 +268,7 @@ type PRState struct {
 	MergedAt, ClosedAt                    *time.Time
 	Draft                                 bool
 	Head, ReviewedSHA, State, AuthorLogin string
+	SkipReason                            string
 	UpdatedAt                             time.Time
 	Approved                              bool
 	Open                                  engine.OpenVerdict
@@ -698,7 +701,7 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	v.Found, v.ID, v.Title, v.URL = true, pr.ID, store.Deref(pr.Title), pr.URL
 	v.GHState, v.MergedAt, v.ClosedAt, v.Draft = pr.GHState, pr.MergedAt, pr.ClosedAt, pr.IsDraft
 	v.Head, v.ReviewedSHA, v.State, v.AuthorLogin = pr.HeadSHA, store.Deref(pr.ReviewedSHA), pr.State, store.Deref(pr.AuthorLogin)
-	v.UpdatedAt = pr.UpdatedAt
+	v.SkipReason, v.UpdatedAt = store.Deref(pr.SkipReason), pr.UpdatedAt
 	v.Approved = pr.ReviewGate != nil && pr.ReviewGate.Decision == "APPROVED"
 	v.HeadRef, v.BaseRef, v.HeadChangedAt, v.CreatedAt = store.Deref(pr.HeadRef), store.Deref(pr.BaseRef), pr.HeadChangedAt, pr.CreatedAt
 	v.ActivityAt, v.Gate, v.Asked, v.LastTick, v.OldBuild = store.Deref(pr.Activity()), pr.ReviewGate, asked(pr), pass.last, pass.oldBuild

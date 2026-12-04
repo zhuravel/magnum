@@ -2,6 +2,7 @@ package rexterm_test
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,10 +33,11 @@ type liveServer struct {
 func (s *liveServer) socket() string { return filepath.Join(s.link, "server.sock") }
 
 // env is the server's environment: nothing of the test's but what a shell
-// needs, and no REX_* but its own.
+// needs, no REX_* but its own, and no history file, so nothing the test types
+// reaches a shell history.
 func (s *liveServer) env() []string {
 	return []string{"HOME=" + filepath.Join(s.dir, "home"), "USER=" + os.Getenv("USER"), "LOGNAME=" + os.Getenv("USER"),
-		"SHELL=/bin/zsh", "ZDOTDIR=" + filepath.Join(s.dir, "zdot"), "TMPDIR=" + filepath.Join(s.dir, "tmp"),
+		"SHELL=/bin/zsh", "ZDOTDIR=" + filepath.Join(s.dir, "zdot"), "HISTFILE=/dev/null", "TMPDIR=" + filepath.Join(s.dir, "tmp"),
 		"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", "TERM=xterm-256color", "REX_AUTOSTART=0",
 		"REX_RUNTIME_DIR=" + s.link}
 }
@@ -181,11 +183,15 @@ func TestLiveRexAdapter(t *testing.T) {
 	l.labels()
 	l.scripts()
 	l.reads()
+	l.bounded()
 	l.screens()
 	l.process()
 	l.keys()
 	l.keyBytes()
+	l.send()
 	l.status()
+	l.sendBlocked()
+	l.ended()
 	l.refusals()
 	l.closed()
 	l.restart()
@@ -400,6 +406,45 @@ func (l *live) reads() {
 	t.Logf("a 200-column line: wrapped in the recent read, whole in the unwrapped one")
 }
 
+// bounded reads a long history through a backend whose runner counts the
+// bytes rex wrote: a read of 3 lines, and one of the screen, move a few KiB;
+// a read of all of it moves the whole history.
+func (l *live) bounded() {
+	t, ctx := l.t, l.ctx()
+	run := rexterm.ExecRun(l.srv.bin)
+	moved := 0
+	counting := rexterm.NewWithRunner(func(ctx context.Context, stdin []byte, args []string) ([]byte, []byte, int, error) {
+		out, stderr, exit, err := run(ctx, stdin, args)
+		moved += len(out)
+		return out, stderr, exit, err
+	}, l.b.Endpoint())
+	read := func(spec terminal.ReadSpec) (string, int) {
+		t.Helper()
+		moved = 0
+		s, err := counting.Read(ctx, l.root.ID, spec)
+		l.must(fmt.Sprintf("Read(%+v)", spec), err)
+		return s.Text, moved
+	}
+	l.must("Run", l.b.Run(ctx, l.root.ID, "seq -f 'history-row-%06g' 1 20000"))
+	l.waitFor("the history's last row", func() bool {
+		return strings.Contains(l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: 3}).Text, "history-row-020000")
+	})
+	three, n3 := read(terminal.ReadSpec{Source: terminal.Recent, Lines: 3})
+	vis, nVis := read(terminal.ReadSpec{Source: terminal.Visible})
+	all, nAll := read(terminal.ReadSpec{Source: terminal.RecentUnwrapped})
+	if rows := strings.Split(three, "\n"); len(rows) != 3 || !strings.Contains(three, "history-row-020000") {
+		t.Fatalf("Read(recent, 3) of the long history = %q", three)
+	}
+	if !strings.Contains(vis, "history-row-020000") || strings.Contains(vis, "history-row-019900") {
+		t.Fatalf("the visible read of the long history = %q", vis)
+	}
+	if n3 > 16<<10 || nVis > 64<<10 || n3*20 > nAll {
+		t.Fatalf("over a %d-byte history, a read of 3 lines moved %d bytes and one of the screen %d, the whole history %d",
+			len(all), n3, nVis, nAll)
+	}
+	t.Logf("over a %d-byte history: a read of 3 lines moved %d bytes, one of the screen %d, one of all of it %d", len(all), n3, nVis, nAll)
+}
+
 // screens checks the visible read against Rex's own text capture: on a
 // screen of colors, tabs, wide characters and a wrapped line, its text is
 // the text capture's rows of the screen; on the alternate screen, the
@@ -442,6 +487,10 @@ func (l *live) process() {
 		t.Fatalf("the root at its prompt: %+v", p)
 	}
 	t.Logf("Process idle: %+v", p)
+	idle := l.foreground(l.root.ID)
+	if !idle.Known || !idle.Shell || idle.Name == "" {
+		t.Fatalf("the foreground of the root at its prompt = %+v, want the shell, known", idle)
+	}
 	l.must("Run", l.b.Run(ctx, l.root.ID, "sleep 30"))
 	l.waitFor("sleep in the foreground", func() bool {
 		p, err = l.b.Process(ctx, l.root.ID)
@@ -457,10 +506,37 @@ func (l *live) process() {
 	if g.Cwd != dir || g.ForegroundCwd != dir {
 		t.Fatalf("Get's cwds = %q and %q, want %q", g.Cwd, g.ForegroundCwd, dir)
 	}
+	if busy := l.foreground(l.root.ID); busy != (terminal.Foreground{Known: true, Name: "sleep"}) {
+		t.Fatalf("the foreground of a pane running sleep = %+v, want sleep, no shell, known", busy)
+	}
+	t.Logf("Get and List's foreground: %+v at the prompt, sleep's while it runs", idle)
 	l.must("Keys", l.b.Keys(ctx, l.root.ID, terminal.KeyCtrlC))
 	l.waitFor("an idle shell after ctrl+c", func() bool {
 		p, err = l.b.Process(ctx, l.root.ID)
 		return err == nil && terminal.IdleShell(p)
+	})
+}
+
+// foreground is pane's foreground as Get reads it, checked to be List's too.
+func (l *live) foreground(pane string) terminal.Foreground {
+	l.t.Helper()
+	g, err := l.b.Get(l.ctx(), pane)
+	l.must("Get", err)
+	v, err := l.b.List(l.ctx())
+	l.must("List", err)
+	i := slices.IndexFunc(v.Panes, func(p terminal.Pane) bool { return p.ID == pane })
+	if i < 0 || v.Panes[i].Foreground != g.Foreground {
+		l.t.Fatalf("List's foreground of %s differs from Get's %+v: %+v", pane, g.Foreground, v.Panes)
+	}
+	return g.Foreground
+}
+
+// runs waits until name is pane's foreground process.
+func (l *live) runs(pane, name string) {
+	l.t.Helper()
+	l.waitFor(name+" in the foreground", func() bool {
+		p, err := l.b.Process(l.ctx(), pane)
+		return err == nil && len(p.Foreground) == 1 && p.Foreground[0].Name == name
 	})
 }
 
@@ -511,9 +587,171 @@ func (l *live) keyBytes() {
 		want[32:34], want[82:84])
 }
 
+// sendText is the text the live Send steps type: two lines, a tab and quotes.
+const sendText = "Review PR #12 of alice.\n\tThen \"post\" it, bob."
+
+// send sends a text of many lines into a program that writes the bytes it
+// reads (od, the terminal raw), once where the program asked for bracketed
+// paste and once where it did not: each time the text arrives whole, its
+// line breaks as Rex sends them, and one Enter (0d) after it, no more.
+func (l *live) send() {
+	t, ctx := l.t, l.ctx()
+	for i, bracketed := range []bool{true, false} {
+		file := filepath.Join(t.TempDir(), "send.hex")
+		on := ""
+		if bracketed {
+			on = `printf '\033[?2004h'; `
+		}
+		// The mark od's end prints is the step's own (sent-1-read, then
+		// sent-2-read), and the line typed does not hold it.
+		l.must("Run", l.b.Run(ctx, l.root.ID, on+`stty raw -echo min 0 time 20; od -An -tx1 -v > '`+file+
+			`'; stty sane; printf '\033[?2004l'; echo sent-$((`+strconv.Itoa(i)+`+1))-read`))
+		l.runs(l.root.ID, "od")
+		var err error
+		l.timed(fmt.Sprintf("Send (bracketed paste %v)", bracketed), func() { err = l.b.Send(ctx, l.root.ID, sendText) })
+		l.must("Send", err)
+		l.shows(l.root.ID, fmt.Sprintf("sent-%d-read", i+1))
+		raw, err := os.ReadFile(file)
+		l.must("the bytes od read", err)
+		got := strings.Join(strings.Fields(string(raw)), "")
+		want := func(lineBreak string) string {
+			s := strings.ReplaceAll(sendText, "\n", lineBreak)
+			if bracketed {
+				s = "\x1b[200~" + s + "\x1b[201~"
+			}
+			return hex.EncodeToString([]byte(s + "\r"))
+		}
+		switch got {
+		case want("\n"):
+			t.Logf("Send with bracketed paste %v: the text whole, its line break as LF, then one Enter: %s", bracketed, got)
+		case want("\r"):
+			t.Logf("Send with bracketed paste %v: the text whole, its line break as CR, then one Enter: %s", bracketed, got)
+		default:
+			t.Fatalf("Send with bracketed paste %v typed\n%s\nwant\n%s (or its line break as 0d)", bracketed, got, want("\n"))
+		}
+	}
+}
+
+// osc is a printf of an OSC 7501 report of fields.
+func osc(fields string) string { return `printf '\033]7501;` + fields + `\033\\'` }
+
+// sendBlocked sends into a program that reports itself blocked: Send fails
+// with ErrBlocked, certain, and the program reads nothing. Then into one that
+// reports itself blocked once it read the paste's first byte (a dialog the
+// paste opened): Send fails with ErrBlocked and ErrUncertain, the paste
+// typed and its Enter held back.
+func (l *live) sendBlocked() {
+	t, ctx := l.t, l.ctx()
+	dir := t.TempDir()
+	before := filepath.Join(dir, "before.hex")
+	l.must("Run", l.b.Run(ctx, l.rgt.ID, osc("state=blocked:app=fakeagent:kind=permission")+
+		`; stty raw -echo min 0 time 20; od -An -tx1 -v > '`+before+`'; stty sane; echo held-$((40+2))-read`))
+	l.runs(l.rgt.ID, "od")
+	if p, err := l.b.Get(ctx, l.rgt.ID); err != nil || p.Status != terminal.StatusBlocked {
+		t.Fatalf("the pane before Send = %+v, %v; want blocked", p, err)
+	}
+	err := l.b.Send(ctx, l.rgt.ID, "yes, approve it")
+	if !errors.Is(err, terminal.ErrBlocked) || errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send to a blocked program = %v, want ErrBlocked, certain", err)
+	}
+	l.shows(l.rgt.ID, "held-42-read")
+	if raw, err := os.ReadFile(before); err != nil || strings.TrimSpace(string(raw)) != "" {
+		t.Fatalf("a blocked program read %q (%v), want nothing", raw, err)
+	}
+	t.Logf("Send to a blocked program: %v; it read nothing", err)
+
+	first, after := filepath.Join(dir, "first.bin"), filepath.Join(dir, "after.hex")
+	l.must("Run", l.b.Run(ctx, l.rgt.ID, osc("state=working:app=fakeagent")+`; stty raw -echo; dd bs=1 count=1 of='`+first+
+		`' 2>/dev/null; `+osc("state=blocked:app=fakeagent:kind=permission")+`; stty min 0 time 20; od -An -tx1 -v > '`+after+
+		`'; stty sane; echo kept-$((40+2))-read`))
+	l.runs(l.rgt.ID, "dd")
+	err = l.b.Send(ctx, l.rgt.ID, "yes, approve it")
+	if !errors.Is(err, terminal.ErrBlocked) || !errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send to a program the paste blocked = %v, want ErrBlocked and ErrUncertain", err)
+	}
+	l.shows(l.rgt.ID, "kept-42-read")
+	head, _ := os.ReadFile(first)
+	raw, _ := os.ReadFile(after)
+	if got := strings.Join(strings.Fields(string(raw)), ""); string(head) != "y" || got != hex.EncodeToString([]byte("es, approve it")) {
+		t.Fatalf("a program the paste blocked read %q, then %s; want y, then the rest of the paste and no Enter", head, got)
+	}
+	t.Logf("Send to a program the paste blocked: %v; it read the paste and no Enter", err)
+	l.must("Run", l.b.Run(ctx, l.rgt.ID, osc("state=idle:app=fakeagent")))
+}
+
+// ended ends a pane's shell: Rex closes its block, so the pane is gone to
+// Get and Read and List leaves it out. Rex keeps a block whose process exited
+// in its first moments (probed: within about 0.25s of its start, exit 0 too),
+// with no process in it; endedAtOnce shows what the adapter makes of one.
+func (l *live) ended() {
+	t, ctx := l.t, l.ctx()
+	p, err := l.b.Split(ctx, l.root.ID, terminal.PaneSpec{})
+	l.must("Split", err)
+	split := time.Now()
+	l.waitFor("the new pane's shell", func() bool {
+		pr, err := l.b.Process(ctx, p.ID)
+		return err == nil && terminal.IdleShell(pr)
+	})
+	time.Sleep(time.Until(split.Add(time.Second)))
+	l.must("Run", l.b.Run(ctx, p.ID, "exit"))
+	l.waitFor("the ended pane to be gone", func() bool {
+		_, err := l.b.Get(ctx, p.ID)
+		return errors.Is(err, terminal.ErrGone)
+	})
+	v, err := l.b.List(ctx)
+	l.must("List", err)
+	_, errRead := l.b.Read(ctx, p.ID, terminal.ReadSpec{Source: terminal.Visible})
+	if slices.ContainsFunc(v.Panes, func(q terminal.Pane) bool { return q.ID == p.ID }) || !errors.Is(errRead, terminal.ErrGone) {
+		t.Fatalf("a pane whose shell exited: List %+v, Read %v", v.Panes, errRead)
+	}
+	t.Logf("a pane whose shell exited 1s after its start: List leaves it out, Read is %v", errRead)
+	l.endedAtOnce()
+}
+
+// endedAtOnce ends a new pane's shell as soon as it runs. Rex keeps such a
+// block (when the shell started fast enough), with no process in it: the
+// pane is gone to List, Get, Process and Send (certain), and Run answers as
+// Rex does. The test closes the pane after; the adapter never does.
+func (l *live) endedAtOnce() {
+	t, ctx := l.t, l.ctx()
+	p, err := l.b.Split(ctx, l.root.ID, terminal.PaneSpec{})
+	l.must("Split", err)
+	l.must("Run", l.b.Run(ctx, p.ID, "exit"))
+	time.Sleep(time.Second)
+	if !l.kept(p.ID) {
+		t.Logf("a pane whose shell exited at once: Rex closed it this time")
+		return
+	}
+	v, err := l.b.List(ctx)
+	l.must("List", err)
+	_, errGet := l.b.Get(ctx, p.ID)
+	_, errProcess := l.b.Process(ctx, p.ID)
+	errSend := l.b.Send(ctx, p.ID, "hello")
+	if slices.ContainsFunc(v.Panes, func(q terminal.Pane) bool { return q.ID == p.ID }) {
+		t.Fatalf("List of a pane whose shell exited at once: %+v, want it left out", v.Panes)
+	}
+	for m, err := range map[string]error{"Get": errGet, "Process": errProcess, "Send": errSend} {
+		if !errors.Is(err, terminal.ErrGone) || errors.Is(err, terminal.ErrUncertain) {
+			t.Fatalf("%s of a pane whose shell exited at once = %v, want ErrGone, certain", m, err)
+		}
+	}
+	t.Logf("a pane whose shell exited at once: Rex kept it; List leaves it out; Get %v; Process and Send ErrGone, certain; Run %v (Rex's answer)",
+		errGet, l.b.Run(ctx, p.ID, "echo hello"))
+	l.must("ClosePane", l.b.ClosePane(ctx, p.ID))
+}
+
+// kept reports whether Rex still has block id, asked of Rex itself (the
+// adapter calls a block with no process gone).
+func (l *live) kept(id string) bool {
+	l.t.Helper()
+	cmd := exec.Command(l.srv.bin, "-S", l.srv.socket(), "capture", "-s", l.b.Endpoint().Name, "-b", id)
+	cmd.Env = l.srv.env()
+	return cmd.Run() == nil
+}
+
 func (l *live) status() {
 	t, ctx := l.t, l.ctx()
-	osc := func(fields string) string { return `printf '\033]7501;` + fields + `\033\\'` }
+	var last time.Time
 	for _, c := range []struct {
 		fields string
 		status terminal.Status
@@ -534,10 +772,16 @@ func (l *live) status() {
 		v, err := l.b.List(ctx)
 		l.must("List", err)
 		i := slices.IndexFunc(v.Panes, func(q terminal.Pane) bool { return q.ID == l.rgt.ID })
-		if i < 0 || v.Panes[i].Status != c.status || v.Panes[i].Kind != c.kind || v.Panes[i].Program != "fakeagent" {
+		if i < 0 || v.Panes[i].Status != c.status || v.Panes[i].Kind != c.kind || v.Panes[i].Program != "fakeagent" ||
+			!v.Panes[i].StatusAt.Equal(p.StatusAt) {
 			t.Fatalf("List's pane after OSC 7501 %s = %+v", c.fields, v.Panes[i])
 		}
-		t.Logf("OSC 7501 %s: Get and List read program %q, status %q, kind %q", c.fields, p.Program, p.Status, p.Kind)
+		if !p.StatusAt.After(last) || time.Since(p.StatusAt).Abs() > time.Minute || p.Turn != 0 {
+			t.Fatalf("after OSC 7501 %s: StatusAt %v (the one before %v), Turn %d; want a later time of now, Turn 0", c.fields, p.StatusAt, last, p.Turn)
+		}
+		last = p.StatusAt
+		t.Logf("OSC 7501 %s: Get and List read program %q, status %q, kind %q at %s", c.fields, p.Program, p.Status, p.Kind,
+			p.StatusAt.Format(time.RFC3339Nano))
 	}
 }
 

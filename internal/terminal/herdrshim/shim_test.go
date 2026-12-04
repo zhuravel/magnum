@@ -43,9 +43,11 @@ func (b *recorder) Read(ctx context.Context, pane string, r terminal.ReadSpec) (
 // meaning, with the caller's arguments in the contract's words: a
 // workspace is a group whose one tab is itself and whose root pane is a
 // fresh shell, herdr's right and down are Right and Below, its read source
-// and format the contract's, its process info the backend's; PaneGet adds
-// the pane's Process. What the contract cannot say (a split left, herdr's
-// detection read) is refused before any call.
+// and format the contract's, its process info the backend's; PaneGet is
+// the Get alone where the Get shows the pane's foreground (the fake's), as
+// TestTheShimAsksProcessOnlyOfAPaneWhoseForegroundTheListDoesNotShow holds
+// for one that does not. What the contract cannot say (a split left,
+// herdr's detection read) is refused before any call.
 func TestEachPaneMethodIsItsBackendCall(t *testing.T) {
 	r := newRig(t)
 	b := &recorder{Fake: r.fake}
@@ -139,7 +141,7 @@ func TestEachPaneMethodIsItsBackendCall(t *testing.T) {
 		t.Fatalf("PaneProcessInfo = %+v", pi)
 	}
 	var got herdr.Pane
-	want(since(func() (err error) { got, err = s.PaneGet(ctx, "p2"); return err }), "Get", "Process")
+	want(since(func() (err error) { got, err = s.PaneGet(ctx, "p2"); return err }), "Get")
 	if got.ID != "p2" || got.Label != "PR #1 claude-review" || got.Agent != "codex" {
 		t.Fatalf("PaneGet = %+v", got)
 	}
@@ -173,23 +175,31 @@ func TestTheAgentCallsAreHerdrsUnknownMethod(t *testing.T) {
 	}
 }
 
-// The shim is a herdr.View, so a slot guard reads it through GuardView: a
-// side with no server (and no saved session to read) has no panes, while a
-// side that may be up and does not answer holds the guard off, as on
-// herdr.
+// The shim is a herdr.View, so a slot guard reads it through GuardView. A
+// side that runs no server holds the guard off: its programs may outlive
+// their server (herdr-core's holder) or come back with it (Rex's resume),
+// and the shim has no saved state to read them from (Saved fails), so no
+// server is never no panes. A side that may be up and does not answer
+// holds it off too. With every side up the guard reads them all.
 func TestTheShimIsAGuardsView(t *testing.T) {
 	own, yours := newRig(t), newRig(t)
 	_, p := own.open("talkable-1", 1)
 	own.runs(p[0], "claude", 2001, terminal.StatusWorking)
 	yours.open("mine", 1)
-	yours.fake.Stop()
 	g := herdr.GuardView{Own: own.shim, Yours: yours.shim}
 	snap, err := g.Snapshot(own.ctx)
-	if err != nil || len(snap.Panes) != 1 || len(snap.Agents) != 1 || snap.Agents[0].Agent != "claude" {
-		t.Fatalf("GuardView with your server stopped = %+v, %v; want the own pane and its agent", snap, err)
+	if err != nil || len(snap.Panes) != 2 || len(snap.Agents) != 1 || snap.Agents[0].Agent != "claude" {
+		t.Fatalf("GuardView with both servers up = %+v, %v; want both panes and the own agent", snap, err)
 	}
 	if pi, err := g.ProcessInfo(own.ctx, p[0]); err != nil || pi.ForegroundPGID != 2001 {
 		t.Fatalf("GuardView.ProcessInfo = %+v, %v", pi, err)
+	}
+	if _, err := yours.shim.Saved(); err == nil {
+		t.Fatal("the shim's Saved = nil error, want an error: it keeps no saved state that holds a guard")
+	}
+	yours.fake.Stop()
+	if snap, err := g.Snapshot(own.ctx); err == nil || !strings.Contains(err.Error(), "your herdr session, which runs no server") {
+		t.Fatalf("GuardView with your server stopped = %+v, %v; want an error: its programs may still run", snap, err)
 	}
 	yours.fake.Restart()
 	yours.fake.Fail("List", fmt.Errorf("hc: %w: the holder answers nothing", terminal.ErrUnavailable))

@@ -32,6 +32,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The blocker line of your PRs that could not be read, short and long.
@@ -128,16 +129,17 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	row.PR, row.Stagings, row.DeployFirst = screenPR(st), recordCells(st), w.deploy
 	row.Began, row.BeganWhat = w.began, w.beganWhat // the onset of the wait (spec 5.4)
 	switch {
-	case off != "": // magnum leaves it alone: it asks nothing
+	case off != "" || w.group == tui.GroupYours: // magnum leaves it alone: it asks nothing
 	case w.group == tui.GroupNeedsYou:
 		row.Group, row.Mark = tui.GroupNeedsYou, tui.MarkNeedsYou
 		row.Move, row.MoveShort = cmp.Or(w.move, moveOpen.long), cmp.Or(w.moveShort, moveOpen.short)
 	default: // it waits on others, as a published task's row that says the same
 		row.Group, row.Mark = tui.GroupWaits, w.mark
 	}
-	row.Help = cmp.Or(w.help, w.on.Who+": "+cmp.Or(w.on.Long, w.on.What))
+	row.Help = cmp.Or(w.help, blockerWords(w.on, cmp.Or(w.on.Long, w.on.What)))
+	whyOf(&row, w.class, w.cause, s.now)
 	card := tui.TaskCard{Key: key, Title: st.Title, Repo: st.Ref.Repo, PR: fmt.Sprintf("#%d", n), PRURL: cmp.Or(st.URL, githubPR(st.Ref)),
-		WaitingFor: cmp.Or(w.card, w.on.Who+": "+w.on.What), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
+		WaitingFor: cmp.Or(w.card, blockerWords(w.on, w.on.What)), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
 		PRInfo: cardPR(st, s.clock()), Stagings: row.Stagings, StagingUnread: w.unread}
 	card.Issue, card.IssueURL = config.Issue(st.Title, trackers)
 	cards := tui.FactoryCards{Task: card}
@@ -180,15 +182,28 @@ func offOf(st PRState) string {
 	case st.Fixing, st.State == store.PRNeedsAttention, st.Stalemate:
 		return ""
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off != engine.OpenOffFixOff:
-		return offWait(st.Open.Off, st.Ref.Number)
+		return offWait(st.Open.Off, st.Ref.Number, st.SkipReason)
 	case !fresh && (st.State == store.PRIneligible || st.State == store.PRBaseline):
 		why := engine.OpenOffIneligible
 		if st.State == store.PRBaseline {
 			why = engine.OpenOffBaseline
 		}
-		return offWait(why, st.Ref.Number)
+		return offWait(why, st.Ref.Number, st.SkipReason)
 	}
 	return ""
+}
+
+// offClassOf is the class of PR st that magnum's look leaves alone (offOf
+// says why): its fresh verdict's off, else a baseline or a PR magnum does
+// not review.
+func offClassOf(st PRState) waits.Class {
+	switch {
+	case st.HasOpen && !st.Stale && st.Open.Verdict == engine.OpenOff:
+		return offClass(st.Open.Off)
+	case st.State == store.PRBaseline:
+		return offClass(engine.OpenOffBaseline)
+	}
+	return offClass(engine.OpenOffIneligible)
 }
 
 // ownKey is the key of your PR's row: its number ("#4512") when the

@@ -404,6 +404,7 @@ func TestAServerThatNeverAnswersNeedsYouWithTheRetryCommand(t *testing.T) {
 	if !strings.Contains(got.WaitsWhat, "QA could not run") || !strings.Contains(got.WaitsWhat, "magnum factory retry") {
 		t.Fatalf("the task waits %q, want the reason and the retry command", got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseQAUnrun)
 	if got := r.qaChecks(task.ID); !slices.Equal(got, []string{"fail:env@" + head}) {
 		t.Fatalf("qa checks %q, want one failed for the environment", got)
 	}
@@ -544,7 +545,7 @@ func TestQATeardownRunsWhenTheTaskGoesToYou(t *testing.T) {
 	r := newQARig(t)
 	task, _ := r.qaTask("PR-12411")
 	r.toWalk(task)
-	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", "test")
+	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", becauseStageStopped)
 	if l := r.copies.log(); len(l.stoppedBrowsers) != 1 || len(l.stopped) != 1 {
 		t.Fatalf("browsers stopped %v, servers stopped %v; want each once", l.stoppedBrowsers, l.stopped)
 	}
@@ -829,7 +830,7 @@ func TestAQARunIsInTheWorkRecordUntilItEnds(t *testing.T) {
 		rec.Work[0].What != "QA run 1 of PR-12420" {
 		t.Fatalf("work.json %+v (%v, %v), want the QA run", rec, ok, err)
 	}
-	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", "test")
+	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", becauseStageStopped)
 	if rec, _, _ := ReadWork(r.layout); len(rec.Work) != 0 {
 		t.Fatalf("work.json %+v, want nothing once the session ended", rec)
 	}
@@ -896,7 +897,7 @@ func TestATeardownWhoseBrowserStopPanicsStillFreesTheMac(t *testing.T) {
 	task, _ := r.qaTask("PR-12422")
 	r.toWalk(task)
 	r.e.d.Copies = &panickyCopies{fakeCopies: r.copies, stopBrowser: true}
-	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", "test")
+	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", becauseStageStopped)
 	if l := r.copies.log(); len(l.stopped) != 1 {
 		t.Fatalf("servers stopped %v, want the one", l.stopped)
 	}
@@ -1286,6 +1287,7 @@ func TestAnInvalidVerdictGetsOneNudgeThenNeedsYou(t *testing.T) {
 	if !strings.Contains(got.WaitsWhat, "the fx-qa agent wrote no valid "+verdict) {
 		t.Fatalf("the task waits %q, want the walker's verdict named", got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseAgentFile)
 	if l := r.copies.log(); len(l.stopped) != 1 || len(l.stoppedBrowsers) != 1 {
 		t.Fatalf("servers stopped %v, browsers stopped %v; want each once", l.stopped, l.stoppedBrowsers)
 	}
@@ -1381,6 +1383,7 @@ func TestAWalkThatReachesNoPageNeedsYou(t *testing.T) {
 	if !strings.Contains(got.WaitsWhat, "QA reached no page: sign-in failed") || !strings.Contains(got.WaitsWhat, "magnum factory retry") {
 		t.Fatalf("the task waits %q, want the walker's reason and the retry", got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseQAUnjudged)
 	if res := r.qaResult(task.ID, 1, head); res.Outcome != QAOutcomeUnavailable || len(res.Blocked) != 1 {
 		t.Fatalf("result.json %+v, want unavailable with the blocked state", res)
 	}

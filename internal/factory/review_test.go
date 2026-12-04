@@ -836,6 +836,7 @@ func TestReviewUnavailableNeedsYouAndPushesNothing(t *testing.T) {
 	if got.State != registry.TaskNeedsYou || got.WaitsWhat != "review unavailable (needs_attention)" || got.Stage != "local_review" {
 		t.Fatalf("task %s at %s waits %q", got.State, got.Stage, got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseReviewUnfinished)
 	if cs := r.cycles(task.ID); len(cs) != 1 || cs[0].Exit != registry.ExitUnavailable {
 		t.Fatalf("cycles %+v", cs)
 	}
@@ -1349,6 +1350,7 @@ func TestALocalRoundTwiceWithoutAReviewerIsUnavailable(t *testing.T) {
 			if cs := r.cycles(task.ID); len(cs) != 1 || cs[0].Exit != registry.ExitUnavailable {
 				t.Fatalf("cycles %+v", cs)
 			}
+			r.movedBy(task.ID, becauseReviewNoReport)
 		})
 	}
 }

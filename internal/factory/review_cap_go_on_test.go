@@ -222,6 +222,7 @@ func TestAnUnsafeStopAtTheCapStillStopsForYou(t *testing.T) {
 			if cs := r.cycles(task.ID); got.State != registry.TaskNeedsYou || len(cs) != 2 || cs[1].Exit != registry.ExitCap {
 				t.Fatalf("task %s waits %q; cycles %+v, want it stopped for you at the cap", got.State, got.WaitsWhat, cs)
 			}
+			r.movedBy(task.ID, becauseReviewCap)
 			if gs := r.goOnsOf(task.ID); len(gs) != 0 || r.fixPrompts() != 1 {
 				t.Errorf("go-ons %+v and %d writer prompts, want none past the first round's", gs, r.fixPrompts())
 			}

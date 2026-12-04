@@ -360,6 +360,7 @@ func TestEveryUnknownDeliveryIsNamedWhileTheTaskNeedsYou(t *testing.T) {
 	}
 	h.observeEvents(unknown("fx-repro"))
 	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, runtime.UnknownReason(task.ID, "fx-repro"))
+	h.movedBy(task.ID, becauseDelivery)
 	h.clock.Add(10 * time.Minute)
 	h.observeEvents(unknown("fx-cause"))
 	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, runtime.UnknownReason(task.ID, "fx-repro", "fx-cause"))
@@ -760,12 +761,14 @@ func TestALetGoPromptWaitsOnYouInsteadOfStalling(t *testing.T) {
 	why := "the prompt to fx-repro was let go, and its turn is not watched: once findings-fx-repro.md is written (tell its agent in its pane), " +
 		"retry the task; or stop it"
 	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, why)
+	h.movedBy(task.ID, becauseLetGo)
 
 	h.crash()
 	h.retry(task.ID)
 	h.e.waitBackground() // the fresh daemon claims the task's copy first
 	h.tick()
 	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, why)
+	h.movedBy(task.ID, becauseLetGo)
 
 	for _, role := range []string{"fx-repro", "fx-cause", "fx-history"} {
 		h.taskFile(task.ID, findingsFile(role), role+" found it in app/models/campaign.rb:88\n")
@@ -1067,6 +1070,7 @@ func TestALetGoAnswersPromptNeedsTheRolesNewFile(t *testing.T) {
 	h.tick()
 	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, "the prompt to fx-writer was let go, and its turn is not watched: once "+
 		"findings-fx-writer.md is written (tell its agent in its pane), retry the task; or stop it")
+	h.movedBy(task.ID, becauseLetGo)
 
 	h.taskFile(task.ID, findingsFile("fx-writer"), "committed def5678 with your answer\n")
 	h.retry(task.ID)
@@ -1150,6 +1154,7 @@ func TestALetGoAnswersTurnAtTheCodingEndNeedsAHeadAfterIt(t *testing.T) {
 	if got := h.reload(task.ID); got.State != registry.TaskNeedsYou || got.QuestionRev != 1 {
 		t.Fatalf("task %s waits %q, want your answers", got.State, got.WaitsWhat)
 	}
+	h.movedBy(task.ID, becauseQuestions)
 	h.clock.Add(time.Minute)
 	h.rt.sendUnknown("fx-writer")
 	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 1, Answers: map[int]string{0: "yes"}})
@@ -1164,6 +1169,7 @@ func TestALetGoAnswersTurnAtTheCodingEndNeedsAHeadAfterIt(t *testing.T) {
 	why := "the prompt to fx-writer was let go, and its turn is not watched: once its agent has committed on " + task.Branch +
 		" or written proof.json since (tell it in its pane), retry the task; or stop it"
 	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, why)
+	h.movedBy(task.ID, becauseLetGo)
 
 	h.clock.Add(time.Minute)
 	head := r.commitAt(h.clock.Now(), "PR-12440 reuse CreditMailer, as answered", map[string]string{"app/credit.rb": strings.Replace(creditRB,
@@ -1199,6 +1205,7 @@ func TestALetGoReviewFixPromptNeedsTheWritersTurnAfterIt(t *testing.T) {
 		!strings.HasPrefix(got.WaitsWhat, "the prompt to fx-writer was let go, and its turn is not watched: once ") {
 		t.Fatalf("task %s at %s waits %q, want you: the fix turn you let go left nothing of its own", got.State, got.Stage, got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseLetGo)
 
 	r.writerFixes(task, 1, fixedCredit(1), nil)
 	r.letGoOn(task.ID)

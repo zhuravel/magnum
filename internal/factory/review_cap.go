@@ -83,7 +83,7 @@ func (e *Engine) stopAtCap(ctx context.Context, t registry.Task, st config.Facto
 	head := func() string {
 		return capHead(dir, loop, res, len(live)+len(questions)+len(doubts))
 	}
-	return e.stopOnFindings(ctx, t, st, cy, len(loop), live, questions, head, registry.ExitCap, "the local review's cap", capSafe(dir, loop, res))
+	return e.stopOnFindings(ctx, t, st, cy, len(loop), live, questions, head, registry.ExitCap, capSafe(dir, loop, res), becauseReviewCap)
 }
 
 // stopOnFindings stops the loop for you on cycle cy, round `round` of its
@@ -97,7 +97,7 @@ func (e *Engine) stopAtCap(ctx context.Context, t registry.Task, st config.Facto
 // safe (nothing but the questions keeps the stop for you) makes your answers
 // its go-on.
 func (e *Engine) stopOnFindings(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, round int,
-	live, questions []ReviewItem, headOf func() string, exit, because string, safe bool) error {
+	live, questions []ReviewItem, headOf func() string, exit string, safe bool, b because) error {
 	rf, err := e.writeReview(ctx, t, st, cy, slices.Concat(live, questions))
 	if err != nil {
 		return err
@@ -110,7 +110,7 @@ func (e *Engine) stopOnFindings(ctx context.Context, t registry.Task, st config.
 			return err
 		}
 	}
-	return e.stopWith(ctx, t, cy, exit, s, because)
+	return e.stopWith(ctx, t, cy, exit, s, b)
 }
 
 // capHead is the head of the line of a stop at the cap of loop (its last

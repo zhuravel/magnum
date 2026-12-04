@@ -444,7 +444,7 @@ func TestAQATaskStoppedOnACopyBehindTheCodeGoesOnOnceAtTheFirstTick(t *testing.T
 		if err := writeJSON(filepath.Join(dir, qaRunFile), run); err != nil {
 			t.Fatal(err)
 		}
-		r.e.toOperator(r.ctx, cur, qaUnavailableWhat(cur, qaServerEndedWords+" /up (last: connection refused)"), "QA could not run")
+		r.e.toOperator(r.ctx, cur, qaUnavailableWhat(cur, qaServerEndedWords+" /up (last: connection refused)"), becauseQAUnrun)
 		r.copies.setGap("factory1", 3, "20261021113000")
 	}
 	stopAgain()
@@ -474,7 +474,7 @@ func TestAQATaskWhoseCopyIsAtTheCodesVersionsStaysNeedingYou(t *testing.T) {
 	if err := writeJSON(filepath.Join(r.layout.FactoryTaskDir(other.ID), qaRunFile), qaRun{N: 1, BootTries: qaBootMore}); err != nil {
 		t.Fatal(err)
 	}
-	r.e.toOperator(r.ctx, other, qaUnavailableWhat(other, "the copy's server did not answer /up within 5m0s (last: connection refused)"), "QA could not run")
+	r.e.toOperator(r.ctx, other, qaUnavailableWhat(other, "the copy's server did not answer /up within 5m0s (last: connection refused)"), becauseQAUnrun)
 	r.copies.setGap("factory2", 3, "20261021113000")
 	reads := r.copies.reads()
 	r.restartDaemon()

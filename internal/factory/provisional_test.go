@@ -366,6 +366,7 @@ func TestTheReadyCardWaitsForTheAnswerOfAQuestionCodingWentOn(t *testing.T) {
 	if got.State != registry.TaskNeedsYou || got.WaitsWhat != provisionalWhat(1) {
 		t.Fatalf("task %s at %s waits %q, want on you: %q", got.State, got.Stage, got.WaitsWhat, provisionalWhat(1))
 	}
+	r.movedBy(task.ID, becauseQuestions)
 	if _, err := os.Stat(filepath.Join(dir, readyCardFile)); !os.IsNotExist(err) {
 		t.Fatalf("ready-card.json: %v, want no card before the answer", err)
 	}

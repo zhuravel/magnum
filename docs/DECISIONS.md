@@ -5791,6 +5791,101 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new key, no new dependency. Two new environment variables for the live test,
     `MAGNUM_LIVE_REX` and `MAGNUM_LIVE_REX_BIN`.
 
+- **Contract 2: Send, the status's time and turn, the foreground in List, the instance, and ended panes**
+  (2026-12-04, bridge S2). herdr's behaviour does not change. herdrterm answers the new call with
+  `ErrUnsupported` and reads none of the new fields. No daemon uses the shim or the other adapters yet.
+  - Send. `Send(ctx, pane, text)` pastes a text with line breaks as one paste, then presses Enter once. The paste
+    is bracketed where the program asked for it, so no line runs alone. S4 builds `AgentPrompt` on it.
+    `CheckText` refuses an empty text, because Enter alone answers a dialog. It also refuses every control byte
+    but `\n` and tab: `\r` is Enter, and ESC [201~ ends the paste early. A program can report itself blocked.
+    Then Send types nothing and fails with `ErrBlocked`. An Enter in Claude Code's permission dialog approves it,
+    and magnum never approves an agent. So a backend checks the status in the step that types, and again before
+    the Enter. `ErrUncertain` says that the paste possibly arrived. Any other error proves that nothing was typed.
+    The test fakes record `paste:<text>` and then `key:enter`, so a second Enter shows.
+  - The status's time and turn. `Pane.StatusAt` is the time of the last status change, by the server's clock.
+    `Pane.Turn` counts the times the status left working. `Traits.StatusTimes` and `Traits.Turns` tell which
+    backend gives them: Rex gives the time, herdr-core gives both, herdr gives neither. A caller compares them
+    with another reading of the same pane, never with magnum's clock.
+  - The foreground in List. `Pane.Foreground` (Known, Shell, Name) is what List and Get read of the pane's
+    foreground. Its Shell equals `IdleShell` of the pane's Process. The shim's Snapshot is then the List alone,
+    and its PaneGet is the Get alone. The shim asks Process only of a pane whose foreground the backend did not
+    show, which is every herdr pane. A snapshot of 30 panes on Rex or herdr-core is one backend call, not 31.
+  - The instance. `View.Instance` names the server state that the ids belong to. On herdr-core it is the core id.
+    A wiped state gets a new core id and numbers its ids from the start again. A restart that keeps the ids keeps
+    the instance. herdr and Rex give "". A herdr restart renumbers the ids anyway. Rex ids are UUIDs that no other
+    state reuses. Rex's `instance_id` changes on every server run, so it calls every kept id stale.
+  - Ended panes. A pane whose root program ended (its shell exited) is gone. Every call that names it is
+    `ErrGone`, input to it types nothing, and List leaves it out. A backend can keep its screen, as herdr-core
+    keeps a finished terminal.
+  - No server is not no panes. The doc of `ErrNoServer` says so. herdr-core's holder keeps its programs through a
+    restart of its core, and Rex's resume brings them back. The shim is now a `herdr.Saver` whose `Saved` fails.
+    So `GuardView` holds a slot guard off while the server of a side is down. Before, it skipped that side (S3
+    review P3-2).
+  - Reads. A recent read of Lines lines gives at most that many lines, from the end. Where the backend can say
+    how much history to move, the read moves no more than it needs. The Read of each adapter tells what it
+    bounds. `Process` promises what each backend has. herdr gives every process with its whole argv. Rex gives
+    one process with its argv0, and herdr-core gives the leader of the group. ForegroundGroup is a real group id
+    only on herdr.
+  - The shim's errors (S3 review P3-1 and P3-9). Input that possibly arrived keeps `context.Canceled` after a
+    cancel. After a deadline or the backend's own timeout, it becomes `herdr.ErrTimeout`. The backend's chain is
+    dropped, so no reach class reads true. An answer that was lost stays herdr's timeout code. Tests now pin two
+    snapshot rules. The cancel that one pane's failure makes does not hide that failure. The first Named of a
+    pane names it.
+  - The seam's own P3s. Input checks come before the server is asked and are never `ErrNoServer`. The suite asks
+    this of the stopped server too. herdrterm sends `right` for an empty place, held by a row of
+    TestEachMethodIsTheOneHerdrCallMagnumMakesToday. The docs say "no control character".
+  - On Rex. Send is one `rex do` script of six steps: the program's status, the block's process, the paste as a
+    `block.event`, a wait of 0.2 s (`rex.sleep`), the status again, and one carriage return written to the
+    terminal. A blocked record ends the script at either status step, a sub-task's record too. Before the paste,
+    that is `ErrBlocked` with nothing typed. After the paste, it is `ErrBlocked` and `ErrUncertain`, and the Enter
+    is held back. The status check and the Enter are in one script, so no other rex process runs between them.
+    The certainty of an error follows the step that ended the script. A recent read of Lines lines renders the
+    output into a result that Rex keeps (`format` with `max_bytes` 1). Then it reads only the tail of that result
+    with `blob_read`. The tail starts at 256 bytes a line (2 KiB at least) and grows four times on each try until
+    it holds the lines. After five tries, or past one reply (960 KiB), the read falls back to `rex capture`. Over
+    a history of 381 KB, a read of 3 lines moved 2.2 KB (live). Rex still renders the whole scrollback on the
+    server. Only what crosses the socket is bounded. The screen is a tail of the vt format. One script reads the
+    size before and after that tail. If the size changed, the adapter reads the screen again (rexterm review
+    P3-2). StatusAt is the record's `updated_at`, which moves on every report. Rex counts no turns. List and Get
+    read the foreground from the process answer that List already fetched. Rex keeps a block whose shell exits
+    within about 0.25 s of its start. List leaves such a block out, and Get, Process and Send answer `ErrGone`.
+    Run, Keys, Read, Label and Split answer as Rex does. The adapter never closes the block. `rex send`,
+    `send-key` and `capture` now retry a stale learned session id by its label (rexterm review P3-1). Tests pin
+    the anchors of the id check (P3-3), and the context test waits longer (P3-5). An error message cut inside a
+    typed text no longer keeps the start of the text.
+  - On herdr-core. Send is `terminal.send`, never forced, after a `terminal.get` of a live terminal. hc refuses a
+    blocked program in the step that types. hc presses Enter about 200 ms after the paste. It does not look at
+    the status again before the Enter. So a program that reports itself blocked in between gets the Enter.
+    Send's doc and the contract's doc say so. `--if idle` can close that window for S4's prompts, at the cost of
+    refusing a working agent. Run is the same send of one line. StatusAt is `status_ms` (milliseconds, moved only
+    by a change of the word), and Turn is the core's `turn`. List and Get carry the record's foreground. A
+    foreground that the core did not sample yet reads as no shell, the answer Process gives too. View.Instance is
+    the core id of the hello on the connection that answered List. A recent read asks Lines lines of history
+    above the screen and keeps the last Lines. The screen is not always full, for example after a clear. Then a
+    read that asks only the lines past the screen's rows is short. So the read asks all Lines and moves at most
+    Lines plus the rows. The hello has its own bound that a test can set, and the request gets the caller's
+    deadline back (hcterm review P3-1). Hello errors name the caller's method, and a request that does not encode
+    makes no connection (P3-2). The refusal tests count hellos too (P3-3).
+  - On herdr. Send is `ErrUnsupported` after the text check, with no herdr call. magnum keeps herdr's own
+    `agent.prompt`. List reads no foreground, so the shim asks Process of each pane as before.
+  - Tests. The suite has 22 cases now. These five are new:
+    - Send pastes a text of many lines whole and presses Enter once. A `run:` after it shows the order.
+    - Send types nothing into a blocked program.
+    - A text with a bad control byte is refused before any input.
+    - A pane whose program ended is gone to every call.
+    - Each report moves StatusAt and Turn as the traits claim.
+
+    The closed-pane case and the stopped-server case cover Send. The restart case checks the instance, and the
+    open and busy cases check the listed foreground. The Fake and all three adapters pass the suite with no skip,
+    Rex on its Linux and macOS fakes. Two live tests send a text of four lines into a program that prints the
+    bytes it reads: TestLiveRexAdapter (`MAGNUM_LIVE_REX=1`) and TestLiveHerdrCore (`MAGNUM_LIVE_HERDR_CORE=1`).
+    The text arrives as one bracketed paste, whole, then one Enter. Both tests show that a program that reports
+    itself blocked refuses Send with nothing typed. The Rex test also shows a program blocked after the paste:
+    the paste arrived, and no Enter did. Mutants: 22 of the contract, the Fake, herdrterm and herdrshim, 24 of
+    hcterm and 26 of rexterm. All are killed. One of them (the Lua check of a dead block) is killed only by the
+    live test, because the fake runs no Lua.
+  - No migration, no new key, no new dependency, no new environment variable.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
@@ -39658,6 +39753,117 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pass's context, a failure that overwrites the kept answer, the merge-past read for a colleague's PR, the
     approvals from latestReviews, and the base check of the rules.
   - No migration (kv records; the gate's opinions gain a time), no new configuration key, no new dependency.
+- **Every wait has a class, home says why under the list, and LEFT ALONE names no one** (2026-12-04, the
+  factory desk's slice 1, part C, spec 5.1 rule 3 and 6.1). Before, home's help line said who a row waited on
+  and what, but never why magnum did not do it or what follows the move. A row in LEFT ALONE said "you:" and
+  showed how long it waited, though nothing waited on you there. Part B's onset words (BeganWhat) were kept
+  but not drawn.
+  - The class table (waits.Class, Info, Classes, stdlib only). Each cause of today's screen has one class.
+    A class on you names why magnum did not do it (NotAuto) and what follows the move (After). A class on
+    others names what the one who acts does now (Now). Six classes are left alone and ask nothing: muted, a
+    draft, a head in a fork, not watched (include_own), open before magnum watched, not reviewed.
+    waits.MergeWaitClass maps the merge judge's classes.
+  - The classes on home. The screen names a PR's class where it decides the PR's wait (prWait.class, with
+    the cause the panel says first). A task's class comes from its state, its wait (WaitsWho) and the cause
+    the factory recorded when it moved the task to you: the span's reason, Engine.toOperator's because,
+    which operatorClass matches. A cause that this build does not name is ClassTaskYours and is drawn as it
+    is. No migration: the because was recorded already. tui.FactoryRow gains Class and Why, cleaned with the
+    row's other words.
+  - The why lines (waits.WhyLines). The first says whom the row waits on, since when (the onset, with what
+    began it) and the cause. The second says "not automatic:" for a class on you or left alone, else "now:".
+    The third says what follows the move. A left-alone class says "left alone, nothing waits on you:" and
+    has no since. A merge past GitHub's block takes the judge's words as its cause, so its first line fits
+    140 columns.
+  - The panel. Three lines under the list say the why lines of the row under the cursor, in place of the
+    help line. The panel shows while a row carries why lines, no filter is being typed, and the list keeps 6
+    lines beside the panel and a question's lines (15 lines and more without a question). A shorter screen
+    keeps the help line. The page keys and the cap of a question that wraps count the list beside the panel
+    (homeList). A row without why lines, in a frame where others have them, says its help line in the panel.
+  - LEFT ALONE. Its blocker has no Who, its help line, card and stage proof say why without "you: "
+    (blockerWords), and its WAITED cell is empty: spec rule 3 says no since. The PR status file still says
+    that such a PR waits on you, its author, as it did before.
+  - Rulings where the code differs from the plan. Two task classes join the table: a wait on the issue's
+    tracker before the task starts (tracker_wait) and a question asked in the issue (asked_in_issue). The
+    panel's condition counts a question's lines, which the plan's condition did not. The panel also shows at
+    100 columns: Review Focus 4's "narrow widths (100)" is read as the test matrix, since the spec keeps the
+    panel, and at 100 a long line ends in "…". The empty WAITED cell of LEFT ALONE is spec rule 3's, beyond
+    the plan's file list. The mock's rows come from the factory's real screen (TestDeskWhyMockData), drawn by
+    the real tui model (TestFactoryDeskWhyMock); both skip without MAGNUM_DESK_MOCK.
+  - Mutants, each run alone, all killed: a wrong class for a recorded cause, a missing "after" line, why
+    lines drawn uncleaned, the why's since from the row's since instead of the onset, n confirming a question,
+    a left-alone blocker that names you, a left-alone WAITED, the panel on a short screen, a page step that
+    ignores the panel, the span's reason dropped, the status file blind to LEFT ALONE, a merge past classed as
+    a plain merge, a panel that ignores the cursor, and the help line kept beside the panel.
+  - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk C, fix round 1: every why line is true, the reasons of a move to you are typed, and LEFT
+  ALONE names no one anywhere. The review of Part C found the panel's words false too often: about forty
+  stops shared "an agent needs you", whose lines claimed a dialog for a stage that kept failing; text
+  matchers read the class from the span's words; LEFT ALONE's panel said "nothing waits on you"; and the
+  panel dropped the help line's specific words. A false "not automatic" line is worse than none.
+  - Typed reasons. Every reason the factory gives for a move to you is declared once in
+    internal/factory/because.go as a because: its class and its words. toOperator, the local review's stops,
+    QA's fix loop's, an agents stage's needsYou, an operator's end problem and toYou take one. The span still
+    keeps the words, which only the screen reads, so there is no migration. The screen reads the class back
+    by an exact lookup, and words that this build does not declare (an older build's) read as the generic
+    class. The text matchers are gone, with their dead second_judge branch. A go/ast test fails a move that
+    passes anything but a declared because, a because built outside because.go, a wait on you set outside
+    toYou, and a transition to you that gives words of its own. A table test holds each because to its class.
+  - The class of a task on you is the one of the newest span of its run on you whose words a because
+    declares (onYouClass). A later span with other words, such as a stay that marks Codex never or a wait a
+    hold set, no longer turns the row generic.
+  - True classes. "an agent needs you" splits into agent_dialog, agent_stuck, agent_file, checks_failed,
+    copy_state, setup_missing, branch_moved, step_missing, base_merge, stack_order, qa_defects and
+    review_failed, plus task_needs_you, the generic class, whose lines claim only that the factory stopped
+    and knows no safe next step by itself. PRs gain reply_waits, review_late, behind_base, merge_unread (on
+    magnum: it reads the merge state again at its next poll), merge_draft and factory_fixing (the factory's
+    own fix loop, on the factory). A blocked merge takes the class of its cause by the judge's Why.
+    ReasonLoopsUsedCI is loops_used. The review's table of true words replaces the vague and the false lines.
+  - Line 1 of the panel says the help line's words (a failed stage's error and its fix, a task's first
+    question, a PR's long wait), after "waits on <who> since <when>:". This departs from Task 11, whose
+    first line said the recorded cause ("a stage that keeps failing"), because the panel takes the help
+    line's place and must lose nothing of it. A merge keeps its merge clause, whose magnum side the onset
+    and the class say. A wait on a column word (agent, copy, usage, memory) names its actor in words ("waits
+    on the factory"), and the column word stays in the cause.
+  - LEFT ALONE. Its panel says "left alone: <why>", and no line says "you:" or "waits on you". Its words
+    call no one to act: "#4601 is muted", "#4602 is a draft: magnum looks at it once it is ready", "#4606 is
+    from before magnum: it was open before magnum first synced the repository". The PR status file says
+    such a PR waits on nobody (prstatus.WhoNone), as the screen does, instead of on its author. The help's
+    gloss lists "not reviewed" and says the row names no one and shows no WAITED.
+  - The page step and the panel's fit come from one function (homeBody), which the painter draws by and
+    the screen's page keys step by, beside a question's lines too. Before, the two disagreed by the
+    question's lines and when no row was under the cursor.
+  - Mutants, each run alone, all killed: a because's class changed, a call site that passes another
+    declared because, a need reason of the wrong class (ReasonThread as findings), the page step without
+    the panel, a frame cache that hashes the frame with the cursor at 0, the page step blind to a
+    question's lines, the task why's first line from the recorded words, and the class read from the newest
+    span on you whatever its words. The panel at 100 columns stays as it was, for the operator's ruling.
+  - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk C, fix round 2: the last false lines of the why panel, and a because check that cannot be
+  passed around. The re-review found one false "not automatic" line on a real path and five smaller ones.
+  - A prompt you let go has its own class, let_go: "the factory does not watch the turn of a prompt you let
+    go, so it cannot tell when that turn wrote its file or commit". Before, the let-go wait fell through to
+    agent_file, whose line said the file was still not valid after its one nudge, yet a let-go turn is
+    never nudged and its file is only not written yet. A change the factory's checks refused at the let-go
+    turn's head (or a base the writer did not merge) keeps its own because (letGoBecause).
+  - stack_order says the whole rule the publish checks: a stacked task publishes only once the task under
+    it is pushed and holds every commit of the base its branch holds. The publish's base check that cannot
+    be made moves the task as the generic class, not as a task below that is not pushed.
+  - A PR magnum does not review says the cause magnum recorded on its row (prs.skip_reason, read into
+    PRState.SkipReason): the watch rule, or the Codex flag that holds it ("magnum does not review #N: bot
+    author"). The class's lines name both causes, and r reviews it only where no Codex flag holds it,
+    since a review request on a flagged PR is refused. Before, a Codex-flagged PR read "magnum's watch rules
+    skip #N".
+  - task_works says "now: the factory works on the task" without "nothing waits on you": a task whose next
+    step waits for you to leave one of its panes is in that class, and its first line names you.
+  - The because check finds the moves to you and the fields that hold a because by their type, not by a
+    list of names, so a new wrapper or field is checked as it is written; it fails a because declared
+    outside because.go at the package level too, and a move to you taken as a value (a method value or a
+    func value), which would pass any because past it. A test plants each bypass and checks that the check
+    fails it.
+  - The left-alone row's tui test checks the why panel when it shows and the help line when it does not;
+    before, with the panel shown it read the footer's rule.
+  - Left as it is, for the operator's ruling: a task already on NEEDS YOU at the upgrade whose span holds
+    master's "the local review stopped for you" for a round that did not finish reads as review_stop.
 
 ## Learned rules
 

@@ -468,8 +468,8 @@ func readReviewStop(dir string) (reviewStop, bool) {
 
 // stopForYou ends the loop on cycle cy with exit (unavailable, the cap) and
 // moves task t to you with why (stopWith).
-func (e *Engine) stopForYou(ctx context.Context, t registry.Task, cy registry.Cycle, exit, why, because string) error {
-	return e.stopWith(ctx, t, cy, exit, reviewStop{Why: why}, because)
+func (e *Engine) stopForYou(ctx context.Context, t registry.Task, cy registry.Cycle, exit, why string, b because) error {
+	return e.stopWith(ctx, t, cy, exit, reviewStop{Why: why}, b)
 }
 
 // stopWith ends the loop on cycle cy with exit and moves task t to you with
@@ -479,7 +479,7 @@ func (e *Engine) stopForYou(ctx context.Context, t registry.Task, cy registry.Cy
 // fresh loop. A stop that asks its product questions (s.Asked) raises them
 // as it moves the task (raiseStop): on the questions when your answers are
 // its go-on, else on s.Why with the questions open beside it.
-func (e *Engine) stopWith(ctx context.Context, t registry.Task, cy registry.Cycle, exit string, s reviewStop, because string) error {
+func (e *Engine) stopWith(ctx context.Context, t registry.Task, cy registry.Cycle, exit string, s reviewStop, b because) error {
 	s.Cycle = cy.ID
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reviewStopFile), s); err != nil {
 		return err
@@ -494,9 +494,9 @@ func (e *Engine) stopWith(ctx context.Context, t registry.Task, cy registry.Cycl
 		}
 	}
 	if s.Asked {
-		return e.raiseStop(ctx, t, s, because)
+		return e.raiseStop(ctx, t, s, b)
 	}
-	e.toOperator(ctx, t, s.Why, because)
+	e.toOperator(ctx, t, s.Why, b)
 	return nil
 }
 
@@ -527,7 +527,7 @@ func (e *Engine) toldOfStop(ctx context.Context, t registry.Task, cy registry.Cy
 	case ok && s.Cycle == cy.ID && s.Why != "":
 		why = s.Why
 	}
-	e.toOperator(ctx, t, why, "the local review stopped for you")
+	e.toOperator(ctx, t, why, toldStopBecause(cy.Exit))
 	return false, nil
 }
 
@@ -570,7 +570,7 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 	}
 	w := e.cfg.WatchFor(t.Repo)
 	if w == nil {
-		return e.stageFailed(ctx, t, needsYou{"no [[watch]] covers " + t.Repo + ": the local review runs its review roles"})
+		return e.stageFailed(ctx, t, needsYou{"no [[watch]] covers " + t.Repo + ": the local review runs its review roles", becauseSetup})
 	}
 	so, second, ended, err := e.secondRound(ctx, t, w, cy)
 	if err != nil || ended {
@@ -596,7 +596,7 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 	if p, pending, err := e.keptFirst(ctx, &t); err != nil || pending { // what a check kept is never reviewed past
 		return err
 	} else if p != nil {
-		return e.stageFailed(ctx, t, needsYou{p.why})
+		return e.stageFailed(ctx, t, needsYou{p.why, problemBecause(p)})
 	}
 	again := cy != nil
 	if again { // a run again in its cycle: what a stopped run left goes back first, as at a round's end
@@ -613,7 +613,7 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 			if why, err := e.putBackRound(ctx, t, c, *cy, round, left); err != nil {
 				return err
 			} else if why != "" {
-				return e.stageFailed(ctx, t, needsYou{why})
+				return e.stageFailed(ctx, t, needsYou{why, becauseRoundLeft})
 			}
 		}
 	}
@@ -622,7 +622,7 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 	case err != nil:
 		return err
 	case bh.Problem != "":
-		return e.stageFailed(ctx, t, needsYou{"the local review cannot start: " + bh.Problem})
+		return e.stageFailed(ctx, t, needsYou{"the local review cannot start: " + bh.Problem, becauseCopyState})
 	case t.HeadSHA != "" && bh.Head != t.HeadSHA: // the local review reviews a checked head only
 		return e.headMoved(ctx, t, bh.Head)
 	}
@@ -882,7 +882,7 @@ func (e *Engine) reviewRoles(t registry.Task, w *config.Watch, round int, second
 	out, gone := e.localRoles(w, round, off, second)
 	if gone != "" {
 		return nil, needsYou{"Codex never works on " + TaskKey(t) + " again and the review's judge " + gone +
-			" runs on Codex: set [pipeline] judge_fallback (or the watch's) to a judge of another kind"}
+			" runs on Codex: set [pipeline] judge_fallback (or the watch's) to a judge of another kind", becauseSetup}
 	}
 	return out, nil
 }
@@ -1101,7 +1101,7 @@ func (e *Engine) goOnCycle(ctx context.Context, t registry.Task, st config.Facto
 	if p, pending, err := e.keptFirst(ctx, &t); err != nil || pending {
 		return false, err
 	} else if p != nil {
-		return false, e.stageFailed(ctx, t, needsYou{p.why})
+		return false, e.stageFailed(ctx, t, needsYou{p.why, problemBecause(p)})
 	}
 	left, err := e.roundLeft(ctx, t, c, cy.HeadBefore, cy.N)
 	if err != nil {
@@ -1113,7 +1113,7 @@ func (e *Engine) goOnCycle(ctx context.Context, t registry.Task, st config.Facto
 			return false, err
 		}
 		if why != "" {
-			return false, e.stageFailed(ctx, t, needsYou{why})
+			return false, e.stageFailed(ctx, t, needsYou{why, becauseRoundLeft})
 		}
 	} else if err := e.leftClean(t, cy, round); err != nil { // a go-on's look found the copy clean
 		return false, err
@@ -1459,7 +1459,7 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 	switch {
 	case unavailable && res.ConfigKey != "":
 		// A configuration fault: running it again changes nothing.
-		return true, e.stopForYou(ctx, t, cy, registry.ExitUnavailable, why+": "+roundError(res.Error), "the local review cannot run")
+		return true, e.stopForYou(ctx, t, cy, registry.ExitUnavailable, why+": "+roundError(res.Error), becauseReviewCannotRun)
 	case (unavailable || (!blocks && len(res.Missing) > 0)) && e.reviewHerdrDown(ctx) != "":
 		// magnum's review session went away under the round: it runs
 		// again once the session answers (reviewWait), never unavailable
@@ -1471,14 +1471,14 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 		if res.Error != "" {
 			why += ": " + roundError(res.Error)
 		}
-		return true, e.stopForYou(ctx, t, cy, registry.ExitUnavailable, why, "the local review did not finish")
+		return true, e.stopForYou(ctx, t, cy, registry.ExitUnavailable, why, becauseReviewUnfinished)
 	case !blocks && len(res.Missing) > 0 && roundTries(dir, cy.N, "missing") == 0:
 		return again("missing", "went without "+strings.Join(res.Missing, ", ")+"'s report")
 	case !blocks && len(res.Missing) > 0:
 		// A second round without it: what it would have found is unknown,
 		// so the review did not finish (Review Focus 1).
 		return true, e.stopForYou(ctx, t, cy, registry.ExitUnavailable, "review unavailable (no report from "+strings.Join(res.Missing, ", ")+")",
-			"the local review went without a reviewer twice")
+			becauseReviewNoReport)
 	}
 	return false, nil
 }
@@ -1667,7 +1667,8 @@ func (e *Engine) fixPhase(ctx context.Context, t registry.Task, st config.Factor
 	if !done {
 		roles := e.writerRoles(t)
 		if len(roles) == 0 {
-			return false, e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes the change: the local review has no writer to fix it"})
+			return false, e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes the change: the local review has no writer to fix it",
+				becauseSetup})
 		}
 		live, err := e.liveIDs(ctx, t, rf)
 		if err != nil {

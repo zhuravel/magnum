@@ -106,9 +106,7 @@ func (e *Engine) followPR(ctx context.Context, t registry.Task, ref PRRef, st PR
 		}
 		what := closedWait(n)
 		if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskPublished}, "", func(u *registry.TaskUpdate) {
-			u.Set("waits_who", waitsYou)
-			u.Set("waits_what", what)
-			u.Because(fmt.Sprintf("PR #%d closed without a merge", n))
+			toYou(u, what, becausePRClosed)
 		}); err != nil {
 			return err
 		}

@@ -17,7 +17,7 @@ import (
 // that lets the task go on: a claim's switch git refused over your file
 // said "then let the task go on", a stage that keeps failing named only its
 // cause, and a copy a base run left detached named `git switch` and no
-// retry.
+// retry. Each moves the task to you by its own because.
 func TestTheOtherEnvironmentNeedsYouLinesNameTheRetry(t *testing.T) {
 	retry := func(t *testing.T, what string, id int64, more ...string) {
 		t.Helper()
@@ -45,6 +45,7 @@ func TestTheOtherEnvironmentNeedsYouLinesNameTheRetry(t *testing.T) {
 			t.Fatalf("task %s waits %q; want needs_you", got.State, got.WaitsWhat)
 		}
 		retry(t, got.WaitsWhat, got.ID, "tmp/seed.txt", "move or remove it")
+		r.movedBy(task.ID, becauseClaimRefused)
 	})
 
 	t.Run("a stage that keeps failing", func(t *testing.T) {
@@ -62,6 +63,7 @@ func TestTheOtherEnvironmentNeedsYouLinesNameTheRetry(t *testing.T) {
 			t.Fatalf("task %s waits %q; want needs_you", got.State, got.WaitsWhat)
 		}
 		retry(t, got.WaitsWhat, got.ID, "HTTP 403", "`magnum factory install`")
+		h.movedBy(task.ID, becauseStageFailing)
 	})
 
 	t.Run("a copy a base run left detached", func(t *testing.T) {
@@ -83,5 +85,6 @@ func TestTheOtherEnvironmentNeedsYouLinesNameTheRetry(t *testing.T) {
 			t.Fatalf("task %s waits %q; want needs_you", got.State, got.WaitsWhat)
 		}
 		retry(t, got.WaitsWhat, got.ID, "git switch "+task.Branch)
+		r.movedBy(task.ID, becauseBaseRunLeft)
 	})
 }
