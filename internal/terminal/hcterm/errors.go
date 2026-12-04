@@ -10,28 +10,42 @@ import (
 // kindClass is the class of each of hc's error kinds (data.kind, stable
 // across its protocol generation) that has one. A terminal that is not there
 // and one whose program has finished are both gone: the contract has no
-// pane whose program ended. Kinds without a class (invalid_params,
-// spawn_failed, live, status_mismatch, config, machine_unknown,
-// invalid_request) come back in none.
+// pane whose program ended. A core of another protocol generation is
+// unsupported. Kinds without a class (invalid_params, spawn_failed, live,
+// status_mismatch, config, machine_unknown, invalid_request) come back in
+// none.
 var kindClass = map[string]error{
-	"not_found":      terminal.ErrGone,
-	"finished":       terminal.ErrGone,
-	"blocked":        terminal.ErrBlocked,
-	"unavailable":    terminal.ErrUnavailable,
-	"unknown_method": terminal.ErrUnsupported,
+	"not_found":              terminal.ErrGone,
+	"finished":               terminal.ErrGone,
+	"blocked":                terminal.ErrBlocked,
+	"unavailable":            terminal.ErrUnavailable,
+	"unknown_method":         terminal.ErrUnsupported,
+	"unsupported_generation": terminal.ErrUnsupported,
+}
+
+// beforeTyping are the kinds hc answers a send or keys with only before it
+// types any of it: the terminal is not there or has finished, its program
+// is blocked, a param (a key, the text) is refused, the status asked for
+// does not match, the config or the machine is wrong, or hc has no such
+// method. A refused key types none of the keys before it, and a blocked
+// program none of the text.
+var beforeTyping = map[string]bool{
+	"not_found": true, "finished": true, "blocked": true, "invalid_params": true,
+	"status_mismatch": true, "config": true, "machine_unknown": true, "unknown_method": true,
 }
 
 // kindClasses are the classes of an answer of kind for a call: its kind's,
-// and for input also ErrUncertain when hc says the send was cancelled (it
-// may be cut between the paste and Enter). hc checks the rest of a send or
-// keys request before it types any of it: a refused key types none of the
-// keys before it, and a blocked program none of the text.
+// and for input also ErrUncertain unless hc gives that kind only before it
+// types (beforeTyping). So a cancelled send (cut between the paste and
+// Enter), an unavailable core, a kind a later hc adds and an error with no
+// kind may all have typed: a wrong "nothing typed" can make a caller type a
+// prompt twice, a wrong "uncertain" only marks it sent.
 func kindClasses(kind string, input bool) []error {
 	var cls []error
 	if c := kindClass[kind]; c != nil {
 		cls = append(cls, c)
 	}
-	if input && kind == "cancelled" {
+	if input && !beforeTyping[kind] {
 		cls = append(cls, terminal.ErrUncertain)
 	}
 	return cls

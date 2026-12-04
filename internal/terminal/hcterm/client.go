@@ -45,12 +45,19 @@ var errNotAccepting = errors.New("a core holds the socket but accepts no connect
 
 var reqSeq atomic.Uint64
 
+// generation is the protocol generation the adapter speaks: hc 0.1.23's,
+// whose API only grows within it.
+const generation = 1
+
 // call sends one request to the core at b.ep.Socket, on a connection of its
-// own, and decodes the answer's result into out. A call that is not input
-// gets callTimeout on top of ctx; input (terminal.send, terminal.keys) has
-// ctx alone, and its failures after the dial are also ErrUncertain: the core
-// may have typed it. The error is in the contract's classes (dial, sent,
-// decode).
+// own after a hello in the adapter's protocol generation, and decodes the
+// answer's result into out. A call that is not input gets callTimeout on top
+// of ctx; input (terminal.send, terminal.keys) has ctx alone, and its
+// failures after the request may have gone out are also ErrUncertain: the
+// core may have typed it. The hello waits for no person, so callTimeout
+// bounds it for input too, and it sends nothing, so its failures are never
+// uncertain. The error is in the contract's classes (dial, sent, decode),
+// with the context's error in its chain when the context ended the call.
 func (b *Backend) call(ctx context.Context, method string, params, out any) error {
 	input := method == "terminal.send" || method == "terminal.keys"
 	if !input {
@@ -63,16 +70,39 @@ func (b *Backend) call(ctx context.Context, method string, params, out any) erro
 		return err
 	}
 	defer conn.Close()
-	dl, _ := ctx.Deadline()
-	if err := conn.SetDeadline(dl); err != nil { // before the request: nothing was sent
+	helloBy := time.Now().Add(callTimeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(helloBy) {
+		helloBy = dl
+	}
+	if err := conn.SetDeadline(helloBy); err != nil { // nothing was sent
 		return classed(fmt.Errorf("hc %s: %w", method, err), []error{terminal.ErrUnavailable})
 	}
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.SetDeadline(time.Unix(1, 0)) // unblocks the read; a closed connection's error is no news
 	})
 	defer stop()
-
+	r := bufio.NewReader(conn)
+	if err := hello(ctx, conn, r); err != nil {
+		return err
+	}
+	dl, _ := ctx.Deadline()
+	if err := conn.SetDeadline(dl); err != nil { // nothing of the request was sent
+		return classed(fmt.Errorf("hc %s: %w", method, err), []error{terminal.ErrUnavailable})
+	}
+	if cerr := ctx.Err(); cerr != nil { // it ended meanwhile, and the line above may have undone the unblocking
+		return classed(fmt.Errorf("hc %s: %w", method, cerr), ctxClasses(cerr))
+	}
 	id := reqSeq.Add(1)
+	line, err := exchange(conn, r, id, method, params)
+	if err != nil {
+		return sent(ctx, method, input, err)
+	}
+	return decode(method, input, id, line, out)
+}
+
+// exchange writes one request and reads its answer line. A failed write of
+// input may have reached the core in part, so the caller counts both as sent.
+func exchange(conn net.Conn, r *bufio.Reader, id uint64, method string, params any) ([]byte, error) {
 	req, err := json.Marshal(struct {
 		JSONRPC string `json:"jsonrpc"`
 		ID      uint64 `json:"id"`
@@ -80,16 +110,44 @@ func (b *Backend) call(ctx context.Context, method string, params, out any) erro
 		Params  any    `json:"params"`
 	}{"2.0", id, method, params})
 	if err != nil {
-		return fmt.Errorf("hc %s: encode request: %w", method, err)
+		return nil, fmt.Errorf("encode request: %w", err)
 	}
 	if _, err := conn.Write(append(req, '\n')); err != nil {
-		return sent(ctx, method, input, err)
+		return nil, err
 	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	line, err := r.ReadBytes('\n')
 	if err != nil && !(errors.Is(err, io.EOF) && len(line) > 0) {
-		return sent(ctx, method, input, err)
+		return nil, err
 	}
-	return decode(method, input, id, line, out)
+	return line, nil
+}
+
+// hello is the handshake on conn: the adapter speaks protocol generation 1,
+// and a core that refuses it (unsupported_generation, the connection kept
+// open) or answers another generation is ErrUnsupported, with both
+// generations or the core's version in the error. It is never ErrUncertain:
+// the caller's request has not gone out.
+func hello(ctx context.Context, conn net.Conn, r *bufio.Reader) error {
+	id := reqSeq.Add(1)
+	line, err := exchange(conn, r, id, "hello", map[string]any{"generation": generation})
+	if err != nil {
+		return sent(ctx, "hello", false, err)
+	}
+	var res struct {
+		Generation int    `json:"generation"`
+		Version    string `json:"version"`
+	}
+	if err := decode("hello", false, id, line, &res); err != nil {
+		if he, ok := errors.AsType[*hcError](err); ok && he.Kind == "unsupported_generation" {
+			return fmt.Errorf("%w: %s; the adapter speaks generation %d", err, he.Hint, generation)
+		}
+		return err
+	}
+	if res.Generation != generation {
+		return classed(fmt.Errorf("hc hello: the core (hc %s) speaks protocol generation %d; the adapter speaks generation %d",
+			res.Version, res.Generation, generation), []error{terminal.ErrUnsupported})
+	}
+	return nil
 }
 
 // dial connects to the core's socket. Nothing was sent when it fails, so its
@@ -102,10 +160,11 @@ func (b *Backend) dial(ctx context.Context, method string) (net.Conn, error) {
 	if err == nil {
 		return conn, nil
 	}
-	err = fmt.Errorf("hc %s: %w", method, err)
+	cerr := ctxErr(ctx, err)
+	err = wrap(method, cerr, err)
 	switch {
-	case ctx.Err() != nil:
-		return nil, classed(err, ctxClasses(ctx))
+	case cerr != nil:
+		return nil, classed(err, ctxClasses(cerr))
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return nil, classed(err, []error{terminal.ErrTimeout})
 	case errors.Is(err, syscall.ECONNREFUSED) && socketBound(ctx, b.ep.Socket):
@@ -130,17 +189,19 @@ func socketBound(ctx context.Context, path string) bool {
 	return !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.ENOENT)
 }
 
-// sent is a failure after the request may have gone out: the context's
-// timeout (ErrTimeout), a connection the core closed or reset without an
-// answer (ErrUnavailable: it stopped or restarted mid-call), and for input
-// ErrUncertain too.
+// sent is a failure after the request may have gone out: the context's end
+// (its deadline ErrTimeout, a cancel no class, its error kept in the chain),
+// the hello's own deadline (ErrTimeout), a connection the core closed or reset
+// without an answer (ErrUnavailable: it stopped or restarted mid-call), and
+// for input ErrUncertain too.
 func sent(ctx context.Context, method string, input bool, err error) error {
-	err = fmt.Errorf("hc %s: %w", method, err)
+	cerr := ctxErr(ctx, err)
+	err = wrap(method, cerr, err)
 	var cls []error
 	switch {
-	case ctx.Err() != nil:
-		cls = ctxClasses(ctx)
-	case errors.Is(err, os.ErrDeadlineExceeded): // the context's deadline, which the connection reached first
+	case cerr != nil:
+		cls = ctxClasses(cerr)
+	case errors.Is(err, os.ErrDeadlineExceeded):
 		cls = []error{terminal.ErrTimeout}
 	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
 		cls = []error{terminal.ErrUnavailable}
@@ -151,10 +212,33 @@ func sent(ctx context.Context, method string, input bool, err error) error {
 	return classed(err, cls)
 }
 
+// ctxErr is the context's error when the context ended the call: ctx.Err(),
+// or its deadline's when the connection reached that deadline (it is the
+// connection's) before the context said so. Else nil.
+func ctxErr(ctx context.Context, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	if dl, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(dl) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// wrap is err of method, with the context's error cerr in its chain beside
+// the socket's (callers tell a cancel from a failure by errors.Is of
+// context.Canceled), unless the chain holds it already.
+func wrap(method string, cerr, err error) error {
+	if cerr != nil && !errors.Is(err, cerr) {
+		return fmt.Errorf("hc %s: %w: %w", method, cerr, err)
+	}
+	return fmt.Errorf("hc %s: %w", method, err)
+}
+
 // ctxClasses are the classes of a call its context ended: its deadline is
 // ErrTimeout, a cancel none.
-func ctxClasses(ctx context.Context) []error {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+func ctxClasses(cerr error) []error {
+	if errors.Is(cerr, context.DeadlineExceeded) {
 		return []error{terminal.ErrTimeout}
 	}
 	return nil

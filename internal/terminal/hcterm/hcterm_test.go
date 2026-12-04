@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -311,10 +312,13 @@ func TestTheCoresErrorsGainOneClassAndKeepTheirWords(t *testing.T) {
 	}
 }
 
-// What the core answers to the input itself: a blocked program refuses it
-// (ErrBlocked, nothing typed), a terminal that finished meanwhile is gone,
-// and a send the core says it cancelled may have typed the text
-// (ErrUncertain).
+// What the core answers to the input itself. Only a kind hc checks before it
+// types proves that nothing was typed: a blocked program (ErrBlocked), a
+// terminal gone or finished meanwhile (ErrGone), bad params, a status that
+// does not match, a config error, an unknown machine, an unknown method. Any
+// other kind may come after typing (a cancelled send, an unavailable core, a
+// kind hc adds later, none at all), and so may an answer that cannot be read:
+// ErrUncertain beside the kind's own class.
 func TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived(t *testing.T) {
 	for _, c := range []struct {
 		name, line string
@@ -328,6 +332,22 @@ func TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived(t *testing.T) {
 			[]string{"ErrUncertain"}},
 		{"invalid_params", `{"error":{"code":-32602,"data":{"hint":"see ` + "`hc schema`" + `","kind":"invalid_params"},"message":"unknown key \"!\" (try enter, esc, up, ctrl+c, alt+x, f5, a)"},"id":1,"jsonrpc":"2.0"}`,
 			nil},
+		{"not_found", `{"error":{"code":-32000,"data":{"hint":"see ` + "`hc ls --all`" + `","kind":"not_found"},"message":"no terminal \"t1\""},"id":1,"jsonrpc":"2.0"}`,
+			[]string{"ErrGone"}},
+		{"status_mismatch", `{"error":{"code":-32000,"data":{"hint":"hc get t1","kind":"status_mismatch"},"message":"t1 is working, not idle"},"id":1,"jsonrpc":"2.0"}`,
+			nil},
+		{"config", `{"error":{"code":-32000,"data":{"hint":"check config.toml","kind":"config"},"message":"config.toml: invalid draft_wait"},"id":1,"jsonrpc":"2.0"}`,
+			nil},
+		{"machine_unknown", `{"error":{"code":-32000,"data":{"hint":"hc machine ls","kind":"machine_unknown"},"message":"no machine \"staging-a\""},"id":1,"jsonrpc":"2.0"}`,
+			nil},
+		{"unknown_method", `{"error":{"code":-32601,"data":{"hint":"see ` + "`hc schema`" + `","kind":"unknown_method"},"message":"unknown method \"terminal.send\""},"id":1,"jsonrpc":"2.0"}`,
+			[]string{"ErrUnsupported"}},
+		{"unavailable", `{"error":{"code":-32000,"data":{"kind":"unavailable"},"message":"unavailable"},"id":1,"jsonrpc":"2.0"}`,
+			[]string{"ErrUnavailable", "ErrUncertain"}},
+		{"a kind hc may add later", `{"error":{"code":-32000,"data":{"hint":"try again","kind":"draft_lost"},"message":"the draft was lost"},"id":1,"jsonrpc":"2.0"}`,
+			[]string{"ErrUncertain"}},
+		{"an error with no kind", `{"error":{"code":-32603,"message":"internal error"},"id":1,"jsonrpc":"2.0"}`,
+			[]string{"ErrUncertain"}},
 		{"a line that is not JSON", `{"id":1,"jsonrpc":"2.0","result":`, []string{"ErrUncertain"}},
 		{"an answer to another request", `{"id":99,"jsonrpc":"2.0","result":{}}`, []string{"ErrUncertain"}},
 		{"neither a result nor an error", `{"id":1,"jsonrpc":"2.0"}`, []string{"ErrUncertain"}},
@@ -425,16 +445,20 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 			}
 		}
 	})
+	// A call its context ends keeps the context's error in the chain, as
+	// herdr's client and the contract's fake do: callers tell a cancel from a
+	// failure by errors.Is(err, context.Canceled).
 	for _, c := range []struct {
 		name   string
 		answer fakeAnswer
 		cancel bool
 		read   []string // the classes of a read that fails so
 		input  []string // of a send or keys that fails so
+		ctxErr error    // the context's error, kept in the chain
 	}{
-		{"no answer in time", fakeAnswer{hang: true}, false, []string{"ErrTimeout"}, []string{"ErrTimeout", "ErrUncertain"}},
-		{"a cancel", fakeAnswer{hang: true}, true, nil, []string{"ErrUncertain"}},
-		{"the connection closed", fakeAnswer{drop: true}, false, []string{"ErrUnavailable"}, []string{"ErrUnavailable", "ErrUncertain"}},
+		{"no answer in time", fakeAnswer{hang: true}, false, []string{"ErrTimeout"}, []string{"ErrTimeout", "ErrUncertain"}, context.DeadlineExceeded},
+		{"a cancel", fakeAnswer{hang: true}, true, nil, []string{"ErrUncertain"}, context.Canceled},
+		{"the connection closed", fakeAnswer{drop: true}, false, []string{"ErrUnavailable"}, []string{"ErrUnavailable", "ErrUncertain"}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeCore(t)
@@ -458,6 +482,9 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 			if got := classesOf(errRead); errRead == nil || !slices.Equal(got, c.read) {
 				t.Errorf("Read = %v in %v, want %v", errRead, got, c.read)
 			}
+			if c.ctxErr != nil && !errors.Is(errRead, c.ctxErr) {
+				t.Errorf("Read = %v, want %v kept in the chain", errRead, c.ctxErr)
+			}
 			for m, err := range map[string]error{
 				"Run":  call(func(ctx context.Context) error { return b.Run(ctx, "t1", "echo hello") }),
 				"Keys": call(func(ctx context.Context) error { return b.Keys(ctx, "t1", "y") }),
@@ -465,6 +492,40 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 				if got := classesOf(err); err == nil || !slices.Equal(got, c.input) {
 					t.Errorf("%s = %v in %v, want %v", m, err, got, c.input)
 				}
+				if c.ctxErr != nil && !errors.Is(err, c.ctxErr) {
+					t.Errorf("%s = %v, want %v kept in the chain", m, err, c.ctxErr)
+				}
+			}
+		})
+	}
+	// A context that ended before the dial: nothing was sent, so no call is
+	// uncertain, and each keeps the context's error.
+	for _, c := range []struct {
+		name   string
+		ctx    func() context.Context
+		want   []string
+		ctxErr error
+	}{
+		{"a dial with a cancelled context", func() context.Context {
+			cctx, cancel := context.WithCancel(ctx)
+			cancel()
+			return cctx
+		}, nil, context.Canceled},
+		{"a dial past the context's deadline", func() context.Context {
+			cctx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+			t.Cleanup(cancel)
+			return cctx
+		}, []string{"ErrTimeout"}, context.DeadlineExceeded},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeCore(t)
+			for m, err := range every(c.ctx(), f.backend("reviews"), "mg-1") {
+				if got := classesOf(err); err == nil || !slices.Equal(got, c.want) || !errors.Is(err, c.ctxErr) {
+					t.Errorf("%s = %v in %v, want %v and %v kept in the chain", m, err, got, c.want, c.ctxErr)
+				}
+			}
+			if reqs := f.requests(); len(reqs) > 0 {
+				t.Errorf("the core got %v, want nothing", reqs)
 			}
 		})
 	}
@@ -816,5 +877,192 @@ func TestTheEndpointsSocketAloneReachesTheCore(t *testing.T) {
 	}
 	if len(ours.requests()) != 1 || len(theirs.requests()) > 0 {
 		t.Fatalf("requests: ours %+v, the environment's %+v; want one to ours alone", ours.requests(), theirs.requests())
+	}
+}
+
+// Each call says hello in protocol generation 1 on its connection before its
+// request (the fake fails a test whose request comes first), so a core of
+// another generation is never read with generation 1's shapes.
+func TestEachCallSaysHelloInGenerationOneFirst(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	ctx := t.Context()
+	g, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clearRequests()
+	every(ctx, b, g.ID)
+	hellos, reqs := f.helloes(), f.requests()
+	if len(reqs) == 0 || len(hellos) != len(reqs) {
+		t.Errorf("%d hellos for %d requests, want one per request: %v", len(hellos), len(reqs), reqs)
+	}
+	for _, h := range hellos {
+		if !reflect.DeepEqual(h.Params, map[string]any{"generation": float64(1)}) {
+			t.Errorf("hello %v, want generation 1 alone", h.Params)
+		}
+	}
+}
+
+// A core that does not speak generation 1 is unsupported, never read with
+// generation 1's shapes: every method fails with ErrUnsupported alone, the
+// error names both generations (or the core's version), and the request
+// never goes out, so Run and Keys typed nothing and are not uncertain.
+func TestACoreOfAnotherGenerationIsUnsupported(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(f *fakeCore)
+		words []string
+	}{
+		{"it refuses generation 1", func(f *fakeCore) { f.speak(2) },
+			[]string{"protocol generation 1 not supported", "this core speaks generation 2"}},
+		{"its hello answers another generation", func(f *fakeCore) {
+			f.fail("hello", fakeAnswer{line: `{"id":1,"jsonrpc":"2.0","result":{"core":{"id":"a1d33657636bf2d43a9751c4270ab92a","name":"example"},"features":[],"framed":false,"generation":2,"methods":["hello"],"version":"0.2.0"}}`})
+		}, []string{"generation 2", "0.2.0", "generation 1"}},
+		{"it has no hello", func(f *fakeCore) {
+			f.fail("hello", fakeAnswer{line: `{"error":{"code":-32601,"data":{"hint":"see ` + "`hc schema`" + `","kind":"unknown_method"},"message":"unknown method \"hello\""},"id":1,"jsonrpc":"2.0"}`})
+		}, []string{`unknown method "hello"`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeCore(t)
+			b := f.backend("reviews")
+			if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()}); err != nil {
+				t.Fatal(err)
+			}
+			c.setup(f)
+			f.clearRequests()
+			for m, err := range every(t.Context(), b, "mg-1") {
+				if got := classesOf(err); !slices.Equal(got, []string{"ErrUnsupported"}) {
+					t.Errorf("%s = %v in %v, want unsupported alone", m, err, got)
+					continue
+				}
+				for _, w := range c.words {
+					if !strings.Contains(err.Error(), w) {
+						t.Errorf("%s = %q, want it to say %q", m, err.Error(), w)
+					}
+				}
+			}
+			if reqs := f.requests(); len(reqs) > 0 {
+				t.Errorf("the core got %v after a hello it failed, want nothing", reqs)
+			}
+			if typed := f.typed("t1"); len(typed) > 0 {
+				t.Errorf("typed %q, want nothing", typed)
+			}
+		})
+	}
+}
+
+// CloseGroup kills the terminals of its own space and tab alone, also when
+// the core answers more than its label filter asked for (a core that ignores
+// the filter): another space's terminal of the same tab id and another tab of
+// the space live on, and no kill or rm names them.
+func TestCloseGroupKillsItsOwnSpaceAndTabAlone(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	ctx := t.Context()
+	g, root, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.runAs("", map[string]string{"herdr.space": "reviews", "herdr.tab": "mg-other"})
+	foreign := f.runAs("", map[string]string{"herdr.space": "factory", "herdr.tab": g.ID})
+	f.fail("terminal.list", fakeAnswer{line: `{"id":1,"jsonrpc":"2.0","result":{"hidden_finished":0,"machines":[],"terminals":[` +
+		`{"address":"` + root.ID + `","cwd":"/tmp","labels":{"herdr.space":"reviews","herdr.tab":"` + g.ID + `"},"pid":4101,"state":"live","title":""},` +
+		`{"address":"` + other + `","cwd":"/tmp","labels":{"herdr.space":"reviews","herdr.tab":"mg-other"},"pid":4102,"state":"live","title":""},` +
+		`{"address":"` + foreign + `","cwd":"/tmp","labels":{"herdr.space":"factory","herdr.tab":"` + g.ID + `"},"pid":4103,"state":"live","title":""}]}}`})
+	f.clearRequests()
+	if err := b.CloseGroup(ctx, g.ID); err != nil {
+		t.Fatalf("CloseGroup = %v", err)
+	}
+	for _, r := range f.requests() {
+		if r.Method != "terminal.list" && r.Params["terminal"] != root.ID {
+			t.Errorf("CloseGroup sent %s %v, want kills and removals of %s alone", r.Method, r.Params, root.ID)
+		}
+	}
+	for _, addr := range []string{other, foreign} {
+		if st := f.term(addr).state; st != "live" {
+			t.Errorf("%s is %s after CloseGroup of %s, want live", addr, st, g.ID)
+		}
+	}
+}
+
+// A terminal of the group that goes between CloseGroup's list and its kill
+// (gone) does not stop CloseGroup: it closes the rest and succeeds.
+func TestCloseGroupGoesOnPastATerminalThatWentMeanwhile(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	ctx := t.Context()
+	g, root, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := b.Split(ctx, root.ID, terminal.PaneSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fail("terminal.kill", fakeAnswer{once: true,
+		line: `{"error":{"code":-32000,"data":{"hint":"see ` + "`hc ls --all`" + `","kind":"not_found"},"message":"no terminal \"` + root.ID + `\""},"id":1,"jsonrpc":"2.0"}`})
+	if err := b.CloseGroup(ctx, g.ID); err != nil {
+		t.Fatalf("CloseGroup with %s gone before its kill = %v, want the rest closed", root.ID, err)
+	}
+	if _, err := b.Get(ctx, p.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Errorf("Get(%s) after CloseGroup = %v, want ErrGone", p.ID, err)
+	}
+}
+
+// Truncated is a read that holds fewer lines than asked, as hc says when its
+// read is incomplete: a read of a program at work is the screen alone
+// (complete false), and still not truncated when the screen holds every line
+// asked for; a read that is complete is never truncated.
+func TestTruncatedIsAnIncompleteReadShortOfTheLinesAsked(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	ctx := t.Context()
+	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		complete bool
+		rs       terminal.ReadSpec
+		want     bool
+	}{
+		{false, terminal.ReadSpec{Source: terminal.Recent, Lines: 3}, false},
+		{false, terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 10}, true},
+		{false, terminal.ReadSpec{Source: terminal.Visible}, true},
+		{true, terminal.ReadSpec{Source: terminal.Recent, Lines: 10}, false},
+		{true, terminal.ReadSpec{Source: terminal.Visible}, false},
+	} {
+		f.fail("terminal.read", fakeAnswer{line: `{"id":1,"jsonrpc":"2.0","result":{"complete":` + strconv.FormatBool(c.complete) +
+			`,"how":"screen","text":"row-1\nrow-2\nrow-3\nrow-4","why":"working"}}`})
+		s, err := b.Read(ctx, root.ID, c.rs)
+		if err != nil || s.Truncated != c.want {
+			t.Errorf("Read(%+v) of an answer complete=%v with 4 lines = %+v, %v; want Truncated %v", c.rs, c.complete, s, err, c.want)
+		}
+	}
+}
+
+// A hello that gets no answer is a call that sent nothing: a timeout, never
+// uncertain, also for Run and Keys, with the context's error kept.
+func TestAHelloWithNoAnswerSentNothing(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	f.fail("hello", fakeAnswer{hang: true})
+	for m, call := range map[string]func(context.Context) error{
+		"Run":  func(ctx context.Context) error { return b.Run(ctx, "t1", "echo hello") },
+		"Keys": func(ctx context.Context) error { return b.Keys(ctx, "t1", "y") },
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		err := call(ctx)
+		cancel()
+		if got := classesOf(err); !slices.Equal(got, []string{"ErrTimeout"}) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s = %v in %v, want a timeout alone with the context's error", m, err, got)
+		}
+	}
+	if typed := f.typed("t1"); len(typed) > 0 {
+		t.Errorf("typed %q, want nothing", typed)
 	}
 }

@@ -31,19 +31,22 @@ const fakeHistory = 2800
 // adapter calls, each answering with a record or an error shaped as hc
 // 0.1.23 answers (copied from hc-linux-probe.md and from the answers of a
 // live core to the same requests). Like the core it answers each line of a
-// connection; the adapter sends one.
+// connection: the adapter sends a hello and then one request, and a request
+// on a connection that said no hello first fails the test.
 type fakeCore struct {
 	t    *testing.T
 	path string
 
-	mu      sync.Mutex
-	ln      *net.UnixListener
-	running bool
-	next    int
-	pid     int
-	terms   []*fakeTerm
-	reqs    []fakeReq
-	fails   map[string]fakeAnswer
+	mu         sync.Mutex
+	ln         *net.UnixListener
+	running    bool
+	generation int // the protocol generation the core speaks: hc 0.1.23's 1
+	next       int
+	pid        int
+	terms      []*fakeTerm
+	reqs       []fakeReq // the requests but hellos
+	hellos     []fakeReq
+	fails      map[string]fakeAnswer
 }
 
 // fakeTerm is one terminal of the fake core.
@@ -70,9 +73,10 @@ type fakeReq struct {
 // fakeAnswer is what a method answers while it fails (fail): a raw answer
 // line, no answer until the client goes (hang), the connection closed with
 // no answer (drop), or its true answer and then the core stopped (stopAfter).
+// With once, the method fails for its next request alone.
 type fakeAnswer struct {
-	line                  string
-	hang, drop, stopAfter bool
+	line                        string
+	hang, drop, stopAfter, once bool
 }
 
 // shortTempDir is a folder for a socket, removed when the test ends.
@@ -90,7 +94,7 @@ func shortTempDir(t *testing.T) string {
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
 	dir := shortTempDir(t)
-	f := &fakeCore{t: t, path: filepath.Join(dir, "reviews.sock"), pid: 4100, fails: map[string]fakeAnswer{}}
+	f := &fakeCore{t: t, path: filepath.Join(dir, "reviews.sock"), generation: 1, pid: 4100, fails: map[string]fakeAnswer{}}
 	t.Cleanup(func() { // before the folder's removal: cleanups run last first
 		f.mu.Lock()
 		f.stopLocked()
@@ -154,6 +158,7 @@ func (f *fakeCore) serve(ln net.Listener) {
 func (f *fakeCore) serveConn(conn net.Conn) {
 	defer conn.Close()
 	r := bufio.NewReader(conn)
+	saidHello := false
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
@@ -169,8 +174,19 @@ func (f *fakeCore) serveConn(conn net.Conn) {
 			return
 		}
 		f.mu.Lock()
-		f.reqs = append(f.reqs, fakeReq{Method: req.Method, Params: req.Params})
+		if req.Method == "hello" {
+			f.hellos = append(f.hellos, fakeReq{Method: req.Method, Params: req.Params})
+			saidHello = true
+		} else {
+			if !saidHello {
+				f.t.Errorf("fake core: %s on a connection that said no hello first", req.Method)
+			}
+			f.reqs = append(f.reqs, fakeReq{Method: req.Method, Params: req.Params})
+		}
 		fail, failing := f.fails[req.Method]
+		if failing && fail.once {
+			delete(f.fails, req.Method)
+		}
 		f.mu.Unlock()
 		switch {
 		case failing && fail.hang:
@@ -215,6 +231,8 @@ func notFound(name string) map[string]any {
 // handle answers one request. f.mu is held.
 func (f *fakeCore) handle(method string, p map[string]any) (any, map[string]any) {
 	switch method {
+	case "hello":
+		return f.hello(p)
 	case "terminal.run":
 		return f.run(p)
 	case "terminal.list":
@@ -238,6 +256,19 @@ func (f *fakeCore) handle(method string, p map[string]any) (any, map[string]any)
 		return nil, notFound(name)
 	}
 	return m(t, p)
+}
+
+// hello is hc 0.1.23's handshake (probed): a generation other than the
+// core's is refused with unsupported_generation, and the connection stays
+// open; none asked is the core's.
+func (f *fakeCore) hello(p map[string]any) (any, map[string]any) {
+	if g, ok := p["generation"].(float64); ok && int(g) != f.generation {
+		return nil, hcErr(-32000, "unsupported_generation", fmt.Sprintf("this core speaks generation %d", f.generation),
+			fmt.Sprintf("protocol generation %d not supported", int(g)))
+	}
+	return map[string]any{"core": map[string]any{"id": "a1d33657636bf2d43a9751c4270ab92a", "name": "example"}, "features": []string{},
+		"framed": false, "generation": f.generation, "keeps_running_after_logout": nil, "logout_linger_user": nil,
+		"methods": []string{"hello", "terminal.run", "terminal.list", "terminal.get"}, "version": "0.1.23"}, nil
 }
 
 // find is the terminal of an address, else the live one of that name: hc
@@ -542,7 +573,21 @@ func (f *fakeCore) requests() []fakeReq {
 func (f *fakeCore) clearRequests() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.reqs = nil
+	f.reqs, f.hellos = nil, nil
+}
+
+// helloes are the hellos the core was sent since the last clearRequests.
+func (f *fakeCore) helloes() []fakeReq {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.hellos)
+}
+
+// speak makes the core speak protocol generation g.
+func (f *fakeCore) speak(g int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.generation = g
 }
 
 // runAs starts a terminal as someone else's client would: argv, labels and a
