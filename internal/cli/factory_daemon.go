@@ -357,7 +357,11 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	git := gitx.New(d.GitRun)
 	git.HTTPSFetch = true
 	memory := func(ctx context.Context) engine.MemorySample { return engine.ReadMemory(ctx, quiet, time.Now()) }
-	h := &herdr.Client{Socket: cfg.FactoryHerdr().Socket, Logger: app.Printf{Logger: d.Log, Level: slog.LevelDebug, Src: "herdr"}}
+	// The factory's panes open as [panes] backend says, as the review daemon's do.
+	h, _, err := app.OpenTerminal(cfg, cfg.FactoryHerdr(), app.Printf{Logger: d.Log, Level: slog.LevelDebug, Src: "herdr"})
+	if err != nil {
+		return nil, fmt.Errorf("factory: %w", err)
+	}
 	// A role the runtime starts again outside a launch passes the engine's
 	// holds too: the engine is built below, on this runtime.
 	mayStart := func() (who, what string, ok bool) {

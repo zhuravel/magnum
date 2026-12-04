@@ -9,17 +9,20 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // The herdr sessions an App talks to: the one of magnum's panes, whose ids
@@ -354,5 +357,63 @@ func TestOneSessionIsOneClient(t *testing.T) {
 				t.Fatalf("the guard's snapshot = %+v, %v; want the one agent once, as the registry records it", snap.Agents, err)
 			}
 		})
+	}
+}
+
+// The App's terminal seam is the panes' session through the one client the
+// layers drive: its endpoint names that session, herdr's, and its listing is
+// that server's, a pane in its workspace's group; the other session is not
+// asked.
+func TestTheTerminalSeamIsThePaneSessionsServer(t *testing.T) {
+	snap := herdr.Snapshot{
+		Workspaces: []herdr.Workspace{{ID: "w1", Label: "talkable-5"}},
+		Panes:      []herdr.Pane{{ID: "w1:p1", WorkspaceID: "w1", Agent: "codex", AgentStatus: herdr.StatusWorking}},
+	}
+	for name, review := range map[string]bool{"panes in your session": false, "panes in a review session": true} {
+		t.Run(name, func(t *testing.T) {
+			yours, reviews := newHerdrServer(t, snap), newHerdrServer(t, snap)
+			panes, other, cfg, seed := yours, reviews, herdrConfig(yours.socket, ""), recordPanes(herdr.Session{Name: "default", Socket: yours.socket})
+			if review {
+				panes, other = reviews, yours
+				cfg, seed = herdrConfig(yours.socket, reviews.socket), recordPanes(herdr.Session{Name: "reviews", Socket: reviews.socket})
+			}
+			a, _ := testAppSeeded(t, cfg, Options{}, seed)
+			want := terminal.Endpoint{Backend: "herdr", Name: a.PaneSession.Name, Socket: a.PaneSession.Socket}
+			if a.Terminal == nil {
+				t.Fatal("the App has no terminal seam")
+			}
+			if a.Terminal.Endpoint() != want || want.Socket != panes.socket || a.Herdr.Socket != panes.socket {
+				t.Fatalf("the seam %v at %+v, the client at %s; want %+v, the panes' session", a.Terminal, a.Terminal.Endpoint(), a.Herdr.Socket, want)
+			}
+			v, err := a.Terminal.List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantView := terminal.View{Groups: []terminal.Group{{ID: "w1", Label: "talkable-5"}},
+				Panes: []terminal.Pane{{ID: "w1:p1", Group: "w1", Program: "codex", Status: terminal.StatusWorking}}}
+			if !reflect.DeepEqual(v, wantView) {
+				t.Fatalf("List = %+v, want %+v", v, wantView)
+			}
+			if !slices.Contains(panes.methods(), "session.snapshot") || slices.Contains(other.methods(), "session.snapshot") {
+				t.Fatalf("the snapshot went to %v (the panes' server) and %v (the other); want the panes' alone", panes.methods(), other.methods())
+			}
+		})
+	}
+}
+
+// A backend this build does not have opens nothing: no client, no seam, and
+// an error that names it (Validate refuses it first; this holds when a
+// config is changed after it).
+func TestOpenTerminalRefusesABackendItDoesNotBuild(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Panes.Backend = "rex"
+	c, b, err := OpenTerminal(cfg, herdr.Session{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"}, nil)
+	if c != nil || b != nil || err == nil || !strings.Contains(err.Error(), `"rex"`) {
+		t.Fatalf("OpenTerminal of rex = %v, %v, %v; want nothing and an error naming rex", c, b, err)
+	}
+	cfg.Panes.Backend = ""
+	c, b, err = OpenTerminal(cfg, herdr.Session{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"}, nil)
+	if err != nil || c == nil || c.Socket != "/tmp/talkable-herdr.sock" || b == nil || b.Endpoint().Name != "reviews" {
+		t.Fatalf("OpenTerminal of \"\" = %v, %v, %v; want herdr's client of the session and its seam", c, b, err)
 	}
 }

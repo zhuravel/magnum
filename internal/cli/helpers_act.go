@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // actReqOpen is the request `magnum open` sends for a parked PR: claim a slot,
@@ -73,6 +74,10 @@ type actDeps struct {
 	// light mode (ui open) it is the session the plugin ran in.
 	Herdr       actHerdr
 	PaneSession herdr.Session
+	// Terminal reads PaneSession's panes through the terminal seam
+	// (app.App.Terminal: the same client as Herdr): `magnum watch` mirrors a
+	// pane through it. nil in light mode, where no command reads a pane.
+	Terminal terminal.Reader
 	// FactoryHerdr is a client of the factory's herdr session ([factory]
 	// herdr_session on its herdr_socket, Config.FactoryHerdr), where the
 	// factory's panes are: `magnum open` of a PR the factory fixes focuses
@@ -189,6 +194,7 @@ var actNewDeps = func(c *Context, mode actMode) (*actDeps, error) {
 		return nil, err
 	}
 	d.Store, d.Herdr, d.PaneSession, d.Run, d.Cleanup, d.close = a.Store, a.Herdr, a.PaneSession, a.Runner, a.Cleanup, a.Close
+	d.Terminal = a.Terminal
 	if layout.Valid() {
 		d.FactoryLinks = func(ctx context.Context) (*factoryread.Links, error) { return factoryread.ReadLinks(ctx, layout) }
 	}
