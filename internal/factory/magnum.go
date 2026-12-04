@@ -203,8 +203,11 @@ type PRRef struct {
 // still to come. GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA,
 // State, AuthorLogin, SkipReason (why magnum does not review the PR, in its
 // own words: the watch rule that skips it, or the Codex flag that holds
-// it), Muted (you muted the PR, or ignored it) and UpdatedAt are magnum's
-// row (prs); Approved that GitHub's review
+// it), Muted (you muted the PR, or ignored it), Forced (a round you asked
+// for, `magnum review` or a fix loop's re-review, is queued or runs on it:
+// a mute does not stop it, so magnum's wait reads a mute only without it,
+// Muted && !Forced, and so does the screen: mutedOff) and UpdatedAt are
+// magnum's row (prs); Approved that GitHub's review
 // gate says APPROVED. Open is the autofix = "open" verdict
 // (engine.KVPROpen) when HasOpen, and Stale says it no longer tells the
 // PR's state (OpenVerdict.Stale: magnum's last tick long ago or its daemon
@@ -267,7 +270,7 @@ type PRState struct {
 	Found, DaemonUp, Watched, OpenWatch   bool
 	GHState                               string
 	MergedAt, ClosedAt                    *time.Time
-	Draft, Muted                          bool
+	Draft, Muted, Forced                  bool
 	Head, ReviewedSHA, State, AuthorLogin string
 	SkipReason                            string
 	UpdatedAt                             time.Time
@@ -700,7 +703,7 @@ func (m *magnumRegistry) readPR(ctx context.Context, st *store.Store, v *PRState
 // posted review in st.
 func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState, repo store.Repo, pr store.PR, pass *magnumPass) error {
 	v.Found, v.ID, v.Title, v.URL = true, pr.ID, store.Deref(pr.Title), pr.URL
-	v.GHState, v.MergedAt, v.ClosedAt, v.Draft, v.Muted = pr.GHState, pr.MergedAt, pr.ClosedAt, pr.IsDraft, pr.Muted
+	v.GHState, v.MergedAt, v.ClosedAt, v.Draft, v.Muted, v.Forced = pr.GHState, pr.MergedAt, pr.ClosedAt, pr.IsDraft, pr.Muted, pr.Forced
 	v.Head, v.ReviewedSHA, v.State, v.AuthorLogin = pr.HeadSHA, store.Deref(pr.ReviewedSHA), pr.State, store.Deref(pr.AuthorLogin)
 	v.SkipReason, v.UpdatedAt = store.Deref(pr.SkipReason), pr.UpdatedAt
 	v.Approved = pr.ReviewGate != nil && pr.ReviewGate.Decision == "APPROVED"

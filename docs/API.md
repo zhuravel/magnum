@@ -17943,7 +17943,7 @@ type PRState struct {
 	Found, DaemonUp, Watched, OpenWatch   bool
 	GHState                               string
 	MergedAt, ClosedAt                    *time.Time
-	Draft, Muted                          bool
+	Draft, Muted, Forced                  bool
 	Head, ReviewedSHA, State, AuthorLogin string
 	SkipReason                            string
 	UpdatedAt                             time.Time
@@ -18057,9 +18057,12 @@ type PRState struct {
     the repository, so a PR not found yet will be; OpenWatch that the watch
     runs autofix = "open", so a PR without a verdict has one still to come.
     GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin,
-    SkipReason (why magnum does not review the PR, in its own words:
-    the watch rule that skips it, or the Codex flag that holds it), Muted
-    (you muted the PR, or ignored it) and UpdatedAt are magnum's row (prs);
+    SkipReason (why magnum does not review the PR, in its own words: the watch
+    rule that skips it, or the Codex flag that holds it), Muted (you muted the
+    PR, or ignored it), Forced (a round you asked for, `magnum review` or a
+    fix loop's re-review, is queued or runs on it: a mute does not stop it,
+    so magnum's wait reads a mute only without it, Muted && !Forced,
+    and so does the screen: mutedOff) and UpdatedAt are magnum's row (prs);
     Approved that GitHub's review gate says APPROVED. Open is the autofix =
     "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
     tells the PR's state (OpenVerdict.Stale: magnum's last tick long ago or its

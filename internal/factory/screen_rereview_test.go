@@ -173,7 +173,7 @@ func TestAReReviewRowOfAPRTheFactoryFixesAsksNoRestore(t *testing.T) {
 		t.Fatalf("a PR the factory fixes, its loop in reviewing, its judge parked: restores %v, loop %v %+v; want no restore, the loop "+
 			"in reviewing", v.OpenRestores, v.Fixing, v.Fix)
 	}
-	if p := screenPR(v); p == nil || p.Restores || !p.Rereview || !p.ReviewRuns {
+	if p := screenPR(v, clockOf(nil, screenNow)); p == nil || p.Restores || !p.Rereview || !p.ReviewRuns {
 		t.Errorf("its row's PR %+v, want a re-review that runs and no restore", p)
 	}
 }

@@ -40115,6 +40115,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Not changed, as ruled: setup_missing for a command that the writer's change broke, a setup failure
     followed by kept changes, and the width test without the move.
   - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk follow-ups, fix round 1: the review of 378e6cf0 found one P2 and six P3s. The operator
+  ruled on them, and on P3-6 he answered "Merge stays on you": a mute hides only magnum's own work.
+  - P2-1: the fix of fd93cae8's P3-5 read every muted PR without a fresh look as "left alone". That was
+    false while work you asked for ran or waited on the PR.
+    - `magnum review` forces a round on a muted PR, and dispatch skips only a PR that is muted and not
+      forced. A `magnum fix` held for the GitHub budget starts when the budget recovers, whatever the mute.
+    - PRState now has Forced, read from the existing prs.forced column (no schema change). The screen reads
+      the mute as magnum's wait does, with the held fix too: Muted && !Forced && FixHeld == "" (mutedOff).
+    - Such a PR's row says what magnum's row says: the review next, the round at work, or the fixer that
+      takes the findings when the budget recovers. A fresh verdict that says the mute reads the same way.
+    - Test, failing first: TestAMutedPRWithWorkYouAskedForSaysTheWork, with a queued and a running forced
+      round, a held fix, and a queued forced round under a fresh verdict. TestPRStatesReadsARoundYouForcedOnAMutedPR
+      pins the read of the column.
+  - P3-6: a muted PR whose merge is yours (the merge judge leaves it to you, as magnum's row says it) stays
+    in NEEDS YOU. It keeps the words, the move and the WAITED of the same PR unmuted, and its why's first
+    line ends "· #4642 is muted: magnum starts no review or fix on it" (mutedNote). A muted PR with
+    findings stays LEFT ALONE, and f still fixes them there.
+    - This holds with or without a fresh look, and on a task's PR too.
+    - Test, failing first: TestAMutedPRWhoseMergeIsYoursStaysOnYou. It compares each muted row with its
+      unmuted twin.
+  - P3-1: mergeUnread's comment now says that the judge also puts a required check owed and a last-push
+    approval before the merge state. Such a PR is still asked again, at a cost of one Details entry per 5
+    minutes while GitHub keeps UNKNOWN, and its row keeps saying the check or the approval.
+  - P3-3: the reason for TaskCard.rule in the cleaning test names factoryBar.show, the busy label and the
+    held plans' marker. The last two come from the screen's own words and the rows' cleaned keys.
+  - P3-4: the two surviving mutants are killed. A draft row of
+    TestAMergeStateGitHubWasStillComputingIsReadAgainMinutesLater holds the draft out of the re-read.
+    TestTheLoggedCauseOfAMergePastReadGoesWithItsRecord makes a PR reopened after the sweep log the same
+    failure again.
+  - Not changed, as ruled: P3-2, the per-PR phases of the re-read's asks.
+  - No migration, no new configuration key, no new key binding, no new dependency.
 
 ## Learned rules
 

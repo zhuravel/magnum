@@ -298,10 +298,10 @@ func (e *Engine) keepMergePasts(ctx, read context.Context, past mergePastReader,
 // withMergeUnread is always, the PRs whose Details the poll reads whatever
 // moved, with each of the radar's PRs prs whose merge state GitHub was
 // still computing at the last read (mergeUnread, on its row in byNode) and
-// that the merge judge would leave to you once it is computed: your own
-// (ownPR, the judge judges only those) and approved. The poll reads a PR's
-// Details again only when something on it moves, and nothing need move
-// once GitHub computed its merge state, so without this such a PR read
+// that the merge judge may leave to you once it is computed: your own
+// (ownPR, the judge judges only those), no draft, and approved. The poll
+// reads a PR's Details again only when something on it moves, and nothing
+// need move once GitHub computed its merge state, so without this such a PR read
 // "GitHub is still computing whether it can merge" until it changed, and
 // got no merge-past read (the review of e920f9bc, P3-A). At most one read
 // per such PR per mergeUnknownEvery, in the poll's one Details call: after
@@ -345,8 +345,14 @@ const mergeUnknownEvery = 5 * time.Minute
 
 // mergeUnread reports whether pr, at head on GitHub, had its merge state
 // read UNKNOWN at that head, while it is no draft and GitHub's review
-// decision approves it or its base requires no review (no other class of
-// the judge comes before the merge state).
+// decision approves it or its base requires no review: the judge says a
+// draft and a review GitHub still wants before the merge state, and a read
+// of the merge state changes neither. It also says a required check owed
+// at the head and an approval a last-push rule wants before it (the review
+// of 378e6cf0, P3-1). Such a PR is still asked again, at one Details entry
+// per mergeUnknownEvery while GitHub keeps UNKNOWN, and its row keeps
+// saying the check or the approval: a cost alone, and rare, as a check
+// that failed comes with a computed state most of the time.
 func mergeUnread(pr store.PR, head string) bool {
 	if pr.CI == nil || pr.CI.Merge != "UNKNOWN" || head == "" || pr.CI.SHA != head || pr.HeadSHA != head || pr.IsDraft {
 		return false

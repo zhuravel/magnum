@@ -113,9 +113,9 @@ func prKey(r PRRef) string { return fmt.Sprintf("%s#%d", strings.ToLower(r.Repo)
 // needs you for them, the call card of the decision calls its fixer left
 // you (Question, fixerWait).
 func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
-	n := st.Ref.Number
-	w := magnumWait(st, n, s.clock())
-	off := offOf(st)
+	n, c := st.Ref.Number, s.clock()
+	w := magnumWait(st, n, c)
+	off := offOf(st, c)
 	if (st.State == store.PRNeedsAttention || st.Stalemate) && !st.Fixing && st.FixHeld == "" && w.group != tui.GroupNeedsYou {
 		w = attentionWait(st, n)
 	}
@@ -126,7 +126,7 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	cellsOf(st).fill(&row)
 	trackers := s.cfg.TrackersFor(st.Ref.Repo)
 	row.Jira, _ = config.Issue(st.Title, trackers)
-	row.PR, row.Stagings, row.DeployFirst = screenPR(st), recordCells(st), w.deploy
+	row.PR, row.Stagings, row.DeployFirst = screenPR(st, c), recordCells(st), w.deploy
 	row.Began, row.BeganWhat = w.began, w.beganWhat // the onset of the wait (spec 5.4)
 	switch {
 	case off != "" || w.group == tui.GroupYours: // magnum leaves it alone: it asks nothing
@@ -138,9 +138,10 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	}
 	row.Help = cmp.Or(w.help, blockerWords(w.on, cmp.Or(w.on.Long, w.on.What)))
 	whyOf(&row, w.class, w.cause, s.now)
+	mutedWhy(&row, w)
 	card := tui.TaskCard{Key: key, Title: st.Title, Repo: st.Ref.Repo, PR: fmt.Sprintf("#%d", n), PRURL: cmp.Or(st.URL, githubPR(st.Ref)),
 		WaitingFor: cmp.Or(w.card, blockerWords(w.on, w.on.What)), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
-		PRInfo: cardPR(st, s.clock()), Stagings: row.Stagings, StagingUnread: w.unread}
+		PRInfo: cardPR(st, c), Stagings: row.Stagings, StagingUnread: w.unread}
 	card.Issue, card.IssueURL = config.Issue(st.Title, trackers)
 	cards := tui.FactoryCards{Task: card}
 	if w.calls != nil && row.Group == tui.GroupNeedsYou {
@@ -151,38 +152,44 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	return row, cards
 }
 
-// screenPR is open PR st as a row's f, F, K and o act on it, your PR's or
-// a task's: its reference, whether a fix loop runs on it (magnum's, or the
-// factory's of a PR it fixes), whether that loop waits on magnum's
+// screenPR is open PR st as a row's f, F, K and o act on it at c, your
+// PR's or a task's: its reference, whether a fix loop runs on it (magnum's,
+// or the factory's of a PR it fixes), whether that loop waits on magnum's
 // re-review of its push and magnum's round of it runs (rereviewRuns), fix
 // off (the factory's opt-out for such a PR), the attention the factory's
 // loop kept for you that magnum's row does not hold (d lifts it), why
 // magnum's look leaves it alone (offOf), and whether magnum's open of it
 // restores it in a slot (never for a PR the factory fixes: openFacts).
-func screenPR(st PRState) *tui.FactoryPR {
+func screenPR(st PRState, c prClock) *tui.FactoryPR {
 	if !st.Found || st.GHState != store.GHOpen {
 		return nil
 	}
 	fresh := st.HasOpen && !st.Stale
 	rereview := st.Fixing && st.Fix.Phase == engine.FixPhaseReviewing
-	return &tui.FactoryPR{Ref: fmt.Sprintf("%s#%d", st.Ref.Repo, st.Ref.Number), FixOff: st.FixOff, KeptAttention: st.KeptAttention, Off: offOf(st),
+	return &tui.FactoryPR{Ref: fmt.Sprintf("%s#%d", st.Ref.Repo, st.Ref.Number), FixOff: st.FixOff, KeptAttention: st.KeptAttention, Off: offOf(st, c),
 		Fixing: st.Fixing || fresh && st.Open.Verdict == engine.OpenFixing, Rereview: rereview, ReviewRuns: rereview && rereviewRuns(st),
 		Restores: st.OpenRestores, Hold: st.OpenHold}
 }
 
-// offOf is why magnum's look leaves PR st alone, as its row says it: its
-// fresh verdict's off, or without one a PR magnum does not review (a mute,
-// whatever the row's state, as the look puts it first; a baseline, a watch
-// rule or a Codex flag: staleOff); "" while a loop works on it, it needs
-// your attention or magnum stopped arguing there, for fix off (magnum still
-// reviews the PR, and its row says what it waits on), and when the look
-// covers it. A mute keeps a reviewed PR's state, and autofix starts no loop
-// on it, so its findings never read as the fixer's (the review of
-// fd93cae8, P3-5).
-func offOf(st PRState) string {
+// offOf is why magnum's look leaves PR st alone at c, as its row says it:
+// its fresh verdict's off, or without one a PR magnum does not review (a
+// mute, whatever the row's state, as the look puts it first; a baseline, a
+// watch rule or a Codex flag: staleOff); "" while a loop works on it, it
+// needs your attention or magnum stopped arguing there, for fix off (magnum
+// still reviews the PR, and its row says what it waits on), and when the
+// look covers it. A mute keeps a reviewed PR's state, and autofix starts no
+// loop on it, so its findings never read as the fixer's (the review of
+// fd93cae8, P3-5). A mute that is the only reason leaves the PR alone only
+// while it holds (mutedOff: no round you forced, no fix you asked for
+// held) and your merge does not wait on the PR (mutedMerge): a mute hides
+// magnum's own work, never what you asked of it or your merge (the review
+// of 378e6cf0, P2-1 and P3-6).
+func offOf(st PRState, c prClock) string {
 	fresh := st.HasOpen && !st.Stale
 	switch {
 	case st.Fixing, st.State == store.PRNeedsAttention, st.Stalemate:
+		return ""
+	case mutedOnly(st) && (!mutedOff(st) || mutedMerge(st, c)):
 		return ""
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off != engine.OpenOffFixOff:
 		return offWait(st.Open.Off, st.Ref.Number, st.SkipReason)
@@ -190,6 +197,44 @@ func offOf(st PRState) string {
 		return offWait(staleOff(st), st.Ref.Number, st.SkipReason)
 	}
 	return ""
+}
+
+// mutedOnly reports whether your mute is why magnum's look leaves PR st
+// alone: its fresh verdict's off says the mute, or without one the PR is
+// muted and neither a baseline nor ineligible (which its row's state
+// leaves alone whatever the mute).
+func mutedOnly(st PRState) bool {
+	if st.HasOpen && !st.Stale {
+		return st.Open.Verdict == engine.OpenOff && st.Open.Off == engine.OpenOffMuted
+	}
+	return st.Muted && st.State != store.PRIneligible && st.State != store.PRBaseline
+}
+
+// mutedOff reports whether your mute holds PR st (mutedOnly: the row's
+// mute, or a fresh verdict's, which a change of the mute makes stale), as
+// magnum's wait reads a mute (Muted && !Forced): no round you forced is
+// queued or runs on it (`magnum review`, which a mute does not stop), and
+// no fix you asked for is held for it (`magnum fix` held for the GitHub
+// budget starts when the budget recovers, whatever the mute).
+func mutedOff(st PRState) bool { return mutedOnly(st) && !st.Forced && st.FixHeld == "" }
+
+// mutedMerge reports whether muted PR st waits on your merge at c, as
+// magnum's row says it (rowWait: GitHub's review gate and the merge judge
+// leave the merge to you).
+func mutedMerge(st PRState, c prClock) bool { return rowWait(st, st.Ref.Number, c).merge }
+
+// mutedNote is the why's clause of muted PR #n whose merge is yours: the
+// mute holds the rest.
+func mutedNote(n int) string {
+	return offWait(engine.OpenOffMuted, n, "") + ": magnum starts no review or fix on it"
+}
+
+// mutedWhy adds to row's why the mute of a PR whose merge is yours
+// (prWait.muted).
+func mutedWhy(row *tui.FactoryRow, w prWait) {
+	if w.muted != "" && len(row.Why) > 0 {
+		row.Why[0] += " · " + w.muted
+	}
 }
 
 // offClassOf is the class of PR st that magnum's look leaves alone (offOf

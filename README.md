@@ -7474,7 +7474,11 @@ magnum reads again in a few minutes, a draft, else the block GitHub names. A tas
 leave one of its panes waits on the factory (`now: the factory works on the task`): you need not act, and it goes on
 once you leave. A row left alone says `left alone: ` and why (`left alone: #4601 is muted`, also while magnum's look
 is not fresh; a PR magnum does not review says the Codex flag or the watch rule magnum recorded, `left alone: magnum
-does not review #4625: bot author`), and no line of it says `you:` or `waits on you`. Every line of a class's why
+does not review #4625: bot author`), and no line of it says `you:` or `waits on you`. A mute hides only magnum's own
+work. A muted PR with a review you forced (`magnum review`, queued or running) or a `magnum fix` held for the GitHub
+budget says that work (`magnum reviews a1b2c3d now`), and a muted PR whose merge is yours stays in NEEDS YOU with the
+words, the move and the WAITED of the same PR unmuted, its why's first line ending `· #4642 is muted: magnum starts
+no review or fix on it`. A muted PR with findings stays LEFT ALONE, and `f` still fixes them. Every line of a class's why
 after the first fits the panel at 140 columns. The panel takes the help line's place while the list keeps 6 lines
 beside it and a question's lines, which is 15 lines or more without a question. A shorter screen, and a filter being
 typed, keep the help line. The page keys step by the list the screen draws, beside the panel and a question's lines.

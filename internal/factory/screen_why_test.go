@@ -138,7 +138,8 @@ func checkWhy(t *testing.T, row tui.FactoryRow) {
 		if info.Actor != waits.ActorYou {
 			t.Errorf("%s needs you, but its class %s waits on %s", row.Key, row.Class, info.Actor)
 		}
-		if !saysHelp(row.Why[0], row.Help) {
+		// a muted PR whose merge is yours says the mute after the help's words
+		if first, _ := strings.CutSuffix(row.Why[0], " · "+row.GitHub+" is muted: magnum starts no review or fix on it"); !saysHelp(first, row.Help) {
 			t.Errorf("%s: the why's first line %q does not say the help line's words %q", row.Key, row.Why[0], row.Help)
 		}
 	case tui.GroupYours:
@@ -325,6 +326,128 @@ func TestAMutedPRWithoutAFreshLookSaysItIsMuted(t *testing.T) {
 			t.Errorf("%s: class %s, help %q, why %q; want it muted: %q", key, row.Class, row.Help, row.Why, says)
 		}
 	}
+}
+
+// A mute stops magnum's automatic rounds, not the work you ask for: a
+// review you forced (`magnum review`, queued or running) and a fix you
+// asked for that waits for the GitHub budget go on, and the row says them,
+// never "left alone ... once you unmute it" (the review of 378e6cf0, P2-1:
+// every muted PR without a fresh look read muted, whatever ran on it).
+func TestAMutedPRWithWorkYouAskedForSaysTheWork(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.own(40, 4640, func(v *PRState) { // queued, without a look (autofix never)
+		v.State, v.Muted, v.Forced, v.OpenWatch, v.Autofix = store.PRQueued, true, true, false, config.AutofixNever
+	})
+	r.own(41, 4641, func(v *PRState) { // the forced round runs
+		v.State, v.Muted, v.Forced, v.OpenWatch, v.Autofix = store.PRReviewing, true, true, false, config.AutofixNever
+	})
+	r.own(44, 4644, func(v *PRState) { // your `magnum fix`, held for the GitHub budget
+		reviewedAt(v, [4]int{0, 1, 3, 0}, store.VerdictBlocking)
+		v.FixHeld, v.Muted = "when the GitHub budget recovers", true
+	})
+	r.own(45, 4645, func(v *PRState) { // queued, while the look's fresh verdict says the mute
+		v.State, v.Muted, v.Forced, v.Autofix = store.PRQueued, true, true, config.AutofixOpen
+		v.HasOpen, v.Open = true, verdict(engine.OpenOff, engine.OpenOffMuted)
+		v.Open.Off = engine.OpenOffMuted
+	})
+	d := r.data(time.Time{})
+	for key, want := range map[string]struct {
+		class waits.Class
+		what  string
+	}{
+		"#4640": {waits.ClassReviewNext, "review of #4640"},
+		"#4641": {waits.ClassReviewing, "magnum reviews a1b2c3d now"},
+		"#4644": {waits.ClassFixerTakes, "4 findings open at a1b2c3d (P1 P2×3) · magnum's fixer takes them when the GitHub budget recovers"},
+		"#4645": {waits.ClassReviewNext, "review of #4645"},
+	} {
+		row := rowOf(t, d, key)
+		checkWhy(t, row)
+		if row.Class != string(want.class) || row.Group != tui.GroupWaits || row.WaitsOn[0].What != want.what || row.PR == nil || rowOff(row) != "" {
+			t.Errorf("%s: group %v, class %s, waits on %q, off %q; want it in WAITS ON OTHERS as %s: %q", key, row.Group, row.Class,
+				row.WaitsOn[0].What, rowOff(row), want.class, want.what)
+		}
+	}
+}
+
+// Your mute hides only magnum's own work (his answer to the review of
+// 378e6cf0, P3-6): a muted PR whose merge is yours stays in NEEDS YOU with
+// the words, the move and the wait of the same PR unmuted, and its why says
+// the mute, with or without a fresh look and on a task's PR too. A muted
+// PR with findings stays LEFT ALONE, and f still fixes them there.
+func TestAMutedPRWhoseMergeIsYoursStaysOnYou(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	mergeYours := func(v *PRState) {
+		reviewedAt(v, [4]int{}, store.VerdictClean)
+		v.Review, v.ReviewEvent = nil, "APPROVED"
+		v.Gate = &store.ReviewGate{Decision: "APPROVED", Opinions: []store.LatestReview{{Login: "rev-ann", State: "APPROVED", CommitSHA: prHead}}}
+	}
+	r.own(50, 4650, mergeYours) // the twin, unmuted
+	r.own(51, 4651, func(v *PRState) {
+		mergeYours(v)
+		v.Muted = true
+	})
+	r.own(52, 4652, func(v *PRState) { // the look's fresh verdict says the mute
+		mergeYours(v)
+		v.Muted, v.OpenWatch, v.Autofix = true, true, config.AutofixOpen
+		v.HasOpen, v.Open = true, verdict(engine.OpenOff, engine.OpenOffMuted)
+		v.Open.Off = engine.OpenOffMuted
+	})
+	r.own(53, 4653, func(v *PRState) {
+		reviewedAt(v, [4]int{0, 1, 3, 0}, store.VerdictBlocking)
+		v.Muted = true
+	})
+	r.publishedTask("PR-12360", 4654)
+	r.pr(4654, func(v *PRState) {
+		mergeYours(v)
+		v.Muted = true
+	})
+	d := r.data(time.Time{})
+	twin := rowOf(t, d, "#4650")
+	if twin.Group != tui.GroupNeedsYou || twin.Class != string(waits.ClassMergeYours) {
+		t.Fatalf("the unmuted twin: group %v, class %s; want your merge", twin.Group, twin.Class)
+	}
+	as := func(s, n string) string { return strings.ReplaceAll(s, "#4650", n) }
+	for _, key := range []string{"#4651", "#4652"} {
+		row := rowOf(t, d, key)
+		checkWhy(t, row)
+		w, tw := row.WaitsOn[0], twin.WaitsOn[0]
+		if row.Group != tui.GroupNeedsYou || row.Class != twin.Class || w.Who != tw.Who || w.What != as(tw.What, key) ||
+			w.Long != as(tw.Long, key) || w.Short != tw.Short || row.Move != as(twin.Move, key) || !row.Waited().Equal(twin.Waited()) ||
+			row.Help != as(twin.Help, key) || row.PR == nil || rowOff(row) != "" {
+			t.Errorf("%s: group %v, class %s, waits on %+v, move %q, waited %v, help %q, off %q; want the twin's: %+v, %q, %v, %q",
+				key, row.Group, row.Class, w, row.Move, row.Waited(), row.Help, rowOff(row), tw, twin.Move, twin.Waited(), twin.Help)
+		}
+		want := as(twin.Why[0], key) + " · " + key + " is muted: magnum starts no review or fix on it"
+		if len(row.Why) != 3 || row.Why[0] != want || row.Why[1] != twin.Why[1] || row.Why[2] != as(twin.Why[2], key) {
+			t.Errorf("%s: why %q; want the twin's with the mute: %q", key, row.Why, want)
+		}
+		if n := 1 + len([]rune(row.Why[0])); n > 140 {
+			t.Errorf("%s: the why's first line takes %d columns, more than the panel's 140: %q", key, n, row.Why[0])
+		}
+	}
+	task := rowOf(t, d, "PR-12360")
+	if task.Group != tui.GroupNeedsYou || task.Class != string(waits.ClassMergeYours) || len(task.Why) == 0 ||
+		!strings.HasSuffix(task.Why[0], " · #4654 is muted: magnum starts no review or fix on it") {
+		t.Errorf("a task's muted PR whose merge is yours: group %v, class %s, why %q; want your merge, the mute said", task.Group, task.Class,
+			task.Why)
+	}
+	row := rowOf(t, d, "#4653")
+	checkWhy(t, row)
+	if row.Group != tui.GroupYours || row.Class != string(waits.ClassMuted) || row.PR == nil || rowOff(row) == "" {
+		t.Errorf("#4653, muted with findings: group %v, class %s, PR %+v; want LEFT ALONE, muted, with its PR for f", row.Group, row.Class,
+			row.PR)
+	}
+}
+
+// rowOff is why magnum's look leaves row's PR alone ("" for none, and for a
+// row without a PR).
+func rowOff(row tui.FactoryRow) string {
+	if row.PR == nil {
+		return ""
+	}
+	return row.PR.Off
 }
 
 // A task whose next step waits for you to leave one of its panes (a

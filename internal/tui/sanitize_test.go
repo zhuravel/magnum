@@ -30,7 +30,9 @@ var unsanitizedEnums = []string{}
 // field fails TestEveryStringOfTheTaskCardAndTheFactoryRowIsCleaned until
 // its cleaner names it or it is listed here with the reason.
 var unsanitizedUnexported = map[string]string{
-	"TaskCard.rule":            "the footer's note (factoryModel.rule), styled with the screen's own ANSI; its flash is cleaned where it is set (setFlash, failure)",
+	"TaskCard.rule": "the footer's note (factoryModel.rule, factoryBar.note), styled with the screen's own ANSI: the flash, cleaned where it is set " +
+		"(factoryBar.show); the label of the action in flight (busy: a y/N's label, which run takes as it is, and start's, which it cleans) and " +
+		"the held plans' marker (heldMarker), both built from the screen's own words and the rows' keys, which the row's cleaner cleans",
 	"TaskCard.askKeys":         "the keys a y/N names after it: planConfirmKeys or empty, a constant of the screen's (factoryBar.questionKeys)",
 	"TaskCard.mark.long":       "the row's mark in its long form, drawn through markText, which cleans it (waitingRows)",
 	"TaskCard.mark.short":      "the row's mark in its short form, drawn through markText, which cleans it",

@@ -386,10 +386,34 @@ func TestPRStatesReadsWhyMagnumDoesNotReviewAPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ref := range refs {
-		if v := views[ref]; v.State != store.PRIneligible || v.SkipReason != skips[ref.Number] || v.Muted != (ref.Number == 13) {
-			t.Errorf("#%d: %s, skipped as %q, muted %v; want ineligible, %q, muted only #13", ref.Number, v.State, v.SkipReason, v.Muted,
-				skips[ref.Number])
+		if v := views[ref]; v.State != store.PRIneligible || v.SkipReason != skips[ref.Number] || v.Muted != (ref.Number == 13) || v.Forced {
+			t.Errorf("#%d: %s, skipped as %q, muted %v, forced %v; want ineligible, %q, muted only #13, none forced", ref.Number, v.State,
+				v.SkipReason, v.Muted, v.Forced, skips[ref.Number])
 		}
+	}
+}
+
+// A round you asked for on a muted PR (`magnum review`) is read with the
+// mute, as magnum's wait reads it (Muted && !Forced): the screen says the
+// round, not the mute (the review of 378e6cf0, P2-1).
+func TestPRStatesReadsARoundYouForcedOnAMutedPR(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	head := strings.Repeat("ab", 20)
+	pr := magnumPR(t, st, 14, head, nil)
+	if err := st.TransitionPR(ctx, pr.ID, nil, store.PRQueued, func(u *store.PRUpdate) {
+		u.Set("muted", true)
+		u.Set("forced", true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ref := PRRef{"example/shop", 14}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, []PRRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[ref]; v.State != store.PRQueued || !v.Muted || !v.Forced {
+		t.Errorf("#14: %s, muted %v, forced %v; want queued, muted and forced", v.State, v.Muted, v.Forced)
 	}
 }
 

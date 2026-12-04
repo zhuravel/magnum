@@ -99,6 +99,10 @@ type prWait struct {
 	// first only because magnum cannot read the stagings yet (deployFirst,
 	// staging.UnreadBeforeMerge), for the card's STAGINGS; "" for none.
 	unread string
+	// muted is the why's clause of a muted PR whose merge is yours
+	// (mutedNote, which mutedWhy adds to its first line): the mute holds
+	// magnum's work, not your merge; "" for any other wait.
+	muted string
 }
 
 // prCells are an open PR's cells on its row: its CI, magnum's findings and
@@ -214,7 +218,7 @@ func (s *screen) readPRs(m Magnum, lastSeen time.Time) error {
 		s.noteBuild(st)
 		w := s.prWaitOf(v, st, ok && err == nil, err)
 		if ok && err == nil {
-			w.cells, w.pr, w.info = cellsOf(st), screenPR(st), cardPR(st, s.clock())
+			w.cells, w.pr, w.info = cellsOf(st), screenPR(st, s.clock()), cardPR(st, s.clock())
 		}
 		w.stagings = taskCells(s.cfg, prRef(v), st, ok && err == nil)
 		v.pr = &w
@@ -369,7 +373,9 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // attention or stalemate with a fix in line (the fixer's, heldFixWait),
 // its attention or stalemate before a fresh verdict that leaves it alone, fix
 // off (magnum still reviews the PR: what magnum's row says, rowWait, with
-// fix off named), its fresh verdict (verdictWait), its attention or
+// fix off named), a fresh verdict of your mute that offOf does not leave
+// alone (a round you forced, a fix you asked for, your merge: rowWait too),
+// its fresh verdict (verdictWait), its attention or
 // stalemate (attentionWait), a verdict the look owes (a stale one, or one
 // still to come: magnum looking at the PR, while that is true, lookOwed;
 // past it what magnum's row says, with the look named), else what magnum's
@@ -377,9 +383,13 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // (PRState.FixUnread) says so after it, on the long form and the help line,
 // and the defaults its fixers took (PRState.Defaults) end the long form, as
 // information, with their links (fixwork.DefaultsWords), and its Codex
-// flag (PRState.CodexFlag) ends both, as the board names it.
+// flag (PRState.CodexFlag) ends both, as the board names it. A muted PR
+// whose merge is yours says the mute in its why (prWait.muted).
 func magnumWait(st PRState, n int, c prClock) prWait {
 	w := magnumWaitOf(st, n, c)
+	if w.merge && mutedOff(st) {
+		w.muted = mutedNote(n)
+	}
 	if st.FixUnread != "" {
 		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + st.FixUnread
 		if w.help != "" {
@@ -404,7 +414,7 @@ func magnumWait(st PRState, n int, c prClock) prWait {
 func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	looking := fmt.Sprintf("looking at #%d", n)
 	fresh := st.HasOpen && !st.Stale
-	switch off := offOf(st); {
+	switch off := offOf(st, c); {
 	case off != "":
 		w := aloneWait(offClassOf(st), off)
 		if fresh {
@@ -433,6 +443,8 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off == engine.OpenOffFixOff:
 		st.FixOff = true // an opt-out the look could not read counts as one, as the look has it
 		return rowWait(st, n, c)
+	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off == engine.OpenOffMuted:
+		return rowWait(st, n, c) // a round you forced, a fix you asked for, or your merge (offOf): magnum's row says it
 	case st.HasOpen && !st.Stale:
 		w := verdictWait(st, n, c)
 		// an idle verdict's words stay while you ask a reviewer: the PR waits
