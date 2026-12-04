@@ -107,7 +107,8 @@ func TestRexFailuresComeInTheirClass(t *testing.T) {
 			want = append(want, terminal.ErrUncertain)
 			slices.SortFunc(want, func(a, b error) int { return slices.Index(allClasses, a) - slices.Index(allClasses, b) })
 		}
-		for m, err := range map[string]error{"Run": b.Run(ctx, block, "echo hello"), "Keys": b.Keys(ctx, block, terminal.KeyEnter)} {
+		for m, err := range map[string]error{"Run": b.Run(ctx, block, "echo hello"), "Keys": b.Keys(ctx, block, terminal.KeyEnter),
+			"Send": b.Send(ctx, block, "hello\nfrom alice")} {
 			if got := classesOf(err); !slices.Equal(got, want) {
 				t.Errorf("%s: %s = %v, classes %v; want %v", row.name, m, err, got, want)
 			}
@@ -157,15 +158,19 @@ func TestAnErrorNeverCarriesTheLineOrTheEnvironment(t *testing.T) {
 		return err
 	}
 	split := func(b *rexterm.Backend) error { _, err := b.Split(ctx, block, terminal.PaneSpec{Env: env}); return err }
+	// The text a Send pastes goes in the batch as JSON writes it: a quote of
+	// the batch holds its lines escaped.
+	const text = "gh pr view 5 --repo example/repo\n\tthen \"post\" the review"
 	for m, err := range map[string]error{
 		"Open, rex failed": open(cli), "Open, new_window refused": open(answer(false)), "Open, session.create refused": open(answer(true)),
 		"Split, rex failed": split(cli), "Split, new_split refused": split(answer(false)),
-		"Run, rex failed": cli.Run(ctx, block, "gh pr view 5 --repo example/repo"),
+		"Run, rex failed":  cli.Run(ctx, block, "gh pr view 5 --repo example/repo"),
+		"Send, rex failed": cli.Send(ctx, block, text), "Send, its call refused": answer(false).Send(ctx, block, text),
 	} {
 		if err == nil || !strings.Contains(err.Error(), "refused") {
 			t.Fatalf("%s = %v, want Rex's refusal", m, err)
 		}
-		for _, secret := range []string{"mg-talkable-5-judge", "alice-review-bot", "gh pr view"} {
+		for _, secret := range []string{"mg-talkable-5-judge", "alice-review-bot", "gh pr view", "post"} {
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("%s: the error carries %q: %v", m, secret, err)
 			}
@@ -211,13 +216,42 @@ func TestTheShellIsTheBlocksChildOrTheProcessUnderLogin(t *testing.T) {
 		if fmt.Sprint(p) != fmt.Sprint(row.want) || terminal.IdleShell(p) != row.idle {
 			t.Errorf("%s: Process = %+v (idle %v), want %+v (idle %v)", row.name, p, terminal.IdleShell(p), row.want, row.idle)
 		}
+		// Get reads the same answer as the pane's foreground: the shell alone
+		// exactly when Process says an idle shell.
+		get := canned(func([]string, []byte) (string, string, int, error) {
+			return `{"results":[{"result":{"blocks":[{"block_id":"` + block + `","label":"shell","window_id":"window:w"}]}},{"result":{"records":{}}},` +
+				`{"result":` + row.answer + `},{"result":{"title":""}}],"session_id":"session:x"}`, "", 0, nil
+		})
+		pane, err := get.Get(t.Context(), block)
+		if err != nil {
+			t.Fatalf("%s: %v", row.name, err)
+		}
+		want := terminal.Foreground{Known: true, Shell: row.idle}
+		if len(row.want.Foreground) > 0 {
+			want.Name = row.want.Foreground[0].Name
+		}
+		if pane.Foreground != want {
+			t.Errorf("%s: Get's foreground = %+v, want %+v", row.name, pane.Foreground, want)
+		}
 	}
 }
 
-// The visible read is the screen's rows alone, from Rex's two captures: the
-// vt capture has every row of the screen, blank ones too, so the screen
-// starts the screen's height from its end; the text capture leaves the
-// blank rows out. Styled rows, a screen that is not full, a full one and
+// tailAnswer is the tail script's answer of a whole output, content (as
+// format returns it: with no newline of the CLI's), with the screen's rows
+// before and after the read.
+func tailAnswer(t *testing.T, content string, rows, rowsAfter int) string {
+	t.Helper()
+	out, err := json.Marshal(map[string]any{"size": map[string]any{"rows": rows, "columns": 80}, "size_after": map[string]any{"rows": rowsAfter, "columns": 80},
+		"offset": 0, "content": content, "eof": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// The visible read is the screen's rows alone, from the vt format, which has
+// every row of the screen, blank ones too, so the screen starts the screen's
+// height from its end. Styled rows, a screen that is not full, a full one and
 // the alternate screen (no scrollback) all give the screen.
 func TestTheVisibleReadIsTheScreenAlone(t *testing.T) {
 	styled := "\x1b[0m\x1b[38;5;1mred\x1b[0m    x\x1b[8CT"
@@ -243,14 +277,17 @@ func TestTheVisibleReadIsTheScreenAlone(t *testing.T) {
 		// rows than the size said, and the bottom ones.
 		{"a screen that grew", 3, history + "g1\r\ng2\r\ng3\r\ng4\r\ng5\n", "g3\ng4\ng5", "g3\ng4\ng5"},
 	} {
+		// The rows are written as the CLI prints the vt capture, which adds a
+		// newline unless the output ends with one; format gives it without.
+		content := row.vt
+		if !strings.HasSuffix(content, "\r\n") {
+			content = strings.TrimSuffix(content, "\n")
+		}
 		b := canned(func(args []string, _ []byte) (string, string, int, error) {
-			switch {
-			case args[2] == "do":
-				return fmt.Sprintf(`{"results":[{"result":{"cell_height_px":16,"cell_width_px":8,"columns":80,"desired":{},"rows":%d}}],"session_id":"session:x"}`, row.rows), "", 0, nil
-			case slices.Contains(args, "vt"):
-				return row.vt, "", 0, nil
+			if slices.Contains(args, rexterm.TailScript) {
+				return tailAnswer(t, content, row.rows, row.rows), "", 0, nil
 			}
-			t.Errorf("%s: a visible read ran %q, a capture of another moment", row.name, args)
+			t.Errorf("%s: a visible read ran %q, a read of another moment", row.name, args)
 			return history, "", 0, nil
 		})
 		for ansi, want := range map[bool]string{false: row.want, true: row.vtW} {
@@ -265,6 +302,148 @@ func TestTheVisibleReadIsTheScreenAlone(t *testing.T) {
 				t.Errorf("%s (ANSI %v): %d rows of a %d-row screen", row.name, ansi, n, row.rows)
 			}
 		}
+	}
+}
+
+// A screen whose size changed while it was read (a split halves its rows, a
+// person resizes the app) is read again, so the rows cut are the screen's of
+// the read's own moment; one whose size never settles is cut at the smaller
+// height, so no row above the screen shows.
+func TestAVisibleReadWhoseSizeChangedIsReadAgain(t *testing.T) {
+	const screen = "h1\r\nh2\r\ns1\r\ns2\r\ns3\r\ns4\r\ns5"
+	for _, row := range []struct {
+		name  string
+		sizes [][2]int // each read's rows before and after
+		runs  int
+		want  string
+	}{
+		{"steady", [][2]int{{5, 5}}, 1, "s1\ns2\ns3\ns4\ns5"},
+		{"resized once", [][2]int{{5, 3}, {3, 3}}, 2, "s3\ns4\ns5"},
+		{"never settles", [][2]int{{5, 3}, {3, 5}, {5, 3}}, 3, "s3\ns4\ns5"},
+	} {
+		runs := 0
+		b := canned(func(args []string, _ []byte) (string, string, int, error) {
+			s := row.sizes[min(runs, len(row.sizes)-1)]
+			runs++
+			return tailAnswer(t, screen, s[0], s[1]), "", 0, nil
+		})
+		s, err := b.Read(t.Context(), block, terminal.ReadSpec{Source: terminal.Visible})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Text != row.want || runs != row.runs {
+			t.Errorf("%s: visible = %q after %d reads, want %q after %d", row.name, s.Text, runs, row.want, row.runs)
+		}
+	}
+}
+
+// Rex keeps a few of format's results per block (probed: 4), so many reads of
+// one pane at once can drop a result between a read's format and its
+// blob_read: the read is made again, and a result that keeps going is a busy
+// server (ErrUnavailable), never a pane that is gone.
+func TestAResultRexDroppedIsReadAgain(t *testing.T) {
+	const dropped = `{"error":"stream response \"control-9\" failed: not found: result 7 (status=404 code=not_found)","method":"com.superlogical.terminal.blob_read"}`
+	for _, drops := range []int{1, 3} {
+		runs := 0
+		b := canned(func([]string, []byte) (string, string, int, error) {
+			runs++
+			if runs <= drops {
+				return dropped, "", 0, nil
+			}
+			return tailAnswer(t, "a\nb\nc", 24, 24), "", 0, nil
+		})
+		s, err := b.Read(t.Context(), block, terminal.ReadSpec{Lines: 2})
+		switch {
+		case drops < 3 && (err != nil || s.Text != "b\nc" || runs != drops+1):
+			t.Errorf("a result dropped %d times: Read = %q, %v after %d reads; want b and c after %d", drops, s.Text, err, runs, drops+1)
+		case drops == 3 && (!errors.Is(err, terminal.ErrUnavailable) || errors.Is(err, terminal.ErrGone) || runs != 3):
+			t.Errorf("a result dropped every time: Read = %v (classes %v) after %d reads; want ErrUnavailable after 3", err, classesOf(err), runs)
+		}
+	}
+}
+
+// A tail too long for one of Rex's replies (960 KiB as JSON writes it) is not
+// read in parts: the read takes the whole history from `rex capture` and cuts
+// its last lines.
+func TestARecentReadTooLongForOneReplyReadsTheWholeHistory(t *testing.T) {
+	var ran []string
+	b := canned(func(args []string, _ []byte) (string, string, int, error) {
+		if slices.Contains(args, rexterm.TailScript) {
+			ran = append(ran, "tail")
+			return `{"offset":1000,"content":"cut short","eof":false}`, "", 0, nil
+		}
+		ran = append(ran, strings.Join(args[2:], " "))
+		return "a\nb\nc\nd\n", "", 0, nil
+	})
+	s, err := b.Read(t.Context(), block, terminal.ReadSpec{Lines: 2})
+	if err != nil || s.Text != "c\nd" {
+		t.Fatalf("Read = %q, %v; want the capture's last 2 lines", s.Text, err)
+	}
+	if want := []string{"tail", "capture -s magnum-reviews -b " + block + " --unwrap"}; !slices.Equal(ran, want) {
+		t.Fatalf("ran %q, want %q", ran, want)
+	}
+}
+
+// Send is one batch: the status, the process, the paste, a wait, the status
+// again, Enter. What it says of the input follows the call that ended it:
+// before the paste nothing was typed; a paste Rex refused (a 4xx answer: it
+// checks a request before it acts) typed nothing; a paste whose answer was
+// lost, or that failed in the server, may have arrived; past the paste, the
+// paste arrived and the Enter may or may not have. A blocked program refuses
+// it with nothing typed, or, blocked once the paste arrived, with the Enter
+// held back; a block whose shell ended is gone, with nothing typed.
+func TestSendSaysWhatMayHaveArrivedByTheCallThatEndedIt(t *testing.T) {
+	const (
+		idle    = `{"result":{"records":{}}}`
+		blocked = `{"result":{"records":[{"state":"blocked","updated_at":"2026-12-04T10:00:00Z"}]},"blocked":true}`
+		ended   = `{"result":{"home":"/home/alice","last_exit":{"exit_code":0}},"ended":true}`
+		ready   = idle + `,{"result":{"child":{"pid":3001,"name":"bash"},"foreground":{"pid":3001,"name":"bash"}}}`
+		pasted  = `{"result":{}}`
+		slept   = `{"slept":0.2}`
+		lost    = `{"error":"reading API control: reading control message: failed to get reader: failed to read frame header: EOF"}`
+		gone    = `{"error":"stream response \"control-3\" failed: block not found (status=404 code=not_found)"}`
+		bad     = `{"error":"stream response \"control-3\" failed: input: validating: text (status=400 code=bad_request)"}`
+		broke   = `{"error":"stream response \"control-3\" failed: write failed (status=500 code=internal)"}`
+		late    = `{"error":"stream response \"control-3\" failed: request timed out (status=504 code=timeout)"}`
+	)
+	// certain is an error in classes cls and no other (nil classes: no error).
+	certain := func(cls ...error) []error { return append([]error{}, cls...) }
+	uncertain := func(cls ...error) []error { return append(cls, terminal.ErrUncertain) }
+	for _, row := range []struct {
+		name    string
+		answer  string
+		classes []error
+	}{
+		{"the program blocked", blocked, certain(terminal.ErrBlocked)},
+		{"the pane gone", gone, certain(terminal.ErrGone)},
+		{"the connection lost before the paste", lost, certain(terminal.ErrUnavailable)},
+		{"the shell ended", idle + "," + ended, certain(terminal.ErrGone)},
+		{"the process's answer lost", idle + "," + lost, certain(terminal.ErrUnavailable)},
+		{"the paste refused", ready + "," + bad, certain()},
+		{"the paste of a pane gone", ready + "," + gone, certain(terminal.ErrGone)},
+		{"the paste failed in the server", ready + "," + broke, uncertain()},
+		{"the paste's answer lost", ready + "," + lost, uncertain(terminal.ErrUnavailable)},
+		{"the paste timed out", ready + "," + late, uncertain(terminal.ErrTimeout)},
+		{"the program blocked on the paste", ready + "," + pasted + "," + slept + "," + blocked, uncertain(terminal.ErrBlocked)},
+		{"the second status lost", ready + "," + pasted + "," + slept + "," + lost, uncertain(terminal.ErrUnavailable)},
+		{"the pane gone after the paste", ready + "," + pasted + "," + slept + "," + gone, uncertain(terminal.ErrGone)},
+		{"Enter refused", ready + "," + pasted + "," + slept + "," + idle + "," + bad, uncertain()},
+		{"Enter lost", ready + "," + pasted + "," + slept + "," + idle + "," + lost, uncertain(terminal.ErrUnavailable)},
+		{"done", ready + "," + pasted + "," + slept + "," + idle + `,{"result":{"bytes_written":1}}`, nil},
+		{"an answer of fewer calls with no error", ready + "," + pasted, uncertain()},
+	} {
+		b := canned(func([]string, []byte) (string, string, int, error) {
+			return `{"results":[` + row.answer + `],"session_id":"session:x"}`, "", 0, nil
+		})
+		err := b.Send(t.Context(), block, "Review PR #12.\nThen post.")
+		want := slices.SortedFunc(slices.Values(row.classes), func(a, b error) int { return slices.Index(allClasses, a) - slices.Index(allClasses, b) })
+		if got := classesOf(err); !slices.Equal(got, want) || (row.classes == nil) != (err == nil) {
+			t.Errorf("%s: Send = %v, classes %v; want %v", row.name, err, got, want)
+		}
+	}
+	unreadable := canned(func([]string, []byte) (string, string, int, error) { return "not json", "", 0, nil })
+	if err := unreadable.Send(t.Context(), block, "hello"); !errors.Is(err, terminal.ErrUncertain) {
+		t.Errorf("Send whose answer rex wrote but no one can read = %v, want ErrUncertain: the script ran", err)
 	}
 }
 
@@ -295,7 +474,7 @@ func TestAVTRowReadsAsTheTextCaptureHasIt(t *testing.T) {
 // prints the REX_ variables of its environment and its arguments, echoes its
 // stdin, exits 3 for a "fail" command, sleeps a minute for a "sleep" one, and
 // for a "made" one prints "made" and exits 0 while a child of its holds its
-// output open for a second.
+// output open for 2.5 seconds.
 func fakeBin(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "rex")
@@ -304,7 +483,7 @@ echo "$*" >> "$(dirname "$0")/runs"
 case "$3" in
 fail) echo 'Error: block target "x" not found' >&2; exit 3 ;;
 sleep) exec sleep 60 ;;
-made) echo made; (sleep 1 &); exit 0 ;;
+made) echo made; (sleep 2.5 &); exit 0 ;;
 esac
 env | grep '^REX_' | sort
 printf 'args:'; printf ' [%s]' "$@"; echo
@@ -444,9 +623,11 @@ func TestAContextThatEndedBeforeRexStartedTypedNothing(t *testing.T) {
 
 // A rex that exited 0 did what it was asked, even when the context ended
 // while its output was read: the run is a success, not the context's error.
+// The deadline (1s) leaves a loaded machine time to start rex, and the
+// child's hold on the output (2.5s) outlasts it.
 func TestARexThatSucceededAsTheContextEndedIsASuccess(t *testing.T) {
 	run := rexterm.ExecRun(fakeBin(t))
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	out, _, exit, err := run(ctx, nil, []string{"-S", "/tmp/rex.sock", "made"})
 	if ctx.Err() == nil {
@@ -463,8 +644,11 @@ func TestARexThatSucceededAsTheContextEndedIsASuccess(t *testing.T) {
 func TestALostConnectionIsUnavailable(t *testing.T) {
 	const lost = "reading API control: reading control message: failed to get reader: failed to read frame header: EOF"
 	b := canned(func(args []string, _ []byte) (string, string, int, error) {
-		if slices.Contains(args, rexterm.ListScript) {
+		switch {
+		case slices.Contains(args, rexterm.ListScript):
 			return `{"error":"` + lost + `","method":"com.superlogical.terminal.process","session_id":"session:x"}`, "", 0, nil
+		case slices.Contains(args, rexterm.TailScript):
+			return `{"error":"` + lost + `","method":"com.superlogical.terminal.format"}`, "", 0, nil
 		}
 		return `{"results":[{"error":"` + lost + `"}],"session_id":"session:x"}`, "", 0, nil
 	})
@@ -475,9 +659,11 @@ func TestALostConnectionIsUnavailable(t *testing.T) {
 	_, errSplit := b.Split(ctx, block, terminal.PaneSpec{})
 	_, errProcess := b.Process(ctx, block)
 	_, errRead := b.Read(ctx, block, terminal.ReadSpec{Source: terminal.Visible})
+	_, errLines := b.Read(ctx, block, terminal.ReadSpec{Lines: 3})
 	for m, err := range map[string]error{"List": errList, "Get": errGet, "Open": errOpen, "Split": errSplit, "Process": errProcess,
-		"Read": errRead, "Label": b.Label(ctx, block, "judge"), "ClosePane": b.ClosePane(ctx, block),
-		"CloseGroup": b.CloseGroup(ctx, "window:01a23f66-dcbb-743a-8f74-70129c976db3")} {
+		"Read": errRead, "Read of lines": errLines, "Label": b.Label(ctx, block, "judge"), "ClosePane": b.ClosePane(ctx, block),
+		"CloseGroup":                     b.CloseGroup(ctx, "window:01a23f66-dcbb-743a-8f74-70129c976db3"),
+		"Send, its status's answer lost": b.Send(ctx, block, "hello")} {
 		if got := classesOf(err); !slices.Equal(got, []error{terminal.ErrUnavailable}) || !strings.Contains(err.Error(), "EOF") {
 			t.Errorf("%s with the connection lost = %v, classes %v; want ErrUnavailable with Rex's message", m, err, got)
 		}

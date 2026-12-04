@@ -2,8 +2,9 @@
 // (agents.Herdr) and as a slot guard reads it (herdr.View), over any
 // terminal.Backend: the bridge that lets the code written against herdr
 // run its panes on another backend, unchanged. Each pane method is the one
-// backend call of the same meaning (Snapshot is List and each pane's
-// Process; PaneGet is Get and its Process), in herdr's types; the waits
+// backend call of the same meaning (Snapshot is List, and each pane's
+// Process where the List does not show its foreground; PaneGet is Get, and
+// its Process where the Get does not), in herdr's types; the waits
 // herdr makes on its side (WaitIdleShell, PaneWaitOutput) are polls of
 // Process and Read; every error comes back in the shape herdr's client
 // gives an error of that meaning (errors.go), so herdr.IsCode,
@@ -24,6 +25,7 @@ package herdrshim
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -73,7 +75,10 @@ type Shim struct {
 	names Names
 }
 
-var _ herdr.View = (*Shim)(nil)
+var (
+	_ herdr.View  = (*Shim)(nil)
+	_ herdr.Saver = (*Shim)(nil)
+)
 
 // New is the shim of backend b. It names no agent until ForNames.
 func New(b terminal.Backend, o Options) *Shim {
@@ -285,4 +290,15 @@ func (wallClock) Sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// Saved is what a slot guard reads of the shim while its backend runs no
+// server (herdr.Saver): an error, so the guard holds off. The shim keeps no
+// saved state, and a backend's programs may outlive their server
+// (herdr-core's holder keeps them through a restart of its core) or come
+// back with it (Rex's resume rules): no server is never no panes
+// (terminal.ErrNoServer).
+func (s *Shim) Saved() (herdr.Snapshot, error) {
+	return herdr.Snapshot{}, fmt.Errorf("herdrshim: the %s server is not running, and its programs may still run or come back: no saved state says which",
+		cmp.Or(s.b.Endpoint().Backend, "terminal"))
 }

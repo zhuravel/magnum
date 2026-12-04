@@ -40,6 +40,10 @@ func TestEachMethodIsTheOneHerdrCallMagnumMakesToday(t *testing.T) {
 			_, err := b.Split(ctx, "w1:p1", terminal.PaneSpec{Place: terminal.Right, Cwd: "/tmp/talkable", Focus: true})
 			return err
 		}, "PaneSplit w1:p1 {right /tmp/talkable map[] true}"},
+		{"Split with no place", func(ctx context.Context, b *herdrterm.Backend) error {
+			_, err := b.Split(ctx, "w1:p1", terminal.PaneSpec{Cwd: "/tmp/talkable"})
+			return err
+		}, "PaneSplit w1:p1 {right /tmp/talkable map[] false}"},
 		{"Split below", func(ctx context.Context, b *herdrterm.Backend) error {
 			_, err := b.Split(ctx, "w1:p1", terminal.PaneSpec{Place: terminal.Below, Cwd: "/tmp/talkable", Env: env})
 			return err
@@ -93,6 +97,27 @@ func TestARefusalBeforeTheCallMakesNoHerdrCall(t *testing.T) {
 	}
 	if _, err := b.Split(t.Context(), "w1:p1", terminal.PaneSpec{Place: "diagonal"}); !errors.Is(err, terminal.ErrInvalidInput) {
 		t.Fatalf("Split of the place \"diagonal\" = %v, want ErrInvalidInput", err)
+	}
+	if err := b.Send(t.Context(), "w1:p1", "a\r\nb"); !errors.Is(err, terminal.ErrInvalidInput) {
+		t.Fatalf("Send of a text with \\r = %v, want ErrInvalidInput", err)
+	}
+	if got := f.calls(); len(got) > 0 {
+		t.Fatalf("herdr calls %q, want none", got)
+	}
+}
+
+// Send is not herdr's: magnum prompts a herdr agent with its own
+// agent.prompt, which the adapter does not wrap. A text Send may paste is
+// ErrUnsupported, certain to have typed nothing, and makes no herdr call.
+func TestSendOnHerdrIsUnsupportedAndMakesNoHerdrCall(t *testing.T) {
+	f := newFakeHerdr()
+	if _, err := f.WorkspaceCreate(t.Context(), herdr.WorkspaceCreateOptions{Label: "talkable-5"}); err != nil {
+		t.Fatal(err)
+	}
+	f.clearLog()
+	err := herdrterm.New(f, herdr.Session{Name: "reviews"}).Send(t.Context(), "w1:p1", "Review PR #12.\nThen post.")
+	if !errors.Is(err, terminal.ErrUnsupported) || errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send = %v, want ErrUnsupported, nothing typed", err)
 	}
 	if got := f.calls(); len(got) > 0 {
 		t.Fatalf("herdr calls %q, want none", got)

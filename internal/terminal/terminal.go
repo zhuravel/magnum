@@ -1,24 +1,30 @@
 // Package terminal is the contract between magnum and the program that runs
 // its panes (herdr today; Rex and herdr-core are planned): what any such
 // backend must do, in magnum's own types. It holds endpoints, groups and
-// panes addressed by opaque ids, a one-call listing, layout, shell input
-// and keys, screen reads, process info, the error classes and the key
-// vocabulary. It imports the standard library alone; an adapter
-// (internal/terminal/herdrterm) implements it, and the contract suite in
-// internal/terminal/terminaltest holds every adapter to it.
+// panes addressed by opaque ids, a one-call listing, layout, shell input,
+// pasted text and keys, screen reads, process info, the error classes and
+// the key vocabulary. It imports the standard library alone; an adapter
+// (internal/terminal/herdrterm, rexterm, hcterm) implements it, and the
+// contract suite in internal/terminal/terminaltest holds every adapter to
+// it.
 //
 // The rules every backend keeps:
-//   - Ids are opaque and good only on the Endpoint that gave them. A label
-//     is for display alone: no method takes one as an address, since one
-//     backend takes two panes of one label and then finds neither by it.
-//   - Run and Keys may block while the backend holds input (a person typing
-//     in a viewer); the caller's context bounds them. An error of ErrUncertain
-//     says input may have arrived; any other error of theirs proves that
-//     nothing was typed.
-//   - Input is checked first, before the backend is called. A line, a key or
-//     a place that is refused (ErrInvalidInput: CheckLine, CheckKeys,
-//     CheckPlace) is ErrInvalidInput also when no server runs, never
-//     ErrNoServer.
+//   - Ids are opaque and good only on the Endpoint that gave them, and only
+//     while List's View.Instance is the one they came with. A label is for
+//     display alone: no method takes one as an address, since one backend
+//     takes two panes of one label and then finds neither by it.
+//   - Run, Send and Keys may block while the backend holds input (a person
+//     typing in a viewer); the caller's context bounds them. An error of
+//     ErrUncertain says input may have arrived; any other error of theirs
+//     proves that nothing was typed.
+//   - Input is checked first, before the backend is called. A line, a text,
+//     a key or a place that is refused (ErrInvalidInput: CheckLine,
+//     CheckText, CheckKeys, CheckPlace) is ErrInvalidInput also when no
+//     server runs, never ErrNoServer.
+//   - A pane whose root program ended (its shell exited) is gone: every call
+//     that names it is ErrGone and List leaves it out, though the backend may
+//     still keep its screen (herdr-core's finished terminals). The contract
+//     has no pane whose program ended.
 //   - A Screen's Revision changes whenever its Text does, for the same
 //     ReadSpec; it may also change when the Text did not, so a caller that
 //     must know compares the texts. A backend that keeps no revision derives
@@ -26,13 +32,18 @@
 //   - A restart keeps a pane's label, and its group's, where it keeps the
 //     pane: its id (Traits.IDsSurviveRestart) or its program. Where it keeps
 //     neither, nothing of the pane is promised.
-//   - Visible is the screen alone, never the history above it.
+//   - Visible is the screen alone, never the history above it, and a recent
+//     read of Lines lines is at most that many lines, from the end.
 //   - A Pane's Status is its program's own report: a hint, not the truth.
+//     Its StatusAt and Turn tell a newer report from an older one, by the
+//     server's own clock and count: a caller compares them with another
+//     reading of the same pane, never with magnum's clock.
 package terminal
 
 import (
 	"cmp"
 	"context"
+	"time"
 )
 
 // BackendHerdr is herdr's name, the only backend built: Endpoint.Backend,
@@ -68,6 +79,15 @@ type Traits struct {
 	// program back (Rex's resume rules), so a caller never starts or skips a
 	// program on its strength: it asks the pane's Process first.
 	ProgramsSurviveRestart bool
+	// StatusTimes: a pane's StatusAt says when its program last reported a
+	// status that changed it, by the server's clock: a report that changes
+	// the status always moves StatusAt forward, and one that repeats it may
+	// too (Rex's moves on every report, herdr-core's only on a change).
+	// Without it StatusAt is zero.
+	StatusTimes bool
+	// Turns: a pane's Turn counts the times its program's status left
+	// working. Without it Turn is 0.
+	Turns bool
 }
 
 // Reader reads a pane's screen: all a read-only mirror (magnum watch) needs.
@@ -78,9 +98,10 @@ type Reader interface {
 }
 
 // Backend runs magnum's panes. Every method that takes an id fails with
-// ErrGone when the pane or group is not there; with no server running every
-// method fails with ErrNoServer (and ErrUnavailable), but for the input that
-// is refused first (Run, Keys and Split: ErrInvalidInput).
+// ErrGone when the pane or group is not there (closed, or its root program
+// ended); with no server running every method fails with ErrNoServer (and
+// ErrUnavailable), but for the input that is refused first (Run, Send, Keys
+// and Split: ErrInvalidInput).
 type Backend interface {
 	Reader
 	// Endpoint is the server this backend talks to; its ids are good only
@@ -88,11 +109,12 @@ type Backend interface {
 	Endpoint() Endpoint
 	// Traits are the backend's differences from the others.
 	Traits() Traits
-	// List is every group and every pane, in one call. A pane whose group
-	// the backend does not list keeps its Group, and no group is made up
-	// for it.
+	// List is every group and every pane, in one call, each pane with its
+	// foreground where the backend reads it (Pane.Foreground). A pane whose
+	// group the backend does not list keeps its Group, and no group is made
+	// up for it. A pane whose root program ended is left out.
 	List(ctx context.Context) (View, error)
-	// Get is one pane.
+	// Get is one pane, as List shows it.
 	Get(ctx context.Context, pane string) (Pane, error)
 	// Open makes a group and its root pane, which runs a fresh shell.
 	Open(ctx context.Context, g GroupSpec) (Group, Pane, error)
@@ -107,17 +129,37 @@ type Backend interface {
 	ClosePane(ctx context.Context, pane string) error
 	// CloseGroup closes a group and every pane in it, and no other.
 	CloseGroup(ctx context.Context, group string) error
-	// Run types line, one printable line (tab and every printable character
-	// pass), and then Enter. A line with a line break or any other control
-	// byte (^O, ESC, DEL, a C1 control) or text that is not valid UTF-8 is
-	// refused (ErrInvalidInput, CheckLine) before any of it is typed. It may
-	// fail with ErrBlocked where the backend refuses a program that waits on
-	// a dialog. It never reports that a program started.
+	// Run types line, one line with no control character (tab passes), and
+	// then Enter. A line with a line break or any other control byte (^O,
+	// ESC, DEL, a C1 control) or text that is not valid UTF-8 is refused
+	// (ErrInvalidInput, CheckLine) before any of it is typed. It may fail
+	// with ErrBlocked where the backend refuses a program that waits on a
+	// dialog. It never reports that a program started.
 	Run(ctx context.Context, pane, line string) error
+	// Send pastes text, which may hold line breaks (\n), as one paste
+	// (bracketed where the program asked for it, so no line of it runs
+	// alone; a program that did not ask reads each line as typed, its line
+	// break as Enter), and then presses Enter once: a prompt to an agent. A
+	// text that is empty, or has a control byte other than \n and tab (\r
+	// too), or is not valid UTF-8, is refused (ErrInvalidInput, CheckText)
+	// before any of it is typed. Where the program reports itself blocked on a
+	// dialog (its Status), Send types nothing and fails with ErrBlocked: an
+	// Enter in Claude Code's permission dialog approves it, and magnum never
+	// approves an agent. A backend checks the status in the same step as it
+	// types and, where it can, again before the Enter (herdr-core cannot:
+	// its terminal.send presses Enter about 200 ms after the paste without a
+	// second look, so a program that reports itself blocked in between gets
+	// the Enter; see hcterm's Send). An error of ErrUncertain says the
+	// paste may have arrived and the Enter may or may not have; any other
+	// error proves that nothing was typed. A backend without it (herdr,
+	// which keeps its own agent.prompt) fails with ErrUnsupported, after the
+	// text's check.
+	Send(ctx context.Context, pane, text string) error
 	// Keys presses keys, in order. A key outside the vocabulary (ValidKey)
 	// is refused (ErrInvalidInput, CheckKeys) before any is pressed.
 	Keys(ctx context.Context, pane string, keys ...Key) error
-	// Process is the pane's shell and what runs in its foreground.
+	// Process is the pane's shell and what runs in its foreground, as much
+	// as the backend knows of it (see Process).
 	Process(ctx context.Context, pane string) (Process, error)
 }
 
@@ -150,10 +192,18 @@ const (
 	Below Place = "below"
 )
 
-// View is List's answer: every group and every pane.
+// View is List's answer: every group and every pane, and the identity of
+// the server's state they belong to. Instance changes when the server's
+// state is a new one (herdr-core's core id, which a wiped state gets anew
+// while it numbers its ids from t1 again): an id kept from a View of
+// another Instance may name another pane. A restart that keeps the ids
+// (Traits.IDsSurviveRestart) keeps the Instance. "" is a backend that has
+// no such identity: herdr (whose restart renumbers the ids anyway) and Rex
+// (whose ids are UUIDs no other state reuses).
 type View struct {
-	Groups []Group
-	Panes  []Pane
+	Groups   []Group
+	Panes    []Pane
+	Instance string
 }
 
 // Group is a set of panes the backend shows together: a herdr workspace. Its
@@ -167,7 +217,12 @@ type Group struct {
 // Program, Status and Kind are what the program reports of itself, a hint:
 // Program its name ("" when none reports), Status its state, and Kind why
 // it is blocked (permission, question or auth), "" unless Status is
-// StatusBlocked and the backend reports a kind.
+// StatusBlocked and the backend reports a kind. StatusAt is when the status
+// was last reported, by the server's clock, a report that changed it always
+// counting (zero without Traits.StatusTimes, or before any report), and Turn
+// how many times it left working (0 without Traits.Turns): a reading whose
+// StatusAt or Turn is past another's is the newer. Foreground is what List
+// and Get read of the pane's foreground.
 type Pane struct {
 	ID            string
 	Group         string
@@ -178,6 +233,23 @@ type Pane struct {
 	Program       string
 	Status        Status
 	Kind          string
+	StatusAt      time.Time
+	Turn          uint64
+	Foreground    Foreground
+}
+
+// Foreground is what List and Get say of a pane's foreground, so a listing
+// of every pane and what runs in it is one call. Known says the backend
+// reads it with them (Rex, herdr-core); then Shell is IdleShell of the
+// pane's Process at that moment (nothing but its shell runs: a foreground
+// the backend does not know yet is no shell), and Name is the name of the
+// foreground's leader as the system has it ("claude", "node", "zsh"; "" when
+// none is known). A backend that does not read it (herdr) leaves it zero,
+// and a caller asks Process.
+type Foreground struct {
+	Known bool
+	Shell bool
+	Name  string
 }
 
 // Status is the state a pane's program reports of itself: "" when it
@@ -208,9 +280,12 @@ const (
 )
 
 // ReadSpec is what Read returns: Source; for Recent and RecentUnwrapped its
-// last Lines lines (0: the backend's default), while Visible is the whole
-// screen and a caller passes it no Lines (magnum's visible reads pass none);
-// with the terminal's color escapes when ANSI is set.
+// last Lines lines, at most that many (0: the backend's default, which may
+// be the whole history: Rex's), while Visible is the whole screen and a
+// caller passes it no Lines (magnum's visible reads pass none); with the
+// terminal's color escapes when ANSI is set. A read of Lines lines moves no
+// more of the history than it must, where the backend can say how much (each
+// adapter's Read says what it reads to answer it).
 type ReadSpec struct {
 	Source Source
 	Lines  int
@@ -226,8 +301,17 @@ type Screen struct {
 	Truncated bool
 }
 
-// Process is a pane's shell and its foreground process group. A pid the
-// backend does not know is 0.
+// Process is a pane's shell and its foreground, as much as the backend
+// knows: a pid it does not know is 0, a TTY it does not report "". It
+// promises no more than IdleShell needs. ForegroundGroup is the foreground
+// process group's id only where the backend reads one (herdr); elsewhere it
+// is the pid of the foreground's leader (Rex's foreground process,
+// herdr-core's group leader), which may lead no group, so a caller never
+// signals it as a group. Foreground is every process of the group with its
+// whole argv on herdr, but one process on Rex (its first argument alone) and
+// on herdr-core (the group's leader): a caller that needs a group's every
+// member or a whole command line (proof that a run is magnum's own) cannot
+// have it there, and fails closed.
 type Process struct {
 	ShellPID        int
 	ForegroundGroup int
@@ -235,7 +319,8 @@ type Process struct {
 	Foreground      []Proc
 }
 
-// Proc is one process in a pane's foreground.
+// Proc is one process in a pane's foreground: Argv is what the backend
+// knows of its command line, perhaps its first argument alone.
 type Proc struct {
 	PID  int
 	Name string

@@ -2,6 +2,7 @@ package hcterm
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,7 +19,8 @@ import (
 
 // callTimeout bounds a call that waits for no person: every call but
 // terminal.send and terminal.keys, which the caller's context alone bounds
-// (they hold while a person types in a viewer, up to hc's draft_wait).
+// (they hold while a person types in a viewer, up to hc's draft_wait), and
+// every hello, theirs too, unless the Backend's helloWait says otherwise.
 const callTimeout = 10 * time.Second
 
 // hcError is the core's answer of an error: its JSON-RPC code, its stable
@@ -49,17 +51,33 @@ var reqSeq atomic.Uint64
 // whose API only grows within it.
 const generation = 1
 
-// call sends one request to the core at b.ep.Socket, on a connection of its
-// own after a hello in the adapter's protocol generation, and decodes the
-// answer's result into out. A call that is not input gets callTimeout on top
-// of ctx; input (terminal.send, terminal.keys) has ctx alone, and its
-// failures after the request may have gone out are also ErrUncertain: the
-// core may have typed it. The hello waits for no person, so callTimeout
-// bounds it for input too, and it sends nothing, so its failures are never
-// uncertain. The error is in the contract's classes (dial, sent, decode),
-// with the context's error in its chain when the context ended the call.
+// call is callCore without the core's id.
 func (b *Backend) call(ctx context.Context, method string, params, out any) error {
+	_, err := b.callCore(ctx, method, params, out)
+	return err
+}
+
+// callCore sends one request to the core at b.ep.Socket, on a connection of
+// its own after a hello in the adapter's protocol generation, decodes the
+// answer's result into out, and returns the id of the core that answered
+// (the hello's core.id). The request is encoded first: one that does not
+// encode is an error of no class, with no connection made. A call that is
+// not input gets callTimeout on top of ctx; input (terminal.send,
+// terminal.keys) has ctx alone, and its failures after the request may have
+// gone out are also ErrUncertain: the core may have typed it. The hello
+// waits for no person, so it has a bound of its own (helloWait, else
+// callTimeout, or ctx's deadline when sooner), input's too, and the
+// connection's deadline goes back to ctx's before the request; it sends
+// nothing, so its failures are never uncertain. The error is in the
+// contract's classes (dial, sent, decode), with the context's error in its
+// chain when the context ended the call.
+func (b *Backend) callCore(ctx context.Context, method string, params, out any) (string, error) {
 	input := method == "terminal.send" || method == "terminal.keys"
+	id := reqSeq.Add(1)
+	req, err := encode(id, method, params)
+	if err != nil { // nothing was sent, not even a hello
+		return "", fmt.Errorf("hc %s: %w", method, err)
+	}
 	if !input {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, callTimeout)
@@ -67,42 +85,58 @@ func (b *Backend) call(ctx context.Context, method string, params, out any) erro
 	}
 	conn, err := b.dial(ctx, method)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer conn.Close()
-	helloBy := time.Now().Add(callTimeout)
-	if dl, ok := ctx.Deadline(); ok && dl.Before(helloBy) {
-		helloBy = dl
-	}
-	if err := conn.SetDeadline(helloBy); err != nil { // nothing was sent
-		return classed(fmt.Errorf("hc %s: %w", method, err), []error{terminal.ErrUnavailable})
+	if err := conn.SetDeadline(b.helloBy(ctx)); err != nil { // nothing was sent
+		return "", classed(fmt.Errorf("hc %s: %w", method, err), []error{terminal.ErrUnavailable})
 	}
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.SetDeadline(time.Unix(1, 0)) // unblocks the read; a closed connection's error is no news
 	})
 	defer stop()
 	r := bufio.NewReader(conn)
-	if err := hello(ctx, conn, r); err != nil {
-		return err
+	core, err := hello(ctx, conn, r, method)
+	if err != nil {
+		return "", err
 	}
+	if err := ready(ctx, conn, method); err != nil {
+		return "", err
+	}
+	line, err := exchange(conn, r, req)
+	if err != nil {
+		return "", sent(ctx, method, input, err)
+	}
+	return core, decode(method, input, id, line, out)
+}
+
+// helloBy is when a hello on a connection of ctx must have answered: its own
+// bound (helloWait, else callTimeout) from now, or ctx's deadline when
+// sooner.
+func (b *Backend) helloBy(ctx context.Context) time.Time {
+	by := time.Now().Add(cmp.Or(b.helloWait, callTimeout))
+	if dl, ok := ctx.Deadline(); ok && dl.Before(by) {
+		return dl
+	}
+	return by
+}
+
+// ready gives conn, its hello answered, ctx's deadline (none when ctx has
+// none) for the request of method. Nothing of the request has been sent when
+// it fails.
+func ready(ctx context.Context, conn net.Conn, method string) error {
 	dl, _ := ctx.Deadline()
-	if err := conn.SetDeadline(dl); err != nil { // nothing of the request was sent
+	if err := conn.SetDeadline(dl); err != nil {
 		return classed(fmt.Errorf("hc %s: %w", method, err), []error{terminal.ErrUnavailable})
 	}
 	if cerr := ctx.Err(); cerr != nil { // it ended meanwhile, and the line above may have undone the unblocking
 		return classed(fmt.Errorf("hc %s: %w", method, cerr), ctxClasses(cerr))
 	}
-	id := reqSeq.Add(1)
-	line, err := exchange(conn, r, id, method, params)
-	if err != nil {
-		return sent(ctx, method, input, err)
-	}
-	return decode(method, input, id, line, out)
+	return nil
 }
 
-// exchange writes one request and reads its answer line. A failed write of
-// input may have reached the core in part, so the caller counts both as sent.
-func exchange(conn net.Conn, r *bufio.Reader, id uint64, method string, params any) ([]byte, error) {
+// encode is the line of one request.
+func encode(id uint64, method string, params any) ([]byte, error) {
 	req, err := json.Marshal(struct {
 		JSONRPC string `json:"jsonrpc"`
 		ID      uint64 `json:"id"`
@@ -110,9 +144,16 @@ func exchange(conn net.Conn, r *bufio.Reader, id uint64, method string, params a
 		Params  any    `json:"params"`
 	}{"2.0", id, method, params})
 	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
+		return nil, fmt.Errorf("encode the request: %w", err)
 	}
-	if _, err := conn.Write(append(req, '\n')); err != nil {
+	return append(req, '\n'), nil
+}
+
+// exchange writes one encoded request and reads its answer line. A failed
+// write of input may have reached the core in part, so the caller counts
+// both as sent.
+func exchange(conn net.Conn, r *bufio.Reader, req []byte) ([]byte, error) {
+	if _, err := conn.Write(req); err != nil {
 		return nil, err
 	}
 	line, err := r.ReadBytes('\n')
@@ -122,32 +163,42 @@ func exchange(conn net.Conn, r *bufio.Reader, id uint64, method string, params a
 	return line, nil
 }
 
-// hello is the handshake on conn: the adapter speaks protocol generation 1,
-// and a core that refuses it (unsupported_generation, the connection kept
-// open) or answers another generation is ErrUnsupported, with both
-// generations or the core's version in the error. It is never ErrUncertain:
-// the caller's request has not gone out.
-func hello(ctx context.Context, conn net.Conn, r *bufio.Reader) error {
+// hello is the handshake on conn for a call of method: the adapter speaks
+// protocol generation 1, and a core that refuses it (unsupported_generation,
+// the connection kept open) or answers another generation is ErrUnsupported,
+// with both generations or the core's version in the error. It returns the
+// core's id (core.id: random, kept until its state is wiped). Its errors
+// name the call and its hello ("hc terminal.send: hello: ..."), and are
+// never ErrUncertain: the caller's request has not gone out.
+func hello(ctx context.Context, conn net.Conn, r *bufio.Reader, method string) (string, error) {
+	name := method + ": hello"
 	id := reqSeq.Add(1)
-	line, err := exchange(conn, r, id, "hello", map[string]any{"generation": generation})
+	req, err := encode(id, "hello", map[string]any{"generation": generation})
 	if err != nil {
-		return sent(ctx, "hello", false, err)
+		return "", fmt.Errorf("hc %s: %w", name, err)
+	}
+	line, err := exchange(conn, r, req)
+	if err != nil {
+		return "", sent(ctx, name, false, err)
 	}
 	var res struct {
 		Generation int    `json:"generation"`
 		Version    string `json:"version"`
+		Core       struct {
+			ID string `json:"id"`
+		} `json:"core"`
 	}
-	if err := decode("hello", false, id, line, &res); err != nil {
+	if err := decode(name, false, id, line, &res); err != nil {
 		if he, ok := errors.AsType[*hcError](err); ok && he.Kind == "unsupported_generation" {
-			return fmt.Errorf("%w: %s; the adapter speaks generation %d", err, he.Hint, generation)
+			return "", fmt.Errorf("%w: %s; the adapter speaks generation %d", err, he.Hint, generation)
 		}
-		return err
+		return "", err
 	}
 	if res.Generation != generation {
-		return classed(fmt.Errorf("hc hello: the core (hc %s) speaks protocol generation %d; the adapter speaks generation %d",
-			res.Version, res.Generation, generation), []error{terminal.ErrUnsupported})
+		return "", classed(fmt.Errorf("hc %s: the core (hc %s) speaks protocol generation %d; the adapter speaks generation %d",
+			name, res.Version, res.Generation, generation), []error{terminal.ErrUnsupported})
 	}
-	return nil
+	return res.Core.ID, nil
 }
 
 // dial connects to the core's socket. Nothing was sent when it fails, so its

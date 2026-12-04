@@ -32,6 +32,7 @@ func ExecRun(bin string) Run {
 const (
 	BatchScript = batchScript
 	ListScript  = listScript
+	TailScript  = tailScript
 )
 
 // Env is the environment the backend runs rex in, made of environ.
