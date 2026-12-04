@@ -6,33 +6,30 @@ import (
 )
 
 // A merge left to you waits since the latest of magnum's review at the
-// head, the required checks passing at the head and the newest approval,
-// each named; a check still owed gives no time of its own, and no fact at
-// all gives no onset.
+// head, the required checks passing at the head (RequiredCI.PassedAt, from
+// the list magnum's CI wait reads) and the newest approval, each named; a
+// check still owed gives no time of its own, and no fact at all gives no
+// onset.
 func TestAMergeWaitsSinceTheLastOfReviewCIAndApproval(t *testing.T) {
 	at := func(h int) time.Time { return mergeNow.Add(-time.Duration(h) * time.Hour) }
 	for _, c := range []struct {
-		name     string
-		edit     func(*MergeFacts)
-		required []string
-		review   time.Time
-		want     time.Time
-		what     string
+		name   string
+		edit   func(*MergeFacts)
+		review time.Time
+		want   time.Time
+		what   string
 	}{
-		{"the newest approval is the last", nil, []string{"Completion"}, at(5), at(2), "rev-ann approved"},
-		{"magnum's review is the last", nil, []string{"Completion"}, at(1), at(1), "magnum's review at 9f5d472"},
-		{"CI passed last", func(f *MergeFacts) { f.Checks[0].At = at(1) }, []string{"Completion"}, time.Time{}, at(1), "CI passed at 9f5d472"},
-		{"a required check still owed", func(f *MergeFacts) { f.Checks[0].State, f.Checks[0].At = CheckPending, at(1) },
-			[]string{"Completion"}, time.Time{}, at(2), "rev-ann approved"},
-		{"no required checks named: every check, once none runs", func(f *MergeFacts) { f.Checks[1].At = at(1) },
-			nil, time.Time{}, at(1), "CI passed at 9f5d472"},
-		{"no fact at all", func(f *MergeFacts) { f.Checks, f.Approvals = nil, nil }, nil, time.Time{}, time.Time{}, ""},
+		{"the newest approval is the last", nil, at(5), at(2), "rev-ann approved"},
+		{"magnum's review is the last", nil, at(1), at(1), "magnum's review at 9f5d472"},
+		{"CI passed last", func(f *MergeFacts) { f.CI.PassedAt = at(1) }, time.Time{}, at(1), "CI passed at 9f5d472"},
+		{"a required check still owed", func(f *MergeFacts) { f.CI = RequiredCI{Owed: []string{"Completion"}} }, time.Time{}, at(2), "rev-ann approved"},
+		{"no fact at all", func(f *MergeFacts) { f.CI, f.Approvals = RequiredCI{}, nil }, time.Time{}, time.Time{}, ""},
 	} {
 		f := probeFacts()
 		if c.edit != nil {
 			c.edit(&f)
 		}
-		got, what := MergeOnset(f, c.required, c.review)
+		got, what := MergeOnset(f, c.review)
 		if !got.Equal(c.want) || what != c.what {
 			t.Errorf("%s: %v %q, want %v %q", c.name, got, what, c.want, c.what)
 		}

@@ -18,7 +18,7 @@ import (
 // approval of the head at approved.
 func onsetPR(v *PRState, review, ci, approved, verdictSince time.Time) {
 	f := probeMerge()
-	f.Checks[0].At, f.Approvals[0].At = ci, approved
+	f.CI.PassedAt, f.Approvals[0].At = ci, approved
 	approvedWith(v, f, "nothing open at a1b2c3d · approved, merge is yours: "+waits.MergePastWhy)
 	v.Open.At, v.Open.Since = screenNow.Add(-time.Minute), verdictSince
 	v.Review = &store.ReviewSummary{SHA: prHead, At: review, Verdict: store.VerdictClean}
@@ -58,7 +58,7 @@ func TestAMergeWithoutAVerdictBeganAtTheSameFacts(t *testing.T) {
 	st.Found, st.Head, st.GHState, st.State, st.Merge = true, prHead, store.GHOpen, store.PRReviewed, probeMerge()
 	reviewedAt(&st, [4]int{}, store.VerdictClean) // magnum's review of the head 2h ago
 	st.Gate = &store.ReviewGate{Decision: "APPROVED"}
-	st.Merge.Checks[0].At, st.Merge.Approvals[0].At = h(3), h(1)
+	st.Merge.CI.PassedAt, st.Merge.Approvals[0].At = h(3), h(1)
 	if w := rowWaitOf(st, 4534, mergeClock); !w.merge || !w.began.Equal(h(1)) || w.beganWhat != "rev-ann approved" {
 		t.Errorf("the merge after magnum's clean review: merge %v, began %v %q; want rev-ann's approval", w.merge, w.began, w.beganWhat)
 	}

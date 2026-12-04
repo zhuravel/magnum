@@ -16,20 +16,21 @@ const (
 )
 
 // probeFacts are the facts of the probe of 2026-12-03 as magnum reads
-// them: approved twice at the head, the required check green there,
-// GitHub's merge BLOCKED, the rules read an hour ago, and the operator able
-// to merge past the block at the head, read 20 minutes ago.
+// them: approved twice at the head, the required checks green there (they
+// passed 4 hours ago), GitHub's merge BLOCKED, the rules read an hour ago,
+// and the operator able to merge past the block at the head, read 20
+// minutes ago.
 func probeFacts() MergeFacts {
 	return MergeFacts{Decision: "APPROVED", Head: mergeHead, MergeState: "BLOCKED",
 		Approvals: []Approval{{Login: "alice", Commit: mergeHead, At: mergeNow.Add(-3 * time.Hour)}, {Login: "rev-ann", Commit: mergeHead, At: mergeNow.Add(-2 * time.Hour)}},
-		Checks:    []Check{{Name: "Completion", State: CheckPassed, At: mergeNow.Add(-4 * time.Hour)}, {Name: "lint", State: "failed"}},
-		Rules:     &RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1}, RulesReadAt: mergeNow.Add(-time.Hour),
+		CI:        RequiredCI{PassedAt: mergeNow.Add(-4 * time.Hour)},
+		Rules:     &RulesFacts{Approvals: 1}, RulesReadAt: mergeNow.Add(-time.Hour),
 		MergePast: &MergePastFacts{Head: mergeHead, Can: true, At: mergeNow.Add(-20 * time.Minute)}}
 }
 
 // One row per rule of the judge (the desk's rules 9 and 10): the review
-// decision, the conflicts, the checks the branch rules require at the
-// head, an approval the last push rule wants, then GitHub's merge state,
+// decision, the conflicts, the required checks magnum's CI wait reads at
+// the head, an approval the last push rule wants, then GitHub's merge state,
 // with BLOCKED a merge past the block only when magnum read that you can,
 // at the head. The probe's case is a merge past the block.
 func TestJudgeMerge(t *testing.T) {
@@ -49,20 +50,19 @@ func TestJudgeMerge(t *testing.T) {
 		{"changes asked", func(f *MergeFacts) { f.Decision = "CHANGES_REQUESTED" }, NoApproval, "a reviewer asked for changes"},
 		{"a draft", func(f *MergeFacts) { f.Draft = true }, BlockedUnknown, "GitHub merges no draft"},
 		{"a conflict", func(f *MergeFacts) { f.MergeState = "DIRTY" }, Conflicts, "GitHub reads a conflict with the base"},
-		{"the required check runs", func(f *MergeFacts) { f.Checks[0].State = "pending" }, ChecksOwed, "Completion has not passed at 9f5d472"},
-		{"the required check never ran", func(f *MergeFacts) {
-			f.Checks = nil
-			f.Rules.RequiredChecks = []string{"Completion", "lint"}
-		}, ChecksOwed, "Completion and lint have not passed at 9f5d472"},
-		{"a skipped required check passes", func(f *MergeFacts) { f.Checks[0].State = CheckSkipped }, MergePast,
-			"GitHub marks it blocked by a repository rule, and you can merge past it"},
+		{"a required check owed", func(f *MergeFacts) { f.CI = RequiredCI{Owed: []string{"Completion"}} }, ChecksOwed, "Completion has not passed at 9f5d472"},
+		{"two required checks owed", func(f *MergeFacts) { f.CI = RequiredCI{Owed: []string{"Completion", "lint"}} }, ChecksOwed,
+			"Completion and lint have not passed at 9f5d472"},
+		{"a check owed with the branch rules unread", func(f *MergeFacts) {
+			f.Rules, f.RulesReadAt, f.CI = nil, time.Time{}, RequiredCI{Owed: []string{"Completion"}}
+		}, ChecksOwed, "Completion has not passed at 9f5d472"},
 		{"you cannot merge past it", func(f *MergeFacts) { f.MergePast.Can = false }, BlockedUnknown, "GitHub blocks the merge; magnum cannot read which rule"},
 		{"behind its base", func(f *MergeFacts) { f.MergeState = "BEHIND" }, BlockedUnknown,
 			"GitHub wants the branch brought up to date with its base before the merge"},
 	}
 	for _, c := range cases {
 		f := probeFacts()
-		f.Rules = &RulesFacts{RequiredChecks: slices.Clone(f.Rules.RequiredChecks), Approvals: f.Rules.Approvals}
+		f.Rules = &RulesFacts{Approvals: f.Rules.Approvals}
 		c.edit(&f)
 		got := JudgeMerge(f, mergeNow)
 		if got.Class != c.class || got.Why != c.why {
@@ -137,7 +137,7 @@ func TestAnUnreadRuleNeverSaysMergeIsYoursWhileBlocked(t *testing.T) {
 // approval's author). One approval at the head is enough.
 func TestAStaleApprovalUnderALastPushRuleNeedsANewApproval(t *testing.T) {
 	f := probeFacts()
-	f.Rules = &RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1, LastPushApproval: true}
+	f.Rules = &RulesFacts{Approvals: 1, LastPushApproval: true}
 	f.Approvals = []Approval{{Login: "alice", Commit: oldCommit, At: mergeNow.Add(-5 * time.Hour)}, {Login: "rev-ann", Commit: oldCommit, At: mergeNow.Add(-4 * time.Hour)}}
 	got := JudgeMerge(f, mergeNow)
 	if got.Class != NewApproval || got.Login != "rev-ann" ||

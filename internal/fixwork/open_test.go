@@ -251,15 +251,14 @@ func TestIdleOnABaseThatRequiresNoReviewLeavesTheMergeToYou(t *testing.T) {
 // with no clock (a clock would change the verdict at every read).
 func TestTheIdleVerdictSaysTheMergeIsYoursOnlyWhenTheJudgeDoes(t *testing.T) {
 	read := openNow.Add(-30 * time.Minute)
-	blocked := waits.MergeFacts{MergeState: "BLOCKED", Rules: &waits.RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1}, RulesReadAt: read,
-		Checks: []waits.Check{{Name: "Completion", State: waits.CheckPassed}}}
+	blocked := waits.MergeFacts{MergeState: "BLOCKED", Rules: &waits.RulesFacts{Approvals: 1}, RulesReadAt: read}
 	can := blocked
 	can.MergePast = &waits.MergePastFacts{Head: fixHead, Can: true, At: read}
 	stale := can
-	stale.Rules = &waits.RulesFacts{RequiredChecks: []string{"Completion"}, LastPushApproval: true}
+	stale.Rules = &waits.RulesFacts{LastPushApproval: true}
 	stale.Approvals = []waits.Approval{{Login: "rev-ann", Commit: strings.Repeat("b9", 20), At: read}}
 	owed := can
-	owed.Checks = nil
+	owed.CI = waits.RequiredCI{Owed: []string{"Completion"}}
 	for _, c := range []struct {
 		name  string
 		merge waits.MergeFacts

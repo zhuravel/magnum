@@ -9,9 +9,10 @@ import (
 // The merge judge (the desk's rules 9 and 10): "merge is yours" rests on
 // what magnum reads beside GitHub's merge state, since GitHub reads BLOCKED
 // on every approved PR of a repository whose rules its admins merge past.
-// Rule 9 checks GitHub's review decision, the conflicts, every check the
-// branch rules require at the head and the approval a rule on the last
-// push wants; rule 10 then reads GitHub's merge state: one that allows the
+// Rule 9 checks GitHub's review decision, the conflicts, every required
+// check at the head (the list magnum's CI wait reads) and the approval a
+// branch rule on the last push wants; rule 10 then reads GitHub's merge
+// state: one that allows the
 // merge is yours, BLOCKED is yours only when magnum read, at the head and
 // within MergePastBound, that you can merge past the block, with the rules
 // read within RulesBound. Anything less is blocked and unknown, with the
@@ -22,15 +23,15 @@ import (
 // no review), the head, GitHub's merge state at the head (CLEAN, BLOCKED,
 // BEHIND, DIRTY, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN; "" when GitHub did
 // not say, as an earlier build's read), the latest approval of each
-// reviewer with its commit, the checks at the head, the branch rules as
-// magnum last read them and when (nil and zero: never), whether you can
-// merge past GitHub's block (nil: not read), whether the PR is a draft,
-// and NoOperator: the config declares no gh identity to read the merge
-// past the block with.
+// reviewer with its commit, the required checks at the head as magnum's CI
+// wait reads them, the branch rules as magnum last read them and when (nil
+// and zero: never), whether you can merge past GitHub's block (nil: not
+// read), whether the PR is a draft, and NoOperator: the config declares no
+// gh identity to read the merge past the block with.
 type MergeFacts struct {
 	Decision, Head, MergeState string
 	Approvals                  []Approval
-	Checks                     []Check
+	CI                         RequiredCI
 	Rules                      *RulesFacts
 	RulesReadAt                time.Time
 	MergePast                  *MergePastFacts
@@ -44,26 +45,22 @@ type Approval struct {
 	At            time.Time
 }
 
-// Check is one check at a PR's head as the merge judge reads it: its name
-// (a check run's or a status's context), its state (passed, failed,
-// pending or skipped, as magnum's registry keeps them) and when it ended,
-// else started.
-type Check struct {
-	Name, State string
-	At          time.Time
+// RequiredCI is what magnum's CI wait reads of the checks a PR must pass at
+// its head: the configured required_checks, else GitHub's list for the
+// base (its rulesets, else its classic branch protection), without the
+// checks ignore_checks names. Owed are the required checks that have not
+// passed there (failed, still running, or with no run that GitHub
+// requires), in words; PassedAt is when the last of them passed (zero while
+// one is owed, and before magnum read the head's checks).
+type RequiredCI struct {
+	Owed     []string
+	PassedAt time.Time
 }
 
-// The states of a Check that the merge counts.
-const (
-	CheckPassed  = "passed"
-	CheckSkipped = "skipped"
-)
-
-// RulesFacts are the branch rules the judge reads: the checks a PR must
-// pass, the approvals it needs, and whether the last push must be
-// approved.
+// RulesFacts are what the branch rules ask of a PR beside its checks (the
+// required checks are RequiredCI's): the approvals it needs, and whether
+// the last push must be approved.
 type RulesFacts struct {
-	RequiredChecks   []string
 	Approvals        int
 	LastPushApproval bool
 }
@@ -153,14 +150,14 @@ func JudgeMerge(f MergeFacts, now time.Time) MergeVerdict {
 	case f.MergeState == "DIRTY":
 		return MergeVerdict{Class: Conflicts, Why: ConflictsWhy}
 	}
-	if fresh {
-		if owed := OwedChecks(f.Rules.RequiredChecks, f.Checks); len(owed) > 0 {
-			verb := " has not passed at "
-			if len(owed) > 1 {
-				verb = " have not passed at "
-			}
-			return MergeVerdict{Class: ChecksOwed, Why: andWords(owed) + verb + short(f.Head)}
+	if owed := f.CI.Owed; len(owed) > 0 {
+		verb := " has not passed at "
+		if len(owed) > 1 {
+			verb = " have not passed at "
 		}
+		return MergeVerdict{Class: ChecksOwed, Why: andWords(owed) + verb + short(f.Head)}
+	}
+	if fresh {
 		if v, ok := lastPushVerdict(f); ok {
 			return v
 		}
@@ -254,33 +251,6 @@ func andWords(items []string) string {
 		return strings.Join(items, "")
 	}
 	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
-}
-
-// OwedChecks are the checks of required that have not passed among checks
-// (the head's), in required's order: absent, failed or still running. A
-// skipped check passes, as GitHub counts a skipped required job. Where a
-// name has several runs, the latest (At) decides.
-func OwedChecks(required []string, checks []Check) []string {
-	var owed []string
-	for _, name := range required {
-		c, ok := latestCheck(name, checks)
-		if !ok || c.State != CheckPassed && c.State != CheckSkipped {
-			owed = append(owed, name)
-		}
-	}
-	return owed
-}
-
-// latestCheck is the latest run of the check name among checks.
-func latestCheck(name string, checks []Check) (Check, bool) {
-	var best Check
-	found := false
-	for _, c := range checks {
-		if c.Name == name && (!found || c.At.After(best.At)) {
-			best, found = c, true
-		}
-	}
-	return best, found
 }
 
 // later is the later of a and b.

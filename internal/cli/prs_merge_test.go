@@ -45,7 +45,7 @@ func TestTheBoardsMergeMarkFollowsTheMergeJudge(t *testing.T) {
 		}
 	}
 	put(engine.KVRepoRules("talkable/talkable"), engine.RepoRules{Branch: "master", ReadAt: now.Add(-30 * time.Minute),
-		TriedAt: now.Add(-30 * time.Minute), Rules: github.BranchRules{RequiredChecks: []string{"Completion"}, Approvals: 1}})
+		TriedAt: now.Add(-30 * time.Minute), Rules: github.BranchRules{Approvals: 1}})
 	put(engine.KVPRMergePast(past.ID), engine.MergePast{Head: past.HeadSHA, Can: true, At: now.Add(-10 * time.Minute)})
 	if err := h.st.SetKV(h.ctx, store.KVDaemonLastTick, store.FormatTime(now)); err != nil {
 		t.Fatal(err)

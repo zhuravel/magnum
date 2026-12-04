@@ -7,7 +7,6 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/staging"
-	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 	"github.com/zhuravel/magnum/internal/waits"
 )
@@ -63,4 +62,4 @@ func TestTheDeployComesFirstWhateverTheMergeJudgeSays(t *testing.T) {
 }
 
 // ciRed makes the probe's required check fail at the head.
-func ciRed(f *waits.MergeFacts) { f.Checks[0].State = store.CheckFailed }
+func ciRed(f *waits.MergeFacts) { f.CI = waits.RequiredCI{Owed: []string{"Completion"}} }

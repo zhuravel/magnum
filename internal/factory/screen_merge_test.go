@@ -25,8 +25,8 @@ var mergeReadAt = screenNow.Add(-30 * time.Minute)
 // that you can merge past the block.
 func probeMerge() waits.MergeFacts {
 	return waits.MergeFacts{MergeState: "BLOCKED", RulesReadAt: mergeReadAt,
-		Rules:     &waits.RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1},
-		Checks:    []waits.Check{{Name: "Completion", State: waits.CheckPassed, At: mergeReadAt}},
+		Rules:     &waits.RulesFacts{Approvals: 1},
+		CI:        waits.RequiredCI{PassedAt: mergeReadAt},
 		Approvals: []waits.Approval{{Login: "rev-ann", Commit: prHead, At: mergeReadAt}},
 		MergePast: &waits.MergePastFacts{Head: prHead, Can: true, At: mergeReadAt}}
 }
@@ -166,7 +166,7 @@ func TestTheStatusCommentAndTheRowAgreeOnTheMerge(t *testing.T) {
 	stale.Rules.LastPushApproval = true
 	stale.Approvals[0].Commit = strings.Repeat("b9", 20)
 	owed := probeMerge()
-	owed.Checks = nil
+	owed.CI = waits.RequiredCI{Owed: []string{"Completion"}}
 	published := registry.Task{ID: 1, State: registry.TaskPublished, PRNumber: 4534}
 	for name, c := range map[string]struct {
 		f     waits.MergeFacts

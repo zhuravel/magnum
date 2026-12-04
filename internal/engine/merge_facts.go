@@ -234,7 +234,7 @@ func (e *Engine) keepMergePasts(ctx context.Context, past mergePastReader, op st
 		return
 	}
 	for _, pr := range prs {
-		if ctx.Err() != nil || !e.mergePastWanted(ctx, pr, rules) {
+		if ctx.Err() != nil || !e.mergePastWanted(ctx, pr, repo.FullName(), rules) {
 			continue
 		}
 		key := KVPRMergePast(pr.ID)
@@ -260,20 +260,122 @@ func (e *Engine) keepMergePasts(ctx context.Context, past mergePastReader, op st
 // mergePastWanted reports whether pr needs the read of the operator's
 // power to merge past GitHub's block: its review decision is APPROVED,
 // GitHub marks its merge BLOCKED at its head (a conflict reads DIRTY), the
-// rules of its base branch were read, and every check they require passed
-// at the head (the required checks magnum read outside the rollup count,
-// store.WithHeadChecks).
-func (e *Engine) mergePastWanted(ctx context.Context, pr store.PR, rules RepoRules) bool {
+// rules of its base branch were read, and every required check passed at
+// the head as magnum's CI wait reads them (mergeCI).
+func (e *Engine) mergePastWanted(ctx context.Context, pr store.PR, full string, rules RepoRules) bool {
 	if pr.ReviewGate == nil || pr.ReviewGate.Decision != "APPROVED" || pr.CI == nil || pr.CI.SHA != pr.HeadSHA ||
 		pr.CI.Merge != "BLOCKED" || rules.ReadAt.IsZero() || deref(pr.BaseRef) != rules.Branch {
 		return false
 	}
-	outside, err := e.st.HeadChecksOf(ctx, pr.ID)
+	ci, err := mergeCI(ctx, e.st, e.cfg, full, pr)
 	if err != nil {
-		e.warnUnlessStopped(ctx, err, "merge facts: the checks read outside the rollup", "pr", pr.ID)
+		e.warnUnlessStopped(ctx, err, "merge facts: the required checks at the head", "pr", pr.ID)
 		return false
 	}
-	return len(waits.OwedChecks(rules.Rules.RequiredChecks, MergeChecks(store.WithHeadChecks(pr.CI, pr.HeadSHA, outside), pr.HeadSHA))) == 0
+	return len(ci.Owed) == 0
+}
+
+// mergeCI is what magnum's CI wait reads of pr's required checks at its
+// head (fixwork.HeadCI over the registry's list, store.Store.RequiredChecks:
+// cfg's required_checks for repository full, else GitHub's for the default
+// branch, from its rulesets or else its classic branch protection; without
+// the checks ignore_checks names), with the checks read outside the rollup
+// (store.WithHeadChecks), for the merge judge: the checks owed (failed,
+// running, or with no run GitHub requires) and, with none owed, when the
+// last of them passed.
+func mergeCI(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR) (waits.RequiredCI, error) {
+	var configured, ignore []string
+	dispatch := false
+	if cfg != nil {
+		configured, ignore, dispatch = cfg.RequiredChecks(full), cfg.IgnoreChecks(full), cfg.CIDispatch(full) != ""
+	}
+	outside, err := st.HeadChecksOf(ctx, pr.ID)
+	if err != nil {
+		return waits.RequiredCI{}, err
+	}
+	pr.CI = store.WithHeadChecks(pr.CI, pr.HeadSHA, outside)
+	required, err := st.RequiredChecks(ctx, full, configured)
+	if err != nil {
+		return waits.RequiredCI{}, err
+	}
+	g, _, err := st.GitHubRequiredChecks(ctx, full)
+	if err != nil {
+		return waits.RequiredCI{}, err
+	}
+	ci := fixwork.HeadCI(pr, required, g, ignore, dispatch)
+	var out waits.RequiredCI
+	switch names := fixwork.CIEntries(ci.FailedRuns); {
+	case len(names) > 0:
+		out.Owed = names
+	case ci.Failed != "":
+		out.Owed = []string{ci.Failed}
+	}
+	out.Owed = fixwork.WithMissing(out.Owed, ci.Missing)
+	entries := fixwork.SeenRequired(pr, fixwork.WithMissing(slices.Clone(required.Checks), enforcedChecks(pr, g)), ignore)
+	seen := pr.IgnoringChecks(ignore)
+	if ci.Pending {
+		running := runningEntries(seen, entries)
+		if len(running) == 0 { // GitHub's rollup runs: no required entry names the run
+			running = []string{"CI"}
+		}
+		out.Owed = fixwork.WithMissing(out.Owed, running)
+	}
+	if len(out.Owed) == 0 {
+		out.PassedAt = passedAt(seen, entries)
+	}
+	return out, nil
+}
+
+// enforcedChecks are the checks g, GitHub's list for its branch, requires
+// of pr: g's names when g is known and pr's base is g's branch; none
+// otherwise.
+func enforcedChecks(pr store.PR, g store.GitHubRequiredChecks) []string {
+	if !g.Known || g.Branch == "" || deref(pr.BaseRef) != g.Branch {
+		return nil
+	}
+	return g.Checks
+}
+
+// runningEntries are the entries of required whose runs on pr's stored head
+// checks still run, in required's order.
+func runningEntries(pr store.PR, required []string) []string {
+	if pr.CI == nil || pr.CI.SHA != pr.HeadSHA {
+		return nil
+	}
+	var out []string
+	for _, entry := range required {
+		if slices.ContainsFunc(store.RequiredRuns(pr.CI.Checks, entry), func(c store.CheckResult) bool { return c.State == store.CheckPending }) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// passedAt is when the last of pr's required checks passed at its head:
+// the latest end among the runs that count for required (store.RequiredRuns)
+// or, with no entry, among every check of the head (none still running).
+// Zero before the head's checks were read, and with no run to count.
+func passedAt(pr store.PR, required []string) time.Time {
+	if pr.CI == nil || pr.CI.SHA != pr.HeadSHA {
+		return time.Time{}
+	}
+	runs := pr.CI.Checks
+	if len(required) > 0 {
+		runs = nil
+		for _, entry := range required {
+			runs = append(runs, store.RequiredRuns(pr.CI.Checks, entry)...)
+		}
+	}
+	var at time.Time
+	for _, c := range runs {
+		if c.State == store.CheckPending {
+			return time.Time{}
+		}
+		if c.At.After(at) {
+			at = c.At
+		}
+	}
+	return at
 }
 
 // ReadMergeFacts are the facts of pr's merge (of repository full) that
@@ -281,19 +383,18 @@ func (e *Engine) mergePastWanted(ctx context.Context, pr store.PR, rules RepoRul
 // review decision, the head and the draft (fixwork.MergeOf), GitHub's merge
 // state as the last read of the PR's checks kept it (an older head's too:
 // a block GitHub kept through a push still blocks), the latest approval of
-// each reviewer, the checks at the head with those read outside the rollup,
-// the rules of its base branch as the poll recorded them (none for another
-// branch, or before a read that worked), whether you can merge past the
-// block, and whether cfg declares no gh identity for its watch to read
-// that with. A registry that fails is an error, beside the facts pr itself
-// tells (its merge state, approvals and checks in the rollup), which still
-// judge: a block GitHub reads stays a block nothing tells you can pass.
+// each reviewer, the required checks at the head as magnum's CI wait reads
+// them (mergeCI), the rules of its base branch as the poll recorded them
+// (none for another branch, or before a read that worked), whether you can
+// merge past the block, and whether cfg declares no gh identity for its
+// watch to read that with. A registry that fails is an error, beside the
+// facts pr itself tells (its merge state and approvals), which still judge:
+// a block GitHub reads stays a block nothing tells you can pass.
 func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR) (waits.MergeFacts, error) {
 	var f waits.MergeFacts
 	if pr.CI != nil {
 		f.MergeState = pr.CI.Merge
 	}
-	f.Checks = MergeChecks(pr.CI, pr.HeadSHA)
 	for _, r := range pr.LatestReviews {
 		if r.State == "APPROVED" {
 			f.Approvals = append(f.Approvals, waits.Approval{Login: r.Login, Commit: r.CommitSHA, At: deref(r.SubmittedAt)})
@@ -305,17 +406,17 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 		}
 	}
 	f = fixwork.MergeOf(f, pr)
-	outside, err := st.HeadChecksOf(ctx, pr.ID)
+	ci, err := mergeCI(ctx, st, cfg, full, pr)
 	if err != nil {
 		return f, err
 	}
-	f.Checks = MergeChecks(store.WithHeadChecks(pr.CI, pr.HeadSHA, outside), pr.HeadSHA)
+	f.CI = ci
 	raw, found, err := st.GetKV(ctx, KVRepoRules(full))
 	if err != nil {
 		return f, err
 	}
 	if r, ok := ParseRepoRules(raw); found && ok && r.Branch == deref(pr.BaseRef) && !r.ReadAt.IsZero() {
-		f.Rules = &waits.RulesFacts{RequiredChecks: r.Rules.RequiredChecks, Approvals: r.Rules.Approvals, LastPushApproval: r.Rules.LastPushApproval}
+		f.Rules = &waits.RulesFacts{Approvals: r.Rules.Approvals, LastPushApproval: r.Rules.LastPushApproval}
 		f.RulesReadAt = r.ReadAt
 	}
 	if raw, found, err = st.GetKV(ctx, KVPRMergePast(pr.ID)); err != nil {
@@ -352,19 +453,6 @@ func HeadPushes(ctx context.Context, st *store.Store, repo store.Repo, number in
 		out = append(out, waits.Push{Head: d.Head, At: e.At})
 	}
 	return out, nil
-}
-
-// MergeChecks are the checks of ci at head as the merge judge reads them
-// (waits.Check); none when ci is another commit's or not read.
-func MergeChecks(ci *store.CIStatus, head string) []waits.Check {
-	if ci == nil || ci.SHA != head {
-		return nil
-	}
-	out := make([]waits.Check, 0, len(ci.Checks))
-	for _, c := range ci.Checks {
-		out = append(out, waits.Check{Name: c.Name, State: c.State, At: c.At})
-	}
-	return out
 }
 
 // sweepMergePasts drops the merge-past records of the PRs that are no

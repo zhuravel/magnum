@@ -27,17 +27,14 @@ const (
 	PushedOnsetFmt   = "pushed %s after %s's approval"
 )
 
-// CheckPending is the state of a check that has not ended.
-const CheckPending = "pending"
-
 // MergeOnset is since when a merge left to you (MergeYours, MergePast)
 // waits: the latest of magnum's review at f's head (review: when it was
 // posted; zero for none), the passing of the checks required at the head
-// (required: their names; nil counts every check of f, once none is still
-// running) and f's newest approval, with what that fact was ("rev-ann
-// approved", "CI passed at a1b2c3d", "magnum's review at a1b2c3d"). Zero
-// and "" when f and review know none of them.
-func MergeOnset(f MergeFacts, required []string, review time.Time) (time.Time, string) {
+// (f.CI.PassedAt, from the list magnum's CI wait reads) and f's newest
+// approval, with what that fact was ("rev-ann approved", "CI passed at
+// a1b2c3d", "magnum's review at a1b2c3d"). Zero and "" when f and review
+// know none of them.
+func MergeOnset(f MergeFacts, review time.Time) (time.Time, string) {
 	var at time.Time
 	var what string
 	consider := func(t time.Time, words string) {
@@ -46,35 +43,13 @@ func MergeOnset(f MergeFacts, required []string, review time.Time) (time.Time, s
 		}
 	}
 	consider(review, fmt.Sprintf(ReviewOnsetFmt, short(f.Head)))
-	consider(checksPassed(f.Checks, required), fmt.Sprintf(CIPassedOnsetFmt, short(f.Head)))
+	if len(f.CI.Owed) == 0 {
+		consider(f.CI.PassedAt, fmt.Sprintf(CIPassedOnsetFmt, short(f.Head)))
+	}
 	for _, a := range f.Approvals {
 		consider(a.At, fmt.Sprintf(ApprovedOnsetFmt, a.Login))
 	}
 	return at, what
-}
-
-// checksPassed is when the checks passed: the latest end among required
-// (their latest runs, each passed or skipped), else among every check (none
-// still running); zero while one is owed, or with no check to count.
-func checksPassed(checks []Check, required []string) time.Time {
-	var at time.Time
-	if len(required) == 0 {
-		for _, c := range checks {
-			if c.State == CheckPending {
-				return time.Time{}
-			}
-			at = later(at, c.At)
-		}
-		return at
-	}
-	for _, name := range required {
-		c, ok := latestCheck(name, checks)
-		if !ok || c.State != CheckPassed && c.State != CheckSkipped {
-			return time.Time{}
-		}
-		at = later(at, c.At)
-	}
-	return at
 }
 
 // NewApprovalOnset is since when a merge waits on a new approval of login,

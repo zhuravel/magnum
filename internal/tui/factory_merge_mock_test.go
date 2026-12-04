@@ -34,23 +34,23 @@ func fixtureMergeDesk() factoryFrame {
 	ago := func(d time.Duration) time.Time { return factoryNow.Add(-d) }
 	read := ago(30 * time.Minute)
 	probe := waits.MergeFacts{Decision: "APPROVED", Head: mergeMockHead, MergeState: "BLOCKED", RulesReadAt: read,
-		Rules:     &waits.RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1},
-		Checks:    []waits.Check{{Name: "Completion", State: waits.CheckPassed, At: ago(3 * time.Hour)}},
+		Rules:     &waits.RulesFacts{Approvals: 1},
+		CI:        waits.RequiredCI{PassedAt: ago(3 * time.Hour)},
 		Approvals: []waits.Approval{{Login: "rev-ann", Commit: mergeMockHead, At: ago(2 * time.Hour)}},
 		MergePast: &waits.MergePastFacts{Head: mergeMockHead, Can: true, At: read}}
 	unread := probe
 	unread.MergePast = &waits.MergePastFacts{Head: mergeMockHead, At: read, Err: "HTTP 502"}
 	blocked := waits.JudgeMerge(unread, factoryNow)
 	stale := probe
-	stale.Rules = &waits.RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1, LastPushApproval: true}
+	stale.Rules = &waits.RulesFacts{Approvals: 1, LastPushApproval: true}
 	stale.Approvals = []waits.Approval{{Login: "rev-ann", Commit: mergeMockOlder, At: ago(5 * time.Hour)}}
 	again := waits.JudgeMerge(stale, factoryNow)
 	pushes := []waits.Push{{Head: mergeMockOlder, At: ago(6 * time.Hour)}, {Head: "c0ffee1" + mergeMockOlder[7:], At: ago(3 * time.Hour)}}
 	pushedAt, pushedWhat := waits.NewApprovalOnset(stale, "rev-ann", pushes)
 	owed := probe
-	owed.Checks = nil
+	owed.CI = waits.RequiredCI{Owed: []string{"Completion"}}
 	checks := waits.JudgeMerge(owed, factoryNow)
-	mergedAt, mergedWhat := waits.MergeOnset(probe, probe.Rules.RequiredChecks, ago(4*time.Hour))
+	mergedAt, mergedWhat := waits.MergeOnset(probe, ago(4*time.Hour))
 	clean := "nothing open at a1b2c3d · "
 	row := func(id int64, n int, title string, g FactoryGroup, w WaitsOn, move, short string, since, began time.Time, what string) FactoryRow {
 		mark := MarkWaits

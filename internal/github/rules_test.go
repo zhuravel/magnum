@@ -47,16 +47,15 @@ func rulesFake(t *testing.T, status int, body string) *execx.Fake {
 }
 
 // Several rulesets can apply to one branch, and GitHub enforces each: the
-// branch wants the most approvals any of them asks, every check any of
-// them requires (each once, in the order GitHub lists them) and every
-// flag any of them sets.
+// branch wants the most approvals any of them asks and every flag any of
+// them sets. Their required checks are RequiredChecksOf's, not read here.
 func TestBranchRulesMergeEveryRulesetThatApplies(t *testing.T) {
 	f := rulesFake(t, 200, probeRulesBody)
 	got, err := (&Client{Run: f}).BranchRules(context.Background(), "example", "repo", "master")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := BranchRules{RequiredChecks: []string{"Completion", "lint"}, Approvals: 2, LastPushApproval: true,
+	want := BranchRules{Approvals: 2, LastPushApproval: true,
 		UnattributedExtraApproval: true, CodeOwners: true, DismissStale: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("rules = %+v, want %+v", got, want)
@@ -67,16 +66,15 @@ func TestBranchRulesMergeEveryRulesetThatApplies(t *testing.T) {
 	}
 }
 
-// A branch no pull_request rule covers requires no approval and no check
-// (an empty list, never nil: the rules were read); a read GitHub fails is
-// an error, never rules that require nothing.
+// A branch no pull_request rule covers requires no approval; a read GitHub
+// fails is an error, never rules that require nothing.
 func TestBranchRulesWithNoPullRequestRuleRequireNothing(t *testing.T) {
 	for _, body := range []string{`[]`, `[{"type":"deletion","ruleset_source_type":"Repository","ruleset_source":"example/repo","ruleset_id":1}]`} {
 		got, err := (&Client{Run: rulesFake(t, 200, body)}).BranchRules(context.Background(), "example", "repo", "master")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := (BranchRules{RequiredChecks: []string{}}); !reflect.DeepEqual(got, want) {
+		if want := (BranchRules{}); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: rules = %+v, want %+v", body, got, want)
 		}
 	}

@@ -45,7 +45,7 @@ func TestPRStatesReadTheMergeFactsAndTheHeadsOfANewApproval(t *testing.T) {
 		}
 	}
 	rules := engine.RepoRules{Branch: "master", ReadAt: now.Add(-30 * time.Minute), TriedAt: now.Add(-30 * time.Minute),
-		Rules: github.BranchRules{RequiredChecks: []string{"Completion"}, Approvals: 1, LastPushApproval: true}}
+		Rules: github.BranchRules{Approvals: 1, LastPushApproval: true}}
 	setKV(t, st, engine.KVRepoRules("example/shop"), rules)
 	ref := PRRef{"example/shop", 7}
 	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, []PRRef{ref})
@@ -55,8 +55,8 @@ func TestPRStatesReadTheMergeFactsAndTheHeadsOfANewApproval(t *testing.T) {
 	v := views[ref]
 	m := v.Merge
 	if m.MergeState != "BLOCKED" || m.Rules == nil || !m.Rules.LastPushApproval || !m.RulesReadAt.Equal(rules.ReadAt) ||
-		len(m.Approvals) != 1 || m.Approvals[0].Commit != older || len(m.Checks) != 1 {
-		t.Errorf("the merge facts %+v, want BLOCKED, the rules, rev-ann's approval of the older commit and Completion", m)
+		len(m.Approvals) != 1 || m.Approvals[0].Commit != older || !m.CI.PassedAt.Equal(now.Add(-time.Hour)) {
+		t.Errorf("the merge facts %+v, want BLOCKED, the rules, rev-ann's approval of the older commit and Completion's pass", m)
 	}
 	if got := v.judgeMerge(now); got.Class != waits.NewApproval || got.Login != "rev-ann" {
 		t.Errorf("the judge says %+v, want a new approval of rev-ann", got)

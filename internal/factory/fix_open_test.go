@@ -777,8 +777,8 @@ func TestTheFactorysLookFollowsTheMergeJudge(t *testing.T) {
 			r.edit(shopPR, func(l *FixLook) {
 				l.PR.ReviewGate = &store.ReviewGate{Decision: "APPROVED"}
 				l.Merge = waits.MergeFacts{MergeState: "BLOCKED", RulesReadAt: read,
-					Rules:     &waits.RulesFacts{RequiredChecks: []string{"Completion"}, Approvals: 1},
-					Checks:    []waits.Check{{Name: "Completion", State: waits.CheckPassed, At: read}},
+					Rules:     &waits.RulesFacts{Approvals: 1},
+					CI:        waits.RequiredCI{PassedAt: read},
 					Approvals: []waits.Approval{{Login: "rev-ann", Commit: headA, At: read}}}
 				if c.past != nil {
 					p := *c.past

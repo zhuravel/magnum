@@ -52,7 +52,7 @@ func (c mergeClient) BranchRules(_ context.Context, owner, repo, branch string) 
 	}
 	r, ok := c.m.rules[branch]
 	if !ok {
-		return github.BranchRules{RequiredChecks: []string{}}, nil
+		return github.BranchRules{}, nil
 	}
 	return r, nil
 }
@@ -68,9 +68,11 @@ func (c mergeClient) CanMergeAsAdmin(_ context.Context, _, _ string, number int)
 }
 
 // withMergeReads gives every identity of the harness a client that reads a
-// merge's facts through m.
+// merge's facts through m, and GitHub's list of required checks the
+// Completion check (the required-checks record, which the CI wait reads).
 func withMergeReads(m *mergeReads) func(*harness) {
 	return func(h *harness) {
+		h.gh.required = map[string][]string{"talkable/talkable": {"Completion"}}
 		h.d.GitHub = func(id string) GitHub {
 			if id == "zhuravel" || id == "talkable-app" {
 				return mergeClient{fakeGH: h.gh, id: id, m: m}
@@ -81,9 +83,9 @@ func withMergeReads(m *mergeReads) func(*harness) {
 }
 
 // probeRules are the branch rules of the probe of 2026-12-03: one approval
-// and the Completion check.
+// (its Completion check is GitHub's list of required checks).
 func probeRules() map[string]github.BranchRules {
-	return map[string]github.BranchRules{"main": {RequiredChecks: []string{"Completion"}, Approvals: 1, UnattributedExtraApproval: true}}
+	return map[string]github.BranchRules{"main": {Approvals: 1, UnattributedExtraApproval: true}}
 }
 
 // completionCheck is the required check at a PR's head, in state.
@@ -141,7 +143,7 @@ func TestTheRulesAreReadOnceAnHourPerRepository(t *testing.T) {
 	}
 	r, ok := h.repoRules()
 	if !ok || r.Branch != "main" || !r.ReadAt.Equal(t0) || !r.TriedAt.Equal(t0) || r.Err != "" ||
-		!slices.Equal(r.Rules.RequiredChecks, []string{"Completion"}) || r.Rules.Approvals != 1 || !r.Rules.UnattributedExtraApproval {
+		r.Rules.Approvals != 1 || !r.Rules.UnattributedExtraApproval {
 		t.Fatalf("record = %+v %v, want the probe's rules of main read at %s", r, ok, t0)
 	}
 	for range 4 {
@@ -262,7 +264,7 @@ func TestAFailedReadIsRecordedNotGuessed(t *testing.T) {
 	t0 := h.clock.Now()
 	h.tick()
 	r, ok := h.repoRules()
-	if !ok || !r.ReadAt.IsZero() || !r.TriedAt.Equal(t0) || r.Err == "" || r.Rules.RequiredChecks != nil {
+	if !ok || !r.ReadAt.IsZero() || !r.TriedAt.Equal(t0) || r.Err == "" || r.Rules != (github.BranchRules{}) {
 		t.Fatalf("record = %+v %v, want a failed read at %s and no rules", r, ok, t0)
 	}
 	if p, ok := h.mergePast(2); ok {
@@ -290,7 +292,7 @@ func TestAFailedReadIsRecordedNotGuessed(t *testing.T) {
 	h.advance(61 * time.Minute)
 	h.tick()
 	r, _ = h.repoRules()
-	if !r.ReadAt.Equal(t1) || !r.TriedAt.Equal(h.clock.Now()) || r.Err == "" || !slices.Equal(r.Rules.RequiredChecks, []string{"Completion"}) {
+	if !r.ReadAt.Equal(t1) || !r.TriedAt.Equal(h.clock.Now()) || r.Err == "" || r.Rules.Approvals != 1 {
 		t.Errorf("record = %+v, want the rules of %s kept beside the failure", r, t1)
 	}
 	calls := m.seen()
@@ -347,5 +349,43 @@ func TestTheLooksIdleVerdictFollowsTheMergeJudge(t *testing.T) {
 		h.pastSettle()
 		h.tick()
 		h.wantOpen(OpenIdle, c.want)
+	}
+}
+
+// The merge judge reads the required checks magnum's CI wait reads (the
+// review of df217837, P3-1): GitHub's list for the base, from its rulesets
+// or else its classic branch protection (the required-checks record),
+// without what ignore_checks names. A required check you ignore never makes
+// an approved PR wait on CI, and the onset counts from the checks that
+// still count; a required check of that list that failed makes it wait on
+// CI, whatever the rulesets' own rules say (here they require no check).
+func TestTheJudgeReadsTheRequiredChecksMagnumsCIWaitReads(t *testing.T) {
+	failed := time.Date(2026, 10, 5, 9, 30, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		ignore []string
+		owed   []string
+		passed time.Time
+	}{
+		"a required check you ignore": {[]string{"ThirdParty"}, nil, completionCheck(github.CheckPassed).At},
+		"a required check that failed": {nil, []string{"ThirdParty"}, time.Time{}},
+	} {
+		m := &mergeReads{rules: map[string]github.BranchRules{"main": {Approvals: 1}}, can: map[string]bool{"zhuravel": true}}
+		h := newHarness(t, withMergeReads(m), func(h *harness) { h.cfg.Watches[0].IgnoreChecks = c.ignore })
+		h.gh.required = map[string][]string{"talkable/talkable": {"Completion", "ThirdParty"}} // GitHub's list: the classic protection's
+		spec := blockedPR(2, "b1")
+		spec.checks = append(spec.checks, github.Check{Name: "ThirdParty", State: github.CheckFailed, At: failed})
+		h.open(spec)
+		h.startup()
+		h.tick()
+		f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(f.CI.Owed, c.owed) || !f.CI.PassedAt.Equal(c.passed) {
+			t.Errorf("%s: the required CI %+v, want owed %q, passed at %v", name, f.CI, c.owed, c.passed)
+		}
+		if v := waits.JudgeMerge(f, h.clock.Now()); (v.Class == waits.ChecksOwed) != (c.owed != nil) {
+			t.Errorf("%s: the judge says %s %q", name, v.Class, v.Why)
+		}
 	}
 }

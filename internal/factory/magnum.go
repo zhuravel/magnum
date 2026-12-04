@@ -400,21 +400,17 @@ func (v PRState) judgeMerge(now time.Time) waits.MergeVerdict {
 }
 
 // mergeOnset is since when v's merge, left to you, waits, with what began
-// it (waits.MergeOnset): magnum's review at the head, the checks the branch
-// rules require there (every check, before magnum read the rules) and the
+// it (waits.MergeOnset): magnum's review at the head, the required checks
+// passing there (the list magnum's CI wait reads: v.Merge.CI) and the
 // newest approval; zero and "" when v holds none of them.
 func (v PRState) mergeOnset() (time.Time, string) {
 	f := v.Merge
 	f.Head = v.Head
-	var required []string
-	if f.Rules != nil {
-		required = f.Rules.RequiredChecks
-	}
 	var review time.Time
 	if v.Review != nil && v.Review.SHA == v.Head {
 		review = v.Review.At
 	}
-	return waits.MergeOnset(f, required, review)
+	return waits.MergeOnset(f, review)
 }
 
 // ReviewAsk is a review asked of Who ("rev-ann", "team:<slug>") that is
