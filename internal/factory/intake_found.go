@@ -243,7 +243,7 @@ func (e *Engine) retryFound(ctx context.Context, t registry.Task, w *jiraTry) er
 // task.
 func (e *Engine) linkFound(ctx context.Context, t registry.Task, tk jira.Ticket, picked bool) error {
 	if h, err := e.reg.TaskByKey(ctx, tk.Key); err == nil {
-		e.toOperator(ctx, t, keyRuns{h}.Error()+": stop this task", "its key has a task")
+		e.toOperator(ctx, t, keyRuns{h}.Error()+": stop this task", becauseKeyTaken)
 		return nil
 	} else if !errors.Is(err, registry.ErrNotFound) {
 		return err

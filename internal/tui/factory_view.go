@@ -1886,20 +1886,23 @@ func (p *factoryPainter) emptyLine() string {
 	return spaces((p.width-ansi.StringWidth(text))/2) + text
 }
 
-// whyShown says whether home draws the why panel at height: some row
-// carries why lines (FactoryRow.Why), a row is under the cursor, no filter
-// is being typed, and the list keeps room beside it and a question's lines
-// (whyFits).
-func (p *factoryPainter) whyShown(height int) bool {
-	return height > 0 && p.cursor >= 0 && p.f.input == nil && whyFits(height, len(p.f.ask)) &&
-		slices.ContainsFunc(p.rows, func(r FactoryRow) bool { return len(r.Why) > 0 })
+// homeBody is how many lines home's list has at height beside ask lines of
+// a question that wraps, and whether the why panel shows under it: some row
+// of the list carries why lines (why, FactoryRow.Why), a row is under the
+// cursor (selected), no filter is being typed (typing), and the list keeps
+// factoryWhyList lines beside the panel. The panel's lines past the help
+// line's one come off the list. The painter draws by it and the screen's
+// page keys step by it (factoryModel.homeList), so the two never differ.
+func homeBody(height, ask int, selected, typing, why bool) (list int, panel bool) {
+	list = height - factoryTop - factoryBottom - ask
+	if panel = why && selected && !typing && list-factoryWhy >= factoryWhyList; panel {
+		list -= factoryWhy - 1
+	}
+	return max(list, 1), panel
 }
 
-// whyFits says whether a home height lines tall keeps factoryWhyList lines
-// of its list beside the why panel and ask lines of a question.
-func whyFits(height, ask int) bool {
-	return height-factoryTop-factoryBottom-factoryWhy-ask >= factoryWhyList
-}
+// hasWhy reports whether row r carries why lines.
+func hasWhy(r FactoryRow) bool { return len(r.Why) > 0 }
 
 // whyPanel is the why panel's factoryWhy lines for the row under the
 // cursor (spec 6.1): whom it waits on since when with its cause, why magnum
@@ -1925,12 +1928,9 @@ func (p *factoryPainter) whyPanel() []string {
 func (p *factoryPainter) render(height int) (string, map[int64]int) {
 	empty := len(p.rows) == 0 && !p.digestDone()
 	narrowedEmpty := empty && p.f.all != nil && len(p.counted) > 0 // the chips still count what it hides
-	bodyH, why := 0, p.whyShown(height)
+	bodyH, why := 0, false
 	if height > 0 {
-		bodyH = max(height-factoryTop-factoryBottom-len(p.f.ask), 1)
-		if why { // the panel's lines past the help line's one come off the list
-			bodyH -= factoryWhy - 1
-		}
+		bodyH, why = homeBody(height, len(p.f.ask), p.cursor >= 0, p.f.input != nil, slices.ContainsFunc(p.rows, hasWhy))
 	}
 	bands := p.bands()
 	if height > 0 {

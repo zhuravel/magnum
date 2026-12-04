@@ -32,7 +32,7 @@ func (r *qaRig) stopOnOldVerdict(key string, v QAVerdict, probes map[string]stri
 		edit(r.runDir(task.ID, run.N, run.Head), run)
 	}
 	r.writeVerdict(task, run, v)
-	r.e.toOperator(r.ctx, r.reload(task.ID), oldVerdictStop(run), "an agent needs you")
+	r.e.toOperator(r.ctx, r.reload(task.ID), oldVerdictStop(run), becauseAgentFile)
 	if res := r.qaResult(task.ID, run.N, run.Head); res.Outcome != QAOutcomeInterrupted || res.Cut != qaCutTask {
 		r.t.Fatalf("run %d's result %+v, want interrupted by its task", run.N, res)
 	}

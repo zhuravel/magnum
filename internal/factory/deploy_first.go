@@ -129,7 +129,6 @@ func deploying(w prWait, st PRState, paths []string, envs []staging.EnvStatus) p
 		short, what = s, " · "+words
 	}
 	d := waitsWait(waits.ClassDeploying, waitMagnum, short+" ("+staging.MigrationWords(migrations)+")"+what, short, "")
-
 	d.since = w.since
 	return d
 }

@@ -348,7 +348,7 @@ func (e *Engine) runQA(ctx context.Context, t registry.Task, st config.FactorySt
 	case err != nil:
 		return false, err
 	case bh.Problem != "":
-		return false, e.stageFailed(ctx, t, needsYou{"QA cannot start: " + bh.Problem})
+		return false, e.stageFailed(ctx, t, needsYou{"QA cannot start: " + bh.Problem, becauseCopyState})
 	case t.HeadSHA != "" && bh.Head != t.HeadSHA: // QA looks at a checked head only
 		e.endQALogged(ctx, t, "the branch moved", qaCutTask)
 		return false, e.headMoved(ctx, t, bh.Head)
@@ -452,7 +452,7 @@ func (e *Engine) endWalk(ctx context.Context, t registry.Task, st config.Factory
 	if n := qaRowAt(dir, run.Head, qaBlockedOnly); qaBlockedOnly(res) && n >= qaInARow && qaSameStops(dir, run, res) {
 		return true, e.passBlocked(ctx, t, run, res, n)
 	}
-	e.toOperator(ctx, t, qaYouWhat(t, dir, res), "QA could not judge the change")
+	e.toOperator(ctx, t, qaYouWhat(t, dir, res), becauseQAUnjudged)
 	return false, nil
 }
 
@@ -747,12 +747,12 @@ func qaAcceptanceChecks(dir string) ([]string, *endProblem) {
 		return nil, nil
 	case err != nil:
 		return nil, &endProblem{file: acceptanceFile, why: acceptanceFile + " cannot be read, so QA's checks are unknown: " + err.Error(),
-			operator: true}
+			operator: true, b: becauseQAUnjudged}
 	}
 	var a AcceptanceFile
 	if err := json.Unmarshal(b, &a); err != nil {
 		return nil, &endProblem{file: acceptanceFile, why: acceptanceFile + " is not valid JSON, so QA's checks are unknown: " + err.Error(),
-			operator: true}
+			operator: true, b: becauseQAUnjudged}
 	}
 	ids := make([]string, 0, len(a.Checks))
 	for _, c := range a.Checks {
@@ -772,7 +772,7 @@ func qaAcceptanceChecks(dir string) ([]string, *endProblem) {
 func checkQAEnd(dir string, since time.Time) *endProblem {
 	run, ok := readQARun(dir)
 	if !ok || run.Nonce == "" {
-		return &endProblem{file: qaRunFile, why: qaRunFile + " names no QA run ready for its walk", operator: true}
+		return &endProblem{file: qaRunFile, why: qaRunFile + " names no QA run ready for its walk", operator: true, b: becauseQAUnrun}
 	}
 	checks, p := qaAcceptanceChecks(dir)
 	if p != nil {
@@ -1925,7 +1925,7 @@ func (e *Engine) qaUnavailable(ctx context.Context, t registry.Task, run qaRun, 
 			return err
 		}
 	}
-	e.toOperator(ctx, t, qaUnavailableWhat(t, why), "QA could not run")
+	e.toOperator(ctx, t, qaUnavailableWhat(t, why), becauseQAUnrun)
 	return nil
 }
 
@@ -1956,7 +1956,7 @@ func (e *Engine) qaTold(ctx context.Context, t registry.Task, res QAResult) (boo
 	if slices.ContainsFunc(evs, func(ev registry.Event) bool { return ev.Kind == "alert" && !ev.At.Before(res.Ended) }) {
 		return true, nil
 	}
-	e.toOperator(ctx, t, qaYouWhat(t, e.d.Layout.FactoryTaskDir(t.ID), res), "QA stopped for you")
+	e.toOperator(ctx, t, qaYouWhat(t, e.d.Layout.FactoryTaskDir(t.ID), res), becauseQAStopped)
 	return false, nil
 }
 

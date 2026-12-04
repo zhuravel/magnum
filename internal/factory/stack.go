@@ -857,7 +857,7 @@ func (e *Engine) mergeBaseInto(ctx context.Context, t registry.Task, c Copy, rep
 	case err != nil:
 		return err
 	case bh.Problem != "":
-		return e.stageFailed(ctx, t, needsYou{fmt.Sprintf("%s cannot merge %s: %s", TaskKey(t), name, bh.Problem)})
+		return e.stageFailed(ctx, t, needsYou{fmt.Sprintf("%s cannot merge %s: %s", TaskKey(t), name, bh.Problem), becauseCopyState})
 	case bh.Head != t.HeadSHA:
 		return e.headMoved(ctx, t, bh.Head)
 	}
@@ -986,7 +986,7 @@ func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, stack int64
 	yours := fmt.Sprintf("merge it on %s in the copy (`git merge %s`) and commit it, then `magnum factory retry %d`; or %s",
 		t.Branch, target, t.ID, or)
 	if _, ok := sameConflict(dir, target, conflicts); ok {
-		return needsYou{again + ": " + yours}
+		return needsYou{again + ": " + yours, becauseBaseConflict}
 	}
 	if run := mergeRun(dir); len(run) >= maxBaseMerges { // stage_ready.go: the cap counts every merge in a row; its words say what each was
 		source := mergeSource(reworkRecord{Base: name, Stack: stack})
@@ -998,7 +998,7 @@ func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, stack int64
 			what, _ := runWords(run)
 			row = fmt.Sprintf("the writer merged into %s %d times in a row (%s), and now %s", t.Branch, len(run), what, why)
 		}
-		return needsYou{row + ": " + yours}
+		return needsYou{row + ": " + yours, becauseBaseConflict}
 	}
 	rw := reworkRecord{Kind: reworkMergeBase, Base: name, BaseSHA: target, Conflicts: conflicts, Head: t.HeadSHA, Stack: stack, At: e.now()}
 	if stack == 0 {
@@ -1044,7 +1044,7 @@ func (e *Engine) mergedChecks(ctx context.Context, t *registry.Task, c Copy) (ha
 			"with no writer turn", short(head), rw.Base))
 		return true, true, nil
 	case p.operator:
-		return true, false, e.stageFailed(ctx, *t, needsYou{p.why})
+		return true, false, e.stageFailed(ctx, *t, needsYou{p.why, problemBecause(p)})
 	}
 	rw.Checked = cmp.Or(textx.Clip(oneLine(p.why), 300), "failed")
 	if err := writeJSON(filepath.Join(dir, reworkFile), rw); err != nil {

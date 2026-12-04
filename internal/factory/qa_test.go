@@ -544,7 +544,7 @@ func TestQATeardownRunsWhenTheTaskGoesToYou(t *testing.T) {
 	r := newQARig(t)
 	task, _ := r.qaTask("PR-12411")
 	r.toWalk(task)
-	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", "test")
+	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", becauseStageStopped)
 	if l := r.copies.log(); len(l.stoppedBrowsers) != 1 || len(l.stopped) != 1 {
 		t.Fatalf("browsers stopped %v, servers stopped %v; want each once", l.stoppedBrowsers, l.stopped)
 	}
@@ -829,7 +829,7 @@ func TestAQARunIsInTheWorkRecordUntilItEnds(t *testing.T) {
 		rec.Work[0].What != "QA run 1 of PR-12420" {
 		t.Fatalf("work.json %+v (%v, %v), want the QA run", rec, ok, err)
 	}
-	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", "test")
+	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", becauseStageStopped)
 	if rec, _, _ := ReadWork(r.layout); len(rec.Work) != 0 {
 		t.Fatalf("work.json %+v, want nothing once the session ended", rec)
 	}
@@ -896,7 +896,7 @@ func TestATeardownWhoseBrowserStopPanicsStillFreesTheMac(t *testing.T) {
 	task, _ := r.qaTask("PR-12422")
 	r.toWalk(task)
 	r.e.d.Copies = &panickyCopies{fakeCopies: r.copies, stopBrowser: true}
-	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", "test")
+	r.e.toOperator(r.ctx, r.reload(task.ID), "a test sends it to you", becauseStageStopped)
 	if l := r.copies.log(); len(l.stopped) != 1 {
 		t.Fatalf("servers stopped %v, want the one", l.stopped)
 	}

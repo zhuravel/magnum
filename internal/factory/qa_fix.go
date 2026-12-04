@@ -215,7 +215,8 @@ func (e *Engine) qaFixPhase(ctx context.Context, t registry.Task, st config.Fact
 	if !done {
 		roles := e.writerRoles(t)
 		if len(roles) == 0 {
-			return true, e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes the change: QA's defects have no writer to fix them"})
+			return true, e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes the change: QA's defects have no writer to fix them",
+				becauseSetup})
 		}
 		live := make([]string, 0, len(rf.Findings))
 		for _, i := range rf.Findings {
@@ -279,11 +280,11 @@ func (e *Engine) qaStartFix(ctx context.Context, t registry.Task, st config.Fact
 	switch {
 	case unseen:
 		why := e.qaDeclinedWhat(t, run, declined, slices.Collect(maps.Values(pages)), qaReplies(dir, declined, hist), fixes-turns, fixes)
-		return ReviewFile{}, false, e.qaFixStopForYou(ctx, t, run, qaFixStop{Why: why, Declined: stopDeclined}, "the writer declined QA's defects")
+		return ReviewFile{}, false, e.qaFixStopForYou(ctx, t, run, qaFixStop{Why: why, Declined: stopDeclined}, becauseQADeclined)
 	case turns >= fixes:
 		why := e.qaCapWhat(t, dir, run, res, slices.Collect(maps.Values(pages)), back, declined, turns)
 		return ReviewFile{}, false, e.qaFixStopForYou(ctx, t, run, qaFixStop{Why: why, Declined: stopDeclined},
-			"QA's defects outlasted the writer's fix turns")
+			becauseQAOutlasted)
 	}
 	n, err := e.attemptsOf(ctx, t, st)
 	if err != nil {
@@ -426,7 +427,7 @@ func (e *Engine) closeQAFix(ctx context.Context, t registry.Task, run qaRun, res
 		reply := filepath.Join(dir, filepath.FromSlash(qaReplyFile(run.N, run.Head)))
 		why := e.qaDeclinedWhat(cur, run, res.Blocking, slices.Collect(maps.Values(qaVerdictPages(dir, run))), []string{reply},
 			e.qaFixes(cur)-e.qaFixTurns(cur), e.qaFixes(cur))
-		return true, e.qaFixStopForYou(ctx, cur, run, qaFixStop{Why: why, Declined: declined}, "the writer declined QA's defects")
+		return true, e.qaFixStopForYou(ctx, cur, run, qaFixStop{Why: why, Declined: declined}, becauseQADeclined)
 	}
 	reviewed, err := e.qaFixReviewed(ctx, cur)
 	if err != nil || reviewed {
@@ -508,7 +509,7 @@ func (e *Engine) backToReview(ctx context.Context, t registry.Task, because stri
 // here): fix-stop.json first, a qa event, then task t moves to you with its
 // why (a daemon that stops before the move makes it on the next pass,
 // qaToldOfFixStop).
-func (e *Engine) qaFixStopForYou(ctx context.Context, t registry.Task, run qaRun, stop qaFixStop, because string) error {
+func (e *Engine) qaFixStopForYou(ctx context.Context, t registry.Task, run qaRun, stop qaFixStop, b because) error {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	stop.At = e.now()
 	if err := writeJSON(filepath.Join(dir, filepath.FromSlash(run.Dir), qaFixStopFile), stop); err != nil {
@@ -520,7 +521,7 @@ func (e *Engine) qaFixStopForYou(ctx context.Context, t registry.Task, run qaRun
 			return err
 		}
 	}
-	e.toOperator(ctx, t, stop.Why, because)
+	e.toOperator(ctx, t, stop.Why, b)
 	return nil
 }
 
@@ -540,7 +541,7 @@ func (e *Engine) qaToldOfFixStop(ctx context.Context, t registry.Task, stop qaFi
 	}) {
 		return true, nil
 	}
-	e.toOperator(ctx, t, stop.Why, "QA's fix loop stopped for you")
+	e.toOperator(ctx, t, stop.Why, becauseQAFixStopped)
 	return false, nil
 }
 

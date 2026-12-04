@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,12 +33,12 @@ func whyRigOn(r *screenRig) map[string]waits.Class {
 	asks := r.task("PR-12345", "feature", "Credit expiry reminder email", registry.TaskActive, "questions", "", "")
 	asks = r.questions(asks, question("When does the reminder go out?", "Seven days before it expires"))
 	r.move(asks, registry.TaskNeedsYou, waitsYou, "1 question before coding", func(u *registry.TaskUpdate) {
-		u.Because("questions wait for your answers")
+		u.Because(becauseQuestions.words)
 	})
 	r.at(2 * time.Hour)
 	failing := r.task("PR-12346", "bug", "Coupon export", registry.TaskActive, "coding", "", "")
 	r.move(failing, registry.TaskNeedsYou, waitsYou, "the coding stage failed 5 times in a row: boom; fix its cause", func(u *registry.TaskUpdate) {
-		u.Because("a stage that keeps failing")
+		u.Because(becauseStageFailing.words)
 	})
 	odd := r.task("PR-12347", "bug", "Odd cause", registry.TaskActive, "coding", "", "")
 	r.move(odd, registry.TaskNeedsYou, waitsYou, "something new", func(u *registry.TaskUpdate) { u.Because("a cause of a later build") })
@@ -136,8 +137,11 @@ func checkWhy(t *testing.T, row tui.FactoryRow) {
 		if info.Actor != waits.ActorYou {
 			t.Errorf("%s needs you, but its class %s waits on %s", row.Key, row.Class, info.Actor)
 		}
+		if !saysHelp(row.Why[0], row.Help) {
+			t.Errorf("%s: the why's first line %q does not say the help line's words %q", row.Key, row.Why[0], row.Help)
+		}
 	case tui.GroupYours:
-		if !strings.HasPrefix(row.Why[0], "left alone, nothing waits on you: ") || !info.LeftAlone {
+		if !strings.HasPrefix(row.Why[0], "left alone: ") || !info.LeftAlone || slices.ContainsFunc(row.Why, saysYou) {
 			t.Errorf("%s is left alone, but its why lines are %q (class %s)", row.Key, row.Why, row.Class)
 		}
 	case tui.GroupWaits:
@@ -147,24 +151,31 @@ func checkWhy(t *testing.T, row tui.FactoryRow) {
 	}
 }
 
-// A task the factory moved to you says, first in its why, the cause it
-// recorded then (the span's reason, Engine.toOperator's because), since
-// that move; a cause this build does not name is drawn as it is.
-func TestATaskWhyNamesTheSpanReason(t *testing.T) {
+// A task on you says first in its why what its help line says, which the
+// panel takes the place of: a failed stage's error and its fix, a task's
+// first question. Its class is the one of the because the factory recorded
+// when it moved the task to you (the span's reason), and a reason this
+// build does not declare reads as the generic class, whose lines claim
+// nothing it cannot know.
+func TestATaskWhySaysItsHelpLinesWords(t *testing.T) {
 	r, _ := whyRig(t)
 	d := r.data(time.Time{})
-	row := rowOf(t, d, "PR-12346")
-	if want := "waits on you since 07:05: a stage that keeps failing"; len(row.Why) == 0 || row.Why[0] != want {
-		t.Errorf("the failing stage's why %q, want first %q", row.Why, want)
-	}
-	if want := "not automatic: the factory stops a stage that failed 5 times in a row"; len(row.Why) < 2 || row.Why[1] != want {
-		t.Errorf("the failing stage's why %q, want second %q", row.Why, want)
-	}
-	if odd := rowOf(t, d, "PR-12347"); len(odd.Why) == 0 || odd.Why[0] != "waits on you since 07:05: a cause of a later build" {
-		t.Errorf("a cause this build does not name: %q", odd.Why)
-	}
-	if q := rowOf(t, d, "PR-12345"); len(q.Why) == 0 || q.Why[0] != "waits on you since 08:24: questions wait for your answers" {
-		t.Errorf("the questions' why %q", q.Why)
+	for _, c := range []struct {
+		key, first string
+		class      waits.Class
+	}{
+		{"PR-12346", "waits on you since 07:05: the coding stage failed 5 times in a row: boom; fix its cause", waits.ClassStageFailed},
+		{"PR-12347", "waits on you since 07:05: something new", waits.ClassTaskYours},
+		{"PR-12345", `waits on you since 08:24: 1 question before coding · first: "When does the reminder go out?"`, waits.ClassQuestions},
+	} {
+		row := rowOf(t, d, c.key)
+		if len(row.Why) != 3 || row.Why[0] != c.first || row.Class != string(c.class) ||
+			row.Why[1] != "not automatic: "+waits.Info(c.class).NotAuto {
+			t.Errorf("%s: class %s, why %q; want %s, first %q", c.key, row.Class, row.Why, c.class, c.first)
+		}
+		if !strings.HasSuffix(row.Why[0], ": "+strings.TrimPrefix(row.Help, waitsYou+": ")) {
+			t.Errorf("%s: the why's first line %q does not say the help line's words %q", c.key, row.Why[0], row.Help)
+		}
 	}
 }
 
@@ -222,8 +233,40 @@ func TestALeftAloneRowNeverSaysYou(t *testing.T) {
 				t.Errorf("%s: its %s %q says you:", key, what, text)
 			}
 		}
-		if len(row.Why) == 0 || !strings.HasPrefix(row.Why[0], "left alone, nothing waits on you: ") {
+		if len(row.Why) == 0 || !strings.HasPrefix(row.Why[0], "left alone: ") || slices.ContainsFunc(row.Why, saysYou) {
 			t.Errorf("%s: its why %q", key, row.Why)
 		}
+		for _, l := range append([]string{row.Help, card.WaitingFor}, row.Why...) {
+			for _, act := range []string{"yours to follow", "mark it ready", "unmutes it"} {
+				if strings.Contains(l, act) {
+					t.Errorf("%s: %q calls you to act (%q)", key, l, act)
+				}
+			}
+		}
 	}
+}
+
+// saysHelp reports whether why's first line first says the words of the
+// help line help as its cause (after "waits on you since …: "): all of them
+// after the help's "you: ", or, for a merge or a deploy before it, the
+// merge's or the deploy's own clauses of them, whose magnum side (its
+// review at the head) the onset and the class say.
+func saysHelp(first, help string) bool {
+	help = strings.TrimPrefix(help, waitsYou+": ")
+	for i := strings.Index(first, ": "); i >= 0; {
+		if cause := first[i+2:]; cause == help || strings.Contains(help, cause) && strings.Contains(cause, "merge") {
+			return true
+		}
+		j := strings.Index(first[i+2:], ": ")
+		if j < 0 {
+			break
+		}
+		i += 2 + j
+	}
+	return false
+}
+
+// saysYou reports whether line l names you as the one a wait is on.
+func saysYou(l string) bool {
+	return strings.Contains(l, "you:") || strings.Contains(l, "waits on you")
 }

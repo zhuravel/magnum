@@ -7,11 +7,12 @@ import (
 )
 
 // WhyFacts are what a wait's why lines say beside its class (WhyLines):
-// who the row names as acting ("you", "magnum", "CI", "rev-ann"; unused for
-// a class left alone), what waits in its own words (Cause: the row's
-// blocker, or the cause the factory recorded when it moved a task to you),
-// since when (Since; zero: not known) and the fact that began it (Began:
-// "rev-ann approved"; "" for none), and the row's move ("" for none).
+// who the row names as acting ("you", "magnum", "CI", "rev-ann"; "" for the
+// class's actor in its words, "the factory"; unused for a class left
+// alone), what waits in its own words (Cause: the row's help line, the
+// words a stop, a question or the fixer left), since when (Since; zero: not
+// known) and the fact that began it (Began: "rev-ann approved"; "" for
+// none), and the row's move ("" for none).
 type WhyFacts struct {
 	Who, Cause string
 	Since      time.Time
@@ -24,7 +25,7 @@ const (
 	WhyWaitsFmt   = "waits on %s"
 	WhySinceFmt   = " since %s"
 	WhyBeganFmt   = " (%s)"
-	WhyAloneFmt   = "left alone, nothing waits on you: %s"
+	WhyAloneFmt   = "left alone: %s"
 	WhyNotAutoFmt = "not automatic: %s"
 	WhyNowFmt     = "now: %s"
 	WhyAfterFmt   = "after %s: %s"
@@ -35,8 +36,9 @@ const (
 // panel) at now, three at most: (1) the cause, whom it waits on and since
 // when, with the fact that began it ("waits on you since 14:05 (rev-ann
 // approved): approved by rev-ann, merge is yours"); a class left alone says
-// it waits on nobody, with no since; a task that is done says its words
-// alone; (2) on you, or left alone, why magnum did not do it ("not
+// it is left alone and why, with no since and naming no one ("left alone:
+// #12 is muted"); a task that is done says its words alone; (2) on you, or
+// left alone, why magnum did not do it ("not
 // automatic: magnum never merges"), else what the one who acts does now
 // ("now: CI runs at the head"); (3) what follows the move ("after merge #12
 // on GitHub: GitHub merges the PR, …"), or with no move what follows
@@ -51,7 +53,7 @@ func WhyLines(c Class, f WhyFacts, now time.Time) []string {
 	case i.Actor == ActorNobody:
 		first = f.Cause
 	default:
-		first = fmt.Sprintf(WhyWaitsFmt, cmp.Or(f.Who, string(i.Actor)))
+		first = fmt.Sprintf(WhyWaitsFmt, cmp.Or(f.Who, i.Actor.Words()))
 		if !f.Since.IsZero() {
 			first += fmt.Sprintf(WhySinceFmt, clock(f.Since, now))
 		}

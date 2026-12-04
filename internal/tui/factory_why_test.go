@@ -96,7 +96,7 @@ func TestThePanelExplainsTheRowUnderTheCursor(t *testing.T) {
 		}
 	}
 	if !strings.HasPrefix(f.Rows[0].Why[0], "waits on you since 12:09: reply to alice") ||
-		f.Rows[0].Why[1] != "not automatic: magnum answers no reviewer's thread for you" {
+		f.Rows[0].Why[1] != "not automatic: "+waits.Info(waits.ClassThreads).NotAuto {
 		t.Errorf("the fixture's why lines are not the class table's: %q", f.Rows[0].Why)
 	}
 }
@@ -170,7 +170,7 @@ func TestAQuestionStaysDrawnBesideThePanel(t *testing.T) {
 			if !strings.Contains(view, "y/N") {
 				t.Errorf("%dx%d: the question is not drawn:\n%s", w, ht, view)
 			}
-			if got, want := strings.Contains(view, "not automatic: no fix loop takes the open findings"), ht >= 15; got != want {
+			if got, want := strings.Contains(view, "not automatic: "+waits.Info(waits.ClassFindings).NotAuto[:30]), ht >= 15; got != want {
 				t.Errorf("%dx%d: the panel shows %v beside the question, want %v:\n%s", w, ht, got, want, view)
 			}
 			for i, l := range strings.Split(h.view(), "\n") {
@@ -222,6 +222,107 @@ func TestThePageStepIsTheListBesideThePanel(t *testing.T) {
 		if shown != (ht >= 15) {
 			t.Errorf("%d lines: the panel shows %v", ht, shown)
 		}
+	}
+}
+
+// manyRows are rows and n copies of the first of them in WAITS ON OTHERS,
+// each its own task, so that home's list is longer than the screen.
+func manyRows(rows []FactoryRow, n int) []FactoryRow {
+	i := slices.IndexFunc(rows, func(r FactoryRow) bool { return r.Group == GroupWaits })
+	out := slices.Clone(rows)
+	for k := range n {
+		r := rows[i]
+		r.ID, r.Key = int64(100+k), fmt.Sprintf("PR-%d", 13000+k)
+		out = append(out, r)
+	}
+	return out
+}
+
+// The page keys move the cursor by the list the screen draws, less one:
+// the panel's lines come off it while it shows (from 15 lines), and a short
+// screen without the panel steps by its whole list.
+func TestThePageKeysStepByTheListTheScreenDraws(t *testing.T) {
+	for _, ht := range []int{12, 15, 24, 40} {
+		h := testFactory(t, 140, ht)
+		h.src.change(func(d *FactoryData) { d.Rows = manyRows(withWhy(factoryFrame{Rows: d.Rows}, true).Rows, 40) })
+		h.press("ctrl+r", "g")
+		lines := strings.Split(ansi.Strip(h.view()), "\n")
+		shown := strings.Contains(strings.Join(lines, "\n"), "not automatic:")
+		drawn := ruleIndex(lines) - factoryTop
+		if shown {
+			drawn -= factoryWhy
+		}
+		if shown != (ht >= 15) {
+			t.Errorf("%d lines: the panel shows %v", ht, shown)
+		}
+		h.press("pgdown")
+		if h.m.selIdx != drawn-1 {
+			t.Errorf("%d lines: pgdown moved the cursor to row %d, want %d (the list draws %d lines)", ht, h.m.selIdx, drawn-1, drawn)
+		}
+		h.press("pgup")
+		if h.m.selIdx != 0 {
+			t.Errorf("%d lines: pgup moved the cursor to row %d, want 0", ht, h.m.selIdx)
+		}
+	}
+}
+
+// The list home reports, which the page keys step by, is the list it draws
+// beside a question that wraps and the panel, at every height: the panel
+// shows only while the list keeps its room beside the question's lines,
+// and the question's lines come off the list.
+func TestTheListHomeReportsIsTheListItDraws(t *testing.T) {
+	for _, w := range []int{80, 100} {
+		for ht := 10; ht <= 24; ht++ {
+			h := testFactory(t, w, ht)
+			h.src.change(func(d *FactoryData) { d.Rows = withWhy(factoryFrame{Rows: d.Rows}, true).Rows })
+			h.press("ctrl+r", "g")
+			h.selectRow("PR-12345")
+			h.press("T")
+			ask := len(h.m.homeFrame().ask)
+			if ask == 0 {
+				t.Fatalf("%dx%d: T's question does not wrap above the rule:\n%s", w, ht, h.view())
+			}
+			lines := strings.Split(ansi.Strip(h.view()), "\n")
+			r, _ := h.m.selectedRow()
+			shown := strings.Contains(strings.Join(lines, "\n"), r.Why[1][:24])
+			drawn := ruleIndex(lines) - factoryTop - ask
+			if shown {
+				drawn -= factoryWhy
+			}
+			if got := h.m.homeList(); got != drawn {
+				t.Errorf("%dx%d: home reports a list of %d, draws %d (the panel %v, %d question lines):\n%s", w, ht, got, drawn, shown, ask,
+					strings.Join(lines, "\n"))
+			}
+			h.press("n")
+		}
+	}
+}
+
+// The panel follows the cursor through the frame cache: j from one NEEDS
+// YOU row to another of the same kind (the same hints, the same marks)
+// draws the second row's why, never the first's frame again.
+func TestACursorMoveRedrawsThePanel(t *testing.T) {
+	h := testFactory(t, 140, 24)
+	h.src.change(func(d *FactoryData) {
+		rows := withWhy(factoryFrame{Rows: d.Rows}, true).Rows
+		twin := rows[0]
+		twin.ID, twin.Key, twin.GitHub = 9, "#4513", "#4513"
+		twin.Why = slices.Clone(twin.Why)
+		twin.Why[0] = strings.Replace(twin.Why[0], "reply to alice", "reply to rev-ann", 1)
+		d.Rows = slices.Insert(rows, 1, twin)
+	})
+	h.press("ctrl+r", "g")
+	panel := func() string {
+		lines := strings.Split(ansi.Strip(h.view()), "\n")
+		return strings.TrimSpace(lines[ruleIndex(lines)-factoryWhy])
+	}
+	first := panel()
+	h.press("j")
+	if r, ok := h.m.selectedRow(); !ok || r.Key != "#4513" {
+		t.Fatalf("j did not move to the twin row: %v", r.Key)
+	}
+	if second := panel(); second == first || !strings.Contains(second, "reply to rev-ann") {
+		t.Errorf("after j the panel says %q, before it %q", second, first)
 	}
 }
 

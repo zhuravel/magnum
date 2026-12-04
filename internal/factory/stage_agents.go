@@ -298,6 +298,9 @@ type stageRole struct {
 	problem *endProblem
 	pause   string
 	nudged  bool
+	// stopBy is why the end of its run waits on you, when it does (ended:
+	// the because of its end problem, or of a needsYou of its questions).
+	stopBy because
 	// fresh is the prompt after the attempt's first one that a fresh
 	// session of the role starts with (nextFresh); freshOver: that session
 	// starts its lost-pane recoveries over (your answer's start, never the
@@ -500,7 +503,7 @@ func (e *Engine) runTurn(ctx context.Context, t registry.Task, st config.Factory
 	if err := e.applyStops(ctx, t, a, run); err != nil {
 		return false, e.stageFailed(ctx, t, err)
 	}
-	if you, asks := e.youOf(ctx, &t, st, a, run, rebuilt, dir); you != "" {
+	if you, asks := e.youOf(ctx, &t, st, a, run, rebuilt, dir); you.what != "" {
 		e.setAsideBeforeYou(ctx, t, st, run)
 		for i, ask := range asks { // stops past their budgets: each its question, the last one's wait the task's
 			if i < len(asks)-1 {
@@ -511,7 +514,7 @@ func (e *Engine) runTurn(ctx context.Context, t registry.Task, st config.Factory
 			}
 			return false, e.stageFailed(ctx, t, asksYou{ask})
 		}
-		return false, e.stageFailed(ctx, t, needsYou{you})
+		return false, e.stageFailed(ctx, t, you)
 	}
 	if waits, err := e.suspended(ctx, &t, run); err != nil || waits {
 		e.setAsideBeforeYou(ctx, t, st, run)
@@ -540,16 +543,18 @@ func (e *Engine) runTurn(ctx context.Context, t registry.Task, st config.Factory
 // you for: the waits the runtime's events (the rebuild's, then the observe
 // pass's) bring, every one of them, else the recheck of the roles that
 // failed (recheckFailed), and the questions stops past their budgets ask
-// (run.ask). "" for nothing. With no question, the task waits on you for
-// every wait, named in one line; with one, it waits on the question, and
-// the events of the other waits are kept for the pass after your answer
-// (the task's inbox), so none is dropped.
+// (run.ask). needsYou{} for nothing. With no question, the task waits on
+// you for every wait, named in one line, for the because of the first
+// (eventBecause); with one, it waits on the question, and the events of the
+// other waits are kept for the pass after your answer (the task's inbox),
+// so none is dropped.
 func (e *Engine) youOf(ctx context.Context, tp *registry.Task, st config.FactoryStage, a registry.Attempt, run *agentsRun,
-	rebuilt []runtime.Event, dir string) (string, []stopQuestion) {
+	rebuilt []runtime.Event, dir string) (needsYou, []stopQuestion) {
 	var (
 		whats, asked []string
 		asks         []stopQuestion
 		kept         []runtime.Event
+		firsts       []runtime.Event
 	)
 	for _, ev := range append(rebuilt, e.takeEvents(tp.ID)...) {
 		run.ask = nil
@@ -558,19 +563,20 @@ func (e *Engine) youOf(ctx context.Context, tp *registry.Task, st config.Factory
 		case run.ask != nil: // every stop's question of the pass is asked: one taken here is never asked again
 			asks, asked = append(asks, *run.ask), append(asked, what)
 		case !slices.Contains(whats, what):
-			whats, kept = append(whats, what), append(kept, ev)
+			whats, kept, firsts = append(whats, what), append(kept, ev), append(firsts, ev)
 		}
 	}
 	if len(asks) > 0 {
 		e.inbox[tp.ID] = append(kept, e.inbox[tp.ID]...)
-		return asked[0], asks
+		return needsYou{asked[0], becauseQuestions}, asks
 	}
-	you := strings.Join(whats, "; ")
-	if you == "" {
-		run.ask = nil
-		if you = e.recheckFailed(ctx, tp, st, a, run, dir); run.ask != nil {
-			asks = append(asks, *run.ask)
-		}
+	if len(whats) > 0 {
+		return needsYou{strings.Join(whats, "; "), eventBecause(firsts[0].Kind, run.byName(firsts[0].Role))}, nil
+	}
+	run.ask = nil
+	you := e.recheckFailed(ctx, tp, st, a, run, dir)
+	if run.ask != nil {
+		asks = append(asks, *run.ask)
 	}
 	return you, asks
 }
@@ -594,21 +600,26 @@ func (e *Engine) keepRebuilt(id int64, run *agentsRun, rebuilt []runtime.Event) 
 	}
 }
 
-// needsYou is what an agents stage waits on you for (an agent that needs
-// you, a file it wrote no valid one of after its nudge): no failure of the
-// task, which goes to NEEDS YOU with it (stageFailed).
-type needsYou struct{ what string }
+// needsYou is what a stage waits on you for (an agent that needs you, a
+// file it wrote no valid one of after its nudge, a copy, a config, a branch
+// not as the stage needs them), and why (b, its class): no failure of the
+// task, which goes to NEEDS YOU with it (stageFailed). needsYou{} is none.
+type needsYou struct {
+	what string
+	b    because
+}
 
 func (n needsYou) Error() string { return waitsYou + ": " + n.what }
 
-// stageFailed moves task t to NEEDS YOU on a needsYou (nil comes back: the
-// task waits, it did not fail) and returns any other error as it is.
+// stageFailed moves task t to NEEDS YOU on a needsYou, for its because (nil
+// comes back: the task waits, it did not fail), and returns any other error
+// as it is.
 func (e *Engine) stageFailed(ctx context.Context, t registry.Task, err error) error {
 	if a, ok := errors.AsType[asksYou](err); ok {
 		return e.askStop(ctx, t, a.ask)
 	}
 	if n, ok := errors.AsType[needsYou](err); ok {
-		e.toOperator(ctx, t, n.what, "an agent needs you")
+		e.toOperator(ctx, t, n.what, n.b)
 		return nil
 	}
 	return err
@@ -1104,7 +1115,7 @@ func (e *Engine) roleEnd(st config.FactoryStage, dir string, since time.Time, r 
 // cannotRun is the needsYou of a role that may not run on its task
 // (Runtime.RunsAs's error).
 func cannotRun(role config.Role, err error) needsYou {
-	return needsYou{"the " + role.Name + " agent cannot run: " + err.Error()}
+	return needsYou{"the " + role.Name + " agent cannot run: " + err.Error(), becauseSetup}
 }
 
 // runAsRoles are the roles of run as they run.
@@ -1265,6 +1276,7 @@ func (e *Engine) ended(ctx context.Context, tp *registry.Task, st config.Factory
 	case err != nil:
 		e.log.Warn("ask a role's questions", "task", t.ID, "role", r.runAs.Name, "err", err)
 		if n, ok := errors.AsType[needsYou](err); ok {
+			r.stopBy = n.b
 			return n.what
 		}
 		// The registry failed: the end is taken again on the next pass.
@@ -1317,7 +1329,7 @@ func (e *Engine) ended(ctx context.Context, tp *registry.Task, st config.Factory
 	case p.change:
 		e.noteTurn(t, a, r, runID, p) // its failure, for the progress at the cap
 		if what := e.fixOrWait(ctx, t, a, run, r, p); what != "" {
-			r.failed = p.file
+			r.failed, r.stopBy = p.file, problemBecause(p)
 			return what
 		}
 		return ""
@@ -1325,7 +1337,7 @@ func (e *Engine) ended(ctx context.Context, tp *registry.Task, st config.Factory
 		r.next, r.problem = nextNudge, p
 		return ""
 	}
-	r.failed = p.file
+	r.failed, r.stopBy = p.file, problemBecause(p)
 	run.ask = cmp.Or(p.ask, run.ask) // a check that named no failure of the code: its question
 	return noValidFile(r, p)
 }
@@ -1614,8 +1626,10 @@ func asStageRuns(st config.FactoryStage, role config.Role) config.Role {
 // which forgot their result). A role whose turn was a prompt you let go is
 // checked so too: nothing watches that turn, so until its end fact holds the
 // task waits on you with a plain reason (letGoWait), never in silence, and
-// the prompt is never sent again.
-func (e *Engine) recheckFailed(ctx context.Context, t *registry.Task, st config.FactoryStage, a registry.Attempt, run *agentsRun, dir string) string {
+// the prompt is never sent again. Each wait comes with its problem's
+// because (problemBecause); needsYou{} for none.
+func (e *Engine) recheckFailed(ctx context.Context, t *registry.Task, st config.FactoryStage, a registry.Attempt, run *agentsRun,
+	dir string) needsYou {
 	for _, r := range run.roles {
 		if r.failed == "" && !r.letGo {
 			continue
@@ -1653,21 +1667,21 @@ func (e *Engine) recheckFailed(ctx context.Context, t *registry.Task, st config.
 		}
 		switch {
 		case p != nil && r.letGo && !p.operator:
-			return letGoWait(r, p, t.Branch)
+			return needsYou{letGoWait(r, p, t.Branch), problemBecause(p)}
 		case p != nil && p.change && p.merge == "": // checked again (your answer, say): a fix turn while its budget gives one
 			r.failed = ""
 			if what := e.fixOrWait(ctx, *t, a, run, r, p); what != "" {
 				r.failed = p.file
-				return what
+				return needsYou{what, problemBecause(p)}
 			}
 			continue
 		case p != nil:
 			run.ask = cmp.Or(p.ask, run.ask) // a check that named no failure of the code: its question
-			return noValidFile(r, p)
+			return needsYou{noValidFile(r, p), problemBecause(p)}
 		}
 		r.ok, r.failed, r.letGo = true, "", false
 	}
-	return ""
+	return needsYou{}
 }
 
 // beforeLetGo is the problem of a role r whose turn was a prompt you let go
@@ -1988,7 +2002,7 @@ func (e *Engine) quitHeld(t registry.Task, run *agentsRun, waiting string, holds
 		if holds && !now.Before(until.Add(e.poll())) {
 			return needsYou{"the factory still cannot quit " + TaskKey(t) + "'s Codex sessions " + textx.DurationWords(now.Sub(q.inPane)) +
 				" after its first try, past human_cooldown (" + why + "), and " + waiting + " waits for that: leave the task's panes, or close " +
-				"its Codex panes in herdr (a herdr that cannot say where you are reads as you in a pane)" + retryHint(t)}
+				"its Codex panes in herdr (a herdr that cannot say where you are reads as you in a pane)" + retryHint(t), becauseCodexInPane}
 		}
 		return heldError{who: waitAgent, what: "you're in a pane of this task, or typed in one within human_cooldown (" + textx.DurationWords(cool) +
 			"): its Codex sessions are quit once that has passed (by " + until.Local().Format("15:04") + "), and " + waiting + " waits for that"}
@@ -1999,7 +2013,7 @@ func (e *Engine) quitHeld(t registry.Task, run *agentsRun, waiting string, holds
 			after = textx.DurationWords(span)
 		}
 		return needsYou{"the factory could not quit " + TaskKey(t) + "'s Codex sessions in " + after + " (" + why + "), and " + waiting +
-			" waits for that: close the task's Codex panes in herdr" + retryHint(t)}
+			" waits for that: close the task's Codex panes in herdr" + retryHint(t), becauseCodexQuit}
 	}
 	return heldError{who: waitAgent, what: "the task's Codex sessions are not quit yet (" + why + "); " + waiting + " waits for the quit, tried again each poll"}
 }
@@ -2104,7 +2118,7 @@ func cmpErr(first, second error) error {
 func (e *Engine) sendRefused(ctx context.Context, t registry.Task, a registry.Attempt, r *stageRole, err error) error {
 	var who, what string
 	if d, ok := errors.AsType[*runtime.DeniedError](err); ok {
-		return needsYou{d.Error()}
+		return needsYou{d.Error(), becauseVolumeDenied}
 	}
 	if w, ok := errors.AsType[*runtime.WaitError](err); errors.Is(err, runtime.ErrDraining) || (ok && w.Who == holdRestart) {
 		return heldError{who: holdRestart, what: drainWhat} // a start the drain holds, as a launch's: no wait recorded
@@ -2154,7 +2168,7 @@ func noProgressWhy(err error) string {
 // something else is not lost. Else the wait is a held error.
 func (e *Engine) unknownHeld(ctx context.Context, t registry.Task, es []registry.LedgerEntry) error {
 	if you := e.unknownToYou(es); len(you) > 0 {
-		return needsYou{runtime.UnknownReason(t.ID, you...)}
+		return needsYou{runtime.UnknownReason(t.ID, you...), becauseDelivery}
 	}
 	what := unknownWait(unknownRoles(es))
 	e.waitOn(ctx, t, waitAgent, what)

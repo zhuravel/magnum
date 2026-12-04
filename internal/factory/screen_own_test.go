@@ -330,8 +330,8 @@ func TestAMutedOwnPRSaysItIsMuted(t *testing.T) {
 		v.Open.Off = engine.OpenOffMuted
 	})
 	row := rowOf(t, r.data(time.Time{}), "#4608")
-	if row.Group != tui.GroupYours || row.PR.Off == "" || row.WaitsOn[0].What != "#4608 is muted: U unmutes it" {
-		t.Errorf("a muted PR: %+v (%+v), want it dim in LEFT ALONE with the way to unmute it", row, row.PR)
+	if row.Group != tui.GroupYours || row.PR.Off == "" || row.WaitsOn[0].What != "#4608 is muted" {
+		t.Errorf("a muted PR: %+v (%+v), want it dim in LEFT ALONE, saying it is muted", row, row.PR)
 	}
 }
 
@@ -399,8 +399,8 @@ func TestAnOwnPRWithoutAVerdictSaysWhatMagnumDid(t *testing.T) {
 		row.WaitsOn[0] != (tui.WaitsOn{Who: "reviewers", What: "magnum commented at a1b2c3d · no approval yet", Short: "no approval yet"}) {
 		t.Errorf("an own PR magnum reviewed at its head: %+v (%+v)", row, row.PR)
 	}
-	for key, want := range map[string]string{"#4712": "#4712 is yours to follow: magnum does not review it",
-		"#4713": "#4713 is yours to follow: it was open before magnum first synced the repository"} {
+	for key, want := range map[string]string{"#4712": "magnum's watch rules skip #4712",
+		"#4713": "#4713 was open before magnum first synced the repository"} {
 		row := rowOf(t, d, key)
 		if row.Group != tui.GroupYours || row.PR.Off != want || row.WaitsOn[0].What != want || row.Move != "" {
 			t.Errorf("%s: %+v (%+v), want it dim in LEFT ALONE: %q", key, row, row.PR, want)

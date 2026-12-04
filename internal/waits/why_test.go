@@ -2,6 +2,7 @@ package waits
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,9 +36,12 @@ func TestWhyLinesSayCauseSinceNotAutomaticAndAfter(t *testing.T) {
 		{"no since known", ClassLooking, WhyFacts{Who: "magnum", Cause: "looking at #12"},
 			[]string{"waits on magnum: looking at #12", "now: magnum reads the PR and decides what it waits on",
 				"then: the row says what the PR waits on"}},
-		{"muted: left alone", ClassMuted, WhyFacts{Who: "you", Cause: "#12 is muted: U unmutes it", Since: since, Move: "U"},
-			[]string{"left alone, nothing waits on you: #12 is muted: U unmutes it", "not automatic: magnum starts no review or fix on a muted PR",
-				"then: magnum reviews the PR again once you unmute it"}},
+		{"muted: left alone", ClassMuted, WhyFacts{Who: "you", Cause: "#12 is muted", Since: since, Move: "U"},
+			[]string{"left alone: #12 is muted", "not automatic: magnum starts no review or fix on a muted PR",
+				"then: magnum reviews the head once you unmute it, unless it reviewed that head already"}},
+		{"the factory's own wait names the factory", ClassQueued, WhyFacts{Cause: "copy: starts after PR-12388", Since: since},
+			[]string{"waits on the factory since 13:00: copy: starts after PR-12388", "now: the task waits for a free copy",
+				"then: the task starts once a copy frees"}},
 		{"done", ClassDone, WhyFacts{Who: "nothing", Cause: "merged 13:20", Since: since},
 			[]string{"merged 13:20", "now: nothing waits on it"}},
 		{"a class the table does not know", "no_such_class", WhyFacts{Who: "you", Cause: "something", Since: since},
@@ -59,6 +63,22 @@ func TestEveryClassOnYouHasThreeWhyLines(t *testing.T) {
 		}
 		if Info(c).Actor == ActorYou && len(got) != 3 {
 			t.Errorf("%s: on you with %d why lines: %q", c, len(got), got)
+		}
+	}
+}
+
+// No why line of a class left alone says "you:" or "waits on you": nothing
+// waits on anyone there (spec rule 3), and a line that names you reads as
+// a call to act.
+func TestNoLeftAloneWhyLineSaysYou(t *testing.T) {
+	for _, c := range Classes() {
+		if !Info(c).LeftAlone {
+			continue
+		}
+		for _, line := range WhyLines(c, WhyFacts{Who: "you", Cause: "#12 is muted", Since: mergeNow, Move: "U"}, mergeNow) {
+			if strings.Contains(line, "you:") || strings.Contains(line, "waits on you") {
+				t.Errorf("%s: %q names you", c, line)
+			}
 		}
 	}
 }

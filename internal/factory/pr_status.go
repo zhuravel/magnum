@@ -369,8 +369,8 @@ func fixLoopOf(st PRState, fix FixRecord) prstatus.FixLoop {
 // words: an ended task's end, waiting on nobody; a published one's PR
 // waits as its row on the screen says (publishedWait, by magnum's view st
 // at c, a closed PR waiting c.grace for a reopen). A PR magnum leaves alone
-// (a mute, a draft, one it does not review), whose row names no one, is its
-// author's to follow: it waits on you, as the file has said of it.
+// (a mute, a draft, one it does not review), whose row names no one, waits
+// on nobody, as the screen says (spec 5.6: the surfaces agree).
 func nowOf(t registry.Task, st PRState, c prClock) prstatus.Now {
 	switch t.State {
 	case registry.TaskDone:
@@ -382,7 +382,7 @@ func nowOf(t registry.Task, st PRState, c prClock) prstatus.Now {
 	}
 	w := publishedWait(t, st.Ref, st, c)
 	if waits.Info(w.class).LeftAlone {
-		return prstatus.Now{Who: prstatus.WhoYou, Stage: prstatus.StagePublished}
+		return prstatus.Now{Who: prstatus.WhoNone, Stage: prstatus.StagePublished}
 	}
 	return prstatus.Now{Who: whoOf(w.on.Who), Stage: prstatus.StagePublished}
 }

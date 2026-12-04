@@ -6,9 +6,11 @@ package factory
 // why magnum did not do it (or what the one who acts does now), and what
 // follows the move. A PR's wait names its class where the screen decides
 // it (prWait.class); a task's class comes from its state and its wait
-// (taskClass), and for a task the factory moved to you, from the cause it
-// recorded then (the span's reason, Engine.toOperator's because), which is
-// also its why's first cause.
+// (taskClass), and for a task the factory moved to you, from the because
+// it recorded then (the span's reason, read back exactly: operatorClass).
+// The first line says the help line's words, which the panel takes the
+// place of: a stage's error and its fix, a task's first question, a PR's
+// long wait, every item the fixer left.
 
 import (
 	"cmp"
@@ -20,46 +22,71 @@ import (
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
-// whyOf sets row's class c and its why lines at now: cause is what the
-// first says, "" for its first blocker's What; who is that blocker's, and
-// since when it waits its onset, else its Since.
+// whyOf sets row's class c and its why lines at now, once its help line is
+// set: cause is what the first says, "" for the help line's words
+// (whyCause), and since when it waits its onset, else its Since.
 func whyOf(row *tui.FactoryRow, c waits.Class, cause string, now time.Time) {
-	var who, what string
-	if len(row.WaitsOn) > 0 {
-		who, what = row.WaitsOn[0].Who, row.WaitsOn[0].What
-	}
+	who, words := whyCause(row, waits.Info(c).Actor)
 	row.Class = string(c)
-	row.Why = waits.WhyLines(c, waits.WhyFacts{Who: who, Cause: cmp.Or(cause, what), Since: row.Waited(), Began: row.BeganWhat,
+	row.Why = waits.WhyLines(c, waits.WhyFacts{Who: who, Cause: cmp.Or(cause, words), Since: row.Waited(), Began: row.BeganWhat,
 		Move: row.Move}, now)
+}
+
+// whyCause is whom row, whose class's actor is actor, waits on and its help
+// line's words, as the why's first line says them. A blocker that names a
+// person or a plain actor (you, magnum, CI, a reviewer or the person you
+// asked) is named, and the help line says the rest after its "who: "; the
+// reviewers as a whole are the actor's words ("the reviewers"); a column
+// word (agent, copy, usage, a hold) gives way to the actor's words ("the
+// factory") and stays in the help line, which is said whole ("copy: starts
+// after PR-12388"). With no help line, the blocker's long form or words.
+func whyCause(row *tui.FactoryRow, actor waits.Actor) (who, cause string) {
+	if len(row.WaitsOn) == 0 {
+		return "", row.Help
+	}
+	b := row.WaitsOn[0]
+	words := cmp.Or(b.Long, b.What)
+	person := b.Who == waitsYou || b.Who == "magnum" || b.Who == waitCI ||
+		(actor == waits.ActorReviewers || actor == waits.ActorAuthor) && b.Who != waitReviewers
+	switch {
+	case b.Who == "":
+		return "", cmp.Or(row.Help, words)
+	case !person && b.Who != waitReviewers:
+		return "", cmp.Or(row.Help, blockerWords(b, words))
+	}
+	if person {
+		who = b.Who
+	}
+	if rest, ok := strings.CutPrefix(row.Help, b.Who+": "); ok {
+		return who, rest
+	}
+	return who, cmp.Or(row.Help, words)
 }
 
 // taskWhy sets task v's row's class and why lines (whyOf): its PR's wait's
 // for a published task whose PR magnum read; else the task's own
-// (taskClass), whose cause is, for a task on you, the cause the factory
-// recorded when it moved it to you (onYouReason) when the row's first
-// blocker is that wait.
+// (taskClass), whose words are its help line's.
 func (s *screen) taskWhy(v *taskView, row *tui.FactoryRow) {
 	if v.pr != nil {
 		whyOf(row, v.pr.class, v.pr.cause, s.now)
 		return
 	}
-	cause := ""
-	if waitsOnYou(v.t) && v.prov == 0 {
-		cause = onYouReason(v.spans)
-	}
-	whyOf(row, s.taskClass(v), cause, s.now)
+	whyOf(row, s.taskClass(v), "", s.now)
 }
 
-// onYouReason is why the factory last moved a task with spans to you: the
-// reason of the newest of its spans on you, within the run of them that
-// ends the list; "" when none of them recorded one.
-func onYouReason(spans []registry.Span) string {
+// onYouClass is the class of the wait on you of a task with spans: the
+// class of the because that last moved it to you, the newest of its spans
+// on you whose reason a because declares, within the run of them that ends
+// the list. A span of the run with other words (a stay that marks Codex
+// never, a wait a hold set) does not change it, and a run with no declared
+// words reads as the generic class (operatorClass).
+func onYouClass(spans []registry.Span) waits.Class {
 	for i := len(spans) - 1; i >= 0 && spans[i].OnYou; i-- {
-		if spans[i].Reason != "" {
-			return spans[i].Reason
+		if c, ok := classOfWords[spans[i].Reason]; ok {
+			return c
 		}
 	}
-	return ""
+	return operatorClass("")
 }
 
 // taskClass is the class of task v's own wait (a published task's PR has
@@ -83,7 +110,7 @@ func (s *screen) taskClass(v *taskView) waits.Class {
 	case waitsOnYou(t) && v.card != nil:
 		return waits.ClassReadyCard
 	case waitsOnYou(t):
-		return operatorClass(onYouReason(v.spans))
+		return onYouClass(v.spans)
 	case v.own != nil:
 		return waits.ClassTaskWorks
 	case t.WaitsWho != "":
@@ -123,42 +150,4 @@ func waitClass(t registry.Task) waits.Class {
 		return waits.ClassAskedInJira
 	}
 	return waits.ClassTaskWorks
-}
-
-// operatorClass is the class of a task the factory moved to you for reason
-// (toOperator's because): one class per cause it names, a cause of a later
-// build's its own.
-func operatorClass(reason string) waits.Class {
-	switch {
-	case reason == "questions wait for your answers":
-		return waits.ClassQuestions
-	case reason == "the ready card":
-		return waits.ClassReadyCard
-	case reason == "an agent needs you":
-		return waits.ClassAgentPrompt
-	case reason == "a stage that keeps failing":
-		return waits.ClassStageFailed
-	case reason == "GitHub does not answer":
-		return waits.ClassGitHubDown
-	case strings.HasSuffix(reason, " left changes for you"), strings.HasSuffix(reason, " left changes the factory did not make"):
-		return waits.ClassLeftChanges
-	case strings.HasSuffix(reason, " is off"), strings.HasSuffix(reason, " refused the key"), strings.HasSuffix(reason, " did not answer"),
-		reason == "its tracker is read no more":
-		return waits.ClassTracker
-	case reason == "no login for the branch":
-		return waits.ClassNoLogin
-	case reason == "its key has a task":
-		return waits.ClassKeyTaken
-	case reason == "a claim's switch was refused":
-		return waits.ClassClaimRefused
-	case strings.HasPrefix(reason, "QA "), strings.HasPrefix(reason, "QA's "), strings.Contains(reason, "QA's defects"):
-		return waits.ClassQA
-	case strings.Contains(reason, "local review"), strings.HasPrefix(reason, "second_judge"):
-		return waits.ClassReviewStop
-	case strings.Contains(reason, "prompt"):
-		return waits.ClassUnknown
-	case reason == "panic":
-		return waits.ClassFailedTwice
-	}
-	return waits.ClassTaskYours
 }

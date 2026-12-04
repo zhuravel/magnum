@@ -1124,17 +1124,41 @@ func (m factoryModel) shown(r FactoryRow) bool {
 	return m.inRepo(r) && m.ofOwner(r) && factoryMatch(r, m.filter.Value())
 }
 
-// homeList is how many lines home's list has at the view's height: the
-// height less the top and the footer, and less the why panel's lines past
-// the help line's one while it shows (factoryPainter.whyShown, before a
-// question's lines). The page keys step by it, and a question that wraps
-// takes at most half of it.
+// homeList is how many lines home's list has at the view's height, as the
+// painter draws it (homeBody): beside the lines of a question that wraps
+// (homeAsk) and the why panel while it shows. The page keys step by it.
 func (m factoryModel) homeList() int {
-	h := m.viewHeight() - factoryTop - factoryBottom
-	if !m.filtering && whyFits(m.viewHeight(), 0) && slices.ContainsFunc(m.data.Rows, func(r FactoryRow) bool { return len(r.Why) > 0 && m.shown(r) }) {
-		h -= factoryWhy - 1
+	list, _ := m.homeBody(m.homeAsk())
+	return list
+}
+
+// homeBody is homeBody at the view's height beside ask lines of a question,
+// for home's rows in the order drawn (the filter's and the scope's, the
+// digest's done rows left out) and its cursor.
+func (m factoryModel) homeBody(ask int) (int, bool) {
+	_, selected := m.selectedRow()
+	why := slices.ContainsFunc(m.order(), func(id int64) bool {
+		r, _ := m.row(id)
+		return hasWhy(r)
+	})
+	return homeBody(m.viewHeight(), ask, selected, m.filtering, why)
+}
+
+// homeAsk are the lines of home's question that wraps (askLines), the
+// rule's own left out: at most half of the list beside no question, plus
+// one; 0 when no question wraps.
+func (m factoryModel) homeAsk() int {
+	if !m.bar.asksWrapped() {
+		return 0
 	}
-	return max(h, 1)
+	return len(m.homeAskLines()) - 1
+}
+
+// homeAskLines are the lines of home's question that wraps, the last of
+// them the rule's.
+func (m factoryModel) homeAskLines() []string {
+	list, _ := m.homeBody(0)
+	return m.bar.askLines(max(m.viewWidth()-4, 1), 1+list/2)
 }
 
 // narrowed reports whether the filter, the repository scope or the owner
@@ -1521,8 +1545,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 		f.rule = ""
 	}
 	if m.bar.asksWrapped() { // a question that wraps takes the body's last lines above the rule, as on the board
-		lines := m.bar.askLines(max(m.viewWidth()-4, 1), 1+m.homeList()/2)
-
+		lines := m.homeAskLines()
 		for _, l := range lines[:len(lines)-1] {
 			f.ask = append(f.ask, "   "+l)
 		}

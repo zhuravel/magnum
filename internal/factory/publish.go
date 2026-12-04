@@ -74,7 +74,7 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 	case err != nil:
 		return false, err
 	case !ok || d.Choice != ChoicePush:
-		return false, e.stageFailed(ctx, t, needsYou{"nothing to publish: you pushed no ready card of " + TaskKey(t)})
+		return false, e.stageFailed(ctx, t, needsYou{"nothing to publish: you pushed no ready card of " + TaskKey(t), becauseNotReady})
 	}
 	sha := d.HeadSHA
 	key := publishKey(t.ID, sha)
@@ -91,11 +91,11 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 		if back, err := e.qaBack(ctx, t, why); err != nil || back { // QA at the head first, then a card again
 			return false, err
 		}
-		return false, e.stageFailed(ctx, t, needsYou{"nothing is pushed: " + why})
+		return false, e.stageFailed(ctx, t, needsYou{"nothing is pushed: " + why, becauseNotReady})
 	}
 	if t.HeadSHA != sha {
 		return false, e.stageFailed(ctx, t, needsYou{fmt.Sprintf("nothing is pushed: the task's head is %s, not %s, which you approved",
-			short(t.HeadSHA), short(sha))})
+			short(t.HeadSHA), short(sha)), becauseBranchMoved})
 	}
 	c, err := e.claimCopy(ctx, t)
 	if err != nil {
@@ -111,17 +111,17 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 	}
 	if head != sha {
 		return false, e.stageFailed(ctx, t, needsYou{fmt.Sprintf("the branch changed after you read it: %s is at %s, not at %s, which you "+
-			"approved; nothing is pushed", t.Branch, short(head), short(sha))})
+			"approved; nothing is pushed", t.Branch, short(head), short(sha)), becauseBranchMoved})
 	}
 	if rh, err := reportHash(e.d.Layout.FactoryTaskDir(t.ID)); err != nil {
 		return false, err
 	} else if rh != d.ReportHash {
 		return false, e.stageFailed(ctx, t, needsYou{"the branch changed after you read it: " + reportFile + " or " + prBodyFile +
-			" changed since your push; nothing is pushed"})
+			" changed since your push; nothing is pushed", becauseBranchMoved})
 	}
 	card, err := readCard(e.d.Layout.FactoryTaskDir(t.ID))
 	if err != nil || card.Head != sha || card.ReportHash != d.ReportHash || card.DiffHash != d.DiffHash {
-		return false, e.stageFailed(ctx, t, needsYou{"the ready card is not the one you pushed: nothing is pushed"})
+		return false, e.stageFailed(ctx, t, needsYou{"the ready card is not the one you pushed: nothing is pushed", becauseBranchMoved})
 	}
 	pub := publishing{base: baseOf(repo), sha: sha, login: login, branch: cmp.Or(card.Remote, t.RemoteBranch, t.Branch),
 		title: cmp.Or(card.Title, prTitle(t, e.titleFormat(t.Repo))), body: filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyFile)}
@@ -129,7 +129,7 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 		if err != nil {
 			return false, err
 		}
-		return false, e.stageFailed(ctx, t, needsYou{why})
+		return false, e.stageFailed(ctx, t, needsYou{why, becauseStackOrder})
 	}
 	git, err := e.operatorGit(ctx, t.Repo)
 	if err != nil {
@@ -147,8 +147,8 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 			": it reads the remote branch and its PRs first")
 	}
 	view, problem, err := e.publish(ctx, t, git, c.Path, pub)
-	if err != nil || problem != "" {
-		why := problem
+	if err != nil || problem.what != "" {
+		why := problem.what
 		if err != nil {
 			why = textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 300)
 		}
@@ -157,14 +157,15 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 		}
 		if err == nil {
 			delete(e.publishFails, t.ID)
-			return false, e.stageFailed(ctx, t, needsYou{problem})
+			return false, e.stageFailed(ctx, t, problem)
 		}
 		// The effect's own bound, whatever the cause (the network's too, which
 		// the stage's count leaves to the infrastructure hold): each try of a
 		// publish costs GitHub calls.
 		if n := e.publishFailed(t.ID, key); n >= stageFailLimit {
 			delete(e.publishFails, t.ID)
-			return false, e.stageFailed(ctx, t, needsYou{fmt.Sprintf("the publish of %s failed %d times in a row: %s", short(sha), n, why)})
+			return false, e.stageFailed(ctx, t, needsYou{fmt.Sprintf("the publish of %s failed %d times in a row: %s", short(sha), n, why),
+				becausePublishFailing})
 		}
 		return false, err
 	}
@@ -211,37 +212,41 @@ type publishing struct {
 // (pushTarget: the URL the push goes to), then gh must act as your login
 // (ActiveLogin, before anything is pushed or opened), the remote branch and
 // the PRs of the branch are read before any step, so a step done before is
-// not done again, and nothing is forced. problem is what needs you (a
-// remote that is not GitHub's, another gh account, a branch or a PR that
-// is not the one you approved, the PR read back); err a failure to run,
-// which the effect runs again after.
-func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client, dir string, pub publishing) (view PRView, problem string,
+// not done again, and nothing is forced. problem is what needs you, with
+// its because (a remote that is not GitHub's, another gh account: the
+// machine's; a branch or a PR that is not the one you approved, the PR read
+// back: a branch that moved); err a failure to run, which the effect runs
+// again after.
+func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client, dir string, pub publishing) (view PRView, problem needsYou,
 	err error) {
 	gh, branch, base, sha, login := e.d.GitHub, pub.branch, pub.base, pub.sha, pub.login
 	target, why, err := e.pushTarget(ctx, git, dir, t)
-	if err != nil || why != "" {
-		return view, why, err
+	switch {
+	case err != nil:
+		return view, needsYou{}, err
+	case why != "":
+		return view, needsYou{why, becauseSetup}, nil
 	}
 	active, err := gh.ActiveLogin(ctx, t.Repo)
 	if err != nil {
-		return view, "", err
+		return view, needsYou{}, err
 	}
 	if !strings.EqualFold(active, login) {
-		return view, fmt.Sprintf("gh acts as %s in your gh config dir, not as %s, the login the PR opens as: nothing is pushed "+
-			"(gh auth switch --hostname github.com --user %s)", active, login, login), nil
+		return view, needsYou{fmt.Sprintf("gh acts as %s in your gh config dir, not as %s, the login the PR opens as: nothing is pushed "+
+			"(gh auth switch --hostname github.com --user %s)", active, login, login), becauseNoIdentity}, nil
 	}
 	remote, err := remoteHead(ctx, git, dir, target, branch)
 	if err != nil {
-		return view, "", err
+		return view, needsYou{}, err
 	}
 	pr, found, err := gh.PRByBranch(ctx, t.Repo, branch)
 	if err != nil {
-		return view, "", err
+		return view, needsYou{}, err
 	}
 	if found {
 		if field := prMismatch(pr, login, base, sha); field != "" {
-			return view, fmt.Sprintf("a PR of %s is open already, #%d, and it is not what you approved: %s; nothing is pushed over it",
-				branch, pr.Number, field), nil
+			return view, needsYou{fmt.Sprintf("a PR of %s is open already, #%d, and it is not what you approved: %s; nothing is pushed over it",
+				branch, pr.Number, field), becauseBranchMoved}, nil
 		}
 	}
 
@@ -262,11 +267,11 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 		if err := step("push", "pushes "+short(sha)+" of "+t.Branch+" to "+branch+" (a new branch)", func() (string, error) {
 			return "pushed " + short(sha), git.PushLeaseApart(ctx, dir, target, sha, branch, "")
 		}); err != nil {
-			return view, "", err
+			return view, needsYou{}, err
 		}
 	default:
-		return view, fmt.Sprintf("the remote branch %s is at %s, a head the factory did not push: nothing is pushed over it", branch,
-			short(remote)), nil
+		return view, needsYou{fmt.Sprintf("the remote branch %s is at %s, a head the factory did not push: nothing is pushed over it", branch,
+			short(remote)), becauseBranchMoved}, nil
 	}
 	if !found {
 		title := pub.title
@@ -275,7 +280,7 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 			pr, err = gh.CreatePR(ctx, t.Repo, base, branch, title, pub.body)
 			return fmt.Sprintf("opened #%d", pr.Number), err
 		}); err != nil {
-			return view, "", err
+			return view, needsYou{}, err
 		}
 	}
 	if err := step("read back", fmt.Sprintf("reads #%d back", pr.Number), func() (string, error) {
@@ -283,12 +288,12 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 		view, err = gh.ViewPR(ctx, t.Repo, pr.Number)
 		return fmt.Sprintf("#%d by %s on %s at %s, draft %v", view.Number, view.Author, view.Base, short(view.HeadSHA), view.Draft), err
 	}); err != nil {
-		return view, "", err
+		return view, needsYou{}, err
 	}
 	if field := prMismatch(view, login, base, sha); field != "" {
-		return view, field, nil
+		return view, needsYou{field, becauseBranchMoved}, nil
 	}
-	return view, "", nil
+	return view, needsYou{}, nil
 }
 
 // pushTarget is the URL the publish of task t pushes to from the copy at
