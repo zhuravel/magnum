@@ -228,6 +228,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	if err := m.bypassWrapper(ctx, kindName, paneID); err != nil {
 		return fmt.Errorf("agents: start %s: %w", name, err)
 	}
+	noDaemon := m.noDaemonFor(ctx, pr, r, kindName, sess, snap)
 	dir := store.Deref(sess.Cwd)
 	if dir == "" {
 		dir = paneIndex(snap)[paneID].Cwd
@@ -244,7 +245,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	servers, plugins := m.codexOff(role)
 	args := kind.Argv(config.LaunchArgs{Session: resume, Title: title, Model: model, Effort: role.Effort,
 		Subagents: role.MaxSubagents, MCPServers: servers, Plugins: plugins, ProjectServers: project.servers, Untrusted: project.paths, DocsOff: project.docsOff,
-		Wrapper: wrapper, Extra: role.Args})
+		Wrapper: wrapper, NoDaemon: noDaemon, Extra: role.Args})
 	m.recordProject(ctx, pr.ID, role, dir, project)
 	m.noteSessionProject(ctx, sess.ID, kindName, project)
 	opts := herdr.AgentStartOptions{Name: name, Kind: kindName, PaneID: paneID, Timeout: AgentStartTimeout, Args: args}
@@ -280,6 +281,9 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		res, err = m.d.Herdr.AgentStart(ctx, opts)
 	}
 	if err != nil {
+		if noDaemon { // the CLI's own error line, never herdr's message, which may echo the launch line
+			m.noDaemonDied(ctx, kindName, m.paneError(ctx, paneID))
+		}
 		// agent_not_ready: blocked during startup, e.g. at a trust dialog.
 		if ctx.Err() == nil && (herdr.IsCode(err, codeAgentNotReady) || herdr.IsCode(err, herdr.CodeAgentBlocked) || herdr.IsTimeout(err)) {
 			if a, ok := m.startAfterTrustDialog(ctx, pr.ID, r, kindName, ref, dir, gate); ok {

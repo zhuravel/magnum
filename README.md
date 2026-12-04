@@ -3137,6 +3137,26 @@ hooks live there), so your global `AGENTS.md` still loads; the judge skill tells
 instructions for interactive work (status lines, usage checks, delegation skills) do not apply in a
 review.
 
+Since all of them share that `CODEX_HOME`, they also share Codex's background server: Codex 0.173 attaches
+an interactive session to one app-server daemon per `CODEX_HOME` (and starts it when none runs), and the
+daemon runs every session's commands in the environment it started with, so a pane's identity
+(`GH_CONFIG_DIR`, the git author), its `TMPDIR` and its hook socket would be those of whichever terminal
+started it. Every Codex launch and resume therefore passes `--no-daemon` once (`[kinds.codex] no_daemon`), a
+wrapper's too: each session runs its own, in its pane's environment. An older Codex refuses the flag (it
+came with openai/codex#46088, merged 2026-09-17), so the daemons pass it only when `codex --help` and `codex resume
+--help` list it. They read both before Codex's first launch and keep the answer. A read that failed is read
+again after 10 minutes. When a launch dies on the flag (the pane's error line names `--no-daemon`), the
+daemon logs one warning and launches Codex without the flag until `codex --help` reads differently or the
+daemon restarts. The daemon reads such a line when a prompt finds the agent gone, when herdr refuses a
+start, before it starts a role again after a lost session, and when it closes a lost session's pane. The
+Codex launches it made before it read the first death carried the flag and can die the same way: often
+one round's, and again after each restart. The review daemon and its learn agents share what they read.
+The factory daemon learns on its own. `magnum doctor`'s `codex daemon` line says what this machine's help
+lists. Without the flag the lines are as before it, and the default config's `-c`
+overrides still keep them off the server. `codex review` (the shell role) runs in its own process and
+takes no such flag. A zsh `codex` function that passes `--no-daemon` itself needs `no_daemon = []` or
+`wrapper = "bypass"`, because a flag given twice stops Codex. Doctor warns when it finds such a function.
+
 A kind with `wrapper = "bypass"` runs its binary with Magnum's arguments alone: before every launch and resume Magnum removes the shell function or alias of the kind's name from the pane's shell (`unset -f codex; unalias codex`, kept for the pane's life, typed again until the shell echoes it back, as a line typed into a shell still starting is lost) and appends the kind's `args`, so a flag your function adds goes into `start` instead, once. The default, `auto`, runs through your function and skips `args`; a flag both pass makes the CLI exit at once, which a refused prompt now reports from the pane.
 
 The checkout's own `.codex/` is project config Codex loads for a trusted folder (Magnum trusts its

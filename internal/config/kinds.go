@@ -28,14 +28,25 @@ import (
 // ProjectUntrust for a checkout whose project config (.codex/ and
 // AGENTS.md; .claude/, .mcp.json, CLAUDE.md and AGENTS.md) the PR changes,
 // or ProjectDocsOff when it changes only the instruction files
-// (ConfigOffArgs), Start, Args (only without a wrapper), then the role's
-// args.
+// (ConfigOffArgs), NoDaemon (when the CLI takes it, LaunchArgs.NoDaemon),
+// Start, Args (only without a wrapper), then the role's args.
 type Kind struct {
 	// Start: extra args always appended.
 	Start []string `toml:"start"`
 	// Args: appended only when the command is not a wrapper (wrapper
 	// "false", or "auto" found a plain binary); the old [codex]/[claude] args.
 	Args []string `toml:"args"`
+	// NoDaemon: args that keep a session off the CLI's shared background
+	// server, passed to every launch and resume, a wrapper's too, when the
+	// installed CLI takes them: its help lists their first arg, the flag
+	// (NoDaemonFlag; agents.Manager.NoDaemon reads `<kind> --help`, and
+	// `<kind> <subcommand> --help` for a Resume through a subcommand). A
+	// line whose Resume, Start, Args (without a wrapper) or role args carry
+	// them already gets them once. Once a daemon reads a launch whose pane
+	// error names the flag, its later launches go without them until the
+	// help reads differently or it restarts (agents.Manager.NoDaemon); the
+	// ones it made before carried them. codex: ["--no-daemon"]. Empty = never.
+	NoDaemon []string `toml:"no_daemon"`
 	// Resume: args that resume session {session}, e.g. ["resume", "{session}"].
 	Resume []string `toml:"resume"`
 	// Model: args that select model {model}; empty = the kind cannot pick a
@@ -493,7 +504,9 @@ func DefaultHealthPatterns() HealthPatterns {
 //     mcp_disable ["-c","mcp_servers.{server}.enabled=false"],
 //     project_untrust ["-c","projects={projects}"], project_docs_off
 //     ["-c","project_doc_max_bytes=0"], project_mcp "off", tool_output_limit
-//     65536 with tool_output ["-c","tool_output_token_limit={limit}"].
+//     65536 with tool_output ["-c","tool_output_token_limit={limit}"],
+//     no_daemon ["--no-daemon"] (when `codex --help` and `codex resume
+//     --help` list it: Codex 0.173.0 does).
 //   - claude: args ["--dangerously-skip-permissions"],
 //     resume ["--resume","{session}"], model ["--model","{model}"],
 //     effort ["--effort","{effort}"], name ["--name","{title}"], login_check
@@ -587,6 +600,16 @@ func DefaultKinds() map[string]Kind {
 			// this is the ceiling of the reads a model asks to make larger.
 			ToolOutputLimit: DefaultCodexToolOutputLimit,
 			ToolOutput:      []string{"-c", "tool_output_token_limit=" + PlaceholderLimit},
+			// Codex 0.173.0 attaches an interactive launch to one shared
+			// app-server daemon per CODEX_HOME (and starts it), unless the
+			// line carries --no-daemon, --search or a -c other than
+			// features.<name>=<bool> (codex-rs tui/src/daemon_startup.rs);
+			// the daemon runs every client's commands with the environment
+			// it started with, so a pane's identity, TMPDIR and hook socket
+			// would be another terminal's. The flag came with
+			// openai/codex#46088 (merged 2026-09-17); an older Codex refuses
+			// it, so it goes only where the help lists it.
+			NoDaemon: []string{"--no-daemon"},
 		}),
 		KindClaude: base(Kind{
 			Args:       []string{"--dangerously-skip-permissions"},
@@ -654,13 +677,18 @@ type LaunchArgs struct {
 	// DocsOff: the session gets ProjectDocsOff (the PR changes only the
 	// checkout's instruction files).
 	DocsOff bool
+	// NoDaemon: the installed CLI takes the kind's NoDaemon args
+	// (agents.Manager.NoDaemon read its help), so the line gets them,
+	// unless it carries them already.
+	NoDaemon bool
 }
 
 // Argv builds the args after the command name (herdr shell-quotes each one):
 // Resume, Name, Model (a.Model, else DefaultModel), Effort, Subagents (or
 // NoSubagents for 0), ToolOutputArgs, ConfigOffArgs(a.MCPServers,
-// a.ProjectServers, a.Untrusted, a.DocsOff), Start, Args (no wrapper only),
-// then a.Extra. A group whose value is empty is skipped;
+// a.ProjectServers, a.Untrusted, a.DocsOff), NoDaemon (a.NoDaemon, unless
+// another group of the line carries it), Start, Args (no wrapper only), then
+// a.Extra. A group whose value is empty is skipped;
 // placeholders are replaced in every element. A session that is no
 // SessionArgOK is skipped too: the launch goes without the resume rather
 // than with an id the CLI could read as a flag.
@@ -689,11 +717,34 @@ func (k Kind) Argv(a LaunchArgs) []string {
 	}
 	out = append(out, k.ToolOutputArgs()...)
 	out = append(out, k.ConfigOffArgs(a.MCPServers, a.Plugins, a.ProjectServers, a.Untrusted, a.DocsOff)...)
-	out = append(out, k.Start...)
+	tail := slices.Clone(k.Start)
 	if !a.Wrapper {
-		out = append(out, k.Args...)
+		tail = append(tail, k.Args...)
 	}
-	return append(out, a.Extra...)
+	tail = append(tail, a.Extra...)
+	if a.NoDaemon && len(k.NoDaemon) > 0 && !holdsRun(out, k.NoDaemon) && !holdsRun(tail, k.NoDaemon) {
+		out = append(out, k.NoDaemon...)
+	}
+	return append(out, tail...)
+}
+
+// NoDaemonFlag is the first arg of NoDaemon, the flag the CLI's help must
+// list for NoDaemon to be passed; "" when the kind has none.
+func (k Kind) NoDaemonFlag() string {
+	if len(k.NoDaemon) == 0 {
+		return ""
+	}
+	return k.NoDaemon[0]
+}
+
+// holdsRun reports whether args hold run as consecutive elements.
+func holdsRun(args, run []string) bool {
+	for i := range args {
+		if i+len(run) <= len(args) && slices.Equal(args[i:i+len(run)], run) {
+			return true
+		}
+	}
+	return false
 }
 
 // SessionArgOK reports whether a session id may go into a resume's args, a
@@ -965,6 +1016,7 @@ func (c *Config) kinds() map[string]Kind {
 func normalizeKinds(kinds map[string]Kind) {
 	for name, k := range kinds {
 		k.Start, k.Args, k.Resume, k.Model = cloneOrNil(k.Start), cloneOrNil(k.Args), cloneOrNil(k.Resume), cloneOrNil(k.Model)
+		k.NoDaemon = cloneOrNil(k.NoDaemon)
 		k.Effort, k.Name, k.FallbackModels = cloneOrNil(k.Effort), cloneOrNil(k.Name), cloneOrNil(k.FallbackModels)
 		k.Subagents, k.NoSubagents = cloneOrNil(k.Subagents), cloneOrNil(k.NoSubagents)
 		k.MCPAllow, k.MCPDisable, k.ProjectUntrust = cloneOrNil(k.MCPAllow), cloneOrNil(k.MCPDisable), cloneOrNil(k.ProjectUntrust)

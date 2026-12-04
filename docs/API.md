@@ -1702,6 +1702,12 @@ type Deps struct {
 	// magnum (ownShell, captureJob). nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
+	// NoDaemonDeaths are the launches that died on a kind's no_daemon flag,
+	// shared by the Managers of one daemon (the review daemon's and its learn
+	// agents': Manager.NoDaemonDeaths), so a death one of them reads turns
+	// the flag off for the others that read the same help. nil = the
+	// Manager's own.
+	NoDaemonDeaths *NoDaemonDeaths
 }
     Deps are the Manager's collaborators.
 
@@ -2539,6 +2545,31 @@ func (m *Manager) NewRun(ctx context.Context, pr store.PR, role Role, kind strin
     Create the run first when the prompt must quote its id (judge templates),
     then Submit.
 
+func (m *Manager) NoDaemon(ctx context.Context, kind string) (bool, string)
+    NoDaemon reports whether the kind's launches and resumes get its
+    no_daemon args (config.Kind.NoDaemon, LaunchArgs.NoDaemon), and what
+    the probe found: the kind has them and its CLI's help lists their flag
+    (config.Kind.NoDaemonFlag), `<kind> --help` and, for a kind that resumes
+    through a subcommand (`codex resume`), `<kind> <subcommand> --help` too,
+    which parses the flag of a resume line. A CLI older than the flag refuses
+    it and starts no session (an unknown flag stopped every Codex launch on
+    2026-10-12), so a help that does not list it, or one that cannot be read,
+    leaves it out and the lines are as they were before it. The help runs
+    from PATH, never through the user's shell function, with no terminal and
+    WrapperProbeTimeout; it only prints. The answer is kept per kind; one whose
+    help could not be read is read again after noDaemonRetry, and a read whose
+    context ended is not kept. A launch that died on the flag (noDaemonDied,
+    here or in a Manager that shares the deaths) turns it off while the help's
+    stdout reads the same: read again every noDaemonRetry, it stays off
+    until the help reads differently (another CLI) or the daemon restarts.
+    The launches made before the death was read carried the flag and may die the
+    same way. Each new answer is logged.
+
+func (m *Manager) NoDaemonDeaths() *NoDaemonDeaths
+    NoDaemonDeaths are the deaths on a no_daemon flag this Manager
+    reads and keeps, for another Manager of the same daemon to share
+    (Deps.NoDaemonDeaths).
+
 func (m *Manager) NoteModelLimit(ctx context.Context, s store.Session, h Health) (ModelLimit, error)
     NoteModelLimit records that the model of session s hit its own limit (h,
     a HealthModelLimit verdict on its pane): h.Model, else the session's current
@@ -3200,6 +3231,15 @@ func ModelLimits(ctx context.Context, st *store.Store, cfg *config.Config, kind 
     has no role, so Using names the kind's own list. cfg may be nil (Using then
     stays empty). It is for display: a limit whose row cannot be read is left
     out.
+
+type NoDaemonDeaths struct {
+	// Has unexported fields.
+}
+    NoDaemonDeaths are the launches that died on a kind's no_daemon flag
+    (noDaemonDied): the error line of one, by the kind and the digest
+    of the help that listed the flag, so every Manager that shares them
+    (Deps.NoDaemonDeaths) and reads that help keeps the flag off. The zero value
+    is ready; safe for concurrent use.
 
 type NotesPart struct {
 	From, To       int
@@ -5784,7 +5824,9 @@ func DefaultKinds() map[string]Kind
         and mcp_disable ["-c","mcp_servers.{server}.enabled=false"],
         project_untrust ["-c","projects={projects}"], project_docs_off
         ["-c","project_doc_max_bytes=0"], project_mcp "off", tool_output_limit
-        65536 with tool_output ["-c","tool_output_token_limit={limit}"].
+        65536 with tool_output ["-c","tool_output_token_limit={limit}"],
+        no_daemon ["--no-daemon"] (when `codex --help` and `codex resume --help`
+        list it: Codex 0.173.0 does).
       - claude: args ["--dangerously-skip-permissions"], resume
         ["--resume","{session}"], model ["--model","{model}"], effort
         ["--effort","{effort}"], name ["--name","{title}"], login_check
@@ -7495,6 +7537,17 @@ type Kind struct {
 	// Args: appended only when the command is not a wrapper (wrapper
 	// "false", or "auto" found a plain binary); the old [codex]/[claude] args.
 	Args []string `toml:"args"`
+	// NoDaemon: args that keep a session off the CLI's shared background
+	// server, passed to every launch and resume, a wrapper's too, when the
+	// installed CLI takes them: its help lists their first arg, the flag
+	// (NoDaemonFlag; agents.Manager.NoDaemon reads `<kind> --help`, and
+	// `<kind> <subcommand> --help` for a Resume through a subcommand). A
+	// line whose Resume, Start, Args (without a wrapper) or role args carry
+	// them already gets them once. Once a daemon reads a launch whose pane
+	// error names the flag, its later launches go without them until the
+	// help reads differently or it restarts (agents.Manager.NoDaemon); the
+	// ones it made before carried them. codex: ["--no-daemon"]. Empty = never.
+	NoDaemon []string `toml:"no_daemon"`
 	// Resume: args that resume session {session}, e.g. ["resume", "{session}"].
 	Resume []string `toml:"resume"`
 	// Model: args that select model {model}; empty = the kind cannot pick a
@@ -7703,23 +7756,25 @@ type Kind struct {
     default); a name without a default starts from DefaultHealthPatterns,
     wrapper "auto" and session_source "herdr". KindSpec returns the result.
 
-    herdr types the command into the pane's shell, so the CLI may be a zsh
-    wrapper function or alias that adds its own flags. The launch argv is built
-    by Argv in this order: Resume (resumed sessions only), Name (when a title
-    is known), Model (the role's model, else DefaultModel), Effort (when the
-    role sets it), Subagents or NoSubagents (when the role sets max_subagents),
-    ToolOutput (when ToolOutputLimit is set; ToolOutputArgs), MCPStrict and
-    MCPDisable per MCP server to turn off and ProjectUntrust for a checkout
-    whose project config (.codex/ and AGENTS.md; .claude/, .mcp.json, CLAUDE.md
-    and AGENTS.md) the PR changes, or ProjectDocsOff when it changes only the
-    instruction files (ConfigOffArgs), Start, Args (only without a wrapper),
-    then the role's args.
+    herdr types the command into the pane's shell, so the CLI may be a
+    zsh wrapper function or alias that adds its own flags. The launch
+    argv is built by Argv in this order: Resume (resumed sessions only),
+    Name (when a title is known), Model (the role's model, else DefaultModel),
+    Effort (when the role sets it), Subagents or NoSubagents (when the role sets
+    max_subagents), ToolOutput (when ToolOutputLimit is set; ToolOutputArgs),
+    MCPStrict and MCPDisable per MCP server to turn off and ProjectUntrust for a
+    checkout whose project config (.codex/ and AGENTS.md; .claude/, .mcp.json,
+    CLAUDE.md and AGENTS.md) the PR changes, or ProjectDocsOff when it changes
+    only the instruction files (ConfigOffArgs), NoDaemon (when the CLI takes it,
+    LaunchArgs.NoDaemon), Start, Args (only without a wrapper), then the role's
+    args.
 
 func (k Kind) Argv(a LaunchArgs) []string
     Argv builds the args after the command name (herdr shell-quotes each one):
     Resume, Name, Model (a.Model, else DefaultModel), Effort, Subagents
     (or NoSubagents for 0), ToolOutputArgs, ConfigOffArgs(a.MCPServers,
-    a.ProjectServers, a.Untrusted, a.DocsOff), Start, Args (no wrapper only),
+    a.ProjectServers, a.Untrusted, a.DocsOff), NoDaemon (a.NoDaemon, unless
+    another group of the line carries it), Start, Args (no wrapper only),
     then a.Extra. A group whose value is empty is skipped; placeholders are
     replaced in every element. A session that is no SessionArgOK is skipped too:
     the launch goes without the resume rather than with an id the CLI could read
@@ -7758,6 +7813,10 @@ func (k Kind) MCPOffArgs(servers []string) []string
     MCPOffArgs are the args that keep the user's MCP servers out of a session:
     MCPStrict, then MCPDisable with {server} replaced, once per given server not
     in MCPAllow, in order; nil when MCPOff is false or the kind has neither.
+
+func (k Kind) NoDaemonFlag() string
+    NoDaemonFlag is the first arg of NoDaemon, the flag the CLI's help must list
+    for NoDaemon to be passed; "" when the kind has none.
 
 func (k Kind) PluginOffArgs(plugins []string) []string
     PluginOffArgs are the args that keep the user's plugins out of a session:
@@ -7808,6 +7867,10 @@ type LaunchArgs struct {
 	// DocsOff: the session gets ProjectDocsOff (the PR changes only the
 	// checkout's instruction files).
 	DocsOff bool
+	// NoDaemon: the installed CLI takes the kind's NoDaemon args
+	// (agents.Manager.NoDaemon read its help), so the line gets them,
+	// unless it carries them already.
+	NoDaemon bool
 }
     LaunchArgs are the per-start values Kind.Argv substitutes.
 

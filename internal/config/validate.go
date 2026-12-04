@@ -1012,6 +1012,9 @@ func validateKind(name string, k Kind) []error {
 			bad("%s %q must contain %s", g.key, g.args, g.ph)
 		}
 	}
+	if f := k.NoDaemonFlag(); len(k.NoDaemon) > 0 && (!strings.HasPrefix(f, "-") || !oneModelWord(f)) {
+		bad("no_daemon %q must start with the flag the CLI's --help lists, e.g. \"--no-daemon\"", k.NoDaemon)
+	}
 	if k.ToolOutputLimit < 0 {
 		bad("tool_output_limit must be 0 (the CLI's own) or more tokens, got %d", k.ToolOutputLimit)
 	}
