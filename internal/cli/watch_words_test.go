@@ -39,7 +39,8 @@ func TestWatchSaysWhatHerdrSaid(t *testing.T) {
 				return err
 			})
 		}
-		return h, h.cmd("watch", "5")
+		code := h.cmd("watch", "5")
+		return h, code
 	}
 	for _, screen := range []bool{false, true} {
 		t.Run(map[bool]string{false: "plain", true: "viewer"}[screen], func(t *testing.T) {
