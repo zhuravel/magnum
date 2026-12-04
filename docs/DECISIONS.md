@@ -5512,6 +5512,61 @@ skill versions); people add theirs to the sections before it, at the end of the 
   no lines is the read of `RecentUnwrapped` alone. Fake.Run's doc and the traits test's doc comment are put right.
   No migration, no new key, no new dependency; `Run` has no live caller yet (slice 3).
 
+- **herdr-core's adapter on the terminal seam** (2026-12-04, `internal/terminal/hcterm`). No caller uses it yet:
+  `[panes] backend` still builds herdr alone, and slice 5 wires the others.
+  - Why the socket and not the hc CLI: every hc command starts a core when none runs, also with `HC_SOCKET` set
+    (probed on hc 0.1.23), so through the CLI the adapter could never say `ErrNoServer` and each call could start a
+    core. `hc run` also has no `--env`, and `hc ls --json` has no labels (List would cost a call per terminal). So
+    `New` takes the Endpoint alone, no binary path, and the adapter speaks the core's JSON-RPC 2.0 over
+    `Endpoint.Socket`, one request per connection, as herdr's client dials its own socket. It never reads
+    `HC_SOCKET` or `HC_SESSION`.
+  - The mapping. One core session holds magnum's named sessions: an Endpoint is a space of it (`Name`) on the core's
+    socket (`Socket`). A group is a tab, kept as the labels `herdr.space` and `herdr.tab` on each terminal (the Herdr
+    app places terminals by them); the tab's id is minted (`mg-` and random text), and the group's display label is
+    `magnum.group`. A pane is a terminal, its id the terminal's address (t7), which the core never reuses and keeps
+    across a restart. A terminal's name is never an address: hc resolves a name too, so Get refuses an answer whose
+    address is not the id, and one from another space. Every terminal starts the core's own shell with `herdr.seen`
+    0 (the app's mark for a terminal a client started). List shows the Endpoint's space alone, filtered by the core
+    and again by the adapter. Splits is false, so `Place` is checked (`CheckPlace`) and then left to the app.
+    `Status` is the program's own OSC 7501 report, its kind only when blocked, and a word outside the five is
+    unknown. A finished terminal is gone for every method; ClosePane and CloseGroup remove its record.
+  - Errors: one class per failure, the core's words kept (`hc <method>: <message> (kind <kind>)`). The kinds
+    not_found and finished are `ErrGone`, blocked `ErrBlocked`, unavailable `ErrUnavailable` and unknown_method
+    `ErrUnsupported`. A missing socket, or a socket no core is bound to, is `ErrNoServer` with `ErrUnavailable`. A
+    bound socket that refuses (a full accept queue) and a socket the process cannot open are `ErrUnavailable` alone.
+    A deadline is `ErrTimeout`. `Run` and `Keys` add `ErrUncertain` when the request may have gone out and no
+    readable answer came back (a timeout, a cancel, a dropped connection, a malformed answer) and when hc says it
+    cancelled the send. A failed dial is never uncertain.
+  - Input: `Run` calls `CheckLine`, `Keys` calls `CheckKeys` and then refuses a key hc does not press as it is
+    (`ErrInvalidInput`): a capital (hc types y for "Y"), a character outside ASCII, and punctuation hc does not
+    name. Every key magnum sends today passes. `Read` refuses an unknown source before any call too. hc holds a
+    send while a person types in a viewer (up to 60 s) and refuses a program that reports itself blocked before it
+    types anything (`ErrBlocked`).
+  - Reads: `Visible` asks for the screen (no lines). `Recent`, `RecentUnwrapped` and "" ask for `Lines` lines of
+    history and keep the last `Lines`; with no `Lines`, the screen. hc's text is plain and unwrapped, so `Recent`
+    reads as `RecentUnwrapped` and `ANSI` is ignored. `Revision` is an FNV-64a hash of the text, because the core
+    keeps none. `Truncated` is hc's incomplete read that holds fewer lines than asked.
+  - Process: the shell's pid and the leader of the foreground process group, which hc samples about twice a second.
+    hc reports no TTY and no other member of the group.
+  - Tests: TestHerdrCoreKeepsTheTerminalContract runs the suite against a fake core on a Unix socket whose answers
+    are shaped like hc's; TestEachMethodIsTheCoreCallsItNeeds, TestARefusalBeforeTheCallMakesNoCoreCall,
+    TestEveryKeyMagnumSendsTodayIsOneTheCorePresses, TestTheCoresErrorsGainOneClassAndKeepTheirWords,
+    TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived, TestTheSocketsFailuresSayWhetherInputMayHaveArrived,
+    TestAnEndpointIsItsSpaceAlone, TestAnIdIsATerminalsAddressNeverItsName, TestAFinishedTerminalIsGone,
+    TestStatusIsTheProgramsOwnReport, TestAReadIsTheScreenOrTheLastLinesAskedFor,
+    TestAProcessIsTheShellAndItsForegroundLeader, TestTheTerminalsCarryTheirSpaceTabAndLabels,
+    TestTheEndpointsSocketAloneReachesTheCore, TestTheHerdrCoreBackendNamesItsSpaceAndItsTraits. TestLiveHerdrCore
+    (`MAGNUM_LIVE_HERDR_CORE=1`, the binary from `MAGNUM_LIVE_HERDR_CORE_BIN`) starts its own `magnum-live-*`
+    session, runs shell programs only, and removes exactly that session's state folder at the end. Its terminals
+    work in folders under /tmp: a shell that Herdr Core.app starts in a folder on a removable volume hung before its
+    prompt (macOS asks the app for Removable Volumes access). Twenty mutants, all killed: wrong classes for
+    not_found and blocked, a name taken as an address, a group label taken as a group id, status mis-mapped three
+    ways, Visible reading history, Run, Keys and Split without their checks, a capital let through, another space's
+    terminal accepted, a finished terminal taken as live, input with no answer not uncertain, a missing socket not
+    no server, a full queue taken as no server, a malformed or cancelled answer to input not uncertain, and List
+    without its own space filter.
+  - No migration, no new key, no new dependency.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

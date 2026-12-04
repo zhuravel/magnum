@@ -21,12 +21,15 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
   test or an agent task, never run git, mysql, herdr or launchctl against real directories or sockets.
   Tests are hermetic: fakes for git, gh, herdr and MySQL; the live tests are read-only and opt-in by
   environment variable (`MAGNUM_LIVE_GITHUB`, `MAGNUM_LIVE_HERDR`, `MAGNUM_LIVE_MYSQL`,
-  `MAGNUM_LIVE_INVENTORY`, `MAGNUM_LIVE_ENGINE`, `MAGNUM_LIVE_JIRA`, `MAGNUM_LIVE_LINEAR`, each `=1`), never set in
-  the gate. `MAGNUM_LIVE_JIRA`'s probe of the changelog's order (`internal/jira`) also reads the site, the account, its token
+  `MAGNUM_LIVE_INVENTORY`, `MAGNUM_LIVE_ENGINE`, `MAGNUM_LIVE_JIRA`, `MAGNUM_LIVE_LINEAR`, `MAGNUM_LIVE_HERDR_CORE`,
+  each `=1`), never set in the gate. `MAGNUM_LIVE_JIRA`'s probe of the changelog's order (`internal/jira`) also reads the site, the account, its token
   file and an issue with more than 100 changelog entries from `MAGNUM_LIVE_JIRA_URL`, `MAGNUM_LIVE_JIRA_USER`,
   `MAGNUM_LIVE_JIRA_TOKEN_FILE` and `MAGNUM_LIVE_JIRA_KEY`. `MAGNUM_LIVE_LINEAR`'s probe of the answers the client
   classes (`internal/linear`) reads the path of a file holding a personal API key (never the key) and an issue's key
-  from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and `MAGNUM_LIVE_LINEAR_KEY`.
+  from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and `MAGNUM_LIVE_LINEAR_KEY`. `MAGNUM_LIVE_HERDR_CORE`'s test of the adapter
+  (`internal/terminal/hcterm`) is not read-only: it runs the hc binary at `MAGNUM_LIVE_HERDR_CORE_BIN`, starts its own
+  `magnum-live-<random>` session of herdr-core with shell programs only, and at the end, also on failure, stops it
+  and removes that session's folder under `~/.local/state/herdr-core` alone.
 - **Prompts are loaded at daemon startup.** The daemon reads `prompts/*.md` and copies
   `skills/magnum-review/SKILL.md` and `skills/magnum-fix/SKILL.md` (to `<state dir>/skill/<hash>/`; a
   binary without a checkout uses the prompts and skills it embeds) once, when it starts, right after
@@ -150,6 +153,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/agents` | herdr sessions: start, prompt, observe, trust and permission prompts, titles; Wake, an agent's hook as a hint to look at its pane now |
 | `internal/agenthooks` | the agents' own hook events (stdlib only): the event, `magnum hook-event`'s parser, the datagram sender, the daemons' listener; the hook script's header (`hooks/magnum-agent-hook.sh`) |
 | `internal/terminal`, `internal/terminal/herdrterm`, `internal/terminal/terminaltest` | the backend-neutral contract of magnum's panes (stdlib only): endpoints, groups and panes by opaque id, a one-call listing, layout, shell input and keys, screen reads, process info, the error classes and the key vocabulary, and `Traits` for what differs; herdr's adapter by delegation, one `*herdr.Client` call per method (`herdrterm`); the fake and the contract suite every adapter passes (`terminaltest`). `[panes] backend` picks it (herdr alone today, `app.OpenTerminal`); `magnum watch` reads through it, and `agents.Herdr` stays herdr's |
+| `internal/terminal/hcterm` | herdr-core's adapter on the same contract (stdlib only): the core's JSON-RPC over its socket, never the hc CLI (which starts a core); an endpoint is a space of one core session, a group a tab kept as the labels `herdr.space` and `herdr.tab`, a pane a terminal by its address |
 | `internal/slots`, `cleanup`, `inventory` | pool slots, per-PR worktrees, guards, orphan detection |
 | `internal/notes` | repository notes: limits, states and snapshots, the lock, curation proposals and their checks |
 | `internal/store`, `sqlitetest` | SQLite registry, migrations under `migrations/`, compare-and-set transitions; tests' private in-memory SQLite databases, loaded from a migrated image (`storetest`'s and `registrytest`'s registries, the store's own tests) |
