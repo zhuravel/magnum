@@ -100,10 +100,11 @@ func completionCheck(state string) github.Check {
 	return github.Check{Name: "Completion", State: state, Workflow: "CI", At: time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)}
 }
 
-// blockedPR is PR #n at head: approved, its required check green, and
-// GitHub marking its merge blocked, as every approved PR of the probe read.
+// blockedPR is the operator's PR #n at head: approved, its required check
+// green, and GitHub marking its merge blocked, as every approved PR of the
+// probe read.
 func blockedPR(n int, head string) prSpec {
-	return prSpec{n: n, head: head, base: "main", gate: &github.ReviewGate{Decision: "APPROVED"}, merge: "BLOCKED", ci: "SUCCESS",
+	return prSpec{n: n, head: head, base: "main", author: "zhuravel", gate: &github.ReviewGate{Decision: "APPROVED"}, merge: "BLOCKED", ci: "SUCCESS",
 		checks: []github.Check{completionCheck(github.CheckPassed)}}
 }
 
@@ -172,10 +173,12 @@ func TestTheRulesAreReadOnceAnHourPerRepository(t *testing.T) {
 }
 
 // Whether you can merge past GitHub's block is read only for a PR that
-// needs it: approved, every check the branch rules require passed at its
-// head, and GitHub marking its merge blocked (no conflict). It is read
-// through the operator's gh identity, never the App that polls, once per
-// head, again after an hour, and at once for a new head.
+// needs it: your own (the merge judge judges only yours and the factory's,
+// which are yours too; a colleague's PR is theirs to merge), approved,
+// every check the branch rules require passed at its head, and GitHub
+// marking its merge blocked (no conflict). It is read through the
+// operator's gh identity, never the App that polls, once per head, again
+// after an hour, and at once for a new head.
 func TestTheMergePastReadRunsOnlyForABlockedApprovedGreenHead(t *testing.T) {
 	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}}
 	h := newHarness(t, withMergeReads(m), func(h *harness) {
@@ -193,7 +196,9 @@ func TestTheMergePastReadRunsOnlyForABlockedApprovedGreenHead(t *testing.T) {
 	missing.checks = nil
 	stacked := blockedPR(8, "h1") // into another branch than the one whose rules magnum reads
 	stacked.base = "feature-x"
-	h.open(blockedPR(2, "b1"), pending, review, clean, dirty, missing, stacked)
+	colleagues := blockedPR(9, "i1")
+	colleagues.author = "alice"
+	h.open(blockedPR(2, "b1"), pending, review, clean, dirty, missing, stacked, colleagues)
 	h.startup()
 	h.tick()
 	want := []string{"rules talkable-app talkable/talkable@main", "past zhuravel #2"}
@@ -204,7 +209,7 @@ func TestTheMergePastReadRunsOnlyForABlockedApprovedGreenHead(t *testing.T) {
 	if !ok || p.Head != "b1" || !p.Can || !p.At.Equal(h.clock.Now()) || p.Err != "" {
 		t.Fatalf("#2's record = %+v %v, want you can merge past it at b1", p, ok)
 	}
-	for _, n := range []int{3, 4, 5, 6, 7, 8} {
+	for _, n := range []int{3, 4, 5, 6, 7, 8, 9} {
 		if p, ok := h.mergePast(n); ok {
 			t.Errorf("#%d needs no read of the merge past its block: %+v", n, p)
 		}
@@ -223,7 +228,7 @@ func TestTheMergePastReadRunsOnlyForABlockedApprovedGreenHead(t *testing.T) {
 	h.advance(time.Minute)
 	moved := blockedPR(2, "b2")
 	moved.updated = h.clock.Now()
-	h.open(moved, pending, review, clean, dirty, missing, stacked)
+	h.open(moved, pending, review, clean, dirty, missing, stacked, colleagues)
 	h.tick()
 	want = append(want, "past zhuravel #2")
 	if got := m.seen(); !slices.Equal(got, want) {

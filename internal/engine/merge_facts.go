@@ -292,12 +292,14 @@ func (e *Engine) keepMergePasts(ctx, read context.Context, past mergePastReader,
 }
 
 // mergePastWanted reports whether pr needs the read of the operator's
-// power to merge past GitHub's block: its review decision is APPROVED,
+// power to merge past GitHub's block: it is the operator's own (ownPR: the
+// merge judge judges only those, the factory's PRs among them; a
+// colleague's merge is theirs), its review decision is APPROVED,
 // GitHub marks its merge BLOCKED at its head (a conflict reads DIRTY), the
 // rules of its base branch were read, and every required check passed at
 // the head as magnum's CI wait reads them (mergeCI).
 func (e *Engine) mergePastWanted(ctx context.Context, pr store.PR, full string, rules RepoRules) bool {
-	if pr.ReviewGate == nil || pr.ReviewGate.Decision != "APPROVED" || pr.CI == nil || pr.CI.SHA != pr.HeadSHA ||
+	if !e.ownPR(pr) || pr.ReviewGate == nil || pr.ReviewGate.Decision != "APPROVED" || pr.CI == nil || pr.CI.SHA != pr.HeadSHA ||
 		pr.CI.Merge != "BLOCKED" || rules.ReadAt.IsZero() || deref(pr.BaseRef) != rules.Branch {
 		return false
 	}
