@@ -260,6 +260,15 @@ func (s suite) recentCase(t *testing.T) {
 	if none := read(t, h, root.ID, terminal.ReadSpec{Lines: n}); none.Text != unwrapped.Text || !strings.Contains(none.Text, lines[0]) {
 		t.Fatalf("a read of %d lines with no source = %q, want it read as recent unwrapped, the history from %s: %q", n, none.Text, lines[0], unwrapped.Text)
 	}
+	// No source reads as RecentUnwrapped whatever Lines says, and Lines 0 is
+	// the backend's default for both: past a screen, the read of nothing
+	// is the read of RecentUnwrapped alone, never a Visible one. (The
+	// revision is not compared: it may move between two reads.)
+	bare := read(t, h, root.ID, terminal.ReadSpec{})
+	if def := read(t, h, root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped}); bare.Text != def.Text || bare.Truncated != def.Truncated {
+		t.Fatalf("a read of no source and no lines = %q (truncated %v), want the read of recent unwrapped alone, %q (truncated %v)",
+			bare.Text, bare.Truncated, def.Text, def.Truncated)
+	}
 }
 
 func (s suite) busyCase(t *testing.T) {
