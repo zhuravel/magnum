@@ -417,11 +417,12 @@ func passedAt(pr store.PR, required []string) time.Time {
 // ReadMergeFacts are the facts of pr's merge (of repository full) that
 // magnum's registry st holds, for the merge judge (waits.JudgeMerge): the
 // review decision, the head and the draft (fixwork.MergeOf), GitHub's merge
-// state as the last read of the PR's checks kept it (an older head's too:
-// a block GitHub kept through a push still blocks), the approvals GitHub's
+// state as the last read of the PR's checks kept it and the head it was
+// read at (the judge takes another head's as unknown), the approvals GitHub's
 // review decision counts (mergeApprovals), the required checks at the head as magnum's CI wait reads
 // them (mergeCI), the rules of its base branch as the poll recorded them
-// (none for another branch, or before a read that worked), whether you can
+// (none before a read that worked; none for a base other than the branch
+// whose rules the poll reads, which OtherBase names), whether you can
 // merge past the block, and whether cfg declares no gh identity for its
 // watch to read that with. A registry that fails is an error, beside the
 // facts pr itself tells (its merge state and approvals), which still judge:
@@ -429,7 +430,7 @@ func passedAt(pr store.PR, required []string) time.Time {
 func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR) (waits.MergeFacts, error) {
 	var f waits.MergeFacts
 	if pr.CI != nil {
-		f.MergeState = pr.CI.Merge
+		f.MergeState, f.MergeStateHead = pr.CI.Merge, pr.CI.SHA
 	}
 	f.Approvals = mergeApprovals(pr)
 	if cfg != nil {
@@ -447,9 +448,14 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 	if err != nil {
 		return f, err
 	}
-	if r, ok := ParseRepoRules(raw); found && ok && r.Branch == deref(pr.BaseRef) && !r.ReadAt.IsZero() {
-		f.Rules = &waits.RulesFacts{Approvals: r.Rules.Approvals, LastPushApproval: r.Rules.LastPushApproval}
-		f.RulesReadAt = r.ReadAt
+	if r, ok := ParseRepoRules(raw); found && ok {
+		switch base := deref(pr.BaseRef); {
+		case base != "" && r.Branch != "" && base != r.Branch:
+			f.OtherBase = base // magnum reads the rules of the default branch alone
+		case base == r.Branch && !r.ReadAt.IsZero():
+			f.Rules = &waits.RulesFacts{Approvals: r.Rules.Approvals, LastPushApproval: r.Rules.LastPushApproval}
+			f.RulesReadAt = r.ReadAt
+		}
 	}
 	if raw, found, err = st.GetKV(ctx, KVPRMergePast(pr.ID)); err != nil {
 		return f, err

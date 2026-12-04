@@ -133,6 +133,65 @@ func TestAnUnreadRuleNeverSaysMergeIsYoursWhileBlocked(t *testing.T) {
 	}
 }
 
+// GitHub's merge state counts only when GitHub computed it at the head
+// (the review of df217837, P3-6): UNKNOWN (GitHub is still computing it),
+// or a state read at another head (the PR moved since the last read of its
+// checks), is unknown to the judge, never a merge GitHub allows, and a
+// conflict read at an older head is no conflict at the head. No merge
+// state at all is an earlier build's read: the decision alone decides, as
+// before.
+func TestAMergeStateNotComputedAtTheHeadIsUnknown(t *testing.T) {
+	for _, c := range []struct {
+		name, state, at string
+		class           MergeClass
+		why             string
+	}{
+		{"GitHub still computing it", "UNKNOWN", mergeHead, BlockedUnknown, UnknownWhy},
+		{"GitHub still computing it, no head read", "UNKNOWN", "", BlockedUnknown, UnknownWhy},
+		{"clean at an older head", "CLEAN", oldCommit, BlockedUnknown, "magnum read GitHub's merge state at b908cef, not at 9f5d472"},
+		{"a conflict at an older head", "DIRTY", oldCommit, BlockedUnknown, "magnum read GitHub's merge state at b908cef, not at 9f5d472"},
+		{"blocked at an older head", "BLOCKED", oldCommit, BlockedUnknown, "magnum read GitHub's merge state at b908cef, not at 9f5d472"},
+		{"clean at the head", "CLEAN", mergeHead, MergeYours, ""},
+		{"a conflict at the head", "DIRTY", mergeHead, Conflicts, ConflictsWhy},
+		{"an earlier build's read", "", "", MergeYours, ""},
+	} {
+		f := probeFacts()
+		f.MergeState, f.MergeStateHead = c.state, c.at
+		got := JudgeMerge(f, mergeNow)
+		if got.Class != c.class || got.Why != c.why {
+			t.Errorf("%s: %s %q, want %s %q", c.name, got.Class, got.Why, c.class, c.why)
+		}
+	}
+	owed := probeFacts()
+	owed.MergeState, owed.CI = "UNKNOWN", RequiredCI{Owed: []string{"Completion"}}
+	if got := JudgeMerge(owed, mergeNow); got.Class != ChecksOwed {
+		t.Errorf("a check owed while GitHub computes the merge: %s, want %s", got.Class, ChecksOwed)
+	}
+}
+
+// The facts beside a block say what is true, never "yet" of a read magnum
+// never makes (the review of df217837, P3-7): magnum reads the rules of the
+// default branch alone, so a PR into another base says that magnum reads no
+// rules of its base, and nothing of the merge past (which those rules
+// decide); a PR whose base requires no review gets no read of the merge
+// past, and its facts say nothing of it.
+func TestTheFactsSayWhatMagnumDoesNotRead(t *testing.T) {
+	other := probeFacts()
+	other.Rules, other.RulesReadAt, other.MergePast, other.OtherBase = nil, time.Time{}, nil, "feature-x"
+	if got, want := JudgeMerge(other, mergeNow), []string{"magnum reads no branch rules of the base feature-x"}; got.Class != BlockedUnknown ||
+		!slices.Equal(got.Facts, want) {
+		t.Errorf("another base: %s %q, want %s %q", got.Class, got.Facts, BlockedUnknown, want)
+	}
+	for _, noOp := range []bool{false, true} {
+		none := probeFacts()
+		none.Decision, none.MergePast, none.NoOperator = "", nil, noOp
+		if got, want := JudgeMerge(none, mergeNow), []string{"magnum read the branch rules at 14:00", "magnum last read it at 14:00"}; got.Class != BlockedUnknown ||
+			!slices.Equal(got.Facts, want) {
+			t.Errorf("no review required (no gh identity %v): %s %q, want %s %q", noOp, got.Class, got.Facts, BlockedUnknown, want)
+		}
+	}
+}
+
 // A failed read never replaces a good answer of the same head: the record
 // keeps the answer (Can, At) beside the failed try (TriedAt, Err), and the
 // judge goes on reading the answer within its bound. Before, a failed read

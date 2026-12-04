@@ -443,7 +443,7 @@ func TestTheJudgeReadsTheRequiredChecksMagnumsCIWaitReads(t *testing.T) {
 		owed   []string
 		passed time.Time
 	}{
-		"a required check you ignore": {[]string{"ThirdParty"}, nil, completionCheck(github.CheckPassed).At},
+		"a required check you ignore":  {[]string{"ThirdParty"}, nil, completionCheck(github.CheckPassed).At},
 		"a required check that failed": {nil, []string{"ThirdParty"}, time.Time{}},
 	} {
 		m := &mergeReads{rules: map[string]github.BranchRules{"main": {Approvals: 1}}, can: map[string]bool{"zhuravel": true}}
@@ -499,5 +499,66 @@ func TestALaterCommentNeverHidesAnApproval(t *testing.T) {
 	}
 	if v := waits.JudgeMerge(f, now); v.Class == waits.NewApproval || v.Login != "" {
 		t.Errorf("the judge says %s %q, asking %q again", v.Class, v.Why, v.Login)
+	}
+}
+
+// A stacked PR, into another base than the default branch whose rules
+// magnum reads, is never judged by the default branch's rules (the review
+// of df217837, P3-9: the mutant without the base check of the rules
+// survived every test): its facts hold no rules, name its base as one
+// magnum reads no rules of (P3-7), and the judge says nothing of a merge
+// past the block, which those rules would decide.
+func TestAStackedPRIsNotJudgedByTheDefaultBranchsRules(t *testing.T) {
+	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}}
+	h := newHarness(t, withMergeReads(m))
+	stacked := blockedPR(2, "b1")
+	stacked.base = "feature-x"
+	h.open(stacked)
+	h.startup()
+	h.tick()
+	if r, ok := h.repoRules(); !ok || r.Branch != "main" || r.ReadAt.IsZero() {
+		t.Fatalf("rules record %+v %v, want main's read", r, ok)
+	}
+	f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Rules != nil || !f.RulesReadAt.IsZero() || f.OtherBase != "feature-x" {
+		t.Errorf("facts: rules %+v read at %v, other base %q; want no rules and the other base feature-x", f.Rules, f.RulesReadAt, f.OtherBase)
+	}
+	v := waits.JudgeMerge(f, h.clock.Now())
+	if want := []string{"magnum reads no branch rules of the base feature-x"}; v.Class != waits.BlockedUnknown || !slices.Equal(v.Facts, want) {
+		t.Errorf("the judge says %s %q, want %s %q", v.Class, v.Facts, waits.BlockedUnknown, want)
+	}
+}
+
+// The merge facts name the head GitHub's merge state was read at (the
+// last read of the PR's checks), and the judge takes another head's state
+// as unknown (the review of df217837, P3-6): a CLEAN read before the last
+// push never says the merge is yours at the new head.
+func TestTheMergeStateOfAnOlderHeadIsUnknown(t *testing.T) {
+	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}}
+	h := newHarness(t, withMergeReads(m))
+	spec := blockedPR(2, "b1")
+	spec.merge = "CLEAN"
+	h.open(spec)
+	h.startup()
+	h.tick()
+	pr := h.pr(2)
+	f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.MergeState != "CLEAN" || f.MergeStateHead != "b1" || waits.JudgeMerge(f, h.clock.Now()).Class != waits.MergeYours {
+		t.Fatalf("at the head: state %q at %q, want CLEAN at b1, a merge GitHub allows", f.MergeState, f.MergeStateHead)
+	}
+	ci := *pr.CI
+	ci.SHA = "b0" // the checks, and the merge state with them, were last read before the push to b1
+	pr.CI = &ci
+	if f, err = ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", pr); err != nil {
+		t.Fatal(err)
+	}
+	if v := waits.JudgeMerge(f, h.clock.Now()); f.MergeStateHead != "b0" || v.Class != waits.BlockedUnknown {
+		t.Errorf("an older head's state: read at %q, the judge says %s %q", f.MergeStateHead, v.Class, v.Why)
 	}
 }

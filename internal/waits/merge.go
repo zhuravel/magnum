@@ -12,24 +12,29 @@ import (
 // Rule 9 checks GitHub's review decision, the conflicts, every required
 // check at the head (the list magnum's CI wait reads) and the approval a
 // branch rule on the last push wants; rule 10 then reads GitHub's merge
-// state: one that allows the
-// merge is yours, BLOCKED is yours only when magnum read, at the head and
-// within MergePastBound, that you can merge past the block, with the rules
-// read within RulesBound. Anything less is blocked and unknown, with the
-// facts magnum has and when it read them, never an old "merge is yours".
+// state, computed at the head: one that allows the merge is yours, BLOCKED
+// is yours only when magnum read, at the head and within MergePastBound,
+// that you can merge past the block, with the rules read within RulesBound.
+// Anything less (UNKNOWN, a state of another head) is blocked and unknown,
+// with the facts magnum has and when it read them, never an old "merge is
+// yours".
 
 // MergeFacts are what JudgeMerge decides from: GitHub's review decision
 // (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED; "" when the base requires
-// no review), the head, GitHub's merge state at the head (CLEAN, BLOCKED,
-// BEHIND, DIRTY, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN; "" when GitHub did
-// not say, as an earlier build's read), the latest approval of each
+// no review), the head, GitHub's merge state (CLEAN, BLOCKED, BEHIND,
+// DIRTY, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN; "" when GitHub did not say,
+// as an earlier build's read) and the head it was read at (MergeStateHead,
+// "" when not known), the latest approval of each
 // reviewer with its commit, the required checks at the head as magnum's CI
 // wait reads them, the branch rules as magnum last read them and when (nil
 // and zero: never), whether you can merge past GitHub's block (nil: not
-// read), whether the PR is a draft, and NoOperator: the config declares no
-// gh identity to read the merge past the block with.
+// read), whether the PR is a draft, NoOperator: the config declares no gh
+// identity to read the merge past the block with, and OtherBase: the PR's
+// base when it is not the branch whose rules magnum reads (the default
+// branch), "" otherwise.
 type MergeFacts struct {
 	Decision, Head, MergeState string
+	MergeStateHead             string
 	Approvals                  []Approval
 	CI                         RequiredCI
 	Rules                      *RulesFacts
@@ -37,6 +42,7 @@ type MergeFacts struct {
 	MergePast                  *MergePastFacts
 	Draft                      bool
 	NoOperator                 bool
+	OtherBase                  string
 }
 
 // Approval is a reviewer's latest approval: who, of which commit, when.
@@ -93,9 +99,11 @@ type MergeClass string
 // reads holds it. MergePast: GitHub blocks it, and you can merge past the
 // block. NewApproval: a rule wants an approval the PR lacks (MergeVerdict.Login
 // names whom to ask again). ChecksOwed: a check the branch rules require has
-// not passed at the head. Conflicts: GitHub reads a conflict with the base.
-// BlockedUnknown: GitHub blocks the merge and magnum cannot tell that you
-// can merge past it. NoApproval: GitHub's review decision wants a review.
+// not passed at the head. Conflicts: GitHub reads a conflict with the base
+// at the head. BlockedUnknown: GitHub blocks the merge and magnum cannot
+// tell that you can merge past it, or GitHub's merge state at the head is
+// not known (UNKNOWN, or read at another head). NoApproval: GitHub's review
+// decision wants a review.
 const (
 	MergeYours     MergeClass = "merge_yours"
 	MergePast      MergeClass = "merge_past"
@@ -140,17 +148,20 @@ const (
 	DraftWhy       = "GitHub merges no draft"
 	ConflictsWhy   = "GitHub reads a conflict with the base"
 	NewApprovalFmt = "%s's approval is of %s: the branch rules want an approval after the last push"
+	UnknownWhy     = "GitHub is still computing whether it can merge"
+	OtherHeadFmt   = "magnum read GitHub's merge state at %s, not at %s"
 )
 
 // JudgeMerge is the class of f's merge at now, with its words.
 func JudgeMerge(f MergeFacts, now time.Time) MergeVerdict {
 	fresh := f.Rules != nil && !f.RulesReadAt.IsZero() && now.Sub(f.RulesReadAt) <= RulesBound
+	atHead := f.MergeStateHead == "" || f.MergeStateHead == f.Head
 	switch {
 	case f.Draft || f.MergeState == "DRAFT":
 		return MergeVerdict{Class: BlockedUnknown, Why: DraftWhy}
 	case f.Decision != "APPROVED" && f.Decision != "":
 		return MergeVerdict{Class: NoApproval, Why: decisionWords(f.Decision)}
-	case f.MergeState == "DIRTY":
+	case f.MergeState == "DIRTY" && atHead:
 		return MergeVerdict{Class: Conflicts, Why: ConflictsWhy}
 	}
 	if owed := f.CI.Owed; len(owed) > 0 {
@@ -165,8 +176,14 @@ func JudgeMerge(f MergeFacts, now time.Time) MergeVerdict {
 			return v
 		}
 	}
+	switch {
+	case f.MergeState == "UNKNOWN":
+		return MergeVerdict{Class: BlockedUnknown, Why: UnknownWhy}
+	case f.MergeState != "" && !atHead:
+		return MergeVerdict{Class: BlockedUnknown, Why: fmt.Sprintf(OtherHeadFmt, short(f.MergeStateHead), short(f.Head))}
+	}
 	switch f.MergeState {
-	case "", "UNKNOWN", "CLEAN", "UNSTABLE", "HAS_HOOKS": // no merge state is an earlier build's read: the decision alone decides, as before
+	case "", "CLEAN", "UNSTABLE", "HAS_HOOKS": // no merge state is an earlier build's read: the decision alone decides, as before
 		return MergeVerdict{Class: MergeYours}
 	case "BEHIND":
 		return MergeVerdict{Class: BlockedUnknown, Why: BehindWhy, Facts: blockedFacts(f, now)}
@@ -199,8 +216,14 @@ func lastPushVerdict(f MergeFacts) (MergeVerdict, bool) {
 // blockedFacts are what magnum read of a merge GitHub blocks: the branch
 // rules and whether you can merge past the block, each with when, and last
 // when magnum last read either ("magnum last read it at <clock>"), when it
-// read any.
+// read any. A PR into another base than the one whose rules magnum reads
+// says so, and nothing of the merge past (the rules of its base decide it);
+// one whose base requires no review says nothing of the merge past, which
+// magnum reads only of an approved PR.
 func blockedFacts(f MergeFacts, now time.Time) []string {
+	if f.OtherBase != "" {
+		return []string{"magnum reads no branch rules of the base " + f.OtherBase}
+	}
 	var facts []string
 	var last time.Time
 	switch {
@@ -213,6 +236,8 @@ func blockedFacts(f MergeFacts, now time.Time) []string {
 	}
 	p := f.MergePast
 	switch {
+	case f.Decision == "":
+		p = nil // no merge-past read: nothing to say of it
 	case p == nil && f.NoOperator:
 		facts = append(facts, "magnum has no gh identity to read whether you can merge past it")
 	case p == nil:
