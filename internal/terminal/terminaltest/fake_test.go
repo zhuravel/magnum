@@ -12,12 +12,15 @@ import (
 
 // The fake keeps the contract with each backend's traits: herdr's (splits,
 // ids renumbered and programs ended by a restart), Rex's (ids kept, programs
-// ended) and herdr-core's (no splits; ids and programs kept).
+// ended) and herdr-core's (no splits; ids and programs kept), and with the
+// one mix none of them has (ids renumbered, programs kept), where the suite
+// finds a pane that kept its program by its labels.
 func TestTheFakeKeepsTheTerminalContract(t *testing.T) {
 	for name, tr := range map[string]terminal.Traits{
-		"herdr":      {Splits: true},
-		"rex":        {Splits: true, IDsSurviveRestart: true},
-		"herdr-core": {IDsSurviveRestart: true, ProgramsSurviveRestart: true},
+		"herdr":                     {Splits: true},
+		"rex":                       {Splits: true, IDsSurviveRestart: true},
+		"herdr-core":                {IDsSurviveRestart: true, ProgramsSurviveRestart: true},
+		"renumbered, programs kept": {Splits: true, ProgramsSurviveRestart: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			terminaltest.Conformance(t, func(*testing.T) terminaltest.Harness {
@@ -25,6 +28,73 @@ func TestTheFakeKeepsTheTerminalContract(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The suite asks no more than the contract states, so an honest backend
+// that differs where the contract leaves it free passes: a revision that
+// moves on every read (it must move only when the text does), labels lost in
+// a restart that keeps no id and no program, and a program that comes back
+// after a restart whose traits claim programs end (Rex's resume rules).
+func TestTheSuiteAsksNoMoreThanTheContractStates(t *testing.T) {
+	for name, c := range map[string]struct {
+		tr      terminal.Traits
+		restart func(f *terminaltest.Fake)
+	}{
+		"herdr, whose restart drops the labels": {terminal.Traits{Splits: true}, func(f *terminaltest.Fake) {
+			f.Restart()
+			v, err := f.List(context.Background())
+			if err != nil {
+				panic(err)
+			}
+			for _, p := range v.Panes {
+				if err := f.Label(context.Background(), p.ID, ""); err != nil {
+					panic(err)
+				}
+			}
+		}},
+		"rex, whose resume brings a program back": {terminal.Traits{Splits: true, IDsSurviveRestart: true}, func(f *terminaltest.Fake) {
+			ctx := context.Background()
+			v, err := f.List(ctx)
+			if err != nil { // a stopped server: nothing runs to bring back
+				f.Restart()
+				return
+			}
+			running := map[string][]terminal.Proc{}
+			for _, p := range v.Panes {
+				if pi, err := f.Process(ctx, p.ID); err == nil && !terminal.IdleShell(pi) {
+					running[p.ID] = pi.Foreground
+				}
+			}
+			f.Restart()
+			for id, procs := range running {
+				f.SetForeground(id, procs...)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			terminaltest.Conformance(t, func(*testing.T) terminaltest.Harness {
+				f := terminaltest.NewFake(terminal.Endpoint{Name: "reviews"}, c.tr)
+				h := f.Harness()
+				h.Backend = &everyReadMoves{Fake: f}
+				h.Restart = func() { c.restart(f) }
+				return h
+			})
+		})
+	}
+}
+
+// everyReadMoves is the fake with a revision that moves on every read, and
+// still whenever the text does.
+type everyReadMoves struct {
+	*terminaltest.Fake
+	reads uint64
+}
+
+func (b *everyReadMoves) Read(ctx context.Context, pane string, r terminal.ReadSpec) (terminal.Screen, error) {
+	s, err := b.Fake.Read(ctx, pane, r)
+	b.reads++
+	s.Revision = s.Revision<<32 | b.reads
+	return s, err
 }
 
 // The fake records every call made to it, a refused one too, with its

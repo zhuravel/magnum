@@ -16,7 +16,12 @@
 //     says input may have arrived; any other error of theirs proves that
 //     nothing was typed.
 //   - A Screen's Revision changes whenever its Text does, for the same
-//     ReadSpec; a backend that keeps no revision derives one.
+//     ReadSpec; it may also change when the Text did not, so a caller that
+//     must know compares the texts. A backend that keeps no revision derives
+//     one.
+//   - A restart keeps a pane's label, and its group's, where it keeps the
+//     pane: its id (Traits.IDsSurviveRestart) or its program. Where it keeps
+//     neither, nothing of the pane is promised.
 //   - Visible is the screen alone, never the history above it.
 //   - A Pane's Status is its program's own report: a hint, not the truth.
 package terminal
@@ -48,13 +53,16 @@ type Traits struct {
 	// Splits: a group lays its panes out side by side. Without it Place is a
 	// hint and a group is a label the backend keeps on its panes.
 	Splits bool
-	// IDsSurviveRestart: a pane and a group keep their ids when the server
-	// starts again. Without it the ids start again from the first, so an
-	// old id names another pane or none.
+	// IDsSurviveRestart: a pane and a group keep their ids, and their
+	// labels, when the server starts again. Without it the ids may start
+	// again from the first, so an old id names another pane or none.
 	IDsSurviveRestart bool
-	// ProgramsSurviveRestart: what ran in a pane still runs, with its pid,
-	// after the server starts again. Without it the programs ended with the
-	// server.
+	// ProgramsSurviveRestart is a hint: what ran in a pane may still run,
+	// with its pid, after the server starts again. How the server stopped
+	// decides it (herdr-core's programs outlive a restart of its core, but
+	// not its server stop or a reboot), and a backend without it may bring a
+	// program back (Rex's resume rules), so a caller never starts or skips a
+	// program on its strength: it asks the pane's Process first.
 	ProgramsSurviveRestart bool
 }
 
@@ -201,8 +209,8 @@ type ReadSpec struct {
 }
 
 // Screen is Read's answer. Revision changes whenever Text does (for the same
-// ReadSpec); Truncated says the backend kept fewer lines than the read
-// asked for.
+// ReadSpec), and may change when it did not; Truncated says the backend kept
+// fewer lines than the read asked for.
 type Screen struct {
 	Text      string
 	Revision  uint64

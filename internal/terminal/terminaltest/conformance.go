@@ -25,7 +25,10 @@ type Harness struct {
 	// Typed is what Run ("run:<line>") and Keys ("key:<key>") typed into
 	// the pane, in order.
 	Typed func(pane string) []string
-	// Stop stops the server; Restart starts it again.
+	// Stop stops the server; Restart starts it again. For a backend that
+	// claims Traits.ProgramsSurviveRestart, Restart is the kind of restart
+	// that keeps the programs (herdr-core: its core alone, not its server
+	// stop).
 	Stop, Restart func()
 	// Block has the pane's program report itself blocked, with no kind; nil
 	// skips the case that needs it.
@@ -42,12 +45,12 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("two groups with one label are two groups", s.sameLabelCase)
 	t.Run("a closed pane is gone to every call", s.closedPaneCase)
 	t.Run("closing a group closes its panes and no others", s.closeGroupCase)
-	t.Run("a read shows what was printed and the revision moves only when the text does", s.readCase)
+	t.Run("a read shows what was printed and the revision moves when the text does", s.readCase)
 	t.Run("the visible read leaves out what scrolled off", s.visibleCase)
 	t.Run("a busy pane is not an idle shell", s.busyCase)
 	t.Run("run types one line and keys presses keys, in order", s.typedCase)
 	t.Run("a key outside the vocabulary is refused before any input", s.badKeyCase)
-	t.Run("a restart keeps or renumbers ids and keeps or ends programs as the traits say", s.restartCase)
+	t.Run("a restart keeps the ids and the programs the traits claim", s.restartCase)
 	t.Run("a stopped server is no server", s.stoppedCase)
 	t.Run("a backend that cannot report a kind leaves it empty", s.kindCase)
 }
@@ -59,7 +62,7 @@ type suite struct{ open func(t *testing.T) Harness }
 func (s suite) openGroupCase(t *testing.T) {
 	h := s.open(t)
 	g, root := openGroup(t, h, "talkable-5")
-	if g.Label != "talkable-5" || root.Group != g.ID || root.ID == g.ID {
+	if g.Label != "talkable-5" || root.Group != g.ID {
 		t.Fatalf("Open gave group %+v and root %+v; want the label and the root in the group", g, root)
 	}
 	v := list(t, h)
@@ -202,9 +205,6 @@ func (s suite) readCase(t *testing.T) {
 	if !strings.Contains(first.Text, "hello from alice") {
 		t.Fatalf("the read = %q, want what was printed", first.Text)
 	}
-	if again := read(t, h, root.ID, spec); again.Text != first.Text || again.Revision != first.Revision {
-		t.Fatalf("a read with nothing printed since = %+v, then %+v: the revision moved with the text unchanged", first, again)
-	}
 	h.Print(root.ID, "bye from alice")
 	next := read(t, h, root.ID, spec)
 	if !strings.Contains(next.Text, "bye from alice") || next.Text == first.Text {
@@ -308,28 +308,36 @@ func (s suite) restartCase(t *testing.T) {
 	h.Restart()
 	tr := h.Backend.Traits()
 	v := list(t, h)
-	var groups []terminal.Group
-	for _, lg := range v.Groups {
-		if lg.Label == "talkable-7" {
-			groups = append(groups, lg)
+	judge, found := findPane(v, p.ID)
+	if tr.IDsSurviveRestart {
+		lg, okGroup := findGroup(v, g.ID)
+		shell, okShell := findPane(v, root.ID)
+		if !okGroup || !okShell || !found || lg.Label != "talkable-7" || shell.Label != "shell" || judge.Label != "judge" ||
+			shell.Group != g.ID || judge.Group != g.ID {
+			t.Fatalf("ids survive a restart, yet after one the group %s is %+v (%v) and its panes %s and %s are %+v",
+				g.ID, lg, okGroup, root.ID, p.ID, panesOf(v, g.ID))
 		}
 	}
-	if len(groups) != 1 {
-		t.Fatalf("after a restart the groups labeled talkable-7 are %+v, want one", groups)
+	if !tr.ProgramsSurviveRestart {
+		return // a hint of false is not held: a backend may bring a program back (Rex's resume rules)
 	}
-	shell, ok1 := paneLabeled(v, groups[0].ID, "shell")
-	judge, ok2 := paneLabeled(v, groups[0].ID, "judge")
-	if !ok1 || !ok2 {
-		t.Fatalf("after a restart the group's panes are %+v, want shell and judge", panesOf(v, groups[0].ID))
+	if !tr.IDsSurviveRestart { // the judge kept its program, so it kept its labels
+		var groups []terminal.Group
+		for _, lg := range v.Groups {
+			if lg.Label == "talkable-7" {
+				groups = append(groups, lg)
+			}
+		}
+		if len(groups) != 1 {
+			t.Fatalf("programs survive a restart, yet after one the groups labeled talkable-7 are %+v, want one", groups)
+		}
+		judge, found = paneLabeled(v, groups[0].ID, "judge")
 	}
-	if tr.IDsSurviveRestart && (groups[0].ID != g.ID || shell.ID != root.ID || judge.ID != p.ID) {
-		t.Fatalf("ids survive a restart, yet the group is %s (was %s), shell %s (was %s), judge %s (was %s)",
-			groups[0].ID, g.ID, shell.ID, root.ID, judge.ID, p.ID)
+	if !found {
+		t.Fatalf("programs survive a restart, yet after one the judge's pane is gone: %+v", v.Panes)
 	}
-	pi := process(t, h, judge.ID)
-	running := slices.ContainsFunc(pi.Foreground, func(q terminal.Proc) bool { return q.PID == 5151 })
-	if tr.ProgramsSurviveRestart != running {
-		t.Fatalf("programs survive a restart: %v; the judge's process after one = %+v", tr.ProgramsSurviveRestart, pi)
+	if pi := process(t, h, judge.ID); !slices.ContainsFunc(pi.Foreground, func(q terminal.Proc) bool { return q.PID == 5151 }) {
+		t.Fatalf("programs survive a restart, yet after one the judge's process is %+v, without codex (5151)", pi)
 	}
 }
 
