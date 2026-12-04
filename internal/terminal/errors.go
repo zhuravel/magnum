@@ -2,10 +2,10 @@ package terminal
 
 import "errors"
 
-// The error classes of the contract. An adapter wraps its backend's error in
-// the class it is (fmt.Errorf("%w: %w", class, err)), so the backend's own
-// error stays in the chain for its callers, and a caller asks errors.Is of
-// the class.
+// The error classes of the contract. An adapter adds the class to its
+// backend's error chain and keeps the backend's message as it is: the
+// backend's own error stays in the chain for its callers, a caller asks
+// errors.Is of the class, and what a caller prints is the backend's words.
 var (
 	// ErrNoServer: no server runs at the endpoint (no socket, or a stale
 	// one). It always comes with ErrUnavailable: a session without a server

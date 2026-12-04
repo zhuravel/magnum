@@ -2,7 +2,6 @@ package herdrterm
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -99,18 +98,13 @@ func classed(err error, cls []error) error {
 }
 
 // classedError is herdr's error in the contract's classes: errors.Is finds
-// each class and everything in herdr's error.
+// each class and everything in herdr's error, and its message is herdr's
+// alone, so what a caller prints is what it printed reading herdr directly.
 type classedError struct {
 	classes []error
 	err     error
 }
 
-func (e *classedError) Error() string {
-	parts := make([]string, 0, len(e.classes)+1)
-	for _, c := range e.classes {
-		parts = append(parts, c.Error())
-	}
-	return strings.Join(append(parts, e.err.Error()), ": ")
-}
+func (e *classedError) Error() string { return e.err.Error() }
 
 func (e *classedError) Unwrap() []error { return append(append([]error{}, e.classes...), e.err) }

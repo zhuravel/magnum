@@ -144,7 +144,8 @@ var allClasses = map[string]error{
 
 // herdr's errors come through the adapter in the contract's class, and keep
 // what herdr's own callers ask of them: the code (herdr.IsCode), no server
-// (herdr.NoServer), herdr.ErrUnavailable, the error itself. Run and Keys
+// (herdr.NoServer), herdr.ErrUnavailable, the error itself and its words
+// (the message is herdr's alone). Run and Keys
 // add ErrUncertain where input may have arrived: a timeout, a cancel or an
 // answer lost after the request went out, never a dial that failed or an
 // answer of herdr's other than its timeout.
@@ -193,6 +194,9 @@ func TestHerdrErrorsKeepTheirCodeAndGainOneClass(t *testing.T) {
 				}
 				if !errors.Is(err, c.err) || !c.still(err) {
 					t.Errorf("%s: %v no longer carries herdr's error as herdr's callers read it", m, err)
+				}
+				if err.Error() != c.err.Error() {
+					t.Errorf("%s: the message %q, want herdr's own %q", m, err.Error(), c.err.Error())
 				}
 			}
 		})
