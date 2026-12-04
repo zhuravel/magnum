@@ -699,9 +699,54 @@ func TestPublishStopsWhenThePRIsNotWhatWasApproved(t *testing.T) {
 			if _, err := r.reg.LinkedPR(r.ctx, task.ID); err == nil {
 				t.Fatal("a PR that is not what you approved was linked")
 			}
-			r.movedBy(task.ID, becauseBranchMoved)
+			r.movedBy(task.ID, becausePRDiffers)
 		})
 	}
+}
+
+// A PR that is not what you approved (read back after the publish opened
+// it, or open on the branch already) is said as such on the screen: its
+// why names the PR's field, and its not-automatic line names the PR you
+// approved, never a head or a card that changed since your push, which
+// neither did.
+func TestAPRThatIsNotWhatYouApprovedNeverSaysTheHeadOrTheCardChanged(t *testing.T) {
+	check := func(t *testing.T, r *readyRig, task registry.Task, says string) {
+		t.Helper()
+		got := r.published(task.ID)
+		row, _ := r.screenRow(got)
+		if got.State != registry.TaskNeedsYou || len(row.Why) != 3 || !strings.Contains(row.Why[0], says) ||
+			!strings.Contains(row.Why[1], "a PR of yours") || strings.Contains(row.Why[1], "changed since") {
+			t.Fatalf("task %s, class %s, why %q: want the PR's %q, and no head or card that changed", got.State, row.Class, row.Why,
+				says)
+		}
+	}
+	for _, tc := range []struct {
+		field string
+		edit  func(*PRView)
+	}{
+		{"author", func(v *PRView) { v.Author = "alice" }},
+		{"base", func(v *PRView) { v.Base = "staging" }},
+		{"draft", func(v *PRView) { v.Draft = true }},
+	} {
+		t.Run("read back "+tc.field, func(t *testing.T) {
+			r := newReadyRig(t)
+			task, _ := r.toCard("PR-13010")
+			r.gh.edit = tc.edit
+			if q := r.decideOn(task.ID, r.card(task.ID), ChoicePush, "", ""); q.State != registry.RequestDone {
+				t.Fatalf("push request %s: %q", q.State, q.Result)
+			}
+			check(t, r, task, "the PR's "+tc.field+" is not what you approved")
+		})
+	}
+	t.Run("open already", func(t *testing.T) {
+		r := newReadyRig(t)
+		task, head := r.toCard("PR-13011")
+		r.gh.addPR(task.Branch, PRView{Number: 4591, URL: "https://github.com/example/shop/pull/4591", Author: "alice", Base: "master", HeadSHA: head})
+		if q := r.decideOn(task.ID, r.card(task.ID), ChoicePush, "", ""); q.State != registry.RequestDone {
+			t.Fatalf("push request %s: %q", q.State, q.Result)
+		}
+		check(t, r, task, "#4591 is alice's")
+	})
 }
 
 // A resumed publish never forces: a remote branch at a head the factory did
@@ -735,7 +780,7 @@ func TestAResumedPublishNeverForces(t *testing.T) {
 			len(r.gh.createCalls()) != 0 || r.remoteHead(task.Branch) != "" {
 			t.Fatalf("task %s waits %q; %d PRs opened", got.State, got.WaitsWhat, len(r.gh.createCalls()))
 		}
-		r.movedBy(task.ID, becauseBranchMoved)
+		r.movedBy(task.ID, becausePRDiffers)
 	})
 }
 

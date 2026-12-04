@@ -17766,11 +17766,12 @@ func ScanMigrations(checkout string, added []string, repo config.FactoryRepo) ([
     ScanMigrations reads each of added (paths of migrations relative to
     checkout, the task's copy at the head) and names it with its flags,
     in order. The marker comes from repo's ghost_marker (none: no migration
-    is a gh-ost one), the sizes from its table_stats file in the checkout
-    and its large_table_rows (none: no table is large); a table_stats file
-    that is missing or not JSON is an error, since the sizes cannot be told.
-    A migration that is no gh-ost one and that the precheck has no databases for
-    (migrationDatabases) has its folder as NoDatabases.
+    is a gh-ost one), the sizes from its table_stats file in the checkout and
+    its large_table_rows (none: no table is large); a table_stats file that
+    is missing or not JSON is an error (a tableStatsError: the config's or the
+    machine's), since the sizes cannot be told. A migration that is no gh-ost
+    one and that the precheck has no databases for (migrationDatabases) has its
+    folder as NoDatabases.
 
 func (f MigrationFlag) Problems() []string
     Problems are what the lint flags in f, in plain words; none for a migration
@@ -17851,7 +17852,7 @@ type PRState struct {
 	Found, DaemonUp, Watched, OpenWatch   bool
 	GHState                               string
 	MergedAt, ClosedAt                    *time.Time
-	Draft                                 bool
+	Draft, Muted                          bool
 	Head, ReviewedSHA, State, AuthorLogin string
 	SkipReason                            string
 	UpdatedAt                             time.Time
@@ -17962,13 +17963,14 @@ type PRState struct {
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
     Found says the registry has the PR; DaemonUp that magnum's daemon runs (its
     pidfile names a live process); Watched that a [[watch]] of the config covers
-    the repository, so a PR not found yet will be; OpenWatch that the watch runs
-    autofix = "open", so a PR without a verdict has one still to come. GHState,
-    MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin, SkipReason
-    (why magnum does not review the PR, in its own words: the watch rule that
-    skips it, or the Codex flag that holds it) and UpdatedAt are magnum's row
-    (prs); Approved that GitHub's review gate says APPROVED. Open is the autofix
-    = "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
+    the repository, so a PR not found yet will be; OpenWatch that the watch
+    runs autofix = "open", so a PR without a verdict has one still to come.
+    GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin,
+    SkipReason (why magnum does not review the PR, in its own words:
+    the watch rule that skips it, or the Codex flag that holds it), Muted
+    (you muted the PR, or ignored it) and UpdatedAt are magnum's row (prs);
+    Approved that GitHub's review gate says APPROVED. Open is the autofix =
+    "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
     tells the PR's state (OpenVerdict.Stale: magnum's last tick long ago or its
     daemon down, another head, a row changed since). Fix is the fix loop that
     runs (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing
@@ -18305,12 +18307,15 @@ type Proof struct {
 	Passed  bool     `json:"passed"`
 	Why     string   `json:"why,omitempty"`
 	ForYou  bool     `json:"for_you,omitempty"`
+	// Has unexported fields.
 }
     Proof is the factory's proof of a head: the spec files it ran, its run
     on the base (none for a kind whose proof is green) and at the head,
     the head and the base (the merge base with origin/<base>) it ran on,
     whether it passed, and why not; ForYou when the writer cannot fix why (the
-    configuration's or the machine's: the task needs you, naming the key).
+    configuration's or the machine's: the task needs you, naming the key), and
+    setup when that is a key or a command that cannot run (no precheck.specs,
+    a spec command denied, missing or not executable).
 
 func (p Proof) Holds(head string) bool
     Holds reports whether p passed at head: another head voids it.
@@ -47675,6 +47680,7 @@ const (
 	ClassCopyState    Class = "copy_state"
 	ClassSetup        Class = "setup_missing"
 	ClassBranchMoved  Class = "branch_moved"
+	ClassPRDiffers    Class = "pr_differs"
 	ClassStepMissing  Class = "step_missing"
 	ClassBaseMerge    Class = "base_merge"
 	ClassStackOrder   Class = "stack_order"
@@ -47707,21 +47713,21 @@ const (
     the factory's checks that kept crashing, GitHub that did not answer for
     30 minutes, changes a check, a base run or a round left, a copy not as
     a stage needs it, a config or a machine that lacks what a step needs,
-    a branch or a card that changed after your push, a step before the stage
-    that did not pass, the base the writer could not merge, a stacked task whose
-    lower task is not pushed or lacks a commit of the base its branch holds,
-    an agent's file not valid after its nudge, the issue's tracker, no login
-    for the branch, a key that already has a task, a claim's switch refused,
-    QA that could not run or judge, QA's defects the writer did not fix, the
-    local review that could not run or finish, its stop, a prompt whose delivery
-    is unknown, a prompt you let go (whose turn the factory does not watch),
-    a task the factory's code panicked on twice, a stop the factory knows no
-    safe next step for (and a cause this build does not name), and a task the
-    screen cannot read. On others: the task at work (its agents or steps,
-    or its next step until you leave a pane of it), a hold of the factory, the
-    queue for a copy, an agent CLI's limit or login, the issue's tracker that
-    has not answered yet, a question you asked someone in the issue (its author,
-    mostly), and a task that is done.
+    a branch or a card that changed after your push, a PR on GitHub that is not
+    the one you approved, a step before the stage that did not pass, the base
+    the writer could not merge, a stacked task whose lower task is not pushed or
+    lacks a commit of the base its branch holds, an agent's file not valid after
+    its nudge, the issue's tracker, no login for the branch, a key that already
+    has a task, a claim's switch refused, QA that could not run or judge,
+    QA's defects the writer did not fix, the local review that could not run or
+    finish, its stop, a prompt whose delivery is unknown, a prompt you let go
+    (whose turn the factory does not watch), a task the factory's code panicked
+    on twice, a stop the factory knows no safe next step for (and a cause this
+    build does not name), and a task the screen cannot read. On others: the task
+    at work (its agents or steps, or its next step until you leave a pane of
+    it), a hold of the factory, the queue for a copy, an agent CLI's limit or
+    login, the issue's tracker that has not answered yet, a question you asked
+    someone in the issue (its author, mostly), and a task that is done.
 
 const (
 	ClassUnread    Class = "registry_unread"

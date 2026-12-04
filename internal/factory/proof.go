@@ -64,7 +64,9 @@ type ProofFile struct {
 // the base (none for a kind whose proof is green) and at the head, the head
 // and the base (the merge base with origin/<base>) it ran on, whether it
 // passed, and why not; ForYou when the writer cannot fix why (the
-// configuration's or the machine's: the task needs you, naming the key).
+// configuration's or the machine's: the task needs you, naming the key),
+// and setup when that is a key or a command that cannot run (no
+// precheck.specs, a spec command denied, missing or not executable).
 type Proof struct {
 	Specs   []string `json:"specs"`
 	Base    ProofRun `json:"base"`
@@ -74,6 +76,7 @@ type Proof struct {
 	Passed  bool     `json:"passed"`
 	Why     string   `json:"why,omitempty"`
 	ForYou  bool     `json:"for_you,omitempty"`
+	setup   bool
 }
 
 // ProofRun is one spec run of a proof: the command, its exit, the end of its
@@ -296,6 +299,10 @@ func (e *Engine) runProof(ctx context.Context, t registry.Task, c Copy) (Proof, 
 		proof.Why, proof.ForYou = why, true
 		return done()
 	}
+	forSetup := func(why string) (Proof, error) { // a key or a command that cannot run
+		proof.setup = true
+		return forYou(why)
+	}
 	red := e.cfg.Factory.Kinds[t.Kind].RedRun()
 	if red && len(pf.Specs) == 0 {
 		proof.Why = "proof.json names no spec: a " + t.Kind + " needs a spec of the change that fails on the base and passes at the head"
@@ -313,7 +320,7 @@ func (e *Engine) runProof(ctx context.Context, t registry.Task, c Copy) (Proof, 
 	}
 	cmd := specCommand(repo, pf.Specs)
 	if cmd == "" {
-		return forYou(repo.Repo + "'s [[factory.repo]] names no precheck.specs, so the factory cannot run the proof's spec files")
+		return forSetup(repo.Repo + "'s [[factory.repo]] names no precheck.specs, so the factory cannot run the proof's spec files")
 	}
 	unlock, err := e.specsLock(ctx, t, "proof")
 	if err != nil {
@@ -343,7 +350,7 @@ func (e *Engine) runProof(ctx context.Context, t registry.Task, c Copy) (Proof, 
 			return proof, err
 		}
 		if problem != "" {
-			return forYou(repo.Repo + "'s " + key + " `" + cmd + "` " + problem + problemFix(key, cmd, problem))
+			return forSetup(repo.Repo + "'s " + key + " `" + cmd + "` " + problem + problemFix(key, cmd, problem))
 		}
 		e.recordRun(ctx, t, "spec", bh.Base, run)
 		if run.Exit == 0 {
@@ -366,7 +373,7 @@ func (e *Engine) runProof(ctx context.Context, t registry.Task, c Copy) (Proof, 
 	case rerr != nil:
 		return proof, rerr
 	case problem != "":
-		return forYou(repo.Repo + "'s " + key + " `" + cmd + "` " + problem + problemFix(key, cmd, problem))
+		return forSetup(repo.Repo + "'s " + key + " `" + cmd + "` " + problem + problemFix(key, cmd, problem))
 	}
 	e.recordRun(ctx, t, "spec", bh.Head, run)
 	if len(restored) > 0 { // as the precheck does: the files go back, the run is judged on its exit

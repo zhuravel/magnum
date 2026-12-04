@@ -539,10 +539,7 @@ func rowWaitOf(st PRState, n int, c prClock) prWait {
 	short := textx.ShortSHA(st.Head)
 	switch {
 	case st.State == store.PRBaseline || st.State == store.PRIneligible:
-		why := engine.OpenOffIneligible
-		if st.State == store.PRBaseline {
-			why = engine.OpenOffBaseline
-		}
+		why := staleOff(st)
 		return aloneWait(offClass(why), offWait(why, n, st.SkipReason))
 	case slices.Contains(store.InFlightStates, st.State):
 		w := waitsWait(waits.ClassReviewing, waitMagnum, "magnum reviews "+short+" now", "", "")
@@ -1306,6 +1303,20 @@ func needClassOf(reason fixwork.NeedReason) waits.Class {
 		return waits.ClassConflicts
 	}
 	return waits.ClassVerdictYou
+}
+
+// staleOff is why magnum's look leaves PR st alone as its row says it,
+// without a fresh verdict to read: your mute first, as the look puts it
+// (a mute stops every automatic round), then a PR from before magnum's
+// first sync, else a PR magnum does not review.
+func staleOff(st PRState) string {
+	switch {
+	case st.Muted:
+		return engine.OpenOffMuted
+	case st.State == store.PRBaseline:
+		return engine.OpenOffBaseline
+	}
+	return engine.OpenOffIneligible
 }
 
 // offClass is the class of a PR magnum's look leaves alone for why

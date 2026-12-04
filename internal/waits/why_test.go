@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // The why lines of a wait (spec 6.1's panel): whom it waits on since when
@@ -78,6 +79,25 @@ func TestNoLeftAloneWhyLineSaysYou(t *testing.T) {
 		for _, line := range WhyLines(c, WhyFacts{Who: "you", Cause: "#12 is muted", Since: mergeNow, Move: "U"}, mergeNow) {
 			if strings.Contains(line, "you:") || strings.Contains(line, "waits on you") {
 				t.Errorf("%s: %q names you", c, line)
+			}
+		}
+	}
+}
+
+// whyPanelWidth is the widest screen the why panel is drawn for whole (its
+// lines one column in from the screen's edge): every line a class gives,
+// its cause and move aside, fits it, so the panel cuts none of them there.
+const whyPanelWidth = 140
+
+// Every line of a class's why after the first (not automatic, now, then)
+// fits the why panel at 140 columns, one column in: the panel cuts a longer
+// one with "…", and a cut line loses its last cause.
+func TestEveryClassWhyLineFitsThePanelAt140Columns(t *testing.T) {
+	for _, c := range Classes() {
+		lines := WhyLines(c, WhyFacts{Who: "you", Cause: "#12", Since: mergeNow}, mergeNow)
+		for _, l := range lines[1:] {
+			if n := 1 + utf8.RuneCountInString(l); n > whyPanelWidth {
+				t.Errorf("%s: %q takes %d columns in the panel, more than %d", c, l, n, whyPanelWidth)
 			}
 		}
 	}

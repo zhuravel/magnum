@@ -171,11 +171,11 @@ func screenPR(st PRState) *tui.FactoryPR {
 }
 
 // offOf is why magnum's look leaves PR st alone, as its row says it: its
-// fresh verdict's off, or without one a PR magnum does not review (a
-// baseline, include_own = false, a mute); "" while a loop works on it, it
-// needs your attention or magnum stopped arguing there, for fix off (magnum
-// still reviews the PR, and its row says what it waits on), and when the
-// look covers it.
+// fresh verdict's off, or without one a PR magnum does not review (a mute,
+// a baseline, a watch rule or a Codex flag: staleOff); "" while a loop
+// works on it, it needs your attention or magnum stopped arguing there, for
+// fix off (magnum still reviews the PR, and its row says what it waits
+// on), and when the look covers it.
 func offOf(st PRState) string {
 	fresh := st.HasOpen && !st.Stale
 	switch {
@@ -184,26 +184,19 @@ func offOf(st PRState) string {
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off != engine.OpenOffFixOff:
 		return offWait(st.Open.Off, st.Ref.Number, st.SkipReason)
 	case !fresh && (st.State == store.PRIneligible || st.State == store.PRBaseline):
-		why := engine.OpenOffIneligible
-		if st.State == store.PRBaseline {
-			why = engine.OpenOffBaseline
-		}
-		return offWait(why, st.Ref.Number, st.SkipReason)
+		return offWait(staleOff(st), st.Ref.Number, st.SkipReason)
 	}
 	return ""
 }
 
 // offClassOf is the class of PR st that magnum's look leaves alone (offOf
-// says why): its fresh verdict's off, else a baseline or a PR magnum does
-// not review.
+// says why): its fresh verdict's off, else a mute, a baseline or a PR
+// magnum does not review (staleOff).
 func offClassOf(st PRState) waits.Class {
-	switch {
-	case st.HasOpen && !st.Stale && st.Open.Verdict == engine.OpenOff:
+	if st.HasOpen && !st.Stale && st.Open.Verdict == engine.OpenOff {
 		return offClass(st.Open.Off)
-	case st.State == store.PRBaseline:
-		return offClass(engine.OpenOffBaseline)
 	}
-	return offClass(engine.OpenOffIneligible)
+	return offClass(staleOff(st))
 }
 
 // ownKey is the key of your PR's row: its number ("#4512") when the

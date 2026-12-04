@@ -246,7 +246,7 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 	if found {
 		if field := prMismatch(pr, login, base, sha); field != "" {
 			return view, needsYou{fmt.Sprintf("a PR of %s is open already, #%d, and it is not what you approved: %s; nothing is pushed over it",
-				branch, pr.Number, field), becauseBranchMoved}, nil
+				branch, pr.Number, field), becausePRDiffers}, nil
 		}
 	}
 
@@ -291,7 +291,7 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 		return view, needsYou{}, err
 	}
 	if field := prMismatch(view, login, base, sha); field != "" {
-		return view, needsYou{field, becauseBranchMoved}, nil
+		return view, needsYou{field, becausePRDiffers}, nil
 	}
 	return view, needsYou{}, nil
 }

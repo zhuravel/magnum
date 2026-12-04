@@ -61,11 +61,12 @@ var (
 // (by a check, a base run, a round, or kept for you), a copy not as the
 // stage needs it or a file of yours in the way, a config or a machine that
 // lacks what the step needs (a review watch, a stage, a judge, a role's
-// run, an identity, macOS's access to the copy's volume), a branch or a
-// card that changed after your push, a step before the stage that did not
-// pass, the base the writer could not merge, a stacked task whose lower
-// task is not pushed or lacks a commit of the base its branch holds, and
-// that base check when it cannot be made.
+// run, an identity, macOS's access to the copy's volume, a check's key or
+// command), a branch or a card that changed after your push, a PR on
+// GitHub that is not the one you approved, a step before the stage that
+// did not pass, the base the writer could not merge, a stacked task whose
+// lower task is not pushed or lacks a commit of the base its branch holds,
+// and that base check when it cannot be made.
 var (
 	becauseStageFailing   = because{waits.ClassStageFailed, "a stage that keeps failing"}
 	becausePublishFailing = because{waits.ClassStageFailed, "the publish keeps failing"}
@@ -81,7 +82,9 @@ var (
 	becauseSetup          = because{waits.ClassSetup, "the config lacks what the step needs"}
 	becauseNoIdentity     = because{waits.ClassSetup, "no gh identity to open the PR as"}
 	becauseVolumeDenied   = because{waits.ClassSetup, "macOS denies the factory the copy's volume"}
+	becauseCheckConfig    = because{waits.ClassSetup, "a check's key or command cannot run"}
 	becauseBranchMoved    = because{waits.ClassBranchMoved, "the branch or the card changed after your push"}
+	becausePRDiffers      = because{waits.ClassPRDiffers, "the PR is not the one you approved"}
 	becauseNotReady       = because{waits.ClassStepMissing, "a step before the stage did not pass"}
 	becauseBaseConflict   = because{waits.ClassBaseMerge, "the writer could not merge the base"}
 	becauseStackOrder     = because{waits.ClassStackOrder, "the task below is not pushed or lacks a base commit"}
@@ -144,7 +147,8 @@ var becauses = []because{
 	becauseStageFailing, becausePublishFailing, becauseChecksFailing, becauseCheckYours, becauseGitHubDown, becauseCheckLeft,
 	becauseBaseRunLeft,
 	becauseKept, becauseRoundLeft, becauseCopyState, becauseFileInWay, becauseSetup, becauseNoIdentity, becauseVolumeDenied,
-	becauseBranchMoved, becauseNotReady, becauseBaseConflict, becauseStackOrder, becauseStackUnchecked,
+	becauseCheckConfig, becauseBranchMoved, becausePRDiffers, becauseNotReady, becauseBaseConflict, becauseStackOrder,
+	becauseStackUnchecked,
 	becauseTrackerOff, becauseTrackerRefused, becauseTrackerSilent, becauseTrackerGone, becauseNoLogin, becauseKeyTaken,
 	becauseClaimRefused, becauseDataFile, becausePanic, becausePRClosed,
 	becauseQAUnjudged, becauseQAUnrun, becauseQAStopped, becauseQADeclined, becauseQAOutlasted, becauseQAFixStopped,
@@ -198,15 +202,30 @@ func problemBecause(p *endProblem) because {
 }
 
 // letGoBecause is the because of end problem p of a role whose turn was a
-// prompt you let go: a change the factory's checks refused (or a base the
-// writer did not merge) keeps its own (problemBecause); any other problem
-// is that turn's file or commit not there yet, which the factory cannot
-// see coming: it does not watch that turn, and it never nudges it.
+// prompt you let go: a problem of the turn's change keeps its own
+// (problemBecause): a change the factory's checks refused, a base the
+// writer did not merge, changes the turn left uncommitted, a copy on
+// another branch, a branch with no commit of its own, or a review fix
+// turn that made no commit since the reviewed head; any other problem is
+// that turn's file or commit not there yet, which the factory cannot see
+// coming: it does not watch that turn, and it never nudges it.
 func letGoBecause(p *endProblem) because {
 	if p.change {
 		return problemBecause(p)
 	}
 	return becauseLetGo
+}
+
+// checksBecause is the because of the factory's checks res whose failure is
+// yours: a check's key or command that cannot run (denied, missing, not
+// executable, a precheck.specs or table_stats the config lacks) is the
+// config's or the machine's; any other is a stop the factory knows no
+// safe next step for.
+func checksBecause(res checkResult) because {
+	if res.setup() {
+		return becauseCheckConfig
+	}
+	return becauseCheckYours
 }
 
 // eventBecause is the because of the runtime's event of kind on role r,

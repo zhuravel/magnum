@@ -143,7 +143,8 @@ var (
 // marker comes from repo's ghost_marker (none: no migration is a gh-ost
 // one), the sizes from its table_stats file in the checkout and its
 // large_table_rows (none: no table is large); a table_stats file that is
-// missing or not JSON is an error, since the sizes cannot be told. A
+// missing or not JSON is an error (a tableStatsError: the config's or the
+// machine's), since the sizes cannot be told. A
 // migration that is no gh-ost one and that the precheck has no databases
 // for (migrationDatabases) has its folder as NoDatabases.
 func ScanMigrations(checkout string, added []string, repo config.FactoryRepo) ([]MigrationFlag, error) {
@@ -154,7 +155,7 @@ func ScanMigrations(checkout string, added []string, repo config.FactoryRepo) ([
 	if repo.TableStats != "" && repo.LargeTableRows > 0 {
 		var err error
 		if sizes, err = readTableStats(filepath.Join(checkout, repo.TableStats)); err != nil {
-			return nil, fmt.Errorf("table_stats %s: %w", repo.TableStats, err)
+			return nil, tableStatsError{fmt.Errorf("table_stats %s: %w", repo.TableStats, err)}
 		}
 	}
 	out := make([]MigrationFlag, 0, len(added))
@@ -171,6 +172,17 @@ func ScanMigrations(checkout string, added []string, repo config.FactoryRepo) ([
 	}
 	return out, nil
 }
+
+// tableStatsError is ScanMigrations' error for a table_stats file it cannot
+// read: the config names a file the copy does not hold as it needs. Its
+// error is a named field, not an embedded one: go doc would read an
+// embedded error as a type of the package's, and stop listing the funcs
+// that return a type and an error under that type.
+type tableStatsError struct{ err error }
+
+func (e tableStatsError) Error() string { return e.err.Error() }
+
+func (e tableStatsError) Unwrap() error { return e.err }
 
 // scanMigration is one migration's flags.
 func scanMigration(rel, text string, repo config.FactoryRepo, sizes map[string]int64) MigrationFlag {
