@@ -67,6 +67,7 @@ func (s *liveServer) start() error {
 // launch starts the server for t, its stop registered with t's cleanup
 // first: a server that does not answer in time is stopped all the same.
 func (s *liveServer) launch(t *testing.T) error {
+	t.Helper()
 	t.Cleanup(func() { s.stop(t) })
 	return s.start()
 }
