@@ -180,7 +180,7 @@ func TestARefusalBeforeTheCallMakesNoCoreCall(t *testing.T) {
 			t.Errorf("Keys(%q) = %v, want ErrInvalidInput", keys, err)
 		}
 	}
-	for _, line := range []string{"echo a\necho b", "echo a\r"} {
+	for _, line := range []string{"echo a\necho b", "echo a\r", "echo a\x0f", "echo a\x1b[201~; echo b"} {
 		if err := b.Run(ctx, "t1", line); !errors.Is(err, terminal.ErrInvalidInput) {
 			t.Errorf("Run(%q) = %v, want ErrInvalidInput", line, err)
 		}

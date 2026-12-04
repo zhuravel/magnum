@@ -144,10 +144,8 @@ func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Grou
 // terminal.get of the anchor. Place is checked and then left to the app:
 // the core has no layout.
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error) {
-	switch s.Place {
-	case "", terminal.Right, terminal.Below:
-	default:
-		return terminal.Pane{}, fmt.Errorf("%w: split: unknown place %q (right or below)", terminal.ErrInvalidInput, string(s.Place))
+	if err := terminal.CheckPlace(s.Place); err != nil {
+		return terminal.Pane{}, err
 	}
 	a, err := b.live(ctx, anchor)
 	if err != nil {
