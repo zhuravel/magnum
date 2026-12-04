@@ -85,7 +85,10 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr today; Rex and herdr-core are planned): what any such backend must do, in magnum's own types. |
+| [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
+| [herdrshim](#herdrshim) | Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr) and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge that lets the code written against herdr run its panes on another backend, unchanged. |
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
+| [rexterm](#rexterm) | Package rexterm is the terminal contract on Rex (Superlogical's terminal server, 1.0.1), through its CLI: an Endpoint is one Rex session on one server, a group is a window of that session, a pane is a block. |
 | [terminaltest](#terminaltest) | Package terminaltest holds a hermetic terminal.Backend (Fake) and the contract suite (Conformance) that the fake, the herdr adapter and every later adapter pass. |
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
@@ -42819,6 +42822,9 @@ The rules every backend keeps:
     a viewer); the caller's context bounds them. An error of ErrUncertain says
     input may have arrived; any other error of theirs proves that nothing was
     typed.
+  - Input is checked first, before the backend is called. A line, a key or a
+    place that is refused (ErrInvalidInput: CheckLine, CheckKeys, CheckPlace) is
+    ErrInvalidInput also when no server runs, never ErrNoServer.
   - A Screen's Revision changes whenever its Text does, for the same ReadSpec;
     it may also change when the Text did not, so a caller that must know
     compares the texts. A backend that keeps no revision derives one.
@@ -42860,9 +42866,10 @@ var (
 	ErrUncertain = errors.New("terminal input may have arrived")
 	// ErrUnsupported: the backend has no such call.
 	ErrUnsupported = errors.New("terminal call not supported")
-	// ErrInvalidInput: Run or Keys refused its input before typing any of
-	// it (a line with a line break, a key outside the vocabulary), so
-	// nothing was typed and the backend was never called.
+	// ErrInvalidInput: Run, Keys or Split refused its input before doing
+	// any of it (a line with a control byte, a key outside the vocabulary,
+	// a place other than right or below), so nothing was typed or made and
+	// the backend was never called: it comes also when no server runs.
 	ErrInvalidInput = errors.New("terminal input refused")
 )
     The error classes of the contract. An adapter adds the class to its
@@ -42879,10 +42886,22 @@ func CheckKeys(keys ...Key) error
     before it presses any.
 
 func CheckLine(line string) error
-    CheckLine is nil when line is one line, else an ErrInvalidInput: a line
-    break (\n or \r) would have the shell run a second command. An adapter's Run
-    calls it before it types any of the line. The error says where the break is,
-    never the line: a command line can hold a value of the pane's environment.
+    CheckLine is nil when line is one printable line, else an ErrInvalidInput:
+    a line break (\n or \r) would have the shell run a second command,
+    and any other control byte can do as much or change the line before Enter
+    (^O accepts the line in zsh and bash, ESC [201~ ends a bracketed paste,
+    ^C and ^U throw the line away). Refused are every byte below 0x20 but tab,
+    DEL (0x7f), the C1 controls (U+0080 to U+009F, as UTF-8) and text that is
+    not valid UTF-8; tab and every printable character, non-ASCII letters too,
+    pass. An adapter's Run calls it before it types any of the line.
+    The error says where the byte is, and its value when it is a control byte,
+    never the line: a command line can hold a value of the pane's environment,
+    and a byte of invalid text is a piece of it.
+
+func CheckPlace(p Place) error
+    CheckPlace is nil when p is Right (the zero value too) or Below, else an
+    ErrInvalidInput: an adapter's Split calls it before it calls its backend,
+    as Run and Keys call CheckLine and CheckKeys.
 
 func IdleShell(p Process) bool
     IdleShell reports whether nothing but the pane's shell is in its foreground,
@@ -42912,7 +42931,8 @@ type Backend interface {
 	// Open makes a group and its root pane, which runs a fresh shell.
 	Open(ctx context.Context, g GroupSpec) (Group, Pane, error)
 	// Split adds a pane, a fresh shell, to the anchor's group, placed as p
-	// says.
+	// says. A place other than Right or Below is refused (ErrInvalidInput,
+	// CheckPlace) before the backend is called.
 	Split(ctx context.Context, anchor string, p PaneSpec) (Pane, error)
 	// Label sets the pane's label; "" clears it.
 	Label(ctx context.Context, pane, label string) error
@@ -42921,11 +42941,12 @@ type Backend interface {
 	ClosePane(ctx context.Context, pane string) error
 	// CloseGroup closes a group and every pane in it, and no other.
 	CloseGroup(ctx context.Context, group string) error
-	// Run types line, one line with no line break, and then Enter. A line
-	// with a line break is refused (ErrInvalidInput, CheckLine) before any of
-	// it is typed. It may fail with ErrBlocked where the backend refuses a
-	// program that waits on a dialog. It never reports that a program
-	// started.
+	// Run types line, one printable line (tab and every printable character
+	// pass), and then Enter. A line with a line break or any other control
+	// byte (^O, ESC, DEL, a C1 control) or text that is not valid UTF-8 is
+	// refused (ErrInvalidInput, CheckLine) before any of it is typed. It may
+	// fail with ErrBlocked where the backend refuses a program that waits on
+	// a dialog. It never reports that a program started.
 	Run(ctx context.Context, pane, line string) error
 	// Keys presses keys, in order. A key outside the vocabulary (ValidKey)
 	// is refused (ErrInvalidInput, CheckKeys) before any is pressed.
@@ -42935,7 +42956,8 @@ type Backend interface {
 }
     Backend runs magnum's panes. Every method that takes an id fails with
     ErrGone when the pane or group is not there; with no server running every
-    method fails with ErrNoServer (and ErrUnavailable).
+    method fails with ErrNoServer (and ErrUnavailable), but for the input that
+    is refused first (Run, Keys and Split: ErrInvalidInput).
 
 type Endpoint struct {
 	Backend string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
@@ -43009,8 +43031,8 @@ type PaneSpec struct {
 
 type Place string
     Place is where Split puts a new pane: Right (the zero value too) or Below.
-    Any other place is refused before the backend is called. Without
-    Traits.Splits it is a hint.
+    Any other place is refused (ErrInvalidInput, CheckPlace) before the backend
+    is called. Without Traits.Splits it is a hint.
 
 const (
 	Right Place = "right"
@@ -43115,6 +43137,274 @@ type View struct {
 
 ```
 
+## hcterm
+
+```text
+package hcterm // import "github.com/zhuravel/magnum/internal/terminal/hcterm"
+
+Package hcterm is the terminal contract on herdr-core (`hc`, the core of the
+Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one
+answer per connection, the API `hc schema` describes (protocol generation 1).
+It reaches the core through Endpoint.Socket alone, never through the caller's
+environment (HC_SOCKET, HC_SESSION), and starts no core: every hc command
+starts one when none runs, so the CLI could never report that no core runs.
+The CLI also has no environment for a new terminal (`hc run` has no --env) and
+lists no labels (`hc ls --json`).
+
+The mapping. One core session holds all of magnum's named sessions, each a Herdr
+app space: the Endpoint's Name is the space, its Socket the core's. A group is a
+Herdr app tab and a pane a core terminal: the core has neither spaces nor tabs
+nor splits, so the adapter keeps them as labels on each terminal (herdr.space,
+herdr.tab, which the app places terminals by), and the labels of its own for
+what the app does not read (the group's and the pane's display labels). A pane's
+id is the terminal's address (t7), which the core never reuses and keeps across
+a restart; never its name.
+
+CONSTANTS
+
+const BackendName = "herdr-core"
+    BackendName is herdr-core's name, as Endpoint.Backend says it.
+
+
+TYPES
+
+type Backend struct {
+	// Has unexported fields.
+}
+    Backend is a space of a herdr-core session as a terminal.Backend.
+
+func New(ep terminal.Endpoint) (*Backend, error)
+    New is the backend of the space ep.Name in the core whose socket is
+    ep.Socket; its Endpoint names herdr-core as its backend. A space and a
+    socket are both needed.
+
+func (b *Backend) CloseGroup(ctx context.Context, group string) error
+    CloseGroup is terminal.kill and terminal.rm of every terminal of the space
+    labeled with the group's tab, after terminal.list of them (finished ones
+    too, which it removes). A group with no live terminal is gone.
+
+func (b *Backend) ClosePane(ctx context.Context, id string) error
+    ClosePane is terminal.kill (hangup, then terminate and kill) and terminal.rm
+    of a live terminal of the space, after terminal.get. A terminal of the space
+    whose program has finished is removed too, and gone.
+
+func (b *Backend) Endpoint() terminal.Endpoint
+    Endpoint is the space and its core's socket.
+
+func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
+    Get is terminal.get.
+
+func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
+    Keys is terminal.keys of keys, after terminal.get, once each is in the
+    vocabulary and one hc presses (hcKey). magnum's spelling of a named key and
+    of ctrl+<a-z> is hc's.
+
+func (b *Backend) Label(ctx context.Context, id, label string) error
+    Label is terminal.label of the pane's label ("" removes it), after
+    terminal.get.
+
+func (b *Backend) List(ctx context.Context) (terminal.View, error)
+    List is terminal.list of the live terminals labeled with the space:
+    each terminal a pane, each tab among them a group, labeled as its first pane
+    says. A terminal of the space with no tab keeps an empty group, and no group
+    is made up for it.
+
+func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
+    Open is terminal.run of the core's shell in Cwd with Env, labeled for a new
+    tab of the space: its id minted here. Focus is the app's: the core shows
+    nothing.
+
+func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error)
+    Process is terminal.get's pid, the shell's, and its foreground: the leader
+    of the terminal's foreground process group, which hc samples about twice a
+    second and reports none of for a moment after the start (0, never an idle
+    shell). hc reports no TTY.
+
+func (b *Backend) Read(ctx context.Context, id string, rs terminal.ReadSpec) (terminal.Screen, error)
+    Read is terminal.read, after terminal.get. Visible asks for no lines:
+    the screen. Recent and RecentUnwrapped (and "") ask for Lines lines of
+    history above the screen and keep the last Lines lines of what comes back;
+    with no Lines, hc's default, the screen. hc's text is unwrapped and plain,
+    so Recent reads as RecentUnwrapped and ANSI gives no escapes. The revision
+    is the text's own hash: the core keeps none. Truncated is hc's incomplete
+    read (history it no longer keeps, or the screen alone of a full-screen
+    program at work) that holds fewer lines than asked.
+
+func (b *Backend) Run(ctx context.Context, id, line string) error
+    Run is terminal.send of line (a paste, then Enter), after terminal.get,
+    once line is one line. hc holds it while a person types in a viewer (up to
+    its draft_wait, 60 s by default) and refuses a program that reports itself
+    blocked (ErrBlocked) before typing any of it.
+
+func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
+    Split is terminal.run of a shell labeled with the anchor's tab, after
+    terminal.get of the anchor. Place is checked and then left to the app:
+    the core has no layout.
+
+func (b *Backend) Traits() terminal.Traits
+    Traits are herdr-core's: no splits (a tab's layout is the app's own), and a
+    core that starts again keeps every terminal's address, labels and program (a
+    planned restart, a crash, SIGTERM; not `hc server stop`, a lost holder or a
+    reboot).
+
+```
+
+## herdrshim
+
+```text
+package herdrshim // import "github.com/zhuravel/magnum/internal/terminal/herdrshim"
+
+Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr)
+and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge
+that lets the code written against herdr run its panes on another backend,
+unchanged. Each pane method is the one backend call of the same meaning
+(Snapshot is List and each pane's Process; PaneGet is Get and its Process), in
+herdr's types; the waits herdr makes on its side (WaitIdleShell, PaneWaitOutput)
+are polls of Process and Read; every error comes back in the shape herdr's
+client gives an error of that meaning (errors.go), so herdr.IsCode,
+herdr.NoServer and herdr.IsTimeout answer as on herdr.
+
+A pane runs an agent while its foreground is not its shell and either its Names
+source names it (the registry's rows: the name and kind magnum started it under)
+or its program, or a process in its foreground, is one of Options.Programs (an
+agent magnum did not start). The agent's status is the pane's, its program's own
+report.
+
+The agent calls (AgentStart, AgentPrompt, AgentRead, AgentSendKeys, AgentRename)
+are not built yet: each answers herdr's unknown_method. It imports the contract
+and herdr's types alone, reads no registry, hook or transcript, and logs nothing
+of its own.
+
+CONSTANTS
+
+const DefaultPoll = 250 * time.Millisecond
+    DefaultPoll paces WaitIdleShell and PaneWaitOutput when Options.Poll is
+    zero: herdr's client polls its idle shell this often.
+
+
+TYPES
+
+type Clock interface {
+	Now() time.Time
+	Sleep(ctx context.Context, d time.Duration) error
+}
+    Clock is the time the shim's waits keep: Now, and Sleep, which waits d or
+    until ctx is done (its error then).
+
+type Named struct{ Name, Kind, Pane string }
+    Named is an agent the registry knows: its name, its kind and its pane.
+
+type Names func(ctx context.Context) ([]Named, error)
+    Names lists the agents the registry knows. A Named with no name or no pane
+    names nothing; the first Named of a pane names it.
+
+type Options struct {
+	// Programs maps the name of a program, as a pane reports it
+	// (terminal.Pane.Program) or as a process of its foreground is named
+	// (terminal.Proc.Name), to the agent kind it runs: such a pane runs an
+	// agent nobody named.
+	Programs map[string]string
+	// Poll paces WaitIdleShell and PaneWaitOutput; zero is DefaultPoll.
+	Poll time.Duration
+	// Clock is the waits' time; nil is the wall clock.
+	Clock Clock
+}
+    Options are a Shim's settings.
+
+type Shim struct {
+	// Has unexported fields.
+}
+    Shim is a terminal.Backend as herdr's client: agents.Herdr and herdr.View.
+    It is safe for concurrent use as its backend is.
+
+func New(b terminal.Backend, o Options) *Shim
+    New is the shim of backend b. It names no agent until ForNames.
+
+func (s *Shim) AgentPrompt(context.Context, string, string, *herdr.PromptWait) (herdr.AgentInfo, error)
+    AgentPrompt is not built yet: herdr's unknown_method, nothing typed.
+
+func (s *Shim) AgentRead(context.Context, string, herdr.ReadOptions) (herdr.ReadResult, error)
+    AgentRead is not built yet: herdr's unknown_method.
+
+func (s *Shim) AgentRename(context.Context, string, string) error
+    AgentRename is not built yet: herdr's unknown_method.
+
+func (s *Shim) AgentSendKeys(context.Context, string, ...string) error
+    AgentSendKeys is not built yet: herdr's unknown_method, nothing pressed.
+
+func (s *Shim) AgentStart(context.Context, herdr.AgentStartOptions) (herdr.AgentStarted, error)
+    AgentStart is not built yet: herdr's unknown_method.
+
+func (s *Shim) ForNames(n Names) *Shim
+    ForNames is a copy of s whose agents' names come from n (one Manager's
+    registry); s itself is unchanged.
+
+func (s *Shim) PaneClose(ctx context.Context, paneID string) error
+    PaneClose closes one pane (ClosePane).
+
+func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error)
+    PaneGet is the pane (Get) and the agent it runs, from its Process:
+    an agent's kind and status, or none.
+
+func (s *Shim) PaneProcessInfo(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
+    PaneProcessInfo is the pane's shell and foreground (Process); a pid the
+    backend does not know is 0, as herdr's null.
+
+func (s *Shim) PaneRead(ctx context.Context, paneID string, o herdr.ReadOptions) (herdr.ReadResult, error)
+    PaneRead reads the pane (Read): the source as herdr names it ("" is its
+    default, recent_unwrapped), the format text or ansi. A source or a format
+    the contract has no word for (herdr's detection) is refused before the
+    backend is called.
+
+func (s *Shim) PaneRename(ctx context.Context, paneID, label string) error
+    PaneRename sets the pane's label (Label); "" clears it.
+
+func (s *Shim) PaneRun(ctx context.Context, paneID, command string) error
+    PaneRun types command and Enter (Run).
+
+func (s *Shim) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
+    PaneSendKeys presses keys (Keys), spelled as magnum spells them to herdr.
+
+func (s *Shim) PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
+    PaneSplit adds a fresh shell beside paneID (Split): herdr's right is Right,
+    its down Below; any other direction is refused before the backend is called.
+
+func (s *Shim) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOutputOptions) (herdr.OutputMatch, error)
+    PaneWaitOutput polls the pane's Read every Options.Poll until its text
+    matches o.Match, a literal substring or, with o.Regex, a regular expression
+    (Go's syntax, which takes magnum's patterns as herdr's Rust one does). The
+    text already there counts. The source is o.Source ("" is herdr's default,
+    recent) and its last o.Lines lines. A pattern that does not compile, or a
+    source the contract has no word for, is refused before the backend is called
+    (invalid_request). o.Timeout bounds the wait (zero: until ctx is done);
+    running out of it is herdr's own timeout code. MatchedLine is the whole line
+    the match starts on.
+
+func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error)
+    Snapshot is the backend's List, each pane's Process and the agents they run:
+    every group a workspace of one tab (its own id), every pane in its group's
+    tab, and an agent wherever one runs (agentIn). A pane closed between
+    the List and its Process is left out. Any other failure fails the whole
+    snapshot, the Names source's too: a snapshot without an agent that runs
+    would read as that agent lost.
+
+func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Duration) (herdr.ProcessInfo, error)
+    WaitIdleShell polls the pane's Process every Options.Poll until it is an
+    idle shell (herdr.IdleShell) or timeout elapses, as herdr's client does:
+    the timeout bounds the whole wait, each poll too, and a non-positive one
+    expires at once, before any call. Its timeout is herdr.ErrTimeout naming the
+    foreground of the last poll that answered; it returns the last process info
+    seen.
+
+func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error
+    WorkspaceClose closes a group and its panes (CloseGroup).
+
+func (s *Shim) WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptions) (herdr.WorkspaceCreated, error)
+    WorkspaceCreate opens a group, its root pane a fresh shell (Open). The group
+    is its own workspace's one tab: magnum never uses a tab.
+
+```
+
 ## herdrterm
 
 ```text
@@ -43173,10 +43463,11 @@ func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (ter
 
 func (b *Backend) Run(ctx context.Context, id, line string) error
     Run is pane.send_input of line and Enter, in one call, once line is one
-    line.
+    printable line (terminal.CheckLine).
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
-    Split is pane.split: Right is herdr's "right", Below its "down".
+    Split is pane.split: Right is herdr's "right", Below its "down", and any
+    other place is refused (terminal.CheckPlace) before herdr is called.
 
 func (b *Backend) Traits() terminal.Traits
     Traits are herdr's: it splits; a server that starts again restores the
@@ -43197,6 +43488,133 @@ type Client interface {
 }
     Client is the part of *herdr.Client the adapter calls: 11 of the 18 methods
     of agents.Herdr, with their signatures.
+
+```
+
+## rexterm
+
+```text
+package rexterm // import "github.com/zhuravel/magnum/internal/terminal/rexterm"
+
+Package rexterm is the terminal contract on Rex (Superlogical's terminal server,
+1.0.1), through its CLI: an Endpoint is one Rex session on one server,
+a group is a window of that session, a pane is a block. Every call runs the rex
+binary against the endpoint's socket (-S), autostart off and no REX_* variable
+of magnum's own environment (cli.go). API calls run in a Lua script of one rex
+process (`rex do --json`), several to a script, so List is one process however
+many panes there are; screens come from `rex capture`, input from `rex send` and
+`rex send-key`. Rex's own error stays in the chain under the contract's class
+(errors.go). It logs nothing.
+
+CONSTANTS
+
+const BackendRex = "rex"
+    BackendRex is Rex's name: Endpoint.Backend of every rexterm backend.
+
+
+TYPES
+
+type Backend struct {
+	// Has unexported fields.
+}
+    Backend is one Rex session as a terminal.Backend: its windows are the
+    groups, their blocks the panes.
+
+func New(bin string, ep terminal.Endpoint) (*Backend, error)
+    New is the backend of the Rex session ep.Name on the server whose socket is
+    ep.Socket (a path, or unix:// and a path), run through the rex binary bin (a
+    path, or a name on PATH). The session need not exist: Open makes it.
+
+func (b *Backend) CloseGroup(ctx context.Context, group string) error
+    CloseGroup is session.close_window. The session stays when its last window
+    closes.
+
+func (b *Backend) ClosePane(ctx context.Context, id string) error
+    ClosePane is block.close: the program in it ends; a window whose last block
+    closes closes with it.
+
+func (b *Backend) Endpoint() terminal.Endpoint
+    Endpoint is the Rex session.
+
+func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
+    Get is session.list_blocks, for the block's window and label, and the
+    block's program status, process and title, in one script.
+
+func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
+    Keys presses keys in order: each run of named and control keys is one `rex
+    send-key` (Rex's spelling: escape for esc), each run of printable characters
+    one `rex send` of the characters, since send-key reads them on a US keyboard
+    (Y comes as y, ? is no key). After a call that typed, a failure is also
+    ErrUncertain.
+
+func (b *Backend) Label(ctx context.Context, id, label string) error
+    Label is session.set_block_label. Rex keeps no empty label: "" gives the
+    block its default ("Block" and its id's last 8 digits), which reads as "".
+
+func (b *Backend) List(ctx context.Context) (terminal.View, error)
+    List is one Lua script: session.view, then each block's program status,
+    process and title. A session that does not exist yet has no groups.
+
+func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
+    Open is session.new_window in the endpoint's session, its root block a shell
+    in g.Cwd with g.Env; when the session does not exist, session.create makes
+    it with that window.
+
+func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error)
+    Process is com.superlogical.terminal.process: the shell is the process
+    the block started (on macOS, the one under login), the foreground Rex's
+    foreground process, with its first argument alone (Rex returns no other).
+
+func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (terminal.Screen, error)
+    Read is `rex capture` of the block, which always returns the whole
+    scrollback (Rex has no capture of the last lines or of the screen alone):
+    Recent is its last Lines rows as the screen wraps them, RecentUnwrapped (and
+    "") its last Lines lines with soft wraps joined (0: all of them), Visible
+    the rows of the screen alone. ANSI reads Rex's vt format. The revision is a
+    hash of the text: Rex keeps none per read.
+
+func (b *Backend) Run(ctx context.Context, id, line string) error
+    Run is one `rex send` of line and a carriage return (Enter), the text on
+    rex's stdin, never in its arguments, once CheckLine takes the line (one
+    printable line) and id is a full block id.
+
+func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
+    Split is session.new_split of the anchor: Right beside it (Rex's
+    horizontal), Below under it (vertical), after it either way. Any other place
+    is refused (CheckPlace) before rex runs.
+
+func (b *Backend) Traits() terminal.Traits
+    Traits are Rex's: it splits; its ids and labels outlive a server restart;
+    whether a program comes back after one is Rex's resume rules, magnum's
+    server's configuration, so it is not claimed.
+
+type Error struct {
+	// Op is the CLI command (send, capture, do) or the API method.
+	Op string
+	// Exit is rex's exit status: 1 a failed request, 2 a bad command line,
+	// 3 a target it did not find, 4 no connection to the server; 0 for an
+	// API call's error inside a script that ran; -1 when rex did not exit
+	// on its own (it did not start, or the context ended it).
+	Exit int
+	// Msg is Rex's message as it wrote it.
+	Msg string
+	// Status and Code are the API's answer in the message ("(status=404
+	// code=not_found)"); 0 and "" when it carries none.
+	Status int
+	Code   string
+	// Target is the session a "session target ... not found" names.
+	Target string
+	// Has unexported fields.
+}
+    Error is a rex call that failed, in Rex's words: the CLI's message (its
+    stderr's first line) and exit status, or the API's error of one call in
+    a script. Its message never holds the text sent to a pane or a pane's
+    environment value (redact).
+
+func (e *Error) Error() string
+
+func (e *Error) Unwrap() error
+    Unwrap is why rex did not run: exec's error, or the context's.
 
 ```
 
@@ -43268,7 +43686,8 @@ func (f *Fake) Harness() Harness
 
 func (f *Fake) Keys(ctx context.Context, pane string, keys ...terminal.Key) error
     Keys presses keys: Typed shows "key:<key>" for each. A key outside the
-    vocabulary refuses them all.
+    vocabulary (or no key) refuses them all with ErrInvalidInput, also while the
+    server is stopped.
 
 func (f *Fake) Label(ctx context.Context, pane, label string) error
     Label sets a pane's label.
@@ -43299,7 +43718,11 @@ func (f *Fake) Restart()
     no program.
 
 func (f *Fake) Run(ctx context.Context, pane, line string) error
-    Run types line and Enter: Typed shows "run:<line>".
+    Run types line and Enter: Typed shows "run:<line>". A line that is not one
+    printable line (terminal.CheckLine: a line break or another control byte,
+    or text that is not valid UTF-8) is refused with ErrInvalidInput,
+    and nothing is typed. The refusal comes before the stopped server's,
+    as the contract orders.
 
 func (f *Fake) SetBlocked(pane, program, kind string)
     SetBlocked has the pane's program report itself blocked, of kind kind
@@ -43314,7 +43737,8 @@ func (f *Fake) SetStatus(pane, program string, st terminal.Status)
     with no kind.
 
 func (f *Fake) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
-    Split adds a shell to the anchor's group.
+    Split adds a shell to the anchor's group. A place other than Right or Below
+    is refused with ErrInvalidInput, also while the server is stopped.
 
 func (f *Fake) Stop()
     Stop stops the server: every call fails with ErrNoServer until Restart.

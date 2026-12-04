@@ -5503,6 +5503,294 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration (kv herdr.panes stays as every build wrote it, and reads as a herdr endpoint), no herdr call
     added, removed or changed, no new dependency; one new key, `[panes] backend`.
 
+- **The seam's input rules, tightened (the slice 1 review's four P3s)** (2026-12-04). `Run`'s line is one printable
+  line: `CheckLine` refuses every byte below 0x20 but tab, DEL, the C1 controls (U+0080 to U+009F as UTF-8) and
+  text that is not valid UTF-8 (^O accepts the line in zsh and bash, ESC [201~ ends a bracketed paste); the error
+  gives the offset and a control byte's value in hex, never the line. Input is checked before the server is asked:
+  a bad line, key or place is `ErrInvalidInput` also with no server running (the fake did it the other way), and
+  Split's place joins the class through the new `CheckPlace`. The suite pins both, and that a read of no source and
+  no lines is the read of `RecentUnwrapped` alone. Fake.Run's doc and the traits test's doc comment are put right.
+  No migration, no new key, no new dependency; `Run` has no live caller yet (slice 3).
+
+- **herdr-core's adapter on the terminal seam** (2026-12-04, `internal/terminal/hcterm`). No caller uses it yet:
+  `[panes] backend` still builds herdr alone, and slice 5 wires the others.
+  - Why the socket and not the hc CLI: every hc command starts a core when none runs, also with `HC_SOCKET` set
+    (probed on hc 0.1.23), so through the CLI the adapter could never say `ErrNoServer` and each call could start a
+    core. `hc run` also has no `--env`, and `hc ls --json` has no labels (List would cost a call per terminal). So
+    `New` takes the Endpoint alone, no binary path, and the adapter speaks the core's JSON-RPC 2.0 over
+    `Endpoint.Socket`, one connection per call, as herdr's client dials its own socket. It never reads
+    `HC_SOCKET` or `HC_SESSION`.
+  - The protocol generation (fix round 1). Each connection says `hello {"generation":1}` before its request. A core
+    that refuses generation 1 (kind unsupported_generation, "this core speaks generation 2") or answers another is
+    `ErrUnsupported`, with both generations or the core's version in the error, so a core that a Herdr app update
+    moved to another generation is never read with generation 1's shapes (a record without `state` would make every
+    pane look gone). hc keeps a connection open after a refused hello and answers what comes next (probed), so the
+    adapter waits for the hello's answer before it sends its request.
+  - The mapping. One core session holds magnum's named sessions: an Endpoint is a space of it (`Name`) on the core's
+    socket (`Socket`). A group is a tab, kept as the labels `herdr.space` and `herdr.tab` on each terminal (the Herdr
+    app places terminals by them); the tab's id is minted (`mg-` and random text), and the group's display label is
+    `magnum.group`. A pane is a terminal, its id the terminal's address (t7), which the core never reuses and keeps
+    across a restart. A terminal's name is never an address: hc resolves a name too, so Get refuses an answer whose
+    address is not the id, and one from another space. Every terminal starts the core's own shell with `herdr.seen`
+    0 (the app's mark for a terminal a client started). List shows the Endpoint's space alone, filtered by the core
+    and again by the adapter. Splits is false, so `Place` is checked (`CheckPlace`) and then left to the app.
+    `Status` is the program's own OSC 7501 report, its kind only when blocked, and a word outside the five is
+    unknown. A finished terminal is gone for every method; ClosePane and CloseGroup remove its record.
+  - Errors: one class per failure, the core's words kept (`hc <method>: <message> (kind <kind>)`). The kinds
+    not_found and finished are `ErrGone`, blocked `ErrBlocked`, unavailable `ErrUnavailable`, unknown_method and
+    unsupported_generation `ErrUnsupported`. A missing socket, or a socket no core is bound to, is `ErrNoServer` with
+    `ErrUnavailable`. A bound socket that refuses (a full accept queue) and a socket the process cannot open are
+    `ErrUnavailable` alone. A deadline is `ErrTimeout`. A call its context ended keeps the context's error in its
+    chain (`context.Canceled`, `context.DeadlineExceeded`), while it dials and while it waits for the answer, as
+    herdr's client and the contract's fake do: magnum tells a cancel from a failure by it (a round cut by a push
+    restarts only on `context.Canceled`).
+  - Input that may have arrived (fix round 1). `Run` and `Keys` add `ErrUncertain` when the request may have gone out
+    and no readable answer came back (a timeout, a cancel, a dropped connection, a malformed answer), and for every
+    error kind but those hc gives only before it types: not_found, finished, blocked, invalid_params,
+    status_mismatch, config, machine_unknown and unknown_method (hc checks the method before anything runs). So a
+    cancelled send, an unavailable core, a kind a later hc adds and an error with no kind are uncertain: a wrong
+    "nothing typed" can make a caller type a prompt twice, a wrong "uncertain" only marks it sent. A failed dial and
+    a failed hello are never uncertain: the request has not gone out.
+  - Input: `Run` calls `CheckLine`, `Keys` calls `CheckKeys` and then refuses a key hc does not press as it is
+    (`ErrInvalidInput`): a capital (hc types y for "Y"), a character outside ASCII, and punctuation hc does not
+    name. Every key magnum sends today passes. `Read` refuses an unknown source before any call too. hc holds a
+    send while a person types in a viewer (up to 60 s) and refuses a program that reports itself blocked before it
+    types anything (`ErrBlocked`).
+  - Reads: `Visible` asks for the screen (no lines). `Recent`, `RecentUnwrapped` and "" ask for `Lines` lines of
+    history and keep the last `Lines`; with no `Lines`, the screen. hc's text is plain and unwrapped, so `Recent`
+    reads as `RecentUnwrapped` and `ANSI` is ignored. `Revision` is an FNV-64a hash of the text, because the core
+    keeps none. `Truncated` is hc's incomplete read that holds fewer lines than asked.
+  - Process: the shell's pid and the leader of the foreground process group, which hc samples about twice a second.
+    hc reports no TTY and no other member of the group.
+  - Open, for the contract (slice 2): herdr-core says no server while its programs live, in two cases. During
+    `hc server restart`, which each update of the Herdr app also runs, the core's socket is missing for about 0.36 s
+    (probed: ENOENT). After a core crash or SIGTERM, no core runs until something starts one, which this adapter
+    never does: for minutes, or for good (hc-linux-probe.md, section 8). Through both, hc's holder keeps every
+    terminal, its program and its pid; only `hc server stop` and a reboot end them. The adapter then says
+    `ErrNoServer`, whose doc promises no panes, and from the socket alone it cannot tell these cases from a stop.
+    Until the contract says that with `ProgramsSurviveRestart` an `ErrNoServer` proves nothing about the programs,
+    the bridge must not do any of these on `ErrNoServer` from herdr-core:
+    - release slots;
+    - mark sessions lost;
+    - lay out new panes and resume agents, which would run a second agent beside one that lives on in the holder;
+    - let the worktree guard count "no pane processes" for that session (it holds off as unknown), or cleanup can
+      remove a checkout an agent still works in;
+    - send again a `Run` or `Keys` that came back `ErrUncertain` (a restart that cut a send is an EOF).
+
+    It may retry with a backoff, start the core after a grace of a few seconds (`hc server start` adopts the holder)
+    and, once List answers, carry on with the same ids.
+  - Tests: TestHerdrCoreKeepsTheTerminalContract runs the suite against a fake core on a Unix socket whose answers
+    are shaped like hc's; TestEachMethodIsTheCoreCallsItNeeds, TestARefusalBeforeTheCallMakesNoCoreCall,
+    TestEveryKeyMagnumSendsTodayIsOneTheCorePresses, TestTheCoresErrorsGainOneClassAndKeepTheirWords,
+    TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived, TestTheSocketsFailuresSayWhetherInputMayHaveArrived,
+    TestAnEndpointIsItsSpaceAlone, TestAnIdIsATerminalsAddressNeverItsName, TestAFinishedTerminalIsGone,
+    TestStatusIsTheProgramsOwnReport, TestAReadIsTheScreenOrTheLastLinesAskedFor,
+    TestAProcessIsTheShellAndItsForegroundLeader, TestTheTerminalsCarryTheirSpaceTabAndLabels,
+    TestTheEndpointsSocketAloneReachesTheCore, TestTheHerdrCoreBackendNamesItsSpaceAndItsTraits; and from fix
+    round 1 TestEachCallSaysHelloInGenerationOneFirst (the fake also fails any request on a connection that said
+    no hello), TestACoreOfAnotherGenerationIsUnsupported, TestAHelloWithNoAnswerSentNothing,
+    TestCloseGroupKillsItsOwnSpaceAndTabAlone, TestCloseGroupGoesOnPastATerminalThatWentMeanwhile and
+    TestTruncatedIsAnIncompleteReadShortOfTheLinesAsked, with the context's error and the kinds' rows added to the
+    socket and input tests. TestLiveHerdrCore (`MAGNUM_LIVE_HERDR_CORE=1`, the binary from
+    `MAGNUM_LIVE_HERDR_CORE_BIN`) starts its own `magnum-live-*` session, runs shell programs only, and keeps the
+    session's state (its socket too) in a folder of its own under /tmp, through `XDG_STATE_HOME`, which hc and its
+    core honor (probed: nothing appears under `~/.local/state`). Its panes' shells (the operator's login zsh) start
+    with an empty `ZDOTDIR` of its own, so none of his startup files runs and nothing it types reaches his shell
+    history: macOS's /etc/zshrc sets `HISTFILE` under `ZDOTDIR` (over the /dev/null the test also passes), and
+    the test checks the shell's own `$HISTFILE`. The cleanup stops the session within 30 s and removes that
+    folder, also on failure. It fails the test if the default state folder of the session appears, or if the
+    entries of `~/.local/state/herdr-core` (by name, and that folder's own time) differ from the start's; an entry's
+    own time is logged, since a running session writes there. The folder's name is short because hc refuses a
+    socket path over 103 bytes, and macOS reads /tmp as /private/tmp. Its terminals work in folders under /tmp: a
+    shell that Herdr Core.app starts in a folder on a removable volume hung before its prompt (macOS asks the app
+    for Removable Volumes access). Mutants, all killed: wrong classes for not_found and blocked, a name taken as an
+    address, a group label taken as a group id, status mis-mapped three ways, Visible reading history, Run, Keys
+    and Split without their checks, a capital let through, another space's terminal accepted, a finished terminal
+    taken as live, input with no answer not uncertain, a missing socket not no server, a full queue taken as no
+    server, a malformed or cancelled answer to input not uncertain, and List without its own space filter; and
+    from fix round 1 the review's four (CloseGroup without its own space and tab check, Truncated as `!complete`
+    alone, CloseGroup stopping at a terminal gone meanwhile, unavailable on input not uncertain) and the round's
+    own (the context's error dropped while reading, a connection at the context's deadline not taken as it, no
+    hello, no generation in it, another generation accepted, a hello's failure counted as uncertain, an unknown
+    kind on input taken as nothing typed, unsupported_generation without a class). Dropping the context's error
+    while dialing changes nothing today: Go's dialer keeps it in its own error, and the adapter's wrap is for a
+    dialer that would not.
+  - No migration, no new key, no new dependency.
+
+- **The bridge's pane half: `agents.Herdr` and `herdr.View` over any terminal backend** (2026-12-04, bridge S3).
+  - Why: the bridge plan keeps `agents.Herdr` (18 methods in herdr's types) as the boundary and implements it once
+    over `terminal.Backend`, so agents.Manager, the engine, the pipeline and the factory run unchanged on Rex or
+    herdr-core. This slice builds the 13 pane methods and the guard's view in `internal/terminal/herdrshim`; no
+    daemon uses it yet, and herdr's behaviour does not change.
+  - The mapping. Snapshot is List and a Process per pane; WorkspaceCreate Open (the group is its own workspace's
+    one tab, as magnum never uses a tab); WorkspaceClose CloseGroup; PaneSplit Split (right is Right, down Below,
+    any other direction herdr's invalid_request before a call); PaneRename Label; PaneRun Run; PaneRead Read (no
+    source is recent_unwrapped, herdr's detection read refused before a call); PaneGet Get and its Process;
+    PaneSendKeys Keys; PaneClose ClosePane; PaneProcessInfo Process (Cmdline the argv joined, Argv0 its first).
+    WaitIdleShell polls Process every 250 ms with herdr's client's bounds and words; PaneWaitOutput polls Read
+    with the caller's pattern (Go's regexp takes magnum's two patterns as herdr's Rust one does), the text already
+    there counting, its matched line the whole line, its timeout herdr's own code. The waits keep the shim's
+    clock (`Options.Clock`, `Options.Poll`).
+  - Agents. A pane runs an agent while its foreground is not its shell (`terminal.IdleShell`) and either the
+    Manager's registry names its pane (`ForNames`: name and kind from the row) or its program, or a process in its
+    foreground, is a known kind (`Options.Programs`: an agent nobody named, for the guard and the Codex cap). A
+    shell back in the foreground ends the agent at once, whatever its program last reported. Its status is the
+    pane's, its program's own report: idle, working, blocked and done as they are, error as idle, none or any
+    other as unknown; a pane with no agent shows none and unknown, as herdr's do. AgentSession is nil, and
+    TerminalTitleStripped is the pane's title. A pane closed between the List and its Process is left out; any
+    other failure of a Process, or of the names, fails the snapshot, since an agent missing from a snapshot reads
+    as lost. A snapshot's Process calls run eight at once (Rex answers each on its own).
+  - Errors come back in herdr's shapes, so `herdr.IsCode`, `herdr.NoServer` and `herdr.IsTimeout` answer as on
+    herdr: invalid input herdr's refusal of the request (invalid_key for keys, invalid_request otherwise);
+    `ErrUncertain` herdr's own timeout code, before any reach class, so input that may have arrived is never sent
+    again; `ErrNoServer` `herdr.ErrUnavailable` with ECONNREFUSED; `ErrUnavailable` alone `herdr.ErrUnavailable`
+    with the backend's words but not its chain, so an errno in it (herdr-core's holder that still runs) never reads
+    as no server, which would make GuardView skip a live view; `ErrTimeout` and a context deadline
+    `herdr.ErrTimeout`; `ErrBlocked` agent_blocked; `ErrGone` the not-found of what was asked (workspace_not_found
+    for WorkspaceClose, pane_not_found otherwise); `ErrUnsupported` unknown_method; any other error keeps its
+    chain. The agent calls are the driver's (slice S4); until then each answers unknown_method and calls nothing.
+  - Layering: the shim imports the contract and `internal/herdr` alone (a row in TestTheSeamImportsNoDaemon pins
+    it, so a wider `clients` list for an adapter does not widen it), reads no registry, hook or transcript, and
+    `agents` never imports it (S4 binds the names through an optional interface), so the agents test asserts
+    `var _ Herdr = (*herdrshim.Shim)(nil)`.
+  - Measured: a snapshot of 30 panes in 3 groups is 31 backend calls on the fake (one List, 30 Process), pinned by a
+    test. Rejected: a Process only for the panes the registry names or whose program reports a kind, which would
+    miss an agent that reports nothing (Claude Code before 2.1.295).
+  - Tests: TestTerminalErrorsComeBackInHerdrsShape (every class from every pane method against the predicates of
+    herdr's own client's errors: a missing socket, a path too long for one, a deadline and a cancel before the
+    dial, and its server's codes), TestOnlyNoServerReadsAsNoServer, TestRefusedInputIsHerdrsRefusalOfTheRequest,
+    TestAnAgentIsListedOnlyWhileItsProgramRuns, TestAnAgentsStatusIsItsPanesStatus,
+    TestASnapshotOfThirtyPanesIsOneListAndAProcessPerPane, TestIdsAreTheBackendsAndLabelsOnlyLabels,
+    TestATitleIsTheStrippedTerminalTitle, TestASnapshotFailsRatherThanLoseAnAgent, TestForNamesLeavesItsShimAlone,
+    TestEachPaneMethodIsItsBackendCall, TestTheAgentCallsAreHerdrsUnknownMethod, TestTheShimIsAGuardsView,
+    TestThePollIntervalIsAnOption, the waits' four; in agents, TestEnsureWorkspaceRunsOverTheTerminalShim,
+    TestEnsurePaneRunsOverTheTerminalShim and TestRunShellRunsOverTheTerminalShim (a Manager on the shim over the
+    terminal fake, its names from the registry's starting and live rows; the herdr fake sees no call). Each failed
+    first against a stub of the same API. Mutants, all killed: workspace_not_found reported as pane_not_found, no
+    server without ECONNREFUSED, an unavailable server's chain kept (its ECONNREFUSED read as no server), the
+    uncertain class after the reach classes, an error status as unknown, names matched by label, a workspace's id
+    from its label, the idle-shell check dropped, WaitIdleShell answering a busy shell, down split right, a failed
+    Process taken as a gone pane, a refused key as invalid_request, PaneWaitOutput's default source unwrapped, and a
+    stray import in the shim.
+  - No migration, no new key, no new dependency, no herdr call changed.
+
+- **The Rex adapter: the contract on Rex 1.0.1 through its CLI** (2026-12-04, adapter wave; fix round 1 after the
+  review of 94958054).
+  - Why: each new backend gets an adapter that the contract suite holds, before any daemon uses it.
+    `internal/terminal/rexterm` puts Rex (Superlogical's terminal server) behind `terminal.Backend`. Nothing builds
+    it yet: `[panes] backend` still takes herdr alone.
+  - The mapping. An endpoint is one Rex session on magnum's own Rex server: `Endpoint{Backend: "rex", Name: <the
+    session's label>, Socket: <the server's socket>}`. A group is a window of the session and a pane is a block, both
+    by Rex's full ids (`window:<uuid>`, `block:<uuid>`). Rex's send, send-key and capture also find a block by its
+    label in any case, by the end of its id (4 characters or more) or, for `""`, the focused block (probed). So every
+    method takes a pane or a group by its full id alone, as Rex prints it, and any other name (a label, a position,
+    an id's end, an id in capitals, a window's id where a block is due) is ErrGone before rex runs: nothing is typed,
+    read or changed. Every call runs the rex binary with `-S <socket>`, autostart off (`REX_AUTOSTART=0`) and none of
+    magnum's own `REX_*` variables, which could point rex at another server, session or block or start a server.
+    `New` takes only an absolute socket path (or `unix://` and one), since `-S` also takes a host's label, and only a
+    session name that Rex reads as a label alone: digits alone, 4 hex characters or more, and a leading `-` are
+    ErrInvalidInput.
+  - One rex process per method where Rex allows it. A rex run costs about 30 ms, and `rex do -e` runs a Lua script
+    that makes several API calls in one connection (7 calls took 35 ms in the probe). So List is one script
+    (session.view, then the program status, process and title of each block), Get is one, and Open, Split, Label,
+    ClosePane, CloseGroup and Process are one each. This replaces `rex api call`, which makes one call per process.
+    The batch script stops at its first failed call, so no call runs after a failed one. The list script keeps a
+    block's call that Rex answered with an error (one with an API status: the block closed meanwhile) and stops at
+    a call the server never answered (no status: the connection broke). Input goes through `rex send` (the text on
+    stdin, never in the arguments) and `rex send-key`. Screens come from `rex capture`.
+  - Methods. Open is session.new_window. When the session does not exist, one script makes it with that window:
+    session.create, then session.attach of the new session, then its blocks. A script without `-s` may call
+    nothing of a session it is not attached to (probed: status 409, "stream is not attached to session").
+    Split is session.new_split after the anchor: Right is Rex's horizontal and Below its vertical. Label is
+    session.set_block_label. ClosePane is block.close, and a window closes with its last block while the session
+    stays. CloseGroup is session.close_window. Run is one `rex send` of the line and a carriage return. Keys sends
+    each run of named keys as one `rex send-key` (esc as escape) and each run of printable characters as one `rex
+    send`, because send-key reads characters on a US keyboard (it sends Y as y and does not know ?). ctrl+i and
+    ctrl+m go as tab and enter, the keys whose bytes (09 and 0d) a terminal sends for them: Rex 1.0.1's send-key
+    types nothing for them and exits 0 (found by the live test, which checks the bytes of every key of the
+    vocabulary). Recent is `rex capture`, RecentUnwrapped and `""` add `--unwrap`, and ANSI reads the vt format.
+    The adapter cuts the last Lines rows. Visible reads the block's size, then one vt capture. The vt capture ends
+    with every row of the screen, blank ones too, one row per screen row also where a line wrapped, and on the
+    alternate screen it is that screen alone (probed). So the screen is its last rows, as many as the size says and
+    never more. The text is those rows as the text capture writes them: without the style and other control
+    sequences, and a run of skipped cells (`ESC [ n C`, how the vt capture writes blank cells such as a tab's) as n
+    spaces. Text and screen are then of one moment. A resize between the size call and the capture moves the cut
+    by the rows it added or took. The revision is the FNV-1a hash of the text. Process takes the block's child as
+    the shell, or on macOS, where the child is login, the process under login, and Rex's foreground process with its
+    argv0. Status is the anonymous OSC 7501 record: its state, its kind only while blocked, and its effective app as
+    the program. A record with an id is a sub-task's, not the program's, and a state Rex adds later reads as
+    unknown.
+  - The session's id. Rex matches a session's label without case and lets two sessions share one. The backend
+    keeps the session's id once a call answers it, so a person who renames the session does not take it away. A
+    learned id that names no session any more is tried once more by the label (the calls never ran), so a session
+    that another process made anew is found, not made twice.
+  - Errors. Each failure keeps Rex's message (its first line, at most 512 bytes) in an exported `*rexterm.Error` with
+    the exit status and the API's status and code. Exit 4 is no connection: "no Rex server is running" (no socket,
+    or a stale one) is ErrNoServer and ErrUnavailable, and a refused or timed-out connection is ErrUnavailable
+    alone, as herdrterm's failed dial is. Exit 3 is a target not found (ErrGone), but a session target that two
+    sessions match is ErrUnavailable. The API's not_found is ErrGone, method_not_found ErrUnsupported, a timeout
+    ErrTimeout, and bad_request has no class. A script's call that the server never answered (no API status: probed
+    as "reading API control: ... EOF" when the server stopped during a script) is ErrUnavailable. A rex binary that
+    cannot run, or a rex that a signal ended, is ErrUnavailable. A context that ended before rex started is the
+    context's error (ErrTimeout for a deadline). A rex that exited on its own is its exit status even when the
+    context ended as it did, so Open returns the group Rex made rather than an error that leaves it behind. Rex
+    words a missing session two ways (`rex do`: "session target ... not found"; send, send-key and capture: "block
+    target ... not found: session scope: session ... not found"), and both make the backend forget a learned id. Rex
+    never refuses input for a blocked program, so ErrBlocked never comes. Run and Keys add ErrUncertain only when
+    input may have arrived: never for exit 2, 3 or 4, a 4xx answer or a rex that never started, always for a rex
+    that started and did not exit on its own (the context or a signal ended it), a server error or a timeout, and
+    for Keys whose later command fails after an earlier one typed. An error never carries the line typed or a pane's
+    environment value: the adapter removes them from Rex's message (a value under 4 bytes is left, so Rex's own
+    words stay).
+  - What the contract cannot say for Rex (the builder's report has them as P2s of the contract). Rex keeps no empty
+    label: a cleared label reads back "Block" and 8 digits of the id, which the adapter reads as "", and a new
+    block's label is "shell". Rex has no read of the screen alone and no read of the last lines (its docs and the
+    probes): every Read moves the whole scrollback (up to 64 MiB) through the CLI. The API's
+    `com.superlogical.terminal.format` with `max_bytes`, then `blob_read` at an offset, could read a tail bounded in
+    bytes in one script; whether a bounded read comes before the bridge polls Read is S2's decision. Truncated
+    is always false, since Rex does not say that it dropped old lines. ForegroundGroup is the foreground process's
+    pid, Argv its argv0 alone, and TTY empty. Two processes that open the session at once can make two sessions of
+    one label, and the label is then ambiguous. Rex keeps a block's environment in its saved state on disk.
+  - Tests: TestRexKeepsTheTerminalContract (the suite's 16 cases, with Linux's process tree and with macOS's, on an
+    in-memory Rex whose answers have the probed shapes: Lua's `{}` for an empty array, nulls left out, the CLI's
+    newline rule, Rex's messages and exit statuses), TestEachMethodRunsTheRexCommandsItSays,
+    TestEachBatchMakesTheAPICallsItSays, TestTypedTextGoesOnStdinNeverInTheArguments, TestRefusedInputRunsNoRex,
+    TestKeysThatFailAfterTypingAreUncertain, TestOpenMakesTheSessionOnceAndLaterGroupsGoInIt,
+    TestTheSessionIsFollowedByItsIDThenByItsLabel, TestAnAmbiguousSessionIsUnavailable,
+    TestTheStatusIsTheProgramsOwnRecord, TestRexsDefaultLabelsReadAsNone, TestAPaneThatClosesDuringListIsLeftOut,
+    TestNewRefusesAnEndpointItCannotUse, TestTheTraitsAreRexs, TestRexFailuresComeInTheirClass (22 rows, 12 of
+    them Rex's probed messages), TestAnErrorNeverCarriesTheLineOrTheEnvironment,
+    TestRedactHidesAValueInsideALongerOneWhole, TestTheShellIsTheBlocksChildOrTheProcessUnderLogin,
+    TestTheVisibleReadIsTheScreenAlone, TestRexRunsWithoutMagnumsRexVariables, TestARunTheDeadlineEndsIsUncertain,
+    TestAnEmptyLuaListReadsAsNone, TestAPaneIsNamedByItsFullIDAlone, TestAnOpenRexDidIsReturnedAsTheContextEnds,
+    TestCtrlIAndCtrlMGoAsTabAndEnter, TestAVTRowReadsAsTheTextCaptureHasIt, TestTheContextKillsRex,
+    TestAContextThatEndedBeforeRexStartedTypedNothing, TestARexThatSucceededAsTheContextEndedIsASuccess,
+    TestALostConnectionIsUnavailable, TestALiveServerThatNeverAnswersIsStopped (the live test's server is stopped
+    even when it never answered: its stop is registered before it starts). TestLiveRexAdapter (`MAGNUM_LIVE_REX=1`,
+    the binary in `MAGNUM_LIVE_REX_BIN`) starts a Rex server of its own and drives every method with plain shell
+    programs, a stop and a restart too. It also runs both scripts as Rex runs them, checks the visible read against
+    Rex's own text capture (a styled screen, the alternate screen), and presses all 98 keys of the vocabulary into
+    a program that writes the bytes it reads.
+    Mutants of the first round, all killed: a target not found read as unavailable, the API's not_found as
+    unavailable, a block named by its label, blocked read as working, Visible from the first row, Run, Keys or Split
+    without its input check, Keys certain after typing, no server read as maybe typed, magnum's `REX_*` passed on, a
+    kind kept while not blocked, the raw app as the program, a sub-task's record as the program's, Rex's default
+    label read as a label, macOS's login taken as the shell, the vt capture's last CRLF read as the CLI's newline, a
+    recent read that ignores its lines, the environment or the line left in an error, values redacted in the wrong
+    order, a block gone during List failing it, a learned id never retried by the label, Open that does not make the
+    session. And after the review (25 of 26 killed): no full-id check in Run, Keys, Read, Get or CloseGroup, any
+    name after `block:` taken as a full id, a window's id taken as a block's, Visible not cut to the screen's rows,
+    its text keeping the styles, a vt row read without its skipped cells, rex not killed by the context, a rex that
+    never started counted as maybe typed, the context's error lost when rex never started, a success the context
+    ended read as a failure, the live server's stop registered after its start, an endpoint name of digits, of hex
+    characters or with a leading `-` taken, a lost connection or a binary that cannot run without a class, the batch
+    script going on after a failed call and the list script stopping at a block Rex answered (these two killed by
+    the live test), the create script without its attach, ctrl+i sent as itself, the session-scope wording not
+    forgetting the id. The one that lives, batchIn taking a script cut short without an error, changes no answer:
+    every method with more than one call reads its last call's result, so it fails there.
+  - No migration, no new key, no new dependency. Two new environment variables for the live test,
+    `MAGNUM_LIVE_REX` and `MAGNUM_LIVE_REX_BIN`.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

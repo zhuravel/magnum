@@ -62,6 +62,91 @@ func TestALineBreakIsRefusedAsInvalidInput(t *testing.T) {
 	}
 }
 
+// Run's line is one printable line, not only one without a line break: a
+// control byte can run a second command or change the line before Enter
+// (^O is accept-line in zsh and bash, ESC [201~ ends a bracketed paste, ^C
+// and ^U throw the line away), and a C1 control as UTF-8 does the same where
+// the terminal reads it as one. Tab, the space and every other printable
+// character, non-ASCII letters too, pass. A refusal is ErrInvalidInput, which
+// proves nothing was typed; it says where the byte is and, for a control
+// byte, its value in hex, never the line (it can hold a value of the pane's
+// environment) and never the value of a byte that is part of the text.
+func TestALineWithAControlByteIsRefusedAsInvalidInput(t *testing.T) {
+	for _, c := range []struct{ name, line string }{
+		{"empty", ""},
+		{"a plain line", "echo hello"},
+		{"spaces, quotes and non-ASCII letters", `echo "it's é ü ж" 'a b'`},
+		{"a tab", "echo a\tb"},
+		{"the backslash escapes, as text", `printf 'a\nb\x0f'`},
+		{"the last printable ASCII, ~", "echo ~"},
+		{"the first character past the C1 controls, U+00A0", "echo a\u00a0b"},
+		{"a valid U+FFFD", "echo \ufffd"},
+	} {
+		if err := terminal.CheckLine(c.line); err != nil {
+			t.Errorf("%s: CheckLine(%q) = %v, want nil", c.name, c.line, err)
+		}
+	}
+	const secret = "token-1234"
+	for _, c := range []struct {
+		name string
+		bad  string // put after "echo token-1234 ", byte 16
+		want string // what the error says of the byte
+	}{
+		{"a line feed", "\n", "0x0a"},
+		{"a carriage return", "\r", "0x0d"},
+		{"a null", "\x00", "0x00"},
+		{"^C", "\x03", "0x03"},
+		{"^O, accept-line", "\x0f", "0x0f"},
+		{"^U", "\x15", "0x15"},
+		{"the last C0 byte", "\x1f", "0x1f"},
+		{"escape", "\x1b", "0x1b"},
+		{"the end of a bracketed paste", "\x1b[201~", "0x1b"},
+		{"delete", "\x7f", "0x7f"},
+		{"the first C1 control, U+0080", "\u0080", "U+0080"},
+		{"the CSI C1 control, U+009B", "\u009b", "U+009B"},
+		{"the last C1 control, U+009F", "\u009f", "U+009F"},
+		{"a byte that starts no UTF-8 character", "\xff", ""},
+		{"a Latin-1 é", "\xe9", ""},
+		{"a truncated character", "\xc3", ""},
+		{"an overlong NUL", "\xc0\x80", ""},
+	} {
+		line := "echo " + secret + " " + c.bad + " tail"
+		err := terminal.CheckLine(line)
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("%s: CheckLine(%q) = %v, want ErrInvalidInput alone", c.name, line, err)
+			continue
+		}
+		msg := err.Error()
+		if strings.Contains(msg, secret) || strings.Contains(msg, "tail") || strings.Contains(msg, "echo") {
+			t.Errorf("%s: CheckLine's error quotes the line: %v", c.name, err)
+		}
+		if !strings.Contains(msg, "byte 16 of "+strconv.Itoa(len(line))) {
+			t.Errorf("%s: the error %q does not say where the byte is (byte 16 of %d)", c.name, msg, len(line))
+		}
+		switch {
+		case c.want != "" && !strings.Contains(msg, c.want):
+			t.Errorf("%s: the error %q does not give the control byte's value %s", c.name, msg, c.want)
+		case c.want == "" && (strings.Contains(msg, "0x") || strings.Contains(msg, "U+") || !strings.Contains(msg, "UTF-8")):
+			t.Errorf("%s: the error %q should say the text is not valid UTF-8, with no value of a byte that is text", c.name, msg)
+		}
+	}
+}
+
+// Split's place is Right (the zero value too) or Below; any other place is
+// refused as invalid input, which a backend does before it calls anything.
+func TestAnUnknownPlaceIsRefusedAsInvalidInput(t *testing.T) {
+	for _, p := range []terminal.Place{"", terminal.Right, terminal.Below} {
+		if err := terminal.CheckPlace(p); err != nil {
+			t.Errorf("CheckPlace(%q) = %v, want nil", p, err)
+		}
+	}
+	for _, p := range []terminal.Place{"diagonal", "Right", " below", "down"} {
+		if err := terminal.CheckPlace(p); !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("CheckPlace(%q) = %v, want ErrInvalidInput alone", p, err)
+		}
+	}
+}
+
 // Every key magnum sends today is in the vocabulary, in magnum's spelling:
 // Claude's exit keys ("/", "e", "x", "i", "t", "enter"), the trust dialog's
 // "up" and "down", a round's "esc", the composer's "ctrl+u", an interrupt's
@@ -114,10 +199,12 @@ func TestAHerdrPanesRecordDecodesAsAHerdrEndpoint(t *testing.T) {
 }
 
 // The seam and its adapters import no daemon: the contract only the standard
-// library, the fake and the suite only the contract, and every other package
-// under internal/terminal (an adapter: herdrterm today) only the contract and
-// a backend's client. The test walks the tree, so a new adapter is held to
-// the rule without a new row. (depguard is off: this test is the guard.)
+// library, the fake and the suite only the contract, the bridge (herdrshim:
+// agents.Herdr over any backend) only the contract and herdr's types, and
+// every other package under internal/terminal (an adapter: herdrterm today)
+// only the contract and a backend's client. The test walks the tree, so a new
+// adapter is held to the rule without a new row. (depguard is off: this test
+// is the guard.)
 func TestTheSeamImportsNoDaemon(t *testing.T) {
 	const module = "github.com/zhuravel/magnum/"
 	clients := []string{"internal/herdr"} // the backends' clients, which an adapter may import
@@ -127,11 +214,13 @@ func TestTheSeamImportsNoDaemon(t *testing.T) {
 			return nil
 		case "terminaltest":
 			return []string{"internal/terminal"}
+		case "herdrshim":
+			return []string{"internal/terminal", "internal/herdr"}
 		}
 		return append([]string{"internal/terminal"}, clients...)
 	}
 	dirs := packageDirs(t)
-	for _, want := range []string{".", "terminaltest", "herdrterm"} {
+	for _, want := range []string{".", "terminaltest", "herdrterm", "herdrshim"} {
 		if !slices.Contains(dirs, want) {
 			t.Fatalf("the walk found the packages %q, without %s", dirs, want)
 		}

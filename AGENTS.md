@@ -21,12 +21,21 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
   test or an agent task, never run git, mysql, herdr or launchctl against real directories or sockets.
   Tests are hermetic: fakes for git, gh, herdr and MySQL; the live tests are read-only and opt-in by
   environment variable (`MAGNUM_LIVE_GITHUB`, `MAGNUM_LIVE_HERDR`, `MAGNUM_LIVE_MYSQL`,
-  `MAGNUM_LIVE_INVENTORY`, `MAGNUM_LIVE_ENGINE`, `MAGNUM_LIVE_JIRA`, `MAGNUM_LIVE_LINEAR`, each `=1`), never set in
-  the gate. `MAGNUM_LIVE_JIRA`'s probe of the changelog's order (`internal/jira`) also reads the site, the account, its token
-  file and an issue with more than 100 changelog entries from `MAGNUM_LIVE_JIRA_URL`, `MAGNUM_LIVE_JIRA_USER`,
-  `MAGNUM_LIVE_JIRA_TOKEN_FILE` and `MAGNUM_LIVE_JIRA_KEY`. `MAGNUM_LIVE_LINEAR`'s probe of the answers the client
-  classes (`internal/linear`) reads the path of a file holding a personal API key (never the key) and an issue's key
-  from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and `MAGNUM_LIVE_LINEAR_KEY`.
+  `MAGNUM_LIVE_INVENTORY`, `MAGNUM_LIVE_ENGINE`, `MAGNUM_LIVE_JIRA`, `MAGNUM_LIVE_LINEAR`, `MAGNUM_LIVE_HERDR_CORE`,
+  `MAGNUM_LIVE_REX`, each `=1`), never set in the gate. `MAGNUM_LIVE_JIRA`'s probe of the changelog's order
+  (`internal/jira`) also reads the site, the account, its token file and an issue with more than 100 changelog entries
+  from `MAGNUM_LIVE_JIRA_URL`, `MAGNUM_LIVE_JIRA_USER`, `MAGNUM_LIVE_JIRA_TOKEN_FILE` and `MAGNUM_LIVE_JIRA_KEY`.
+  `MAGNUM_LIVE_LINEAR`'s probe of the answers the client classes (`internal/linear`) reads the path of a file holding
+  a personal API key (never the key) and an issue's key from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and
+  `MAGNUM_LIVE_LINEAR_KEY`. `MAGNUM_LIVE_HERDR_CORE`'s test of the adapter (`internal/terminal/hcterm`) is not
+  read-only: it runs the hc binary at `MAGNUM_LIVE_HERDR_CORE_BIN`, starts its own `magnum-live-<random>` session of
+  herdr-core with shell programs only (their shells with an empty `ZDOTDIR` of its own, so nothing reaches your
+  shell history), its state (socket included) in a folder of its own under /tmp (`XDG_STATE_HOME`), and at the end,
+  also on failure, stops it, removes that folder and checks that `~/.local/state/herdr-core` holds what it held.
+  `MAGNUM_LIVE_REX`'s test of the Rex adapter (`internal/terminal/rexterm`) is not read-only either: it runs the rex
+  binary that `MAGNUM_LIVE_REX_BIN` names, starts a Rex server of its own (its state in a temporary directory, its
+  socket behind a `/tmp/magnum-live-rex-<pid>` link), drives plain shell programs in it, and stops the server and
+  removes the link when it ends; it never reaches another Rex server.
 - **Prompts are loaded at daemon startup.** The daemon reads `prompts/*.md` and copies
   `skills/magnum-review/SKILL.md` and `skills/magnum-fix/SKILL.md` (to `<state dir>/skill/<hash>/`; a
   binary without a checkout uses the prompts and skills it embeds) once, when it starts, right after
@@ -150,6 +159,9 @@ command loads it first (`loaded(t, c)`).
 | `internal/agents` | herdr sessions: start, prompt, observe, trust and permission prompts, titles; Wake, an agent's hook as a hint to look at its pane now |
 | `internal/agenthooks` | the agents' own hook events (stdlib only): the event, `magnum hook-event`'s parser, the datagram sender, the daemons' listener; the hook script's header (`hooks/magnum-agent-hook.sh`) |
 | `internal/terminal`, `internal/terminal/herdrterm`, `internal/terminal/terminaltest` | the backend-neutral contract of magnum's panes (stdlib only): endpoints, groups and panes by opaque id, a one-call listing, layout, shell input and keys, screen reads, process info, the error classes and the key vocabulary, and `Traits` for what differs; herdr's adapter by delegation, one `*herdr.Client` call per method (`herdrterm`); the fake and the contract suite every adapter passes (`terminaltest`). `[panes] backend` picks it (herdr alone today, `app.OpenTerminal`); `magnum watch` reads through it, and `agents.Herdr` stays herdr's |
+| `internal/terminal/hcterm` | herdr-core's adapter on the same contract (stdlib only): the core's JSON-RPC over its socket, never the hc CLI (which starts a core); an endpoint is a space of one core session, a group a tab kept as the labels `herdr.space` and `herdr.tab`, a pane a terminal by its address |
+| `internal/terminal/herdrshim` | the bridge: `agents.Herdr` and `herdr.View` over any `terminal.Backend`, in herdr's types (imports the contract and `internal/herdr` alone): each pane method the one backend call of its meaning, a snapshot as List and a Process per pane, an agent wherever a program runs that the registry names (`ForNames`) or whose name is a known kind, its status the pane's, WaitIdleShell and PaneWaitOutput as polls, every error in herdr's own shape; the agent calls answer unknown_method until the driver lands. No daemon uses it yet |
+| `internal/terminal/rexterm` | the contract on Rex (Superlogical's terminal server, 1.0.1) through its CLI (stdlib only): an endpoint is one Rex session, a group a window, a pane a block, by Rex's full ids; reads of several API calls are one `rex do` of a Lua script in one process (List too), screens `rex capture`, input `rex send` and `rex send-key`, status the OSC 7501 record; rex runs with `-S <socket>`, autostart off and no `REX_*` of magnum's. Nothing builds it yet: `[panes] backend` still takes herdr alone |
 | `internal/slots`, `cleanup`, `inventory` | pool slots, per-PR worktrees, guards, orphan detection |
 | `internal/notes` | repository notes: limits, states and snapshots, the lock, curation proposals and their checks |
 | `internal/store`, `sqlitetest` | SQLite registry, migrations under `migrations/`, compare-and-set transitions; tests' private in-memory SQLite databases, loaded from a migrated image (`storetest`'s and `registrytest`'s registries, the store's own tests) |
