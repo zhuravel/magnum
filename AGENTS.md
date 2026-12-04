@@ -22,14 +22,16 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
   Tests are hermetic: fakes for git, gh, herdr and MySQL; the live tests are read-only and opt-in by
   environment variable (`MAGNUM_LIVE_GITHUB`, `MAGNUM_LIVE_HERDR`, `MAGNUM_LIVE_MYSQL`,
   `MAGNUM_LIVE_INVENTORY`, `MAGNUM_LIVE_ENGINE`, `MAGNUM_LIVE_JIRA`, `MAGNUM_LIVE_LINEAR`, `MAGNUM_LIVE_HERDR_CORE`,
-  each `=1`), never set in the gate. `MAGNUM_LIVE_JIRA`'s probe of the changelog's order (`internal/jira`) also reads the site, the account, its token
-  file and an issue with more than 100 changelog entries from `MAGNUM_LIVE_JIRA_URL`, `MAGNUM_LIVE_JIRA_USER`,
-  `MAGNUM_LIVE_JIRA_TOKEN_FILE` and `MAGNUM_LIVE_JIRA_KEY`. `MAGNUM_LIVE_LINEAR`'s probe of the answers the client
-  classes (`internal/linear`) reads the path of a file holding a personal API key (never the key) and an issue's key
-  from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and `MAGNUM_LIVE_LINEAR_KEY`. `MAGNUM_LIVE_HERDR_CORE`'s test of the adapter
-  (`internal/terminal/hcterm`) is not read-only: it runs the hc binary at `MAGNUM_LIVE_HERDR_CORE_BIN`, starts its own
-  `magnum-live-<random>` session of herdr-core with shell programs only, its state (socket included) in a folder of
-  its own under /tmp (`XDG_STATE_HOME`), and at the end, also on failure, stops it and removes that folder.
+  each `=1`), never set in the gate. `MAGNUM_LIVE_JIRA`'s probe of the changelog's order (`internal/jira`) also
+  reads the site, the account, its token file and an issue with more than 100 changelog entries from
+  `MAGNUM_LIVE_JIRA_URL`, `MAGNUM_LIVE_JIRA_USER`, `MAGNUM_LIVE_JIRA_TOKEN_FILE` and `MAGNUM_LIVE_JIRA_KEY`.
+  `MAGNUM_LIVE_LINEAR`'s probe of the answers the client classes (`internal/linear`) reads the path of a file holding
+  a personal API key (never the key) and an issue's key from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and
+  `MAGNUM_LIVE_LINEAR_KEY`. `MAGNUM_LIVE_HERDR_CORE`'s test of the adapter (`internal/terminal/hcterm`) is not
+  read-only: it runs the hc binary at `MAGNUM_LIVE_HERDR_CORE_BIN`, starts its own `magnum-live-<random>` session of
+  herdr-core with shell programs only (their shells with an empty `ZDOTDIR` of its own, so nothing reaches your
+  shell history), its state (socket included) in a folder of its own under /tmp (`XDG_STATE_HOME`), and at the end,
+  also on failure, stops it, removes that folder and checks that `~/.local/state/herdr-core` holds what it held.
 - **Prompts are loaded at daemon startup.** The daemon reads `prompts/*.md` and copies
   `skills/magnum-review/SKILL.md` and `skills/magnum-fix/SKILL.md` (to `<state dir>/skill/<hash>/`; a
   binary without a checkout uses the prompts and skills it embeds) once, when it starts, right after
