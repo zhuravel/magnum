@@ -39100,6 +39100,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
       or in the build; a failed state good at its own time; the carry overwriting a kept time. One survivor,
       equivalent: MergeIsYours without its idle check, since the board sets PROpen.Merge only on an idle verdict
       (DeployNeedsYou had the same check before).
+- **Every string of the factory's card and of its row is held to its cleaner by a reflective test, and every
+  gap it found is cleaned** (2026-12-04, the P3-1 and the outside-the-range finding of the re-review of Part A's
+  second fix round, as the orchestrator ruled them). cleanTaskCard and cleanFactoryRow are field lists kept by
+  hand, and the one test that held a cleaner to every string covered the staging cell alone, so the next string
+  field of the card or the row could repeat R1.
+  - TestEveryStringOfTheTaskCardAndTheFactoryRowIsCleaned puts an escape and a bell into every string reachable
+    from a TaskCard and a FactoryRow (the helpers of TestSanitizersCleanEveryStringField, and its list of
+    exemptions, unsanitizedEnums, which stays empty) and fails when one survives the cleaners, or when a cleaner
+    changes the data it was given (the row and its card share their PR, their Jira words and their cells). It
+    flagged 36 fields.
+  - Two were drawn raw, on master since ea5d1908 and before: the card's STAGING QA lines (the QA walker's words
+    and the first line of an error its record kept, through the factory's oneLine, which is strings.Fields and
+    removes no escape sequence) and its STACK line (built from a task's branch and title). Each had its own
+    failing test first (TestTheFactoryCardsStagingQALinesCannotActOnTheTerminal,
+    TestTheFactoryCardsStackLineCannotActOnTheTerminal): a link, a screen erase, a bell and a backspace reached
+    the frame.
+  - The other 34 reach no frame through the painter's copy, and are cleaned all the same, as ruled (clean,
+    never exempt, unless a field is never drawn and its cleaning could change what magnum goes by). None is
+    exempt: the keys read the model's own data (m.data), never the copy a painter cleaned, so cleaning a report
+    path, a page's URL, a sha or an enum in the copy changes no identity. TaskCard: FixReport, QAReport, PRURL,
+    IssueURL, FinishReview, Stack, StackNo, the card's approvals (Decision) and the Jira plan's Milestone.
+    FactoryRow: its PR (KeptAttention, Facts, StagingDeploys through cleanStagingDeploys, StagingEnvs) and Asks.
+  - The `!` log and the row's marks draw the daemons' words (FactoryAsk, the PR's staging deploys) from the
+    model's data, not from the painter's rows. Traced: markText cleans a mark's words when it draws them, and
+    daemonLines cleans each entry's text (askLogWords, StagingDeploySummary and StagingDeployWords included)
+    before it wraps it. Nothing reached a frame raw there; TestWhatTheDaemonsHoldCannotActOnTheTerminal pins it
+    (with either cleanText removed, it fails).
+  - Mutants, each run alone, all killed: the StagingQA lines or the STACK line not cleaned; the Milestone not
+    cleaned; the asks copied without a clone (the data changed in place); the two cleanText calls of the marks
+    and the log removed (the traced test).
+  - "pushed <time> by <who>" no longer pairs a name and a time of two pushes (P3-2). The name is the PR's last
+    deploy that pushed the env's commit, matched by the head (EnvFacts.By); the time is the merge that brought
+    the commit in (PushedAt, R3). When the env got the commit back by a push outside magnum, at 15:00 after your
+    deploy that ended at 13:15, the card said "pushed 15:00 by you". A deploy cannot have made a merge newer
+    than its own end, so pushedWords drops the name when ByAt is set and before PushedAt: "pushed 15:00". An
+    unknown end (zero ByAt), an end with the merge or after it, and an unknown merge time keep the name. This
+    also gives EnvFacts.ByAt a reader. TestWhoPushedIsNotNamedForAPushNewerThanTheDeploy, failing first; two
+    mutants, each run alone, killed (the end taken as the merge's time or earlier; a zero end dropping the
+    name).
+  - No migration, no new key, no new dependency.
 
 ## Learned rules
 

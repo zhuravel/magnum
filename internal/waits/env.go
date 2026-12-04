@@ -98,7 +98,8 @@ const (
 // them, AfterRead whether that diff was read), whether the newest
 // successful deployment holds it (Live), how many of the head's migrations
 // ran there (Ran), who pushed it and when that deploy ended (By, ByAt: the
-// words say the push's own time, PushedAt, never the deploy's end), when
+// words say the push's own time, PushedAt, never the deploy's end, and
+// name nobody when the deploy ended before that push), when
 // it was deployed and pushed, magnum's own deploy's disposition and
 // words (Auto, AutoWhy) with the migrations its plan's merge brings to an
 // env it left to you (AutoMigrations), how the last deploy of the head
@@ -607,8 +608,11 @@ func envParts(f EnvFacts, now time.Time, base bool) []string {
 // push itself; never when the deploy that pushed it ended (ByAt), which
 // comes after its CI and its confirmation, so after the deployment it is
 // live in. With no name when no kept deploy of the PR pushed it ("pushed
-// 13:20"), with no time when the merge's is not known ("pushed by you");
-// "" when neither is known.
+// 13:20"), or when that deploy ended before the merge (ByAt before
+// PushedAt: a deploy cannot have made a merge newer than its own end, so
+// the env got the commit back by a push of another's, and the name is of
+// the older one); with no time when the merge's is not known ("pushed by
+// you"); "" when neither is known.
 func pushedWords(f EnvFacts, now time.Time) string {
 	w := ""
 	switch {
@@ -617,7 +621,7 @@ func pushedWords(f EnvFacts, now time.Time) string {
 	case f.By != "":
 		w = "pushed"
 	}
-	if w != "" && f.By != "" {
+	if named := f.By != "" && (f.ByAt.IsZero() || !f.ByAt.Before(f.PushedAt)); w != "" && named {
 		w += " by " + f.By
 	}
 	return w
