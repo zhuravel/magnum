@@ -87,7 +87,7 @@ func (f *fakeRex) harness() terminaltest.Harness {
 		Backend: f.backend("magnum-reviews"),
 		Rows:    fakeRows,
 		Print:   f.print, SetForeground: f.setForeground, Typed: f.typedInto, Stop: f.stop, Restart: f.restart,
-		Block: f.block,
+		Block: f.block, NoSend: true,
 	}
 }
 

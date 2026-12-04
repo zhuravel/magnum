@@ -123,7 +123,8 @@ func (f *fakeCore) harness() terminaltest.Harness {
 	return terminaltest.Harness{
 		Backend: f.backend("reviews"), Rows: fakeRows,
 		Print: f.print, SetForeground: f.setForeground, Typed: f.typed, Stop: f.stop, Restart: f.restart,
-		Block: func(addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "blocked"}) },
+		Block:  func(addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "blocked"}) },
+		NoSend: true,
 	}
 }
 

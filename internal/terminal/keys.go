@@ -56,28 +56,50 @@ func CheckKeys(keys ...Key) error {
 	return nil
 }
 
-// CheckLine is nil when line is one printable line, else an ErrInvalidInput:
-// a line break (\n or \r) would have the shell run a second command, and any
-// other control byte can do as much or change the line before Enter (^O
-// accepts the line in zsh and bash, ESC [201~ ends a bracketed paste, ^C and
-// ^U throw the line away). Refused are every byte below 0x20 but tab, DEL
-// (0x7f), the C1 controls (U+0080 to U+009F, as UTF-8) and text that is not
-// valid UTF-8; tab and every printable character, non-ASCII letters too,
-// pass. An adapter's Run calls it before it types any of the line. The error
-// says where the byte is, and its value when it is a control byte, never the
-// line: a command line can hold a value of the pane's environment, and a
-// byte of invalid text is a piece of it.
+// CheckLine is nil when line is one line with no control character, else an
+// ErrInvalidInput: a line break (\n or \r) would have the shell run a second
+// command, and any other control byte can do as much or change the line
+// before Enter (^O accepts the line in zsh and bash, ESC [201~ ends a
+// bracketed paste, ^C and ^U throw the line away). Refused are every byte
+// below 0x20 but tab, DEL (0x7f), the C1 controls (U+0080 to U+009F, as
+// UTF-8) and text that is not valid UTF-8; tab and every other character
+// pass, non-ASCII letters, format characters (U+200D) and separators
+// (U+2028) too. An adapter's Run calls it before it types any of the line.
+// The error says where the byte is, and its value when it is a control
+// byte, never the line: a command line can hold a value of the pane's
+// environment, and a byte of invalid text is a piece of it.
 func CheckLine(line string) error {
-	for i := 0; i < len(line); {
-		r, size := utf8.DecodeRuneInString(line[i:])
+	return checkControls(line, false, "the line to run", "one line with no control character, then Enter")
+}
+
+// CheckText is nil when text is a text Send may paste, else an
+// ErrInvalidInput: not empty (Send would press Enter alone, which answers a
+// dialog), and with no control character but the line break (\n) and tab.
+// \r is refused (a line break is \n; \r is Enter), as are ESC (ESC [201~
+// would end the bracketed paste early, and the rest would run as typed),
+// every other byte below 0x20, DEL, the C1 controls and text that is not
+// valid UTF-8. An adapter's Send calls it before it types any of the text.
+// The error says where the byte is and its value, never the text.
+func CheckText(text string) error {
+	if text == "" {
+		return fmt.Errorf("%w: no text to send (Send would press Enter alone)", ErrInvalidInput)
+	}
+	return checkControls(text, true, "the text to send", "text, line breaks and tabs, pasted, then Enter")
+}
+
+// checkControls is CheckLine's and CheckText's scan of s: nil when s is
+// valid UTF-8 with no control character but tab and, when lines is set, \n.
+func checkControls(s string, lines bool, what, want string) error {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
 		case r == utf8.RuneError && size == 1:
-			return fmt.Errorf("%w: the line to run is not valid UTF-8 at byte %d of %d (one printable line, then Enter)", ErrInvalidInput, i, len(line))
-		case r == '\t':
+			return fmt.Errorf("%w: %s is not valid UTF-8 at byte %d of %d (%s)", ErrInvalidInput, what, i, len(s), want)
+		case r == '\t', r == '\n' && lines:
 		case r < 0x20 || r == 0x7f:
-			return fmt.Errorf("%w: the line to run has the control byte 0x%02x at byte %d of %d (one printable line, then Enter)", ErrInvalidInput, r, i, len(line))
+			return fmt.Errorf("%w: %s has the control byte 0x%02x at byte %d of %d (%s)", ErrInvalidInput, what, r, i, len(s), want)
 		case r >= 0x80 && r <= 0x9f:
-			return fmt.Errorf("%w: the line to run has the control character U+%04X at byte %d of %d (one printable line, then Enter)", ErrInvalidInput, r, i, len(line))
+			return fmt.Errorf("%w: %s has the control character U+%04X at byte %d of %d (%s)", ErrInvalidInput, what, r, i, len(s), want)
 		}
 		i += size
 	}

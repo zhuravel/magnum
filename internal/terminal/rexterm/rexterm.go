@@ -303,6 +303,15 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 	return redact(b.input(ctx, id, []byte(line+"\r")), line)
 }
 
+// Send is not built yet: after the text's check it is ErrUnsupported, and
+// nothing is typed.
+func (b *Backend) Send(_ context.Context, _, text string) error {
+	if err := terminal.CheckText(text); err != nil {
+		return err
+	}
+	return fmt.Errorf("%s Send: %w", "rexterm", terminal.ErrUnsupported)
+}
+
 // Keys presses keys in order: each run of named and control keys is one
 // `rex send-key` (Rex's spelling: escape for esc), each run of printable
 // characters one `rex send` of the characters, since send-key reads them on

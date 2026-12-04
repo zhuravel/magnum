@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -31,20 +32,26 @@ type Call struct {
 }
 
 // Fake is an in-memory terminal.Backend. Its ids are g<n> for groups and
-// p<n> for panes. It is safe for concurrent use.
+// p<n> for panes, its instance fake-<n>. It reads every pane's foreground
+// with List and Get (Foreground.Known). With Traits.StatusTimes a status
+// that changes moves StatusAt a millisecond on from the last one the fake
+// gave; with Traits.Turns Turn counts the times it left working. It is safe
+// for concurrent use.
 type Fake struct {
 	ep terminal.Endpoint
 	tr terminal.Traits
 
-	mu      sync.Mutex
-	stopped bool
-	groups  []*fakeGroup
-	panes   []*fakePane
-	ngroup  int
-	npane   int
-	pid     int
-	calls   []Call
-	fails   map[string]error
+	mu       sync.Mutex
+	stopped  bool
+	instance int
+	groups   []*fakeGroup
+	panes    []*fakePane
+	ngroup   int
+	npane    int
+	pid      int
+	clock    time.Time
+	calls    []Call
+	fails    map[string]error
 }
 
 type fakeGroup struct{ id, label string }
@@ -57,6 +64,8 @@ type fakePane struct {
 	lines                 []string
 	dropped               int
 	rev                   uint64
+	statusAt              time.Time
+	turn                  uint64
 	shell                 int
 	fg                    []terminal.Proc
 	typed                 []string
@@ -67,7 +76,8 @@ var _ terminal.Backend = (*Fake)(nil)
 // NewFake is a Fake of endpoint ep with traits tr, its server running and
 // no pane open.
 func NewFake(ep terminal.Endpoint, tr terminal.Traits) *Fake {
-	return &Fake{ep: ep, tr: tr, pid: 1000, fails: map[string]error{}}
+	return &Fake{ep: ep, tr: tr, pid: 1000, instance: 1, clock: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
+		fails: map[string]error{}}
 }
 
 // Harness is the fake as Conformance drives it.
@@ -75,7 +85,9 @@ func (f *Fake) Harness() Harness {
 	return Harness{
 		Backend: f, Rows: ScreenRows,
 		Print: f.Print, SetForeground: f.SetForeground, Typed: f.Typed, Stop: f.Stop, Restart: f.Restart,
-		Block: func(pane string) { f.SetStatus(pane, "claude", terminal.StatusBlocked) },
+		Block:  func(pane string) { f.SetStatus(pane, "claude", terminal.StatusBlocked) },
+		Report: func(pane string, st terminal.Status) { f.SetStatus(pane, "claude", st) },
+		End:    f.End,
 	}
 }
 
@@ -138,8 +150,25 @@ func (f *Fake) newPane(group, cwd string) *fakePane {
 }
 
 func (p *fakePane) view() terminal.Pane {
+	fg := terminal.Foreground{Known: true, Shell: len(p.fg) == 0, Name: "zsh"}
+	if !fg.Shell {
+		fg.Name = p.fg[0].Name
+	}
 	return terminal.Pane{ID: p.id, Group: p.group, Label: p.label, Cwd: p.cwd, ForegroundCwd: p.cwd, Program: p.program,
-		Status: p.status, Kind: p.kind}
+		Status: p.status, StatusAt: p.statusAt, Turn: p.turn, Kind: p.kind, Foreground: fg}
+}
+
+// report has the pane's program report itself as program, in state st, of
+// kind kind, and moves StatusAt and Turn as the traits say. f.mu is held.
+func (f *Fake) report(p *fakePane, program string, st terminal.Status, kind string) {
+	if st != p.status && f.tr.StatusTimes {
+		f.clock = f.clock.Add(time.Millisecond)
+		p.statusAt = f.clock
+	}
+	if p.status == terminal.StatusWorking && st != terminal.StatusWorking && f.tr.Turns {
+		p.turn++
+	}
+	p.program, p.status, p.kind = program, st, kind
 }
 
 // List is every group and every pane, in the order they were made.
@@ -149,7 +178,7 @@ func (f *Fake) List(ctx context.Context) (terminal.View, error) {
 	if err := f.call(ctx, "List", ""); err != nil {
 		return terminal.View{}, err
 	}
-	var v terminal.View
+	v := terminal.View{Instance: "fake-" + strconv.Itoa(f.instance)}
 	for _, g := range f.groups {
 		v.Groups = append(v.Groups, terminal.Group{ID: g.id, Label: g.label})
 	}
@@ -229,11 +258,26 @@ func (f *Fake) ClosePane(ctx context.Context, pane string) error {
 	if err != nil {
 		return err
 	}
+	f.remove(p)
+	return nil
+}
+
+// remove takes p out, and its group with it when p was its last pane. f.mu
+// is held.
+func (f *Fake) remove(p *fakePane) {
 	f.panes = slices.DeleteFunc(f.panes, func(q *fakePane) bool { return q == p })
 	if !slices.ContainsFunc(f.panes, func(q *fakePane) bool { return q.group == p.group }) {
 		f.groups = slices.DeleteFunc(f.groups, func(g *fakeGroup) bool { return g.id == p.group })
 	}
-	return nil
+}
+
+// End has the pane's shell exit: the pane is gone, as the contract has it
+// for a pane whose root program ended, and its group with it when it was
+// the last.
+func (f *Fake) End(pane string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.remove(f.mustPane("End", pane))
 }
 
 // CloseGroup closes a group and its panes.
@@ -267,6 +311,28 @@ func (f *Fake) Run(ctx context.Context, pane, line string) error {
 		return err
 	}
 	p.typed = append(p.typed, "run:"+line)
+	return nil
+}
+
+// Send pastes text and presses Enter: Typed shows "paste:<text>", then
+// "key:enter". A text Send may not paste (terminal.CheckText) is refused
+// with ErrInvalidInput, also while the server is stopped; a program that
+// reports itself blocked refuses it with ErrBlocked. Either way nothing is
+// typed.
+func (f *Fake) Send(ctx context.Context, pane, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.callChecked(ctx, terminal.CheckText(text), "Send", pane, text); err != nil {
+		return err
+	}
+	p, err := f.pane("Send", pane)
+	if err != nil {
+		return err
+	}
+	if p.status == terminal.StatusBlocked {
+		return fmt.Errorf("terminaltest Send: %w: %s waits on a dialog", terminal.ErrBlocked, p.program)
+	}
+	p.typed = append(p.typed, "paste:"+text, "key:"+string(terminal.KeyEnter))
 	return nil
 }
 
@@ -371,8 +437,7 @@ func (f *Fake) SetForeground(pane string, procs ...terminal.Proc) {
 func (f *Fake) SetStatus(pane, program string, st terminal.Status) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	p := f.mustPane("SetStatus", pane)
-	p.program, p.status, p.kind = program, st, ""
+	f.report(f.mustPane("SetStatus", pane), program, st, "")
 }
 
 // SetBlocked has the pane's program report itself blocked, of kind kind
@@ -380,12 +445,12 @@ func (f *Fake) SetStatus(pane, program string, st terminal.Status) {
 func (f *Fake) SetBlocked(pane, program, kind string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	p := f.mustPane("SetBlocked", pane)
-	p.program, p.status, p.kind = program, terminal.StatusBlocked, kind
+	f.report(f.mustPane("SetBlocked", pane), program, terminal.StatusBlocked, kind)
 }
 
-// Typed is what Run ("run:<line>") and Keys ("key:<key>") typed into the
-// pane, in order; nil for a pane the fake does not have.
+// Typed is what Run ("run:<line>"), Send ("paste:<text>", "key:enter") and
+// Keys ("key:<key>") typed into the pane, in order; nil for a pane the fake
+// does not have.
 func (f *Fake) Typed(pane string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -424,20 +489,21 @@ func (f *Fake) Stop() {
 
 // Restart starts the server again, with its groups and panes. Without
 // Traits.IDsSurviveRestart they get new ids, numbered from 1 again in the
-// reverse order, so an old id names another pane or none; without
-// Traits.ProgramsSurviveRestart every pane is a fresh shell (a new pid) with
-// no program.
+// reverse order, so an old id names another pane or none, and the instance
+// changes; without Traits.ProgramsSurviveRestart every pane is a fresh shell
+// (a new pid) with no program and no status.
 func (f *Fake) Restart() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stopped = false
 	if !f.tr.IDsSurviveRestart {
+		f.instance++
 		f.renumber()
 	}
 	if !f.tr.ProgramsSurviveRestart {
 		for _, p := range f.panes {
 			f.pid++
-			p.shell, p.fg, p.program, p.status, p.kind = f.pid, nil, "", "", ""
+			p.shell, p.fg, p.program, p.status, p.statusAt, p.turn, p.kind = f.pid, nil, "", "", time.Time{}, 0, ""
 		}
 	}
 }

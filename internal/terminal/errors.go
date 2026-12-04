@@ -7,31 +7,38 @@ import "errors"
 // backend's own error stays in the chain for its callers, a caller asks
 // errors.Is of the class, and what a caller prints is the backend's words.
 var (
-	// ErrNoServer: no server runs at the endpoint (no socket, or a stale
-	// one). It always comes with ErrUnavailable: a session without a server
-	// has no panes, so nothing of it can be busy.
+	// ErrNoServer: no server answers at the endpoint (no socket, or a stale
+	// one). It always comes with ErrUnavailable. It says nothing of the
+	// panes: where programs outlive their server (herdr-core's holder keeps
+	// them through a restart or a crash of its core, for about 0.36 s of a
+	// planned restart or until something starts a core again) or come back
+	// with it (Rex's resume rules), they may still run. So a caller never
+	// reads it as no panes, no processes or nothing busy, never releases,
+	// counts as empty or starts again on its strength: it waits for the
+	// server, or reads what the backend saved where it says.
 	ErrNoServer = errors.New("no terminal server runs")
 	// ErrUnavailable: the server cannot be reached. Alone it says the server
 	// may be up, with panes that may be busy (a permission error, a server
 	// that accepts no connections).
 	ErrUnavailable = errors.New("terminal unavailable")
-	// ErrGone: the pane or group is not there (closed, or an id of another
-	// server or of before a restart).
+	// ErrGone: the pane or group is not there (closed, its root program
+	// ended, or an id of another server or of before a restart).
 	ErrGone = errors.New("terminal pane or group gone")
 	// ErrBlocked: the backend refused input for a program that waits on a
-	// dialog.
+	// dialog. Send always refuses it where the program reports it; Run may.
 	ErrBlocked = errors.New("terminal program blocked")
 	// ErrTimeout: the call ran out of time, the client's or the backend's.
 	ErrTimeout = errors.New("terminal call timed out")
-	// ErrUncertain: Run or Keys failed after input may have arrived (a
-	// timeout, an answer lost, Enter that failed after the text). Any other
-	// error of theirs proves that nothing was typed.
+	// ErrUncertain: Run, Send or Keys failed after input may have arrived (a
+	// timeout, an answer lost, Enter that failed or was held back after the
+	// text). Any other error of theirs proves that nothing was typed.
 	ErrUncertain = errors.New("terminal input may have arrived")
 	// ErrUnsupported: the backend has no such call.
 	ErrUnsupported = errors.New("terminal call not supported")
-	// ErrInvalidInput: Run, Keys or Split refused its input before doing
-	// any of it (a line with a control byte, a key outside the vocabulary,
-	// a place other than right or below), so nothing was typed or made and
-	// the backend was never called: it comes also when no server runs.
+	// ErrInvalidInput: Run, Send, Keys or Split refused its input before
+	// doing any of it (a line or a text with a control byte, an empty text,
+	// a key outside the vocabulary, a place other than right or below), so
+	// nothing was typed or made and the backend was never called: it comes
+	// also when no server runs, never with ErrNoServer.
 	ErrInvalidInput = errors.New("terminal input refused")
 )

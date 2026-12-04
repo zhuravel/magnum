@@ -62,12 +62,13 @@ func TestALineBreakIsRefusedAsInvalidInput(t *testing.T) {
 	}
 }
 
-// Run's line is one printable line, not only one without a line break: a
-// control byte can run a second command or change the line before Enter
-// (^O is accept-line in zsh and bash, ESC [201~ ends a bracketed paste, ^C
-// and ^U throw the line away), and a C1 control as UTF-8 does the same where
-// the terminal reads it as one. Tab, the space and every other printable
-// character, non-ASCII letters too, pass. A refusal is ErrInvalidInput, which
+// Run's line is one line with no control character, not only one without a
+// line break: a control byte can run a second command or change the line
+// before Enter (^O is accept-line in zsh and bash, ESC [201~ ends a
+// bracketed paste, ^C and ^U throw the line away), and a C1 control as UTF-8
+// does the same where the terminal reads it as one. Tab, the space and every
+// other character, non-ASCII letters, a joiner (U+200D) and a line separator
+// (U+2028), which no terminal reads as a control, pass. A refusal is ErrInvalidInput, which
 // proves nothing was typed; it says where the byte is and, for a control
 // byte, its value in hex, never the line (it can hold a value of the pane's
 // environment) and never the value of a byte that is part of the text.
@@ -81,6 +82,8 @@ func TestALineWithAControlByteIsRefusedAsInvalidInput(t *testing.T) {
 		{"the last printable ASCII, ~", "echo ~"},
 		{"the first character past the C1 controls, U+00A0", "echo a\u00a0b"},
 		{"a valid U+FFFD", "echo \ufffd"},
+		{"a zero-width joiner, U+200D", "echo a\u200db"},
+		{"a line separator, U+2028, no line break to a terminal", "echo a\u2028b"},
 	} {
 		if err := terminal.CheckLine(c.line); err != nil {
 			t.Errorf("%s: CheckLine(%q) = %v, want nil", c.name, c.line, err)
@@ -128,6 +131,53 @@ func TestALineWithAControlByteIsRefusedAsInvalidInput(t *testing.T) {
 			t.Errorf("%s: the error %q does not give the control byte's value %s", c.name, msg, c.want)
 		case c.want == "" && (strings.Contains(msg, "0x") || strings.Contains(msg, "U+") || !strings.Contains(msg, "UTF-8")):
 			t.Errorf("%s: the error %q should say the text is not valid UTF-8, with no value of a byte that is text", c.name, msg)
+		}
+	}
+}
+
+// Send's text is a prompt: it may hold line breaks (\n) and tabs, and every
+// character with no control in it, since it goes as one paste and then one
+// Enter. Refused, as ErrInvalidInput that proves nothing was typed, are an
+// empty text (Send would press Enter alone, which answers a dialog), \r (a
+// line break is \n; \r is Enter), every other control byte (ESC [201~ ends
+// a bracketed paste early, so the rest would run as typed), DEL, the C1
+// controls and text that is not valid UTF-8. The error says where the byte
+// is and its value, never the text.
+func TestATextWithAControlByteOtherThanALineBreakOrTabIsRefused(t *testing.T) {
+	for _, text := range []string{"x", "Review PR #12 at 4f2a91c.\nRead the diff first.\n\n\tThen the tests.", "line\n", `it's é ü ж "q"`,
+		"a b", "�", "‍ "} {
+		if err := terminal.CheckText(text); err != nil {
+			t.Errorf("CheckText(%q) = %v, want nil", text, err)
+		}
+	}
+	if err := terminal.CheckText(""); !errors.Is(err, terminal.ErrInvalidInput) {
+		t.Errorf("CheckText(\"\") = %v, want ErrInvalidInput: an Enter alone answers a dialog", err)
+	}
+	const secret = "token-1234"
+	for _, c := range []struct{ name, bad, want string }{
+		{"a carriage return", "\r", "0x0d"},
+		{"a CRLF", "\r\n", "0x0d"},
+		{"a null", "\x00", "0x00"},
+		{"^C", "\x03", "0x03"},
+		{"^O", "\x0f", "0x0f"},
+		{"escape", "\x1b", "0x1b"},
+		{"the end of a bracketed paste", "\x1b[201~", "0x1b"},
+		{"delete", "\x7f", "0x7f"},
+		{"the CSI C1 control, U+009B", "\u009b", "U+009B"},
+		{"a byte that starts no UTF-8 character", "\xff", "UTF-8"},
+	} {
+		text := "use " + secret + "\nnext " + c.bad + " tail"
+		err := terminal.CheckText(text)
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("%s: CheckText(%q) = %v, want ErrInvalidInput alone", c.name, text, err)
+			continue
+		}
+		msg := err.Error()
+		if strings.Contains(msg, secret) || strings.Contains(msg, "tail") || strings.Contains(msg, "next") {
+			t.Errorf("%s: CheckText's error quotes the text: %v", c.name, err)
+		}
+		if !strings.Contains(msg, c.want) || !strings.Contains(msg, "byte 20 of "+strconv.Itoa(len(text))) {
+			t.Errorf("%s: the error %q does not say %s at byte 20 of %d", c.name, msg, c.want, len(text))
 		}
 	}
 }

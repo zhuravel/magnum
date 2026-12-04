@@ -278,6 +278,15 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 	return b.call(ctx, "terminal.send", map[string]any{"terminal": r.Address, "text": line}, nil)
 }
 
+// Send is not built yet: after the text's check it is ErrUnsupported, and
+// nothing is typed.
+func (b *Backend) Send(_ context.Context, _, text string) error {
+	if err := terminal.CheckText(text); err != nil {
+		return err
+	}
+	return fmt.Errorf("%s Send: %w", "hcterm", terminal.ErrUnsupported)
+}
+
 // Keys is terminal.keys of keys, after terminal.get, once each is in the
 // vocabulary and one hc presses (hcKey). magnum's spelling of a named key and
 // of ctrl+<a-z> is hc's.
