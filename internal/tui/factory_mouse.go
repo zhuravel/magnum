@@ -126,6 +126,23 @@ func (m factoryModel) menuOwner() string {
 	return m.taskKey(m.task)
 }
 
+// callMenu is the menu of call card c's call q: the mark taken, its files
+// view (its way back while it shows), its thread, the fixer's report, done
+// on GitHub, the previous call and back.
+func (m factoryModel) callMenu(c QuestionCard, q CardQuestion, acts bool) []menuItem {
+	path, name := m.reportOf(m.task)
+	files := menuItem{"show the files", filesKey, filesKey, drawnDetail(q) != nil}
+	if c.files {
+		files.label = "back to the call"
+	}
+	return []menuItem{
+		{"take the marked one", "enter", "enter", c.Cursor >= 0 && c.Cursor < len(q.Options) && !c.files}, files,
+		{"open its thread", "b", "b", acts && q.URL != ""}, {"read " + cmp.Or(name, "the fixer's report"), reportKey, reportKey, path != ""},
+		{"mark it done on GitHub", "d", "d", acts}, {"previous call", "backspace", "backspace", c.Current > 0},
+		{"back", "esc", "esc", true},
+	}
+}
+
 // menuItems are the view's actions as the menu lists them: the same keys,
 // dimmed when the key would be refused. A question's y is never an item: a
 // click never confirms.
@@ -167,18 +184,8 @@ func (m factoryModel) menuItems() []menuItem {
 			return []menuItem{{"back", "esc", "esc", true}}
 		}
 		q := c.Questions[c.Current]
-		if c.Calls != nil { // a call card: its files, its thread, the fixer's report, done on GitHub
-			path, name := m.reportOf(m.task)
-			files := menuItem{"show the files", filesKey, filesKey, drawnDetail(q) != nil}
-			if c.files {
-				files.label = "back to the call"
-			}
-			return []menuItem{
-				{"take the marked one", "enter", "enter", c.Cursor >= 0 && c.Cursor < len(q.Options) && !c.files}, files,
-				{"open its thread", "b", "b", acts && q.URL != ""}, {"read " + cmp.Or(name, "the fixer's report"), reportKey, reportKey, path != ""},
-				{"mark it done on GitHub", "d", "d", acts}, {"previous call", "backspace", "backspace", c.Current > 0},
-				{"back", "esc", "esc", true},
-			}
+		if c.Calls != nil {
+			return m.callMenu(c, q, acts)
 		}
 		return []menuItem{
 			{"take the marked one", "enter", "enter", c.Cursor >= 0 && c.Cursor < len(q.Options)},
