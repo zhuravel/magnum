@@ -36,3 +36,10 @@ const (
 
 // Env is the environment the backend runs rex in, made of environ.
 func Env(environ []string) []string { return env(environ) }
+
+// NotStarted is a runner's error for a rex that never started (err is why:
+// the context ended first, or exec could not run the binary).
+func NotStarted(err error) error { return notStarted(err) }
+
+// PlainRow is a row of the vt capture as the text capture writes it.
+func PlainRow(row string) string { return plainRow(row) }

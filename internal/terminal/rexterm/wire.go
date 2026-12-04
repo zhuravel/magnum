@@ -104,10 +104,11 @@ func (r blocksResult) find(id string) (listedBlock, bool) {
 }
 
 // listResult is listScript's answer: the session's view and each block's
-// details, or the view's error.
+// details, or the error that ended the script and its call's method.
 type listResult struct {
 	SessionID string                `json:"session_id"`
 	Error     string                `json:"error"`
+	Method    string                `json:"method"`
 	View      sessionView           `json:"view"`
 	Blocks    luaList[blockQueried] `json:"blocks"`
 }

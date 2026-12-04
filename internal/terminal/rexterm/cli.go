@@ -2,6 +2,7 @@ package rexterm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,9 @@ import (
 
 // runner runs the rex binary with args, stdin on its standard input, and
 // returns what it wrote and how it exited. err is set only when rex did not
-// run to its own exit: it could not start, or the context ended it.
+// run to its own exit: a startError when it never started (the context had
+// ended, or exec could not run the binary), else why it ended (the
+// context's error, or a signal's).
 type runner func(ctx context.Context, stdin []byte, args []string) (out output, err error)
 
 // output is one rex run: its standard output and error, and its exit status.
@@ -26,7 +29,10 @@ type output struct {
 	exit           int
 }
 
-// execRunner runs bin with the environment env makes of magnum's own.
+// execRunner runs bin with the environment env makes of magnum's own. The
+// context kills rex (exec.CommandContext); a rex that exited on its own is
+// its exit status, even when the context ended as it did: what it did is
+// done.
 func execRunner(bin string) runner {
 	return func(ctx context.Context, stdin []byte, args []string) (output, error) {
 		cmd := exec.CommandContext(ctx, bin, args...)
@@ -40,11 +46,13 @@ func execRunner(bin string) runner {
 		if cmd.ProcessState != nil {
 			out.exit = cmd.ProcessState.ExitCode()
 		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return out, ctxErr
-		}
-		if _, exited := errors.AsType[*exec.ExitError](err); exited && out.exit >= 0 {
+		switch {
+		case cmd.Process == nil: // exec started nothing: the context had ended, or the binary cannot run
+			return out, notStarted(err)
+		case out.exit >= 0:
 			return out, nil
+		case ctx.Err() != nil:
+			return out, ctx.Err()
 		}
 		return out, err
 	}
@@ -122,10 +130,17 @@ func keyRuns(keys []terminal.Key) []keyRun {
 }
 
 // rexKey is k in Rex's key syntax, or char when k is one printable
-// character, which `rex send` types as text.
+// character, which `rex send` types as text. ctrl+i and ctrl+m are tab and
+// enter, the keys a terminal sends their bytes for (09 and 0d): Rex 1.0.1's
+// send-key types nothing for them (probed).
 func rexKey(k terminal.Key) (name string, char bool) {
-	if k == terminal.KeyEsc {
+	switch k {
+	case terminal.KeyEsc:
 		return "escape", false
+	case "ctrl+i":
+		return "tab", false
+	case "ctrl+m":
+		return "enter", false
 	}
 	if utf8.RuneCountInString(string(k)) == 1 {
 		return "", true
@@ -146,24 +161,31 @@ func (b *Backend) capture(ctx context.Context, id string, vt, unwrap bool) ([]by
 	return b.cli(ctx, "capture", nil, args...)
 }
 
-// batchScript runs each call of rex.args.calls in order and returns each
-// one's result or error: one rex process for several API calls. A call
-// marked session gets the session's id (-s) in its payload.
+// batchScript runs the calls of rex.args.calls in order, up to the first
+// that fails, and returns each one's result or error: one rex process for
+// several API calls, none of them made after a failed one. A call marked
+// session gets the session's id (-s) in its payload, one with session_of
+// the session an earlier call of the script made (its result's).
 const batchScript = `local out = {}
 for i, c in ipairs(rex.args.calls) do
   local p = c.payload or {}
   if c.session then p.session_id = rex.session_id end
+  if c.session_of then p.session_id = out[c.session_of].result.session_id end
   local r, e = rex.call(c.method, p)
   out[i] = {result = r, error = e}
+  if e then break end
 end
 return {session_id = rex.session_id, results = out}
 `
 
 // listScript reads the session's view and, for each block in it, its
-// program status, process and title: List in one rex process.
+// program status, process and title: List in one rex process. A block's
+// call that Rex answered with an error (one with an API status: the block
+// closed meanwhile) is kept with the block; a call the server never
+// answered (no status: the connection broke) ends the script with it.
 const listScript = `local sid = rex.session_id
 local view, err = rex.call("session.view", {session_id = sid})
-if err then return {session_id = sid, error = err} end
+if err then return {session_id = sid, error = err, method = "session.view"} end
 local blocks = {}
 for _, w in ipairs(view.windows or {}) do
   for _, l in ipairs(w.layers or {}) do
@@ -171,6 +193,9 @@ for _, w in ipairs(view.windows or {}) do
       local q = {block_id = b.block_id}
       for _, m in ipairs(rex.args.methods) do
         local r, e = rex.call(m, {session_id = sid, block_id = b.block_id, args = {}})
+        if e and not string.find(e, "(status=", 1, true) then
+          return {session_id = sid, error = e, method = m}
+        end
         q[m] = {result = r, error = e}
       end
       blocks[#blocks + 1] = q
@@ -191,11 +216,13 @@ const (
 	methodSize    = "com.superlogical.terminal.size"
 )
 
-// call is one API call of batchScript.
+// call is one API call of batchScript: in the -s session, or (SessionOf,
+// counted from 1) in the session the SessionOf-th call made.
 type call struct {
-	Method  string `json:"method"`
-	Session bool   `json:"session,omitempty"`
-	Payload any    `json:"payload,omitempty"`
+	Method    string `json:"method"`
+	Session   bool   `json:"session,omitempty"`
+	SessionOf int    `json:"session_of,omitempty"`
+	Payload   any    `json:"payload,omitempty"`
 }
 
 // blockCall is a call of one of a terminal block's methods.
@@ -289,11 +316,11 @@ func (b *Backend) batchIn(ctx context.Context, s string, calls ...call) (batchRe
 	if err := json.Unmarshal(out, &res); err != nil {
 		return batchResult{}, fmt.Errorf("rexterm: reading rex's answer: %w", err)
 	}
-	if len(res.Results) != len(calls) {
-		return batchResult{}, fmt.Errorf("rexterm: the batch answered %d calls of %d", len(res.Results), len(calls))
+	if n := len(res.Results); n == 0 || n > len(calls) || n < len(calls) && res.Results[n-1].Error == "" {
+		return batchResult{}, fmt.Errorf("rexterm: the batch answered %d calls of %d", n, len(calls))
 	}
-	for i, c := range calls {
-		res.Results[i].method = c.Method
+	for i := range res.Results {
+		res.Results[i].method = calls[i].Method
 	}
 	if s != "" {
 		b.learn(res.SessionID)
@@ -336,7 +363,7 @@ func (b *Backend) listedIn(ctx context.Context, s string) (listResult, error) {
 		return listResult{}, fmt.Errorf("rexterm: reading rex's answer: %w", err)
 	}
 	if res.Error != "" {
-		return listResult{}, classify(apiError("session.view", res.Error))
+		return listResult{}, classify(apiError(cmp.Or(res.Method, "session.view"), res.Error))
 	}
 	b.learn(res.SessionID)
 	return res, nil

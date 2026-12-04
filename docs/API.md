@@ -43145,15 +43145,16 @@ func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, err
 
 func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (terminal.Screen, error)
     Read is `rex capture` of the block, which always returns the whole
-    scrollback: Recent is its last Lines rows as the screen wraps them,
-    RecentUnwrapped (and "") its last Lines lines with soft wraps joined (0: all
-    of them), Visible the rows of the screen alone. ANSI reads Rex's vt format.
-    The revision is a hash of the text: Rex keeps none per read.
+    scrollback (Rex has no capture of the last lines or of the screen alone):
+    Recent is its last Lines rows as the screen wraps them, RecentUnwrapped (and
+    "") its last Lines lines with soft wraps joined (0: all of them), Visible
+    the rows of the screen alone. ANSI reads Rex's vt format. The revision is a
+    hash of the text: Rex keeps none per read.
 
 func (b *Backend) Run(ctx context.Context, id, line string) error
     Run is one `rex send` of line and a carriage return (Enter), the text on
     rex's stdin, never in its arguments, once CheckLine takes the line (one
-    printable line).
+    printable line) and id is a full block id.
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is session.new_split of the anchor: Right beside it (Rex's

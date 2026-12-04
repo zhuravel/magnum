@@ -52,9 +52,25 @@ func (e *Error) Unwrap() error { return e.err }
 // no groups, Open as a session to make; any other call is ErrGone.
 var errNoSession = errors.New("rex session not found")
 
+// startError is a runner's error for a rex that never started: exec could
+// not run the binary, or the context had ended first. Nothing reached the
+// server.
+type startError struct{ err error }
+
+func (e *startError) Error() string { return e.err.Error() }
+
+func (e *startError) Unwrap() error { return e.err }
+
+// notStarted is err, the reason rex never started, as a startError.
+func notStarted(err error) error { return &startError{err: err} }
+
 var (
-	apiCodeRe        = regexp.MustCompile(`\(status=(\d+) code=([a-z_]+)\)\s*$`)
-	sessionMissingRe = regexp.MustCompile(`session target "([^"]*)" not found`)
+	apiCodeRe = regexp.MustCompile(`\(status=(\d+) code=([a-z_]+)\)\s*$`)
+	// sessionMissingRe is Rex's word that -s found no session (probed): `rex
+	// do` says "session target "X" not found", a block command (send,
+	// send-key, capture) "block target ... not found: session scope:
+	// session "X" not found".
+	sessionMissingRe = regexp.MustCompile(`session (?:target|scope: session) "([^"]*)" not found`)
 )
 
 // maxMsg caps Rex's message in an Error.
@@ -105,10 +121,7 @@ func classify(e *Error) error { return classed(e, classes(e)) }
 // classes are the contract's classes of a failed rex call.
 func classes(e *Error) []error {
 	if e.err != nil {
-		if errors.Is(e.err, context.DeadlineExceeded) {
-			return []error{terminal.ErrTimeout}
-		}
-		return nil
+		return runClasses(e.err)
 	}
 	switch e.Exit {
 	case 4: // rex reached no server
@@ -128,7 +141,26 @@ func classes(e *Error) []error {
 	if strings.Contains(e.Msg, "deadline exceeded") || strings.Contains(e.Msg, "timed out") {
 		return []error{terminal.ErrTimeout}
 	}
+	if e.Exit == 0 && e.Status == 0 {
+		// A script's call that the server never answered: its connection
+		// broke (probed: "reading API control: ... EOF" when the server
+		// stopped during a script).
+		return []error{terminal.ErrUnavailable}
+	}
 	return nil
+}
+
+// runClasses are the classes of a rex that did not run to its own exit: the
+// context's (ErrTimeout for a deadline, none for a cancel), else
+// ErrUnavailable (the binary could not run, or something killed it).
+func runClasses(err error) []error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return []error{terminal.ErrTimeout}
+	case errors.Is(err, context.Canceled):
+		return nil
+	}
+	return []error{terminal.ErrUnavailable}
 }
 
 // reachClasses are the classes of a server rex could not reach: none runs
@@ -170,13 +202,16 @@ func typedSome(err error) error {
 }
 
 // mayHaveArrived reports whether the input of a failed send may have
-// reached the pane: not when rex did not start, refused its command line
-// (exit 2), found no target (3), reached no server (4), or the server
-// refused the request (a 4xx answer: it checks a request before it types);
-// a run the context ended, a server error or a timeout may have typed it.
+// reached the pane: not when rex never started (the context had ended, or
+// the binary could not run), refused its command line (exit 2), found no
+// target (3), reached no server (4), or the server refused the request (a
+// 4xx answer: it checks a request before it types); a rex that started and
+// did not exit on its own (the context or a signal ended it), a server
+// error or a timeout may have typed it.
 func mayHaveArrived(e *Error) bool {
 	if e.err != nil {
-		return errors.Is(e.err, context.Canceled) || errors.Is(e.err, context.DeadlineExceeded)
+		_, never := errors.AsType[*startError](e.err)
+		return !never
 	}
 	switch e.Exit {
 	case 2, 3, 4:

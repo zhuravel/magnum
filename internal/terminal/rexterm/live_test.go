@@ -2,13 +2,16 @@ package rexterm_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 // read no zsh startup file of the user's (ZDOTDIR is an empty directory).
 type liveServer struct {
 	bin, dir, link string
+	wait           time.Duration // how long start waits for the server to answer
 	cmd            *exec.Cmd
 }
 
@@ -36,29 +40,35 @@ func (s *liveServer) env() []string {
 		"REX_RUNTIME_DIR=" + s.link}
 }
 
-func (s *liveServer) start(t *testing.T) {
-	t.Helper()
+// start starts the server and waits until it answers, for s.wait at most.
+func (s *liveServer) start() error {
 	log, err := os.OpenFile(filepath.Join(s.dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer log.Close()
-	s.cmd = exec.Command(s.bin, "server", "run", "--listen", "unix://"+s.socket(), "--state-dir", filepath.Join(s.dir, "state"),
+	cmd := exec.Command(s.bin, "server", "run", "--listen", "unix://"+s.socket(), "--state-dir", filepath.Join(s.dir, "state"),
 		"--config", filepath.Join(s.dir, "init.lua"))
-	s.cmd.Env, s.cmd.Stdout, s.cmd.Stderr = s.env(), log, log
-	if err := s.cmd.Start(); err != nil {
-		t.Fatal(err)
+	cmd.Env, cmd.Stdout, cmd.Stderr = s.env(), log, log
+	if err := cmd.Start(); err != nil {
+		return err
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
+	s.cmd = cmd
+	for deadline := time.Now().Add(s.wait); ; time.Sleep(100 * time.Millisecond) {
 		if _, err := os.Stat(s.socket()); err == nil && s.ctl("ls", "--json") == nil {
-			return
+			return nil
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the Rex server did not start; its log is %s", filepath.Join(s.dir, "server.log"))
+			return fmt.Errorf("the Rex server did not answer in %s; its log is %s", s.wait, filepath.Join(s.dir, "server.log"))
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// launch starts the server for t, its stop registered with t's cleanup
+// first: a server that does not answer in time is stopped all the same.
+func (s *liveServer) launch(t *testing.T) error {
+	t.Cleanup(func() { s.stop(t) })
+	return s.start()
 }
 
 // ctl runs `rex -S <socket> args...` in the server's environment.
@@ -93,7 +103,7 @@ func (s *liveServer) stop(t *testing.T) {
 // and whose link it removes.
 func startLiveServer(t *testing.T, bin string) *liveServer {
 	t.Helper()
-	s := &liveServer{bin: bin, dir: t.TempDir(), link: fmt.Sprintf("/tmp/magnum-live-rex-%d", os.Getpid())}
+	s := &liveServer{bin: bin, dir: t.TempDir(), link: fmt.Sprintf("/tmp/magnum-live-rex-%d", os.Getpid()), wait: 15 * time.Second}
 	for _, d := range []string{"run", "state", "home", "zdot", "tmp"} {
 		if err := os.MkdirAll(filepath.Join(s.dir, d), 0o700); err != nil {
 			t.Fatal(err)
@@ -110,9 +120,41 @@ func startLiveServer(t *testing.T, bin string) *liveServer {
 			t.Errorf("removing the socket's link: %v", err)
 		}
 	})
-	s.start(t)
-	t.Cleanup(func() { s.stop(t) })
+	if err := s.launch(t); err != nil {
+		t.Fatal(err)
+	}
 	return s
+}
+
+// The live test's server is stopped when the test ends even when it never
+// answered (a start that timed out): nothing of the test keeps running. A
+// rex whose server never listens stands in for one that starts too slowly.
+func TestALiveServerThatNeverAnswersIsStopped(t *testing.T) {
+	dir := t.TempDir()
+	pidFile, bin := filepath.Join(dir, "pid"), filepath.Join(dir, "rex")
+	script := "#!/bin/sh\ncase \"$*\" in\n*'server run'*) echo $$ > '" + pidFile + "'; exec sleep 60 ;;\n" +
+		"*'server stop'*) kill \"$(cat '" + pidFile + "')\"; exit 0 ;;\nesac\nexit 4\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := &liveServer{bin: bin, dir: t.TempDir(), link: t.TempDir(), wait: 300 * time.Millisecond}
+	t.Run("a start that times out", func(t *testing.T) {
+		if err := s.launch(t); err == nil {
+			t.Error("a server that never answers started")
+		}
+	})
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the server never ran: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatalf("the server (pid %d) still ran after its test ended", pid)
+	}
 }
 
 // TestLiveRexAdapter drives every method of the adapter against a Rex
@@ -136,9 +178,12 @@ func TestLiveRexAdapter(t *testing.T) {
 	l := &live{t: t, b: b, srv: srv}
 	l.openAndList()
 	l.labels()
+	l.scripts()
 	l.reads()
+	l.screens()
 	l.process()
 	l.keys()
+	l.keyBytes()
 	l.status()
 	l.refusals()
 	l.closed()
@@ -269,6 +314,46 @@ func (l *live) labels() {
 	t.Logf("Label(%q) reads back %q", "  padded  ", p.Label)
 }
 
+// scripts runs the adapter's two Lua scripts as Rex runs them: the batch
+// stops at its first error (the window after a failed call is never made),
+// and the list goes on past a block's call that Rex answered with an error
+// (one with an API status).
+func (l *live) scripts() {
+	t, ctx := l.t, l.ctx()
+	run := rexterm.ExecRun(l.srv.bin)
+	do := func(script string, in any) map[string]any {
+		t.Helper()
+		stdin, err := json.Marshal(in)
+		l.must("the script's arguments", err)
+		out, stderr, exit, err := run(ctx, stdin, []string{"-S", l.srv.socket(), "do", "-s", l.b.Endpoint().Name, "-e", script, "--args", "-", "--json"})
+		var res map[string]any
+		if err != nil || exit != 0 || json.Unmarshal(out, &res) != nil {
+			t.Fatalf("rex do = exit %d, %v, %q, %q", exit, err, out, stderr)
+		}
+		return res
+	}
+	shell := map[string]any{"block": map[string]any{"flavor": "com.superlogical.terminal.shell"}}
+	res := do(rexterm.BatchScript, map[string]any{"calls": []any{
+		map[string]any{"method": "block.close", "session": true, "payload": map[string]any{"block_id": "block:01a23f00-0000-7000-8000-000000000001"}},
+		map[string]any{"method": "session.new_window", "session": true, "payload": map[string]any{"window_label": "magnum-live-never", "focus": false, "layout": shell}},
+	}})
+	results, _ := res["results"].([]any)
+	if len(results) != 1 || !strings.Contains(fmt.Sprint(results[0]), "not found") {
+		t.Fatalf("the batch after a failed call = %v, want that call's error alone", res)
+	}
+	v, err := l.b.List(ctx)
+	l.must("List", err)
+	if slices.ContainsFunc(v.Groups, func(g terminal.Group) bool { return g.Label == "magnum-live-never" }) {
+		t.Fatalf("the batch made the window after its failed call: %+v", v.Groups)
+	}
+	res = do(rexterm.ListScript, map[string]any{"methods": []string{"com.superlogical.terminal.title", "com.superlogical.terminal.nope"}})
+	blocks, _ := res["blocks"].([]any)
+	if len(blocks) != len(v.Panes) || res["error"] != nil || !strings.Contains(fmt.Sprint(blocks[len(blocks)-1]), "status=") {
+		t.Fatalf("the list with a method Rex has not = %v, want every block with that method's error", res)
+	}
+	t.Logf("the batch stopped at %v; the list went on past %d errors with a status", results[0], len(blocks))
+}
+
 func (l *live) reads() {
 	t, ctx := l.t, l.ctx()
 	l.waitFor("the root's prompt", func() bool { return l.read(l.root.ID, terminal.ReadSpec{}).Text != "" })
@@ -314,6 +399,40 @@ func (l *live) reads() {
 	t.Logf("a 200-column line: wrapped in the recent read, whole in the unwrapped one")
 }
 
+// screens checks the visible read against Rex's own text capture: on a
+// screen of colors, tabs, wide characters and a wrapped line, its text is
+// the text capture's rows of the screen; on the alternate screen, the
+// alternate screen alone, never the history behind it.
+func (l *live) screens() {
+	t, ctx := l.t, l.ctx()
+	l.must("Run", l.b.Run(ctx, l.root.ID, `clear; printf '\033[31mred\033[0m  mid  \tTAB|\n'; printf '漢字 wide 🙂 end\n'; printf '%0200d\n' 7; printf 'trail   \n'; printf '\033[44m      \033[0m bg\n'; printf 'a\tb\tc\n'; echo styled-$((40+2))`))
+	l.shows(l.root.ID, "styled-42")
+	var vis, text string
+	l.waitFor("the visible read to be the text capture's rows", func() bool {
+		vis = l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible}).Text
+		text = l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: strings.Count(vis, "\n") + 1}).Text
+		return vis == text
+	})
+	for _, want := range []string{"red  mid        TAB|", "漢字 wide 🙂 end", "trail   ", "       bg", "a       b       c", strings.Repeat("0", 80)} {
+		if !strings.Contains(vis, want) {
+			t.Fatalf("the visible read lacks %q: %q", want, vis)
+		}
+	}
+	t.Logf("a styled screen: the visible read (%d rows) is the text capture's rows", strings.Count(vis, "\n")+1)
+	l.must("Run", l.b.Run(ctx, l.root.ID, `printf '\033[?1049h\033[HALT-LINE\n'; sleep 3; printf '\033[?1049l'`))
+	l.waitFor("the alternate screen", func() bool {
+		return l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible}).Text == "ALT-LINE"
+	})
+	if ansi := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible, ANSI: true}).Text; strings.Contains(ansi, "styled-42") ||
+		!strings.Contains(ansi, "ALT-LINE") {
+		t.Fatalf("the visible ANSI read of the alternate screen = %q", ansi)
+	}
+	l.waitFor("the shell's screen again", func() bool {
+		return strings.Contains(l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible}).Text, "styled-42")
+	})
+	t.Logf("the alternate screen: the visible read is %q alone", "ALT-LINE")
+}
+
 func (l *live) process() {
 	t, ctx := l.t, l.ctx()
 	p, err := l.b.Process(ctx, l.root.ID)
@@ -353,6 +472,42 @@ func (l *live) keys() {
 	l.shows(l.root.ID, "ans=[Y?é/]")
 	l.t.Logf("Keys(Y ? é / enter) typed %q", "ans=[Y?é/]")
 	l.must("Keys", l.b.Keys(ctx, l.root.ID, terminal.KeyEsc, terminal.KeyCtrlU))
+}
+
+// keyBytes presses every key of magnum's vocabulary into a program that
+// writes the bytes it reads (od, the terminal raw) and checks each: the named
+// keys as a terminal sends them, ctrl+<a-z> as its control byte, characters
+// as themselves.
+func (l *live) keyBytes() {
+	t, ctx := l.t, l.ctx()
+	l.must("Run", l.b.Run(ctx, l.root.ID, `stty raw -echo min 0 time 20; od -An -tx1 -v > keys.hex; stty sane; echo keys-$((40+2))-read`))
+	l.waitFor("od reading the keys", func() bool {
+		p, err := l.b.Process(ctx, l.root.ID)
+		return err == nil && len(p.Foreground) == 1 && p.Foreground[0].Name == "od"
+	})
+	named := []terminal.Key{terminal.KeyUp, terminal.KeyDown, "right", "left", "tab", "backspace", terminal.KeyEnter, terminal.KeyEsc}
+	want := "1b5b41" + "1b5b42" + "1b5b43" + "1b5b44" + "09" + "7f" + "0d" + "1b"
+	var ctrl, chars []terminal.Key
+	for c := 'a'; c <= 'z'; c++ {
+		ctrl = append(ctrl, terminal.Key("ctrl+"+string(c)))
+		want += fmt.Sprintf("%02x", c-'a'+1)
+	}
+	for _, c := range "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?" {
+		chars = append(chars, terminal.Key(string(c)))
+		want += fmt.Sprintf("%02x", c)
+	}
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, named...))
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, ctrl...))
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, chars...))
+	l.shows(l.root.ID, "keys-42-read")
+	raw, err := os.ReadFile(filepath.Join(l.dir1, "keys.hex"))
+	l.must("the bytes od read", err)
+	if got := strings.Join(strings.Fields(string(raw)), ""); got != want {
+		t.Fatalf("the keys sent\n%s\nwant\n%s", got, want)
+	}
+	t.Logf("%d keys sent the bytes a terminal sends: up %s, down %s, right %s, left %s, tab %s, backspace %s, enter %s, escape %s, ctrl+a %s ... ctrl+z %s",
+		len(named)+len(ctrl)+len(chars), want[0:6], want[6:12], want[12:18], want[18:24], want[24:26], want[26:28], want[28:30], want[30:32],
+		want[32:34], want[82:84])
 }
 
 func (l *live) status() {
@@ -397,6 +552,16 @@ func (l *live) refusals() {
 			t.Fatalf("%s of a bad input = %v, want ErrInvalidInput", m, err)
 		}
 	}
+	// Rex would type into the root by its label ("shell") or the end of its
+	// id: the adapter takes a full id alone.
+	byLabel, bySuffix := l.b.Run(ctx, "shell", "echo typed-by-$((40+2))"), l.b.Keys(ctx, l.root.ID[len(l.root.ID)-8:], "y")
+	if !errors.Is(byLabel, terminal.ErrGone) || !errors.Is(bySuffix, terminal.ErrGone) {
+		t.Fatalf("Run by a label = %v, Keys by an id's end = %v; want ErrGone", byLabel, bySuffix)
+	}
+	if strings.Contains(l.read(l.root.ID, terminal.ReadSpec{}).Text, "typed-by-") {
+		t.Fatal("a name that is no full id typed into the root")
+	}
+	t.Logf("Run by a label: %v", byLabel)
 }
 
 func (l *live) closed() {
@@ -444,7 +609,7 @@ func (l *live) restart() {
 		}
 	}
 	t.Logf("with the server stopped: %v", errs["Run"])
-	l.srv.start(t)
+	l.must("starting the server again", l.srv.start())
 	v, err := l.b.List(ctx)
 	l.must("List after the restart", err)
 	labels := map[string]string{}

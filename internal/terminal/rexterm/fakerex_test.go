@@ -32,8 +32,13 @@ const fakeSocket = "/tmp/magnum-test-rex/server.sock"
 // `send` and `send-key`, with the exit statuses, messages and JSON shapes the
 // real ones have (Lua's answers spell an empty array {} and drop nulls, the
 // CLI ends its output with a newline unless it ended with one). Sessions,
-// windows and blocks have Rex's ids and default labels; -s and -b take an id
-// or a label, case-insensitive, and refuse one that two share. With mac set,
+// windows and blocks have Rex's ids and default labels. -s and -b find their
+// target as Rex 1.0.1 does (probed): the full id, then the label in any case,
+// then for -b the end of an id (4 characters or more); -b "" is the focused
+// block, -s "" the only session; a target two share is refused. The batch
+// script stops at its first error, and its calls in a session other than
+// -s's need that session attached first (session.attach), as Rex's do. With
+// mac set,
 // a block's shell runs under login, as on macOS. A restart keeps every id
 // and label and starts fresh shells (resume off); while stopped every run
 // fails as rex does with no server at the socket.
@@ -111,10 +116,10 @@ func (f *fakeRex) startShell(b *frBlock) {
 func (f *fakeRex) run(ctx context.Context, stdin []byte, args []string) ([]byte, []byte, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.runs = append(f.runs, fakeRun{args: slices.Clone(args), stdin: string(stdin)})
-	if err := ctx.Err(); err != nil {
-		return nil, nil, -1, err
+	if err := ctx.Err(); err != nil { // exec starts no process for a context that ended
+		return nil, nil, -1, rexterm.NotStarted(err)
 	}
+	f.runs = append(f.runs, fakeRun{args: slices.Clone(args), stdin: string(stdin)})
 	if len(args) < 3 || args[0] != "-S" {
 		return fail(2, "Error: the fake rex takes -S <socket> and a command")
 	}
@@ -186,11 +191,17 @@ func parseFlags(args []string) (map[string]string, []string, error) {
 }
 
 // session resolves -s: an id, or a label (case-insensitive) no other session
-// has.
+// has; "" is the only session.
 func (f *fakeRex) session(target string) (*frSession, int, string) {
+	if target == "" && len(f.sessions) == 1 {
+		return f.sessions[0], 0, ""
+	}
 	var found []*frSession
 	for _, s := range f.sessions {
-		if s.id == target || strings.EqualFold(s.label, target) {
+		if s.id == target {
+			return s, 0, ""
+		}
+		if strings.EqualFold(s.label, target) {
 			found = append(found, s)
 		}
 	}
@@ -204,15 +215,27 @@ func (f *fakeRex) session(target string) (*frSession, int, string) {
 		found[1].label, found[1].id[len(found[1].id)-6:])
 }
 
-// blockIn resolves -b in session s: an id, or a label no other block has.
+// blockIn resolves -b in session s as Rex does (probed): the full id, then
+// a label no other block has (in any case), then the end of one block's id
+// (4 characters or more); "" is the focused block (the fake's: the first),
+// and a window's id is no block.
 func blockIn(s *frSession, target string) (*frBlock, int, string) {
-	var found []*frBlock
+	var blocks []*frBlock
 	for _, w := range s.windows {
-		for _, b := range w.blocks {
-			if b.id == target || strings.EqualFold(b.label, target) {
-				found = append(found, b)
-			}
+		if w.id == target {
+			return nil, 3, fmt.Sprintf("Error: block target %q not found: %q is a window ID, not a block", target, target)
 		}
+		blocks = append(blocks, w.blocks...)
+	}
+	if target == "" && len(blocks) > 0 {
+		return blocks[0], 0, ""
+	}
+	if i := slices.IndexFunc(blocks, func(b *frBlock) bool { return b.id == target }); i >= 0 {
+		return blocks[i], 0, ""
+	}
+	found := slices.DeleteFunc(slices.Clone(blocks), func(b *frBlock) bool { return !strings.EqualFold(b.label, target) })
+	if len(found) == 0 && len(target) >= 4 {
+		found = slices.DeleteFunc(slices.Clone(blocks), func(b *frBlock) bool { return !strings.HasSuffix(b.id, target) })
 	}
 	switch len(found) {
 	case 0:
@@ -223,11 +246,15 @@ func blockIn(s *frSession, target string) (*frBlock, int, string) {
 	return nil, 3, fmt.Sprintf("Error: block target %q is ambiguous", target)
 }
 
-// target resolves -s and -b of a block command.
+// target resolves -s and -b of a block command (send, send-key, capture),
+// which names a session it does not find in the block's error (probed).
 func (f *fakeRex) target(flags map[string]string) (*frBlock, int, string) {
 	s, code, msg := f.session(flags["-s"])
 	if code != 0 {
-		return nil, code, msg
+		if strings.Contains(msg, "is ambiguous") {
+			return nil, code, msg
+		}
+		return nil, code, fmt.Sprintf("Error: block target %q not found: session scope: session %q not found", flags["-b"], flags["-s"])
 	}
 	return blockIn(s, flags["-b"])
 }
@@ -249,21 +276,39 @@ func (f *fakeRex) do(flags map[string]string, stdin []byte) ([]byte, int, string
 	case rexterm.BatchScript:
 		var in struct {
 			Calls []struct {
-				Method  string          `json:"method"`
-				Session bool            `json:"session"`
-				Payload json.RawMessage `json:"payload"`
+				Method    string          `json:"method"`
+				Session   bool            `json:"session"`
+				SessionOf int             `json:"session_of"`
+				Payload   json.RawMessage `json:"payload"`
 			} `json:"calls"`
 		}
 		if err := json.Unmarshal(stdin, &in); err != nil {
 			return nil, 2, "Error: invalid JSON in argument"
 		}
 		results := []any{}
+		attached := map[*frSession]bool{s: s != nil} // -s attaches the script to its session
 		for _, c := range in.Calls {
-			r, err := f.call(s, c.Method, c.Session, c.Payload)
+			cs, session := s, c.Session
+			if c.SessionOf > 0 { // the session an earlier call of the script made
+				made := results[c.SessionOf-1].(map[string]any)["result"].(map[string]any)["session_id"]
+				cs, _, _ = f.session(made.(string))
+				session = true
+			}
+			var r any
+			var err string
+			switch {
+			case c.Method == "session.attach":
+				attached[cs] = true
+				r = map[string]any{"client_id": "client:01a23f72-9ef6-7547-98b3-dc1cd13892eb", "view": f.view(cs)}
+			case session && cs != nil && !attached[cs]:
+				err = fmt.Sprintf("stream is not attached to session %s (status=409 code=conflict)", cs.id)
+			default:
+				r, err = f.call(cs, c.Method, session, c.Payload)
+			}
 			if err != "" {
 				f.control++
 				results = append(results, map[string]any{"error": fmt.Sprintf("stream response \"control-%d\" failed: %s", f.control, err)})
-				continue
+				break
 			}
 			results = append(results, map[string]any{"result": r})
 		}
@@ -742,6 +787,8 @@ func (f *fakeRex) sendKey(flags map[string]string, keys []string) (int, string) 
 	for _, k := range keys {
 		name, ok := rexKeys[strings.ToLower(k)]
 		switch {
+		case k == "ctrl+i" || k == "ctrl+m": // Rex 1.0.1 types nothing for them (probed)
+			continue
 		case ok:
 		case len(k) == 6 && strings.HasPrefix(k, "ctrl+") && k[5] >= 'a' && k[5] <= 'z':
 			name = k

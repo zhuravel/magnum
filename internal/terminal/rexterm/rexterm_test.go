@@ -47,7 +47,7 @@ func opened(t *testing.T) (*fakeRex, *rexterm.Backend, terminal.Group, terminal.
 // in its session by the id the first call learned, a pane always by its id:
 // List and Get one script each, Run one send with the line on stdin, Keys
 // one command per run of named keys or characters, Read one capture (a
-// visible read the size and two).
+// visible read the size and the vt capture).
 func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 	f, b, g, root, p := opened(t)
 	ctx := t.Context()
@@ -79,7 +79,7 @@ func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 			return err
 		}, []string{"capture -s " + sid + " -b " + root.ID + " --format vt --unwrap"}},
 		{"Read visible", func() error { _, err := b.Read(ctx, root.ID, terminal.ReadSpec{Source: terminal.Visible}); return err },
-			[]string{do, "capture -s " + sid + " -b " + root.ID, "capture -s " + sid + " -b " + root.ID + " --format vt"}},
+			[]string{do, "capture -s " + sid + " -b " + root.ID + " --format vt"}},
 		{"Process", func() error { _, err := b.Process(ctx, root.ID); return err }, []string{do}},
 		{"ClosePane", func() error { return b.ClosePane(ctx, p.ID) }, []string{do}},
 		{"CloseGroup", func() error { return b.CloseGroup(ctx, g.ID) }, []string{do}},
@@ -176,6 +176,58 @@ func batchCalls(t *testing.T, stdin string) string {
 	return strings.Join(out, " | ")
 }
 
+// A pane or a group is named by Rex's full id alone. Rex's send, send-key and
+// capture also find a block by its label in any case, by the end of its id
+// or, for "", the focused one (probed), so any other name could type into,
+// read or close another pane: it is ErrGone before rex runs, for every
+// method that takes one, and a window's id is no pane, a block's no group.
+func TestAPaneIsNamedByItsFullIDAlone(t *testing.T) {
+	f, b, g, root, p := opened(t)
+	ctx := t.Context()
+	if err := b.Label(ctx, p.ID, "judge"); err != nil {
+		t.Fatal(err)
+	}
+	f.reset()
+	read := func(id string) error { _, err := b.Read(ctx, id, terminal.ReadSpec{}); return err }
+	get := func(id string) error { _, err := b.Get(ctx, id); return err }
+	errs := map[string]error{
+		`Run("judge")`:                 b.Run(ctx, "judge", "echo typed-by-label"),
+		`Keys("JUDGE")`:                b.Keys(ctx, "JUDGE", "y"),
+		`Read("1")`:                    read("1"),
+		"Read of an id's 4 last":       read(p.ID[len(p.ID)-4:]),
+		"Keys of an id's 8 last":       b.Keys(ctx, p.ID[len(p.ID)-8:], terminal.KeyEnter),
+		`Run("")`:                      b.Run(ctx, "", "echo typed-into-the-focused-block"),
+		"Run of a window's id":         b.Run(ctx, g.ID, "echo hello"),
+		"Read of an id in capitals":    read(strings.ToUpper(p.ID)),
+		"Read of its UUID in capitals": read("block:" + strings.ToUpper(strings.TrimPrefix(p.ID, "block:"))),
+		"Run of block: and 8 last":     b.Run(ctx, "block:"+p.ID[len(p.ID)-8:], "echo hello"),
+		`CloseGroup("window:x")`:       b.CloseGroup(ctx, "window:talkable-5"),
+		`Get("judge")`:                 get("judge"),
+		"Get of a window's id":         get(g.ID),
+		`Label("judge")`:               b.Label(ctx, "judge", "x"),
+		`ClosePane("judge")`:           b.ClosePane(ctx, "judge"),
+		"CloseGroup of a block's id":   b.CloseGroup(ctx, root.ID),
+		`CloseGroup("talkable-5")`:     b.CloseGroup(ctx, "talkable-5"),
+		"CloseGroup of an id's 4 last": b.CloseGroup(ctx, g.ID[len(g.ID)-4:]),
+	}
+	_, errs[`Split("judge")`] = b.Split(ctx, "judge", terminal.PaneSpec{})
+	_, errs[`Process("judge")`] = b.Process(ctx, "judge")
+	for name, err := range errs {
+		if !errors.Is(err, terminal.ErrGone) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("%s = %v, want ErrGone and certain", name, err)
+		}
+	}
+	if got := f.commands(); len(got) > 0 {
+		t.Errorf("names that are no full id ran rex: %q", got)
+	}
+	if typed := slices.Concat(f.typedInto(root.ID), f.typedInto(p.ID)); len(typed) > 0 {
+		t.Errorf("typed %q", typed)
+	}
+	if w := f.sessions[0].windows; len(w) != 1 || len(w[0].blocks) != 2 || w[0].blocks[1].label != "judge" {
+		t.Errorf("the session changed: %d windows", len(w))
+	}
+}
+
 // Run sends the line and a carriage return on rex's stdin, and Keys sends
 // its characters there: never in rex's arguments, which any process of the
 // machine can read.
@@ -228,6 +280,19 @@ func TestRefusedInputRunsNoRex(t *testing.T) {
 		if got := f.commands(); len(got) > 0 {
 			t.Fatalf("refused input ran rex (stopped %v): %q", stopped, got)
 		}
+	}
+}
+
+// ctrl+i and ctrl+m go as tab and enter, the keys whose bytes (09 and 0d) a
+// terminal sends for them: Rex 1.0.1's send-key types nothing for them and
+// exits 0 (probed: the program read no byte).
+func TestCtrlIAndCtrlMGoAsTabAndEnter(t *testing.T) {
+	f, b, _, root, _ := opened(t)
+	if err := b.Keys(t.Context(), root.ID, "ctrl+i", "ctrl+m", terminal.KeyCtrlC); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.typedInto(root.ID), []string{"key:tab", "key:enter", "key:ctrl+c"}; !slices.Equal(got, want) {
+		t.Fatalf("typed %q, want %q", got, want)
 	}
 }
 
@@ -321,9 +386,53 @@ func TestTheSessionIsFollowedByItsIDThenByItsLabel(t *testing.T) {
 		t.Fatalf("List after another process made the session anew = %+v, %v; want its group %s", v, err, g7.ID)
 	}
 	f.sessions[0].id = "session:01a23f0f-0000-7000-8000-000000000099" // and once more, under another id
-	if _, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-8"}); err != nil || len(f.sessions) != 1 ||
-		len(f.sessions[0].windows) != 2 {
+	_, root8, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-8"})
+	if err != nil || len(f.sessions) != 1 || len(f.sessions[0].windows) != 2 {
 		t.Fatalf("Open with a learned id that names no session = %v, sessions %+v; want the group in the one session", err, f.sessions)
+	}
+	// A block command in a session that is gone (Rex names the session in
+	// the block's error, probed) forgets the learned id as well: the next one
+	// finds the session made anew by its label.
+	f.sessions = nil
+	_, root9, err := f.backend("magnum-reviews").Open(ctx, terminal.GroupSpec{Label: "talkable-9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Run(ctx, root8.ID, "echo hello"); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Run in a pane of the closed session = %v, want ErrGone", err)
+	}
+	if err := b.Run(ctx, root9.ID, "echo hello"); err != nil {
+		t.Fatalf("Run in the session made anew = %v", err)
+	}
+}
+
+// Open that Rex did is Open even when the context ends as rex answers: the
+// group exists, so Open returns it rather than an error that leaves it
+// behind, in a session that exists and in one Open makes.
+func TestAnOpenRexDidIsReturnedAsTheContextEnds(t *testing.T) {
+	for _, made := range []bool{false, true} {
+		f := newFakeRex(false)
+		if made {
+			if _, _, err := f.backend("magnum-reviews").Open(t.Context(), terminal.GroupSpec{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		b := rexterm.NewWithRunner(func(c context.Context, stdin []byte, args []string) ([]byte, []byte, int, error) {
+			out, stderr, code, err := f.run(c, stdin, args)
+			if err == nil && code == 0 && (strings.Contains(string(stdin), "session.create") || strings.Contains(string(stdin), "session.new_window")) {
+				cancel() // the context ends as rex answers
+			}
+			return out, stderr, code, err
+		}, terminal.Endpoint{Name: "magnum-reviews", Socket: fakeSocket})
+		g, root, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5"})
+		cancel()
+		if err != nil || g.ID == "" || root.Group != g.ID || root.Label != "shell" {
+			t.Fatalf("Open (the session made before: %v) as the context ended = %+v, %+v, %v; want the group Rex made", made, g, root, err)
+		}
+		if _, i := find(f.sessions[0], root.ID); i < 0 {
+			t.Fatalf("Open's pane %s is not in the session", root.ID)
+		}
 	}
 }
 
@@ -444,8 +553,11 @@ func TestAPaneThatClosesDuringListIsLeftOut(t *testing.T) {
 }
 
 // New takes only one session of a local server: an absolute socket (or
-// unix:// and one), a session name, a rex binary that exists, and no other
-// backend's endpoint.
+// unix:// and one), a session name Rex reads as a label alone, a rex binary
+// that exists, and no other backend's endpoint. Rex finds a session by the
+// end of its id too and reads a leading - as a flag, so a name of digits,
+// of 4 hex characters or more, or with a leading - is refused before any
+// call.
 func TestNewRefusesAnEndpointItCannotUse(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "rex")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700); err != nil {
@@ -464,10 +576,20 @@ func TestNewRefusesAnEndpointItCannotUse(t *testing.T) {
 		{"no session", bin, terminal.Endpoint{Socket: "/tmp/rex.sock"}, false},
 		{"herdr's endpoint", bin, terminal.Endpoint{Backend: "herdr", Name: "magnum-reviews", Socket: "/tmp/rex.sock"}, false},
 		{"no binary", filepath.Join(t.TempDir(), "rex"), terminal.Endpoint{Name: "magnum-reviews", Socket: "/tmp/rex.sock"}, false},
+		{"a name of 3 hex characters", bin, terminal.Endpoint{Name: "add", Socket: "/tmp/rex.sock"}, true},
+		{"a word with hex characters", bin, terminal.Endpoint{Name: "factory", Socket: "/tmp/rex.sock"}, true},
+		{"a name of digits", bin, terminal.Endpoint{Name: "42", Socket: "/tmp/rex.sock"}, false},
+		{"a name of 4 hex characters", bin, terminal.Endpoint{Name: "cafe", Socket: "/tmp/rex.sock"}, false},
+		{"a name of hex characters in capitals", bin, terminal.Endpoint{Name: "BEEF1", Socket: "/tmp/rex.sock"}, false},
+		{"a name of 8 hex characters", bin, terminal.Endpoint{Name: "2ee3b805", Socket: "/tmp/rex.sock"}, false},
+		{"a name with a leading -", bin, terminal.Endpoint{Name: "-reviews", Socket: "/tmp/rex.sock"}, false},
 	} {
 		b, err := rexterm.New(row.bin, row.ep)
 		if (err == nil) != row.ok {
 			t.Errorf("New of %s = %v", row.name, err)
+		}
+		if err != nil && row.bin == bin && !errors.Is(err, terminal.ErrInvalidInput) {
+			t.Errorf("New of %s = %v, want ErrInvalidInput", row.name, err)
 		}
 		if err == nil && (b.Endpoint().Backend != rexterm.BackendRex || b.Endpoint().Socket != row.ep.Socket) {
 			t.Errorf("New of %s: endpoint %+v", row.name, b.Endpoint())

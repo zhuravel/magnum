@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -62,20 +63,51 @@ func New(bin string, ep terminal.Endpoint) (*Backend, error) {
 	return &Backend{run: execRunner(path), ep: ep}, nil
 }
 
-// checkEndpoint refuses an endpoint that is not one session of a local Rex
-// server: another backend's, no session, or a socket that is not an
-// absolute path (rex -S also takes a host's label, which may be remote).
+// checkEndpoint refuses, as ErrInvalidInput, an endpoint that is not one
+// session of a local Rex server by its label: another backend's, no
+// session, a name Rex would read as more than a label, or a socket that is
+// not an absolute path (rex -S also takes a host's label, which may be
+// remote).
 func checkEndpoint(ep terminal.Endpoint) error {
 	if ep.Backend != "" && ep.Backend != BackendRex {
-		return fmt.Errorf("rexterm: the endpoint is of backend %q, not %s", ep.Backend, BackendRex)
+		return fmt.Errorf("%w: rexterm: the endpoint is of backend %q, not %s", terminal.ErrInvalidInput, ep.Backend, BackendRex)
 	}
 	if strings.TrimSpace(ep.Name) == "" {
-		return errors.New("rexterm: the endpoint names no session")
+		return fmt.Errorf("%w: rexterm: the endpoint names no session", terminal.ErrInvalidInput)
+	}
+	if !labelOnly(ep.Name) {
+		return fmt.Errorf("%w: rexterm: Rex would read the session name %q as more than a label (digits alone, 4 hex characters or more, or a leading -)",
+			terminal.ErrInvalidInput, ep.Name)
 	}
 	if !filepath.IsAbs(strings.TrimPrefix(ep.Socket, "unix://")) {
-		return fmt.Errorf("rexterm: the socket %q is not an absolute path", ep.Socket)
+		return fmt.Errorf("%w: rexterm: the socket %q is not an absolute path", terminal.ErrInvalidInput, ep.Socket)
 	}
 	return nil
+}
+
+// labelOnly reports whether -s reads name as a label alone: Rex finds a
+// session by its position too, and by the end of its id (4 characters or
+// more, probed for blocks), and a leading - is a flag.
+func labelOnly(name string) bool {
+	return !strings.HasPrefix(name, "-") && !digitsRe.MatchString(name) && !hexRe.MatchString(name)
+}
+
+var (
+	digitsRe = regexp.MustCompile(`^[0-9]+$`)
+	hexRe    = regexp.MustCompile(`^[0-9a-fA-F]{4,}$`)
+	// idRe is a full Rex id as Rex prints it: its kind and a UUID.
+	idRe = regexp.MustCompile(`^(block|window):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+)
+
+// fullID is nil when id is a full Rex id of kind (block, window), else
+// ErrGone: Rex's send, send-key and capture also find a block by its label,
+// by the end of its id or, for "", the focused one (probed), so any other
+// name could reach another pane. It is checked before rex runs.
+func fullID(kind, id string) error {
+	if m := idRe.FindStringSubmatch(id); m != nil && m[1] == kind {
+		return nil
+	}
+	return classed(fmt.Errorf("rexterm: %.80q is no full Rex %s id (%s: and a UUID)", id, kind, kind), []error{terminal.ErrGone})
 }
 
 // Endpoint is the Rex session.
@@ -104,6 +136,9 @@ func (b *Backend) List(ctx context.Context) (terminal.View, error) {
 // Get is session.list_blocks, for the block's window and label, and the
 // block's program status, process and title, in one script.
 func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error) {
+	if err := fullID("block", id); err != nil {
+		return terminal.Pane{}, err
+	}
 	res, err := b.batch(ctx, listBlocks(), blockCall(methodStatus, id), blockCall(methodProcess, id),
 		blockCall(methodTitle, id))
 	if err != nil {
@@ -145,12 +180,15 @@ func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Grou
 	return b.opened(res, w, g)
 }
 
-// create is Open in a session that does not exist yet: session.create of the
-// endpoint's label with the window, the session's id learned from it. The
-// new session's window takes no focus.
+// create is Open in a session that does not exist yet, in one script:
+// session.create of the endpoint's label with the window, session.attach of
+// the new session (a script without -s may call nothing of a session it is
+// not attached to, probed: status 409), and its blocks. The session's id is
+// learned from it; its window takes no focus.
 func (b *Backend) create(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
 	w := initialWindow{Label: g.Label, Layout: shellLayout(g.Cwd, g.Env)}
-	res, err := b.batchIn(ctx, "", call{Method: "session.create", Payload: newSession{Label: b.ep.Name, Windows: []initialWindow{w}}})
+	res, err := b.batchIn(ctx, "", call{Method: "session.create", Payload: newSession{Label: b.ep.Name, Windows: []initialWindow{w}}},
+		call{Method: "session.attach", SessionOf: 1}, call{Method: "session.list_blocks", SessionOf: 1})
 	if err == nil {
 		err = res.firstError()
 	}
@@ -165,10 +203,6 @@ func (b *Backend) create(ctx context.Context, g terminal.GroupSpec) (terminal.Gr
 		return terminal.Group{}, terminal.Pane{}, fmt.Errorf("rexterm: session.create made %d windows, want 1", len(made.Windows))
 	}
 	b.learn(made.SessionID)
-	res, err = b.batch(ctx, listBlocks())
-	if err != nil {
-		return terminal.Group{}, terminal.Pane{}, err
-	}
 	return b.opened(res, made.Windows[0], g)
 }
 
@@ -194,6 +228,9 @@ func (b *Backend) opened(res batchResult, w windowMade, g terminal.GroupSpec) (t
 // place is refused (CheckPlace) before rex runs.
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error) {
 	if err := terminal.CheckPlace(s.Place); err != nil {
+		return terminal.Pane{}, err
+	}
+	if err := fullID("block", anchor); err != nil {
 		return terminal.Pane{}, err
 	}
 	res, err := b.batch(ctx, call{Method: "session.new_split", Session: true, Payload: newSplit{
@@ -224,6 +261,9 @@ func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec)
 // Label is session.set_block_label. Rex keeps no empty label: "" gives the
 // block its default ("Block" and its id's last 8 digits), which reads as "".
 func (b *Backend) Label(ctx context.Context, id, label string) error {
+	if err := fullID("block", id); err != nil {
+		return err
+	}
 	_, err := b.batch(ctx, call{Method: "session.set_block_label", Session: true,
 		Payload: map[string]string{"block_id": id, "label": label}})
 	return err
@@ -232,6 +272,9 @@ func (b *Backend) Label(ctx context.Context, id, label string) error {
 // ClosePane is block.close: the program in it ends; a window whose last
 // block closes closes with it.
 func (b *Backend) ClosePane(ctx context.Context, id string) error {
+	if err := fullID("block", id); err != nil {
+		return err
+	}
 	_, err := b.batch(ctx, call{Method: "block.close", Session: true, Payload: map[string]string{"block_id": id}})
 	return err
 }
@@ -239,6 +282,9 @@ func (b *Backend) ClosePane(ctx context.Context, id string) error {
 // CloseGroup is session.close_window. The session stays when its last
 // window closes.
 func (b *Backend) CloseGroup(ctx context.Context, group string) error {
+	if err := fullID("window", group); err != nil {
+		return err
+	}
 	_, err := b.batch(ctx, call{Method: "session.close_window", Session: true,
 		Payload: map[string]string{"window_id": group}})
 	return err
@@ -246,9 +292,12 @@ func (b *Backend) CloseGroup(ctx context.Context, group string) error {
 
 // Run is one `rex send` of line and a carriage return (Enter), the text on
 // rex's stdin, never in its arguments, once CheckLine takes the line (one
-// printable line).
+// printable line) and id is a full block id.
 func (b *Backend) Run(ctx context.Context, id, line string) error {
 	if err := terminal.CheckLine(line); err != nil {
+		return err
+	}
+	if err := fullID("block", id); err != nil {
 		return err
 	}
 	return redact(b.input(ctx, id, []byte(line+"\r")), line)
@@ -261,6 +310,9 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 // failure is also ErrUncertain.
 func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error {
 	if err := terminal.CheckKeys(keys...); err != nil {
+		return err
+	}
+	if err := fullID("block", id); err != nil {
 		return err
 	}
 	for i, r := range keyRuns(keys) {
@@ -281,11 +333,15 @@ func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) err
 }
 
 // Read is `rex capture` of the block, which always returns the whole
-// scrollback: Recent is its last Lines rows as the screen wraps them,
-// RecentUnwrapped (and "") its last Lines lines with soft wraps joined (0:
-// all of them), Visible the rows of the screen alone. ANSI reads Rex's vt
-// format. The revision is a hash of the text: Rex keeps none per read.
+// scrollback (Rex has no capture of the last lines or of the screen alone):
+// Recent is its last Lines rows as the screen wraps them, RecentUnwrapped
+// (and "") its last Lines lines with soft wraps joined (0: all of them),
+// Visible the rows of the screen alone. ANSI reads Rex's vt format. The
+// revision is a hash of the text: Rex keeps none per read.
 func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (terminal.Screen, error) {
+	if err := fullID("block", id); err != nil {
+		return terminal.Screen{}, err
+	}
 	var (
 		text string
 		err  error
@@ -308,6 +364,9 @@ func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (ter
 // the block started (on macOS, the one under login), the foreground Rex's
 // foreground process, with its first argument alone (Rex returns no other).
 func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error) {
+	if err := fullID("block", id); err != nil {
+		return terminal.Process{}, err
+	}
 	res, err := b.batch(ctx, blockCall(methodProcess, id))
 	if err != nil {
 		return terminal.Process{}, err
