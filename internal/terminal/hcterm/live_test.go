@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +24,11 @@ import (
 type liveCore struct {
 	t                         *testing.T
 	bin, session, state, work string
-	xdg                       string // the core's XDG_STATE_HOME, in work
-	usual                     string // where the core keeps a session's state by default, which it must not use
+	xdg                       string     // the core's XDG_STATE_HOME, in work
+	usual                     string     // where the core keeps a session's state by default, which it must not use
+	parent                    string     // the folder of every session's default state (~/.local/state/herdr-core)
+	before                    stateFacts // parent's entries before the test
+	zdot                      string     // an empty ZDOTDIR for the panes' shells, in work
 	socket                    string
 }
 
@@ -38,6 +43,48 @@ func (c *liveCore) dir() string {
 	return d
 }
 
+// shellEnv is the environment of every pane the test opens, beside extra:
+// the core's shell is the operator's login zsh, so an empty ZDOTDIR in the
+// work folder keeps his startup files out (no aliases, no hooks), and its
+// history lands in that folder (macOS's /etc/zshrc puts it under ZDOTDIR),
+// never in his.
+func (c *liveCore) shellEnv(extra map[string]string) map[string]string {
+	env := map[string]string{"ZDOTDIR": c.zdot, "HISTFILE": "/dev/null"}
+	maps.Copy(env, extra)
+	return env
+}
+
+// stateFacts are the entries of a folder by name, with their modification
+// times, and the folder's own (which moves when an entry is added, removed
+// or renamed); absent when there is no folder.
+type stateFacts struct {
+	absent  bool
+	mtime   time.Time
+	entries map[string]time.Time
+}
+
+func readStateFacts(t *testing.T, dir string) stateFacts {
+	t.Helper()
+	fi, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return stateFacts{absent: true}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := stateFacts{mtime: fi.ModTime(), entries: map[string]time.Time{}}
+	for _, de := range des {
+		if info, err := de.Info(); err == nil {
+			f.entries[de.Name()] = info.ModTime()
+		}
+	}
+	return f
+}
+
 // MAGNUM_LIVE_HERDR_CORE=1 runs the adapter against a real herdr-core, the
 // binary MAGNUM_LIVE_HERDR_CORE_BIN names, in a core session of its own
 // (magnum-live-<random>) with plain shell programs (printf, seq, cat, sleep).
@@ -46,7 +93,10 @@ func (c *liveCore) dir() string {
 // sets XDG_STATE_HOME to a folder of its own under /tmp, and the cleanup
 // stops the session and removes that folder, also when the test fails. It
 // never names another session (default, or the app check's): every hc
-// command it runs has HC_SESSION and XDG_STATE_HOME set and no HC_SOCKET.
+// command it runs has HC_SESSION and XDG_STATE_HOME set and no HC_SOCKET,
+// and the entries of ~/.local/state/herdr-core are the same at its end. Its
+// panes' shells start with an empty ZDOTDIR of its own, so nothing it types
+// reaches the operator's shell history or runs his startup files.
 func TestLiveHerdrCore(t *testing.T) {
 	if os.Getenv("MAGNUM_LIVE_HERDR_CORE") != "1" {
 		t.Skip("set MAGNUM_LIVE_HERDR_CORE=1 and MAGNUM_LIVE_HERDR_CORE_BIN to run against a real herdr-core")
@@ -64,7 +114,7 @@ func TestLiveHerdrCore(t *testing.T) {
 	mark := "m-" + randHex(4)
 
 	start := time.Now()
-	g1, root, err := reviews.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir(), Env: map[string]string{"MAGNUM_LIVE_MARK": mark}})
+	g1, root, err := reviews.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir(), Env: c.shellEnv(map[string]string{"MAGNUM_LIVE_MARK": mark})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,18 +125,18 @@ func TestLiveHerdrCore(t *testing.T) {
 	t.Logf("the root's shell: an idle shell %s after Open (%+v), its prompt drawn %s after Open",
 		idleAt.Round(time.Millisecond), idle, time.Since(start).Round(time.Millisecond))
 
-	p, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: c.dir()})
+	p, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: c.dir(), Env: c.shellEnv(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := reviews.Label(ctx, p.ID, "judge"); err != nil {
 		t.Fatal(err)
 	}
-	g2, r2, err := reviews.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir()})
+	g2, r2, err := reviews.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir(), Env: c.shellEnv(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, fr, err := factory.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir()})
+	_, fr, err := factory.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir(), Env: c.shellEnv(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,21 +160,27 @@ func TestLiveHerdrCore(t *testing.T) {
 		t.Fatalf("reviews' Get of factory's pane = %v, want ErrGone", err)
 	}
 
-	// Run, with the group's env; a read of what it printed, and a revision that moves.
+	// Run, with the group's env (the shell's history in the test's own ZDOTDIR); a read of what it
+	// printed, and a revision that moves.
 	before := read(t, reviews, root.ID, terminal.ReadSpec{Lines: 5})
 	start = time.Now()
-	if err := reviews.Run(ctx, root.ID, `command printf 'hello from %s\n' "$MAGNUM_LIVE_MARK"`); err != nil {
+	if err := reviews.Run(ctx, root.ID, `printf 'hello from %s, history in %s\n' "$MAGNUM_LIVE_MARK" "$HISTFILE"`); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("Run into a shell took %s", time.Since(start).Round(time.Millisecond))
-	after := waitText(t, reviews, root.ID, terminal.ReadSpec{Lines: 5}, "hello from "+mark)
+	after := waitText(t, reviews, root.ID, terminal.ReadSpec{Lines: 5}, "hello from "+mark+", history in ")
+	if hist := strings.Contains(after.Text, ", history in "+c.zdot+"/") || strings.Contains(after.Text, ", history in /dev/null"); !hist {
+		t.Fatalf("the shell's history file is not the test's: %q", after.Text)
+	}
+	_, hist, _ := strings.Cut(after.Text, ", history in ")
+	t.Logf("the shell's history file: %s (ZDOTDIR %s)", firstLine(hist), c.zdot)
 	if after.Revision == before.Revision {
 		t.Fatalf("the text changed and the revision stayed %d", after.Revision)
 	}
 
 	// The visible screen leaves out what scrolled off; a recent read is the last lines asked for.
 	waitPrompt(t, reviews, p.ID)
-	if err := reviews.Run(ctx, p.ID, "command seq -f row-%04g 1 130"); err != nil {
+	if err := reviews.Run(ctx, p.ID, "seq -f row-%04g 1 130"); err != nil {
 		t.Fatal(err)
 	}
 	waitText(t, reviews, p.ID, terminal.ReadSpec{Source: terminal.Visible}, "row-0130")
@@ -140,7 +196,7 @@ func TestLiveHerdrCore(t *testing.T) {
 
 	// Keys, in magnum's spelling, to cat; a busy pane is no idle shell, and ctrl+c makes it one again.
 	waitPrompt(t, reviews, r2.ID)
-	if err := reviews.Run(ctx, r2.ID, "command cat"); err != nil {
+	if err := reviews.Run(ctx, r2.ID, "cat"); err != nil {
 		t.Fatal(err)
 	}
 	waitBusy(t, reviews, r2.ID, "cat")
@@ -160,12 +216,12 @@ func TestLiveHerdrCore(t *testing.T) {
 
 	// A program's OSC 7501 status: blocked with no kind, then with one; send refuses a blocked program.
 	for _, st := range []struct{ report, kind string }{{"state=blocked:app=fake", ""}, {"state=blocked:kind=permission:app=fake", "permission"}} {
-		blk, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Cwd: c.dir()})
+		blk, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Cwd: c.dir(), Env: c.shellEnv(nil)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		waitPrompt(t, reviews, blk.ID)
-		if err := reviews.Run(ctx, blk.ID, `command printf '\033]7501;`+st.report+`\033\\'; command sleep 300`); err != nil {
+		if err := reviews.Run(ctx, blk.ID, `printf '\033]7501;`+st.report+`\033\\'; sleep 300`); err != nil {
 			t.Fatal(err)
 		}
 		got := waitPane(t, reviews, blk.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusBlocked })
@@ -188,7 +244,7 @@ func TestLiveHerdrCore(t *testing.T) {
 	}
 
 	// The core's own restart keeps the ids, the labels and the programs.
-	if err := reviews.Run(ctx, p.ID, "command sleep 400"); err != nil {
+	if err := reviews.Run(ctx, p.ID, "sleep 400"); err != nil {
 		t.Fatal(err)
 	}
 	busy := waitBusy(t, reviews, p.ID, "sleep")
@@ -255,21 +311,27 @@ func startLiveCore(t *testing.T) *liveCore {
 		t.Fatal(err)
 	}
 	session := "magnum-live-" + randHex(3)
-	c := &liveCore{t: t, bin: bin, session: session, usual: filepath.Join(home, ".local", "state", "herdr-core", session)}
+	parent := filepath.Join(home, ".local", "state", "herdr-core")
+	c := &liveCore{t: t, bin: bin, session: session, parent: parent, usual: filepath.Join(parent, session)}
 	if _, err := os.Stat(c.usual); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("%s exists already (%v): not this test's", c.usual, err)
 	}
+	c.before = readStateFacts(t, parent)
 	// The work folder is under /tmp with a short name, not t.TempDir(): the
 	// socket's path (work/s/herdr-core/<session>/<session>.sock, with /tmp
 	// read as /private/tmp) must stay under 104 bytes, and hc refuses a
 	// longer one (kind usage); macOS's t.TempDir() alone is longer.
-	if c.work, err = os.MkdirTemp("/tmp", "hc-"+strings.TrimPrefix(session, "magnum-live-")+"-"); err != nil { //nolint:usetesting // see above: the socket's path
-
+	//nolint:usetesting // the socket's path, as above
+	if c.work, err = os.MkdirTemp("/tmp", "hc-"+strings.TrimPrefix(session, "magnum-live-")+"-"); err != nil {
 		t.Fatal(err)
 	}
 	c.xdg = filepath.Join(c.work, "s")
 	c.state = filepath.Join(c.xdg, "herdr-core", session)
+	c.zdot = filepath.Join(c.work, "z")
 	t.Cleanup(func() { os.RemoveAll(c.work) }) // after the core stopped: cleanups run last first
+	if err := os.Mkdir(c.zdot, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(c.remove)
 	t.Logf("hc: %s", strings.TrimSpace(string(c.hc("--version"))))
 	t.Logf("server start: %s", c.hc("server", "start", "--json"))
@@ -319,14 +381,17 @@ func (c *liveCore) env() []string {
 // its state folder, the one this test made in its work folder. A state
 // folder of the session in the default place means the core did not honor
 // XDG_STATE_HOME: the test fails and removes that folder alone, by its full
-// name.
+// name. Every other session's state is left as it was: the test fails when
+// the entries of ~/.local/state/herdr-core differ from its start's.
 func (c *liveCore) remove() {
 	t := c.t
 	if !strings.HasPrefix(c.session, "magnum-live-") || filepath.Base(c.state) != c.session || filepath.Base(c.usual) != c.session {
 		t.Errorf("refusing to remove %s: not a live test's session", c.state)
 		return
 	}
-	cmd := exec.Command(c.bin, "server", "stop", "--json")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.bin, "server", "stop", "--json")
 	cmd.Env = c.env()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("hc server stop of %s: %v (%s)", c.session, err, out)
@@ -340,6 +405,7 @@ func (c *liveCore) remove() {
 			t.Errorf("remove %s: %v", c.usual, err)
 		}
 	}
+	c.untouched()
 	time.Sleep(500 * time.Millisecond)
 	if out, err := exec.Command("ps", "-axo", "pid=,args=").Output(); err == nil {
 		for line := range strings.SplitSeq(string(out), "\n") {
@@ -349,6 +415,33 @@ func (c *liveCore) remove() {
 		}
 	}
 	t.Logf("stopped %s and removed %s", c.session, c.state)
+}
+
+// untouched fails the test when ~/.local/state/herdr-core differs from its
+// start's: an entry added or gone by name, or the folder's own modification
+// time moved (an entry was added, removed or renamed meanwhile, also one put
+// back). An entry's own time is logged, not failed: a session that runs (the
+// operator's default) rewrites its own files at any time.
+func (c *liveCore) untouched() {
+	t := c.t
+	after := readStateFacts(t, c.parent)
+	names := func(f stateFacts) []string { return slices.Sorted(maps.Keys(f.entries)) }
+	switch {
+	case after.absent != c.before.absent:
+		t.Errorf("%s: absent %v at the start, %v at the end", c.parent, c.before.absent, after.absent)
+	case !slices.Equal(names(c.before), names(after)):
+		t.Errorf("%s holds %v at the end, %v at the start", c.parent, names(after), names(c.before))
+	case !after.mtime.Equal(c.before.mtime):
+		t.Errorf("%s changed during the test (%s, then %s): an entry was added, removed or renamed", c.parent,
+			c.before.mtime.Format(time.RFC3339Nano), after.mtime.Format(time.RFC3339Nano))
+	}
+	for name, mt := range after.entries {
+		if before, ok := c.before.entries[name]; ok && !before.Equal(mt) {
+			t.Logf("%s/%s moved from %s to %s: its own session writes there", c.parent, name,
+				before.Format(time.RFC3339), mt.Format(time.RFC3339))
+		}
+	}
+	t.Logf("%s: the same %d entries as at the start", c.parent, len(after.entries))
 }
 
 // randHex is 2n random hex digits.
