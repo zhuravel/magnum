@@ -57,7 +57,9 @@ func TestABlockedMergeMagnumCannotReadIsNeverYours(t *testing.T) {
 		"the rules too old": {func(f *waits.MergeFacts) { f.RulesReadAt = old },
 			[]string{"magnum read the branch rules at 06:05, over 2 hours ago", "magnum read that you can merge past it at 08:35",
 				"magnum last read it at 08:35"}},
-		"the merge-past read failed": {func(f *waits.MergeFacts) { f.MergePast.Can, f.MergePast.Err = false, "HTTP 502" },
+		"the merge-past read failed": {func(f *waits.MergeFacts) {
+			*f.MergePast = waits.MergePastFacts{Head: prHead, TriedAt: mergeReadAt, Err: "HTTP 502"}
+		},
 			[]string{"magnum read the branch rules at 08:35", "magnum's read of whether you can merge past it failed at 08:35",
 				"magnum last read it at 08:35"}},
 		"no gh identity": {func(f *waits.MergeFacts) { f.MergePast, f.NoOperator = nil, true },

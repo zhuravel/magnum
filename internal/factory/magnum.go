@@ -717,11 +717,12 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	if err != nil {
 		return err
 	}
-	ci := store.WithHeadChecks(pr.CI, pr.HeadSHA, outside)
-	v.CI = prview.CI(store.SeenCI(ci, pr.HeadSHA, ignore), pr.HeadSHA, req, prview.Merge{Draft: pr.IsDraft, Decision: v.decision()})
 	if err := fillMerge(ctx, st, m.cfg, v, repo, pr, pass.now); err != nil {
 		return err
 	}
+	judged := v.judgeMerge(pass.now) // the card's block line says the judge's words where magnum's own facts explain nothing
+	ci := store.WithHeadChecks(pr.CI, pr.HeadSHA, outside)
+	v.CI = prview.CI(store.SeenCI(ci, pr.HeadSHA, ignore), pr.HeadSHA, req, prview.Merge{Draft: pr.IsDraft, Decision: v.decision(), Judged: &judged})
 	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
 	if err != nil {
 		return err

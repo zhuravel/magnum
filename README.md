@@ -7598,8 +7598,11 @@ Why GitHub blocks the merge: the poll reads GitHub's merge state of the PR (`mer
 checks, and the card's CI line says it only when GitHub blocks the merge: `it conflicts with its base`, `its branch
 is behind its base`, else what magnum knows of the block: a draft, the required checks that failed, did not run or
 have not finished (`Completion did not run`), `a required approval is missing` or `changes are requested` (GitHub's
-review decision). A block none of those explains is `a rule magnum does not read` (conversations to resolve, a
-deployment, signed commits: the PR's merge box on GitHub says which). GitHub's word on an older commit than the
+review decision). On your own PR, whose merge magnum judges (Before the merge), a block none of those explains
+is said in the merge judge's words, as the row says it: `GitHub marks it blocked by a repository rule, and you can
+merge past it` once magnum read at the head that you can, `GitHub blocks the merge; magnum cannot read which rule`
+before. On a colleague's PR it is `a rule magnum does not read` (conversations to resolve, a deployment, signed
+commits: the PR's merge box on GitHub says which). GitHub's word on an older commit than the
 head, and a merge state GitHub has not computed yet, say nothing, and a merge GitHub calls clean never turns a
 required check that did not run green. Each failed job's page is the one GitHub links: a GitHub Actions job's, the
 check run page of another app, a commit status's target (only an http or https address is drawn). `magnum prs

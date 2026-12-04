@@ -7,6 +7,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // A required check is matched by name across workflows with the latest run
@@ -95,8 +96,12 @@ func TestCILinksEachFailedCheckToItsPage(t *testing.T) {
 // Why GitHub blocks the merge (its mergeStateStatus, read with the head's
 // checks) says what magnum knows of it: the required checks that failed,
 // did not run or have not finished, a draft, the reviews GitHub's gate
-// still wants; a block none of those explains is a rule magnum does not
-// read; a conflict or a branch behind its base is said as GitHub says it.
+// still wants; a block none of those explains is in the merge judge's
+// words where magnum judges the PR's merge (your own: a merge past the
+// block, a block magnum cannot read, a new approval), never "a rule magnum
+// does not read" beside a row that says you can merge past it, and a rule
+// magnum does not read where it does not judge it (a colleague's PR); a
+// conflict or a branch behind its base is said as GitHub says it.
 // GitHub's word on an older commit, a merge it does not block and one it
 // has not computed say nothing, and GitHub's CLEAN never makes a required
 // check that did not run green.
@@ -135,6 +140,16 @@ func TestCISaysWhyGitHubBlocksTheMerge(t *testing.T) {
 		{"GitHub's own draft word", "DRAFT", passed, "h1", Merge{}, "GitHub blocks the merge: a draft"},
 		{"nothing magnum knows explains it", "BLOCKED", passed, "h1", Merge{Decision: "APPROVED"},
 			"GitHub blocks the merge: a rule magnum does not read"},
+		{"the judge: you can merge past it", "BLOCKED", passed, "h1",
+			Merge{Decision: "APPROVED", Judged: &waits.MergeVerdict{Class: waits.MergePast, Why: waits.MergePastWhy}}, waits.MergePastWhy},
+		{"the judge: a block magnum cannot read", "BLOCKED", passed, "h1",
+			Merge{Decision: "APPROVED", Judged: &waits.MergeVerdict{Class: waits.BlockedUnknown, Why: waits.BlockedWhy}}, waits.BlockedWhy},
+		{"the judge: a new approval", "BLOCKED", passed, "h1",
+			Merge{Decision: "APPROVED", Judged: &waits.MergeVerdict{Class: waits.NewApproval, Login: "alice", Why: "alice's approval is of b908cef: the branch rules want an approval after the last push"}},
+			"GitHub blocks the merge: alice's approval is of b908cef: the branch rules want an approval after the last push"},
+		{"magnum's own facts before the judge's", "BLOCKED", checks(store.CheckFailed, store.CheckPassed), "h1",
+			Merge{Decision: "APPROVED", Judged: &waits.MergeVerdict{Class: waits.ChecksOwed, Why: "Completion has not passed at h1"}},
+			"GitHub blocks the merge: Completion failed"},
 		{"a conflict", "DIRTY", passed, "h1", Merge{Decision: "APPROVED"}, "GitHub blocks the merge: it conflicts with its base"},
 		{"a branch behind its base", "BEHIND", passed, "h1", Merge{Decision: "APPROVED"},
 			"GitHub blocks the merge: its branch is behind its base"},

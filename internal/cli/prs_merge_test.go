@@ -8,6 +8,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The board's merge mark (tui.PROpen.Merge: the deploy before the merge
@@ -16,15 +17,17 @@ import (
 // your own approved PR, idle, whose merge GitHub marks BLOCKED is your merge
 // only once magnum read, at its head, that you can merge past the block
 // (pr.<id>.merge_past, beside the rules: repo.<o>/<r>.rules); a merge GitHub
-// allows is yours as before.
+// allows is yours as before. The card's block line says the judge's words
+// of your own PR (the review of df217837, P3-8), and keeps "a rule magnum
+// does not read" for a colleague's, whose merge magnum does not judge.
 func TestTheBoardsMergeMarkFollowsTheMergeJudge(t *testing.T) {
 	h := newActHarness(t)
 	now := time.Now()
 	approved := &store.ReviewGate{Decision: "APPROVED"}
-	mark := func(n int, merge string) store.PR {
+	mark := func(n int, merge string, author ...string) store.PR {
 		pr := h.seedPR("talkable/talkable", n, store.PRReviewed)
 		res, err := h.st.UpsertPRFromGitHub(h.ctx, store.GitHubPR{RepoID: pr.RepoID, NodeID: pr.NodeID, Number: n, URL: pr.URL,
-			HeadSHA: pr.HeadSHA, AuthorLogin: new("zhuravel"), GHState: store.GHOpen, ReviewGate: approved, BaseRef: new("master"),
+			HeadSHA: pr.HeadSHA, AuthorLogin: new(append(author, "zhuravel")[0]), GHState: store.GHOpen, ReviewGate: approved, BaseRef: new("master"),
 			CI: &store.CIStatus{SHA: pr.HeadSHA, Total: 1, Passed: 1, Complete: true, Merge: merge,
 				Checks: []store.CheckResult{{Name: "Completion", State: store.CheckPassed, At: now.Add(-time.Hour)}}}})
 		if err != nil {
@@ -34,7 +37,7 @@ func TestTheBoardsMergeMarkFollowsTheMergeJudge(t *testing.T) {
 			Head: pr.HeadSHA, At: now})
 		return res.PR
 	}
-	blocked, past, clean := mark(5, "BLOCKED"), mark(6, "BLOCKED"), mark(7, "CLEAN")
+	blocked, past, clean, colleagues := mark(5, "BLOCKED"), mark(6, "BLOCKED"), mark(7, "CLEAN"), mark(8, "BLOCKED", "alice")
 	put := func(key string, v any) {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -55,7 +58,12 @@ func TestTheBoardsMergeMarkFollowsTheMergeJudge(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[int]bool{blocked.Number: false, past.Number: true, clean.Number: true}
+	line := map[int]string{blocked.Number: waits.BlockedWhy, past.Number: waits.MergePastWhy, clean.Number: "",
+		colleagues.Number: "GitHub blocks the merge: a rule magnum does not read"}
 	for _, r := range out {
+		if l, ok := line[r.Number]; ok && (r.CI == nil || r.CI.Blocked != l) {
+			t.Errorf("#%d: the card's block line %+v, want %q", r.Number, r.CI, l)
+		}
 		w, ok := want[r.Number]
 		if !ok {
 			continue

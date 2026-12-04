@@ -29,7 +29,8 @@ func TestPRStatesReadTheMergeFactsAndTheHeadsOfANewApproval(t *testing.T) {
 		g.BaseRef = new("master")
 		g.CI = &store.CIStatus{SHA: head, Total: 1, Passed: 1, Complete: true, Merge: "BLOCKED",
 			Checks: []store.CheckResult{{Name: "Completion", State: store.CheckPassed, At: now.Add(-time.Hour)}}}
-		g.ReviewGate = &store.ReviewGate{Decision: "APPROVED", Complete: true}
+		g.ReviewGate = &store.ReviewGate{Decision: "APPROVED", Complete: true,
+			Opinions: []store.LatestReview{{Login: "rev-ann", State: "APPROVED", CommitSHA: older, SubmittedAt: &approved}}}
 		g.LatestReviews = []store.LatestReview{{Login: "rev-ann", State: "APPROVED", CommitSHA: older, SubmittedAt: &approved}}
 	})
 	repo, err := st.RepoByID(ctx, pr.RepoID)
@@ -73,5 +74,46 @@ func TestPRStatesReadTheMergeFactsAndTheHeadsOfANewApproval(t *testing.T) {
 	}
 	if v := views[ref]; v.Pushes != nil || v.judgeMerge(now).Class == waits.NewApproval {
 		t.Errorf("no new approval: heads %+v, class %s", v.Pushes, v.judgeMerge(now).Class)
+	}
+}
+
+// The card's line of a merge GitHub blocks (prview's CI.Blocked) says the
+// merge judge's words where magnum's own facts (the required checks, the
+// reviews, a draft) explain nothing (the review of df217837, P3-8): "you
+// can merge past it" once magnum read it at the head, "magnum cannot read
+// which rule" before, never "a rule magnum does not read" beside a row
+// that says the merge is yours past the block.
+func TestTheCardsBlockLineSaysTheMergeJudgesWords(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	head := strings.Repeat("ab", 20)
+	pr := magnumPR(t, st, 7, head, func(g *store.GitHubPR) {
+		g.BaseRef = new("master")
+		g.CI = &store.CIStatus{SHA: head, Total: 1, Passed: 1, Complete: true, Merge: "BLOCKED",
+			Checks: []store.CheckResult{{Name: "Completion", State: store.CheckPassed, At: now.Add(-time.Hour)}}}
+		g.ReviewGate = &store.ReviewGate{Decision: "APPROVED", Complete: true}
+	})
+	setKV(t, st, engine.KVRepoRules("example/shop"), engine.RepoRules{Branch: "master", ReadAt: now.Add(-30 * time.Minute),
+		TriedAt: now.Add(-30 * time.Minute), Rules: github.BranchRules{Approvals: 1}})
+	ref := PRRef{"example/shop", 7}
+	for _, c := range []struct {
+		past *engine.MergePast
+		want string
+	}{
+		{nil, waits.BlockedWhy},
+		{&engine.MergePast{Head: head, Can: true, At: now.Add(-10 * time.Minute), TriedAt: now.Add(-10 * time.Minute)}, waits.MergePastWhy},
+	} {
+		if c.past != nil {
+			setKV(t, st, engine.KVPRMergePast(pr.ID), *c.past)
+		}
+		views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, []PRRef{ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := views[ref]
+		if v.CI == nil || v.CI.Blocked != c.want {
+			t.Errorf("merge past %+v: the card's block line %+v, want %q", c.past, v.CI, c.want)
+		}
 	}
 }
