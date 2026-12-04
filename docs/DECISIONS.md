@@ -5548,6 +5548,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     keeps none. `Truncated` is hc's incomplete read that holds fewer lines than asked.
   - Process: the shell's pid and the leader of the foreground process group, which hc samples about twice a second.
     hc reports no TTY and no other member of the group.
+  - Open, for the contract: during `hc server restart` the core's socket is missing for a moment (probed: about
+    0.36 s of ENOENT), while hc's holder keeps every terminal and its program. The adapter then says `ErrNoServer`,
+    whose doc promises no panes. A caller must not take one `ErrNoServer` from herdr-core as the end of its panes
+    before the bridge (slice 3) decides how to tell the two apart.
   - Tests: TestHerdrCoreKeepsTheTerminalContract runs the suite against a fake core on a Unix socket whose answers
     are shaped like hc's; TestEachMethodIsTheCoreCallsItNeeds, TestARefusalBeforeTheCallMakesNoCoreCall,
     TestEveryKeyMagnumSendsTodayIsOneTheCorePresses, TestTheCoresErrorsGainOneClassAndKeepTheirWords,
