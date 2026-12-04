@@ -199,10 +199,12 @@ func TestAHerdrPanesRecordDecodesAsAHerdrEndpoint(t *testing.T) {
 }
 
 // The seam and its adapters import no daemon: the contract only the standard
-// library, the fake and the suite only the contract, and every other package
-// under internal/terminal (an adapter: herdrterm today) only the contract and
-// a backend's client. The test walks the tree, so a new adapter is held to
-// the rule without a new row. (depguard is off: this test is the guard.)
+// library, the fake and the suite only the contract, the bridge (herdrshim:
+// agents.Herdr over any backend) only the contract and herdr's types, and
+// every other package under internal/terminal (an adapter: herdrterm today)
+// only the contract and a backend's client. The test walks the tree, so a new
+// adapter is held to the rule without a new row. (depguard is off: this test
+// is the guard.)
 func TestTheSeamImportsNoDaemon(t *testing.T) {
 	const module = "github.com/zhuravel/magnum/"
 	clients := []string{"internal/herdr"} // the backends' clients, which an adapter may import
@@ -212,11 +214,13 @@ func TestTheSeamImportsNoDaemon(t *testing.T) {
 			return nil
 		case "terminaltest":
 			return []string{"internal/terminal"}
+		case "herdrshim":
+			return []string{"internal/terminal", "internal/herdr"}
 		}
 		return append([]string{"internal/terminal"}, clients...)
 	}
 	dirs := packageDirs(t)
-	for _, want := range []string{".", "terminaltest", "herdrterm"} {
+	for _, want := range []string{".", "terminaltest", "herdrterm", "herdrshim"} {
 		if !slices.Contains(dirs, want) {
 			t.Fatalf("the walk found the packages %q, without %s", dirs, want)
 		}

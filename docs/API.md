@@ -86,6 +86,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr today; Rex and herdr-core are planned): what any such backend must do, in magnum's own types. |
 | [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
+| [herdrshim](#herdrshim) | Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr) and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge that lets the code written against herdr run its panes on another backend, unchanged. |
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
 | [terminaltest](#terminaltest) | Package terminaltest holds a hermetic terminal.Backend (Fake) and the contract suite (Conformance) that the fake, the herdr adapter and every later adapter pass. |
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
@@ -43244,6 +43245,162 @@ func (b *Backend) Traits() terminal.Traits
     core that starts again keeps every terminal's address, labels and program (a
     planned restart, a crash, SIGTERM; not `hc server stop`, a lost holder or a
     reboot).
+
+```
+
+## herdrshim
+
+```text
+package herdrshim // import "github.com/zhuravel/magnum/internal/terminal/herdrshim"
+
+Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr)
+and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge
+that lets the code written against herdr run its panes on another backend,
+unchanged. Each pane method is the one backend call of the same meaning
+(Snapshot is List and each pane's Process; PaneGet is Get and its Process), in
+herdr's types; the waits herdr makes on its side (WaitIdleShell, PaneWaitOutput)
+are polls of Process and Read; every error comes back in the shape herdr's
+client gives an error of that meaning (errors.go), so herdr.IsCode,
+herdr.NoServer and herdr.IsTimeout answer as on herdr.
+
+A pane runs an agent while its foreground is not its shell and either its Names
+source names it (the registry's rows: the name and kind magnum started it under)
+or its program, or a process in its foreground, is one of Options.Programs (an
+agent magnum did not start). The agent's status is the pane's, its program's own
+report.
+
+The agent calls (AgentStart, AgentPrompt, AgentRead, AgentSendKeys, AgentRename)
+are not built yet: each answers herdr's unknown_method. It imports the contract
+and herdr's types alone, reads no registry, hook or transcript, and logs nothing
+of its own.
+
+CONSTANTS
+
+const DefaultPoll = 250 * time.Millisecond
+    DefaultPoll paces WaitIdleShell and PaneWaitOutput when Options.Poll is
+    zero: herdr's client polls its idle shell this often.
+
+
+TYPES
+
+type Clock interface {
+	Now() time.Time
+	Sleep(ctx context.Context, d time.Duration) error
+}
+    Clock is the time the shim's waits keep: Now, and Sleep, which waits d or
+    until ctx is done (its error then).
+
+type Named struct{ Name, Kind, Pane string }
+    Named is an agent the registry knows: its name, its kind and its pane.
+
+type Names func(ctx context.Context) ([]Named, error)
+    Names lists the agents the registry knows. A Named with no name or no pane
+    names nothing; the first Named of a pane names it.
+
+type Options struct {
+	// Programs maps the name of a program, as a pane reports it
+	// (terminal.Pane.Program) or as a process of its foreground is named
+	// (terminal.Proc.Name), to the agent kind it runs: such a pane runs an
+	// agent nobody named.
+	Programs map[string]string
+	// Poll paces WaitIdleShell and PaneWaitOutput; zero is DefaultPoll.
+	Poll time.Duration
+	// Clock is the waits' time; nil is the wall clock.
+	Clock Clock
+}
+    Options are a Shim's settings.
+
+type Shim struct {
+	// Has unexported fields.
+}
+    Shim is a terminal.Backend as herdr's client: agents.Herdr and herdr.View.
+    It is safe for concurrent use as its backend is.
+
+func New(b terminal.Backend, o Options) *Shim
+    New is the shim of backend b. It names no agent until ForNames.
+
+func (s *Shim) AgentPrompt(context.Context, string, string, *herdr.PromptWait) (herdr.AgentInfo, error)
+    AgentPrompt is not built yet: herdr's unknown_method, nothing typed.
+
+func (s *Shim) AgentRead(context.Context, string, herdr.ReadOptions) (herdr.ReadResult, error)
+    AgentRead is not built yet: herdr's unknown_method.
+
+func (s *Shim) AgentRename(context.Context, string, string) error
+    AgentRename is not built yet: herdr's unknown_method.
+
+func (s *Shim) AgentSendKeys(context.Context, string, ...string) error
+    AgentSendKeys is not built yet: herdr's unknown_method, nothing pressed.
+
+func (s *Shim) AgentStart(context.Context, herdr.AgentStartOptions) (herdr.AgentStarted, error)
+    AgentStart is not built yet: herdr's unknown_method.
+
+func (s *Shim) ForNames(n Names) *Shim
+    ForNames is a copy of s whose agents' names come from n (one Manager's
+    registry); s itself is unchanged.
+
+func (s *Shim) PaneClose(ctx context.Context, paneID string) error
+    PaneClose closes one pane (ClosePane).
+
+func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error)
+    PaneGet is the pane (Get) and the agent it runs, from its Process:
+    an agent's kind and status, or none.
+
+func (s *Shim) PaneProcessInfo(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
+    PaneProcessInfo is the pane's shell and foreground (Process); a pid the
+    backend does not know is 0, as herdr's null.
+
+func (s *Shim) PaneRead(ctx context.Context, paneID string, o herdr.ReadOptions) (herdr.ReadResult, error)
+    PaneRead reads the pane (Read): the source as herdr names it ("" is its
+    default, recent_unwrapped), the format text or ansi. A source or a format
+    the contract has no word for (herdr's detection) is refused before the
+    backend is called.
+
+func (s *Shim) PaneRename(ctx context.Context, paneID, label string) error
+    PaneRename sets the pane's label (Label); "" clears it.
+
+func (s *Shim) PaneRun(ctx context.Context, paneID, command string) error
+    PaneRun types command and Enter (Run).
+
+func (s *Shim) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
+    PaneSendKeys presses keys (Keys), spelled as magnum spells them to herdr.
+
+func (s *Shim) PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
+    PaneSplit adds a fresh shell beside paneID (Split): herdr's right is Right,
+    its down Below; any other direction is refused before the backend is called.
+
+func (s *Shim) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOutputOptions) (herdr.OutputMatch, error)
+    PaneWaitOutput polls the pane's Read every Options.Poll until its text
+    matches o.Match, a literal substring or, with o.Regex, a regular expression
+    (Go's syntax, which takes magnum's patterns as herdr's Rust one does). The
+    text already there counts. The source is o.Source ("" is herdr's default,
+    recent) and its last o.Lines lines. A pattern that does not compile, or a
+    source the contract has no word for, is refused before the backend is called
+    (invalid_request). o.Timeout bounds the wait (zero: until ctx is done);
+    running out of it is herdr's own timeout code. MatchedLine is the whole line
+    the match starts on.
+
+func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error)
+    Snapshot is the backend's List, each pane's Process and the agents they run:
+    every group a workspace of one tab (its own id), every pane in its group's
+    tab, and an agent wherever one runs (agentIn). A pane closed between
+    the List and its Process is left out. Any other failure fails the whole
+    snapshot, the Names source's too: a snapshot without an agent that runs
+    would read as that agent lost.
+
+func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Duration) (herdr.ProcessInfo, error)
+    WaitIdleShell polls the pane's Process every Options.Poll until it is an
+    idle shell (herdr.IdleShell) or timeout elapses, as herdr's client does:
+    the timeout bounds the whole wait, each poll too, and a non-positive one
+    expires at once, before any call. Its timeout is herdr.ErrTimeout naming the
+    foreground of the last poll that answered; it returns the last process info
+    seen.
+
+func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error
+    WorkspaceClose closes a group and its panes (CloseGroup).
+
+func (s *Shim) WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptions) (herdr.WorkspaceCreated, error)
+    WorkspaceCreate opens a group, its root pane a fresh shell (Open). The group
+    is its own workspace's one tab: magnum never uses a tab.
 
 ```
 
