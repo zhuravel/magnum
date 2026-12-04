@@ -81,6 +81,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
 | [sqlitetest](#sqlitetest) | Package sqlitetest keeps a test's SQLite database in memory: a private database on one connection, loaded from the image of a database a test binary migrated once, so the test writes no database file. |
 | [staging](#staging) | Package staging tells, for each open PR and each staging environment of its repository, whether the PR is live there (latest), pushed but not yet confirmed by a deployment (pushed), on staging at an older commit (outdated), absent (none), or unknown. |
+| [stall](#stall) | Package stall makes a daemon's loop that stopped ticking loud and named. |
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
@@ -6217,6 +6218,10 @@ func (c *Config) FactoryRole(name string) (Role, bool)
     FactoryRole returns the factory role named name (an exact name: a factory
     role takes no alias).
 
+func (c *Config) FactoryWorkPaths() []string
+    FactoryWorkPaths are the paths the factory daemon's work opens: each
+    [[factory.repo]]'s first copy and its main clone, as ReviewWorkPaths.
+
 func (c *Config) FixCyclesFor(w *Watch) int
     FixCyclesFor is the fix_cycles that apply to w's PRs: the watch's when it
     sets one, else [pipeline]'s, else DefaultFixCycles. A nil w is [pipeline]'s.
@@ -6407,6 +6412,12 @@ func (c *Config) ReviewHerdr() herdr.Session
     herdr review_session is "", else that session, on herdr review_socket or
     the session's own socket (herdr.SessionSocket: "default" is herdr's default
     session on its default socket).
+
+func (c *Config) ReviewWorkPaths() []string
+    ReviewWorkPaths are the paths the review daemon's work opens: each
+    [[pool]]'s first slot and its main clone, in the order they are configured
+    ("" left out; nil for a nil config). Their volumes are what macOS asks
+    magnum's access to (internal/stall).
 
 func (c *Config) RoleByNameOrAlias(w *Watch, s string) (Role, bool)
     RoleByNameOrAlias finds one of the watch's roles by name or alias (case and
@@ -11890,6 +11901,10 @@ type Deps struct {
 	// PR needs attention or an agent is blocked; nil skips them.
 	Focus  func(ctx context.Context, target string) error
 	Reveal func(ctx context.Context) error
+	// Stall is the loop watchdog's clock, its wait between looks and the
+	// volumes the slots are on (stall.go); its zero value is the real clock
+	// and timer, with no volume named.
+	Stall stall.Seams
 	// Sidebar reports display-only tokens for one of magnum's workspaces
 	// (notify.Notifier.Sidebar on the client of the panes' herdr session,
 	// which FromApp sets from app.App.Sidebar: the workspace ids are that
@@ -16220,6 +16235,10 @@ func PickKind(cfg config.Factory, t *jira.Ticket, prompt string) (kind, why stri
     Only a configured kind is picked. why says how, in the words the new-task
     screen shows.
 
+func Poll(cfg *config.Config) time.Duration
+    Poll is the factory daemon's tick interval under cfg (factory poll, 45s by
+    default): the CLI judges its loop's stall by it.
+
 func PromptNames(cfg *config.Config) []string
     PromptNames are the prompt files the factory renders: each factory role's
     (of each prompt kind), each agents stage's own, the amend turn's and
@@ -16810,6 +16829,10 @@ type Deps struct {
 	// Clock returns the current time; nil means time.Now.
 	Clock func() time.Time
 	Log   *slog.Logger
+	// Stall is the loop watchdog's clock, its wait between looks and the
+	// volumes the copies are on (stall.go); its zero value is the real
+	// clock and timer, with no volume named.
+	Stall stall.Seams
 }
     Deps are the engine's collaborators. Config, Layout and Registry are
     required; any other may be nil, and what needs it waits (a collaborator a
@@ -19040,6 +19063,17 @@ type ThreadReplier interface {
 }
     ThreadReplier is GitHub as one identity posts a reply in a PR's review
     thread (the engine's threadReplier; *github.Client).
+
+type TickRecord struct {
+	PID int       `json:"pid"`
+	At  time.Time `json:"at"`
+}
+    TickRecord is tick.json (paths.Layout.FactoryTick): the pid of the factory
+    daemon that wrote it and when its last tick began.
+
+func ReadTick(l paths.Layout) (TickRecord, bool, error)
+    ReadTick reads the factory daemon's last tick in layout l; ok is false when
+    no daemon of this build has ticked there.
 
 type VerdictDiff struct {
 	Field     string `json:"field"`
@@ -33502,6 +33536,11 @@ func (l Layout) FactoryTaskSaves(id int64) string
 func (l Layout) FactoryTasks() string
     FactoryTasks is the root of the factory's task directories.
 
+func (l Layout) FactoryTick() string
+    FactoryTick is tick.json, the factory daemon's last tick (its pid and when
+    the tick began), which `magnum status`, `factory status` and `factory
+    install` read the factory's loop by, beside FactoryHolds.
+
 func (l Layout) FactoryWork() string
     FactoryWork is work.json, the work the factory daemon runs that a restart
     would cut and the drain it holds, as the daemon last wrote them (`magnum
@@ -39337,6 +39376,167 @@ const (
 	StateUnknown State = "unknown"
 )
     The states.
+
+```
+
+## stall
+
+```text
+package stall // import "github.com/zhuravel/magnum/internal/stall"
+
+Package stall makes a daemon's loop that stopped ticking loud and named.
+Each daemon beats a Heartbeat as its loop ticks, and a Watchdog on a goroutine
+of its own reads it: no tick for After(interval) is a stall, said once (a toast
+and a WARN), and the next tick ends it (a line that says how long it lasted).
+daemon-restart and `factory install` wait FirstTickWait for the new daemon's
+first tick, and `magnum status` reads the daemons' last ticks by the same
+threshold.
+
+The cause it names is macOS's: a program that has not been allowed "Removable
+Volumes" access blocks in every open() on such a volume until you answer the
+prompt. A rebuilt bin/magnum signed ad hoc, or with an identity that is not
+valid for code signing, is a new program to macOS, asked again (`make build`
+signs it with a keychain identity, which keeps the grant while the identity is
+valid). Detector names the volumes other than the boot volume that configured
+paths are on, from the kernel's mount table and the boot volume's own links,
+never opening or looking at anything on those volumes. It imports only the
+standard library and textx.
+
+CONSTANTS
+
+const FirstTickWait = 90 * time.Second
+    FirstTickWait is how long daemon-restart and `factory install` wait for the
+    new daemon's first tick.
+
+const LookEvery = 30 * time.Second
+    LookEvery is how often a Watchdog looks at the heartbeat.
+
+const MinAfter = 5 * time.Minute
+    MinAfter is the shortest stall: a loop that has not ticked for this long
+    (and for three of its intervals) is stalled.
+
+
+VARIABLES
+
+var ErrUnsupported = errors.New("stall: no removable volume grants on this system")
+    ErrUnsupported is the mount table's answer on a system without macOS's
+    grants of access to removable volumes: no volume is named there.
+
+
+FUNCTIONS
+
+func After(interval time.Duration) time.Duration
+    After is the stall threshold of a loop that ticks every interval: three
+    ticks, and never under MinAfter.
+
+func Rebuild(vols []string) string
+    Rebuild is doctor's warning for a binary whose signature keeps no grant
+    across rebuilds (ad hoc, or an identity that is not valid for code signing)
+    while slots or copies are on vols: "each rebuild makes macOS ask again for
+    access to /Volumes/Work; the daemons block until you allow it".
+
+func Stalled(name string, age time.Duration, vols []string) string
+    Stalled says that the daemon name ("review", "factory") has not ticked for
+    age, and, when vols names volumes, why it may be: "the review daemon has not
+    ticked in 2 hours 6 minutes; macOS may be waiting for you to allow magnum
+    access to /Volumes/Work: …".
+
+func Waiting(vols []string) string
+    Waiting is the cause of a stall of a daemon whose slots or copies are on
+    vols ("" for none): "macOS may be waiting for you to allow magnum access to
+    /Volumes/Work: look for a prompt, or System Settings > Privacy & Security >
+    Files and Folders".
+
+
+TYPES
+
+type Detector struct {
+	Mounts   func() ([]Mount, error)
+	Lstat    func(path string) (fs.FileInfo, error)
+	Readlink func(path string) (string, error)
+}
+    Detector names the volumes other than the boot volume that paths are on.
+    It reads the kernel's mount table (Mounts) and walks each path from the
+    root, following the links it finds on the boot volume (Lstat, Readlink);
+    it stops at the first folder another volume is mounted on, so it never looks
+    at anything on that volume. A folder under /Volumes that nothing is mounted
+    on and that is missing is a volume that is not mounted now (the drive is
+    unplugged): it is named all the same. With no mount table, a path under
+    /Volumes names its volume by the path alone.
+
+func System() Detector
+    System is the Detector of this machine: the kernel's mount table (getfsstat
+    without waiting for any file system, on macOS; ErrUnsupported elsewhere),
+    os.Lstat and os.Readlink.
+
+func (d Detector) Volumes(paths []string) []string
+    Volumes are the mount points of the volumes other than the boot volume that
+    paths are on, sorted, each once; a path that is empty or relative is none.
+    A path may hold a placeholder such as {n}: only its folders before the
+    volume's matter.
+
+type Heartbeat struct {
+	// Has unexported fields.
+}
+    Heartbeat is when a loop last ticked, safe for concurrent use: the loop
+    beats it, the watchdog reads it, and neither waits for the other.
+
+func (h *Heartbeat) Beat(t time.Time)
+    Beat records a tick at t.
+
+func (h *Heartbeat) Last() time.Time
+    Last is the last tick (zero for none).
+
+type Mount struct {
+	Dir  string
+	Boot bool
+}
+    Mount is a mounted file system as the kernel lists it: where it is mounted,
+    and whether it is the boot volume (its root, or a volume of the boot
+    volume's group under /System/Volumes).
+
+type Seams struct {
+	Now     func() time.Time
+	Wait    func(ctx context.Context, d time.Duration) error
+	Volumes func() []string
+}
+    Seams are a daemon's watchdog seams. Now is its clock and its heartbeat's
+    (nil: time.Now, whose monotonic reading a sleep of the Mac stops, so a sleep
+    is never a stall); Wait its wait between two looks (nil: a timer); Volumes
+    the volumes other than the boot volume the daemon's slots or copies are on,
+    read when a stall is said (nil: none named).
+
+func (s Seams) Clock() time.Time
+    Clock is the time on Now, else time.Now.
+
+func (s Seams) Named() []string
+    Named are the volumes Volumes names (none without it).
+
+type Watchdog struct {
+	Last      func() time.Time
+	After     time.Duration
+	Now       func() time.Time
+	Stalled   func(age time.Duration)
+	Recovered func(stalled time.Duration)
+	// Wait waits d between two looks, and returns ctx's error once it
+	// ends; nil: a timer.
+	Wait func(ctx context.Context, d time.Duration) error
+
+	// Has unexported fields.
+}
+    Watchdog looks at a loop's heartbeat every LookEvery, on its own
+    goroutine (Run): a loop whose last beat is After old or older is stalled,
+    and Stalled is called once with its age; the next beat ends the stall,
+    and Recovered is called once with the time from the last beat before it to
+    the one that ended it. A loop that never beat is not looked at. Now and the
+    beats must be read off one clock: time.Now's monotonic reading in a daemon,
+    so a sleep of the Mac (which stops it) is never a stall.
+
+func (w *Watchdog) Look()
+    Look is one look at the heartbeat, at Now.
+
+func (w *Watchdog) Run(ctx context.Context)
+    Run looks at the heartbeat every LookEvery until ctx ends.
 
 ```
 

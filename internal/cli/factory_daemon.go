@@ -45,6 +45,7 @@ import (
 	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/staging"
+	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -468,6 +469,9 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	d.Sidebar = &notify.Notifier{Herdr: h, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	deps.Notifier, deps.Sidebar = d.Notifier, d.Sidebar.Sidebar
+	// The loop's watchdog names the volumes the copies are on when it says
+	// a stall (factory/stall.go): read from the mount table, never opened.
+	deps.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.FactoryWorkPaths()) }
 	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs, deps.Services), d.Agents, git, run, copyDBs, h.Snapshot,
 		d.Runtime.Owner, d.Runtime)
 	deps.Copies = d.Copies

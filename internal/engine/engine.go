@@ -47,6 +47,7 @@ import (
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -447,6 +448,10 @@ type Deps struct {
 	// PR needs attention or an agent is blocked; nil skips them.
 	Focus  func(ctx context.Context, target string) error
 	Reveal func(ctx context.Context) error
+	// Stall is the loop watchdog's clock, its wait between looks and the
+	// volumes the slots are on (stall.go); its zero value is the real clock
+	// and timer, with no volume named.
+	Stall stall.Seams
 	// Sidebar reports display-only tokens for one of magnum's workspaces
 	// (notify.Notifier.Sidebar on the client of the panes' herdr session,
 	// which FromApp sets from app.App.Sidebar: the workspace ids are that
@@ -749,6 +754,9 @@ type Engine struct {
 	// pollToasted is the toast key of each watch owner's (lower case)
 	// failure streak offered to the batcher in this run (poll_health.go).
 	pollToasted map[string]string
+	// loopBeat is the loop's heartbeat, which Run and each tick beat and
+	// the watchdog reads from its own goroutine (stall.go).
+	loopBeat stall.Heartbeat
 	// tickEnded is when the last tick ended, by the wall clock, and
 	// afterSleep says that the wait since lasted long enough for a sleep of
 	// the Mac (poll_health.go). Tick goroutine only.
@@ -1138,6 +1146,10 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 			d.Yours = a.Yours
 		}
 		d.PaneSession = a.PaneSession
+		// stall.go: the volumes the slots are on, which a stall names.
+		if cfg := a.Config; cfg != nil {
+			d.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.ReviewWorkPaths()) }
+		}
 	}
 	if a.Sidebar != nil {
 		d.Sidebar = a.Sidebar.Sidebar
@@ -1327,6 +1339,10 @@ func (e *Engine) Run(ctx context.Context, opts Options) error {
 	e.build, e.checkBuild, e.supervised = opts.Build, opts.CheckBuild, opts.Supervised
 	e.shellPATH, e.shellRetry = opts.ShellPATH, opts.ShellPATHRetry
 	e.log.Info("magnum daemon starting", "pid", os.Getpid(), "dry_run", e.d.DryRun, "once", opts.Once)
+	// stall.go: the watchdog looks from here on, a startup stuck before the
+	// first tick included; it stops before the shutdown.
+	e.beat()
+	defer e.goStallWatch(ctx)()
 	if err := e.loadPrompts(ctx); err != nil {
 		e.log.Error("magnum daemon refusing to start", "err", err)
 		return err
@@ -1479,6 +1495,7 @@ func (e *Engine) observeUntilIdle(ctx context.Context) {
 			return
 		}
 		e.observe(ctx)
+		e.beat() // stall.go: a --once daemon's loop is these passes now
 	}
 	e.roundWG.Wait()
 }
@@ -1491,6 +1508,8 @@ func (e *Engine) observeUntilIdle(ctx context.Context) {
 // version (ErrRestartForLearn), a saved config (ErrRestartForConfig) or a
 // move of magnum's panes to another herdr session (ErrRestartForPanes).
 func (e *Engine) Tick(ctx context.Context) error {
+	e.beat() // stall.go: the loop is alive, and again when the tick ends
+	defer e.beat()
 	if changed, err := e.st.SchemaChanged(ctx); err != nil {
 		e.warnUnlessStopped(ctx, err, "read schema version")
 	} else if changed {

@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/paths"
 )
 
@@ -67,6 +68,13 @@ func newDaemonGroupTest(t *testing.T, rules ...execx.Rule) *daemonGroupTest {
 			t.Fatal("RunEngine not expected")
 			return daemonDryRunReport{}, nil
 		},
+		// The new daemons tick at once, and no volume is read off the
+		// machine: a test of the first tick's wait sets its own.
+		ReviewTick: func(context.Context, *Context) (time.Time, error) { return time.Now(), nil },
+		FactoryTick: func(paths.Layout) (factory.TickRecord, bool, error) {
+			return factory.TickRecord{PID: 1, At: time.Now()}, true, nil
+		},
+		Volumes: func([]string) []string { return nil },
 	}
 	return dt
 }

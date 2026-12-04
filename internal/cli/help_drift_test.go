@@ -131,7 +131,7 @@ var doctorHelpEntries = []doctorHelpEntry{
 	{"mise exec", "mise ("}, {"login shell", "login shell"}, {"shell PATH", "running daemon's PATH from the login shell"},
 	{"disk", "free disk"}, {"scratch", "the agents' scratch"}, {"memory", "memory pressure and swap"}, {"codex staging", "codex staging"},
 	{"launchd", "launchd agent"}, {"launchd class", "each daemon's launchd job class"},
-	{"launchd mise", "the mise it starts the daemon through"},
+	{"launchd mise", "the mise it starts the daemon through"}, {"signature", "bin/magnum's code signature"},
 	{"terminal", "Automation permission"}, {"plugin", "herdr plugin link"},
 	{"fix handover", "handing over to the factory"}, {"factory lease", "the factory's lease"},
 	{"saves", "save before a discard keeps failing"}, {"save", "save before a discard keeps failing"},

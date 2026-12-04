@@ -219,6 +219,27 @@ func TestToastUrgentWithoutAnySurface(t *testing.T) {
 	}
 }
 
+// A daemon's loop watchdog toasts a stall with no key while the loop may
+// be blocked in an open() on a volume macOS holds: the toast must read no
+// store (the loop's registry) and run osascript in no folder of its own,
+// so nothing it does opens a file there.
+func TestAnUnkeyedUrgentToastReadsNoStoreAndRunsInNoFolder(t *testing.T) {
+	h := newFakeHerdr()
+	h.showErr = unavailable()
+	r := osascriptFake()
+	st := &fakeStore{send: true}
+	n := &Notifier{Herdr: h, Store: st, Runner: r, Enabled: true, Sleep: (&sleeper{}).sleep}
+	if sent, err := n.ToastUrgent(context.Background(), "", "magnum: review daemon stalled", "B", 0); !sent || err != nil {
+		t.Fatalf("ToastUrgent = %v, %v", sent, err)
+	}
+	if len(st.calls) != 0 || len(st.forgot) != 0 {
+		t.Fatalf("the store was read: %v, %v", st.calls, st.forgot)
+	}
+	if len(r.Calls) != 1 || r.Calls[0].Dir != "" || r.Calls[0].Name != osascript {
+		t.Fatalf("osascript calls %+v, want one in no folder", r.Calls)
+	}
+}
+
 func TestDefaultSleepStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

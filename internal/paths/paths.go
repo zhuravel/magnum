@@ -289,6 +289,11 @@ func (l Layout) FactoryAlerts() string { return filepath.Join(l.factoryDir(), "a
 // factory daemon last saw them (the screen draws them), beside FactoryDB.
 func (l Layout) FactoryHolds() string { return filepath.Join(l.factoryDir(), "holds.json") }
 
+// FactoryTick is tick.json, the factory daemon's last tick (its pid and
+// when the tick began), which `magnum status`, `factory status` and
+// `factory install` read the factory's loop by, beside FactoryHolds.
+func (l Layout) FactoryTick() string { return filepath.Join(l.factoryDir(), "tick.json") }
+
 // FactoryRule is rule.json, the key of the standing rule ([factory]
 // push_when_recommended) the running factory daemon read at its start (the
 // screen and the CLI show it), beside FactoryHolds.
