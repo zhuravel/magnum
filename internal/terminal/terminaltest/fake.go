@@ -52,6 +52,7 @@ type Fake struct {
 	clock    time.Time
 	calls    []Call
 	fails    map[string]error
+	onInput  func(pane string, typed []string)
 }
 
 type fakeGroup struct{ id, label string }
@@ -301,62 +302,83 @@ func (f *Fake) CloseGroup(ctx context.Context, group string) error {
 // nothing is typed. The refusal comes before the stopped server's, as the
 // contract orders.
 func (f *Fake) Run(ctx context.Context, pane, line string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.callChecked(ctx, terminal.CheckLine(line), "Run", pane, line); err != nil {
-		return err
-	}
-	p, err := f.pane("Run", pane)
-	if err != nil {
-		return err
-	}
-	p.typed = append(p.typed, "run:"+line)
-	return nil
+	return f.typeIn(ctx, terminal.CheckLine(line), "Run", pane, []string{line}, func(*fakePane) ([]string, error) {
+		return []string{"run:" + line}, nil
+	})
 }
 
 // Send pastes text and presses Enter: Typed shows "paste:<text>", then
 // "key:enter". A text Send may not paste (terminal.CheckText) is refused
 // with ErrInvalidInput, also while the server is stopped; a program that
-// reports itself blocked refuses it with ErrBlocked. Either way nothing is
-// typed.
+// reports itself blocked refuses it with ErrBlocked; a pane whose shell
+// alone runs (SetForeground of none), and, with Traits.SendsOnlyAtRest, a
+// program that does not report itself idle or done, with ErrNotReady.
+// Either way nothing is typed.
 func (f *Fake) Send(ctx context.Context, pane, text string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.callChecked(ctx, terminal.CheckText(text), "Send", pane, text); err != nil {
-		return err
-	}
-	p, err := f.pane("Send", pane)
-	if err != nil {
-		return err
-	}
-	if p.status == terminal.StatusBlocked {
-		return fmt.Errorf("terminaltest Send: %w: %s waits on a dialog", terminal.ErrBlocked, p.program)
-	}
-	p.typed = append(p.typed, "paste:"+text, "key:"+string(terminal.KeyEnter))
-	return nil
+	return f.typeIn(ctx, terminal.CheckText(text), "Send", pane, []string{text}, func(p *fakePane) ([]string, error) {
+		switch {
+		case p.status == terminal.StatusBlocked:
+			return nil, fmt.Errorf("terminaltest Send: %w: %s waits on a dialog", terminal.ErrBlocked, p.program)
+		case len(p.fg) == 0:
+			return nil, fmt.Errorf("terminaltest Send: %w: only the shell of %s runs", terminal.ErrNotReady, p.id)
+		case f.tr.SendsOnlyAtRest && p.status != terminal.StatusIdle && p.status != terminal.StatusDone:
+			return nil, fmt.Errorf("terminaltest Send: %w: %s is %q, not at rest", terminal.ErrNotReady, p.id, p.status)
+		}
+		return []string{"paste:" + text, "key:" + string(terminal.KeyEnter)}, nil
+	})
 }
 
 // Keys presses keys: Typed shows "key:<key>" for each. A key outside the
 // vocabulary (or no key) refuses them all with ErrInvalidInput, also while
 // the server is stopped.
 func (f *Fake) Keys(ctx context.Context, pane string, keys ...terminal.Key) error {
+	args := make([]string, len(keys))
+	typed := make([]string, len(keys))
+	for i, k := range keys {
+		args[i], typed[i] = string(k), "key:"+string(k)
+	}
+	return f.typeIn(ctx, terminal.CheckKeys(keys...), "Keys", pane, args, func(*fakePane) ([]string, error) { return typed, nil })
+}
+
+// typeIn is a call of method that types into pane: recorded with args, it
+// fails as call does (refusal, the refusal of its input, first), then as the
+// pane does, then as input does (what it types, or why it types nothing);
+// what it typed goes into Typed. Once f.mu is let go, the OnInput hook gets
+// it, before the call returns.
+func (f *Fake) typeIn(ctx context.Context, refusal error, method, pane string, args []string, input func(p *fakePane) ([]string, error)) error {
+	f.mu.Lock()
+	typed, hook, err := func() ([]string, func(string, []string), error) {
+		if err := f.callChecked(ctx, refusal, method, pane, args...); err != nil {
+			return nil, nil, err
+		}
+		p, err := f.pane(method, pane)
+		if err != nil {
+			return nil, nil, err
+		}
+		typed, err := input(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		p.typed = append(p.typed, typed...)
+		return typed, f.onInput, nil
+	}()
+	f.mu.Unlock()
+	if hook != nil {
+		hook(pane, typed)
+	}
+	return err
+}
+
+// OnInput has fn run after each Run, Send and Keys that typed into a pane,
+// with what it typed in Typed's words ("run:<line>"; "paste:<text>" and
+// "key:enter"; "key:<key>" for each key), before the call returns and
+// outside the fake's lock: a test's program reacts to its input there (a
+// launch line starts it, SetForeground; a prompt has it report working,
+// SetStatus). nil removes it.
+func (f *Fake) OnInput(fn func(pane string, typed []string)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	args := make([]string, len(keys))
-	for i, k := range keys {
-		args[i] = string(k)
-	}
-	if err := f.callChecked(ctx, terminal.CheckKeys(keys...), "Keys", pane, args...); err != nil {
-		return err
-	}
-	p, err := f.pane("Keys", pane)
-	if err != nil {
-		return err
-	}
-	for _, k := range args {
-		p.typed = append(p.typed, "key:"+k)
-	}
-	return nil
+	f.onInput = fn
 }
 
 // Read returns what Print printed: a Visible read the last ScreenRows lines

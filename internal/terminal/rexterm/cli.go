@@ -185,8 +185,11 @@ func (b *Backend) capture(ctx context.Context, id string, vt, unwrap bool) ([]by
 // marked unless_blocked (a program_status call) also ends the batch when one
 // of its records is blocked, so no later call runs past a program that
 // waits on a dialog; one marked unless_ended (a process call) when the block
-// has no process but a last exit (processResult.ended); a call of no method
-// but sleep waits that many seconds.
+// has no process but a last exit (processResult.ended); one marked
+// unless_shell (a process call) when the block's shell alone runs in its
+// foreground (shell_alone: processResult.shell and terminal.IdleShell in
+// Lua, so a text is never typed into a shell); a call of no method but
+// sleep waits that many seconds.
 const batchScript = `local function blocked(r)
   if type(r) ~= "table" or type(r.records) ~= "table" then return false end
   for _, rec in ipairs(r.records) do
@@ -196,6 +199,17 @@ const batchScript = `local function blocked(r)
 end
 local function ended(r)
   return type(r) == "table" and r.child == nil and r.last_exit ~= nil
+end
+local function shell_alone(r)
+  if type(r) ~= "table" or type(r.child) ~= "table" or type(r.foreground) ~= "table" then return false end
+  local sh = r.child
+  if type(sh.pid) ~= "number" or sh.pid <= 0 then return false end
+  if sh.name == "login" then
+    local a = r.ancestors
+    if type(a) ~= "table" or #a == 0 or type(a[#a]) ~= "table" or a[#a].pid ~= sh.pid then return false end
+    if #a == 1 then sh = r.foreground else sh = a[#a - 1] end
+  end
+  return type(sh) == "table" and type(sh.pid) == "number" and sh.pid > 0 and r.foreground.pid == sh.pid
 end
 local out = {}
 for i, c in ipairs(rex.args.calls) do
@@ -215,6 +229,10 @@ for i, c in ipairs(rex.args.calls) do
     end
     if c.unless_ended and ended(r) then
       out[i].ended = true
+      break
+    end
+    if c.unless_shell and shell_alone(r) then
+      out[i].shell = true
       break
     end
   end
@@ -264,7 +282,8 @@ const (
 // call is one API call of batchScript: in the -s session, or (SessionOf,
 // counted from 1) in the session the SessionOf-th call made; UnlessBlocked
 // ends the batch at a blocked status record, UnlessEnded at a block whose
-// process ended. A call with no method but Sleep waits that many seconds.
+// process ended, UnlessShell at a block whose shell alone runs. A call with
+// no method but Sleep waits that many seconds.
 type call struct {
 	Method        string  `json:"method,omitempty"`
 	Session       bool    `json:"session,omitempty"`
@@ -272,6 +291,7 @@ type call struct {
 	Payload       any     `json:"payload,omitempty"`
 	UnlessBlocked bool    `json:"unless_blocked,omitempty"`
 	UnlessEnded   bool    `json:"unless_ended,omitempty"`
+	UnlessShell   bool    `json:"unless_shell,omitempty"`
 	Sleep         float64 `json:"sleep,omitempty"`
 }
 
@@ -296,12 +316,14 @@ type batchResult struct {
 
 // callDone is one call's result, or its error as Rex words it; Blocked says
 // an unless_blocked call found a blocked record and ended the batch, Ended an
-// unless_ended call a block whose process ended.
+// unless_ended call a block whose process ended, Shell an unless_shell call
+// a block whose shell alone runs.
 type callDone struct {
 	Result  json.RawMessage `json:"result"`
 	Error   string          `json:"error"`
 	Blocked bool            `json:"blocked"`
 	Ended   bool            `json:"ended"`
+	Shell   bool            `json:"shell"`
 	method  string
 }
 
@@ -398,7 +420,7 @@ func (b *Backend) batchIn(ctx context.Context, s string, calls ...call) (batchRe
 
 // stopped reports whether the call ended its batch: it failed, or found a
 // blocked program or a block whose process ended.
-func (c callDone) stopped() bool { return c.Error != "" || c.Blocked || c.Ended }
+func (c callDone) stopped() bool { return c.Error != "" || c.Blocked || c.Ended || c.Shell }
 
 // firstError is the first call's error, in its class.
 func (r batchResult) firstError() error {

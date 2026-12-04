@@ -88,6 +88,15 @@ type Traits struct {
 	// Turns: a pane's Turn counts the times its program's status left
 	// working. Without it Turn is 0.
 	Turns bool
+	// SendsOnlyAtRest: Send types only into a program that reports itself
+	// at rest, idle or done (a turn it ended), and refuses any other status,
+	// or none, with nothing typed (ErrNotReady). herdr-core's: its
+	// terminal.send presses Enter about 200 ms after the paste without a
+	// second look at the status, so its adapter asks it to type only into a
+	// program whose status is still the idle or done it just read (if),
+	// which opens no dialog in between. Without it Send types into a program
+	// of any status but blocked.
+	SendsOnlyAtRest bool
 }
 
 // Reader reads a pane's screen: all a read-only mirror (magnum watch) needs.
@@ -148,8 +157,14 @@ type Backend interface {
 	// approves an agent. A backend checks the status in the same step as it
 	// types and, where it can, again before the Enter (herdr-core cannot:
 	// its terminal.send presses Enter about 200 ms after the paste without a
-	// second look, so a program that reports itself blocked in between gets
-	// the Enter; see hcterm's Send). An error of ErrUncertain says the
+	// second look, so there Send types only into a program that reports
+	// itself at rest, idle or done, Traits.SendsOnlyAtRest, which opens no
+	// dialog in between; see hcterm's Send). Where the pane's shell alone runs (the program
+	// ended: the shell would run each line as a command), Send types nothing
+	// and fails with ErrNotReady; a backend checks that in the same step as
+	// it types too (herdr-core: its status of a program clears once the
+	// shell is back in the foreground, which it samples every half second,
+	// and a Send there then refuses). An error of ErrUncertain says the
 	// paste may have arrived and the Enter may or may not have; any other
 	// error proves that nothing was typed. A backend without it (herdr,
 	// which keeps its own agent.prompt) fails with ErrUnsupported, after the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -86,25 +87,37 @@ func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error) {
 	return herdrPane(p, a, runs), nil
 }
 
-// foreground is what the shim knows of a pane's foreground: whether its
-// shell alone runs there (terminal.IdleShell), and the names of what runs.
+// foreground is what the shim knows of a pane's foreground: whether the
+// backend showed one at all (herdr-core shows none for a moment after a
+// terminal starts), whether its shell alone runs there
+// (terminal.IdleShell), and the names of what runs.
 type foreground struct {
+	known bool
 	shell bool
 	names []string
 }
 
 // listed is the foreground a List or a Get shows: its leader's name alone.
 func listed(f terminal.Foreground) foreground {
-	return foreground{shell: f.Shell, names: []string{f.Name}}
+	return foreground{known: f.Known, shell: f.Shell, names: []string{f.Name}}
 }
 
 // processed is the foreground a Process shows: every process's name.
 func processed(pi terminal.Process) foreground {
-	f := foreground{shell: terminal.IdleShell(pi)}
+	f := foreground{shell: terminal.IdleShell(pi), known: len(pi.Foreground) > 0}
 	for _, q := range pi.Foreground {
 		f.names = append(f.names, q.Name)
 	}
 	return f
+}
+
+// runs reports whether a program of kind runs in foreground fg: one of its
+// processes is named kind, or a name Options.Programs maps to kind.
+func (s *Shim) runs(fg foreground, kind string) bool {
+	if !fg.known || fg.shell || kind == "" {
+		return false
+	}
+	return slices.ContainsFunc(fg.names, func(n string) bool { return n != "" && (n == kind || s.o.Programs[n] == kind) })
 }
 
 // foregrounds is each pane's foreground by pane id: the List's where it
@@ -194,16 +207,18 @@ func (s *Shim) named(ctx context.Context) (map[string]Named, error) {
 
 // agentIn is the agent pane p runs, false for none: none while its shell is
 // in its foreground (fg), whatever its program last reported; else the
-// agent names gives it, under that name and kind; else one nobody named, of
-// the kind of p's program or of a process in its foreground
-// (Options.Programs).
+// agent names gives it, under that name and kind (a row still starting only
+// where its kind runs in a foreground the backend showed: a fresh pane whose
+// foreground is not known yet, or one that runs another program, is not the
+// agent a start launched); else one nobody named, of the kind of p's program
+// or of a process in its foreground (Options.Programs).
 func (s *Shim) agentIn(p terminal.Pane, fg foreground, names map[string]Named) (herdr.AgentInfo, bool) {
 	if fg.shell {
 		return herdr.AgentInfo{}, false
 	}
 	a := herdr.AgentInfo{PaneID: p.ID, WorkspaceID: p.Group, TabID: p.Group, AgentStatus: agentStatus(p.Status),
 		Cwd: p.Cwd, ForegroundCwd: p.ForegroundCwd, TerminalTitleStripped: p.Title}
-	if n, ok := names[p.ID]; ok {
+	if n, ok := names[p.ID]; ok && (!n.Starting || s.runs(fg, n.Kind)) {
 		a.Name, a.Agent = n.Name, n.Kind
 		return a, true
 	}

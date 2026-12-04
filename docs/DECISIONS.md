@@ -5997,6 +5997,120 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `no daemon:` line in TestRolesKinds (cli).
   - No migration, one new key (`[kinds.<name>] no_daemon`), no new dependency.
 
+- **The bridge's agent half: the driver of herdr's agent calls over any terminal backend** (2026-12-04, bridge S4).
+  - Why: agents' start.go and prompt.go call herdr's `agent.start` and `agent.prompt`. Rex and herdr-core have no
+    such calls, so the shim makes them from the contract's Run, Send, Get, Process and Read. start.go and prompt.go
+    do not change, and herdr's behaviour does not change. No daemon builds the shim yet (S5).
+  - The safety bar. An Enter in Claude Code's permission dialog approves it. So the driver never types into a
+    program that shows a dialog, never pastes into a bare shell, and never sends a prompt again after an outcome
+    it cannot know. magnum's own keys (folder trust, "Switch model?") still go through agents' screen-reading
+    code, which reads the screen again right before each key. AgentRead and AgentSendKeys keep that code working.
+  - AgentStart. The launch line is the kind as its command word, then each arg in single quotes (a quote in an
+    arg is closed, escaped and reopened). So a zsh function or alias named after the kind runs as it does when the
+    operator types it, and nothing in an arg expands. A kind that is no plain command word, or a line that
+    `CheckLine` refuses, is invalid_request before any call. The pane must be an idle shell (`terminal.IdleShell`
+    of its Process), else agent_pane_busy with nothing typed, which start.go retries as on herdr. A line longer
+    than 1000 bytes goes in only after the shell ran a probe line (` echo magnum-ready-$((N+1))`) and drew its
+    prompt after the output. Before its line editor runs, a terminal in canonical mode keeps at most 1024 bytes of
+    a line on macOS and drops the rest. The typed probe holds only the sum's expression, so its output proves that
+    the shell ran it. No output within 10 s is agent_start_input_failed, with the launch line not typed, which
+    start.go retries. The launch line is typed once, through Run. Then the driver reads the pane every poll:
+    - A status newer than the launch that is blocked is agent_not_ready. start.go's trust fallback then reads the
+      screen and answers a folder-trust dialog, as on herdr.
+    - The kind in the foreground with a newer status at rest (idle or done) is ready.
+    - The kind in the foreground with a screen that did not move for 2 s, and no newer working, is ready, its
+      status unknown.
+    - The kind seen and then the shell alone again is agent_not_found. The bound is herdr's timeout code.
+  - AgentPrompt, in this order, with nothing typed for any refusal:
+    - `CheckText` refuses the text: invalid_request.
+    - The pane is read (Get, and its Process where the Get shows no foreground). The shell alone is
+      agent_not_found, as herdr answers. A foreground not shown yet is agent_not_ready, and no agent is
+      agent_not_found.
+    - A blocked status is agent_blocked. Any status but idle or done, or none, is agent_not_ready.
+    - One Send. ErrNotReady (the backend found the shell, or a status not at rest, in the step that types) is
+      agent_not_ready, ErrBlocked agent_blocked and ErrGone agent_not_found. ErrUncertain is herdr's timeout code
+      without the backend's chain, so prompt.go keeps the run submitted and never sends it again. The driver
+      never sends twice.
+    - With a wait, a status newer than the send that is working or blocked acks it within herdr's 5 s window, and
+      so does a turn that moved (herdr-core: the agent worked and ended a turn between two reads). Without one,
+      the answer is agent_prompt_stalled. Then the wait's statuses answer within its timeout.
+  - Newer. A status is newer than a read before the launch or the send when its turn moved (`Traits.Turns`) or
+    its status time did (`Traits.StatusTimes`). On a backend with neither (herdr), only a status that differs
+    counts. A caller compares these values only with another read of the same pane, never with magnum's clock.
+  - Only an agent at rest. Rex reads the status again right before its Enter. herdr-core presses Enter about
+    200 ms after the paste and does not look again. An agent at work can open a dialog in that time, and the
+    Enter would answer it. So the driver prompts only an agent that reports idle or done, on every backend. On
+    herdr-core, Send also passes the word it read (`if: "idle"` or `if: "done"`), so the core types nothing when
+    the status moved after the read (`status_mismatch`, now ErrNotReady). The `if idle` alone that the S2 entry
+    proposed would refuse every agent that ended a turn, because programs report done then. The cost: a prompt to
+    a working agent waits in prompt.go's wait for a registered agent (up to 60 s for idle or done, then one
+    resend), and fails when the turn lasts longer. A program that reports no status (Claude Code before 2.1.295)
+    is never prompted over the shim.
+  - The bare shell. Every backend refuses a Send to a pane whose shell alone runs, with nothing typed, in the step
+    that types (`ErrNotReady`):
+    - Rex: the send script's process call carries `unless_shell` and ends the script before the paste
+      (`shell_alone` in the Lua).
+    - herdr-core: the core clears a program's status when its shell is back in the foreground (it samples every
+      500 ms), and the `if` word then refuses.
+    - The fake: Send refuses a pane with no program in its foreground.
+
+    The contract suite holds every backend to it (`sendShellCase`, and `sendAtRestCase` for
+    `Traits.SendsOnlyAtRest`). The driver checks before its Send too.
+  - New in the contract: `terminal.ErrNotReady` and `Traits.SendsOnlyAtRest` (herdr-core). In herdrshim,
+    `Named.Starting`: a row still starting names its pane only while its kind runs there, so a fresh pane or one
+    that runs another program is not the agent a start launched (S3 review P3-3). In terminaltest,
+    `Fake.OnInput`, which lets a test script a program by its input.
+  - AgentRead and AgentSendKeys find the pane through the registry's names (`ForNames`), else take the target as a
+    pane id. They do not look at the foreground: a read changes nothing, and agents falls back to PaneSendKeys on
+    agent_not_found. AgentRename does nothing, because the registry holds the name. `agents.New` binds a Herdr
+    that takes names (`namedHerdr`, an optional interface) to its registry: the starting and live rows with a name
+    and a pane, their kind, and whether they still start. agents does not build the shim, but it now imports
+    herdrshim for that interface's types. The S3 entry expected no import, but Go matches a method only by its exact
+    types, and `ForNames` takes `herdrshim.Names` and returns `*herdrshim.Shim`. herdrshim still imports no daemon,
+    agents included (TestTheSeamImportsNoDaemon).
+  - Rejected: reading herdr-core's `started` answer to `terminal.send` (the contract's Send returns no result, and
+    the ack reads the same change from the status time and the turn); a long line typed in parts (the line
+    editor can redraw between them); a prompt to a working agent on Rex alone (one rule for every backend).
+  - Known limits. The probe adds one line to the pane, its leading space keeps it out of a zsh history that
+    ignores such lines, and it needs a POSIX shell's `$(( ))`. On herdr-core, an agent that dies leaves its status
+    for up to 0.5 s, so a prompt in that time can reach the shell. agents' `/rename` through PaneRun has no status
+    guard, as on herdr. Neither Rex nor herdr-core keeps a person's draft out of the paste: Rex pastes into the
+    composer as it is, and herdr-core holds the paste while a draft is typed (up to 60 s, its `draft_wait`), as
+    herdr's `agent.prompt` does. Left to later slices: the instance's scope of the names and the engine and
+    factory on the Manager's named shim (S5, S3 review P3-4), bounded Lines (P3-5), conversation ids (S9, P3-7).
+  - Tests. These failed first against the stub that answered unknown_method: in herdrshim,
+    TestAgentStartTypesTheKindAndItsQuotedArgsIntoAnIdleShell,
+    TestAgentStartTypesNothingIntoAPaneThatIsNoIdleShell, TestAgentStartRefusesALaunchTheShellCannotTakeWhole,
+    TestAgentStartWaitsForAStatusNewerThanTheLaunchOrAStillScreen, TestAgentStartReadsABlockedStartupAsNotReady,
+    TestAgentStartSaysWhenTheAgentEndsOrNeverComes, TestALongLaunchLineWaitsForTheShellToRunAProbe,
+    TestAgentPromptAcksAStatusNewerThanItsSend, TestAgentPromptAcksATurnThatEndedBetweenTwoLooks,
+    TestAgentPromptStallsWithoutANewerWorkingOrBlocked, TestAgentPromptTypesNothingIntoABareShell,
+    TestAgentPromptTypesNothingIntoABlockedProgram, TestAgentPromptTypesOnlyIntoAnAgentAtRest,
+    TestAnUncertainSendIsHerdrsTimeoutAndIsNeverSentAgain, TestASendThatFindsTheShellBackTypesNothing,
+    TestAgentPromptWithNoWaitReturnsOnceSent, TestTheAgentsPaneIsFoundByItsName and
+    TestAStartingRowNamesOnlyItsKindRunning, on the traits of Rex, herdr-core and herdr. In agents, a Manager on
+    the shim over the terminal fake: TestStartAgentLaunchesOverTheTerminalShim,
+    TestALongLaunchLineGoesInAfterTheShellsProbe, TestStartAgentOverTheShimRetriesABusyPane,
+    TestStartAgentOverTheShimAnswersTheTrustDialog, TestSubmitOverTheShimAcksWorking,
+    TestSubmitOverTheShimAcksBlocked, TestSubmitOverTheShimThatStallsKeepsTheRunSubmitted,
+    TestAnUncertainSendOverTheShimIsNeverSentAgain, TestSubmitOverTheShimTypesNothingIntoABareShell,
+    TestSubmitOverTheShimTypesNothingIntoADialog and TestTheFirstCodexPromptOverTheShimWaitsForItsComposer. The
+    contract suite's shell case failed first on the Fake, Rex and herdr-core (herdrterm answers Send with
+    ErrUnsupported). Its at-rest case, Rex's TestTheBatchScriptKeepsItsSafetyLines and
+    TestSendTypesNothingIntoABlockWhoseShellAloneRuns, and herdr-core's TestSendTypesOnlyAtTheRestItRead fail on
+    the mutants below. The live tests (`MAGNUM_LIVE_REX`, `MAGNUM_LIVE_HERDR_CORE`) now send to a
+    pane whose shell alone runs (on Rex with an idle record that the shell printed, on herdr-core before a program
+    and after one ended) and show that nothing was typed and the screen never shows the text.
+  - Mutants, all killed: the driver's shell check dropped (with agentIn's), its shell and no-agent checks dropped
+    so the prompt reaches the backend, its blocked check dropped, its blocked and at-rest checks dropped, a second
+    Send after an uncertain one, an uncertain Send read as agent_not_ready (prompt.go would send again), AgentStart
+    without its idle-shell check, the Fake's Send without its shell, blocked or at-rest refusal, Rex's send
+    without `unless_shell` or its Lua ignoring it, herdr-core's Send without its rest word, and a rest word that is
+    always idle. The one that lives,
+    promptable without its own shell case, changes no answer: agentIn already finds no agent where the shell
+    alone runs.
+  - No migration, no new key, no new dependency, no new environment variable, no herdr call changed.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

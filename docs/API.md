@@ -43181,8 +43181,18 @@ var (
 	// ended, or an id of another server or of before a restart).
 	ErrGone = errors.New("terminal pane or group gone")
 	// ErrBlocked: the backend refused input for a program that waits on a
-	// dialog. Send always refuses it where the program reports it; Run may.
+	// dialog. Send always refuses it where the program reports it before the
+	// paste; after the paste only where the backend looks again before its
+	// Enter (herdr-core cannot, so magnum's Send there types only into a
+	// program that reports itself at rest: Traits.SendsOnlyAtRest). Run may.
 	ErrBlocked = errors.New("terminal program blocked")
+	// ErrNotReady: Send typed nothing because the pane's program cannot take
+	// a text now: its shell alone runs there (the program ended, or never
+	// started: a shell would run each line of the text as a command), or,
+	// on a backend that types only into a program that reports itself at
+	// rest (Traits.SendsOnlyAtRest), the program reports a status other than
+	// idle or done, or none.
+	ErrNotReady = errors.New("terminal program not ready for text")
 	// ErrTimeout: the call ran out of time, the client's or the backend's.
 	ErrTimeout = errors.New("terminal call timed out")
 	// ErrUncertain: Run, Send or Keys failed after input may have arrived (a
@@ -43298,8 +43308,14 @@ type Backend interface {
 	// approves an agent. A backend checks the status in the same step as it
 	// types and, where it can, again before the Enter (herdr-core cannot:
 	// its terminal.send presses Enter about 200 ms after the paste without a
-	// second look, so a program that reports itself blocked in between gets
-	// the Enter; see hcterm's Send). An error of ErrUncertain says the
+	// second look, so there Send types only into a program that reports
+	// itself at rest, idle or done, Traits.SendsOnlyAtRest, which opens no
+	// dialog in between; see hcterm's Send). Where the pane's shell alone runs (the program
+	// ended: the shell would run each line as a command), Send types nothing
+	// and fails with ErrNotReady; a backend checks that in the same step as
+	// it types too (herdr-core: its status of a program clears once the
+	// shell is back in the foreground, which it samples every half second,
+	// and a Send there then refuses). An error of ErrUncertain says the
 	// paste may have arrived and the Enter may or may not have; any other
 	// error proves that nothing was typed. A backend without it (herdr,
 	// which keeps its own agent.prompt) fails with ErrUnsupported, after the
@@ -43527,6 +43543,15 @@ type Traits struct {
 	// Turns: a pane's Turn counts the times its program's status left
 	// working. Without it Turn is 0.
 	Turns bool
+	// SendsOnlyAtRest: Send types only into a program that reports itself
+	// at rest, idle or done (a turn it ended), and refuses any other status,
+	// or none, with nothing typed (ErrNotReady). herdr-core's: its
+	// terminal.send presses Enter about 200 ms after the paste without a
+	// second look at the status, so its adapter asks it to type only into a
+	// program whose status is still the idle or done it just read (if),
+	// which opens no dialog in between. Without it Send types into a program
+	// of any status but blocked.
+	SendsOnlyAtRest bool
 }
     Traits are the differences between the backends that the contract does not
     hide.
@@ -43656,12 +43681,14 @@ func (b *Backend) Read(ctx context.Context, id string, rs terminal.ReadSpec) (te
     than asked.
 
 func (b *Backend) Run(ctx context.Context, id, line string) error
-    Run is send of line, once line is one line (CheckLine): on hc a line run is
-    a paste of it and then Enter, the bytes Send of that line would type.
+    Run is send of line, once line is one line (CheckLine): on hc a line run
+    is a paste of it and then Enter, the bytes Send of that line would type.
+    It asks no status: a line goes to a shell, which reports none.
 
 func (b *Backend) Send(ctx context.Context, id, text string) error
     Send is send of text, once it is a text Send may paste (CheckText; nothing
-    is asked of the core, not even a hello, when it is not).
+    is asked of the core, not even a hello, when it is not), to a program that
+    reports itself at rest alone, idle or done (Traits.SendsOnlyAtRest).
 
     What hc 0.1.23 promises of terminal.send, and what it does not (probed):
       - It looks at the program's status in the same step as it types the paste,
@@ -43680,6 +43707,18 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
         when it reports a status and did not (at once when it reports none).
         The caller's context alone bounds it: one that ends after the request
         went out is ErrUncertain, with the text perhaps typed.
+
+    So Send asks hc to type only into a program whose status is still the one
+    at rest that terminal.get just read: done when it read done (a turn the
+    program ended), else idle (if, checked in the same step as the paste,
+    after a person's draft is held). A program at rest at its prompt opens
+    no dialog between the paste and the Enter, and one that went working
+    meanwhile (a person sent their draft) is refused. Any other status, or none,
+    is ErrNotReady with nothing typed (status_mismatch): a program that reports
+    working or error, or reports nothing, is never prompted here. The same check
+    keeps a text out of a shell: hc clears a program's status once its shell is
+    back in the foreground (it samples the foreground every 500 ms, so a program
+    that ended within the last half second still reads as its last status).
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is terminal.run of a shell labeled with the anchor's tab, after
@@ -43711,16 +43750,20 @@ polls of Process and Read; every error comes back in the shape herdr's client
 gives an error of that meaning (errors.go), so herdr.IsCode, herdr.NoServer and
 herdr.IsTimeout answer as on herdr.
 
-A pane runs an agent while its foreground is not its shell and either its Names
-source names it (the registry's rows: the name and kind magnum started it under)
-or its program, or a process in its foreground, is one of Options.Programs (an
-agent magnum did not start). The agent's status is the pane's, its program's own
-report.
+A pane runs an agent while its foreground is not its shell and either its
+Names source names it (the registry's rows: the name and kind magnum started
+it under; a row still starting only where its kind runs in a foreground the
+backend showed) or its program, or a process in its foreground, is one of
+Options.Programs (an agent magnum did not start). The agent's status is the
+pane's, its program's own report.
 
-The agent calls (AgentStart, AgentPrompt, AgentRead, AgentSendKeys, AgentRename)
-are not built yet: each answers herdr's unknown_method. It imports the contract
-and herdr's types alone, reads no registry, hook or transcript, and logs nothing
-of its own.
+The agent calls are the driver (driver.go): AgentStart types the kind and
+its quoted args into a proven idle shell and waits for the agent to be ready;
+AgentPrompt sends a prompt only to an agent at rest (idle or done) that reports
+no dialog, never into a bare shell, and acks it by a status newer than the send;
+AgentRead and AgentSendKeys find the agent's pane by its name; AgentRename does
+nothing (the registry holds the name). It imports the contract and herdr's types
+alone, reads no registry, hook or transcript, and logs nothing of its own.
 
 CONSTANTS
 
@@ -43738,8 +43781,12 @@ type Clock interface {
     Clock is the time the shim's waits keep: Now, and Sleep, which waits d or
     until ctx is done (its error then).
 
-type Named struct{ Name, Kind, Pane string }
-    Named is an agent the registry knows: its name, its kind and its pane.
+type Named struct {
+	Name, Kind, Pane string
+	Starting         bool
+}
+    Named is an agent the registry knows: its name, its kind and its pane,
+    and whether its row is still starting (the agent not yet seen running).
 
 type Names func(ctx context.Context) ([]Named, error)
     Names lists the agents the registry knows. A Named with no name or no pane
@@ -43767,20 +43814,74 @@ type Shim struct {
 func New(b terminal.Backend, o Options) *Shim
     New is the shim of backend b. It names no agent until ForNames.
 
-func (s *Shim) AgentPrompt(context.Context, string, string, *herdr.PromptWait) (herdr.AgentInfo, error)
-    AgentPrompt is not built yet: herdr's unknown_method, nothing typed.
+func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr.PromptWait) (herdr.AgentInfo, error)
+    AgentPrompt sends text to the agent target names (its row's name, or a pane
+    id) as herdr's agent.prompt, never into a dialog and never into a shell:
 
-func (s *Shim) AgentRead(context.Context, string, herdr.ReadOptions) (herdr.ReadResult, error)
-    AgentRead is not built yet: herdr's unknown_method.
+      - A text Send may not paste is refused first (invalid_request).
+      - The pane is read (Get, and its Process where the Get shows no
+        foreground): a pane that is not there, or whose shell alone runs there,
+        is agent_not_found (a prompt there would run as commands); one whose
+        foreground is not known yet is agent_not_ready, and one that runs no
+        agent (agentIn) agent_not_found.
+      - The agent's own status decides: blocked (a dialog) is agent_blocked;
+        any status but idle or done, or none, is agent_not_ready (a dialog it
+        opens between the paste and the Enter would get the Enter). Nothing is
+        typed for any of them.
+      - Then one Send: an error that proves nothing was typed keeps its
+        class (ErrNotReady, the shell found in the same step as the paste,
+        is agent_not_ready; ErrBlocked agent_blocked; ErrGone agent_not_found);
+        one that may have typed it (ErrUncertain) is herdr's timeout, so the
+        caller keeps the run submitted and never sends it again. The driver
+        never sends twice.
+      - With a wait, the send is acked within ackWindow (herdr's 5 s) by a
+        status newer than the send that is working or blocked, or by a turn that
+        moved (herdr-core: the agent worked and ended a turn between two looks,
+        acked as working); none is agent_prompt_stalled. A status in wait.Until
+        then answers (until wait.Timeout: herdr's timeout code; an Until of
+        none is idle, done or blocked). With no wait it answers once the text is
+        sent.
+
+func (s *Shim) AgentRead(ctx context.Context, target string, o herdr.ReadOptions) (herdr.ReadResult, error)
+    AgentRead reads the pane of the agent target names (resolve), as PaneRead
+    reads a pane; a target that names nothing is agent_not_found.
 
 func (s *Shim) AgentRename(context.Context, string, string) error
-    AgentRename is not built yet: herdr's unknown_method.
+    AgentRename does nothing: the registry holds an agent's name, and the Names
+    source gives it to the shim.
 
-func (s *Shim) AgentSendKeys(context.Context, string, ...string) error
-    AgentSendKeys is not built yet: herdr's unknown_method, nothing pressed.
+func (s *Shim) AgentSendKeys(ctx context.Context, target string, keys ...string) error
+    AgentSendKeys presses keys in the pane of the agent target names (resolve),
+    as PaneSendKeys does: a key outside the vocabulary is invalid_key before any
+    is pressed, a target that names nothing agent_not_found. The keys a dialog
+    gets are the callers': they read the screen right before each.
 
-func (s *Shim) AgentStart(context.Context, herdr.AgentStartOptions) (herdr.AgentStarted, error)
-    AgentStart is not built yet: herdr's unknown_method.
+func (s *Shim) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr.AgentStarted, error)
+    AgentStart launches an agent of kind o.Kind, with o.Args, in pane o.PaneID
+    and waits until it is ready, as herdr's agent.start:
+
+      - The launch line is the kind as its command word, then each arg in single
+        quotes (launchLine): a shell function or alias of the kind's name,
+        a wrapper, runs as it does when the operator types it. A kind that is
+        no command word, or an arg the line cannot carry, is refused before any
+        call (invalid_request).
+      - The pane must be an idle shell (Process), else agent_pane_busy with
+        nothing typed; a pane that is not there is pane_not_found.
+      - A line longer than longLine is typed only once the shell ran a short
+        probe line and drew its prompt after it (probe); one that shows no probe
+        output within probeWait is agent_start_input_failed, the launch line not
+        typed, which the caller retries as herdr's own.
+      - The line goes in once, through Run. Then, every Options.Poll until
+        o.Timeout (startWait when none), the start reads the pane: a status
+        newer than the launch that is blocked is agent_not_ready (blocked in its
+        startup: the caller's trust fallback reads the screen); the kind in the
+        foreground (runs) with a newer status at rest, or with a screen that did
+        not move for stillFor and no newer working, is ready; the kind seen and
+        then the shell alone again is agent_not_found (it ended in its start);
+        the bound is herdr's timeout code.
+
+    The agent comes back under o.Name and o.Kind, its status the newer one it
+    reported (unknown when none), and Argv is the kind and its args.
 
 func (s *Shim) ForNames(n Names) *Shim
     ForNames is a copy of s whose agents' names come from n (one Manager's
@@ -44084,9 +44185,10 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
     each line break as a carriage return, probed, so each line goes as typed)
     and presses Enter once, in one script that refuses a program that reports
     itself blocked (any of its status records) before the paste and again before
-    the Enter, and a block whose process ended (see List) before the paste,
-    ErrGone with nothing typed (sendCalls). CheckText takes the text and id is
-    a full block id before rex runs. What an error says of the input follows
+    the Enter, a block whose process ended (see List) before the paste, ErrGone
+    with nothing typed, and a block whose shell alone runs before the paste,
+    ErrNotReady with nothing typed (sendCalls). CheckText takes the text and id
+    is a full block id before rex runs. What an error says of the input follows
     the call that ended the batch (sendErr); a learned session id that names
     no session any more is tried once more by the session's label, since then
     nothing ran.
@@ -44218,6 +44320,14 @@ func (f *Fake) Label(ctx context.Context, pane, label string) error
 func (f *Fake) List(ctx context.Context) (terminal.View, error)
     List is every group and every pane, in the order they were made.
 
+func (f *Fake) OnInput(fn func(pane string, typed []string))
+    OnInput has fn run after each Run, Send and Keys that typed into a pane,
+    with what it typed in Typed's words ("run:<line>"; "paste:<text>" and
+    "key:enter"; "key:<key>" for each key), before the call returns and outside
+    the fake's lock: a test's program reacts to its input there (a launch line
+    starts it, SetForeground; a prompt has it report working, SetStatus).
+    nil removes it.
+
 func (f *Fake) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
     Open makes a group and its root shell.
 
@@ -44251,7 +44361,10 @@ func (f *Fake) Send(ctx context.Context, pane, text string) error
     Send pastes text and presses Enter: Typed shows "paste:<text>", then
     "key:enter". A text Send may not paste (terminal.CheckText) is refused with
     ErrInvalidInput, also while the server is stopped; a program that reports
-    itself blocked refuses it with ErrBlocked. Either way nothing is typed.
+    itself blocked refuses it with ErrBlocked; a pane whose shell alone runs
+    (SetForeground of none), and, with Traits.SendsOnlyAtRest, a program that
+    does not report itself idle or done, with ErrNotReady. Either way nothing is
+    typed.
 
 func (f *Fake) SetBlocked(pane, program, kind string)
     SetBlocked has the pane's program report itself blocked, of kind kind

@@ -152,29 +152,6 @@ func TestEachPaneMethodIsItsBackendCall(t *testing.T) {
 	}
 }
 
-// The agent calls are not built yet: each is herdr's unknown_method, the
-// answer of a server without the method, and calls no backend method (no
-// prompt is typed, no key pressed).
-func TestTheAgentCallsAreHerdrsUnknownMethod(t *testing.T) {
-	r := newRig(t)
-	_, p := r.open("talkable-1", 1)
-	n := len(r.fake.Calls())
-	_, start := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-a", Kind: "claude", PaneID: p[0]})
-	_, prompt := r.shim.AgentPrompt(r.ctx, "mg-a", "review", &herdr.PromptWait{Until: []herdr.Status{herdr.StatusWorking}})
-	_, read := r.shim.AgentRead(r.ctx, "mg-a", herdr.ReadOptions{})
-	for name, err := range map[string]error{
-		"AgentStart": start, "AgentPrompt": prompt, "AgentRead": read,
-		"AgentRename": r.shim.AgentRename(r.ctx, "mg-a", "mg-b"), "AgentSendKeys": r.shim.AgentSendKeys(r.ctx, "mg-a", "esc"),
-	} {
-		if !herdr.IsCode(err, herdr.CodeUnknownMethod) || herdr.IsTimeout(err) {
-			t.Errorf("%s = %v, want unknown_method", name, err)
-		}
-	}
-	if calls := r.callsSince(n); len(calls) != 0 {
-		t.Fatalf("the agent calls made backend calls %+v", calls)
-	}
-}
-
 // The shim is a herdr.View, so a slot guard reads it through GuardView. A
 // side that runs no server holds the guard off: its programs may outlive
 // their server (herdr-core's holder) or come back with it (Rex's resume),

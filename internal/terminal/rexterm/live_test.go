@@ -188,6 +188,7 @@ func TestLiveRexAdapter(t *testing.T) {
 	l.process()
 	l.keys()
 	l.keyBytes()
+	l.sendToShell()
 	l.send()
 	l.status()
 	l.sendBlocked()
@@ -630,6 +631,36 @@ func (l *live) send() {
 			t.Fatalf("Send with bracketed paste %v typed\n%s\nwant\n%s (or its line break as 0d)", bracketed, got, want("\n"))
 		}
 	}
+}
+
+// sendToShell sends into a pane whose shell alone runs, after the shell
+// itself printed an idle report (a record a program that ended leaves
+// behind): Send fails with ErrNotReady, certain, and the screen never shows
+// the text, which a shell at its prompt would echo and run.
+func (l *live) sendToShell() {
+	t, ctx := l.t, l.ctx()
+	l.waitFor("an idle shell in "+l.root.ID, func() bool {
+		p, err := l.b.Process(ctx, l.root.ID)
+		return err == nil && terminal.IdleShell(p)
+	})
+	l.must("Run", l.b.Run(ctx, l.root.ID, osc("state=idle:app=fakeagent")+`; echo reported-$((40+2))-idle`))
+	l.shows(l.root.ID, "reported-42-idle")
+	l.waitFor("an idle shell in "+l.root.ID, func() bool {
+		p, err := l.b.Process(ctx, l.root.ID)
+		return err == nil && terminal.IdleShell(p)
+	})
+	if p, err := l.b.Get(ctx, l.root.ID); err != nil || p.Status != terminal.StatusIdle {
+		t.Fatalf("the pane before Send = %+v, %v; want the idle record the shell printed", p, err)
+	}
+	err := l.b.Send(ctx, l.root.ID, "echo should-not-run\necho second-line")
+	if !errors.Is(err, terminal.ErrNotReady) || errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send to a pane whose shell alone runs = %v, want ErrNotReady, certain", err)
+	}
+	time.Sleep(time.Second) // a paste and its Enter would show within it
+	if s := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped}); strings.Contains(s.Text, "should-not-run") {
+		t.Fatalf("the shell's screen after a refused Send shows its text: %q", s.Text)
+	}
+	t.Logf("Send to a pane whose shell alone runs, an idle record on it: %v; its screen never shows the text", err)
 }
 
 // osc is a printf of an OSC 7501 report of fields.

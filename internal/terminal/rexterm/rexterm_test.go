@@ -29,6 +29,10 @@ func TestRexKeepsTheTerminalContract(t *testing.T) {
 }
 
 // opened is a fake with one group of two panes, its runs forgotten.
+// agentProc is the program a test's Send prompts, in its pane's foreground:
+// Send types nothing where the shell alone runs.
+var agentProc = terminal.Proc{PID: 4343, Name: "claude", Argv: []string{"claude"}}
+
 func opened(t *testing.T) (*fakeRex, *rexterm.Backend, terminal.Group, terminal.Pane, terminal.Pane) {
 	t.Helper()
 	f := newFakeRex(false)
@@ -53,6 +57,7 @@ func opened(t *testing.T) (*fakeRex, *rexterm.Backend, terminal.Group, terminal.
 // one capture.
 func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 	f, b, g, root, p := opened(t)
+	f.setForeground(root.ID, agentProc) // Send prompts a program, never the shell
 	ctx := t.Context()
 	sid := f.sessions[0].id
 	do := "do -s " + sid + " -e <batch> --args - --json"
@@ -111,6 +116,7 @@ func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 // adapter asks Rex to do.
 func TestEachBatchMakesTheAPICallsItSays(t *testing.T) {
 	f, b, g, root, p := opened(t)
+	f.setForeground(root.ID, agentProc) // Send prompts a program, never the shell
 	ctx := t.Context()
 	env := map[string]string{"MAGNUM_AGENT": "mg-talkable-5-judge"}
 	for _, row := range []struct {
@@ -139,12 +145,12 @@ func TestEachBatchMakesTheAPICallsItSays(t *testing.T) {
 		{"Process", func() error { _, err := b.Process(ctx, root.ID); return err },
 			`com.superlogical.terminal.process {"args":{},"block_id":"` + root.ID + `"}`},
 		// Send: the status, the batch ending if it is blocked; the process,
-		// the batch ending if it ended; the paste; a wait; the status again;
-		// then one Enter. The status and the Enter are one script, so no
-		// report between them goes unread.
+		// the batch ending if it ended or its shell alone runs; the paste; a
+		// wait; the status again; then one Enter. The status and the Enter
+		// are one script, so no report between them goes unread.
 		{"Send", func() error { return b.Send(ctx, root.ID, "hello\n\tfrom alice") },
 			`com.superlogical.terminal.program_status {"args":{},"block_id":"` + root.ID + `"} unless blocked | ` +
-				`com.superlogical.terminal.process {"args":{},"block_id":"` + root.ID + `"} unless ended | ` +
+				`com.superlogical.terminal.process {"args":{},"block_id":"` + root.ID + `"} unless ended unless shell | ` +
 				`block.event {"block_id":"` + root.ID + `","event":{"payload":{"text":"hello\n\tfrom alice"},"type":"paste"}} | ` +
 				`sleep 0.2 | ` +
 				`com.superlogical.terminal.program_status {"args":{},"block_id":"` + root.ID + `"} unless blocked | ` +
@@ -165,8 +171,9 @@ func TestEachBatchMakesTheAPICallsItSays(t *testing.T) {
 // batchCalls is a batch's calls as "method payload | ...", each payload
 // marked session-bound by the script, not by the adapter; a call that ends
 // the batch when it finds a blocked status says "unless blocked", one that
-// ends it at a block whose process ended "unless ended", and a wait is
-// "sleep <seconds>".
+// ends it at a block whose process ended "unless ended", one that ends it at
+// a block whose shell alone runs "unless shell", and a wait is "sleep
+// <seconds>".
 func batchCalls(t *testing.T, stdin string) string {
 	t.Helper()
 	var in struct {
@@ -177,6 +184,7 @@ func batchCalls(t *testing.T, stdin string) string {
 			Sleep         float64        `json:"sleep"`
 			UnlessBlocked bool           `json:"unless_blocked"`
 			UnlessEnded   bool           `json:"unless_ended"`
+			UnlessShell   bool           `json:"unless_shell"`
 		} `json:"calls"`
 	}
 	if err := json.Unmarshal([]byte(stdin), &in); err != nil {
@@ -204,6 +212,9 @@ func batchCalls(t *testing.T, stdin string) string {
 		}
 		if c.UnlessEnded {
 			s += " unless ended"
+		}
+		if c.UnlessShell {
+			s += " unless shell"
 		}
 		out = append(out, s)
 	}
@@ -340,12 +351,64 @@ func TestARecentReadLeavesOutTheRowItsTailStartsInside(t *testing.T) {
 	}
 }
 
+// The lines of the batch script that keep Send's text out of a dialog and
+// out of a shell: a blocked record of any of the program's records, the
+// shell alone in the block's foreground (processResult.shell and
+// terminal.IdleShell, in Lua), and each check ending the batch before the
+// next call. The fake answers the script in Go, so no hermetic test runs
+// these lines: a change to them needs a run of the live test
+// (MAGNUM_LIVE_REX=1), which sends to a blocked program and to a shell.
+func TestTheBatchScriptKeepsItsSafetyLines(t *testing.T) {
+	for _, line := range []string{
+		"  for _, rec in ipairs(r.records) do\n    if rec.state == \"blocked\" then return true end\n  end",
+		"  local sh = r.child\n  if type(sh.pid) ~= \"number\" or sh.pid <= 0 then return false end\n  if sh.name == \"login\" then",
+		"    if type(a) ~= \"table\" or #a == 0 or type(a[#a]) ~= \"table\" or a[#a].pid ~= sh.pid then return false end\n" +
+			"    if #a == 1 then sh = r.foreground else sh = a[#a - 1] end",
+		"  return type(sh) == \"table\" and type(sh.pid) == \"number\" and sh.pid > 0 and r.foreground.pid == sh.pid\nend",
+		"    local r, e = rex.call(c.method, p)\n    out[i] = {result = r, error = e}\n    if e then break end\n" +
+			"    if c.unless_blocked and blocked(r) then\n      out[i].blocked = true\n      break\n    end\n" +
+			"    if c.unless_ended and ended(r) then\n      out[i].ended = true\n      break\n    end\n" +
+			"    if c.unless_shell and shell_alone(r) then\n      out[i].shell = true\n      break\n    end\n",
+	} {
+		if script := rexterm.BatchScript; !strings.Contains(script, line) {
+			t.Errorf("the batch script lost the line\n%s", line)
+		}
+	}
+}
+
+// Send types nothing into a block whose shell alone runs, the program it was
+// for gone, on Linux (the shell is the block's child) and on macOS (the
+// shell is login's): ErrNotReady, certain, and the batch ends at the process
+// call, before the paste.
+func TestSendTypesNothingIntoABlockWhoseShellAloneRuns(t *testing.T) {
+	for _, mac := range []bool{false, true} {
+		f := newFakeRex(mac)
+		b := f.backend("magnum-reviews")
+		_, root, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.setForeground(root.ID, agentProc)
+		f.report(root.ID, terminal.StatusIdle)
+		f.setForeground(root.ID) // the agent exited; its idle record may outlive it
+		f.reset()
+		err = b.Send(t.Context(), root.ID, "Review PR #12.\nThen post.")
+		if !errors.Is(err, terminal.ErrNotReady) || errors.Is(err, terminal.ErrUncertain) || errors.Is(err, terminal.ErrGone) {
+			t.Errorf("mac %v: Send to a block whose shell alone runs = %v, want ErrNotReady alone", mac, err)
+		}
+		if got := f.typedInto(root.ID); len(got) > 0 {
+			t.Errorf("mac %v: Send to a block whose shell alone runs typed %q", mac, got)
+		}
+	}
+}
+
 // Send pastes the text and presses Enter once, and a program that reports
 // itself blocked after it took the paste (a dialog the paste opened) keeps its
 // Enter: Send fails with ErrBlocked and ErrUncertain, the paste typed and no
 // Enter, since an Enter in a permission dialog would approve it.
 func TestSendHoldsBackEnterWhenThePasteBlocksTheProgram(t *testing.T) {
 	f, b, _, root, _ := opened(t)
+	f.setForeground(root.ID, agentProc)
 	ctx := t.Context()
 	if err := b.Send(ctx, root.ID, "Review PR #12.\nThen post."); err != nil {
 		t.Fatal(err)
@@ -406,6 +469,7 @@ func TestABlockCommandRetriesAStaleSessionIDByItsLabel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		f.setForeground(root.ID, agentProc) // Send prompts a program, never the shell
 		if err := call(b, root.ID); err != nil {
 			t.Errorf("%s in the session made anew, with a stale learned id = %v; want the call by the label", name, err)
 		}

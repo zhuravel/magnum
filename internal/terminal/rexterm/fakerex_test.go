@@ -332,12 +332,14 @@ type batchCall struct {
 	Sleep         float64         `json:"sleep"`
 	UnlessBlocked bool            `json:"unless_blocked"`
 	UnlessEnded   bool            `json:"unless_ended"`
+	UnlessShell   bool            `json:"unless_shell"`
 }
 
 // batch is the batch script in session s (nil without -s): each call in
 // order, up to the first that fails, or, marked unless_blocked, finds a
 // blocked status record, or, marked unless_ended, finds a block whose
-// process ended; a sleep is waited (the fake waits no time).
+// process ended, or, marked unless_shell, one whose shell alone runs; a
+// sleep is waited (the fake waits no time).
 func (f *fakeRex) batch(s *frSession, stdin []byte) (any, bool) {
 	var in struct {
 		Calls []batchCall `json:"calls"`
@@ -363,6 +365,10 @@ func (f *fakeRex) batch(s *frSession, stdin []byte) (any, bool) {
 		}
 		if c.UnlessEnded && hasEnded(r) {
 			results = append(results, map[string]any{"result": r, "ended": true})
+			break
+		}
+		if c.UnlessShell && hasShellAlone(r) {
+			results = append(results, map[string]any{"result": r, "shell": true})
 			break
 		}
 		results = append(results, map[string]any{"result": r})
@@ -405,6 +411,31 @@ func hasBlocked(r any) bool {
 func hasEnded(r any) bool {
 	m, _ := r.(map[string]any)
 	return m["child"] == nil && m["last_exit"] != nil
+}
+
+// hasShellAlone reports whether a process answer is a block's whose shell
+// alone runs in its foreground: the shell is the child (Linux) or, under
+// login (macOS), the foreground itself when the ancestors are login alone,
+// else the ancestor above login; the foreground is that shell.
+func hasShellAlone(r any) bool {
+	m, _ := r.(map[string]any)
+	child, _ := m["child"].(map[string]any)
+	fg, _ := m["foreground"].(map[string]any)
+	if child == nil || fg == nil {
+		return false
+	}
+	sh := child
+	if child["name"] == "login" {
+		anc, _ := m["ancestors"].([]any)
+		if len(anc) == 0 || anc[len(anc)-1].(map[string]any)["pid"] != child["pid"] {
+			return false
+		}
+		sh = fg
+		if len(anc) > 1 {
+			sh = anc[len(anc)-2].(map[string]any)
+		}
+	}
+	return sh["pid"] == fg["pid"]
 }
 
 // tail is the tail script: the block's size when asked, format of its output
