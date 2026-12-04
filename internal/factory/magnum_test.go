@@ -363,17 +363,20 @@ func TestPRStatesReadsTheRowTheVerdictTheLoopAndTheStalemate(t *testing.T) {
 }
 
 // A PR magnum does not review is read with why, in magnum's own words as
-// its row keeps them: the watch rule that skips it, or the Codex flag that
-// holds it.
+// its row keeps them: the watch rule that skips it, the Codex flag that
+// holds it, or your mute (and the mute itself).
 func TestPRStatesReadsWhyMagnumDoesNotReviewAPR(t *testing.T) {
 	l, st := magnumLayout(t)
 	ctx := t.Context()
 	head := strings.Repeat("ab", 20)
-	skips := map[int]string{11: "bot author", 12: "Codex flagged it as a possible cybersecurity risk: never reviewed again"}
+	skips := map[int]string{11: "bot author", 12: "Codex flagged it as a possible cybersecurity risk: never reviewed again", 13: "muted"}
 	var refs []PRRef
 	for n, why := range skips {
 		pr := magnumPR(t, st, n, head, nil)
-		if err := st.TransitionPR(ctx, pr.ID, nil, store.PRIneligible, func(u *store.PRUpdate) { u.Set("skip_reason", why) }); err != nil {
+		if err := st.TransitionPR(ctx, pr.ID, nil, store.PRIneligible, func(u *store.PRUpdate) {
+			u.Set("skip_reason", why)
+			u.Set("muted", n == 13)
+		}); err != nil {
 			t.Fatal(err)
 		}
 		refs = append(refs, PRRef{"example/shop", n})
@@ -383,8 +386,9 @@ func TestPRStatesReadsWhyMagnumDoesNotReviewAPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ref := range refs {
-		if v := views[ref]; v.State != store.PRIneligible || v.SkipReason != skips[ref.Number] {
-			t.Errorf("#%d: %s, skipped as %q; want ineligible, %q", ref.Number, v.State, v.SkipReason, skips[ref.Number])
+		if v := views[ref]; v.State != store.PRIneligible || v.SkipReason != skips[ref.Number] || v.Muted != (ref.Number == 13) {
+			t.Errorf("#%d: %s, skipped as %q, muted %v; want ineligible, %q, muted only #13", ref.Number, v.State, v.SkipReason, v.Muted,
+				skips[ref.Number])
 		}
 	}
 }

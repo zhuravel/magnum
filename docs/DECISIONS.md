@@ -39895,6 +39895,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     before, with the panel shown it read the footer's rule.
   - Left as it is, for the operator's ruling: a task already on NEEDS YOU at the upgrade whose span holds
     master's "the local review stopped for you" for a round that did not finish reads as review_stop.
+- 2026-12-04 Desk C, follow-up after the landing: the review of the landed round found five small faults.
+  - A PR the publish finds or opens that is not the one you approved (another author, base or head, or a
+    draft) has its own class, pr_differs: "the factory publishes only a PR of yours, ready for review, on
+    the base and head you approved, and this PR differs". Before, it read as branch_moved, whose line says
+    the head and the card you pushed changed since, and neither did. A remote branch at a head the factory
+    did not push stays branch_moved.
+  - A check's key or command that cannot run (no precheck.specs, a command denied, missing or not
+    executable, a table_stats file the migration lint cannot read) moves the task as setup_missing, the
+    config's or the machine's, not as the generic class. The precheck and the proof mark such a failure
+    (failSetup, the proof's setup) when it is the one the result says.
+  - Every line of a class's why after the first fits the panel at 140 columns, which a waits test holds.
+    not_reviewed names the Codex flag first, so the panel at 100 columns keeps it, and fixer_calls drops
+    its semicolon and fits too.
+  - A PR you muted or ignored reads as muted while magnum's look is not fresh too (PRState.Muted from
+    prs.muted, staleOff), as the look puts a mute before a baseline or an ineligible PR. Before, it read as
+    a PR magnum does not review, whose lines name a watch rule or a Codex flag.
+  - Left as it is: the because check matches a because field by its name in any struct, and does not
+    check a write into a declared because's own fields. Such words read as the generic class, so the
+    screen stays honest.
+  - No migration, no new configuration key, no new key binding, no new dependency.
 
 ## Learned rules
 

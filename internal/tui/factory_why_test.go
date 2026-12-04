@@ -387,6 +387,37 @@ func TestALeftAloneRowSaysNoYouAndNoWaited(t *testing.T) {
 	}
 }
 
+// The panel of a PR magnum does not review names the Codex flag that may
+// hold it at 100 columns, where it cuts the line, and draws the line whole
+// at 140.
+func TestANotReviewedRowsPanelNamesTheCodexFlag(t *testing.T) {
+	for _, w := range []int{100, 140} {
+		h := testYours(t, w, 40)
+		h.src.change(func(d *FactoryData) {
+			d.Rows = withWhy(factoryFrame{Rows: d.Rows}, false).Rows
+			for i, r := range d.Rows {
+				if r.Key == "#4606" {
+					d.Rows[i].Class = string(waits.ClassNotReviewed)
+					d.Rows[i].Why = whyOf(r, waits.ClassNotReviewed, "magnum does not review #4606")
+				}
+			}
+		})
+		h.press("ctrl+r", "g")
+		h.selectRow("#4606")
+		view := ansi.Strip(h.view())
+		lines := strings.Split(view, "\n")
+		ri := ruleIndex(lines)
+		panel := lines[ri-factoryWhy : ri]
+		notAuto := strings.TrimSpace(panel[1])
+		if !strings.HasPrefix(notAuto, "not automatic: ") || !strings.Contains(notAuto, "Codex flag") {
+			t.Errorf("%d columns: the not-automatic line %q does not name the Codex flag:\n%s", w, notAuto, view)
+		}
+		if w == 140 && strings.HasSuffix(notAuto, "…") {
+			t.Errorf("140 columns: the not-automatic line %q is cut", notAuto)
+		}
+	}
+}
+
 // The home frames with the why panel at 100 and 140 columns.
 func TestFactoryFramesWithTheWhyPanel(t *testing.T) {
 	for _, w := range []int{100, 140} {

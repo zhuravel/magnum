@@ -88,7 +88,10 @@ type PrecheckResult struct {
 	// fault is the check that named no failure of the code after its fault
 	// steps, when that is the failure for you Why says (faults.go: the
 	// stage asks you its question); check and failures are the key and the
-	// failures of the writer's failure Why says (failCheck).
+	// failures of the writer's failure Why says (failCheck); setup says
+	// that failure for you is a check's key or command that cannot run
+	// (failSetup).
+	setup    bool
 	fault    *checkFault
 	check    string
 	failures []string
@@ -638,6 +641,17 @@ func (p *precheckRun) failForYou(why string) {
 	}
 }
 
+// failSetup is failForYou for a check's key or command that cannot run
+// (denied, missing, not executable, a file the config names that cannot be
+// read): the config's or the machine's, when it is the failure the result
+// says.
+func (p *precheckRun) failSetup(why string) {
+	if !p.res.ForYou {
+		p.failForYou(why)
+		p.res.setup = true
+	}
+}
+
 // record records c as a check of the head by the factory.
 func (p *precheckRun) record(c registry.Check) {
 	c.TaskID, c.Source = p.t.ID, "factory"
@@ -680,7 +694,7 @@ func (p *precheckRun) run(key, what, cmd string) (ProofRun, bool) {
 		return run, false
 	case denied != "":
 		p.say("\n- `%s`: denied: %s\n", cmd, denied)
-		p.failForYou(key + " `" + cmd + "` is denied: " + denied + deniedFix(key))
+		p.failSetup(key + " `" + cmd + "` is denied: " + denied + deniedFix(key))
 		return run, false
 	case err != nil:
 		why, transient := startFailure(err)
@@ -689,11 +703,11 @@ func (p *precheckRun) run(key, what, cmd string) (ProofRun, bool) {
 			p.err = fmt.Errorf("precheck %s: %s %w", what, cmd, err)
 			return run, false
 		}
-		p.failForYou(key + " `" + cmd + "` " + why + runnableFix(key, cmd))
+		p.failSetup(key + " `" + cmd + "` " + why + runnableFix(key, cmd))
 		return run, false
 	case notRunnable(code) != "":
 		p.say("\n- `%s` %s\n", cmd, notRunnable(code))
-		p.failForYou(key + " `" + cmd + "` " + notRunnable(code) + runnableFix(key, cmd))
+		p.failSetup(key + " `" + cmd + "` " + notRunnable(code) + runnableFix(key, cmd))
 		return run, false
 	}
 	return run, true
@@ -1658,7 +1672,7 @@ func (p *precheckRun) baseOnce(red []specFailure, atBase []string, headRed regis
 	case problem != "":
 		p.record(headRed)
 		p.unjudged(red, atBase)
-		p.failForYou("precheck.specs `" + baseScript + "` " + problem + problemFix("precheck.specs", baseScript, problem))
+		p.failSetup("precheck.specs `" + baseScript + "` " + problem + problemFix("precheck.specs", baseScript, problem))
 		return base, false
 	}
 	return base, true
@@ -1787,7 +1801,12 @@ func (p *precheckRun) migrations(repo config.FactoryRepo, cmds []string, added [
 	flags, err := ScanMigrations(p.c.Path, added, repo)
 	if err != nil {
 		p.say("- the migration-safety lint cannot read them: %v\n", err)
-		p.failForYou("the migration-safety lint of " + repo.Repo + "'s migrations: " + err.Error())
+		why := "the migration-safety lint of " + repo.Repo + "'s migrations: " + err.Error()
+		if _, ok := errors.AsType[tableStatsError](err); ok {
+			p.failSetup(why)
+			return
+		}
+		p.failForYou(why)
 		return
 	}
 	p.res.Migrations = flags

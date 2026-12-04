@@ -424,6 +424,15 @@ func (r checkResult) forYou() bool {
 	return (r.Proof != nil && !r.Proof.Passed && r.Proof.ForYou) || (r.Proof.passedOrNone() && r.Precheck != nil && r.Precheck.ForYou)
 }
 
+// setup reports whether the failure for you the checks say (forYou) is a
+// check's key or command that cannot run: the config's or the machine's.
+func (r checkResult) setup() bool {
+	if r.Proof != nil && !r.Proof.Passed {
+		return r.Proof.ForYou && r.Proof.setup
+	}
+	return r.Precheck != nil && r.Precheck.ForYou && r.Precheck.setup
+}
+
 // endedResult is the result of task id's check that ended, if one did.
 func (e *Engine) endedResult(id int64) (checkResult, bool) {
 	e.checksMu.Lock()
@@ -651,13 +660,15 @@ func operatorProblem(t registry.Task, file, why string, b because) *endProblem {
 // forYouProblem is the end problem of task t's checks res, whose failure
 // is yours (file the one they wrote): a check that named no failure of the
 // code after its fault steps asks you its question (faultQuestion, the
-// problem's ask), with why and no retry; any other is operatorProblem's.
+// problem's ask), with why and no retry; any other is operatorProblem's,
+// for its because (checksBecause: a key or a command that cannot run is
+// the config's).
 func forYouProblem(t registry.Task, file string, res checkResult) *endProblem {
 	if res.Proof.passedOrNone() && res.Precheck != nil && res.Precheck.fault != nil {
 		q := faultQuestion(*res.Precheck.fault)
 		return &endProblem{file: file, why: res.why(), operator: true, ask: &q, b: becauseCheckYours}
 	}
-	return operatorProblem(t, file, res.why(), becauseCheckYours)
+	return operatorProblem(t, file, res.why(), checksBecause(res))
 }
 
 // keptFirst is provenHead's guard before it reads the tree: while task t

@@ -7434,25 +7434,26 @@ merge past it`. The second says `not automatic: magnum never merges` for a class
 who acts does now for a class on others. The third says what follows the move: `after merge #4534 on GitHub: GitHub
 merges the PR, and nothing more waits on it`. The first line says the help line's words, whose place the panel
 takes: a failed stage's error and its fix, a task's first question, a PR's long wait. A wait on the factory's own
-work names the factory, not a column word (`waits on the factory since 13:00: copy: starts after PR-12388`). A
-task the factory moved to you takes the class of the reason it passed then, one of the reasons the factory
-declares (`internal/factory/because.go`): an agent's dialog, a stuck agent, an agent's file not valid after its
-nudge, a stage or the publish that kept failing, the checks that kept failing to run, GitHub that did not answer,
-changes left in the copy, a copy not as the stage needs it, a configuration or machine that lacks what the step
-needs, a branch that moved after your push, a step before the stage that did not pass, the base the writer could
-not merge, a stack's order (the task under it not pushed, or lacking a commit of the base its branch holds), a
-prompt you let go (the factory does not watch its turn, so it cannot tell when the turn wrote its file or commit),
-the issue's tracker, QA, the local review's failures and stops, and more. A reason this build does not declare, an
-older build's, reads as the generic class, which says only that the factory stopped and knows no safe next step by
-itself. A blocked merge takes the class of its cause: a branch behind its base, a merge state magnum reads again at
-its next poll, a draft, else the block GitHub names. A task whose next step waits for you to leave one of its panes
-waits on the factory (`now: the factory works on the task`): you need not act, and it goes on once you leave. A
-row left alone says `left alone: ` and why (`left alone: #4601 is muted`; a PR magnum does not review says the
-watch rule or the Codex flag magnum recorded, `left alone: magnum does not review #4625: bot author`), and no line
-of it says `you:` or `waits on you`. The
-panel takes the help line's place while the list keeps 6 lines beside it and a question's lines, which is 15
-lines or more without a question. A shorter screen, and a filter being typed, keep the help line. The page keys
-step by the list the screen draws, beside the panel and a question's lines.
+work names the factory, not a column word (`waits on the factory since 13:00: copy: starts after PR-12388`). A task
+the factory moved to you takes the class of the reason it passed then, one of the reasons the factory declares
+(`internal/factory/because.go`): an agent's dialog, a stuck agent, an agent's file not valid after its nudge, a
+stage or the publish that kept failing, the checks that kept failing to run, GitHub that did not answer, changes
+left in the copy, a copy not as the stage needs it, a configuration or machine that lacks what the step needs (a
+check's key or command that cannot run among them), a branch that moved after your push, a PR on GitHub that is not
+the one you approved (not yours, on another base or head, or a draft), a step before the stage that did not pass,
+the base the writer could not merge, a stack's order (the task under it not pushed, or lacking a commit of the base
+its branch holds), a prompt you let go (the factory does not watch its turn, so it cannot tell when the turn wrote
+its file or commit), the issue's tracker, QA, the local review's failures and stops, and more. A reason this build
+does not declare, an older build's, reads as the generic class, which says only that the factory stopped and knows
+no safe next step by itself. A blocked merge takes the class of its cause: a branch behind its base, a merge state
+magnum reads again at its next poll, a draft, else the block GitHub names. A task whose next step waits for you to
+leave one of its panes waits on the factory (`now: the factory works on the task`): you need not act, and it goes on
+once you leave. A row left alone says `left alone: ` and why (`left alone: #4601 is muted`, also while magnum's look
+is not fresh; a PR magnum does not review says the Codex flag or the watch rule magnum recorded, `left alone: magnum
+does not review #4625: bot author`), and no line of it says `you:` or `waits on you`. Every line of a class's why
+after the first fits the panel at 140 columns. The panel takes the help line's place while the list keeps 6 lines
+beside it and a question's lines, which is 15 lines or more without a question. A shorter screen, and a filter being
+typed, keep the help line. The page keys step by the list the screen draws, beside the panel and a question's lines.
 
 A published task is never DONE TODAY on the day of its PR any more: its PR is open. Each tick follows the PRs, whether or not it
 advances: a merged PR makes its task done (DONE TODAY, `merged 14:02` at the PR's merge time, so a PR merged

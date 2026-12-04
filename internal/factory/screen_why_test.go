@@ -288,6 +288,36 @@ func TestAPRMagnumDoesNotReviewSaysTheRuleOrTheFlagThatSkipsIt(t *testing.T) {
 	}
 }
 
+// A PR you muted (or ignored) reads as muted without a fresh look too: a
+// stale look, or none, says it is muted and gives the mute's lines, never
+// a watch rule's or a Codex flag's; a fresh look says the same.
+func TestAMutedPRWithoutAFreshLookSaysItIsMuted(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	muted := func(why string, look bool) func(*PRState) {
+		return func(v *PRState) {
+			v.State, v.SkipReason, v.Muted = store.PRIneligible, why, true
+			if look {
+				v.HasOpen, v.Open = true, verdict(engine.OpenOff, engine.OpenOffMuted)
+				v.Open.Off = engine.OpenOffMuted
+			}
+		}
+	}
+	r.own(30, 4630, muted("muted", false))
+	r.own(31, 4631, muted(engine.SkipIgnored, false))
+	r.own(32, 4632, muted("muted", true))
+	d := r.data(time.Time{})
+	for _, key := range []string{"#4630", "#4631", "#4632"} {
+		row := rowOf(t, d, key)
+		checkWhy(t, row)
+		says := key + " is muted"
+		if row.Class != string(waits.ClassMuted) || len(row.Why) != 3 || row.Why[0] != "left alone: "+says || row.Help != says ||
+			row.Why[1] != "not automatic: "+waits.Info(waits.ClassMuted).NotAuto {
+			t.Errorf("%s: class %s, help %q, why %q; want it muted: %q", key, row.Class, row.Help, row.Why, says)
+		}
+	}
+}
+
 // A task whose next step waits for you to leave one of its panes (a
 // prompt, a change of the copy, the local review) waits on the factory,
 // which goes on once you leave: you need not act, and its why never says

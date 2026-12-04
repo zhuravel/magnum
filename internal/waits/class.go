@@ -71,22 +71,22 @@ type ClassInfo struct {
 // failing, the factory's checks that kept crashing, GitHub that did not
 // answer for 30 minutes, changes a check, a base run or a round left, a
 // copy not as a stage needs it, a config or a machine that lacks what a
-// step needs, a branch or a card that changed after your push, a step
-// before the stage that did not pass, the base the writer could not merge,
-// a stacked task whose lower task is not pushed or lacks a commit of the
-// base its branch holds, an agent's file not valid after its nudge, the
-// issue's tracker, no login for the branch, a key that already has a task,
-// a claim's switch refused, QA that could not run or judge, QA's defects
-// the writer did not fix, the local review that could not run or finish,
-// its stop, a prompt whose delivery is unknown, a prompt you let go (whose
-// turn the factory does not watch), a task the factory's code panicked on
-// twice, a stop the factory knows no safe next step for (and a cause this
-// build does not name), and a task the screen cannot read. On others: the
-// task at work (its agents or steps, or its next step until you leave a
-// pane of it), a hold of the factory, the queue for a copy, an agent CLI's
-// limit or login, the issue's tracker that has not answered yet, a question
-// you asked someone in the issue (its author, mostly), and a task that is
-// done.
+// step needs, a branch or a card that changed after your push, a PR on
+// GitHub that is not the one you approved, a step before the stage that
+// did not pass, the base the writer could not merge, a stacked task whose
+// lower task is not pushed or lacks a commit of the base its branch holds,
+// an agent's file not valid after its nudge, the issue's tracker, no login
+// for the branch, a key that already has a task, a claim's switch refused,
+// QA that could not run or judge, QA's defects the writer did not fix, the
+// local review that could not run or finish, its stop, a prompt whose
+// delivery is unknown, a prompt you let go (whose turn the factory does not
+// watch), a task the factory's code panicked on twice, a stop the factory
+// knows no safe next step for (and a cause this build does not name), and a
+// task the screen cannot read. On others: the task at work (its agents or
+// steps, or its next step until you leave a pane of it), a hold of the
+// factory, the queue for a copy, an agent CLI's limit or login, the issue's
+// tracker that has not answered yet, a question you asked someone in the
+// issue (its author, mostly), and a task that is done.
 const (
 	ClassQuestions    Class = "task_questions"
 	ClassReadyCard    Class = "ready_card"
@@ -99,6 +99,7 @@ const (
 	ClassCopyState    Class = "copy_state"
 	ClassSetup        Class = "setup_missing"
 	ClassBranchMoved  Class = "branch_moved"
+	ClassPRDiffers    Class = "pr_differs"
 	ClassStepMissing  Class = "step_missing"
 	ClassBaseMerge    Class = "base_merge"
 	ClassStackOrder   Class = "stack_order"
@@ -252,6 +253,9 @@ var classTable = []struct {
 		After: "the stage runs again with what you set"}},
 	{ClassBranchMoved, ClassInfo{Actor: ActorYou, NotAuto: "the factory publishes only the head and the card you pushed, and they changed since",
 		After: retried}},
+	{ClassPRDiffers, ClassInfo{Actor: ActorYou,
+		NotAuto: "the factory publishes only a PR of yours, ready for review, on the base and head you approved, and this PR differs",
+		After:   retried}},
 	{ClassStepMissing, ClassInfo{Actor: ActorYou, NotAuto: "a stage runs only once the steps before it passed at the task's head, and one did not",
 		After: retried}},
 	{ClassBaseMerge, ClassInfo{Actor: ActorYou,
@@ -330,7 +334,7 @@ var classTable = []struct {
 	{ClassBaseline, ClassInfo{Actor: ActorNobody, LeftAlone: true, NotAuto: "magnum leaves alone a PR open before it first synced the repository",
 		After: "magnum reviews it after a push, or when you ask (r)"}},
 	{ClassNotReviewed, ClassInfo{Actor: ActorNobody, LeftAlone: true,
-		NotAuto: "a watch rule (a bot, a skipped author, label or path, a manual repository) or a Codex flag keeps magnum from reviewing this PR",
+		NotAuto: "a Codex flag or a watch rule (a bot, a skipped author, label or path, a manual repository) keeps magnum from reviewing it",
 		After:   "magnum reviews it when you ask (r), unless a Codex flag holds it"}},
 
 	{ClassDaemonDown, ClassInfo{Actor: ActorMagnum, Now: "nothing looks at the PR while magnum's daemon is down",
@@ -359,7 +363,7 @@ var classTable = []struct {
 	{ClassFixerItems, ClassInfo{Actor: ActorYou, NotAuto: "the fixer left these items to you",
 		After: "magnum reviews the PR again"}},
 	{ClassFixerCalls, ClassInfo{Actor: ActorYou,
-		NotAuto: "the fixer takes a safe default by itself; this call is not safe (new storage, your earlier decision, two reviewers who disagree)",
+		NotAuto: "the fixer takes a safe default by itself, but not here (new storage, your earlier decision, two reviewers who disagree)",
 		After:   "your reply posts in its thread, and the fixer builds it"}},
 	{ClassCIMissing, ClassInfo{Actor: ActorYou,
 		NotAuto: "magnum starts a check that did not run only through ci_dispatch or a re-run of a run that started no job, and neither ran it",
