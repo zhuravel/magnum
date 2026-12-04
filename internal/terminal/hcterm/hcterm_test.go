@@ -384,6 +384,40 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a core that accepts nothing", func(t *testing.T) {
+		// A core that runs but no longer accepts (a stalled accept loop, a
+		// stopped process) refuses a dial once its queue is full, as a stale
+		// socket does (macOS answers ECONNREFUSED); its terminals live on.
+		dir, err := os.MkdirTemp("", "hc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		path := filepath.Join(dir, "reviews.sock")
+		ln, err := listenUnix(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() }) // never accepts
+		for range 4096 {
+			c, err := net.DialTimeout("unix", path, time.Second)
+			if err != nil {
+				break // the queue is full
+			}
+			c.Close() // an unaccepted connection stays queued after the client closes it
+		}
+		b, err := hcterm.New(terminal.Endpoint{Name: "reviews", Socket: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		for m, err := range every(short, b, "mg-1") {
+			if got := classesOf(err); errors.Is(err, terminal.ErrNoServer) || errors.Is(err, terminal.ErrUncertain) || !errors.Is(err, terminal.ErrUnavailable) && !errors.Is(err, terminal.ErrTimeout) {
+				t.Errorf("%s = %v in %v, want unavailable (or a timeout) and never no server: the core runs", m, err, got)
+			}
+		}
+	})
 	t.Run("no permission", func(t *testing.T) {
 		f := newFakeCore(t)
 		dir := filepath.Dir(f.path)
@@ -502,6 +536,14 @@ func TestAnEndpointIsItsSpaceAlone(t *testing.T) {
 	}
 	if fv, err := factory.List(ctx); err != nil || len(fv.Panes) != 1 || fv.Panes[0].ID != fr.ID {
 		t.Fatalf("factory's List after reviews' calls = %+v, %v; want its pane %s, untouched", fv, err, fr.ID)
+	}
+	// A core that answers more than the label filter asked for (one that
+	// ignores it) still shows reviews its own space alone.
+	f.fail("terminal.list", fakeAnswer{line: `{"id":1,"jsonrpc":"2.0","result":{"terminals":[` +
+		`{"address":"t9","cwd":"/tmp","labels":{"herdr.space":"factory","herdr.tab":"mg-x"},"pid":4200,"state":"live","title":""},` +
+		`{"address":"t10","cwd":"/tmp","labels":{"herdr.tab":"mg-y"},"pid":4201,"state":"live","title":""}]}}`})
+	if v, err := reviews.List(ctx); err != nil || len(v.Panes)+len(v.Groups) != 0 {
+		t.Errorf("List of reviews from an answer of other spaces' terminals = %+v, %v; want nothing", v, err)
 	}
 }
 
