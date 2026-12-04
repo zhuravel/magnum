@@ -50,6 +50,20 @@ func TestAMergeRowWaitedSinceTheLastOfReviewCIAndApproval(t *testing.T) {
 	}
 }
 
+// Outside autofix = "open" (no verdict of the look), the merge magnum's
+// clean review leads to begins at the same facts as the look's.
+func TestAMergeWithoutAVerdictBeganAtTheSameFacts(t *testing.T) {
+	h := func(n int) time.Time { return screenNow.Add(-time.Duration(n) * time.Hour) }
+	var st PRState
+	st.Found, st.Head, st.GHState, st.State, st.Merge = true, prHead, store.GHOpen, store.PRReviewed, probeMerge()
+	reviewedAt(&st, [4]int{}, store.VerdictClean) // magnum's review of the head 2h ago
+	st.Gate = &store.ReviewGate{Decision: "APPROVED"}
+	st.Merge.Checks[0].At, st.Merge.Approvals[0].At = h(3), h(1)
+	if w := rowWaitOf(st, 4534, mergeClock); !w.merge || !w.began.Equal(h(1)) || w.beganWhat != "rev-ann approved" {
+		t.Errorf("the merge after magnum's clean review: merge %v, began %v %q; want rev-ann's approval", w.merge, w.began, w.beganWhat)
+	}
+}
+
 // A merge that wants a new approval began to wait at the first push after
 // the approved commit, which the row names with the approver.
 func TestANewApprovalWaitBeganAtTheFirstPushAfterTheApproval(t *testing.T) {

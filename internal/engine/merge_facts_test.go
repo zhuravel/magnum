@@ -12,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // mergeReads are the fake GitHub's reads of a merge (github's rules.go),
@@ -322,5 +323,29 @@ func TestTheMergePastRecordIsSweptWithThePR(t *testing.T) {
 	}
 	if _, ok, _ := h.st.GetKV(h.ctx, KVPRMergePast(three.ID)); !ok {
 		t.Error("the record of the open PR went")
+	}
+}
+
+// The look's idle verdict says the merge is yours only where the merge
+// judge does, over the facts the poll read off the tick: an approved PR
+// whose merge GitHub marks BLOCKED idles with the judge's words while
+// GitHub says you cannot merge past the block, and its merge is yours, past
+// the block, once magnum read at the head that you can.
+func TestTheLooksIdleVerdictFollowsTheMergeJudge(t *testing.T) {
+	for _, c := range []struct {
+		can  bool
+		want string
+	}{
+		{false, "nothing open at a1a1a1a · " + waits.BlockedWhy},
+		{true, "nothing open at a1a1a1a · approved, merge is yours: " + waits.MergePastWhy},
+	} {
+		m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": c.can}}
+		h, _ := openHarness(t, findings(map[string]int{}, "COMMENTED"), withMergeReads(m))
+		h.openOwn(blockedPR(2, fixHead))
+		h.tick() // reviewed clean; the merge's facts read off the tick
+		h.e.mergeWG.Wait()
+		h.pastSettle()
+		h.tick()
+		h.wantOpen(OpenIdle, c.want)
 	}
 }
