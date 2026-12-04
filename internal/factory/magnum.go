@@ -228,8 +228,9 @@ type PRRef struct {
 // switched it out of autofix (engine.KVPRFixOff), and FixHeld when the fix
 // magnum holds for it starts (engine.KVPRFixHeld, in
 // engine.HeldFixStarts' words: "when the GitHub budget recovers"; "" when
-// none is held). For a PR the factory fixes (its owner row names it), Fix,
-// Fixing, FixOff, FixHeld and HeldMerge are the factory's own, as its
+// none is held, and for an autofix held on a PR you muted since, whose
+// start drops it: heldBy). For a PR the factory fixes (its owner row names
+// it), Fix, Fixing, FixOff, FixHeld and HeldMerge are the factory's own, as its
 // verdict is (fillFactoryFixes): its loop it runs, with its own phase
 // (local_review, pushing and a next cycle queued among them) and the
 // factory's fixer role, your opt-out of its fixes, its fix held in line in
@@ -847,10 +848,23 @@ func (m *magnumRegistry) fillMagnumFix(ctx context.Context, st *store.Store, v *
 	switch raw, held, err := st.GetKV(ctx, engine.KVPRFixHeld(pr.ID)); {
 	case err != nil:
 		return err
-	case held:
+	case held && !(pr.Muted && heldBy(raw) == engine.AutofixBy):
 		v.FixHeld = engine.HeldFixStarts(raw)
 	}
 	return nil
+}
+
+// heldBy is who asked for the held fix raw (a KVPRFixHeld value):
+// engine.AutofixBy for an autofix, else `magnum fix` ("" for a record that
+// does not read). An autofix held on a PR you muted since starts nothing:
+// autofix refuses a muted PR at its start and drops the hold, so the PR
+// reads as holding no fix (fillMagnumFix; the review of 94f895e2, P3-1).
+func heldBy(raw string) string {
+	var h fixwork.HeldFix
+	if json.Unmarshal([]byte(raw), &h) != nil {
+		return ""
+	}
+	return h.By
 }
 
 // factoryLoopsKey is the context key of a frame's read of the factory's fix

@@ -571,7 +571,7 @@ func factoryLoopEffect(a rowAct, row actRow, pr FactoryPR) string {
 			return "magnum refuses a review while its fix loop works on the factory's PR (K stops the loop)"
 		case pr.FixOff:
 			return "fix is off for the factory's PR: what it finds stays yours"
-		case autofix && pr.Off == "":
+		case autofix && pr.Off == "" && !pr.Facts.Muted: // autofix refuses a muted PR, whatever its row says
 			return "autofix may take what it finds on the factory's PR"
 		}
 	case actMute:

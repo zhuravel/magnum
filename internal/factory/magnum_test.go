@@ -417,6 +417,43 @@ func TestPRStatesReadsARoundYouForcedOnAMutedPR(t *testing.T) {
 	}
 }
 
+// A fix the GitHub budget held reads as held by who held it (its record's
+// "by"): your `magnum fix` starts when the budget recovers, muted or not,
+// and so does autofix's on a PR you did not mute; an autofix held before
+// you muted the PR starts nothing, since autofix refuses a muted PR at its
+// start and drops the hold, so it reads as no fix held (the review of
+// 94f895e2, P3-1: the row said magnum's fixer takes the findings).
+func TestPRStatesReadsAnAutofixHeldOnAMutedPRAsNoFix(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	now := time.Now()
+	head := strings.Repeat("ab", 20)
+	for n, c := range map[int]struct {
+		by    string
+		muted bool
+	}{15: {"autofix", true}, 16: {"magnum fix", true}, 17: {"autofix", false}, 18: {"", true}} {
+		pr := magnumPR(t, st, n, head, nil)
+		if err := st.TransitionPR(ctx, pr.ID, nil, store.PRReviewed, func(u *store.PRUpdate) { u.Set("muted", c.muted) }); err != nil {
+			t.Fatal(err)
+		}
+		setKV(t, st, engine.KVPRFixHeld(pr.ID), map[string]any{"at": now, "head": head, "by": c.by, "why": "github_budget"})
+	}
+	refs := []PRRef{{"example/shop", 15}, {"example/shop", 16}, {"example/shop", 17}, {"example/shop", 18}}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range refs {
+		want := "when the GitHub budget recovers"
+		if ref.Number == 15 {
+			want = ""
+		}
+		if got := views[ref].FixHeld; got != want {
+			t.Errorf("#%d: the held fix starts %q, want %q", ref.Number, got, want)
+		}
+	}
+}
+
 // With magnum's daemon down (its pidfile names no live process) every
 // view says so, and without its registry nothing is found and nothing is
 // created.

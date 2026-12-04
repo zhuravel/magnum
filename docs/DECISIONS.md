@@ -40317,6 +40317,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     failure again.
   - Not changed, as ruled: P3-2, the per-PR phases of the re-read's asks.
   - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk follow-ups, fix round 2: the review of 94f895e2 found one P2 and five P3s, and the
+  operator ruled on them and on the builder's two concerns.
+  - P2-1: the engine moves a muted PR to ineligible with the skip reason "muted" when you mute it while a
+    round waits, and at every push after the mute. Most muted PRs are on that path, and their rows read
+    LEFT ALONE even when the merge was yours.
+    - mutedOnly now counts a PR that is ineligible for the mute alone (eligibility.ReasonMuted, newly
+      exported). A PR that `magnum ignore` hides (skip reason "ignored"), a baseline PR, and a PR that a
+      watch rule or a Codex flag skips are not counted.
+    - mutedWait judges the merge of such a PR without the review that magnum will not do. At a head that
+      magnum reviewed, magnum's outcome stands for magnum's side. At another head the mute does:
+      "#4671 is muted · approved by rev-ann, merge is yours". offOf, the row's wait and the clause all read
+      the same function, so they agree.
+    - Test, failing first: the review's probe rows in TestAMutedPRWhoseMergeIsYoursStaysOnYou, without a
+      look, under a fresh muted verdict, and on a task's PR, with an ignored row that stays LEFT ALONE.
+  - Concern 1 and P3-1: the hold record names who held the fix ("by"). The screen now reads an autofix
+    held on a muted PR as no held fix, because autofix refuses a muted PR at its start and drops the hold.
+    A `magnum fix` held for the budget still reads as the fixer's work. Test, failing first:
+    TestPRStatesReadsAnAutofixHeldOnAMutedPRAsNoFix.
+  - Concern 2 and P3-2: the mute's clause moved from the why's first line to the end of its "not
+    automatic" line (waits.WhyMutedFmt). The first line keeps the cause, and on a merge past GitHub's
+    block it was 176 columns. The width test checks the clause with a six-digit PR number in each class
+    that a merge left to you takes: merge_yours, merge_past and deploy_first. The screen test checks the
+    merge-past row.
+  - P3-3: TestAMutedPRWhoseMergeIsYoursStaysOnYou has a forced row and a held-fix row whose merge is
+    yours, and asserts that neither says the mute. The reviewer's mutant (mutedOnly for mutedOff) now
+    fails.
+  - P3-4: rowWait reads a forced round that waits (queued or rereview_pending) as "review of #N". Before,
+    `magnum review` of a head that magnum reviewed showed magnum's last outcome, muted or not. Test,
+    failing first: two rows in TestAMutedPRWithWorkYouAskedForSaysTheWork.
+  - P3-5: `r` on a muted PR no longer says "autofix may take what it finds", because autofix refuses a
+    muted PR. Test, failing first: TestThePRKeysSayWhatTheyDoToTheFactorysLoop.
+  - No migration, no new configuration key, no new key binding, no new dependency.
 
 ## Learned rules
 

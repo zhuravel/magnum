@@ -9297,6 +9297,11 @@ const (
     Reason prefixes of two rules (ThrottleDecision.Rule is the code to tell the
     rules apart by).
 
+const ReasonMuted = "muted"
+    ReasonMuted is Classify's Reason for a muted PR, the skip reason magnum's
+    registry keeps for a PR ineligible for its mute alone (`magnum ignore` keeps
+    its own, the engine's SkipIgnored).
+
 
 FUNCTIONS
 
@@ -18082,7 +18087,8 @@ type PRState struct {
     page; FixOff says you switched it out of autofix (engine.KVPRFixOff),
     and FixHeld when the fix magnum holds for it starts (engine.KVPRFixHeld,
     in engine.HeldFixStarts' words: "when the GitHub budget recovers"; "" when
-    none is held). For a PR the factory fixes (its owner row names it), Fix,
+    none is held, and for an autofix held on a PR you muted since, whose start
+    drops it: heldBy). For a PR the factory fixes (its owner row names it), Fix,
     Fixing, FixOff, FixHeld and HeldMerge are the factory's own, as its verdict
     is (fillFactoryFixes): its loop it runs, with its own phase (local_review,
     pushing and a next cycle queued among them) and the factory's fixer role,
@@ -47954,11 +47960,14 @@ const (
 	WhyBeganFmt   = " (%s)"
 	WhyAloneFmt   = "left alone: %s"
 	WhyNotAutoFmt = "not automatic: %s"
+	WhyMutedFmt   = " · #%d is muted: magnum starts no review or fix on it"
 	WhyNowFmt     = "now: %s"
 	WhyAfterFmt   = "after %s: %s"
 	WhyThenFmt    = "then: %s"
 )
-    The fixed words of the why lines.
+    The fixed words of the why lines. WhyMutedFmt ends the not automatic line of
+    a muted PR whose merge is yours (with its number): the mute holds magnum's
+    own work, never your merge.
 
 const LeftForBase = "its base"
     LeftForBase starts the words of an env magnum's own deploy left to you for

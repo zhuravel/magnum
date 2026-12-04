@@ -23,9 +23,11 @@ package factory
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/eligibility"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -179,18 +181,23 @@ func screenPR(st PRState, c prClock) *tui.FactoryPR {
 // still reviews the PR, and its row says what it waits on), and when the
 // look covers it. A mute keeps a reviewed PR's state, and autofix starts no
 // loop on it, so its findings never read as the fixer's (the review of
-// fd93cae8, P3-5). A mute that is the only reason leaves the PR alone only
-// while it holds (mutedOff: no round you forced, no fix you asked for
-// held) and your merge does not wait on the PR (mutedMerge): a mute hides
-// magnum's own work, never what you asked of it or your merge (the review
-// of 378e6cf0, P2-1 and P3-6).
+// fd93cae8, P3-5). A mute that is the only reason (mutedOnly) leaves the
+// PR alone only while it holds (mutedOff: no round you forced, no fix you
+// asked for held; a PR ineligible for the mute stays alone with either,
+// since neither runs there: a forced round never leaves a PR so, and a fix
+// held there was asked at an older head, which its start drops) and your
+// merge does not wait on the PR (mutedMerge): a mute hides magnum's own
+// work, never what you asked of it or your merge (the reviews of 378e6cf0,
+// P2-1 and P3-6, and of 94f895e2, P2-1).
 func offOf(st PRState, c prClock) string {
 	fresh := st.HasOpen && !st.Stale
 	switch {
 	case st.Fixing, st.State == store.PRNeedsAttention, st.Stalemate:
 		return ""
-	case mutedOnly(st) && (!mutedOff(st) || mutedMerge(st, c)):
-		return ""
+	case mutedOnly(st) && !mutedOff(st) && st.State != store.PRIneligible:
+		return "" // a round you forced, a fix you asked for: magnum's row says the work
+	case mutedOff(st) && mutedMerge(st, c):
+		return "" // your merge (mutedWait)
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off != engine.OpenOffFixOff:
 		return offWait(st.Open.Off, st.Ref.Number, st.SkipReason)
 	case !fresh && (st.Muted || st.State == store.PRIneligible || st.State == store.PRBaseline):
@@ -201,13 +208,27 @@ func offOf(st PRState, c prClock) string {
 
 // mutedOnly reports whether your mute is why magnum's look leaves PR st
 // alone: its fresh verdict's off says the mute, or without one the PR is
-// muted and neither a baseline nor ineligible (which its row's state
-// leaves alone whatever the mute).
+// muted; and its row's state leaves it alone for nothing else: never a
+// baseline, and ineligible only for the mute (eligibility.ReasonMuted: a
+// push after the mute, or a mute while a round waited, leaves it so; the
+// review of 94f895e2, P2-1), never for `magnum ignore`, which hides it on
+// purpose, nor for a watch rule or a Codex flag.
 func mutedOnly(st PRState) bool {
-	if st.HasOpen && !st.Stale {
-		return st.Open.Verdict == engine.OpenOff && st.Open.Off == engine.OpenOffMuted
+	switch {
+	case st.HasOpen && !st.Stale:
+		if st.Open.Verdict != engine.OpenOff || st.Open.Off != engine.OpenOffMuted {
+			return false
+		}
+	case !st.Muted:
+		return false
 	}
-	return st.Muted && st.State != store.PRIneligible && st.State != store.PRBaseline
+	switch st.State {
+	case store.PRBaseline:
+		return false
+	case store.PRIneligible:
+		return st.SkipReason == eligibility.ReasonMuted
+	}
+	return true
 }
 
 // mutedOff reports whether your mute holds PR st (mutedOnly: the row's
@@ -215,25 +236,47 @@ func mutedOnly(st PRState) bool {
 // magnum's wait reads a mute (Muted && !Forced): no round you forced is
 // queued or runs on it (`magnum review`, which a mute does not stop), and
 // no fix you asked for is held for it (`magnum fix` held for the GitHub
-// budget starts when the budget recovers, whatever the mute).
+// budget starts when the budget recovers, whatever the mute; an autofix
+// held before the mute reads as none, fillMagnumFix).
 func mutedOff(st PRState) bool { return mutedOnly(st) && !st.Forced && st.FixHeld == "" }
 
 // mutedMerge reports whether muted PR st waits on your merge at c, as
-// magnum's row says it (rowWait: GitHub's review gate and the merge judge
-// leave the merge to you).
-func mutedMerge(st PRState, c prClock) bool { return rowWait(st, st.Ref.Number, c).merge }
+// mutedWait judges it.
+func mutedMerge(st PRState, c prClock) bool { return mutedWait(st, st.Ref.Number, c).merge }
 
-// mutedNote is the why's clause of muted PR #n whose merge is yours: the
-// mute holds the rest.
-func mutedNote(n int) string {
-	return offWait(engine.OpenOffMuted, n, "") + ": magnum starts no review or fix on it"
+// mutedWait is the wait of PR #n your mute holds (mutedOff), its merge
+// judged without the review magnum will not do: a round under way says it
+// (rowWait), magnum's outcome at a head it reviewed stands for magnum's
+// side (outcomeWait), and at a head it did not review (a push after the
+// mute) the mute does ("#4671 is muted"); then what nextWait says: CI,
+// GitHub's review gate and the merge judge, so the merge that is yours
+// says it. Fix off is named, as rowWait names it. magnumWaitOf draws it for
+// a PR your mute holds that offOf leaves to you (no loop, attention or
+// stalemate on it: your merge), the mute on its why's not automatic line
+// (mutedWhy).
+func mutedWait(st PRState, n int, c prClock) prWait {
+	switch {
+	case slices.Contains(store.InFlightStates, st.State):
+		return rowWait(st, n, c)
+	case st.ReviewedSHA != "" && st.ReviewedSHA == st.Head:
+		return withFixOff(st, n, outcomeWait(st, n, c))
+	}
+	w := nextWait(st, n, offWait(engine.OpenOffMuted, n, ""), true, c)
+	w.since = later(st.HeadChangedAt, w.since)
+	return withFixOff(st, n, w)
 }
 
-// mutedWhy adds to row's why the mute of a PR whose merge is yours
-// (prWait.muted).
+// mutedNote is the clause that ends the why's not automatic line of muted
+// PR #n whose merge is yours: the mute holds the rest.
+func mutedNote(n int) string { return fmt.Sprintf(waits.WhyMutedFmt, n) }
+
+// mutedWhy ends row's why's not automatic line with the mute of a PR whose
+// merge is yours (prWait.muted), the first line kept for the cause (the
+// review of 94f895e2, P3-2: on a merge past GitHub's block the first line
+// went past the panel's 140 columns).
 func mutedWhy(row *tui.FactoryRow, w prWait) {
-	if w.muted != "" && len(row.Why) > 0 {
-		row.Why[0] += " · " + w.muted
+	if w.muted != "" && len(row.Why) > 1 {
+		row.Why[1] += w.muted
 	}
 }
 
