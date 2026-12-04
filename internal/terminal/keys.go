@@ -2,7 +2,6 @@ package terminal
 
 import (
 	"fmt"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -57,14 +56,40 @@ func CheckKeys(keys ...Key) error {
 	return nil
 }
 
-// CheckLine is nil when line is one line, else an ErrInvalidInput: a line
-// break (\n or \r) would have the shell run a second command. An adapter's
-// Run calls it before it types any of the line. The error says where the
-// break is, never the line: a command line can hold a value of the pane's
-// environment.
+// CheckLine is nil when line is one printable line, else an ErrInvalidInput:
+// a line break (\n or \r) would have the shell run a second command, and any
+// other control byte can do as much or change the line before Enter (^O
+// accepts the line in zsh and bash, ESC [201~ ends a bracketed paste, ^C and
+// ^U throw the line away). Refused are every byte below 0x20 but tab, DEL
+// (0x7f), the C1 controls (U+0080 to U+009F, as UTF-8) and text that is not
+// valid UTF-8; tab and every printable character, non-ASCII letters too,
+// pass. An adapter's Run calls it before it types any of the line. The error
+// says where the byte is, and its value when it is a control byte, never the
+// line: a command line can hold a value of the pane's environment, and a
+// byte of invalid text is a piece of it.
 func CheckLine(line string) error {
-	if i := strings.IndexAny(line, "\r\n"); i >= 0 {
-		return fmt.Errorf("%w: the line to run has a line break at byte %d of %d (one line, then Enter)", ErrInvalidInput, i, len(line))
+	for i := 0; i < len(line); {
+		r, size := utf8.DecodeRuneInString(line[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			return fmt.Errorf("%w: the line to run is not valid UTF-8 at byte %d of %d (one printable line, then Enter)", ErrInvalidInput, i, len(line))
+		case r == '\t':
+		case r < 0x20 || r == 0x7f:
+			return fmt.Errorf("%w: the line to run has the control byte 0x%02x at byte %d of %d (one printable line, then Enter)", ErrInvalidInput, r, i, len(line))
+		case r >= 0x80 && r <= 0x9f:
+			return fmt.Errorf("%w: the line to run has the control character U+%04X at byte %d of %d (one printable line, then Enter)", ErrInvalidInput, r, i, len(line))
+		}
+		i += size
+	}
+	return nil
+}
+
+// CheckPlace is nil when p is Right (the zero value too) or Below, else an
+// ErrInvalidInput: an adapter's Split calls it before it calls its backend,
+// as Run and Keys call CheckLine and CheckKeys.
+func CheckPlace(p Place) error {
+	if p != "" && p != Right && p != Below {
+		return fmt.Errorf("%w: the place %q is neither right nor below", ErrInvalidInput, string(p))
 	}
 	return nil
 }

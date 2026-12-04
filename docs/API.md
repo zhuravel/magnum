@@ -42667,6 +42667,9 @@ The rules every backend keeps:
     a viewer); the caller's context bounds them. An error of ErrUncertain says
     input may have arrived; any other error of theirs proves that nothing was
     typed.
+  - Input is checked first, before the backend is called. A line, a key or a
+    place that is refused (ErrInvalidInput: CheckLine, CheckKeys, CheckPlace) is
+    ErrInvalidInput also when no server runs, never ErrNoServer.
   - A Screen's Revision changes whenever its Text does, for the same ReadSpec;
     it may also change when the Text did not, so a caller that must know
     compares the texts. A backend that keeps no revision derives one.
@@ -42708,9 +42711,10 @@ var (
 	ErrUncertain = errors.New("terminal input may have arrived")
 	// ErrUnsupported: the backend has no such call.
 	ErrUnsupported = errors.New("terminal call not supported")
-	// ErrInvalidInput: Run or Keys refused its input before typing any of
-	// it (a line with a line break, a key outside the vocabulary), so
-	// nothing was typed and the backend was never called.
+	// ErrInvalidInput: Run, Keys or Split refused its input before doing
+	// any of it (a line with a control byte, a key outside the vocabulary,
+	// a place other than right or below), so nothing was typed or made and
+	// the backend was never called: it comes also when no server runs.
 	ErrInvalidInput = errors.New("terminal input refused")
 )
     The error classes of the contract. An adapter adds the class to its
@@ -42727,10 +42731,22 @@ func CheckKeys(keys ...Key) error
     before it presses any.
 
 func CheckLine(line string) error
-    CheckLine is nil when line is one line, else an ErrInvalidInput: a line
-    break (\n or \r) would have the shell run a second command. An adapter's Run
-    calls it before it types any of the line. The error says where the break is,
-    never the line: a command line can hold a value of the pane's environment.
+    CheckLine is nil when line is one printable line, else an ErrInvalidInput:
+    a line break (\n or \r) would have the shell run a second command,
+    and any other control byte can do as much or change the line before Enter
+    (^O accepts the line in zsh and bash, ESC [201~ ends a bracketed paste,
+    ^C and ^U throw the line away). Refused are every byte below 0x20 but tab,
+    DEL (0x7f), the C1 controls (U+0080 to U+009F, as UTF-8) and text that is
+    not valid UTF-8; tab and every printable character, non-ASCII letters too,
+    pass. An adapter's Run calls it before it types any of the line.
+    The error says where the byte is, and its value when it is a control byte,
+    never the line: a command line can hold a value of the pane's environment,
+    and a byte of invalid text is a piece of it.
+
+func CheckPlace(p Place) error
+    CheckPlace is nil when p is Right (the zero value too) or Below, else an
+    ErrInvalidInput: an adapter's Split calls it before it calls its backend,
+    as Run and Keys call CheckLine and CheckKeys.
 
 func IdleShell(p Process) bool
     IdleShell reports whether nothing but the pane's shell is in its foreground,
@@ -42760,7 +42776,8 @@ type Backend interface {
 	// Open makes a group and its root pane, which runs a fresh shell.
 	Open(ctx context.Context, g GroupSpec) (Group, Pane, error)
 	// Split adds a pane, a fresh shell, to the anchor's group, placed as p
-	// says.
+	// says. A place other than Right or Below is refused (ErrInvalidInput,
+	// CheckPlace) before the backend is called.
 	Split(ctx context.Context, anchor string, p PaneSpec) (Pane, error)
 	// Label sets the pane's label; "" clears it.
 	Label(ctx context.Context, pane, label string) error
@@ -42769,11 +42786,12 @@ type Backend interface {
 	ClosePane(ctx context.Context, pane string) error
 	// CloseGroup closes a group and every pane in it, and no other.
 	CloseGroup(ctx context.Context, group string) error
-	// Run types line, one line with no line break, and then Enter. A line
-	// with a line break is refused (ErrInvalidInput, CheckLine) before any of
-	// it is typed. It may fail with ErrBlocked where the backend refuses a
-	// program that waits on a dialog. It never reports that a program
-	// started.
+	// Run types line, one printable line (tab and every printable character
+	// pass), and then Enter. A line with a line break or any other control
+	// byte (^O, ESC, DEL, a C1 control) or text that is not valid UTF-8 is
+	// refused (ErrInvalidInput, CheckLine) before any of it is typed. It may
+	// fail with ErrBlocked where the backend refuses a program that waits on
+	// a dialog. It never reports that a program started.
 	Run(ctx context.Context, pane, line string) error
 	// Keys presses keys, in order. A key outside the vocabulary (ValidKey)
 	// is refused (ErrInvalidInput, CheckKeys) before any is pressed.
@@ -42783,7 +42801,8 @@ type Backend interface {
 }
     Backend runs magnum's panes. Every method that takes an id fails with
     ErrGone when the pane or group is not there; with no server running every
-    method fails with ErrNoServer (and ErrUnavailable).
+    method fails with ErrNoServer (and ErrUnavailable), but for the input that
+    is refused first (Run, Keys and Split: ErrInvalidInput).
 
 type Endpoint struct {
 	Backend string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
@@ -42857,8 +42876,8 @@ type PaneSpec struct {
 
 type Place string
     Place is where Split puts a new pane: Right (the zero value too) or Below.
-    Any other place is refused before the backend is called. Without
-    Traits.Splits it is a hint.
+    Any other place is refused (ErrInvalidInput, CheckPlace) before the backend
+    is called. Without Traits.Splits it is a hint.
 
 const (
 	Right Place = "right"
@@ -43021,10 +43040,11 @@ func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (ter
 
 func (b *Backend) Run(ctx context.Context, id, line string) error
     Run is pane.send_input of line and Enter, in one call, once line is one
-    line.
+    printable line (terminal.CheckLine).
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
-    Split is pane.split: Right is herdr's "right", Below its "down".
+    Split is pane.split: Right is herdr's "right", Below its "down", and any
+    other place is refused (terminal.CheckPlace) before herdr is called.
 
 func (b *Backend) Traits() terminal.Traits
     Traits are herdr's: it splits; a server that starts again restores the
@@ -43116,7 +43136,8 @@ func (f *Fake) Harness() Harness
 
 func (f *Fake) Keys(ctx context.Context, pane string, keys ...terminal.Key) error
     Keys presses keys: Typed shows "key:<key>" for each. A key outside the
-    vocabulary refuses them all.
+    vocabulary (or no key) refuses them all with ErrInvalidInput, also while the
+    server is stopped.
 
 func (f *Fake) Label(ctx context.Context, pane, label string) error
     Label sets a pane's label.
@@ -43147,7 +43168,11 @@ func (f *Fake) Restart()
     no program.
 
 func (f *Fake) Run(ctx context.Context, pane, line string) error
-    Run types line and Enter: Typed shows "run:<line>".
+    Run types line and Enter: Typed shows "run:<line>". A line that is not one
+    printable line (terminal.CheckLine: a line break or another control byte,
+    or text that is not valid UTF-8) is refused with ErrInvalidInput,
+    and nothing is typed. The refusal comes before the stopped server's,
+    as the contract orders.
 
 func (f *Fake) SetBlocked(pane, program, kind string)
     SetBlocked has the pane's program report itself blocked, of kind kind
@@ -43162,7 +43187,8 @@ func (f *Fake) SetStatus(pane, program string, st terminal.Status)
     with no kind.
 
 func (f *Fake) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
-    Split adds a shell to the anchor's group.
+    Split adds a shell to the anchor's group. A place other than Right or Below
+    is refused with ErrInvalidInput, also while the server is stopped.
 
 func (f *Fake) Stop()
     Stop stops the server: every call fails with ErrNoServer until Restart.

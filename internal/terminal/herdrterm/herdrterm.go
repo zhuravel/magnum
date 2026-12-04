@@ -8,7 +8,6 @@ package herdrterm
 import (
 	"cmp"
 	"context"
-	"fmt"
 
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -91,7 +90,8 @@ func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Grou
 	return terminal.Group{ID: w.Workspace.ID, Label: w.Workspace.Label}, root, nil
 }
 
-// Split is pane.split: Right is herdr's "right", Below its "down".
+// Split is pane.split: Right is herdr's "right", Below its "down", and any
+// other place is refused (terminal.CheckPlace) before herdr is called.
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error) {
 	dir, err := direction(s.Place)
 	if err != nil {
@@ -120,7 +120,7 @@ func (b *Backend) CloseGroup(ctx context.Context, group string) error {
 }
 
 // Run is pane.send_input of line and Enter, in one call, once line is one
-// line.
+// printable line (terminal.CheckLine).
 func (b *Backend) Run(ctx context.Context, id, line string) error {
 	if err := terminal.CheckLine(line); err != nil {
 		return err
@@ -178,11 +178,11 @@ func pane(p herdr.Pane) terminal.Pane {
 
 // direction is herdr's split direction of a place.
 func direction(p terminal.Place) (string, error) {
-	switch p {
-	case "", terminal.Right:
-		return herdr.SplitRight, nil
-	case terminal.Below:
+	if err := terminal.CheckPlace(p); err != nil {
+		return "", err
+	}
+	if p == terminal.Below {
 		return herdr.SplitDown, nil
 	}
-	return "", fmt.Errorf("herdrterm: split: unknown place %q (right or below)", string(p))
+	return herdr.SplitRight, nil
 }
