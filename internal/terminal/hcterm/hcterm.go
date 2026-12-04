@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -43,7 +44,8 @@ const (
 
 // Backend is a space of a herdr-core session as a terminal.Backend.
 type Backend struct {
-	ep terminal.Endpoint
+	ep        terminal.Endpoint
+	helloWait time.Duration // bounds each hello; 0 is callTimeout
 }
 
 var _ terminal.Backend = (*Backend)(nil)
@@ -62,16 +64,18 @@ func New(ep terminal.Endpoint) (*Backend, error) {
 // Endpoint is the space and its core's socket.
 func (b *Backend) Endpoint() terminal.Endpoint { return b.ep }
 
-// Traits are herdr-core's: no splits (a tab's layout is the app's own), and a
+// Traits are herdr-core's: no splits (a tab's layout is the app's own); a
 // core that starts again keeps every terminal's address, labels and program
 // (a planned restart, a crash, SIGTERM; not `hc server stop`, a lost holder
-// or a reboot).
+// or a reboot); and each terminal's record says when its program's status
+// word last changed (status_ms) and its turn, both kept through a restart.
 func (b *Backend) Traits() terminal.Traits {
-	return terminal.Traits{Splits: false, IDsSurviveRestart: true, ProgramsSurviveRestart: true}
+	return terminal.Traits{Splits: false, IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true}
 }
 
 // record is the part of the core's terminal record the adapter reads
-// (terminal.get, terminal.list, terminal.run). A null pid reads as 0.
+// (terminal.get, terminal.list, terminal.run). A null pid reads as 0, and a
+// null status_ms (a program that never said) as nil.
 type record struct {
 	Address    string            `json:"address"`
 	Cwd        string            `json:"cwd"`
@@ -89,21 +93,27 @@ type record struct {
 		State string `json:"state"`
 		Kind  string `json:"kind"`
 	} `json:"status"`
-	Title string `json:"title"`
+	StatusMS *int64 `json:"status_ms"`
+	Turn     uint64 `json:"turn"`
+	Title    string `json:"title"`
 }
 
 // List is terminal.list of the live terminals labeled with the space: each
 // terminal a pane, each tab among them a group, labeled as its first pane
 // says. A terminal of the space with no tab keeps an empty group, and no
-// group is made up for it.
+// group is made up for it; one whose program finished is left out. Its
+// Instance is the id of the core that answered (the hello's core.id on the
+// same connection), which a core keeps through a restart and gets anew only
+// when its state is wiped, its addresses then starting from t1 again.
 func (b *Backend) List(ctx context.Context) (terminal.View, error) {
 	var res struct {
 		Terminals []record `json:"terminals"`
 	}
-	if err := b.call(ctx, "terminal.list", map[string]any{"labels": map[string]string{labelSpace: b.ep.Name}}, &res); err != nil {
+	core, err := b.callCore(ctx, "terminal.list", map[string]any{"labels": map[string]string{labelSpace: b.ep.Name}}, &res)
+	if err != nil {
 		return terminal.View{}, err
 	}
-	var v terminal.View
+	v := terminal.View{Instance: core}
 	seen := map[string]bool{}
 	for _, r := range res.Terminals {
 		if r.State != "live" || r.Labels[labelSpace] != b.ep.Name {
@@ -263,19 +273,53 @@ func (b *Backend) remove(ctx context.Context, addr string) error {
 	return nil
 }
 
-// Run is terminal.send of line (a paste, then Enter), after terminal.get,
-// once line is one line. hc holds it while a person types in a viewer (up to
-// its draft_wait, 60 s by default) and refuses a program that reports itself
-// blocked (ErrBlocked) before typing any of it.
+// Run is send of line, once line is one line (CheckLine): on hc a line run is
+// a paste of it and then Enter, the bytes Send of that line would type.
 func (b *Backend) Run(ctx context.Context, id, line string) error {
 	if err := terminal.CheckLine(line); err != nil {
 		return err
 	}
+	return b.send(ctx, id, line)
+}
+
+// Send is send of text, once it is a text Send may paste (CheckText; nothing
+// is asked of the core, not even a hello, when it is not).
+//
+// What hc 0.1.23 promises of terminal.send, and what it does not (probed):
+//   - It looks at the program's status in the same step as it types the
+//     paste, and refuses one that reports itself blocked (kind blocked:
+//     ErrBlocked, nothing typed). It is never forced.
+//   - It pastes the text whole, bracketed when the program turned bracketed
+//     paste on (raw otherwise: a program that did not reads its lines as
+//     typed), and presses Enter once, about 200 ms later.
+//   - It does not look at the status again before its Enter: a program that
+//     reports itself blocked in that moment (the probe's did as the paste
+//     ended) gets the Enter. The contract's second look, before the Enter,
+//     is not kept on herdr-core.
+//   - It holds the paste while a person types in a viewer (until they send
+//     or clear their draft, at most draft_wait, 60 s, after their last key),
+//     and answers once the program went working, or about 5 s after the
+//     Enter when it reports a status and did not (at once when it reports
+//     none). The caller's context alone bounds it: one that ends after the
+//     request went out is ErrUncertain, with the text perhaps typed.
+func (b *Backend) Send(ctx context.Context, id, text string) error {
+	if err := terminal.CheckText(text); err != nil {
+		return err
+	}
+	return b.send(ctx, id, text)
+}
+
+// send is terminal.send of text (a paste, then Enter), never forced, after
+// terminal.get of a live terminal of the space. An answer of a kind hc gives
+// before it types (blocked, finished, not_found) proves nothing was typed;
+// any other failure after the request went out is ErrUncertain (call,
+// kindClasses).
+func (b *Backend) send(ctx context.Context, id, text string) error {
 	r, err := b.live(ctx, id)
 	if err != nil {
 		return err
 	}
-	return b.call(ctx, "terminal.send", map[string]any{"terminal": r.Address, "text": line}, nil)
+	return b.call(ctx, "terminal.send", map[string]any{"terminal": r.Address, "text": text, "force": false}, nil)
 }
 
 // Keys is terminal.keys of keys, after terminal.get, once each is in the
@@ -316,14 +360,26 @@ func hcKey(k terminal.Key) bool {
 	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || strings.IndexByte("',-./;=[\\]`", c) >= 0
 }
 
-// Read is terminal.read, after terminal.get. Visible asks for no lines: the
-// screen. Recent and RecentUnwrapped (and "") ask for Lines lines of history
-// above the screen and keep the last Lines lines of what comes back; with
-// no Lines, hc's default, the screen. hc's text is unwrapped and plain, so
-// Recent reads as RecentUnwrapped and ANSI gives no escapes. The revision is
-// the text's own hash: the core keeps none. Truncated is hc's incomplete
-// read (history it no longer keeps, or the screen alone of a full-screen
-// program at work) that holds fewer lines than asked.
+// Read is terminal.read, after terminal.get. hc answers, as one text, the
+// screen and the `lines` lines of history above it that the read asks for:
+// the last rows + lines lines of text the terminal holds (rows the screen's
+// height, 120 headless; blank rows left out). Visible asks for no lines: the
+// screen, at most rows lines. Recent and RecentUnwrapped (and "") ask for
+// Lines lines of history above the screen and keep the last Lines lines of
+// what comes back: at most Lines lines returned, of at most Lines + rows
+// lines moved. With no Lines they are hc's default, the screen.
+//
+// The read asks for all Lines lines above the screen, never only the Lines
+// past its rows. hc 0.1.23 fills a screen that a clear left part blank from
+// its history, but a core that counted the blank rows would answer a smaller
+// ask short of Lines without being Truncated, which could hide a done
+// marker. The cost is at most rows lines more moved.
+//
+// hc's text is unwrapped and plain, so Recent reads as RecentUnwrapped and
+// ANSI gives no escapes. The revision is the text's own hash: the core keeps
+// none. Truncated is hc's incomplete read (history it no longer keeps, or the
+// screen alone of a full-screen program at work) that holds fewer lines than
+// asked.
 func (b *Backend) Read(ctx context.Context, id string, rs terminal.ReadSpec) (terminal.Screen, error) {
 	lines := 0
 	switch rs.Source {
@@ -376,12 +432,17 @@ func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, err
 	if err != nil {
 		return terminal.Process{}, err
 	}
+	return process(r), nil
+}
+
+// process is the record's pid and foreground as Process says them.
+func process(r record) terminal.Process {
 	p := terminal.Process{ShellPID: r.PID}
 	if fg := r.Foreground; fg != nil {
 		p.ForegroundGroup = fg.PID
 		p.Foreground = []terminal.Proc{{PID: fg.PID, Name: fg.Name, Argv: fg.Argv, Cwd: fg.Cwd}}
 	}
-	return p, nil
+	return p
 }
 
 // get is terminal.get of id when id is the address of a terminal of the
@@ -415,11 +476,19 @@ func (b *Backend) live(ctx context.Context, id string) (record, error) {
 }
 
 // pane is a terminal in the contract's terms: its tab is its group, its
-// program status (OSC 7501) its program, status and kind.
+// program status (OSC 7501) its program, status and kind, the time its word
+// last changed (status_ms, by the core's clock in milliseconds: a report of
+// the word it has already does not move it, so two changes within one
+// millisecond share it) its StatusAt, the core's turn its Turn, and its
+// foreground what the record says (foreground).
 func pane(r record) terminal.Pane {
-	p := terminal.Pane{ID: r.Address, Group: r.Labels[labelTab], Label: r.Labels[labelPane], Cwd: r.Cwd, Title: r.Title}
+	p := terminal.Pane{ID: r.Address, Group: r.Labels[labelTab], Label: r.Labels[labelPane], Cwd: r.Cwd, Title: r.Title,
+		Turn: r.Turn, Foreground: foreground(r)}
 	if fg := r.Foreground; fg != nil {
 		p.ForegroundCwd = fg.Cwd
+	}
+	if r.StatusMS != nil {
+		p.StatusAt = time.UnixMilli(*r.StatusMS)
 	}
 	if st := r.Status; st != nil {
 		p.Program, p.Status = st.App, status(st.State)
@@ -428,6 +497,23 @@ func pane(r record) terminal.Pane {
 		}
 	}
 	return p
+}
+
+// foreground is what List and Get say of the record's foreground: always
+// known, since the core reads it with them. Shell is IdleShell of Process of
+// the same record, so the two never disagree; Name is the leader's name. A
+// foreground the core has not sampled yet (none for about a quarter of a
+// second after a start) is no shell and has no name: the answer Process
+// would give, which knows no more than the record, so a caller gains nothing
+// by asking it. The core samples the leader about twice a second, so for up
+// to about half a second after a program starts (the live test's sleep) it
+// may still read as the shell, as Process does.
+func foreground(r record) terminal.Foreground {
+	fg := terminal.Foreground{Known: true, Shell: terminal.IdleShell(process(r))}
+	if r.Foreground != nil {
+		fg.Name = r.Foreground.Name
+	}
+	return fg
 }
 
 // status is the contract's status of an OSC 7501 state: hc passes the

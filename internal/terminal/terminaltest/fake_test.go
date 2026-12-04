@@ -11,15 +11,16 @@ import (
 )
 
 // The fake keeps the contract with each backend's traits: herdr's (splits,
-// ids renumbered and programs ended by a restart), Rex's (ids kept, programs
-// ended) and herdr-core's (no splits; ids and programs kept), and with the
-// one mix none of them has (ids renumbered, programs kept), where the suite
-// finds a pane that kept its program by its labels.
+// ids renumbered and programs ended by a restart, no status times), Rex's
+// (ids kept, programs ended, status times) and herdr-core's (no splits; ids
+// and programs kept, status times and turns), and with the one mix none of
+// them has (ids renumbered, programs kept), where the suite finds a pane
+// that kept its program by its labels.
 func TestTheFakeKeepsTheTerminalContract(t *testing.T) {
 	for name, tr := range map[string]terminal.Traits{
 		"herdr":                     {Splits: true},
-		"rex":                       {Splits: true, IDsSurviveRestart: true},
-		"herdr-core":                {IDsSurviveRestart: true, ProgramsSurviveRestart: true},
+		"rex":                       {Splits: true, IDsSurviveRestart: true, StatusTimes: true},
+		"herdr-core":                {IDsSurviveRestart: true, ProgramsSurviveRestart: true, StatusTimes: true, Turns: true},
 		"renumbered, programs kept": {Splits: true, ProgramsSurviveRestart: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -113,6 +114,7 @@ func TestTheFakeRecordsEveryCallInOrder(t *testing.T) {
 	must(t, f.Label(ctx, p.ID, "judge"))
 	must(t, f.Run(ctx, p.ID, "echo hello"))
 	must(t, f.Keys(ctx, p.ID, terminal.KeyCtrlC, "y"))
+	must(t, f.Send(ctx, p.ID, "Review PR #12.\nThen post."))
 	if err := f.Keys(ctx, p.ID, "Enter"); err == nil {
 		t.Fatal("Keys(Enter) was taken")
 	}
@@ -136,6 +138,7 @@ func TestTheFakeRecordsEveryCallInOrder(t *testing.T) {
 		{Method: "Label", Target: p.ID, Args: []string{"judge"}},
 		{Method: "Run", Target: p.ID, Args: []string{"echo hello"}},
 		{Method: "Keys", Target: p.ID, Args: []string{"ctrl+c", "y"}},
+		{Method: "Send", Target: p.ID, Args: []string{"Review PR #12.\nThen post."}},
 		{Method: "Keys", Target: p.ID, Args: []string{"Enter"}},
 		{Method: "Read", Target: p.ID, Args: []string{"recent_unwrapped", "5", "ansi"}},
 		{Method: "Process", Target: p.ID},

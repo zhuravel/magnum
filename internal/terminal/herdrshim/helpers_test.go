@@ -109,3 +109,56 @@ func (r *rig) runs(pane, program string, pid int, st terminal.Status) {
 	r.fake.SetForeground(pane, terminal.Proc{PID: pid, Name: program, Argv: []string{program, "--flag"}, Cwd: "/w"})
 	r.fake.SetStatus(pane, program, st)
 }
+
+// unknownForeground is the fake as a backend whose List and Get read no
+// foreground (herdr's): the shim asks each pane's Process. hide, when set,
+// hides only the panes it holds; nil hides every pane's.
+type unknownForeground struct {
+	*terminaltest.Fake
+	hide map[string]bool
+}
+
+func (b unknownForeground) List(ctx context.Context) (terminal.View, error) {
+	v, err := b.Fake.List(ctx)
+	for i := range v.Panes {
+		if b.hide == nil || b.hide[v.Panes[i].ID] {
+			v.Panes[i].Foreground = terminal.Foreground{}
+		}
+	}
+	return v, err
+}
+
+func (b unknownForeground) Get(ctx context.Context, pane string) (terminal.Pane, error) {
+	p, err := b.Fake.Get(ctx, pane)
+	if b.hide == nil || b.hide[pane] {
+		p.Foreground = terminal.Foreground{}
+	}
+	return p, err
+}
+
+// readsNoForeground makes r's shim one over a backend whose List and Get
+// read no foreground of the panes hidden (every pane's when none is named),
+// as herdr's do.
+func (r *rig) readsNoForeground(hidden ...string) {
+	b := unknownForeground{Fake: r.fake}
+	if len(hidden) > 0 {
+		b.hide = map[string]bool{}
+		for _, id := range hidden {
+			b.hide[id] = true
+		}
+	}
+	r.shim = herdrshim.New(b, herdrshim.Options{Programs: programs, Clock: r.clock})
+}
+
+// eachForeground runs check on a rig whose backend reads the foreground
+// with List and Get (Rex, herdr-core) and on one whose backend does not
+// (herdr): the shim's answers are the same.
+func eachForeground(t *testing.T, check func(t *testing.T, r *rig)) {
+	t.Helper()
+	t.Run("the list shows the foreground", func(t *testing.T) { check(t, newRig(t)) })
+	t.Run("only Process shows the foreground", func(t *testing.T) {
+		r := newRig(t)
+		r.readsNoForeground()
+		check(t, r)
+	})
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"syscall"
 	"testing"
@@ -108,7 +109,11 @@ func shimCalls() []shimCall {
 // the backend's words stay in the message. ErrGone is the not-found of what
 // was asked (a workspace for WorkspaceClose, a pane otherwise), invalid
 // input herdr's refusal of the request (invalid_key for keys), and input
-// that may have arrived herdr's own timeout, never a reach error.
+// that may have arrived a timeout, never a reach error: the client's timeout
+// where the backend's own or the caller's deadline ran out (herdr's client
+// gives that, and herdr.ErrTimeout is what a caller asks to hold), a cancel
+// where the caller cancelled (herdr's client keeps it), and herdr's own
+// timeout code otherwise (an answer lost).
 func TestTerminalErrorsComeBackInHerdrsShape(t *testing.T) {
 	says := herdrSays(t)
 	for name, want := range map[string]shape{
@@ -129,7 +134,12 @@ func TestTerminalErrorsComeBackInHerdrsShape(t *testing.T) {
 		{"timeout", fmt.Errorf("rex: %w: no answer in 15s", terminal.ErrTimeout), fixed("timeout")},
 		{"deadline", fmt.Errorf("rex: %w", context.DeadlineExceeded), fixed("timeout")},
 		{"canceled", fmt.Errorf("rex: %w", context.Canceled), fixed("canceled")},
-		{"uncertain", fmt.Errorf("rex: %w: %w: enter after the paste", terminal.ErrTimeout, terminal.ErrUncertain), fixed("uncertain")},
+		{"uncertain after the backend's timeout", fmt.Errorf("rex: %w: %w: enter after the paste", terminal.ErrTimeout, terminal.ErrUncertain),
+			fixed("timeout")},
+		{"uncertain after a deadline", fmt.Errorf("rex: %w: %w: killed after the paste", terminal.ErrUncertain, context.DeadlineExceeded),
+			fixed("timeout")},
+		{"uncertain after a cancel", fmt.Errorf("rex: %w: %w: killed after the paste", terminal.ErrUncertain, context.Canceled), fixed("canceled")},
+		{"uncertain after a lost answer", fmt.Errorf("rex: %w: the answer was lost: %w", terminal.ErrUncertain, io.EOF), fixed("uncertain")},
 		{"blocked", fmt.Errorf("hc: %w: a permission dialog", terminal.ErrBlocked), fixed("blocked")},
 		{"gone", fmt.Errorf("rex: %w: no block b9", terminal.ErrGone), func(c shimCall) string { return c.gone }},
 		{"unsupported", fmt.Errorf("hc: %w: no such method", terminal.ErrUnsupported), fixed("unsupported")},

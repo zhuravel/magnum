@@ -58,13 +58,28 @@ func (f *fakeHerdr) harness() terminaltest.Harness {
 		Backend: herdrterm.New(f, herdr.Session{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"}),
 		Rows:    fakeRows,
 		Print:   f.print, SetForeground: f.setForeground, Typed: f.typedInto, Stop: f.stop, Restart: f.restart,
-		Block: func(pane string) {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			p := f.mustPane(pane)
-			p.agent, p.status = "claude", herdr.StatusBlocked
-		},
+		Block:  func(pane string) { f.report(pane, terminal.StatusBlocked) },
+		Report: f.report,
+		End:    f.end,
+		NoSend: true,
 	}
+}
+
+// report has the pane's agent report itself as claude in state st, as
+// herdr's agent detection would.
+func (f *fakeHerdr) report(pane string, st terminal.Status) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.mustPane(pane)
+	p.agent, p.status = "claude", herdr.Status(st)
+}
+
+// end has the pane's shell exit: herdr closes such a pane, and the
+// workspace with its last.
+func (f *fakeHerdr) end(pane string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.remove(f.mustPane(pane))
 }
 
 // record logs a call and fails it while the server is stopped. f.mu is held.
@@ -278,11 +293,17 @@ func (f *fakeHerdr) PaneClose(_ context.Context, paneID string) error {
 	if err != nil {
 		return err
 	}
+	f.remove(p)
+	return nil
+}
+
+// remove takes p out, and its workspace with it when p was its last pane.
+// f.mu is held.
+func (f *fakeHerdr) remove(p *fhPane) {
 	f.panes = slices.DeleteFunc(f.panes, func(q *fhPane) bool { return q == p })
 	if !slices.ContainsFunc(f.panes, func(q *fhPane) bool { return q.ws == p.ws }) {
 		f.workspaces = slices.DeleteFunc(f.workspaces, func(w *fhWorkspace) bool { return w.id == p.ws })
 	}
-	return nil
 }
 
 func (f *fakeHerdr) PaneProcessInfo(_ context.Context, paneID string) (herdr.ProcessInfo, error) {
