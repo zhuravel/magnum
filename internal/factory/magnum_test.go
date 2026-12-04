@@ -362,6 +362,33 @@ func TestPRStatesReadsTheRowTheVerdictTheLoopAndTheStalemate(t *testing.T) {
 	}
 }
 
+// A PR magnum does not review is read with why, in magnum's own words as
+// its row keeps them: the watch rule that skips it, or the Codex flag that
+// holds it.
+func TestPRStatesReadsWhyMagnumDoesNotReviewAPR(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	head := strings.Repeat("ab", 20)
+	skips := map[int]string{11: "bot author", 12: "Codex flagged it as a possible cybersecurity risk: never reviewed again"}
+	var refs []PRRef
+	for n, why := range skips {
+		pr := magnumPR(t, st, n, head, nil)
+		if err := st.TransitionPR(ctx, pr.ID, nil, store.PRIneligible, func(u *store.PRUpdate) { u.Set("skip_reason", why) }); err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, PRRef{"example/shop", n})
+	}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range refs {
+		if v := views[ref]; v.State != store.PRIneligible || v.SkipReason != skips[ref.Number] {
+			t.Errorf("#%d: %s, skipped as %q; want ineligible, %q", ref.Number, v.State, v.SkipReason, skips[ref.Number])
+		}
+	}
+}
+
 // With magnum's daemon down (its pidfile names no live process) every
 // view says so, and without its registry nothing is found and nothing is
 // created.

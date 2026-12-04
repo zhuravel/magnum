@@ -1791,6 +1791,7 @@ func TestAQuitThatFailsForAnotherCauseGoesToYouAfterFiveTries(t *testing.T) {
 		!strings.Contains(got.WaitsWhat, "magnum factory retry "+strconv.FormatInt(task.ID, 10)) {
 		t.Fatalf("task %s waits %q, want it on you after 5 tries, saying what to do", got.State, got.WaitsWhat)
 	}
+	h.movedBy(task.ID, becauseCodexQuit)
 }
 
 // A quit that fails for another cause goes to you after 5 minutes, however
@@ -2118,6 +2119,7 @@ func TestACodexRoleWithoutAFallbackOnACodexNeverTaskNeedsYou(t *testing.T) {
 	if got.State != registry.TaskNeedsYou || !strings.HasPrefix(got.WaitsWhat, "the fx-cause agent cannot run: ") {
 		t.Fatalf("task %s waits %q, want needs_you: the fx-cause agent cannot run", got.State, got.WaitsWhat)
 	}
+	h.movedBy(task.ID, becauseSetup)
 	if n := len(h.rt.launchedRoles()); n != 0 {
 		t.Fatalf("%d launches, want none", n)
 	}

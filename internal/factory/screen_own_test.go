@@ -399,7 +399,7 @@ func TestAnOwnPRWithoutAVerdictSaysWhatMagnumDid(t *testing.T) {
 		row.WaitsOn[0] != (tui.WaitsOn{Who: "reviewers", What: "magnum commented at a1b2c3d · no approval yet", Short: "no approval yet"}) {
 		t.Errorf("an own PR magnum reviewed at its head: %+v (%+v)", row, row.PR)
 	}
-	for key, want := range map[string]string{"#4712": "magnum's watch rules skip #4712",
+	for key, want := range map[string]string{"#4712": "magnum does not review #4712",
 		"#4713": "#4713 is from before magnum: it was open before magnum first synced the repository"} {
 		row := rowOf(t, d, key)
 		if row.Group != tui.GroupYours || row.PR.Off != want || row.WaitsOn[0].What != want || row.Move != "" {

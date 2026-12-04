@@ -39,8 +39,9 @@ var (
 // after its nudge or questions the factory cannot read, the writer's merge
 // of the base that did not take, Codex sessions the factory could not quit
 // (after the stage failures' tries, or with you in a pane past
-// human_cooldown), a prompt whose delivery is unknown, and a stop the
-// factory knows no safe next step for.
+// human_cooldown), a prompt whose delivery is unknown, a prompt you let go
+// whose turn's file or commit is not there yet (the factory does not watch
+// that turn), and a stop the factory knows no safe next step for.
 var (
 	becauseAgentDialog     = because{waits.ClassAgentDialog, "an agent shows a dialog the factory does not answer"}
 	becauseAgentStuck      = because{waits.ClassAgentStuck, "an agent is stuck"}
@@ -50,6 +51,7 @@ var (
 	becauseCodexQuit       = because{waits.ClassStageFailed, "the factory could not quit the task's Codex sessions"}
 	becauseCodexInPane     = because{waits.ClassTaskYours, "the Codex sessions' quit waits past human_cooldown"}
 	becauseDelivery        = because{waits.ClassUnknown, "a prompt's delivery is unknown"}
+	becauseLetGo           = because{waits.ClassLetGo, "a prompt you let go is not watched"}
 	becauseStageStopped    = because{waits.ClassTaskYours, "an agents stage stopped"}
 )
 
@@ -61,8 +63,9 @@ var (
 // lacks what the step needs (a review watch, a stage, a judge, a role's
 // run, an identity, macOS's access to the copy's volume), a branch or a
 // card that changed after your push, a step before the stage that did not
-// pass, the base the writer could not merge, and a stacked task whose
-// lower task is not pushed.
+// pass, the base the writer could not merge, a stacked task whose lower
+// task is not pushed or lacks a commit of the base its branch holds, and
+// that base check when it cannot be made.
 var (
 	becauseStageFailing   = because{waits.ClassStageFailed, "a stage that keeps failing"}
 	becausePublishFailing = because{waits.ClassStageFailed, "the publish keeps failing"}
@@ -81,7 +84,8 @@ var (
 	becauseBranchMoved    = because{waits.ClassBranchMoved, "the branch or the card changed after your push"}
 	becauseNotReady       = because{waits.ClassStepMissing, "a step before the stage did not pass"}
 	becauseBaseConflict   = because{waits.ClassBaseMerge, "the writer could not merge the base"}
-	becauseStackOrder     = because{waits.ClassStackOrder, "the task under it is not pushed"}
+	becauseStackOrder     = because{waits.ClassStackOrder, "the task below is not pushed or lacks a base commit"}
+	becauseStackUnchecked = because{waits.ClassTaskYours, "the stack's base check cannot be made"}
 )
 
 // The becauses of the intake and of the factory's own guards: the issue's
@@ -136,11 +140,11 @@ var (
 var becauses = []because{
 	becauseQuestions, becauseReadyCard,
 	becauseAgentDialog, becauseAgentStuck, becauseAgentFile, becauseQuestionsUnread, becauseMergeUndone, becauseCodexQuit,
-	becauseCodexInPane, becauseDelivery, becauseStageStopped,
+	becauseCodexInPane, becauseDelivery, becauseLetGo, becauseStageStopped,
 	becauseStageFailing, becausePublishFailing, becauseChecksFailing, becauseCheckYours, becauseGitHubDown, becauseCheckLeft,
 	becauseBaseRunLeft,
 	becauseKept, becauseRoundLeft, becauseCopyState, becauseFileInWay, becauseSetup, becauseNoIdentity, becauseVolumeDenied,
-	becauseBranchMoved, becauseNotReady, becauseBaseConflict, becauseStackOrder,
+	becauseBranchMoved, becauseNotReady, becauseBaseConflict, becauseStackOrder, becauseStackUnchecked,
 	becauseTrackerOff, becauseTrackerRefused, becauseTrackerSilent, becauseTrackerGone, becauseNoLogin, becauseKeyTaken,
 	becauseClaimRefused, becauseDataFile, becausePanic, becausePRClosed,
 	becauseQAUnjudged, becauseQAUnrun, becauseQAStopped, becauseQADeclined, becauseQAOutlasted, becauseQAFixStopped,
@@ -191,6 +195,18 @@ func problemBecause(p *endProblem) because {
 		return becauseMergeUndone
 	}
 	return becauseAgentFile
+}
+
+// letGoBecause is the because of end problem p of a role whose turn was a
+// prompt you let go: a change the factory's checks refused (or a base the
+// writer did not merge) keeps its own (problemBecause); any other problem
+// is that turn's file or commit not there yet, which the factory cannot
+// see coming: it does not watch that turn, and it never nudges it.
+func letGoBecause(p *endProblem) because {
+	if p.change {
+		return problemBecause(p)
+	}
+	return becauseLetGo
 }
 
 // eventBecause is the because of the runtime's event of kind on role r,

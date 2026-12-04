@@ -338,27 +338,51 @@ func TestACursorMoveRedrawsThePanel(t *testing.T) {
 }
 
 // A row in LEFT ALONE says why magnum leaves it alone, never "you:" and no
-// WAITED: nothing waits on you there (spec rule 3).
+// WAITED: nothing waits on you there (spec rule 3). Under the cursor, its
+// help line says why too, with no "you:", or on a screen tall enough the
+// why panel in its place does, naming no one.
 func TestALeftAloneRowSaysNoYouAndNoWaited(t *testing.T) {
-	for _, w := range []int{100, 140} {
-		h := testYours(t, w, 40)
-		h.press("g")
+	for _, c := range []struct {
+		w, h  int
+		panel bool
+	}{{100, 40, true}, {140, 40, true}, {100, 12, false}, {140, 12, false}} {
+		h := testYours(t, c.w, c.h)
+		h.src.change(func(d *FactoryData) { // every row with its why lines, as the factory gives them
+			d.Rows = withWhy(factoryFrame{Rows: d.Rows}, false).Rows
+			for i, r := range d.Rows {
+				if r.Key == "#4606" {
+					d.Rows[i].Class, d.Rows[i].Why = string(waits.ClassBaseline), whyOf(r, waits.ClassBaseline, "")
+				}
+			}
+		})
+		h.press("ctrl+r", "g")
 		h.selectRow("#4606")
 		view := ansi.Strip(h.view())
 		lines := strings.Split(view, "\n")
 		i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "#4606") })
 		if i < 0 {
-			t.Fatalf("%d: no row of #4606:\n%s", w, view)
+			t.Fatalf("%dx%d: no row of #4606:\n%s", c.w, c.h, view)
 		}
 		row := strings.TrimSpace(lines[i])
 		if strings.Contains(row, "you:") || strings.HasSuffix(row, "1d") || strings.HasSuffix(row, "26h") {
-			t.Errorf("%d: the left alone row says you: or how long it waited: %q", w, row)
+			t.Errorf("%dx%d: the left alone row says you: or how long it waited: %q", c.w, c.h, row)
 		}
 		if !strings.Contains(row, "#4606 is from before magnum") {
-			t.Errorf("%d: the left alone row does not say why: %q", w, row)
+			t.Errorf("%dx%d: the left alone row does not say why: %q", c.w, c.h, row)
 		}
-		if help := lines[len(lines)-2]; strings.Contains(help, "you:") {
-			t.Errorf("%d: its help line says you: %q", w, help)
+		ri := ruleIndex(lines)
+		says := lines[ri+1 : ri+2] // the help line, under the rule
+		if c.panel {
+			says = lines[ri-factoryWhy : ri] // the panel, in its place above the rule
+		}
+		if !strings.Contains(says[0], "#4606 is from before magnum") || c.panel != strings.HasPrefix(strings.TrimSpace(says[0]), "left alone: ") {
+			t.Fatalf("%dx%d: want the %s, which says why #4606 is left alone, got %q:\n%s", c.w, c.h,
+				map[bool]string{true: "why panel", false: "help line"}[c.panel], says, view)
+		}
+		for _, l := range says {
+			if strings.Contains(l, "you:") || strings.Contains(l, "waits on you") {
+				t.Errorf("%dx%d: %q says you", c.w, c.h, l)
+			}
 		}
 	}
 }

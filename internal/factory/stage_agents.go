@@ -1627,7 +1627,8 @@ func asStageRuns(st config.FactoryStage, role config.Role) config.Role {
 // checked so too: nothing watches that turn, so until its end fact holds the
 // task waits on you with a plain reason (letGoWait), never in silence, and
 // the prompt is never sent again. Each wait comes with its problem's
-// because (problemBecause); needsYou{} for none.
+// because (problemBecause; letGoBecause for a let-go turn's); needsYou{}
+// for none.
 func (e *Engine) recheckFailed(ctx context.Context, t *registry.Task, st config.FactoryStage, a registry.Attempt, run *agentsRun,
 	dir string) needsYou {
 	for _, r := range run.roles {
@@ -1667,7 +1668,7 @@ func (e *Engine) recheckFailed(ctx context.Context, t *registry.Task, st config.
 		}
 		switch {
 		case p != nil && r.letGo && !p.operator:
-			return needsYou{letGoWait(r, p, t.Branch), problemBecause(p)}
+			return needsYou{letGoWait(r, p, t.Branch), letGoBecause(p)}
 		case p != nil && p.change && p.merge == "": // checked again (your answer, say): a fix turn while its budget gives one
 			r.failed = ""
 			if what := e.fixOrWait(ctx, *t, a, run, r, p); what != "" {

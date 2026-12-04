@@ -33,6 +33,7 @@ func TestEveryBecauseHasItsClass(t *testing.T) {
 		"the factory could not quit the task's Codex sessions": waits.ClassStageFailed,
 		"the Codex sessions' quit waits past human_cooldown":   waits.ClassTaskYours,
 		"a prompt's delivery is unknown":                       waits.ClassUnknown,
+		"a prompt you let go is not watched":                   waits.ClassLetGo,
 		"an agents stage stopped":                              waits.ClassTaskYours,
 		"a stage that keeps failing":                           waits.ClassStageFailed,
 		"the publish keeps failing":                            waits.ClassStageFailed,
@@ -51,7 +52,8 @@ func TestEveryBecauseHasItsClass(t *testing.T) {
 		"the branch or the card changed after your push":       waits.ClassBranchMoved,
 		"a step before the stage did not pass":                 waits.ClassStepMissing,
 		"the writer could not merge the base":                  waits.ClassBaseMerge,
-		"the task under it is not pushed":                      waits.ClassStackOrder,
+		"the task below is not pushed or lacks a base commit":  waits.ClassStackOrder,
+		"the stack's base check cannot be made":                waits.ClassTaskYours,
 		"the issue's tracker is off":                           waits.ClassTracker,
 		"the issue's tracker refused the key":                  waits.ClassTracker,
 		"the issue's tracker did not answer":                   waits.ClassTracker,
@@ -100,6 +102,32 @@ func TestEveryBecauseHasItsClass(t *testing.T) {
 	for _, old := range []string{"an agent needs you", "", "a cause of a later build"} {
 		if got := operatorClass(old); got != waits.ClassTaskYours {
 			t.Errorf("words no because declares, %q, read as %s, not the generic class", old, got)
+		}
+	}
+}
+
+// A role whose turn was a prompt you let go waits on you as a let-go turn
+// (whose file or commit the factory cannot see coming, and never nudged),
+// never as a file not valid after its nudge; a change the factory's checks
+// refused at its head keeps its own because, the base the writer did not
+// merge too.
+func TestALetGoTurnsProblemIsTheLetGosUnlessTheChecksRefusedItsChange(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    endProblem
+		want because
+	}{
+		{"its file not written since", endProblem{file: "findings-fx-repro.md", why: "written before the prompt you let go (10:04:05)"},
+			becauseLetGo},
+		{"no commit since", endProblem{file: proofFile, why: "no commit on PR-12423-fix and no proof.json since the prompt you let go"},
+			becauseLetGo},
+		{"its file not valid", endProblem{file: "findings-fx-repro.md", why: "empty"}, becauseLetGo},
+		{"a change the checks refused", endProblem{file: "the branch", change: true, why: "rspec failed"}, becauseStageStopped},
+		{"the base not merged", endProblem{file: "the branch", change: true, merge: "master", why: "master is not in the branch"},
+			becauseMergeUndone},
+	} {
+		if got := letGoBecause(&tc.p); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got.words, tc.want.words)
 		}
 	}
 }
@@ -158,9 +186,98 @@ func TestATaskOnYouKeepsTheClassOfTheBecauseThatMovedIt(t *testing.T) {
 // in because.go (a package var, or what a func there returns), passed on
 // through a parameter, a field or a local that holds one: no move builds
 // its own words, so the screen's exact lookup never meets words it cannot
-// place. Every declared because is in becauses, and nothing outside
-// because.go sets a wait on you (toYou does).
+// place. The moves are found by type, every func of the package with a
+// because parameter (so a new wrapper is checked as soon as it is
+// written), and so are the fields that hold one. Every declared because
+// is in becauses; nothing outside because.go declares a because, even at
+// the package level, or takes a move to you as a value (a method value
+// would pass its because past the check), and nothing outside because.go
+// sets a wait on you (toYou does).
 func TestEveryMoveToYouPassesADeclaredBecause(t *testing.T) {
+	fset, files := packageFiles(t)
+	vars, funcs, listed := declaredBecauses(t, files["because.go"])
+	if missing := slices.DeleteFunc(slices.Sorted(maps.Keys(vars)), func(n string) bool { return listed[n] }); len(missing) > 0 {
+		t.Errorf("declared becauses not in becauses: %q", missing)
+	}
+	c := becauseChecker{vars: vars, funcs: funcs, moves: becauseParams(t, files), fields: becauseFieldsOf(files), fset: fset}
+	for _, name := range []string{"toOperator", "stopForYou", "stopWith", "raiseStop", "moveForStop", "qaFixStopForYou", "stopOnFindings",
+		"operatorProblem", "toYou"} {
+		if _, ok := c.moves[name]; !ok {
+			t.Errorf("%s takes no because: the check no longer finds the moves to you by their parameter's type", name)
+		}
+	}
+	for _, name := range []string{"needsYou", "endProblem", "stageRole"} {
+		if len(c.fields[name]) == 0 {
+			t.Errorf("%s holds no because: the check no longer finds the fields that hold one by their type", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if name != "because.go" {
+			c.file(files[name])
+		}
+	}
+	for _, e := range c.errs {
+		t.Error(e)
+	}
+	if c.calls < 40 {
+		t.Errorf("the check saw %d moves to you, fewer than the package holds: does it still find them?", c.calls)
+	}
+}
+
+// The check fails what would pass a because past it: a because declared
+// outside because.go (a package var, a literal, typed or not), and a move
+// to you taken as a value, a method value or a func value, which a call
+// through it would pass any because to.
+func TestTheBecauseCheckFailsABecauseDeclaredElsewhereOrAMoveTakenAsAValue(t *testing.T) {
+	fset, files := packageFiles(t)
+	vars, funcs, _ := declaredBecauses(t, files["because.go"])
+	for _, tc := range []struct{ name, src, fails string }{
+		{"a package var", `package factory
+var mine = because{waits.ClassMergePast, "a merge past the block"}
+func (e *Engine) heal(ctx context.Context, t registry.Task) error { return e.toOperator(ctx, t, "merge it", mine) }`,
+			"a because built outside because.go"},
+		{"a typed package var", `package factory
+var mine because
+func (e *Engine) heal(ctx context.Context, t registry.Task) error { return e.toOperator(ctx, t, "merge it", mine) }`,
+			"a because declared outside because.go"},
+		{"a method value", `package factory
+func (e *Engine) heal(ctx context.Context, t registry.Task) error {
+	move := e.toOperator
+	return move(ctx, t, "merge it", becauseStageFailing)
+}`, "toOperator taken as a value"},
+		{"a func value", `package factory
+func (e *Engine) heal(u *registry.TaskUpdate) {
+	set := toYou
+	set(u, "merge it", becauseStageFailing)
+}`, "toYou taken as a value"},
+		{"a new wrapper", `package factory
+func (e *Engine) moveAlong(ctx context.Context, t registry.Task, b because) error { return e.toOperator(ctx, t, "merge it", b) }
+func (e *Engine) heal(ctx context.Context, t registry.Task, w because) error { return e.moveAlong(ctx, t, because{}) }`,
+			"the because of moveAlong is not a declared because"},
+		{"a new field", `package factory
+type healing struct{ by because }
+func (e *Engine) heal(ctx context.Context, t registry.Task, h healing) error {
+	h.by = e.mine()
+	return e.toOperator(ctx, t, "merge it", h.by)
+}`, "an assignment to by is not a declared because"},
+	} {
+		f, err := parser.ParseFile(fset, tc.name+".go", tc.src, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		with := maps.Clone(files)
+		with["heal_extra.go"] = f
+		c := becauseChecker{vars: vars, funcs: funcs, moves: becauseParams(t, with), fields: becauseFieldsOf(with), fset: fset}
+		c.file(f)
+		if !slices.ContainsFunc(c.errs, func(e string) bool { return strings.Contains(e, tc.fails) }) {
+			t.Errorf("%s: the check says %q, want %q", tc.name, c.errs, tc.fails)
+		}
+	}
+}
+
+// packageFiles are the package's files but its tests, parsed, by name.
+func packageFiles(t *testing.T) (*token.FileSet, map[string]*ast.File) {
+	t.Helper()
 	fset := token.NewFileSet()
 	files := map[string]*ast.File{}
 	entries, err := os.ReadDir(".")
@@ -178,37 +295,68 @@ func TestEveryMoveToYouPassesADeclaredBecause(t *testing.T) {
 		}
 		files[name] = f
 	}
-	vars, funcs, listed := declaredBecauses(t, files["because.go"])
-	if missing := slices.DeleteFunc(slices.Sorted(maps.Keys(vars)), func(n string) bool { return listed[n] }); len(missing) > 0 {
-		t.Errorf("declared becauses not in becauses: %q", missing)
-	}
-	c := becauseChecker{vars: vars, funcs: funcs, fset: fset}
-	for name, f := range files {
-		if name == "because.go" {
-			continue
-		}
+	return fset, files
+}
+
+// becauseParams are the funcs of files with a parameter of type because,
+// by name, with that parameter's index: the moves to you, and whatever
+// passes a because on to one.
+func becauseParams(t *testing.T, files map[string]*ast.File) map[string]int {
+	t.Helper()
+	moves := map[string]int{}
+	for _, f := range files {
 		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
-				c.fn = fn
-				ast.Inspect(fn.Body, c.visit)
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			i := 0
+			for _, p := range fn.Type.Params.List {
+				names := max(len(p.Names), 1)
+				if id, ok := p.Type.(*ast.Ident); ok && id.Name == "because" {
+					if j, seen := moves[fn.Name.Name]; seen && j != i {
+						t.Fatalf("two funcs %s take their because at %d and %d: the check reads a call by its name", fn.Name.Name, j, i)
+					}
+					moves[fn.Name.Name] = i
+				}
+				i += names
 			}
 		}
 	}
-	for _, e := range c.errs {
-		t.Error(e)
-	}
-	if c.calls < 40 {
-		t.Errorf("the check saw %d moves to you, fewer than the package holds: is its list of calls stale?", c.calls)
-	}
+	return moves
 }
 
-// moveCalls are the calls that move a task to you, each with its because
-// last: Engine methods and the package's funcs.
-var moveCalls = map[string]bool{"toOperator": true, "stopForYou": true, "stopWith": true, "raiseStop": true, "moveForStop": true,
-	"qaFixStopForYou": true, "stopOnFindings": true, "operatorProblem": true, "toYou": true}
-
-// becauseFields are the fields that hold a because, passed on as they are.
-var becauseFields = map[string]bool{"b": true, "stopBy": true}
+// becauseFieldsOf are the fields of type because of the struct types of
+// files, by type, with their positions.
+func becauseFieldsOf(files map[string]*ast.File) map[string]map[string]int {
+	fields := map[string]map[string]int{}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				return true
+			}
+			i := 0
+			for _, fl := range st.Fields.List {
+				if id, ok := fl.Type.(*ast.Ident); ok && id.Name == "because" {
+					for k, n := range fl.Names {
+						if fields[ts.Name.Name] == nil {
+							fields[ts.Name.Name] = map[string]int{}
+						}
+						fields[ts.Name.Name][n.Name] = i + k
+					}
+				}
+				i += max(len(fl.Names), 1)
+			}
+			return true
+		})
+	}
+	return fields
+}
 
 // declaredBecauses are because.go's package vars of type because (vars),
 // its funcs that return one (funcs), and the names becauses lists.
@@ -270,12 +418,18 @@ func declaredValue(name string, v *ast.CompositeLit, vars, listed map[string]boo
 	}
 }
 
-// becauseChecker walks a func's body and records each because it cannot
-// trace to a declaration.
+// becauseChecker walks a file's declarations and records each because it
+// cannot trace to a declaration: moves are the funcs with a because
+// parameter (becauseParams), fields the fields that hold one
+// (becauseFieldsOf); called marks the callee of each call seen, so a move
+// seen elsewhere is one taken as a value.
 type becauseChecker struct {
 	vars, funcs map[string]bool
+	moves       map[string]int
+	fields      map[string]map[string]int
 	fset        *token.FileSet
 	fn          *ast.FuncDecl
+	called      map[ast.Node]bool
 	errs        []string
 	calls       int
 }
@@ -284,15 +438,55 @@ func (c *becauseChecker) fail(n ast.Node, format string, args ...any) {
 	c.errs = append(c.errs, c.fset.Position(n.Pos()).String()+": "+strings.TrimSpace(fmt.Sprintf(format, args...)))
 }
 
+// file checks file f: each func's body, and its package-level
+// declarations, where no because is declared.
+func (c *becauseChecker) file(f *ast.File) {
+	for _, d := range f.Decls {
+		c.fn, c.called = nil, map[ast.Node]bool{}
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				c.fn = d
+				ast.Inspect(d.Body, c.visit)
+			}
+		case *ast.GenDecl:
+			for _, sp := range d.Specs {
+				if vs, ok := sp.(*ast.ValueSpec); ok && isBecause(vs.Type) {
+					c.fail(vs, "a because declared outside because.go")
+				}
+			}
+			ast.Inspect(d, c.visit)
+		}
+	}
+}
+
+func isBecause(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "because"
+}
+
 func (c *becauseChecker) visit(n ast.Node) bool {
 	switch n := n.(type) {
 	case *ast.CompositeLit:
 		c.literal(n)
 	case *ast.CallExpr:
+		c.called[n.Fun] = true
+		if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+			c.called[sel.Sel] = true
+		}
 		c.call(n)
+	case *ast.SelectorExpr:
+		if _, ok := c.moves[n.Sel.Name]; ok && !c.called[n] {
+			c.fail(n, "%s taken as a value: a move to you is called, never passed on", n.Sel.Name)
+		}
+		c.called[n.Sel] = true
+	case *ast.Ident:
+		if _, ok := c.moves[n.Name]; ok && !c.called[n] {
+			c.fail(n, "%s taken as a value: a move to you is called, never passed on", n.Name)
+		}
 	case *ast.AssignStmt:
 		for i, l := range n.Lhs {
-			if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "stopBy" && i < len(n.Rhs) {
+			if sel, ok := l.(*ast.SelectorExpr); ok && c.isField(sel.Sel.Name) && i < len(n.Rhs) {
 				c.check(n.Rhs[i], "an assignment to "+sel.Sel.Name)
 			}
 		}
@@ -300,8 +494,20 @@ func (c *becauseChecker) visit(n ast.Node) bool {
 	return true
 }
 
-// literal checks a because built outside because.go (never), and the
-// because of a needsYou or of an operator's end problem.
+// isField reports whether name is a field that holds a because, of any of
+// the package's structs.
+func (c *becauseChecker) isField(name string) bool {
+	for _, fs := range c.fields {
+		if _, ok := fs[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// literal checks a because built outside because.go (never), the because
+// of a needsYou or of an operator's end problem, and the because of any
+// other struct's field that holds one.
 func (c *becauseChecker) literal(n *ast.CompositeLit) {
 	id, ok := n.Type.(*ast.Ident)
 	if !ok {
@@ -332,11 +538,19 @@ func (c *becauseChecker) literal(n *ast.CompositeLit) {
 				c.fail(n, "an operator problem without its because")
 			}
 		}
+	default:
+		for name, i := range c.fields[id.Name] {
+			if v := keyed(n, name); v != nil {
+				c.check(v, "the "+name+" of a "+id.Name)
+			} else if len(n.Elts) > i && !isKeyed(n.Elts[i]) {
+				c.check(n.Elts[i], "the "+name+" of a "+id.Name)
+			}
+		}
 	}
 }
 
-// call checks the because of a move to you, its last argument, and a wait
-// on you set outside toYou.
+// call checks the because of a move to you, the argument at its because
+// parameter, and a wait on you set outside toYou.
 func (c *becauseChecker) call(n *ast.CallExpr) {
 	var name string
 	switch f := n.Fun.(type) {
@@ -355,18 +569,19 @@ func (c *becauseChecker) call(n *ast.CallExpr) {
 	if name == "TransitionTask" {
 		c.transition(n)
 	}
-	if !moveCalls[name] || len(n.Args) == 0 {
+	i, ok := c.moves[name]
+	if !ok || i >= len(n.Args) {
 		return
 	}
 	c.calls++
-	c.check(n.Args[len(n.Args)-1], "the because of "+name)
+	c.check(n.Args[i], "the because of "+name)
 }
 
 // transition checks a transition to you: its update gives its reason
 // through toYou (whose because the call check holds), or a declared
 // because's words, never words of its own. A transition that keeps the
 // task on you with words of its own (a stay that marks Codex, a questions
-// wait) sets no class: onYouBecause reads past words no because declares.
+// wait) sets no class: onYouClass reads past words no because declares.
 func (c *becauseChecker) transition(n *ast.CallExpr) {
 	if len(n.Args) < 5 {
 		return
@@ -414,7 +629,7 @@ func (c *becauseChecker) traces(e ast.Expr, seen map[string]bool) bool {
 		id, ok := e.Fun.(*ast.Ident)
 		return ok && c.funcs[id.Name]
 	case *ast.SelectorExpr:
-		return becauseFields[e.Sel.Name]
+		return c.isField(e.Sel.Name)
 	case *ast.ParenExpr:
 		return c.traces(e.X, seen)
 	}
@@ -422,8 +637,12 @@ func (c *becauseChecker) traces(e ast.Expr, seen map[string]bool) bool {
 }
 
 // local reports whether name is a parameter of c.fn of type because, or a
-// local of c.fn whose every assignment traces to a declared because.
+// local of c.fn whose every assignment traces to a declared because (none
+// at the package level).
 func (c *becauseChecker) local(name string, seen map[string]bool) bool {
+	if c.fn == nil {
+		return false
+	}
 	if seen[name] {
 		return true
 	}

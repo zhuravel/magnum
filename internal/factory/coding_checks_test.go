@@ -258,6 +258,7 @@ func TestAConfigurationProblemGoesStraightToYouNamingTheKey(t *testing.T) {
 			if n := len(r.rt.promptsTo("fx-writer")); n != 1 {
 				t.Fatalf("the writer got %d prompts, want no fix turn", n)
 			}
+			r.movedBy(task.ID, becauseCheckYours)
 		})
 	}
 }

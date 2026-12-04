@@ -1084,8 +1084,8 @@ func (e *Engine) stackPushRefusal(ctx context.Context, t registry.Task, card Rea
 		return fmt.Sprintf("%s's head moved to %s since the card: %s merges it first, and the card is drawn again", TaskKey(a), short(head),
 			TaskKey(t)), nil
 	}
-	if why := e.stackGapRefusal(ctx, t, a, &rec); why != "" { // stack_base.go: a holds the base t's branch holds first
-		return why, nil
+	if n := e.stackGapRefusal(ctx, t, a, &rec); n.what != "" { // stack_base.go: a holds the base t's branch holds first
+		return n.what, nil
 	}
 	if a.PRNumber == 0 {
 		return pushedWait(a), nil
@@ -1119,39 +1119,41 @@ func (e *Engine) cardStack(ctx context.Context, t registry.Task) *CardStack {
 // stackPublish sets publish pub of stacked task t on the task it is
 // stacked on: its PR's base is that task's PR's branch, and its body
 // pr-body.md with the stack line appended (pr-body-stack.md, so the body the
-// card showed and hashed stays as it was). Refused, the task needs you:
-// the lower task is not pushed.
-func (e *Engine) stackPublish(ctx context.Context, t registry.Task, pub *publishing) (string, error) {
+// card showed and hashed stays as it was). Refused, the task needs you
+// (needsYou{} for none): the lower task is not pushed, or lacks a commit
+// of the base t's branch holds, or that check could not be made.
+func (e *Engine) stackPublish(ctx context.Context, t registry.Task, pub *publishing) (needsYou, error) {
 	rec, ok := e.stackOf(t.ID)
 	if !ok {
-		return "", nil
+		return needsYou{}, nil
 	}
 	a, err := e.reg.TaskByID(ctx, rec.On)
 	if err != nil {
-		return "", err
+		return needsYou{}, err
 	}
 	if a.PRNumber == 0 || a.State == registry.TaskStopped || a.State == registry.TaskFailed {
-		return "nothing is pushed: " + pushedWait(a), nil
+		return needsYou{"nothing is pushed: " + pushedWait(a), becauseStackOrder}, nil
 	}
-	if why := e.stackGapRefusal(ctx, t, a, &rec); why != "" { // stack_base.go: checked again at the publish
-		return "nothing is pushed: " + why, nil
+	if n := e.stackGapRefusal(ctx, t, a, &rec); n.what != "" { // stack_base.go: checked again at the publish
+		n.what = "nothing is pushed: " + n.what
+		return n, nil
 	}
 	link, err := e.reg.LinkedPR(ctx, a.ID)
 	if err != nil {
-		return "", err
+		return needsYou{}, err
 	}
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	b, err := os.ReadFile(filepath.Join(dir, prBodyFile))
 	if err != nil {
-		return "", err
+		return needsYou{}, err
 	}
 	body := strings.TrimRight(string(b), "\n") + "\n\n" + stackLine(a.PRNumber) + "\n"
 	path := filepath.Join(dir, prBodyStackFile)
 	if err := fsx.WriteFileAtomic(path, []byte(body), 0o600); err != nil {
-		return "", err
+		return needsYou{}, err
 	}
 	pub.base, pub.body = cmp.Or(link.Branch, a.RemoteBranch, a.Branch), path
-	return "", nil
+	return needsYou{}, nil
 }
 
 // prBodyStackFile is the body a stacked task's PR opens with: pr-body.md

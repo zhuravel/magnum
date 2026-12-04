@@ -246,6 +246,74 @@ func TestALeftAloneRowNeverSaysYou(t *testing.T) {
 	}
 }
 
+// A PR magnum does not review says why in magnum's own words, as its row
+// keeps them (the watch rule that skips it, or the Codex flag that holds
+// it), from a stale look or a fresh one, never that a watch rule skips a
+// PR a Codex flag holds; its not-automatic and then lines hold for both:
+// r reviews it only where no Codex flag holds it.
+func TestAPRMagnumDoesNotReviewSaysTheRuleOrTheFlagThatSkipsIt(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	const flag = "Codex flagged it as a possible cybersecurity risk: never reviewed again"
+	skipped := func(why string, look bool) func(*PRState) {
+		return func(v *PRState) {
+			v.State, v.SkipReason = store.PRIneligible, why
+			if look {
+				v.HasOpen, v.Open = true, verdict(engine.OpenOff, engine.OpenOffIneligible)
+				v.Open.Off = engine.OpenOffIneligible
+			}
+		}
+	}
+	r.own(26, 4626, skipped(`author "rev-bot" is in skip_authors`, false))
+	r.own(27, 4627, skipped(flag, false))
+	r.own(28, 4628, skipped("", false))
+	r.own(29, 4629, skipped(flag, true))
+	d := r.data(time.Time{})
+	for key, says := range map[string]string{
+		"#4626": `magnum does not review #4626: author "rev-bot" is in skip_authors`,
+		"#4627": "magnum does not review #4627: " + flag,
+		"#4628": "magnum does not review #4628",
+		"#4629": "magnum does not review #4629: " + flag,
+	} {
+		row := rowOf(t, d, key)
+		checkWhy(t, row)
+		if row.Class != string(waits.ClassNotReviewed) || len(row.Why) != 3 || row.Why[0] != "left alone: "+says || row.Help != says {
+			t.Errorf("%s: class %s, help %q, why %q; want %q", key, row.Class, row.Help, row.Why, says)
+		}
+	}
+	info := waits.Info(waits.ClassNotReviewed)
+	if !strings.Contains(info.NotAuto, "a watch rule") || !strings.Contains(info.NotAuto, "a Codex flag") ||
+		!strings.HasSuffix(info.After, ", unless a Codex flag holds it") {
+		t.Errorf("not reviewed: not automatic %q, then %q; want both causes named, and no review a flag refuses", info.NotAuto, info.After)
+	}
+}
+
+// A task whose next step waits for you to leave one of its panes (a
+// prompt, a change of the copy, the local review) waits on the factory,
+// which goes on once you leave: you need not act, and its why never says
+// that nothing waits on you while its first line says you are in a pane.
+func TestATaskWaitingForYouToLeaveAPaneNeverSaysNothingWaitsOnYou(t *testing.T) {
+	r := newScreenRig(t)
+	waitsFor := map[string]string{
+		"PR-13002": "you're in the fx-writer pane; its prompt waits until you leave it",
+		"PR-13003": "you're in the fx-writer pane; the factory changes the copy once you leave it",
+		"PR-13004": "you're in a pane of factory1; the local review waits until you leave it",
+	}
+	for key, what := range waitsFor {
+		r.task(key, "bug", "Credit points", registry.TaskActive, "coding", waitAgent, what)
+	}
+	d := r.data(time.Time{})
+	for key := range waitsFor {
+		row := rowOf(t, d, key)
+		checkWhy(t, row)
+		if row.Group != tui.GroupWaits || len(row.Why) < 2 || !strings.Contains(row.Why[0], "you're in") ||
+			slices.ContainsFunc(row.Why, saysYou) {
+			t.Errorf("%s: group %v, class %s, why %q: want it on the factory, its pane named, and no line on you", key, row.Group,
+				row.Class, row.Why)
+		}
+	}
+}
+
 // saysHelp reports whether why's first line first says the words of the
 // help line help as its cause (after "waits on you since …: "): all of them
 // after the help's "you: ", or, for a merge or a deploy before it, the

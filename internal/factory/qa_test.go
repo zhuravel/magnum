@@ -404,6 +404,7 @@ func TestAServerThatNeverAnswersNeedsYouWithTheRetryCommand(t *testing.T) {
 	if !strings.Contains(got.WaitsWhat, "QA could not run") || !strings.Contains(got.WaitsWhat, "magnum factory retry") {
 		t.Fatalf("the task waits %q, want the reason and the retry command", got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseQAUnrun)
 	if got := r.qaChecks(task.ID); !slices.Equal(got, []string{"fail:env@" + head}) {
 		t.Fatalf("qa checks %q, want one failed for the environment", got)
 	}
@@ -1286,6 +1287,7 @@ func TestAnInvalidVerdictGetsOneNudgeThenNeedsYou(t *testing.T) {
 	if !strings.Contains(got.WaitsWhat, "the fx-qa agent wrote no valid "+verdict) {
 		t.Fatalf("the task waits %q, want the walker's verdict named", got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseAgentFile)
 	if l := r.copies.log(); len(l.stopped) != 1 || len(l.stoppedBrowsers) != 1 {
 		t.Fatalf("servers stopped %v, browsers stopped %v; want each once", l.stopped, l.stoppedBrowsers)
 	}
@@ -1381,6 +1383,7 @@ func TestAWalkThatReachesNoPageNeedsYou(t *testing.T) {
 	if !strings.Contains(got.WaitsWhat, "QA reached no page: sign-in failed") || !strings.Contains(got.WaitsWhat, "magnum factory retry") {
 		t.Fatalf("the task waits %q, want the walker's reason and the retry", got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseQAUnjudged)
 	if res := r.qaResult(task.ID, 1, head); res.Outcome != QAOutcomeUnavailable || len(res.Blocked) != 1 {
 		t.Fatalf("result.json %+v, want unavailable with the blocked state", res)
 	}

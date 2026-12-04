@@ -182,13 +182,13 @@ func offOf(st PRState) string {
 	case st.Fixing, st.State == store.PRNeedsAttention, st.Stalemate:
 		return ""
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off != engine.OpenOffFixOff:
-		return offWait(st.Open.Off, st.Ref.Number)
+		return offWait(st.Open.Off, st.Ref.Number, st.SkipReason)
 	case !fresh && (st.State == store.PRIneligible || st.State == store.PRBaseline):
 		why := engine.OpenOffIneligible
 		if st.State == store.PRBaseline {
 			why = engine.OpenOffBaseline
 		}
-		return offWait(why, st.Ref.Number)
+		return offWait(why, st.Ref.Number, st.SkipReason)
 	}
 	return ""
 }

@@ -39608,6 +39608,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     question's lines, the task why's first line from the recorded words, and the class read from the newest
     span on you whatever its words. The panel at 100 columns stays as it was, for the operator's ruling.
   - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk C, fix round 2: the last false lines of the why panel, and a because check that cannot be
+  passed around. The re-review found one false "not automatic" line on a real path and five smaller ones.
+  - A prompt you let go has its own class, let_go: "the factory does not watch the turn of a prompt you let
+    go, so it cannot tell when that turn wrote its file or commit". Before, the let-go wait fell through to
+    agent_file, whose line said the file was still not valid after its one nudge, yet a let-go turn is
+    never nudged and its file is only not written yet. A change the factory's checks refused at the let-go
+    turn's head (or a base the writer did not merge) keeps its own because (letGoBecause).
+  - stack_order says the whole rule the publish checks: a stacked task publishes only once the task under
+    it is pushed and holds every commit of the base its branch holds. The publish's base check that cannot
+    be made moves the task as the generic class, not as a task below that is not pushed.
+  - A PR magnum does not review says the cause magnum recorded on its row (prs.skip_reason, read into
+    PRState.SkipReason): the watch rule, or the Codex flag that holds it ("magnum does not review #N: bot
+    author"). The class's lines name both causes, and r reviews it only where no Codex flag holds it,
+    since a review request on a flagged PR is refused. Before, a Codex-flagged PR read "magnum's watch rules
+    skip #N".
+  - task_works says "now: the factory works on the task" without "nothing waits on you": a task whose next
+    step waits for you to leave one of its panes is in that class, and its first line names you.
+  - The because check finds the moves to you and the fields that hold a because by their type, not by a
+    list of names, so a new wrapper or field is checked as it is written; it fails a because declared
+    outside because.go at the package level too, and a move to you taken as a value (a method value or a
+    func value), which would pass any because past it. A test plants each bypass and checks that the check
+    fails it.
+  - The left-alone row's tui test checks the why panel when it shows and the help line when it does not;
+    before, with the panel shown it read the footer's rule.
+  - Left as it is, for the operator's ruling: a task already on NEEDS YOU at the upgrade whose span holds
+    master's "the local review stopped for you" for a round that did not finish reads as review_stop.
 
 ## Learned rules
 

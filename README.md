@@ -7440,11 +7440,16 @@ declares (`internal/factory/because.go`): an agent's dialog, a stuck agent, an a
 nudge, a stage or the publish that kept failing, the checks that kept failing to run, GitHub that did not answer,
 changes left in the copy, a copy not as the stage needs it, a configuration or machine that lacks what the step
 needs, a branch that moved after your push, a step before the stage that did not pass, the base the writer could
-not merge, a stack's order, the issue's tracker, QA, the local review's failures and stops, and more. A reason
-this build does not declare, an older build's, reads as the generic class, which says only that the factory
-stopped and knows no safe next step by itself. A blocked merge takes the class of its cause: a branch behind its
-base, a merge state magnum reads again at its next poll, a draft, else the block GitHub names. A row left alone
-says `left alone: ` and why (`left alone: #4601 is muted`), and no line of it says `you:` or `waits on you`. The
+not merge, a stack's order (the task under it not pushed, or lacking a commit of the base its branch holds), a
+prompt you let go (the factory does not watch its turn, so it cannot tell when the turn wrote its file or commit),
+the issue's tracker, QA, the local review's failures and stops, and more. A reason this build does not declare, an
+older build's, reads as the generic class, which says only that the factory stopped and knows no safe next step by
+itself. A blocked merge takes the class of its cause: a branch behind its base, a merge state magnum reads again at
+its next poll, a draft, else the block GitHub names. A task whose next step waits for you to leave one of its panes
+waits on the factory (`now: the factory works on the task`): you need not act, and it goes on once you leave. A
+row left alone says `left alone: ` and why (`left alone: #4601 is muted`; a PR magnum does not review says the
+watch rule or the Codex flag magnum recorded, `left alone: magnum does not review #4625: bot author`), and no line
+of it says `you:` or `waits on you`. The
 panel takes the help line's place while the list keeps 6 lines beside it and a question's lines, which is 15
 lines or more without a question. A shorter screen, and a filter being typed, keep the help line. The page keys
 step by the list the screen draws, beside the panel and a question's lines.

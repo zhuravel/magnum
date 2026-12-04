@@ -125,11 +125,11 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 	}
 	pub := publishing{base: baseOf(repo), sha: sha, login: login, branch: cmp.Or(card.Remote, t.RemoteBranch, t.Branch),
 		title: cmp.Or(card.Title, prTitle(t, e.titleFormat(t.Repo))), body: filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyFile)}
-	if why, err := e.stackPublish(ctx, t, &pub); err != nil || why != "" { // stack.go: on the lower task's branch, the stack line in its body
+	if n, err := e.stackPublish(ctx, t, &pub); err != nil || n.what != "" { // stack.go: on the lower task's branch, the stack line in its body
 		if err != nil {
 			return false, err
 		}
-		return false, e.stageFailed(ctx, t, needsYou{why, becauseStackOrder})
+		return false, e.stageFailed(ctx, t, n)
 	}
 	git, err := e.operatorGit(ctx, t.Repo)
 	if err != nil {

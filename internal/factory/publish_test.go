@@ -699,6 +699,7 @@ func TestPublishStopsWhenThePRIsNotWhatWasApproved(t *testing.T) {
 			if _, err := r.reg.LinkedPR(r.ctx, task.ID); err == nil {
 				t.Fatal("a PR that is not what you approved was linked")
 			}
+			r.movedBy(task.ID, becauseBranchMoved)
 		})
 	}
 }
@@ -720,6 +721,7 @@ func TestAResumedPublishNeverForces(t *testing.T) {
 			r.remoteHead(task.Branch) != other || len(r.gh.createCalls()) != 0 {
 			t.Fatalf("task %s waits %q; remote %q", got.State, got.WaitsWhat, r.remoteHead(task.Branch))
 		}
+		r.movedBy(task.ID, becauseBranchMoved)
 	})
 	t.Run("PR of the branch", func(t *testing.T) {
 		r := newReadyRig(t)
@@ -733,6 +735,7 @@ func TestAResumedPublishNeverForces(t *testing.T) {
 			len(r.gh.createCalls()) != 0 || r.remoteHead(task.Branch) != "" {
 			t.Fatalf("task %s waits %q; %d PRs opened", got.State, got.WaitsWhat, len(r.gh.createCalls()))
 		}
+		r.movedBy(task.ID, becauseBranchMoved)
 	})
 }
 

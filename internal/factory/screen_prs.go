@@ -525,7 +525,7 @@ func when(t, now time.Time) string {
 func rowWait(st PRState, n int, c prClock) prWait {
 	w := rowWaitOf(st, n, c)
 	if st.FixOff {
-		note := offWait(engine.OpenOffFixOff, n)
+		note := offWait(engine.OpenOffFixOff, n, "")
 		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + note
 		if w.help != "" {
 			w.help += " · " + note
@@ -543,7 +543,7 @@ func rowWaitOf(st PRState, n int, c prClock) prWait {
 		if st.State == store.PRBaseline {
 			why = engine.OpenOffBaseline
 		}
-		return aloneWait(offClass(why), offWait(why, n))
+		return aloneWait(offClass(why), offWait(why, n, st.SkipReason))
 	case slices.Contains(store.InFlightStates, st.State):
 		w := waitsWait(waits.ClassReviewing, waitMagnum, "magnum reviews "+short+" now", "", "")
 		w.since = st.HeadChangedAt
@@ -1250,7 +1250,7 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 		clean, _, _ := strings.Cut(o.Why, " · ")
 		return nextWait(st, n, clean, false, c)
 	case engine.OpenOff:
-		return aloneWait(offClass(o.Off), offWait(o.Off, n))
+		return aloneWait(offClass(o.Off), offWait(o.Off, n, st.SkipReason))
 	case engine.OpenWaits:
 		who, class := "magnum", waits.ClassLookWaits
 		switch {
@@ -1329,8 +1329,10 @@ func offClass(why string) waits.Class {
 
 // offWait is why magnum's look leaves PR #n alone (OpenVerdict.Off): fix
 // off, with its move (the row's F turns fix on); any other reason (a row
-// LEFT ALONE) as a plain fact that asks nothing of you.
-func offWait(off string, n int) string {
+// LEFT ALONE) as a plain fact that asks nothing of you, a PR magnum does
+// not review with skip, magnum's own words for why (PRState.SkipReason: the
+// watch rule that skips it, or the Codex flag that holds it).
+func offWait(off string, n int, skip string) string {
 	switch off {
 	case engine.OpenOffFixOff:
 		return fmt.Sprintf("fix is off for #%d (F turns it on)", n)
@@ -1345,7 +1347,10 @@ func offWait(off string, n int) string {
 	case engine.OpenOffBaseline:
 		return fmt.Sprintf("#%d is from before magnum: it was open before magnum first synced the repository", n)
 	}
-	return fmt.Sprintf("magnum's watch rules skip #%d", n)
+	if skip = textx.Clip(oneLine(skip), 200); skip != "" {
+		return fmt.Sprintf("magnum does not review #%d: %s", n, skip)
+	}
+	return fmt.Sprintf("magnum does not review #%d", n)
 }
 
 // firstClause is s up to its first clause's end (": ", "; ", " · " or "

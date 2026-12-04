@@ -73,17 +73,20 @@ type ClassInfo struct {
 // copy not as a stage needs it, a config or a machine that lacks what a
 // step needs, a branch or a card that changed after your push, a step
 // before the stage that did not pass, the base the writer could not merge,
-// a stacked task whose lower task is not pushed, an agent's file not valid
-// after its nudge, the issue's tracker, no login for the branch, a key
-// that already has a task, a claim's switch refused, QA that could not run
-// or judge, QA's defects the writer did not fix, the local review that
-// could not run or finish, its stop, a prompt whose delivery is unknown, a
-// task the factory's code panicked on twice, a stop the factory knows no
-// safe next step for (and a cause this build does not name), and a task
-// the screen cannot read. On others: the task at work, a hold of the
-// factory, the queue for a copy, an agent CLI's limit or login, the
-// issue's tracker that has not answered yet, a question you asked someone
-// in the issue (its author, mostly), and a task that is done.
+// a stacked task whose lower task is not pushed or lacks a commit of the
+// base its branch holds, an agent's file not valid after its nudge, the
+// issue's tracker, no login for the branch, a key that already has a task,
+// a claim's switch refused, QA that could not run or judge, QA's defects
+// the writer did not fix, the local review that could not run or finish,
+// its stop, a prompt whose delivery is unknown, a prompt you let go (whose
+// turn the factory does not watch), a task the factory's code panicked on
+// twice, a stop the factory knows no safe next step for (and a cause this
+// build does not name), and a task the screen cannot read. On others: the
+// task at work (its agents or steps, or its next step until you leave a
+// pane of it), a hold of the factory, the queue for a copy, an agent CLI's
+// limit or login, the issue's tracker that has not answered yet, a question
+// you asked someone in the issue (its author, mostly), and a task that is
+// done.
 const (
 	ClassQuestions    Class = "task_questions"
 	ClassReadyCard    Class = "ready_card"
@@ -109,6 +112,7 @@ const (
 	ClassReviewFailed Class = "review_failed"
 	ClassReviewStop   Class = "review_stop"
 	ClassUnknown      Class = "unknown_delivery"
+	ClassLetGo        Class = "let_go"
 	ClassFailedTwice  Class = "failed_twice"
 	ClassTaskYours    Class = "task_needs_you"
 	ClassUnreadable   Class = "task_unreadable"
@@ -253,8 +257,9 @@ var classTable = []struct {
 	{ClassBaseMerge, ClassInfo{Actor: ActorYou,
 		NotAuto: "the writer's merge of the base did not take, and the factory never resolves a conflict itself",
 		After:   "the factory's checks run again at the head you committed"}},
-	{ClassStackOrder, ClassInfo{Actor: ActorYou, NotAuto: "a stacked task publishes only after the task under it is pushed",
-		After: retried}},
+	{ClassStackOrder, ClassInfo{Actor: ActorYou,
+		NotAuto: "a stacked task publishes only once the task under it is pushed and holds every commit of the base its branch holds",
+		After:   retried}},
 	{ClassAgentFile, ClassInfo{Actor: ActorYou, NotAuto: "an agent's file was still not valid after its one nudge",
 		After: retried}},
 	{ClassTracker, ClassInfo{Actor: ActorYou, NotAuto: "the factory cannot read the task's issue",
@@ -279,6 +284,9 @@ var classTable = []struct {
 	{ClassUnknown, ClassInfo{Actor: ActorYou,
 		NotAuto: "magnum cannot tell whether a prompt arrived, and sends it again only once a read proves it never did",
 		After:   "the factory goes on at the stage"}},
+	{ClassLetGo, ClassInfo{Actor: ActorYou,
+		NotAuto: "the factory does not watch the turn of a prompt you let go, so it cannot tell when that turn wrote its file or commit",
+		After:   retried}},
 	{ClassFailedTwice, ClassInfo{Actor: ActorYou, NotAuto: "the factory's own code panicked twice on this task since the daemon started",
 		After: "the factory tries the task again"}},
 	{ClassTaskYours, ClassInfo{Actor: ActorYou, NotAuto: "the factory stopped here and knows no safe next step by itself",
@@ -286,7 +294,7 @@ var classTable = []struct {
 	{ClassUnreadable, ClassInfo{Actor: ActorYou, NotAuto: "the screen cannot read the task",
 		After: "the task card says what the screen read"}},
 
-	{ClassTaskWorks, ClassInfo{Actor: ActorFactory, Now: "the factory works on the task; nothing waits on you",
+	{ClassTaskWorks, ClassInfo{Actor: ActorFactory, Now: "the factory works on the task",
 		After: "the task goes on to its next stage"}},
 	{ClassFactoryHeld, ClassInfo{Actor: ActorFactory, Now: "a hold of the factory stops the task's next step",
 		After: "the task goes on by itself once the hold lifts"}},
@@ -322,8 +330,8 @@ var classTable = []struct {
 	{ClassBaseline, ClassInfo{Actor: ActorNobody, LeftAlone: true, NotAuto: "magnum leaves alone a PR open before it first synced the repository",
 		After: "magnum reviews it after a push, or when you ask (r)"}},
 	{ClassNotReviewed, ClassInfo{Actor: ActorNobody, LeftAlone: true,
-		NotAuto: "magnum's watch rules skip this PR (a bot, a skipped author, label or path, a manual repository)",
-		After:   "magnum reviews it when you ask (r)"}},
+		NotAuto: "a watch rule (a bot, a skipped author, label or path, a manual repository) or a Codex flag keeps magnum from reviewing this PR",
+		After:   "magnum reviews it when you ask (r), unless a Codex flag holds it"}},
 
 	{ClassDaemonDown, ClassInfo{Actor: ActorMagnum, Now: "nothing looks at the PR while magnum's daemon is down",
 		After: "magnum reads the PR again once its daemon runs"}},
