@@ -65,7 +65,8 @@ func renderQuestionCard(c QuestionCard, width, height int, st styles, g glyphs, 
 // them: what each answer is and where it came from, what the agents get and
 // what the operator is left to post.
 func renderQuestionRecap(c QuestionCard, width, height int, st styles, g glyphs, now time.Time) string {
-	return newCardPainter(width, st, g, now).recap(cleanQuestionCard(c), height)
+	frame, _ := newCardPainter(width, st, g, now).recap(cleanQuestionCard(c), height)
+	return frame
 }
 
 // renderReadyCard draws a finished task for the operator's decision. The
@@ -390,11 +391,29 @@ func (p *cardPainter) factsLine(first string, rest ...string) string {
 
 // hintsLine is the footer's key hints; narrow screens drop the hints before
 // the last one, which stays.
-func (p *cardPainter) hintsLine(hs []hint) string {
+func (p *cardPainter) hintsLine(hs []hint) string { return p.hintsLineDropping(hs) }
+
+// callHintsLine is a call card's hints line: "j k move" gives way first,
+// then the report's key and the thread's, so d and esc stay on a narrow
+// pane (the review of 05fdddab, P3-5).
+func (p *cardPainter) callHintsLine(hs []hint) string {
+	return p.hintsLineDropping(hs, "j k", reportKey, "b")
+}
+
+// hintsLineDropping is hintsLine, but when hs do not fit, the hints of the
+// keys drop go first, in their order, before the others give way from the
+// end.
+func (p *cardPainter) hintsLineDropping(hs []hint, drop ...string) string {
 	if len(hs) == 0 {
 		return ""
 	}
 	sets := [][]hint{hs}
+	for _, key := range drop {
+		if i := slices.IndexFunc(hs, func(h hint) bool { return h.key == key }); i >= 0 && len(hs) > 1 {
+			hs = slices.Delete(slices.Clone(hs), i, i+1)
+			sets = append(sets, hs)
+		}
+	}
 	last := hs[len(hs)-1]
 	for k := len(hs) - 2; k >= 0; k-- {
 		sets = append(sets, append(slices.Clone(hs[:k]), last))
@@ -473,18 +492,12 @@ func (p *cardPainter) reasonLinesEsc(question, esc string, reasons []string) []s
 // the title last): the footer holds the y/N question, which must be on
 // screen while a y answers it, and the rule stays above it.
 func (p *cardPainter) assemble(head, body []string, start int, msg string, foot []string, height int) (string, int) {
+	w := bodyWindow(len(head), len(body), len(foot), start, height)
 	if height > 0 && len(head)+1+len(foot) > height {
 		head = head[:max(height-1-len(foot), 0)]
 	}
-	room := len(body)
-	if height > 0 {
-		room = max(height-len(head)-1-len(foot), 0)
-		start = min(max(start, 0), max(len(body)-room, 0))
-	} else {
-		start = 0
-	}
-	shown := body[start:min(start+room, len(body))]
-	below := len(body) - start - len(shown)
+	room, start, below := w.room, w.start, w.below
+	shown := body[start : len(body)-below]
 	lines := append(slices.Clone(head), shown...)
 	for height > 0 && len(lines) < len(head)+room {
 		lines = append(lines, "")
@@ -498,6 +511,25 @@ func (p *cardPainter) assemble(head, body []string, start int, msg string, foot 
 		lines[i] = truncate(l, p.width)
 	}
 	return strings.Join(lines, "\n"), below
+}
+
+// cardWindow is where a card's body stands on its pane (assemble): the
+// line it starts at, the lines it has room for and the lines cut off below
+// the ones it shows.
+type cardWindow struct{ start, room, below int }
+
+// bodyWindow is the window assemble draws a body of bodyN lines in, under
+// a head of headN lines and above a footer of footN, at height (0: as
+// many lines as it needs), from its line start: start kept within the
+// body, so its last line is the lowest it starts at.
+func bodyWindow(headN, bodyN, footN, start, height int) cardWindow {
+	if height <= 0 {
+		return cardWindow{room: bodyN}
+	}
+	headN = min(headN, max(height-1-footN, 0))
+	room := max(height-headN-1-footN, 0)
+	start = min(max(start, 0), max(bodyN-room, 0))
+	return cardWindow{start: start, room: room, below: bodyN - start - min(room, bodyN-start)}
 }
 
 // marks
@@ -551,6 +583,13 @@ func (p *cardPainter) mark(selected bool) seg {
 // the question card
 
 func (p *cardPainter) questionCard(c QuestionCard, height int) string {
+	frame, _ := p.questionCardAt(c, height)
+	return frame
+}
+
+// questionCardAt is questionCard, with where a call's files view stands
+// when it is open (filesView; zero otherwise).
+func (p *cardPainter) questionCardAt(c QuestionCard, height int) (string, cardWindow) {
 	p.askKeys = c.askKeys
 	n := len(c.Questions)
 	cur := min(max(c.Current, 0), max(n-1, 0))
@@ -583,13 +622,11 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 	}
 	if n == 0 {
 		frame, _ := p.assemble(head, nil, 0, "", []string{p.hintsLine([]hint{{"esc", "back"}})}, height)
-		return frame
+		return frame, cardWindow{}
 	}
 	q := c.Questions[cur]
-	if c.Calls != nil && c.files && q.Detail != nil { // f: the files each option of the call touches
-		head[0] = p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{callWhere(c, cur), noStyle}, seg{"files", noStyle})
-		frame, _ := p.assemble(head, p.callFiles(q), 0, c.rule, []string{p.hintsLine(callFilesHints())}, height)
-		return frame
+	if c.Calls != nil && c.files && q.Detail != nil { // f: each option's reply and the files it touches
+		return p.filesView(c, cur, head, height)
 	}
 	parts := p.taskParts(c, cur)
 	if c.Calls != nil { // factory_call_card.go: the call in parts, or from the fixer's words
@@ -600,7 +637,11 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 		own = callHints(c, q)
 	}
 	hints := orHints(c.Hints, own)
-	foot := []string{p.hintsLine(hints)}
+	hintsLine := p.hintsLine
+	if c.Calls != nil {
+		hintsLine = p.callHintsLine
+	}
+	foot := []string{hintsLine(hints)}
 	switch {
 	case c.Ask != "": // a key answers it first: it is drawn over the line you type
 		foot = p.askLines(c.Ask)
@@ -615,10 +656,10 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 	}
 	body, windowed := parts.fit(room)
 	if windowed && c.Ask == "" && c.input == nil && len(c.NeedlessReasons) == 0 { // the keys that read on, beside the card's
-		foot = []string{p.hintsLine(append(slices.Clone(hints), hint{scrollKeys, "read on"}))}
+		foot = []string{hintsLine(append(slices.Clone(hints), hint{scrollKeys, "read on"}))}
 	}
 	frame, _ := p.assemble(head, body, p.markInView(body, room), c.rule, foot, height)
-	return frame
+	return frame, cardWindow{}
 }
 
 // taskParts are the parts of a task's question cur on card c: the batch's
@@ -1054,7 +1095,7 @@ func (p *cardPainter) recapSummary(c QuestionCard, answers, asks []int) string {
 	return text
 }
 
-func (p *cardPainter) recap(c QuestionCard, height int) string {
+func (p *cardPainter) recap(c QuestionCard, height int) (string, cardWindow) {
 	p.askKeys = c.askKeys
 	qs := c.Questions
 	head := []string{
@@ -1127,23 +1168,46 @@ func (p *cardPainter) recap(c QuestionCard, height int) string {
 	if calls {
 		own = callRecapHints(len(qs))
 	}
-	foot := []string{p.hintsLine(orHints(c.Hints, own))}
+	hints := orHints(c.Hints, own)
+	foot, keys := []string{p.hintsLine(hints)}, true // keys: the footer is the hints line
 	msg := c.rule
 	switch {
 	case c.changed != nil:
 		msg, foot = p.changedFoot(*c.changed)
+		keys = false
 	case c.sending:
 	case calls: // the y/N is the daemon's plan's, asked after enter
 		if c.Ask != "" {
-			foot = p.askLines(c.Ask)
+			foot, keys = p.askLines(c.Ask), false
 		}
 	default:
 		if q := recapQuestion(answers, asks); q != "" {
-			foot = p.askLines(q)
+			foot, keys = p.askLines(q), false
 		}
 	}
-	frame, _ := p.assemble(head, body, 0, msg, foot, height)
-	return frame
+	w := bodyWindow(len(head), len(body), len(foot), c.scroll, height)
+	if calls && c.changed == nil && !c.recapRead && w.below > 0 { // the replies are read to their end before enter plans their post
+		if msg == "" {
+			msg = p.st.Dim.Render(plural(w.below, "more line") + " to read before enter plans the post")
+		}
+		if keys {
+			foot = []string{p.hintsLine(readOnHints(hints))}
+		}
+	}
+	frame, _ := p.assemble(head, body, w.start, msg, foot, height)
+	return frame, w
+}
+
+// readOnHints are a call recap's keys hs while its end is still to read:
+// enter reads on.
+func readOnHints(hs []hint) []hint {
+	out := slices.Clone(hs)
+	for i, h := range out {
+		if h.key == "enter" {
+			out[i].desc = "read on"
+		}
+	}
+	return out
 }
 
 // changedFoot is the recap after the factory refused the batch because the

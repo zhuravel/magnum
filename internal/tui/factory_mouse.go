@@ -56,6 +56,13 @@ func (m *factoryModel) wheel(b tea.MouseButton) {
 	case fvHelp, fvLog:
 		m.scroll = max(m.scroll+n, 0)
 		m.clampScroll()
+	case fvRecap: // a recap longer than its pane, as its keys scroll it
+		m.q.scroll = scrollFrom(m.recapWindow(), n)
+		m.readRecap()
+	case fvQuestion:
+		if m.q.files { // a call's files view longer than its pane
+			m.q.scroll = scrollFrom(m.filesWindow(), n)
+		}
 	}
 }
 

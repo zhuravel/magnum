@@ -471,14 +471,16 @@ type QuestionCard struct {
 	// The screen's own state, which the factory never fills: the note on the
 	// rule (styled), the line typed in the footer, the recap's "the
 	// questions changed" variant, and how far pgdn scrolled the question's
-	// text on a pane too short for it (scroll, in lines).
-	rule    string
-	input   *cardInput
-	changed *recapChange
-	sending bool // the batch is on its way: the recap draws its keys, not its y/N
-	files   bool // a call card's files view (f) is open
-	scroll  int
-	askKeys string // the keys Ask names after its y/N ("" for confirmKeys): a plan's own (planConfirmKeys)
+	// text on a pane too short for it (scroll, in lines; the recap's lines
+	// and a call's files view's too).
+	rule      string
+	input     *cardInput
+	changed   *recapChange
+	sending   bool // the batch is on its way: the recap draws its keys, not its y/N
+	files     bool // a call card's files view (f) is open
+	recapRead bool // a call card's recap was on screen to its end for its replies: enter plans their post
+	scroll    int
+	askKeys   string // the keys Ask names after its y/N ("" for confirmKeys): a plan's own (planConfirmKeys)
 }
 
 // cardInput is a line typed in a card's footer (your own answer, the note

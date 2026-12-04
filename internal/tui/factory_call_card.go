@@ -7,15 +7,16 @@ package tui
 // examples are about, a box per option (what it means for each of them,
 // its effect and size), the fixer's pick marked with a green star and its
 // reason, why the call is yours, then the pick list of the options'
-// titles; f shows the files each option touches. A call without them (an
-// older report, a block that did not read, a declined finding) draws from
-// the fixer's words alone and invents nothing: the finding's title once,
-// what the fixer did on a quiet line under it, the words after the
-// options as reasons a line each, and each option whole, wrapped, its
-// steps split at their commas, code and paths quiet. Nothing on the card
-// is cut with an ellipsis: the words wrap. Quiet text is bright black (ANSI
-// 8), which reads as quiet on a dark theme where the screens' dim white
-// does not.
+// titles; f shows each option's reply whole, as y posts it, and the files
+// it touches. A call without them (an older report, a block that did not
+// read, a declined finding) draws from the fixer's words alone and invents
+// nothing: the finding's title once, what the fixer did on a quiet line
+// under it, the words after the options as reasons a line each, and each
+// option whole, wrapped, its steps split at their commas, code and paths
+// quiet. No option is cut: each wraps whole (the fixer's words around the
+// options and a call's title come cut at the factory's bounds). Quiet text
+// is bright black (ANSI 8), which reads as quiet on a dark theme where the
+// screens' dim white does not.
 
 import (
 	"image/color"
@@ -840,9 +841,33 @@ func (p *cardPainter) pickList(cs callStyles, c QuestionCard, q CardQuestion) []
 	return out
 }
 
+// filesView is call cur's files view on card c (f) under head at height:
+// its body (callFiles) from its scroll (c.scroll), the keys that read on
+// when it does not fit, and a y/N asked meanwhile (d's) as its footer,
+// never answered unseen. The window says where its body stands.
+func (p *cardPainter) filesView(c QuestionCard, cur int, head []string, height int) (string, cardWindow) {
+	head = slices.Clone(head)
+	head[0] = p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{callWhere(c, cur), noStyle},
+		seg{"replies and files", noStyle})
+	body := p.callFiles(c.Questions[cur])
+	hints := callFilesHints()
+	foot := []string{p.hintsLine(hints)}
+	if c.Ask != "" {
+		foot = p.askLines(c.Ask)
+	}
+	w := bodyWindow(len(head), len(body), len(foot), c.scroll, height)
+	if c.Ask == "" && (w.start > 0 || w.below > 0) {
+		foot = []string{p.hintsLine(append(hints, hint{scrollKeys, "read on"}))}
+	}
+	frame, _ := p.assemble(head, body, w.start, c.rule, foot, height)
+	return frame, w
+}
+
 // callFiles are the body of a call's files view (f): the finding's title
-// and place, then each option's number, title, size and counts, and the
-// files it touches, a line each (the path, then its line refs quiet).
+// and place, then each option's number, title, size and counts, its reply
+// whole as y posts it (the review of 05fdddab, P3-6: the card draws the
+// titles, and this view the words a pick posts), and the files it
+// touches, a line each (the path, then its line refs quiet).
 func (p *cardPainter) callFiles(q CardQuestion) []string {
 	cs := newCallStyles(p.st)
 	_, place := callPlace(q.Place)
@@ -855,6 +880,9 @@ func (p *cardPainter) callFiles(q CardQuestion) []string {
 		out = append(out, "")
 		head := []seg{{o.Title, cs.option(i)}, p.sepSeg(), {o.Size + p.g.sep + changeWords(o, p.g.sep), cs.quiet}}
 		out = append(out, p.marked(2, seg{strconv.Itoa(i + 1), cs.option(i)}, 5, wrapSegs(head, p.proseW(5)))...)
+		if i < len(q.Options) {
+			out = append(out, p.marked(5, seg{"reply", cs.quiet}, 12, wrapSegs([]seg{{optionSends(q.Options[i]), noStyle}}, p.proseW(12)))...)
+		}
 		if len(o.Files) == 0 {
 			out = append(out, p.line(at(5, p.width-5, seg{"no files", cs.quiet})))
 		}
@@ -919,3 +947,14 @@ const filesKey = "f"
 
 // callFilesHints are the keys of a call's files view.
 func callFilesHints() []hint { return []hint{{filesKey, "back to the call"}, {"esc", "back"}} }
+
+// filesWindow is where the open call's files view stands on the screen
+// now (filesView): the files keys scroll it within its lines.
+func (m factoryModel) filesWindow() cardWindow {
+	c, ok := m.questionCard()
+	if !ok || len(c.Questions) == 0 {
+		return cardWindow{}
+	}
+	_, w := newCardPainter(m.viewWidth(), m.st, m.g, m.now()).questionCardAt(cleanQuestionCard(c), m.viewHeight())
+	return w
+}

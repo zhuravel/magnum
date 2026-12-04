@@ -2,6 +2,7 @@ package factory
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -117,4 +119,39 @@ func TestALookRaisedCallIsACardWithItsOptions(t *testing.T) {
 			t.Errorf("a call whose report lies outside magnum's reviews directory has a card %+v, e opens %q", v.Question, v.Task.FixReport)
 		}
 	})
+}
+
+// A look call's card offers the options its record keeps, read from its
+// whole entry before the cut (fixwork.LookCall.Offers; the review of
+// 05fdddab, P2-2): a call whose entry the record cut offers them whole,
+// and one recorded before they were kept, its entry cut, offers your own
+// words alone, never an option the cut reached.
+func TestALookCallsCardOffersTheOptionsItsRecordKeeps(t *testing.T) {
+	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		name    string
+		options []string
+		want    []tui.CardOption
+	}{
+		{"options kept", fixwork.EntryOptions(lookCallEntry), lookCallOptions},
+		{"none kept", nil, ownOptions},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, st := magnumLayout(t)
+			report := reportOf(l, 9)
+			ledger, msg := lookRaisedLedger(9, report, at)
+			ledger.LookCalls[0].Entry = textx.Clip(lookCallEntry, len([]rune(lookCallEntry))-10)
+			ledger.LookCalls[0].Options = tc.options
+			fixAttention(t, st, 9, attention.KindFix, msg)
+			pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)
+			setKV(t, st, fixRecordKey(pr.ID, "fix_seen"), ledger)
+			c := callsData(t, l).Cards[-pr.ID].Question
+			if c == nil || len(c.Questions) != 1 {
+				t.Fatalf("the card: %+v", c)
+			}
+			if got := c.Questions[0].Options; !slices.Equal(got, tc.want) {
+				t.Errorf("the options %+v, want %+v", got, tc.want)
+			}
+		})
+	}
 }

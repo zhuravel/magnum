@@ -56,7 +56,7 @@ func TestTheFixSkillTakesTheSaferOptionOfACallByDefault(t *testing.T) {
 			"`magnum fix <PR URL> --decide <comment id>=\"<the other option>\"`",
 		"Resolve each of the reviewer's threads that you fixed, but a default's: leave a default's thread open, where the author may still " +
 			"pick the other option:",
-		"Then come six sections, in this order, all six always present:",
+		"Then come six sections, in this order, all six always present, and a seventh, `## Call details`, last when an entry needs it",
 		"## Defaults taken\n- <comment id> <priority> <path>:<line>: took <the option you took>; the other option: <it>\n## Other reviewers\n",
 		"- `## Defaults taken`: one line per call whose safer option you took by default (section 4, step 7), starting with `- `:",
 	} {

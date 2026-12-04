@@ -23931,9 +23931,8 @@ func ChoiceOptions(words string) []string
 
     Either way every marker read must be the next one, two to seven of them,
     and every option whole (wholeOptions): fewer than two, a marker out of order
-    or after a gap, more than seven, or an option past callOptionMax runes or
-    cut before the read give none, never a wrong one, and your own words answer
-    them.
+    or after a gap, more than seven, or an option past callOptionMax runes give
+    none, never a wrong one, and your own words answer them.
 
 func ConfirmPush(ctx context.Context, c PushConfirm, head string) error
     ConfirmPush checks that GitHub has head, the commit the fixer says it
@@ -25066,10 +25065,11 @@ type CallDetail struct {
     author's, one reason a line (WhyYou). All of it is the fixer's words: drawn,
     never acted on.
 
-func DetailFor(details map[string]CallDetail, id string, options int) (CallDetail, bool)
-    DetailFor is the detail of details whose comment id is id, when it offers
-    options options (the entry's, ChoiceOptions): its options are the entry's,
-    one for one, so a count that differs is no detail. ok is false for none.
+func DetailFor(details map[string]CallDetail, id string, options []string) (CallDetail, bool)
+    DetailFor is the detail of details whose comment id is id, when its options
+    are options (the entry's, ChoiceOptions), one for one (tiedTo): another
+    count, or a block written in another order, is no detail, so no reply pairs
+    one option's title with another option's words. ok is false for none.
 
 func (d CallDetail) Clone() CallDetail
     Clone is a copy of d that shares no slice with it.
@@ -26231,35 +26231,43 @@ func (a *LookAsk) Waiting() bool
     its table took it, and no refusal was read.
 
 type LookCall struct {
-	Thread int64       `json:"thread"`
-	URL    string      `json:"url,omitempty"`
-	Report string      `json:"report"`
-	At     time.Time   `json:"at"`
-	Dated  string      `json:"dated"`
-	Entry  string      `json:"entry"`
-	Detail *CallDetail `json:"detail,omitempty"`
+	Thread  int64       `json:"thread"`
+	URL     string      `json:"url,omitempty"`
+	Report  string      `json:"report"`
+	At      time.Time   `json:"at"`
+	Dated   string      `json:"dated"`
+	Entry   string      `json:"entry"`
+	Options []string    `json:"options,omitempty"`
+	Detail  *CallDetail `json:"detail,omitempty"`
 }
     LookCall is a call the fixer left you in one of magnum's threads that the
     look's raise names (Ledger.LookCalls): the thread (its first comment's id)
     and its link, the fixer's report that holds it, when the fixer made it (At:
     the end of the report's run, Dated LookCallRunEnd; else the report file's
-    time, LookCallFileTime; never the raise's time, nor a loop's hand-off)
-    and the report's "## Needs you" entry (Entry: the fixer's words, control
-    characters as spaces, token-shaped text masked, cut at lookCallMax runes),
-    whose options the call offers (EntryOptions), and the fixer's details of
-    the call (Detail: its report's "## Call details" block of the thread, when
-    its options are the entry's, DetailFor; nil for none), which the factory
-    screen's call card draws.
+    time, LookCallFileTime; never the raise's time, nor a loop's hand-off), the
+    report's "## Needs you" entry (Entry: the fixer's words, control characters
+    as spaces, token-shaped text masked, cut at lookCallMax runes), the options
+    the call offers (Options: those of the whole entry, EntryOptions, read
+    before the cut), and the fixer's details of the call (Detail: its report's
+    "## Call details" block of the thread, when its options are the entry's,
+    DetailFor; nil for none), which the factory screen's call card draws.
 
 func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) (LookCall, bool)
     LookCallOf is the fixer's open call in magnum's thread root (url its link)
     that reports hold (any order): the newest of them made at or before raised
     (its run's end, else its file's time) whose "## Needs you" names the
     thread decides, and its entry must be an author's call that offers options
-    (EntryOptions), with its details when the report has them for those options
+    (EntryOptions of the whole entry, cleaned: the call keeps them beside its
+    cut entry), with its details when the report has them for those options
     (DetailFor). ok is false when none names the thread, or the newest that does
     offers none: a report that says the fixer fixed the finding, or declined it,
     takes back the options an older one named.
+
+func (c LookCall) Offers() []string
+    Offers are the options c offers you: those it keeps (Options). A call
+    recorded before they were kept offers its entry's (EntryOptions), but none
+    when its entry ends in lookCutMark: the record's cut may have reached its
+    last option, and an option you pick is posted whole.
 
 type LookRead struct {
 	Items    ExternalItems

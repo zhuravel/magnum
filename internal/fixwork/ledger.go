@@ -309,6 +309,7 @@ func (l Ledger) Clone() Ledger {
 	l.Read.Cut, l.Read.Others, l.Read.Mine = slices.Clone(l.Read.Cut), slices.Clone(l.Read.Others), slices.Clone(l.Read.Mine)
 	l.Conflict.Paths, l.LookCalls = slices.Clone(l.Conflict.Paths), slices.Clone(l.LookCalls)
 	for i, c := range l.LookCalls {
+		l.LookCalls[i].Options = slices.Clone(c.Options)
 		if c.Detail != nil {
 			d := c.Detail.Clone()
 			l.LookCalls[i].Detail = &d

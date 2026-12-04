@@ -858,3 +858,32 @@ func TestACarriedCallGoesOnceALaterCycleTookItOn(t *testing.T) {
 		})
 	}
 }
+
+// A call's details ride with it through the factory's loop (the review of
+// 05fdddab, P3-7): the settle keeps the details its fixer wrote of the
+// calls it left you (fixLoop.Details), and the next cycle carries them
+// with the call (FixCarry.Details), whose card then draws them.
+func TestTheFactorysLoopCarriesACallsDetailsToItsNextCycle(t *testing.T) {
+	r := newSettleRig(t)
+	entry := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: (a) keep the offer's rate, or (b) round it half up?"
+	block := []string{"question: Should the offer keep its rate, or round it half up?", "person: Alice | a merchant",
+		"option 1: Keep the offer's rate", "Alice: Her offer charges what it says.", "effect: Nothing changes.", "size: S", "specs: 0",
+		"option 2: Round it half up", "Alice: Her offer rounds to the cent.", "effect: Amounts round half up.", "size: M", "specs: 1",
+		"file: app/models/offer.rb:42", "why you: It changes what merchants charge."}
+	w, _ := r.pushedTurn(entry + "\n## Call details\n```call 2101\n" + strings.Join(block, "\n") + "\n```")
+	ref := r.inReview(w)
+	if d := r.loop(w.ID).Details["2101"]; len(d.Options) != 2 || d.Options[1].Title != "Round it half up" {
+		t.Fatalf("the settled loop's details %+v, want the call's", r.loop(w.ID).Details)
+	}
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(ref, "posted", "")
+	r.fixTick()
+	r.fixTick()
+	l := r.loop(w.ID)
+	if got := r.work(w.ID); got.Cycle != 2 || len(l.Carried) != 1 || l.Details != nil {
+		t.Fatalf("after the re-review: cycle %d, carried %+v, details %v; want cycle 2 carrying the call", got.Cycle, l.Carried, l.Details)
+	}
+	if d := l.Carried[0].Details["2101"]; len(d.Options) != 2 || d.Question == "" {
+		t.Errorf("the carried call's details %+v, want them with it", l.Carried[0].Details)
+	}
+}

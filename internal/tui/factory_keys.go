@@ -940,7 +940,8 @@ func (m *factoryModel) followed(f *factoryFollow, err error) tea.Cmd {
 					ch.again = i + 1
 				}
 			}
-			m.view, m.q.changed = fvRecap, ch
+			m.toRecap()
+			m.q.changed = ch
 		}
 	case followDecide:
 		if err == nil {
@@ -1018,7 +1019,7 @@ func (m *factoryModel) startQuestions(task int64) {
 	m.q.changed = nil
 	cur := m.nextOpen(c, -1)
 	if cur < 0 {
-		m.view = fvRecap
+		m.toRecap()
 		return
 	}
 	m.view = fvQuestion
@@ -1169,6 +1170,7 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 	}
 	c.Current = min(max(m.q.cur, 0), max(len(c.Questions)-1, 0))
 	c.Cursor, c.scroll, c.files = m.q.cursor, m.q.scroll, m.q.files
+	c.recapRead = c.Calls != nil && m.q.recapRead == m.repliesKey(c)
 	if m.q.reasons {
 		c.NeedlessReasons = reasonWords(factoryNeedlessReasons)
 	}
@@ -1267,12 +1269,16 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 			if drawnDetail(q) == nil {
 				return m.note("files: the fixer named no files for this call"), true
 			}
-			m.q.files = !m.q.files
+			m.q.files, m.q.scroll = !m.q.files, 0
 			return nil, true
 		}
-		if m.q.files { // the files view: esc goes back to the call, the call's own keys wait, the screen's work
+		if m.q.files { // the files view: esc goes back to the call, its keys scroll it, the call's own keys wait, the screen's work
+			if line, ok := m.cardScroll(k, m.filesWindow()); ok {
+				m.q.scroll = line
+				return nil, true
+			}
 			if k == "esc" {
-				m.q.files = false
+				m.q.files, m.q.scroll = false, 0
 			}
 			return nil, k == "esc" || callTakes(k)
 		}
@@ -1341,6 +1347,37 @@ func callTakes(k string) bool {
 // text: half the pane, three at least.
 func (m factoryModel) questionPage() int { return max(m.viewHeight()/2, 3) }
 
+// cardScroll is the line a scrolled card body (the recap, a call's files
+// view) starts at after key k, from where it stands (w): pgdn and pgup
+// (ctrl+d, ctrl+u) a page, never more lines than it shows, so none goes
+// unseen; j and k (down, up) a line; no further down than its end, nor up
+// than its top. ok is false for a key that scrolls nothing.
+func (m factoryModel) cardScroll(k string, w cardWindow) (int, bool) {
+	switch k {
+	case "pgdown", "ctrl+d":
+		return scrollFrom(w, m.questionPage()), true
+	case "pgup", "ctrl+u":
+		return scrollFrom(w, -m.questionPage()), true
+	case "j", "down":
+		return scrollFrom(w, 1), true
+	case "k", "up":
+		return scrollFrom(w, -1), true
+	}
+	return 0, false
+}
+
+// scrollFrom is the line a scrolled card body standing at w starts at once
+// moved by n lines (down for n > 0), never more lines than it shows, so
+// none goes unseen: no further down than its end, nor up than its top.
+func scrollFrom(w cardWindow, n int) int {
+	step := max(w.room, 1)
+	n = min(max(n, -step), step)
+	if n > 0 {
+		return w.start + min(n, w.below)
+	}
+	return max(w.start+n, 0)
+}
+
 // take answers question cur with option i and moves on (no y/N: nothing is
 // sent before the batch's y); your own words are typed first.
 func (m *factoryModel) take(c *QuestionCard, cur, i int) tea.Cmd {
@@ -1364,16 +1401,52 @@ func (m *factoryModel) take(c *QuestionCard, cur, i int) tea.Cmd {
 func (m *factoryModel) advance(c *QuestionCard) {
 	next := m.nextOpen(c, m.q.cur)
 	if next < 0 {
-		m.view = fvRecap
+		m.toRecap()
 		return
 	}
 	m.setQuestion(c, next)
 }
 
+// toRecap opens the recap at its top.
+func (m *factoryModel) toRecap() { m.view, m.q.scroll = fvRecap, 0 }
+
+// recapWindow is where the recap stands on the screen now (recap): its
+// keys and the wheel scroll it within its lines.
+func (m factoryModel) recapWindow() cardWindow {
+	c, ok := m.questionCard()
+	if !ok {
+		return cardWindow{}
+	}
+	_, w := newCardPainter(m.viewWidth(), m.st, m.g, m.now()).recap(cleanQuestionCard(c), m.viewHeight())
+	return w
+}
+
+// repliesKey names the replies of call card c on the open task: what
+// recapRead holds once their recap was on screen to its end.
+func (m factoryModel) repliesKey(c QuestionCard) string {
+	var b strings.Builder
+	b.WriteString(strconv.FormatInt(m.task, 10))
+	for _, q := range c.Questions {
+		b.WriteString("\x00" + q.Answer)
+	}
+	return b.String()
+}
+
+// readRecap notes a call recap's replies read when its end is on screen
+// now: enter then plans their post (recapKey), also after a scroll back up.
+func (m *factoryModel) readRecap() {
+	if c, ok := m.questionCard(); ok && c.Calls != nil && m.recapWindow().below == 0 {
+		m.q.recapRead = m.repliesKey(c)
+	}
+}
+
 // recapKey is a key on the recap: a digit changes its question's answer,
 // esc goes back to the questions; on "the questions changed", enter shows
-// them again. On a call card's recap enter plans the post of its replies
-// (planReplies).
+// them again. pgdn, pgup, j and k scroll a recap longer than its pane. On
+// a call card's recap enter plans the post of its replies (planReplies)
+// once the recap was on screen to its end for them (the review of
+// 05fdddab, P2-1: y posts no reply you did not see whole); until then it
+// reads on.
 func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 	c := m.data.Cards[m.task].Question
 	if c == nil || len(c.Questions) == 0 {
@@ -1383,9 +1456,20 @@ func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 		}
 		return nil, false
 	}
+	if line, ok := m.cardScroll(k, m.recapWindow()); ok {
+		m.q.scroll = line
+		m.readRecap()
+		return nil, true
+	}
 	switch {
 	case c.Calls != nil && k == "enter":
+		m.readRecap()
 		shown, _ := m.questionCard()
+		if !shown.recapRead {
+			m.q.scroll, _ = m.cardScroll("pgdown", m.recapWindow())
+			m.readRecap()
+			return nil, true
+		}
 		return m.planReplies(shown), true
 	case c.Calls != nil && k == "d":
 		r, _ := m.row(m.task)

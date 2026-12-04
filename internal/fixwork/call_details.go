@@ -32,8 +32,11 @@ package fixwork
 // and specs, the fixer's pick and why the call is yours). Every word in it
 // is the fixer's, about the PR: data, cleaned (control characters as
 // spaces, token-shaped text masked) and held to its bounds (CallDetail.Valid),
-// never acted on. A block that does not read or breaks a bound is no
-// detail, and the card draws the call from its entry alone.
+// never acted on. A block ties to its entry only when each option's title
+// reads as its own option's words (DetailFor), since picking an option
+// posts its title and its entry's words. A block that does not read,
+// breaks a bound or ties to no entry is no detail, and the card draws the
+// call from its entry alone.
 
 import (
 	"regexp"
@@ -46,15 +49,20 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 )
 
-// detailsHeading starts the section of the calls' details, which may come
-// anywhere after "## Needs you" (FixReport.Details).
+// detailsHeading starts the section of the calls' details, which the skill
+// puts last and the parse reads anywhere after "## Needs you"
+// (FixReport.Details).
 const detailsHeading = "## Call details"
 
 // The bounds of a call's details (CallDetail.Valid), in runes but for the
 // counts. A block past them is no detail: nothing in it is cut.
 const (
-	detailsBlocksMax   = 20  // the blocks read of one report
-	detailLinesMax     = 100 // the lines of one block
+	detailsBlocksMax = 20 // the blocks read of one report
+	// detailLinesMax bounds the lines of one block, blank lines aside: the
+	// lines the other bounds allow (the question, the contrast, the people,
+	// each option's title, line per person, effect, size, specs and files,
+	// the pick and the reasons), so a block that keeps them all reads.
+	detailLinesMax     = 1 + detailContrastsMax + detailPeopleMax + callOptionsMax*(4+detailPeopleMax+detailFilesMax) + 1 + detailWhyMax
 	detailQuestionMax  = 200 // the question, one sentence
 	detailContrastsMax = 3   // the contrast's lines
 	detailLabelMax     = 20  // a contrast line's label ("docs say", "this PR")
@@ -125,16 +133,21 @@ var personNameRe = regexp.MustCompile(`^[A-Z][a-z]{1,11}$`)
 var detailKeys = []string{"question", "contrast", "person", "option", "pick", "why", "effect", "size", "specs", "file"}
 
 // detailsSection collects the lines of a report's "## Call details" as
-// fixSectionBodies reads them: from its heading to a heading outside a
-// block, the lines of its blocks kept whatever they hold.
+// fixSectionBodies reads them: from its heading on, its blocks' lines kept
+// whatever they hold, to the first line outside a block that is neither
+// blank nor a fence, which is the list's being read again (a block written
+// under its entry keeps the entries after it), or to a heading of the
+// report's own (reportHeading), which also ends a block never closed: that
+// block's lines go (from: its fence's place), so no later block reads them.
 type detailsSection struct {
 	on, fence bool
+	from      int
 	lines     []string
 }
 
 // take reports whether line (trimmed) is the section's: its heading, or a
-// line under it, which it keeps. A heading outside a block ends the
-// section and is not taken.
+// line under it, which it keeps. A line that ends the section is not
+// taken: the caller reads it as it would without the section.
 func (d *detailsSection) take(line string) bool {
 	switch {
 	case line == detailsHeading:
@@ -142,16 +155,29 @@ func (d *detailsSection) take(line string) bool {
 		return true
 	case !d.on:
 		return false
+	case reportHeading(line):
+		if d.fence {
+			d.lines = d.lines[:d.from]
+		}
+		d.on, d.fence = false, false
+		return false
 	case d.fence:
 		d.fence = !strings.HasPrefix(line, "```")
-	case strings.HasPrefix(line, "## "):
+	case strings.HasPrefix(line, "```"):
+		d.fence, d.from = true, len(d.lines)
+	case line != "":
 		d.on = false
 		return false
-	case strings.HasPrefix(line, "```"):
-		d.fence = true
 	}
 	d.lines = append(d.lines, line)
 	return true
+}
+
+// reportHeading reports whether line is the heading of one of the fixer's
+// report's own sections (fixHeadings, tailHeadings): a "## note" inside a
+// block is the block's.
+func reportHeading(line string) bool {
+	return slices.Contains(fixHeadings[:], line) || slices.Contains(tailHeadings[:], line)
 }
 
 // ReadCallDetails reads lines, those of a report's "## Call details"
@@ -199,14 +225,15 @@ func ReadCallDetails(lines []string) map[string]CallDetail {
 // count or a pick that is none) or the details break a bound. A label it
 // does not know is skipped.
 func readCallDetail(lines []string) (CallDetail, bool) {
-	if len(lines) > detailLinesMax {
-		return CallDetail{}, false
-	}
 	var d CallDetail
 	r := detailReader{d: &d, once: map[string]bool{}}
+	n := 0
 	for _, line := range lines {
 		if line == "" {
 			continue
+		}
+		if n++; n > detailLinesMax {
+			return CallDetail{}, false
 		}
 		key, value, ok := strings.Cut(line, ":")
 		if !ok || !r.read(strings.ToLower(strings.Join(strings.Fields(key), " ")), strings.TrimSpace(key), detailText(value)) {
@@ -383,16 +410,68 @@ func (d CallDetail) Clone() CallDetail {
 	return d
 }
 
-// DetailFor is the detail of details whose comment id is id, when it
-// offers options options (the entry's, ChoiceOptions): its options are
-// the entry's, one for one, so a count that differs is no detail. ok is
-// false for none.
-func DetailFor(details map[string]CallDetail, id string, options int) (CallDetail, bool) {
+// DetailFor is the detail of details whose comment id is id, when its
+// options are options (the entry's, ChoiceOptions), one for one
+// (tiedTo): another count, or a block written in another order, is no
+// detail, so no reply pairs one option's title with another option's
+// words. ok is false for none.
+func DetailFor(details map[string]CallDetail, id string, options []string) (CallDetail, bool) {
 	d, ok := details[id]
-	if !ok || options == 0 || len(d.Options) != options || !d.Valid() {
+	if !ok || len(options) == 0 || !d.Valid() || !d.tiedTo(options) {
 		return CallDetail{}, false
 	}
 	return d, true
+}
+
+// tiedTo reports whether d's options are options, one for one, by their
+// words: each title shares more of its words with its own option than with
+// any other (optionWords), so a title that reads as another option's, or
+// as none, ties nothing (the review of 05fdddab, P3-2).
+func (d CallDetail) tiedTo(options []string) bool {
+	if len(d.Options) != len(options) {
+		return false
+	}
+	words := make([]map[string]bool, len(options))
+	for i, o := range options {
+		words[i] = optionWords(o)
+	}
+	for i, o := range d.Options {
+		title := optionWords(o.Title)
+		own := sharedWords(title, words[i])
+		for j := range words {
+			if j != i && sharedWords(title, words[j]) >= own {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// optionWords are the words of s in lower case, each a run of two or more
+// letters and digits, a plural's final "s" dropped past three letters
+// ("lines" is "line"): the marker's letter is no word.
+func optionWords(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if utf8.RuneCountInString(w) > 3 {
+			w = strings.TrimSuffix(w, "s")
+		}
+		if utf8.RuneCountInString(w) >= 2 {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+// sharedWords counts the words of a that b holds.
+func sharedWords(a, b map[string]bool) int {
+	n := 0
+	for w := range a {
+		if b[w] {
+			n++
+		}
+	}
+	return n
 }
 
 // DetailsOf are the details of details whose comment ids entries name

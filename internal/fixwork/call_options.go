@@ -35,14 +35,14 @@ func AuthorsChoice(words string) string {
 // The bounds of an author's call's options (ChoiceOptions): at least two
 // markers, at most seven, and no option past callOptionMax runes. An
 // option you pick is posted as your reply, word for word, so one is never
-// cut: one past the bound offers none, and so does one that ends in the
-// mark of a cut made before the read (cutMark: a look call's entry clipped
-// at lookCallMax).
+// cut: one past the bound offers none. Options are read from the fixer's
+// whole words, never from words magnum cut (a look call keeps the options
+// of its whole entry: LookCall.Options), so an option that ends in "…" is
+// the fixer's own.
 const (
 	callOptionsMin = 2
 	callOptionsMax = 7
 	callOptionMax  = 1000
-	cutMark        = "…"
 )
 
 // callMarkerRe finds a marker of an option, a letter or a digit in
@@ -71,8 +71,7 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 // Either way every marker read must be the next one, two to seven of them,
 // and every option whole (wholeOptions): fewer than two, a marker out of
 // order or after a gap, more than seven, or an option past callOptionMax
-// runes or cut before the read give none, never a wrong one, and your own
-// words answer them.
+// runes give none, never a wrong one, and your own words answer them.
 func ChoiceOptions(words string) []string {
 	marks := callMarkerRe.FindAllStringSubmatchIndex(words, -1)
 	first := slices.IndexFunc(marks, func(l []int) bool { m := words[l[2]:l[3]]; return m == "a" || m == "1" })
@@ -162,10 +161,10 @@ func sentenceOptions(words string, marks [][]int) []string {
 }
 
 // wholeOptions are options when each is whole, as your reply posts it:
-// none when one is past callOptionMax runes or ends in cutMark.
+// none when one is past callOptionMax runes.
 func wholeOptions(options []string) []string {
 	for _, o := range options {
-		if utf8.RuneCountInString(o) > callOptionMax || strings.HasSuffix(o, cutMark) {
+		if utf8.RuneCountInString(o) > callOptionMax {
 			return nil
 		}
 	}

@@ -14,7 +14,8 @@ package factory
 // (fixwork.ChoiceOptions), then
 // your own words and won't fix. An author's call whose report has the
 // fixer's details of it (fixwork.CallDetail, its "## Call details" block,
-// for the same options) draws in parts (the question, the contrast, the
+// for the same options, each title tied to its own option's words:
+// fixwork.DetailFor) draws in parts (the question, the contrast, the
 // people of the examples, a box per option, the fixer's pick and why the
 // call is yours), and picking an option replies its title and its words
 // whole (detailReply). The fixer's words, the title, the details and the
@@ -138,9 +139,11 @@ func carriedEntry(thread string, carried []fixwork.FixCarry) (string, map[string
 
 // callDetail is the fixer's details of the call in thread among details,
 // when they are the details of its options (fixwork.DetailFor: one for
-// one); nil for none, and the card draws the call from its words.
+// one, each title tied to its own option's words, so a reply never pairs
+// one option's title with another's words); nil for none, and the card
+// draws the call from its words.
 func callDetail(details map[string]fixwork.CallDetail, thread string, options []string) *fixwork.CallDetail {
-	d, ok := fixwork.DetailFor(details, thread, len(options))
+	d, ok := fixwork.DetailFor(details, thread, options)
 	if !ok {
 		return nil
 	}
@@ -188,7 +191,8 @@ func magnumLookCalls(ctx context.Context, st *store.Store, pr store.PR, kind str
 // fixwork.Ledger.RaisedCalls of the ledger that raised it, magnum's or the
 // factory's; DECISIONS "A call the fixer left is a call when the look
 // raises it"): a call of magnum's thread each, with its priority and place,
-// the fixer's words and options of its entry (callWords) and At the call's
+// the fixer's words of its entry (callWords), the options its record keeps
+// (fixwork.LookCall.Offers: read from the whole entry) and At the call's
 // time (the card asks when the newest was left), titled as any call
 // (callTitles); FixNeeds the entries as the row shows them, and FixReport
 // the newest call's report, which e opens and whose name is the card's
@@ -206,7 +210,8 @@ func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *
 		if !ok {
 			continue
 		}
-		words, options := callWords(c.Entry)
+		words, _ := callWords(c.Entry)
+		options := c.Offers() // read from its whole entry, before the record's cut
 		call := FixerCall{Thread: c.Thread, URL: c.URL, Priority: n.Priority, Place: n.Place, Magnums: true, Words: words,
 			Options: options, At: c.At}
 		if c.Detail != nil {

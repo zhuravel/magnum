@@ -172,9 +172,9 @@ func TestTheFilesViewShowsEachOptionsFiles(t *testing.T) {
 	c.files = true
 	checkCardGolden(t, "calls-files", drawQuestion(c))
 	frame := plainCard(drawQuestion(c), 100)
-	mustContain(t, frame, "#4602 · the fixer left you a call · files", "THE FINDING", "Rounding drops a cent on split discounts",
+	mustContain(t, frame, "#4602 · the fixer left you a call · replies and files", "THE FINDING", "Rounding drops a cent on split discounts",
 		"1  Round each line, then sum · S · 2 files · 1 spec", "app/models/discount.rb :142 :158",
-		"app/views/receipts/_lines.html.erb :12", "f back to the call")
+		"app/views/receipts/_lines.html.erb :12", "reply  Sum the lines, then round once: (b) sum the lines, then round once", "f back to the call")
 	mustNotContain(t, frame, "WHAT EACH OPTION MEANS")
 
 	h, _ := testCalls(t, 140, 40)
@@ -273,4 +273,251 @@ func TestPartsThatDoNotFitTheirCallOfferNoPickAndNoFiles(t *testing.T) {
 		t.Error("f opened a files view the card does not draw")
 	}
 	mustContain(t, h.view(), "the fixer named no files")
+}
+
+// longReplies are three calls drawn in parts whose picked replies run
+// about 960 runes each, every one ending in its own word (ENDA, ENDB,
+// ENDC): the review of 05fdddab's recap that hid the ends of the replies
+// y posts (P2-1).
+func longReplies() []CardQuestion {
+	var qs []CardQuestion
+	for i := range 3 {
+		q := fixturePartsCall()
+		q.Thread = int64(5100 + i)
+		words := "(b) sum the lines, then round once, " + strings.Repeat("and keep the ledger equal to the charge ", 23) + "END" + string(rune('A'+i))
+		q.Options[1].Send = q.Detail.Options[1].Title + ": " + words
+		q.Answer = q.Options[1].Send
+		qs = append(qs, q)
+	}
+	return qs
+}
+
+// The recap of calls draws every reply whole and scrolls (the review of
+// 05fdddab, P2-1): three long replies at 100 columns on a 40-row pane
+// come on screen, each to its end, as the recap scrolls a pane's lines at
+// a time, and until its end is on screen the rule says how many lines are
+// left to read before enter plans the post, and enter's hint reads on.
+func TestEveryReplyOfACallRecapComesOnScreenAsItScrolls(t *testing.T) {
+	c := cleanQuestionCard(callCardWith(longReplies()...))
+	st, g := cardKit(true, IconsUnicode)
+	p := newCardPainter(100, st, g, cardQuestionNow)
+	frame, w := p.recap(c, 40)
+	if w.below == 0 || w.room == 0 {
+		t.Fatalf("the recap fits its pane (%+v): the test needs one that does not", w)
+	}
+	mustContain(t, ansi.Strip(frame), fmt.Sprintf("%s to read before enter plans the post", plural(w.below, "more line")), "enter read on")
+	mustNotContain(t, ansi.Strip(frame), "enter plans the post ·")
+	seen := ansi.Strip(frame)
+	for range 20 {
+		if w.below == 0 {
+			break
+		}
+		c.scroll = w.start + w.room
+		frame, w = p.recap(c, 40)
+		seen += ansi.Strip(frame)
+	}
+	if w.below != 0 {
+		t.Fatalf("the recap never reached its end: %+v", w)
+	}
+	for _, end := range []string{"ENDA", "ENDB", "ENDC"} {
+		if !strings.Contains(seen, end) {
+			t.Errorf("no window of the recap shows the end of a reply (%s) that y posts", end)
+		}
+	}
+	mustContain(t, ansi.Strip(frame), "enter plans the post")
+	mustNotContain(t, ansi.Strip(frame), "to read before enter plans the post")
+}
+
+// On a call recap longer than its pane, enter reads on (a pane's lines,
+// never more than it shows) and plans the post only once the recap's end
+// has been on screen; once it was, enter plans from anywhere in it. pgdn,
+// pgup, j, k and the wheel scroll it.
+func TestEnterOnALongCallRecapReadsOnBeforeItPlansThePost(t *testing.T) {
+	h, _ := testCalls(t, 100, 10)
+	h.act.callBind = &factoryDecideAsked
+	h.act.callAsk = "Reply in 2 threads as zhuravel, then queue a fix of magnum's review on example/talkable#4602 at a1b2c3d (cycle 1 of 3)?"
+	h.toCallsRecap()
+	if w := h.m.recapWindow(); w.below == 0 {
+		t.Fatalf("the recap fits a 10-row pane (%+v): the test needs one that does not", w)
+	}
+	mustContain(t, h.view(), "to read before enter plans the post", "enter read on")
+	for i := 0; strings.Contains(h.view(), "to read before enter plans the post"); i++ {
+		if i == 10 {
+			t.Fatalf("enter never brought the recap's end on screen:\n%s", h.view())
+		}
+		h.press("enter")
+		h.wantCalls(nil, nil)
+	}
+	if h.m.q.scroll == 0 {
+		t.Fatal("enter planned nothing and scrolled nothing")
+	}
+	mustContain(t, h.view(), "When you send", "enter plans the post")
+	h.press("pgup", "pgup", "pgup")
+	if h.m.q.scroll != 0 {
+		t.Fatalf("pgup left the recap at line %d, want its top", h.m.q.scroll)
+	}
+	mustContain(t, h.view(), "enter plans the post")
+	mustNotContain(t, h.view(), "to read before enter plans the post", "enter read on")
+	h.press("enter")
+	h.wantCalls([]string{callReplies4602}, nil)
+	mustContain(t, h.view(), "Reply in 2 threads as zhuravel", "y/N")
+
+	h2, _ := testCalls(t, 100, 10)
+	h2.toCallsRecap()
+	for _, step := range []struct {
+		keys []string
+		want int
+	}{{[]string{"j"}, 1}, {[]string{"k", "k"}, 0}, {[]string{"pgdown"}, h2.m.recapWindow().below}, {[]string{"ctrl+u"}, 0}} {
+		h2.press(step.keys...)
+		if h2.m.q.scroll != step.want {
+			t.Errorf("after %q the recap starts at line %d, want %d", step.keys, h2.m.q.scroll, step.want)
+		}
+	}
+	h2.feed(wheelDown())
+	if h2.m.q.scroll == 0 {
+		t.Error("the wheel did not scroll the recap")
+	}
+	h2.feed(wheelUp())
+	if h2.m.q.scroll != 0 {
+		t.Errorf("the wheel up left the recap at line %d", h2.m.q.scroll)
+	}
+}
+
+// A call's files view shows each option's reply whole, as y posts it,
+// beside its files (the review of 05fdddab, P3-6): a reply of about 960
+// runes reads whole in it at 100 columns.
+func TestTheFilesViewShowsEachOptionsReplyWhole(t *testing.T) {
+	q := longReplies()[0]
+	c := callCardWith(q)
+	c.files = true
+	frame := plainCard(drawQuestion(c), 100)
+	mustContain(t, frame, "#4602 · the fixer left you a call · replies and files", "reply  Round each line, then sum:")
+	words := joinedWords(frame)
+	for _, o := range q.Options[:2] {
+		if !strings.Contains(words, joinedWords(o.Send)) {
+			t.Errorf("the files view lacks the reply %q whole", o.Send)
+		}
+	}
+}
+
+// A files view longer than its pane scrolls: pgdn, pgup, j, k and the
+// wheel move it, its keys say so, and esc goes back to the call.
+func TestALongFilesViewScrolls(t *testing.T) {
+	h, _ := testCalls(t, 100, 14)
+	h.src.change(func(d *FactoryData) {
+		q := longReplies()[0]
+		q.Answer = ""
+		own := callCardWith(q)
+		d.Cards[-72] = FactoryCards{Task: d.Cards[-72].Task, Question: &own}
+	})
+	h.press("ctrl+r")
+	h.open("#4602")
+	h.press("f")
+	top := h.view()
+	mustContain(t, top, "THE FINDING", "pgdn pgup read on")
+	mustNotContain(t, top, "spec/models/discount_spec.rb :40 :77")
+	for range 20 {
+		h.press("pgdown")
+	}
+	mustContain(t, h.view(), "spec/models/discount_spec.rb :40 :77")
+	mustNotContain(t, h.view(), "THE FINDING")
+	for range 20 {
+		h.press("k")
+	}
+	if h.view() != top {
+		t.Fatalf("k did not bring the files view back to its top:\n%s", h.view())
+	}
+	h.feed(wheelDown())
+	if h.m.q.scroll == 0 {
+		t.Error("the wheel did not scroll the files view")
+	}
+	h.press("esc")
+	if h.m.q.files || h.m.q.scroll != 0 {
+		t.Errorf("esc left the files view open (%v) or scrolled (%d)", h.m.q.files, h.m.q.scroll)
+	}
+}
+
+// d in a call's files view draws its y/N there: the question is never
+// answered unseen.
+func TestDInTheFilesViewAsksItsQuestionOnScreen(t *testing.T) {
+	h := testCalledFacts(t)
+	h.src.change(func(d *FactoryData) {
+		own := callCardWith(fixturePartsCall())
+		d.Cards[-72] = FactoryCards{Task: d.Cards[-72].Task, Question: &own}
+	})
+	h.press("ctrl+r")
+	h.open("#4602")
+	h.press("f", "d")
+	mustContain(t, h.view(), "Mark what the fixer left on #4602 done: back to reviewed at a1b2c3d, no review runs?", "y/N", "THE FINDING")
+}
+
+// A call drawn in parts keeps "d done on GitHub" in its keys at 100
+// columns: "j k move" gives way first, then the report's and the thread's
+// keys (the review of 05fdddab, P3-5); a call drawn from its words keeps
+// all of its keys.
+func TestACallCardKeepsDoneOnGitHubAt100Columns(t *testing.T) {
+	parts := strings.Split(plainCard(drawQuestion(callCardWith(fixturePartsCall())), 100), "\n")
+	if last := parts[len(parts)-1]; !strings.Contains(last, "d done on GitHub") || !strings.Contains(last, "f files") ||
+		!strings.Contains(last, "esc back") {
+		t.Errorf("the parts call's keys at 100: %q, want d, f and esc kept", last)
+	}
+	words := strings.Split(plainCard(drawQuestion(callCardWith(fixtureWordsCall())), 100), "\n")
+	if last := words[len(words)-1]; !strings.Contains(last, "j k move") || !strings.Contains(last, "d done on GitHub") {
+		t.Errorf("the words call's keys at 100: %q, want them all", last)
+	}
+}
+
+// A reply changed after its recap was read is read again (the review of
+// 05fdddab, P2-1): a new pick, also from a question card scrolled down,
+// opens the recap at its top, and enter reads on to its end before it
+// plans the post of the new replies.
+func TestANewReplyIsReadAgainBeforeEnterPlansItsPost(t *testing.T) {
+	h, _ := testCalls(t, 100, 10)
+	h.toCallsRecap()
+	for i := 0; strings.Contains(h.view(), "to read before enter plans the post"); i++ {
+		if i == 10 {
+			t.Fatalf("enter never brought the recap's end on screen:\n%s", h.view())
+		}
+		h.press("enter")
+	}
+	h.press("1", "pgdown")
+	if h.m.view != fvQuestion || h.m.q.scroll == 0 {
+		t.Fatalf("1 and pgdn left view %v at line %d: the test needs the first call's card scrolled down", h.m.view, h.m.q.scroll)
+	}
+	h.press("1")
+	if h.m.view != fvRecap || h.m.q.scroll != 0 {
+		t.Fatalf("a new pick left view %v at line %d, want the recap at its top:\n%s", h.m.view, h.m.q.scroll, h.view())
+	}
+	mustContain(t, h.view(), "to read before enter plans the post", "enter read on")
+	h.press("enter")
+	h.wantCalls(nil, nil)
+	if h.m.q.scroll == 0 {
+		t.Error("enter on the new replies neither read on nor planned")
+	}
+}
+
+// pgdn, ctrl+d and enter scroll a recap no more lines than it shows, also
+// on a pane whose room is under the half pane a page is, so no line of a
+// reply y posts goes unseen on the way to its end.
+func TestNoRecapLineGoesUnseenAsItsKeysScroll(t *testing.T) {
+	for _, key := range []string{"pgdown", "ctrl+d", "enter"} {
+		h, _ := testCalls(t, 100, 8)
+		h.toCallsRecap()
+		if w := h.m.recapWindow(); w.room >= h.m.questionPage() || w.below == 0 {
+			t.Fatalf("the recap stands at %+v with a page of %d: the test needs a room under a page and lines below", w, h.m.questionPage())
+		}
+		for i := 0; ; i++ {
+			w := h.m.recapWindow()
+			if w.below == 0 {
+				break
+			}
+			if i == 20 {
+				t.Fatalf("%s never brought the recap's end on screen", key)
+			}
+			h.press(key)
+			if got := h.m.q.scroll; got <= w.start || got > w.start+w.room {
+				t.Fatalf("%s from line %d with %d lines on screen moved to line %d: a line went unseen, or none came", key, w.start, w.room, got)
+			}
+		}
+	}
 }

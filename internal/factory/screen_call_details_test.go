@@ -152,3 +152,31 @@ func TestACallCardsRevisionFollowsItsOptionsTitles(t *testing.T) {
 		t.Error("the call without its details keeps the revision")
 	}
 }
+
+// A block written in another order than its entry's options ties to none
+// of them (fixwork.DetailFor): the card draws the call from its words and
+// offers the fixer's lettered options, so no reply pairs one option's
+// title with another option's words (the review of 05fdddab, P3-2).
+func TestABlockInAnotherOrderDrawsItsCallFromItsWords(t *testing.T) {
+	l, st := magnumLayout(t)
+	report := reportOf(l, 9)
+	swapped := slices.Concat(authorsDetailLines[:4], []string{"option 1: Keep field choices, show every conflict"}, authorsDetailLines[12:18],
+		[]string{"option 2: Decide a renamed record as a whole"}, authorsDetailLines[5:11],
+		[]string{"pick: 2 | The PR's ADR keeps a renamed record whole."}, authorsDetailLines[19:])
+	if d, ok := fixwork.ReadCallDetails(strings.Split(detailsSection(map[string][]string{authorsThread: swapped}), "\n"))[authorsThread]; !ok ||
+		d.Options[0].Title != "Keep field choices, show every conflict" {
+		t.Fatalf("the swapped block reads as %+v, %v; want it whole", d, ok)
+	}
+	writeCallReport(t, report, bothMagnums, authorsEntry)
+	writeReport(t, report, reportText("r-calls", authorsEntry)+detailsSection(map[string][]string{authorsThread: swapped}))
+	fixAttention(t, st, 9, "fix", callsMsg(report, 9, nil, authorsEntry))
+	pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)
+
+	c := callsData(t, l).Cards[-pr.ID].Question
+	if c == nil || len(c.Questions) != 1 {
+		t.Fatalf("the card: %+v", c)
+	}
+	if q := c.Questions[0]; q.Detail != nil || !slices.Equal(q.Options, sketchOptions) {
+		t.Errorf("a block in another order: %+v, want the call's own options and no parts", q)
+	}
+}

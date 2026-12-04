@@ -143,19 +143,23 @@ var factoryKeyHelp = []struct {
 		{"pgdn pgup", "scroll the question, its context and its example when the pane is too short for them (also ctrl+d, ctrl+u)"},
 		{"backspace", "the previous question"}, {"esc", "back, the answers kept"},
 		{"o", "on an answer the factory gave from your past answers: override it with the marked option, or your own words (y/N)"}}},
-	{"Recap", []hint{{"y", "send the batch (the one y)"}, {"1-9", "change that answer"}, {"esc", "back to the questions"}}},
+	{"Recap", []hint{{"y", "send the batch (the one y)"}, {"1-9", "change that answer"}, {"pgdn pgup", "scroll a recap longer than the pane (j k a line, the wheel)"},
+		{"esc", "back to the questions"}}},
 	{"Call card", []hint{{"", "the decision calls a PR's fixer left you (enter on its row, a walks to it): the finding, the fixer's words, " +
 		"its options, then your own reply and won't fix with why; a call the fixer wrote its parts for draws its question, what " +
 		"clashes, a box per option (what it means for each person its examples name, its effect and size), the fixer's pick (★) and " +
 		"why the call is yours"},
 		{"1-9", "reply with that option, as the card draws it, its words whole (nothing is posted yet)"}, {"j k", "move the mark"},
 		{"enter", "take the marked one"},
-		{filesKey, "on a call drawn in parts: the files and the specs each option touches, f or esc back to the call"},
+		{filesKey, "on a call drawn in parts: each option's reply whole, as y posts it, and the files and the specs it touches; pgdn pgup " +
+			"(j k, the wheel) scroll it, f or esc back to the call"},
 		{"b", "the call's thread on GitHub (asks nothing)"}, {reportKey, "the fixer's report in the pager (asks nothing)"},
 		{"d", "you did what the fixer left on GitHub: the board's d, back to reviewed, no review (y/N)"},
 		{"esc", "back, the replies kept"},
 		{"recap", "each reply as it goes out, as you, in its thread: enter asks the PR's daemon for its plan, " +
-			"whose words are the y/N; y posts the replies and the fixer builds them; 1-9 change a reply"}}},
+			"whose words are the y/N; y posts the replies and the fixer builds them; 1-9 change a reply. A recap longer than " +
+			"the pane scrolls (pgdn pgup, j k, the wheel), and enter reads on until its end was on screen, the rule saying " +
+			"how many lines are left"}}},
 	{"Ready card", []hint{{"d", "the diff in the pager"}, {"j k", "move the mark"}, {"1", "push + PR (y/N)"},
 		{"2", "send back: a reason's digit, then a note (y/N)"}, {"3", "drop: free the copy, keep the branch (y/N)"},
 		{"enter", "the marked one"},

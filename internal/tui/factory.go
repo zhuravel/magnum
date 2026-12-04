@@ -445,12 +445,13 @@ type factoryQuestions struct {
 	reasons     bool
 	typing      bool
 	changed     *recapChange
-	scroll      int // how far pgdn scrolled the question's text (QuestionCard.scroll)
+	scroll      int // how far pgdn scrolled the question's text, the recap or a call's files view (QuestionCard.scroll)
 	// past: the card on is the task's answers from your past answers
 	// (FactoryCards.Past), opened by the ready card's o; overriding: the
 	// line typed is your own words to override one with.
 	past, overriding bool
-	files            bool // a call card's files view is open (f)
+	files            bool   // a call card's files view is open (f)
+	recapRead        string // the replies whose call recap was on screen to its end (repliesKey): enter plans their post
 }
 
 // factoryReady is the ready card's own state, by task: the mark (-1: none,

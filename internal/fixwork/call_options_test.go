@@ -12,7 +12,9 @@ import (
 // option of one sentence runs to the next marker without the words that
 // join it ("; or" too), the last to its first ". " or "?", each whole:
 // an option is posted as your reply, so one is never cut, and one past
-// callOptionMax runes, or one that ends in the mark of a cut, offers none.
+// callOptionMax runes offers none. An option the fixer itself ends with
+// "…" is an option: only a look call's record cuts an entry (the review
+// of 05fdddab, P3-1).
 // Anything else offers none, never a wrong one. (A1's rows, moved from the
 // factory's screen with the rule.)
 func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
@@ -45,7 +47,8 @@ func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
 		{"a stop that ends the words", "(a) keep it; (b) drop it.", []string{"(a) keep it", "(b) drop it"}},
 		{"a 300-rune option", "(a) " + long + ", or (b) drop it?", []string{"(a) " + long, "(b) drop it"}},
 		{"an option past the bound", "(a) " + strings.Repeat("x", 1100) + ", or (b) drop it?", nil},
-		{"an option cut before", "(a) keep it, or (b) drop the old ra…", nil},
+		{"the fixer's own ellipsis last", "(a) keep it, or (b) drop the old ra…", []string{"(a) keep it", "(b) drop the old ra…"}},
+		{"the fixer's own ellipsis first", "which one? (a) keep it as is… (b) move it.", []string{"(a) keep it as is…", "(b) move it"}},
 		{"joined by a semicolon and or", "(1) keep x for merchants, then build the page; or (2) keep y. The notes say nothing",
 			[]string{"(1) keep x for merchants, then build the page", "(2) keep y"}},
 		{"joined by a semicolon and and", "(a) keep x; and (b) keep y?", []string{"(a) keep x", "(b) keep y"}},
@@ -128,7 +131,7 @@ func TestACallsOptionsAsSentencesRunToTheNextMarkerThatStartsASentence(t *testin
 		{"eight markers", letters(8), nil},
 		{"a 700-rune option", "(a) " + strings.Repeat("y", 700) + ". (b) Drop it.", []string{"(a) " + strings.Repeat("y", 700), "(b) Drop it"}},
 		{"an option past the bound", "(a) " + strings.Repeat("y", 1100) + ". (b) Drop it.", nil},
-		{"an option that ends in a cut", "(a) Keep it. (b) Drop the old ra…", nil},
+		{"an option that ends in the fixer's ellipsis", "(a) Keep it. (b) Drop the old ra…", []string{"(a) Keep it", "(b) Drop the old ra…"}},
 		{"A1's sentences of their own", "(a) X. (b) Y. Which?", []string{"(a) X", "(b) Y. Which?"}},
 	} {
 		if got := ChoiceOptions(tc.words); !slices.Equal(got, tc.want) {

@@ -1,4 +1,4 @@
- magnum factory · #4602 · the fixer left you a call · files                                esc back 
+ magnum factory · #4602 · the fixer left you a call · replies and files                    esc back 
  Coupon rounding · left 28m ago · claude-fix starts after your y
 
   THE FINDING
@@ -6,10 +6,12 @@
      app/models/discount.rb:142
 
   1  Round each line, then sum · S · 2 files · 1 spec
+     reply  Round each line, then sum: (a) round each line, then sum the lines
      app/models/discount.rb :142 :158
      spec/models/discount_spec.rb :40
 
   2  Sum the lines, then round once · M · 3 files · 2 specs
+     reply  Sum the lines, then round once: (b) sum the lines, then round once
      app/models/discount.rb :142
      app/views/receipts/_lines.html.erb :12
      spec/models/discount_spec.rb :40 :77

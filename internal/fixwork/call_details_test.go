@@ -2,6 +2,7 @@ package fixwork
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -196,7 +197,7 @@ func TestACallsDetailsThatBreakABoundAreNone(t *testing.T) {
 		"five reasons":                add(21, "why you: a", "why you: b", "why you: c"),
 		"a long reason":               set(21, "why you: "+long(241)),
 		"a line with no label":        add(1, "a wrapped line of the question"),
-		"too many lines":              add(1, slices.Repeat([]string{""}, 80)...),
+		"too many lines":              add(1, slices.Repeat([]string{"mood: calm"}, detailLinesMax-len(detailLines())+1)...),
 	} {
 		lines := edit(detailLines())
 		if got := ReadCallDetails(strings.Split(detailBlock("7", lines), "\n")); got != nil {
@@ -243,17 +244,18 @@ func TestTheBlocksOfASectionAreReadByTheirIDs(t *testing.T) {
 // entries.
 func TestACallsDetailsAreItsOnlyWhenTheirOptionsAreTheEntrys(t *testing.T) {
 	details := map[string]CallDetail{"4322458360": detailWant(), "9": detailWant()}
-	if _, ok := DetailFor(details, "4322458360", len(EntryOptions(detailEntry))); !ok {
+	options := EntryOptions(detailEntry)
+	if _, ok := DetailFor(details, "4322458360", options); !ok {
 		t.Errorf("the entry's two options: want its details")
 	}
-	for name, n := range map[string]int{"three options": 3, "no options": 0} {
-		if _, ok := DetailFor(details, "4322458360", n); ok {
+	for name, opts := range map[string][]string{"three options": append(slices.Clone(options), "(c) drop the rename"), "no options": nil} {
+		if _, ok := DetailFor(details, "4322458360", opts); ok {
 			t.Errorf("%s: want no details", name)
 		}
 	}
 	broken := detailWant()
 	broken.Options[0].Size = "XL"
-	if _, ok := DetailFor(map[string]CallDetail{"1": broken}, "1", 2); ok {
+	if _, ok := DetailFor(map[string]CallDetail{"1": broken}, "1", options); ok {
 		t.Errorf("a record that breaks a bound: want no details")
 	}
 	if got := DetailsOf(details, []string{detailEntry, "5 P2 a.rb:1: not fixed. x"}); len(got) != 1 || got["4322458360"].Question == "" {
@@ -314,15 +316,135 @@ func TestTheFixSkillsCallDetailsReadAsTheCardReadsThem(t *testing.T) {
 		t.Fatalf("the skill's example reads as %+v (%v), want two options, Alice and Bob, the pick 1", d, read)
 	}
 	for _, want := range []string{
-		"ask which of its options to take, naming each. Then write its details under `## Call details` (section 7).",
+		"ask which of its options to take, naming each. Then write its details in the report's last section, `## Call details` " +
+			"(section 7), never under its entry.",
 		"never under `## Needs you`. Such a call gets no block under `## Call details`.",
 		"add a seventh section after `## Other reviewers`: `## Call details`, with one block per such call.",
 		"The call's entry under `## Needs you` stays one line, as above, and names its options in the same order as the block.",
 		"Never a real person: no login, and no name from the PR, its code or its threads.",
 		"A block that breaks one of these bounds, or names another count of options than its entry, is not drawn",
+		"Each title takes its words from its own option's words in the entry",
 	} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("the fix skill lacks %q", want)
 		}
+	}
+}
+
+// The skill's bounds are the parser's (the review of 05fdddab, P3-3): it
+// names each of them, and a block at every one of them, with a blank line
+// before each option, reads; one line more than the lines they allow is
+// none.
+func TestTheFixSkillsBoundsAreTheParsers(t *testing.T) {
+	skill := string(magnum.FixSkill)
+	for _, want := range []string{
+		"`question`: the call in one sentence, up to " + strconv.Itoa(detailQuestionMax) + " characters.",
+		"`contrast`: up to three lines, each a short label (up to " + strconv.Itoa(detailLabelMax) + " characters)",
+		"the person's role in up to " + strconv.Itoa(detailRoleMax) + " characters",
+		"each with a title of up to " + strconv.Itoa(detailTitleMax) + " characters",
+		"(how many specs it adds or changes, 0 to " + strconv.Itoa(detailSpecsMax) + ")",
+		"up to " + strconv.Itoa(detailFilesMax) + " `file` lines",
+		"A `file` line is up to " + strconv.Itoa(detailFileMax) + " characters, every other line up to " + strconv.Itoa(detailLineMax) + ".",
+		"Then come six sections, in this order, all six always present, and a seventh, `## Call details`, last when an entry needs it",
+	} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the fix skill lacks %q", want)
+		}
+	}
+	if strings.Contains(skill, "Every other line is up to 240 characters.") {
+		t.Error("the fix skill still holds a file line to 240 characters")
+	}
+	words := func(n int) string { return strings.TrimSpace(strings.Repeat("word ", n))[:n-1] + "s" }
+	people := []string{"Alice", "Bob", "Carol"}
+	lines := []string{"question: " + words(detailQuestionMax)}
+	for range detailContrastsMax {
+		lines = append(lines, "contrast: "+words(detailLabelMax)+" | "+words(detailLineMax))
+	}
+	for _, p := range people[:detailPeopleMax] {
+		lines = append(lines, "person: "+p+" | "+words(detailRoleMax))
+	}
+	for i := range callOptionsMax {
+		lines = append(lines, "", "option "+strconv.Itoa(i+1)+": "+words(detailTitleMax))
+		for _, p := range people {
+			lines = append(lines, p+": "+words(detailLineMax))
+		}
+		lines = append(lines, "effect: "+words(detailLineMax), "size: L", "specs: "+strconv.Itoa(detailSpecsMax))
+		for range detailFilesMax {
+			lines = append(lines, "file: app/"+words(detailFileMax-4))
+		}
+	}
+	lines = append(lines, "pick: 7 | "+words(detailLineMax))
+	for range detailWhyMax {
+		lines = append(lines, "why you: "+words(detailLineMax))
+	}
+	d, ok := ReadCallDetails(strings.Split(detailBlock("1", lines), "\n"))["1"]
+	if !ok || len(d.Options) != callOptionsMax || len(d.Options[6].Files) != detailFilesMax || d.Pick != 7 || len(d.WhyYou) != detailWhyMax {
+		t.Fatalf("a block at every bound (%d lines) reads as %+v, %v; want it whole", len(lines), d, ok)
+	}
+	if got := ReadCallDetails(strings.Split(detailBlock("1", slices.Insert(lines, 1, "mood: calm")), "\n")); got != nil {
+		t.Errorf("a block one line past the lines its bounds allow reads as %v, want none", got)
+	}
+}
+
+// "## Call details" ends where its blocks do (the review of 05fdddab,
+// P2-3): outside a block, the first line that is neither blank nor a fence
+// is the list's being read again, so a block written under its entry keeps
+// the entries after it; and a block never closed ends at a heading of the
+// report's own, so the later sections read, and the open block is none. A
+// "## note" inside a closed block is still the block's
+// (TestAReportReadsItsCallDetailsInAnyPlaceAfterNeedsYou).
+func TestCallDetailsEndWhereTheirBlocksDo(t *testing.T) {
+	second := "4322458400 P2 app/models/merger.rb:301: not fixed. The author's call: (a) keep, or (b) drop?"
+	text := fixReportText("nothing", "0 threads", "- "+detailEntry) +
+		"## Call details\n" + detailBlock("4322458360", detailLines()) + "\n\n- " + second + "\n" +
+		"## Optional calls\nnone\n## Defaults taken\nnone\n## Other reviewers\nnone\n"
+	rep, err := ParseFixReport(text, fixRun)
+	if err != nil || !slices.Equal(rep.NeedsYou, []string{detailEntry, second}) || rep.Details["4322458360"].Question == "" {
+		t.Errorf("a block under its entry: Needs you %q, %d details, %v; want both entries and the block", rep.NeedsYou, len(rep.Details), err)
+	}
+	others := []string{"4100 rev-ann review: no reply: asks for nothing"}
+	for _, where := range []string{"first", "between", "last"} {
+		open := "## Call details\n```call 4322458360\n" + strings.Join(detailLines(), "\n")
+		rep, err := ParseFixReport(detailReport(open, where), fixRun)
+		if err != nil || rep.Details != nil || !slices.Equal(rep.NeedsYou, []string{detailEntry}) || !slices.Equal(rep.Others, others) {
+			t.Errorf("a block never closed, %s: Needs you %q, others %q, details %v, %v; want the sections read and no details",
+				where, rep.NeedsYou, rep.Others, rep.Details, err)
+		}
+	}
+	reopened := fixReportText("nothing", "0 threads", "- "+detailEntry) +
+		"## Call details\n```call 4322458400\n" + strings.Join(detailLines(), "\n") + "\n" +
+		"## Optional calls\nnone\n## Defaults taken\nnone\n## Other reviewers\nnone\n" +
+		"## Call details\n" + detailBlock("4322458360", detailLines()) + "\n"
+	rep, err = ParseFixReport(reopened, fixRun)
+	if _, ok := rep.Details["4322458360"]; err != nil || len(rep.Details) != 1 || !ok {
+		t.Errorf("a block never closed, then a whole one under the heading again: %d details (%v), %v; want the whole one alone",
+			len(rep.Details), slices.Collect(maps.Keys(rep.Details)), err)
+	}
+}
+
+// A block ties to its entry only when each option's title reads as its own
+// option's words, more than as any other's: a block written in another
+// order, or with titles that name no option's words, is no detail, so no
+// reply pairs one option's title with another option's words (the review
+// of 05fdddab, P3-2).
+func TestABlockInAnotherOrderThanItsEntryIsNoDetail(t *testing.T) {
+	options := EntryOptions(detailEntry)
+	swapped := detailWant()
+	swapped.Options[0], swapped.Options[1] = swapped.Options[1], swapped.Options[0]
+	swapped.Pick = 2
+	vague := detailWant()
+	vague.Options[0].Title, vague.Options[1].Title = "The first way", "The second way"
+	for name, d := range map[string]CallDetail{"in another order": swapped, "titles of no option's words": vague} {
+		if !d.Valid() {
+			t.Fatalf("%s: the details break a bound", name)
+		}
+		if _, ok := DetailFor(map[string]CallDetail{"4322458360": d}, "4322458360", options); ok {
+			t.Errorf("%s: want no details", name)
+		}
+	}
+	plural := detailWant() // a title's plurals are its option's singulars: the only words they share
+	plural.Options[1].Title = "Pick fields and settings"
+	if _, ok := DetailFor(map[string]CallDetail{"4322458360": plural}, "4322458360", options); !ok {
+		t.Errorf("titles of their own options' words, a plural aside: want the details")
 	}
 }

@@ -227,7 +227,11 @@ var tailHeadings = [tailSections]string{optionalHeading, defaultsHeading, others
 // its heading comes after the ones before it, by the same rule as Needs
 // you's (nil for one that does not come). details are the lines of "##
 // Call details" (detailsSection), wherever it comes after Needs you: the
-// sections around it read as if it were not there.
+// section ends at the first line outside its blocks that is neither blank
+// nor a fence, or at a heading of the report's own (which also ends a
+// block never closed), and that line is read as it would be without the
+// section, so the sections and entries around it read as if it were not
+// there.
 func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSections][]string, details []string, err error) {
 	next := fixSectionPushed    // the section whose heading is due
 	in := -1                    // the section being read, -1 before the first heading
