@@ -79,9 +79,11 @@ type Traits struct {
 	// program back (Rex's resume rules), so a caller never starts or skips a
 	// program on its strength: it asks the pane's Process first.
 	ProgramsSurviveRestart bool
-	// StatusTimes: a pane's StatusAt says when its program's status last
-	// changed, by the server's clock, and a report that changes it moves
-	// StatusAt forward. Without it StatusAt is zero.
+	// StatusTimes: a pane's StatusAt says when its program last reported a
+	// status that changed it, by the server's clock: a report that changes
+	// the status always moves StatusAt forward, and one that repeats it may
+	// too (Rex's moves on every report, herdr-core's only on a change).
+	// Without it StatusAt is zero.
 	StatusTimes bool
 	// Turns: a pane's Turn counts the times its program's status left
 	// working. Without it Turn is 0.
@@ -136,10 +138,11 @@ type Backend interface {
 	Run(ctx context.Context, pane, line string) error
 	// Send pastes text, which may hold line breaks (\n), as one paste
 	// (bracketed where the program asked for it, so no line of it runs
-	// alone), and then presses Enter once: a prompt to an agent. A text
-	// that is empty, or has a control byte other than \n and tab (\r too),
-	// or is not valid UTF-8, is refused (ErrInvalidInput, CheckText) before
-	// any of it is typed. Where the program reports itself blocked on a
+	// alone; a program that did not ask reads each line as typed, its line
+	// break as Enter), and then presses Enter once: a prompt to an agent. A
+	// text that is empty, or has a control byte other than \n and tab (\r
+	// too), or is not valid UTF-8, is refused (ErrInvalidInput, CheckText)
+	// before any of it is typed. Where the program reports itself blocked on a
 	// dialog (its Status), Send types nothing and fails with ErrBlocked: an
 	// Enter in Claude Code's permission dialog approves it, and magnum never
 	// approves an agent. A backend checks the status in the same step as it
@@ -215,10 +218,11 @@ type Group struct {
 // Program its name ("" when none reports), Status its state, and Kind why
 // it is blocked (permission, question or auth), "" unless Status is
 // StatusBlocked and the backend reports a kind. StatusAt is when the status
-// last changed, by the server's clock (zero without Traits.StatusTimes, or
-// before any report), and Turn how many times it left working (0 without
-// Traits.Turns): a reading whose StatusAt or Turn is past another's is the
-// newer. Foreground is what List and Get read of the pane's foreground.
+// was last reported, by the server's clock, a report that changed it always
+// counting (zero without Traits.StatusTimes, or before any report), and Turn
+// how many times it left working (0 without Traits.Turns): a reading whose
+// StatusAt or Turn is past another's is the newer. Foreground is what List
+// and Get read of the pane's foreground.
 type Pane struct {
 	ID            string
 	Group         string

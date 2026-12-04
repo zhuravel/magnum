@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -142,7 +144,8 @@ type blockQueried struct {
 
 // view is List's answer: each window a group, each block of its layers a
 // pane. A block that closed between the view and its own calls is left
-// out; any other error of them fails the list.
+// out, and so is one whose process ended (processResult.ended); any other
+// error of them fails the list.
 func (r listResult) view() (terminal.View, error) {
 	details := make(map[string]blockQueried, len(r.Blocks))
 	for _, q := range r.Blocks {
@@ -157,13 +160,12 @@ func (r listResult) view() (terminal.View, error) {
 				q.Status.method, q.Process.method, q.Title.method = methodStatus, methodProcess, methodTitle
 				var d blockDetails
 				err := errors.Join(q.Status.decode(&d.Status), q.Process.decode(&d.Process), q.Title.decode(&d.Title))
-				if errors.Is(err, terminal.ErrGone) {
-					continue
-				}
-				if err != nil {
+				if err != nil && !errors.Is(err, terminal.ErrGone) {
 					return terminal.View{}, err
 				}
-				v.Panes = append(v.Panes, d.pane(vb.BlockID, w.WindowID, vb.Label))
+				if err == nil && !d.Process.ended() {
+					v.Panes = append(v.Panes, d.pane(vb.BlockID, w.WindowID, vb.Label))
+				}
 			}
 		}
 	}
@@ -179,16 +181,21 @@ type blockDetails struct {
 	}
 }
 
-// pane is block id of window in the contract's terms.
+// pane is block id of window in the contract's terms: its foreground read
+// from the same process answer Process maps, so Shell is IdleShell of it.
 func (d blockDetails) pane(id, window, label string) terminal.Pane {
 	p := terminal.Pane{ID: id, Group: window, Label: blockLabel(id, label), Title: d.Title.Title}
 	if sh := d.Process.shell(); sh != nil {
 		p.Cwd = sh.Cwd
 	}
+	pi := d.Process.process()
+	p.Foreground = terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi)}
 	if fg := d.Process.Foreground; fg != nil {
 		p.ForegroundCwd = fg.Cwd
+		p.Foreground.Name = fg.Name
 	}
-	p.Program, p.Status, p.Kind = d.Status.report()
+	rep := d.Status.report()
+	p.Program, p.Status, p.Kind, p.StatusAt = rep.program, rep.status, rep.kind, rep.at
 	return p
 }
 
@@ -204,6 +211,10 @@ type statusRecord struct {
 	Kind         string `json:"kind"`
 	App          string `json:"app"`
 	EffectiveApp string `json:"effective_app"`
+	// UpdatedAt is when the record's last report came, by the server's
+	// clock, in RFC 3339 (probed: nanoseconds and Z on Linux, microseconds
+	// and the local offset on macOS).
+	UpdatedAt string `json:"updated_at"`
 }
 
 // states are the OSC 7501 states the contract has a status of: all of
@@ -213,28 +224,59 @@ var states = map[string]terminal.Status{
 	"done": terminal.StatusDone, "error": terminal.StatusError, "unknown": terminal.StatusUnknown,
 }
 
+// statusReport is a program's report of itself in the contract's terms.
+type statusReport struct {
+	program string
+	status  terminal.Status
+	kind    string
+	at      time.Time
+}
+
 // report is the program's report of itself: the anonymous record's (a
 // record with an id is a sub-task's, such as a subagent's), its app as the
-// program, its kind only while it is blocked. No record is no report.
-func (r statusResult) report() (program string, status terminal.Status, kind string) {
+// program, its kind only while it is blocked, and the time of its last
+// report, in UTC (zero when Rex wrote none that reads as RFC 3339). Rex moves
+// that time on every report, one of the same state too, so a newer StatusAt
+// is a newer report, not always a new status. No record is no report.
+func (r statusResult) report() statusReport {
 	for _, rec := range r.Records {
 		if rec.ID != "" {
 			continue
 		}
-		status = cmp.Or(states[rec.State], terminal.StatusUnknown)
-		if status == terminal.StatusBlocked {
-			kind = rec.Kind
+		rep := statusReport{program: cmp.Or(rec.EffectiveApp, rec.App), status: cmp.Or(states[rec.State], terminal.StatusUnknown)}
+		if rep.status == terminal.StatusBlocked {
+			rep.kind = rec.Kind
 		}
-		return cmp.Or(rec.EffectiveApp, rec.App), status, kind
+		if at, err := time.Parse(time.RFC3339Nano, rec.UpdatedAt); err == nil {
+			rep.at = at.UTC()
+		}
+		return rep
 	}
-	return "", "", ""
+	return statusReport{}
 }
 
-// processResult is com.superlogical.terminal.process's answer.
+// processResult is com.superlogical.terminal.process's answer. LastExit is
+// how the block's process last exited.
 type processResult struct {
 	Child      *rexProc          `json:"child"`
 	Foreground *rexProc          `json:"foreground"`
 	Ancestors  luaList[*rexProc] `json:"ancestors"`
+	LastExit   *struct {
+		ExitCode int `json:"exit_code"`
+	} `json:"last_exit"`
+}
+
+// ended reports whether the block's process ended and Rex kept the block: no
+// child, only the last exit. Rex closes a block whose process exits, but
+// keeps one whose process exited within about a quarter second of the
+// block's start (probed, exit status 0 too), so its screen can be read.
+func (p processResult) ended() bool { return p.Child == nil && p.LastExit != nil }
+
+// endedBlock is the error of a block whose process ended (processResult.ended):
+// the pane is gone, though Rex still lists the block.
+func endedBlock(id string) error {
+	return classed(fmt.Errorf("rexterm: block %s has no process: its shell exited at once and Rex kept the block", id),
+		[]error{terminal.ErrGone})
 }
 
 type rexProc struct {

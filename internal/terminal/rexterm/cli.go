@@ -89,16 +89,32 @@ func (b *Backend) cli(ctx context.Context, op string, stdin []byte, args ...stri
 	return out.stdout, nil
 }
 
+// blockCmd runs the block command cmd (send, send-key, capture) on block id
+// in the endpoint's session, with stdin and the arguments rest, once more by
+// the session's label when a learned id names no session any more: rex found
+// no session, so the command did nothing.
+func (b *Backend) blockCmd(ctx context.Context, cmd string, stdin []byte, id string, rest ...string) ([]byte, error) {
+	in := func(s string) ([]byte, error) {
+		return b.cli(ctx, cmd, stdin, append([]string{cmd, "-s", s, "-b", id}, rest...)...)
+	}
+	s := b.target()
+	out, err := in(s)
+	if b.retryByLabel(s, err) {
+		out, err = in(b.ep.Name)
+	}
+	return out, err
+}
+
 // input is `rex send` of data to the block, data on stdin: Run's line and
 // Enter, or Keys' printable characters.
 func (b *Backend) input(ctx context.Context, id string, data []byte) error {
-	_, err := b.cli(ctx, "send", data, "send", "-s", b.target(), "-b", id)
+	_, err := b.blockCmd(ctx, "send", data, id)
 	return inputErr(err)
 }
 
 // sendKeys is `rex send-key` of keys in Rex's spelling.
 func (b *Backend) sendKeys(ctx context.Context, id string, names []string) error {
-	_, err := b.cli(ctx, "send-key", nil, append([]string{"send-key", "-s", b.target(), "-b", id}, names...)...)
+	_, err := b.blockCmd(ctx, "send-key", nil, id, names...)
 	return inputErr(err)
 }
 
@@ -151,29 +167,57 @@ func rexKey(k terminal.Key) (name string, char bool) {
 // capture is `rex capture` of the block: text, or vt when vt is set, with
 // soft wraps joined when unwrap is.
 func (b *Backend) capture(ctx context.Context, id string, vt, unwrap bool) ([]byte, error) {
-	args := []string{"capture", "-s", b.target(), "-b", id}
+	var args []string
 	if vt {
 		args = append(args, "--format", "vt")
 	}
 	if unwrap {
 		args = append(args, "--unwrap")
 	}
-	return b.cli(ctx, "capture", nil, args...)
+	return b.blockCmd(ctx, "capture", nil, id, args...)
 }
 
 // batchScript runs the calls of rex.args.calls in order, up to the first
 // that fails, and returns each one's result or error: one rex process for
 // several API calls, none of them made after a failed one. A call marked
 // session gets the session's id (-s) in its payload, one with session_of
-// the session an earlier call of the script made (its result's).
-const batchScript = `local out = {}
+// the session an earlier call of the script made (its result's). A call
+// marked unless_blocked (a program_status call) also ends the batch when one
+// of its records is blocked, so no later call runs past a program that
+// waits on a dialog; one marked unless_ended (a process call) when the block
+// has no process but a last exit (processResult.ended); a call of no method
+// but sleep waits that many seconds.
+const batchScript = `local function blocked(r)
+  if type(r) ~= "table" or type(r.records) ~= "table" then return false end
+  for _, rec in ipairs(r.records) do
+    if rec.state == "blocked" then return true end
+  end
+  return false
+end
+local function ended(r)
+  return type(r) == "table" and r.child == nil and r.last_exit ~= nil
+end
+local out = {}
 for i, c in ipairs(rex.args.calls) do
-  local p = c.payload or {}
-  if c.session then p.session_id = rex.session_id end
-  if c.session_of then p.session_id = out[c.session_of].result.session_id end
-  local r, e = rex.call(c.method, p)
-  out[i] = {result = r, error = e}
-  if e then break end
+  if c.method == nil and c.sleep then
+    rex.sleep(c.sleep)
+    out[i] = {slept = c.sleep}
+  else
+    local p = c.payload or {}
+    if c.session then p.session_id = rex.session_id end
+    if c.session_of then p.session_id = out[c.session_of].result.session_id end
+    local r, e = rex.call(c.method, p)
+    out[i] = {result = r, error = e}
+    if e then break end
+    if c.unless_blocked and blocked(r) then
+      out[i].blocked = true
+      break
+    end
+    if c.unless_ended and ended(r) then
+      out[i].ended = true
+      break
+    end
+  end
 end
 return {session_id = rex.session_id, results = out}
 `
@@ -208,21 +252,27 @@ return {session_id = sid, view = view, blocks = blocks}
 // zeroSession is rex.session_id in a script run without -s.
 const zeroSession = "session:00000000-0000-0000-0000-000000000000"
 
-// The block methods the adapter reads.
+// The block methods the adapter calls.
 const (
-	methodStatus  = "com.superlogical.terminal.program_status"
-	methodProcess = "com.superlogical.terminal.process"
-	methodTitle   = "com.superlogical.terminal.title"
-	methodSize    = "com.superlogical.terminal.size"
+	methodStatus   = "com.superlogical.terminal.program_status"
+	methodProcess  = "com.superlogical.terminal.process"
+	methodTitle    = "com.superlogical.terminal.title"
+	methodWrite    = "com.superlogical.terminal.write"
+	methodBlobRead = "com.superlogical.terminal.blob_read"
 )
 
 // call is one API call of batchScript: in the -s session, or (SessionOf,
-// counted from 1) in the session the SessionOf-th call made.
+// counted from 1) in the session the SessionOf-th call made; UnlessBlocked
+// ends the batch at a blocked status record, UnlessEnded at a block whose
+// process ended. A call with no method but Sleep waits that many seconds.
 type call struct {
-	Method    string `json:"method"`
-	Session   bool   `json:"session,omitempty"`
-	SessionOf int    `json:"session_of,omitempty"`
-	Payload   any    `json:"payload,omitempty"`
+	Method        string  `json:"method,omitempty"`
+	Session       bool    `json:"session,omitempty"`
+	SessionOf     int     `json:"session_of,omitempty"`
+	Payload       any     `json:"payload,omitempty"`
+	UnlessBlocked bool    `json:"unless_blocked,omitempty"`
+	UnlessEnded   bool    `json:"unless_ended,omitempty"`
+	Sleep         float64 `json:"sleep,omitempty"`
 }
 
 // blockCall is a call of one of a terminal block's methods.
@@ -244,11 +294,15 @@ type batchResult struct {
 	Results   luaList[callDone] `json:"results"`
 }
 
-// callDone is one call's result, or its error as Rex words it.
+// callDone is one call's result, or its error as Rex words it; Blocked says
+// an unless_blocked call found a blocked record and ended the batch, Ended an
+// unless_ended call a block whose process ended.
 type callDone struct {
-	Result json.RawMessage `json:"result"`
-	Error  string          `json:"error"`
-	method string
+	Result  json.RawMessage `json:"result"`
+	Error   string          `json:"error"`
+	Blocked bool            `json:"blocked"`
+	Ended   bool            `json:"ended"`
+	method  string
 }
 
 // err is the call's error, in its class.
@@ -278,18 +332,26 @@ func (c callDone) decode(v any) error {
 
 // batch runs calls in the endpoint's session and returns the first call's
 // error, in its class: ErrGone (and errNoSession) when the session does not
-// exist. A learned session id that names no session any more is tried once
-// more as the endpoint's label (the calls never ran).
+// exist.
 func (b *Backend) batch(ctx context.Context, calls ...call) (batchResult, error) {
+	res, err := b.batchLearned(ctx, calls...)
+	if err != nil {
+		return res, err
+	}
+	return res, res.firstError()
+}
+
+// batchLearned runs calls in the endpoint's session and returns each one's
+// answer, its calls' errors among them. A learned session id that names no
+// session any more is tried once more as the endpoint's label (the calls
+// never ran).
+func (b *Backend) batchLearned(ctx context.Context, calls ...call) (batchResult, error) {
 	s := b.target()
 	res, err := b.batchIn(ctx, s, calls...)
 	if b.retryByLabel(s, err) {
 		res, err = b.batchIn(ctx, b.ep.Name, calls...)
 	}
-	if err != nil {
-		return res, err
-	}
-	return res, res.firstError()
+	return res, err
 }
 
 // retryByLabel reports whether a call to session s failed only because s, a
@@ -298,17 +360,23 @@ func (b *Backend) retryByLabel(s string, err error) bool {
 	return s != b.ep.Name && errors.Is(err, errNoSession)
 }
 
+// doIn runs script in session s (none when s is ""), args as JSON on its
+// stdin, and returns what it answered.
+func (b *Backend) doIn(ctx context.Context, s, script string, args any) ([]byte, error) {
+	stdin, err := json.Marshal(args)
+	if err != nil {
+		return nil, fmt.Errorf("rexterm: the script's arguments: %w", err)
+	}
+	cmd := []string{"do"}
+	if s != "" {
+		cmd = append(cmd, "-s", s)
+	}
+	return b.cli(ctx, "do", stdin, append(cmd, "-e", script, "--args", "-", "--json")...)
+}
+
 // batchIn runs calls in session s, or in none when s is "".
 func (b *Backend) batchIn(ctx context.Context, s string, calls ...call) (batchResult, error) {
-	stdin, err := json.Marshal(map[string]any{"calls": calls})
-	if err != nil {
-		return batchResult{}, fmt.Errorf("rexterm: the batch's arguments: %w", err)
-	}
-	args := []string{"do"}
-	if s != "" {
-		args = append(args, "-s", s)
-	}
-	out, err := b.cli(ctx, "do", stdin, append(args, "-e", batchScript, "--args", "-", "--json")...)
+	out, err := b.doIn(ctx, s, batchScript, map[string]any{"calls": calls})
 	if err != nil {
 		return batchResult{}, err
 	}
@@ -316,7 +384,7 @@ func (b *Backend) batchIn(ctx context.Context, s string, calls ...call) (batchRe
 	if err := json.Unmarshal(out, &res); err != nil {
 		return batchResult{}, fmt.Errorf("rexterm: reading rex's answer: %w", err)
 	}
-	if n := len(res.Results); n == 0 || n > len(calls) || n < len(calls) && res.Results[n-1].Error == "" {
+	if n := len(res.Results); n == 0 || n > len(calls) || n < len(calls) && !res.Results[n-1].stopped() {
 		return batchResult{}, fmt.Errorf("rexterm: the batch answered %d calls of %d", n, len(calls))
 	}
 	for i := range res.Results {
@@ -327,6 +395,10 @@ func (b *Backend) batchIn(ctx context.Context, s string, calls ...call) (batchRe
 	}
 	return res, nil
 }
+
+// stopped reports whether the call ended its batch: it failed, or found a
+// blocked program or a block whose process ended.
+func (c callDone) stopped() bool { return c.Error != "" || c.Blocked || c.Ended }
 
 // firstError is the first call's error, in its class.
 func (r batchResult) firstError() error {
@@ -350,11 +422,7 @@ func (b *Backend) listed(ctx context.Context) (listResult, error) {
 }
 
 func (b *Backend) listedIn(ctx context.Context, s string) (listResult, error) {
-	stdin, err := json.Marshal(map[string]any{"methods": []string{methodStatus, methodProcess, methodTitle}})
-	if err != nil {
-		return listResult{}, fmt.Errorf("rexterm: the list's arguments: %w", err)
-	}
-	out, err := b.cli(ctx, "do", stdin, "do", "-s", s, "-e", listScript, "--args", "-", "--json")
+	out, err := b.doIn(ctx, s, listScript, map[string]any{"methods": []string{methodStatus, methodProcess, methodTitle}})
 	if err != nil {
 		return listResult{}, err
 	}

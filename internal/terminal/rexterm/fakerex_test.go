@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -28,7 +29,7 @@ const (
 const fakeSocket = "/tmp/magnum-test-rex/server.sock"
 
 // fakeRex is an in-memory Rex 1.0.1 server and its CLI, as the adapter runs
-// them: `rex -S <socket> do` of the adapter's two Lua scripts, `capture`,
+// them: `rex -S <socket> do` of the adapter's three Lua scripts, `capture`,
 // `send` and `send-key`, with the exit statuses, messages and JSON shapes the
 // real ones have (Lua's answers spell an empty array {} and drop nulls, the
 // CLI ends its output with a newline unless it ended with one). Sessions,
@@ -36,11 +37,17 @@ const fakeSocket = "/tmp/magnum-test-rex/server.sock"
 // target as Rex 1.0.1 does (probed): the full id, then the label in any case,
 // then for -b the end of an id (4 characters or more); -b "" is the focused
 // block, -s "" the only session; a target two share is refused. The batch
-// script stops at its first error, and its calls in a session other than
-// -s's need that session attached first (session.attach), as Rex's do. With
-// mac set,
-// a block's shell runs under login, as on macOS. A restart keeps every id
-// and label and starts fresh shells (resume off); while stopped every run
+// script stops at its first error, or at a status call marked unless_blocked
+// that finds a blocked record, and its calls in a session other than -s's
+// need that session attached first (session.attach), as Rex's do. With mac
+// set, a block's shell runs under login, as on macOS. A shell that exits
+// closes its block, and the window with its last block, as Rex's do (probed:
+// the block is gone within 5 ms, with no moment where it stays without its
+// shell). The format method keeps a result for blob_read when the output does
+// not fit its max_bytes, four at most per block (probed), and blob_read from
+// inside a character gives U+FFFD for each of its bytes (probed). Each status
+// report's updated_at is a moment past the last one's. A restart keeps every
+// id and label and starts fresh shells (resume off); while stopped every run
 // fails as rex does with no server at the socket.
 type fakeRex struct {
 	mu       sync.Mutex
@@ -50,13 +57,28 @@ type fakeRex struct {
 	pid      int
 	control  int
 	revision int
+	nresult  int
+	clock    time.Time
 	sessions []*frSession
 	runs     []fakeRun
+	// afterPaste, when set, runs on the block a paste went to, right after it.
+	afterPaste func(b *frBlock)
 }
 
 type fakeRun struct {
-	args  []string
-	stdin string
+	args   []string
+	stdin  string
+	stdout int // the bytes rex wrote to its standard output
+}
+
+// keptResults is how many of format's results Rex keeps per block (probed:
+// of 200 made in a row, the last 4 were left).
+const keptResults = 4
+
+// frResult is a result of format that blob_read reads.
+type frResult struct {
+	id      int
+	content string
 }
 
 type frSession struct {
@@ -77,9 +99,15 @@ type frBlock struct {
 	fg             *terminal.Proc
 	records        []map[string]any
 	typed          []string
+	results        []frResult
+	// dead is a block whose shell exited at once, which Rex keeps with no
+	// process in it (endAtOnce).
+	dead bool
 }
 
-func newFakeRex(mac bool) *fakeRex { return &fakeRex{mac: mac, pid: 3000, control: 2} }
+func newFakeRex(mac bool) *fakeRex {
+	return &fakeRex{mac: mac, pid: 3000, control: 2, clock: time.Date(2026, time.December, 4, 10, 0, 0, 0, time.UTC)}
+}
 
 // harness is the fake behind the adapter, as the contract suite drives it.
 func (f *fakeRex) harness() terminaltest.Harness {
@@ -87,7 +115,7 @@ func (f *fakeRex) harness() terminaltest.Harness {
 		Backend: f.backend("magnum-reviews"),
 		Rows:    fakeRows,
 		Print:   f.print, SetForeground: f.setForeground, Typed: f.typedInto, Stop: f.stop, Restart: f.restart,
-		Block: f.block, NoSend: true,
+		Block: f.block, Report: f.report, End: f.end,
 	}
 }
 
@@ -148,7 +176,9 @@ func (f *fakeRex) run(ctx context.Context, stdin []byte, args []string) ([]byte,
 	if code != 0 {
 		return fail(code, msg)
 	}
-	return cliOut(out), nil, 0, nil
+	out = cliOut(out)
+	f.runs[len(f.runs)-1].stdout = len(out)
+	return out, nil, 0, nil
 }
 
 func fail(code int, msg string) ([]byte, []byte, int, error) {
@@ -272,57 +302,163 @@ func (f *fakeRex) do(flags map[string]string, stdin []byte) ([]byte, int, string
 		}
 	}
 	var answer any
+	var ok bool
 	switch flags["-e"] {
 	case rexterm.BatchScript:
-		var in struct {
-			Calls []struct {
-				Method    string          `json:"method"`
-				Session   bool            `json:"session"`
-				SessionOf int             `json:"session_of"`
-				Payload   json.RawMessage `json:"payload"`
-			} `json:"calls"`
-		}
-		if err := json.Unmarshal(stdin, &in); err != nil {
-			return nil, 2, "Error: invalid JSON in argument"
-		}
-		results := []any{}
-		attached := map[*frSession]bool{s: s != nil} // -s attaches the script to its session
-		for _, c := range in.Calls {
-			cs, session := s, c.Session
-			if c.SessionOf > 0 { // the session an earlier call of the script made
-				made := results[c.SessionOf-1].(map[string]any)["result"].(map[string]any)["session_id"]
-				cs, _, _ = f.session(made.(string))
-				session = true
-			}
-			var r any
-			var err string
-			switch {
-			case c.Method == "session.attach":
-				attached[cs] = true
-				r = map[string]any{"client_id": "client:01a23f72-9ef6-7547-98b3-dc1cd13892eb", "view": f.view(cs)}
-			case session && cs != nil && !attached[cs]:
-				err = fmt.Sprintf("stream is not attached to session %s (status=409 code=conflict)", cs.id)
-			default:
-				r, err = f.call(cs, c.Method, session, c.Payload)
-			}
-			if err != "" {
-				f.control++
-				results = append(results, map[string]any{"error": fmt.Sprintf("stream response \"control-%d\" failed: %s", f.control, err)})
-				break
-			}
-			results = append(results, map[string]any{"result": r})
-		}
-		answer = map[string]any{"session_id": sessionID(s), "results": results}
+		answer, ok = f.batch(s, stdin)
 	case rexterm.ListScript:
-		answer = f.list(s)
+		answer, ok = f.list(s), true
+	case rexterm.TailScript:
+		answer, ok = f.tail(s, stdin)
 	default:
 		return nil, 1, "Error: the fake rex runs only the adapter's scripts"
+	}
+	if !ok {
+		return nil, 2, "Error: invalid JSON in argument"
 	}
 	out, err := json.MarshalIndent(lua(answer), "", "  ")
 	if err != nil {
 		return nil, 1, "Error: " + err.Error()
 	}
 	return out, 0, ""
+}
+
+// batchCall is one call of the batch script's arguments.
+type batchCall struct {
+	Method        string          `json:"method"`
+	Session       bool            `json:"session"`
+	SessionOf     int             `json:"session_of"`
+	Payload       json.RawMessage `json:"payload"`
+	Sleep         float64         `json:"sleep"`
+	UnlessBlocked bool            `json:"unless_blocked"`
+	UnlessEnded   bool            `json:"unless_ended"`
+}
+
+// batch is the batch script in session s (nil without -s): each call in
+// order, up to the first that fails, or, marked unless_blocked, finds a
+// blocked status record, or, marked unless_ended, finds a block whose
+// process ended; a sleep is waited (the fake waits no time).
+func (f *fakeRex) batch(s *frSession, stdin []byte) (any, bool) {
+	var in struct {
+		Calls []batchCall `json:"calls"`
+	}
+	if err := json.Unmarshal(stdin, &in); err != nil {
+		return nil, false
+	}
+	results := []any{}
+	attached := map[*frSession]bool{s: s != nil} // -s attaches the script to its session
+	for _, c := range in.Calls {
+		if c.Method == "" && c.Sleep > 0 {
+			results = append(results, map[string]any{"slept": c.Sleep})
+			continue
+		}
+		r, err := f.batchCall(s, c, results, attached)
+		if err != "" {
+			results = append(results, map[string]any{"error": f.streamError(err)})
+			break
+		}
+		if c.UnlessBlocked && hasBlocked(r) {
+			results = append(results, map[string]any{"result": r, "blocked": true})
+			break
+		}
+		if c.UnlessEnded && hasEnded(r) {
+			results = append(results, map[string]any{"result": r, "ended": true})
+			break
+		}
+		results = append(results, map[string]any{"result": r})
+	}
+	return map[string]any{"session_id": sessionID(s), "results": results}, true
+}
+
+func (f *fakeRex) batchCall(s *frSession, c batchCall, results []any, attached map[*frSession]bool) (any, string) {
+	cs, session := s, c.Session
+	if c.SessionOf > 0 { // the session an earlier call of the script made
+		made := results[c.SessionOf-1].(map[string]any)["result"].(map[string]any)["session_id"]
+		cs, _, _ = f.session(made.(string))
+		session = true
+	}
+	switch {
+	case c.Method == "session.attach":
+		attached[cs] = true
+		return map[string]any{"client_id": "client:01a23f72-9ef6-7547-98b3-dc1cd13892eb", "view": f.view(cs)}, ""
+	case session && cs != nil && !attached[cs]:
+		return nil, fmt.Sprintf("stream is not attached to session %s (status=409 code=conflict)", cs.id)
+	}
+	return f.call(cs, c.Method, session, c.Payload)
+}
+
+// streamError is an API error as a script's call returns it.
+func (f *fakeRex) streamError(err string) string {
+	f.control++
+	return fmt.Sprintf("stream response \"control-%d\" failed: %s", f.control, err)
+}
+
+// hasBlocked reports whether a program_status answer has a blocked record.
+func hasBlocked(r any) bool {
+	m, _ := r.(map[string]any)
+	recs, _ := m["records"].([]any)
+	return slices.ContainsFunc(recs, func(rec any) bool { return rec.(map[string]any)["state"] == "blocked" })
+}
+
+// hasEnded reports whether a process answer is a block's whose process
+// ended: no child, and the last exit.
+func hasEnded(r any) bool {
+	m, _ := r.(map[string]any)
+	return m["child"] == nil && m["last_exit"] != nil
+}
+
+// tail is the tail script: the block's size when asked, format of its output
+// (in the format's arguments), blob_read of its result from back bytes before
+// its end (or the output itself when format kept no result), and the size
+// again.
+func (f *fakeRex) tail(s *frSession, stdin []byte) (any, bool) {
+	var in struct {
+		BlockID  string          `json:"block_id"`
+		Format   json.RawMessage `json:"format"`
+		Back     int             `json:"back"`
+		MaxBytes int             `json:"max_bytes"`
+		Size     bool            `json:"size"`
+	}
+	if err := json.Unmarshal(stdin, &in); err != nil {
+		return nil, false
+	}
+	blockCall := func(method string, args any) (any, string) {
+		payload, _ := json.Marshal(map[string]any{"session_id": sessionID(s), "block_id": in.BlockID, "args": args})
+		return f.call(s, "com.superlogical.terminal."+method, true, payload)
+	}
+	failed := func(method, err string) any {
+		return map[string]any{"error": f.streamError(err), "method": "com.superlogical.terminal." + method}
+	}
+	out := map[string]any{}
+	for _, step := range []string{"size", "format", "size_after"} {
+		if step != "format" {
+			if !in.Size {
+				continue
+			}
+			r, err := blockCall("size", struct{}{})
+			if err != "" {
+				return failed("size", err), true
+			}
+			out[step] = r
+			continue
+		}
+		r, err := blockCall("format", in.Format)
+		if err != "" {
+			return failed("format", err), true
+		}
+		fr := r.(map[string]any)
+		out["offset"], out["content"], out["eof"] = 0, fr["content"], true
+		if id, kept := fr["id"]; kept {
+			off := max(0, fr["total"].(int)-in.Back)
+			br, err := blockCall("blob_read", map[string]any{"id": id, "offset": off, "max_bytes": in.MaxBytes})
+			if err != "" {
+				return failed("blob_read", err), true
+			}
+			read := br.(map[string]any)
+			out["offset"], out["content"], out["eof"] = off, read["data"], read["eof"]
+		}
+	}
+	return out, true
 }
 
 func sessionID(s *frSession) string {
@@ -373,6 +509,8 @@ func (f *fakeRex) call(s *frSession, method string, session bool, payload json.R
 		return f.closeBlock(s, payload)
 	case "session.close_window":
 		return f.closeWindow(s, payload)
+	case "block.event":
+		return f.event(s, payload)
 	}
 	if strings.HasPrefix(method, "com.superlogical.terminal.") {
 		return f.blockMethod(s, method, payload)
@@ -594,11 +732,50 @@ func (f *fakeRex) closeBlock(s *frSession, payload json.RawMessage) (any, string
 	if w == nil {
 		return nil, fmt.Sprintf("block not found: %s (status=404 code=not_found)", p.BlockID)
 	}
+	removeBlock(s, w, i)
+	return map[string]any{"block_id": p.BlockID, "revision": f.bump()}, ""
+}
+
+// removeBlock takes the i-th block of w out of session s: a window closes with
+// its last block; the session stays.
+func removeBlock(s *frSession, w *frWindow, i int) {
 	w.blocks = slices.Delete(w.blocks, i, i+1)
-	if len(w.blocks) == 0 { // a window closes with its last block; the session stays
+	if len(w.blocks) == 0 {
 		s.windows = slices.DeleteFunc(s.windows, func(x *frWindow) bool { return x == w })
 	}
-	return map[string]any{"block_id": p.BlockID, "revision": f.bump()}, ""
+}
+
+// event is block.event: a paste, which Typed shows as "paste:<text>".
+func (f *fakeRex) event(s *frSession, payload json.RawMessage) (any, string) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		BlockID   string `json:"block_id"`
+		Event     struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Text string `json:"text"`
+			} `json:"payload"`
+		} `json:"event"`
+	}
+	if err := strict(payload, &p); err != "" {
+		return nil, err
+	}
+	if p.Event.Type != "paste" {
+		return nil, fmt.Sprintf("input: validating: the fake takes paste events alone, not %q (status=400 code=bad_request)", p.Event.Type)
+	}
+	w, i := find(s, p.BlockID)
+	if w == nil {
+		return nil, fmt.Sprintf("block not found: %s (status=404 code=not_found)", p.BlockID)
+	}
+	b := w.blocks[i]
+	if b.dead { // probed: Rex answers {} and the paste goes nowhere
+		return map[string]any{}, ""
+	}
+	b.typed = append(b.typed, "paste:"+p.Event.Payload.Text)
+	if f.afterPaste != nil {
+		f.afterPaste(b)
+	}
+	return map[string]any{}, ""
 }
 
 func (f *fakeRex) closeWindow(s *frSession, payload json.RawMessage) (any, string) {
@@ -641,8 +818,114 @@ func (f *fakeRex) blockMethod(s *frSession, method string, payload json.RawMessa
 	case "size":
 		return map[string]any{"columns": fakeCols, "rows": fakeRows, "cell_width_px": 8, "cell_height_px": 16, "owner": nil,
 			"desired": []any{}}, ""
+	case "write":
+		data, _ := p.Args["data"].(string)
+		switch {
+		case b.dead: // probed: its terminal is gone
+			return nil, "writing to terminal: input/output error (status=500 code=internal)"
+		case data == "\r":
+			b.typed = append(b.typed, "key:enter")
+		default:
+			b.typed = append(b.typed, "write:"+data)
+		}
+		return map[string]any{"bytes_written": len(data)}, ""
+	case "format":
+		return f.format(b, p.Args)
+	case "blob_read":
+		return f.blobRead(b, p.Args)
 	}
 	return nil, fmt.Sprintf("netapi: no handler for method %q (status=404 code=method_not_found)", method)
+}
+
+// format is the format method: the output whole, or, when it does not fit
+// max_bytes (as JSON writes it), its first part, its length and the id of a
+// result kept for blob_read.
+func (f *fakeRex) format(b *frBlock, args map[string]any) (any, string) {
+	name, _ := args["format"].(string)
+	unwrap, _ := args["unwrap"].(bool)
+	limit, _ := args["max_bytes"].(float64)
+	content, err := output(b, name, unwrap)
+	if err != "" {
+		return nil, err
+	}
+	if limit <= 0 {
+		return map[string]any{"content": content}, ""
+	}
+	head, whole := fitting(content, int(limit))
+	if whole {
+		return map[string]any{"content": content, "eof": true, "total": len(content)}, ""
+	}
+	f.nresult++
+	b.results = append(b.results, frResult{id: f.nresult, content: content})
+	b.results = b.results[max(0, len(b.results)-keptResults):]
+	return map[string]any{"content": head, "id": f.nresult, "total": len(content), "eof": false}, ""
+}
+
+// blobRead is the blob_read method: a kept result from offset, as much as
+// fits max_bytes (48 KiB when 0, at most 960 KiB, as JSON writes it), never
+// ending inside a character, and each byte of a character the offset falls
+// inside of read as U+FFFD (probed).
+func (f *fakeRex) blobRead(b *frBlock, args map[string]any) (any, string) {
+	id, _ := args["id"].(float64)
+	offset, _ := args["offset"].(float64)
+	limit, _ := args["max_bytes"].(float64)
+	i := slices.IndexFunc(b.results, func(r frResult) bool { return r.id == int(id) })
+	if i < 0 {
+		return nil, fmt.Sprintf("not found: result %d (status=404 code=not_found)", int(id))
+	}
+	if offset < 0 {
+		return nil, fmt.Sprintf("input: validating: offset %d is negative (status=400 code=bad_request)", int(offset))
+	}
+	if limit <= 0 {
+		limit = 48 << 10
+	}
+	content := b.results[i].content
+	rest := content[min(int(offset), len(content)):]
+	lead := 0
+	for lead < len(rest) && lead < 3 && !utf8.RuneStart(rest[lead]) {
+		lead++
+	}
+	data, eof := fitting(strings.Repeat("�", lead)+rest[lead:], int(min(limit, 960<<10)))
+	return map[string]any{"id": int(id), "data": data, "total": len(content), "eof": eof}, ""
+}
+
+// fitting is the longest start of s that JSON writes in at most limit bytes
+// (quotes aside), never ending inside a character, and whether it is all of
+// s.
+func fitting(s string, limit int) (string, bool) {
+	n := 0
+	for i, r := range s {
+		size := utf8.RuneLen(r)
+		switch {
+		case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t':
+			size = 2
+		case r < 0x20:
+			size = 6
+		}
+		if n+size > limit {
+			return s[:i], false
+		}
+		n += size
+	}
+	return s, true
+}
+
+// output is the block's screen and history in a format (text or vt), as
+// format returns it and `rex capture` prints it before its newline: the text
+// format leaves out the blank rows at the end, the vt format has every row of
+// the screen, blank ones too, joined by CRLF.
+func output(b *frBlock, format string, unwrap bool) (string, string) {
+	rows := rowsOf(b, unwrap)
+	switch format {
+	case "", "text":
+		return strings.Join(rows, "\n"), ""
+	case "vt":
+		for len(rows) < fakeRows {
+			rows = append(rows, "")
+		}
+		return strings.Join(rows, "\r\n"), ""
+	}
+	return "", fmt.Sprintf("input: validating: format %q (status=400 code=bad_request)", format)
 }
 
 func (f *fakeRex) statusOf(b *frBlock) any {
@@ -657,6 +940,9 @@ func (f *fakeRex) statusOf(b *frBlock) any {
 // child; the ancestors are left out while the shell is the foreground), or
 // macOS's (the child is login, the shell under it).
 func (f *fakeRex) processOf(b *frBlock) any {
+	if b.dead { // probed: no child, foreground or ancestors, only the last exit
+		return map[string]any{"home": "/home/alice", "last_exit": map[string]any{"exit_code": 0}}
+	}
 	shellName := "bash"
 	if f.mac {
 		shellName = "zsh"
@@ -731,24 +1017,18 @@ func rowsOf(b *frBlock, unwrap bool) []string {
 	return rows
 }
 
-// capture is `rex capture`: the text format (trailing blank rows left out)
-// or vt (every row of the screen, blank ones too, joined by CRLF).
+// capture is `rex capture`: the output of format, whole (probed: the same
+// bytes but the newline the CLI ends with).
 func (f *fakeRex) capture(flags map[string]string) ([]byte, int, string) {
 	b, code, msg := f.target(flags)
 	if code != 0 {
 		return nil, code, msg
 	}
-	rows := rowsOf(b, flags["--unwrap"] != "")
-	switch flags["--format"] {
-	case "", "text":
-		return []byte(strings.Join(rows, "\n")), 0, ""
-	case "vt":
-		for len(rows) < fakeRows {
-			rows = append(rows, "")
-		}
-		return []byte(strings.Join(rows, "\r\n")), 0, ""
+	out, err := output(b, flags["--format"], flags["--unwrap"] != "")
+	if err != "" {
+		return nil, 2, fmt.Sprintf("Error: invalid format %q", flags["--format"])
 	}
-	return nil, 2, fmt.Sprintf("Error: invalid format %q", flags["--format"])
+	return []byte(out), 0, ""
 }
 
 // send is `rex send`: stdin's bytes, exactly. Typed shows a line ended by a
@@ -759,6 +1039,9 @@ func (f *fakeRex) send(flags map[string]string, stdin []byte) (int, string) {
 		return code, msg
 	}
 	s := string(stdin)
+	if b.dead { // probed: rex send exits 0 and types into nothing
+		return 0, ""
+	}
 	if line, ok := strings.CutSuffix(s, "\r"); ok && !strings.ContainsAny(line, "\r\n") {
 		b.typed = append(b.typed, "run:"+line)
 		return 0, ""
@@ -798,6 +1081,9 @@ func (f *fakeRex) sendKey(flags map[string]string, keys []string) (int, string) 
 			return 2, fmt.Sprintf("Error: invalid key %q: unknown key %q", k, k)
 		}
 		typed = append(typed, "key:"+name)
+	}
+	if b.dead { // probed: rex send-key exits 0 and types into nothing
+		return 0, ""
 	}
 	b.typed = append(b.typed, typed...)
 	return 0, ""
@@ -864,13 +1150,51 @@ func (f *fakeRex) block(pane string) {
 	f.setRecord(pane, map[string]any{"state": "blocked"})
 }
 
-// setRecord sets the pane's anonymous OSC 7501 record to rec, with the app
-// and the fields Rex adds.
-func (f *fakeRex) setRecord(pane string, rec map[string]any) {
+// report has the pane's program report its status st (OSC 7501), with no
+// kind.
+func (f *fakeRex) report(pane string, st terminal.Status) {
+	f.setRecord(pane, map[string]any{"state": string(st)})
+}
+
+// end has the pane's shell exit: Rex closes its block, and its window with
+// the last block (probed). Rex keeps a block whose shell exited within about
+// a quarter second of its start; the fake's panes never end that soon.
+func (f *fakeRex) end(pane string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sessions {
+		if w, i := find(s, pane); w != nil {
+			removeBlock(s, w, i)
+			return
+		}
+	}
+	panic("fakeRex: no block " + pane)
+}
+
+// endAtOnce has the pane's shell exit in its first moments: Rex keeps its
+// block, with no process in it (probed: within about a quarter second of the
+// block's start, exit status 0 too). Its screen stays; the paste and `rex
+// send` and `rex send-key` type into nothing, a write fails.
+func (f *fakeRex) endAtOnce(pane string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b := f.pane(pane)
-	full := map[string]any{"app": "fakeagent", "effective_app": "fakeagent", "updated_at": "2026-12-04T10:00:00.000000000Z",
+	b.dead, b.fg = true, nil
+}
+
+// setRecord sets the pane's OSC 7501 record of rec's id (none: the
+// anonymous one) to rec, with the app and the fields Rex adds.
+func (f *fakeRex) setRecord(pane string, rec map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record(f.pane(pane), rec)
+}
+
+// record is setRecord of block b, its updated_at a moment past the last
+// report's. f.mu is held.
+func (f *fakeRex) record(b *frBlock, rec map[string]any) {
+	f.clock = f.clock.Add(time.Millisecond)
+	full := map[string]any{"app": "fakeagent", "effective_app": "fakeagent", "updated_at": f.clock.Format(time.RFC3339Nano),
 		"owner": map[string]any{"pid": b.shell, "name": "bash"}}
 	maps.Copy(full, rec)
 	b.records = slices.DeleteFunc(b.records, func(r map[string]any) bool { return r["id"] == full["id"] })
@@ -878,7 +1202,7 @@ func (f *fakeRex) setRecord(pane string, rec map[string]any) {
 }
 
 // commands are the rex commands run so far, each as its arguments after the
-// socket, a script as <batch> or <list>.
+// socket, a script as <batch>, <list> or <tail>.
 func (f *fakeRex) commands() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -891,11 +1215,25 @@ func (f *fakeRex) commands() []string {
 				args[i] = "<batch>"
 			case rexterm.ListScript:
 				args[i] = "<list>"
+			case rexterm.TailScript:
+				args[i] = "<tail>"
 			}
 		}
 		out = append(out, strings.Join(args, " "))
 	}
 	return out
+}
+
+// moved is how many bytes rex wrote to its standard output in the runs so
+// far: what crossed from the server to the adapter.
+func (f *fakeRex) moved() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.runs {
+		n += r.stdout
+	}
+	return n
 }
 
 // lastStdin is the last run's standard input.
