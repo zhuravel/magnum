@@ -43315,7 +43315,10 @@ type Backend interface {
 	// and fails with ErrNotReady; a backend checks that in the same step as
 	// it types too (herdr-core: its status of a program clears once the
 	// shell is back in the foreground, which it samples every half second,
-	// and a Send there then refuses). An error of ErrUncertain says the
+	// and a Send there then refuses; within that half second it does not
+	// see the shell). Each check holds where the backend sees what it checks:
+	// a dialog the program does not report, or a shell the backend has not
+	// sampled yet, gets the text. An error of ErrUncertain says the
 	// paste may have arrived and the Enter may or may not have; any other
 	// error proves that nothing was typed. A backend without it (herdr,
 	// which keeps its own agent.prompt) fails with ErrUnsupported, after the
@@ -43350,15 +43353,18 @@ type Foreground struct {
 	Known bool
 	Shell bool
 	Name  string
+	Argv0 string
 }
     Foreground is what List and Get say of a pane's foreground, so a listing of
     every pane and what runs in it is one call. Known says the backend reads it
     with them (Rex, herdr-core); then Shell is IdleShell of the pane's Process
     at that moment (nothing but its shell runs: a foreground the backend does
-    not know yet is no shell), and Name is the name of the foreground's leader
-    as the system has it ("claude", "node", "zsh"; "" when none is known).
-    A backend that does not read it (herdr) leaves it zero, and a caller asks
-    Process.
+    not know yet is no shell), Name is the name of the foreground's leader as
+    the system has it ("codex", "node", "zsh"; a native Claude Code's is its
+    version, "2.1.336"; "" when none is known), and Argv0 the first argument the
+    leader was started with, as its Process gives it ("claude", or a path to it;
+    "" when none is known). A backend that does not read it (herdr) leaves it
+    zero, and a caller asks Process.
 
 type Group struct {
 	ID    string
@@ -43545,7 +43551,8 @@ type Traits struct {
 	Turns bool
 	// SendsOnlyAtRest: Send types only into a program that reports itself
 	// at rest, idle or done (a turn it ended), and refuses any other status,
-	// or none, with nothing typed (ErrNotReady). herdr-core's: its
+	// or none, with nothing typed: blocked with ErrBlocked, as on every
+	// backend, and any other with ErrNotReady. herdr-core's: its
 	// terminal.send presses Enter about 200 ms after the paste without a
 	// second look at the status, so its adapter asks it to type only into a
 	// program whose status is still the idle or done it just read (if),
@@ -43750,20 +43757,22 @@ polls of Process and Read; every error comes back in the shape herdr's client
 gives an error of that meaning (errors.go), so herdr.IsCode, herdr.NoServer and
 herdr.IsTimeout answer as on herdr.
 
-A pane runs an agent while its foreground is not its shell and either its
-Names source names it (the registry's rows: the name and kind magnum started
-it under; a row still starting only where its kind runs in a foreground the
-backend showed) or its program, or a process in its foreground, is one of
-Options.Programs (an agent magnum did not start). The agent's status is the
-pane's, its program's own report.
+A pane runs an agent while its foreground is not its shell and either its Names
+source names it (the registry's rows: the name and kind magnum started it under;
+a row still starting only where its kind runs in a foreground the backend
+showed) or its program, or a process in its foreground by its name or its
+argv0's base name, is one of Options.Programs (an agent magnum did not start).
+The agent's status is the pane's, its program's own report.
 
 The agent calls are the driver (driver.go): AgentStart types the kind and
 its quoted args into a proven idle shell and waits for the agent to be ready;
-AgentPrompt sends a prompt only to an agent at rest (idle or done) that reports
-no dialog, never into a bare shell, and acks it by a status newer than the send;
-AgentRead and AgentSendKeys find the agent's pane by its name; AgentRename does
-nothing (the registry holds the name). It imports the contract and herdr's types
-alone, reads no registry, hook or transcript, and logs nothing of its own.
+AgentPrompt sends a prompt only to an agent that reports no dialog and is at
+rest (idle or done), or at work where the backend's Send looks at the status
+again before its Enter (Rex), never into a bare shell, and acks it by a status
+newer than the send; AgentRead and AgentSendKeys find the agent's pane by
+its name; AgentRename does nothing (the registry holds the name). It imports
+the contract and herdr's types alone, reads no registry, hook or transcript,
+and logs nothing of its own.
 
 CONSTANTS
 
@@ -43825,9 +43834,11 @@ func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr
         foreground is not known yet is agent_not_ready, and one that runs no
         agent (agentIn) agent_not_found.
       - The agent's own status decides: blocked (a dialog) is agent_blocked;
-        any status but idle or done, or none, is agent_not_ready (a dialog it
-        opens between the paste and the Enter would get the Enter). Nothing is
-        typed for any of them.
+        one it may not take (takes: neither at rest, idle or done, nor at work
+        where the backend's Send looks at the status again before its Enter),
+        or none, is agent_not_ready, since a dialog it opens between the paste
+        and an Enter with no second look would get the Enter. Nothing is typed
+        for any of them.
       - Then one Send: an error that proves nothing was typed keeps its
         class (ErrNotReady, the shell found in the same step as the paste,
         is agent_not_ready; ErrBlocked agent_blocked; ErrGone agent_not_found);
@@ -43871,14 +43882,18 @@ func (s *Shim) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr
         probe line and drew its prompt after it (probe); one that shows no probe
         output within probeWait is agent_start_input_failed, the launch line not
         typed, which the caller retries as herdr's own.
-      - The line goes in once, through Run. Then, every Options.Poll until
-        o.Timeout (startWait when none), the start reads the pane: a status
-        newer than the launch that is blocked is agent_not_ready (blocked in its
-        startup: the caller's trust fallback reads the screen); the kind in the
-        foreground (runs) with a newer status at rest, or with a screen that did
+      - The line goes in once, through Run. Then, every Options.Poll
+        until o.Timeout (startWait when none), the start reads the pane:
+        a status newer than the launch that is blocked is agent_not_ready
+        (blocked in its startup: the caller's trust fallback reads the screen);
+        the kind running with a newer status at rest, or with a screen that did
         not move for stillFor and no newer working, is ready; the kind seen and
         then the shell alone again is agent_not_found (it ended in its start);
-        the bound is herdr's timeout code.
+        the bound is herdr's timeout code. The kind runs where a process in the
+        foreground has it as its name or its argv0's base name (runs), or where
+        a status newer than the launch names it as its program: a native Claude
+        Code's process is named by its version (2.1.336), started as claude,
+        and reports app claude.
 
     The agent comes back under o.Name and o.Kind, its status the newer one it
     reported (unknown when none), and Argv is the kind and its args.

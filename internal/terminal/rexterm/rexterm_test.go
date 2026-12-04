@@ -820,7 +820,7 @@ func TestListAndGetReadTheForegroundProcessDoes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, fg := range []*terminal.Proc{nil, {PID: 4242, Name: "claude", Argv: []string{"claude"}}} {
+		for _, fg := range []*terminal.Proc{nil, {PID: 4242, Name: "claude", Argv: []string{"claude"}}, {PID: 4243, Name: "2.1.336", Argv: []string{"claude"}}} {
 			f.mu.Lock()
 			f.pane(root.ID).fg = fg
 			f.mu.Unlock()
@@ -828,7 +828,8 @@ func TestListAndGetReadTheForegroundProcessDoes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi), Name: pi.Foreground[0].Name}
+			lead := pi.Foreground[0]
+			want := terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi), Name: lead.Name, Argv0: lead.Argv[0]}
 			p, err := b.Get(t.Context(), root.ID)
 			if err != nil {
 				t.Fatal(err)

@@ -228,7 +228,7 @@ func TestTheShellIsTheBlocksChildOrTheProcessUnderLogin(t *testing.T) {
 		}
 		want := terminal.Foreground{Known: true, Shell: row.idle}
 		if len(row.want.Foreground) > 0 {
-			want.Name = row.want.Foreground[0].Name
+			want.Name, want.Argv0 = row.want.Foreground[0].Name, row.want.Foreground[0].Argv[0]
 		}
 		if pane.Foreground != want {
 			t.Errorf("%s: Get's foreground = %+v, want %+v", row.name, pane.Foreground, want)

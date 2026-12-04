@@ -14,17 +14,19 @@
 // Names source names it (the registry's rows: the name and kind magnum
 // started it under; a row still starting only where its kind runs in a
 // foreground the backend showed) or its program, or a process in its
-// foreground, is one of Options.Programs (an agent magnum did not start).
-// The agent's status is the pane's, its program's own report.
+// foreground by its name or its argv0's base name, is one of
+// Options.Programs (an agent magnum did not start). The agent's status is
+// the pane's, its program's own report.
 //
 // The agent calls are the driver (driver.go): AgentStart types the kind and
 // its quoted args into a proven idle shell and waits for the agent to be
-// ready; AgentPrompt sends a prompt only to an agent at rest (idle or done)
-// that reports no dialog, never into a bare shell, and acks it by a status
-// newer than the send; AgentRead and AgentSendKeys find the agent's pane by
-// its name; AgentRename does nothing (the registry holds the name). It
-// imports the contract and herdr's types alone, reads no registry, hook or
-// transcript, and logs nothing of its own.
+// ready; AgentPrompt sends a prompt only to an agent that reports no dialog
+// and is at rest (idle or done), or at work where the backend's Send looks
+// at the status again before its Enter (Rex), never into a bare shell, and
+// acks it by a status newer than the send; AgentRead and AgentSendKeys find
+// the agent's pane by its name; AgentRename does nothing (the registry holds
+// the name). It imports the contract and herdr's types alone, reads no
+// registry, hook or transcript, and logs nothing of its own.
 package herdrshim
 
 import (

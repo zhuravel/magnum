@@ -124,9 +124,14 @@ func (s shimClock) Sleep(ctx context.Context, d time.Duration) error {
 // names come from its starting and live rows.
 func newShimEnv(t *testing.T) (*env, *shellBackend) {
 	t.Helper()
+	return newShimEnvWith(t, terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true})
+}
+
+// newShimEnvWith is newShimEnv over a fake of traits tr.
+func newShimEnvWith(t *testing.T, tr terminal.Traits) (*env, *shellBackend) {
+	t.Helper()
 	e := newEnv(t)
-	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"},
-		terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true})}
+	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"}, tr)}
 	d := e.m.d
 	d.Herdr = herdrshim.New(b, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},
 		Clock: shimClock{e.clock}})

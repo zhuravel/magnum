@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"sync"
 
@@ -90,34 +91,56 @@ func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error) {
 // foreground is what the shim knows of a pane's foreground: whether the
 // backend showed one at all (herdr-core shows none for a moment after a
 // terminal starts), whether its shell alone runs there
-// (terminal.IdleShell), and the names of what runs.
+// (terminal.IdleShell), and the names of what runs: each process's name as
+// the system has it, and the base name of the first argument each was
+// started with (a native Claude Code's process is named by its version,
+// 2.1.336, and started as claude).
 type foreground struct {
 	known bool
 	shell bool
 	names []string
 }
 
-// listed is the foreground a List or a Get shows: its leader's name alone.
+// listed is the foreground a List or a Get shows: its leader's name and its
+// argv0's base name.
 func listed(f terminal.Foreground) foreground {
-	return foreground{known: f.Known, shell: f.Shell, names: []string{f.Name}}
+	return foreground{known: f.Known, shell: f.Shell, names: []string{f.Name, argv0Name(f.Argv0)}}
 }
 
-// processed is the foreground a Process shows: every process's name.
+// processed is the foreground a Process shows: every process's name and its
+// argv0's base name.
 func processed(pi terminal.Process) foreground {
 	f := foreground{shell: terminal.IdleShell(pi), known: len(pi.Foreground) > 0}
 	for _, q := range pi.Foreground {
 		f.names = append(f.names, q.Name)
+		if len(q.Argv) > 0 {
+			f.names = append(f.names, argv0Name(q.Argv[0]))
+		}
 	}
 	return f
 }
 
-// runs reports whether a program of kind runs in foreground fg: one of its
-// processes is named kind, or a name Options.Programs maps to kind.
+// argv0Name is the base name of a process's first argument ("" for none).
+func argv0Name(argv0 string) string {
+	if argv0 == "" {
+		return ""
+	}
+	return path.Base(argv0)
+}
+
+// runs reports whether a program of kind runs in foreground fg: a process
+// there has kind as its name or its argv0's base name (isKind).
 func (s *Shim) runs(fg foreground, kind string) bool {
-	if !fg.known || fg.shell || kind == "" {
+	if !fg.known || fg.shell {
 		return false
 	}
-	return slices.ContainsFunc(fg.names, func(n string) bool { return n != "" && (n == kind || s.o.Programs[n] == kind) })
+	return slices.ContainsFunc(fg.names, func(n string) bool { return s.isKind(n, kind) })
+}
+
+// isKind reports whether name, a process's or a program's, is of kind: the
+// kind itself, or a name Options.Programs maps to it.
+func (s *Shim) isKind(name, kind string) bool {
+	return name != "" && kind != "" && (name == kind || s.o.Programs[name] == kind)
 }
 
 // foregrounds is each pane's foreground by pane id: the List's where it

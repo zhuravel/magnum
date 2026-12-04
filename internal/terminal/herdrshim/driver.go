@@ -171,10 +171,14 @@ func atRest(st terminal.Status) bool { return st == terminal.StatusIdle || st ==
 //     o.Timeout (startWait when none), the start reads the pane: a status
 //     newer than the launch that is blocked is agent_not_ready (blocked in
 //     its startup: the caller's trust fallback reads the screen); the kind
-//     in the foreground (runs) with a newer status at rest, or with a screen
-//     that did not move for stillFor and no newer working, is ready; the
-//     kind seen and then the shell alone again is agent_not_found (it ended
-//     in its start); the bound is herdr's timeout code.
+//     running with a newer status at rest, or with a screen that did not
+//     move for stillFor and no newer working, is ready; the kind seen and
+//     then the shell alone again is agent_not_found (it ended in its start);
+//     the bound is herdr's timeout code. The kind runs where a process in
+//     the foreground has it as its name or its argv0's base name (runs), or
+//     where a status newer than the launch names it as its program: a native
+//     Claude Code's process is named by its version (2.1.336), started as
+//     claude, and reports app claude.
 //
 // The agent comes back under o.Name and o.Kind, its status the newer one it
 // reported (unknown when none), and Argv is the kind and its args.
@@ -255,7 +259,7 @@ func (s *Shim) ready(w span, o herdr.AgentStartOptions, base terminal.Pane, time
 			return terminal.Pane{}, w.fail(mAgentStart, onPane(mAgentStart), out, err)
 		}
 		fresh := s.newer(base, p)
-		runs := s.runs(fg, o.Kind)
+		runs := s.runs(fg, o.Kind) || fresh && fg.known && !fg.shell && s.isKind(p.Program, o.Kind)
 		switch {
 		case fresh && p.Status == terminal.StatusBlocked:
 			return terminal.Pane{}, agentErr(mAgentStart, herdr.CodeAgentNotReady,
@@ -294,7 +298,9 @@ func (s *Shim) ready(w span, o herdr.AgentStartOptions, base terminal.Pane, time
 // prompt drawn after it: the shell's line editor then reads what is typed,
 // and a launch line of n bytes reaches it whole. The line starts with a
 // space, so a shell that keeps no line so marked keeps no probe in its
-// history. No output in time is herdr's agent_start_input_failed.
+// history. No output in time is herdr's agent_start_input_failed. It needs a
+// POSIX shell (fish has no $(( ))) whose prompt line is not empty: in any
+// other shell every long launch line fails so.
 func (s *Shim) probe(w span, paneID string, n int) error {
 	k := probes.Add(1) + uint64(s.o.Clock.Now().UnixMilli()%1_000_000)*1000
 	want := probeMark + strconv.FormatUint(k+1, 10)
@@ -370,9 +376,11 @@ func (s *Shim) resolve(ctx context.Context, target string) (string, error) {
 //     whose foreground is not known yet is agent_not_ready, and one that
 //     runs no agent (agentIn) agent_not_found.
 //   - The agent's own status decides: blocked (a dialog) is agent_blocked;
-//     any status but idle or done, or none, is agent_not_ready (a dialog it
-//     opens between the paste and the Enter would get the Enter). Nothing is
-//     typed for any of them.
+//     one it may not take (takes: neither at rest, idle or done, nor at
+//     work where the backend's Send looks at the status again before its
+//     Enter), or none, is agent_not_ready, since a dialog it opens between
+//     the paste and an Enter with no second look would get the Enter.
+//     Nothing is typed for any of them.
 //   - Then one Send: an error that proves nothing was typed keeps its class
 //     (ErrNotReady, the shell found in the same step as the paste, is
 //     agent_not_ready; ErrBlocked agent_blocked; ErrGone agent_not_found);
@@ -412,8 +420,8 @@ func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr
 }
 
 // promptable reads pane, of the agent target names, and refuses a prompt to
-// it unless an agent at rest runs there (AgentPrompt); it returns the pane
-// as read, the base of the ack, and its agent.
+// it unless an agent that may take one runs there (AgentPrompt, takes); it
+// returns the pane as read, the base of the ack, and its agent.
 func (s *Shim) promptable(ctx context.Context, target, pane string) (terminal.Pane, herdr.AgentInfo, error) {
 	p, fg, err := s.look(ctx, pane)
 	if err != nil {
@@ -434,11 +442,21 @@ func (s *Shim) promptable(ctx context.Context, target, pane string) (terminal.Pa
 		return p, a, agentErr(mAgentPrompt, herdr.CodeAgentNotFound, "agent %s: no agent runs in pane %s", target, pane)
 	case p.Status == terminal.StatusBlocked:
 		return p, a, agentErr(mAgentPrompt, herdr.CodeAgentBlocked, "agent %s in pane %s is blocked (%s)", target, pane, p.Kind)
-	case !atRest(p.Status):
+	case !s.takes(p.Status):
 		return p, a, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
-			"agent %s in pane %s reports %q, not idle or done: a prompt goes only to an agent at rest", target, pane, p.Status)
+			"agent %s in pane %s reports %q: a prompt goes only to an agent at rest, idle or done, or at work where the backend "+
+				"looks at its status again before the Enter", target, pane, p.Status)
 	}
 	return p, a, nil
+}
+
+// takes reports whether an agent that reports st may get a prompt: at rest
+// (idle or done), or at work where the backend's Send looks at the status
+// again right before its Enter, so a dialog the agent opens meanwhile keeps
+// the Enter (Rex; not herdr-core, Traits.SendsOnlyAtRest, whose Enter
+// follows the paste with no second look). An error, or no status, never.
+func (s *Shim) takes(st terminal.Status) bool {
+	return atRest(st) || st == terminal.StatusWorking && !s.b.Traits().SendsOnlyAtRest
 }
 
 // ack waits for the agent a in pane base.ID to take a prompt just sent

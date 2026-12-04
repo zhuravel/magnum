@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,10 +16,12 @@ import (
 )
 
 // shimStart is what a scripted agent does when its launch line runs: the
-// status it reports ("" none) and the screen it shows.
+// status it reports ("" none), the screen it shows and the name of its
+// process (the kind when ""; it is started as the kind).
 type shimStart struct {
 	status terminal.Status
 	screen string
+	proc   string
 }
 
 // script makes the shim env's panes run the agents a test launches: a
@@ -37,7 +40,7 @@ func script(b *shellBackend, starts map[string]shimStart, onPaste []terminal.Sta
 		mu.Lock()
 		kinds[pane] = kind
 		mu.Unlock()
-		b.SetForeground(pane, terminal.Proc{PID: 7000, Name: kind, Argv: []string{kind}})
+		b.SetForeground(pane, terminal.Proc{PID: 7000, Name: cmp.Or(st.proc, kind), Argv: []string{kind}})
 		if st.screen != "" {
 			show(b, pane, st.screen)
 		}
@@ -184,6 +187,95 @@ func TestStartAgentOverTheShimAnswersTheTrustDialog(t *testing.T) {
 	}
 	if n := len(e.trustEvents()); n != 1 {
 		t.Fatalf("trust events = %d, want 1", n)
+	}
+}
+
+// A native Claude Code runs as a process named by its version (2.1.336),
+// started as claude, and reports app claude: over the shim it starts and
+// goes live as a process named claude does, and the snapshot names it.
+func TestStartAgentOverTheShimFindsAClaudeNamedByItsVersion(t *testing.T) {
+	e, b := newShimEnv(t)
+	script(b, map[string]shimStart{KindClaude: {status: terminal.StatusIdle, screen: claudeIdleScreen, proc: "2.1.336"}}, nil, nil)
+	pane := e.workspace().Panes[RoleClaude]
+	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleClaude), pane, ""); err != nil {
+		t.Fatal(err)
+	}
+	s := e.session(RoleClaude)
+	snap, err := e.m.d.Herdr.Snapshot(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := snap.AgentByName(store.Deref(s.AgentName)); s.State != store.SessionLive || !ok || a.PaneID != pane || a.Agent != KindClaude {
+		t.Fatalf("session %+v, its agent %+v (%v); want live, a claude named in the snapshot in %s", s, a, ok, pane)
+	}
+}
+
+// While a session starts, its row names its pane only once its kind runs
+// there: a snapshot taken while the pane runs another program (the shell's
+// rc files running mise) has no agent of that name, so a start never adopts
+// what it did not launch. Once the agent runs, it is named.
+func TestAStartingSessionNamesItsPaneOnlyOnceItsKindRuns(t *testing.T) {
+	e, b := newShimEnv(t)
+	script(b, atRest, nil, nil)
+	pane := e.workspace().Panes[RoleClaude]
+	launch := b.onRun
+	var during []string
+	b.onRun = func(p, line string) {
+		if p == pane && strings.HasPrefix(line, "claude ") {
+			b.SetForeground(p, terminal.Proc{PID: 6000, Name: "mise", Argv: []string{"mise", "hook-env"}})
+			snap, err := e.m.d.Herdr.Snapshot(e.ctx)
+			if err != nil {
+				t.Errorf("snapshot during the launch: %v", err)
+			}
+			for _, a := range snap.Agents {
+				during = append(during, a.Name+"@"+a.PaneID)
+			}
+		}
+		launch(p, line)
+	}
+	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleClaude), pane, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 0 {
+		t.Fatalf("the snapshot while mise ran named the agents %q, want none", during)
+	}
+	snap, err := e.m.d.Herdr.Snapshot(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := snap.AgentByName(store.Deref(e.session(RoleClaude).AgentName)); !ok || a.PaneID != pane {
+		t.Fatalf("the agent once claude runs: %+v (%v), want it named in %s", a, ok, pane)
+	}
+}
+
+// Tell's text (a reviewer's time-up call, the factory's nudge of a hung
+// turn) reaches an agent at work over the shim where the backend's Send
+// looks at the status again right before its Enter (Rex), as it does over
+// herdr. Where Send does not (Traits.SendsOnlyAtRest, herdr-core), nothing
+// is typed and Tell fails.
+func TestTellOverTheShimReachesAnAgentAtWorkOnlyWhereSendLooksAgain(t *testing.T) {
+	for _, onlyAtRest := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sends only at rest %v", onlyAtRest), func(t *testing.T) {
+			e, b := newShimEnvWith(t, terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true, SendsOnlyAtRest: onlyAtRest})
+			script(b, atRest, []terminal.Status{terminal.StatusWorking}, nil)
+			e.started()
+			id, err := e.m.Prompt(e.ctx, e.pr, RoleClaude, store.RunInitial, "/code-review https://x high")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := e.run1(id)
+			if run.State != store.RunWorking {
+				t.Fatalf("run %+v, want working", run)
+			}
+			n := sends(b)
+			err = e.m.Tell(e.ctx, run, "Your time is up: write your report now.")
+			switch {
+			case !onlyAtRest && (err != nil || sends(b) != n+1):
+				t.Fatalf("Tell to an agent at work = %v after %d more sends, want it sent once", err, sends(b)-n)
+			case onlyAtRest && (err == nil || sends(b) != n):
+				t.Fatalf("Tell to an agent at work where Send types only at rest = %v after %d more sends, want an error and no Send", err, sends(b)-n)
+			}
+		})
 	}
 }
 

@@ -154,6 +154,9 @@ func (p *fakePane) view() terminal.Pane {
 	fg := terminal.Foreground{Known: true, Shell: len(p.fg) == 0, Name: "zsh"}
 	if !fg.Shell {
 		fg.Name = p.fg[0].Name
+		if len(p.fg[0].Argv) > 0 {
+			fg.Argv0 = p.fg[0].Argv[0]
+		}
 	}
 	return terminal.Pane{ID: p.id, Group: p.group, Label: p.label, Cwd: p.cwd, ForegroundCwd: p.cwd, Program: p.program,
 		Status: p.status, StatusAt: p.statusAt, Turn: p.turn, Kind: p.kind, Foreground: fg}

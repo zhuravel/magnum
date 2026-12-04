@@ -531,7 +531,8 @@ func pane(r record) terminal.Pane {
 
 // foreground is what List and Get say of the record's foreground: always
 // known, since the core reads it with them. Shell is IdleShell of Process of
-// the same record, so the two never disagree; Name is the leader's name. A
+// the same record, so the two never disagree; Name is the leader's name and
+// Argv0 the first of its argv (the record's foreground carries both). A
 // foreground the core has not sampled yet (none for about a quarter of a
 // second after a start) is no shell and has no name: the answer Process
 // would give, which knows no more than the record, so a caller gains nothing
@@ -542,6 +543,9 @@ func foreground(r record) terminal.Foreground {
 	fg := terminal.Foreground{Known: true, Shell: terminal.IdleShell(process(r))}
 	if r.Foreground != nil {
 		fg.Name = r.Foreground.Name
+		if len(r.Foreground.Argv) > 0 {
+			fg.Argv0 = r.Foreground.Argv[0]
+		}
 	}
 	return fg
 }

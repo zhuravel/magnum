@@ -90,7 +90,8 @@ type Traits struct {
 	Turns bool
 	// SendsOnlyAtRest: Send types only into a program that reports itself
 	// at rest, idle or done (a turn it ended), and refuses any other status,
-	// or none, with nothing typed (ErrNotReady). herdr-core's: its
+	// or none, with nothing typed: blocked with ErrBlocked, as on every
+	// backend, and any other with ErrNotReady. herdr-core's: its
 	// terminal.send presses Enter about 200 ms after the paste without a
 	// second look at the status, so its adapter asks it to type only into a
 	// program whose status is still the idle or done it just read (if),
@@ -164,7 +165,10 @@ type Backend interface {
 	// and fails with ErrNotReady; a backend checks that in the same step as
 	// it types too (herdr-core: its status of a program clears once the
 	// shell is back in the foreground, which it samples every half second,
-	// and a Send there then refuses). An error of ErrUncertain says the
+	// and a Send there then refuses; within that half second it does not
+	// see the shell). Each check holds where the backend sees what it checks:
+	// a dialog the program does not report, or a shell the backend has not
+	// sampled yet, gets the text. An error of ErrUncertain says the
 	// paste may have arrived and the Enter may or may not have; any other
 	// error proves that nothing was typed. A backend without it (herdr,
 	// which keeps its own agent.prompt) fails with ErrUnsupported, after the
@@ -257,14 +261,17 @@ type Pane struct {
 // of every pane and what runs in it is one call. Known says the backend
 // reads it with them (Rex, herdr-core); then Shell is IdleShell of the
 // pane's Process at that moment (nothing but its shell runs: a foreground
-// the backend does not know yet is no shell), and Name is the name of the
-// foreground's leader as the system has it ("claude", "node", "zsh"; "" when
-// none is known). A backend that does not read it (herdr) leaves it zero,
-// and a caller asks Process.
+// the backend does not know yet is no shell), Name is the name of the
+// foreground's leader as the system has it ("codex", "node", "zsh"; a native
+// Claude Code's is its version, "2.1.336"; "" when none is known), and Argv0
+// the first argument the leader was started with, as its Process gives it
+// ("claude", or a path to it; "" when none is known). A backend that does
+// not read it (herdr) leaves it zero, and a caller asks Process.
 type Foreground struct {
 	Known bool
 	Shell bool
 	Name  string
+	Argv0 string
 }
 
 // Status is the state a pane's program reports of itself: "" when it

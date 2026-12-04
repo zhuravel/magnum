@@ -99,7 +99,7 @@ func (s suite) openGroupCase(t *testing.T) {
 	if p := process(t, h, root.ID); !terminal.IdleShell(p) {
 		t.Fatalf("the root of a new group is no idle shell: %+v", p)
 	}
-	listedForeground(t, h, root.ID, true, "")
+	listedForeground(t, h, root.ID, true, "", "")
 }
 
 func (s suite) splitCase(t *testing.T) {
@@ -328,18 +328,22 @@ func (s suite) busyCase(t *testing.T) {
 	if !slices.ContainsFunc(p.Foreground, func(q terminal.Proc) bool { return q.PID == 4242 && q.Name == "claude" }) {
 		t.Fatalf("the foreground %+v does not show claude (4242)", p.Foreground)
 	}
-	listedForeground(t, h, root.ID, false, "claude")
+	listedForeground(t, h, root.ID, false, "claude", "claude")
+	// A native Claude Code runs as a binary named by its version, started
+	// as claude: the name is the system's, argv0 the one it was started as.
+	h.SetForeground(root.ID, terminal.Proc{PID: 4243, Name: "2.1.336", Argv: []string{"claude", "--name", "PR #5"}})
+	listedForeground(t, h, root.ID, false, "2.1.336", "claude")
 	h.SetForeground(root.ID)
 	if p := process(t, h, root.ID); !terminal.IdleShell(p) {
 		t.Fatalf("a pane whose program ended = %+v, want an idle shell", p)
 	}
-	listedForeground(t, h, root.ID, true, "")
+	listedForeground(t, h, root.ID, true, "", "")
 }
 
 // listedForeground holds List's and Get's Foreground of pane to what its
 // Process says: known by both or by neither, and when known the shell alone
-// (shell) or a leader of that name.
-func listedForeground(t *testing.T, h Harness, pane string, shell bool, name string) {
+// (shell) or a leader of that name, started as argv0.
+func listedForeground(t *testing.T, h Harness, pane string, shell bool, name, argv0 string) {
 	t.Helper()
 	got := get(t, h, pane).Foreground
 	lp, ok := findPane(list(t, h), pane)
@@ -352,8 +356,8 @@ func listedForeground(t *testing.T, h Harness, pane string, shell bool, name str
 	if !got.Known {
 		return // the backend reads it with Process alone
 	}
-	if got.Shell != shell || !shell && got.Name != name {
-		t.Fatalf("List and Get say the foreground of %s is %+v; its Process says shell %v, leader %q", pane, got, shell, name)
+	if got.Shell != shell || !shell && (got.Name != name || got.Argv0 != argv0) {
+		t.Fatalf("List and Get say the foreground of %s is %+v; its Process says shell %v, leader %q started as %q", pane, got, shell, name, argv0)
 	}
 }
 

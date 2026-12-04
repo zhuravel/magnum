@@ -1273,13 +1273,17 @@ func TestListAndGetReadTheForeground(t *testing.T) {
 		want         terminal.Foreground
 	}{
 		{"its shell", `"pid":4101,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Shell: true, Name: "zsh"}},
+			terminal.Foreground{Known: true, Shell: true, Name: "zsh", Argv0: "-zsh"}},
 		{"a program", `"pid":4101,"foreground":{"pid":4242,"name":"claude","argv":["claude"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Name: "claude"}},
+			terminal.Foreground{Known: true, Name: "claude", Argv0: "claude"}},
+		{"a program named by its version", `"pid":4101,"foreground":{"pid":4243,"name":"2.1.336","argv":["claude","--name","PR #5"],"cwd":"/tmp"}`,
+			terminal.Foreground{Known: true, Name: "2.1.336", Argv0: "claude"}},
+		{"a program with no argv", `"pid":4101,"foreground":{"pid":4244,"name":"codex","argv":[],"cwd":"/tmp"}`,
+			terminal.Foreground{Known: true, Name: "codex"}},
 		{"not sampled yet", `"pid":4101`, terminal.Foreground{Known: true}},
 		{"not sampled yet, null", `"pid":4101,"foreground":null`, terminal.Foreground{Known: true}},
 		{"no pid known", `"pid":null,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Name: "zsh"}},
+			terminal.Foreground{Known: true, Name: "zsh", Argv0: "-zsh"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for _, p := range getAndList(t, f, b, c.fields) {

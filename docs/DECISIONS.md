@@ -6017,35 +6017,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     start.go retries. The launch line is typed once, through Run. Then the driver reads the pane every poll:
     - A status newer than the launch that is blocked is agent_not_ready. start.go's trust fallback then reads the
       screen and answers a folder-trust dialog, as on herdr.
-    - The kind in the foreground with a newer status at rest (idle or done) is ready.
-    - The kind in the foreground with a screen that did not move for 2 s, and no newer working, is ready, its
-      status unknown.
+    - The kind running with a newer status at rest (idle or done) is ready.
+    - The kind running with a screen that did not move for 2 s, and no newer working, is ready, its status
+      unknown.
     - The kind seen and then the shell alone again is agent_not_found. The bound is herdr's timeout code.
+
+    The kind runs where a process in the foreground has it as its name or as its argv0's base name, or a name
+    `Options.Programs` maps to it, or where a status newer than the launch names it as its program. A native
+    Claude Code's process is named by its version (2.1.336), it is started as claude, and it reports app claude.
   - AgentPrompt, in this order, with nothing typed for any refusal:
     - `CheckText` refuses the text: invalid_request.
     - The pane is read (Get, and its Process where the Get shows no foreground). The shell alone is
       agent_not_found, as herdr answers. A foreground not shown yet is agent_not_ready, and no agent is
       agent_not_found.
-    - A blocked status is agent_blocked. Any status but idle or done, or none, is agent_not_ready.
-    - One Send. ErrNotReady (the backend found the shell, or a status not at rest, in the step that types) is
-      agent_not_ready, ErrBlocked agent_blocked and ErrGone agent_not_found. ErrUncertain is herdr's timeout code
-      without the backend's chain, so prompt.go keeps the run submitted and never sends it again. The driver
-      never sends twice.
+    - A blocked status is agent_blocked. A status the agent may not take now (below), or none, is
+      agent_not_ready.
+    - One Send. ErrNotReady (the backend found the shell in the step that types, or herdr-core a status other
+      than the one read) is agent_not_ready, ErrBlocked agent_blocked and ErrGone agent_not_found. ErrUncertain is
+      herdr's timeout code without the backend's chain, so prompt.go keeps the run submitted and never sends it
+      again. The driver never sends twice.
     - With a wait, a status newer than the send that is working or blocked acks it within herdr's 5 s window, and
       so does a turn that moved (herdr-core: the agent worked and ended a turn between two reads). Without one,
       the answer is agent_prompt_stalled. Then the wait's statuses answer within its timeout.
   - Newer. A status is newer than a read before the launch or the send when its turn moved (`Traits.Turns`) or
     its status time did (`Traits.StatusTimes`). On a backend with neither (herdr), only a status that differs
     counts. A caller compares these values only with another read of the same pane, never with magnum's clock.
-  - Only an agent at rest. Rex reads the status again right before its Enter. herdr-core presses Enter about
-    200 ms after the paste and does not look again. An agent at work can open a dialog in that time, and the
-    Enter would answer it. So the driver prompts only an agent that reports idle or done, on every backend. On
-    herdr-core, Send also passes the word it read (`if: "idle"` or `if: "done"`), so the core types nothing when
-    the status moved after the read (`status_mismatch`, now ErrNotReady). The `if idle` alone that the S2 entry
-    proposed would refuse every agent that ended a turn, because programs report done then. The cost: a prompt to
-    a working agent waits in prompt.go's wait for a registered agent (up to 60 s for idle or done, then one
-    resend), and fails when the turn lasts longer. A program that reports no status (Claude Code before 2.1.295)
-    is never prompted over the shim.
+  - At rest, or at work where Send looks again. Rex reads the status again right before its Enter, in the same script
+    as the paste. herdr-core presses Enter about 200 ms after the paste and does not look again, so a dialog that an
+    agent at work opens in that time would get the Enter. So the driver prompts an agent that reports idle or done on
+    every backend, and one that reports working only where the backend's Send looks again (`takes`: Rex, and not
+    herdr-core, whose `Traits.SendsOnlyAtRest` is set). Over herdr, Tell's time-up calls and the factory's nudge
+    reach an agent at work, and over Rex they still do. An error status, or none, is refused on every backend, so a
+    program that reports no status (Claude Code before 2.1.295) is never prompted over the shim. On herdr-core, Send
+    also passes the word it read (`if: "idle"` or `if: "done"`), so the core types nothing when the status moved
+    after the read (`status_mismatch`, now ErrNotReady). The `if idle` alone that the S2 entry proposed would refuse
+    every agent that ended a turn, because programs report done then.
+  - What fails on herdr-core, and must be solved before herdr-core goes live: a prompt to an agent at work, with
+    nothing typed. Submit waits in prompt.go's wait for a registered agent (up to 60 s for idle or done, then one
+    resend) and fails when the turn lasts longer. Tell sends with no wait, so these fail at once with
+    agent_not_ready: a reviewer's time-up call (pipeline/reviewers.go:127), a fixer's (engine/fix.go:1774) and
+    the factory's nudge of a hung turn (factory/runtime/watchdog.go:404, which settles it as never sent). Each
+    fails closed: the time-up leaves the timeout as it was, and the nudge never reaches the hung agent. A send
+    condition in hc that looks at the status again before its Enter would let herdr-core take them as Rex does.
   - The bare shell. Every backend refuses a Send to a pane whose shell alone runs, with nothing typed, in the step
     that types (`ErrNotReady`):
     - Rex: the send script's process call carries `unless_shell` and ends the script before the paste
@@ -6056,7 +6069,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
 
     The contract suite holds every backend to it (`sendShellCase`, and `sendAtRestCase` for
     `Traits.SendsOnlyAtRest`). The driver checks before its Send too.
-  - New in the contract: `terminal.ErrNotReady` and `Traits.SendsOnlyAtRest` (herdr-core). In herdrshim,
+  - New in the contract: `terminal.ErrNotReady`, `Traits.SendsOnlyAtRest` (herdr-core) and `Foreground.Argv0`
+    (the leader's first argument, which Rex's process answer and herdr-core's record carry, so a snapshot finds a
+    native Claude Code from the List alone). In herdrshim,
     `Named.Starting`: a row still starting names its pane only while its kind runs there, so a fresh pane or one
     that runs another program is not the agent a start launched (S3 review P3-3). In terminaltest,
     `Fake.OnInput`, which lets a test script a program by its input.
@@ -6070,14 +6085,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     agents included (TestTheSeamImportsNoDaemon).
   - Rejected: reading herdr-core's `started` answer to `terminal.send` (the contract's Send returns no result, and
     the ack reads the same change from the status time and the turn); a long line typed in parts (the line
-    editor can redraw between them); a prompt to a working agent on Rex alone (one rule for every backend).
-  - Known limits. The probe adds one line to the pane, its leading space keeps it out of a zsh history that
-    ignores such lines, and it needs a POSIX shell's `$(( ))`. On herdr-core, an agent that dies leaves its status
-    for up to 0.5 s, so a prompt in that time can reach the shell. agents' `/rename` through PaneRun has no status
-    guard, as on herdr. Neither Rex nor herdr-core keeps a person's draft out of the paste: Rex pastes into the
-    composer as it is, and herdr-core holds the paste while a draft is typed (up to 60 s, its `draft_wait`), as
-    herdr's `agent.prompt` does. Left to later slices: the instance's scope of the names and the engine and
-    factory on the Manager's named shim (S5, S3 review P3-4), bounded Lines (P3-5), conversation ids (S9, P3-7).
+    editor can redraw between them); a `Programs` entry for each Claude Code version (the name changes with every
+    update); a Process call on each poll of a start for the argv0 (List and Get carry it on Rex and herdr-core).
+  - Known limits:
+    - The probe adds one line to the pane. Its leading space keeps it out of a zsh history that ignores such lines.
+      It needs a POSIX shell (fish has no `$(( ))`) whose prompt line is not empty. In any other shell, every
+      launch line over 1000 bytes fails with agent_start_input_failed.
+    - On herdr-core, an agent that dies leaves its idle status until the core samples the shell back (up to
+      0.5 s), so a prompt in that time reaches the shell. The driver reads the same sampled foreground and cannot
+      narrow it. A must before herdr-core goes first: a send condition on the foreground in hc, or the
+      operator's acceptance.
+    - Rex has no draft hold: a prompt to an idle agent whose composer holds a person's draft is appended to it,
+      and the Enter sends both. herdr-core holds the paste while a draft is typed (up to 60 s, its
+      `draft_wait`). A must before Rex is selectable for panes a person types in (S11): Submit runs agents'
+      `composerEmpty` before AgentPrompt on a backend with no draft hold (S9).
+    - The absence of a dialog is the agent's own status, not the screen. A dialog the agent does not report as
+      blocked gets the prompt. A must before S11: Submit reads the screen for trust and permission dialogs before
+      AgentPrompt, as Tell does (S9).
+    - Rex's Run types into a program of any status: agents' `/rename` through PaneRun reaches a Codex at work
+      (herdr-core's Run refuses a blocked one). Left to S9: guard PaneRun with the blocked check where a program
+      reports a status. It is not small here, since PaneRun is one backend call on every backend.
+    - Left to later slices: the instance's scope of the names and the engine and factory on the Manager's named
+      shim (S5, S3 review P3-4), bounded Lines (P3-5), conversation ids (S9, P3-7).
   - Tests. These failed first against the stub that answered unknown_method: in herdrshim,
     TestAgentStartTypesTheKindAndItsQuotedArgsIntoAnIdleShell,
     TestAgentStartTypesNothingIntoAPaneThatIsNoIdleShell, TestAgentStartRefusesALaunchTheShellCannotTakeWhole,
@@ -6085,7 +6114,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAgentStartSaysWhenTheAgentEndsOrNeverComes, TestALongLaunchLineWaitsForTheShellToRunAProbe,
     TestAgentPromptAcksAStatusNewerThanItsSend, TestAgentPromptAcksATurnThatEndedBetweenTwoLooks,
     TestAgentPromptStallsWithoutANewerWorkingOrBlocked, TestAgentPromptTypesNothingIntoABareShell,
-    TestAgentPromptTypesNothingIntoABlockedProgram, TestAgentPromptTypesOnlyIntoAnAgentAtRest,
+    TestAgentPromptTypesNothingIntoABlockedProgram, TestAgentPromptTypesOnlyIntoAnAgentAtRest (fix round 1 made it
+    TestAgentPromptTypesIntoAnAgentAtWorkOnlyWhereSendLooksAgain),
     TestAnUncertainSendIsHerdrsTimeoutAndIsNeverSentAgain, TestASendThatFindsTheShellBackTypesNothing,
     TestAgentPromptWithNoWaitReturnsOnceSent, TestTheAgentsPaneIsFoundByItsName and
     TestAStartingRowNamesOnlyItsKindRunning, on the traits of Rex, herdr-core and herdr. In agents, a Manager on
@@ -6106,9 +6136,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Send after an uncertain one, an uncertain Send read as agent_not_ready (prompt.go would send again), AgentStart
     without its idle-shell check, the Fake's Send without its shell, blocked or at-rest refusal, Rex's send
     without `unless_shell` or its Lua ignoring it, herdr-core's Send without its rest word, and a rest word that is
-    always idle. The one that lives,
-    promptable without its own shell case, changes no answer: agentIn already finds no agent where the shell
-    alone runs.
+    always idle. The one that lives, promptable without its own shell case, changes no answer: agentIn already
+    finds no agent where the shell alone runs.
+  - Fix round 1, after the review of 666bbca9 (NOT GO: 1 P2, 8 P3):
+    - P2: AgentStart never found a native Claude Code on Rex, so every Claude start would time out after 120 s.
+      `~/.local/bin/claude` links to `~/.local/share/claude/versions/2.1.336`, and Rex names a process by its
+      executable, not its argv0. The kind now runs by its name, its argv0's base name or a newer report that
+      names it (above). On herdr-core the name the core gives the leader on macOS is unverified (Linux reads the
+      link's name). Its record carries the argv, so argv0 covers both.
+    - P3-4 (the coordinator's call): Rex prompts an agent at work (above). herdr-core keeps
+      `Traits.SendsOnlyAtRest`.
+    - Docs: AGENTS.md's contract row says "where the backend sees it", `Traits.SendsOnlyAtRest` says a blocked
+      program is ErrBlocked, the draft hold is no longer called herdr's, the rexterm row names Send's script, and
+      the probe's shell needs are stated.
+    - Tests, failing first: TestAgentStartFindsItsKindByItsFirstArgumentOrItsReport,
+      TestAnAgentIsKnownByItsFirstArgument and TestAgentPromptTypesIntoAnAgentAtWorkOnlyWhereSendLooksAgain
+      (herdrshim, on the traits of each backend), the contract suite's busy case (List and Get show argv0 beside a
+      version for a name, and it failed on the Fake, Rex and herdr-core),
+      TestStartAgentOverTheShimFindsAClaudeNamedByItsVersion and
+      TestTellOverTheShimReachesAnAgentAtWorkOnlyWhereSendLooksAgain (agents). The review's surviving mutants are now
+      killed by tests that pass on the code and fail on them:
+      TestAgentStartWaitsForAStatusNewerThanTheLaunchOrAStillScreen (a stale blocked record),
+      TestAgentStartWaitsWhileItsAgentReportsWorking, TestAgentStartWaitsForItsOwnKind (another program's newer idle,
+      a stale record of the kind under another program, a kind by Programs),
+      TestALongLaunchLineWaitsForTheShellToRunAProbe (the probe's output with no prompt after it),
+      TestAgentPromptTypesNothingWhileTheForegroundIsUnknown and, in agents,
+      TestAStartingSessionNamesItsPaneOnlyOnceItsKindRuns.
+    - Mutants, all killed: the review's X2, X3, X10, X13, X18, X21 and X25; a newer report naming the kind not
+      counted, an older one counted, no argv0 from List or from Process, the whole path for its base name, a
+      working agent prompted on herdr-core too, refused on Rex, any status but blocked taken, and List and Get
+      without argv0 on the Fake, Rex and herdr-core. Round 1's safety mutants still die.
   - No migration, no new key, no new dependency, no new environment variable, no herdr call changed.
 
 ## Screens and commands

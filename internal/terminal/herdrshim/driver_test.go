@@ -1,6 +1,7 @@
 package herdrshim_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,37 +47,60 @@ func eachTraits(t *testing.T, check func(r *rig)) {
 // program is an agent the fake runs, scripted by the input it gets: a line
 // Run types that starts with its kind puts it in the pane's foreground,
 // printing screen and reporting started ("" reports nothing); a paste has it
-// report each of onPaste in turn. With probes, the pane's shell answers the
-// driver's probe line: it prints the line's sum and then its prompt.
+// report each of onPaste in turn. Its process is named name and started as
+// argv0 (each the kind when ""; an argv0 of "-" gives no argv), and its
+// reports name app (the kind when ""): a native Claude Code runs as a binary
+// named by its version (2.1.336), started as claude, and reports app claude.
+// With probes, the pane's shell answers the driver's probe line: it prints
+// the line's sum and then its prompt (none with noPrompt: the shell is not
+// back at its prompt yet).
 type program struct {
-	kind    string
-	screen  string
-	started terminal.Status
-	onPaste []terminal.Status
-	probes  bool
+	kind     string
+	name     string
+	argv0    string
+	app      string
+	screen   string
+	started  terminal.Status
+	onPaste  []terminal.Status
+	probes   bool
+	noPrompt bool
 }
 
 var probeLine = regexp.MustCompile(`^run: echo (magnum-ready-)\$\(\((\d+)\+1\)\)$`)
 
+// proc is the process p runs as.
+func (p program) proc() terminal.Proc {
+	q := terminal.Proc{PID: 4242, Name: cmp.Or(p.name, p.kind), Argv: []string{cmp.Or(p.argv0, p.kind)}}
+	if p.argv0 == "-" {
+		q.Argv = nil
+	}
+	return q
+}
+
 // script makes p the program of every pane of r's fake.
 func (r *rig) script(p program) {
+	app := cmp.Or(p.app, p.kind)
 	r.fake.OnInput(func(pane string, typed []string) {
 		for _, in := range typed {
 			switch m := probeLine.FindStringSubmatch(in); {
 			case m != nil && p.probes:
 				n, _ := strconv.Atoi(m[2])
-				r.fake.Print(pane, "% "+strings.TrimPrefix(in, "run:")+"\n"+m[1]+strconv.Itoa(n+1)+"\n% ")
+				out := "% " + strings.TrimPrefix(in, "run:") + "\n" + m[1] + strconv.Itoa(n+1)
+				if !p.noPrompt {
+					out += "\n% "
+				}
+				r.fake.Print(pane, out)
 			case in == "run:"+p.kind || strings.HasPrefix(in, "run:"+p.kind+" "):
-				r.fake.SetForeground(pane, terminal.Proc{PID: 4242, Name: p.kind, Argv: []string{p.kind}})
+				r.fake.SetForeground(pane, p.proc())
 				if p.screen != "" {
 					r.fake.Print(pane, p.screen)
 				}
 				if p.started != "" {
-					r.fake.SetStatus(pane, p.kind, p.started)
+					r.fake.SetStatus(pane, app, p.started)
 				}
 			case strings.HasPrefix(in, "paste:"):
 				for _, st := range p.onPaste {
-					r.fake.SetStatus(pane, p.kind, st)
+					r.fake.SetStatus(pane, app, st)
 				}
 			}
 		}
@@ -161,25 +185,109 @@ func TestAgentStartRefusesALaunchTheShellCannotTakeWhole(t *testing.T) {
 }
 
 // A status the pane kept from a program before the launch (Rex keeps the
-// last record) proves nothing: the start waits for a newer one, or for the
-// screen to stand still StillFor (2 s), and an agent that reports nothing
-// comes back with its status unknown.
+// last record) proves nothing, idle or blocked: the start waits for a newer
+// one, or for the screen to stand still StillFor (2 s), and an agent that
+// reports nothing comes back with its status unknown.
 func TestAgentStartWaitsForAStatusNewerThanTheLaunchOrAStillScreen(t *testing.T) {
+	for _, stale := range []terminal.Status{terminal.StatusIdle, terminal.StatusBlocked} {
+		t.Run(string(stale), func(t *testing.T) {
+			r := newRigWith(t, rexTraits)
+			_, ids := r.open("talkable-5", 1)
+			r.fake.SetForeground(ids[0], terminal.Proc{PID: 70, Name: "claude"})
+			r.fake.SetStatus(ids[0], "claude", stale)
+			r.fake.SetForeground(ids[0]) // it ended; the record stays
+			r.script(program{kind: "claude", screen: "Claude Code\n> "})
+			got, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-review", Kind: "claude", PaneID: ids[0], Timeout: time.Minute})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Agent.AgentStatus != herdr.StatusUnknown {
+				t.Fatalf("status %q, want unknown: the %s record is older than the launch", got.Agent.AgentStatus, stale)
+			}
+			if s := r.slept(); s < 2*time.Second || s > 3*time.Second {
+				t.Fatalf("ready after %s, want once the screen stood still 2s", s)
+			}
+		})
+	}
+}
+
+// An agent that reports working since its launch (loading its tools) is not
+// ready however still its screen stands: the start waits for its newer idle
+// and answers with it.
+func TestAgentStartWaitsWhileItsAgentReportsWorking(t *testing.T) {
 	r := newRigWith(t, rexTraits)
 	_, ids := r.open("talkable-5", 1)
-	r.fake.SetForeground(ids[0], terminal.Proc{PID: 70, Name: "claude"})
-	r.fake.SetStatus(ids[0], "claude", terminal.StatusIdle)
-	r.fake.SetForeground(ids[0]) // it ended; the record stays
-	r.script(program{kind: "claude", screen: "Claude Code\n> "})
-	got, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-review", Kind: "claude", PaneID: ids[0], Timeout: time.Minute})
+	r.script(program{kind: "codex", started: terminal.StatusWorking, screen: "Starting MCP servers"})
+	r.clock.onSleep = func(int) {
+		if r.slept() >= 5*time.Second {
+			r.fake.SetStatus(ids[0], "codex", terminal.StatusIdle)
+		}
+	}
+	got, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[0], Timeout: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Agent.AgentStatus != herdr.StatusUnknown {
-		t.Fatalf("status %q, want unknown: the idle record is older than the launch", got.Agent.AgentStatus)
+	if got.Agent.AgentStatus != herdr.StatusIdle || r.slept() < 5*time.Second {
+		t.Fatalf("ready after %s with %q, want once it reported idle (5s)", r.slept(), got.Agent.AgentStatus)
 	}
-	if s := r.slept(); s < 2*time.Second || s > 3*time.Second {
-		t.Fatalf("ready after %s, want once the screen stood still 2s", s)
+}
+
+// The kind runs where its process is named the kind, where it was started as
+// the kind (argv0's base name), or where a status newer than the launch names
+// the kind: a native Claude Code's process is named by its version
+// (2.1.336), it is started as claude and it reports app claude. On every
+// backend's traits, such a claude is ready by its newer idle, by its argv0
+// and a still screen when it reports nothing, or by its report alone where
+// the backend gives no argv0.
+func TestAgentStartFindsItsKindByItsFirstArgumentOrItsReport(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		p    program
+		want herdr.Status
+	}{
+		{"its argv0 as a path, its report", program{kind: "claude", name: "2.1.336", argv0: "/Users/alice/.local/bin/claude", started: terminal.StatusIdle}, herdr.StatusIdle},
+		{"its argv0, a still screen", program{kind: "claude", name: "2.1.336", screen: "Claude Code\n> "}, herdr.StatusUnknown},
+		{"its report alone", program{kind: "claude", name: "2.1.336", argv0: "-", started: terminal.StatusIdle}, herdr.StatusIdle},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			eachTraits(t, func(r *rig) {
+				_, ids := r.open("talkable-5", 1)
+				r.script(c.p)
+				got, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-review", Kind: "claude", PaneID: ids[0], Timeout: time.Minute})
+				if err != nil || got.Agent.AgentStatus != c.want {
+					r.t.Fatalf("AgentStart of a claude whose process is named 2.1.336 = %+v, %v; want ready, %s", got.Agent, err, c.want)
+				}
+			})
+		})
+	}
+}
+
+// A program of another kind that the launch line starts is not the agent,
+// whatever it reports: a newer idle of a program named other, started as
+// other, times the start out, and so does a still screen under a record of
+// the kind older than the launch (Rex keeps a program's last record). A kind
+// whose program has another name runs where Options.Programs maps that name
+// to it.
+func TestAgentStartWaitsForItsOwnKind(t *testing.T) {
+	r := newRigWith(t, rexTraits)
+	_, ids := r.open("talkable-5", 3)
+	r.script(program{kind: "claude", name: "other", argv0: "other", app: "other", started: terminal.StatusIdle})
+	_, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-review", Kind: "claude", PaneID: ids[0], Timeout: 10 * time.Second})
+	if !herdr.IsCode(err, herdr.CodeTimeout) {
+		t.Fatalf("AgentStart whose launch runs another program = %v, want herdr's timeout", err)
+	}
+	r.fake.SetForeground(ids[2], terminal.Proc{PID: 70, Name: "2.1.336", Argv: []string{"claude"}})
+	r.fake.SetStatus(ids[2], "claude", terminal.StatusIdle)
+	r.fake.SetForeground(ids[2]) // that claude ended; its record stays
+	r.script(program{kind: "claude", name: "other", argv0: "other", screen: "other> "})
+	_, err = r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-review", Kind: "claude", PaneID: ids[2], Timeout: 10 * time.Second})
+	if !herdr.IsCode(err, herdr.CodeTimeout) {
+		t.Fatalf("AgentStart whose launch runs another program under an older record of claude = %v, want herdr's timeout", err)
+	}
+	r.shim = herdrshim.New(r.fake, herdrshim.Options{Programs: map[string]string{"factory-droid": "droid"}, Clock: r.clock})
+	r.script(program{kind: "droid", name: "factory-droid", argv0: "factory-droid", screen: "droid> "})
+	if _, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-droid", Kind: "droid", PaneID: ids[1], Timeout: time.Minute}); err != nil {
+		t.Fatalf("AgentStart of a droid that runs as factory-droid = %v, want ready", err)
 	}
 }
 
@@ -227,11 +335,11 @@ func TestAgentStartSaysWhenTheAgentEndsOrNeverComes(t *testing.T) {
 // line editor runs (1024 bytes in canonical mode) is typed only after a
 // short probe line ran and the shell drew its prompt again: the probe's
 // output is a sum the typed line does not hold. A shell that does not run
-// the probe gets no launch line: agent_start_input_failed, which the caller
-// retries.
+// the probe, or prints its output but no prompt after it, gets no launch
+// line: agent_start_input_failed, which the caller retries.
 func TestALongLaunchLineWaitsForTheShellToRunAProbe(t *testing.T) {
 	r := newRigWith(t, rexTraits)
-	_, ids := r.open("talkable-5", 2)
+	_, ids := r.open("talkable-5", 3)
 	long := []string{"-c", strings.Repeat("x", 1100)}
 	r.script(program{kind: "codex", started: terminal.StatusIdle, probes: true})
 	if _, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[0], Timeout: time.Minute, Args: long}); err != nil {
@@ -248,6 +356,14 @@ func TestALongLaunchLineWaitsForTheShellToRunAProbe(t *testing.T) {
 	}
 	if typed := r.fake.Typed(ids[1]); len(typed) != 1 || !probeLine.MatchString(typed[0]) {
 		t.Fatalf("typed %q into a shell that ran no probe, want the probe alone", typed)
+	}
+	r.script(program{kind: "codex", started: terminal.StatusIdle, probes: true, noPrompt: true})
+	_, err = r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[2], Timeout: time.Minute, Args: long})
+	if !herdr.IsCode(err, "agent_start_input_failed") {
+		t.Fatalf("AgentStart in a shell that printed the probe's output and no prompt after it = %v, want agent_start_input_failed", err)
+	}
+	if typed := r.fake.Typed(ids[2]); len(typed) != 1 || !probeLine.MatchString(typed[0]) {
+		t.Fatalf("typed %q into a shell not back at its prompt, want the probe alone", typed)
 	}
 }
 
@@ -370,32 +486,31 @@ func TestAgentPromptTypesNothingIntoABlockedProgram(t *testing.T) {
 	})
 }
 
-// A prompt goes only to an agent at rest, idle or done: one that reports
-// working or an error, or reports nothing, gets nothing (agent_not_ready,
-// before any Send), on every backend: a dialog it opens between the paste
-// and the Enter would get the Enter.
-func TestAgentPromptTypesOnlyIntoAnAgentAtRest(t *testing.T) {
-	for _, st := range []terminal.Status{terminal.StatusIdle, terminal.StatusDone, terminal.StatusWorking, terminal.StatusError, ""} {
-		t.Run(cmpOr(string(st), "silent"), func(t *testing.T) {
-			r, pane := prompting(t, rexTraits, st, program{onPaste: []terminal.Status{terminal.StatusWorking}})
-			_, err := r.shim.AgentPrompt(r.ctx, "mg-5-review", "Review PR #12.", ackWait)
-			atRest := st == terminal.StatusIdle || st == terminal.StatusDone
-			switch {
-			case atRest && (err != nil || r.sends() != 1):
-				t.Fatalf("AgentPrompt to an agent %q = %v after %d sends, want it sent", st, err, r.sends())
-			case !atRest && (!herdr.IsCode(err, herdr.CodeAgentNotReady) || r.sends() != 0 || len(r.fake.Typed(pane)) > 0):
-				t.Fatalf("AgentPrompt to an agent %q = %v after %d sends, typed %q; want agent_not_ready, nothing typed",
-					st, err, r.sends(), r.fake.Typed(pane))
-			}
-		})
+// A prompt goes to an agent at rest, idle or done, on every backend, and to
+// one at work where the backend's Send looks at the status again right
+// before its Enter (Rex). Where it does not (herdr-core,
+// Traits.SendsOnlyAtRest: its Enter follows the paste with no second look,
+// and a dialog the agent opens between them would get it), an agent at work
+// gets nothing. An agent that reports an error, or nothing, gets nothing on
+// any backend. Nothing is typed for a refusal: agent_not_ready, before any
+// Send.
+func TestAgentPromptTypesIntoAnAgentAtWorkOnlyWhereSendLooksAgain(t *testing.T) {
+	for name, tr := range map[string]terminal.Traits{"rex": rexTraits, "herdr-core": hcTraits, "herdr": herdrTraits} {
+		for _, st := range []terminal.Status{terminal.StatusIdle, terminal.StatusDone, terminal.StatusWorking, terminal.StatusError, ""} {
+			t.Run(name+"/"+cmp.Or(string(st), "silent"), func(t *testing.T) {
+				r, pane := prompting(t, tr, st, program{})
+				_, err := r.shim.AgentPrompt(r.ctx, "mg-5-review", "Review PR #12.", nil)
+				takes := st == terminal.StatusIdle || st == terminal.StatusDone || st == terminal.StatusWorking && !tr.SendsOnlyAtRest
+				switch {
+				case takes && (err != nil || r.sends() != 1):
+					t.Fatalf("AgentPrompt to an agent %q = %v after %d sends, want it sent", st, err, r.sends())
+				case !takes && (!herdr.IsCode(err, herdr.CodeAgentNotReady) || r.sends() != 0 || len(r.fake.Typed(pane)) > 0):
+					t.Fatalf("AgentPrompt to an agent %q = %v after %d sends, typed %q; want agent_not_ready, nothing typed",
+						st, err, r.sends(), r.fake.Typed(pane))
+				}
+			})
+		}
 	}
-}
-
-func cmpOr(s, or string) string {
-	if s == "" {
-		return or
-	}
-	return s
 }
 
 // A send whose outcome is uncertain (the text may have arrived: an answer
@@ -441,6 +556,20 @@ func TestASendThatFindsTheShellBackTypesNothing(t *testing.T) {
 	}
 	if typed := r.fake.Typed(pane); len(typed) > 0 {
 		t.Fatalf("typed %q into the shell", typed)
+	}
+}
+
+// A pane whose foreground the backend has not shown yet (herdr-core, for a
+// moment after a terminal starts) gets nothing, though a live row names its
+// agent and it reports idle: agent_not_ready, before any Send, since what
+// runs there may be the shell.
+func TestAgentPromptTypesNothingWhileTheForegroundIsUnknown(t *testing.T) {
+	r, pane := prompting(t, hcTraits, terminal.StatusIdle, program{})
+	r.shim = herdrshim.New(noForegroundYet{unknownForeground{Fake: r.fake}}, herdrshim.Options{Programs: programs, Clock: r.clock}).
+		ForNames(named(herdrshim.Named{Name: "mg-5-review", Kind: "claude", Pane: pane}))
+	_, err := r.shim.AgentPrompt(r.ctx, "mg-5-review", "Review PR #12.", ackWait)
+	if !herdr.IsCode(err, herdr.CodeAgentNotReady) || r.sends() != 0 {
+		t.Fatalf("AgentPrompt while the foreground is unknown = %v after %d sends, want agent_not_ready and no Send", err, r.sends())
 	}
 }
 
@@ -534,5 +663,51 @@ func TestAStartingRowNamesOnlyItsKindRunning(t *testing.T) {
 	}
 	if want := []string{"mg-5-judge@" + ids[2], "mg-5-live@" + ids[3]}; !slices.Equal(got, want) {
 		t.Fatalf("agents %q, want %q", got, want)
+	}
+}
+
+// A native Claude Code runs as a process named by its version (2.1.336),
+// started as claude: a row still starting names its pane by that argv0, and
+// so does the kind of an agent nobody named: from the List alone on
+// backends whose List shows the foreground (Rex, herdr-core), from each
+// pane's Process on one whose List does not (herdr).
+func TestAnAgentIsKnownByItsFirstArgument(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		tr    terminal.Traits
+		list  bool
+		calls []string
+	}{
+		{"rex", rexTraits, true, []string{"List"}},
+		{"herdr-core", hcTraits, true, []string{"List"}},
+		{"herdr", herdrTraits, false, []string{"List", "Process", "Process"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRigWith(t, c.tr)
+			if !c.list {
+				r.readsNoForeground()
+			}
+			_, ids := r.open("talkable-5", 2)
+			r.fake.SetForeground(ids[0], terminal.Proc{PID: 70, Name: "2.1.336", Argv: []string{"claude", "--name", "PR #5"}})
+			r.fake.SetForeground(ids[1], terminal.Proc{PID: 71, Name: "2.1.335", Argv: []string{"/Users/alice/.local/bin/claude"}})
+			s := r.shim.ForNames(named(herdrshim.Named{Name: "mg-5-review", Kind: "claude", Pane: ids[0], Starting: true}))
+			n := len(r.fake.Calls())
+			snap, err := s.Snapshot(r.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := methods(r.callsSince(n))
+			slices.Sort(calls)
+			if !slices.Equal(calls, c.calls) {
+				t.Fatalf("calls %q, want %q", calls, c.calls)
+			}
+			var got []string
+			for _, a := range snap.Agents {
+				got = append(got, a.Name+"/"+a.Agent+"@"+a.PaneID)
+			}
+			if want := []string{"mg-5-review/claude@" + ids[0], "/claude@" + ids[1]}; !slices.Equal(got, want) {
+				t.Fatalf("agents %q, want %q", got, want)
+			}
+		})
 	}
 }
