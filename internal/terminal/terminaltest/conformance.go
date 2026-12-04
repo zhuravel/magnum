@@ -36,29 +36,28 @@ type Harness struct {
 // gives (a fresh one per case): every adapter passes it.
 func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Helper()
-	for _, c := range []struct {
-		name string
-		run  func(t *testing.T, h Harness)
-	}{
-		{"an open group lists its label and one idle root shell", openGroupCase},
-		{"a split pane joins its anchor's group", splitCase},
-		{"two groups with one label are two groups", sameLabelCase},
-		{"a closed pane is gone to every call", closedPaneCase},
-		{"closing a group closes its panes and no others", closeGroupCase},
-		{"a read shows what was printed and the revision moves only when the text does", readCase},
-		{"the visible read leaves out what scrolled off", visibleCase},
-		{"a busy pane is not an idle shell", busyCase},
-		{"run types one line and keys presses keys, in order", typedCase},
-		{"a key outside the vocabulary is refused before any input", badKeyCase},
-		{"a restart keeps or renumbers ids and keeps or ends programs as the traits say", restartCase},
-		{"a stopped server is no server", stoppedCase},
-		{"a backend that cannot report a kind leaves it empty", kindCase},
-	} {
-		t.Run(c.name, func(t *testing.T) { c.run(t, open(t)) })
-	}
+	s := suite{open: open}
+	t.Run("an open group lists its label and one idle root shell", s.openGroupCase)
+	t.Run("a split pane joins its anchor's group", s.splitCase)
+	t.Run("two groups with one label are two groups", s.sameLabelCase)
+	t.Run("a closed pane is gone to every call", s.closedPaneCase)
+	t.Run("closing a group closes its panes and no others", s.closeGroupCase)
+	t.Run("a read shows what was printed and the revision moves only when the text does", s.readCase)
+	t.Run("the visible read leaves out what scrolled off", s.visibleCase)
+	t.Run("a busy pane is not an idle shell", s.busyCase)
+	t.Run("run types one line and keys presses keys, in order", s.typedCase)
+	t.Run("a key outside the vocabulary is refused before any input", s.badKeyCase)
+	t.Run("a restart keeps or renumbers ids and keeps or ends programs as the traits say", s.restartCase)
+	t.Run("a stopped server is no server", s.stoppedCase)
+	t.Run("a backend that cannot report a kind leaves it empty", s.kindCase)
 }
 
-func openGroupCase(t *testing.T, h Harness) {
+// suite is the contract suite over open's backends: each case is a subtest
+// of its own, on a fresh backend.
+type suite struct{ open func(t *testing.T) Harness }
+
+func (s suite) openGroupCase(t *testing.T) {
+	h := s.open(t)
 	g, root := openGroup(t, h, "talkable-5")
 	if g.Label != "talkable-5" || root.Group != g.ID || root.ID == g.ID {
 		t.Fatalf("Open gave group %+v and root %+v; want the label and the root in the group", g, root)
@@ -78,7 +77,8 @@ func openGroupCase(t *testing.T, h Harness) {
 	}
 }
 
-func splitCase(t *testing.T, h Harness) {
+func (s suite) splitCase(t *testing.T) {
+	h := s.open(t)
 	ctx := t.Context()
 	g, root := openGroup(t, h, "talkable-5")
 	below := split(t, h, root.ID, terminal.Below)
@@ -104,7 +104,8 @@ func splitCase(t *testing.T, h Harness) {
 	}
 }
 
-func sameLabelCase(t *testing.T, h Harness) {
+func (s suite) sameLabelCase(t *testing.T) {
+	h := s.open(t)
 	g1, r1 := openGroup(t, h, "talkable-5")
 	g2, r2 := openGroup(t, h, "talkable-5")
 	if g1.ID == g2.ID || r1.ID == r2.ID {
@@ -128,7 +129,8 @@ func sameLabelCase(t *testing.T, h Harness) {
 	}
 }
 
-func closedPaneCase(t *testing.T, h Harness) {
+func (s suite) closedPaneCase(t *testing.T) {
+	h := s.open(t)
 	ctx := t.Context()
 	g, root := openGroup(t, h, "talkable-5")
 	p := split(t, h, root.ID, terminal.Below)
@@ -162,7 +164,8 @@ func closedPaneCase(t *testing.T, h Harness) {
 	}
 }
 
-func closeGroupCase(t *testing.T, h Harness) {
+func (s suite) closeGroupCase(t *testing.T) {
+	h := s.open(t)
 	ctx := t.Context()
 	g1, r1 := openGroup(t, h, "talkable-5")
 	p1 := split(t, h, r1.ID, terminal.Below)
@@ -190,7 +193,8 @@ func closeGroupCase(t *testing.T, h Harness) {
 	}
 }
 
-func readCase(t *testing.T, h Harness) {
+func (s suite) readCase(t *testing.T) {
+	h := s.open(t)
 	_, root := openGroup(t, h, "talkable-5")
 	spec := terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 10}
 	h.Print(root.ID, "hello from alice")
@@ -216,7 +220,8 @@ func readCase(t *testing.T, h Harness) {
 	}
 }
 
-func visibleCase(t *testing.T, h Harness) {
+func (s suite) visibleCase(t *testing.T) {
+	h := s.open(t)
 	_, root := openGroup(t, h, "talkable-5")
 	n := h.Rows + 5
 	lines := make([]string, n)
@@ -238,7 +243,8 @@ func visibleCase(t *testing.T, h Harness) {
 	}
 }
 
-func busyCase(t *testing.T, h Harness) {
+func (s suite) busyCase(t *testing.T) {
+	h := s.open(t)
 	_, root := openGroup(t, h, "talkable-5")
 	h.SetForeground(root.ID, terminal.Proc{PID: 4242, Name: "claude", Argv: []string{"claude", "--resume"}})
 	p := process(t, h, root.ID)
@@ -254,7 +260,8 @@ func busyCase(t *testing.T, h Harness) {
 	}
 }
 
-func typedCase(t *testing.T, h Harness) {
+func (s suite) typedCase(t *testing.T) {
+	h := s.open(t)
 	ctx := t.Context()
 	_, root := openGroup(t, h, "talkable-5")
 	if err := h.Backend.Run(ctx, root.ID, "echo hello"); err != nil {
@@ -272,7 +279,8 @@ func typedCase(t *testing.T, h Harness) {
 	}
 }
 
-func badKeyCase(t *testing.T, h Harness) {
+func (s suite) badKeyCase(t *testing.T) {
+	h := s.open(t)
 	ctx := t.Context()
 	_, root := openGroup(t, h, "talkable-5")
 	for _, keys := range [][]terminal.Key{{"y", "Enter"}, {"escape"}, {}} {
@@ -286,7 +294,8 @@ func badKeyCase(t *testing.T, h Harness) {
 	}
 }
 
-func restartCase(t *testing.T, h Harness) {
+func (s suite) restartCase(t *testing.T) {
+	h := s.open(t)
 	ctx := t.Context()
 	g, root := openGroup(t, h, "talkable-7")
 	p := split(t, h, root.ID, terminal.Below)
@@ -324,7 +333,8 @@ func restartCase(t *testing.T, h Harness) {
 	}
 }
 
-func stoppedCase(t *testing.T, h Harness) {
+func (s suite) stoppedCase(t *testing.T) {
+	h := s.open(t)
 	ctx := t.Context()
 	_, root := openGroup(t, h, "talkable-5")
 	h.Stop()
@@ -345,7 +355,8 @@ func stoppedCase(t *testing.T, h Harness) {
 	}
 }
 
-func kindCase(t *testing.T, h Harness) {
+func (s suite) kindCase(t *testing.T) {
+	h := s.open(t)
 	if h.Block == nil {
 		t.Skip("the harness cannot block a program")
 	}
