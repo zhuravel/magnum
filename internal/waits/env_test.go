@@ -495,3 +495,35 @@ func TestAStaleReadsAgeIsDrawnAtPaintTime(t *testing.T) {
 		t.Errorf("ShownWhy %q", got)
 	}
 }
+
+// The name comes from the PR's last deploy that pushed the env's commit
+// (matched by the head), the time from the merge that brought the commit in
+// (PushedAt). A deploy cannot have made a merge newer than its own end
+// (ByAt): when the env got the commit back by a push outside magnum, at
+// 15:00 after a deploy that ended at 13:15, the words say the push alone,
+// never your name with another's push (the re-review's P3-2). A deploy that
+// ended with the merge, or after it, or whose end is not known, keeps the
+// name.
+func TestWhoPushedIsNotNamedForAPushNewerThanTheDeploy(t *testing.T) {
+	now := time.Date(2026, 12, 3, 16, 0, 0, 0, time.Local)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 3, h, m, 0, 0, time.Local) }
+	for _, c := range []struct {
+		name         string
+		pushed, byAt time.Time
+		want         string
+	}{
+		{"the deploy ended before the merge", at(15, 0), at(13, 15), "pushed 15:00"},
+		{"the deploy ended with the merge", at(13, 22), at(13, 22), "pushed 13:22 by you"},
+		{"the deploy ended after the merge", at(13, 22), at(13, 40), "pushed 13:22 by you"},
+		{"the deploy's end is not known", at(13, 22), time.Time{}, "pushed 13:22 by you"},
+		{"the merge's time is not known", time.Time{}, at(13, 15), "pushed by you"},
+	} {
+		f := behind()
+		f.By, f.PushedAt, f.ByAt = "you", c.pushed, c.byAt
+		if parts := EnvParts(f, now); !slices.Contains(parts, c.want) || slices.ContainsFunc(parts, func(p string) bool {
+			return strings.HasPrefix(p, "pushed") && p != c.want
+		}) {
+			t.Errorf("%s: parts %q, want %q", c.name, parts, c.want)
+		}
+	}
+}

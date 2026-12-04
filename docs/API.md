@@ -84,6 +84,9 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
+| [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr today; Rex and herdr-core are planned): what any such backend must do, in magnum's own types. |
+| [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
+| [terminaltest](#terminaltest) | Package terminaltest holds a hermetic terminal.Backend (Fake) and the contract suite (Conformance) that the fake, the herdr adapter and every later adapter pass. |
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
 | [usage](#usage) | Package usage reads how much of an agent CLI's subscription budget is used. |
@@ -3972,6 +3975,14 @@ func NewLogger(file io.Writer, stderr io.Writer, level slog.Leveler) *slog.Logge
     NewLogger builds magnum's logger: JSON lines to file (when non-nil) plus
     human-readable text to stderr (when non-nil), both behind RedactHandler.
 
+func OpenTerminal(cfg *config.Config, s herdr.Session, log execx.Logger) (*herdr.Client, terminal.Backend, error)
+    OpenTerminal opens the pane session s as [panes] backend says, the one
+    place both daemons do (New for the review daemon and the CLI, the factory
+    daemon's runtime): herdr's client of s, which the layers drive as before
+    (agents.Herdr and the rest), and the same client through the terminal seam.
+    log gets the client's calls. A backend this build does not have opens
+    nothing; Validate refuses it first.
+
 
 TYPES
 
@@ -4006,6 +4017,10 @@ type App struct {
 	// and the registry's herdr ids are its server's.
 	Herdr       *herdr.Client
 	PaneSession herdr.Session
+	// Terminal is the pane session through the terminal seam ([panes]
+	// backend, OpenTerminal): it wraps Herdr, the same client of the same
+	// server. `magnum watch` reads through it.
+	Terminal terminal.Backend
 	// Yours is a client of your herdr session ([herdr] socket), nil while
 	// the panes are in it (Herdr is then yours).
 	Yours *herdr.Client
@@ -5969,6 +5984,7 @@ type Config struct {
 	Daemon     Daemon     `toml:"daemon"`
 	Herdr      Herdr      `toml:"herdr"`
 	Terminal   Terminal   `toml:"terminal"`
+	Panes      Panes      `toml:"panes"`
 	GitHub     GitHub     `toml:"github"`
 	Pipeline   Pipeline   `toml:"pipeline"`
 	Usage      Usage      `toml:"usage"`
@@ -6341,6 +6357,10 @@ func (c *Config) PRThreadLogins(identity string, former []string) []string
     engine's KVPRFormerIdentities), as the engine's ownLogins and the threads
     file take them for magnum's on that PR.
 
+func (c *Config) PanesBackend() string
+    PanesBackend is the backend of magnum's panes: [panes] backend, herdr when
+    it is empty.
+
 func (c *Config) PoolFor(fullName string) *Pool
     PoolFor returns the pool for owner/name, or nil (per-PR worktree repos).
 
@@ -6596,7 +6616,7 @@ func (c *Config) WithoutSnapshot() *Config
     normalized role, AllRoles) for the caller to change.
 
 func (c *Config) YourHerdr() herdr.Session
-    YourHerdr is your herdr session: [terminal] session ("" = herdr's default
+    YourHerdr is your herdr session: terminal session ("" = herdr's default
     session) on herdr socket. Toasts show there, and the slot guards read your
     agents there.
 
@@ -7950,6 +7970,14 @@ type Notes struct {
 
 func DefaultNotes() Notes
     DefaultNotes returns the built-in [notes] values.
+
+type Panes struct {
+	// Backend is the program that runs them: "herdr" ("" too), the only one
+	// built. Rex and herdr-core are planned; any other value is refused.
+	Backend string `toml:"backend"`
+}
+    Panes is [panes]: where magnum's own panes run, for both daemons (the review
+    panes of herdr and the factory's of [factory] alike).
 
 type Pipeline struct {
 	// PromptsDir holds the editable prompt files; default "{{repo}}/prompts"
@@ -42756,6 +42784,561 @@ func (c *Clock) Set(t time.Time)
 
 ```
 
+## terminal
+
+```text
+package terminal // import "github.com/zhuravel/magnum/internal/terminal"
+
+Package terminal is the contract between magnum and the program that runs its
+panes (herdr today; Rex and herdr-core are planned): what any such backend must
+do, in magnum's own types. It holds endpoints, groups and panes addressed by
+opaque ids, a one-call listing, layout, shell input and keys, screen reads,
+process info, the error classes and the key vocabulary. It imports the standard
+library alone; an adapter (internal/terminal/herdrterm) implements it, and the
+contract suite in internal/terminal/terminaltest holds every adapter to it.
+
+The rules every backend keeps:
+  - Ids are opaque and good only on the Endpoint that gave them. A label is for
+    display alone: no method takes one as an address, since one backend takes
+    two panes of one label and then finds neither by it.
+  - Run and Keys may block while the backend holds input (a person typing in
+    a viewer); the caller's context bounds them. An error of ErrUncertain says
+    input may have arrived; any other error of theirs proves that nothing was
+    typed.
+  - A Screen's Revision changes whenever its Text does, for the same ReadSpec;
+    it may also change when the Text did not, so a caller that must know
+    compares the texts. A backend that keeps no revision derives one.
+  - A restart keeps a pane's label, and its group's, where it keeps the pane:
+    its id (Traits.IDsSurviveRestart) or its program. Where it keeps neither,
+    nothing of the pane is promised.
+  - Visible is the screen alone, never the history above it.
+  - A Pane's Status is its program's own report: a hint, not the truth.
+
+CONSTANTS
+
+const BackendHerdr = "herdr"
+    BackendHerdr is herdr's name, the only backend built: Endpoint.Backend,
+    and the value of [panes] backend.
+
+
+VARIABLES
+
+var (
+	// ErrNoServer: no server runs at the endpoint (no socket, or a stale
+	// one). It always comes with ErrUnavailable: a session without a server
+	// has no panes, so nothing of it can be busy.
+	ErrNoServer = errors.New("no terminal server runs")
+	// ErrUnavailable: the server cannot be reached. Alone it says the server
+	// may be up, with panes that may be busy (a permission error, a server
+	// that accepts no connections).
+	ErrUnavailable = errors.New("terminal unavailable")
+	// ErrGone: the pane or group is not there (closed, or an id of another
+	// server or of before a restart).
+	ErrGone = errors.New("terminal pane or group gone")
+	// ErrBlocked: the backend refused input for a program that waits on a
+	// dialog.
+	ErrBlocked = errors.New("terminal program blocked")
+	// ErrTimeout: the call ran out of time, the client's or the backend's.
+	ErrTimeout = errors.New("terminal call timed out")
+	// ErrUncertain: Run or Keys failed after input may have arrived (a
+	// timeout, an answer lost, Enter that failed after the text). Any other
+	// error of theirs proves that nothing was typed.
+	ErrUncertain = errors.New("terminal input may have arrived")
+	// ErrUnsupported: the backend has no such call.
+	ErrUnsupported = errors.New("terminal call not supported")
+	// ErrInvalidInput: Run or Keys refused its input before typing any of
+	// it (a line with a line break, a key outside the vocabulary), so
+	// nothing was typed and the backend was never called.
+	ErrInvalidInput = errors.New("terminal input refused")
+)
+    The error classes of the contract. An adapter adds the class to its
+    backend's error chain and keeps the backend's message as it is:
+    the backend's own error stays in the chain for its callers, a caller asks
+    errors.Is of the class, and what a caller prints is the backend's words.
+
+
+FUNCTIONS
+
+func CheckKeys(keys ...Key) error
+    CheckKeys is nil when keys are one or more keys of the vocabulary, else an
+    ErrInvalidInput naming the first key that is not: an adapter's Keys calls it
+    before it presses any.
+
+func CheckLine(line string) error
+    CheckLine is nil when line is one line, else an ErrInvalidInput: a line
+    break (\n or \r) would have the shell run a second command. An adapter's Run
+    calls it before it types any of the line. The error says where the break is,
+    never the line: a command line can hold a value of the pane's environment.
+
+func IdleShell(p Process) bool
+    IdleShell reports whether nothing but the pane's shell is in its foreground,
+    so a program may be started in it. A pid the backend does not know is never
+    an idle shell.
+
+func ValidKey(k Key) bool
+    ValidKey reports whether k is in the vocabulary: a named key, ctrl+<a-z>,
+    or one printable character other than a space.
+
+
+TYPES
+
+type Backend interface {
+	Reader
+	// Endpoint is the server this backend talks to; its ids are good only
+	// there.
+	Endpoint() Endpoint
+	// Traits are the backend's differences from the others.
+	Traits() Traits
+	// List is every group and every pane, in one call. A pane whose group
+	// the backend does not list keeps its Group, and no group is made up
+	// for it.
+	List(ctx context.Context) (View, error)
+	// Get is one pane.
+	Get(ctx context.Context, pane string) (Pane, error)
+	// Open makes a group and its root pane, which runs a fresh shell.
+	Open(ctx context.Context, g GroupSpec) (Group, Pane, error)
+	// Split adds a pane, a fresh shell, to the anchor's group, placed as p
+	// says.
+	Split(ctx context.Context, anchor string, p PaneSpec) (Pane, error)
+	// Label sets the pane's label; "" clears it.
+	Label(ctx context.Context, pane, label string) error
+	// ClosePane closes one pane and ends what runs in it; the other panes of
+	// its group stay.
+	ClosePane(ctx context.Context, pane string) error
+	// CloseGroup closes a group and every pane in it, and no other.
+	CloseGroup(ctx context.Context, group string) error
+	// Run types line, one line with no line break, and then Enter. A line
+	// with a line break is refused (ErrInvalidInput, CheckLine) before any of
+	// it is typed. It may fail with ErrBlocked where the backend refuses a
+	// program that waits on a dialog. It never reports that a program
+	// started.
+	Run(ctx context.Context, pane, line string) error
+	// Keys presses keys, in order. A key outside the vocabulary (ValidKey)
+	// is refused (ErrInvalidInput, CheckKeys) before any is pressed.
+	Keys(ctx context.Context, pane string, keys ...Key) error
+	// Process is the pane's shell and what runs in its foreground.
+	Process(ctx context.Context, pane string) (Process, error)
+}
+    Backend runs magnum's panes. Every method that takes an id fails with
+    ErrGone when the pane or group is not there; with no server running every
+    method fails with ErrNoServer (and ErrUnavailable).
+
+type Endpoint struct {
+	Backend string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
+	Name    string `json:"name"`
+	Socket  string `json:"socket"`
+}
+    Endpoint is one server of a backend: its name (`herdr --session <name>` for
+    herdr) and its socket. It is the registry's kv herdr.panes record as every
+    build wrote it, which names no backend: that reads as herdr.
+
+func (e Endpoint) BackendName() string
+    BackendName is the backend the endpoint is of: Backend, else herdr.
+
+type Group struct {
+	ID    string
+	Label string
+}
+    Group is a set of panes the backend shows together: a herdr workspace.
+    Its label is for display alone; two groups may share one.
+
+type GroupSpec struct {
+	Label string
+	Cwd   string
+	Env   map[string]string
+	Focus bool
+}
+    GroupSpec is what Open makes: a group labeled Label whose root shell starts
+    in Cwd with Env. Focus brings it to the front.
+
+type Key string
+    Key is one key press in magnum's spelling, the one it sends herdr today: a
+    named key ("enter", "esc", "up"), a control key ("ctrl+c"), or one printable
+    character ("y", "/"). An adapter translates it into its backend's spelling
+    (Rex's "escape").
+
+const (
+	KeyEnter Key = "enter"
+	KeyEsc   Key = "esc"
+	KeyUp    Key = "up"
+	KeyDown  Key = "down"
+	KeyCtrlC Key = "ctrl+c"
+	KeyCtrlU Key = "ctrl+u"
+)
+    The named keys magnum presses.
+
+type Pane struct {
+	ID            string
+	Group         string
+	Label         string
+	Cwd           string
+	ForegroundCwd string
+	Title         string
+	Program       string
+	Status        Status
+	Kind          string
+}
+    Pane is one terminal and what runs in it. Group is the id of its group.
+    Program, Status and Kind are what the program reports of itself, a hint:
+    Program its name ("" when none reports), Status its state, and Kind why it
+    is blocked (permission, question or auth), "" unless Status is StatusBlocked
+    and the backend reports a kind.
+
+type PaneSpec struct {
+	Place Place
+	Cwd   string
+	Env   map[string]string
+	Focus bool
+}
+    PaneSpec is what Split makes: a shell in Cwd with Env, placed as Place says
+    beside its anchor. Focus brings it to the front.
+
+type Place string
+    Place is where Split puts a new pane: Right (the zero value too) or Below.
+    Any other place is refused before the backend is called. Without
+    Traits.Splits it is a hint.
+
+const (
+	Right Place = "right"
+	Below Place = "below"
+)
+    The places of Split.
+
+type Proc struct {
+	PID  int
+	Name string
+	Argv []string
+	Cwd  string
+}
+    Proc is one process in a pane's foreground.
+
+type Process struct {
+	ShellPID        int
+	ForegroundGroup int
+	TTY             string
+	Foreground      []Proc
+}
+    Process is a pane's shell and its foreground process group. A pid the
+    backend does not know is 0.
+
+type ReadSpec struct {
+	Source Source
+	Lines  int
+	ANSI   bool
+}
+    ReadSpec is what Read returns: Source; for Recent and RecentUnwrapped its
+    last Lines lines (0: the backend's default), while Visible is the whole
+    screen and a caller passes it no Lines (magnum's visible reads pass none);
+    with the terminal's color escapes when ANSI is set.
+
+type Reader interface {
+	// Read returns the pane's text as r says. A pane that is gone is
+	// ErrGone.
+	Read(ctx context.Context, pane string, r ReadSpec) (Screen, error)
+}
+    Reader reads a pane's screen: all a read-only mirror (magnum watch) needs.
+
+type Screen struct {
+	Text      string
+	Revision  uint64
+	Truncated bool
+}
+    Screen is Read's answer. Revision changes whenever Text does (for the same
+    ReadSpec), and may change when it did not; Truncated says the backend kept
+    fewer lines than the read asked for.
+
+type Source string
+    Source is the part of a pane Read returns: the screen alone (Visible),
+    or its last lines with the history above it (Recent, as the screen wraps
+    them; RecentUnwrapped, the lines as the program wrote them). "" reads as
+    RecentUnwrapped.
+
+const (
+	Visible         Source = "visible"
+	Recent          Source = "recent"
+	RecentUnwrapped Source = "recent_unwrapped"
+)
+    The sources of Read.
+
+type Status string
+    Status is the state a pane's program reports of itself: "" when it reports
+    none.
+
+const (
+	StatusIdle    Status = "idle"
+	StatusWorking Status = "working"
+	StatusBlocked Status = "blocked"
+	StatusDone    Status = "done"
+	StatusError   Status = "error"
+	StatusUnknown Status = "unknown"
+)
+    The statuses a program reports.
+
+type Traits struct {
+	// Splits: a group lays its panes out side by side. Without it Place is a
+	// hint and a group is a label the backend keeps on its panes.
+	Splits bool
+	// IDsSurviveRestart: a pane and a group keep their ids, and their
+	// labels, when the server starts again. Without it the ids may start
+	// again from the first, so an old id names another pane or none.
+	IDsSurviveRestart bool
+	// ProgramsSurviveRestart is a hint: what ran in a pane may still run,
+	// with its pid, after the server starts again. How the server stopped
+	// decides it (herdr-core's programs outlive a restart of its core, but
+	// not its server stop or a reboot), and a backend without it may bring a
+	// program back (Rex's resume rules), so a caller never starts or skips a
+	// program on its strength: it asks the pane's Process first.
+	ProgramsSurviveRestart bool
+}
+    Traits are the differences between the backends that the contract does not
+    hide.
+
+type View struct {
+	Groups []Group
+	Panes  []Pane
+}
+    View is List's answer: every group and every pane.
+
+```
+
+## herdrterm
+
+```text
+package herdrterm // import "github.com/zhuravel/magnum/internal/terminal/herdrterm"
+
+Package herdrterm is the terminal contract on herdr, by delegation: each
+method makes the one *herdr.Client call magnum makes today for it, with the
+same arguments, and keeps herdr's own error in the chain under the contract's
+class (errors.go). It logs nothing of its own: the client logs its calls,
+the environment's values redacted.
+
+TYPES
+
+type Backend struct {
+	// Has unexported fields.
+}
+    Backend is a herdr session as a terminal.Backend: its workspaces are the
+    groups, their panes the panes (tabs and herdr's agents are not part of the
+    contract).
+
+func New(c Client, s herdr.Session) *Backend
+    New is the backend of session s, which c is a client of.
+
+func (b *Backend) CloseGroup(ctx context.Context, group string) error
+    CloseGroup is workspace.close.
+
+func (b *Backend) ClosePane(ctx context.Context, id string) error
+    ClosePane is pane.close.
+
+func (b *Backend) Endpoint() terminal.Endpoint
+    Endpoint is the herdr session.
+
+func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
+    Get is pane.get.
+
+func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
+    Keys is pane.send_keys of keys, as magnum spells them (herdr's spelling
+    too), once each is in the vocabulary.
+
+func (b *Backend) Label(ctx context.Context, id, label string) error
+    Label is pane.rename.
+
+func (b *Backend) List(ctx context.Context) (terminal.View, error)
+    List is session.snapshot: the workspaces as groups and every pane, a pane of
+    a workspace the snapshot does not list with its workspace's id.
+
+func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
+    Open is workspace.create.
+
+func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error)
+    Process is pane.process_info: herdr's null pids come as 0.
+
+func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (terminal.Screen, error)
+    Read is pane.read: the source as herdr names it ("" is herdr's default,
+    recent_unwrapped), the format ansi or text.
+
+func (b *Backend) Run(ctx context.Context, id, line string) error
+    Run is pane.send_input of line and Enter, in one call, once line is one
+    line.
+
+func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
+    Split is pane.split: Right is herdr's "right", Below its "down".
+
+func (b *Backend) Traits() terminal.Traits
+    Traits are herdr's: it splits; a server that starts again restores the
+    workspaces under ids numbered from w1, and their programs ended with it.
+
+type Client interface {
+	Snapshot(ctx context.Context) (herdr.Snapshot, error)
+	WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptions) (herdr.WorkspaceCreated, error)
+	WorkspaceClose(ctx context.Context, workspaceID string) error
+	PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
+	PaneRename(ctx context.Context, paneID, label string) error
+	PaneRun(ctx context.Context, paneID, command string) error
+	PaneRead(ctx context.Context, paneID string, o herdr.ReadOptions) (herdr.ReadResult, error)
+	PaneGet(ctx context.Context, paneID string) (herdr.Pane, error)
+	PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
+	PaneClose(ctx context.Context, paneID string) error
+	PaneProcessInfo(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
+}
+    Client is the part of *herdr.Client the adapter calls: 11 of the 18 methods
+    of agents.Herdr, with their signatures.
+
+```
+
+## terminaltest
+
+```text
+package terminaltest // import "github.com/zhuravel/magnum/internal/terminal/terminaltest"
+
+Package terminaltest holds a hermetic terminal.Backend (Fake) and the contract
+suite (Conformance) that the fake, the herdr adapter and every later adapter
+pass.
+
+CONSTANTS
+
+const ScreenRows = 24
+    ScreenRows is the height of a fake pane's screen: a Visible read shows its
+    last ScreenRows lines.
+
+
+FUNCTIONS
+
+func Conformance(t *testing.T, open func(t *testing.T) Harness)
+    Conformance runs the contract suite on the backend each call of open gives
+    (a fresh one per case): every adapter passes it.
+
+
+TYPES
+
+type Call struct {
+	Method string
+	Target string
+	Args   []string
+}
+    Call is one call made to a Fake: its method, the pane or group it names (""
+    for List and Open), and its other arguments as text.
+
+type Fake struct {
+	// Has unexported fields.
+}
+    Fake is an in-memory terminal.Backend. Its ids are g<n> for groups and p<n>
+    for panes. It is safe for concurrent use.
+
+func NewFake(ep terminal.Endpoint, tr terminal.Traits) *Fake
+    NewFake is a Fake of endpoint ep with traits tr, its server running and no
+    pane open.
+
+func (f *Fake) Calls() []Call
+    Calls is every call made so far, in order.
+
+func (f *Fake) CloseGroup(ctx context.Context, group string) error
+    CloseGroup closes a group and its panes.
+
+func (f *Fake) ClosePane(ctx context.Context, pane string) error
+    ClosePane closes one pane; a group whose last pane closes closes with it,
+    as herdr's workspace does.
+
+func (f *Fake) Endpoint() terminal.Endpoint
+    Endpoint is the endpoint NewFake was given.
+
+func (f *Fake) Fail(method string, err error)
+    Fail makes every call of method (a Backend method's name: "Read") fail with
+    err, until Fail(method, nil).
+
+func (f *Fake) Get(ctx context.Context, pane string) (terminal.Pane, error)
+    Get is one pane.
+
+func (f *Fake) Harness() Harness
+    Harness is the fake as Conformance drives it.
+
+func (f *Fake) Keys(ctx context.Context, pane string, keys ...terminal.Key) error
+    Keys presses keys: Typed shows "key:<key>" for each. A key outside the
+    vocabulary refuses them all.
+
+func (f *Fake) Label(ctx context.Context, pane, label string) error
+    Label sets a pane's label.
+
+func (f *Fake) List(ctx context.Context) (terminal.View, error)
+    List is every group and every pane, in the order they were made.
+
+func (f *Fake) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
+    Open makes a group and its root shell.
+
+func (f *Fake) Print(pane, text string)
+    Print writes text to the pane's screen, a line at a time, and moves its
+    revision.
+
+func (f *Fake) Process(ctx context.Context, pane string) (terminal.Process, error)
+    Process is the pane's shell, and in its foreground what SetForeground put
+    there, else the shell.
+
+func (f *Fake) Read(ctx context.Context, pane string, r terminal.ReadSpec) (terminal.Screen, error)
+    Read returns what Print printed: a Visible read the last ScreenRows lines
+    (Lines aside), any other the last Lines lines kept (0: all of them).
+
+func (f *Fake) Restart()
+    Restart starts the server again, with its groups and panes. Without
+    Traits.IDsSurviveRestart they get new ids, numbered from 1 again in
+    the reverse order, so an old id names another pane or none; without
+    Traits.ProgramsSurviveRestart every pane is a fresh shell (a new pid) with
+    no program.
+
+func (f *Fake) Run(ctx context.Context, pane, line string) error
+    Run types line and Enter: Typed shows "run:<line>".
+
+func (f *Fake) SetBlocked(pane, program, kind string)
+    SetBlocked has the pane's program report itself blocked, of kind kind
+    (permission, question or auth).
+
+func (f *Fake) SetForeground(pane string, procs ...terminal.Proc)
+    SetForeground puts procs in the pane's foreground, the first one leading its
+    process group; none makes it an idle shell again.
+
+func (f *Fake) SetStatus(pane, program string, st terminal.Status)
+    SetStatus has the pane's program report itself as program, in state st,
+    with no kind.
+
+func (f *Fake) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
+    Split adds a shell to the anchor's group.
+
+func (f *Fake) Stop()
+    Stop stops the server: every call fails with ErrNoServer until Restart.
+
+func (f *Fake) Traits() terminal.Traits
+    Traits are the traits NewFake was given: they decide what Restart keeps.
+
+func (f *Fake) Typed(pane string) []string
+    Typed is what Run ("run:<line>") and Keys ("key:<key>") typed into the pane,
+    in order; nil for a pane the fake does not have.
+
+type Harness struct {
+	Backend terminal.Backend
+	// Rows is the height of a pane's screen.
+	Rows int
+	// Print has the pane's program print text.
+	Print func(pane, text string)
+	// SetForeground runs procs in the pane's foreground; none makes it an
+	// idle shell again.
+	SetForeground func(pane string, procs ...terminal.Proc)
+	// Typed is what Run ("run:<line>") and Keys ("key:<key>") typed into
+	// the pane, in order.
+	Typed func(pane string) []string
+	// Stop stops the server; Restart starts it again. For a backend that
+	// claims Traits.ProgramsSurviveRestart, Restart is the kind of restart
+	// that keeps the programs (herdr-core: its core alone, not its server
+	// stop).
+	Stop, Restart func()
+	// Block has the pane's program report itself blocked, with no kind; nil
+	// skips the case that needs it.
+	Block func(pane string)
+}
+    Harness is a backend as the contract suite drives it: the backend, and what
+    a test does to its panes from outside (a program's output, its foreground,
+    its server).
+
+```
+
 ## textx
 
 ```text
@@ -46395,16 +46978,17 @@ type EnvFacts struct {
     whether that diff was read), whether the newest successful deployment holds
     it (Live), how many of the head's migrations ran there (Ran), who pushed
     it and when that deploy ended (By, ByAt: the words say the push's own time,
-    PushedAt, never the deploy's end), when it was deployed and pushed, magnum's
-    own deploy's disposition and words (Auto, AutoWhy) with the migrations
-    its plan's merge brings to an env it left to you (AutoMigrations),
-    how the last deploy of the head there ended (LastClass, LastWhy),
-    whether a deploy of the head runs now (HeadDeploying), the migrations the
-    PR itself changes and whether they were read (PROwnMigrations, OwnRead),
-    whether the PR is on another env (OnAnother), why it cannot be told (Why),
-    the repository's last good read (ReadAt: a stale read's age is drawn from
-    it; a failed read does not move it; zero in a record of an older build),
-    and whether the record is too old or of another head to tell it (Stale).
+    PushedAt, never the deploy's end, and name nobody when the deploy ended
+    before that push), when it was deployed and pushed, magnum's own deploy's
+    disposition and words (Auto, AutoWhy) with the migrations its plan's merge
+    brings to an env it left to you (AutoMigrations), how the last deploy of
+    the head there ended (LastClass, LastWhy), whether a deploy of the head
+    runs now (HeadDeploying), the migrations the PR itself changes and whether
+    they were read (PROwnMigrations, OwnRead), whether the PR is on another env
+    (OnAnother), why it cannot be told (Why), the repository's last good read
+    (ReadAt: a stale read's age is drawn from it; a failed read does not move
+    it; zero in a record of an older build), and whether the record is too old
+    or of another head to tell it (Stale).
 
 type EnvKind string
     EnvKind is what a cell shows of an env: the spec's words (5.5).

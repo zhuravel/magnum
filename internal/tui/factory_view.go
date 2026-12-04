@@ -414,11 +414,8 @@ func cleanFactoryRow(r FactoryRow) FactoryRow {
 			Short: cleanText(w.Short), Long: cleanText(w.Long), Since: w.Since}
 	}
 	r.Stagings = cleanStagingCells(r.Stagings)
-	if r.PR != nil {
-		pr := *r.PR
-		pr.Ref, pr.Off = cleanText(pr.Ref), cleanText(pr.Off)
-		r.PR = &pr
-	}
+	r.PR = cleanFactoryPR(r.PR)
+	r.Asks = cleanAsks(r.Asks)
 	r.JiraStatus = cleanJiraStatus(r.JiraStatus)
 	r.CI = cleanCI(r.CI)
 	if r.Findings != nil {
@@ -426,12 +423,51 @@ func cleanFactoryRow(r FactoryRow) FactoryRow {
 		f.Verdict, f.Posted, f.SHA = cleanText(f.Verdict), cleanText(f.Posted), cleanText(f.SHA)
 		r.Findings = &f
 	}
-	if r.Approvals != nil {
-		a := *r.Approvals
-		a.Decision = cleanText(a.Decision)
-		r.Approvals = &a
-	}
+	r.Approvals = cleanApprovals(r.Approvals)
 	return r
+}
+
+// cleanFactoryPR is a copy of pr with its text cleaned (nil for nil): the
+// row and its task card share pr, which a painter never changes. Home's row
+// draws its Ref and Off; the rest feeds the keys' questions and the marks
+// and the log, which clean what they draw again.
+func cleanFactoryPR(pr *FactoryPR) *FactoryPR {
+	if pr == nil {
+		return nil
+	}
+	c := *pr
+	c.Ref, c.Off, c.KeptAttention = cleanText(c.Ref), cleanText(c.Off), cleanText(c.KeptAttention)
+	if c.Facts != nil {
+		f := *c.Facts
+		f.State, f.GHState, f.Head, f.Reviewed = cleanText(f.State), cleanText(f.GHState), cleanText(f.Head), cleanText(f.Reviewed)
+		f.CodexFlag, f.AttentionKind, f.AttentionSum = cleanText(f.CodexFlag), cleanText(f.AttentionKind), cleanText(f.AttentionSum)
+		c.Facts = &f
+	}
+	c.StagingDeploys, c.StagingEnvs = cleanStagingDeploys(c.StagingDeploys), cleanAll(c.StagingEnvs)
+	return &c
+}
+
+// cleanAsks is a copy of asks with its text cleaned; nil for nil.
+func cleanAsks(asks []FactoryAsk) []FactoryAsk {
+	if asks == nil {
+		return nil
+	}
+	out := slices.Clone(asks)
+	for i, a := range out {
+		out[i].Daemon, out[i].Noun, out[i].Plan = cleanText(a.Daemon), cleanText(a.Noun), cleanText(a.Plan)
+		out[i].State, out[i].Words = cleanText(a.State), cleanText(a.Words)
+	}
+	return out
+}
+
+// cleanApprovals is a copy of a with its text cleaned; nil for nil.
+func cleanApprovals(a *FactoryApprovals) *FactoryApprovals {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	c.Decision = cleanText(c.Decision)
+	return &c
 }
 
 // cleanJiraPlan is a copy of jp with its words cleaned (nil for nil).
@@ -442,7 +478,7 @@ func cleanJiraPlan(jp *FactoryJiraPlan) *FactoryJiraPlan {
 	c := *jp
 	c.Mode, c.Outcome, c.From, c.To = cleanText(c.Mode), cleanText(c.Outcome), cleanText(c.From), cleanText(c.To)
 	c.Transition, c.Cause, c.Moved, c.MovedTo = cleanText(c.Transition), cleanText(c.Cause), cleanText(c.Moved), cleanText(c.MovedTo)
-	c.MovedBy = cleanText(c.MovedBy)
+	c.MovedBy, c.Milestone = cleanText(c.MovedBy), cleanText(c.Milestone)
 	c.Transitions = cleanAll(c.Transitions)
 	return &c
 }

@@ -165,3 +165,22 @@ func TestTheRowMarkPicksTheMostPressing(t *testing.T) {
 	mustContain(t, line, "deploy answered by magnum "+at.Format("15:04"))
 	mustNotContain(t, line, "queued")
 }
+
+// The requests and staging deploys the daemons hold carry words the daemons
+// wrote from a PR's files, a branch and a command's output: the row's mark
+// and ! say them cleaned, so a link, a screen erase or a bell in one does
+// nothing to the terminal.
+func TestWhatTheDaemonsHoldCannotActOnTheTerminal(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	now := h.clock.at
+	h.asksOn("PR-12320", []FactoryAsk{{Daemon: AskMagnum, ID: 812, Noun: "deploy " + termPayload, State: RequestFailed,
+		At: now.Add(-13 * time.Minute), Ended: now.Add(-time.Minute), Words: "refused " + termPayload}}, nil)
+	h.asksOn("PR-12324", []FactoryAsk{{Daemon: AskFactory, ID: 31, Noun: "fix", State: RequestPending, At: now.Add(-2 * time.Minute)}},
+		[]StagingDeploy{{Env: "void" + termPayload, Step: "merge", Phase: "wait " + termPayload, State: "running", Live: true,
+			Text: "merging " + termPayload, Why: "conflict " + termPayload, Resolver: "try 1 " + termPayload, By: "cli" + termPayload,
+			At: now.Add(-time.Minute)}})
+	mustDrawSafely(t, "home", h.view())
+	h.press("!")
+	mustDrawSafely(t, "the log", h.view())
+	mustContain(t, h.view(), "At the daemons", "deploy", "refused", "deploy to void")
+}

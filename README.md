@@ -418,6 +418,16 @@ point them back at your session and set `review_session` to that session, and no
 `review_session = ""` the panes stay in your session, as before, even when the factory runs there
 too (`[factory] herdr_session = "default"`).
 
+`[panes] backend` is the program that runs magnum's own panes, for both daemons (the review panes and the
+factory's). `"herdr"`, the default, is the only one built, and `""` means herdr too. Rex and herdr-core are
+planned, and any other value is refused (`magnum config` names it). `[herdr]` and `[factory]` still name the
+sessions and their sockets.
+
+```toml
+[panes]
+backend = "herdr"
+```
+
 A command handed to the daemon waits up to 30 s for its answer (the daemon answers requests before its
 GitHub poll and between the poll's GitHub calls, so one waits for a single call); a request still pending says how to follow it (`magnum logs request:<id> -f`). A request
 that reaches a daemon newer than it fails with "this daemon predates <field>: restart it" instead of

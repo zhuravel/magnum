@@ -171,3 +171,36 @@ func TestTheFactoryCardsUnreadLineCannotActOnTheTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The staging QA lines carry what the factory's QA walker found and the
+// first line of an error its record kept, neither of them cleaned there:
+// the card draws them cleaned, so a line that carries a link, a screen
+// erase or a bell does nothing to the terminal.
+func TestTheFactoryCardsStagingQALinesCannotActOnTheTerminal(t *testing.T) {
+	c := fixturePublishedCard(0)
+	c.StagingQA = []string{"void · the walk failed: " + termPayload, "bastion · waits for QA on void " + termPayload}
+	st, g := cardKit(true, IconsUnicode)
+	for _, w := range []int{100, 140} {
+		frame, _ := renderTaskCard(c, w, 0, 0, st, g, cardTaskNow)
+		mustDrawSafely(t, "the factory card's staging QA lines", frame)
+		if !strings.Contains(frame, "the walk failed") || !strings.Contains(frame, "waits for QA on void") {
+			t.Errorf("%d: the card lacks the lines:\n%s", w, frame)
+		}
+	}
+}
+
+// The STACK line says what the task is stacked on and what that means for
+// its push, in words the factory builds from branch names and a task's
+// title, which a person wrote: the card draws it cleaned.
+func TestTheFactoryCardsStackLineCannotActOnTheTerminal(t *testing.T) {
+	c := fixturePublishedCard(0)
+	c.StackLine = "stacked on PR-12392 (#4501) at abc1234abc12: its PR opens on " + termPayload + "'s branch"
+	st, g := cardKit(true, IconsUnicode)
+	for _, w := range []int{100, 140} {
+		frame, _ := renderTaskCard(c, w, 0, 0, st, g, cardTaskNow)
+		mustDrawSafely(t, "the factory card's STACK line", frame)
+		if !strings.Contains(frame, "its PR opens on") {
+			t.Errorf("%d: the card lacks the line:\n%s", w, frame)
+		}
+	}
+}

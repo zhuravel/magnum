@@ -38,6 +38,8 @@ import (
 	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/herdrterm"
 )
 
 // Options tune New.
@@ -138,6 +140,10 @@ type App struct {
 	// and the registry's herdr ids are its server's.
 	Herdr       *herdr.Client
 	PaneSession herdr.Session
+	// Terminal is the pane session through the terminal seam ([panes]
+	// backend, OpenTerminal): it wraps Herdr, the same client of the same
+	// server. `magnum watch` reads through it.
+	Terminal terminal.Backend
 	// Yours is a client of your herdr session ([herdr] socket), nil while
 	// the panes are in it (Herdr is then yours).
 	Yours *herdr.Client
@@ -241,7 +247,9 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 		a.PaneSession.Socket = opts.HerdrSocket
 	}
 	herdrLog := Printf{Logger: a.Logger, Level: slog.LevelDebug, Src: "herdr"}
-	a.Herdr = &herdr.Client{Socket: a.PaneSession.Socket, Logger: herdrLog}
+	if a.Herdr, a.Terminal, err = OpenTerminal(cfg, a.PaneSession, herdrLog); err != nil {
+		return nil, fmt.Errorf("app: %w", err)
+	}
 	a.Guard = herdr.GuardView{Own: a.Herdr}
 	if filepath.Clean(cfg.Herdr.Socket) != filepath.Clean(a.PaneSession.Socket) {
 		a.Yours = &herdr.Client{Socket: cfg.Herdr.Socket, Logger: herdrLog}
@@ -457,6 +465,20 @@ func paneSession(ctx context.Context, st *store.Store, cfg *config.Config, tag s
 			"server's", store.KVHerdrPanes, v)
 	}
 	return s, nil
+}
+
+// OpenTerminal opens the pane session s as [panes] backend says, the one
+// place both daemons do (New for the review daemon and the CLI, the factory
+// daemon's runtime): herdr's client of s, which the layers drive as before
+// (agents.Herdr and the rest), and the same client through the terminal
+// seam. log gets the client's calls. A backend this build does not have
+// opens nothing; Validate refuses it first.
+func OpenTerminal(cfg *config.Config, s herdr.Session, log execx.Logger) (*herdr.Client, terminal.Backend, error) {
+	if b := cfg.PanesBackend(); b != terminal.BackendHerdr {
+		return nil, nil, fmt.Errorf("panes.backend %q: this build runs magnum's panes in herdr alone", b)
+	}
+	c := &herdr.Client{Socket: s.Socket, Logger: log}
+	return c, herdrterm.New(c, s), nil
 }
 
 // agentToastWindow dedupes the agents' toasts by key (agents.Deps.Toast),
