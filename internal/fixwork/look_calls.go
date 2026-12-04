@@ -55,22 +55,28 @@ const reportReadMax = 1 << 20
 // else the report file's time, LookCallFileTime; never the raise's time,
 // nor a loop's hand-off) and the report's "## Needs you" entry (Entry: the
 // fixer's words, control characters as spaces, token-shaped text masked,
-// cut at lookCallMax runes), whose options the call offers (EntryOptions).
+// cut at lookCallMax runes), whose options the call offers (EntryOptions),
+// and the fixer's details of the call (Detail: its report's "## Call
+// details" block of the thread, when its options are the entry's,
+// DetailFor; nil for none), which the factory screen's call card draws.
 type LookCall struct {
-	Thread int64     `json:"thread"`
-	URL    string    `json:"url,omitempty"`
-	Report string    `json:"report"`
-	At     time.Time `json:"at"`
-	Dated  string    `json:"dated"`
-	Entry  string    `json:"entry"`
+	Thread int64       `json:"thread"`
+	URL    string      `json:"url,omitempty"`
+	Report string      `json:"report"`
+	At     time.Time   `json:"at"`
+	Dated  string      `json:"dated"`
+	Entry  string      `json:"entry"`
+	Detail *CallDetail `json:"detail,omitempty"`
 }
 
 // CallReport is a fixer's report a look call may come from (LookCallOf):
-// its path, its "## Needs you" entries, when its run ended (zero: not
-// known) and when its file was written.
+// its path, its "## Needs you" entries, its details of its author's calls
+// (FixReport.Details), when its run ended (zero: not known) and when its
+// file was written.
 type CallReport struct {
 	Path     string
 	NeedsYou []string
+	Details  map[string]CallDetail
 	Ended    time.Time
 	Written  time.Time
 }
@@ -102,14 +108,15 @@ func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport,
 	if err != nil {
 		return CallReport{}, false
 	}
-	return CallReport{Path: path, NeedsYou: rep.NeedsYou, Ended: ended, Written: fi.ModTime()}, true
+	return CallReport{Path: path, NeedsYou: rep.NeedsYou, Details: rep.Details, Ended: ended, Written: fi.ModTime()}, true
 }
 
 // LookCallOf is the fixer's open call in magnum's thread root (url its
 // link) that reports hold (any order): the newest of them made at or
 // before raised (its run's end, else its file's time) whose "## Needs you"
 // names the thread decides, and its entry must be an author's call that
-// offers options (EntryOptions). ok is false when none names the thread,
+// offers options (EntryOptions), with its details when the report has
+// them for those options (DetailFor). ok is false when none names the thread,
 // or the newest that does offers none: a report that says the fixer fixed
 // the finding, or declined it, takes back the options an older one named.
 func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) (LookCall, bool) {
@@ -129,6 +136,9 @@ func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) 
 			continue
 		}
 		call, found = LookCall{Thread: root, URL: url, Report: r.Path, At: at, Dated: dated, Entry: cleanEntry(r.NeedsYou[i])}, true
+		if d, ok := DetailFor(r.Details, id, len(EntryOptions(call.Entry))); ok {
+			call.Detail = &d
+		}
 	}
 	if !found || len(EntryOptions(call.Entry)) == 0 {
 		return LookCall{}, false

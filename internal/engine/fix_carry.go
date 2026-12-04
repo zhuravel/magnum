@@ -65,7 +65,7 @@ func (e *Engine) freshCarried(ctx context.Context, job *fixJob, carried []FixCar
 		if len(needs) == 0 {
 			continue
 		}
-		out = append(out, FixCarry{Report: c.Report, NeedsYou: needs, Answered: answeredOf(needs, answered)})
+		out = append(out, c.Kept(needs, answered))
 	}
 	return out
 }

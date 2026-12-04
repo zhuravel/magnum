@@ -1,15 +1,17 @@
- magnum factory · #4602 · call 1 of 2 · P2 app/models/merger.rb:287                        esc back 
+ magnum factory · #4602 · call 1 of 2                                                      esc back 
  Coupon rounding · left 28m ago · claude-fix starts after your y
 
  ● 1  Colliding records publish another record's settings                                    now
    2  magnum's P2 at app/models/merger.rb:301
 
- Colliding records publish another record's settings
- claude-fix: not fixed. The author's call: (a) decide a renamed record as a whole, or (b)
- keep field choices, show every conflicting setting?
+   P2   Colliding records publish another record's settings
+        app/models/merger.rb:287 · claude-fix: not fixed
 
+  THE AUTHOR'S CALL · pick one
    1  (a) decide a renamed record as a whole
+
    2  (b) keep field choices, show every conflicting setting
+
    3  Type your own answer
    4  Won't fix (say why)
 ────────────────────────────────────────────────────────────────────────────────────────────────────

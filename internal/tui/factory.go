@@ -450,6 +450,7 @@ type factoryQuestions struct {
 	// (FactoryCards.Past), opened by the ready card's o; overriding: the
 	// line typed is your own words to override one with.
 	past, overriding bool
+	files            bool // a call card's files view is open (f)
 }
 
 // factoryReady is the ready card's own state, by task: the mark (-1: none,

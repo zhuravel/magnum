@@ -1,0 +1,17 @@
+ magnum factory · #4602 · the fixer left you a call · files                                                                        esc back 
+ Coupon rounding · left 28m ago · claude-fix starts after your y
+
+  THE FINDING
+     Rounding drops a cent on split discounts
+     app/models/discount.rb:142
+
+  1  Round each line, then sum · S · 2 files · 1 spec
+     app/models/discount.rb :142 :158
+     spec/models/discount_spec.rb :40
+
+  2  Sum the lines, then round once · M · 3 files · 2 specs
+     app/models/discount.rb :142
+     app/views/receipts/_lines.html.erb :12
+     spec/models/discount_spec.rb :40 :77
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ f back to the call · esc back

@@ -476,6 +476,7 @@ type QuestionCard struct {
 	input   *cardInput
 	changed *recapChange
 	sending bool // the batch is on its way: the recap draws its keys, not its y/N
+	files   bool // a call card's files view (f) is open
 	scroll  int
 	askKeys string // the keys Ask names after its y/N ("" for confirmKeys): a plan's own (planConfirmKeys)
 }
@@ -543,6 +544,13 @@ type CardQuestion struct {
 	// task's question.
 	Thread     int64
 	URL, Place string
+	// Detail is a call card's call in parts, the fixer's details of it
+	// (CallDetail): the card draws the question, its contrast, the people
+	// of its examples, a box per option, the fixer's pick and why the call
+	// is yours, and f shows the files each option touches. nil: the card
+	// draws the call from the fixer's words (Context) and options alone,
+	// and invents nothing.
+	Detail *CallDetail
 
 	// Past is where the answer came from when the answerer gave it from
 	// your past answers ("from your answer in task 11 (revision 1,
@@ -556,6 +564,40 @@ type CardQuestion struct {
 	// sent marks an answer the factory already has: the recap shows it, and
 	// the batch of the screen neither sends nor counts it.
 	sent bool
+}
+
+// CallDetail is the fixer's details of a call card's call (its report's
+// "## Call details" block, which the factory reads and holds to its
+// bounds): the question in one sentence, the lines that contrast what
+// clashes (Contrast: a label and a text each), the people its examples are
+// about (People: a name and a role each, "Alice", "a merchant"), its
+// options in the order of the card's (each the card's option of the same
+// index), the fixer's pick (Pick, from 1; 0: none) and why (PickWhy), and
+// why the call is yours, a reason a line (WhyYou). All of it is the
+// fixer's words: drawn, never acted on.
+type CallDetail struct {
+	Question string
+	Contrast []CallLine
+	People   []CallLine
+	Options  []CallDetailOption
+	Pick     int
+	PickWhy  string
+	WhyYou   []string
+}
+
+// CallLine is a labelled line of a call's details: a contrast's label and
+// text, or a person's name and role.
+type CallLine struct{ Label, Text string }
+
+// CallDetailOption is an option of a call's details: its short title,
+// what it means for each person (Means, in the order of People), its
+// effect, its size (S, M or L), the specs it adds and the files it
+// touches, each with its line refs.
+type CallDetailOption struct {
+	Title, Effect, Size string
+	Means               []string
+	Specs               int
+	Files               []string
 }
 
 // AskComment is the Jira comment the factory drafts when you ask login a

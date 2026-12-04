@@ -145,8 +145,12 @@ var factoryKeyHelp = []struct {
 		{"o", "on an answer the factory gave from your past answers: override it with the marked option, or your own words (y/N)"}}},
 	{"Recap", []hint{{"y", "send the batch (the one y)"}, {"1-9", "change that answer"}, {"esc", "back to the questions"}}},
 	{"Call card", []hint{{"", "the decision calls a PR's fixer left you (enter on its row, a walks to it): the finding, the fixer's words, " +
-		"its options, then your own reply and won't fix with why"},
-		{"1-9", "reply with that option, as the card draws it (nothing is posted yet)"}, {"j k", "move the mark"}, {"enter", "take the marked one"},
+		"its options, then your own reply and won't fix with why; a call the fixer wrote its parts for draws its question, what " +
+		"clashes, a box per option (what it means for each person its examples name, its effect and size), the fixer's pick (★) and " +
+		"why the call is yours"},
+		{"1-9", "reply with that option, as the card draws it, its words whole (nothing is posted yet)"}, {"j k", "move the mark"},
+		{"enter", "take the marked one"},
+		{filesKey, "on a call drawn in parts: the files and the specs each option touches, f or esc back to the call"},
 		{"b", "the call's thread on GitHub (asks nothing)"}, {reportKey, "the fixer's report in the pager (asks nothing)"},
 		{"d", "you did what the fixer left on GitHub: the board's d, back to reviewed, no review (y/N)"},
 		{"esc", "back, the replies kept"},

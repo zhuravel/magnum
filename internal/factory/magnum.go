@@ -1151,10 +1151,11 @@ const fixCallMax = 1200
 // before magnum wrote it; none when a count does not say which), each with
 // its control characters as spaces, clipped and with token-shaped text
 // masked, and the message's decision calls with the fixer's words of each
-// (fixerCalls: from those entries by thread, else from carried, the calls a
-// factory's loop carries from its earlier cycles). The entries are the
-// fixer's own words about the PR: the screen only draws them, never as
-// instructions, and nothing writes them to a log, an event or a message.
+// and its details (fixerCalls: from those entries by thread and the
+// report's "## Call details", else from carried, the calls a factory's
+// loop carries from its earlier cycles). The entries are the fixer's own
+// words about the PR: the screen only draws them, never as instructions,
+// and nothing writes them to a log, an event or a message.
 func (m *magnumRegistry) fixerReport(msg string, carried []fixwork.FixCarry) (path string, needs []string, calls []FixerCall) {
 	path = attention.FixReport(msg)
 	rel, err := filepath.Rel(m.l.Reviews(), path)
@@ -1179,14 +1180,15 @@ func (m *magnumRegistry) fixerReport(msg string, carried []fixwork.FixCarry) (pa
 		return path, nil, nil
 	}
 	var asked []string
+	var details map[string]fixwork.CallDetail
 	run, _ := agents.ReportRun(b)
 	if rep, err := engine.ParseFixReport(string(b), run); err == nil {
-		asked = engine.FixNeedsAsked(msg, rep.NeedsYou)
+		asked, details = engine.FixNeedsAsked(msg, rep.NeedsYou), rep.Details
 	}
 	for _, e := range asked {
 		needs = append(needs, textx.Clip(execx.Redact(fixerText(e)), fixNeedMax))
 	}
-	return path, needs, fixerCalls(msg, asked, carried)
+	return path, needs, fixerCalls(msg, asked, details, carried)
 }
 
 // fixerText is s, the fixer's words, with each control character a space,

@@ -134,8 +134,8 @@ A finding whose thread is under `decisions` is decided: build it as a thread wit
 3. `already fixed`: reply.
 4. `not a bug` or `won't fix` on an optional finding (a P3, a simplification, a nit): reply.
 5. `not a bug` or `won't fix` on a blocking finding (P0, P1, P2): do not reply. Put it under `## Needs you` in the report, with the reason. A call whose safer option step 7 takes by default is no such verdict, even when that option keeps today's behavior: step 7 replies to it.
-6. A finding that you cannot decide from the code: do not reply. Put it under `## Needs you`, with the question that the code does not answer. A P0, P1 or P2 finding whose **Fix** ends with `This is the author's call.` is such a finding, whatever its verdict and score: do not fix it, write `not fixed. The author's call:` and ask which of its options to take, naming each. A P3 whose **Fix** ends so is optional, whatever its verdict and score: leave the code as it is, post no reply (its title says none is needed), and list it under `## Optional calls` (section 7), never under `## Needs you`. Step 7 may take the safer option of a P0, P1 or P2 call, and of an external item's choice, by default instead.
-7. When the prompt says that you may take a call's safer option by default, decide each call of step 6 by this step first: a P0, P1 or P2 finding whose **Fix** ends with `This is the author's call.`, and an external item's choice of business logic or product behaviour. When its options include one that is clearly smaller and safer than the others, and the call is in none of the stop classes below, take that option: build it as section 5 says (a commit, or no change when the option keeps the code as it is), reply in its thread with the default's reply (section 6), and list it under `## Defaults taken` (section 7), never under `## Needs you`. The author can still pick the other option, so the call waits for no word of theirs.
+6. A finding that you cannot decide from the code: do not reply. Put it under `## Needs you`, with the question that the code does not answer. A P0, P1 or P2 finding whose **Fix** ends with `This is the author's call.` is such a finding, whatever its verdict and score: do not fix it, write `not fixed. The author's call:` and ask which of its options to take, naming each. Then write its details under `## Call details` (section 7). A P3 whose **Fix** ends so is optional, whatever its verdict and score: leave the code as it is, post no reply (its title says none is needed), and list it under `## Optional calls` (section 7), never under `## Needs you`. Step 7 may take the safer option of a P0, P1 or P2 call, and of an external item's choice, by default instead.
+7. When the prompt says that you may take a call's safer option by default, decide each call of step 6 by this step first: a P0, P1 or P2 finding whose **Fix** ends with `This is the author's call.`, and an external item's choice of business logic or product behaviour. When its options include one that is clearly smaller and safer than the others, and the call is in none of the stop classes below, take that option: build it as section 5 says (a commit, or no change when the option keeps the code as it is), reply in its thread with the default's reply (section 6), and list it under `## Defaults taken` (section 7), never under `## Needs you`. Such a call gets no block under `## Call details`. The author can still pick the other option, so the call waits for no word of theirs.
    - An option is clearly smaller and safer when it changes less than every other option, risks less, and leaves out nothing the author could not add later with one more fix: it keeps today's behavior, it refuses a rare case with a clear message instead of building support for it, or it defers a cosmetic or reporting change. Today's behavior is the base branch's, the behavior that runs live, never the PR's own new code that the finding says is wrong.
    - On a P0 or P1, only an option that removes the finding's harm can be the default, such as refusing the rare case with a clear message. Keeping the PR's code as it is never is.
    - For example: a finding asks to accept a blank coupon name, which the base rejects: keep the base's rejection. A finding asks to import a rare file format: refuse it with a clear error instead of parsing it. A finding asks for one more column in a report: leave the report as it is, a reporting change deferred.
@@ -297,6 +297,47 @@ N threads (a fixed, b already fixed, c not a bug, d won't fix)
 - `## Optional calls`: one line per P3 whose **Fix** ends with `This is the author's call.` (section 4, step 6), starting with `- `: its comment id, `P3`, its path and line, then its options, each named. magnum asks the author for nothing about them before the merge. If there is none, write `none`.
 - `## Defaults taken`: one line per call whose safer option you took by default (section 4, step 7), starting with `- `: its comment id, its priority (none for an external item), its path and line, then `took` and the option you took, and the other option, each named. magnum asks the author for nothing about them: it lists them with their threads, and the author picks the other option with `magnum fix --decide`. If there is none, write `none`.
 - `## Other reviewers`: one line per item of the external file, answered ones included, starting with `- `: its `comment_id` or `id`, its `author`, its place (`<path>:<line>`, `review` or `comment`), then what you did: `replied: ` and the reply's form (`Fixed in <sha7>`, `Not a bug`, `Answer`, …), or `no reply: ` and why (`answered already`, `answered meanwhile`, `asks for nothing`, `waits for the author`, `under Needs you`, `the reply failed`). If the prompt names no external file, it lists nothing, or the checkout is not at the reviewed head (section 2), write `none`.
+
+### Call details
+
+When `## Needs you` lists an author's call (an entry with `not fixed. The author's call:`, a finding's or an external item's), add a seventh section after `## Other reviewers`: `## Call details`, with one block per such call. magnum's call card draws the block, so the author can decide without the code open. The call's entry under `## Needs you` stays one line, as above, and names its options in the same order as the block. A call under `## Optional calls` or `## Defaults taken` gets no block. When no entry is an author's call, leave the section out.
+
+````
+## Call details
+```call <comment id>
+question: <the call in one sentence>
+contrast: today | <what the code does now, one line>
+contrast: this PR | <what the PR changes it to, one line>
+person: Alice | a merchant
+person: Bob | on staff
+option 1: <a short title>
+Alice: <what option 1 means for Alice, one line>
+Bob: <what option 1 means for Bob, one line>
+effect: <what option 1 changes, one line>
+size: S
+specs: 1
+file: app/models/offer.rb:42 :58
+file: spec/models/offer_spec.rb:12
+option 2: <a short title>
+Alice: <what option 2 means for Alice, one line>
+Bob: <what option 2 means for Bob, one line>
+effect: <what option 2 changes, one line>
+size: M
+specs: 2
+file: app/views/offers/show.html.erb:7
+pick: 1 | <why you would take option 1, one line>
+why you: <why the call is the author's, one line>
+```
+````
+
+- The fence line is `` ```call `` and the call's comment id, as its entry starts. Each line is a label, a colon and its value, on one line: plain words, no markdown.
+- `question`: the call in one sentence, up to 200 characters.
+- `contrast`: up to three lines, each a short label (up to 20 characters), `|` and one line of what pulls two ways: today's behavior against the PR's, or one reviewer's ask against another's.
+- `person`: one to three people the examples are about, before the options: a simple first name (a capital letter, then 1 to 11 small letters), `|` and the person's role in up to 40 characters, as `Alice | a merchant` and `Bob | on staff`. Never a real person: no login, and no name from the PR, its code or its threads.
+- `option <n>`: one per option of the entry, in its order, numbered from 1, each with a title of up to 60 characters. Under it come one line per person (the person's name, a colon, and what the option means for that person), then `effect` (one line), `size` (`S`, `M` or `L`: how big the change is), `specs` (how many specs it adds or changes, 0 to 99) and up to 12 `file` lines (a path, its line and more line refs, each `:<line>`). An option that keeps the code as it is has no `file` line.
+- `pick`: the number of the option you would take and why, in one line, or `pick: none | <why no option is better>`. Leave it out when you have no view.
+- `why you`: one to four lines, each one reason the call is the author's and not yours, such as a stop class of section 4 or a product decision.
+- Every other line is up to 240 characters. A block that breaks one of these bounds, or names another count of options than its entry, is not drawn: the card shows the call from its entry alone.
 
 Write the report last, after the push and the replies. Then end your turn.
 

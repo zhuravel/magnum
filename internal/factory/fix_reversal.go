@@ -268,7 +268,7 @@ func liftHolds(l fixLoop, decided []fixwork.HeldThread) fixLoop {
 			return ok && lifted[n.ID]
 		})
 		if len(kept) > 0 {
-			carried = append(carried, fixwork.FixCarry{Report: c.Report, NeedsYou: kept, Answered: fixwork.AnsweredOf(kept, c.AnsweredSet())})
+			carried = append(carried, c.Kept(kept, c.AnsweredSet()))
 		}
 	}
 	l.Carried = carried
@@ -300,7 +300,7 @@ func keptHolds(prev fixLoop, calls map[string]time.Time) ([]fixwork.HeldThread, 
 			return !ok || !kept[n.ID]
 		})
 		if len(entries) > 0 {
-			carried = append(carried, fixwork.FixCarry{Report: c.Report, NeedsYou: entries, Answered: fixwork.AnsweredOf(entries, c.AnsweredSet())})
+			carried = append(carried, c.Kept(entries, c.AnsweredSet()))
 		}
 	}
 	return holds, carried

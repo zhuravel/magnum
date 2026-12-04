@@ -1038,9 +1038,10 @@ func (m factoryModel) nextOpen(c *QuestionCard, after int) int {
 }
 
 // setQuestion puts question cur on the card: the mark on the operator's
-// answer, else on the recommendation, else on none.
+// answer, else on the recommendation (a call's: the fixer's pick, when
+// its parts name one), else on none.
 func (m *factoryModel) setQuestion(c *QuestionCard, cur int) {
-	m.q.cur, m.q.cursor, m.q.reasons, m.q.typing, m.q.scroll = cur, -1, false, false, 0
+	m.q.cur, m.q.cursor, m.q.reasons, m.q.typing, m.q.scroll, m.q.files = cur, -1, false, false, 0, false
 	q := c.Questions[cur]
 	if a, ok := m.batches[m.task].answerOf(batchKey(q)); ok && a.option >= 0 {
 		m.q.cursor = a.option
@@ -1048,6 +1049,8 @@ func (m *factoryModel) setQuestion(c *QuestionCard, cur int) {
 		m.q.cursor = i // the answer from your past answers: o overrides it with the option you mark instead
 	} else if q.Recommended >= 0 && q.Recommended < len(q.Options) {
 		m.q.cursor = q.Recommended
+	} else if d := drawnDetail(q); c.Calls != nil && d != nil && d.Pick >= 1 && d.Pick <= len(q.Options) {
+		m.q.cursor = d.Pick - 1
 	}
 }
 
@@ -1165,7 +1168,7 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 		c.Questions[i] = q
 	}
 	c.Current = min(max(m.q.cur, 0), max(len(c.Questions)-1, 0))
-	c.Cursor, c.scroll = m.q.cursor, m.q.scroll
+	c.Cursor, c.scroll, c.files = m.q.cursor, m.q.scroll, m.q.files
 	if m.q.reasons {
 		c.NeedlessReasons = reasonWords(factoryNeedlessReasons)
 	}
@@ -1260,6 +1263,18 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		case "d":
 			r, _ := m.row(m.task)
 			return m.doneKey(r, followDone), true
+		case filesKey:
+			if drawnDetail(q) == nil {
+				return m.note("files: the fixer named no files for this call"), true
+			}
+			m.q.files = !m.q.files
+			return nil, true
+		}
+		if m.q.files { // the files view: esc goes back to the call, the call's own keys wait, the screen's work
+			if k == "esc" {
+				m.q.files = false
+			}
+			return nil, k == "esc" || callTakes(k)
 		}
 	}
 	if q.Past != "" { // an answer from your past answers: its own keys, ahead of the question's
@@ -1273,8 +1288,13 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 	case "k", "up":
 		m.q.cursor = max(m.q.cursor-1, 0)
 	case "pgdown", "ctrl+d": // the question's text on a pane too short for it (the card names the keys then)
-		text, context, example := newCardPainter(m.viewWidth(), m.st, m.g, m.now()).questionReading(q)
-		m.q.scroll = min(m.q.scroll+m.questionPage(), len(text)+len(context)+len(example))
+		p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
+		text, context, example := p.questionReading(q)
+		end := len(text) + len(context) + len(example)
+		if c.Calls != nil {
+			end = p.callReadingLen(*c, cur)
+		}
+		m.q.scroll = min(m.q.scroll+m.questionPage(), end)
 	case "pgup", "ctrl+u":
 		m.q.scroll = max(m.q.scroll-m.questionPage(), 0)
 	case "enter":
@@ -1306,6 +1326,15 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	return nil, true
+}
+
+// callTakes reports whether key k acts on the call on a call card (the
+// mark, a pick, a scroll): the keys its files view holds back.
+func callTakes(k string) bool {
+	if _, err := strconv.Atoi(k); err == nil {
+		return true
+	}
+	return slices.Contains([]string{"j", "k", "up", "down", "enter", "pgdown", "pgup", "ctrl+d", "ctrl+u", "backspace", "-", "−"}, k)
 }
 
 // questionPage is how many lines pgdn and pgup scroll the question card's

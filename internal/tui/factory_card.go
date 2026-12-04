@@ -155,6 +155,7 @@ func cleanQuestionCard(c QuestionCard) QuestionCard {
 			q.Options[j] = CardOption{Label: cleanText(o.Label), Means: cleanText(o.Means), Send: cleanText(o.Send), Own: o.Own,
 				Lead: o.Lead} // the lead is what a reply starts with, never drawn: its space stays
 		}
+		q.Detail = drawnDetail(q)
 		qs[i] = q
 	}
 	c.Questions = qs
@@ -585,39 +586,14 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 		return frame
 	}
 	q := c.Questions[cur]
-	text, context, example := p.questionReading(q)
-	parts := questionParts{
-		list: p.questionList(c, cur), cur: cur,
-		text:    p.textRows(1, p.st.Label, text),
-		context: p.textRows(1, p.st.Dim, context),
-		example: p.textRows(1, p.st.Dim, example),
-		scroll:  c.scroll,
-		marker:  func(s string) string { return p.textRows(1, p.st.Dim, []string{s})[0] },
+	if c.Calls != nil && c.files && q.Detail != nil { // f: the files each option of the call touches
+		head[0] = p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{callWhere(c, cur), noStyle}, seg{"files", noStyle})
+		frame, _ := p.assemble(head, p.callFiles(q), 0, c.rule, []string{p.hintsLine(callFilesHints())}, height)
+		return frame
 	}
-	if n == 1 && c.Calls == nil { // the header says "question 1 of 1": a list of one would draw the question a second time
-		parts.list = nil
-	}
-	rec := -1
-	if q.Recommended >= 0 && q.Recommended < len(q.Options) {
-		rec = q.Recommended
-	}
-	parts.choice = p.optionList(q.Options, c.Cursor, rec, q.Why)
-	if rec < 0 && len(q.Options) > 0 && c.Calls == nil { // a call card recommends nothing: the fixer left it to you
-		text := "no recommendation"
-		if why := strings.TrimSpace(strings.TrimPrefix(q.Why, "no recommendation:")); why != "" { // the reason, said once
-			text += ": " + why
-		}
-		if q.Forming != "" { // one is on its way: the question takes your answer meanwhile
-			text = "recommendation: forming (" + q.Forming + ")"
-		}
-		if c.Cursor < 0 || c.Cursor >= len(q.Options) {
-			text += p.g.sep + "nothing is marked: pick one (j k)"
-		}
-		parts.choice = append(parts.choice, p.textRows(1, p.st.Dim, wrapText(text, p.wrapW(1), 0))...)
-	}
-	if q.Past != "" { // answered for you: what it is, and where it came from, under the options
-		text := "answered from your past answers: " + q.Answer + p.g.sep + q.Past
-		parts.choice = append(parts.choice, p.textRows(1, p.st.Warn, wrapText(text, p.wrapW(1), 0))...)
+	parts := p.taskParts(c, cur)
+	if c.Calls != nil { // factory_call_card.go: the call in parts, or from the fixer's words
+		parts = p.callParts(c, cur)
 	}
 	own := p.questionHints(c, q, cur)
 	if c.Calls != nil {
@@ -643,6 +619,49 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 	}
 	frame, _ := p.assemble(head, body, p.markInView(body, room), c.rule, foot, height)
 	return frame
+}
+
+// taskParts are the parts of a task's question cur on card c: the batch's
+// questions (none for a batch of one, whose header names it), the question,
+// its context and example, its options with the recommended one and why,
+// or why there is none, and an answer from your past answers.
+func (p *cardPainter) taskParts(c QuestionCard, cur int) questionParts {
+	q := c.Questions[cur]
+	text, context, example := p.questionReading(q)
+	parts := questionParts{
+		list: p.questionList(c, cur), cur: cur,
+		text:    p.textRows(1, p.st.Label, text),
+		context: p.textRows(1, p.st.Dim, context),
+		example: p.textRows(1, p.st.Dim, example),
+		scroll:  c.scroll,
+		marker:  func(s string) string { return p.textRows(1, p.st.Dim, []string{s})[0] },
+	}
+	if len(c.Questions) == 1 { // the header says "question 1 of 1": a list of one would draw the question a second time
+		parts.list = nil
+	}
+	rec := -1
+	if q.Recommended >= 0 && q.Recommended < len(q.Options) {
+		rec = q.Recommended
+	}
+	parts.choice = p.optionList(q.Options, c.Cursor, rec, q.Why)
+	if rec < 0 && len(q.Options) > 0 {
+		text := "no recommendation"
+		if why := strings.TrimSpace(strings.TrimPrefix(q.Why, "no recommendation:")); why != "" { // the reason, said once
+			text += ": " + why
+		}
+		if q.Forming != "" { // one is on its way: the question takes your answer meanwhile
+			text = "recommendation: forming (" + q.Forming + ")"
+		}
+		if c.Cursor < 0 || c.Cursor >= len(q.Options) {
+			text += p.g.sep + "nothing is marked: pick one (j k)"
+		}
+		parts.choice = append(parts.choice, p.textRows(1, p.st.Dim, wrapText(text, p.wrapW(1), 0))...)
+	}
+	if q.Past != "" { // answered for you: what it is, and where it came from, under the options
+		text := "answered from your past answers: " + q.Answer + p.g.sep + q.Past
+		parts.choice = append(parts.choice, p.textRows(1, p.st.Warn, wrapText(text, p.wrapW(1), 0))...)
+	}
+	return parts
 }
 
 // scrollKeys are the keys that scroll the question card's text on a pane
@@ -689,7 +708,7 @@ func (q questionParts) fit(room int) (lines []string, windowed bool) {
 	cat := func(blanks bool, list, read []string) []string {
 		var out []string
 		out = append(out, list...)
-		if blanks {
+		if blanks && len(list) > 0 { // with no list, the head's blank is the one above the question
 			out = append(out, "")
 		}
 		out = append(out, read...)
@@ -1062,9 +1081,13 @@ func (p *cardPainter) recap(c QuestionCard, height int) string {
 		if tag == "recommended" {
 			tagSt = p.st.OK
 		}
+		if calls { // a reply is drawn whole, wrapped, with no tag: as it is posted
+			body = append(body, p.rows(textX, wrapSegs([]seg{{q.Answer, noStyle}}, p.width-1-textX))...)
+			continue
+		}
 		tagW := ansi.StringWidth(tag)
 		ansW := p.width - cardTagMargin - tagW - 2 - textX
-		if ansW < 12 || calls { // a reply is drawn whole, with no tag
+		if ansW < 12 {
 			tag, ansW = "", p.width-1-textX
 		}
 		ps := []placed{at(textX, ansW, seg{q.Answer, noStyle})}

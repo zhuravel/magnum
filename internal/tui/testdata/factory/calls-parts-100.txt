@@ -1,0 +1,36 @@
+ magnum factory · #4602 · the fixer left you a call                                        esc back 
+ Coupon rounding · left 28m ago · claude-fix starts after your y
+
+   P2   Should a split discount round each line or the total?
+        discount.rb:142 · claude-fix: not fixed, no default taken
+
+      ┃ today      each line rounds on its own, so three lines can lose a cent
+      ┃ the clash  receipts show the line amounts, the ledger keeps the total
+
+  WHAT EACH OPTION MEANS · In the examples Alice is a merchant and Bob is on staff.
+ ╭─ 1  Round each line, then sum ───────────────────────────────────────────────────────────────╮
+ │ Alice   Alice's receipt lines add up to the total she sees                                   │
+ │ Bob     Bob's ledger can differ from the charge by a cent                                    │
+ │                                                                                              │
+ │ effect  receipts stay exact line by line; the ledger total moves by up to a cent             │
+ │ change  S · 2 files · 1 spec                                                                 │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ╭─ 2  Sum the lines, then round once ──────────────────────────────────── ★ claude-fix's pick ─╮
+ │ Alice   Alice's line amounts can differ from her total by a cent                             │
+ │ Bob     Bob's ledger matches the charge exactly                                              │
+ │                                                                                              │
+ │ effect  the charge and the ledger agree; a receipt line can show a cent off                  │
+ │ change  M · 3 files · 2 specs                                                                │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ★ why 2    the charge is what the bank sees, and option 2 keeps it equal to the ledger
+  ! why you  it changes what merchants see on their receipts
+             option 1 and option 2 both pass the specs
+
+   1  Round each line, then sum
+   2  Sum the lines, then round once                                        ★ claude-fix's pick
+   3  Type your own answer
+   4  Won't fix (say why)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1-4 pick · j k move · enter take · f files · b thread · e claude-fix.md · esc back

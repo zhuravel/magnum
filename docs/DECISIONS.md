@@ -40209,6 +40209,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
     check a write into a declared because's own fields. Such words read as the generic class, so the
     screen stays honest.
   - No migration, no new configuration key, no new key binding, no new dependency.
+- **The fixer's call card draws its call in parts** (2026-12-04, the call card's variant B: the screen and
+  the fixer's parts). Before, the card drew a call as the fixer's one long entry: its title twice, the
+  options cut at 200 runes with "…" (fixwork.ChoiceOptions), and the reply posted was the cut label, so the
+  author's decision lost its end. "; or" also stayed at the end of the first option (trimOption), and every
+  quiet word was the screens' dim white, which reads as plain text on a dark theme.
+  - The fixer's parts. The fix skill (section 4, step 6, and section 7) asks the fixer for a seventh section,
+    `## Call details`, after `## Other reviewers`: one fenced block per author's call under `## Needs you`, its
+    fence line `` ```call <comment id> ``, then labelled lines: the question, up to three contrast lines, one
+    to three people of the examples (a simple first name and a role: Alice a merchant, Bob on staff; never a
+    real person), one `option <n>` per option of the entry with a line per person, its effect, its size (S, M
+    or L), its spec count and up to 12 files, the fixer's pick and why, and one to four reasons the call is
+    the author's. The entry under `## Needs you` stays one line, so every reader of it works as before.
+  - The parse (fixwork.ReadCallDetails, CallDetail.Valid, DetailFor). The section reads anywhere after
+    `## Needs you`; an older build stops at its unknown heading and loses nothing, since the skill puts it
+    last. Every value is cleaned (control characters to spaces, token-shaped text masked) and bounded; a
+    block that breaks a bound, does not close, repeats an id, or names another count of options than its
+    entry's is no detail, and the card draws the call from its words. A label the parse does not know is
+    skipped, so a later skill can add one.
+  - The carry. The details ride with the calls: FixReport.Details, the factory loop's record
+    (fixLoop.Details, and FixCarry.Details for a carried group, kept only for the entries kept: FixCarry.Kept),
+    the look's call (LookCall.Detail, which Ledger.Clone copies through CallDetail.Clone), and the screen's
+    FixerCall.Detail; a call the fresh look finds resolved drops its details with it. magnum's own loop carries
+    none: the screen reads no carried record of it, so its carried call draws from its words.
+  - The card in parts (tui's factory_call_card.go). The priority chip and the question, a quiet line with the
+    place and what the fixer did, the contrast, the people, a box per option (two side by side from 120
+    columns when their heads fit, else one under the other), the pick with a green star and its reason, the
+    reasons the call is yours, then the pick list of the options' titles with the mark on the pick. `f`, free
+    on the call card (it fixes on home and on a task's card), shows the files each option touches with their
+    line refs; `f` or `esc` goes back, and the call's keys wait while it shows. An option replies its title
+    and its words whole (factory's detailReply), so the fixer's next run reads the option as before.
+  - The card from the words (a call without parts: an older report, a block that did not read, a declined
+    finding). It invents no example and no pick: the title once, the reasons after the options a line each,
+    each option whole and wrapped, its steps a line each when it lists three or more after a colon, code and
+    paths quiet. Nothing on either card is cut with "…": the words wrap.
+  - The two bugs. ChoiceOptions keeps an option whole up to 1000 runes, and gives no options for one past it
+    or one that ends in "…", so a reply is never a cut label; a look call whose option the entry's cut reaches
+    is not recorded. trimOption drops "; or" and "; and" too. The recap draws each reply whole, wrapped, as it
+    is posted.
+  - Quiet text on this card alone is bright black (ANSI 8). Whether every screen's quiet text should move to
+    it is left for a later decision.
+  - No migration, no new configuration key, no new dependency; one new key on the call card (`f`).
 
 ## Learned rules
 

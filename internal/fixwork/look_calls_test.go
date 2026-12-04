@@ -70,11 +70,18 @@ func TestALookCallComesFromTheNewestReportThatNamesTheThread(t *testing.T) {
 			t.Errorf("%s: %+v, %v; want %+v, %v", tc.name, got, ok, tc.want, tc.ok)
 		}
 	}
-	dirty := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{strings.Replace(callEntry, "(a) Keep", "(a)\x1b[31m Keep", 1) +
-		" " + strings.Repeat("z", 2100)}}
+	// The words after the options' sentence are cut; the options are whole.
+	inline := "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: (a)\x1b[31m keep the import, or (b) move it? "
+	dirty := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{inline + strings.Repeat("z", 2100)}}
 	if got, ok := LookCallOf(callThread, callURL, []CallReport{dirty}, raised); !ok || strings.Contains(got.Entry, "\x1b") ||
 		len([]rune(got.Entry)) != lookCallMax || !strings.HasSuffix(got.Entry, "…") {
 		t.Errorf("the dirty call = %q, %v; want its words cleaned and cut at %d runes", got.Entry, ok, lookCallMax)
+	}
+	// An option the cut reaches is no whole option: the call offers none,
+	// and the look records none (EntryOptions).
+	cut := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{callEntry + " " + strings.Repeat("z", 2100)}}
+	if got, ok := LookCallOf(callThread, callURL, []CallReport{cut}, raised); ok {
+		t.Errorf("a call whose last option the cut reaches = %q, want none", got.Entry)
 	}
 }
 

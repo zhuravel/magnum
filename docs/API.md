@@ -17394,6 +17394,7 @@ type FixerCall struct {
 	Magnums         bool
 	Title, Words    string
 	Options         []string
+	Detail          *fixwork.CallDetail
 	At              time.Time
 }
     FixerCall is a decision call the fixer of a PR left you, as the factory
@@ -17404,8 +17405,9 @@ type FixerCall struct {
     else words of the screen's own), the fixer's words about it after its
     place (Words: control characters as spaces, token-shaped text masked,
     cut at fixCallMax runes; "" when no report names its thread), the options
-    an author's call names (Options, fixwork.ChoiceOptions), and when the
-    fixer left it (At: magnum's record of its calls, pr.<id>.fix_calls,
+    an author's call names (Options, fixwork.ChoiceOptions), the fixer's
+    details of the call (Detail, fixwork.DetailFor: nil for none), and when
+    the fixer left it (At: magnum's record of its calls, pr.<id>.fix_calls,
     on a PR magnum fixes; the factory's raise of them, its loop's Attention.At,
     on one the factory fixes; zero when neither says). All of it but the thread
     is data the screen only draws.
@@ -23909,18 +23911,19 @@ func ChoiceOptions(words string) []string
         sentence), they are read from that sentence alone, from the first marker
         to the first "?" or ". " after it, whichever comes first (a marker after
         it is not read): each option is its marker and its text up to the next
-        marker, without a trailing ", or", ", and", ";" or ","; the last ends
-        where the sentence does, without a stop that ends the words; each is cut
-        at callOptionMax runes;
-      - as sentences of their own (the second marker starts a sentence: it
-        follows ". ", "? " or "! "), each option runs over its sentences to the
-        next marker that starts a sentence, and the last one to the end of the
-        words, without the stop that ends it; a marker inside a sentence is the
-        option's text, not an option; each is cut at sentenceOptionMax runes.
+        marker, without the words that join it to the next one (trimOption); the
+        last ends where the sentence does, without a stop that ends the words;
+      - as sentences of their own (the second marker starts a sentence:
+        it follows ". ", "? " or "! "), each option runs over its sentences to
+        the next marker that starts a sentence, and the last one to the end of
+        the words, without the stop that ends it; a marker inside a sentence is
+        the option's text, not an option.
 
-    Either way every marker read must be the next one, two to seven of them:
-    fewer than two, a marker out of order or after a gap, or more than seven
-    give none, never a wrong one, and your own words answer them.
+    Either way every marker read must be the next one, two to seven of them,
+    and every option whole (wholeOptions): fewer than two, a marker out of order
+    or after a gap, more than seven, or an option past callOptionMax runes or
+    cut before the read give none, never a wrong one, and your own words answer
+    them.
 
 func ConfirmPush(ctx context.Context, c PushConfirm, head string) error
     ConfirmPush checks that GitHub has head, the commit the fixer says it
@@ -23991,6 +23994,10 @@ func DefaultsWords(calls []DefaultCall, ref string) string
     "1 default taken (the fixer took the safer option of your call; `magnum
     fix example/shop#7 --decide <thread>="<your choice>"` picks the other one):
     <link>"; "" for none.
+
+func DetailsOf(details map[string]CallDetail, entries []string) map[string]CallDetail
+    DetailsOf are the details of details whose comment ids entries name (nil for
+    none): a group carries the details of its own entries alone.
 
 func EnforcedMissing(pr store.PR, g store.GitHubRequiredChecks) []string
     EnforcedMissing are the checks g, GitHub's list of what its rulesets or
@@ -24406,6 +24413,13 @@ func ReadCIFailures(ctx context.Context, gh CIReadClient, owner, name string, pr
     (magnum's start or re-run) that ran again since it failed (CIRunNow) makes
     it Moved; either returns at once, with no file. A log alone that could not
     be read is that job's Unread in the file.
+
+func ReadCallDetails(lines []string) map[string]CallDetail
+    ReadCallDetails reads lines, those of a report's "## Call details"
+    (trimmed): each block by its comment id, when it reads and holds its bounds
+    (CallDetail.Valid), the first detailsBlocksMax blocks at most. Lines outside
+    a block are not read, nor a block never closed; an id with two blocks has
+    none, since neither is sure. nil for none.
 
 func RefusedHeadBranch(repo store.Repo, pr store.PR, base string) string
     RefusedHeadBranch says why magnum never pushes to pr's branch, "" when it
@@ -25017,15 +25031,79 @@ type CIStart struct {
     run on a colleague's PR ended without the required check it waits for (zero:
     not said), once per head.
 
+type CallContrast struct {
+	Label string `json:"label"`
+	Text  string `json:"text"`
+}
+    CallContrast is a line of a call's contrast: its label ("docs say", "this
+    PR") and its text.
+
+type CallDetail struct {
+	Question string         `json:"question"`
+	Contrast []CallContrast `json:"contrast,omitempty"`
+	People   []CallPerson   `json:"people"`
+	Options  []CallOption   `json:"options"`
+	Pick     int            `json:"pick,omitempty"`
+	PickWhy  string         `json:"pick_why,omitempty"`
+	WhyYou   []string       `json:"why_you"`
+}
+    CallDetail is the fixer's details of one author's call (its report's "##
+    Call details" block): the question in one sentence, up to three lines that
+    contrast what clashes (Contrast), the people its examples are about (People:
+    a first name and a role, never a real person's), its options in the order
+    of the entry's markers, the fixer's pick (Pick, from 1; 0: none) and why
+    (PickWhy; with no pick, why none, or nothing), and why the call is the
+    author's, one reason a line (WhyYou). All of it is the fixer's words: drawn,
+    never acted on.
+
+func DetailFor(details map[string]CallDetail, id string, options int) (CallDetail, bool)
+    DetailFor is the detail of details whose comment id is id, when it offers
+    options options (the entry's, ChoiceOptions): its options are the entry's,
+    one for one, so a count that differs is no detail. ok is false for none.
+
+func (d CallDetail) Clone() CallDetail
+    Clone is a copy of d that shares no slice with it.
+
+func (d CallDetail) Valid() bool
+    Valid reports whether d holds its bounds, as the parse reads it and as a
+    record carries it: a question; up to three contrast lines, each a label and
+    a text; one to three people, each a plain first name, once, that is no label
+    of the block, and a role; two to seven options (as an entry's markers),
+    each with a title, a line for each person, an effect, a size of S, M or L, a
+    spec count and up to twelve files; a pick of one of them, with why, or none;
+    one to four reasons the call is yours. Every text within its rune bound.
+
+type CallOption struct {
+	Title  string   `json:"title"`
+	Means  []string `json:"means"`
+	Effect string   `json:"effect"`
+	Size   string   `json:"size"`
+	Specs  int      `json:"specs"`
+	Files  []string `json:"files,omitempty"`
+}
+    CallOption is an option of a call's details: its short title, what it means
+    for each person of the call (Means, in the order of People), its effect in
+    a line, its size (S, M or L), the specs it adds and the files it touches,
+    each with its line refs.
+
+type CallPerson struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+    CallPerson is a person a call's examples are about: a first name ("Alice")
+    and a role as it reads after "is" ("a merchant", "on staff").
+
 type CallReport struct {
 	Path     string
 	NeedsYou []string
+	Details  map[string]CallDetail
 	Ended    time.Time
 	Written  time.Time
 }
     CallReport is a fixer's report a look call may come from (LookCallOf):
-    its path, its "## Needs you" entries, when its run ended (zero: not known)
-    and when its file was written.
+    its path, its "## Needs you" entries, its details of its author's calls
+    (FixReport.Details), when its run ended (zero: not known) and when its file
+    was written.
 
 func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport, bool)
     ReadCallReport reads f, the fixer's report of run runID at path, at most
@@ -25407,16 +25485,20 @@ type Facts struct {
     and `magnum pause`.
 
 type FixCarry struct {
-	Report   string   `json:"report"`
-	NeedsYou []string `json:"needs_you"`
-	Answered []string `json:"answered,omitempty"`
+	Report   string                `json:"report"`
+	NeedsYou []string              `json:"needs_you"`
+	Answered []string              `json:"answered,omitempty"`
+	Details  map[string]CallDetail `json:"details,omitempty"`
 }
     FixCarry is the calls one earlier cycle of a fix loop left the author
     (FixState.Carried): the cycle's report, beside which its files place the
     threads, the entries of its "## Needs you" still asked (in the fixer's
-    own words, so never put in an event or a log), and the comment ids among
-    them whose threads showed their answer and ask only for the resolution (as
-    FixState.Answered).
+    own words, so never put in an event or a log), the comment ids among them
+    whose threads showed their answer and ask only for the resolution (as
+    FixState.Answered), and the fixer's details of the author's calls among them
+    (Details, by comment id: its report's "## Call details", which the factory
+    screen's call card draws; none for a report without them, or a group made
+    again from calls).
 
 func CarriedLeft(carried []FixCarry, entries []string, took LaterWork, heldOpen func(NeedsYouEntry) bool,
 	whose func(report string) func(NeedsYouEntry) (magnums, known bool)) []FixCarry
@@ -25432,13 +25514,19 @@ func CarriedLeft(carried []FixCarry, entries []string, took LaterWork, heldOpen 
     and another reviewer's item the file lists answered, waiting, or not at all.
     A group left with no entry goes.
 
-func CarryOn(carried []FixCarry, report string, needs []string, answered map[string]bool) []FixCarry
-    CarryOn is carried with the calls of the cycle at report (needs, and the
-    threads among them answered asks only to resolve) after it, as the next
-    cycle takes them on; carried itself when that cycle left none.
+func CarryOn(carried []FixCarry, report string, needs []string, answered map[string]bool, details map[string]CallDetail) []FixCarry
+    CarryOn is carried with the calls of the cycle at report (needs, the threads
+    among them answered asks only to resolve, and the fixer's details of its
+    author's calls, details, by comment id) after it, as the next cycle takes
+    them on; carried itself when that cycle left none.
 
 func (c FixCarry) AnsweredSet() map[string]bool
     AnsweredSet is Answered as a set (nil for none).
+
+func (c FixCarry) Kept(needs []string, answered map[string]bool) FixCarry
+    Kept is c with only needs, entries of its own, still asked: those of its
+    answered (answered: whose threads ask only for the resolution) and its
+    details that needs name.
 
 type FixCommit struct {
 	SHA     string // 7 to 40 hex digits, as the fixer wrote it
@@ -25542,6 +25630,11 @@ type FixReport struct {
 	// words but for the fixed ones magnum reads (JudgedReviews); none for a
 	// report without the section. A line that is no bullet is left out.
 	Others []string
+	// Details are the fixer's details of its author's calls ("## Call
+	// details", ReadCallDetails), by comment id: the parts the call card
+	// draws, each block that reads and holds its bounds; nil for a report
+	// without the section.
+	Details map[string]CallDetail
 }
     FixReport is what the fixer reports.
 
@@ -26128,12 +26221,13 @@ func (a *LookAsk) Waiting() bool
     its table took it, and no refusal was read.
 
 type LookCall struct {
-	Thread int64     `json:"thread"`
-	URL    string    `json:"url,omitempty"`
-	Report string    `json:"report"`
-	At     time.Time `json:"at"`
-	Dated  string    `json:"dated"`
-	Entry  string    `json:"entry"`
+	Thread int64       `json:"thread"`
+	URL    string      `json:"url,omitempty"`
+	Report string      `json:"report"`
+	At     time.Time   `json:"at"`
+	Dated  string      `json:"dated"`
+	Entry  string      `json:"entry"`
+	Detail *CallDetail `json:"detail,omitempty"`
 }
     LookCall is a call the fixer left you in one of magnum's threads that the
     look's raise names (Ledger.LookCalls): the thread (its first comment's id)
@@ -26142,16 +26236,20 @@ type LookCall struct {
     time, LookCallFileTime; never the raise's time, nor a loop's hand-off)
     and the report's "## Needs you" entry (Entry: the fixer's words, control
     characters as spaces, token-shaped text masked, cut at lookCallMax runes),
-    whose options the call offers (EntryOptions).
+    whose options the call offers (EntryOptions), and the fixer's details of
+    the call (Detail: its report's "## Call details" block of the thread, when
+    its options are the entry's, DetailFor; nil for none), which the factory
+    screen's call card draws.
 
 func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) (LookCall, bool)
     LookCallOf is the fixer's open call in magnum's thread root (url its link)
     that reports hold (any order): the newest of them made at or before raised
     (its run's end, else its file's time) whose "## Needs you" names the
     thread decides, and its entry must be an author's call that offers options
-    (EntryOptions). ok is false when none names the thread, or the newest
-    that does offers none: a report that says the fixer fixed the finding,
-    or declined it, takes back the options an older one named.
+    (EntryOptions), with its details when the report has them for those options
+    (DetailFor). ok is false when none names the thread, or the newest that does
+    offers none: a report that says the fixer fixed the finding, or declined it,
+    takes back the options an older one named.
 
 type LookRead struct {
 	Items    ExternalItems
@@ -44912,6 +45010,39 @@ type CIInfo struct {
 }
     CIInfo is the head commit's CI as the board shows it.
 
+type CallDetail struct {
+	Question string
+	Contrast []CallLine
+	People   []CallLine
+	Options  []CallDetailOption
+	Pick     int
+	PickWhy  string
+	WhyYou   []string
+}
+    CallDetail is the fixer's details of a call card's call (its report's "##
+    Call details" block, which the factory reads and holds to its bounds): the
+    question in one sentence, the lines that contrast what clashes (Contrast:
+    a label and a text each), the people its examples are about (People: a name
+    and a role each, "Alice", "a merchant"), its options in the order of the
+    card's (each the card's option of the same index), the fixer's pick (Pick,
+    from 1; 0: none) and why (PickWhy), and why the call is yours, a reason a
+    line (WhyYou). All of it is the fixer's words: drawn, never acted on.
+
+type CallDetailOption struct {
+	Title, Effect, Size string
+	Means               []string
+	Specs               int
+	Files               []string
+}
+    CallDetailOption is an option of a call's details: its short title,
+    what it means for each person (Means, in the order of People), its effect,
+    its size (S, M or L), the specs it adds and the files it touches, each with
+    its line refs.
+
+type CallLine struct{ Label, Text string }
+    CallLine is a labelled line of a call's details: a contrast's label and
+    text, or a person's name and role.
+
 type CallReply struct {
 	Thread int64
 	Text   string
@@ -45019,6 +45150,13 @@ type CardQuestion struct {
 	// task's question.
 	Thread     int64
 	URL, Place string
+	// Detail is a call card's call in parts, the fixer's details of it
+	// (CallDetail): the card draws the question, its contrast, the people
+	// of its examples, a box per option, the fixer's pick and why the call
+	// is yours, and f shows the files each option touches. nil: the card
+	// draws the call from the fixer's words (Context) and options alone,
+	// and invents nothing.
+	Detail *CallDetail
 
 	// Past is where the answer came from when the answerer gave it from
 	// your past answers ("from your answer in task 11 (revision 1,

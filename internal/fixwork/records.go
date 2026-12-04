@@ -253,18 +253,29 @@ func ParseFixOff(s string) (FixOff, bool) {
 // FixCarry is the calls one earlier cycle of a fix loop left the author
 // (FixState.Carried): the cycle's report, beside which its files place the
 // threads, the entries of its "## Needs you" still asked (in the fixer's
-// own words, so never put in an event or a log), and the comment ids among
+// own words, so never put in an event or a log), the comment ids among
 // them whose threads showed their answer and ask only for the resolution
-// (as FixState.Answered).
+// (as FixState.Answered), and the fixer's details of the author's calls
+// among them (Details, by comment id: its report's "## Call details",
+// which the factory screen's call card draws; none for a report without
+// them, or a group made again from calls).
 type FixCarry struct {
-	Report   string   `json:"report"`
-	NeedsYou []string `json:"needs_you"`
-	Answered []string `json:"answered,omitempty"`
+	Report   string                `json:"report"`
+	NeedsYou []string              `json:"needs_you"`
+	Answered []string              `json:"answered,omitempty"`
+	Details  map[string]CallDetail `json:"details,omitempty"`
 }
 
 // AnsweredSet is Answered as a set (nil for none).
 func (c FixCarry) AnsweredSet() map[string]bool {
 	return FixState{Answered: c.Answered}.AnsweredSet()
+}
+
+// Kept is c with only needs, entries of its own, still asked: those of
+// its answered (answered: whose threads ask only for the resolution) and
+// its details that needs name.
+func (c FixCarry) Kept(needs []string, answered map[string]bool) FixCarry {
+	return FixCarry{Report: c.Report, NeedsYou: needs, Answered: AnsweredOf(needs, answered), Details: DetailsOf(c.Details, needs)}
 }
 
 // Kinds of a fix's push record (Push.Kind).

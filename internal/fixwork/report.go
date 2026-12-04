@@ -49,6 +49,13 @@ package fixwork
 // fixer's judgment of a review body there (JudgedReviews), and a report
 // without it (one from before the external file) is still whole.
 //
+// "## Call details" (call_details.go) may come anywhere after "## Needs
+// you", the skill's place for it the end: one fenced block per author's
+// call under Needs you, which only the factory screen's call card draws.
+// A report without it is whole, a block that does not read is no detail,
+// and the section never makes a report fail. A build from before it stops
+// reading at its heading, which the skill puts last for that reason.
+//
 // ParseFixReport reads it the way the engine's reportProblem reads a
 // reviewer's report: strict about the marker and the headings, lenient
 // about whitespace.
@@ -113,6 +120,11 @@ type FixReport struct {
 	// words but for the fixed ones magnum reads (JudgedReviews); none for a
 	// report without the section. A line that is no bullet is left out.
 	Others []string
+	// Details are the fixer's details of its author's calls ("## Call
+	// details", ReadCallDetails), by comment id: the parts the call card
+	// draws, each block that reads and holds its bounds; nil for a report
+	// without the section.
+	Details map[string]CallDetail
 }
 
 // The report's sections, in the order they come.
@@ -153,12 +165,12 @@ func ParseFixReport(text string, runID string) (FixReport, error) {
 	if runID == "" || got != runID {
 		return FixReport{}, ErrFixReportMarker
 	}
-	bodies, tail, err := fixSectionBodies(string(rest))
+	bodies, tail, details, err := fixSectionBodies(string(rest))
 	if err != nil {
 		return FixReport{}, err
 	}
 
-	var rep FixReport
+	rep := FixReport{Details: ReadCallDetails(details)}
 	if err := rep.readPushed(bodies[fixSectionPushed]); err != nil {
 		return FixReport{}, err
 	}
@@ -213,16 +225,22 @@ var tailHeadings = [tailSections]string{optionalHeading, defaultsHeading, others
 // under each section that may follow "## Needs you" (tailHeadings: the
 // optional calls, the defaults taken, the other reviewers), each read when
 // its heading comes after the ones before it, by the same rule as Needs
-// you's (nil for one that does not come).
-func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSections][]string, err error) {
+// you's (nil for one that does not come). details are the lines of "##
+// Call details" (detailsSection), wherever it comes after Needs you: the
+// sections around it read as if it were not there.
+func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSections][]string, details []string, err error) {
 	next := fixSectionPushed    // the section whose heading is due
 	in := -1                    // the section being read, -1 before the first heading
 	gap := false                // a blank line follows the last section's list so far
 	after := -1                 // the section after Needs you being read, -1 for Needs you's own
 	var came [tailSections]bool // which headings of tailHeadings came
+	var calls detailsSection    // "## Call details", in any place after Needs you
 	for raw := range strings.SplitSeq(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		if in == fixSectionNeedsYou {
+			if calls.take(line) {
+				continue
+			}
 			list := &bodies[in]
 			if after >= 0 {
 				list = &tail[after]
@@ -246,7 +264,7 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSect
 		}
 		if i := slices.Index(fixHeadings[:], line); i >= 0 {
 			if i != next {
-				return bodies, tail, fmt.Errorf("%w: found %s where %s was due", ErrFixReportPartial, fixHeadings[i], fixHeadings[next])
+				return bodies, tail, nil, fmt.Errorf("%w: found %s where %s was due", ErrFixReportPartial, fixHeadings[i], fixHeadings[next])
 			}
 			in, next = i, next+1
 			continue
@@ -259,15 +277,15 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSect
 		}
 	}
 	if next < fixSections {
-		return bodies, tail, fmt.Errorf("%w: no %s", ErrFixReportPartial, fixHeadings[next])
+		return bodies, tail, nil, fmt.Errorf("%w: no %s", ErrFixReportPartial, fixHeadings[next])
 	}
 	whole := !slices.Contains(came[:], false) // the fixer finished writing
 	for i, b := range bodies {
 		if len(b) == 0 && (i != fixSectionNeedsYou || !whole) {
-			return bodies, tail, fmt.Errorf("%w: %s is empty", ErrFixReportPartial, fixHeadings[i])
+			return bodies, tail, nil, fmt.Errorf("%w: %s is empty", ErrFixReportPartial, fixHeadings[i])
 		}
 	}
-	return bodies, tail, nil
+	return bodies, tail, calls.lines, nil
 }
 
 // commitDetail reports whether raw, a "## Pushed" line as written (line,

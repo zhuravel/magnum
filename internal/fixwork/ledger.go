@@ -308,6 +308,12 @@ func (l Ledger) Clone() Ledger {
 	l.Reviews, l.FixerHeads, l.Raised, l.Starts = slices.Clone(l.Reviews), slices.Clone(l.FixerHeads), slices.Clone(l.Raised), slices.Clone(l.Starts)
 	l.Read.Cut, l.Read.Others, l.Read.Mine = slices.Clone(l.Read.Cut), slices.Clone(l.Read.Others), slices.Clone(l.Read.Mine)
 	l.Conflict.Paths, l.LookCalls = slices.Clone(l.Conflict.Paths), slices.Clone(l.LookCalls)
+	for i, c := range l.LookCalls {
+		if c.Detail != nil {
+			d := c.Detail.Clone()
+			l.LookCalls[i].Detail = &d
+		}
+	}
 	if l.Asked != nil {
 		a := *l.Asked
 		a.Keys = slices.Clone(a.Keys)

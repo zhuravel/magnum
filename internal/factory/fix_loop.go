@@ -6,7 +6,8 @@ package factory
 // which 0009 has no column for, is loop.json in the PR work's folder (no
 // migration): when it started and who asked, the fixer's turns on the PR,
 // the last cycle's report and the calls its fixer left you (NeedsYou,
-// Answered) while its push is re-reviewed, the calls earlier cycles left
+// Answered, and its details of the author's calls among them, Details)
+// while its push is re-reviewed, the calls earlier cycles left
 // and the loop carries to its end (Carried, fixwork.FixCarry, as the
 // engine's FixState.Carried), the keys of the items its fixer leaves alone
 // (Waits, as FixState.Waits: the external file marks them), the
@@ -70,6 +71,11 @@ type fixLoop struct {
 	Carried   []fixwork.FixCarry     `json:"carried,omitempty"`
 	Waits     []string               `json:"waits,omitempty"`
 	Optional  []fixwork.OptionalCall `json:"optional,omitempty"`
+	// Details are the fixer's details of the author's calls among NeedsYou
+	// (its report's "## Call details", fixwork.DetailsOf): the next cycle
+	// carries them with the calls (fixwork.CarryOn), so the call card of a
+	// carried call draws them too.
+	Details map[string]fixwork.CallDetail `json:"details,omitempty"`
 	// Holds are magnum's own threads the loop holds for you: the reversals
 	// it went on beside (fix_reversal.go), each also a call it carries
 	// (Carried, Calls). Every cycle's external file names them (Held), so

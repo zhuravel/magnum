@@ -101,9 +101,9 @@ func TestEnterOnAPRRowWithCallsOpensItsCallCard(t *testing.T) {
 	if h.m.view != fvQuestion || h.m.task != -72 {
 		t.Fatalf("enter opened view %v of %d, want #4602's call card", h.m.view, h.m.task)
 	}
-	mustContain(t, h.view(), "#4602 · call 1 of 2 · P2 app/models/merger.rb:287", "Coupon rounding · left 25m ago · claude-fix starts after your y",
-		"Colliding records publish another record's settings", "claude-fix: not fixed. The author's call",
-		"1  (a) decide a renamed record as a whole", "2  (b) keep field choices, show every conflicting setting",
+	mustContain(t, h.view(), "#4602 · call 1 of 2", "Coupon rounding · left 25m ago · claude-fix starts after your y",
+		"P2   Colliding records publish another record's settings", "app/models/merger.rb:287 · claude-fix: not fixed",
+		"THE AUTHOR'S CALL · pick one", "1  (a) decide a renamed record as a whole", "2  (b) keep field choices, show every conflicting setting",
 		"3  Type your own answer", "4  Won't fix (say why)", "b thread", "e claude-fix.md", "d done on GitHub")
 	mustNotContain(t, h.view(), "recommended", "no recommendation", "needless")
 }
@@ -116,7 +116,7 @@ func TestTheWalkOpensCallCardsOldestFirst(t *testing.T) {
 	if h.m.view != fvQuestion || h.m.task != 3 {
 		t.Fatalf("a opened view %v of %d, want PR-12360's call card", h.m.view, h.m.task)
 	}
-	mustContain(t, h.view(), "PR-12360 · the fixer left you a call · P1 app/a.rb:9")
+	mustContain(t, h.view(), "PR-12360 · the fixer left you a call", "P1   ", "app/a.rb:9")
 	h.m.walked[3] = true
 	h.m.walkOn(3)
 	if h.m.view != fvQuestion || h.m.task != -72 {

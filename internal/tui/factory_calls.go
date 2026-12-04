@@ -34,12 +34,13 @@ func batchKey(q CardQuestion) string {
 	return q.Text
 }
 
-// optionAnswer is what option o of card c answers: on a call card its label
-// exactly as the card draws it (cleaned: the reply posted is the reply you
-// saw), else what it sends (optionSends).
+// optionAnswer is what option o of card c answers: on a call card its
+// reply cleaned, which the recap shows exactly as it is posted (its words
+// whole, as the card draws them; for a call drawn in parts, its title and
+// its words, detailReply), else what it sends (optionSends).
 func optionAnswer(c *QuestionCard, o CardOption) string {
 	if c != nil && c.Calls != nil {
-		return cleanText(o.Label)
+		return cleanText(optionSends(o))
 	}
 	return optionSends(o)
 }
@@ -78,8 +79,8 @@ func (m *factoryModel) openThread(q CardQuestion) tea.Cmd {
 }
 
 // callHints are the key hints of call card c's question q: the options,
-// the mark, the thread, the fixer's report (its name, the fixer's), done
-// on GitHub and back.
+// the mark, the files view of a call drawn in parts, the thread, the
+// fixer's report (its name, the fixer's), done on GitHub and back.
 func callHints(c QuestionCard, q CardQuestion) []hint {
 	var hs []hint
 	switch n := len(q.Options); {
@@ -89,6 +90,9 @@ func callHints(c QuestionCard, q CardQuestion) []hint {
 		hs = append(hs, hint{fmt.Sprintf("1-%d", n), "pick"})
 	}
 	hs = append(hs, hint{"j k", "move"}, hint{"enter", "take"})
+	if drawnDetail(q) != nil {
+		hs = append(hs, hint{filesKey, "files"})
+	}
 	if q.URL != "" {
 		hs = append(hs, hint{"b", "thread"})
 	}
@@ -108,16 +112,13 @@ func callRecapHints(n int) []hint {
 }
 
 // callWhere is the title line's words of call cur of card c: the call
-// alone, or its place among them, then its priority and place.
+// alone, or its place among them. The call's priority and place are the
+// card's, under its question.
 func callWhere(c QuestionCard, cur int) string {
-	where := "the fixer left you a call"
 	if n := len(c.Questions); n > 1 {
-		where = fmt.Sprintf("call %d of %d", cur+1, n)
+		return fmt.Sprintf("call %d of %d", cur+1, n)
 	}
-	if place := c.Questions[cur].Place; place != "" {
-		where += " · " + place
-	}
-	return where
+	return "the fixer left you a call"
 }
 
 // callRecapSummary is the paragraph under a call card's replies: what goes

@@ -245,8 +245,11 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 	case st.Cycle >= st.Cap:
 		e.endLoopForAttention(ctx, job, raw, "fix.capped", e.capMessage(ctx, job, res, found, left))
 	default:
-		cont := st // the next cycle carries the calls left so far to the loop's end
-		cont.Carried = carryOn(carried, st.Report, needs, answered)
+		// The next cycle carries the calls left so far to the loop's end, with
+		// no details: the factory screen reads no carried record of magnum's
+		// own loop (factory's fillFixer), so a carried call draws from its words.
+		cont := st
+		cont.Carried = carryOn(carried, st.Report, needs, answered, nil)
 		_, err := e.startFix(ctx, job.pr, st.By, cont, nil)
 		switch {
 		case err == nil:
