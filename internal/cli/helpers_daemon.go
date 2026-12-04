@@ -70,8 +70,9 @@ type daemonGroupSys struct {
 	// nil means Context.writeRestartEvent, the registry's write (which may
 	// wait for a busy registry).
 	RestartEvent func(ctx context.Context, c *Context, level, kind, msg string)
-	// ReviewTick reads the end of the review daemon's last tick and the
-	// pid its start recorded (the registry's daemon.tick_ended and
+	// ReviewTick reads the begin and the end of the review daemon's last
+	// tick and the start and the pid of the daemon running then (the
+	// registry's daemon.last_tick, daemon.tick_ended, daemon.started_at and
 	// daemon.pid, read-only; zero for none) and FactoryTick the factory
 	// daemon's (factory.ReadTick), which daemon-restart and `factory
 	// install` wait on (first_tick.go); nil means the real reads.

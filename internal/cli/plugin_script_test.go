@@ -131,6 +131,16 @@ func TestPluginDaemonRestartToastsItsOutcome(t *testing.T) {
 	if len(got) != 1 || got[0] != "fix: retry with a longer --timeout" {
 		t.Fatalf("failure toasts = %q", got)
 	}
+	// Exit 3, a restart whose new daemon has not ticked, toasts the warning
+	// and the volume macOS may be holding, not the fix line last.
+	got = p.run([]string{"RC_daemon_restart=3", "ERR_daemon_restart=magnum daemon-restart: warning: /tmp/bin/magnum is missing\\n" +
+		"magnum daemon-restart: warning: the new daemon has not ticked in 90s\\n" +
+		"macOS may be waiting for you to allow magnum access to /Volumes/Work: look for a prompt\\n" +
+		"`magnum doctor` says whether bin/magnum's signature keeps that access across rebuilds\\n" +
+		"fix: `magnum status` shows its last tick; the restart stays done"}, "daemon-restart")
+	if want := "magnum daemon-restart: warning: the new daemon has not ticked in 90s. macOS may be waiting for you to allow magnum access to /Volumes/Work: look for a prompt"; len(got) != 1 || got[0] != want {
+		t.Fatalf("no-tick toasts = %q, want %q", got, want)
+	}
 }
 
 // Any action that fails toasts its last stderr line (else its last output

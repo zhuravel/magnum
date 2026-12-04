@@ -54,7 +54,8 @@ every 5 minutes. Run either in the background and check its output when it finis
 pauses and no build mismatch, and read the warn and error lines of the daemon log since the restart.
 
 Exit status 3, from `restart.sh` as from `magnum daemon-restart` and `magnum factory install`, means that the restart is
-done but the new daemon has not ticked within 90 s. `restart.sh --migration` still resumes automatic reviews then. Read
+done but the new daemon began no tick within 90 s, or its first tick did not end within 5 minutes of its start (the
+warning says which). `restart.sh --migration` still resumes automatic reviews then. Read
 the warning above it: when it names a volume, macOS may be waiting for an answer to its access prompt, and `magnum
 doctor`'s signature row says why. Do not restart again for it. In a chain, `&&` stops at a 3, so run `magnum factory
 install --drain` after a `daemon-restart` that exited 3 anyway.

@@ -22513,18 +22513,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     makes, and the per-PR worktrees beside them) and `[staging] mirror_dir` (its base merges' mirrors). The
     factory's (`FactoryWorkPaths`) are each repository's first copy and main clone, each watch's `clone_root` (a
     fix's claim clones there) and, when a repository has a staging env, `mirror_dir`.
-  - `daemon-restart` and `factory install`, in every mode, wait up to 90 s (`stall.FirstTickWait`) for the new
-    daemon's first tick to end after the restart began. A tick that only began does not count: its work (the poll,
-    the stages) is what opens the volume, and a daemon blocked inside its first tick is not running. The review
-    daemon's end is a new `daemon.tick_ended` in its registry, read only, which counts only while `daemon.pid`
-    names another pid than the old daemon's (its pidfile's and launchd's before the stop). The factory's is a new
-    `factory/tick.json`, which each factory tick writes with the daemon's pid at its start and again, with `ended`,
-    at its end (one WARN when it cannot); it counts only when its pid is not the old daemon's (its pidfile's before
-    the install). Both checks exist because the old daemon can still start and end a tick between the time the
-    wait counts from and its stop. No tick is a warning on stderr and exit status 3 (`exitNoTick`). The
-    restart stays done: a rollback puts the old build on the same blocked volume, and the operator's answer to the
-    prompt is the fix. ctrl+c ends the wait with success. `daemon-restart` lifts its drain before it waits, because a
-    drain held for the 90 s holds the new daemon's rounds.
+  - `daemon-restart` and `factory install`, in every mode, wait for the new daemon's first tick in two parts. It
+    must begin within 90 s (`stall.FirstTickWait`): the incident's daemons blocked in their startup, before it.
+    Once it began, it must end within `stall.After` of the daemon's interval (5 minutes, the watchdog's own
+    threshold) from when the wait saw it begin. A tick that only began does not end the wait, since its work (the
+    poll, the stages) is what opens the volume. But an ordinary first tick takes a minute or more (the poll, with
+    GitHub's 5xx answers of about 11 s each, the rounds it starts, the status comments): three restarts of the
+    month before reached its end at +95 s, +100 s and about +120 s, so a 90 s budget for the begin and the end
+    together called each of them a macOS block. The review daemon's begin and end are `daemon.last_tick` and a new
+    `daemon.tick_ended` in its registry, read only, and count only after its `daemon.started_at`, under a
+    `daemon.pid` other than the old daemon's (its pidfile's and launchd's before the stop): the old daemon can end
+    a tick after the wait's start and before its stop, and the new daemon writes its pid and start at the top of
+    its startup, before the work that blocked in the incident, so the pid alone cannot tell whose end it is, while
+    launchd starts the new daemon only after the old one exited. The factory's are a new `factory/tick.json`,
+    which each factory tick writes with the daemon's pid at its start and again, with `ended`, at its end (one WARN
+    when it cannot); it counts only when written after the wait's start by a pid other than the old daemon's (its
+    pidfile's before the install), the pid in the same record as the times. A later begin than the first one
+    seen also counts as the first one's end. No begin is the warning "the new daemon has not ticked in 90s", a
+    begin with no end "the new daemon began its first tick but has not ended it in 5 minutes"; either adds the
+    volume and exits 3 (`exitNoTick`). A review tick that stops before its work (a migrated schema, an idle
+    restart on a new build) writes neither mark, so a daemon that exits at once does not count as one that
+    ticked. The restart stays done: a rollback puts the old build on the same blocked volume, and the operator's
+    answer to the prompt is the fix. ctrl+c ends the wait with success. `daemon-restart` lifts its drain before it
+    waits, because a drain held for the wait holds the new daemon's rounds.
   - When a running daemon's loop is quiet for longer than `stall.After` of its tick interval (three intervals, and
     five minutes at least), `magnum status` and `magnum factory status` put `stalled: …` on its line, beside its pause
     and its drain. Quiet counts from the last tick's start or end, or from the daemon's start, whichever is
@@ -22619,9 +22630,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     path silent on 3, and the ad-hoc fix without the trust step. Left as they are: a `magnum status` read in the
     first tick interval after a Mac wakes can still say "stalled" (the monotonic timers resume, the wall-clock
     marks are hours old; reading `kern.waketime` needs a sysctl the syscall package does not decode), the first
-    install of this build shows no factory stall line (no tick.json yet), the 90 s wait has a thin margin over a
-    slow startup (56 s seen), and `security find-certificate -c` matches a name's substring and exports the first
-    match.
+    install of this build shows no factory stall line (no tick.json yet), and `security find-certificate -c`
+    matches a name's substring and exports the first match.
+  - The review of that round (NOT GO: 2 P2, 5 P3) found that counting the first tick's end within the 90 s made
+    the month's ordinary restarts exit 3 and blame macOS, and that the review daemon's pid row cannot tell whose
+    tick end it is (the new daemon writes it at the top of its startup). So the wait has the two parts above, and
+    the review daemon's marks count only after its `daemon.started_at`. Its rows, each failing before the fix:
+    the cli's TestDaemonRestartGivesABegunFirstTickTheTimeATickTakes and
+    TestFactoryInstallGivesABegunFirstTickTheTimeATickTakes (the shapes of the three logged restarts: a 53 s
+    startup and a first tick to +120 s, an 11 s 502 and an end at +100 s, a 56 s startup and an end at +95 s; a
+    tick that begins at +89 s and takes 4m50s; no tick in 90 s; a tick that never ends, warned of 5 minutes after
+    its start), TestDaemonRestartReadsTheFirstTickFromTheRegistry's row of the reviewer's probe (the old daemon ends
+    a tick, then the new daemon writes its pid and start: exit 0 before), and the engine's
+    TestTickStopsWhenTheSchemaWasMigrated, which now requires no tick marks from a tick that stops before its work
+    (the deferred end wrote one before). Added and checked by mutants: the registry rows name the warning of each
+    3, a row with a stale pid row, and TestFactoryInstallCountsALaterTickAsTheFirstOnesEnd. The case-fold row's
+    fake now finds `/volumes` in any case, as APFS does, so its walk reaches the mount point: dropping the walk's
+    fold failed no test before and fails it now. The herdr plugin's restart action toasts, on exit 3, the warning
+    and the volume line instead of the last stderr line, the fix (TestPluginDaemonRestartToastsItsOutcome). The
+    untrusted fix says it fits a self-signed certificate, the identity the README makes, and that one a
+    certificate authority issued needs that authority's certificates. Mutants, all killed: one 90 s budget for the
+    begin and the end, the review daemon's start not checked, a begin or an end before that start counted, a later
+    begin not counted as the first one's end, the review tick's end deferred before the early returns, the plugin
+    toasting the fix line on 3, and the untrusted fix without the self-signed words.
 
 ## The factory (2026-11-03)
 

@@ -11,21 +11,27 @@ import (
 
 // fakeFS is a boot volume's links and folders as the detector reads them:
 // links maps a path to its target, dirs lists the folders there; any other
-// path is missing. A look at a path under forbidden fails the test: the
-// detector must never touch the volume it names.
+// path is missing. With caseless, a path names them in any case, as on a
+// Mac's boot volume (APFS ignores case by default). A look at a path under
+// forbidden fails the test: the detector must never touch the volume it
+// names.
 type fakeFS struct {
 	t         *testing.T
 	links     map[string]string
 	dirs      []string
+	caseless  bool
 	forbidden []string
 	looked    []string
 }
+
+// same reports whether a and b name one path on f.
+func (f *fakeFS) same(a, b string) bool { return a == b || f.caseless && strings.EqualFold(a, b) }
 
 func (f *fakeFS) touch(path string) {
 	f.t.Helper()
 	f.looked = append(f.looked, path)
 	for _, v := range f.forbidden { // in any case: a Mac's volumes ignore it
-		if p, v := strings.ToLower(path), strings.ToLower(v); p == v || strings.HasPrefix(p, v+"/") {
+		if p, low := strings.ToLower(path), strings.ToLower(v); p == low || strings.HasPrefix(p, low+"/") {
 			f.t.Fatalf("looked at %s, on the volume %s", path, v)
 		}
 	}
@@ -33,10 +39,12 @@ func (f *fakeFS) touch(path string) {
 
 func (f *fakeFS) lstat(path string) (fs.FileInfo, error) {
 	f.touch(path)
-	if _, ok := f.links[path]; ok {
-		return fakeInfo{mode: fs.ModeSymlink}, nil
+	for from := range f.links {
+		if f.same(from, path) {
+			return fakeInfo{mode: fs.ModeSymlink}, nil
+		}
 	}
-	if path == "/" || slices.Contains(f.dirs, path) {
+	if path == "/" || slices.ContainsFunc(f.dirs, func(d string) bool { return f.same(d, path) }) {
 		return fakeInfo{mode: fs.ModeDir}, nil
 	}
 	return nil, fs.ErrNotExist
@@ -84,9 +92,10 @@ func TestAPathOnAnotherVolumeIsNamedWithoutTouchingIt(t *testing.T) {
 
 // A path that spells the mount point in another case (a Mac's volumes
 // ignore case) is on that volume all the same, named as the mount table
-// spells it, and its mount point is never looked at.
+// spells it, and its mount point is never looked at: the walk finds
+// /volumes on the boot volume, then knows /volumes/work for the mount.
 func TestAPathInAnotherCaseIsNamedWithoutTouchingTheVolume(t *testing.T) {
-	f := &fakeFS{t: t, dirs: []string{"/Volumes"}, forbidden: []string{"/Volumes/Work"}}
+	f := &fakeFS{t: t, dirs: []string{"/Volumes"}, caseless: true, forbidden: []string{"/Volumes/Work"}}
 	got := detector(f, macMounts).Volumes([]string{"/volumes/work/review/talkable.review1"})
 	if !slices.Equal(got, []string{"/Volumes/Work"}) {
 		t.Fatalf("volumes = %v, want [/Volumes/Work]", got)

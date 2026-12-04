@@ -79,8 +79,9 @@ func newFactoryInstallCmd(c *Context) *cobra.Command {
 			"`magnum factory status` and the factory's screen show it as a hold. ctrl+c, or closing the terminal, stops "+
 			"the wait and lifts the drain, and the factory daemon lifts a drain whose command is gone (its pid and start "+
 			"name it). A factory daemon of an older build keeps no record of its work, so the install is refused for it "+
-			"unless --now. Once the job is loaded it waits up to 90s for the new factory daemon's first tick to end (its tick.json, written by a new pid); "+
-			"when none comes it warns that the new daemon has not ticked, names a volume other than the boot volume the "+
+			"unless --now. Once the job is loaded it waits up to 90s for the new factory daemon's first tick to begin, then up to "+
+			"5 minutes from that start (three [factory] poll intervals when longer) for it to end (its tick.json, written by a new pid); "+
+			"when either does not come it warns that the new daemon has not ticked (or has not ended its first tick), names a volume other than the boot volume the "+
 			"factory's copies are on (macOS may be waiting for you to allow magnum access to it), keeps the install and exits 3. "+
 			"--dry-run prints the plist and the launchctl calls.",
 		func(pos []string) int { return runFactoryInstallCmd(c, dry, f, pos) })

@@ -1508,8 +1508,7 @@ func (e *Engine) observeUntilIdle(ctx context.Context) {
 // version (ErrRestartForLearn), a saved config (ErrRestartForConfig) or a
 // move of magnum's panes to another herdr session (ErrRestartForPanes).
 func (e *Engine) Tick(ctx context.Context) error {
-	e.beat()             // stall.go: the loop is alive,
-	defer e.endTick(ctx) // and its tick ends
+	e.beat() // stall.go: the loop is alive
 	if changed, err := e.st.SchemaChanged(ctx); err != nil {
 		e.warnUnlessStopped(ctx, err, "read schema version")
 	} else if changed {
@@ -1527,6 +1526,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.compares.reset()   // a comparison serves the tick that made it
 	e.stackLinks.reset() // codex_links.go: and so does a read of the factory's links
 	e.setKV(ctx, store.KVDaemonLastTick, store.FormatTime(now))
+	defer e.endTick(ctx) // stall.go: the tick that began here ends (one that stopped above began none)
 	e.heartbeat()
 	// Requests come first: the GitHub poll takes seconds (about 12 with
 	// several watches), and a CLI or screen waiting for an answer gave up

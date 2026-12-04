@@ -113,7 +113,9 @@ func doctorIdentity(ctx context.Context, d doctorDeps, bin, authority string, vo
 		detail += " (the keychain holds no identity of that name)"
 	case strings.Contains(why, "NOT_TRUSTED"):
 		detail += " (" + why + ": its certificate is not trusted for code signing)"
-		fix = trustStep(authority) + "; `magnum doctor` then passes, and macOS keeps your next answer across rebuilds"
+		fix = trustStep(authority) + "; `magnum doctor` then passes, and macOS keeps your next answer across rebuilds. " +
+			"This fits a self-signed certificate, as the identity the README makes is; for one a certificate authority " +
+			"issued, install that authority's certificates instead"
 	case why != "":
 		detail += " (" + why + ")"
 	}

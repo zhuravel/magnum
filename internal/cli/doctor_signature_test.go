@@ -166,6 +166,13 @@ func TestDoctorWarnsThatABuildSignedWithAnUntrustedIdentityIsAskedAgain(t *testi
 	if strings.Contains(cs[0].Fix, "Certificate Assistant") {
 		t.Fatalf("fix %q makes a new identity for one the keychain holds", cs[0].Fix)
 	}
+	// Trusting the leaf fits a self-signed certificate, the identity the
+	// README makes; one a certificate authority issued needs its chain.
+	for _, w := range []string{"self-signed certificate", "certificate authority"} {
+		if !strings.Contains(cs[0].Fix, w) {
+			t.Fatalf("fix %q lacks %q: it must say which certificate it fits", cs[0].Fix, w)
+		}
+	}
 	onlyReads(t, d)
 
 	// An identity the keychain does not hold at all is made or imported.
