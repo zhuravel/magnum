@@ -1095,7 +1095,8 @@ func factoryStates(h *factoryHarness, at func(name string)) {
 // TestFactoryScreenNeverOverflows draws every view at every size: no line
 // is wider than the screen, no frame taller, and a question that waits is
 // always drawn (a y answers it). The ready card carries a failed check, and
-// the recap's batch is refused, so their variants are drawn too.
+// the recap's batch is refused, so their variants are drawn too. The rows
+// carry why lines, so from 15 lines home draws the why panel.
 func TestFactoryScreenNeverOverflows(t *testing.T) {
 	heights := []int{8, 9, 10, 12, 20, 30, 50}
 	for _, w := range factoryWidths(40) {
@@ -1111,6 +1112,7 @@ func TestFactoryScreenNeverOverflows(t *testing.T) {
 					r.Failed = []string{"rubocop: 2 offenses in app/services/campaign_copier.rb"}
 					c.Ready = &r
 					d.Cards[3] = c
+					d.Rows = withWhy(factoryFrame{Rows: d.Rows}, true).Rows
 				})
 				h.press("ctrl+r")
 				factoryStates(h, func(name string) {

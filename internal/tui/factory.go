@@ -1124,6 +1124,19 @@ func (m factoryModel) shown(r FactoryRow) bool {
 	return m.inRepo(r) && m.ofOwner(r) && factoryMatch(r, m.filter.Value())
 }
 
+// homeList is how many lines home's list has at the view's height: the
+// height less the top and the footer, and less the why panel's lines past
+// the help line's one while it shows (factoryPainter.whyShown, before a
+// question's lines). The page keys step by it, and a question that wraps
+// takes at most half of it.
+func (m factoryModel) homeList() int {
+	h := m.viewHeight() - factoryTop - factoryBottom
+	if !m.filtering && whyFits(m.viewHeight(), 0) && slices.ContainsFunc(m.data.Rows, func(r FactoryRow) bool { return len(r.Why) > 0 && m.shown(r) }) {
+		h -= factoryWhy - 1
+	}
+	return max(h, 1)
+}
+
 // narrowed reports whether the filter, the repository scope or the owner
 // scope hides rows of home.
 func (m factoryModel) narrowed() bool {
@@ -1508,7 +1521,8 @@ func (m factoryModel) homeFrame() factoryFrame {
 		f.rule = ""
 	}
 	if m.bar.asksWrapped() { // a question that wraps takes the body's last lines above the rule, as on the board
-		lines := m.bar.askLines(max(m.viewWidth()-4, 1), 1+max(m.viewHeight()-factoryTop-factoryBottom, 1)/2)
+		lines := m.bar.askLines(max(m.viewWidth()-4, 1), 1+m.homeList()/2)
+
 		for _, l := range lines[:len(lines)-1] {
 			f.ask = append(f.ask, "   "+l)
 		}

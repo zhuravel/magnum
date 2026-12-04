@@ -119,6 +119,8 @@ const (
 	factoryRepoShort = 6   // ... once the staging cells go short
 	factoryTop       = 3   // the title, the chips and a blank above the body
 	factoryBottom    = 3   // the rule, the help line and the hints below it
+	factoryWhy       = 3   // the why panel under the list, in place of the help line (whyShown)
+	factoryWhyList   = 6   // the fewest list lines the panel leaves: a shorter screen keeps the help line instead
 	factoryMoveFloor = 24  // YOUR MOVE's floor: "read the diff, then push" (a longer step, "b opens it: re-run CI on GitHub, or push", widens it)
 	factoryMoveShort = 15  // ... and on a narrow screen the room of the longest short form, "diff, then push" and "e report · b PR"
 	factoryMoveWide  = 28  // YOUR MOVE on a wide screen: the longest step and a little air
@@ -1883,12 +1885,51 @@ func (p *factoryPainter) emptyLine() string {
 	return spaces((p.width-ansi.StringWidth(text))/2) + text
 }
 
+// whyShown says whether home draws the why panel at height: some row
+// carries why lines (FactoryRow.Why), a row is under the cursor, no filter
+// is being typed, and the list keeps room beside it and a question's lines
+// (whyFits).
+func (p *factoryPainter) whyShown(height int) bool {
+	return height > 0 && p.cursor >= 0 && p.f.input == nil && whyFits(height, len(p.f.ask)) &&
+		slices.ContainsFunc(p.rows, func(r FactoryRow) bool { return len(r.Why) > 0 })
+}
+
+// whyFits says whether a home height lines tall keeps factoryWhyList lines
+// of its list beside the why panel and ask lines of a question.
+func whyFits(height, ask int) bool {
+	return height-factoryTop-factoryBottom-factoryWhy-ask >= factoryWhyList
+}
+
+// whyPanel is the why panel's factoryWhy lines for the row under the
+// cursor (spec 6.1): whom it waits on since when with its cause, why magnum
+// did not do it or what the one who acts does now, and what follows the
+// move, the first plain and the others dim. A row without why lines says
+// its help line in their place.
+func (p *factoryPainter) whyPanel() []string {
+	r := p.rows[p.cursor]
+	why := r.Why
+	if len(why) == 0 {
+		why = []string{r.helpText(p.helpForm())}
+	}
+	out := make([]string, factoryWhy)
+	for i, l := range why[:min(len(why), factoryWhy)] {
+		if l = truncate(" "+l, p.width); i > 0 {
+			l = p.st.Dim.Render(l)
+		}
+		out[i] = l
+	}
+	return out
+}
+
 func (p *factoryPainter) render(height int) (string, map[int64]int) {
 	empty := len(p.rows) == 0 && !p.digestDone()
 	narrowedEmpty := empty && p.f.all != nil && len(p.counted) > 0 // the chips still count what it hides
-	bodyH := 0
+	bodyH, why := 0, p.whyShown(height)
 	if height > 0 {
 		bodyH = max(height-factoryTop-factoryBottom-len(p.f.ask), 1)
+		if why { // the panel's lines past the help line's one come off the list
+			bodyH -= factoryWhy - 1
+		}
 	}
 	bands := p.bands()
 	if height > 0 {
@@ -1974,8 +2015,15 @@ func (p *factoryPainter) render(height int) (string, map[int64]int) {
 	if p.f.input != nil { // the filter as it is typed
 		help = truncate(" "+p.st.Accent.Render("/ ")+typedLineCell(*p.f.input, max(p.width-3, 1), p.st.Accent).render(nil), p.width)
 	}
+	if why {
+		lines = append(lines, p.whyPanel()...)
+	}
 	lines = append(lines, p.f.ask...)
-	lines = append(lines, p.base.footerRule(p.width, msg, below), help, p.hintsLine())
+	lines = append(lines, p.base.footerRule(p.width, msg, below))
+	if !why { // the panel says more than the help line
+		lines = append(lines, help)
+	}
+	lines = append(lines, p.hintsLine())
 	if height > 0 && len(lines) > height {
 		lines = lines[:height]
 	}

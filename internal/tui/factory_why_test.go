@@ -1,0 +1,234 @@
+package tui
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/zhuravel/magnum/internal/waits"
+)
+
+// The why panel (spec 6.1): three lines under home's list for the row under
+// the cursor (FactoryRow.Why): whom it waits on since when with its cause,
+// why magnum did not do it or what the one who acts does now, and what
+// follows the move. It shows while the list keeps room beside it, in place
+// of the help line, whose words it says more of.
+
+// whyOf are the why lines of fixture row r in class c, as the factory
+// builds them (waits.WhyLines at factoryNow).
+func whyOf(r FactoryRow, c waits.Class, cause string) []string {
+	var who, what string
+	if len(r.WaitsOn) > 0 {
+		who, what = r.WaitsOn[0].Who, r.WaitsOn[0].What
+	}
+	return waits.WhyLines(c, waits.WhyFacts{Who: who, Cause: cmp.Or(cause, what), Since: r.Waited(), Began: r.BeganWhat, Move: r.Move}, factoryNow)
+}
+
+// whyClasses are the classes of fixtureHome's rows, by id, and the causes
+// the factory would say first ("" for the row's blocker).
+var whyClasses = map[int64]struct {
+	class waits.Class
+	cause string
+}{
+	1: {waits.ClassThreads, ""}, 2: {waits.ClassQuestions, "questions wait for your answers"}, 3: {waits.ClassReadyCard, "the ready card"},
+	4: {waits.ClassTaskWorks, ""}, 5: {waits.ClassAsked, ""}, 6: {waits.ClassFactoryHeld, ""}, 7: {waits.ClassDone, ""},
+}
+
+// fixtureWhy is fixtureHome with each row's class and why lines.
+func fixtureWhy() factoryFrame { return withWhy(fixtureHome(), true) }
+
+// withWhy is f with each row's class and why lines: with home, fixtureHome's
+// from whyClasses; else by the row's group.
+func withWhy(f factoryFrame, home bool) factoryFrame {
+	f.Rows = slices.Clone(f.Rows)
+	byGroup := map[FactoryGroup]waits.Class{GroupNeedsYou: waits.ClassVerdictYou, GroupWaits: waits.ClassTaskWorks,
+		GroupYours: waits.ClassMuted, GroupDone: waits.ClassDone}
+	for i, r := range f.Rows {
+		c := whyClasses[r.ID]
+		if !home {
+			c.class, c.cause = byGroup[r.Group], ""
+		}
+		f.Rows[i].Class, f.Rows[i].Why = string(c.class), whyOf(r, c.class, c.cause)
+	}
+	return f
+}
+
+// ruleIndex is the index of the footer's rule among a frame's plain lines:
+// the last line that starts with the rule's glyphs.
+func ruleIndex(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "──") {
+			return i
+		}
+	}
+	return -1
+}
+
+// The panel says the why lines of the row under the cursor, between the
+// list and the footer's rule, in place of the help line, at 100 and 140
+// columns.
+func TestThePanelExplainsTheRowUnderTheCursor(t *testing.T) {
+	f := fixtureWhy()
+	for _, w := range []int{100, 140} {
+		frame, rowLines := factoryFrameOf(f, w, 24, true, IconsUnicode, factoryNow)
+		lines := strings.Split(ansi.Strip(frame), "\n")
+		if len(lines) != 24 {
+			t.Fatalf("%d: %d lines, want 24", w, len(lines))
+		}
+		rule := ruleIndex(lines)
+		if rule != len(lines)-2 {
+			t.Fatalf("%d: the rule is line %d of %d, want the one above the hints:\n%s", w, rule, len(lines), ansi.Strip(frame))
+		}
+		for i, want := range f.Rows[0].Why {
+			if got := strings.TrimSpace(lines[rule-3+i]); got != truncate(want, w-1) {
+				t.Errorf("%d: panel line %d %q, want %q", w, i+1, got, want)
+			}
+		}
+		if at := rowLines[f.Rows[0].ID]; at >= rule-3 {
+			t.Errorf("%d: the cursor's row is drawn at line %d, inside or under the panel", w, at)
+		}
+		if strings.Contains(ansi.Strip(frame), "Do we need the deploy list") {
+			t.Errorf("%d: the help line is drawn beside the panel:\n%s", w, ansi.Strip(frame))
+		}
+	}
+	if !strings.HasPrefix(f.Rows[0].Why[0], "waits on you since 12:09: reply to alice") ||
+		f.Rows[0].Why[1] != "not automatic: magnum answers no reviewer's thread for you" {
+		t.Errorf("the fixture's why lines are not the class table's: %q", f.Rows[0].Why)
+	}
+}
+
+// The panel follows the cursor: on another row it says that row's why, never
+// the first's.
+func TestThePanelFollowsTheCursor(t *testing.T) {
+	f := fixtureWhy()
+	for cur := range f.Rows {
+		f.Cursor = cur
+		frame, _ := factoryFrameOf(f, 140, 24, true, IconsUnicode, factoryNow)
+		plain := ansi.Strip(frame)
+		for i, r := range f.Rows {
+			if r.Group == GroupDone {
+				continue // the digest's done row: its own words
+			}
+			if got := strings.Contains(plain, r.Why[0]); got != (i == cur) {
+				t.Errorf("cursor on %s: %s's why drawn %v:\n%s", f.Rows[cur].Key, r.Key, got, plain)
+			}
+		}
+	}
+}
+
+// A short screen (8 to 14 lines) keeps the list: no panel, the help line as
+// before, the cursor's row drawn, nothing wider than the screen; from 15
+// lines the panel shows. Review Focus 4.
+func TestAShortScreenDropsThePanelAndKeepsTheCursorRow(t *testing.T) {
+	f := fixtureWhy()
+	for _, w := range []int{100, 140} {
+		for h := 8; h <= 16; h++ {
+			for cur := range f.Rows {
+				f.Cursor = cur
+				frame, rowLines := factoryFrameOf(f, w, h, true, IconsUnicode, factoryNow)
+				plain := ansi.Strip(frame)
+				lines := strings.Split(plain, "\n")
+				if len(lines) != h {
+					t.Errorf("%dx%d cursor %d: %d lines", w, h, cur, len(lines))
+				}
+				for i, l := range strings.Split(frame, "\n") {
+					if lw := ansi.StringWidth(l); lw > w {
+						t.Errorf("%dx%d cursor %d: line %d is %d cells wide", w, h, cur, i+1, lw)
+					}
+				}
+				if _, ok := rowLines[f.Rows[cur].ID]; !ok && f.Rows[cur].Group != GroupDone {
+					t.Errorf("%dx%d cursor %d: the cursor's row is not drawn:\n%s", w, h, cur, plain)
+				}
+				shown := strings.Contains(plain, "not automatic:") || strings.Contains(plain, "now: ")
+				if want := h >= 15; shown != want {
+					t.Errorf("%dx%d cursor %d: the panel shows %v, want %v:\n%s", w, h, cur, shown, want, plain)
+				}
+			}
+		}
+	}
+}
+
+// A question's y/N stays drawn on every height, the panel shown or not, and
+// the panel then still explains the row the question is of.
+func TestAQuestionStaysDrawnBesideThePanel(t *testing.T) {
+	for _, w := range []int{100, 140} {
+		for _, ht := range []int{8, 9, 10, 11, 12, 15, 24} {
+			h := testYours(t, w, ht)
+			h.src.change(func(d *FactoryData) {
+				for i, r := range d.Rows {
+					d.Rows[i].Class, d.Rows[i].Why = string(waits.ClassFindings), whyOf(r, waits.ClassFindings, "")
+				}
+			})
+			h.press("ctrl+r", "g")
+			h.selectRow("#4602")
+			h.press("f")
+			view := ansi.Strip(h.view())
+			if !strings.Contains(view, "y/N") {
+				t.Errorf("%dx%d: the question is not drawn:\n%s", w, ht, view)
+			}
+			if got, want := strings.Contains(view, "not automatic: no fix loop takes the open findings"), ht >= 15; got != want {
+				t.Errorf("%dx%d: the panel shows %v beside the question, want %v:\n%s", w, ht, got, want, view)
+			}
+			for i, l := range strings.Split(h.view(), "\n") {
+				if lw := ansi.StringWidth(l); lw > w {
+					t.Errorf("%dx%d: line %d is %d cells wide", w, ht, i+1, lw)
+				}
+			}
+			h.press("n")
+		}
+	}
+}
+
+// The panel's words come from the registries and a PR: they are cleaned
+// before they are drawn, as every row's words are.
+func TestThePanelsWordsAreCleaned(t *testing.T) {
+	f := fixtureWhy()
+	f.Rows[0].Why = []string{"waits on you since 12:09: reply\x1b[31m to alice\x07", "not automatic: \x1b]8;;https://example.com\x07x", "then: \x1b[2J"}
+	frame, _ := factoryFrameOf(f, 140, 24, true, IconsUnicode, factoryNow)
+	for _, bad := range []string{"\x1b[31m", "\x07", "\x1b]8", "\x1b[2J"} {
+		if strings.Contains(frame, bad) {
+			t.Errorf("the panel draws %q from the data", bad)
+		}
+	}
+	if !strings.Contains(ansi.Strip(frame), "waits on you since 12:09: reply to alice") {
+		t.Errorf("the cleaned why is not drawn:\n%s", ansi.Strip(frame))
+	}
+}
+
+// The page keys step by the list the screen draws: the panel's lines come
+// off it while it shows, and a short screen keeps them.
+func TestThePageStepIsTheListBesideThePanel(t *testing.T) {
+	for _, ht := range []int{12, 15, 24} {
+		h := testFactory(t, 140, ht)
+		before := h.m.homeList()
+		h.src.change(func(d *FactoryData) { d.Rows = withWhy(factoryFrame{Rows: d.Rows}, true).Rows })
+		h.press("ctrl+r")
+		lines := strings.Split(ansi.Strip(h.view()), "\n")
+		shown := strings.Contains(strings.Join(lines, "\n"), "not automatic:")
+		after, drawn := h.m.homeList(), ruleIndex(lines)-factoryTop
+		if shown {
+			drawn -= factoryWhy
+		}
+		if after != drawn {
+			t.Errorf("%d lines: the page steps by a list of %d, the screen draws %d:\n%s", ht, after, drawn, strings.Join(lines, "\n"))
+		}
+		if want := before - (factoryWhy - 1); shown && after != want {
+			t.Errorf("%d lines: the list beside the panel is %d, want %d", ht, after, want)
+		}
+		if shown != (ht >= 15) {
+			t.Errorf("%d lines: the panel shows %v", ht, shown)
+		}
+	}
+}
+
+// The home frames with the why panel at 100 and 140 columns.
+func TestFactoryFramesWithTheWhyPanel(t *testing.T) {
+	for _, w := range []int{100, 140} {
+		frame, _ := factoryFrameOf(fixtureWhy(), w, 24, true, IconsUnicode, factoryNow)
+		checkFactoryFrame(t, fmt.Sprintf("why-%d.txt", w), ansi.Strip(frame), w)
+	}
+}
