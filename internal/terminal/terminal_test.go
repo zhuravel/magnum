@@ -132,6 +132,21 @@ func TestALineWithAControlByteIsRefusedAsInvalidInput(t *testing.T) {
 	}
 }
 
+// Split's place is Right (the zero value too) or Below; any other place is
+// refused as invalid input, which a backend does before it calls anything.
+func TestAnUnknownPlaceIsRefusedAsInvalidInput(t *testing.T) {
+	for _, p := range []terminal.Place{"", terminal.Right, terminal.Below} {
+		if err := terminal.CheckPlace(p); err != nil {
+			t.Errorf("CheckPlace(%q) = %v, want nil", p, err)
+		}
+	}
+	for _, p := range []terminal.Place{"diagonal", "Right", " below", "down"} {
+		if err := terminal.CheckPlace(p); !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("CheckPlace(%q) = %v, want ErrInvalidInput alone", p, err)
+		}
+	}
+}
+
 // Every key magnum sends today is in the vocabulary, in magnum's spelling:
 // Claude's exit keys ("/", "e", "x", "i", "t", "enter"), the trust dialog's
 // "up" and "down", a round's "esc", the composer's "ctrl+u", an interrupt's

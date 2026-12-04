@@ -91,8 +91,8 @@ func TestARefusalBeforeTheCallMakesNoHerdrCall(t *testing.T) {
 			t.Fatalf("Run of %q = %v, want ErrInvalidInput", line, err)
 		}
 	}
-	if _, err := b.Split(t.Context(), "w1:p1", terminal.PaneSpec{Place: "diagonal"}); err == nil {
-		t.Fatal("Split took the place \"diagonal\"")
+	if _, err := b.Split(t.Context(), "w1:p1", terminal.PaneSpec{Place: "diagonal"}); !errors.Is(err, terminal.ErrInvalidInput) {
+		t.Fatalf("Split of the place \"diagonal\" = %v, want ErrInvalidInput", err)
 	}
 	if got := f.calls(); len(got) > 0 {
 		t.Fatalf("herdr calls %q, want none", got)

@@ -89,8 +89,18 @@ func (f *Fake) Traits() terminal.Traits { return f.tr }
 // server is stopped (ErrNoServer), nor while its method is told to fail
 // (Fail), nor once ctx is done. f.mu is held.
 func (f *Fake) call(ctx context.Context, method, target string, args ...string) error {
+	return f.callChecked(ctx, nil, method, target, args...)
+}
+
+// callChecked is call for a method that checks its input: a refusal (the
+// answer of terminal.CheckLine, CheckKeys or CheckPlace) comes before the
+// server is asked, as in the contract, since checking input needs no server.
+// The refused call is recorded all the same. f.mu is held.
+func (f *Fake) callChecked(ctx context.Context, refusal error, method, target string, args ...string) error {
 	f.calls = append(f.calls, Call{Method: method, Target: target, Args: args})
 	switch {
+	case refusal != nil:
+		return refusal
 	case f.stopped:
 		return fmt.Errorf("terminaltest %s: %w: %w", method, terminal.ErrUnavailable, terminal.ErrNoServer)
 	case f.fails[method] != nil:
@@ -177,15 +187,13 @@ func (f *Fake) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, 
 	return terminal.Group{ID: grp.id, Label: grp.label}, root.view(), nil
 }
 
-// Split adds a shell to the anchor's group.
+// Split adds a shell to the anchor's group. A place other than Right or
+// Below is refused with ErrInvalidInput, also while the server is stopped.
 func (f *Fake) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.call(ctx, "Split", anchor, string(s.Place), s.Cwd); err != nil {
+	if err := f.callChecked(ctx, terminal.CheckPlace(s.Place), "Split", anchor, string(s.Place), s.Cwd); err != nil {
 		return terminal.Pane{}, err
-	}
-	if s.Place != "" && s.Place != terminal.Right && s.Place != terminal.Below {
-		return terminal.Pane{}, fmt.Errorf("terminaltest Split: unknown place %q", s.Place)
 	}
 	a, err := f.pane("Split", anchor)
 	if err != nil {
@@ -246,14 +254,12 @@ func (f *Fake) CloseGroup(ctx context.Context, group string) error {
 // Run types line and Enter: Typed shows "run:<line>". A line that is not one
 // printable line (terminal.CheckLine: a line break or another control byte,
 // or text that is not valid UTF-8) is refused with ErrInvalidInput, and
-// nothing is typed.
+// nothing is typed. The refusal comes before the stopped server's, as the
+// contract orders.
 func (f *Fake) Run(ctx context.Context, pane, line string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.call(ctx, "Run", pane, line); err != nil {
-		return err
-	}
-	if err := terminal.CheckLine(line); err != nil {
+	if err := f.callChecked(ctx, terminal.CheckLine(line), "Run", pane, line); err != nil {
 		return err
 	}
 	p, err := f.pane("Run", pane)
@@ -265,7 +271,8 @@ func (f *Fake) Run(ctx context.Context, pane, line string) error {
 }
 
 // Keys presses keys: Typed shows "key:<key>" for each. A key outside the
-// vocabulary refuses them all.
+// vocabulary (or no key) refuses them all with ErrInvalidInput, also while
+// the server is stopped.
 func (f *Fake) Keys(ctx context.Context, pane string, keys ...terminal.Key) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -273,10 +280,7 @@ func (f *Fake) Keys(ctx context.Context, pane string, keys ...terminal.Key) erro
 	for i, k := range keys {
 		args[i] = string(k)
 	}
-	if err := f.call(ctx, "Keys", pane, args...); err != nil {
-		return err
-	}
-	if err := terminal.CheckKeys(keys...); err != nil {
+	if err := f.callChecked(ctx, terminal.CheckKeys(keys...), "Keys", pane, args...); err != nil {
 		return err
 	}
 	p, err := f.pane("Keys", pane)

@@ -54,6 +54,7 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("a line with a line break or another control byte is refused before any input", s.lineBreakCase)
 	t.Run("a restart keeps the ids and the programs the traits claim", s.restartCase)
 	t.Run("a stopped server is no server to every call", s.stoppedCase)
+	t.Run("input is refused before the server is asked, a stopped one too", s.refusalBeforeServerCase)
 	t.Run("a backend that cannot report a kind leaves it empty", s.kindCase)
 }
 
@@ -93,8 +94,8 @@ func (s suite) splitCase(t *testing.T) {
 			t.Fatalf("Split gave %+v, want a new pane in %s", p, g.ID)
 		}
 	}
-	if _, err := h.Backend.Split(ctx, root.ID, terminal.PaneSpec{Place: "diagonal"}); err == nil {
-		t.Fatal("Split took the place \"diagonal\"")
+	if _, err := h.Backend.Split(ctx, root.ID, terminal.PaneSpec{Place: "diagonal"}); !errors.Is(err, terminal.ErrInvalidInput) {
+		t.Fatalf("Split of the place \"diagonal\" = %v, want ErrInvalidInput", err)
 	}
 	if ps := panesOf(list(t, h), g.ID); len(ps) != 3 {
 		t.Fatalf("the group's panes = %+v, want the root and its two splits", ps)
@@ -408,6 +409,34 @@ func (s suite) stoppedCase(t *testing.T) {
 	h.Restart()
 	if _, err := h.Backend.List(ctx); err != nil {
 		t.Fatalf("List after the server started again: %v", err)
+	}
+}
+
+// refusalBeforeServerCase holds the contract's order: a line, a key or a
+// place that is refused is refused whether or not a server runs, since
+// checking input needs none. With the server stopped, a bad line, a bad key
+// and a bad place are ErrInvalidInput (never ErrUncertain), and nothing is
+// typed.
+func (s suite) refusalBeforeServerCase(t *testing.T) {
+	h := s.open(t)
+	ctx := t.Context()
+	_, root := openGroup(t, h, "talkable-5")
+	h.Stop()
+	_, errPlace := h.Backend.Split(ctx, root.ID, terminal.PaneSpec{Place: "diagonal", Cwd: t.TempDir()})
+	errs := map[string]error{
+		"Run of a line with a line break":      h.Backend.Run(ctx, root.ID, "echo a\necho b"),
+		"Run of a line with ^O":                h.Backend.Run(ctx, root.ID, "echo a\x0fecho b"),
+		"Keys of a key outside the vocabulary": h.Backend.Keys(ctx, root.ID, "y", "Enter"),
+		"Keys of no key":                       h.Backend.Keys(ctx, root.ID),
+		"Split of an unknown place":            errPlace,
+	}
+	for m, err := range errs {
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("%s with the server stopped = %v, want ErrInvalidInput: input is checked before the server is asked", m, err)
+		}
+	}
+	if got := h.Typed(root.ID); len(got) > 0 {
+		t.Fatalf("refused input typed %q", got)
 	}
 }
 

@@ -15,6 +15,10 @@
 //     in a viewer); the caller's context bounds them. An error of ErrUncertain
 //     says input may have arrived; any other error of theirs proves that
 //     nothing was typed.
+//   - Input is checked first, before the backend is called. A line, a key or
+//     a place that is refused (ErrInvalidInput: CheckLine, CheckKeys,
+//     CheckPlace) is ErrInvalidInput also when no server runs, never
+//     ErrNoServer.
 //   - A Screen's Revision changes whenever its Text does, for the same
 //     ReadSpec; it may also change when the Text did not, so a caller that
 //     must know compares the texts. A backend that keeps no revision derives
@@ -75,7 +79,8 @@ type Reader interface {
 
 // Backend runs magnum's panes. Every method that takes an id fails with
 // ErrGone when the pane or group is not there; with no server running every
-// method fails with ErrNoServer (and ErrUnavailable).
+// method fails with ErrNoServer (and ErrUnavailable), but for the input that
+// is refused first (Run, Keys and Split: ErrInvalidInput).
 type Backend interface {
 	Reader
 	// Endpoint is the server this backend talks to; its ids are good only
@@ -92,7 +97,8 @@ type Backend interface {
 	// Open makes a group and its root pane, which runs a fresh shell.
 	Open(ctx context.Context, g GroupSpec) (Group, Pane, error)
 	// Split adds a pane, a fresh shell, to the anchor's group, placed as p
-	// says.
+	// says. A place other than Right or Below is refused (ErrInvalidInput,
+	// CheckPlace) before the backend is called.
 	Split(ctx context.Context, anchor string, p PaneSpec) (Pane, error)
 	// Label sets the pane's label; "" clears it.
 	Label(ctx context.Context, pane, label string) error
@@ -134,8 +140,8 @@ type PaneSpec struct {
 }
 
 // Place is where Split puts a new pane: Right (the zero value too) or Below.
-// Any other place is refused before the backend is called. Without
-// Traits.Splits it is a hint.
+// Any other place is refused (ErrInvalidInput, CheckPlace) before the
+// backend is called. Without Traits.Splits it is a hint.
 type Place string
 
 // The places of Split.

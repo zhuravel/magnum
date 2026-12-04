@@ -83,3 +83,13 @@ func CheckLine(line string) error {
 	}
 	return nil
 }
+
+// CheckPlace is nil when p is Right (the zero value too) or Below, else an
+// ErrInvalidInput: an adapter's Split calls it before it calls its backend,
+// as Run and Keys call CheckLine and CheckKeys.
+func CheckPlace(p Place) error {
+	if p != "" && p != Right && p != Below {
+		return fmt.Errorf("%w: the place %q is neither right nor below", ErrInvalidInput, string(p))
+	}
+	return nil
+}

@@ -29,8 +29,9 @@ var (
 	ErrUncertain = errors.New("terminal input may have arrived")
 	// ErrUnsupported: the backend has no such call.
 	ErrUnsupported = errors.New("terminal call not supported")
-	// ErrInvalidInput: Run or Keys refused its input before typing any of
-	// it (a line with a control byte, a key outside the vocabulary), so
-	// nothing was typed and the backend was never called.
+	// ErrInvalidInput: Run, Keys or Split refused its input before doing
+	// any of it (a line with a control byte, a key outside the vocabulary,
+	// a place other than right or below), so nothing was typed or made and
+	// the backend was never called: it comes also when no server runs.
 	ErrInvalidInput = errors.New("terminal input refused")
 )
