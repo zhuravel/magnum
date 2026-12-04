@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -76,6 +77,14 @@ type FactoryRow struct {
 	Stagings []StagingCell
 	Since    time.Time // when the task began to wait on this; zero = not shown
 	Help     string    // the line under the rule while the row is selected
+	// Began is the onset of the row's wait (spec 5.4): the time of the fact
+	// that made it true, which no restart moves, and BeganWhat that fact
+	// ("rev-ann approved", "pushed c0ffee1 after rev-ann's approval"); zero
+	// and "" when the wait has none, so WAITED counts from Since. WAITED and
+	// the order within a group take Began first (Waited); the digest's "new
+	// for you" counts by Since.
+	Began     time.Time
+	BeganWhat string
 
 	// Jira is the Jira key of a task keyed by its GitHub number, for the wide
 	// screen's JIRA cell. Empty: the Key, unless the Key is the GitHub number.
@@ -166,6 +175,11 @@ type FactoryAsk struct {
 // yourPR reports whether r is a row of your own PR, not a task's: it has a
 // PR and the negative of magnum's id of it.
 func (r FactoryRow) yourPR() bool { return r.PR != nil && r.ID < 0 }
+
+// Waited is since when r has waited, as WAITED counts it and a group
+// orders its rows: its onset (Began), else its Since; zero when it has
+// neither.
+func (r FactoryRow) Waited() time.Time { return cmp.Or(r.Began, r.Since) }
 
 // FactoryPR is a row's open PR on the factory screen (your own PR's, or a
 // task's), as magnum's registry tells it: what the row's keys go by.

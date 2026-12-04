@@ -327,6 +327,33 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 	return f, nil
 }
 
+// KindHeadChanged is the kind of the event the poller writes when a PR's
+// head moves (onHeadChange), its data the new head (head_sha).
+const KindHeadChanged = "pr.head_changed"
+
+// HeadPushes are the heads PR number of repo moved to, oldest first, as
+// the poller recorded them (its KindHeadChanged events, which the
+// registry's retention prunes: the oldest may be gone), for the onset of a
+// wait on a new approval (waits.NewApprovalOnset). An event whose data does
+// not name a head is skipped.
+func HeadPushes(ctx context.Context, st *store.Store, repo store.Repo, number int) ([]waits.Push, error) {
+	evs, err := st.EventsBySubject(ctx, prSubject(repo, number), 0)
+	if err != nil {
+		return nil, err
+	}
+	var out []waits.Push
+	for _, e := range evs {
+		var d struct {
+			Head string `json:"head_sha"`
+		}
+		if e.Kind != KindHeadChanged || json.Unmarshal(e.Data, &d) != nil || d.Head == "" {
+			continue
+		}
+		out = append(out, waits.Push{Head: d.Head, At: e.At})
+	}
+	return out, nil
+}
+
 // MergeChecks are the checks of ci at head as the merge judge reads them
 // (waits.Check); none when ci is another commit's or not read.
 func MergeChecks(ci *store.CIStatus, head string) []waits.Check {

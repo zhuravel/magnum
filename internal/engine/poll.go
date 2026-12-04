@@ -951,7 +951,7 @@ func (e *Engine) eligibleWhy(ctx context.Context, w config.Watch, pr store.PR) s
 func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, now time.Time) error {
 	subject := prSubject(repo, pr.Number)
 	e.recordPush(ctx, pr.ID, now)
-	e.event(ctx, "info", subject, "pr.head_changed", "new head "+textx.ShortSHA(pr.HeadSHA), map[string]any{"head_sha": pr.HeadSHA, "state": pr.State})
+	e.event(ctx, "info", subject, KindHeadChanged, "new head "+textx.ShortSHA(pr.HeadSHA), map[string]any{"head_sha": pr.HeadSHA, "state": pr.State})
 	e.supersedeCIRed(ctx, repo, pr) // ci_red.go
 	e.supersedeCompletion(ctx, pr)  // complete.go
 	switch pr.State {

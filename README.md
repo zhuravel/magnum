@@ -6496,7 +6496,7 @@ worked says so (`no read of it has worked yet`), and Jira done while the PR is o
 the factory's read alone (the status's name, cleaned to one short line), never ticket text. A title
 that starts with the issue key its row's key cell shows leaves it out (`[PR-12400] Coupon rounding` beside
 `PR-12400` reads `Coupon rounding`). NEEDS YOU, WAITS ON OTHERS and LEFT ALONE each list their rows oldest wait
-first. The help (`?`) glosses only the words the screen draws. The task
+first (a merge by its onset, below). The help (`?`) glosses only the words the screen draws. The task
 card's facts start with the repository and the PR's number (`example/talkable #4530`), then the branch. When the rows do not fit, the last group folds first, from its end, into a line such as `+2 more:
 PR-12345, PR-12346`; NEEDS YOU and the selected row never fold, and when folding is not enough the list
 scrolls. The window title counts the tasks that need you (`factory · 3 need you`, `factory · nothing waits on
@@ -7398,7 +7398,11 @@ first, its move `E` (**A staging deploy before the merge**, above). A fix loop s
 starts (its row in magnum's registry), before the look's next verdict says `fixing`. WAITED counts from when the PR began to wait as it does (the
 verdict's `since`, or the newest ask of the reviewers it waits on when that is later, a loop's start, the close),
 or from the publish or a reopen when that is later, so a PR that
-came to need you while you were away is "new for you" in the digest. A published task
+came to need you while you were away is "new for you" in the digest. A wait on your merge counts from its onset
+instead, the time of the fact that made it true, which no restart moves: the latest of Magnum's review at the head,
+the required checks passing there and the newest approval; a merge that wants a new approval counts from the first
+push after the approved commit (its `pr.head_changed` events). WAITED and the order within a group take the onset,
+the digest's "new for you" still takes the since; a row without the onset's facts keeps its WAITED. A published task
 is never DONE TODAY on the day of its PR any more: its PR is open. Each tick follows the PRs, whether or not it
 advances: a merged PR makes its task done (DONE TODAY, `merged 14:02` at the PR's merge time, so a PR merged
 before today is not DONE TODAY even when the tick saw it today; its Jira key is free again, and it ends as

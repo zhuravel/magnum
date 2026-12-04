@@ -126,6 +126,7 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	trackers := s.cfg.TrackersFor(st.Ref.Repo)
 	row.Jira, _ = config.Issue(st.Title, trackers)
 	row.PR, row.Stagings, row.DeployFirst = screenPR(st), recordCells(st), w.deploy
+	row.Began, row.BeganWhat = w.began, w.beganWhat // the onset of the wait (spec 5.4)
 	switch {
 	case off != "": // magnum leaves it alone: it asks nothing
 	case w.group == tui.GroupNeedsYou:

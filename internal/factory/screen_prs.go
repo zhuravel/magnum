@@ -18,7 +18,9 @@ package factory
 // items says the fixer's own items from its report (fixerWait). The row's
 // WAITED counts from when the PR began to wait as it does (the verdict's
 // Since), so a PR that came to need you while you were away is new for
-// you. Without a Magnum the row keeps its words: magnum reviews the PR.
+// you; a merge counts from its onset (prWait.began: the fact that made it
+// yours, or the push that wants a new approval), which no restart moves.
+// Without a Magnum the row keeps its words: magnum reviews the PR.
 
 import (
 	"cmp"
@@ -62,10 +64,16 @@ type prWait struct {
 	links           []string
 	move, moveShort string
 	since           time.Time
-	report          string
-	needs           []string
-	help, card      string
-	calls           *tui.QuestionCard
+	// began is the onset of the wait (spec 5.4: the time of the fact that
+	// made it true, which a restart cannot move) and beganWhat that fact
+	// ("rev-ann approved"); zero and "" for a wait without one (the merge
+	// waits have one: PRState.mergeOnset, waits.NewApprovalOnset).
+	began      time.Time
+	beganWhat  string
+	report     string
+	needs      []string
+	help, card string
+	calls      *tui.QuestionCard
 	// cells are the PR's CI, FINDINGS and APPR cells (prCells).
 	cells prCells
 	// pr is the PR as the row's f, F and K act on it (screenPR), and info
@@ -743,6 +751,7 @@ func mergeWait(st PRState, n int, words string, with func(string) string, c prCl
 	}
 	w := youWait(with(words), "approved, merge is yours", "")
 	w.move, w.moveShort, w.merge = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true
+	w.began, w.beganWhat = st.mergeOnset()
 	return w
 }
 
@@ -774,16 +783,21 @@ func blockedMergeWait(st PRState, v waits.MergeVerdict, with func(string) string
 // newApprovalWait is the wait of a PR whose branch rules want an approval
 // after its last push, which no approval is of (waits.NewApproval; v.Login
 // approved an older commit): with nobody asked, yours to ask v.Login again;
-// else on the reviewers asked, since the newest ask.
+// else on the reviewers asked, since the newest ask. Either began at the
+// first push after the approved commit (waits.NewApprovalOnset).
 func newApprovalWait(st PRState, v waits.MergeVerdict, with func(string) string, c prClock) prWait {
+	f := st.Merge
+	f.Head = st.Head
+	var w prWait
 	if len(st.Asked) == 0 {
-		w := youWait(with(v.Why), clauseShort(v.Why), "")
+		w = youWait(with(v.Why), clauseShort(v.Why), "")
 		w.move, w.moveShort = "ask "+v.Login+" again", "ask again"
-		return w
+	} else {
+		next, since := askedWords(st.Asked, c.now)
+		w = waitsWait(waitReviewers, with(v.Why+" · "+next), next, "")
+		w.since = since
 	}
-	next, since := askedWords(st.Asked, c.now)
-	w := waitsWait(waitReviewers, with(v.Why+" · "+next), next, "")
-	w.since = since
+	w.began, w.beganWhat = waits.NewApprovalOnset(f, v.Login, st.Pushes)
 	return w
 }
 
@@ -1166,6 +1180,7 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 		if st.Approved && st.judgeMerge(c.now).Class.Yours() && strings.Contains(o.Why, "merge is yours") {
 			w := you(o.Why, short, "")
 			w.move, w.moveShort, w.merge = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true
+			w.began, w.beganWhat = st.mergeOnset()
 			if len(o.Optional) > 0 { // the optional calls magnum's fixer left you, seen at the merge
 				w.move += " · " + engine.OptionalCallsWords(o.Optional)
 				w.links = append(w.links, o.Optional...)
