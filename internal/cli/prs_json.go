@@ -232,11 +232,12 @@ func prsJSONStagingOf(s tui.StagingInfo) prsJSONStaging {
 // verdict whose merge is yours, tui.PROpen.Merge, on a PR whose
 // deploy_before_merge says the deploy comes first).
 type prsJSONOpen struct {
-	Verdict string `json:"verdict"`
-	Why     string `json:"why"`
-	Head    string `json:"head"`
-	Stale   bool   `json:"stale"`
-	Deploy  bool   `json:"deploy"`
+	Verdict  string `json:"verdict"`
+	Why      string `json:"why"`
+	Head     string `json:"head"`
+	Stale    bool   `json:"stale"`
+	Approved bool   `json:"approved"` // idle at the merge step: GitHub's review gate allows the merge, whatever the merge judge says
+	Deploy   bool   `json:"deploy"`
 }
 
 type prsJSONApproveAs struct {
@@ -465,7 +466,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 			return prsJSONApproveAs{Identity: a.Identity, Login: a.Login, Refusal: a.Refusal}
 		}),
 		Open: mapPtr(r.Open, func(o tui.PROpen) prsJSONOpen {
-			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Deploy: r.DeployNeedsYou()}
+			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Approved: o.Approved, Deploy: r.DeployNeedsYou()}
 		}),
 		Stagings:          mapList(r.Stagings, prsJSONStagingOf),
 		StagingDeploys:    mapList(r.StagingDeploys, prsJSONStagingDeployOf),

@@ -8596,9 +8596,10 @@ posting identity and every `gh` identity) carry autofix = `"open"`'s verdict: a 
 needs you` in yellow, `open: waits`, `open: fixing` when the fixer's cell does not already say so, `open: none`
 when nothing is open, `open: off`, and `open: looking` while the verdict no longer tells the PR's state: magnum's
 last tick four poll intervals ago, another head, a PR row that changed since), a `verdict: waits · settling until
-21:13` line under the card's header, and `"open": {"verdict", "why", "head", "stale", "deploy"}` in `tui --json` (null on
-another's PR and on one without a verdict; `deploy` is true while the verdict leaves the merge to you but a staging
-deploy comes first, Before the merge; every other key stays). `[board] own_prs` says where they are listed:
+21:13` line under the card's header, and `"open": {"verdict", "why", "head", "stale", "approved", "deploy"}` in `tui
+--json` (null on another's PR and on one without a verdict; `approved` is true while the verdict idles with the PR
+approved, or with no review required, whatever the merge judge says of the merge; `deploy` is true while such a PR
+waits for a staging deploy first, Before the merge; every other key stays). `[board] own_prs` says where they are listed:
 `"board"` (the default) keeps them here as above; `"factory"` leaves your open PRs that are not drafts, in a
 repository a `[[watch]]` covers, out of the board's open PRs, the live board and the printed rows alike, since the
 factory screen lists them (Factory, above), and the status rule says `3 of your PRs are on the factory
