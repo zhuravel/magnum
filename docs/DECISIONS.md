@@ -5503,6 +5503,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration (kv herdr.panes stays as every build wrote it, and reads as a herdr endpoint), no herdr call
     added, removed or changed, no new dependency; one new key, `[panes] backend`.
 
+- **The seam's input rules, tightened (the slice 1 review's four P3s)** (2026-12-04). `Run`'s line is one printable
+  line: `CheckLine` refuses every byte below 0x20 but tab, DEL, the C1 controls (U+0080 to U+009F as UTF-8) and
+  text that is not valid UTF-8 (^O accepts the line in zsh and bash, ESC [201~ ends a bracketed paste); the error
+  gives the offset and a control byte's value in hex, never the line. Input is checked before the server is asked:
+  a bad line, key or place is `ErrInvalidInput` also with no server running (the fake did it the other way), and
+  Split's place joins the class through the new `CheckPlace`. The suite pins both, and that a read of no source and
+  no lines is the read of `RecentUnwrapped` alone. Fake.Run's doc and the traits test's doc comment are put right.
+  No migration, no new key, no new dependency; `Run` has no live caller yet (slice 3).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

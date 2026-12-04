@@ -282,9 +282,6 @@ func TestAReadAndAProcessInfoComeThroughAsHerdrGaveThem(t *testing.T) {
 	}
 }
 
-// The backend names its herdr session as its endpoint, herdr's traits (it
-// splits; a restart renumbers the ids and ends the programs), and asks herdr
-// nothing for either.
 // Open's root pane is in the new group: the workspace herdr made, also when
 // herdr's answer leaves the root pane's workspace out.
 func TestOpenPutsTheRootPaneInTheNewGroup(t *testing.T) {
@@ -301,6 +298,9 @@ func TestOpenPutsTheRootPaneInTheNewGroup(t *testing.T) {
 	}
 }
 
+// The backend names its herdr session as its endpoint, herdr's traits (it
+// splits; a restart renumbers the ids and ends the programs), and asks herdr
+// nothing for either.
 func TestTheHerdrBackendNamesItsSessionAndItsTraits(t *testing.T) {
 	f := newFakeHerdr()
 	b := herdrterm.New(f, herdr.Session{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"})
