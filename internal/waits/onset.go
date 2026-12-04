@@ -22,7 +22,7 @@ type Push struct {
 // The fixed words of an onset: what the fact that began the wait was.
 const (
 	ApprovedOnsetFmt = "%s approved"
-	CIPassedOnsetFmt = "CI passed at %s"
+	CIPassedOnsetFmt = "CI passed at %s" //nolint:gosec // G101: an onset's words, no credential
 	ReviewOnsetFmt   = "magnum's review at %s"
 	PushedOnsetFmt   = "pushed %s after %s's approval"
 )

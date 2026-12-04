@@ -33,6 +33,7 @@ const probeRulesBody = `[
 
 // rulesFake answers the rules endpoint of a branch with status and body.
 func rulesFake(t *testing.T, status int, body string) *execx.Fake {
+	t.Helper()
 	return &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		if !strings.Contains(c.Args[1], "/rules/branches/") {
 			t.Errorf("unexpected call %v", c.Args)
