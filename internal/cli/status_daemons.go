@@ -32,9 +32,15 @@ func statusFactoryControl(l paths.Layout) func(ctx context.Context) (daemonContr
 // its kv rows and the daemon block, the factory daemon's when the deps read
 // it.
 func statusGatherControls(ctx context.Context, d statusDeps, r *statusReport) {
-	r.Daemons = []daemonControl{reviewControlOf(storeKV(ctx, d.Store), r.Daemon.Running, r.Daemon.PID)}
+	review := reviewControlOf(storeKV(ctx, d.Store), r.Daemon.Running, r.Daemon.PID)
+	// status_stall.go: a loop that stopped ticking, beside the pause and the drain.
+	review.Stall = reviewStall(r.Daemon.Running, d.Config, r.GeneratedAt, d.Volumes, r.Daemon.LastTick, r.Daemon.TickEnded, r.Daemon.StartedAt)
+	r.Daemons = []daemonControl{review}
 	if d.Factory != nil {
 		if dc, ok := d.Factory(ctx); ok {
+			if dc.Running {
+				dc.Stall = factoryStall(d.Layout, dc.PID, d.Config, r.GeneratedAt, d.Volumes)
+			}
 			r.Daemons = append(r.Daemons, dc)
 		}
 	}

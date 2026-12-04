@@ -213,6 +213,9 @@ type daemonControl struct {
 	// controlsStarting, it has not recorded yet what it knows (its pidfile
 	// comes first); controlsUnknown, its record cannot be read.
 	Controls string `json:"controls,omitempty"`
+	// Stall is a running daemon's loop that has not ticked for longer than
+	// its threshold (status_stall.go); nil for none.
+	Stall *controlStall `json:"stall,omitempty"`
 }
 
 // The values of daemonControl.Controls.
@@ -447,6 +450,9 @@ func (dc daemonControl) line(now time.Time) string {
 	if h := dc.holdText(now, true); h != "" {
 		parts = append(parts, h)
 	}
+	if s := dc.Stall; s != nil && dc.Running {
+		parts = append(parts, s.text(dc.Name, now))
+	}
 	return fmt.Sprintf("%-8s %s", dc.Name, strings.Join(parts, " · "))
 }
 
@@ -477,7 +483,7 @@ func storeKV(ctx context.Context, st *store.Store) func(string) (string, bool) {
 // controlKVKeys are the review daemon's kv rows reviewControlOf reads.
 var controlKVKeys = []string{engine.KVDaemonBuild, store.KVDaemonPaused, store.KVDaemonPausedReason, store.KVDaemonPausedUntil,
 	engine.KVDaemonPausedAt, engine.KVDaemonRebootDrain, engine.KVDaemonDrainAck, engine.KVDaemonDraining, engine.KVDaemonControls,
-	store.KVDaemonPid}
+	store.KVDaemonPid, store.KVDaemonLastTick, store.KVDaemonTickEnded, store.KVDaemonStartedAt}
 
 // reviewControlRO is the review daemon's state read from its registry
 // opened read-only (the factory's status and screen, which open no

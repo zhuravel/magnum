@@ -51,6 +51,10 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
   `make build && bin/magnum factory install --drain`, which waits for the local review rounds, checks,
   claims and talks in flight and starts it on the new build (plain `install` refuses while they run,
   `--now` cuts them), and until then the factory CLI refuses to migrate the factory registry under it.
+  Both `daemon-restart` and `factory install` exit 3 when the restart is done but the new daemon began no
+  tick within 90 s, or did not end its first tick within 5 minutes of its start (the warning names a volume
+  macOS may be holding): a `&&` chain stops there, so run the next restart anyway, and never restart again
+  for the 3 alone.
 - **Latest Go and latest dependencies.** Charm v2 (`charm.land/*`), never the v1 modules; `os.Root`
   for root-confined file writes; `slices`, `maps`, `min`, `max`. No new dependencies without a reason
   in the commit message.
@@ -188,6 +192,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/scratch` | the agents' scratch folders (stdlib only): each daemon's root at the top of a checkout's volume (`.ms/r`, `.ms/f`), a pane's folder and its env, emptying, removal and the sweep through `os.Root`, and an agent's folders in a round's report folder |
 | `internal/scrub` | the secret scrub both daemons share, a leaf on `execx`: `Text` (secrets, emails, hosts) for what the factory keeps, `Secrets` (no email or host pass) for CI log tails; `scrub.py` in the improvement loop is held to it by a test |
 | `internal/services` | the check of the machine's services both daemons' work needs (MySQL, Redis): which ones a repository needs, a connect-and-close probe at most once a minute off the loop (a Dialer only the daemons' builders wire), a down period said once past its grace; imports neither daemon nor the slots |
+| `internal/stall` | a daemon loop that stopped ticking (stdlib and textx only): the threshold, the heartbeat, the watchdog that says a stall once and its recovery once, the words that name the volume macOS can hold, and the volumes other than the boot volume that paths are on, read from the mount table without opening them |
 | `internal/relay`, `cmd/magnum-relay`, `deploy/relay` | the webhook relay, a separate internet-facing service (stdlib and SQLite only): signed receiver, journal, listing; its Dockerfile, compose file and deploy guide |
 | `docs/` | API doc (generated), decisions, probe notes (`spikes.md`), gh-dash keys |
 | `.claude/skills/magnum-improve` | the operator's improvement loop (`/magnum-improve` in Claude Code): evidence, analysts, specs, landing |

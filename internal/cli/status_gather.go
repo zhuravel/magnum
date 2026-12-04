@@ -145,6 +145,7 @@ func statusGatherDaemon(ctx context.Context, d statusDeps, kv statusKV, r *statu
 	}
 	r.Daemon.StartedAt = kv.getTime(store.KVDaemonStartedAt)
 	r.Daemon.LastTick = kv.getTime(store.KVDaemonLastTick)
+	r.Daemon.TickEnded = kv.getTime(store.KVDaemonTickEnded)
 	r.Daemon.LastPoll = kv.getTime(store.KVDaemonLastPoll)
 	r.Daemon.LastReconcile = kv.getTime(store.KVDaemonLastReconcile)
 	r.Daemon.PollsFailing = statusPollsFailing(d, kv, r.GeneratedAt)

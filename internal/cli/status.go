@@ -19,6 +19,7 @@ import (
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -130,7 +131,7 @@ func newStatusDeps(a *app.App, version string) statusDeps {
 		},
 		DaemonPID: func() (int, error) { return engine.DaemonPID(a.Layout) },
 		DiskFree:  inspDiskFree, DiskPath: inspHome(), Now: inspNow,
-		Version: version, Factory: statusFactoryControl(a.Layout),
+		Version: version, Factory: statusFactoryControl(a.Layout), Volumes: stall.System().Volumes,
 	}
 	if a.Yours != nil {
 		d.Yours = a.Yours
@@ -176,6 +177,10 @@ type statusDeps struct {
 	// Factory reads the factory daemon's line (status_daemons.go), false
 	// when it is not shown; nil shows none.
 	Factory func(ctx context.Context) (daemonControl, bool)
+	// Volumes names the volumes other than the boot volume that paths are
+	// on, which a stalled daemon's line names (stall.Detector.Volumes); nil
+	// names none.
+	Volumes func(paths []string) []string
 }
 
 type statusOptions struct {
@@ -273,6 +278,7 @@ type statusDaemon struct {
 	LaunchdPID    int        `json:"launchd_pid,omitempty"`
 	StartedAt     *time.Time `json:"started_at,omitempty"`
 	LastTick      *time.Time `json:"last_tick,omitempty"`
+	TickEnded     *time.Time `json:"tick_ended,omitempty"` // when its last tick ended (store.KVDaemonTickEnded)
 	LastPoll      *time.Time `json:"last_poll,omitempty"`
 	LastReconcile *time.Time `json:"last_reconcile,omitempty"`
 	HerdrUp       *bool      `json:"herdr_up,omitempty"` // as the daemon last saw it

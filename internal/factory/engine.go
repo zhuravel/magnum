@@ -45,6 +45,7 @@ import (
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -489,6 +490,10 @@ type Deps struct {
 	// Clock returns the current time; nil means time.Now.
 	Clock func() time.Time
 	Log   *slog.Logger
+	// Stall is the loop watchdog's clock, its wait between looks and the
+	// volumes the copies are on (stall.go); its zero value is the real
+	// clock and timer, with no volume named.
+	Stall stall.Seams
 }
 
 // stageRunner runs one pass of a stage of a task; done reports that the
@@ -549,6 +554,11 @@ type Engine struct {
 	uncounted bool      // a wake: this tick's failures count none (wake)
 	panics    map[int64]int
 	lastFail  map[int64]*stageFails
+	// loopBeat is the loop's heartbeat, which RunLocked and each tick beat
+	// and the watchdog reads from its own goroutine (stall.go).
+	loopBeat stall.Heartbeat
+	// tickUnsaved: the last write of tick.json failed (logged once).
+	tickUnsaved bool
 	// helds are the live tasks' held waits as the log knows them (logHeld).
 	helds map[int64]*heldLog
 	// culprits is what the memory hold names after its reason, read at
@@ -1061,6 +1071,10 @@ func (e *Engine) now() time.Time {
 // positive), observe the interval of the observe pass.
 func (e *Engine) poll() time.Duration { return pollOf(e.cfg) }
 
+// Poll is the factory daemon's tick interval under cfg ([factory] poll,
+// 45s by default): the CLI judges its loop's stall by it.
+func Poll(cfg *config.Config) time.Duration { return pollOf(cfg) }
+
 // pollOf is [factory] poll of cfg, 45 seconds when unset (or no cfg).
 func pollOf(cfg *config.Config) time.Duration {
 	if cfg != nil && cfg.Factory.Poll.Duration > 0 {
@@ -1149,6 +1163,10 @@ func (e *Engine) Run(ctx context.Context) error {
 // drainBudget of the signal, and it returns nil, so launchd (KeepAlive on a
 // failed exit only) starts the daemon again only after a crash.
 func (e *Engine) RunLocked(ctx context.Context) error {
+	// stall.go: the watchdog looks from here on, a startup stuck before the
+	// first tick included.
+	e.beat()
+	defer e.goStallWatch(ctx)()
 	// The record of the work a restart would cut comes before the pidfile:
 	// install reads it for the daemon the pidfile names.
 	e.saveWork()
@@ -1398,7 +1416,10 @@ func (e *Engine) endHeld(id int64, now time.Time) {
 // whose stage failed for a cause of its own is advanced no sooner than a
 // poll after the failure (retryLater).
 func (e *Engine) Tick(ctx context.Context) error {
+	e.beat() // stall.go: the loop is alive
 	now := e.now()
+	e.saveTick(now, time.Time{}) // stall.go: tick.json, the tick's start the CLI reads,
+	defer e.endTick(now)         // and its end
 	e.prevTick, e.tickAt = e.tickAt, now
 	e.ticks++
 	e.holdTry = false

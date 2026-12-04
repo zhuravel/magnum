@@ -34,11 +34,24 @@ func TestTickStopsWhenTheSchemaWasMigrated(t *testing.T) {
 	}
 	radar := h.gh.count("radar:talkable")
 	bumpSchema(t, h.st)
+	// The tick that stops records no tick of its own: daemon-restart waits
+	// for a first tick that began and ended, and a daemon that exits at
+	// once (ErrSchemaChanged, ErrRestartForBuild) ticked neither way.
+	for _, k := range []string{store.KVDaemonLastTick, store.KVDaemonTickEnded} {
+		if err := h.st.SetKV(h.ctx, k, "before"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := h.e.Tick(h.ctx); !errors.Is(err, ErrSchemaChanged) {
 		t.Fatalf("Tick = %v, want ErrSchemaChanged", err)
 	}
 	if got := h.gh.count("radar:talkable"); got != radar {
 		t.Fatalf("a tick on a migrated schema polled GitHub (%d radar calls, want %d)", got, radar)
+	}
+	for _, k := range []string{store.KVDaemonLastTick, store.KVDaemonTickEnded} {
+		if v, _, _ := h.st.GetKV(h.ctx, k); v != "before" {
+			t.Fatalf("%s = %q after a tick that stopped before its work, want it untouched", k, v)
+		}
 	}
 }
 

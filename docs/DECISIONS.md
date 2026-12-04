@@ -22488,6 +22488,172 @@ skill versions); people add theirs to the sections before it, at the end of the 
     rows' lines fail), all killed; the `ownOK` guard dropped survives as an equivalent (`samePatch` is never set on an
     incomplete comparison, which the truncated rows pin). No migration, no new config key, no new dependencies.
 
+- **A daemon whose loop stops ticking says so, with the volume macOS can hold** (2026-12-04, a live incident. After
+  a 05:37 restart on a new build, both daemons blocked for more than two hours in an open() on the external volume
+  of their slots and copies. macOS waited for someone to answer its "Removable Volumes" prompt. Nothing said so:
+  `daemon-restart` said the daemon was running, and `magnum status` said only "last tick 1h51m ago").
+  - The cause: macOS keys the grant on the program's signature. `make build` signs bin/magnum with the keychain
+    identity `SIGN_IDENTITY` (2026-11-06), so a rebuild keeps the grant, but only while that identity is valid for
+    code signing. On this machine its self-signed certificate was not trusted for code signing (`security
+    find-identity -p codesigning` showed `CSSMERR_TP_NOT_TRUSTED`), so the signature kept no grant and macOS asked
+    again after the rebuild, as it does for an ad-hoc build. On 2026-12-04 the coordinator ran `security
+    add-trusted-cert -p codeSign` on the "magnum local signing" certificate and the operator approved the keychain
+    dialog; the restarts at 09:04 and 09:05 asked nothing. magnum cannot answer the prompt. So the change makes the
+    stall loud and named in four places, all with the words of `internal/stall`. The first part is
+    "the <name> daemon has not ticked in <duration>". When a path of the daemon's work is on a volume other than
+    the boot volume, the second is "macOS may be waiting for you to allow magnum access to <volume>: look
+    for a prompt, or System Settings > Privacy & Security > Files and Folders".
+  - The volume is found without opening anything on it. `getfsstat(2)` with `MNT_NOWAIT` reads the kernel's mount
+    table without asking a file system. The walk of a path stops at the first mount point that is not the boot
+    volume ("/" or a mount under /System/Volumes/). It follows symlinks only on the boot volume (lstat and readlink
+    there). Mount points match whatever the case of the path, as APFS does by default (`/volumes/work` is
+    `/Volumes/Work`), so the walk never lstats a mount point it did not recognize. An unreadable table falls back to
+    the path's own `/Volumes/<name>`, and a system other than macOS names none. The review daemon's paths
+    (`config.ReviewWorkPaths`) are each pool's first slot and main clone, each watch's `clone_root` (the clones it
+    makes, and the per-PR worktrees beside them) and `[staging] mirror_dir` (its base merges' mirrors). The
+    factory's (`FactoryWorkPaths`) are each repository's first copy and main clone, each watch's `clone_root` (a
+    fix's claim clones there) and, when a repository has a staging env, `mirror_dir`.
+  - `daemon-restart` and `factory install`, in every mode, wait for the new daemon's first tick in two parts. It
+    must begin within 90 s (`stall.FirstTickWait`): the incident's daemons blocked in their startup, before it.
+    Once it began, it must end within `stall.After` of the daemon's interval (5 minutes, the watchdog's own
+    threshold) from when the wait saw it begin. A tick that only began does not end the wait, since its work (the
+    poll, the stages) is what opens the volume. But an ordinary first tick takes a minute or more (the poll, with
+    GitHub's 5xx answers of about 11 s each, the rounds it starts, the status comments): three restarts of the
+    month before reached its end at +95 s, +100 s and about +120 s, so a 90 s budget for the begin and the end
+    together called each of them a macOS block. The review daemon's begin and end are `daemon.last_tick` and a new
+    `daemon.tick_ended` in its registry, read only, and count only after its `daemon.started_at`, under a
+    `daemon.pid` other than the old daemon's (its pidfile's and launchd's before the stop): the old daemon can end
+    a tick after the wait's start and before its stop, and the new daemon writes its pid and start at the top of
+    its startup, before the work that blocked in the incident, so the pid alone cannot tell whose end it is, while
+    launchd starts the new daemon only after the old one exited. The factory's are a new `factory/tick.json`,
+    which each factory tick writes with the daemon's pid at its start and again, with `ended`, at its end (one WARN
+    when it cannot); it counts only when written after the wait's start by a pid other than the old daemon's (its
+    pidfile's before the install), the pid in the same record as the times. A later begin than the first one
+    seen also counts as the first one's end. No begin is the warning "the new daemon has not ticked in 90s", a
+    begin with no end "the new daemon began its first tick but has not ended it in 5 minutes"; either adds the
+    volume and exits 3 (`exitNoTick`). A review tick that stops before its work (a migrated schema, an idle
+    restart on a new build) writes neither mark, so a daemon that exits at once does not count as one that
+    ticked. The restart stays done: a rollback puts the old build on the same blocked volume, and the operator's
+    answer to the prompt is the fix. ctrl+c ends the wait with success. `daemon-restart` lifts its drain before it
+    waits, because a drain held for the wait holds the new daemon's rounds.
+  - When a running daemon's loop is quiet for longer than `stall.After` of its tick interval (three intervals, and
+    five minutes at least), `magnum status` and `magnum factory status` put `stalled: …` on its line, beside its pause
+    and its drain. Quiet counts from the last tick's start or end, or from the daemon's start, whichever is
+    latest: a stuck tick that ended ends the stall at once, before the next tick begins. So a new daemon
+    that blocks in its startup counts from its start. A tick.json of another pid (a build before it, or a daemon
+    since gone) counts for nothing, and with no tick.json there is no factory stall (a build before it writes none).
+    `--json` gives `stall` with `since` and `volumes`.
+  - Each daemon runs a watchdog on a goroutine of its own. It reads an in-memory heartbeat (`stall.Heartbeat`,
+    beaten at Run's start, at each tick's start and end, and after each observe pass of a `--once` daemon, whose
+    rounds can run for longer than a stall) every 30 s, and takes no lock the loop holds and reads
+    no registry. With no beat for `stall.After` it logs a WARN and sends one urgent toast (`magnum: review daemon
+    stalled`, `magnum: factory daemon stalled`). Their volumes are looked up for at most `stall.NameWithin` (2 s,
+    on a goroutine of its own): the lookup lstats folders of the boot volume, and one that macOS guards (such as
+    ~/Documents) could block it as the loop is blocked, so past the bound the WARN and the toast name no volume
+    rather than never come. A look while the stall lasts says nothing more, and the first look after a tick's end
+    (`stall.Heartbeat.End`, the watchdog's `Ended`) logs "the review daemon's loop was stalled for X and has
+    recovered". A tick that only began ends no stall: in the incident's review daemon a tick began at 05:51:30 and
+    blocked again, which a beat would have logged as a recovery. The next stall toasts again. A tick that runs that
+    long for another reason (a GitHub outage that stretches the poll) toasts the same, and the words say "may be".
+    The toast has no dedupe key, so it reads no registry, and its surfaces are herdr's socket and osascript with no
+    folder of its own, so nothing it does opens a file on the volume (`TestAnUnkeyedUrgentToastReadsNoStoreAndRunsInNoFolder`
+    pins it). The watchdog's clock is `time.Now`, whose monotonic reading stops while the Mac sleeps, so a night
+    asleep is no stall.
+  - `magnum doctor` has a `signature` row. Once a path of either daemon's work is on another volume, it reads
+    bin/magnum's signature with `codesign -dvv` and the keychain's identities with `security find-identity -p
+    codesigning`, both display only. It warns in two cases, each with "each rebuild makes macOS ask again for access
+    to <volume>; the daemons block until you allow it". A build signed ad hoc or not signed (no `SIGN_IDENTITY` in
+    the keychain) gets the fix that makes or imports the identity and then trusts it for code signing, since a new
+    self-signed certificate is not trusted for it, as the incident's was not. A build signed by an identity that
+    the list of valid identities does not name gets the reason the list of matching identities gives. When that
+    reason is `CSSMERR_TP_NOT_TRUSTED`, the fix is the trust step alone. The trust step exports the certificate to a
+    temporary file (`f=$(mktemp) && security find-certificate -c <name> -p > "$f"`), trusts it with `security
+    add-trusted-cert -p codeSign -k ~/Library/Keychains/login.keychain-db "$f"`, which asks for the password once,
+    and removes the file, so nothing is left in the current folder. An identity the keychain does
+    not hold gets the make-or-import fix. A build signed by a valid identity passes. Doctor signs, imports and trusts
+    nothing, and touches no certificate or keychain item: those are the operator's. With nothing on another volume,
+    neither command runs. The README and the warnings never say that every rebuild asks: only a build signed ad hoc
+    or by an identity that is not valid is asked again.
+  - Exit status 3 reaches the scripts that restart. `.claude/skills/magnum-improve/scripts/restart.sh` passes
+    `daemon-restart`'s status on: on 3 it says that the daemon restarted on the build but has not ticked, and with
+    `--migration` it still resumes the automatic reviews it paused before it exits 3 (the older-schema message is
+    for other failures alone). landing.md and AGENTS.md say what 3 means, never to restart again for it, and that a
+    `&&` chain stops there, so `factory install --drain` still runs after a review restart that exited 3.
+  - Rejected: a rollback or a second restart on no tick (the new build is not at fault, and the old one blocks the
+    same way); a toast per look (240 toasts in the two hours of the incident); a watchdog that reads the registry or
+    the volume (it blocks where the loop blocks); doctor trusting the certificate itself (it changes the keychain's
+    trust settings and asks for the password, which is the operator's to give).
+  - Rows: stall's TestTheStallThresholdIsThreeTicksAndNeverUnderFiveMinutes, TestAWatchdogSaysAStallOnceAndTheRecoveryOnce
+    (twenty looks of one stall, a second stall), TestAWatchdogThatNeverSawABeatSaysNothing,
+    TestAWatchdogLooksWhileTheLoopIsBlocked, TestAWatchdogLooksEveryThirtySecondsByDefault,
+    TestTheWaitingWordsNameEveryVolume, TestTheStalledWordsSayHowLongAndWhy and the detector's rows, whose fake file
+    system fails a test that looks at anything under /Volumes/Work (TestAPathOnAnotherVolumeIsNamedWithoutTouchingIt,
+    TestALinkOnTheBootVolumeIsFollowedToTheVolume, TestPathsOnTheBootVolumeNameNone,
+    TestAVolumeThatIsNotMountedIsNamedByItsPath, TestAnUnreadableMountTableFallsBackToTheVolumesFolder,
+    TestASystemWithoutRemovableVolumeGrantsNamesNone, TestALinkLoopEndsTheWalk); config's
+    TestTheReviewWorkPathsAreEachPoolsFirstSlotAndMainClone; the engine's TestTheWatchdogToastsOnceWhileATickIsStuck
+    and the factory's TestTheFactoryWatchdogToastsOnceWhileATickIsStuck (a tick blocked in GitHub's poll or a stage,
+    a fake clock, the toast's words, the WARN, no storm, the recovery); the cli's
+    TestDaemonRestartWarnsWhenTheNewDaemonDoesNotTick (plain, `--now`, `--drain`, `--when-idle`),
+    TestDaemonRestartWaitsForTheNewDaemonsFirstTick, TestDaemonRestartReadsTheFirstTickFromTheRegistry,
+    TestDaemonRestartLiftsItsDrainBeforeItWaitsForTheFirstTick, TestFactoryInstallWarnsWhenTheNewDaemonDoesNotTick
+    (plain, `--now`, `--drain`), TestFactoryInstallWaitsForTheNewDaemonsFirstTick,
+    TestTheNoTickWarningNamesNoVolumeWhenNoneIsUsed, TestStatusSaysTheReviewDaemonStoppedTicking,
+    TestStatusTakesTheStallThresholdFromThePollInterval, TestStatusMeasuresANewDaemonFromItsStart,
+    TestStatusSaysTheFactoryDaemonStoppedTicking, TestFactoryStatusSaysAStalledFactoryDaemon and the doctor's
+    TestDoctorWarnsThatAnAdhocBuildIsAskedAgainForTheVolume, TestDoctorPassesABuildSignedWithAValidIdentity,
+    TestDoctorWarnsThatABuildSignedWithAnUntrustedIdentityIsAskedAgain (untrusted, and not in the keychain),
+    TestDoctorPassesTheSignatureWhenNothingIsOnAnotherVolume and TestDoctorReadsAnUnsignedOrUnreadableBinary (an
+    unreadable keychain too), each failing a command other than the two reads. Mutants, all killed: the warning
+    without the volume (both restarts' rows fail), the stall not remembered (the watchdog and the engine rows count
+    21 and 6 toasts), the engine's watchdog never started, the engine's look moved onto the loop (no look while the
+    tick is stuck), the status line without the stall, the review stall never gathered, the threshold without its
+    five-minute floor, the ad-hoc signature read as an identity, an untrusted identity read as valid, the keychain
+    not asked (every signed build passes), the untrusted case given the make-or-import fix, the detector looking at
+    a mount point before it checks the table, the factory's tick.json not written, the factory's watchdog never
+    started, and the drain not lifted before the wait. No migration, no new config key, no new dependencies.
+  - The review of the first version (NOT GO: 2 P2, 11 P3) added rows, each failing before its fix: stall's
+    TestAStallEndsWhenATickEndsNotWhenOneBegins (2 stalls and a recovery for a tick that only began, before),
+    TestTheVolumesOfAStallAreLookedUpWithinABound (Named waited 5 s for a lookup that blocks) and
+    TestAPathInAnotherCaseIsNamedWithoutTouchingTheVolume (`/volumes/work/...` lstat'ed the mount point); config's
+    TestTheWorkPathsIncludeTheCloneRootsAndTheStagingMirrors; the engine's and the factory's watchdog rows, which now
+    also require no tick end while the tick is stuck and one after it; the cli's
+    TestDaemonRestartReadsTheFirstTickFromTheRegistry (a tick that ended, one that only began, the old daemon's
+    tick), TestFactoryInstallCountsATickThatTheNewDaemonEnded (the same three), TestStatusCountsTheEndOfAStuckTick
+    (both daemons), and the doctor's rows, whose two fixes must hold the trust step with a temporary file and never
+    `magnum-signing.pem`; and selftest.sh's restart.sh cases (exit 3 passed on and said; `--migration` resumes on 3
+    and exits 3; on 1 it does not resume and gives the older-schema message). Mutants, all killed: the tick's end
+    not required (the review and the factory waits), the old pid not checked (both), the status ignoring the end
+    (each daemon), the lookup unbounded, the case fold dropped, the watchdog's end ignored, `Heartbeat.Watch` without
+    the end or without the last beat, the clone roots left out, the factory's mirrors without a staging env, the
+    review daemon's and the factory's tick end not written, restart.sh's `--migration` exiting 1 on 3, its plain
+    path silent on 3, and the ad-hoc fix without the trust step. Left as they are: a `magnum status` read in the
+    first tick interval after a Mac wakes can still say "stalled" (the monotonic timers resume, the wall-clock
+    marks are hours old; reading `kern.waketime` needs a sysctl the syscall package does not decode), the first
+    install of this build shows no factory stall line (no tick.json yet), and `security find-certificate -c`
+    matches a name's substring and exports the first match.
+  - The review of that round (NOT GO: 2 P2, 5 P3) found that counting the first tick's end within the 90 s made
+    the month's ordinary restarts exit 3 and blame macOS, and that the review daemon's pid row cannot tell whose
+    tick end it is (the new daemon writes it at the top of its startup). So the wait has the two parts above, and
+    the review daemon's marks count only after its `daemon.started_at`. Its rows, each failing before the fix:
+    the cli's TestDaemonRestartGivesABegunFirstTickTheTimeATickTakes and
+    TestFactoryInstallGivesABegunFirstTickTheTimeATickTakes (the shapes of the three logged restarts: a 53 s
+    startup and a first tick to +120 s, an 11 s 502 and an end at +100 s, a 56 s startup and an end at +95 s; a
+    tick that begins at +89 s and takes 4m50s; no tick in 90 s; a tick that never ends, warned of 5 minutes after
+    its start), TestDaemonRestartReadsTheFirstTickFromTheRegistry's row of the reviewer's probe (the old daemon ends
+    a tick, then the new daemon writes its pid and start: exit 0 before), and the engine's
+    TestTickStopsWhenTheSchemaWasMigrated, which now requires no tick marks from a tick that stops before its work
+    (the deferred end wrote one before). Added and checked by mutants: the registry rows name the warning of each
+    3, a row with a stale pid row, and TestFactoryInstallCountsALaterTickAsTheFirstOnesEnd. The case-fold row's
+    fake now finds `/volumes` in any case, as APFS does, so its walk reaches the mount point: dropping the walk's
+    fold failed no test before and fails it now. The herdr plugin's restart action toasts, on exit 3, the warning
+    and the volume line instead of the last stderr line, the fix (TestPluginDaemonRestartToastsItsOutcome). The
+    untrusted fix says it fits a self-signed certificate, the identity the README makes, and that one a
+    certificate authority issued needs that authority's certificates. Mutants, all killed: one 90 s budget for the
+    begin and the end, the review daemon's start not checked, a begin or an end before that start counted, a later
+    begin not counted as the first one's end, the review tick's end deferred before the early returns, the plugin
+    toasting the fix line on 3, and the untrusted fix without the self-signed words.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

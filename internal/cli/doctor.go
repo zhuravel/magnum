@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -56,7 +57,12 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"pressure and swap (a WARN at critical pressure; nothing in magnum acts on it), codex staging, the launchd agent, "+
 			"each daemon's launchd job class (its plist's ProcessType, read from the file with no launchctl: a WARN unless "+
 			"Interactive, since launchd then throttles its disk and CPU while the machine is busy, with the install that "+
-			"rewrites it) and the mise it starts the daemon through, the terminal's Automation permission on macOS (named, never probed: "+
+			"rewrites it) and the mise it starts the daemon through, bin/magnum's code signature (`codesign -dvv` and `security "+
+			"find-identity -p codesigning`, read only: when a slot or a factory copy is on a volume other than the boot volume, a WARN "+
+			"for a build signed ad hoc, as without the keychain identity `make build` signs with, or signed with an identity that is not "+
+			"valid for code signing, such as one whose certificate is not trusted for it, since then each rebuild makes macOS ask again "+
+			"for access to that volume and the daemons block until you allow it), "+
+			"the terminal's Automation permission on macOS (named, never probed: "+
 			"doctor opens no window), the herdr plugin link, the PRs handing over to the factory (a WARN naming those whose fix "+
 			"work of magnum's has not ended yet, a held fix aside, which goes with its PR; `magnum fix --drained` says your "+
 			"action for each) and the factory's lease of "+
@@ -138,6 +144,10 @@ type doctorDeps struct {
 	// Stat is how the scratch check asks whether a folder is there (the
 	// scratch roots it sizes with du); nil: os.Stat.
 	Stat func(path string) (fs.FileInfo, error)
+	// Volumes names the volumes other than the boot volume that paths are
+	// on (stall.Detector.Volumes: the mount table, nothing on a volume
+	// opened), which the signature check reads; nil names none.
+	Volumes func(paths []string) []string
 }
 
 // stat is d.Stat, or os.Stat when there is no seam.
@@ -171,6 +181,7 @@ func runDoctor(c *Context, asJSON bool, pos []string) int {
 		DiskFree: doctorDiskFree, Getenv: os.Getenv, UserHome: inspHome(),
 		DaemonPID:  func() (int, error) { return engine.DaemonPID(a.Layout) },
 		FactoryPID: func() (int, error) { return factory.DaemonPID(a.Layout) },
+		Volumes:    stall.System().Volumes,
 	}
 	if a.MySQL != nil {
 		d.MySQL = a.MySQL
@@ -226,7 +237,7 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
 		doctorConfig, doctorHerdrChecks, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis,
-		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdClass, doctorLaunchdMise, doctorTerminal, doctorPluginCheck,
+		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}
 	out := make([][]doctorCheck, len(groups))

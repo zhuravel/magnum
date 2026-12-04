@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -95,7 +96,12 @@ func newDaemonRestartCmd(c *Context) *cobra.Command {
 			"stops the daemon it finishes even after ctrl+c, so the daemon is not left down. "+fmt.Sprintf("It waits %s for the new daemon "+
 			"(launchd's %s throttle, and more); when none runs and launchd reports that it cannot spawn the job (spawn failed, last exit "+
 			"code 78), it reloads the job once, as `magnum install` does (launchctl bootout, then bootstrap of the same plist), unless a "+
-			"daemon runs by then, and waits again.", launchdStartWait, launchdThrottle),
+			"daemon runs by then, and waits again. Once a new daemon runs it waits up to 90s for its first tick to begin, then up "+
+			"to 5 minutes from that start (three poll intervals when longer) for it to end (daemon.last_tick and daemon.tick_ended in "+
+			"the registry, after the new daemon's start under a new pid); when either does not come it warns that the new daemon "+
+			"has not ticked (or has not ended its first tick), names a volume other than the boot volume the slots are on (macOS "+
+			"may be waiting for you to allow magnum access to it), keeps the restart and exits 3.",
+			launchdStartWait, launchdThrottle),
 		func(pos []string) int { return runDaemonRestartCmd(c, pos, f) })
 	addRestartFlags(cmd, &f)
 	cmd.Flags().Lookup("timeout").Usage = "with --drain or --when-idle: give up (and restart nothing) after this long"
@@ -114,10 +120,11 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 	if !verifyBuild(ctx, c, run, "daemon-restart") {
 		return 1
 	}
-	endDrain, ok := c.guardRounds(ctx, run, "daemon-restart", f)
+	guarded, ok := c.guardRounds(ctx, run, "daemon-restart", f)
 	if !ok {
 		return 1
 	}
+	endDrain := sync.OnceFunc(guarded)
 	defer endDrain()
 	uid := daemonSys.UID()
 	label := launchd.DefaultLabel
@@ -156,6 +163,13 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 	// the step runs to its end, bounded by its own budget.
 	step, cancelStep := context.WithTimeout(context.WithoutCancel(ctx), restartStepBudget)
 	defer cancelStep()
+	// first_tick.go: a tick after this moment is the new daemon's. The
+	// drain is lifted before the wait, so the new daemon holds none of it.
+	began := daemonSys.now()
+	awaitTick := func() int {
+		endDrain()
+		return awaitFirstTick(ctx, c, "daemon-restart", reviewFirstTick(c, pid, st.PID), began)
+	}
 	if st.Loaded() {
 		fmt.Fprintln(out, "restarting: the restart finishes even after ctrl+c, so the daemon is not left down")
 		// A daemon started by hand holds the lock: launchd's copy would exit
@@ -173,7 +187,10 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 		}
 		after, err := waitLaunchdStarted(step, run, uid, label, st.PID)
 		if errors.Is(err, errLaunchdNotStarted) && after.CannotSpawn() {
-			return reloadUnspawnable(step, c, run, uid, label, st.PID, after)
+			if code := reloadUnspawnable(step, c, run, uid, label, st.PID, after); code != 0 {
+				return code
+			}
+			return awaitTick()
 		}
 		if err != nil {
 			why := fmt.Sprintf("no new daemon was running after %s", launchdStartWait)
@@ -186,7 +203,7 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 			return 1
 		}
 		fmt.Fprintf(out, "restarted %s via launchd (%s); logs: %s\n", label, describeLaunchdState(after), c.Layout.DaemonLog())
-		return 0
+		return awaitTick()
 	}
 
 	// Fallback: launchd does not manage magnum.

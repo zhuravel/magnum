@@ -17,7 +17,9 @@
 #   --max-wait D  how long to wait for the rounds in flight, in minutes or
 #                 hours (default 30m); after it nothing is restarted.
 # While it waits it prints the rounds in flight every 5 minutes. Run it in the
-# background.
+# background. It exits 3, as daemon-restart does, when the daemon restarted on
+# the build but the new daemon has not ticked within 90 s (daemon-restart's
+# warning says why); --migration still resumes then, since the restart is done.
 set -euo pipefail
 
 usage="usage: restart.sh [--migration] [--max-wait D]"
@@ -65,15 +67,25 @@ every5m() {
 }
 
 # drain_restart restarts the daemon on bin/magnum once no round is in flight,
-# holding new rounds meanwhile, for at most $1.
+# holding new rounds meanwhile, for at most $1. Its status is daemon-restart's:
+# 0, 3 (restarted, but the new daemon has not ticked yet), or another for no
+# restart.
 drain_restart() {
     bin/magnum daemon-restart --drain --timeout "$1" 2>&1 | every5m
 }
 
+# no_tick says what daemon-restart's exit 3 means.
+no_tick() {
+    echo "restart: restarted on the build, but the new daemon has not ticked in 90s (the warning above says why);" \
+        "check bin/magnum status, and answer macOS's prompt if it asks for access to a volume" >&2
+}
+
+rc=0
 if ! $migration; then
     make build >/dev/null
-    drain_restart "$max_wait"
-    exit 0
+    drain_restart "$max_wait" || rc=$?
+    ((rc != 3)) || no_tick
+    exit "$rc"
 fi
 
 # The running binary pauses; a config key only the new build knows can make it
@@ -106,13 +118,17 @@ done
 make build >/dev/null
 left=$((max_secs - (SECONDS - start)))
 ((left >= 300)) || left=300
-if ! drain_restart "${left}s"; then
+drain_restart "${left}s" || rc=$?
+if ((rc != 0 && rc != 3)); then
     echo "restart: the daemon still runs the older schema, so bin/magnum refuses other commands until it restarts:" \
         "run bin/magnum daemon-restart --drain, then bin/magnum resume --review --keep-drain" >&2
     exit 1
 fi
-sleep 20
+# The new daemon settles before resume (RESTART_SETTLE seconds: the selftest's 0).
+sleep "${RESTART_SETTLE:-20}"
 # The new build lifts the review daemon's pause alone: never the factory's
 # pause nor a drain for a reboot (`magnum drain`) the operator holds.
 bin/magnum resume --review --keep-drain 2>&1 | tail -1
 bin/magnum status 2>&1 | sed -n '1,2p;/^build/p;/pauses/,/^$/p'
+((rc != 3)) || no_tick
+exit "$rc"

@@ -79,7 +79,11 @@ func newFactoryInstallCmd(c *Context) *cobra.Command {
 			"`magnum factory status` and the factory's screen show it as a hold. ctrl+c, or closing the terminal, stops "+
 			"the wait and lifts the drain, and the factory daemon lifts a drain whose command is gone (its pid and start "+
 			"name it). A factory daemon of an older build keeps no record of its work, so the install is refused for it "+
-			"unless --now. --dry-run prints the plist and the launchctl calls.",
+			"unless --now. Once the job is loaded it waits up to 90s for the new factory daemon's first tick to begin, then up to "+
+			"5 minutes from that start (three [factory] poll intervals when longer) for it to end (its tick.json, written by a new pid); "+
+			"when either does not come it warns that the new daemon has not ticked (or has not ended its first tick), names a volume other than the boot volume the "+
+			"factory's copies are on (macOS may be waiting for you to allow magnum access to it), keeps the install and exits 3. "+
+			"--dry-run prints the plist and the launchctl calls.",
 		func(pos []string) int { return runFactoryInstallCmd(c, dry, f, pos) })
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "print what would be written and run; change nothing")
 	addRestartFlags(cmd, &f)
@@ -144,6 +148,10 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 		lift()
 		return 1
 	}
+	// first_tick.go: a tick that ends after this moment, under a pid other
+	// than the daemon's the install stops, is the new daemon's.
+	began := daemonSys.now()
+	old, _ := daemonSys.factoryPID(c.Layout)
 	if err := launchd.Install(ctx, run, uid, path, plist); err != nil {
 		lift()
 		return fail("%v\nfix: check `launchctl print gui/%d/%s`, %s and %s, then re-run magnum factory install",
@@ -154,7 +162,7 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 		fmt.Fprintf(out, "launchd: %s\n", describeLaunchdState(st))
 	}
 	fmt.Fprintf(out, "logs: %s (launchd's stdout/stderr: %s)\n", c.Layout.FactoryLog(), factoryLaunchdLog(c.Layout))
-	return 0
+	return awaitFirstTick(ctx, c, "factory install", factoryFirstTick(c, old), began)
 }
 
 func newFactoryUninstallCmd(c *Context) *cobra.Command {
@@ -336,6 +344,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	}
 	daemons := factoryStatusDaemons(context.Background(), c, pid) // status_daemons.go
 	now := time.Now()
+	factoryStatusStalls(context.Background(), c, daemons, now) // status_stall.go: a loop that stopped ticking
 	// The fix loops at work (R7): what install waits for beside the
 	// daemon's own work, from the factory's registry, read only.
 	jobs, err := factoryread.FixJobs(context.Background(), c.Layout)

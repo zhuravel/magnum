@@ -30,19 +30,27 @@ M="$(resolve_magnum)"
 ctx() { printf '%s' "${HERDR_PLUGIN_CONTEXT_JSON:-{\}}" | jq -r "$1 // empty" 2>/dev/null || true; }
 toast() { "$HERDR" notification show "magnum" --body "$1" >/dev/null 2>&1 || true; }
 
-# capture runs "$@" out of sight (an action has no terminal), keeping the last line it printed in OUT and
-# the last line it wrote to stderr in ERR; it returns the command's exit status.
+# capture runs "$@" out of sight (an action has no terminal), keeping the last line it printed in OUT, the
+# last line it wrote to stderr in ERR and all of its stderr in ERRS; it returns the command's exit status.
 capture() {
   local errf rc=0
   errf="$(mktemp "${TMPDIR:-/tmp}/magnum-ctl.XXXXXX")"
   OUT="$("$@" 2>"$errf")" || rc=$?
   OUT="$(printf '%s\n' "$OUT" | awk 'NF { l = $0 } END { print l }')"
   ERR="$(awk 'NF { l = $0 } END { print l }' "$errf")"
+  ERRS="$(cat "$errf")"
   rm -f "$errf"
   return "$rc"
 }
 # failed toasts why an action failed: its last stderr line, else its last output line.
 failed() { toast "${ERR:-${OUT:-magnum $1 failed}}"; }
+# notick toasts a restart's exit 3 (done, but the new daemon has not ticked): its warning and the line after
+# it, the volume macOS may be holding, when there is one; else what failed toasts.
+notick() {
+  local w
+  w="$(printf '%s\n' "$ERRS" | awk '/warning: the new daemon/ { l = $0; if ((getline n) > 0 && n ~ /^macOS /) l = l ". " n; print l; exit }')"
+  if [ -n "$w" ]; then toast "$w"; else failed "$1"; fi
+}
 popup() { capture "$M" ui open "$1" || failed "ui open"; }
 # hold keeps a popup open after its command failed, so the error stays on screen (an exec would close the
 # popup with it); a command that worked, or that ctrl+c stopped, closes it. It returns the command's status.
@@ -67,8 +75,14 @@ case "${1:-}" in
   _status)        rc=0; "$M" status --watch || rc=$?; hold "$rc" ;;
   _cleanup)       "$M" cleanup || true; printf '\npress any key to close'; read -rsn1 ;;
   _doctor)        "$M" doctor || true; printf '\npress any key to close'; read -rsn1 ;;
-  # The restart waits, holding nothing, until no round is in flight; its last line is toasted either way.
-  daemon-restart) if capture "$M" daemon-restart --when-idle; then toast "${OUT:-daemon restarted}"; else failed daemon-restart; fi ;;
+  # The restart waits, holding nothing, until no round is in flight; its last line is toasted either way, and
+  # its exit 3 (restarted, but the new daemon has not ticked) toasts its warning and the volume.
+  daemon-restart) rc=0; capture "$M" daemon-restart --when-idle || rc=$?
+                  case "$rc" in
+                    0) toast "${OUT:-daemon restarted}" ;;
+                    3) notick daemon-restart ;;
+                    *) failed daemon-restart ;;
+                  esac ;;
   build)          if capture sh -c 'cd "$1" && go build -o bin/magnum ./cmd/magnum' build "$PLUGIN_ROOT"; then
                     toast "built bin/magnum; the daemon runs it after a restart (Magnum: restart daemon)"
                   else
