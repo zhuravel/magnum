@@ -418,8 +418,8 @@ func passedAt(pr store.PR, required []string) time.Time {
 // magnum's registry st holds, for the merge judge (waits.JudgeMerge): the
 // review decision, the head and the draft (fixwork.MergeOf), GitHub's merge
 // state as the last read of the PR's checks kept it (an older head's too:
-// a block GitHub kept through a push still blocks), the latest approval of
-// each reviewer, the required checks at the head as magnum's CI wait reads
+// a block GitHub kept through a push still blocks), the approvals GitHub's
+// review decision counts (mergeApprovals), the required checks at the head as magnum's CI wait reads
 // them (mergeCI), the rules of its base branch as the poll recorded them
 // (none for another branch, or before a read that worked), whether you can
 // merge past the block, and whether cfg declares no gh identity for its
@@ -431,11 +431,7 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 	if pr.CI != nil {
 		f.MergeState = pr.CI.Merge
 	}
-	for _, r := range pr.LatestReviews {
-		if r.State == "APPROVED" {
-			f.Approvals = append(f.Approvals, waits.Approval{Login: r.Login, Commit: r.CommitSHA, At: deref(r.SubmittedAt)})
-		}
-	}
+	f.Approvals = mergeApprovals(pr)
 	if cfg != nil {
 		if w := cfg.WatchFor(full); w != nil {
 			f.NoOperator = cfg.OperatorIdentity(*w) == nil
@@ -462,6 +458,26 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 		f.MergePast = &waits.MergePastFacts{Head: p.Head, Can: p.Can, At: p.At, TriedAt: p.TriedAt, Err: p.Err}
 	}
 	return f, nil
+}
+
+// mergeApprovals are pr's approvals the merge judge counts: each reviewer's
+// latest approval or changes request among those with write access, which
+// GitHub's review decision counts (the gate's Opinions, GitHub's
+// latestOpinionatedReviews), so a later comment never hides an approval as
+// it does in latestReviews; the approvals of latestReviews only for a PR
+// read before the gate was (no ReviewGate).
+func mergeApprovals(pr store.PR) []waits.Approval {
+	reviews := pr.LatestReviews
+	if pr.ReviewGate != nil {
+		reviews = pr.ReviewGate.Opinions
+	}
+	var out []waits.Approval
+	for _, r := range reviews {
+		if r.State == "APPROVED" {
+			out = append(out, waits.Approval{Login: r.Login, Commit: r.CommitSHA, At: deref(r.SubmittedAt)})
+		}
+	}
+	return out
 }
 
 // KindHeadChanged is the kind of the event the poller writes when a PR's

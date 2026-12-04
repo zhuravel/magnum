@@ -466,3 +466,38 @@ func TestTheJudgeReadsTheRequiredChecksMagnumsCIWaitReads(t *testing.T) {
 		}
 	}
 }
+
+// A later comment never hides an approval (the review of df217837, P3-5):
+// the judge takes each reviewer's latest approval or changes request among
+// those with write access, which GitHub's review decision counts
+// (latestOpinionatedReviews, writersOnly), with when it was submitted;
+// latestReviews, where a later COMMENTED review replaces an approval, no
+// longer gives the approvals. Under a last-push rule, alice approved an
+// older commit and rev-ann approved the head, then replied in a thread: the
+// merge needs no new approval, and asks no one again.
+func TestALaterCommentNeverHidesAnApproval(t *testing.T) {
+	m := &mergeReads{rules: map[string]github.BranchRules{"main": {Approvals: 1, LastPushApproval: true}}, can: map[string]bool{"zhuravel": true}}
+	h := newHarness(t, withMergeReads(m))
+	now := h.clock.Now()
+	older, approved, commented := now.Add(-5*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Hour)
+	spec := blockedPR(2, "b1")
+	spec.gate = &github.ReviewGate{Decision: "APPROVED", Complete: true, Opinions: []github.LatestReview{
+		{State: "APPROVED", AuthorLogin: "alice", AuthorType: "User", CommitOid: "b0", SubmittedAt: older},
+		{State: "APPROVED", AuthorLogin: "rev-ann", AuthorType: "User", CommitOid: "b1", SubmittedAt: approved}}}
+	spec.reviews = []github.LatestReview{
+		{State: "APPROVED", AuthorLogin: "alice", AuthorType: "User", CommitOid: "b0", SubmittedAt: older},
+		{State: "COMMENTED", AuthorLogin: "rev-ann", AuthorType: "User", CommitOid: "b1", SubmittedAt: commented}}
+	h.open(spec)
+	h.startup()
+	h.tick()
+	f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f.Approvals, func(a waits.Approval) bool { return a.Login == "rev-ann" && a.Commit == "b1" && a.At.Equal(approved) }) {
+		t.Errorf("approvals %+v, want rev-ann's of b1 at %s", f.Approvals, approved)
+	}
+	if v := waits.JudgeMerge(f, now); v.Class == waits.NewApproval || v.Login != "" {
+		t.Errorf("the judge says %s %q, asking %q again", v.Class, v.Why, v.Login)
+	}
+}

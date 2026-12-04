@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
 )
@@ -15,8 +16,9 @@ import (
 // latestOpinionatedReviews), #402 has the operator's changes request on an
 // older commit and someone's approval, #403 someone else's changes request
 // next to the operator's dismissed one, #404 needs no review (null), #405 is
-// approved, #406's opinions run past the page of 100. An answer without the
-// fields (an older fixture) has no gate.
+// approved, with when (rev-ann's later comment replaces the approval in
+// latestReviews, never here), #406's opinions run past the page of 100. An
+// answer without the fields (an older fixture) has no gate.
 func TestDetailsReadsTheReviewGate(t *testing.T) {
 	f := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api", "graphql"}, Result: execx.Result{Stdout: fixture(t, "details_gate.json")}}}}
 	got, missing, err := (&Client{Run: f}).Details(context.Background(), "talkable", "talkable", []int{401, 402, 403, 404, 405, 406})
@@ -25,7 +27,7 @@ func TestDetailsReadsTheReviewGate(t *testing.T) {
 	}
 	q := oneLine(decodeReq(t, f.Calls[0]).Query)
 	want := "reviewDecision latestOpinionatedReviews(first: 100, writersOnly: true) { totalCount pageInfo { hasNextPage } " +
-		"nodes { state author { login __typename } commit { oid } } }"
+		"nodes { state submittedAt author { login __typename } commit { oid } } }"
 	if !strings.Contains(q, want) {
 		t.Errorf("query lacks %q: %s", want, q)
 	}
@@ -39,7 +41,8 @@ func TestDetailsReadsTheReviewGate(t *testing.T) {
 			{State: "DISMISSED", AuthorLogin: "zhuravel", AuthorType: "User"}}},
 		404: {Decision: "", Opinions: []LatestReview{}, Complete: true},
 		405: {Decision: "APPROVED", Complete: true, Opinions: []LatestReview{
-			{State: "APPROVED", AuthorLogin: "rev-ann", AuthorType: "User", CommitOid: "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}},
+			{State: "APPROVED", AuthorLogin: "rev-ann", AuthorType: "User", CommitOid: "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+				SubmittedAt: time.Date(2026, 10, 6, 8, 0, 0, 0, time.UTC)}}},
 		406: {Decision: "CHANGES_REQUESTED", Complete: false, Opinions: []LatestReview{
 			{State: "CHANGES_REQUESTED", AuthorLogin: "zhuravel", AuthorType: "User", CommitOid: "e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6"}}},
 	}
