@@ -143,7 +143,10 @@ type Backend interface {
 	// dialog (its Status), Send types nothing and fails with ErrBlocked: an
 	// Enter in Claude Code's permission dialog approves it, and magnum never
 	// approves an agent. A backend checks the status in the same step as it
-	// types, and again before the Enter. An error of ErrUncertain says the
+	// types and, where it can, again before the Enter (herdr-core cannot:
+	// its terminal.send presses Enter about 200 ms after the paste without a
+	// second look, so a program that reports itself blocked in between gets
+	// the Enter; see hcterm's Send). An error of ErrUncertain says the
 	// paste may have arrived and the Enter may or may not have; any other
 	// error proves that nothing was typed. A backend without it (herdr,
 	// which keeps its own agent.prompt) fails with ErrUnsupported, after the

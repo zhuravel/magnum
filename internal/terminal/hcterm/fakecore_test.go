@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
@@ -40,7 +41,9 @@ type fakeCore struct {
 	mu         sync.Mutex
 	ln         *net.UnixListener
 	running    bool
-	generation int // the protocol generation the core speaks: hc 0.1.23's 1
+	generation int    // the protocol generation the core speaks: hc 0.1.23's 1
+	id         string // the core's id (hello's core.id), new only when its state is wiped
+	clock      int64  // the core's clock in ms, a step on at each status that changes
 	next       int
 	pid        int
 	terms      []*fakeTerm
@@ -58,8 +61,11 @@ type fakeTerm struct {
 	keep               bool
 	state, reason      string
 	status             map[string]any
+	statusMS           int64 // when the status's word last changed; 0: it never said
+	turn               uint64
 	fg                 []terminal.Proc
 	lines              []string
+	onScreen           int // the last lines that are on the screen, at most fakeRows: fewer after a clear
 	dropped            int
 	typed              []string
 }
@@ -72,11 +78,14 @@ type fakeReq struct {
 
 // fakeAnswer is what a method answers while it fails (fail): a raw answer
 // line, no answer until the client goes (hang), the connection closed with
-// no answer (drop), or its true answer and then the core stopped (stopAfter).
-// With once, the method fails for its next request alone.
+// no answer (drop), its true answer and then the core stopped (stopAfter),
+// or its true answer after a wait (delay). With once, the method fails for
+// its next request alone; with skip, only after that many more true answers.
 type fakeAnswer struct {
 	line                        string
 	hang, drop, stopAfter, once bool
+	delay                       time.Duration
+	skip                        int
 }
 
 // shortTempDir is a folder for a socket, removed when the test ends.
@@ -94,7 +103,8 @@ func shortTempDir(t *testing.T) string {
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
 	dir := shortTempDir(t)
-	f := &fakeCore{t: t, path: filepath.Join(dir, "reviews.sock"), generation: 1, pid: 4100, fails: map[string]fakeAnswer{}}
+	f := &fakeCore{t: t, path: filepath.Join(dir, "reviews.sock"), generation: 1, id: "a1d33657636bf2d43a9751c4270ab92a",
+		clock: 1796365295038, pid: 4100, fails: map[string]fakeAnswer{}}
 	t.Cleanup(func() { // before the folder's removal: cleanups run last first
 		f.mu.Lock()
 		f.stopLocked()
@@ -118,14 +128,40 @@ func (f *fakeCore) backend(space string) *hcterm.Backend {
 
 // harness is the adapter on space reviews as the contract suite drives it.
 // Restart is the core's own restart (hc server restart), which keeps the
-// programs; after Stop (hc server stop) it starts the core again.
+// programs; after Stop (hc server stop) it starts the core again. Typed is
+// in the suite's words (suiteTyped), Report a program's OSC 7501 report and
+// End its shell's exit.
 func (f *fakeCore) harness() terminaltest.Harness {
 	return terminaltest.Harness{
 		Backend: f.backend("reviews"), Rows: fakeRows,
-		Print: f.print, SetForeground: f.setForeground, Typed: f.typed, Stop: f.stop, Restart: f.restart,
-		Block:  func(addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "blocked"}) },
-		NoSend: true,
+		Print: f.print, SetForeground: f.setForeground, Stop: f.stop, Restart: f.restart,
+		Typed: func(addr string) []string { return suiteTyped(f.typed(addr)) },
+		Block: func(addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "blocked"}) },
+		Report: func(addr string, st terminal.Status) {
+			f.setStatus(addr, map[string]any{"app": "claude", "state": string(st)})
+		},
+		End: f.exit,
 	}
+}
+
+// suiteTyped is what the core typed in the contract suite's words: a paste
+// of one line and the Enter after it are the run of that line ("run:<line>"),
+// any other paste stays Send's ("paste:<text>"), and a key stays a key. hc
+// types Run's line as it types Send's text (terminal.send: a paste, then
+// Enter), so the two are the same bytes and only the line's own shape tells
+// them apart.
+func suiteTyped(typed []string) []string {
+	var out []string
+	for i := 0; i < len(typed); i++ {
+		text, paste := strings.CutPrefix(typed[i], "paste:")
+		if paste && !strings.Contains(text, "\n") && i+1 < len(typed) && typed[i+1] == "key:enter" {
+			out = append(out, "run:"+text)
+			i++
+			continue
+		}
+		out = append(out, typed[i])
+	}
+	return out
 }
 
 func (f *fakeCore) listenLocked() {
@@ -185,7 +221,11 @@ func (f *fakeCore) serveConn(conn net.Conn) {
 			f.reqs = append(f.reqs, fakeReq{Method: req.Method, Params: req.Params})
 		}
 		fail, failing := f.fails[req.Method]
-		if failing && fail.once {
+		switch {
+		case failing && fail.skip > 0:
+			fail.skip--
+			f.fails[req.Method], failing = fail, false
+		case failing && fail.once:
 			delete(f.fails, req.Method)
 		}
 		f.mu.Unlock()
@@ -198,6 +238,8 @@ func (f *fakeCore) serveConn(conn net.Conn) {
 		case failing && fail.line != "":
 			fmt.Fprintf(conn, "%s\n", strings.Replace(fail.line, `"id":1,`, `"id":`+string(req.ID)+",", 1))
 			continue
+		case failing && fail.delay > 0:
+			time.Sleep(fail.delay)
 		}
 		f.mu.Lock()
 		result, herr := f.handle(req.Method, req.Params)
@@ -267,7 +309,7 @@ func (f *fakeCore) hello(p map[string]any) (any, map[string]any) {
 		return nil, hcErr(-32000, "unsupported_generation", fmt.Sprintf("this core speaks generation %d", f.generation),
 			fmt.Sprintf("protocol generation %d not supported", int(g)))
 	}
-	return map[string]any{"core": map[string]any{"id": "a1d33657636bf2d43a9751c4270ab92a", "name": "example"}, "features": []string{},
+	return map[string]any{"core": map[string]any{"id": f.id, "name": "example"}, "features": []string{},
 		"framed": false, "generation": f.generation, "keeps_running_after_logout": nil, "logout_linger_user": nil,
 		"methods": []string{"hello", "terminal.run", "terminal.list", "terminal.get"}, "version": "0.1.23"}, nil
 }
@@ -346,22 +388,27 @@ func (f *fakeCore) label(t *fakeTerm, p map[string]any) (any, map[string]any) {
 	return t.record(true), nil
 }
 
-// read is the screen, its last fakeRows lines, and lines more above it.
+// read is the lines of text on the screen (all fakeRows of a full screen,
+// fewer after a clear), and lines more above it.
 func (f *fakeCore) read(t *fakeTerm, p map[string]any) (any, map[string]any) {
 	lines, _ := p["lines"].(float64)
-	n, how := min(len(t.lines), fakeRows), "screen"
+	n, how := t.onScreen, "screen"
 	if lines > 0 {
-		n, how = min(len(t.lines), fakeRows+int(lines)), "history"
+		n, how = min(len(t.lines), t.onScreen+int(lines)), "history"
 	}
-	complete := n == fakeRows+int(lines) || t.dropped == 0
+	complete := n == t.onScreen+int(lines) || t.dropped == 0
 	return map[string]any{"complete": complete, "how": how, "text": strings.Join(t.lines[len(t.lines)-n:], "\n")}, nil
 }
 
+// send is hc 0.1.23's terminal.send (probed): a blocked program refuses it
+// with nothing typed unless force; else it pastes the text ("paste:<text>")
+// and presses Enter ("key:enter", the byte terminal.keys' enter types)
+// without a second look at the status.
 func (f *fakeCore) send(t *fakeTerm, p map[string]any) (any, map[string]any) {
 	if t.state != "live" {
 		return nil, finished(t)
 	}
-	if t.status["state"] == "blocked" {
+	if force, _ := p["force"].(bool); t.status["state"] == "blocked" && !force {
 		why, _ := t.status["kind"].(string)
 		if why == "" {
 			why = "waiting"
@@ -370,11 +417,11 @@ func (f *fakeCore) send(t *fakeTerm, p map[string]any) (any, map[string]any) {
 			fmt.Sprintf("%s is blocked (%s)", t.address, why))
 	}
 	text, _ := p["text"].(string)
-	t.typed = append(t.typed, "run:"+text)
+	t.typed = append(t.typed, "paste:"+text, "key:enter")
 	if t.status == nil {
-		return map[string]any{"started": nil, "status": nil, "turn": 0}, nil
+		return map[string]any{"started": nil, "status": nil, "turn": t.turn}, nil
 	}
-	return map[string]any{"started": false, "status": t.status["state"], "turn": 0}, nil
+	return map[string]any{"started": false, "status": t.status["state"], "turn": t.turn}, nil
 }
 
 // hcNamed are the named keys hc 0.1.23 presses that magnum's vocabulary has.
@@ -398,7 +445,7 @@ func (f *fakeCore) keys(t *fakeTerm, p map[string]any) (any, map[string]any) {
 	for _, k := range keys {
 		t.typed = append(t.typed, "key:"+k)
 	}
-	return map[string]any{"status": t.status["state"], "turn": 0}, nil
+	return map[string]any{"status": t.status["state"], "turn": t.turn}, nil
 }
 
 func (f *fakeCore) kill(t *fakeTerm, _ map[string]any) (any, map[string]any) {
@@ -439,7 +486,10 @@ func (t *fakeTerm) record(sampled bool) map[string]any {
 		"keep": t.keep, "labels": maps.Clone(t.labels), "name": nil, "notify": true, "parent": nil, "pid": t.pid,
 		"reason": nil, "reported": t.status != nil, "rm": false, "rows": fakeRows, "screen": "exact", "signal": nil,
 		"state": t.state, "status": t.status, "status_ms": nil, "template": nil,
-		"title": "alice@example: " + t.cwd, "turn": 0,
+		"title": "alice@example: " + t.cwd, "turn": t.turn,
+	}
+	if t.statusMS != 0 {
+		r["status_ms"] = t.statusMS
 	}
 	if t.name != "" {
 		r["name"] = t.name
@@ -481,10 +531,22 @@ func (f *fakeCore) print(addr, text string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t := f.term(addr)
-	t.lines = append(t.lines, strings.Split(strings.TrimSuffix(text, "\n"), "\n")...)
+	add := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	t.lines, t.onScreen = append(t.lines, add...), min(t.onScreen+len(add), fakeRows)
 	if over := len(t.lines) - fakeHistory; over > 0 {
 		t.lines, t.dropped = slices.Clone(t.lines[over:]), t.dropped+over
 	}
+}
+
+// clear has the terminal's program clear its screen (ED2) as a terminal
+// stricter than hc 0.1.23: what the screen held goes to the history, and the
+// screen holds no text until the program writes more, so a read gets no
+// history for the screen's blank rows. hc fills them from its history (the
+// live test's clearedRead logs it); the fake holds Read to the stricter one.
+func (f *fakeCore) clear(addr string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.term(addr).onScreen = 0
 }
 
 // setForeground runs procs in the terminal's foreground, the first leading
@@ -500,19 +562,38 @@ func (f *fakeCore) setForeground(addr string, procs ...terminal.Proc) {
 func (f *fakeCore) setStatus(addr string, status map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.term(addr).status = status
+	f.report(f.term(addr), status)
 }
 
-// exit has the terminal's program exit on its own.
+// report sets t's status as hc 0.1.23 keeps it (probed): status_ms moves, by
+// the core's clock, only when the status's word changes (a report of the
+// word it has already leaves it, a clear moves it), and the turn goes up
+// each time the word leaves working (a clear too). The clock steps a
+// millisecond on at each change, so no two changes share one. f.mu is held.
+func (f *fakeCore) report(t *fakeTerm, status map[string]any) {
+	was, now := t.status["state"], status["state"]
+	if now != was {
+		f.clock++
+		t.statusMS = f.clock
+	}
+	if was == "working" && now != "working" {
+		t.turn++
+	}
+	t.status = status
+}
+
+// exit has the terminal's program, its shell, exit on its own: the terminal
+// is finished, as hc keeps it (its screen read, every input refused).
 func (f *fakeCore) exit(addr string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t := f.term(addr)
-	t.state, t.reason, t.fg, t.status = "finished", "exited", nil, nil
+	f.report(t, nil)
+	t.state, t.reason, t.fg = "finished", "exited", nil
 }
 
-// typed is what send ("run:<text>") and keys ("key:<key>") typed into the
-// terminal, in order.
+// typed is what send (its paste "paste:<text>", then its Enter "key:enter")
+// and keys ("key:<key>") typed into the terminal, in order.
 func (f *fakeCore) typed(addr string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -589,6 +670,14 @@ func (f *fakeCore) speak(g int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.generation = g
+}
+
+// wipe is a core whose state was wiped and that started again: a new id, no
+// terminal, and addresses from t1 again.
+func (f *fakeCore) wipe() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.id, f.terms, f.next = "5f0c2be1d8a9437e6b02c1f4a7d3e980", nil, 0
 }
 
 // runAs starts a terminal as someone else's client would: argv, labels and a

@@ -124,6 +124,9 @@ func TestLiveHerdrCore(t *testing.T) {
 	waitPrompt(t, reviews, root.ID)
 	t.Logf("the root's shell: an idle shell %s after Open (%+v), its prompt drawn %s after Open",
 		idleAt.Round(time.Millisecond), idle, time.Since(start).Round(time.Millisecond))
+	if fg := get(t, reviews, root.ID).Foreground; !fg.Known || !fg.Shell {
+		t.Fatalf("Get's foreground of an idle shell = %+v, want known and the shell", fg)
+	}
 
 	p, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: c.dir(), Env: c.shellEnv(nil)})
 	if err != nil {
@@ -147,6 +150,9 @@ func TestLiveHerdrCore(t *testing.T) {
 	t.Logf("List of reviews: %+v", v)
 	if len(v.Groups) != 2 || len(v.Panes) != 3 || v.Groups[0].Label != "example-5" || v.Groups[1].Label != "example-5" {
 		t.Fatalf("List = %+v, want two groups labeled example-5 and three panes", v)
+	}
+	if v.Instance == "" {
+		t.Fatalf("List's instance is empty, want the core's id")
 	}
 	for _, q := range v.Panes {
 		if q.ID == fr.ID {
@@ -201,6 +207,9 @@ func TestLiveHerdrCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitBusy(t, reviews, r2.ID, "cat")
+	if fg := get(t, reviews, r2.ID).Foreground; !fg.Known || fg.Shell || fg.Name != "cat" {
+		t.Fatalf("Get's foreground of a pane running cat = %+v, want known, no shell, cat", fg)
+	}
 	if err := reviews.Keys(ctx, r2.ID, "y", "e", "s", "/", terminal.KeyEnter); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +224,12 @@ func TestLiveHerdrCore(t *testing.T) {
 		}
 	}
 
-	// A program's OSC 7501 status: blocked with no kind, then with one; send refuses a blocked program.
+	sendWhole(t, c, reviews, root.ID)
+	statusTimes(t, c, reviews, root.ID)
+	clearedRead(t, c, reviews, root.ID, mark)
+
+	// A program's OSC 7501 status: blocked with no kind, then with one; Run and Send are refused for a blocked
+	// program, with nothing typed.
 	for _, st := range []struct{ report, kind string }{{"state=blocked:app=fake", ""}, {"state=blocked:kind=permission:app=fake", "permission"}} {
 		blk, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Cwd: c.dir(), Env: c.shellEnv(nil)})
 		if err != nil {
@@ -234,6 +248,7 @@ func TestLiveHerdrCore(t *testing.T) {
 		if !errors.Is(err, terminal.ErrBlocked) || errors.Is(err, terminal.ErrUncertain) {
 			t.Fatalf("Run into a blocked program = %v, want ErrBlocked", err)
 		}
+		sendRefused(t, reviews, blk.ID, mark)
 		if err := reviews.Keys(ctx, blk.ID, terminal.KeyCtrlC); err != nil {
 			t.Fatalf("Keys to a blocked program = %v: hc presses keys whatever the status", err)
 		}
@@ -257,6 +272,9 @@ func TestLiveHerdrCore(t *testing.T) {
 	}
 	if !samePanes(v, v2) {
 		t.Fatalf("after a restart List = %+v, want %+v", v2, v)
+	}
+	if v2.Instance != v.Instance {
+		t.Fatalf("after a restart List's instance = %q, want the core's id %q kept", v2.Instance, v.Instance)
 	}
 	if again := process(t, reviews, p.ID); again.ForegroundGroup != busy.ForegroundGroup || again.ShellPID != busy.ShellPID {
 		t.Fatalf("after a restart the judge's process = %+v, want %+v", again, busy)
@@ -288,8 +306,8 @@ func TestLiveHerdrCore(t *testing.T) {
 			t.Errorf("%s with the core stopped = %v, want ErrNoServer", m, err)
 		}
 	}
-	if errors.Is(errs["Run"], terminal.ErrUncertain) || errors.Is(errs["Keys"], terminal.ErrUncertain) {
-		t.Errorf("Run %v, Keys %v with no core: nothing can have arrived", errs["Run"], errs["Keys"])
+	if errors.Is(errs["Run"], terminal.ErrUncertain) || errors.Is(errs["Keys"], terminal.ErrUncertain) || errors.Is(errs["Send"], terminal.ErrUncertain) {
+		t.Errorf("Run %v, Keys %v, Send %v with no core: nothing can have arrived", errs["Run"], errs["Keys"], errs["Send"])
 	}
 	t.Logf("with the core stopped, Get = %v", errs["Get"])
 	c.hc("server", "start", "--json")
@@ -297,6 +315,156 @@ func TestLiveHerdrCore(t *testing.T) {
 	if _, err := reviews.Get(ctx, root.ID); !errors.Is(err, terminal.ErrGone) {
 		t.Fatalf("Get after hc server stop and start = %v, want ErrGone: its program ended", err)
 	}
+}
+
+// sendWhole holds Send to its word on a real core: a text of many lines, an
+// empty one among them, reaches the program whole as one bracketed paste,
+// and then exactly one Enter. The program is cat -v, after a printf turned
+// bracketed paste on and stty turned the line discipline's echo, line
+// editing and CR-to-NL off: it prints each byte as it reads it, the paste's
+// marks as ^[[200~ and ^[[201~ and an Enter as ^M.
+func sendWhole(t *testing.T, c *liveCore, b *hcterm.Backend, anchor string) {
+	t.Helper()
+	ctx := t.Context()
+	p, err := b.Split(ctx, anchor, terminal.PaneSpec{Cwd: c.dir(), Env: c.shellEnv(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPrompt(t, b, p.ID)
+	if err := b.Run(ctx, p.ID, `printf '\033[?2004h'; stty -icanon -echo -icrnl; cat -v`); err != nil {
+		t.Fatal(err)
+	}
+	waitBusy(t, b, p.ID, "cat")
+	start := time.Now()
+	if err := b.Send(ctx, p.ID, "hello from alice\nsecond line\n\nlast line"); err != nil {
+		t.Fatal(err)
+	}
+	took := time.Since(start)
+	const pasted = "hello from alice\nsecond line\n\nlast line^[[201~^M" // what cat -v prints after ^[[200~
+	waitText(t, b, p.ID, terminal.ReadSpec{Lines: 10}, "^[[200~"+pasted)
+	time.Sleep(time.Second) // a second Enter would come about 200 ms after the first
+	s := read(t, b, p.ID, terminal.ReadSpec{Lines: 10})
+	_, after, _ := strings.Cut(s.Text, "^[[200~")
+	if got := strings.TrimRight(after, " \n"); got != pasted || strings.Count(s.Text, "^[[200~") != 1 {
+		t.Fatalf("cat -v after Send shows %q after the paste's start, want %q: one paste, whole, then one Enter", got, pasted)
+	}
+	t.Logf("Send of 4 lines into cat -v took %s; it printed %q", took.Round(time.Millisecond), "^[[200~"+pasted)
+	if err := b.Keys(ctx, p.ID, terminal.KeyCtrlC); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, b, p.ID)
+	if err := b.ClosePane(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// statusTimes holds StatusAt and Turn to the core's own: a program that
+// reports working and, a second later, idle has a StatusAt for each that
+// moves forward, and its turn goes up by one, in Get and List alike. One sh
+// reports both, so the pane's shell never comes back to the foreground in
+// between (the core clears a status then).
+func statusTimes(t *testing.T, c *liveCore, b *hcterm.Backend, anchor string) {
+	t.Helper()
+	ctx := t.Context()
+	p, err := b.Split(ctx, anchor, terminal.PaneSpec{Cwd: c.dir(), Env: c.shellEnv(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPrompt(t, b, p.ID)
+	if err := b.Run(ctx, p.ID, `sh -c 'printf "\033]7501;state=working:app=fake\033\\\\"; sleep 1; printf "\033]7501;state=idle:app=fake\033\\\\"; sleep 300'`); err != nil {
+		t.Fatal(err)
+	}
+	w := waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusWorking })
+	i := waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusIdle })
+	t.Logf("working at %s, turn %d; idle at %s, turn %d", w.StatusAt.Format(time.RFC3339Nano), w.Turn, i.StatusAt.Format(time.RFC3339Nano), i.Turn)
+	if w.StatusAt.IsZero() || !i.StatusAt.After(w.StatusAt) || i.Turn != w.Turn+1 {
+		t.Fatalf("working (%v, turn %d) then idle (%v, turn %d): want StatusAt to move forward and the turn up by one", w.StatusAt, w.Turn, i.StatusAt, i.Turn)
+	}
+	v, err := b.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lp, ok := findLive(v, p.ID); !ok || !lp.StatusAt.Equal(i.StatusAt) || lp.Turn != i.Turn || lp.Status != terminal.StatusIdle {
+		t.Fatalf("List's pane %s = %+v, want what Get says: idle at %v, turn %d", p.ID, lp, i.StatusAt, i.Turn)
+	}
+	if err := b.Keys(ctx, p.ID, terminal.KeyCtrlC); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, b, p.ID)
+	if err := b.ClosePane(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// clearedRead holds a recent read whole over a screen that a clear (ED2)
+// left with one line of text under a long history: a read of 130 lines is
+// 130 lines, the marker last, not Truncated. It logs what the screen alone
+// holds, which is what a read that asked only for the lines past the screen's
+// rows would have added its history to.
+func clearedRead(t *testing.T, c *liveCore, b *hcterm.Backend, anchor, mark string) {
+	t.Helper()
+	ctx := t.Context()
+	p, err := b.Split(ctx, anchor, terminal.PaneSpec{Cwd: c.dir(), Env: c.shellEnv(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPrompt(t, b, p.ID)
+	done := "DONE-" + mark
+	if err := b.Run(ctx, p.ID, `seq -f row-%04g 1 400; printf '\033[2J\033[H'; echo `+done+`; sleep 300`); err != nil {
+		t.Fatal(err)
+	}
+	waitBusy(t, b, p.ID, "sleep")
+	var s terminal.Screen // the typed line holds the marker too, but ends in sleep 300
+	eventually(t, p.ID+" shows "+done+" last", func() bool {
+		s = read(t, b, p.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: 130})
+		return s.Text == done || strings.HasSuffix(s.Text, "\n"+done)
+	})
+	vis := read(t, b, p.ID, terminal.ReadSpec{Source: terminal.Visible})
+	got := strings.Split(s.Text, "\n")
+	t.Logf("after a clear: visible %d lines, from %q; recent 130: %d lines, %q to %q, truncated %v",
+		strings.Count(vis.Text, "\n")+1, firstLine(vis.Text), len(got), got[0], got[len(got)-1], s.Truncated)
+	if len(got) != 130 || got[len(got)-1] != done || s.Truncated || !strings.HasPrefix(got[0], "row-") {
+		t.Fatalf("a recent read of 130 lines over a cleared screen = %d lines, %q to %q, truncated %v; want 130, rows of history, %s last",
+			len(got), got[0], got[len(got)-1], s.Truncated, done)
+	}
+	if err := b.Keys(ctx, p.ID, terminal.KeyCtrlC); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, b, p.ID)
+	if err := b.ClosePane(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sendRefused holds Send to a program that reports itself blocked: ErrBlocked,
+// with nothing typed. The proof is the screen: the program (sleep) reads
+// nothing, so its line discipline echoes each byte that reaches it, and keys
+// pressed after the refused Send show while the Send's text never does.
+func sendRefused(t *testing.T, b *hcterm.Backend, id, mark string) {
+	t.Helper()
+	ctx := t.Context()
+	err := b.Send(ctx, id, "should not\narrive "+mark)
+	if !errors.Is(err, terminal.ErrBlocked) || errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send to a blocked program = %v, want ErrBlocked with nothing typed", err)
+	}
+	if err := b.Keys(ctx, id, "q", "j", "x"); err != nil {
+		t.Fatal(err)
+	}
+	s := waitText(t, b, id, terminal.ReadSpec{Source: terminal.Visible}, "qjx")
+	if strings.Contains(s.Text, "should not") || strings.Contains(s.Text, "arrive") {
+		t.Fatalf("the screen of a blocked program after a refused Send shows its text: %q", s.Text)
+	}
+	t.Logf("Send to a blocked program = %v; the keys pressed after it echo, its text never does", err)
+}
+
+// findLive is the pane id of v.
+func findLive(v terminal.View, id string) (terminal.Pane, bool) {
+	for _, p := range v.Panes {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return terminal.Pane{}, false
 }
 
 // startLiveCore starts a core session of the test's own and registers its
