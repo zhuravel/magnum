@@ -10781,10 +10781,6 @@ func LooksLikeMagnum(comm, args string, sub ...string) bool
     is magnum and the first arguments that are not flags are sub, as in
     LooksLikeMagnum(comm, args, "factory", "daemon").
 
-func MergeChecks(ci *store.CIStatus, head string) []waits.Check
-    MergeChecks are the checks of ci at head as the merge judge reads them
-    (waits.Check); none when ci is another commit's or not read.
-
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
     without ".md". "" under the same conditions as NotesPath.
@@ -10803,6 +10799,10 @@ func NotesPath(l paths.Layout, owner, repo string) string
 func NotesRoot(l paths.Layout) string
     NotesRoot is the directory holding every repository's notes, "" when l names
     no place (paths.Layout.Valid).
+
+func OpenApproved(g *store.ReviewGate) bool
+    OpenApproved reports whether GitHub's review gate g allows the merge of an
+    own PR, whatever the merge judge says (fixwork.OpenApproved).
 
 func OpenFallbackFor(cfg *config.Config, full string, role config.Role) (config.Role, bool)
     OpenFallbackFor is the judge the daemon's open starts in the place of role,
@@ -10965,17 +10965,18 @@ func ReadDaemonConfigSum(ctx context.Context, st *store.Store) (string, bool)
 
 func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR) (waits.MergeFacts, error)
     ReadMergeFacts are the facts of pr's merge (of repository full) that
-    magnum's registry st holds, for the merge judge (waits.JudgeMerge): the
-    review decision, the head and the draft (fixwork.MergeOf), GitHub's merge
-    state as the last read of the PR's checks kept it (an older head's too:
-    a block GitHub kept through a push still blocks), the latest approval of
-    each reviewer, the checks at the head with those read outside the rollup,
-    the rules of its base branch as the poll recorded them (none for another
-    branch, or before a read that worked), whether you can merge past the block,
-    and whether cfg declares no gh identity for its watch to read that with.
-    A registry that fails is an error, beside the facts pr itself tells (its
-    merge state, approvals and checks in the rollup), which still judge: a block
-    GitHub reads stays a block nothing tells you can pass.
+    magnum's registry st holds, for the merge judge (waits.JudgeMerge):
+    the review decision, the head and the draft (fixwork.MergeOf), GitHub's
+    merge state as the last read of the PR's checks kept it and the head it was
+    read at (the judge takes another head's as unknown), the approvals GitHub's
+    review decision counts (mergeApprovals), the required checks at the head as
+    magnum's CI wait reads them (mergeCI), the rules of its base branch as the
+    poll recorded them (none before a read that worked; none for a base other
+    than the branch whose rules the poll reads, which OtherBase names), whether
+    you can merge past the block, and whether cfg declares no gh identity for
+    its watch to read that with. A registry that fails is an error, beside the
+    facts pr itself tells (its merge state and approvals), which still judge:
+    a block GitHub reads stays a block nothing tells you can pass.
 
 func ReadWebhooks(ctx context.Context, st *store.Store) (WebhooksHealth, []WebhooksHour)
     ReadWebhooks reads what the consumer recorded: the stream's health and the
@@ -12863,15 +12864,19 @@ type MergeAsked struct {
     "" for a plan of a merge to make) and when the daemon planned it.
 
 type MergePast struct {
-	Head string    `json:"head"`
-	Can  bool      `json:"can"`
-	At   time.Time `json:"at"`
-	Err  string    `json:"err,omitempty"`
+	Head    string    `json:"head"`
+	Can     bool      `json:"can"`
+	At      time.Time `json:"at,omitzero"`
+	TriedAt time.Time `json:"tried_at,omitzero"`
+	Err     string    `json:"err,omitempty"`
 }
-    MergePast is what the poll last read of the operator's power to merge a PR
-    past GitHub's block (github.Client.CanMergeAsAdmin, as the operator's gh
-    identity): the head it was read at, whether they can, when, and why the read
-    failed (Err; Can is then false: a failed read says nothing).
+    MergePast is what the poll last read of the operator's power to merge a
+    PR past GitHub's block (github.Client.CanMergeAsAdmin, as the operator's
+    gh identity): the head it was read at, whether they can and when, as the
+    last read at that head that worked said (At zero, Can false: none worked),
+    when a read was last tried (TriedAt) and why that try failed (Err, "" when
+    it worked). A failed try never replaces a good answer for the same head:
+    it is kept beside the failure, with its time.
 
 func ParseMergePast(raw string) (MergePast, bool)
     ParseMergePast reads a KVPRMergePast value; false for one that does not
@@ -24183,6 +24188,13 @@ func NeedsYourCall(entries []string, report string) string
     an entry magnum cannot read so is only counted ("1 entry magnum could not
     read").
 
+func OpenApproved(g *store.ReviewGate) bool
+    OpenApproved reports whether GitHub's review gate g allows the merge of an
+    own PR: approved, or read with no decision (a base that requires no review);
+    never before magnum read the gate (nil). It is the PR's merge step whatever
+    the merge judge says, where a staging deploy comes first (the desk's rule 8
+    before its rules 9 and 10).
+
 func OpenMerge(f Facts) waits.MergeVerdict
     OpenMerge is the merge judge's verdict on f's PR at f.Now: f.Merge with the
     review decision, the head and the draft of f.PR.
@@ -26916,21 +26928,20 @@ type Annotations struct {
     file says the job's runner was lost.
 
 type BranchRules struct {
-	RequiredChecks            []string `json:"required_checks"`
-	Approvals                 int      `json:"approvals,omitempty"`
-	LastPushApproval          bool     `json:"last_push_approval,omitempty"`
-	UnattributedExtraApproval bool     `json:"unattributed_extra_approval,omitempty"`
-	CodeOwners                bool     `json:"code_owners,omitempty"`
-	DismissStale              bool     `json:"dismiss_stale,omitempty"`
+	Approvals                 int  `json:"approvals,omitempty"`
+	LastPushApproval          bool `json:"last_push_approval,omitempty"`
+	UnattributedExtraApproval bool `json:"unattributed_extra_approval,omitempty"`
+	CodeOwners                bool `json:"code_owners,omitempty"`
+	DismissStale              bool `json:"dismiss_stale,omitempty"`
 }
-    BranchRules are what the rulesets that apply to a branch ask of
-    a pull request into it (BranchRules): the status checks it must
-    pass (RequiredChecks, the contexts, each once; empty when none),
-    the approvals it needs, and whether the most recent push must be
-    approved by someone other than who pushed it (LastPushApproval), whether
-    a change that is not attributed to a reviewer needs an extra approval
-    (UnattributedExtraApproval), whether a code owner must approve (CodeOwners)
-    and whether a push dismisses the approvals before it (DismissStale).
+    BranchRules are what the rulesets that apply to a branch ask of a pull
+    request into it beside its status checks (BranchRules; the checks are
+    RequiredChecksOf's, which magnum's CI wait reads): the approvals it needs,
+    and whether the most recent push must be approved by someone other than who
+    pushed it (LastPushApproval), whether a change that is not attributed to a
+    reviewer needs an extra approval (UnattributedExtraApproval), whether a code
+    owner must approve (CodeOwners) and whether a push dismisses the approvals
+    before it (DismissStale).
 
 type CICounts struct {
 	Failed, Pending, Passed, Skipped, Total int
@@ -27091,12 +27102,11 @@ func (c *Client) Annotations(ctx context.Context, owner, repo string, checkRunID
 func (c *Client) BranchRules(ctx context.Context, owner, repo, branch string) (BranchRules, error)
     BranchRules reads the rules GitHub applies to branch of owner/repo (GET
     /repos/{o}/{r}/rules/branches/{branch}, readable with read access):
-    its pull_request and required_status_checks rules. Several rulesets can
-    apply to one branch, and GitHub enforces each: the rules merge to the
-    highest count of approvals, the union of the checks and any flag one sets.
-    A branch no such rule covers requires nothing. One page of 100 rules is
-    read. Any failure is an error, a 403 or a 404 too (matching ErrForbidden or
-    ErrNotFound): GitHub did not say which rules apply.
+    its pull_request rules. Several rulesets can apply to one branch, and GitHub
+    enforces each: the rules merge to the highest count of approvals and any
+    flag one sets. A branch no such rule covers requires nothing. One page of
+    100 rules is read. Any failure is an error, a 403 or a 404 too (matching
+    ErrForbidden or ErrNotFound): GitHub did not say which rules apply.
 
 func (c *Client) CIStates(ctx context.Context, prs []PRRadar) (map[string]CIState, RateLimit, error)
     CIStates reads the check rollup of each pull request's head (its state
@@ -27983,8 +27993,9 @@ type ReviewGate struct {
 	Decision string
 	// Opinions are latestOpinionatedReviews(writersOnly: true): the latest
 	// approval or changes request (DISMISSED once dismissed) of each
-	// reviewer with write access, which is what Decision counts; never nil.
-	// SubmittedAt is not read.
+	// reviewer with write access, which is what Decision counts, with when
+	// it was submitted; never nil. A later COMMENTED review never replaces
+	// one here, as it does in latestReviews.
 	Opinions []LatestReview
 	// Complete is true when Opinions is every one (one page of at most 100).
 	Complete bool
@@ -35894,12 +35905,15 @@ TYPES
 type Merge struct {
 	Draft    bool
 	Decision string
+	Judged   *waits.MergeVerdict
 }
     Merge is what CI reads of a PR beside its checks to say why GitHub blocks
     its merge (tui.CIInfo.Blocked): whether it is a draft, and GitHub's
     review decision (store.ReviewGate.Decision: APPROVED, CHANGES_REQUESTED or
     REVIEW_REQUIRED; "" when its base requires no review or magnum has not read
-    the gate).
+    the gate), and the merge judge's verdict of a PR whose merge magnum judges
+    (your own; nil for a colleague's), whose words say a block magnum's own
+    facts do not explain.
 
 ```
 
@@ -41492,7 +41506,7 @@ type ReviewGate struct {
 	// Opinions are the latest approval or changes request (DISMISSED once
 	// dismissed) of each reviewer with write access, which Decision counts
 	// (GitHub's latestOpinionatedReviews, writersOnly); Login in Account
-	// form, SubmittedAt not read.
+	// form. SubmittedAt is nil in a gate read before 2026-12-04.
 	Opinions []LatestReview `json:"opinions"`
 	// Complete is true when Opinions is every one (GitHub returns at most
 	// 100).
@@ -45293,8 +45307,8 @@ type PRBoardRow struct {
 	// the stagings yet (engine.StagingUnread: "it changes db/migrate/a.rb;
 	// magnum cannot read the stagings yet (the head moved since the last
 	// read), so it cannot tell whether the migration ran on one"), only
-	// while the merge is your next move (MergeIsYours), as the factory says
-	// it on a wait on your merge alone; "" for any other, and where
+	// while the PR is at its merge step (AtMergeStep), as the factory says
+	// it on a wait at the merge alone; "" for any other, and where
 	// DeployFirst is left out. The card says it dimmed.
 	StagingUnread string
 }
@@ -45318,15 +45332,21 @@ func SortPRBoard(rows []PRBoardRow, by PRSort, desc bool) []PRBoardRow
     The updated sort, the board's default, lists the unstarred PRs that need the
     operator's approval (NeedsMe) first, either way, each part in its order.
 
+func (r PRBoardRow) AtMergeStep() bool
+    AtMergeStep reports whether r is the operator's own PR at its merge step:
+    a fresh idle verdict whose review gate allows the merge (PROpen.Approved),
+    whether or not the merge judge leaves the merge to them (MergeIsYours).
+
 func (r PRBoardRow) DeployNeedsYou() bool
     DeployNeedsYou reports whether r's staging deploy before the merge is the
-    operator's next step: their own PR whose fresh verdict is idle with the
-    merge theirs (PROpen.Merge: approved, or a base that requires no review)
-    while the board's read says the deploy comes first (DeployFirst), as the
-    factory screen puts it on its wait on your merge. Its tag and verdict line
-    then say it needs you. Never on another's PR, whose merge is its author's:
-    a NeedsMe there stays about the approval; nor while anything the verdict
-    names comes first (needs_you, waits).
+    operator's next step: their own PR at its merge step (AtMergeStep: approved,
+    or a base that requires no review, whatever the merge judge says, since the
+    desk's rule 8 comes before its rules 9 and 10) while the board's read says
+    the deploy comes first (DeployFirst), as the factory screen puts it on its
+    wait at the merge. Its tag and verdict line then say it needs you. Never
+    on another's PR, whose merge is its author's: a NeedsMe there stays about
+    the approval; nor while anything the verdict names comes first (needs_you,
+    waits).
 
 func (r PRBoardRow) MergeIsYours() bool
     MergeIsYours reports whether the merge is the operator's next move on r:
@@ -45349,9 +45369,12 @@ type PROpen struct {
 	Verdict, Why, Head string
 	Stale              bool
 	// Merge: the verdict is idle and leaves the merge to you
-	// (engine.OpenMergeIsYours over the PR's review gate: approved, or a
-	// base that requires no review).
-	Merge bool
+	// (engine.OpenMergeIsYours over the PR's review gate, approved or a base
+	// that requires no review, and the merge judge's verdict). Approved: the
+	// verdict is idle and the review gate allows the merge, whatever the
+	// judge says (engine.OpenApproved): the merge step, where a staging
+	// deploy comes first.
+	Merge, Approved bool
 }
     PROpen is autofix = "open"'s verdict on your own PR as the board shows it:
     fixing, waits, needs_you, idle, unknown or off, why in magnum's plain
@@ -46793,12 +46816,6 @@ const (
     review daemon's StagingLast.Class).
 
 const (
-	CheckPassed  = "passed"
-	CheckSkipped = "skipped"
-)
-    The states of a Check that the merge counts.
-
-const (
 	RulesBound     = 2 * time.Hour
 	MergePastBound = 2 * time.Hour
 )
@@ -46813,6 +46830,8 @@ const (
 	DraftWhy       = "GitHub merges no draft"
 	ConflictsWhy   = "GitHub reads a conflict with the base"
 	NewApprovalFmt = "%s's approval is of %s: the branch rules want an approval after the last push"
+	UnknownWhy     = "GitHub is still computing whether it can merge"
+	OtherHeadFmt   = "magnum read GitHub's merge state at %s, not at %s"
 )
     The fixed words of the merge classes.
 
@@ -46823,9 +46842,6 @@ const (
 	PushedOnsetFmt   = "pushed %s after %s's approval"
 )
     The fixed words of an onset: what the fact that began the wait was.
-
-const CheckPending = "pending"
-    CheckPending is the state of a check that has not ended.
 
 const LeftForBase = "its base"
     LeftForBase starts the words of an env magnum's own deploy left to you for
@@ -46886,14 +46902,13 @@ func EnvWord(f EnvFacts, wide bool) string
     live, deploying, CI failed on this PR, CI failed on the env, unconfirmed,
     N behind, never deployed, unknown.
 
-func MergeOnset(f MergeFacts, required []string, review time.Time) (time.Time, string)
+func MergeOnset(f MergeFacts, review time.Time) (time.Time, string)
     MergeOnset is since when a merge left to you (MergeYours, MergePast) waits:
-    the latest of magnum's review at f's head (review: when it was posted;
-    zero for none), the passing of the checks required at the head (required:
-    their names; nil counts every check of f, once none is still running) and
-    f's newest approval, with what that fact was ("rev-ann approved", "CI passed
-    at a1b2c3d", "magnum's review at a1b2c3d"). Zero and "" when f and review
-    know none of them.
+    the latest of magnum's review at f's head (review: when it was posted; zero
+    for none), the passing of the checks required at the head (f.CI.PassedAt,
+    from the list magnum's CI wait reads) and f's newest approval, with what
+    that fact was ("rev-ann approved", "CI passed at a1b2c3d", "magnum's review
+    at a1b2c3d"). Zero and "" when f and review know none of them.
 
 func NewApprovalOnset(f MergeFacts, login string, pushes []Push) (time.Time, string)
     NewApprovalOnset is since when a merge waits on a new approval of login,
@@ -46902,12 +46917,6 @@ func NewApprovalOnset(f MergeFacts, login string, pushes []Push) (time.Time, str
     when pushes do not name that commit, the first push after the approval;
     with what it was ("pushed b9b9b9b after rev-ann's approval"). Zero and ""
     when f holds no approval of login or pushes name no such push.
-
-func OwedChecks(required []string, checks []Check) []string
-    OwedChecks are the checks of required that have not passed among checks (the
-    head's), in required's order: absent, failed or still running. A skipped
-    check passes, as GitHub counts a skipped required job. Where a name has
-    several runs, the latest (At) decides.
 
 func RetryShort(words string) string
     RetryShort are RetryWords without why the last try failed, for a row's wait
@@ -46939,14 +46948,6 @@ type Approval struct {
 	At            time.Time
 }
     Approval is a reviewer's latest approval: who, of which commit, when.
-
-type Check struct {
-	Name, State string
-	At          time.Time
-}
-    Check is one check at a PR's head as the merge judge reads it: its name (a
-    check run's or a status's context), its state (passed, failed, pending or
-    skipped, as magnum's registry keeps them) and when it ended, else started.
 
 type EnvFacts struct {
 	State, Detail, Holds string
@@ -47103,44 +47104,53 @@ const (
     The merge classes. MergeYours: GitHub allows the merge, and nothing
     magnum reads holds it. MergePast: GitHub blocks it, and you can merge
     past the block. NewApproval: a rule wants an approval the PR lacks
-    (MergeVerdict.Login names whom to ask again). ChecksOwed: a check the branch
-    rules require has not passed at the head. Conflicts: GitHub reads a conflict
-    with the base. BlockedUnknown: GitHub blocks the merge and magnum cannot
-    tell that you can merge past it. NoApproval: GitHub's review decision wants
-    a review.
+    (MergeVerdict.Login names whom to ask again). ChecksOwed: a check the
+    branch rules require has not passed at the head. Conflicts: GitHub reads a
+    conflict with the base at the head. BlockedUnknown: GitHub blocks the merge
+    and magnum cannot tell that you can merge past it, or GitHub's merge state
+    at the head is not known (UNKNOWN, or read at another head). NoApproval:
+    GitHub's review decision wants a review.
 
 func (c MergeClass) Yours() bool
     Yours reports whether the merge is the operator's: MergeYours or MergePast.
 
 type MergeFacts struct {
 	Decision, Head, MergeState string
+	MergeStateHead             string
 	Approvals                  []Approval
-	Checks                     []Check
+	CI                         RequiredCI
 	Rules                      *RulesFacts
 	RulesReadAt                time.Time
 	MergePast                  *MergePastFacts
 	Draft                      bool
 	NoOperator                 bool
+	OtherBase                  string
 }
     MergeFacts are what JudgeMerge decides from: GitHub's review decision
-    (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED; "" when the base requires no
-    review), the head, GitHub's merge state at the head (CLEAN, BLOCKED, BEHIND,
+    (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED; "" when the base requires
+    no review), the head, GitHub's merge state (CLEAN, BLOCKED, BEHIND,
     DIRTY, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN; "" when GitHub did not say,
-    as an earlier build's read), the latest approval of each reviewer with its
-    commit, the checks at the head, the branch rules as magnum last read them
-    and when (nil and zero: never), whether you can merge past GitHub's block
-    (nil: not read), whether the PR is a draft, and NoOperator: the config
-    declares no gh identity to read the merge past the block with.
+    as an earlier build's read) and the head it was read at (MergeStateHead,
+    "" when not known), the latest approval of each reviewer with its commit,
+    the required checks at the head as magnum's CI wait reads them, the branch
+    rules as magnum last read them and when (nil and zero: never), whether you
+    can merge past GitHub's block (nil: not read), whether the PR is a draft,
+    NoOperator: the config declares no gh identity to read the merge past the
+    block with, and OtherBase: the PR's base when it is not the branch whose
+    rules magnum reads (the default branch), "" otherwise.
 
 type MergePastFacts struct {
-	Head string
-	Can  bool
-	At   time.Time
-	Err  string
+	Head    string
+	Can     bool
+	At      time.Time
+	TriedAt time.Time
+	Err     string
 }
     MergePastFacts are magnum's read of whether you can merge a PR past GitHub's
-    block: the head it was read at, the answer, when, and why the read failed
-    ("" when it worked; a failed read says nothing).
+    block: the head it was read at, the last answer GitHub gave at that head and
+    when (At; zero when no read of the head worked), when a read was last tried
+    (TriedAt) and why that try failed (Err, "" when it worked). A failed try
+    keeps the answer before it: it says nothing itself.
 
 type MergeVerdict struct {
 	Class MergeClass
@@ -47168,13 +47178,25 @@ type Push struct {
 }
     Push is a head a PR's branch moved to, and when magnum saw it.
 
+type RequiredCI struct {
+	Owed     []string
+	PassedAt time.Time
+}
+    RequiredCI is what magnum's CI wait reads of the checks a PR must pass at
+    its head: the configured required_checks, else GitHub's list for the base
+    (its rulesets, else its classic branch protection), without the checks
+    ignore_checks names. Owed are the required checks that have not passed there
+    (failed, still running, or with no run that GitHub requires), in words;
+    PassedAt is when the last of them passed (zero while one is owed, and before
+    magnum read the head's checks).
+
 type RulesFacts struct {
-	RequiredChecks   []string
 	Approvals        int
 	LastPushApproval bool
 }
-    RulesFacts are the branch rules the judge reads: the checks a PR must pass,
-    the approvals it needs, and whether the last push must be approved.
+    RulesFacts are what the branch rules ask of a PR beside its checks (the
+    required checks are RequiredCI's): the approvals it needs, and whether the
+    last push must be approved.
 
 ```
 
