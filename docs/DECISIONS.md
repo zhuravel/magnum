@@ -39280,7 +39280,6 @@ skill versions); people add theirs to the sections before it, at the end of the 
 
 ## Learned rules
 
-
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
 versions, newest last. People add their entries to the sections above, never here.
 
