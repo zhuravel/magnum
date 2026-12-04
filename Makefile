@@ -66,13 +66,15 @@ test:
 
 ## gate: the private-name guard, the complexity ratchet (lint-ratchet), gofmt check (every tracked .go file, and new
 ## ones git does not ignore), go.sum verified and go.mod tidy, vet, and the hermetic unit tests of TEST_PKGS (TEST_P
-## binaries at once, in TEST_TZ); run it as make test, which holds the machine's gate lock
+## binaries at once, in TEST_TZ, -timeout 30m: go test's 10 minutes ran out on internal/factory under load, with no
+## test failing; TESTFLAGS adds flags and overrides it, -timeout=45m); run it as make test, which holds the machine's
+## gate lock
 gate: check-private lint-ratchet
 	@out="$$(git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 gofmt -l)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	$(GO) mod verify
 	$(GO) mod tidy -diff
 	$(GO) vet ./...
-	TZ=$(TEST_TZ) $(GO) test $(TEST_P_FLAG) -skip 'TZ=$(TEST_TZ)' $(TEST_PKGS)
+	TZ=$(TEST_TZ) $(GO) test -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS) -skip 'TZ=$(TEST_TZ)' $(TEST_PKGS)
 
 ## test-race: go test -count=1 -race -timeout 30m with RACE_GCFLAGS on PKGS (the packages you touched; default ./...)
 ## in TEST_TZ under GATE_LOCK, TEST_P binaries at once (the engine, split in two with TESTFLAGS="-run ^TestA" and

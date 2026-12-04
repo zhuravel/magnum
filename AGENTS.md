@@ -95,8 +95,8 @@ ratchet, whose names only shrink. A golangci-lint run waits for another one on t
 failing (`run.allow-serial-runners`; it takes no gate lock, so `make lint-ratchet` waits for it, never the
 other way round).
 
-Run `make test-race PKGS=…` on the packages you touched before `make test`. It passes `-timeout 30m`
-(a `-timeout` in `TESTFLAGS` overrides it), since go test's 10-minute default is not enough, and turns
+Run `make test-race PKGS=…` on the packages you touched before `make test`. Both pass `-timeout 30m`
+(a `-timeout` in `TESTFLAGS` overrides it), since go test's 10-minute default is not enough, and test-race turns
 `-race`'s checkptr off for the SQLite driver alone (`RACE_GCFLAGS`). Run the engine in two halves,
 `TESTFLAGS="-run ^TestA"` and `TESTFLAGS="-run ^Test[B-Z]"`, as CI's engine job does: under `-race` on a
 busy laptop each takes about 3 minutes. Without `-race` the whole suite takes about 40 seconds (a test

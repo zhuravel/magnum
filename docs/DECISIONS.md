@@ -22653,6 +22653,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     begin and the end, the review daemon's start not checked, a begin or an end before that start counted, a later
     begin not counted as the first one's end, the review tick's end deferred before the early returns, the plugin
     toasting the fix line on 3, and the untrusted fix without the self-signed words.
+- **`make test` has the `-timeout 30m` of `make test-race`** (2026-12-04). go test's 10 minutes ran out on
+  `internal/factory` three times in a day with no test failing: it takes 7 to 8 minutes in `make test` on this
+  machine, and more beside other checkouts' gates (load averages 88 and 237); the package then passed alone in 390
+  to 454 s. Each such failure cost a whole re-run of the gate. The gate's `go test` now carries `-timeout 30m`, as
+  test-race's does, and `$(TESTFLAGS)` after it (the gate took none before), so `make test TESTFLAGS=-timeout=45m`
+  overrides it: go test takes the last `-timeout`. CI's test job moved its 25m from `GOFLAGS` to `TESTFLAGS`: a flag
+  on go test's command line wins over `GOFLAGS`, so the gate's 30m would have replaced CI's 25m bound. Rejected: a
+  `TEST_TIMEOUT` variable for both targets (the same literal in two recipes, each with `TESTFLAGS` as its override,
+  is the smaller change); a longer limit for `internal/factory` alone (it is the package that shows the load today,
+  and the next one to outgrow 10 minutes would fail the same way). No test reads the Makefile; the evidence is
+  `make -n gate`, whose go test line shows the flag, and `TESTFLAGS=-timeout=12m make -n gate`, which shows the
+  override after it. No migration, no new key, no new dependencies.
 
 ## The factory (2026-11-03)
 

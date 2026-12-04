@@ -61,11 +61,12 @@ jobs:
           # (2100 s on 729bb7d5, past this step's 35m), runs in the engine job. -gcflags turns checkptr off for
           # the SQLite driver alone (Makefile RACE_GCFLAGS). The slowest binary left, internal/factory, took
           # 783 s beside the engine; 25m bounds one binary well before the job's 60 minutes, so a hang still
-          # fails here with its goroutines' stacks.
-          GOFLAGS: -race -gcflags=modernc.org/...=-d=checkptr=0 -shuffle=on -timeout=25m
+          # fails here with its goroutines' stacks. The 25m goes through TESTFLAGS, not GOFLAGS: the gate's own
+          # -timeout 30m is on go test's command line, which overrides GOFLAGS, and TESTFLAGS comes after it.
+          GOFLAGS: -race -gcflags=modernc.org/...=-d=checkptr=0 -shuffle=on
         run: |
           pkgs="$(go list ./... | grep -v '/internal/engine$' | paste -sd ' ' -)"
-          make test TEST_PKGS="$pkgs"
+          make test TEST_PKGS="$pkgs" TESTFLAGS=-timeout=25m
 
       - name: build
         run: make build
