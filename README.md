@@ -4522,22 +4522,26 @@ merge GitHub marks BLOCKED at its head and whose required checks passed there, i
 identity (never the App) whether you can merge past the block (kv `pr.<id>.merge_past`: the head, the answer
 and when, and when a read was last tried and why it failed; once per head and again after an hour; none while
 your GitHub budget is low). A failed read, or one cut short by the read's 2-minute limit, is tried again 5
-minutes later and never replaces the last answer of the same head. The approvals are each reviewer's latest
-approval or changes request among those with write access, which GitHub's review decision counts, so a later
-comment never hides an approval. The merge is yours when GitHub allows it at the head, or when it blocks it and
-Magnum read at the head, within 2 hours and with rules read within 2 hours, that you can merge past the block
-("approved, merge is yours: GitHub marks it blocked by a repository rule, and you can merge past it").
+minutes later and never replaces the last answer of the same head; a failure is logged once while its cause stays.
+The approvals are each reviewer's latest approval or changes request among those with write access, which GitHub's
+review decision counts, so a later comment never hides an approval; an approval that a build before 2026-12-04
+read carries no time, and takes the time GitHub's latest reviews give the same reviewer's approval of the same
+commit. The merge is yours when GitHub allows it at the head, or when it blocks it and Magnum read at the head,
+within 2 hours and with rules read within 2 hours, that you can merge past the block ("approved, merge is yours:
+GitHub marks it blocked by a repository rule, and you can merge past it").
 Otherwise the idle verdict, the board's merge mark and the factory screen say why: a required check that has
 not passed at the head (it waits on CI), an approval of an older commit where the rules want the last push
 approved ("rev-ann's approval is of b9b9b9b: …"; ask rev-ann again, or it waits on the reviewers you asked), a
-conflict, "GitHub is still computing whether it can merge" (GitHub's UNKNOWN), "magnum read GitHub's merge
-state at b9b9b9b, not at a1b2c3d" (the state of an older head), or "GitHub blocks the merge; magnum cannot read
-which rule", whose long form on the factory screen lists what Magnum read and when ("magnum last read it at
-14:05"), with `b` opening the PR. A PR into another base than the default branch says "magnum reads no branch
-rules of the base <base>", and one whose base requires no review says nothing of the merge past, which Magnum
-reads only of an approved PR. The card's CI line says a block of your own PR in the same words. No merge state
-recorded (an earlier build's read) leaves the review decision to decide, as before. A migration that no staging
-ran goes to a staging first whatever the judge says of the merge (Before the merge).
+conflict, "GitHub is still computing whether it can merge" (GitHub's UNKNOWN: the poll reads such a PR of yours
+again 5 minutes after that read, though nothing on it moved), "magnum read GitHub's merge state at b9b9b9b, not
+at a1b2c3d" (the state of an older head), or "GitHub blocks the merge; magnum cannot read which rule", whose long
+form on the factory screen lists what Magnum read and when ("magnum last read it at 14:05"; a rules read that
+never worked says "magnum's read of the branch rules failed at 14:05"), with `b` opening the PR. A PR into another
+base than the default branch says "magnum reads no branch rules of the base <base>", and one whose base requires
+no review says nothing of the merge past, which Magnum reads only of an approved PR. The card's CI line says a
+block of your own PR in the same words. No merge state recorded (an earlier build's read) leaves the review
+decision to decide, as before. A migration that no staging ran goes to a staging first whatever the judge says of
+the merge (Before the merge).
 
 What a loop was handed is remembered by key: the items of the `external-threads.json` its fixer got (never
 the look's own read), Magnum's review it worked on, Magnum's rebuttals and the conflict. The look tracks a
@@ -7466,7 +7470,7 @@ its branch holds), a prompt you let go (the factory does not watch its turn, so 
 its file or commit), the issue's tracker, QA, the local review's failures and stops, and more. A reason this build
 does not declare, an older build's, reads as the generic class, which says only that the factory stopped and knows
 no safe next step by itself. A blocked merge takes the class of its cause: a branch behind its base, a merge state
-magnum reads again at its next poll, a draft, else the block GitHub names. A task whose next step waits for you to
+magnum reads again in a few minutes, a draft, else the block GitHub names. A task whose next step waits for you to
 leave one of its panes waits on the factory (`now: the factory works on the task`): you need not act, and it goes on
 once you leave. A row left alone says `left alone: ` and why (`left alone: #4601 is muted`, also while magnum's look
 is not fresh; a PR magnum does not review says the Codex flag or the watch rule magnum recorded, `left alone: magnum

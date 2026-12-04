@@ -11050,10 +11050,11 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
     the review decision, the head and the draft (fixwork.MergeOf), GitHub's
     merge state as the last read of the PR's checks kept it and the head it was
     read at (the judge takes another head's as unknown), the approvals GitHub's
-    review decision counts (mergeApprovals), the required checks at the head as
-    magnum's CI wait reads them (mergeCI), the rules of its base branch as the
-    poll recorded them (none before a read that worked; none for a base other
-    than the branch whose rules the poll reads, which OtherBase names), whether
+    review decision counts (mergeApprovals), the required checks at the head
+    as magnum's CI wait reads them (mergeCI), the rules of its base branch as
+    the poll recorded them (none before a read that worked; none for a base
+    other than the branch whose rules the poll reads, which OtherBase names)
+    and when the poll's last try to read them failed (RulesFailedAt), whether
     you can merge past the block, and whether cfg declares no gh identity for
     its watch to read that with. A registry that fails is an error, beside the
     facts pr itself tells (its merge state and approvals), which still judge:
@@ -48311,6 +48312,7 @@ type MergeFacts struct {
 	CI                         RequiredCI
 	Rules                      *RulesFacts
 	RulesReadAt                time.Time
+	RulesFailedAt              time.Time
 	MergePast                  *MergePastFacts
 	Draft                      bool
 	NoOperator                 bool
@@ -48323,11 +48325,12 @@ type MergeFacts struct {
     as an earlier build's read) and the head it was read at (MergeStateHead,
     "" when not known), the latest approval of each reviewer with its commit,
     the required checks at the head as magnum's CI wait reads them, the branch
-    rules as magnum last read them and when (nil and zero: never), whether you
-    can merge past GitHub's block (nil: not read), whether the PR is a draft,
-    NoOperator: the config declares no gh identity to read the merge past the
-    block with, and OtherBase: the PR's base when it is not the branch whose
-    rules magnum reads (the default branch), "" otherwise.
+    rules as magnum last read them and when (nil and zero: never), when magnum's
+    last try to read them failed (RulesFailedAt; zero when it worked or was
+    never made), whether you can merge past GitHub's block (nil: not read),
+    whether the PR is a draft, NoOperator: the config declares no gh identity to
+    read the merge past the block with, and OtherBase: the PR's base when it is
+    not the branch whose rules magnum reads (the default branch), "" otherwise.
 
 type MergePastFacts struct {
 	Head    string

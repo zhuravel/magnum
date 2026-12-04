@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
@@ -290,7 +291,8 @@ func TestAPRMagnumDoesNotReviewSaysTheRuleOrTheFlagThatSkipsIt(t *testing.T) {
 
 // A PR you muted (or ignored) reads as muted without a fresh look too: a
 // stale look, or none, says it is muted and gives the mute's lines, never
-// a watch rule's or a Codex flag's; a fresh look says the same.
+// a watch rule's or a Codex flag's, nor its findings' wait on a fixer that
+// starts no loop on it; a fresh look says the same.
 func TestAMutedPRWithoutAFreshLookSaysItIsMuted(t *testing.T) {
 	r := newScreenRig(t)
 	r.withMagnum()
@@ -306,8 +308,15 @@ func TestAMutedPRWithoutAFreshLookSaysItIsMuted(t *testing.T) {
 	r.own(30, 4630, muted("muted", false))
 	r.own(31, 4631, muted(engine.SkipIgnored, false))
 	r.own(32, 4632, muted("muted", true))
+	// A mute keeps a reviewed PR's state (the review of fd93cae8, P3-5): with
+	// P0-P2 open and autofix open, it read "magnum's fixer takes them", though
+	// autofix starts no loop on a muted PR.
+	r.own(33, 4633, func(v *PRState) {
+		reviewedAt(v, [4]int{0, 1, 3, 0}, store.VerdictBlocking)
+		v.State, v.Autofix, v.Muted = store.PRReviewed, config.AutofixOpen, true
+	})
 	d := r.data(time.Time{})
-	for _, key := range []string{"#4630", "#4631", "#4632"} {
+	for _, key := range []string{"#4630", "#4631", "#4632", "#4633"} {
 		row := rowOf(t, d, key)
 		checkWhy(t, row)
 		says := key + " is muted"

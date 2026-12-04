@@ -40038,6 +40038,83 @@ skill versions); people add theirs to the sections before it, at the end of the 
     check a write into a declared because's own fields. Such words read as the generic class, so the
     screen stays honest.
   - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk follow-ups: four reviews left small gaps. They are part B's fix round (e920f9bc), the card
+  cleaning (ea82b550), part C's follow-up (fd93cae8) and the gate's timeout (b19da02e). This batch closes
+  them. Each behaviour fix has a test that failed first.
+  - P3-A: if GitHub was still computing a merge state, magnum reads it again.
+    - Before, the poll read a PR's Details again only after a move on the PR. So your approved PR
+      whose last read found UNKNOWN kept "GitHub is still computing whether it can merge" until it changed.
+      It also got no merge-past read.
+    - Now the poll also asks for the Details of such a PR. The PR must be your own (ownPR) and not a draft.
+      GitHub's review decision must approve it, or its base must require no review. Its merge state must be
+      UNKNOWN at its head.
+    - The ask comes 5 minutes after the later of two times: the stored Details read (details_at) and the
+      poll's last ask (Engine.mergeUnreadAt). The registry moves details_at only with a change. The asks
+      live in memory, and a restart costs one read.
+    - The ask goes into the poll's one Details call. A PR that GitHub keeps UNKNOWN costs one Details entry
+      per 5 minutes. A colleague's PR costs nothing.
+    - merge_unread's now line says "magnum reads the merge state at the head again in a few minutes". This is
+      true of both its causes. A state of another head is read at the next poll, because its head moved.
+    - Rejected: a read at every poll while UNKNOWN, which only GitHub bounds. Also rejected: only a time in
+      UnknownWhy's words. That says the state is old, but the merge-past line stays lost.
+  - P3-B: an approval of a review gate read before 2026-12-04 has no time. It now takes its time from
+    GitHub's latest reviews: the same login's APPROVED review of the same commit (approvedAt). When a later
+    review replaced it there, it keeps no time, and never takes the later review's time. Rejected: a new
+    detailsEpoch. Its read covers only the PRs that magnum reviewed at their head, and your own PRs often
+    are not such PRs.
+  - P3-C: the three mutants that survived the review of e920f9bc are killed.
+    - taskDeployFirst that tests the merge judge in place of the approval:
+      TestAPublishedTasksDeployComesFirstWhateverTheMergeJudgeSays. It checks a published task's row in
+      every class of the judge. Five of the six fail with the mutant.
+    - The board's unread staging line kept only where the merge is yours: #14 of
+      TestTheBoardSaysWhatMagnumsOwnDeployWaitsForAndWhatItCannotRead. That PR is approved at its merge
+      step, and GitHub blocks its merge.
+    - The merge-past read's stop tested on the pass's context:
+      TestAMergePastReadThatTimesOutBacksOffLikeAFailedRead.
+    - The fix round's entry above counts "the stop tested on the pass's context" among the killed mutants.
+      Until this test, that was true for the rules read only.
+  - P3-D: a rules read that never worked says "magnum's read of the branch rules failed at <clock>"
+    (MergeFacts.RulesFailedAt, from RepoRules.TriedAt of a record with Err). Before, it said "magnum has not
+    read the branch rules yet". The failed try counts as magnum's last read. A failing merge-past read is
+    now logged once while its cause stays, as the rules read is (mergeLogChanged, by the record's key). The
+    log's memory goes with the record. Before, it was logged at Info at every try.
+  - P3-1 of ea82b550: the reflective cleaning test of the task card and the factory row now also fills and
+    checks two more kinds of field. These are the unexported strings of this package's own types, and the
+    `any` fields. The test lists by path the unexported text that the screen builds itself, each with why it
+    is safe (unsanitizedUnexported). The list holds the rule, the keys of a y/N, the mark's words and
+    daemon, and the rating's ask and reasons. A new field fails until its cleaner names it or the list
+    holds it.
+  - P3-2 of ea82b550: TestTheTaskCardsMarkOfWhatTheDaemonsHoldCannotActOnTheTerminal draws the task card's
+    mark. If waitingRows draws the mark raw, the test fails.
+  - P3-1 of fd93cae8: branch_moved's not-automatic line now says the rule. The rule holds for each cause,
+    such as a remote branch at a head the factory did not push. The new line:
+    "the factory publishes only the head and the card you pushed, to a new branch or one at that head, and
+    that no longer holds". Before, it
+    ended "and they changed since", which was false for that cause.
+  - P3-4 of fd93cae8: the publish's doc comment tells a PR that differs apart from a branch that moved.
+  - P3-5 of fd93cae8: a PR you muted reads as muted without a fresh look, whatever its row's state (offOf).
+    The look also puts a mute first. A mute keeps a reviewed PR's state. With findings open under autofix =
+    "open", its row said "magnum's fixer takes them". But autofix starts no loop on a muted PR. Now the
+    README's "also while magnum's look is not fresh" is true.
+  - P3-7 of fd93cae8: muted's then line names what else can hold the PR: "magnum reviews the head once you
+    unmute it, unless it reviewed that head already or a watch rule or a Codex flag holds it". Rejected:
+    to read such a PR as not_reviewed. The look does not do that, because it puts the mute first.
+  - P3-8 of fd93cae8: tests now pin the four setup paths that no test pinned. If a path goes back to the
+    generic class, its test fails.
+    - The proof's run at the head: two rows of TestAMissingOrNotExecutableCommandGoesToYou.
+    - A precheck command that does not start: rows for the lint and for the precheck's own specs run.
+    - The precheck's base run of the specs that are red at the head:
+      TestABaseRunOfThePrechecksSpecsThatCannotRunGoesToYou.
+    - failSetup's first-failure guard: TestALaterCommandThatCannotRunKeepsTheEarlierFailuresClass. A lint
+      fault comes first, then a specs command that does not start. The result keeps becauseCheckYours.
+    - The guard shows only on the precheck's result. A lint hang spends the cap before the specs run. In the
+      task's flow, the stage asks a fault as a question (becauseQuestions) before checksBecause.
+      TestATaskKeepsTheEarlierFailuresClassWhenALaterCommandCannotRun pins that flow.
+  - AGENTS.md's gate section no longer says that the whole suite takes about 40 seconds without -race.
+    internal/factory alone takes about 7 to 8 minutes in the gate.
+  - Not changed, as ruled: setup_missing for a command that the writer's change broke, a setup failure
+    followed by kept changes, and the width test without the move.
+  - No migration, no new configuration key, no new key binding, no new dependency.
 
 ## Learned rules
 

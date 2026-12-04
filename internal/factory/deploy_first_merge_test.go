@@ -61,5 +61,44 @@ func TestTheDeployComesFirstWhateverTheMergeJudgeSays(t *testing.T) {
 	}
 }
 
+// The same for the PR of a published task, whose row goes through
+// taskDeployFirst (your own PRs' through deployWait directly): its change is
+// the ready card's, and a merge the judge leaves to you is not what puts the
+// deploy first, the approval is. An approved PR whose merge the judge does
+// not leave to you (magnum cannot read the merge past, a new approval, CI
+// red, a conflict) still leads with staging's words, needs you, and E is its
+// move; the judge's words follow.
+func TestAPublishedTasksDeployComesFirstWhateverTheMergeJudgeSays(t *testing.T) {
+	words := staging.DeployBeforeMergeWords([]string{theMigration})
+	for name, edit := range mergeClasses() {
+		t.Run(name, func(t *testing.T) {
+			r := stagedRig(t)
+			task := r.publishedTask("PR-12325", 4602)
+			r.changes(task.ID, "app/models/metric.rb", theMigration)
+			r.stagingRecord(4602, "none", "none", "none")
+			var why string
+			r.pr(4602, func(v *PRState) {
+				f := probeMerge()
+				edit(&f)
+				judged := f
+				judged.Head, judged.Decision = prHead, "APPROVED"
+				why = waits.JudgeMerge(judged, screenNow).Why
+				approvedWith(v, f, "nothing open at a1b2c3d")
+			})
+			row := rowOf(t, r.data(time.Time{}), "PR-12325")
+			if len(row.WaitsOn) == 0 {
+				t.Fatalf("the row %+v waits on nothing", row)
+			}
+			on := row.WaitsOn[0]
+			if !row.DeployFirst || row.Move != deployMove || row.Group != tui.GroupNeedsYou || !on.OnYou || !strings.HasPrefix(on.What, words) {
+				t.Errorf("%+v, move %q, group %v; want the staging deploy first, on you, with E", on, row.Move, row.Group)
+			}
+			if !strings.Contains(on.What, why) {
+				t.Errorf("%q drops the judge's words %q", on.What, why)
+			}
+		})
+	}
+}
+
 // ciRed makes the probe's required check fail at the head.
 func ciRed(f *waits.MergeFacts) { f.CI = waits.RequiredCI{Owed: []string{"Completion"}} }

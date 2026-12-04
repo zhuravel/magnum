@@ -172,10 +172,13 @@ func screenPR(st PRState) *tui.FactoryPR {
 
 // offOf is why magnum's look leaves PR st alone, as its row says it: its
 // fresh verdict's off, or without one a PR magnum does not review (a mute,
-// a baseline, a watch rule or a Codex flag: staleOff); "" while a loop
-// works on it, it needs your attention or magnum stopped arguing there, for
-// fix off (magnum still reviews the PR, and its row says what it waits
-// on), and when the look covers it.
+// whatever the row's state, as the look puts it first; a baseline, a watch
+// rule or a Codex flag: staleOff); "" while a loop works on it, it needs
+// your attention or magnum stopped arguing there, for fix off (magnum still
+// reviews the PR, and its row says what it waits on), and when the look
+// covers it. A mute keeps a reviewed PR's state, and autofix starts no loop
+// on it, so its findings never read as the fixer's (the review of
+// fd93cae8, P3-5).
 func offOf(st PRState) string {
 	fresh := st.HasOpen && !st.Stale
 	switch {
@@ -183,7 +186,7 @@ func offOf(st PRState) string {
 		return ""
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off != engine.OpenOffFixOff:
 		return offWait(st.Open.Off, st.Ref.Number, st.SkipReason)
-	case !fresh && (st.State == store.PRIneligible || st.State == store.PRBaseline):
+	case !fresh && (st.Muted || st.State == store.PRIneligible || st.State == store.PRBaseline):
 		return offWait(staleOff(st), st.Ref.Number, st.SkipReason)
 	}
 	return ""

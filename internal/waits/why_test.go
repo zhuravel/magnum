@@ -39,7 +39,7 @@ func TestWhyLinesSayCauseSinceNotAutomaticAndAfter(t *testing.T) {
 				"then: the row says what the PR waits on"}},
 		{"muted: left alone", ClassMuted, WhyFacts{Who: "you", Cause: "#12 is muted", Since: since, Move: "U"},
 			[]string{"left alone: #12 is muted", "not automatic: magnum starts no review or fix on a muted PR",
-				"then: magnum reviews the head once you unmute it, unless it reviewed that head already"}},
+				"then: magnum reviews the head once you unmute it, unless it reviewed that head already or a watch rule or a Codex flag holds it"}},
 		{"the factory's own wait names the factory", ClassQueued, WhyFacts{Cause: "copy: starts after PR-12388", Since: since},
 			[]string{"waits on the factory since 13:00: copy: starts after PR-12388", "now: the task waits for a free copy",
 				"then: the task starts once a copy frees"}},

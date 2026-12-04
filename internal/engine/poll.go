@@ -277,6 +277,7 @@ func (e *Engine) pollRepo(ctx context.Context, w config.Watch, gh GitHub, rr git
 	held := e.heldMergesIn(ctx, repo)                                           // fix_held_merge.go: their base's tip is in the Details alone
 	e.seedWholeRetry(ctx, repo, stored)                                         // whole_files.go: a restart's first poll of the repository
 	always := e.withWholeDue(withHeld(awaited, held), full, rr.PRs, now)        // whole_files.go: the whole file lists read again
+	always = e.withMergeUnread(always, rr.PRs, byNode, now)                     // merge_facts.go: a merge state GitHub was still computing
 	details, needed := e.fetchDetails(e.betweenCalls(ctx), gh, repo.ID, full, rr.PRs, byNode, always)
 	errs, inRadar := e.applyRadarPRs(ctx, w, gh, repo, rr.PRs, byNode, details, needed, firstSync, now)
 
@@ -353,9 +354,11 @@ func kvRepoDetailsEpoch(repoID int64) string { return fmt.Sprintf("repo.%d.detai
 // as it was. A PR whose start of the CI workflow waits for its run
 // (awaited, awaitCIRuns) has its checks fetched on every poll, whatever
 // the rollup says, and so has a PR whose merge of the parent magnum holds
-// for your y (withHeld), whose base's tip only the Details name, and a PR
+// for your y (withHeld), whose base's tip only the Details name, a PR
 // whose whole file list the poll reads again at this one (withWholeDue),
-// whose read needs the Details. Until a poll of the repository on this build read them
+// whose read needs the Details, and your own approved PR whose merge state
+// GitHub was still computing at the last read, once every 5 minutes
+// (withMergeUnread). Until a poll of the repository on this build read them
 // (kvRepoDetailsEpoch), every open PR magnum reviewed at its head is
 // fetched too.
 func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, repoID int64, full string, prs []github.PRRadar, byNode map[string]store.PR, awaited map[int]bool) (map[int]github.PRDetails, map[int]bool) {

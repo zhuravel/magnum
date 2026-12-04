@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -21,9 +22,35 @@ const escPayload = "\x1b[31mX\x07"
 // it is an enum that no screen draws, compared with known values instead.
 var unsanitizedEnums = []string{}
 
-// fillStrings sets every string reachable from v to escPayload: exported
-// struct fields, through pointers (allocated), slices and maps (given two
-// elements and one entry) and arrays.
+// unsanitizedUnexported are the unexported string fields of this package's
+// structs that a cleaner leaves as they come, by their path from the root,
+// each with why that is safe (an entry with no reason is no entry). They are
+// the screen's own state, set by the screen when it builds the card, never
+// the factory's data, which the cleaners are for. A new unexported string
+// field fails TestEveryStringOfTheTaskCardAndTheFactoryRowIsCleaned until
+// its cleaner names it or it is listed here with the reason.
+var unsanitizedUnexported = map[string]string{
+	"TaskCard.rule":            "the footer's note (factoryModel.rule), styled with the screen's own ANSI; its flash is cleaned where it is set (setFlash, failure)",
+	"TaskCard.askKeys":         "the keys a y/N names after it: planConfirmKeys or empty, a constant of the screen's (factoryBar.questionKeys)",
+	"TaskCard.mark.long":       "the row's mark in its long form, drawn through markText, which cleans it (waitingRows)",
+	"TaskCard.mark.short":      "the row's mark in its short form, drawn through markText, which cleans it",
+	"TaskCard.mark.req.daemon": "AskMagnum or AskFactory, which names the request the mark is of: compared with, never drawn",
+	"TaskCard.rateAsk":         "the footer's \"Why +?\", built from the screen's own words and the painter's sign of the rating (taskCard)",
+	"TaskCard.rateReasons[]":   "the words of factoryRatingReasons, the screen's own constants, drawn as the footer's reasons",
+}
+
+// tuiPkg is this package's import path: fillStrings and unsafeStrings reach
+// the unexported fields of its structs, never those of another package's (a
+// time.Time's location, a lock).
+var tuiPkg = reflect.TypeFor[FactoryRow]().PkgPath()
+
+// fillStrings sets every string reachable from v to escPayload: the fields
+// of structs (the exported ones, and the unexported ones of this package's
+// own structs, reached through their address), through pointers
+// (allocated), interfaces without methods (given escPayload itself), slices
+// and maps (given two elements and one entry) and arrays. v must be
+// addressable. An interface with methods cannot be given a value of its own
+// here: a field of one panics until this says how it is filled.
 func fillStrings(v reflect.Value, depth int) {
 	if depth > 8 {
 		return
@@ -31,16 +58,27 @@ func fillStrings(v reflect.Value, depth int) {
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString(escPayload)
+	case reflect.Interface:
+		if v.NumMethod() > 0 {
+			panic("fillStrings cannot fill " + v.Type().String() + ": an interface with methods needs a value of its own")
+		}
+		v.Set(reflect.ValueOf(escPayload))
 	case reflect.Pointer:
 		if v.IsNil() {
 			v.Set(reflect.New(v.Type().Elem()))
 		}
 		fillStrings(v.Elem(), depth+1)
 	case reflect.Struct:
-		for _, f := range v.Fields() {
-			if f.CanSet() {
-				fillStrings(f, depth+1)
+		own := v.Type().PkgPath() == tuiPkg
+		for sf, f := range v.Fields() {
+			switch {
+			case f.CanSet():
+			case own && !sf.IsExported() && f.CanAddr():
+				f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
+			default:
+				continue
 			}
+			fillStrings(f, depth+1)
 		}
 	case reflect.Slice:
 		s := reflect.MakeSlice(v.Type(), 2, 2)
@@ -62,12 +100,15 @@ func fillStrings(v reflect.Value, depth int) {
 	}
 }
 
-// unsafeStrings lists the paths of the strings reachable from v that
-// still carry an escape or a control character.
+// unsafeStrings lists the paths of the strings reachable from v that still
+// carry an escape or a control character, except the paths unsanitizedEnums
+// and unsanitizedUnexported name: through the fields of structs (the
+// exported ones, and the unexported ones of this package's own structs),
+// pointers, interfaces, slices, arrays and maps.
 func unsafeStrings(v reflect.Value, path string, out *[]string) {
 	switch v.Kind() {
 	case reflect.String:
-		if strings.ContainsFunc(v.String(), isControl) && !slices.Contains(unsanitizedEnums, path) {
+		if strings.ContainsFunc(v.String(), isControl) && !slices.Contains(unsanitizedEnums, path) && unsanitizedUnexported[path] == "" {
 			*out = append(*out, path)
 		}
 	case reflect.Pointer, reflect.Interface:
@@ -75,8 +116,9 @@ func unsafeStrings(v reflect.Value, path string, out *[]string) {
 			unsafeStrings(v.Elem(), path, out)
 		}
 	case reflect.Struct:
+		own := v.Type().PkgPath() == tuiPkg
 		for f, fv := range v.Fields() {
-			if f.IsExported() {
+			if f.IsExported() || own {
 				unsafeStrings(fv, path+"."+f.Name, out)
 			}
 		}

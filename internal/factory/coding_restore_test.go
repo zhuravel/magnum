@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -282,6 +283,37 @@ func TestAMissingOrNotExecutableCommandGoesToYou(t *testing.T) {
 				return nil
 			}
 		}, []string{"precheck.specs", "missing or not executable"}},
+		// The proof's base run is red as it must be; it is the run at the head
+		// whose command cannot run (proof.go's second forSetup).
+		{"mise is not found at the proof's run at the head only", func(r *codingRig) {
+			r.startErr = func(run scriptRun) error {
+				if strings.HasPrefix(run.Script, "bin/specs") && run.Branch != "" {
+					return &exec.Error{Name: "mise", Err: exec.ErrNotFound}
+				}
+				return nil
+			}
+		}, []string{"precheck.specs", "missing or not executable"}},
+		// The proof passes; it is the precheck's own command that does not start
+		// (precheck.go's non-transient start failure).
+		{"mise is not found for the lint", func(r *codingRig) {
+			r.startErr = func(run scriptRun) error {
+				if strings.HasPrefix(run.Script, "bin/lint") {
+					return &exec.Error{Name: "mise", Err: exec.ErrNotFound}
+				}
+				return nil
+			}
+		}, []string{"precheck.lint", "missing or not executable"}},
+		{"mise is not found for the precheck's own specs run", func(r *codingRig) {
+			r.startErr = func(run scriptRun) error {
+				if precheckSpecs(run) {
+					return &exec.Error{Name: "mise", Err: exec.ErrNotFound}
+				}
+				return nil
+			}
+		}, []string{"precheck.specs", "missing or not executable"}},
+		{"the shell finds no specs command at the proof's run at the head only", func(r *codingRig) {
+			r.exits = map[string][]int{"bin/specs": {0, 127}} // the base run's own result, then the head's run
+		}, []string{"precheck.specs", "exited 127"}},
 		{"the shell finds no specs command", func(r *codingRig) { r.cfg.Factory.Repos[0].Precheck.Specs = "bin/nope {files}" },
 			[]string{"precheck.specs", "exited 127"}},
 		{"the shell finds no lint command", func(r *codingRig) { r.cfg.Factory.Repos[0].Precheck.Lint = []string{"bin/nolint {files}"} },
@@ -309,6 +341,125 @@ func TestAMissingOrNotExecutableCommandGoesToYou(t *testing.T) {
 			r.movedBy(task.ID, becauseCheckConfig)
 		})
 	}
+}
+
+// A precheck whose specs are red at the head runs the red files again on the
+// base to tell the change's failures from the base's. When that command
+// cannot run there (the proof and the precheck's run at the head did), it is
+// the config's or the machine's as at any other run: the task needs you with
+// the class of a check that cannot run, never the generic one.
+func TestABaseRunOfThePrechecksSpecsThatCannotRunGoesToYou(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(r *codingRig)
+		want string
+	}{
+		{"mise is not found", func(r *codingRig) {
+			r.startErr = func(run scriptRun) error {
+				if strings.HasPrefix(run.Script, "bin/specs ") && run.Branch == "" && strings.Contains(run.Script, "spec/models/credit_spec.rb") {
+					return &exec.Error{Name: "mise", Err: exec.ErrNotFound}
+				}
+				return nil
+			}
+		}, "missing or not executable"},
+		{"the shell finds no command", func(r *codingRig) {
+			// The proof's two runs and the precheck's run at the head do their work (0), then the base run.
+			r.exits = map[string][]int{"bin/specs": {0, 0, 0, 127}}
+		}, "exited 127"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCodingRig(t)
+			r.redOnMaster()
+			tc.edit(r)
+			task := r.codingTask("PR-12387", "bug")
+			r.startStage(task)
+			r.fix(task)
+			r.endTurns(task, 2)
+			got := r.reload(task.ID)
+			if got.State != registry.TaskNeedsYou {
+				t.Fatalf("task %s waits %q; want needs_you", got.State, got.WaitsWhat)
+			}
+			for _, w := range []string{"precheck.specs", "spec/models/credit_spec.rb", tc.want} {
+				if !strings.Contains(got.WaitsWhat, w) {
+					t.Errorf("the wait %q does not name %q", got.WaitsWhat, w)
+				}
+			}
+			if n := len(r.rt.promptsTo("fx-writer")); n != 1 {
+				t.Fatalf("the writer got %d prompts, want no fix turn", n)
+			}
+			r.movedBy(task.ID, becauseCheckConfig)
+		})
+	}
+}
+
+// specsCannotStart makes the precheck's own specs run (not the proof's) fail
+// to start, as a missing mise or a command that is not executable does, and
+// reports whether it was reached.
+func (r *codingRig) specsCannotStart() *atomic.Bool {
+	var reached atomic.Bool
+	r.startErr = func(run scriptRun) error {
+		if precheckSpecs(run) {
+			reached.Store(true)
+			return &exec.Error{Name: "mise", Err: exec.ErrNotFound}
+		}
+		return nil
+	}
+	return &reached
+}
+
+// The failure for you a precheck says is its first: a command that cannot
+// run later (the specs' here) fails nothing for you again, so it never turns
+// the earlier failure into a setup problem. A lint that names no failure of
+// the code (a fault) comes first; the specs command that is not there
+// after it runs (the precheck goes on) and changes neither the reason, the
+// fault the stage asks you about, nor the class: it is the check's
+// failure that is yours, not the config's.
+func TestALaterCommandThatCannotRunKeepsTheEarlierFailuresClass(t *testing.T) {
+	r := newCodingRig(t)
+	reached := r.specsCannotStart()
+	task := r.codingTask("PR-12388", "bug")
+	r.fix(task)
+	r.lintCrash = func([]string) string { return "Error: cannot connect to the lint server\n" }
+	res, err := r.e.precheck(r.ctx, task, r.cp)
+	if err != nil || res.Passed || !res.ForYou || res.fault == nil || res.fault.key != lintKey("bin/lint {files}") ||
+		!strings.Contains(res.Why, "precheck.lint") {
+		t.Fatalf("precheck passed %v, for you %v, why %q, fault %v, err %v; want the lint's fault as the failure for you",
+			res.Passed, res.ForYou, res.Why, res.fault != nil, err)
+	}
+	if !reached.Load() {
+		t.Fatal("the specs command never ran: nothing failed after the lint's fault, so the test proves nothing")
+	}
+	if strings.Contains(res.Why, "precheck.specs") || res.setup {
+		t.Fatalf("precheck says %q with setup %v; want the lint's failure, never the specs command's as the one it says", res.Why, res.setup)
+	}
+	if got := checksBecause(checkResult{Precheck: &res}); got != becauseCheckYours {
+		t.Fatalf("the checks' because is %q (%s); want %q: the lint's failure is yours, not the config's", got.words, got.class, becauseCheckYours.words)
+	}
+}
+
+// The same, as the stage sees it: the task asks you about the lint's fault
+// (the question of the first failure, never a word of the specs command that
+// is not there), and it is on you with the class of that question, never
+// setup_missing.
+func TestATaskKeepsTheEarlierFailuresClassWhenALaterCommandCannotRun(t *testing.T) {
+	r := newCodingRig(t)
+	reached := r.specsCannotStart()
+	task := r.codingTask("PR-12389", "bug")
+	r.startStage(task)
+	r.fix(task)
+	r.lintCrash = func([]string) string { return "Error: cannot connect to the lint server\n" }
+	r.endTurns(task, 2)
+	if !reached.Load() {
+		t.Fatal("the specs command never ran: nothing failed after the lint's fault, so the test proves nothing")
+	}
+	got := r.reload(task.ID)
+	if got.State != registry.TaskNeedsYou || strings.Contains(got.WaitsWhat, "precheck.specs") || !strings.Contains(got.WaitsWhat, "precheck.lint") {
+		t.Fatalf("task %s waits %q; want needs_you naming the lint, never the specs command", got.State, got.WaitsWhat)
+	}
+	if n := len(r.rt.promptsTo("fx-writer")); n != 1 {
+		t.Fatalf("the writer got %d prompts, want no fix turn", n)
+	}
+	r.movedBy(task.ID, becauseQuestions)
 }
 
 // hasEvent reports whether evs hold one of phase whose text names what.

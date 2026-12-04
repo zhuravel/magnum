@@ -772,7 +772,7 @@ func mergeWait(st PRState, n int, words string, with func(string) string, c prCl
 // a required check that has not passed at the head (on CI), a review
 // GitHub still wants (on the reviewers), a conflict with the base (yours),
 // a merge state GitHub is still computing or magnum read at another head
-// (on magnum, which reads it again at its next poll), and a merge GitHub
+// (on magnum, which reads it again in a few minutes), and a merge GitHub
 // blocks that magnum cannot tell you can merge past, in the class of its
 // cause (waits.MergeWaitClass: a branch behind its base, a draft, a rule
 // magnum cannot read): yours, its long form the facts magnum read and
