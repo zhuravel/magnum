@@ -761,6 +761,9 @@ func mergeWait(st PRState, n int, words string, with func(string) string, c prCl
 	}
 	w := youWait(waits.MergeWaitClass(v.Class, false), with(words), "approved, merge is yours", "")
 	w.cause = words
+	if v.Class == waits.MergePast { // the block you can merge past is the cause; the move says the merge
+		w.cause = v.Why
+	}
 	w.move, w.moveShort, w.merge, w.approved = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true, true
 	w.began, w.beganWhat = st.mergeOnset()
 	return w
@@ -1032,9 +1035,20 @@ func youWait(c waits.Class, what, short, long string) prWait {
 // aloneWait is a wait of class c that magnum leaves alone (a class
 // waits.Info says is LeftAlone: muted, a draft, a head in a fork, not
 // watched, open before magnum's first sync, not reviewed), what saying
-// why: LEFT ALONE, waiting on nobody, asking nothing of you.
+// why: LEFT ALONE, waiting on nobody, asking nothing of you, so its blocker
+// names no one (no "you:", spec rule 3).
 func aloneWait(c waits.Class, what string) prWait {
-	return prWait{class: c, group: tui.GroupYours, mark: tui.MarkWaits, on: tui.WaitsOn{Who: waitsYou, What: what, Short: clauseShort(what), OnYou: true}}
+	return prWait{class: c, group: tui.GroupYours, mark: tui.MarkWaits, on: tui.WaitsOn{What: what, Short: clauseShort(what)}}
+}
+
+// blockerWords is blocker w as a help line or a card says it, with what
+// for its words: "who: what", or what alone for a blocker that names no
+// one (a PR magnum's look leaves alone).
+func blockerWords(w tui.WaitsOn, what string) string {
+	if w.Who == "" {
+		return what
+	}
+	return w.Who + ": " + what
 }
 
 // fixingWait is the fix loop at work on PR #n (st.Fix: magnum's, or the
@@ -1207,6 +1221,9 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 			w := youWait(waits.MergeWaitClass(v.Class, false), o.Why, short, "")
 			if _, merge, ok := strings.Cut(o.Why, " · "); ok { // the merge's words, without magnum's side
 				w.cause = merge
+			}
+			if v.Class == waits.MergePast { // the block you can merge past is the cause; the move says the merge
+				w.cause = v.Why
 			}
 			w.move, w.moveShort, w.merge, w.approved = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true, true
 			w.began, w.beganWhat = st.mergeOnset()

@@ -397,7 +397,7 @@ func TestAPublishedTasksRowFollowsItsPR(t *testing.T) {
 		"a draft": {func(v *PRState) {
 			v.HasOpen, v.Open = true, verdict(engine.OpenOff, "a draft")
 			v.Open.Off = engine.OpenOffDraft
-		}, nil, tui.GroupYours, tui.MarkWaits, tui.WaitsOn{Who: tui.WaitsOnYou, What: "#4540 is a draft: mark it ready", Short: "#4540 is a draft", OnYou: true}},
+		}, nil, tui.GroupYours, tui.MarkWaits, tui.WaitsOn{What: "#4540 is a draft: mark it ready", Short: "#4540 is a draft"}},
 		"no watch": {func(v *PRState) { *v = PRState{DaemonUp: true} }, nil, tui.GroupNeedsYou, tui.MarkNeedsYou,
 			tui.WaitsOn{Who: tui.WaitsOnYou, What: "magnum does not watch example/talkable: merge or close #4540 yourself, then x drops the task",
 				Short: "magnum does not watch example/talkable", OnYou: true}},
@@ -745,9 +745,9 @@ func TestATasksPRAndYoursInOneOffStateShareAGroup(t *testing.T) {
 		"muted": {func(v *PRState) {
 			v.HasOpen, v.Open = true, verdict(engine.OpenOff, "muted")
 			v.Open.Off = engine.OpenOffMuted
-		}, tui.GroupYours, tui.WaitsOnYou, "#%d is muted: U unmutes it", ""},
+		}, tui.GroupYours, "", "#%d is muted: U unmutes it", ""},
 		"a baseline without a fresh verdict": {func(v *PRState) { v.OpenWatch, v.State = false, store.PRBaseline }, tui.GroupYours,
-			tui.WaitsOnYou, "#%d is yours to follow: it was open before magnum first synced the repository", ""},
+			"", "#%d is yours to follow: it was open before magnum first synced the repository", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newScreenRig(t)

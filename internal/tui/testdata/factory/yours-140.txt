@@ -12,7 +12,7 @@
   ◷ PR-12410  #4611   Cart totals in the widget                      CI: CI at a1b2c3d                                                   10m
 
  LEFT ALONE
-  ◷           #4606   Old sync job cleanup                           you: #4606 is yours to follow                                        1d
+  ◷           #4606   Old sync job cleanup                           #4606 is yours to follow
 
  DONE TODAY
   ✓ PR-12302  #4519   Remove old sync job                            nothing: merged 13:20

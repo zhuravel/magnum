@@ -21,6 +21,12 @@ import (
 func whyRig(t *testing.T) (*screenRig, map[string]waits.Class) {
 	t.Helper()
 	r := newScreenRig(t)
+	return r, whyRigOn(r)
+}
+
+// whyRigOn puts whyRig's tasks and PRs on rig r, and gives their classes.
+func whyRigOn(r *screenRig) map[string]waits.Class {
+	r.t.Helper()
 	r.withMagnum()
 	r.at(41 * time.Minute)
 	asks := r.task("PR-12345", "feature", "Credit expiry reminder email", registry.TaskActive, "questions", "", "")
@@ -70,7 +76,7 @@ func whyRig(t *testing.T) (*screenRig, map[string]waits.Class) {
 		v.HasOpen, v.Open = true, verdict(engine.OpenFixing, "fixing, cycle 1 of 5")
 		v.Fixing, v.Fix = true, engine.FixState{Cycle: 1, Cap: 5, Phase: "fixing", Head: prHead}
 	})
-	return r, map[string]waits.Class{
+	return map[string]waits.Class{
 		"PR-12345": waits.ClassQuestions, "PR-12346": waits.ClassStageFailed, "PR-12347": waits.ClassTaskYours,
 		"PR-12388": waits.ClassFactoryHeld, "PR-12330": waits.ClassAskedInJira, "PR-12395": waits.ClassQueued,
 		"PR-12396": waits.ClassAgentLimit, "PR-12397": waits.ClassTrackerWait,
@@ -169,9 +175,55 @@ func TestATaskWhyNamesTheSpanReason(t *testing.T) {
 func TestTheWhyOfAMergePastRowSaysYouCanMergePastTheBlock(t *testing.T) {
 	r, _ := whyRig(t)
 	row := rowOf(t, r.data(time.Time{}), "PR-12324")
-	want := []string{"waits on you since 08:35 (CI passed at a1b2c3d): approved, merge is yours: " + waits.MergePastWhy,
+	want := []string{"waits on you since 08:35 (CI passed at a1b2c3d): " + waits.MergePastWhy,
 		"not automatic: magnum never merges", "after merge #4534 on GitHub: GitHub merges the PR, and nothing more waits on it"}
 	if len(row.Why) != 3 || row.Why[0] != want[0] || row.Why[1] != want[1] || row.Why[2] != want[2] {
 		t.Errorf("the merge past the block's why:\n got %q\nwant %q", row.Why, want)
+	}
+}
+
+// A row magnum's look leaves alone never says "you:": nothing waits on you
+// there. Its blocker names no one, its help line and card say why it is
+// left alone, and its why says nothing waits on you: a muted PR, a draft,
+// one opened before magnum watched the repository, one its watch leaves
+// out (include_own), one magnum does not review, and a task's PR muted.
+// Spec rule 3.
+func TestALeftAloneRowNeverSaysYou(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	off := func(why string) func(*PRState) {
+		return func(v *PRState) {
+			v.HasOpen, v.Open = true, verdict(engine.OpenOff, why)
+			v.Open.Off = why
+		}
+	}
+	r.own(21, 4621, off(engine.OpenOffMuted))
+	r.own(22, 4622, off(engine.OpenOffDraft))
+	r.own(23, 4623, func(v *PRState) { v.State = store.PRBaseline })
+	r.own(24, 4624, off(engine.OpenOffIncludeOwn))
+	r.own(25, 4625, func(v *PRState) { v.State = store.PRIneligible })
+	r.publishedTask("PR-12340", 4640)
+	r.pr(4640, off(engine.OpenOffMuted))
+	d := r.data(time.Time{})
+	for _, key := range []string{"#4621", "#4622", "#4623", "#4624", "#4625", "PR-12340"} {
+		row := rowOf(t, d, key)
+		if row.Group != tui.GroupYours {
+			t.Errorf("%s: group %v, want LEFT ALONE", key, row.Group)
+			continue
+		}
+		for _, w := range row.WaitsOn {
+			if w.Who == waitsYou || w.OnYou {
+				t.Errorf("%s: its blocker %+v waits on you", key, w)
+			}
+		}
+		card := d.Cards[row.ID].Task
+		for what, text := range map[string]string{"help line": row.Help, "card": card.WaitingFor} {
+			if strings.Contains(text, "you: ") || text == "" {
+				t.Errorf("%s: its %s %q says you:", key, what, text)
+			}
+		}
+		if len(row.Why) == 0 || !strings.HasPrefix(row.Why[0], "left alone, nothing waits on you: ") {
+			t.Errorf("%s: its why %q", key, row.Why)
+		}
 	}
 }

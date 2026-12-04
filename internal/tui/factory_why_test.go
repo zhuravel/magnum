@@ -60,8 +60,8 @@ func withWhy(f factoryFrame, home bool) factoryFrame {
 // ruleIndex is the index of the footer's rule among a frame's plain lines:
 // the last line that starts with the rule's glyphs.
 func ruleIndex(lines []string) int {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.HasPrefix(lines[i], "──") {
+	for i, l := range slices.Backward(lines) {
+		if strings.HasPrefix(l, "──") {
 			return i
 		}
 	}
@@ -221,6 +221,32 @@ func TestThePageStepIsTheListBesideThePanel(t *testing.T) {
 		}
 		if shown != (ht >= 15) {
 			t.Errorf("%d lines: the panel shows %v", ht, shown)
+		}
+	}
+}
+
+// A row in LEFT ALONE says why magnum leaves it alone, never "you:" and no
+// WAITED: nothing waits on you there (spec rule 3).
+func TestALeftAloneRowSaysNoYouAndNoWaited(t *testing.T) {
+	for _, w := range []int{100, 140} {
+		h := testYours(t, w, 40)
+		h.press("g")
+		h.selectRow("#4606")
+		view := ansi.Strip(h.view())
+		lines := strings.Split(view, "\n")
+		i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "#4606") })
+		if i < 0 {
+			t.Fatalf("%d: no row of #4606:\n%s", w, view)
+		}
+		row := strings.TrimSpace(lines[i])
+		if strings.Contains(row, "you:") || strings.HasSuffix(row, "1d") || strings.HasSuffix(row, "26h") {
+			t.Errorf("%d: the left alone row says you: or how long it waited: %q", w, row)
+		}
+		if !strings.Contains(row, "#4606 is yours to follow") {
+			t.Errorf("%d: the left alone row does not say why: %q", w, row)
+		}
+		if help := lines[len(lines)-2]; strings.Contains(help, "you:") {
+			t.Errorf("%d: its help line says you: %q", w, help)
 		}
 	}
 }

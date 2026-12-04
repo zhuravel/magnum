@@ -136,10 +136,10 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	default: // it waits on others, as a published task's row that says the same
 		row.Group, row.Mark = tui.GroupWaits, w.mark
 	}
-	row.Help = cmp.Or(w.help, w.on.Who+": "+cmp.Or(w.on.Long, w.on.What))
+	row.Help = cmp.Or(w.help, blockerWords(w.on, cmp.Or(w.on.Long, w.on.What)))
 	whyOf(&row, w.class, w.cause, s.now)
 	card := tui.TaskCard{Key: key, Title: st.Title, Repo: st.Ref.Repo, PR: fmt.Sprintf("#%d", n), PRURL: cmp.Or(st.URL, githubPR(st.Ref)),
-		WaitingFor: cmp.Or(w.card, w.on.Who+": "+w.on.What), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
+		WaitingFor: cmp.Or(w.card, blockerWords(w.on, w.on.What)), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
 		PRInfo: cardPR(st, s.clock()), Stagings: row.Stagings, StagingUnread: w.unread}
 	card.Issue, card.IssueURL = config.Issue(st.Title, trackers)
 	cards := tui.FactoryCards{Task: card}

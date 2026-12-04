@@ -988,10 +988,11 @@ func stagingNamed(r FactoryRow, name string) (StagingCell, bool) {
 }
 
 // waitedCell is how long the row has waited (FactoryRow.Waited: from its
-// onset, else its since), right-aligned in its column.
+// onset, else its since), right-aligned in its column; nothing for a row in
+// LEFT ALONE, on which nothing waits (spec rule 3: no since).
 func (p *factoryPainter) waitedCell(r FactoryRow) cell {
 	since := r.Waited()
-	if since.IsZero() {
+	if since.IsZero() || r.Group == GroupYours {
 		return nil
 	}
 	d := max(p.now.Sub(since), 0)

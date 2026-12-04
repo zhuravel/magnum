@@ -947,7 +947,7 @@ func (s *screen) help(v *taskView, row tui.FactoryRow) string {
 	}
 	parts := make([]string, len(row.WaitsOn), len(row.WaitsOn)+1)
 	for i, w := range row.WaitsOn {
-		parts[i] = w.Who + ": " + cmp.Or(w.Long, w.What)
+		parts[i] = blockerWords(w, cmp.Or(w.Long, w.What))
 	}
 	if v.follow != "" { // what the factory itself runs: o follows its output, and how to come back
 		parts = append(parts, followWords(v.follow))
@@ -1010,7 +1010,7 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 		if i == 0 && capped && w.OnYou && what == t.WaitsWhat { // a stop at the cap: its findings follow, one a line
 			what, c.Findings = stopHead, stopItems
 		}
-		parts = append(parts, w.Who+": "+what)
+		parts = append(parts, blockerWords(w, what))
 		if !w.Since.IsZero() && c.WaitingSince.IsZero() { // the step of the factory's own work: the painter's clock after it
 			c.WaitingStep, c.WaitingSince = parts[len(parts)-1], w.Since
 		}
@@ -1229,7 +1229,7 @@ func (s *screen) stages(v *taskView, row tui.FactoryRow) []tui.CardStage {
 				cs.State = "waiting"
 			}
 			if len(row.WaitsOn) > 0 {
-				cs.Proof = row.WaitsOn[0].Who + ": " + row.WaitsOn[0].What
+				cs.Proof = blockerWords(row.WaitsOn[0], row.WaitsOn[0].What)
 			}
 			if !in.IsZero() {
 				cs.Took = s.now.Sub(in)

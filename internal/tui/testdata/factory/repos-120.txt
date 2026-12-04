@@ -13,7 +13,7 @@
   ◷ talkable  PR-12410 #4611   Cart totals in the widget   reviewers: asked rev-bob 2h ago   ✓   ✔ clean   ✔ 2 ⟳     10m
 
  LEFT ALONE
-  ◷ widget             #4606   Old sync job cleanup        you: #4606 is yours to follow                              1d
+  ◷ widget             #4606   Old sync job cleanup        #4606 is yours to follow
 
  DONE TODAY
   ✓ talkable  PR-12302 #4519   Remove old sync job         nothing: merged 13:20
