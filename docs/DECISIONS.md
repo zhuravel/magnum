@@ -39235,8 +39235,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pass's context, a failure that overwrites the kept answer, the merge-past read for a colleague's PR, the
     approvals from latestReviews, and the base check of the rules.
   - No migration (kv records; the gate's opinions gain a time), no new configuration key, no new dependency.
+- **Every wait has a class, home says why under the list, and LEFT ALONE names no one** (2026-12-04, the
+  factory desk's slice 1, part C, spec 5.1 rule 3 and 6.1). Before, home's help line said who a row waited on
+  and what, but never why magnum did not do it or what follows the move. A row in LEFT ALONE said "you:" and
+  showed how long it waited, though nothing waited on you there. Part B's onset words (BeganWhat) were kept
+  but not drawn.
+  - The class table (waits.Class, Info, Classes, stdlib only). Each cause of today's screen has one class.
+    A class on you names why magnum did not do it (NotAuto) and what follows the move (After). A class on
+    others names what the one who acts does now (Now). Six classes are left alone and ask nothing: muted, a
+    draft, a head in a fork, not watched (include_own), open before magnum watched, not reviewed.
+    waits.MergeWaitClass maps the merge judge's classes.
+  - The classes on home. The screen names a PR's class where it decides the PR's wait (prWait.class, with
+    the cause the panel says first). A task's class comes from its state, its wait (WaitsWho) and the cause
+    the factory recorded when it moved the task to you: the span's reason, Engine.toOperator's because,
+    which operatorClass matches. A cause that this build does not name is ClassTaskYours and is drawn as it
+    is. No migration: the because was recorded already. tui.FactoryRow gains Class and Why, cleaned with the
+    row's other words.
+  - The why lines (waits.WhyLines). The first says whom the row waits on, since when (the onset, with what
+    began it) and the cause. The second says "not automatic:" for a class on you or left alone, else "now:".
+    The third says what follows the move. A left-alone class says "left alone, nothing waits on you:" and
+    has no since. A merge past GitHub's block takes the judge's words as its cause, so its first line fits
+    140 columns.
+  - The panel. Three lines under the list say the why lines of the row under the cursor, in place of the
+    help line. The panel shows while a row carries why lines, no filter is being typed, and the list keeps 6
+    lines beside the panel and a question's lines (15 lines and more without a question). A shorter screen
+    keeps the help line. The page keys and the cap of a question that wraps count the list beside the panel
+    (homeList). A row without why lines, in a frame where others have them, says its help line in the panel.
+  - LEFT ALONE. Its blocker has no Who, its help line, card and stage proof say why without "you: "
+    (blockerWords), and its WAITED cell is empty: spec rule 3 says no since. The PR status file still says
+    that such a PR waits on you, its author, as it did before.
+  - Rulings where the code differs from the plan. Two task classes join the table: a wait on the issue's
+    tracker before the task starts (tracker_wait) and a question asked in the issue (asked_in_issue). The
+    panel's condition counts a question's lines, which the plan's condition did not. The panel also shows at
+    100 columns: Review Focus 4's "narrow widths (100)" is read as the test matrix, since the spec keeps the
+    panel, and at 100 a long line ends in "…". The empty WAITED cell of LEFT ALONE is spec rule 3's, beyond
+    the plan's file list. The mock's rows come from the factory's real screen (TestDeskWhyMockData), drawn by
+    the real tui model (TestFactoryDeskWhyMock); both skip without MAGNUM_DESK_MOCK.
+  - Mutants, each run alone, all killed: a wrong class for a recorded cause, a missing "after" line, why
+    lines drawn uncleaned, the why's since from the row's since instead of the onset, n confirming a question,
+    a left-alone blocker that names you, a left-alone WAITED, the panel on a short screen, a page step that
+    ignores the panel, the span's reason dropped, the status file blind to LEFT ALONE, a merge past classed as
+    a plain merge, a panel that ignores the cursor, and the help line kept beside the panel.
+  - No migration, no new configuration key, no new key binding, no new dependency.
 
 ## Learned rules
+
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
 versions, newest last. People add their entries to the sections above, never here.
