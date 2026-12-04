@@ -309,7 +309,7 @@ func TestPRStatesCarryTheAttentionTheFactoryKept(t *testing.T) {
 	}
 	if v := views[refs[0]]; v.KeptAttention != fixwork.AttentionMessage(why) {
 		t.Errorf("#24: kept %q, want the factory's kept attention", v.KeptAttention)
-	} else if pr := screenPR(v); pr == nil || pr.KeptAttention != v.KeptAttention {
+	} else if pr := screenPR(v, clockOf(nil, time.Now())); pr == nil || pr.KeptAttention != v.KeptAttention {
 		t.Errorf("#24's screen PR %+v, want it to carry the kept attention", pr)
 	}
 	if v := views[refs[1]]; v.KeptAttention != "" {

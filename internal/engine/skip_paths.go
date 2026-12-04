@@ -34,7 +34,7 @@ const listFilesCalls = 3
 const maxFileCallsPerRepo = maxFileFetchesPerRepo * listFilesCalls
 
 // mutedReason is what eligibility.Classify says about a muted PR.
-const mutedReason = "muted"
+const mutedReason = eligibility.ReasonMuted
 
 // fileLister is the optional GitHub capability skip_paths needs: the files a
 // PR changes (*github.Client has it; a client without it never skips).

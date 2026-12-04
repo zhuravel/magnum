@@ -219,7 +219,7 @@ func (e *Engine) keepRepoRules(ctx, read context.Context, rr branchRulesReader, 
 		}
 		next.Err = textx.FirstLine(execx.Redact(err.Error()))
 	}
-	if e.mergeLogChanged(full, next.Err) && next.Err != "" {
+	if e.mergeLogChanged(strings.ToLower(full), next.Err) && next.Err != "" {
 		e.log.Warn("merge facts: the branch rules cannot be read; a blocked merge says so", "repo", full, "branch", branch, "err", next.Err)
 	}
 	if err := writeKVJSON(ctx, e, key, "the branch rules", next); err != nil {
@@ -228,11 +228,12 @@ func (e *Engine) keepRepoRules(ctx, read context.Context, rr branchRulesReader, 
 	return next, !next.ReadAt.IsZero()
 }
 
-// mergeLogChanged records msg as the last failure of repository full's
-// rules read ("" for a read that worked) and reports whether it differs
-// from the one before (under mergeMu: the reads run off the tick).
-func (e *Engine) mergeLogChanged(full, msg string) bool {
-	k := strings.ToLower(full)
+// mergeLogChanged records msg as the last failure of the read k names ("" for
+// a read that worked): a repository's rules read by its lower-case name, a
+// PR's merge-past read by its record's key (KVPRMergePast). It reports
+// whether msg differs from the one before (under mergeMu: the reads run off
+// the tick).
+func (e *Engine) mergeLogChanged(k, msg string) bool {
 	e.mergeMu.Lock()
 	defer e.mergeMu.Unlock()
 	prev := e.mergeLogged[k]
@@ -251,7 +252,8 @@ func (e *Engine) mergeLogChanged(full, msg string) bool {
 // failure), within read (the pass's time limit), and records each read. A
 // failed read keeps a good answer of the same head (Can and At) and
 // records only when it was tried and why it failed: a failure never
-// replaces what magnum knows of that head. A low GitHub budget of op reads
+// replaces what magnum knows of that head. A failure is logged once while
+// its cause stays (mergeLogChanged). A low GitHub budget of op reads
 // none this time; only ctx ending (the daemon stopping) leaves no record.
 func (e *Engine) keepMergePasts(ctx, read context.Context, past mergePastReader, op string, repo store.Repo, rules RepoRules, now time.Time) {
 	if _, low := e.githubLow(op); low {
@@ -283,12 +285,79 @@ func (e *Engine) keepMergePasts(ctx, read context.Context, past mergePastReader,
 			if same && !cur.At.IsZero() {
 				rec.Can, rec.At = cur.Can, cur.At
 			}
+		}
+		if e.mergeLogChanged(key, rec.Err) && rec.Err != "" { // once per cause, as the rules read: a failure is tried every 5 minutes
 			e.log.Info("merge facts: whether you can merge past GitHub's block cannot be read", "subject", prSubject(repo, pr.Number), "err", rec.Err)
 		}
 		if err := writeKVJSON(ctx, e, key, "the merge past the block", rec); err != nil {
 			e.warnUnlessStopped(ctx, err, "merge facts: record the merge past the block", "subject", prSubject(repo, pr.Number))
 		}
 	}
+}
+
+// withMergeUnread is always, the PRs whose Details the poll reads whatever
+// moved, with each of the radar's PRs prs whose merge state GitHub was
+// still computing at the last read (mergeUnread, on its row in byNode) and
+// that the merge judge may leave to you once it is computed: your own
+// (ownPR, the judge judges only those), no draft, and approved. The poll
+// reads a PR's Details again only when something on it moves, and nothing
+// need move once GitHub computed its merge state, so without this such a PR read
+// "GitHub is still computing whether it can merge" until it changed, and
+// got no merge-past read (the review of e920f9bc, P3-A). At most one read
+// per such PR per mergeUnknownEvery, in the poll's one Details call: after
+// the later of the PR's last stored Details read (details_at, which the
+// registry moves only with a change) and the poll's last ask for it
+// (Engine.mergeUnreadAt); an ask older than an hour is forgotten, which
+// costs at most one read.
+func (e *Engine) withMergeUnread(always map[int]bool, prs []github.PRRadar, byNode map[string]store.PR, now time.Time) map[int]bool {
+	if e.mergeUnreadAt == nil {
+		e.mergeUnreadAt = map[int64]time.Time{}
+	}
+	maps.DeleteFunc(e.mergeUnreadAt, func(_ int64, at time.Time) bool { return now.Sub(at) > time.Hour })
+	out, cloned := always, false
+	for _, p := range prs {
+		cur, ok := byNode[p.NodeID]
+		if !ok {
+			continue
+		}
+		if !mergeUnread(cur, p.HeadRefOid) || !e.ownPR(cur) {
+			delete(e.mergeUnreadAt, cur.ID)
+			continue
+		}
+		if last := later(deref(cur.DetailsAt), e.mergeUnreadAt[cur.ID]); now.Sub(last) < mergeUnknownEvery {
+			continue
+		}
+		e.mergeUnreadAt[cur.ID] = now
+		if !cloned {
+			out, cloned = maps.Clone(always), true
+			if out == nil {
+				out = map[int]bool{}
+			}
+		}
+		out[p.Number] = true
+	}
+	return out
+}
+
+// mergeUnknownEvery is how soon after the read that found GitHub's merge
+// state UNKNOWN the poll reads the PR's Details again (withMergeUnread).
+const mergeUnknownEvery = 5 * time.Minute
+
+// mergeUnread reports whether pr, at head on GitHub, had its merge state
+// read UNKNOWN at that head, while it is no draft and GitHub's review
+// decision approves it or its base requires no review: the judge says a
+// draft and a review GitHub still wants before the merge state, and a read
+// of the merge state changes neither. It also says a required check owed
+// at the head and an approval a last-push rule wants before it (the review
+// of 378e6cf0, P3-1). Such a PR is still asked again, at one Details entry
+// per mergeUnknownEvery while GitHub keeps UNKNOWN, and its row keeps
+// saying the check or the approval: a cost alone, and rare, as a check
+// that failed comes with a computed state most of the time.
+func mergeUnread(pr store.PR, head string) bool {
+	if pr.CI == nil || pr.CI.Merge != "UNKNOWN" || head == "" || pr.CI.SHA != head || pr.HeadSHA != head || pr.IsDraft {
+		return false
+	}
+	return pr.ReviewGate == nil || pr.ReviewGate.Decision == "APPROVED" || pr.ReviewGate.Decision == ""
 }
 
 // mergePastWanted reports whether pr needs the read of the operator's
@@ -422,7 +491,8 @@ func passedAt(pr store.PR, required []string) time.Time {
 // review decision counts (mergeApprovals), the required checks at the head as magnum's CI wait reads
 // them (mergeCI), the rules of its base branch as the poll recorded them
 // (none before a read that worked; none for a base other than the branch
-// whose rules the poll reads, which OtherBase names), whether you can
+// whose rules the poll reads, which OtherBase names) and when the poll's
+// last try to read them failed (RulesFailedAt), whether you can
 // merge past the block, and whether cfg declares no gh identity for its
 // watch to read that with. A registry that fails is an error, beside the
 // facts pr itself tells (its merge state and approvals), which still judge:
@@ -456,6 +526,9 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 			f.Rules = &waits.RulesFacts{Approvals: r.Rules.Approvals, LastPushApproval: r.Rules.LastPushApproval}
 			f.RulesReadAt = r.ReadAt
 		}
+		if base := deref(pr.BaseRef); base == r.Branch && r.Err != "" {
+			f.RulesFailedAt = r.TriedAt
+		}
 	}
 	if raw, found, err = st.GetKV(ctx, KVPRMergePast(pr.ID)); err != nil {
 		return f, err
@@ -471,7 +544,9 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 // GitHub's review decision counts (the gate's Opinions, GitHub's
 // latestOpinionatedReviews), so a later comment never hides an approval as
 // it does in latestReviews; the approvals of latestReviews only for a PR
-// read before the gate was (no ReviewGate).
+// read before the gate was (no ReviewGate). An approval of a gate read
+// before 2026-12-04, which carries no time, takes its time from
+// latestReviews (approvedAt).
 func mergeApprovals(pr store.PR) []waits.Approval {
 	reviews := pr.LatestReviews
 	if pr.ReviewGate != nil {
@@ -479,11 +554,31 @@ func mergeApprovals(pr store.PR) []waits.Approval {
 	}
 	var out []waits.Approval
 	for _, r := range reviews {
-		if r.State == "APPROVED" {
-			out = append(out, waits.Approval{Login: r.Login, Commit: r.CommitSHA, At: deref(r.SubmittedAt)})
+		if r.State != "APPROVED" {
+			continue
 		}
+		at := deref(r.SubmittedAt)
+		if at.IsZero() {
+			at = approvedAt(pr.LatestReviews, r)
+		}
+		out = append(out, waits.Approval{Login: r.Login, Commit: r.CommitSHA, At: at})
 	}
 	return out
+}
+
+// approvedAt is when latest, GitHub's latest reviews of a PR, says r's
+// author approved r's commit: the time of an approval of a review gate an
+// earlier build read, whose opinions carry none (the review of e920f9bc,
+// P3-B), which the Details read again only once the PR moves. Zero when
+// latest holds no approval of that login and commit (a later review, a
+// comment too, took its place there): never another review's time.
+func approvedAt(latest []store.LatestReview, r store.LatestReview) time.Time {
+	for _, l := range latest {
+		if l.State == "APPROVED" && l.CommitSHA == r.CommitSHA && github.SameAccount(l.Login, r.Login) {
+			return deref(l.SubmittedAt)
+		}
+	}
+	return time.Time{}
 }
 
 // KindHeadChanged is the kind of the event the poller writes when a PR's
@@ -532,6 +627,7 @@ func (e *Engine) sweepMergePasts(ctx context.Context) {
 		case err == nil && pr.GHState == store.GHOpen:
 		case err == nil || errors.Is(err, store.ErrNotFound):
 			e.delKV(ctx, k)
+			e.mergeLogChanged(k, "") // its last failure logged goes with it
 		default:
 			e.warnUnlessStopped(ctx, err, "merge facts: read a PR of a merge-past record", "pr", id)
 		}

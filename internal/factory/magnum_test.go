@@ -386,9 +386,70 @@ func TestPRStatesReadsWhyMagnumDoesNotReviewAPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ref := range refs {
-		if v := views[ref]; v.State != store.PRIneligible || v.SkipReason != skips[ref.Number] || v.Muted != (ref.Number == 13) {
-			t.Errorf("#%d: %s, skipped as %q, muted %v; want ineligible, %q, muted only #13", ref.Number, v.State, v.SkipReason, v.Muted,
-				skips[ref.Number])
+		if v := views[ref]; v.State != store.PRIneligible || v.SkipReason != skips[ref.Number] || v.Muted != (ref.Number == 13) || v.Forced {
+			t.Errorf("#%d: %s, skipped as %q, muted %v, forced %v; want ineligible, %q, muted only #13, none forced", ref.Number, v.State,
+				v.SkipReason, v.Muted, v.Forced, skips[ref.Number])
+		}
+	}
+}
+
+// A round you asked for on a muted PR (`magnum review`) is read with the
+// mute, as magnum's wait reads it (Muted && !Forced): the screen says the
+// round, not the mute (the review of 378e6cf0, P2-1).
+func TestPRStatesReadsARoundYouForcedOnAMutedPR(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	head := strings.Repeat("ab", 20)
+	pr := magnumPR(t, st, 14, head, nil)
+	if err := st.TransitionPR(ctx, pr.ID, nil, store.PRQueued, func(u *store.PRUpdate) {
+		u.Set("muted", true)
+		u.Set("forced", true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ref := PRRef{"example/shop", 14}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, []PRRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[ref]; v.State != store.PRQueued || !v.Muted || !v.Forced {
+		t.Errorf("#14: %s, muted %v, forced %v; want queued, muted and forced", v.State, v.Muted, v.Forced)
+	}
+}
+
+// A fix the GitHub budget held reads as held by who held it (its record's
+// "by"): your `magnum fix` starts when the budget recovers, muted or not,
+// and so does autofix's on a PR you did not mute; an autofix held before
+// you muted the PR starts nothing, since autofix refuses a muted PR at its
+// start and drops the hold, so it reads as no fix held (the review of
+// 94f895e2, P3-1: the row said magnum's fixer takes the findings).
+func TestPRStatesReadsAnAutofixHeldOnAMutedPRAsNoFix(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	now := time.Now()
+	head := strings.Repeat("ab", 20)
+	for n, c := range map[int]struct {
+		by    string
+		muted bool
+	}{15: {"autofix", true}, 16: {"magnum fix", true}, 17: {"autofix", false}, 18: {"", true}} {
+		pr := magnumPR(t, st, n, head, nil)
+		if err := st.TransitionPR(ctx, pr.ID, nil, store.PRReviewed, func(u *store.PRUpdate) { u.Set("muted", c.muted) }); err != nil {
+			t.Fatal(err)
+		}
+		setKV(t, st, engine.KVPRFixHeld(pr.ID), map[string]any{"at": now, "head": head, "by": c.by, "why": "github_budget"})
+	}
+	refs := []PRRef{{"example/shop", 15}, {"example/shop", 16}, {"example/shop", 17}, {"example/shop", 18}}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range refs {
+		want := "when the GitHub budget recovers"
+		if ref.Number == 15 {
+			want = ""
+		}
+		if got := views[ref].FixHeld; got != want {
+			t.Errorf("#%d: the held fix starts %q, want %q", ref.Number, got, want)
 		}
 	}
 }

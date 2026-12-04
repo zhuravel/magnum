@@ -214,8 +214,9 @@ type publishing struct {
 // the PRs of the branch are read before any step, so a step done before is
 // not done again, and nothing is forced. problem is what needs you, with
 // its because (a remote that is not GitHub's, another gh account: the
-// machine's; a branch or a PR that is not the one you approved, the PR read
-// back: a branch that moved); err a failure to run, which the effect runs
+// machine's; a remote branch at a head the factory did not push: a branch
+// that moved; a PR that is not the one you approved, open already or read
+// back: a PR that differs); err a failure to run, which the effect runs
 // again after.
 func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client, dir string, pub publishing) (view PRView, problem needsYou,
 	err error) {
