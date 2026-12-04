@@ -23,19 +23,30 @@ import (
 var _ Herdr = (*herdrshim.Shim)(nil)
 
 // shellBackend is the terminal fake with a shell in each pane: a line Run
-// types is echoed as typed, and one that prints a shell role's done marker
+// types is echoed as typed, one that prints a shell role's done marker
 // (ShellLine's final printf) prints the marker on a line of its own, with
-// status. It keeps the specs Open and Split were given (the fake's calls
+// status, and the driver's probe line prints its sum and then a prompt.
+// onRun, when set, runs each line after its echo (a program a test
+// launches); busyAt makes the n-th Process of a pane find a program in its
+// foreground (a shell still running its rc files), and onRead runs before
+// each Read. It keeps the specs Open and Split were given (the fake's calls
 // show no env).
 type shellBackend struct {
 	*terminaltest.Fake
-	mu     sync.Mutex
-	status int
-	opens  []terminal.GroupSpec
-	splits []terminal.PaneSpec
+	mu        sync.Mutex
+	status    int
+	opens     []terminal.GroupSpec
+	splits    []terminal.PaneSpec
+	onRun     func(pane, line string)
+	onRead    func(pane string)
+	busyAt    map[string]int
+	processes map[string]int
 }
 
-var markerPrintf = regexp.MustCompile(`(` + donePrefix + `[A-Za-z0-9._-]+) %d`)
+var (
+	markerPrintf = regexp.MustCompile(`(` + donePrefix + `[A-Za-z0-9._-]+) %d`)
+	probePrint   = regexp.MustCompile(`^ echo (magnum-ready-)\$\(\((\d+)\+1\)\)$`)
+)
 
 func (b *shellBackend) Run(ctx context.Context, pane, line string) error {
 	if err := b.Fake.Run(ctx, pane, line); err != nil {
@@ -48,7 +59,36 @@ func (b *shellBackend) Run(ctx context.Context, pane, line string) error {
 		b.mu.Unlock()
 		b.Print(pane, "codex review: done\n"+m[1]+" "+strconv.Itoa(status))
 	}
+	if m := probePrint.FindStringSubmatch(line); m != nil {
+		n, _ := strconv.Atoi(m[2])
+		b.Print(pane, m[1]+strconv.Itoa(n+1)+"\n% ")
+	}
+	if b.onRun != nil {
+		b.onRun(pane, line)
+	}
 	return nil
+}
+
+func (b *shellBackend) Process(ctx context.Context, pane string) (terminal.Process, error) {
+	pi, err := b.Fake.Process(ctx, pane)
+	b.mu.Lock()
+	if b.processes == nil {
+		b.processes = map[string]int{}
+	}
+	b.processes[pane]++
+	busy := b.busyAt[pane] == b.processes[pane]
+	b.mu.Unlock()
+	if err == nil && busy {
+		pi.ForegroundGroup, pi.Foreground = 999, []terminal.Proc{{PID: 999, Name: "mise", Argv: []string{"mise", "hook-env"}}}
+	}
+	return pi, err
+}
+
+func (b *shellBackend) Read(ctx context.Context, pane string, r terminal.ReadSpec) (terminal.Screen, error) {
+	if b.onRead != nil {
+		b.onRead(pane)
+	}
+	return b.Fake.Read(ctx, pane, r)
 }
 
 func (b *shellBackend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
@@ -78,27 +118,26 @@ func (s shimClock) Sleep(ctx context.Context, d time.Duration) error {
 	return nil
 }
 
-// newShimEnv is newEnv whose Manager drives the terminal fake through the
-// shim instead of the herdr fake (which then must see no call), the agents'
-// names read from the registry's starting and live rows.
+// newShimEnv is newEnv whose Manager drives the terminal fake (Rex's
+// traits) through the shim instead of the herdr fake (which then must see
+// no call); New binds the shim to the Manager's registry, so the agents'
+// names come from its starting and live rows.
 func newShimEnv(t *testing.T) (*env, *shellBackend) {
 	t.Helper()
+	return newShimEnvWith(t, terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true})
+}
+
+// newShimEnvWith is newShimEnv over a fake of traits tr.
+func newShimEnvWith(t *testing.T, tr terminal.Traits) (*env, *shellBackend) {
+	t.Helper()
 	e := newEnv(t)
-	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"},
-		terminal.Traits{Splits: true, IDsSurviveRestart: true})}
-	names := func(ctx context.Context) ([]herdrshim.Named, error) {
-		ss, err := e.st.LiveSessions(ctx)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]herdrshim.Named, 0, len(ss))
-		for _, s := range ss {
-			out = append(out, herdrshim.Named{Name: store.Deref(s.AgentName), Kind: store.Deref(s.AgentKind), Pane: store.Deref(s.HerdrPaneID)})
-		}
-		return out, nil
-	}
-	e.m.d.Herdr = herdrshim.New(b, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},
-		Clock: shimClock{e.clock}}).ForNames(names)
+	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"}, tr)}
+	d := e.m.d
+	d.Herdr = herdrshim.New(b, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},
+		Clock: shimClock{e.clock}})
+	sleep := e.m.sleep
+	e.m = New(d)
+	e.m.sleep = sleep
 	t.Cleanup(func() {
 		if calls := e.h.callsWith(""); len(calls) != 0 {
 			t.Errorf("the herdr fake got the calls %v, want none: the Manager drives the shim", calls)

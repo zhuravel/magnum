@@ -63,6 +63,8 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("run types one line and keys presses keys, in order", s.typedCase)
 	t.Run("send pastes a text of many lines whole and presses Enter once", s.sendCase)
 	t.Run("send types nothing into a program blocked on a dialog", s.sendBlockedCase)
+	t.Run("send types nothing into a pane whose shell alone runs", s.sendShellCase)
+	t.Run("send types only into a program at rest where the traits say so", s.sendAtRestCase)
 	t.Run("a key outside the vocabulary is refused before any input", s.badKeyCase)
 	t.Run("a line with a line break or another control byte is refused before any input", s.lineBreakCase)
 	t.Run("a text with a control byte but a line break or tab is refused before any input", s.badTextCase)
@@ -97,7 +99,7 @@ func (s suite) openGroupCase(t *testing.T) {
 	if p := process(t, h, root.ID); !terminal.IdleShell(p) {
 		t.Fatalf("the root of a new group is no idle shell: %+v", p)
 	}
-	listedForeground(t, h, root.ID, true, "")
+	listedForeground(t, h, root.ID, true, "", "")
 }
 
 func (s suite) splitCase(t *testing.T) {
@@ -326,18 +328,22 @@ func (s suite) busyCase(t *testing.T) {
 	if !slices.ContainsFunc(p.Foreground, func(q terminal.Proc) bool { return q.PID == 4242 && q.Name == "claude" }) {
 		t.Fatalf("the foreground %+v does not show claude (4242)", p.Foreground)
 	}
-	listedForeground(t, h, root.ID, false, "claude")
+	listedForeground(t, h, root.ID, false, "claude", "claude")
+	// A native Claude Code runs as a binary named by its version, started
+	// as claude: the name is the system's, argv0 the one it was started as.
+	h.SetForeground(root.ID, terminal.Proc{PID: 4243, Name: "2.1.336", Argv: []string{"claude", "--name", "PR #5"}})
+	listedForeground(t, h, root.ID, false, "2.1.336", "claude")
 	h.SetForeground(root.ID)
 	if p := process(t, h, root.ID); !terminal.IdleShell(p) {
 		t.Fatalf("a pane whose program ended = %+v, want an idle shell", p)
 	}
-	listedForeground(t, h, root.ID, true, "")
+	listedForeground(t, h, root.ID, true, "", "")
 }
 
 // listedForeground holds List's and Get's Foreground of pane to what its
 // Process says: known by both or by neither, and when known the shell alone
-// (shell) or a leader of that name.
-func listedForeground(t *testing.T, h Harness, pane string, shell bool, name string) {
+// (shell) or a leader of that name, started as argv0.
+func listedForeground(t *testing.T, h Harness, pane string, shell bool, name, argv0 string) {
 	t.Helper()
 	got := get(t, h, pane).Foreground
 	lp, ok := findPane(list(t, h), pane)
@@ -350,8 +356,8 @@ func listedForeground(t *testing.T, h Harness, pane string, shell bool, name str
 	if !got.Known {
 		return // the backend reads it with Process alone
 	}
-	if got.Shell != shell || !shell && got.Name != name {
-		t.Fatalf("List and Get say the foreground of %s is %+v; its Process says shell %v, leader %q", pane, got, shell, name)
+	if got.Shell != shell || !shell && (got.Name != name || got.Argv0 != argv0) {
+		t.Fatalf("List and Get say the foreground of %s is %+v; its Process says shell %v, leader %q started as %q", pane, got, shell, name, argv0)
 	}
 }
 
@@ -378,10 +384,24 @@ func (s suite) typedCase(t *testing.T) {
 // that would be a command if it ran on its own.
 const sendText = "Review PR #12 at 4f2a91c.\n\tRead the diff first.\n\nexit\nThen post."
 
+// agent is the program the Send cases prompt: a claude in the pane's
+// foreground.
+var agent = terminal.Proc{PID: 4343, Name: "claude", Argv: []string{"claude"}}
+
+// prompting puts the agent in pane's foreground, reporting itself idle where
+// the harness can have it report (Traits.SendsOnlyAtRest needs it).
+func prompting(h Harness, pane string) {
+	h.SetForeground(pane, agent)
+	if h.Report != nil {
+		h.Report(pane, terminal.StatusIdle)
+	}
+}
+
 func (s suite) sendCase(t *testing.T) {
 	h := s.open(t)
 	ctx := t.Context()
 	_, root := openGroup(t, h, "talkable-5")
+	prompting(h, root.ID)
 	err := h.Backend.Send(ctx, root.ID, sendText)
 	if h.NoSend {
 		if !errors.Is(err, terminal.ErrUnsupported) || errors.Is(err, terminal.ErrUncertain) {
@@ -410,6 +430,7 @@ func (s suite) sendBlockedCase(t *testing.T) {
 		t.Skip("the harness cannot block a program, or the backend has no Send")
 	}
 	_, root := openGroup(t, h, "talkable-5")
+	h.SetForeground(root.ID, agent)
 	h.Block(root.ID)
 	err := h.Backend.Send(t.Context(), root.ID, sendText)
 	if !errors.Is(err, terminal.ErrBlocked) || errors.Is(err, terminal.ErrUncertain) {
@@ -417,6 +438,64 @@ func (s suite) sendBlockedCase(t *testing.T) {
 	}
 	if got := h.Typed(root.ID); len(got) > 0 {
 		t.Fatalf("Send to a blocked program typed %q", got)
+	}
+}
+
+// sendShellCase holds Send to a pane where the shell alone runs, the agent
+// it was for gone (crashed, or exited): the shell would take the text as
+// commands, a line each, so Send types nothing, ErrNotReady. Both a pane
+// whose program never ran and one whose program reported itself idle and
+// then ended (its report may outlive it) are refused.
+func (s suite) sendShellCase(t *testing.T) {
+	h := s.open(t)
+	if h.NoSend {
+		t.Skip("the backend has no Send")
+	}
+	ctx := t.Context()
+	_, root := openGroup(t, h, "talkable-5")
+	ended := split(t, h, root.ID, terminal.Below)
+	prompting(h, ended.ID)
+	h.SetForeground(ended.ID) // the agent ended: its shell is back
+	for _, pane := range []string{root.ID, ended.ID} {
+		err := h.Backend.Send(ctx, pane, sendText)
+		if !errors.Is(err, terminal.ErrNotReady) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("Send to %s, where the shell alone runs, = %v; want ErrNotReady with nothing typed: the shell would run the text", pane, err)
+		}
+		if got := h.Typed(pane); len(got) > 0 {
+			t.Errorf("Send to %s, where the shell alone runs, typed %q", pane, got)
+		}
+	}
+}
+
+// sendAtRestCase holds Traits.SendsOnlyAtRest: a program that reports
+// itself done (a turn it ended) gets the text on every backend; one that
+// reports itself working or errored, or reports nothing, gets it where the
+// backend types into any status but blocked, and nothing, ErrNotReady, where
+// it types only into a program at rest.
+func (s suite) sendAtRestCase(t *testing.T) {
+	h := s.open(t)
+	if h.NoSend || h.Report == nil {
+		t.Skip("the backend has no Send, or the harness cannot have a program report its status")
+	}
+	ctx := t.Context()
+	only := h.Backend.Traits().SendsOnlyAtRest
+	_, root := openGroup(t, h, "talkable-5")
+	for i, st := range []terminal.Status{terminal.StatusWorking, terminal.StatusDone, terminal.StatusError, ""} {
+		pane := split(t, h, root.ID, terminal.Below).ID
+		h.SetForeground(pane, terminal.Proc{PID: 4400 + i, Name: "claude", Argv: []string{"claude"}})
+		if st != "" {
+			h.Report(pane, st)
+		}
+		err := h.Backend.Send(ctx, pane, sendText)
+		got := h.Typed(pane)
+		refused := only && st != terminal.StatusDone
+		switch {
+		case refused && (!errors.Is(err, terminal.ErrNotReady) || errors.Is(err, terminal.ErrUncertain) || len(got) > 0):
+			t.Errorf("Send to a program that reports %q, on a backend that types only into one at rest, = %v, typed %q; want ErrNotReady, nothing typed",
+				st, err, got)
+		case !refused && (err != nil || !slices.Equal(got, []string{"paste:" + sendText, "key:enter"})):
+			t.Errorf("Send to a program that reports %q = %v, typed %q; want the paste and one Enter", st, err, got)
+		}
 	}
 }
 

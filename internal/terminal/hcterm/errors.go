@@ -10,14 +10,16 @@ import (
 // kindClass is the class of each of hc's error kinds (data.kind, stable
 // across its protocol generation) that has one. A terminal that is not there
 // and one whose program has finished are both gone: the contract has no
-// pane whose program ended. A core of another protocol generation is
-// unsupported. Kinds without a class (invalid_params, spawn_failed, live,
-// status_mismatch, config, machine_unknown, invalid_request) come back in
+// pane whose program ended. A program whose status is not the one a send
+// asked for (Send's if "idle") is not ready for text. A core of another
+// protocol generation is unsupported. Kinds without a class (invalid_params,
+// spawn_failed, live, config, machine_unknown, invalid_request) come back in
 // none.
 var kindClass = map[string]error{
 	"not_found":              terminal.ErrGone,
 	"finished":               terminal.ErrGone,
 	"blocked":                terminal.ErrBlocked,
+	"status_mismatch":        terminal.ErrNotReady,
 	"unavailable":            terminal.ErrUnavailable,
 	"unknown_method":         terminal.ErrUnsupported,
 	"unsupported_generation": terminal.ErrUnsupported,

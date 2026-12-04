@@ -37,6 +37,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
 
 // Role is a review role's configured name (config.Role.Name), the value
@@ -167,6 +168,13 @@ type Herdr interface {
 }
 
 var _ Herdr = (*herdr.Client)(nil)
+
+// namedHerdr is a Herdr that holds no agent names of its own and takes them
+// from a registry: the terminal bridge (herdrshim.Shim), whose agents' names
+// are the rows that started them. New hands it the Manager's (agentNames).
+type namedHerdr interface {
+	ForNames(herdrshim.Names) *herdrshim.Shim
+}
 
 // Deps are the Manager's collaborators.
 type Deps struct {
@@ -411,7 +419,7 @@ func New(d Deps) *Manager {
 	if deaths == nil {
 		deaths = &NoDaemonDeaths{}
 	}
-	return &Manager{d: d, sleep: sleep, wrapper: map[string]bool{}, noDaemon: map[string]noDaemonAnswer{}, noDaemonSaid: map[string]string{},
+	m := &Manager{d: d, sleep: sleep, wrapper: map[string]bool{}, noDaemon: map[string]noDaemonAnswer{}, noDaemonSaid: map[string]string{},
 		deaths: deaths, health: map[string][]healthRule{},
 		titles: map[int64]*titleState{}, denies: map[int64]*denyState{}, liveAt: map[int64]time.Time{}, idleFrom: map[int64]time.Time{},
 		switching: map[int64]bool{}, compacting: map[int64]bool{}, sidMissing: map[string]bool{}, rolloutWarned: map[int64]bool{},
@@ -421,6 +429,29 @@ func New(d Deps) *Manager {
 		hookIDs: map[int64]agenthooks.Event{}, looks: map[int64]*lookMark{}, failing: map[int64]*lookMark{}, failed: map[int64]failKey{},
 		relooks: map[int64]*relook{}, hooksAnswered: map[string]time.Time{}, launches: map[int64]time.Time{},
 		hookStates: map[int64]*hookShadow{}, hookTallies: map[hookTallyKey]HookAgreement{}}
+	if n, ok := m.d.Herdr.(namedHerdr); ok {
+		m.d.Herdr = n.ForNames(m.agentNames)
+	}
+	return m
+}
+
+// agentNames are the agents the Manager's registry names, for a Herdr that
+// holds none (namedHerdr): each starting or live row with an agent name and
+// a pane, its kind, and whether it is still starting.
+func (m *Manager) agentNames(ctx context.Context) ([]herdrshim.Named, error) {
+	rows, err := m.d.Store.LiveSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]herdrshim.Named, 0, len(rows))
+	for _, s := range rows {
+		name, pane := store.Deref(s.AgentName), store.Deref(s.HerdrPaneID)
+		if name == "" || pane == "" {
+			continue
+		}
+		out = append(out, herdrshim.Named{Name: name, Kind: m.sessionKind(s), Pane: pane, Starting: s.State == store.SessionStarting})
+	}
+	return out, nil
 }
 
 // markedLive records that session id became live at t (see liveAt).

@@ -20,7 +20,7 @@ const sendSettle = 0.2
 // The calls of Send's batch, in order (sendCalls).
 const (
 	sendCheck   = iota // the program's status: a blocked record ends the batch
-	sendAlive          // the block's process: a block whose process ended ends it
+	sendAlive          // the block's process: a block whose process ended, or whose shell alone runs, ends it
 	sendPaste          // block.event of the paste
 	sendWait           // sendSettle seconds
 	sendRecheck        // the status again: a blocked record ends the batch
@@ -49,15 +49,17 @@ type (
 // sendCalls are Send's calls of text to block id, one batch: the program's
 // status, the batch ending if a record of it is blocked; the block's
 // process, the batch ending if it ended (processResult.ended: Rex keeps such
-// a block, and a paste into it goes nowhere); the paste; a wait; the status
-// again, as the first time; then one carriage return (Enter). The status and
-// the Enter are one script, so a dialog the program reports before the second
-// look keeps its Enter: Enter in Claude Code's permission dialog approves it.
+// a block, and a paste into it goes nowhere) or if its shell alone runs in
+// its foreground (the program the text was for ended: the shell would run
+// each line of it as a command); the paste; a wait; the status again, as the
+// first time; then one carriage return (Enter). The status and the Enter are
+// one script, so a dialog the program reports before the second look keeps
+// its Enter: Enter in Claude Code's permission dialog approves it.
 func sendCalls(id, text string) []call {
 	status := blockCall(methodStatus, id)
 	status.UnlessBlocked = true
 	alive := blockCall(methodProcess, id)
-	alive.UnlessEnded = true
+	alive.UnlessEnded, alive.UnlessShell = true, true
 	var paste pasteEvent
 	paste.BlockID, paste.Event.Type, paste.Event.Payload.Text = id, "paste", text
 	var enter writeArgs
@@ -77,8 +79,9 @@ func sendCalls(id, text string) []call {
 // each line break as a carriage return, probed, so each line goes as typed)
 // and presses Enter once, in one script that refuses a program that reports
 // itself blocked (any of its status records) before the paste and again
-// before the Enter, and a block whose process ended (see List) before the
-// paste, ErrGone with nothing typed (sendCalls). CheckText takes the text and
+// before the Enter, a block whose process ended (see List) before the paste,
+// ErrGone with nothing typed, and a block whose shell alone runs before the
+// paste, ErrNotReady with nothing typed (sendCalls). CheckText takes the text and
 // id is a full block id before rex runs. What an error says of the input
 // follows the call that ended the batch (sendErr); a learned session id that
 // names no session any more is tried once more by the session's label, since
@@ -111,7 +114,7 @@ func sendRunErr(err error) error {
 // sendErr is what Send's batch to block id answered: nil when every call ran,
 // else the error of the call that ended it. Before the paste nothing was
 // typed: a blocked program is ErrBlocked, a block whose process ended
-// ErrGone. A paste that failed may have arrived unless Rex refused it
+// ErrGone, a block whose shell alone runs ErrNotReady. A paste that failed may have arrived unless Rex refused it
 // (mayHaveArrived: a 4xx answer, its check before it acts). After the paste,
 // the paste arrived and the Enter may or may not have: ErrUncertain,
 // ErrBlocked among them when the program reported itself blocked on the
@@ -123,6 +126,9 @@ func sendErr(res batchResult, id string) error {
 			continue
 		case c.Ended:
 			return fmt.Errorf("rexterm: send: %w; nothing was typed", endedBlock(id))
+		case c.Shell:
+			return fmt.Errorf("rexterm: send: %w: only the shell of block %s runs, which would run the text as commands; nothing was typed",
+				terminal.ErrNotReady, id)
 		case c.Blocked && i == sendCheck:
 			return fmt.Errorf("rexterm: send: %w: the program reports itself blocked on a dialog; nothing was typed", terminal.ErrBlocked)
 		case c.Blocked:
