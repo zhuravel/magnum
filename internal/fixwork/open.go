@@ -570,7 +570,16 @@ func ciFailedAt(f Facts, short string) string {
 // verdict, as the factory screen's wait on your merge does, so the status
 // and the rows agree.
 func OpenMergeIsYours(g *store.ReviewGate, m waits.MergeVerdict) bool {
-	return g != nil && (g.Decision == "APPROVED" || g.Decision == "") && m.Class.Yours()
+	return OpenApproved(g) && m.Class.Yours()
+}
+
+// OpenApproved reports whether GitHub's review gate g allows the merge of
+// an own PR: approved, or read with no decision (a base that requires no
+// review); never before magnum read the gate (nil). It is the PR's merge
+// step whatever the merge judge says, where a staging deploy comes first
+// (the desk's rule 8 before its rules 9 and 10).
+func OpenApproved(g *store.ReviewGate) bool {
+	return g != nil && (g.Decision == "APPROVED" || g.Decision == "")
 }
 
 // OpenMerge is the merge judge's verdict on f's PR at f.Now: f.Merge with

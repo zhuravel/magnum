@@ -413,22 +413,32 @@ type PRBoardRow struct {
 	// the stagings yet (engine.StagingUnread: "it changes db/migrate/a.rb;
 	// magnum cannot read the stagings yet (the head moved since the last
 	// read), so it cannot tell whether the migration ran on one"), only
-	// while the merge is your next move (MergeIsYours), as the factory says
-	// it on a wait on your merge alone; "" for any other, and where
+	// while the PR is at its merge step (AtMergeStep), as the factory says
+	// it on a wait at the merge alone; "" for any other, and where
 	// DeployFirst is left out. The card says it dimmed.
 	StagingUnread string
 }
 
 // DeployNeedsYou reports whether r's staging deploy before the merge is
-// the operator's next step: their own PR whose fresh verdict is idle with
-// the merge theirs (PROpen.Merge: approved, or a base that requires no
-// review) while the board's read says the deploy comes first
-// (DeployFirst), as the factory screen puts it on its wait on your merge.
-// Its tag and verdict line then say it needs you. Never on another's PR,
-// whose merge is its author's: a NeedsMe there stays about the approval;
-// nor while anything the verdict names comes first (needs_you, waits).
+// the operator's next step: their own PR at its merge step (AtMergeStep:
+// approved, or a base that requires no review, whatever the merge judge
+// says, since the desk's rule 8 comes before its rules 9 and 10) while the
+// board's read says the deploy comes first (DeployFirst), as the factory
+// screen puts it on its wait at the merge. Its tag and verdict line then
+// say it needs you. Never on another's PR, whose merge is its author's: a
+// NeedsMe there stays about the approval; nor while anything the verdict
+// names comes first (needs_you, waits).
 func (r PRBoardRow) DeployNeedsYou() bool {
-	return r.DeployFirst != "" && r.MergeIsYours()
+	return r.DeployFirst != "" && r.AtMergeStep()
+}
+
+// AtMergeStep reports whether r is the operator's own PR at its merge
+// step: a fresh idle verdict whose review gate allows the merge
+// (PROpen.Approved), whether or not the merge judge leaves the merge to
+// them (MergeIsYours).
+func (r PRBoardRow) AtMergeStep() bool {
+	o := r.Open
+	return o != nil && !o.Stale && o.Verdict == "idle" && (o.Approved || o.Merge)
 }
 
 // MergeIsYours reports whether the merge is the operator's next move on r:
@@ -530,9 +540,12 @@ type PROpen struct {
 	Verdict, Why, Head string
 	Stale              bool
 	// Merge: the verdict is idle and leaves the merge to you
-	// (engine.OpenMergeIsYours over the PR's review gate: approved, or a
-	// base that requires no review).
-	Merge bool
+	// (engine.OpenMergeIsYours over the PR's review gate, approved or a base
+	// that requires no review, and the merge judge's verdict). Approved: the
+	// verdict is idle and the review gate allows the merge, whatever the
+	// judge says (engine.OpenApproved): the merge step, where a staging
+	// deploy comes first.
+	Merge, Approved bool
 }
 
 // openWord is r's verdict as the board says it: "needs you" while its

@@ -49,8 +49,11 @@ import (
 // prWait is what a published task waits on, by its PR: its group and mark
 // on home, its blocker, the links of what needs you, your move, and since
 // when the PR has waited so (zero: not known, the task's last span tells).
-// merge says the move is your merge (an approval, or no review required),
-// which a staging deploy may come before (deployFirst: deploy says it does).
+// merge says the move is your merge (an approval, or no review required,
+// and the merge judge leaves the merge to you); approved says the PR is at
+// its merge step whatever the judge says (its review gate allows the
+// merge), where a staging deploy comes first (deployFirst: deploy says it
+// does): the desk's rule 8 comes before rules 9 and 10.
 // A fix attention adds the fixer's report (report, which e opens) and,
 // when the fixer left you items, those items (needs), the help line that
 // lists them (help) and the card's WAITING FOR (card); "" keeps the
@@ -84,8 +87,8 @@ type prWait struct {
 	// stagings are the PR's staging cells, from the review daemon's record
 	// of it (taskCells): unknown, saying why, where magnum cannot tell.
 	stagings []tui.StagingCell
-	// merge and deploy: see above.
-	merge, deploy bool
+	// merge, approved and deploy: see above.
+	merge, approved, deploy bool
 	// unread is staging's line of a wait on your merge that asks no deploy
 	// first only because magnum cannot read the stagings yet (deployFirst,
 	// staging.UnreadBeforeMerge), for the card's STAGINGS; "" for none.
@@ -744,13 +747,15 @@ func askedWords(asked []ReviewAsk, now time.Time) (string, time.Time) {
 func mergeWait(st PRState, n int, words string, with func(string) string, c prClock) prWait {
 	v := st.judgeMerge(c.now)
 	if !v.Class.Yours() {
-		return blockedMergeWait(st, v, with, c)
+		w := blockedMergeWait(st, v, with, c)
+		w.approved = true // rule 8: a staging deploy comes first whatever the judge says
+		return w
 	}
 	if v.Class == waits.MergePast {
 		words += ": " + v.Why
 	}
 	w := youWait(with(words), "approved, merge is yours", "")
-	w.move, w.moveShort, w.merge = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true
+	w.move, w.moveShort, w.merge, w.approved = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true, true
 	w.began, w.beganWhat = st.mergeOnset()
 	return w
 }
@@ -1179,7 +1184,7 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 		// agrees: a later read rebuilds them (nextWait), never an old "merge is yours"
 		if st.Approved && st.judgeMerge(c.now).Class.Yours() && strings.Contains(o.Why, "merge is yours") {
 			w := you(o.Why, short, "")
-			w.move, w.moveShort, w.merge = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true
+			w.move, w.moveShort, w.merge, w.approved = fmt.Sprintf("merge #%d on GitHub", n), "merge it", true, true
 			w.began, w.beganWhat = st.mergeOnset()
 			if len(o.Optional) > 0 { // the optional calls magnum's fixer left you, seen at the merge
 				w.move += " · " + engine.OptionalCallsWords(o.Optional)

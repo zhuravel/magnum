@@ -532,8 +532,8 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 		}
 		prsOpenFacts(ctx, st, cfg, owners, rows, out)
 		prsOpenVerdicts(ctx, st, cfg, owners, mc, rows, out, textx.MatchLogins(self))
-		for i := range out { // the unread line only where the merge is your next move, as the factory says it
-			if !out[i].MergeIsYours() {
+		for i := range out { // the unread line only at your merge step, whatever the merge judge says, as the factory says it
+			if !out[i].AtMergeStep() {
 				out[i].StagingUnread = ""
 			}
 		}
@@ -624,8 +624,10 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, owne
 // (engine.OpenMergeIsYours over the PR's review gate, which the verdict
 // read: a later row is stale, and the merge judge over its merge facts,
 // engine.ReadMergeFacts: never a merge GitHub blocks that you cannot merge
-// past), where the board puts a staging deploy first
-// (tui.PRBoardRow.DeployNeedsYou). A registry that cannot say leaves them
+// past); Approved marks a verdict idle whose review gate allows the merge,
+// whatever the judge says (engine.OpenApproved), where the board puts a
+// staging deploy first (tui.PRBoardRow.DeployNeedsYou: the desk's rule 8
+// before its rules 9 and 10). A registry that cannot say leaves them
 // unmarked rather than the board.
 func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, mc daemonClock,
 	rows []store.BoardRow, out []tui.PRBoardRow, mine func(string) bool) {
@@ -648,8 +650,9 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 		}
 		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head,
-			Stale: v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
-			Merge: v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now))}
+			Stale:    v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
+			Merge:    v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now)),
+			Approved: v.Verdict == engine.OpenIdle && engine.OpenApproved(pr.ReviewGate)}
 	}
 }
 

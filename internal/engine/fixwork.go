@@ -203,6 +203,10 @@ func OpenMergeIsYours(g *store.ReviewGate, m waits.MergeVerdict) bool {
 	return fixwork.OpenMergeIsYours(g, m)
 }
 
+// OpenApproved reports whether GitHub's review gate g allows the merge of
+// an own PR, whatever the merge judge says (fixwork.OpenApproved).
+func OpenApproved(g *store.ReviewGate) bool { return fixwork.OpenApproved(g) }
+
 // OptionalCallsWords names the optional calls whose links are links
 // (fixwork.OptionalCallsWords).
 func OptionalCallsWords(links []string) string { return fixwork.OptionalCallsWords(links) }

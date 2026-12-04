@@ -61,8 +61,8 @@ func TestTheBoardsMergeMarkFollowsTheMergeJudge(t *testing.T) {
 			continue
 		}
 		delete(want, r.Number)
-		if r.Open == nil || r.Open.Merge != w {
-			t.Errorf("#%d: verdict %+v, want the merge yours = %v", r.Number, r.Open, w)
+		if r.Open == nil || r.Open.Merge != w || !r.Open.Approved { // approved whatever the judge says: rule 8's deploy comes first
+			t.Errorf("#%d: verdict %+v, want the merge yours = %v, approved", r.Number, r.Open, w)
 		}
 	}
 	if len(want) > 0 {
