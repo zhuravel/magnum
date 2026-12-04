@@ -5898,9 +5898,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   pane's key. No magnum launch could attach so far, but by accident. Codex leaves a launch out when it
   carries `--no-daemon`, `--oss`, `--profile`, `--strict-config` or `--dangerously-bypass-hook-trust`, or a
   command-line override it does not allow (codex-rs tui/src/daemon_startup.rs, `exclusion` and
-  `config_exclusion`). It allows `features.<name>=<bool>` with no dot in the name (`--enable <name>` and
-  `--disable <name>` become such overrides), a non-empty `features` table of bools, and
-  `tui.fullscreen_transcript` or `suppress_unstable_features_warning` set to a bool. `--search` is
+  `config_exclusion`). It trims an override's key and value and allows `features.<name>=<bool>` with no
+  dot in the name (`--enable <name>` and `--disable <name>` become such overrides), a non-empty `features`
+  table of bools (a quoted key there may hold a dot), `tui.fullscreen_transcript` or
+  `suppress_unstable_features_warning` set to a bool, and a `tui` table of `fullscreen_transcript` alone,
+  set to a bool. `--search` is
   `web_search="live"`, which it does not allow. Every default line carries `-c tool_output_token_limit=…`
   (a resume `-c tui.resume_cwd=current` too). Nothing asserted it, and a config with `mcp_off = false`,
   `tool_output_limit = 0` and a judge without effort launched a bare
@@ -5928,20 +5930,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     word. That is an older Codex ("error: unexpected argument '--no-daemon' found"), a zsh function that
     passes it too, whose fresh launch carries it twice ("error: the argument '--no-daemon' cannot be used
     multiple times"), or a conflict such as `--remote` ("ERROR: --no-daemon cannot be used with
-    --remote."). magnum reads that line where a launch shows it died: a start herdr refuses, a prompt
-    that finds the agent gone, and a start that clears a launch herdr lists as never come up. The help may
-    still list the flag, so a fresh read would turn it on again and every launch would die. The answer
-    turns off instead and keeps the digest of the helps it read. Every 10 minutes NoDaemon reads the help
-    again, and the flag stays off while the help reads the same. A help that reads differently (another
+    --remote."). magnum reads that line where a launch shows it died. That is a start herdr refuses, a
+    prompt that finds the agent gone, a start that clears a launch herdr lists as never come up, the
+    role's next start after a lost session (it reads that session's pane first), and the close of a lost
+    session's pane (CloseRetiredPanes). The last two cover a launch that herdr dropped and the observe
+    pass marked lost before its first prompt, where Submit answers ErrNoSession without a read. The help
+    may still list the flag, so a fresh read would turn it on again and every launch would die. The death
+    is kept instead, by the kind and the digest of the helps' stdout (a note on stderr that comes and
+    goes is no other help). Every 10 minutes NoDaemon reads the help again, also after a read that
+    failed, and the flag stays off while the help reads the same. A help that reads differently (another
     Codex) gives a new answer, and so does a daemon restart. One WARN line says why and how to clear it
-    (`[kinds.codex] no_daemon = []` or `wrapper = "bypass"` for such a function). At most one launch is
-    lost. A refused start or an error line that does not name the flag (`--no-daemonize` does not) keeps
-    the answer, with no second read. Each daemon's managers (the review daemon's, its learn agents', the
-    factory's) read the help and keep the answer on their own, so eval replays, the liaison, the fix loop
-    and the factory's roles get the same lines.
+    (`[kinds.codex] no_daemon = []` or `wrapper = "bypass"` for such a function). A refused start or an
+    error line that does not name the flag (`--no-daemonize` does not) keeps the answer, with no second
+    read. A line counts only where the help lists the flag. A Manager that has not read the help yet, as
+    after a restart, reads it before it counts a line its predecessor left.
+  - What a death costs: only the launches after the death was read go without the flag. The Codex
+    launches a daemon made before it read the first death carried the flag and can die the same way: the
+    round's other Codex roles and the rounds that started in the 15 to 45 seconds before the first
+    prompt, often after a restart. Each daemon learns on its own, and so does each restart. The review
+    daemon's Manager and its learn agents' share the deaths they read (agents.NoDaemonDeaths, through
+    `Deps.NoDaemonDeaths`), by the kind and the help's digest. The factory daemon is another process and
+    learns on its own. Eval replays, the liaison, the fix loop and the factory's roles get the same lines.
+    No case loops: the first death a daemon reads turns the flag off for the help it read.
   - `magnum doctor` has a `codex daemon` line for a kind with `no_daemon` on PATH. It passes with what
-    this machine's help lists and says that the daemons pass the flag, and that a daemon started under a
-    Codex whose help did not list it keeps that answer until it restarts. It warns with what the probe
+    this machine's help lists and says that the daemons pass the flag. It adds that a daemon started under
+    a Codex whose help did not list it keeps that answer until it restarts, and that a daemon goes without
+    the flag after a launch that died on it, which its log says (doctor cannot see that state). It warns with what the probe
     found (the help does not list it, or failed and why) and that the lines go without it, as before.
     When the flag is passed and the launch lines run through a zsh function or alias (`wrapper` not
     `bypass`), it reads it with `whence -f` and warns when it passes the flag itself. A read that fails
@@ -5957,7 +5971,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     off a wrapper's line like `args` (the wrapper's own flags are unknown, and a function that passes it
     sets `no_daemon = []`); reading the help at every launch (one read, and the dead-launch rule covers a
     downgrade); forgetting the answer after any refused start (a fresh read of the same help turns the
-    flag on again, and the next launch dies the same way).
+    flag on again, and the next launch dies the same way). Not done: folding doctor's `whence -f` into
+    the `whence -w` shell to save one interactive zsh per doctor run (the tests' fake shells match the
+    script word for word, about 20 of them).
   - Tests, failing first: TestNoCodexLaunchOrResumeCanAttachToASharedDaemon (agents: plain, wrapper,
     bypass, resume, a bare config, `--search`, features overrides only, the flag in `start` or `args`; it
     checks each launch line against Codex 0.173.0's rule, which TestDaemonAttachableFollowsCodexsRule
@@ -5969,7 +5985,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     resume --help` without its `--last` option) and TestDoctorSaysWhetherCodexLaunchesPassNoDaemon (cli:
     the PASS words, a function that passes the flag) failed on the first version.
     TestAStartThatClearsALaunchDeadOnTheFlagGoesWithoutIt and the cancelled read of
-    TestTheNoDaemonAnswerIsKept fail on a mutant. New with the code: TestTheNoDaemonFlagFollowsTheInstalledCodex
+    TestTheNoDaemonAnswerIsKept fail on a mutant. The second review's scenarios:
+    TestALaunchLostBeforeItsPromptTurnsTheFlagOff (the restart, the close of the lost pane, and both after
+    a daemon restart) and the death test's note on stderr failed on the fix round 1 version;
+    TestLaunchesMadeBeforeTheFirstDeathShowsCarryTheFlag pins the cost above, and
+    TestADeathLineCountsOnlyWhereTheHelpListsTheFlag the guard. TestTheManagersOfOneDaemonShareADeathOnTheFlag
+    (agents) and TestThePaneAgentsShareTheAppsDeathsOnTheNoDaemonFlag (engine) fail on a mutant that
+    shares nothing. New with the code: TestTheNoDaemonFlagFollowsTheInstalledCodex
     (0.173.0's real helps, kept in `internal/agents/testdata`: present; an older help, a resume help
     without it, a help that fails: absent), TestArgvPassesNoDaemonOnceWhereTheCLITakesIt (config) and the
     `no daemon:` line in TestRolesKinds (cli).

@@ -197,14 +197,15 @@ func doctorNoDaemon(ctx context.Context, d doctorDeps, kind, flag, fn string) do
 	if ok && fn != "" {
 		if body, err := doctorShellProbe(ctx, d, 15*time.Second, "whence -f "+kind); err == nil && doctorNamesFlag(body, flag) {
 			return doctorWarned(name, fmt.Sprintf("this machine's %s, but the zsh %s %s passes %s itself: a fresh launch with magnum's %s too stops "+
-				"(\"the argument '%s' cannot be used multiple times\"), and a daemon goes without its own after the first", why, kind, fn, flag, flag, flag),
+				"(\"the argument '%s' cannot be used multiple times\"), and each daemon goes without its own once it reads such a death", why, kind, fn, flag, flag, flag),
 				fmt.Sprintf("set [kinds.%s] no_daemon = [] (the %s's %s keeps the sessions off the shared server) or wrapper = \"bypass\" (magnum runs the binary), then restart the daemons",
 					kind, fn, flag))
 		}
 	}
 	if ok {
 		return doctorOK(name, fmt.Sprintf("this machine's %s: the daemons pass it to every %s launch and resume "+
-			"(a daemon started under a %s whose help did not list it keeps that answer until it restarts)", why, kind, kind))
+			"(a daemon started under a %s whose help did not list it keeps that answer until it restarts, "+
+			"and one goes without it after a launch that died on it, which its log says)", why, kind, kind))
 	}
 	return doctorWarned(name, fmt.Sprintf("this machine's %s: %s launches and resumes go without %s, as before it", why, kind, flag),
 		fmt.Sprintf("update %s to a version whose help lists %s (Codex 0.173.0 does), then restart the daemons, which read the help at their first launch; [kinds.%s] no_daemon = [] stops asking",

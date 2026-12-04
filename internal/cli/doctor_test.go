@@ -190,7 +190,8 @@ func TestDoctorSaysWhetherCodexLaunchesPassNoDaemon(t *testing.T) {
 	m := doctorByName(doctorAgentChecks(context.Background(), d))
 	c := m["codex daemon"]
 	if c.Status != "PASS" || c.Detail != "this machine's `codex --help` and `codex resume --help` list --no-daemon: the daemons pass it to every "+
-		"codex launch and resume (a daemon started under a codex whose help did not list it keeps that answer until it restarts)" {
+		"codex launch and resume (a daemon started under a codex whose help did not list it keeps that answer until it restarts, "+
+		"and one goes without it after a launch that died on it, which its log says)" {
 		t.Fatalf("codex daemon = %+v", c)
 	}
 	if _, ok := m["claude daemon"]; ok {
@@ -206,7 +207,8 @@ func TestDoctorSaysWhetherCodexLaunchesPassNoDaemon(t *testing.T) {
 	body("codex () {\n\tcommand codex --no-daemon \"$@\"\n}\n")
 	c = doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]
 	if c.Status != "WARN" || !strings.Contains(c.Detail, "the zsh codex function passes --no-daemon itself") ||
-		!strings.Contains(c.Detail, "cannot be used multiple times") || !strings.Contains(c.Fix, "[kinds.codex] no_daemon = []") ||
+		!strings.Contains(c.Detail, "cannot be used multiple times") || !strings.Contains(c.Detail, "once it reads such a death") ||
+		!strings.Contains(c.Fix, "[kinds.codex] no_daemon = []") ||
 		!strings.Contains(c.Fix, `wrapper = "bypass"`) {
 		t.Fatalf("codex daemon under a function with the flag = %+v", c)
 	}

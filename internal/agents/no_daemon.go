@@ -7,10 +7,13 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -19,22 +22,45 @@ import (
 // the help again.
 const noDaemonRetry = 10 * time.Minute
 
-// noDaemonAnswer is what one probe of a kind's help found (NoDaemon), or
-// that a launch with the flag died on it (noDaemonDied).
+// noDaemonAnswer is what one probe of a kind's help found (NoDaemon).
 type noDaemonAnswer struct {
-	ok      bool      // every help read lists the flag, and no launch died on it
-	why     string    // what the probe found, for doctor and the log
-	failed  bool      // a help could not be read
-	digest  string    // of the helps read, in order (helpDigest)
-	refused string    // the error line of a launch that died on the flag while these helps listed it
-	at      time.Time // when the probe ran or the launch died
+	ok     bool      // every help read lists the flag
+	why    string    // what the probe found, for doctor and the log
+	failed bool      // a help could not be read
+	digest string    // of the helps read, in order (helpDigest)
+	at     time.Time // when the probe ran
 }
 
-// stale reports whether the answer is read again: one whose help could not
-// be read, or one a dead launch turned off, after noDaemonRetry.
-func (a noDaemonAnswer) stale(now time.Time) bool {
-	return (a.failed || a.refused != "") && now.Sub(a.at) >= noDaemonRetry
+// NoDaemonDeaths are the launches that died on a kind's no_daemon flag
+// (noDaemonDied): the error line of one, by the kind and the digest of the
+// help that listed the flag, so every Manager that shares them
+// (Deps.NoDaemonDeaths) and reads that help keeps the flag off. The zero
+// value is ready; safe for concurrent use.
+type NoDaemonDeaths struct {
+	mu    sync.Mutex
+	lines map[string]string
 }
+
+func (s *NoDaemonDeaths) record(kind, digest, line string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lines == nil {
+		s.lines = map[string]string{}
+	}
+	s.lines[kind+"\x00"+digest] = line
+}
+
+func (s *NoDaemonDeaths) line(kind, digest string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	line, ok := s.lines[kind+"\x00"+digest]
+	return line, ok
+}
+
+// NoDaemonDeaths are the deaths on a no_daemon flag this Manager reads and
+// keeps, for another Manager of the same daemon to share
+// (Deps.NoDaemonDeaths).
+func (m *Manager) NoDaemonDeaths() *NoDaemonDeaths { return m.deaths }
 
 // NoDaemon reports whether the kind's launches and resumes get its
 // no_daemon args (config.Kind.NoDaemon, LaunchArgs.NoDaemon), and what the
@@ -49,10 +75,12 @@ func (a noDaemonAnswer) stale(now time.Time) bool {
 // no terminal and WrapperProbeTimeout; it only prints. The answer is kept
 // per kind; one whose help could not be read is read again after
 // noDaemonRetry, and a read whose context ended is not kept. A launch that
-// died on the flag (noDaemonDied) turns it off while the help reads the
-// same (its digest): read again every noDaemonRetry, it stays off until
-// the help reads differently (another CLI) or the daemon restarts. Each new
-// answer is logged.
+// died on the flag (noDaemonDied, here or in a Manager that shares the
+// deaths) turns it off while the help's stdout reads the same: read again
+// every noDaemonRetry, it stays off until the help reads differently
+// (another CLI) or the daemon restarts. The launches made before the death
+// was read carried the flag and may die the same way. Each new answer is
+// logged.
 func (m *Manager) NoDaemon(ctx context.Context, kind string) (bool, string) {
 	k, ok := m.kindSpec(kind)
 	flag := k.NoDaemonFlag()
@@ -60,37 +88,71 @@ func (m *Manager) NoDaemon(ctx context.Context, kind string) (bool, string) {
 		return false, kind + " has no no_daemon args"
 	}
 	m.mu.Lock()
-	prev, known := m.noDaemon[kind]
+	a, known := m.noDaemon[kind]
 	m.mu.Unlock()
-	if known && !prev.stale(m.now()) {
-		return prev.ok, prev.why
-	}
-	a := m.probeNoDaemon(ctx, kind, k, flag)
-	if ctx.Err() != nil || m.d.Runner == nil {
-		if known {
-			return prev.ok, prev.why
+	if !known || m.noDaemonStale(kind, a) {
+		read := m.probeNoDaemon(ctx, kind, k, flag)
+		switch {
+		case ctx.Err() == nil && m.d.Runner != nil:
+			m.mu.Lock()
+			m.noDaemon[kind] = read
+			m.mu.Unlock()
+			a = read
+		case !known:
+			return read.ok, read.why // not kept
 		}
-		return a.ok, a.why
 	}
-	if known && prev.refused != "" && (a.failed || a.digest == prev.digest) {
-		prev.at = a.at // the same CLI: the flag stays off
-		a = prev
+	ok, why := m.noDaemonNow(kind, flag, a)
+	m.sayNoDaemon(kind, why, ok)
+	return ok, why
+}
+
+// noDaemonStale reports whether NoDaemon reads the help again: an answer
+// whose help could not be read, or one a death turned off, noDaemonRetry
+// after its read.
+func (m *Manager) noDaemonStale(kind string, a noDaemonAnswer) bool {
+	if m.now().Sub(a.at) < noDaemonRetry {
+		return false
 	}
-	m.mu.Lock()
-	m.noDaemon[kind] = a
-	m.mu.Unlock()
-	if !known || prev.why != a.why {
-		does := "go without it"
-		if a.ok {
-			does = "pass it"
+	_, died := m.deaths.line(kind, a.digest)
+	return a.failed || a.ok && died
+}
+
+// noDaemonNow is answer a as NoDaemon gives it: off, with the dead
+// launch's line, when a launch died on the flag under the same help.
+func (m *Manager) noDaemonNow(kind, flag string, a noDaemonAnswer) (bool, string) {
+	if a.ok {
+		if line, died := m.deaths.line(kind, a.digest); died {
+			return false, diedWhy(kind, flag, line)
 		}
-		m.logf("%s: %s, so its launches and resumes %s", kind, a.why, does)
 	}
 	return a.ok, a.why
 }
 
+func diedWhy(kind, flag, line string) string {
+	return "a " + kind + " launch with " + flag + " died on it (" + line + ")"
+}
+
+// sayNoDaemon logs the kind's answer when it is not the one logged last.
+func (m *Manager) sayNoDaemon(kind, why string, ok bool) {
+	m.mu.Lock()
+	said := m.noDaemonSaid[kind]
+	m.noDaemonSaid[kind] = why
+	m.mu.Unlock()
+	if said == why {
+		return
+	}
+	does := "go without it"
+	if ok {
+		does = "pass it"
+	}
+	m.logf("%s: %s, so its launches and resumes %s", kind, why, does)
+}
+
 // probeNoDaemon reads the helps NoDaemon checks, in order, and stops at the
-// first that does not list flag or cannot be read.
+// first that does not list flag or cannot be read. The digest is of their
+// stdout alone: a note on stderr that comes and goes (an update notice, a
+// version manager's warning) is no other help.
 func (m *Manager) probeNoDaemon(ctx context.Context, kind string, k config.Kind, flag string) noDaemonAnswer {
 	now := m.now()
 	helps := [][]string{{"--help"}}
@@ -108,9 +170,8 @@ func (m *Manager) probeNoDaemon(ctx context.Context, kind string, k config.Kind,
 		if err != nil {
 			return noDaemonAnswer{why: line + " failed: " + textx.FirstLine(execx.Redact(err.Error())), failed: true, at: now}
 		}
-		help := string(res.Stdout) + "\n" + string(res.Stderr)
-		texts = append(texts, help)
-		if !helpLists(help, flag) {
+		texts = append(texts, string(res.Stdout))
+		if !helpLists(string(res.Stdout)+"\n"+string(res.Stderr), flag) {
 			return noDaemonAnswer{why: line + " does not list " + flag, digest: helpDigest(texts), at: now}
 		}
 		read = append(read, line)
@@ -134,32 +195,66 @@ func helpDigest(texts []string) string {
 
 // noDaemonDied turns the kind's no_daemon args off when line, the error
 // line of a pane whose CLI died at its launch (paneError), names their flag
-// as a word while magnum passed it: a CLI that does not know it ("error:
-// unexpected argument '--no-daemon' found"), a shell function that passes
-// it too ("error: the argument '--no-daemon' cannot be used multiple
+// as a word while the help lists it (NoDaemon reads the help first when this
+// Manager has not, as after a daemon restart): a CLI that does not know it
+// ("error: unexpected argument '--no-daemon' found"), a shell function that
+// passes it too ("error: the argument '--no-daemon' cannot be used multiple
 // times"), or a flag it conflicts with ("ERROR: --no-daemon cannot be used
-// with --remote."). The help may list the flag all the same, so the answer
-// keeps its digest and NoDaemon keeps it off while the help reads the
-// same: one launch lost, and one warning that says how to clear it. A line
-// that names no flag, or another flag, changes nothing.
-func (m *Manager) noDaemonDied(kind, line string) {
+// with --remote."). The help may list the flag all the same, so the death
+// is kept by the help's digest (NoDaemonDeaths) and NoDaemon keeps the flag
+// off while the help reads the same, with one warning that says how to
+// clear it. Only the launches after it go without: the ones made before it
+// was read carried the flag. A line that names no flag, or another flag,
+// changes nothing, and so does one where the help does not list the flag
+// (magnum passed none) or a death already turned it off.
+func (m *Manager) noDaemonDied(ctx context.Context, kind, line string) {
 	k, ok := m.kindSpec(kind)
 	flag := k.NoDaemonFlag()
 	if !ok || flag == "" || !namesFlag(line, flag) {
 		return
 	}
-	m.mu.Lock()
-	prev, known := m.noDaemon[kind]
-	if !known || !prev.ok {
-		m.mu.Unlock()
-		return // magnum did not pass the flag
+	if on, _ := m.NoDaemon(ctx, kind); !on {
+		return
 	}
-	a := noDaemonAnswer{why: "a " + kind + " launch with " + flag + " died on it (" + line + ")", digest: prev.digest, refused: line, at: m.now()}
-	m.noDaemon[kind] = a
+	m.mu.Lock()
+	a, known := m.noDaemon[kind]
 	m.mu.Unlock()
-	m.logAt(slog.LevelWarn, "%s: %s; its launches and resumes go without %s until `%s --help` reads differently or the daemon restarts "+
-		"(a shell function %s that passes %s itself wants [kinds.%s] no_daemon = [] or wrapper = \"bypass\")",
-		kind, a.why, flag, kind, kind, flag, kind)
+	if !known || !a.ok {
+		return // the read was not kept
+	}
+	m.deaths.record(kind, a.digest, line)
+	why := diedWhy(kind, flag, line)
+	m.mu.Lock()
+	m.noDaemonSaid[kind] = why
+	m.mu.Unlock()
+	m.logAt(slog.LevelWarn, "%s: %s; its launches and resumes go without %s until `%s --help` reads differently or the daemon restarts, "+
+		"and launches made before this one showed may die the same way (a shell function %s that passes %s itself wants "+
+		"[kinds.%s] no_daemon = [] or wrapper = \"bypass\")", kind, why, flag, kind, kind, flag, kind)
+}
+
+// noDaemonFor is NoDaemon for a launch of role r in session sess, after
+// reading the pane of the role's newest other session when that session is
+// lost and herdr still has the pane (snap): a launch that died on the flag
+// at once is dropped by herdr and marked lost by the observe pass before
+// its first prompt, which would read the pane, so the next launch reads it
+// here (noDaemonDied) before it carries the flag again.
+func (m *Manager) noDaemonFor(ctx context.Context, pr store.PR, r Role, kind string, sess store.Session, snap herdr.Snapshot) bool {
+	on, _ := m.NoDaemon(ctx, kind)
+	if !on {
+		return false
+	}
+	sessions, err := m.d.Store.SessionsByPR(ctx, pr.ID)
+	if err != nil {
+		return on
+	}
+	prev, ok := latest(sessions, r, func(s store.Session) bool { return s.ID != sess.ID })
+	pane := store.Deref(prev.HerdrPaneID)
+	if _, held := paneIndex(snap)[pane]; !ok || prev.State != store.SessionLost || pane == "" || !held {
+		return on
+	}
+	m.noDaemonDied(ctx, kind, m.paneError(ctx, pane))
+	on, _ = m.NoDaemon(ctx, kind)
+	return on
 }
 
 // namesFlag reports whether line names flag as a whole word, not as the

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -57,17 +58,19 @@ func helpReads(e *env) int { return len(e.run.CallsWithPrefix("codex", "--help")
 // start one (codex-rs tui/src/daemon_startup.rs, exclusion and
 // config_exclusion, at rust-v0.173.0): none of --no-daemon, --oss,
 // --profile, --strict-config and --dangerously-bypass-hook-trust, and every
-// command-line override one of features.<name>=<bool> (no dot in the name;
-// --enable <name> and --disable <name> are such overrides), a features
-// table of bools, tui.fullscreen_transcript=<bool> and
-// suppress_unstable_features_warning=<bool>; --search is web_search="live",
-// an override Codex does not allow.
+// command-line override, its key and value trimmed (config_override.rs),
+// one of features.<name>=<bool> (no dot in the name; --enable <name> and
+// --disable <name> are such overrides), a non-empty features table of bools
+// (a quoted key may hold a dot; an unquoted dotted one is a nested table,
+// no bool), tui.fullscreen_transcript=<bool>, a tui table of that alone and
+// suppress_unstable_features_warning=<bool>; --search is
+// web_search="live", an override Codex does not allow.
 func daemonAttachable(args []string) bool {
 	isBool := func(v string) bool { return v == "true" || v == "false" }
-	feature := func(name string) bool { return name != "" && !strings.Contains(name, ".") }
+	feature := func(name string) bool { return !strings.Contains(name, ".") }
 	allowed := func(kv string) bool {
 		key, value, ok := strings.Cut(kv, "=")
-		if !ok {
+		if key, value = strings.TrimSpace(key), strings.TrimSpace(value); !ok {
 			return false
 		}
 		switch key {
@@ -79,7 +82,8 @@ func daemonAttachable(args []string) bool {
 			}
 			for entry := range strings.SplitSeq(value[1:len(value)-1], ",") {
 				name, v, _ := strings.Cut(entry, "=")
-				if !feature(strings.TrimSpace(name)) || !isBool(strings.TrimSpace(v)) {
+				name = strings.TrimSpace(name)
+				if name == "" || !strings.HasPrefix(name, `"`) && !feature(name) || !isBool(strings.TrimSpace(v)) {
 					return false
 				}
 			}
@@ -134,6 +138,9 @@ func TestDaemonAttachableFollowsCodexsRule(t *testing.T) {
 		{[]string{"-c", "features={apps=false, hooks=true}"}, true},
 		{[]string{"-c", "tui.fullscreen_transcript=true", "-c", "suppress_unstable_features_warning=false"}, true},
 		{[]string{"-c", "tui={fullscreen_transcript=true}"}, true},
+		{[]string{"-c", " features.apps = false "}, true},
+		{[]string{"-c", `features={"apps.x"=true}`}, true},
+		{[]string{"-c", "features={apps.x=true}"}, false},
 		{[]string{"-c", "features={}"}, false},
 		{[]string{"-c", "features=apps=false}"}, false},
 		{[]string{"-c", "features.apps.x=false"}, false},
@@ -332,12 +339,14 @@ func TestTheNoDaemonAnswerIsKept(t *testing.T) {
 // A launch that dies on the flag while the help still lists it (a zsh
 // codex function that passes --no-daemon itself, as herdr-core's manual
 // asks: Codex stops with "cannot be used multiple times"; a --remote the
-// line carries; a pane whose shell finds another Codex) costs one launch:
-// the flag stays off while the help reads the same, read again every
-// noDaemonRetry, with one warning that says how to clear it, and comes back
-// when the help reads differently. The death shows in the pane after herdr
-// took the launch (the prompt finds the agent gone) or when herdr refuses
-// the start; an error that does not name the flag changes nothing.
+// line carries; a pane whose shell finds another Codex) turns the flag off
+// once the manager reads it: it stays off while the help reads the same
+// (its stdout: a note on stderr is no other help), read again every
+// noDaemonRetry, also after a read that failed, with one warning that says
+// how to clear it, and comes back when the help reads differently. The
+// death shows in the pane after herdr took the launch (the prompt finds the
+// agent gone) or when herdr refuses the start; an error that does not name
+// the flag changes nothing.
 func TestALaunchThatDiesOnTheFlagLeavesItOffWhileTheHelpReadsTheSame(t *testing.T) {
 	gone := &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentNotFound, Message: "agent target mg-11920-codex-judge-5d01cf not found"}
 	cases := map[string]struct {
@@ -418,6 +427,29 @@ func TestALaunchThatDiesOnTheFlagLeavesItOffWhileTheHelpReadsTheSame(t *testing.
 			if n := len(e.logs.records("no_daemon = []")); n != 1 {
 				t.Fatalf("warnings = %d, want one: %q", n, e.logs.all())
 			}
+			// A read that fails at the next mark, then the same help again,
+			// keeps it off.
+			scriptCodexHelp(e, "", "")
+			e.clock.Add(noDaemonRetry)
+			if ok, _ := e.m.NoDaemon(e.ctx, KindCodex); ok {
+				t.Fatal("NoDaemon = true on a help that could not be read")
+			}
+			scriptCodexHelp(e, codexHelp173, codexResumeHelp173)
+			e.clock.Add(noDaemonRetry)
+			if ok, why := e.m.NoDaemon(e.ctx, KindCodex); ok {
+				t.Fatalf("NoDaemon = true (%s) on the same help after a read that failed", why)
+			}
+			// A note on stderr that comes and goes (an update notice, a
+			// version manager's warning) is no other help.
+			e.run.Rules = append([]execx.Rule{{Prefix: []string{"codex", "--help"},
+				Result: execx.Result{Stdout: []byte(codexHelp173), Stderr: []byte("mise WARN a newer codex is available\n")}}}, e.run.Rules...)
+			e.clock.Add(noDaemonRetry)
+			if ok, why := e.m.NoDaemon(e.ctx, KindCodex); ok {
+				t.Fatalf("NoDaemon = true (%s) on the same help with a note on stderr", why)
+			}
+			if n := len(e.logs.records("no_daemon = []")); n != 1 {
+				t.Fatalf("warnings = %d, want one: %q", n, e.logs.all())
+			}
 			// A help that reads differently (another Codex) is a new answer.
 			scriptCodexHelp(e, codexHelp173+"\n", codexResumeHelp173)
 			e.clock.Add(noDaemonRetry)
@@ -455,6 +487,209 @@ func TestAStartThatClearsALaunchDeadOnTheFlagGoesWithoutIt(t *testing.T) {
 	}
 	if args := e.h.starts[len(e.h.starts)-1].Args; len(e.h.starts) != 2 || slices.Contains(args, "--no-daemon") {
 		t.Fatalf("starts %d, the second with %q: want two, the second without --no-daemon", len(e.h.starts), args)
+	}
+}
+
+// doubledFlag is what a pane shows of a fresh launch through a zsh codex
+// function that passes --no-daemon itself, beside magnum's.
+const doubledFlag = "$ codex -c x=1 --no-daemon\nerror: the argument '--no-daemon' cannot be used multiple times\n$ "
+
+// The launches a manager makes before it reads the first death carry the
+// flag and die the same way: the death shows only once a dead launch's own
+// prompt, a refused start, the start that clears it or the close of its
+// lost pane reads that pane. Every launch after that goes without it.
+func TestLaunchesMadeBeforeTheFirstDeathShowsCarryTheFlag(t *testing.T) {
+	e := newEnv(t)
+	scriptCodexHelp(e, codexHelp173, codexResumeHelp173)
+	second := e.spec(RoleJudge)
+	second.Name, second.Judge, second.Aliases = "codex-second", false, nil
+	second = e.addRole(second)
+	ws, err := e.m.EnsurePane(e.ctx, e.pr, e.workspace(), "/Users/x/Projects/talkable.review1", map[string]string{"WT_BRANCH": "review1"}, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []config.Role{e.spec(RoleJudge), second} {
+		e.h.reads[ws.Panes[Role(r.Name)]] = doubledFlag
+		if err := e.m.StartAgent(e.ctx, e.pr, r, ws.Panes[Role(r.Name)], ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range e.h.starts {
+		if !slices.Contains(s.Args, "--no-daemon") {
+			t.Fatalf("launch %s %q: want --no-daemon, as no death showed yet", s.Name, s.Args)
+		}
+	}
+	e.h.errs["AgentPrompt"] = &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentNotFound, Message: "gone"}
+	if _, err := e.m.Prompt(e.ctx, e.pr, RoleJudge, store.RunInitial, "go"); err == nil {
+		t.Fatal("Prompt: want agent_not_found")
+	}
+	delete(e.h.errs, "AgentPrompt")
+	e.h.removeAgent(e.h.starts[1].Name)
+	if err := e.m.StartAgent(e.ctx, e.pr, second, ws.Panes[Role(second.Name)], ""); err != nil {
+		t.Fatal(err)
+	}
+	if args := e.h.starts[len(e.h.starts)-1].Args; len(e.h.starts) != 3 || slices.Contains(args, "--no-daemon") {
+		t.Fatalf("starts %d, the last with %q: want the second role's restart without --no-daemon", len(e.h.starts), args)
+	}
+}
+
+// A launch whose session the poll marks lost before its first prompt
+// (herdr drops an agent that exits at once, and the observe pass marks it
+// lost after LostGrace) never reaches a prompt that reads its pane: Submit
+// answers ErrNoSession first. The role's next start reads the lost
+// session's pane before it launches, and so does the close of that pane
+// (CloseRetiredPanes), whichever comes first; a daemon that restarted in
+// between reads the help first, then the line its predecessor left.
+func TestALaunchLostBeforeItsPromptTurnsTheFlagOff(t *testing.T) {
+	restart := func(e *env) {
+		sleep := e.m.sleep
+		e.m = New(e.m.d)
+		e.m.sleep = sleep
+	}
+	for _, via := range []string{"the restart", "the close of its pane", "a restarted daemon's start", "a restarted daemon's close"} {
+		t.Run(via, func(t *testing.T) {
+			e := newEnv(t)
+			scriptCodexHelp(e, codexHelp173, codexResumeHelp173)
+			ws := e.workspace()
+			pane := ws.Panes[RoleJudge]
+			e.h.reads[pane] = doubledFlag
+			if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(e.h.starts[0].Args, "--no-daemon") {
+				t.Fatalf("first launch args %q, want --no-daemon", e.h.starts[0].Args)
+			}
+			e.h.removeAgent(e.h.starts[0].Name) // Codex exited at once: herdr drops it
+			e.clock.Add(LostGrace + time.Second)
+			snap, err := e.h.Snapshot(e.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.m.ObserveSnapshotAt(e.ctx, snap, e.clock.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if ss := e.sessions(); len(ss) == 0 || !slices.ContainsFunc(ss, func(s store.Session) bool {
+				return s.Role == string(RoleJudge) && s.State == store.SessionLost
+			}) {
+				t.Fatalf("sessions %+v, want the judge's lost", ss)
+			}
+			if _, err := e.m.Prompt(e.ctx, e.pr, RoleJudge, store.RunInitial, "go"); !errors.Is(err, ErrNoSession) {
+				t.Fatalf("Prompt = %v, want ErrNoSession", err)
+			}
+			if strings.HasPrefix(via, "a restarted daemon's") {
+				restart(e)
+			}
+			if strings.HasSuffix(via, "close") || strings.HasSuffix(via, "close of its pane") {
+				reads := helpReads(e)
+				if err := e.m.CloseRetiredPanesIn(e.ctx, e.pr, snap); err != nil {
+					t.Fatal(err)
+				}
+				if ok, why := e.m.NoDaemon(e.ctx, KindCodex); ok {
+					t.Fatalf("NoDaemon = true (%s) after the close read the lost pane's line", why)
+				}
+				want := reads
+				if via == "a restarted daemon's close" {
+					want++
+				}
+				if helpReads(e) != want {
+					t.Fatalf("codex --help ran %d times, want %d (a restarted daemon reads it before it counts the line)", helpReads(e), want)
+				}
+			}
+			ws2 := e.workspace()
+			if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), ws2.Panes[RoleJudge], ""); err != nil {
+				t.Fatal(err)
+			}
+			if args := e.h.starts[len(e.h.starts)-1].Args; len(e.h.starts) != 2 || slices.Contains(args, "--no-daemon") {
+				t.Fatalf("starts %d, the restart with %q: want it without --no-daemon", len(e.h.starts), args)
+			}
+			if n := len(e.logs.records("no_daemon = []")); n != 1 {
+				t.Fatalf("warnings = %d, want one: %q", n, e.logs.all())
+			}
+		})
+	}
+}
+
+// The Managers of one daemon (the review daemon's and its learn agents')
+// share the deaths they read (Deps.NoDaemonDeaths), by the kind and the
+// help's digest: one that read the same help goes without the flag from its
+// next launch, with no death and no warning of its own; one whose help
+// differs (another Codex), or one that shares nothing (another daemon),
+// keeps it.
+func TestTheManagersOfOneDaemonShareADeathOnTheFlag(t *testing.T) {
+	e := newEnv(t)
+	scriptCodexHelp(e, codexHelp173, codexResumeHelp173)
+	manager := func(d Deps) (*Manager, *logSink) {
+		logs := &logSink{}
+		d.Log = logs
+		m := New(d)
+		m.sleep = e.m.sleep
+		return m, logs
+	}
+	d := e.m.d
+	d.NoDaemonDeaths = &NoDaemonDeaths{}
+	e.m, _ = manager(d)
+	e.m.d.Log = e.logs
+	learn, learnLogs := manager(d)
+	other := d
+	other.Runner = &execx.Fake{Rules: []execx.Rule{
+		{Prefix: []string{"codex", "--help"}, Result: execx.Result{Stdout: []byte(codexHelp173 + "\n")}},
+		{Prefix: []string{"codex", "resume", "--help"}, Result: execx.Result{Stdout: []byte(codexResumeHelp173)}},
+	}}
+	anotherCodex, _ := manager(other)
+	alone := d
+	alone.NoDaemonDeaths = nil
+	anotherDaemon, _ := manager(alone)
+	for _, m := range []*Manager{learn, anotherCodex, anotherDaemon} {
+		if ok, why := m.NoDaemon(e.ctx, KindCodex); !ok {
+			t.Fatalf("NoDaemon = false (%s) before any death", why)
+		}
+	}
+
+	ws := e.workspace()
+	e.h.reads[ws.Panes[RoleJudge]] = doubledFlag
+	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), ws.Panes[RoleJudge], ""); err != nil {
+		t.Fatal(err)
+	}
+	e.h.errs["AgentPrompt"] = &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentNotFound, Message: "gone"}
+	if _, err := e.m.Prompt(e.ctx, e.pr, RoleJudge, store.RunInitial, "go"); err == nil {
+		t.Fatal("Prompt: want agent_not_found")
+	}
+	reads := helpReads(e)
+	if ok, why := learn.NoDaemon(e.ctx, KindCodex); ok || !strings.Contains(why, "died on it") {
+		t.Fatalf("the learn Manager's NoDaemon = %v (%s), want off by the review Manager's death", ok, why)
+	}
+	if helpReads(e) != reads || len(learnLogs.records("no_daemon = []")) != 0 {
+		t.Fatalf("the learn Manager read the help again (%d reads, %d before) or warned: %q", helpReads(e), reads, learnLogs.all())
+	}
+	if ok, _ := anotherCodex.NoDaemon(e.ctx, KindCodex); !ok {
+		t.Fatal("NoDaemon = false where the help differs, want true")
+	}
+	if ok, _ := anotherDaemon.NoDaemon(e.ctx, KindCodex); !ok {
+		t.Fatal("NoDaemon = false in a Manager that shares no deaths, want true")
+	}
+}
+
+// A death line counts only where the help lists the flag: where it does
+// not, magnum passes no flag to turn off, and the answer stays what the
+// help says, with no warning.
+func TestADeathLineCountsOnlyWhereTheHelpListsTheFlag(t *testing.T) {
+	e := newEnv(t)
+	scriptCodexHelp(e, codexHelpOlder, codexResumeHelpOlder)
+	ws := e.workspace()
+	pane := ws.Panes[RoleJudge]
+	e.h.reads[pane] = doubledFlag
+	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.h.errs["AgentPrompt"] = &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentNotFound, Message: "gone"}
+	if _, err := e.m.Prompt(e.ctx, e.pr, RoleJudge, store.RunInitial, "go"); err == nil {
+		t.Fatal("Prompt: want agent_not_found")
+	}
+	if ok, why := e.m.NoDaemon(e.ctx, KindCodex); ok || why != "`codex --help` does not list --no-daemon" {
+		t.Fatalf("NoDaemon = %v, %q; want the help's answer kept", ok, why)
+	}
+	if recs := e.logs.records("no_daemon = []"); len(recs) != 0 {
+		t.Fatalf("warnings %q, want none", e.logs.all())
 	}
 }
 

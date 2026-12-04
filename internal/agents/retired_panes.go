@@ -138,6 +138,9 @@ func (m *Manager) CloseRetiredPanesIn(ctx context.Context, pr store.PR, snap her
 		var line string
 		if lostPane[p] {
 			line = m.paneError(ctx, p) // before the close: why the agent went away, if the CLI said
+			if spec, ok := m.roleSpec(Role(roleOf[p])); ok {
+				m.noDaemonDied(ctx, spec.Kind, line) // a launch lost before its first prompt, dead on --no-daemon
+			}
 		}
 		if err := m.d.Herdr.PaneClose(ctx, p); err != nil && !isGone(err) {
 			m.logErr(ctx, err, "agents: close pane %s of a retired %s session: %v", p, roleOf[p], err)

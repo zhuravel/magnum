@@ -228,7 +228,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	if err := m.bypassWrapper(ctx, kindName, paneID); err != nil {
 		return fmt.Errorf("agents: start %s: %w", name, err)
 	}
-	noDaemon, _ := m.NoDaemon(ctx, kindName)
+	noDaemon := m.noDaemonFor(ctx, pr, r, kindName, sess, snap)
 	dir := store.Deref(sess.Cwd)
 	if dir == "" {
 		dir = paneIndex(snap)[paneID].Cwd
@@ -282,7 +282,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	}
 	if err != nil {
 		if noDaemon { // the CLI's own error line, never herdr's message, which may echo the launch line
-			m.noDaemonDied(kindName, m.paneError(ctx, paneID))
+			m.noDaemonDied(ctx, kindName, m.paneError(ctx, paneID))
 		}
 		// agent_not_ready: blocked during startup, e.g. at a trust dialog.
 		if ctx.Err() == nil && (herdr.IsCode(err, codeAgentNotReady) || herdr.IsCode(err, herdr.CodeAgentBlocked) || herdr.IsTimeout(err)) {

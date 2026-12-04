@@ -537,6 +537,21 @@ func (l *recordLog) since(n int) []slog.Record {
 	return slices.Clone(l.recs[min(n, len(l.recs)):])
 }
 
+// The pane agents' managers share the App's manager's deaths on a
+// no_daemon flag: a Codex launch that died on --no-daemon in a review pane
+// turns the flag off for the retro's, a curation's, ... launches too.
+func TestThePaneAgentsShareTheAppsDeathsOnTheNoDaemonFlag(t *testing.T) {
+	storetest.Parallel(t)
+	a := &app.App{Runner: &execx.Fake{}, Agents: agents.New(agents.Deps{})}
+	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}); d.NoDaemonDeaths == nil || d.NoDaemonDeaths != a.Agents.NoDaemonDeaths() {
+		t.Fatalf("learn deps' NoDaemonDeaths = %p, want the App's manager's %p", d.NoDaemonDeaths, a.Agents.NoDaemonDeaths())
+	}
+	a.Agents = nil // a CLI process: no review manager to share with
+	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}); d.NoDaemonDeaths != nil {
+		t.Fatalf("learn deps' NoDaemonDeaths = %p without an App manager, want nil", d.NoDaemonDeaths)
+	}
+}
+
 // The pane agents' managers (the retro's, a curation's, ...) give their
 // panes the hook env exactly while the daemon listens: the retro's
 // EnsureWorkspace passes no env of its own, and its session's pane gets the

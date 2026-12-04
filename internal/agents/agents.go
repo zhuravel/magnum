@@ -283,6 +283,12 @@ type Deps struct {
 	// magnum (ownShell, captureJob). nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
+	// NoDaemonDeaths are the launches that died on a kind's no_daemon flag,
+	// shared by the Managers of one daemon (the review daemon's and its learn
+	// agents': Manager.NoDaemonDeaths), so a death one of them reads turns
+	// the flag off for the others that read the same help. nil = the
+	// Manager's own.
+	NoDaemonDeaths *NoDaemonDeaths
 }
 
 // Manager drives agent sessions. Safe for concurrent use: the daemon tick
@@ -294,8 +300,11 @@ type Manager struct {
 	mu      sync.Mutex
 	wrapper map[string]bool // kind -> wrapper function detected (auto mode cache)
 	// noDaemon is each kind's answer to whether its CLI takes its
-	// no_daemon args (NoDaemon).
-	noDaemon map[string]noDaemonAnswer
+	// no_daemon args (NoDaemon), and noDaemonSaid the last one logged;
+	// deaths are the launches that died on the flag (Deps.NoDaemonDeaths).
+	noDaemon     map[string]noDaemonAnswer
+	noDaemonSaid map[string]string
+	deaths       *NoDaemonDeaths
 	// health holds each kind's compiled classifier rules ("" = the defaults).
 	health map[string][]healthRule
 	// tick counts ObserveSnapshot calls; titles is the namer's state per
@@ -398,7 +407,12 @@ func New(d Deps) *Manager {
 	if d.Sleep != nil {
 		sleep = d.Sleep
 	}
-	return &Manager{d: d, sleep: sleep, wrapper: map[string]bool{}, noDaemon: map[string]noDaemonAnswer{}, health: map[string][]healthRule{},
+	deaths := d.NoDaemonDeaths
+	if deaths == nil {
+		deaths = &NoDaemonDeaths{}
+	}
+	return &Manager{d: d, sleep: sleep, wrapper: map[string]bool{}, noDaemon: map[string]noDaemonAnswer{}, noDaemonSaid: map[string]string{},
+		deaths: deaths, health: map[string][]healthRule{},
 		titles: map[int64]*titleState{}, denies: map[int64]*denyState{}, liveAt: map[int64]time.Time{}, idleFrom: map[int64]time.Time{},
 		switching: map[int64]bool{}, compacting: map[int64]bool{}, sidMissing: map[string]bool{}, rolloutWarned: map[int64]bool{},
 		recovered: map[int64]string{}, recoverLogged: map[int64]bool{}, rolloutHeld: map[string]bool{},

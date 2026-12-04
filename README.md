@@ -3147,8 +3147,12 @@ came with openai/codex#46088, merged 2026-09-17), so the daemons pass it only wh
 --help` list it. They read both before Codex's first launch and keep the answer. A read that failed is read
 again after 10 minutes. When a launch dies on the flag (the pane's error line names `--no-daemon`), the
 daemon logs one warning and launches Codex without the flag until `codex --help` reads differently or the
-daemon restarts, so at most one launch is lost. `magnum doctor`'s `codex daemon` line says what this
-machine's help lists. Without the flag the lines are as before it, and the default config's `-c`
+daemon restarts. The daemon reads such a line when a prompt finds the agent gone, when herdr refuses a
+start, before it starts a role again after a lost session, and when it closes a lost session's pane. The
+Codex launches it made before it read the first death carried the flag and can die the same way: often
+one round's, and again after each restart. The review daemon and its learn agents share what they read.
+The factory daemon learns on its own. `magnum doctor`'s `codex daemon` line says what this machine's help
+lists. Without the flag the lines are as before it, and the default config's `-c`
 overrides still keep them off the server. `codex review` (the shell role) runs in its own process and
 takes no such flag. A zsh `codex` function that passes `--no-daemon` itself needs `no_daemon = []` or
 `wrapper = "bypass"`, because a flag given twice stops Codex. Doctor warns when it finds such a function.

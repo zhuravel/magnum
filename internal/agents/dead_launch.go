@@ -106,7 +106,7 @@ func (m *Manager) clearDeadLaunch(ctx context.Context, pr store.PR, role Role, s
 	}
 	line := m.paneError(ctx, pane) // before the close: the CLI's own error line
 	if spec, ok := m.roleSpec(role); ok {
-		m.noDaemonDied(spec.Kind, line) // a launch that died on --no-daemon: the next one goes without it
+		m.noDaemonDied(ctx, spec.Kind, line) // a launch that died on --no-daemon: the next one goes without it
 	}
 	if pane == keep {
 		if repl, err = m.splitReplacement(ctx, snap, sessions, role, pane); err != nil {

@@ -415,12 +415,18 @@ func learnAgents(h agents.Herdr, a *app.App) func(st *store.Store, cfg *config.C
 
 // learnAgentDeps are a pane agent's manager's deps (learnAgents): over its
 // scratch registry st, tagged LearnAgentTag, its agents named in their
-// titles and pane labels by the scratch row's title (scratchOwner).
+// titles and pane labels by the scratch row's title (scratchOwner). They
+// share the App's manager's deaths on a no_daemon flag
+// (agents.Deps.NoDaemonDeaths), so a Codex launch that died on
+// --no-daemon in a review pane turns it off for the learn agents too.
 func learnAgentDeps(h agents.Herdr, a *app.App, st *store.Store, cfg *config.Config, layout paths.Layout) agents.Deps {
 	d := agents.Deps{Herdr: h, Store: st, Runner: a.Runner, Config: cfg, Layout: layout, Tag: LearnAgentTag, OwnerName: scratchOwner,
 		Log: app.Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "learn"}, HookSocket: a.HookSocket}
 	if a.HookFailures != nil {
 		d.HookFailure = a.SendHookFailure
+	}
+	if a.Agents != nil {
+		d.NoDaemonDeaths = a.Agents.NoDaemonDeaths()
 	}
 	return d
 }
