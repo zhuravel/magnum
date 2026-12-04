@@ -75,19 +75,26 @@ type fakeAnswer struct {
 	hang, drop, stopAfter bool
 }
 
-// newFakeCore is a running fake core with no terminal.
-func newFakeCore(t *testing.T) *fakeCore {
+// shortTempDir is a folder for a socket, removed when the test ends.
+func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "hc") // a short path: a socket's may hold 104 bytes on macOS
+	dir, err := os.MkdirTemp("", "hc") //nolint:usetesting // t.TempDir's path is too long for a Unix socket's (104 bytes on macOS)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// newFakeCore is a running fake core with no terminal.
+func newFakeCore(t *testing.T) *fakeCore {
+	t.Helper()
+	dir := shortTempDir(t)
 	f := &fakeCore{t: t, path: filepath.Join(dir, "reviews.sock"), pid: 4100, fails: map[string]fakeAnswer{}}
-	t.Cleanup(func() {
+	t.Cleanup(func() { // before the folder's removal: cleanups run last first
 		f.mu.Lock()
 		f.stopLocked()
 		f.mu.Unlock()
-		os.RemoveAll(dir)
 	})
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -518,17 +525,11 @@ func (f *fakeCore) restart() {
 	f.listenLocked()
 }
 
-// fail makes every request of method answer as a says, until clearFail.
+// fail makes every later request of method answer as a says.
 func (f *fakeCore) fail(method string, a fakeAnswer) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fails[method] = a
-}
-
-func (f *fakeCore) clearFail(method string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.fails, method)
 }
 
 // requests are the requests sent since the last clearRequests.

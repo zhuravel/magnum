@@ -20,7 +20,10 @@ import (
 // herdr-core through the adapter keeps the terminal contract, its core's
 // restart keeping the programs.
 func TestHerdrCoreKeepsTheTerminalContract(t *testing.T) {
-	terminaltest.Conformance(t, func(t *testing.T) terminaltest.Harness { return newFakeCore(t).harness() })
+	terminaltest.Conformance(t, func(t *testing.T) terminaltest.Harness {
+		t.Helper()
+		return newFakeCore(t).harness()
+	})
 }
 
 // The backend names its space, its core's socket and herdr-core, and
@@ -62,6 +65,7 @@ type want struct {
 // for the Herdr app, a close kills and then removes.
 func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 	env := map[string]string{"MAGNUM_AGENT": "mg-talkable-5-judge"}
+	dir := t.TempDir()
 	get := want{"terminal.get", map[string]any{"terminal": "t1"}}
 	labels := map[string]any{"herdr.space": "reviews", "herdr.tab": "<group>", "herdr.seen": "0", "magnum.group": "talkable-5"}
 	for _, row := range []struct {
@@ -73,13 +77,13 @@ func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 			[]want{{"terminal.list", map[string]any{"labels": map[string]any{"herdr.space": "reviews"}}}}},
 		{"Get", func(ctx context.Context, b *hcterm.Backend, g string) error { _, err := b.Get(ctx, "t1"); return err }, []want{get}},
 		{"Open", func(ctx context.Context, b *hcterm.Backend, g string) error {
-			_, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir(), Env: env, Focus: true})
+			_, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: dir, Env: env, Focus: true})
 			return err
-		}, []want{{"terminal.run", map[string]any{"cwd": os.TempDir(), "env": map[string]any{"MAGNUM_AGENT": "mg-talkable-5-judge"}, "labels": labels}}}},
+		}, []want{{"terminal.run", map[string]any{"cwd": dir, "env": map[string]any{"MAGNUM_AGENT": "mg-talkable-5-judge"}, "labels": labels}}}},
 		{"Split below", func(ctx context.Context, b *hcterm.Backend, g string) error {
-			_, err := b.Split(ctx, "t1", terminal.PaneSpec{Place: terminal.Below, Cwd: os.TempDir(), Env: env})
+			_, err := b.Split(ctx, "t1", terminal.PaneSpec{Place: terminal.Below, Cwd: dir, Env: env})
 			return err
-		}, []want{get, {"terminal.run", map[string]any{"cwd": os.TempDir(), "env": map[string]any{"MAGNUM_AGENT": "mg-talkable-5-judge"}, "labels": labels}}}},
+		}, []want{get, {"terminal.run", map[string]any{"cwd": dir, "env": map[string]any{"MAGNUM_AGENT": "mg-talkable-5-judge"}, "labels": labels}}}},
 		{"Split right, no cwd or env", func(ctx context.Context, b *hcterm.Backend, g string) error {
 			_, err := b.Split(ctx, "t1", terminal.PaneSpec{Place: terminal.Right})
 			return err
@@ -119,7 +123,7 @@ func TestEachMethodIsTheCoreCallsItNeeds(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			f := newFakeCore(t)
 			b := f.backend("reviews")
-			g, root, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
+			g, root, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
 			if err != nil || root.ID != "t1" {
 				t.Fatalf("Open = %+v, %v", root, err)
 			}
@@ -203,7 +207,7 @@ func TestARefusalBeforeTheCallMakesNoCoreCall(t *testing.T) {
 func TestEveryKeyMagnumSendsTodayIsOneTheCorePresses(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
-	_, root, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
+	_, root, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,8 +242,8 @@ func classesOf(err error) []string {
 func every(ctx context.Context, b *hcterm.Backend, g string) map[string]error {
 	_, errList := b.List(ctx)
 	_, errGet := b.Get(ctx, "t1")
-	_, _, errOpen := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
-	_, errSplit := b.Split(ctx, "t1", terminal.PaneSpec{Cwd: os.TempDir()})
+	_, _, errOpen := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: "/tmp/example"})
+	_, errSplit := b.Split(ctx, "t1", terminal.PaneSpec{Cwd: "/tmp/example"})
 	_, errRead := b.Read(ctx, "t1", terminal.ReadSpec{})
 	_, errProcess := b.Process(ctx, "t1")
 	return map[string]error{"List": errList, "Get": errGet, "Open": errOpen, "Split": errSplit, "Read": errRead, "Process": errProcess,
@@ -331,7 +335,7 @@ func TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeCore(t)
 			b := f.backend("reviews")
-			if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: os.TempDir()}); err != nil {
+			if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 				t.Fatal(err)
 			}
 			f.fail("terminal.send", fakeAnswer{line: c.line})
@@ -362,12 +366,7 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 		}
 	})
 	t.Run("a stale socket", func(t *testing.T) {
-		dir, err := os.MkdirTemp("", "hc")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.RemoveAll(dir) })
-		path := filepath.Join(dir, "reviews.sock")
+		path := filepath.Join(shortTempDir(t), "reviews.sock")
 		ln, err := listenUnix(path)
 		if err != nil {
 			t.Fatal(err)
@@ -388,12 +387,7 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 		// A core that runs but no longer accepts (a stalled accept loop, a
 		// stopped process) refuses a dial once its queue is full, as a stale
 		// socket does (macOS answers ECONNREFUSED); its terminals live on.
-		dir, err := os.MkdirTemp("", "hc")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.RemoveAll(dir) })
-		path := filepath.Join(dir, "reviews.sock")
+		path := filepath.Join(shortTempDir(t), "reviews.sock")
 		ln, err := listenUnix(path)
 		if err != nil {
 			t.Fatal(err)
@@ -445,7 +439,7 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeCore(t)
 			b := f.backend("reviews")
-			if _, _, err := b.Open(ctx, terminal.GroupSpec{Cwd: os.TempDir()}); err != nil {
+			if _, _, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 				t.Fatal(err)
 			}
 			for _, m := range []string{"terminal.read", "terminal.send", "terminal.keys"} {
@@ -477,7 +471,7 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 	t.Run("the core stops between the terminal's read and the send", func(t *testing.T) {
 		f := newFakeCore(t)
 		b := f.backend("reviews")
-		if _, _, err := b.Open(ctx, terminal.GroupSpec{Cwd: os.TempDir()}); err != nil {
+		if _, _, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 			t.Fatal(err)
 		}
 		f.fail("terminal.get", fakeAnswer{stopAfter: true})
@@ -496,11 +490,11 @@ func TestAnEndpointIsItsSpaceAlone(t *testing.T) {
 	f := newFakeCore(t)
 	reviews, factory := f.backend("reviews"), f.backend("factory")
 	ctx := t.Context()
-	g, r, err := reviews.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
+	g, r, err := reviews.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fg, fr, err := factory.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
+	fg, fr, err := factory.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,11 +579,11 @@ func TestAFinishedTerminalIsGone(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
 	ctx := t.Context()
-	g, root, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
+	g, root, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	g2, other, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-6", Cwd: os.TempDir()})
+	g2, other, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-6", Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +592,7 @@ func TestAFinishedTerminalIsGone(t *testing.T) {
 	_, errGet := b.Get(ctx, id)
 	_, errRead := b.Read(ctx, id, terminal.ReadSpec{})
 	_, errProcess := b.Process(ctx, id)
-	_, errSplit := b.Split(ctx, id, terminal.PaneSpec{Cwd: os.TempDir()})
+	_, errSplit := b.Split(ctx, id, terminal.PaneSpec{Cwd: t.TempDir()})
 	errs := map[string]error{"Get": errGet, "Read": errRead, "Process": errProcess, "Split": errSplit,
 		"Label": b.Label(ctx, id, "judge"), "Run": b.Run(ctx, id, "echo hello"), "Keys": b.Keys(ctx, id, terminal.KeyEnter)}
 	for m, err := range errs {
@@ -657,7 +651,7 @@ func TestStatusIsTheProgramsOwnReport(t *testing.T) {
 		t.Run(c.description, func(t *testing.T) {
 			f := newFakeCore(t)
 			b := f.backend("reviews")
-			_, root, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: os.TempDir()})
+			_, root, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -688,7 +682,7 @@ func TestAReadIsTheScreenOrTheLastLinesAskedFor(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
 	ctx := t.Context()
-	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: os.TempDir()})
+	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -745,7 +739,7 @@ func TestAProcessIsTheShellAndItsForegroundLeader(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
 	ctx := t.Context()
-	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: os.TempDir()})
+	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -777,11 +771,11 @@ func TestTheTerminalsCarryTheirSpaceTabAndLabels(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
 	ctx := t.Context()
-	g, root, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
+	g, root, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := b.Split(ctx, root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: os.TempDir()})
+	p, err := b.Split(ctx, root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -805,7 +799,7 @@ func TestTheTerminalsCarryTheirSpaceTabAndLabels(t *testing.T) {
 	if got, err := b.Get(ctx, p.ID); err != nil || got.Label != "" {
 		t.Fatalf("the label after Label(\"\") = %q, %v", got.Label, err)
 	}
-	g2, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: os.TempDir()})
+	g2, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
 	if err != nil || g2.ID == g.ID {
 		t.Fatalf("a second Open of talkable-5 = %+v, %v; want a tab of its own", g2, err)
 	}
@@ -817,7 +811,7 @@ func TestTheEndpointsSocketAloneReachesTheCore(t *testing.T) {
 	ours, theirs := newFakeCore(t), newFakeCore(t)
 	t.Setenv("HC_SOCKET", theirs.path)
 	t.Setenv("HC_SESSION", "default")
-	if _, _, err := ours.backend("reviews").Open(t.Context(), terminal.GroupSpec{Cwd: os.TempDir()}); err != nil {
+	if _, _, err := ours.backend("reviews").Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	if len(ours.requests()) != 1 || len(theirs.requests()) > 0 {

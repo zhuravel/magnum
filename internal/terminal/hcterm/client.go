@@ -49,7 +49,8 @@ var reqSeq atomic.Uint64
 // own, and decodes the answer's result into out. A call that is not input
 // gets callTimeout on top of ctx; input (terminal.send, terminal.keys) has
 // ctx alone, and its failures after the dial are also ErrUncertain: the core
-// may have typed it. The error is in the contract's classes (classify).
+// may have typed it. The error is in the contract's classes (dial, sent,
+// decode).
 func (b *Backend) call(ctx context.Context, method string, params, out any) error {
 	input := method == "terminal.send" || method == "terminal.keys"
 	if !input {
@@ -63,10 +64,12 @@ func (b *Backend) call(ctx context.Context, method string, params, out any) erro
 	}
 	defer conn.Close()
 	dl, _ := ctx.Deadline()
-	if err := conn.SetDeadline(dl); err != nil {
-		return sent(ctx, method, input, err)
+	if err := conn.SetDeadline(dl); err != nil { // before the request: nothing was sent
+		return classed(fmt.Errorf("hc %s: %w", method, err), []error{terminal.ErrUnavailable})
 	}
-	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Unix(1, 0)) // unblocks the read; a closed connection's error is no news
+	})
 	defer stop()
 
 	id := reqSeq.Add(1)

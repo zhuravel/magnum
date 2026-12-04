@@ -263,7 +263,8 @@ func startLiveCore(t *testing.T) *liveCore {
 	// socket's path (work/s/herdr-core/<session>/<session>.sock, with /tmp
 	// read as /private/tmp) must stay under 104 bytes, and hc refuses a
 	// longer one (kind usage); macOS's t.TempDir() alone is longer.
-	if c.work, err = os.MkdirTemp("/tmp", "hc-"+strings.TrimPrefix(session, "magnum-live-")+"-"); err != nil {
+	if c.work, err = os.MkdirTemp("/tmp", "hc-"+strings.TrimPrefix(session, "magnum-live-")+"-"); err != nil { //nolint:usetesting // see above: the socket's path
+
 		t.Fatal(err)
 	}
 	c.xdg = filepath.Join(c.work, "s")
@@ -341,7 +342,7 @@ func (c *liveCore) remove() {
 	}
 	time.Sleep(500 * time.Millisecond)
 	if out, err := exec.Command("ps", "-axo", "pid=,args=").Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
+		for line := range strings.SplitSeq(string(out), "\n") {
 			if strings.Contains(line, c.session) {
 				t.Errorf("a process of %s is left: %s", c.session, line)
 			}
