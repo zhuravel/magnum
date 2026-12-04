@@ -12,21 +12,23 @@ import (
 
 // processWorkers bounds the Process calls a Snapshot has in flight at once:
 // a pane's agent needs its foreground, and a backend that answers each call
-// on its own (Rex) would otherwise take one round trip per pane in turn.
+// on its own would otherwise take one round trip per pane in turn.
 const processWorkers = 8
 
-// Snapshot is the backend's List, each pane's Process and the agents they
-// run: every group a workspace of one tab (its own id), every pane in its
-// group's tab, and an agent wherever one runs (agentIn). A pane closed
-// between the List and its Process is left out. Any other failure fails the
-// whole snapshot, the Names source's too: a snapshot without an agent that
-// runs would read as that agent lost.
+// Snapshot is the backend's List and the agents its panes run: every group
+// a workspace of one tab (its own id), every pane in its group's tab, and an
+// agent wherever one runs (agentIn). A pane's foreground is the List's where
+// the backend reads it there (Rex, herdr-core: terminal.Foreground.Known),
+// else its Process (herdr), so a List that shows every foreground is the
+// one backend call. A pane closed between the List and its Process is left
+// out. Any other failure fails the whole snapshot, the Names source's too: a
+// snapshot without an agent that runs would read as that agent lost.
 func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 	v, err := s.b.List(ctx)
 	if err != nil {
 		return herdr.Snapshot{}, herdrError(onPane(mSnapshot), err)
 	}
-	procs, err := s.processes(ctx, v.Panes)
+	procs, err := s.foregrounds(ctx, v.Panes)
 	if err != nil {
 		return herdr.Snapshot{}, err
 	}
@@ -60,23 +62,75 @@ func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 	return snap, nil
 }
 
-// PaneGet is the pane (Get) and the agent it runs, from its Process: an
-// agent's kind and status, or none.
+// PaneGet is the pane (Get) and the agent it runs, from its foreground (the
+// Get's where the backend reads it there, else its Process): an agent's kind
+// and status, or none.
 func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error) {
 	p, err := s.b.Get(ctx, paneID)
 	if err != nil {
 		return herdr.Pane{}, herdrError(onPane(mGet), err)
 	}
-	pi, err := s.b.Process(ctx, paneID)
-	if err != nil {
-		return herdr.Pane{}, herdrError(onPane(mGet), err)
+	fg := listed(p.Foreground)
+	if !p.Foreground.Known {
+		pi, err := s.b.Process(ctx, paneID)
+		if err != nil {
+			return herdr.Pane{}, herdrError(onPane(mGet), err)
+		}
+		fg = processed(pi)
 	}
 	names, err := s.named(ctx)
 	if err != nil {
 		return herdr.Pane{}, err
 	}
-	a, runs := s.agentIn(p, pi, names)
+	a, runs := s.agentIn(p, fg, names)
 	return herdrPane(p, a, runs), nil
+}
+
+// foreground is what the shim knows of a pane's foreground: whether its
+// shell alone runs there (terminal.IdleShell), and the names of what runs.
+type foreground struct {
+	shell bool
+	names []string
+}
+
+// listed is the foreground a List or a Get shows: its leader's name alone.
+func listed(f terminal.Foreground) foreground {
+	return foreground{shell: f.Shell, names: []string{f.Name}}
+}
+
+// processed is the foreground a Process shows: every process's name.
+func processed(pi terminal.Process) foreground {
+	f := foreground{shell: terminal.IdleShell(pi)}
+	for _, q := range pi.Foreground {
+		f.names = append(f.names, q.Name)
+	}
+	return f
+}
+
+// foregrounds is each pane's foreground by pane id: the List's where it
+// shows it, else the pane's Process (processes), asked of those panes
+// alone; a pane gone by its Process is left out.
+func (s *Shim) foregrounds(ctx context.Context, panes []terminal.Pane) (map[string]foreground, error) {
+	out := make(map[string]foreground, len(panes))
+	var ask []terminal.Pane
+	for _, p := range panes {
+		if p.Foreground.Known {
+			out[p.ID] = listed(p.Foreground)
+		} else {
+			ask = append(ask, p)
+		}
+	}
+	if len(ask) == 0 {
+		return out, nil
+	}
+	procs, err := s.processes(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	for id, pi := range procs {
+		out[id] = processed(pi)
+	}
+	return out, nil
 }
 
 // processes is the Process of each pane, at most processWorkers calls at
@@ -139,12 +193,12 @@ func (s *Shim) named(ctx context.Context) (map[string]Named, error) {
 }
 
 // agentIn is the agent pane p runs, false for none: none while its shell is
-// in its foreground (pi, terminal.IdleShell), whatever its program last
-// reported; else the agent names gives it, under that name and kind; else
-// one nobody named, of the kind of p's program or of a process in its
-// foreground (Options.Programs).
-func (s *Shim) agentIn(p terminal.Pane, pi terminal.Process, names map[string]Named) (herdr.AgentInfo, bool) {
-	if terminal.IdleShell(pi) {
+// in its foreground (fg), whatever its program last reported; else the
+// agent names gives it, under that name and kind; else one nobody named, of
+// the kind of p's program or of a process in its foreground
+// (Options.Programs).
+func (s *Shim) agentIn(p terminal.Pane, fg foreground, names map[string]Named) (herdr.AgentInfo, bool) {
+	if fg.shell {
 		return herdr.AgentInfo{}, false
 	}
 	a := herdr.AgentInfo{PaneID: p.ID, WorkspaceID: p.Group, TabID: p.Group, AgentStatus: agentStatus(p.Status),
@@ -157,8 +211,8 @@ func (s *Shim) agentIn(p terminal.Pane, pi terminal.Process, names map[string]Na
 		a.Agent = k
 		return a, true
 	}
-	for _, f := range pi.Foreground {
-		if k, ok := s.o.Programs[f.Name]; ok && f.Name != "" {
+	for _, name := range fg.names {
+		if k, ok := s.o.Programs[name]; ok && name != "" {
 			a.Agent = k
 			return a, true
 		}
