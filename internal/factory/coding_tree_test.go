@@ -345,6 +345,7 @@ func TestTheCodingStagesSwitchOverAnIgnoredFileWaitsOnYou(t *testing.T) {
 			if s := r.read("tmp/seed.txt"); s != "your notes\n" {
 				t.Fatalf("tmp/seed.txt = %q, want your ignored file kept", s)
 			}
+			r.movedBy(task.ID, becauseFileInWay)
 			if err := os.Remove(filepath.Join(r.copyDir, "tmp", "seed.txt")); err != nil {
 				t.Fatal(err)
 			}

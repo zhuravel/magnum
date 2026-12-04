@@ -464,7 +464,7 @@ func (e *Engine) passCleanMerge(ctx context.Context, t registry.Task, c Copy, re
 	if p, pending, err := e.keptFirst(ctx, &t); err != nil || pending {
 		return true, false, err
 	} else if p != nil {
-		return true, false, e.stageFailed(ctx, t, needsYou{p.why})
+		return true, false, e.stageFailed(ctx, t, needsYou{p.why, problemBecause(p)})
 	}
 	repo, err := e.factoryRepo(t)
 	if err != nil {
@@ -475,7 +475,7 @@ func (e *Engine) passCleanMerge(ctx context.Context, t registry.Task, c Copy, re
 	case err != nil:
 		return true, false, err
 	case bh.Problem != "":
-		return true, false, e.stageFailed(ctx, t, needsYou{"the local review cannot pass the merge of the base: " + bh.Problem})
+		return true, false, e.stageFailed(ctx, t, needsYou{"the local review cannot pass the merge of the base: " + bh.Problem, becauseCopyState})
 	case bh.Head != t.HeadSHA:
 		return true, false, e.headMoved(ctx, t, bh.Head)
 	}

@@ -185,11 +185,8 @@ func (e *Engine) endAtRound(ctx context.Context, t registry.Task, st config.Fact
 		head := func() string {
 			return endStopHead(dir, loop, res, rr, end, cmp.Or(why, "decided so before a restart"))
 		}
-		because := "the local review's round limit"
-		if end.By == endByYou {
-			because = "you ended the local review"
-		}
-		if err := e.stopOnFindings(ctx, t, st, cy, len(loop), rr.live, rr.questions, head, end.exit(), because, unsafe == ""); err != nil {
+		if err := e.stopOnFindings(ctx, t, st, cy, len(loop), rr.live, rr.questions, head, end.exit(), unsafe == "",
+			endBecause(end.By == endByYou)); err != nil {
 			return false, err
 		}
 		return false, dropFinish(dir, end)
@@ -335,7 +332,7 @@ func (e *Engine) toldOfEnd(ctx context.Context, t registry.Task, end loopEnd) (b
 	if slices.ContainsFunc(evs, func(ev registry.Event) bool { return ev.Kind == "alert" && !ev.At.Before(end.At) }) {
 		return true, nil
 	}
-	e.toOperator(ctx, t, cmp.Or(end.Why, "you ended the local review, and its stop is not safe"), "you ended the local review")
+	e.toOperator(ctx, t, cmp.Or(end.Why, "you ended the local review, and its stop is not safe"), becauseYouEnded)
 	return false, nil
 }
 

@@ -154,20 +154,21 @@ func (e *Engine) queueParentMerge(ctx context.Context, a registry.Task) (string,
 }
 
 // stackGapRefusal is why stacked task t's push (or publish) waits on its
-// base check ("" for none): the check of its head, made or read
-// (baseGap, on the main clone's objects), and, when the task below lacks
-// the commit, what it does about it (gapNudge). A check that cannot be made
-// refuses too, with why: the push waits for a check that can.
-func (e *Engine) stackGapRefusal(ctx context.Context, t, a registry.Task, rec *stackRecord) string {
+// base check (needsYou{} for none), with its because: the check of its
+// head, made or read (baseGap, on the main clone's objects), and, when the
+// task below lacks the commit, what it does about it (gapNudge). A check
+// that cannot be made refuses too, with why: the push waits for a check
+// that can, a stop the factory knows no safe next step for.
+func (e *Engine) stackGapRefusal(ctx context.Context, t, a registry.Task, rec *stackRecord) needsYou {
 	repo := e.cfgRepo(t)
 	g, err := e.baseGap(ctx, t, rec, repo.MainClone)
 	switch {
 	case err != nil:
-		return textx.Clip(textx.FirstLine(err.Error()), 300) + "; push again once it can"
+		return needsYou{textx.Clip(textx.FirstLine(err.Error()), 300) + "; push again once it can", becauseStackUnchecked}
 	case g.Lacks == "":
-		return ""
+		return needsYou{}
 	}
-	return gapWait(t, a, repo, g.Lacks, e.gapNudge(ctx, t, a, rec, g.Lacks))
+	return needsYou{gapWait(t, a, repo, g.Lacks, e.gapNudge(ctx, t, a, rec, g.Lacks)), becauseStackOrder}
 }
 
 // stackCheckAtCard is task t's base check at the ready card its stage's

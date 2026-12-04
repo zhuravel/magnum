@@ -148,7 +148,7 @@ func (r *alertRig) restart() {
 func (r *alertRig) needsYou(key, what string) registry.Task {
 	r.t.Helper()
 	t := r.task(key, registry.TaskActive, "investigate")
-	r.e.toOperator(r.ctx, t, what, "a test")
+	r.e.toOperator(r.ctx, t, what, becauseStageStopped)
 	t = r.reload(t.ID)
 	if t.State != registry.TaskNeedsYou {
 		r.t.Fatalf("%s is %s, want needs_you", key, t.State)
@@ -212,7 +212,7 @@ func TestAnAlertBecomesAToastAndASidebarToken(t *testing.T) {
 	r := newAlertRig(t)
 	task := r.task("PR-12345", registry.TaskActive, "investigate")
 	r.rt.setWorkspaces(task.ID, "w1")
-	r.e.toOperator(r.ctx, task, "3 questions before coding", "a test")
+	r.e.toOperator(r.ctx, task, "3 questions before coding", becauseStageStopped)
 	r.tick()
 	if tok, ok := r.side.token("w1"); tok != "needs you: PR-12345: 3 questions" {
 		t.Fatalf("sidebar token %q (reported %v), want it at once", tok, ok)
@@ -258,7 +258,7 @@ func TestAnAlertIsKeptScrubbedAndStandsWhileItsWaitHolds(t *testing.T) {
 	r := newAlertRig(t)
 	task := r.task("PR-12415", registry.TaskActive, "investigate")
 	r.rt.setWorkspaces(task.ID, "w1")
-	r.e.toOperator(r.ctx, task, "db1.example.com refused the copy's server (mysql -uroot -ppw-flag app)", "a test")
+	r.e.toOperator(r.ctx, task, "db1.example.com refused the copy's server (mysql -uroot -ppw-flag app)", becauseStageStopped)
 	r.tick()
 	alerts := r.texts(task.ID, "alert")
 	if len(alerts) != 1 || !strings.Contains(alerts[0], "<host> refused") || strings.Contains(alerts[0], "pw-flag") {
@@ -309,7 +309,7 @@ func TestNoToastWhileTheScreenHasFocus(t *testing.T) {
 	r.focus(true, os.Getpid())
 	task := r.task("PR-12345", registry.TaskActive, "investigate")
 	r.rt.setWorkspaces(task.ID, "w1")
-	r.e.toOperator(r.ctx, task, "3 questions before coding", "a test")
+	r.e.toOperator(r.ctx, task, "3 questions before coding", becauseStageStopped)
 	r.tick()
 	for range 4 {
 		r.after(5 * time.Minute)
@@ -443,7 +443,7 @@ func TestAHeldAlertOfATaskThatNoLongerNeedsYouNeverFires(t *testing.T) {
 	r.tick()
 	r.backToWork(answered)
 	r.backToWork(moved)
-	r.e.toOperator(r.ctx, r.reload(moved.ID), "ready to push (card 1): Credit expiry reminder email", "the ready card")
+	r.e.toOperator(r.ctx, r.reload(moved.ID), "ready to push (card 1): Credit expiry reminder email", becauseReadyCard)
 	r.tick()
 	r.focus(false, pid)
 	r.after(2 * time.Minute)
@@ -823,7 +823,7 @@ func TestTheSidebarTokenFollowsTheTasksWorkspacesAndHerdrComingBack(t *testing.T
 	r := newAlertRig(t)
 	task := r.task("PR-12345", registry.TaskActive, "investigate")
 	r.rt.setWorkspaces(task.ID, "w1")
-	r.e.toOperator(r.ctx, task, "3 questions before coding", "a test")
+	r.e.toOperator(r.ctx, task, "3 questions before coding", becauseStageStopped)
 	r.tick()
 	r.rt.setWorkspaces(task.ID, "w1", "w2")
 	r.tick()

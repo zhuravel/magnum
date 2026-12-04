@@ -529,6 +529,7 @@ func TestAStageErrorThatPersistsNeedsYou(t *testing.T) {
 		!strings.Contains(got.WaitsWhat, "HTTP 403") {
 		t.Fatalf("after %d failures the task is %s waiting %q, want you, the cause named", stageFailLimit, got.State, got.WaitsWhat)
 	}
+	h.movedBy(task.ID, becauseStageFailing)
 	if !slices.ContainsFunc(h.eventTexts(task.ID, "alert"), func(s string) bool { return strings.Contains(s, "HTTP 403") }) {
 		t.Fatalf("alerts %q, want one naming the cause", h.eventTexts(task.ID, "alert"))
 	}

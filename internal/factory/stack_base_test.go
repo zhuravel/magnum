@@ -3,6 +3,7 @@ package factory
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // masterMoves commits a change of master's own on the rig's origin (a
@@ -351,4 +353,80 @@ func TestAStackedTasksQAFixIsReviewedAloneFromTheTaskBelowsHead(t *testing.T) {
 	r.walk(task, oneSecurityPage(), cleanProbes)
 	r.run(4, func() bool { return r.reload(task.ID).Stage != "qa" })
 	r.qaFree(b.ID)
+}
+
+// The publish checks the stack's base again (stackPublish), on its retry
+// too: a gap found after your push (the task below lacks a commit of the
+// base the stacked task's branch holds) moves the task to you as the
+// stack's order, whose words name that commit, and nothing is pushed; a
+// check that cannot be made moves it as a stop the factory knows no safe
+// next step for, never as a task below that is not pushed. Here the first
+// publish waits on the gh account, and the gap or the failing check comes
+// before your retry.
+func TestAStackedTasksPublishTheBaseCheckRefusesSaysItsCause(t *testing.T) {
+	lacks := strings.Repeat("f", 40)
+	for _, tc := range []struct {
+		name string
+		gap  func(r *readyRig, rec *stackRecord, head string)
+		wait string
+		b    because
+		says string // the class's not-automatic line names the cause
+	}{
+		{"a gap", func(r *readyRig, rec *stackRecord, head string) {
+			rec.Gap = &stackGap{Head: head, Base: rec.Base, Lacks: lacks, At: r.clock.Now()}
+		}, "nothing is pushed: waits for PR-13000 to merge master's " + short(lacks) + " first", becauseStackOrder,
+			"a stacked task publishes only once the task under it is pushed and holds every commit of the base its branch holds"},
+		{"no check", func(r *readyRig, rec *stackRecord, _ string) {
+			rec.Gap = nil
+			r.cfg.Factory.Repos[0].MainClone = filepath.Join(r.t.TempDir(), "gone")
+		}, "nothing is pushed: the factory cannot tell whether PR-13000's head", becauseStackUnchecked,
+			"the factory stopped here and knows no safe next step by itself"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newStackRig(t)
+			a, b, _, _ := r.stackPair("PR-13000", "PR-13001", "app/notes.rb",
+				map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+			if q := r.stack(b, a); q.State != registry.RequestDone {
+				t.Fatalf("the stack request: %s %q", q.State, q.Result)
+			}
+			r.toStackedCard(b)
+			r.git(r.copyDir, "switch", "--quiet", a.Branch)
+			if q := r.decideOn(a.ID, r.card(a.ID), ChoicePush, "", ""); q.State != registry.RequestDone {
+				t.Fatalf("A's push: %s %q", q.State, q.Result)
+			}
+			r.published(a.ID)
+			r.git(r.copyDir, "switch", "--quiet", b.Branch)
+			r.gh.mu.Lock()
+			r.gh.active = "alice"
+			r.gh.mu.Unlock()
+			if q := r.decideOn(b.ID, r.card(b.ID), ChoicePush, "", ""); q.State != registry.RequestDone {
+				t.Fatalf("B's push: %s %q", q.State, q.Result)
+			}
+			if got := r.published(b.ID); got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "gh acts as alice") {
+				t.Fatalf("B %s waits %q, want you for the gh account", got.State, got.WaitsWhat)
+			}
+			r.gh.mu.Lock()
+			r.gh.active = ""
+			r.gh.mu.Unlock()
+			rec := r.stackOfTask(b.ID)
+			tc.gap(r, &rec, r.reload(b.ID).HeadSHA)
+			js, err := json.Marshal(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.taskFile(b.ID, stackFile, string(js))
+
+			r.retry(b.ID)
+			r.run(3, nil)
+			if got := r.reload(b.ID); got.State != registry.TaskNeedsYou || !strings.HasPrefix(got.WaitsWhat, tc.wait) ||
+				r.remoteHead(got.Branch) != "" || len(r.gh.createCalls()) != 1 {
+				t.Fatalf("B %s waits %q, remote %q, %d PRs: want %q and nothing of B's pushed", got.State, got.WaitsWhat,
+					r.remoteHead(got.Branch), len(r.gh.createCalls()), tc.wait)
+			}
+			r.movedBy(b.ID, tc.b)
+			if got := waits.Info(r.classOnYou(b.ID)).NotAuto; got != tc.says {
+				t.Errorf("not automatic: %q, want %q", got, tc.says)
+			}
+		})
+	}
 }

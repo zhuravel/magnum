@@ -383,6 +383,7 @@ func TestStartWhileJiraIsDownWaitsForJira(t *testing.T) {
 	if got.State != registry.TaskNeedsYou || got.WaitsWho != "you" || got.WaitsWhat != "Jira did not answer for 6h" {
 		t.Fatalf("after 6h the task is %s waiting %q: %q, want needs_you: you: Jira did not answer for 6h", got.State, got.WaitsWho, got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becauseTrackerSilent)
 
 	// Another task waits for Jira, which answers at its first try.
 	r.clock.Set(t0.Add(7 * time.Hour))

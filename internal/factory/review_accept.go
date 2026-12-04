@@ -624,9 +624,7 @@ func (e *Engine) restop(ctx context.Context, t registry.Task, ds declinedStop, r
 		return err
 	}
 	return e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou}, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
-		u.Set("waits_who", waitsYou)
-		u.Set("waits_what", s.Why)
-		u.Because("you accepted the writer's declines; the local review's stop is still not safe: " + why)
+		toYou(u, s.Why, becauseStopUnsafe)
 	})
 }
 

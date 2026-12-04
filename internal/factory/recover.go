@@ -424,7 +424,9 @@ func (e *Engine) unknownToYou(es []registry.LedgerEntry) []string {
 // left (you let them go, a read settled them, their proof is under way),
 // goes back to work, where its stage holds a role whose prompt is still
 // unknown and sends the others what they are due. because says what
-// changed. A task that waits on you for anything else is left alone.
+// changed, in the go-on's span; a wait on you keeps the because of an
+// unknown delivery (becauseDelivery), whatever changed. A task that waits
+// on you for anything else is left alone.
 func (e *Engine) settleUnknown(ctx context.Context, t registry.Task, because string, alert bool) error {
 	live, ours := isLive(t), t.State == registry.TaskNeedsYou && runtime.IsUnknownReason(t.WaitsWhat)
 	if !live && !ours {
@@ -437,7 +439,7 @@ func (e *Engine) settleUnknown(ctx context.Context, t registry.Task, because str
 	left := e.unknownToYou(es)
 	switch {
 	case live && len(left) > 0:
-		e.toOperator(ctx, t, runtime.UnknownReason(t.ID, left...), because)
+		e.toOperator(ctx, t, runtime.UnknownReason(t.ID, left...), becauseDelivery)
 	case live:
 	case len(left) == 0:
 		return e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou}, registry.TaskActive, func(u *registry.TaskUpdate) {
@@ -448,8 +450,7 @@ func (e *Engine) settleUnknown(ctx context.Context, t registry.Task, because str
 	case t.WaitsWhat != runtime.UnknownReason(t.ID, left...):
 		what := runtime.UnknownReason(t.ID, left...)
 		if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou}, "", func(u *registry.TaskUpdate) {
-			u.Set("waits_what", what)
-			u.Because(because)
+			toYou(u, what, becauseDelivery)
 		}); err != nil {
 			return err
 		}

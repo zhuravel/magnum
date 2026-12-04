@@ -248,6 +248,7 @@ func TestAnUnsafeFinishWaitsOnYou(t *testing.T) {
 		if !strings.Contains(got.WaitsWhat, "you ended the local review after 1 round") || !strings.Contains(got.WaitsWhat, "not a safe stop: a P0 or P1 is open") {
 			t.Errorf("the wait %q should say you ended it and why it waits", got.WaitsWhat)
 		}
+		r.movedBy(task.ID, becauseYouEnded)
 		r.letGoOn(task.ID)
 		r.toFixPrompt(task, 1)
 		r.writerFixes(task, 1, fixedCredit(1), nil)
@@ -272,6 +273,7 @@ func TestAnUnsafeFinishWaitsOnYou(t *testing.T) {
 		if !strings.Contains(got.WaitsWhat, "you ended the local review after 1 round") || !strings.Contains(got.WaitsWhat, "a P0 or P1 is open") {
 			t.Errorf("the wait %q should say you ended it and why it waits", got.WaitsWhat)
 		}
+		r.movedBy(task.ID, becauseYouEnded)
 		r.magnum.set("")
 		r.letGoOn(task.ID)
 		r.run(12, func() bool { return r.reload(task.ID).Stage != "local_review" || !isLive(r.reload(task.ID)) })

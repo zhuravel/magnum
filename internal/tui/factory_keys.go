@@ -663,7 +663,7 @@ func (m *factoryModel) stepIn(task int64) tea.Cmd {
 // home
 
 func (m *factoryModel) homeKey(k string) (tea.Cmd, bool) {
-	page := max(m.viewHeight()-factoryTop-factoryBottom-1, 1)
+	page := max(m.homeList()-1, 1)
 	switch k {
 	case "j", "down":
 		m.moveTo(m.selIdx + 1)

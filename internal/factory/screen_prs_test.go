@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // prHead is the head of the screen tests' PRs: a1b2c3d, short.
@@ -397,7 +398,7 @@ func TestAPublishedTasksRowFollowsItsPR(t *testing.T) {
 		"a draft": {func(v *PRState) {
 			v.HasOpen, v.Open = true, verdict(engine.OpenOff, "a draft")
 			v.Open.Off = engine.OpenOffDraft
-		}, nil, tui.GroupYours, tui.MarkWaits, tui.WaitsOn{Who: tui.WaitsOnYou, What: "#4540 is a draft: mark it ready", Short: "#4540 is a draft", OnYou: true}},
+		}, nil, tui.GroupYours, tui.MarkWaits, tui.WaitsOn{What: "#4540 is a draft: magnum looks at it once it is ready", Short: "#4540 is a draft"}},
 		"no watch": {func(v *PRState) { *v = PRState{DaemonUp: true} }, nil, tui.GroupNeedsYou, tui.MarkNeedsYou,
 			tui.WaitsOn{Who: tui.WaitsOnYou, What: "magnum does not watch example/talkable: merge or close #4540 yourself, then x drops the task",
 				Short: "magnum does not watch example/talkable", OnYou: true}},
@@ -745,9 +746,9 @@ func TestATasksPRAndYoursInOneOffStateShareAGroup(t *testing.T) {
 		"muted": {func(v *PRState) {
 			v.HasOpen, v.Open = true, verdict(engine.OpenOff, "muted")
 			v.Open.Off = engine.OpenOffMuted
-		}, tui.GroupYours, tui.WaitsOnYou, "#%d is muted: U unmutes it", ""},
+		}, tui.GroupYours, "", "#%d is muted", ""},
 		"a baseline without a fresh verdict": {func(v *PRState) { v.OpenWatch, v.State = false, store.PRBaseline }, tui.GroupYours,
-			tui.WaitsOnYou, "#%d is yours to follow: it was open before magnum first synced the repository", ""},
+			"", "#%d is from before magnum: it was open before magnum first synced the repository", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newScreenRig(t)
@@ -947,7 +948,7 @@ func TestATaskRowWithAPRCarriesItForTheFixKeys(t *testing.T) {
 	for key, want := range map[string]*tui.FactoryPR{
 		"PR-12340": {Ref: "example/talkable#4540", Fixing: true, Restores: true, Hold: 30 * time.Minute},
 		"PR-12341": {Ref: "example/talkable#4541", FixOff: true},
-		"PR-12342": {Ref: "example/talkable#4542", Off: "#4542 is a draft: mark it ready"},
+		"PR-12342": {Ref: "example/talkable#4542", Off: "#4542 is a draft: magnum looks at it once it is ready"},
 		"PR-12343": nil,
 		"PR-12344": nil,
 	} {
@@ -987,5 +988,31 @@ func TestAPRRowListsTheDefaultsTheFixersTook(t *testing.T) {
 	}
 	if w := rowOf(t, d, "PR-12351").WaitsOn[0]; strings.Contains(w.Long, "default taken") {
 		t.Errorf("a row with no default says %q", w.Long)
+	}
+}
+
+// Each reason a PR needs you for takes the class whose words are true of
+// it: a thread the fixer handed you is not a reply of magnum's that waits
+// for your answer, a late review is not one that never came, and the day's
+// loops used up are the same class whether findings or a CI fix were the
+// work. A reason the table does not place, and two reasons of different
+// classes, read as the generic verdict on you.
+func TestEveryNeedReasonHasItsClass(t *testing.T) {
+	for reason, want := range map[fixwork.NeedReason]waits.Class{
+		fixwork.ReasonCIMissing: waits.ClassCIMissing, fixwork.ReasonCIFix: waits.ClassCIFix, fixwork.ReasonCIYours: waits.ClassCIYours,
+		fixwork.ReasonNoReview: waits.ClassReviewOwed, fixwork.ReasonMagnumLate: waits.ClassReviewLate, fixwork.ReasonReply: waits.ClassReply,
+		fixwork.ReasonThread: waits.ClassThreads, fixwork.ReasonRemark: waits.ClassVerdictYou, fixwork.ReasonConflict: waits.ClassConflicts,
+		fixwork.ReasonFindings: waits.ClassFindings, fixwork.ReasonLoopsUsed: waits.ClassLoopsUsed,
+		fixwork.ReasonLoopsUsedCI: waits.ClassLoopsUsed, fixwork.ReasonRefused: waits.ClassVerdictYou,
+	} {
+		if got := needsClass([]fixwork.OpenNeed{{Reason: reason}, {Reason: reason}}); got != want {
+			t.Errorf("%s: class %s, want %s", reason, got, want)
+		}
+		if waits.Info(want).Actor != waits.ActorYou {
+			t.Errorf("%s: class %s does not wait on you", reason, want)
+		}
+	}
+	if got := needsClass([]fixwork.OpenNeed{{Reason: fixwork.ReasonThread}, {Reason: fixwork.ReasonConflict}}); got != waits.ClassVerdictYou {
+		t.Errorf("a thread and a conflict: class %s, want %s", got, waits.ClassVerdictYou)
 	}
 }

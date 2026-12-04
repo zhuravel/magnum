@@ -39707,6 +39707,117 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pass's context, a failure that overwrites the kept answer, the merge-past read for a colleague's PR, the
     approvals from latestReviews, and the base check of the rules.
   - No migration (kv records; the gate's opinions gain a time), no new configuration key, no new dependency.
+- **Every wait has a class, home says why under the list, and LEFT ALONE names no one** (2026-12-04, the
+  factory desk's slice 1, part C, spec 5.1 rule 3 and 6.1). Before, home's help line said who a row waited on
+  and what, but never why magnum did not do it or what follows the move. A row in LEFT ALONE said "you:" and
+  showed how long it waited, though nothing waited on you there. Part B's onset words (BeganWhat) were kept
+  but not drawn.
+  - The class table (waits.Class, Info, Classes, stdlib only). Each cause of today's screen has one class.
+    A class on you names why magnum did not do it (NotAuto) and what follows the move (After). A class on
+    others names what the one who acts does now (Now). Six classes are left alone and ask nothing: muted, a
+    draft, a head in a fork, not watched (include_own), open before magnum watched, not reviewed.
+    waits.MergeWaitClass maps the merge judge's classes.
+  - The classes on home. The screen names a PR's class where it decides the PR's wait (prWait.class, with
+    the cause the panel says first). A task's class comes from its state, its wait (WaitsWho) and the cause
+    the factory recorded when it moved the task to you: the span's reason, Engine.toOperator's because,
+    which operatorClass matches. A cause that this build does not name is ClassTaskYours and is drawn as it
+    is. No migration: the because was recorded already. tui.FactoryRow gains Class and Why, cleaned with the
+    row's other words.
+  - The why lines (waits.WhyLines). The first says whom the row waits on, since when (the onset, with what
+    began it) and the cause. The second says "not automatic:" for a class on you or left alone, else "now:".
+    The third says what follows the move. A left-alone class says "left alone, nothing waits on you:" and
+    has no since. A merge past GitHub's block takes the judge's words as its cause, so its first line fits
+    140 columns.
+  - The panel. Three lines under the list say the why lines of the row under the cursor, in place of the
+    help line. The panel shows while a row carries why lines, no filter is being typed, and the list keeps 6
+    lines beside the panel and a question's lines (15 lines and more without a question). A shorter screen
+    keeps the help line. The page keys and the cap of a question that wraps count the list beside the panel
+    (homeList). A row without why lines, in a frame where others have them, says its help line in the panel.
+  - LEFT ALONE. Its blocker has no Who, its help line, card and stage proof say why without "you: "
+    (blockerWords), and its WAITED cell is empty: spec rule 3 says no since. The PR status file still says
+    that such a PR waits on you, its author, as it did before.
+  - Rulings where the code differs from the plan. Two task classes join the table: a wait on the issue's
+    tracker before the task starts (tracker_wait) and a question asked in the issue (asked_in_issue). The
+    panel's condition counts a question's lines, which the plan's condition did not. The panel also shows at
+    100 columns: Review Focus 4's "narrow widths (100)" is read as the test matrix, since the spec keeps the
+    panel, and at 100 a long line ends in "…". The empty WAITED cell of LEFT ALONE is spec rule 3's, beyond
+    the plan's file list. The mock's rows come from the factory's real screen (TestDeskWhyMockData), drawn by
+    the real tui model (TestFactoryDeskWhyMock); both skip without MAGNUM_DESK_MOCK.
+  - Mutants, each run alone, all killed: a wrong class for a recorded cause, a missing "after" line, why
+    lines drawn uncleaned, the why's since from the row's since instead of the onset, n confirming a question,
+    a left-alone blocker that names you, a left-alone WAITED, the panel on a short screen, a page step that
+    ignores the panel, the span's reason dropped, the status file blind to LEFT ALONE, a merge past classed as
+    a plain merge, a panel that ignores the cursor, and the help line kept beside the panel.
+  - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk C, fix round 1: every why line is true, the reasons of a move to you are typed, and LEFT
+  ALONE names no one anywhere. The review of Part C found the panel's words false too often: about forty
+  stops shared "an agent needs you", whose lines claimed a dialog for a stage that kept failing; text
+  matchers read the class from the span's words; LEFT ALONE's panel said "nothing waits on you"; and the
+  panel dropped the help line's specific words. A false "not automatic" line is worse than none.
+  - Typed reasons. Every reason the factory gives for a move to you is declared once in
+    internal/factory/because.go as a because: its class and its words. toOperator, the local review's stops,
+    QA's fix loop's, an agents stage's needsYou, an operator's end problem and toYou take one. The span still
+    keeps the words, which only the screen reads, so there is no migration. The screen reads the class back
+    by an exact lookup, and words that this build does not declare (an older build's) read as the generic
+    class. The text matchers are gone, with their dead second_judge branch. A go/ast test fails a move that
+    passes anything but a declared because, a because built outside because.go, a wait on you set outside
+    toYou, and a transition to you that gives words of its own. A table test holds each because to its class.
+  - The class of a task on you is the one of the newest span of its run on you whose words a because
+    declares (onYouClass). A later span with other words, such as a stay that marks Codex never or a wait a
+    hold set, no longer turns the row generic.
+  - True classes. "an agent needs you" splits into agent_dialog, agent_stuck, agent_file, checks_failed,
+    copy_state, setup_missing, branch_moved, step_missing, base_merge, stack_order, qa_defects and
+    review_failed, plus task_needs_you, the generic class, whose lines claim only that the factory stopped
+    and knows no safe next step by itself. PRs gain reply_waits, review_late, behind_base, merge_unread (on
+    magnum: it reads the merge state again at its next poll), merge_draft and factory_fixing (the factory's
+    own fix loop, on the factory). A blocked merge takes the class of its cause by the judge's Why.
+    ReasonLoopsUsedCI is loops_used. The review's table of true words replaces the vague and the false lines.
+  - Line 1 of the panel says the help line's words (a failed stage's error and its fix, a task's first
+    question, a PR's long wait), after "waits on <who> since <when>:". This departs from Task 11, whose
+    first line said the recorded cause ("a stage that keeps failing"), because the panel takes the help
+    line's place and must lose nothing of it. A merge keeps its merge clause, whose magnum side the onset
+    and the class say. A wait on a column word (agent, copy, usage, memory) names its actor in words ("waits
+    on the factory"), and the column word stays in the cause.
+  - LEFT ALONE. Its panel says "left alone: <why>", and no line says "you:" or "waits on you". Its words
+    call no one to act: "#4601 is muted", "#4602 is a draft: magnum looks at it once it is ready", "#4606 is
+    from before magnum: it was open before magnum first synced the repository". The PR status file says
+    such a PR waits on nobody (prstatus.WhoNone), as the screen does, instead of on its author. The help's
+    gloss lists "not reviewed" and says the row names no one and shows no WAITED.
+  - The page step and the panel's fit come from one function (homeBody), which the painter draws by and
+    the screen's page keys step by, beside a question's lines too. Before, the two disagreed by the
+    question's lines and when no row was under the cursor.
+  - Mutants, each run alone, all killed: a because's class changed, a call site that passes another
+    declared because, a need reason of the wrong class (ReasonThread as findings), the page step without
+    the panel, a frame cache that hashes the frame with the cursor at 0, the page step blind to a
+    question's lines, the task why's first line from the recorded words, and the class read from the newest
+    span on you whatever its words. The panel at 100 columns stays as it was, for the operator's ruling.
+  - No migration, no new configuration key, no new key binding, no new dependency.
+- 2026-12-04 Desk C, fix round 2: the last false lines of the why panel, and a because check that cannot be
+  passed around. The re-review found one false "not automatic" line on a real path and five smaller ones.
+  - A prompt you let go has its own class, let_go: "the factory does not watch the turn of a prompt you let
+    go, so it cannot tell when that turn wrote its file or commit". Before, the let-go wait fell through to
+    agent_file, whose line said the file was still not valid after its one nudge, yet a let-go turn is
+    never nudged and its file is only not written yet. A change the factory's checks refused at the let-go
+    turn's head (or a base the writer did not merge) keeps its own because (letGoBecause).
+  - stack_order says the whole rule the publish checks: a stacked task publishes only once the task under
+    it is pushed and holds every commit of the base its branch holds. The publish's base check that cannot
+    be made moves the task as the generic class, not as a task below that is not pushed.
+  - A PR magnum does not review says the cause magnum recorded on its row (prs.skip_reason, read into
+    PRState.SkipReason): the watch rule, or the Codex flag that holds it ("magnum does not review #N: bot
+    author"). The class's lines name both causes, and r reviews it only where no Codex flag holds it,
+    since a review request on a flagged PR is refused. Before, a Codex-flagged PR read "magnum's watch rules
+    skip #N".
+  - task_works says "now: the factory works on the task" without "nothing waits on you": a task whose next
+    step waits for you to leave one of its panes is in that class, and its first line names you.
+  - The because check finds the moves to you and the fields that hold a because by their type, not by a
+    list of names, so a new wrapper or field is checked as it is written; it fails a because declared
+    outside because.go at the package level too, and a move to you taken as a value (a method value or a
+    func value), which would pass any because past it. A test plants each bypass and checks that the check
+    fails it.
+  - The left-alone row's tui test checks the why panel when it shows and the help line when it does not;
+    before, with the panel shown it read the footer's rule.
+  - Left as it is, for the operator's ruling: a task already on NEEDS YOU at the upgrade whose span holds
+    master's "the local review stopped for you" for a round that did not finish reads as review_stop.
 
 ## Learned rules
 

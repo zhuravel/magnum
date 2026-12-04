@@ -145,7 +145,7 @@ func (e *Engine) gateReproduced(ctx context.Context, t registry.Task, st config.
 		}
 		if len(e.reportRoles(t)) == 0 {
 			return false, e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes report.md to act on your answer: " +
-				"its Proof must say Reproduced: yes"})
+				"its Proof must say Reproduced: yes", becauseSetup})
 		}
 		if done, err := e.amend(ctx, t, st); err != nil || !done {
 			return false, err
@@ -501,7 +501,7 @@ func (e *Engine) askQuestions(ctx context.Context, t registry.Task, strict bool)
 		qs, p := readQuestions(dir, f.name, time.Time{})
 		if p != nil {
 			if strict {
-				return false, needsYou{"the factory cannot read the questions of " + p.String()}
+				return false, needsYou{"the factory cannot read the questions of " + p.String(), becauseQuestionsUnread}
 			}
 			continue
 		}
@@ -606,13 +606,13 @@ func (e *Engine) waitForAnswers(ctx context.Context, t registry.Task, open []reg
 	case t.State == state && t.WaitsWho == who && t.WaitsWhat == what:
 		return nil
 	case state == registry.TaskNeedsYou && t.State != registry.TaskNeedsYou:
-		e.toOperator(ctx, t, what, "questions wait for your answers")
+		e.toOperator(ctx, t, what, becauseQuestions)
 		return nil
 	}
 	return e.reg.TransitionTask(ctx, t.ID, []string{t.State}, state, func(u *registry.TaskUpdate) {
 		u.Set("waits_who", who)
 		u.Set("waits_what", what)
-		u.Because("questions wait for answers")
+		u.Because(becauseQuestions.words)
 	})
 }
 

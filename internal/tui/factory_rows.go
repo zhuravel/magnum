@@ -85,6 +85,14 @@ type FactoryRow struct {
 	// for you" counts by Since.
 	Began     time.Time
 	BeganWhat string
+	// Class is the class of the row's wait (waits.Class: one row of the
+	// class table, "merge_yours", "ci_runs", "muted"), and Why its why
+	// lines (waits.WhyLines, at most 3): whom it waits on since when with
+	// its cause, why magnum did not do it or what the one who acts does
+	// now, and what follows the move. The why panel under home's list draws
+	// Why for the row under the cursor.
+	Class string
+	Why   []string
 
 	// Jira is the Jira key of a task keyed by its GitHub number, for the wide
 	// screen's JIRA cell. Empty: the Key, unless the Key is the GitHub number.

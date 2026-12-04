@@ -571,7 +571,7 @@ func (e *Engine) runReady(ctx context.Context, t registry.Task, _ config.Factory
 		return false, err
 	}
 	if why != "" {
-		return false, e.stageFailed(ctx, t, needsYou{"no ready card: " + why})
+		return false, e.stageFailed(ctx, t, needsYou{"no ready card: " + why, becauseNotReady})
 	}
 	if open, err := e.provisionalOpen(ctx, t); err != nil || len(open) > 0 {
 		if err != nil {
@@ -595,7 +595,7 @@ func (e *Engine) runReady(ctx context.Context, t registry.Task, _ config.Factory
 	case err != nil:
 		return false, err
 	case bh.Problem != "":
-		return false, e.stageFailed(ctx, t, needsYou{"no ready card: " + bh.Problem})
+		return false, e.stageFailed(ctx, t, needsYou{"no ready card: " + bh.Problem, becauseCopyState})
 	case bh.Head != t.HeadSHA:
 		return false, e.headMoved(ctx, t, bh.Head)
 	}
@@ -633,7 +633,7 @@ func (e *Engine) runReady(ctx context.Context, t registry.Task, _ config.Factory
 		}
 		return false, e.stageFailed(ctx, t, e.mergeTheBase(ctx, t, card, "origin/"+baseOf(repo), f.baseSHA, f.Conflicts))
 	}
-	e.toOperator(ctx, t, fmt.Sprintf("%s (card %d): %s", readyWait, card.Revision, card.Title), "the ready card")
+	e.toOperator(ctx, t, fmt.Sprintf("%s (card %d): %s", readyWait, card.Revision, card.Title), becauseReadyCard)
 	e.stackCheckAtCard(ctx, t, c) // stack_base.go: the task below merges the base t holds first, while you read t's card
 	e.wakeStacked(ctx, t, card.Head)
 	return false, nil
@@ -705,11 +705,11 @@ func (e *Engine) prLogin(t registry.Task) (string, error) {
 		if ce, ok := errors.AsType[*evalrun.ConfigError](err); ok {
 			key = ce.Key
 		}
-		return "", needsYou{"the PR opens as your gh identity, the one the local review runs as, and the config has none: set " + key}
+		return "", needsYou{"the PR opens as your gh identity, the one the local review runs as, and the config has none: set " + key, becauseNoIdentity}
 	}
 	id := e.cfg.IdentityByName(name)
 	if id == nil || id.Login == "" {
-		return "", needsYou{"the PR opens as your gh identity " + name + ", which names no login: set its login in [[identity]]"}
+		return "", needsYou{"the PR opens as your gh identity " + name + ", which names no login: set its login in [[identity]]", becauseNoIdentity}
 	}
 	return id.Login, nil
 }
@@ -730,7 +730,7 @@ func (e *Engine) nameRemoteBranch(ctx context.Context, t *registry.Task) error {
 	if t.JiraKey != "" && !holdsKey(t.Branch, t.JiraKey) {
 		login, err := e.operatorLogin(t.Repo)
 		if err != nil {
-			return needsYou{err.Error()}
+			return needsYou{err.Error(), becauseNoIdentity}
 		}
 		if name, err = e.branchFor(ctx, t.ID, t.Repo, login, t.JiraKey, t.Title); err != nil {
 			return err
@@ -861,11 +861,13 @@ func (e *Engine) mergeTheBase(ctx context.Context, t registry.Task, card ReadyCa
 	if prev, ok := sameConflict(dir, baseSHA, conflicts); ok {
 		return needsYou{fmt.Sprintf("the same conflict with %s at %s in %s, which card %d sent the writer back to merge: "+
 			"merge it on %s in the copy and commit it, then `magnum factory retry %d`: the factory's checks run again at the new head "+
-			"before a new card; or drop the task", base, short(baseSHA), textx.Clip(strings.Join(conflicts, ", "), 200), prev.Card, t.Branch, t.ID)}
+			"before a new card; or drop the task", base, short(baseSHA), textx.Clip(strings.Join(conflicts, ", "), 200), prev.Card, t.Branch, t.ID),
+			becauseBaseConflict}
 	}
 	if run := mergeRun(dir); len(run) >= maxBaseMerges {
 		return needsYou{fmt.Sprintf("%s, each merge a fresh local review: merge it on %s in the copy and commit it, then `magnum factory "+
-			"retry %d`; or drop the task", capRow(run, base, t.Branch, textx.Clip(strings.Join(conflicts, ", "), 200)), t.Branch, t.ID)}
+			"retry %d`; or drop the task", capRow(run, base, t.Branch, textx.Clip(strings.Join(conflicts, ", "), 200)), t.Branch, t.ID),
+			becauseBaseConflict}
 	}
 	rw := reworkRecord{Kind: reworkMergeBase, Base: base, BaseSHA: baseSHA, Conflicts: conflicts, Card: card.Revision, Head: t.HeadSHA,
 		At: e.now()}
@@ -976,7 +978,7 @@ func (e *Engine) writerStage(t registry.Task) (config.FactoryStage, bool) {
 func (e *Engine) backToCoding(ctx context.Context, t registry.Task, rw reworkRecord, from []string, because string) error {
 	st, ok := e.writerStage(t)
 	if !ok {
-		return e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes the change: nothing can take it back from the card"})
+		return e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes the change: nothing can take it back from the card", becauseSetup})
 	}
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reworkFile), rw); err != nil {
 		return err

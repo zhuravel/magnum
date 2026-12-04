@@ -98,6 +98,7 @@ func TestARoundWaitsWhenGitHubsBaseCannotBeRead(t *testing.T) {
 		!strings.Contains(got.WaitsWhat, "HTTP 404") || len(r.rv.calls()) != 0 {
 		t.Fatalf("task %s waits %q after %d rounds, want you, the reason named, and no round", got.State, got.WaitsWhat, len(r.rv.calls()))
 	}
+	r.movedBy(task.ID, becauseStageFailing)
 	if n := r.gh.baseReads(); n != stageFailLimit {
 		t.Fatalf("GitHub's base was read %d times, want once a try, %d", n, stageFailLimit)
 	}
@@ -179,6 +180,7 @@ func TestAGitHubServerErrorAtTheRoundsBaseDoesNotSendTheTaskToYouAtOnce(t *testi
 		t.Fatalf("task %s waits %q, %d fail events; want you once GitHub failed for %s, the cause named", got.State, got.WaitsWhat, len(fails),
 			holdNeedsYou)
 	}
+	r.movedBy(task.ID, becauseGitHubDown)
 	if !slices.ContainsFunc(r.eventTexts(task.ID, "alert"), func(s string) bool { return strings.Contains(s, "HTTP 502") }) {
 		t.Fatalf("alerts %q, want one naming GitHub's answer", r.eventTexts(task.ID, "alert"))
 	}

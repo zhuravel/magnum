@@ -1590,7 +1590,7 @@ func (e *Engine) advance(ctx context.Context, t registry.Task) error {
 	if why, err := e.settleKept(ctx, t); err != nil {
 		return err
 	} else if why != "" {
-		e.toOperator(ctx, t, why, "a check left changes for you")
+		e.toOperator(ctx, t, why, becauseCheckLeft)
 		return heldError{who: waitsYou, what: why}
 	}
 	kind, ok := e.cfg.Factory.Kinds[t.Kind]
@@ -1997,14 +1997,12 @@ func (e *Engine) waitOn(ctx context.Context, t registry.Task, who, what string) 
 	}
 }
 
-// toOperator moves a live task to NEEDS YOU, waiting on you for what, frees
-// its heavy slot (nothing advances it to release one), and alerts.
-func (e *Engine) toOperator(ctx context.Context, t registry.Task, what, because string) {
-	err := e.reg.TransitionTask(ctx, t.ID, liveStates, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
-		u.Set("waits_who", waitsYou)
-		u.Set("waits_what", what)
-		u.Because(because)
-	})
+// toOperator moves a live task to NEEDS YOU, waiting on you for what, for
+// b (a declared because: the span keeps its words, the screen reads its
+// class back), frees its heavy slot (nothing advances it to release one),
+// and alerts.
+func (e *Engine) toOperator(ctx context.Context, t registry.Task, what string, b because) {
+	err := e.reg.TransitionTask(ctx, t.ID, liveStates, registry.TaskNeedsYou, func(u *registry.TaskUpdate) { toYou(u, what, b) })
 	if err != nil {
 		e.log.Warn("move a task to NEEDS YOU", "task", t.ID, "err", err)
 		return
@@ -2107,7 +2105,7 @@ func (e *Engine) taskFailed(ctx context.Context, f taskFailure) {
 	delete(e.lastFail, f.task.ID)
 	e.toOperator(ctx, f.task, fmt.Sprintf("the %s stage failed %d times in a row: %s; fix its cause (a change of the configuration "+
 		"takes effect after `magnum factory install`, one of magnum's code after `make build && magnum factory install`)%s",
-		stageWhat(cmp.Or(stage, "first")), sf.n, text, retryHint(f.task)), "a stage that keeps failing")
+		stageWhat(cmp.Or(stage, "first")), sf.n, text, retryHint(f.task)), becauseStageFailing)
 }
 
 // gitHubWaited weighs task t's failure down, a read of the base on GitHub
@@ -2125,7 +2123,7 @@ func (e *Engine) gitHubWaited(ctx context.Context, t registry.Task, sf *stageFai
 	}
 	delete(e.lastFail, t.ID)
 	e.toOperator(ctx, t, fmt.Sprintf("the %s stage has waited %s for GitHub (%s): %s; once GitHub answers again, `magnum factory retry %d`",
-		stageWhat(cmp.Or(sf.stage, "first")), textx.DurationWords(now.Sub(sf.down)), down.cause, text, t.ID), "GitHub does not answer")
+		stageWhat(cmp.Or(sf.stage, "first")), textx.DurationWords(now.Sub(sf.down)), down.cause, text, t.ID), becauseGitHubDown)
 }
 
 // stageWhat is a stage's name as a wait says it ("local_review": "local

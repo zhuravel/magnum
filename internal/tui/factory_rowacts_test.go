@@ -349,7 +349,7 @@ func TestAMutedOrSnoozedPRsRowSaysSo(t *testing.T) {
 		for i, r := range d.Rows {
 			if r.Key == "#4606" {
 				why := "#4606 is muted: U unmutes it"
-				d.Rows[i].WaitsOn = []WaitsOn{{Who: WaitsOnYou, What: why, Short: "#4606 is muted", OnYou: true}}
+				d.Rows[i].WaitsOn = []WaitsOn{{What: why, Short: "#4606 is muted"}}
 				d.Rows[i].PR = &FactoryPR{Ref: "example/talkable#4606", Off: why, Facts: &FactoryPRFacts{State: "reviewed", GHState: "OPEN", Muted: true}}
 			}
 		}

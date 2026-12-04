@@ -423,6 +423,7 @@ func TestADifferentActiveGhAccountStopsThePublishBeforeAnyPush(t *testing.T) {
 		r.remoteHead(task.Branch) != "" || len(r.gh.createCalls()) != 0 {
 		t.Fatalf("task %s waits %q; remote %q; %d PRs", got.State, got.WaitsWhat, r.remoteHead(task.Branch), len(r.gh.createCalls()))
 	}
+	r.movedBy(task.ID, becauseNoIdentity)
 }
 
 // A publish that keeps failing for a cause of its own (gh logged out: `gh
@@ -450,6 +451,7 @@ func TestAPublishWithGhLoggedOutNeedsYouAfterAFewTries(t *testing.T) {
 	if got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "gh auth login") || !strings.Contains(got.WaitsWhat, "5 times") {
 		t.Fatalf("task %s at %s waits %q, want you, the publish's cause named", got.State, got.Stage, got.WaitsWhat)
 	}
+	r.movedBy(task.ID, becausePublishFailing)
 	r.gh.mu.Lock()
 	calls := r.gh.activeCalls
 	r.gh.mu.Unlock()
@@ -697,6 +699,7 @@ func TestPublishStopsWhenThePRIsNotWhatWasApproved(t *testing.T) {
 			if _, err := r.reg.LinkedPR(r.ctx, task.ID); err == nil {
 				t.Fatal("a PR that is not what you approved was linked")
 			}
+			r.movedBy(task.ID, becauseBranchMoved)
 		})
 	}
 }
@@ -718,6 +721,7 @@ func TestAResumedPublishNeverForces(t *testing.T) {
 			r.remoteHead(task.Branch) != other || len(r.gh.createCalls()) != 0 {
 			t.Fatalf("task %s waits %q; remote %q", got.State, got.WaitsWhat, r.remoteHead(task.Branch))
 		}
+		r.movedBy(task.ID, becauseBranchMoved)
 	})
 	t.Run("PR of the branch", func(t *testing.T) {
 		r := newReadyRig(t)
@@ -731,6 +735,7 @@ func TestAResumedPublishNeverForces(t *testing.T) {
 			len(r.gh.createCalls()) != 0 || r.remoteHead(task.Branch) != "" {
 			t.Fatalf("task %s waits %q; %d PRs opened", got.State, got.WaitsWhat, len(r.gh.createCalls()))
 		}
+		r.movedBy(task.ID, becauseBranchMoved)
 	})
 }
 
