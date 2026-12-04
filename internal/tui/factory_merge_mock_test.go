@@ -39,7 +39,7 @@ func fixtureMergeDesk() factoryFrame {
 		Approvals: []waits.Approval{{Login: "rev-ann", Commit: mergeMockHead, At: ago(2 * time.Hour)}},
 		MergePast: &waits.MergePastFacts{Head: mergeMockHead, Can: true, At: read}}
 	unread := probe
-	unread.MergePast = &waits.MergePastFacts{Head: mergeMockHead, At: read, Err: "HTTP 502"}
+	unread.MergePast = &waits.MergePastFacts{Head: mergeMockHead, TriedAt: read, Err: "HTTP 502"}
 	blocked := waits.JudgeMerge(unread, factoryNow)
 	stale := probe
 	stale.Rules = &waits.RulesFacts{Approvals: 1, LastPushApproval: true}

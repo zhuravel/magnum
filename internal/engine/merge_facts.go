@@ -16,6 +16,7 @@ package engine
 // judge (waits.JudgeMerge); nothing here decides a merge.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,13 +37,18 @@ import (
 
 // mergeRulesEvery is how often a repository's branch rules are read, and
 // mergePastEvery how often the operator's power to merge a PR past its
-// block is read again at one head; mergeReadTimeout bounds one pass of
-// the reads.
+// block is read again at one head; mergeRetryEvery is how soon a read
+// that failed (a pass that ran out of time too) is tried again, well within
+// the judge's bounds (waits.RulesBound, waits.MergePastBound), so one
+// failure never lets a good read run out; mergeReadTimeout bounds one pass
+// of the reads (a variable for the tests of a pass that runs out of time).
 const (
-	mergeRulesEvery  = time.Hour
-	mergePastEvery   = time.Hour
-	mergeReadTimeout = 2 * time.Minute
+	mergeRulesEvery = time.Hour
+	mergePastEvery  = time.Hour
+	mergeRetryEvery = 5 * time.Minute
 )
+
+var mergeReadTimeout = 2 * time.Minute
 
 // KVRepoRules holds RepoRules of repository full (owner/name), written by
 // the poll.
@@ -81,13 +87,27 @@ const kvMergePasts = "pr.*.merge_past"
 
 // MergePast is what the poll last read of the operator's power to merge a
 // PR past GitHub's block (github.Client.CanMergeAsAdmin, as the operator's
-// gh identity): the head it was read at, whether they can, when, and why
-// the read failed (Err; Can is then false: a failed read says nothing).
+// gh identity): the head it was read at, whether they can and when, as the
+// last read at that head that worked said (At zero, Can false: none
+// worked), when a read was last tried (TriedAt) and why that try failed
+// (Err, "" when it worked). A failed try never replaces a good answer for
+// the same head: it is kept beside the failure, with its time.
 type MergePast struct {
-	Head string    `json:"head"`
-	Can  bool      `json:"can"`
-	At   time.Time `json:"at"`
-	Err  string    `json:"err,omitempty"`
+	Head    string    `json:"head"`
+	Can     bool      `json:"can"`
+	At      time.Time `json:"at,omitzero"`
+	TriedAt time.Time `json:"tried_at,omitzero"`
+	Err     string    `json:"err,omitempty"`
+}
+
+// mergeDue reports whether a read last tried at tried, failing with err
+// ("" when it worked), is due again at now: after every when it worked,
+// after mergeRetryEvery when it failed.
+func mergeDue(tried time.Time, err string, every time.Duration, now time.Time) bool {
+	if err != "" {
+		every = mergeRetryEvery
+	}
+	return now.Sub(tried) >= every
 }
 
 // ParseMergePast reads a KVPRMergePast value; false for one that does not
@@ -144,11 +164,13 @@ func (e *Engine) readMergeFacts(ctx context.Context, w config.Watch, gh GitHub, 
 			e.mergeMu.Unlock()
 		}()
 		e.safely(ctx, "merge facts", "repo:"+repo.FullName(), func() {
+			// rctx bounds the pass's GitHub calls; ctx is the daemon's, whose
+			// end alone is a stop: the pass running out of time is a failed read
 			rctx, cancel := context.WithTimeout(ctx, mergeReadTimeout)
 			defer cancel()
-			rules, read := e.keepRepoRules(rctx, rr, repo, branch, now)
+			rules, read := e.keepRepoRules(ctx, rctx, rr, repo, branch, now)
 			if past != nil && read {
-				e.keepMergePasts(rctx, past, op, repo, rules, now)
+				e.keepMergePasts(ctx, rctx, past, op, repo, rules, now)
 			}
 		}, nil)
 	})
@@ -169,20 +191,23 @@ func (e *Engine) operatorReader(w config.Watch) (string, mergePastReader) {
 	return id.Name, r
 }
 
-// keepRepoRules reads repo's rules of branch through rr when its record is
-// of another branch or was tried mergeRulesEvery ago, records the read, and
-// returns the record; read is false when no rules of branch were ever read.
-// A failure is logged once while its cause stays.
-func (e *Engine) keepRepoRules(ctx context.Context, rr branchRulesReader, repo store.Repo, branch string, now time.Time) (RepoRules, bool) {
+// keepRepoRules reads repo's rules of branch through rr, within read (the
+// pass's time limit), when its record is of another branch or is due
+// (mergeDue: tried mergeRulesEvery ago, or mergeRetryEvery after a
+// failure, a read that ran out of time too), records the read, and returns
+// the record; ok is false when no rules of branch were ever read. Only ctx
+// ending (the daemon stopping) leaves no record. A failure is logged once
+// while its cause stays.
+func (e *Engine) keepRepoRules(ctx, read context.Context, rr branchRulesReader, repo store.Repo, branch string, now time.Time) (RepoRules, bool) {
 	full := repo.FullName()
 	key := KVRepoRules(full)
 	raw, found := e.getKV(ctx, key)
 	cur, parsed := ParseRepoRules(raw)
 	same := found && parsed && cur.Branch == branch
-	if same && now.Sub(cur.TriedAt) < mergeRulesEvery {
+	if same && !mergeDue(cur.TriedAt, cur.Err, mergeRulesEvery, now) {
 		return cur, !cur.ReadAt.IsZero()
 	}
-	got, err := rr.BranchRules(ctx, repo.Owner, repo.Name, branch)
+	got, err := rr.BranchRules(read, repo.Owner, repo.Name, branch)
 	if err != nil && isStop(ctx, err) {
 		return cur, same && !cur.ReadAt.IsZero()
 	}
@@ -222,9 +247,13 @@ func (e *Engine) mergeLogChanged(full, msg string) bool {
 // keepMergePasts reads, through past (the operator identity op's client),
 // the operator's power to merge each open PR of repo that wants it
 // (mergePastWanted) and whose record is of another head or was read
-// mergePastEvery ago, and records each read. A low GitHub budget of op
-// reads none this time.
-func (e *Engine) keepMergePasts(ctx context.Context, past mergePastReader, op string, repo store.Repo, rules RepoRules, now time.Time) {
+// due (mergeDue: tried mergePastEvery ago, or mergeRetryEvery after a
+// failure), within read (the pass's time limit), and records each read. A
+// failed read keeps a good answer of the same head (Can and At) and
+// records only when it was tried and why it failed: a failure never
+// replaces what magnum knows of that head. A low GitHub budget of op reads
+// none this time; only ctx ending (the daemon stopping) leaves no record.
+func (e *Engine) keepMergePasts(ctx, read context.Context, past mergePastReader, op string, repo store.Repo, rules RepoRules, now time.Time) {
 	if _, low := e.githubLow(op); low {
 		return
 	}
@@ -239,16 +268,21 @@ func (e *Engine) keepMergePasts(ctx context.Context, past mergePastReader, op st
 		}
 		key := KVPRMergePast(pr.ID)
 		raw, found := e.getKV(ctx, key)
-		if cur, ok := ParseMergePast(raw); found && ok && cur.Head == pr.HeadSHA && now.Sub(cur.At) < mergePastEvery {
+		cur, ok := ParseMergePast(raw)
+		same := found && ok && cur.Head == pr.HeadSHA
+		if same && !mergeDue(cmp.Or(cur.TriedAt, cur.At), cur.Err, mergePastEvery, now) {
 			continue
 		}
-		can, err := past.CanMergeAsAdmin(ctx, repo.Owner, repo.Name, pr.Number)
+		can, err := past.CanMergeAsAdmin(read, repo.Owner, repo.Name, pr.Number)
 		if err != nil && isStop(ctx, err) {
 			return
 		}
-		rec := MergePast{Head: pr.HeadSHA, Can: can && err == nil, At: now}
+		rec := MergePast{Head: pr.HeadSHA, Can: can, At: now, TriedAt: now}
 		if err != nil {
-			rec.Err = textx.FirstLine(execx.Redact(err.Error()))
+			rec = MergePast{Head: pr.HeadSHA, TriedAt: now, Err: textx.FirstLine(execx.Redact(err.Error()))}
+			if same && !cur.At.IsZero() {
+				rec.Can, rec.At = cur.Can, cur.At
+			}
 			e.log.Info("merge facts: whether you can merge past GitHub's block cannot be read", "subject", prSubject(repo, pr.Number), "err", rec.Err)
 		}
 		if err := writeKVJSON(ctx, e, key, "the merge past the block", rec); err != nil {
@@ -423,7 +457,7 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
 		return f, err
 	}
 	if p, ok := ParseMergePast(raw); found && ok {
-		f.MergePast = &waits.MergePastFacts{Head: p.Head, Can: p.Can, At: p.At, Err: p.Err}
+		f.MergePast = &waits.MergePastFacts{Head: p.Head, Can: p.Can, At: p.At, TriedAt: p.TriedAt, Err: p.Err}
 	}
 	return f, nil
 }

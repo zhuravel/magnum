@@ -66,13 +66,16 @@ type RulesFacts struct {
 }
 
 // MergePastFacts are magnum's read of whether you can merge a PR past
-// GitHub's block: the head it was read at, the answer, when, and why the
-// read failed ("" when it worked; a failed read says nothing).
+// GitHub's block: the head it was read at, the last answer GitHub gave at
+// that head and when (At; zero when no read of the head worked), when a read
+// was last tried (TriedAt) and why that try failed (Err, "" when it worked).
+// A failed try keeps the answer before it: it says nothing itself.
 type MergePastFacts struct {
-	Head string
-	Can  bool
-	At   time.Time
-	Err  string
+	Head    string
+	Can     bool
+	At      time.Time
+	TriedAt time.Time
+	Err     string
 }
 
 // RulesBound is how old the branch rules may be for a merge past the
@@ -168,8 +171,8 @@ func JudgeMerge(f MergeFacts, now time.Time) MergeVerdict {
 	case "BEHIND":
 		return MergeVerdict{Class: BlockedUnknown, Why: BehindWhy, Facts: blockedFacts(f, now)}
 	}
-	if p := f.MergePast; f.MergeState == "BLOCKED" && fresh && p != nil && p.Head == f.Head && p.Err == "" && p.Can &&
-		now.Sub(p.At) <= MergePastBound {
+	if p := f.MergePast; f.MergeState == "BLOCKED" && fresh && p != nil && p.Head == f.Head && p.Can &&
+		!p.At.IsZero() && now.Sub(p.At) <= MergePastBound {
 		return MergeVerdict{Class: MergePast, Why: MergePastWhy}
 	}
 	return MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy, Facts: blockedFacts(f, now)}
@@ -216,8 +219,8 @@ func blockedFacts(f MergeFacts, now time.Time) []string {
 		facts = append(facts, "magnum has not read whether you can merge past it")
 	case p.Head != f.Head:
 		facts = append(facts, "magnum read whether you can merge past it at "+short(p.Head)+", not at "+short(f.Head))
-	case p.Err != "":
-		facts = append(facts, "magnum's read of whether you can merge past it failed at "+clock(p.At, now))
+	case p.At.IsZero():
+		facts = append(facts, "magnum's read of whether you can merge past it failed at "+clock(p.TriedAt, now))
 	case !p.Can:
 		facts = append(facts, "GitHub says you cannot merge past it (read at "+clock(p.At, now)+")")
 	case now.Sub(p.At) > MergePastBound:
@@ -225,8 +228,11 @@ func blockedFacts(f MergeFacts, now time.Time) []string {
 	default:
 		facts = append(facts, "magnum read that you can merge past it at "+clock(p.At, now))
 	}
+	if p != nil && p.Head == f.Head && !p.At.IsZero() && p.Err != "" {
+		facts = append(facts, "magnum's last read of it failed at "+clock(p.TriedAt, now))
+	}
 	if p != nil {
-		last = later(last, p.At)
+		last = later(later(last, p.At), p.TriedAt)
 	}
 	if !last.IsZero() {
 		facts = append(facts, "magnum last read it at "+clock(last, now))

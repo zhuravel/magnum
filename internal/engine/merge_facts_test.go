@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
@@ -24,6 +26,7 @@ type mergeReads struct {
 	mu       sync.Mutex
 	rules    map[string]github.BranchRules
 	rulesErr error
+	hang     bool // the rules read waits for its context to end
 	can      map[string]bool
 	canErr   error
 	calls    []string
@@ -43,10 +46,14 @@ type mergeClient struct {
 	m  *mergeReads
 }
 
-func (c mergeClient) BranchRules(_ context.Context, owner, repo, branch string) (github.BranchRules, error) {
+func (c mergeClient) BranchRules(ctx context.Context, owner, repo, branch string) (github.BranchRules, error) {
 	c.m.mu.Lock()
 	defer c.m.mu.Unlock()
 	c.m.calls = append(c.m.calls, fmt.Sprintf("rules %s %s/%s@%s", c.id, owner, repo, branch))
+	if c.m.hang {
+		<-ctx.Done()
+		return github.BranchRules{}, fmt.Errorf("github rules: %w", ctx.Err())
+	}
 	if c.m.rulesErr != nil {
 		return github.BranchRules{}, c.m.rulesErr
 	}
@@ -252,11 +259,23 @@ func TestNoGhIdentityMeansNoMergePastRead(t *testing.T) {
 	}
 }
 
-// A read that fails is recorded as failed, never guessed: the rules keep
-// the last ones GitHub gave with their time (none before the first), and
-// the merge past the block is no "can" for the head it failed at. Neither
-// is read again before its hour.
-func TestAFailedReadIsRecordedNotGuessed(t *testing.T) {
+// count is how many of the reads m saw start with prefix ("rules ",
+// "past ").
+func (m *mergeReads) count(prefix string) int {
+	return len(slices.DeleteFunc(m.seen(), func(c string) bool { return !strings.HasPrefix(c, prefix) }))
+}
+
+// fail makes the next reads of the rules and of the merge past fail with
+// rules and past (nil: they work again).
+func (m *mergeReads) fail(rules, past error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rulesErr, m.canErr = rules, past
+}
+
+// The first rules read that fails leaves none, and the merge past is not
+// read before rules were read.
+func TestAFailedFirstRulesReadLeavesNoRules(t *testing.T) {
 	m := &mergeReads{rulesErr: errors.New("github rules: HTTP 502"), can: map[string]bool{"zhuravel": true}}
 	h := newHarness(t, withMergeReads(m))
 	h.open(blockedPR(2, "b1"))
@@ -270,34 +289,87 @@ func TestAFailedReadIsRecordedNotGuessed(t *testing.T) {
 	if p, ok := h.mergePast(2); ok {
 		t.Errorf("rules never read, yet the merge past was: %+v", p)
 	}
-	m.mu.Lock()
-	m.rulesErr, m.rules = nil, probeRules()
-	m.mu.Unlock()
+}
+
+// A read that fails is recorded as failed, never guessed (the review of
+// df217837, P3-2). A failed merge-past read never replaces a good answer
+// for the same head: the answer and its time stand beside the failure, so
+// the merge stays yours past the block within the answer's bound. Only a
+// head with no good answer reads as failed, with no can. The rules keep the
+// last ones GitHub gave with their time. A failed read is tried again 5
+// minutes later, not an hour, so one failure never lets the rules run out.
+func TestAFailedReadKeepsTheGoodAnswerAndIsTriedAgainSoon(t *testing.T) {
+	m := &mergeReads{rules: probeRules(), can: map[string]bool{"zhuravel": true}}
+	h := newHarness(t, withMergeReads(m))
+	h.open(blockedPR(2, "b1"))
+	h.startup()
+	t0 := h.clock.Now()
+	h.tick()
 	h.advance(61 * time.Minute)
+	m.fail(errors.New("github rules: HTTP 502"), errors.New("github merge as admin: HTTP 502"))
 	t1 := h.clock.Now()
 	h.tick()
-	m.mu.Lock()
-	m.rulesErr, m.canErr = errors.New("github rules: HTTP 502"), errors.New("github merge as admin: HTTP 502")
-	m.mu.Unlock()
-	// the merge past was read at t1 (can): a new head reads it again, and fails
+	p, ok := h.mergePast(2)
+	if !ok || p.Head != "b1" || !p.Can || !p.At.Equal(t0) || !p.TriedAt.Equal(t1) || p.Err == "" {
+		t.Fatalf("merge past = %+v %v, want the good answer of %s kept beside the failure at %s", p, ok, t0, t1)
+	}
+	r, _ := h.repoRules()
+	if !r.ReadAt.Equal(t0) || !r.TriedAt.Equal(t1) || r.Err == "" || r.Rules.Approvals != 1 {
+		t.Fatalf("rules = %+v, want the rules of %s kept beside the failure", r, t0)
+	}
+	f, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", h.pr(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := waits.JudgeMerge(f, h.clock.Now()); v.Class != waits.MergePast {
+		t.Errorf("after one failed read the judge says %s %q, want the merge past the block", v.Class, v.Why)
+	}
+	rules, past := m.count("rules "), m.count("past ")
+	h.advance(time.Minute)
+	h.tick()
+	if m.count("rules ") != rules || m.count("past ") != past {
+		t.Errorf("a failed read tried again within 5 minutes: %v", m.seen())
+	}
+	h.advance(5 * time.Minute)
+	h.tick()
+	if m.count("rules ") != rules+1 || m.count("past ") != past+1 {
+		t.Errorf("a failed read not tried again after 5 minutes: %v", m.seen())
+	}
 	h.advance(time.Minute)
 	moved := blockedPR(2, "b2")
 	moved.updated = h.clock.Now()
 	h.open(moved)
 	h.tick()
-	p, ok := h.mergePast(2)
-	if !ok || p.Head != "b2" || p.Can || p.Err == "" || !p.At.Equal(h.clock.Now()) {
-		t.Fatalf("record = %+v %v, want a failed read at b2 that says no can", p, ok)
+	if p, _ := h.mergePast(2); p.Head != "b2" || p.Can || !p.At.IsZero() || p.Err == "" || !p.TriedAt.Equal(h.clock.Now()) {
+		t.Errorf("merge past = %+v, want a failed read of b2, which has no good answer", p)
 	}
-	h.advance(61 * time.Minute)
+}
+
+// A pass whose own time limit cuts a read short is a failed read, not the
+// daemon stopping (P3-2): it is recorded and tried again 5 minutes later,
+// never at every poll.
+func TestAReadThatTimesOutBacksOffLikeAFailedRead(t *testing.T) {
+	storetest.Serial(t) // swaps mergeReadTimeout
+	defer func(d time.Duration) { mergeReadTimeout = d }(mergeReadTimeout)
+	mergeReadTimeout = 50 * time.Millisecond
+	m := &mergeReads{hang: true}
+	h := newHarness(t, withMergeReads(m))
+	h.open(blockedPR(2, "b1"))
+	h.startup()
+	t0 := h.clock.Now()
 	h.tick()
-	r, _ = h.repoRules()
-	if !r.ReadAt.Equal(t1) || !r.TriedAt.Equal(h.clock.Now()) || r.Err == "" || r.Rules.Approvals != 1 {
-		t.Errorf("record = %+v, want the rules of %s kept beside the failure", r, t1)
+	if r, ok := h.repoRules(); !ok || !r.TriedAt.Equal(t0) || r.Err == "" {
+		t.Fatalf("record = %+v %v, want the timeout recorded as a failed read at %s", r, ok, t0)
 	}
-	calls := m.seen()
-	if n := len(slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return c != "past zhuravel #2" })); n != 3 {
-		t.Errorf("merge-past reads = %d (%v), want 3: once at b1, once at b2 that failed, once an hour after", n, calls)
+	h.advance(30 * time.Second)
+	h.tick()
+	if n := m.count("rules "); n != 1 {
+		t.Errorf("rules read %d times within 5 minutes of a timeout: %v", n, m.seen())
+	}
+	h.advance(5 * time.Minute)
+	h.tick()
+	if n := m.count("rules "); n != 2 {
+		t.Errorf("rules read %d times 5 minutes after a timeout, want 2: %v", n, m.seen())
 	}
 }
 

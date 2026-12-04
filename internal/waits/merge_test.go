@@ -87,10 +87,12 @@ func TestAnUnreadRuleNeverSaysMergeIsYoursWhileBlocked(t *testing.T) {
 		{"rules unread", func(f *MergeFacts) { f.Rules, f.RulesReadAt = nil, time.Time{} }, "magnum has not read the branch rules yet"},
 		{"rules too old", func(f *MergeFacts) { f.RulesReadAt = mergeNow.Add(-2*time.Hour - time.Minute) },
 			"magnum read the branch rules at 12:59, over 2 hours ago"},
-		{"the merge-past read failed", func(f *MergeFacts) { f.MergePast.Can, f.MergePast.Err = false, "HTTP 502" },
-			"magnum's read of whether you can merge past it failed at 14:40"},
-		{"a failed read that says can", func(f *MergeFacts) { f.MergePast.Err = "HTTP 502" },
-			"magnum's read of whether you can merge past it failed at 14:40"},
+		{"the merge-past read failed, no answer of the head", func(f *MergeFacts) {
+			*f.MergePast = MergePastFacts{Head: mergeHead, TriedAt: mergeNow.Add(-20 * time.Minute), Err: "HTTP 502"}
+		}, "magnum's read of whether you can merge past it failed at 14:40"},
+		{"a kept answer too old, the reads since failed", func(f *MergeFacts) {
+			f.MergePast.At, f.MergePast.TriedAt, f.MergePast.Err = mergeNow.Add(-2*time.Hour-time.Minute), mergeNow.Add(-5*time.Minute), "HTTP 502"
+		}, "magnum's last read of it failed at 14:55"},
 		{"no gh identity", func(f *MergeFacts) { f.MergePast, f.NoOperator = nil, true },
 			"magnum has no gh identity to read whether you can merge past it"},
 		{"the merge-past read not done", func(f *MergeFacts) { f.MergePast = nil }, "magnum has not read whether you can merge past it"},
@@ -128,6 +130,25 @@ func TestAnUnreadRuleNeverSaysMergeIsYoursWhileBlocked(t *testing.T) {
 		return strings.HasPrefix(s, "magnum last read it at ")
 	}) {
 		t.Errorf("nothing read: %s %q, want blocked with no last read", got.Class, got.Facts)
+	}
+}
+
+// A failed read never replaces a good answer of the same head: the record
+// keeps the answer (Can, At) beside the failed try (TriedAt, Err), and the
+// judge goes on reading the answer within its bound. Before, a failed read
+// overwrote the answer, and a PR you could merge past read unknown until the
+// next good read, an hour later.
+func TestAFailedReadKeepsTheGoodAnswerOfTheHead(t *testing.T) {
+	f := probeFacts()
+	f.MergePast.TriedAt, f.MergePast.Err = mergeNow.Add(-5*time.Minute), "HTTP 502"
+	if got := JudgeMerge(f, mergeNow); got.Class != MergePast {
+		t.Errorf("a good answer beside a later failure: %s %q, want %s", got.Class, got.Facts, MergePast)
+	}
+	f.MergePast.Can = false
+	got := JudgeMerge(f, mergeNow)
+	if got.Class != BlockedUnknown || !slices.Contains(got.Facts, "GitHub says you cannot merge past it (read at 14:40)") ||
+		!slices.Contains(got.Facts, "magnum's last read of it failed at 14:55") || got.Facts[len(got.Facts)-1] != "magnum last read it at 14:55" {
+		t.Errorf("a kept no beside a later failure: %s %q", got.Class, got.Facts)
 	}
 }
 
