@@ -154,6 +154,7 @@ func (r *rig) readsNoForeground(hidden ...string) {
 // with List and Get (Rex, herdr-core) and on one whose backend does not
 // (herdr): the shim's answers are the same.
 func eachForeground(t *testing.T, check func(t *testing.T, r *rig)) {
+	t.Helper()
 	t.Run("the list shows the foreground", func(t *testing.T) { check(t, newRig(t)) })
 	t.Run("only Process shows the foreground", func(t *testing.T) {
 		r := newRig(t)

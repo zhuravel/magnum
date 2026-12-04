@@ -145,7 +145,7 @@ func TestALineWithAControlByteIsRefusedAsInvalidInput(t *testing.T) {
 // is and its value, never the text.
 func TestATextWithAControlByteOtherThanALineBreakOrTabIsRefused(t *testing.T) {
 	for _, text := range []string{"x", "Review PR #12 at 4f2a91c.\nRead the diff first.\n\n\tThen the tests.", "line\n", `it's é ü ж "q"`,
-		"a b", "�", "‍ "} {
+		"a b", "�", "\u200d "} {
 		if err := terminal.CheckText(text); err != nil {
 			t.Errorf("CheckText(%q) = %v, want nil", text, err)
 		}

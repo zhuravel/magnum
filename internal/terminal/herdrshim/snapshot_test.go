@@ -57,6 +57,7 @@ func TestAnAgentIsListedOnlyWhileItsProgramRuns(t *testing.T) {
 }
 
 func anAgentIsListedOnlyWhileItsProgramRuns(t *testing.T, r *rig) {
+	t.Helper()
 	g, p := r.open("talkable-11920", 6)
 	judge, review, foreign, byProgram, stale, vim := p[0], p[1], p[2], p[3], p[4], p[5]
 	s := r.shim.ForNames(namesOf(
@@ -168,6 +169,7 @@ func TestASnapshotOfThirtyPanesIsOneListOrAProcessPerPaneMore(t *testing.T) {
 }
 
 func snapshotOfThirtyPanes(t *testing.T, r *rig, wantProcs int) {
+	t.Helper()
 	var all []string
 	for i := range 3 {
 		_, p := r.open(fmt.Sprintf("talkable-%d", i+1), 10)
@@ -354,6 +356,7 @@ func TestAnotherPanesFailureIsNotHiddenByTheCancelItMakes(t *testing.T) {
 // A pane the registry names twice is named by its first Named.
 func TestTheFirstNamedOfAPaneNamesIt(t *testing.T) {
 	eachForeground(t, func(t *testing.T, r *rig) {
+		t.Helper()
 		_, p := r.open("talkable-1", 1)
 		r.runs(p[0], "claude", 7201, terminal.StatusWorking)
 		s := r.shim.ForNames(namesOf(herdrshim.Named{Name: "mg-talkable-1-judge", Kind: "claude", Pane: p[0]},
