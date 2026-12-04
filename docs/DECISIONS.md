@@ -5790,67 +5790,6 @@ skill versions); people add theirs to the sections before it, at the end of the 
     every method with more than one call reads its last call's result, so it fails there.
   - No migration, no new key, no new dependency. Two new environment variables for the live test,
     `MAGNUM_LIVE_REX` and `MAGNUM_LIVE_REX_BIN`.
-- **Every Codex launch and resume opts out of Codex's shared background server, where the installed Codex
-  takes `--no-daemon`** (2026-12-04). Codex 0.173.0 attaches an interactive launch to one app-server daemon
-  per `CODEX_HOME`, and starts it when none runs (feature `daemon_auto_start`, on by default; a running
-  daemon is attached even with it off). Its README (codex-rs/app-server-daemon, tag rust-v0.173.0) says
-  shared clients use the environment the daemon inherited when it started, with no per-client isolation.
-  All of magnum's panes use one `CODEX_HOME` (the operator's), and each pane has an environment of its own:
-  the identity (`GH_CONFIG_DIR`, `GH_TOKEN` blank, `GIT_AUTHOR_*`), `TMPDIR` (its scratch folder, emptied
-  at a round's end), `MAGNUM_HOOK_SOCKET` and its agent key. A pane attached to a daemon another terminal
-  started would run its `gh`, git and tests as that terminal, and its hook events could carry another
-  pane's key. No magnum launch could attach so far, but by accident: Codex leaves a launch out when it
-  carries `--no-daemon`, `--search`, `--oss`, `--profile`, `--strict-config`,
-  `--dangerously-bypass-hook-trust`, `--enable`/`--disable` or a `-c` other than `features.<name>=<bool>`,
-  `tui.fullscreen_transcript` and `suppress_unstable_features_warning` (codex-rs tui/src/daemon_startup.rs),
-  and every default line carries `-c tool_output_token_limit=…` (a resume `-c tui.resume_cwd=current` too);
-  nothing asserted it, and a config with `mcp_off = false`, `tool_output_limit = 0` and a judge without
-  effort launched a bare `codex --dangerously-bypass-approvals-and-sandbox`, which attaches. herdr-core's
-  manual also says Codex must run with `--no-daemon` under it, and its open issue #335 shows later
-  sessions carrying the first terminal's `HC_TERMINAL_ID`; magnum is about to run on herdr-core and Rex.
-  - The key: `[kinds.<name>] no_daemon`, args that keep a session off the CLI's shared server (codex:
-    `["--no-daemon"]`; claude, droid, omp: none; `[]` turns it off). Kind.Argv puts it after the
-    config-off args and before `start`, on a wrapper's line too (the operator's `codex` function passes
-    `--dangerously-bypass-approvals-and-sandbox`, three `-c` and `--search`, not this flag), once: a line
-    whose `resume`, `start`, `args` (without a wrapper) or role args carry it gets none. On a resume it
-    follows `resume <id>`, where `codex resume` parses it; with the wrapper the function's flags come
-    before `resume` and the flag after it, and `codex --help` and `codex resume --help` both list it.
-  - The gate: an older Codex refuses an unknown flag and starts no session (an unknown flag stopped every
-    Codex launch for a day on 2026-10-12), and the flag only came with openai/codex#46088 (merged
-    2026-09-17), after the 0.160 and 0.162 that magnum's comments cite. agents.Manager.NoDaemon reads the
-    help before a kind's first launch: `<kind> --help`, and `<kind> <subcommand> --help` for a `resume`
-    through a subcommand (codex: `codex resume --help`), from PATH (never the shell function), with no
-    terminal, `WrapperProbeTimeout` and only printing; the flag counts when an option line lists it (at a
-    line's start, after a short flag at most), not when a description names it. The answer is kept per
-    kind and logged when new; a help that could not be read leaves the flag out and is read again after 10
-    minutes (a read its context ended is not kept). A launch herdr refuses (whatever the cause: one more
-    read), or one whose prompt then finds the agent gone and the pane's error line naming the flag,
-    forgets the answer: a Codex replaced by an older one under a running daemon costs one launch, not
-    every launch until a restart. Each daemon's managers (the review daemon's, its learn agents', the factory's) read it on
-    their own, so eval replays, the liaison, the fix loop and the factory's roles get the same lines.
-  - `magnum doctor` has a `codex daemon` line for a kind with `no_daemon` on PATH: PASS with what the help
-    lists, or WARN with what the probe found (the help does not list it, or failed and why) and that the
-    lines go without it, as before. `magnum roles --kinds` prints a `no daemon:` line and shows the flag on
-    a role's `starts` line, as a Codex whose help lists it gets it.
-  - Not changed: `codex review` (the codex-review shell role) and `codex exec` take no such flag and run
-    in their own process. The resume line `magnum status` and the board show is a person's, in their own
-    terminal, and carries none (its `-c tui.resume_cwd=current` keeps it off the server anyway).
-  - Rejected: a version gate (no Codex release before 0.173.0 was checked, and the help asks the binary
-    that will run); `-c features.daemon_auto_start=false` (on the allow list: it only stops a start, and a
-    running daemon is still attached); a `CODEX_HOME` per pane (the login, sessions, folder trust and hooks
-    live there; README "Magnum never gives its sessions a `CODEX_HOME` of their own"); leaving the flag
-    off a wrapper's line like `args` (the wrapper's own flags are unknown, and a function that passes it
-    sets `no_daemon = []`); reading the help at every launch (one read, and the failed-launch recovery
-    covers a downgrade).
-  - Tests, failing first: TestNoCodexLaunchOrResumeCanAttachToASharedDaemon (agents: plain, wrapper,
-    bypass, resume, a bare config, `--search`, the flag in `start` or `args`; it checks each launch line
-    against Codex 0.173.0's rule and that the flag comes once, after `resume <id>`; the bare config's
-    launch was attachable and no line had the flag). New with the code: TestTheNoDaemonFlagFollowsTheInstalledCodex
-    (0.173.0's help: present; an older help, a resume help without it, a help that fails: absent),
-    TestTheNoDaemonProbeIsKeptAndReadAgainAfterAFailedStart, TestALaunchThatDiedOnTheFlagReadsTheHelpAgain,
-    TestHelpListsAnOptionNotAMention (agents), TestArgvPassesNoDaemonOnceWhereTheCLITakesIt (config),
-    TestDoctorSaysWhetherCodexLaunchesPassNoDaemon and the `no daemon:` line in TestRolesKinds (cli).
-  - No migration, one new key (`[kinds.<name>] no_daemon`), no new dependency.
 
 - **Contract 2: Send, the status's time and turn, the foreground in List, the instance, and ended panes**
   (2026-12-04, bridge S2). herdr's behaviour does not change. herdrterm answers the new call with
@@ -5946,6 +5885,95 @@ skill versions); people add theirs to the sections before it, at the end of the 
     hcterm and 26 of rexterm. All are killed. One of them (the Lua check of a dead block) is killed only by the
     live test, because the fake runs no Lua.
   - No migration, no new key, no new dependency, no new environment variable.
+
+- **Every Codex launch and resume opts out of Codex's shared background server, where the installed Codex
+  takes `--no-daemon`** (2026-12-04). Codex 0.173.0 attaches an interactive launch to one app-server daemon
+  per `CODEX_HOME`, and starts it when none runs (feature `daemon_auto_start`, on by default; a running
+  daemon is attached even with it off). Its README (codex-rs/app-server-daemon, tag rust-v0.173.0) says
+  shared clients use the environment the daemon inherited when it started, with no per-client isolation.
+  All of magnum's panes use one `CODEX_HOME` (the operator's), and each pane has an environment of its own:
+  the identity (`GH_CONFIG_DIR`, `GH_TOKEN` blank, `GIT_AUTHOR_*`), `TMPDIR` (its scratch folder, emptied
+  at a round's end), `MAGNUM_HOOK_SOCKET` and its agent key. A pane attached to a daemon another terminal
+  started would run its `gh`, git and tests as that terminal, and its hook events could carry another
+  pane's key. No magnum launch could attach so far, but by accident. Codex leaves a launch out when it
+  carries `--no-daemon`, `--oss`, `--profile`, `--strict-config` or `--dangerously-bypass-hook-trust`, or a
+  command-line override it does not allow (codex-rs tui/src/daemon_startup.rs, `exclusion` and
+  `config_exclusion`). It allows `features.<name>=<bool>` with no dot in the name (`--enable <name>` and
+  `--disable <name>` become such overrides), a non-empty `features` table of bools, and
+  `tui.fullscreen_transcript` or `suppress_unstable_features_warning` set to a bool. `--search` is
+  `web_search="live"`, which it does not allow. Every default line carries `-c tool_output_token_limit=…`
+  (a resume `-c tui.resume_cwd=current` too). Nothing asserted it, and a config with `mcp_off = false`,
+  `tool_output_limit = 0` and a judge without effort launched a bare
+  `codex --dangerously-bypass-approvals-and-sandbox`, which attaches. herdr-core's manual also says Codex
+  must run with `--no-daemon` under it, and its open issue #335 shows later sessions carrying the first
+  terminal's `HC_TERMINAL_ID`. magnum is about to run on herdr-core and Rex.
+  - The key: `[kinds.<name>] no_daemon`, args that keep a session off the CLI's shared server (codex:
+    `["--no-daemon"]`; claude, droid, omp: none; `[]` turns it off). Kind.Argv puts it after the
+    config-off args and before `start`, on a wrapper's line too (the operator's `codex` function passes
+    `--dangerously-bypass-approvals-and-sandbox`, three `-c` and `--search`, not this flag), once: a line
+    whose `resume`, `start`, `args` (without a wrapper) or role args carry it gets none. On a resume it
+    follows `resume <id>`, where `codex resume` parses it. With the wrapper the function's flags come
+    before `resume` and the flag after it, and Codex ORs the two levels, so they do not clash.
+  - The gate: an older Codex refuses an unknown flag and starts no session (an unknown flag stopped every
+    Codex launch for a day on 2026-10-12), and the flag only came with openai/codex#46088 (merged
+    2026-09-17), after the 0.160 and 0.162 that magnum's comments cite. agents.Manager.NoDaemon reads the
+    help before a kind's first launch: `<kind> --help`, and `<kind> <subcommand> --help` for a `resume`
+    through a subcommand (codex: `codex resume --help`), from PATH (never the shell function), with no
+    terminal, `WrapperProbeTimeout` and only printing. The flag counts only on an option line of clap's:
+    at most six spaces in, after a short flag at most. A description line names it without listing it,
+    and 0.173.0's `codex resume --help` wraps "--last to pick the most recent recorded session" onto a line
+    ten spaces in. The answer is kept per kind and logged when new. A help that could not be read leaves
+    the flag out and is read again after 10 minutes, and a read whose context ended is not kept.
+  - A launch that dies on the flag: the CLI's own error line in the pane (paneError) names the flag as a
+    word. That is an older Codex ("error: unexpected argument '--no-daemon' found"), a zsh function that
+    passes it too, whose fresh launch carries it twice ("error: the argument '--no-daemon' cannot be used
+    multiple times"), or a conflict such as `--remote` ("ERROR: --no-daemon cannot be used with
+    --remote."). magnum reads that line where a launch shows it died: a start herdr refuses, a prompt
+    that finds the agent gone, and a start that clears a launch herdr lists as never come up. The help may
+    still list the flag, so a fresh read would turn it on again and every launch would die. The answer
+    turns off instead and keeps the digest of the helps it read. Every 10 minutes NoDaemon reads the help
+    again, and the flag stays off while the help reads the same. A help that reads differently (another
+    Codex) gives a new answer, and so does a daemon restart. One WARN line says why and how to clear it
+    (`[kinds.codex] no_daemon = []` or `wrapper = "bypass"` for such a function). At most one launch is
+    lost. A refused start or an error line that does not name the flag (`--no-daemonize` does not) keeps
+    the answer, with no second read. Each daemon's managers (the review daemon's, its learn agents', the
+    factory's) read the help and keep the answer on their own, so eval replays, the liaison, the fix loop
+    and the factory's roles get the same lines.
+  - `magnum doctor` has a `codex daemon` line for a kind with `no_daemon` on PATH. It passes with what
+    this machine's help lists and says that the daemons pass the flag, and that a daemon started under a
+    Codex whose help did not list it keeps that answer until it restarts. It warns with what the probe
+    found (the help does not list it, or failed and why) and that the lines go without it, as before.
+    When the flag is passed and the launch lines run through a zsh function or alias (`wrapper` not
+    `bypass`), it reads it with `whence -f` and warns when it passes the flag itself. A read that fails
+    adds nothing. `magnum roles --kinds` prints a `no daemon:` line and shows the flag on a role's
+    `starts` line, as a Codex whose help lists it gets it.
+  - Not changed: `codex review` (the codex-review shell role) and `codex exec` take no such flag and run
+    in their own process. The resume line `magnum status` and the board show is a person's, in their own
+    terminal, and carries none (its `-c tui.resume_cwd=current` keeps it off the server anyway).
+  - Rejected: a version gate (no Codex release before 0.173.0 was checked, and the help asks the binary
+    that will run); `-c features.daemon_auto_start=false` (on the allow list: it only stops a start, and a
+    running daemon is still attached); a `CODEX_HOME` per pane (the login, sessions, folder trust and hooks
+    live there; README "Magnum never gives its sessions a `CODEX_HOME` of their own"); leaving the flag
+    off a wrapper's line like `args` (the wrapper's own flags are unknown, and a function that passes it
+    sets `no_daemon = []`); reading the help at every launch (one read, and the dead-launch rule covers a
+    downgrade); forgetting the answer after any refused start (a fresh read of the same help turns the
+    flag on again, and the next launch dies the same way).
+  - Tests, failing first: TestNoCodexLaunchOrResumeCanAttachToASharedDaemon (agents: plain, wrapper,
+    bypass, resume, a bare config, `--search`, features overrides only, the flag in `start` or `args`; it
+    checks each launch line against Codex 0.173.0's rule, which TestDaemonAttachableFollowsCodexsRule
+    pins, and that the flag comes once, after `resume <id>`; the bare config's launch was attachable and
+    no line had the flag). TestALaunchThatDiesOnTheFlagLeavesItOffWhileTheHelpReadsTheSame (a wrapper
+    that passes the flag, as the review showed; a `--remote` line; an older Codex at the start; another
+    error and a longer flag change nothing), TestTheNoDaemonAnswerIsKept (a refused start the pane does
+    not tie to the flag), TestHelpListsAnOptionNotAMention (a wrapped description line, the real `codex
+    resume --help` without its `--last` option) and TestDoctorSaysWhetherCodexLaunchesPassNoDaemon (cli:
+    the PASS words, a function that passes the flag) failed on the first version.
+    TestAStartThatClearsALaunchDeadOnTheFlagGoesWithoutIt and the cancelled read of
+    TestTheNoDaemonAnswerIsKept fail on a mutant. New with the code: TestTheNoDaemonFlagFollowsTheInstalledCodex
+    (0.173.0's real helps, kept in `internal/agents/testdata`: present; an older help, a resume help
+    without it, a help that fails: absent), TestArgvPassesNoDaemonOnceWhereTheCLITakesIt (config) and the
+    `no daemon:` line in TestRolesKinds (cli).
+  - No migration, one new key (`[kinds.<name>] no_daemon`), no new dependency.
 
 ## Screens and commands
 

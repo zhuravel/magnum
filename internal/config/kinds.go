@@ -42,7 +42,9 @@ type Kind struct {
 	// (NoDaemonFlag; agents.Manager.NoDaemon reads `<kind> --help`, and
 	// `<kind> <subcommand> --help` for a Resume through a subcommand). A
 	// line whose Resume, Start, Args (without a wrapper) or role args carry
-	// them already gets them once. codex: ["--no-daemon"]. Empty = never.
+	// them already gets them once. After a launch whose pane error names
+	// the flag, a daemon goes without them until the help reads differently
+	// or it restarts. codex: ["--no-daemon"]. Empty = never.
 	NoDaemon []string `toml:"no_daemon"`
 	// Resume: args that resume session {session}, e.g. ["resume", "{session}"].
 	Resume []string `toml:"resume"`

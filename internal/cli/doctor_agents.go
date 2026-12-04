@@ -170,7 +170,11 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 			wrappers = append(wrappers, doctorPlainBinary(d, kind, k))
 		}
 		if onPath && k.NoDaemonFlag() != "" {
-			wrappers = append(wrappers, doctorNoDaemon(ctx, d, kind, k.NoDaemonFlag()))
+			fn := "" // the zsh function or alias magnum's launch lines run through
+			if (what == "function" || what == "alias") && mode != config.WrapperBypass {
+				fn = what
+			}
+			wrappers = append(wrappers, doctorNoDaemon(ctx, d, kind, k.NoDaemonFlag(), fn))
 		}
 	}
 	return append(out, wrappers...)
@@ -178,20 +182,41 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 
 // doctorNoDaemon is the "<kind> daemon" line of a kind with no_daemon args
 // (config.Kind.NoDaemon), from the probe the daemons run before a launch
-// (agents.Manager.NoDaemon): OK when the CLI's help lists the flag, so
-// every launch and resume passes it; a warning, saying what the probe
-// found, when the help does not list it or could not be read, so the lines
-// go without it, as before it.
-func doctorNoDaemon(ctx context.Context, d doctorDeps, kind, flag string) doctorCheck {
+// (agents.Manager.NoDaemon): OK when this machine's CLI lists the flag in
+// its help, so the daemons pass it to every launch and resume; a warning,
+// saying what the probe found, when the help does not list it or could not
+// be read, so the lines go without it, as before it. A daemon keeps the
+// answer it read until it restarts. fn, the zsh function or alias the
+// launch lines run through ("" for none, or wrapper = "bypass"), is read
+// (`whence -f`) when the flag is passed: one that passes the flag itself
+// makes a fresh launch carry it twice, which Codex refuses, so it is a
+// warning too. A read that fails adds nothing.
+func doctorNoDaemon(ctx context.Context, d doctorDeps, kind, flag, fn string) doctorCheck {
 	name := kind + " daemon"
 	ok, why := d.Agents.NoDaemon(ctx, kind)
-	if ok {
-		return doctorOK(name, fmt.Sprintf("%s: every %s launch and resume passes it, so no session runs in a shared background server started from another terminal's environment",
-			why, kind))
+	if ok && fn != "" {
+		if body, err := doctorShellProbe(ctx, d, 15*time.Second, "whence -f "+kind); err == nil && doctorNamesFlag(body, flag) {
+			return doctorWarned(name, fmt.Sprintf("this machine's %s, but the zsh %s %s passes %s itself: a fresh launch with magnum's %s too stops "+
+				"(\"the argument '%s' cannot be used multiple times\"), and a daemon goes without its own after the first", why, kind, fn, flag, flag, flag),
+				fmt.Sprintf("set [kinds.%s] no_daemon = [] (the %s's %s keeps the sessions off the shared server) or wrapper = \"bypass\" (magnum runs the binary), then restart the daemons",
+					kind, fn, flag))
+		}
 	}
-	return doctorWarned(name, fmt.Sprintf("%s: %s launches and resumes go without %s, as before it", why, kind, flag),
+	if ok {
+		return doctorOK(name, fmt.Sprintf("this machine's %s: the daemons pass it to every %s launch and resume "+
+			"(a daemon started under a %s whose help did not list it keeps that answer until it restarts)", why, kind, kind))
+	}
+	return doctorWarned(name, fmt.Sprintf("this machine's %s: %s launches and resumes go without %s, as before it", why, kind, flag),
 		fmt.Sprintf("update %s to a version whose help lists %s (Codex 0.173.0 does), then restart the daemons, which read the help at their first launch; [kinds.%s] no_daemon = [] stops asking",
 			kind, flag, kind))
+}
+
+// doctorNamesFlag reports whether s, a shell function's body or an alias,
+// names flag as a whole word (not --no-daemonize for --no-daemon).
+func doctorNamesFlag(s, flag string) bool {
+	return slices.Contains(strings.FieldsFunc(s, func(r rune) bool {
+		return r != '-' && r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	}), flag)
 }
 
 // doctorLogin runs a kind's login check (config.Kind.LoginArgv, read by

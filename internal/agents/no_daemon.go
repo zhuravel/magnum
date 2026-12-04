@@ -2,6 +2,9 @@ package agents
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -11,16 +14,26 @@ import (
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-// noDaemonRetry is how long the answer of a probe whose help could not be
-// read counts before NoDaemon reads the help again.
+// noDaemonRetry is how long an answer whose help could not be read, or one
+// a launch that died on the flag turned off, counts before NoDaemon reads
+// the help again.
 const noDaemonRetry = 10 * time.Minute
 
-// noDaemonAnswer is what one probe of a kind's help found (NoDaemon).
+// noDaemonAnswer is what one probe of a kind's help found (NoDaemon), or
+// that a launch with the flag died on it (noDaemonDied).
 type noDaemonAnswer struct {
-	ok     bool      // every help read lists the flag
-	why    string    // what the probe found, for doctor and the log
-	failed bool      // a help could not be read: read again after noDaemonRetry
-	at     time.Time // when the probe ran
+	ok      bool      // every help read lists the flag, and no launch died on it
+	why     string    // what the probe found, for doctor and the log
+	failed  bool      // a help could not be read
+	digest  string    // of the helps read, in order (helpDigest)
+	refused string    // the error line of a launch that died on the flag while these helps listed it
+	at      time.Time // when the probe ran or the launch died
+}
+
+// stale reports whether the answer is read again: one whose help could not
+// be read, or one a dead launch turned off, after noDaemonRetry.
+func (a noDaemonAnswer) stale(now time.Time) bool {
+	return (a.failed || a.refused != "") && now.Sub(a.at) >= noDaemonRetry
 }
 
 // NoDaemon reports whether the kind's launches and resumes get its
@@ -34,11 +47,12 @@ type noDaemonAnswer struct {
 // cannot be read, leaves it out and the lines are as they were before it.
 // The help runs from PATH, never through the user's shell function, with
 // no terminal and WrapperProbeTimeout; it only prints. The answer is kept
-// per kind: one whose help could not be read is read again after
-// noDaemonRetry (a probe its context ended is not kept), and a start herdr
-// refused (forgetNoDaemon) or one whose CLI died on the flag
-// (noDaemonRefused) forgets it, so a CLI replaced by an older one under a
-// running daemon costs one start. Each new answer is logged.
+// per kind; one whose help could not be read is read again after
+// noDaemonRetry, and a read whose context ended is not kept. A launch that
+// died on the flag (noDaemonDied) turns it off while the help reads the
+// same (its digest): read again every noDaemonRetry, it stays off until
+// the help reads differently (another CLI) or the daemon restarts. Each new
+// answer is logged.
 func (m *Manager) NoDaemon(ctx context.Context, kind string) (bool, string) {
 	k, ok := m.kindSpec(kind)
 	flag := k.NoDaemonFlag()
@@ -48,12 +62,19 @@ func (m *Manager) NoDaemon(ctx context.Context, kind string) (bool, string) {
 	m.mu.Lock()
 	prev, known := m.noDaemon[kind]
 	m.mu.Unlock()
-	if known && (!prev.failed || m.now().Sub(prev.at) < noDaemonRetry) {
+	if known && !prev.stale(m.now()) {
 		return prev.ok, prev.why
 	}
 	a := m.probeNoDaemon(ctx, kind, k, flag)
 	if ctx.Err() != nil || m.d.Runner == nil {
+		if known {
+			return prev.ok, prev.why
+		}
 		return a.ok, a.why
+	}
+	if known && prev.refused != "" && (a.failed || a.digest == prev.digest) {
+		prev.at = a.at // the same CLI: the flag stays off
+		a = prev
 	}
 	m.mu.Lock()
 	m.noDaemon[kind] = a
@@ -76,7 +97,7 @@ func (m *Manager) probeNoDaemon(ctx context.Context, kind string, k config.Kind,
 	if sub := resumeSubcommand(k); sub != "" {
 		helps = append(helps, []string{sub, "--help"})
 	}
-	var read []string
+	var read, texts []string
 	for _, args := range helps {
 		line := "`" + kind + " " + strings.Join(args, " ") + "`"
 		if m.d.Runner == nil {
@@ -87,8 +108,10 @@ func (m *Manager) probeNoDaemon(ctx context.Context, kind string, k config.Kind,
 		if err != nil {
 			return noDaemonAnswer{why: line + " failed: " + textx.FirstLine(execx.Redact(err.Error())), failed: true, at: now}
 		}
-		if !helpLists(string(res.Stdout)+"\n"+string(res.Stderr), flag) {
-			return noDaemonAnswer{why: line + " does not list " + flag, at: now}
+		help := string(res.Stdout) + "\n" + string(res.Stderr)
+		texts = append(texts, help)
+		if !helpLists(help, flag) {
+			return noDaemonAnswer{why: line + " does not list " + flag, digest: helpDigest(texts), at: now}
 		}
 		read = append(read, line)
 	}
@@ -96,26 +119,53 @@ func (m *Manager) probeNoDaemon(ctx context.Context, kind string, k config.Kind,
 	if len(read) > 1 {
 		list = " list "
 	}
-	return noDaemonAnswer{ok: true, why: strings.Join(read, " and ") + list + flag, at: now}
+	return noDaemonAnswer{ok: true, why: strings.Join(read, " and ") + list + flag, digest: helpDigest(texts), at: now}
 }
 
-// forgetNoDaemon drops the kind's answer, so its next launch reads the help
-// again: a start failed, maybe on the flag (one without it costs one read).
-func (m *Manager) forgetNoDaemon(kind string) {
-	m.mu.Lock()
-	delete(m.noDaemon, kind)
-	m.mu.Unlock()
-}
-
-// noDaemonRefused forgets the kind's answer (forgetNoDaemon) when the error
-// line of a pane whose CLI died at its launch (paneError) names the kind's
-// no_daemon flag, as a CLI that does not know it says ("error: unexpected
-// argument '--no-daemon' found"): herdr took the launch, and only the
-// prompt after it found the agent gone.
-func (m *Manager) noDaemonRefused(kind, line string) {
-	if k, ok := m.kindSpec(kind); ok && k.NoDaemonFlag() != "" && strings.Contains(line, k.NoDaemonFlag()) {
-		m.forgetNoDaemon(kind)
+// helpDigest is the digest of the helps a probe read, in order.
+func helpDigest(texts []string) string {
+	h := sha256.New()
+	for _, t := range texts {
+		h.Write([]byte(t))
+		h.Write([]byte{0})
 	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// noDaemonDied turns the kind's no_daemon args off when line, the error
+// line of a pane whose CLI died at its launch (paneError), names their flag
+// as a word while magnum passed it: a CLI that does not know it ("error:
+// unexpected argument '--no-daemon' found"), a shell function that passes
+// it too ("error: the argument '--no-daemon' cannot be used multiple
+// times"), or a flag it conflicts with ("ERROR: --no-daemon cannot be used
+// with --remote."). The help may list the flag all the same, so the answer
+// keeps its digest and NoDaemon keeps it off while the help reads the
+// same: one launch lost, and one warning that says how to clear it. A line
+// that names no flag, or another flag, changes nothing.
+func (m *Manager) noDaemonDied(kind, line string) {
+	k, ok := m.kindSpec(kind)
+	flag := k.NoDaemonFlag()
+	if !ok || flag == "" || !namesFlag(line, flag) {
+		return
+	}
+	m.mu.Lock()
+	prev, known := m.noDaemon[kind]
+	if !known || !prev.ok {
+		m.mu.Unlock()
+		return // magnum did not pass the flag
+	}
+	a := noDaemonAnswer{why: "a " + kind + " launch with " + flag + " died on it (" + line + ")", digest: prev.digest, refused: line, at: m.now()}
+	m.noDaemon[kind] = a
+	m.mu.Unlock()
+	m.logAt(slog.LevelWarn, "%s: %s; its launches and resumes go without %s until `%s --help` reads differently or the daemon restarts "+
+		"(a shell function %s that passes %s itself wants [kinds.%s] no_daemon = [] or wrapper = \"bypass\")",
+		kind, a.why, flag, kind, kind, flag, kind)
+}
+
+// namesFlag reports whether line names flag as a whole word, not as the
+// start of a longer flag (--no-daemonize).
+func namesFlag(line, flag string) bool {
+	return regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(flag) + `(?:$|[^A-Za-z0-9_-])`).MatchString(line)
 }
 
 // resumeSubcommand is the subcommand a kind's Resume runs through, its
@@ -130,11 +180,12 @@ func resumeSubcommand(k config.Kind) string {
 }
 
 // helpLists reports whether a CLI's help lists flag as one of its options:
-// at the start of a line, after a short flag at most (clap's "  -c,
-// --config <key=value>", "      --no-daemon"), followed by its value or
-// nothing; a flag a description names, or a longer flag it begins, is no
-// listing.
+// on an option line of clap's, at most six spaces in and after a short
+// flag at most ("  -c, --config <key=value>", "      --no-daemon"),
+// followed by its value or nothing. A description line, wrapped deeper
+// ("          --last to pick the most recent recorded session"), names a
+// flag without listing it, and a longer flag it begins is another flag.
 func helpLists(help, flag string) bool {
-	re := regexp.MustCompile(`(?m)^[ \t]*(?:-[A-Za-z0-9], ?)?` + regexp.QuoteMeta(flag) + `(?:[ \t,=<\[]|$)`)
+	re := regexp.MustCompile(`(?m)^ {0,6}(?:-[A-Za-z0-9], ?)?` + regexp.QuoteMeta(flag) + `(?:[ \t,=<\[]|$)`)
 	return re.MatchString(help)
 }

@@ -189,21 +189,49 @@ func TestDoctorSaysWhetherCodexLaunchesPassNoDaemon(t *testing.T) {
 	_, d, _, ag := doctorFixture(t)
 	m := doctorByName(doctorAgentChecks(context.Background(), d))
 	c := m["codex daemon"]
-	if c.Status != "PASS" || !strings.Contains(c.Detail, "`codex --help` and `codex resume --help` list --no-daemon: every codex launch and resume passes it") {
+	if c.Status != "PASS" || c.Detail != "this machine's `codex --help` and `codex resume --help` list --no-daemon: the daemons pass it to every "+
+		"codex launch and resume (a daemon started under a codex whose help did not list it keeps that answer until it restarts)" {
 		t.Fatalf("codex daemon = %+v", c)
 	}
 	if _, ok := m["claude daemon"]; ok {
 		t.Fatalf("claude daemon = %+v, want no line (claude has no no_daemon args)", m["claude daemon"])
 	}
+	fake := d.Run.(*execx.Fake)
+	// A zsh codex function that passes the flag itself: a fresh launch would
+	// carry it twice, which Codex refuses.
+	body := func(s string) {
+		fake.Rules = slices.DeleteFunc(fake.Rules, func(r execx.Rule) bool { return slices.Equal(r.Prefix, []string{"zsh", "-ic", "whence -f codex"}) })
+		fake.Rules = append([]execx.Rule{{Prefix: []string{"zsh", "-ic", "whence -f codex"}, Result: execx.Result{Stdout: []byte(s)}}}, fake.Rules...)
+	}
+	body("codex () {\n\tcommand codex --no-daemon \"$@\"\n}\n")
+	c = doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]
+	if c.Status != "WARN" || !strings.Contains(c.Detail, "the zsh codex function passes --no-daemon itself") ||
+		!strings.Contains(c.Detail, "cannot be used multiple times") || !strings.Contains(c.Fix, "[kinds.codex] no_daemon = []") ||
+		!strings.Contains(c.Fix, `wrapper = "bypass"`) {
+		t.Fatalf("codex daemon under a function with the flag = %+v", c)
+	}
+	k := d.Config.Kinds[config.KindCodex]
+	k.Wrapper = config.WrapperBypass // magnum runs the binary, never the function
+	d.Config.Kinds[config.KindCodex] = k
+	if c := doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]; c.Status != "PASS" {
+		t.Fatalf("codex daemon with wrapper bypass = %+v", c)
+	}
+	k.Wrapper = config.WrapperAuto
+	d.Config.Kinds[config.KindCodex] = k
+	for _, s := range []string{"codex () {\n\tcommand codex --no-daemonize \"$@\"\n}\n", "codex () {\n\tcommand codex \"$@\"\n}\n"} {
+		body(s)
+		if c := doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]; c.Status != "PASS" {
+			t.Fatalf("codex daemon under %q = %+v", s, c)
+		}
+	}
 	for _, why := range []string{"`codex --help` does not list --no-daemon", "`codex --help` failed: exec: \"codex\": executable file not found in $PATH"} {
 		ag.noDaemon = map[string]string{config.KindCodex: why}
 		c := doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]
-		if c.Status != "WARN" || c.Detail != why+": codex launches and resumes go without --no-daemon, as before it" ||
+		if c.Status != "WARN" || c.Detail != "this machine's "+why+": codex launches and resumes go without --no-daemon, as before it" ||
 			!strings.Contains(c.Fix, "update codex to a version whose help lists --no-daemon") || !strings.Contains(c.Fix, "restart the daemons") {
 			t.Fatalf("codex daemon (%s) = %+v", why, c)
 		}
 	}
-	fake := d.Run.(*execx.Fake)
 	fake.Rules = append([]execx.Rule{{Prefix: []string{"zsh", "-ic", "whence -w codex"}, Result: execx.Result{Stdout: []byte("codex: none\n")}}}, fake.Rules...)
 	if c, ok := doctorByName(doctorAgentChecks(context.Background(), d))["codex daemon"]; ok {
 		t.Fatalf("codex daemon without codex on PATH = %+v, want no line", c)

@@ -2548,13 +2548,13 @@ func (m *Manager) NoDaemon(ctx context.Context, kind string) (bool, string)
     it and starts no session (an unknown flag stopped every Codex launch on
     2026-10-12), so a help that does not list it, or one that cannot be read,
     leaves it out and the lines are as they were before it. The help runs
-    from PATH, never through the user's shell function, with no terminal
-    and WrapperProbeTimeout; it only prints. The answer is kept per kind:
-    one whose help could not be read is read again after noDaemonRetry (a probe
-    its context ended is not kept), and a start herdr refused (forgetNoDaemon)
-    or one whose CLI died on the flag (noDaemonRefused) forgets it, so a CLI
-    replaced by an older one under a running daemon costs one start. Each new
-    answer is logged.
+    from PATH, never through the user's shell function, with no terminal and
+    WrapperProbeTimeout; it only prints. The answer is kept per kind; one whose
+    help could not be read is read again after noDaemonRetry, and a read whose
+    context ended is not kept. A launch that died on the flag (noDaemonDied)
+    turns it off while the help reads the same (its digest): read again every
+    noDaemonRetry, it stays off until the help reads differently (another CLI)
+    or the daemon restarts. Each new answer is logged.
 
 func (m *Manager) NoteModelLimit(ctx context.Context, s store.Session, h Health) (ModelLimit, error)
     NoteModelLimit records that the model of session s hit its own limit (h,
@@ -7506,7 +7506,9 @@ type Kind struct {
 	// (NoDaemonFlag; agents.Manager.NoDaemon reads `<kind> --help`, and
 	// `<kind> <subcommand> --help` for a Resume through a subcommand). A
 	// line whose Resume, Start, Args (without a wrapper) or role args carry
-	// them already gets them once. codex: ["--no-daemon"]. Empty = never.
+	// them already gets them once. After a launch whose pane error names
+	// the flag, a daemon goes without them until the help reads differently
+	// or it restarts. codex: ["--no-daemon"]. Empty = never.
 	NoDaemon []string `toml:"no_daemon"`
 	// Resume: args that resume session {session}, e.g. ["resume", "{session}"].
 	Resume []string `toml:"resume"`

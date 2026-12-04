@@ -281,7 +281,9 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		res, err = m.d.Herdr.AgentStart(ctx, opts)
 	}
 	if err != nil {
-		m.forgetNoDaemon(kindName) // a CLI that no longer takes the flag stops here: read its help again
+		if noDaemon { // the CLI's own error line, never herdr's message, which may echo the launch line
+			m.noDaemonDied(kindName, m.paneError(ctx, paneID))
+		}
 		// agent_not_ready: blocked during startup, e.g. at a trust dialog.
 		if ctx.Err() == nil && (herdr.IsCode(err, codeAgentNotReady) || herdr.IsCode(err, herdr.CodeAgentBlocked) || herdr.IsTimeout(err)) {
 			if a, ok := m.startAfterTrustDialog(ctx, pr.ID, r, kindName, ref, dir, gate); ok {
