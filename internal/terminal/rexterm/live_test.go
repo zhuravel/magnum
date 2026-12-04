@@ -1,0 +1,629 @@
+package rexterm_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/rexterm"
+)
+
+// liveServer is a Rex server the live test started for itself: its own
+// state in a temporary directory, its socket behind a short link in /tmp
+// (a socket path has a length limit), program resume off, and shells that
+// read no zsh startup file of the user's (ZDOTDIR is an empty directory).
+type liveServer struct {
+	bin, dir, link string
+	wait           time.Duration // how long start waits for the server to answer
+	cmd            *exec.Cmd
+}
+
+func (s *liveServer) socket() string { return filepath.Join(s.link, "server.sock") }
+
+// env is the server's environment: nothing of the test's but what a shell
+// needs, and no REX_* but its own.
+func (s *liveServer) env() []string {
+	return []string{"HOME=" + filepath.Join(s.dir, "home"), "USER=" + os.Getenv("USER"), "LOGNAME=" + os.Getenv("USER"),
+		"SHELL=/bin/zsh", "ZDOTDIR=" + filepath.Join(s.dir, "zdot"), "TMPDIR=" + filepath.Join(s.dir, "tmp"),
+		"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", "TERM=xterm-256color", "REX_AUTOSTART=0",
+		"REX_RUNTIME_DIR=" + s.link}
+}
+
+// start starts the server and waits until it answers, for s.wait at most.
+func (s *liveServer) start() error {
+	log, err := os.OpenFile(filepath.Join(s.dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	cmd := exec.Command(s.bin, "server", "run", "--listen", "unix://"+s.socket(), "--state-dir", filepath.Join(s.dir, "state"),
+		"--config", filepath.Join(s.dir, "init.lua"))
+	cmd.Env, cmd.Stdout, cmd.Stderr = s.env(), log, log
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	s.cmd = cmd
+	for deadline := time.Now().Add(s.wait); ; time.Sleep(100 * time.Millisecond) {
+		if _, err := os.Stat(s.socket()); err == nil && s.ctl("ls", "--json") == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the Rex server did not answer in %s; its log is %s", s.wait, filepath.Join(s.dir, "server.log"))
+		}
+	}
+}
+
+// launch starts the server for t, its stop registered with t's cleanup
+// first: a server that does not answer in time is stopped all the same.
+func (s *liveServer) launch(t *testing.T) error {
+	t.Helper()
+	t.Cleanup(func() { s.stop(t) })
+	return s.start()
+}
+
+// ctl runs `rex -S <socket> args...` in the server's environment.
+func (s *liveServer) ctl(args ...string) error {
+	cmd := exec.Command(s.bin, append([]string{"-S", s.socket()}, args...)...)
+	cmd.Env = s.env()
+	return cmd.Run()
+}
+
+// stop stops the server and waits for it to exit (killing it after 10s).
+func (s *liveServer) stop(t *testing.T) {
+	t.Helper()
+	if s.cmd == nil {
+		return
+	}
+	if err := s.ctl("server", "stop"); err != nil {
+		t.Logf("rex server stop: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		_ = s.cmd.Process.Kill()
+		<-done
+		t.Errorf("the Rex server did not stop in 10s; killed it")
+	}
+	s.cmd = nil
+}
+
+// startLiveServer starts the test's own Rex server, which t's cleanup stops
+// and whose link it removes.
+func startLiveServer(t *testing.T, bin string) *liveServer {
+	t.Helper()
+	s := &liveServer{bin: bin, dir: t.TempDir(), link: fmt.Sprintf("/tmp/magnum-live-rex-%d", os.Getpid()), wait: 15 * time.Second}
+	for _, d := range []string{"run", "state", "home", "zdot", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(s.dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, "init.lua"), []byte("rex.set(\"resume.defaults\", false)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(s.dir, "run"), s.link); err != nil {
+		t.Fatalf("the socket's link: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(s.link); err != nil {
+			t.Errorf("removing the socket's link: %v", err)
+		}
+	})
+	if err := s.launch(t); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// The live test's server is stopped when the test ends even when it never
+// answered (a start that timed out): nothing of the test keeps running. A
+// rex whose server never listens stands in for one that starts too slowly.
+func TestALiveServerThatNeverAnswersIsStopped(t *testing.T) {
+	dir := t.TempDir()
+	pidFile, bin := filepath.Join(dir, "pid"), filepath.Join(dir, "rex")
+	script := "#!/bin/sh\ncase \"$*\" in\n*'server run'*) echo $$ > '" + pidFile + "'; exec sleep 60 ;;\n" +
+		"*'server stop'*) kill \"$(cat '" + pidFile + "')\"; exit 0 ;;\nesac\nexit 4\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := &liveServer{bin: bin, dir: t.TempDir(), link: t.TempDir(), wait: 300 * time.Millisecond}
+	t.Run("a start that times out", func(t *testing.T) {
+		if err := s.launch(t); err == nil {
+			t.Error("a server that never answers started")
+		}
+	})
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the server never ran: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatalf("the server (pid %d) still ran after its test ended", pid)
+	}
+}
+
+// TestLiveRexAdapter drives every method of the adapter against a Rex
+// server it starts for itself, with plain shell programs. It runs only with
+// MAGNUM_LIVE_REX=1 and the rex binary in MAGNUM_LIVE_REX_BIN, and touches
+// no other server: its own has a magnum-live- socket link and session.
+func TestLiveRexAdapter(t *testing.T) {
+	if os.Getenv("MAGNUM_LIVE_REX") != "1" {
+		t.Skip("set MAGNUM_LIVE_REX=1 and MAGNUM_LIVE_REX_BIN to the rex binary to run against a Rex server of the test's own")
+	}
+	bin := os.Getenv("MAGNUM_LIVE_REX_BIN")
+	if bin == "" {
+		t.Fatal("MAGNUM_LIVE_REX_BIN names no rex binary")
+	}
+	srv := startLiveServer(t, bin)
+	ep := terminal.Endpoint{Name: "magnum-live-rexterm", Socket: srv.socket()}
+	b, err := rexterm.New(bin, ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &live{t: t, b: b, srv: srv}
+	l.openAndList()
+	l.labels()
+	l.scripts()
+	l.reads()
+	l.screens()
+	l.process()
+	l.keys()
+	l.keyBytes()
+	l.status()
+	l.refusals()
+	l.closed()
+	l.restart()
+}
+
+// live is the live test's state: the backend, its server, and what the
+// steps made.
+type live struct {
+	t                *testing.T
+	b                *rexterm.Backend
+	srv              *liveServer
+	g1, g2           terminal.Group
+	root, below, rgt terminal.Pane
+	dir1             string
+}
+
+func (l *live) ctx() context.Context { return l.t.Context() }
+
+func (l *live) must(what string, err error) {
+	l.t.Helper()
+	if err != nil {
+		l.t.Fatalf("%s: %v", what, err)
+	}
+}
+
+// waitFor polls cond every 100ms for up to 10s.
+func (l *live) waitFor(what string, cond func() bool) {
+	l.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			l.t.Fatalf("waited 10s for %s", what)
+		}
+	}
+}
+
+func (l *live) read(pane string, r terminal.ReadSpec) terminal.Screen {
+	l.t.Helper()
+	s, err := l.b.Read(l.ctx(), pane, r)
+	l.must(fmt.Sprintf("Read(%+v)", r), err)
+	return s
+}
+
+// shows waits until pane's recent text has want.
+func (l *live) shows(pane, want string) {
+	l.t.Helper()
+	l.waitFor(fmt.Sprintf("%q in %s", want, pane), func() bool {
+		return strings.Contains(l.read(pane, terminal.ReadSpec{Source: terminal.RecentUnwrapped}).Text, want)
+	})
+}
+
+func (l *live) timed(what string, f func()) {
+	start := time.Now()
+	f()
+	l.t.Logf("%s took %s", what, time.Since(start).Round(time.Millisecond))
+}
+
+func (l *live) openAndList() {
+	t, ctx := l.t, l.ctx()
+	l.timed("List of a session that does not exist yet", func() {
+		v, err := l.b.List(ctx)
+		l.must("List", err)
+		if len(v.Groups)+len(v.Panes) > 0 {
+			t.Fatalf("List before any Open = %+v", v)
+		}
+	})
+	l.dir1 = t.TempDir()
+	env := map[string]string{"MAGNUM_LIVE_X": "alice and bob"}
+	var err error
+	l.timed("Open that makes the session", func() {
+		l.g1, l.root, err = l.b.Open(ctx, terminal.GroupSpec{Label: "magnum-live-g1", Cwd: l.dir1, Env: env})
+	})
+	l.must("Open", err)
+	l.timed("Open in the session", func() {
+		l.g2, _, err = l.b.Open(ctx, terminal.GroupSpec{Label: "magnum-live-g1", Cwd: t.TempDir()})
+	})
+	l.must("Open of a second group of the label", err)
+	if l.g1.ID == l.g2.ID || l.root.Group != l.g1.ID || l.g1.Label != "magnum-live-g1" {
+		t.Fatalf("Open gave %+v and %+v, root %+v", l.g1, l.g2, l.root)
+	}
+	t.Logf("Open: group %s, root %s labeled %q", l.g1.ID, l.root.ID, l.root.Label)
+	l.below, err = l.b.Split(ctx, l.root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: t.TempDir()})
+	l.must("Split below", err)
+	l.timed("Split right", func() { l.rgt, err = l.b.Split(ctx, l.root.ID, terminal.PaneSpec{}) })
+	l.must("Split right", err)
+	if l.below.Group != l.g1.ID || l.rgt.Group != l.g1.ID {
+		t.Fatalf("splits %+v %+v not in %s", l.below, l.rgt, l.g1.ID)
+	}
+	var v terminal.View
+	l.timed("List of 2 groups and 4 panes", func() { v, err = l.b.List(ctx) })
+	l.must("List", err)
+	in := 0
+	for _, p := range v.Panes {
+		if p.Group == l.g1.ID {
+			in++
+		}
+	}
+	if len(v.Groups) != 2 || in != 3 || len(v.Panes) != 4 {
+		t.Fatalf("List = %+v, want 2 groups and 3 panes in %s", v, l.g1.ID)
+	}
+	t.Logf("List: %d groups, %d panes; group labels %q and %q", len(v.Groups), len(v.Panes), v.Groups[0].Label, v.Groups[1].Label)
+	fresh, err := rexterm.New(l.srv.bin, terminal.Endpoint{Name: "MAGNUM-LIVE-REXTERM", Socket: l.srv.socket()})
+	l.must("New", err)
+	if v2, err := fresh.List(ctx); err != nil || len(v2.Panes) != 4 {
+		t.Fatalf("a second backend, the label in capitals: List = %+v, %v", v2, err)
+	}
+}
+
+func (l *live) labels() {
+	t, ctx := l.t, l.ctx()
+	for _, label := range []string{"judge", ""} {
+		l.must("Label", l.b.Label(ctx, l.below.ID, label))
+		p, err := l.b.Get(ctx, l.below.ID)
+		l.must("Get", err)
+		if p.Label != label {
+			t.Fatalf("Get after Label(%q) = %q", label, p.Label)
+		}
+	}
+	if err := l.b.Label(ctx, l.below.ID, "bad\alabel"); err == nil || errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Label with a control character = %v, want Rex's refusal", err)
+	} else {
+		t.Logf("Label with a control character: %v", err)
+	}
+	if err := l.b.Label(ctx, l.below.ID, "  padded  "); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := l.b.Get(ctx, l.below.ID)
+	t.Logf("Label(%q) reads back %q", "  padded  ", p.Label)
+}
+
+// scripts runs the adapter's two Lua scripts as Rex runs them: the batch
+// stops at its first error (the window after a failed call is never made),
+// and the list goes on past a block's call that Rex answered with an error
+// (one with an API status).
+func (l *live) scripts() {
+	t, ctx := l.t, l.ctx()
+	run := rexterm.ExecRun(l.srv.bin)
+	do := func(script string, in any) map[string]any {
+		t.Helper()
+		stdin, err := json.Marshal(in)
+		l.must("the script's arguments", err)
+		out, stderr, exit, err := run(ctx, stdin, []string{"-S", l.srv.socket(), "do", "-s", l.b.Endpoint().Name, "-e", script, "--args", "-", "--json"})
+		var res map[string]any
+		if err != nil || exit != 0 || json.Unmarshal(out, &res) != nil {
+			t.Fatalf("rex do = exit %d, %v, %q, %q", exit, err, out, stderr)
+		}
+		return res
+	}
+	shell := map[string]any{"block": map[string]any{"flavor": "com.superlogical.terminal.shell"}}
+	res := do(rexterm.BatchScript, map[string]any{"calls": []any{
+		map[string]any{"method": "block.close", "session": true, "payload": map[string]any{"block_id": "block:01a23f00-0000-7000-8000-000000000001"}},
+		map[string]any{"method": "session.new_window", "session": true, "payload": map[string]any{"window_label": "magnum-live-never", "focus": false, "layout": shell}},
+	}})
+	results, _ := res["results"].([]any)
+	if len(results) != 1 || !strings.Contains(fmt.Sprint(results[0]), "not found") {
+		t.Fatalf("the batch after a failed call = %v, want that call's error alone", res)
+	}
+	v, err := l.b.List(ctx)
+	l.must("List", err)
+	if slices.ContainsFunc(v.Groups, func(g terminal.Group) bool { return g.Label == "magnum-live-never" }) {
+		t.Fatalf("the batch made the window after its failed call: %+v", v.Groups)
+	}
+	res = do(rexterm.ListScript, map[string]any{"methods": []string{"com.superlogical.terminal.title", "com.superlogical.terminal.nope"}})
+	blocks, _ := res["blocks"].([]any)
+	if len(blocks) != len(v.Panes) || res["error"] != nil || !strings.Contains(fmt.Sprint(blocks[len(blocks)-1]), "status=") {
+		t.Fatalf("the list with a method Rex has not = %v, want every block with that method's error", res)
+	}
+	t.Logf("the batch stopped at %v; the list went on past %d errors with a status", results[0], len(blocks))
+}
+
+func (l *live) reads() {
+	t, ctx := l.t, l.ctx()
+	l.waitFor("the root's prompt", func() bool { return l.read(l.root.ID, terminal.ReadSpec{}).Text != "" })
+	l.must("Run", l.b.Run(ctx, l.root.ID, `seq -f 'row-%04g' 1 40; echo "x=$MAGNUM_LIVE_X"; echo "wd=$(pwd -P)"`))
+	l.shows(l.root.ID, "wd=")
+	all := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped})
+	dir, _ := filepath.EvalSymlinks(l.dir1)
+	for _, want := range []string{"row-0001", "row-0040", "x=alice and bob", "wd=" + dir} {
+		if !strings.Contains(all.Text, want) {
+			t.Fatalf("the recent read lacks %q: %q", want, all.Text)
+		}
+	}
+	var vis terminal.Screen
+	l.timed("Read visible", func() { vis = l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible}) })
+	rows := strings.Split(vis.Text, "\n")
+	if len(rows) > 24 || !strings.Contains(vis.Text, "row-0040") || strings.Contains(vis.Text, "row-0010") {
+		t.Fatalf("the visible read (%d rows) = %q", len(rows), vis.Text)
+	}
+	t.Logf("Read visible: %d rows, first %q, last %q", len(rows), rows[0], rows[len(rows)-1])
+	ansi := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible, ANSI: true})
+	if !strings.Contains(ansi.Text, "row-0040") || strings.Contains(ansi.Text, "row-0010") {
+		t.Fatalf("the visible ANSI read = %q", ansi.Text)
+	}
+	var three terminal.Screen
+	l.timed("Read recent, 3 lines", func() { three = l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: 3}) })
+	if got := strings.Split(three.Text, "\n"); len(got) != 3 || !strings.Contains(three.Text, "wd=") {
+		t.Fatalf("Read(recent, 3) = %q", three.Text)
+	}
+	before := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 5})
+	l.must("Run", l.b.Run(ctx, l.root.ID, "echo bye-from-alice"))
+	l.shows(l.root.ID, "bye-from-alice")
+	after := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 5})
+	if after.Revision == before.Revision {
+		t.Fatalf("the revision stayed %d while the text changed", after.Revision)
+	}
+	l.must("Run", l.b.Run(ctx, l.root.ID, "printf '%0200d\\n' 7"))
+	l.shows(l.root.ID, strings.Repeat("0", 199)+"7")
+	wrapped := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: 8})
+	unwrapped := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 8})
+	if strings.Contains(wrapped.Text, strings.Repeat("0", 199)+"7") || !strings.Contains(unwrapped.Text, strings.Repeat("0", 199)+"7") {
+		t.Fatalf("a 200-column line: recent %q, unwrapped %q", wrapped.Text, unwrapped.Text)
+	}
+	t.Logf("a 200-column line: wrapped in the recent read, whole in the unwrapped one")
+}
+
+// screens checks the visible read against Rex's own text capture: on a
+// screen of colors, tabs, wide characters and a wrapped line, its text is
+// the text capture's rows of the screen; on the alternate screen, the
+// alternate screen alone, never the history behind it.
+func (l *live) screens() {
+	t, ctx := l.t, l.ctx()
+	l.must("Run", l.b.Run(ctx, l.root.ID, `clear; printf '\033[31mred\033[0m  mid  \tTAB|\n'; printf '漢字 wide 🙂 end\n'; printf '%0200d\n' 7; printf 'trail   \n'; printf '\033[44m      \033[0m bg\n'; printf 'a\tb\tc\n'; echo styled-$((40+2))`))
+	l.shows(l.root.ID, "styled-42")
+	var vis, text string
+	l.waitFor("the visible read to be the text capture's rows", func() bool {
+		vis = l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible}).Text
+		text = l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: strings.Count(vis, "\n") + 1}).Text
+		return vis == text
+	})
+	for _, want := range []string{"red  mid        TAB|", "漢字 wide 🙂 end", "trail   ", "       bg", "a       b       c", strings.Repeat("0", 80)} {
+		if !strings.Contains(vis, want) {
+			t.Fatalf("the visible read lacks %q: %q", want, vis)
+		}
+	}
+	t.Logf("a styled screen: the visible read (%d rows) is the text capture's rows", strings.Count(vis, "\n")+1)
+	l.must("Run", l.b.Run(ctx, l.root.ID, `printf '\033[?1049h\033[HALT-LINE\n'; sleep 3; printf '\033[?1049l'`))
+	l.waitFor("the alternate screen", func() bool {
+		return l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible}).Text == "ALT-LINE"
+	})
+	if ansi := l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible, ANSI: true}).Text; strings.Contains(ansi, "styled-42") ||
+		!strings.Contains(ansi, "ALT-LINE") {
+		t.Fatalf("the visible ANSI read of the alternate screen = %q", ansi)
+	}
+	l.waitFor("the shell's screen again", func() bool {
+		return strings.Contains(l.read(l.root.ID, terminal.ReadSpec{Source: terminal.Visible}).Text, "styled-42")
+	})
+	t.Logf("the alternate screen: the visible read is %q alone", "ALT-LINE")
+}
+
+func (l *live) process() {
+	t, ctx := l.t, l.ctx()
+	p, err := l.b.Process(ctx, l.root.ID)
+	l.must("Process", err)
+	if !terminal.IdleShell(p) {
+		t.Fatalf("the root at its prompt: %+v", p)
+	}
+	t.Logf("Process idle: %+v", p)
+	l.must("Run", l.b.Run(ctx, l.root.ID, "sleep 30"))
+	l.waitFor("sleep in the foreground", func() bool {
+		p, err = l.b.Process(ctx, l.root.ID)
+		return err == nil && len(p.Foreground) == 1 && p.Foreground[0].Name == "sleep"
+	})
+	if terminal.IdleShell(p) || p.ShellPID <= 0 {
+		t.Fatalf("a pane running sleep: %+v", p)
+	}
+	t.Logf("Process busy: %+v", p)
+	g, err := l.b.Get(ctx, l.root.ID)
+	l.must("Get", err)
+	dir, _ := filepath.EvalSymlinks(l.dir1)
+	if g.Cwd != dir || g.ForegroundCwd != dir {
+		t.Fatalf("Get's cwds = %q and %q, want %q", g.Cwd, g.ForegroundCwd, dir)
+	}
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, terminal.KeyCtrlC))
+	l.waitFor("an idle shell after ctrl+c", func() bool {
+		p, err = l.b.Process(ctx, l.root.ID)
+		return err == nil && terminal.IdleShell(p)
+	})
+}
+
+func (l *live) keys() {
+	ctx := l.t.Context()
+	// read is a builtin, so the shell stays in the foreground; keys typed
+	// before it runs wait in the tty for it.
+	l.must("Run", l.b.Run(ctx, l.root.ID, `read -r ans; echo "ans=[$ans]"`))
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, "Y", "?", "é", "/", terminal.KeyEnter))
+	l.shows(l.root.ID, "ans=[Y?é/]")
+	l.t.Logf("Keys(Y ? é / enter) typed %q", "ans=[Y?é/]")
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, terminal.KeyEsc, terminal.KeyCtrlU))
+}
+
+// keyBytes presses every key of magnum's vocabulary into a program that
+// writes the bytes it reads (od, the terminal raw) and checks each: the named
+// keys as a terminal sends them, ctrl+<a-z> as its control byte, characters
+// as themselves.
+func (l *live) keyBytes() {
+	t, ctx := l.t, l.ctx()
+	l.must("Run", l.b.Run(ctx, l.root.ID, `stty raw -echo min 0 time 20; od -An -tx1 -v > keys.hex; stty sane; echo keys-$((40+2))-read`))
+	l.waitFor("od reading the keys", func() bool {
+		p, err := l.b.Process(ctx, l.root.ID)
+		return err == nil && len(p.Foreground) == 1 && p.Foreground[0].Name == "od"
+	})
+	named := []terminal.Key{terminal.KeyUp, terminal.KeyDown, "right", "left", "tab", "backspace", terminal.KeyEnter, terminal.KeyEsc}
+	want := "1b5b41" + "1b5b42" + "1b5b43" + "1b5b44" + "09" + "7f" + "0d" + "1b"
+	var ctrl, chars []terminal.Key
+	for c := 'a'; c <= 'z'; c++ {
+		ctrl = append(ctrl, terminal.Key("ctrl+"+string(c)))
+		want += fmt.Sprintf("%02x", c-'a'+1)
+	}
+	for _, c := range "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?" {
+		chars = append(chars, terminal.Key(string(c)))
+		want += fmt.Sprintf("%02x", c)
+	}
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, named...))
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, ctrl...))
+	l.must("Keys", l.b.Keys(ctx, l.root.ID, chars...))
+	l.shows(l.root.ID, "keys-42-read")
+	raw, err := os.ReadFile(filepath.Join(l.dir1, "keys.hex"))
+	l.must("the bytes od read", err)
+	if got := strings.Join(strings.Fields(string(raw)), ""); got != want {
+		t.Fatalf("the keys sent\n%s\nwant\n%s", got, want)
+	}
+	t.Logf("%d keys sent the bytes a terminal sends: up %s, down %s, right %s, left %s, tab %s, backspace %s, enter %s, escape %s, ctrl+a %s ... ctrl+z %s",
+		len(named)+len(ctrl)+len(chars), want[0:6], want[6:12], want[12:18], want[18:24], want[24:26], want[26:28], want[28:30], want[30:32],
+		want[32:34], want[82:84])
+}
+
+func (l *live) status() {
+	t, ctx := l.t, l.ctx()
+	osc := func(fields string) string { return `printf '\033]7501;` + fields + `\033\\'` }
+	for _, c := range []struct {
+		fields string
+		status terminal.Status
+		kind   string
+	}{
+		{"state=working:app=fakeagent", terminal.StatusWorking, ""},
+		{"state=blocked:app=fakeagent:kind=permission", terminal.StatusBlocked, "permission"},
+		{"state=blocked:app=fakeagent", terminal.StatusBlocked, ""},
+		{"state=done:app=fakeagent", terminal.StatusDone, ""},
+	} {
+		l.must("Run", l.b.Run(ctx, l.rgt.ID, osc(c.fields)))
+		var p terminal.Pane
+		l.waitFor("status "+string(c.status), func() bool {
+			var err error
+			p, err = l.b.Get(ctx, l.rgt.ID)
+			return err == nil && p.Status == c.status && p.Kind == c.kind
+		})
+		v, err := l.b.List(ctx)
+		l.must("List", err)
+		i := slices.IndexFunc(v.Panes, func(q terminal.Pane) bool { return q.ID == l.rgt.ID })
+		if i < 0 || v.Panes[i].Status != c.status || v.Panes[i].Kind != c.kind || v.Panes[i].Program != "fakeagent" {
+			t.Fatalf("List's pane after OSC 7501 %s = %+v", c.fields, v.Panes[i])
+		}
+		t.Logf("OSC 7501 %s: Get and List read program %q, status %q, kind %q", c.fields, p.Program, p.Status, p.Kind)
+	}
+}
+
+func (l *live) refusals() {
+	t, ctx := l.t, l.ctx()
+	errs := map[string]error{
+		"Run":   l.b.Run(ctx, l.root.ID, "echo a\necho b"),
+		"Keys":  l.b.Keys(ctx, l.root.ID, "Enter"),
+		"Split": func() error { _, err := l.b.Split(ctx, l.root.ID, terminal.PaneSpec{Place: "diagonal"}); return err }(),
+	}
+	for m, err := range errs {
+		if !errors.Is(err, terminal.ErrInvalidInput) {
+			t.Fatalf("%s of a bad input = %v, want ErrInvalidInput", m, err)
+		}
+	}
+	// Rex would type into the root by its label ("shell") or the end of its
+	// id: the adapter takes a full id alone.
+	byLabel, bySuffix := l.b.Run(ctx, "shell", "echo typed-by-$((40+2))"), l.b.Keys(ctx, l.root.ID[len(l.root.ID)-8:], "y")
+	if !errors.Is(byLabel, terminal.ErrGone) || !errors.Is(bySuffix, terminal.ErrGone) {
+		t.Fatalf("Run by a label = %v, Keys by an id's end = %v; want ErrGone", byLabel, bySuffix)
+	}
+	if strings.Contains(l.read(l.root.ID, terminal.ReadSpec{}).Text, "typed-by-") {
+		t.Fatal("a name that is no full id typed into the root")
+	}
+	t.Logf("Run by a label: %v", byLabel)
+}
+
+func (l *live) closed() {
+	t, ctx := l.t, l.ctx()
+	l.must("ClosePane", l.b.ClosePane(ctx, l.below.ID))
+	_, errGet := l.b.Get(ctx, l.below.ID)
+	_, errRead := l.b.Read(ctx, l.below.ID, terminal.ReadSpec{Source: terminal.Visible})
+	_, errProcess := l.b.Process(ctx, l.below.ID)
+	_, errSplit := l.b.Split(ctx, l.below.ID, terminal.PaneSpec{})
+	errs := map[string]error{"Get": errGet, "Read": errRead, "Process": errProcess, "Split": errSplit,
+		"Label": l.b.Label(ctx, l.below.ID, "x"), "ClosePane": l.b.ClosePane(ctx, l.below.ID),
+		"Run": l.b.Run(ctx, l.below.ID, "echo hello"), "Keys": l.b.Keys(ctx, l.below.ID, terminal.KeyEnter, "y")}
+	for _, m := range slices.Sorted(func(yield func(string) bool) {
+		for m := range errs {
+			if !yield(m) {
+				return
+			}
+		}
+	}) {
+		err := errs[m]
+		if !errors.Is(err, terminal.ErrGone) || errors.Is(err, terminal.ErrUncertain) {
+			t.Fatalf("%s on a closed pane = %v, want ErrGone and certain", m, err)
+		}
+		t.Logf("%s on a closed pane: %v", m, err)
+	}
+	l.must("CloseGroup", l.b.CloseGroup(ctx, l.g2.ID))
+	err := l.b.CloseGroup(ctx, l.g2.ID)
+	if !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("CloseGroup of a closed group = %v", err)
+	}
+	t.Logf("CloseGroup of a closed group: %v", err)
+}
+
+func (l *live) restart() {
+	t, ctx := l.t, l.ctx()
+	l.must("Label", l.b.Label(ctx, l.root.ID, "shell"))
+	l.must("Label", l.b.Label(ctx, l.rgt.ID, "judge"))
+	l.srv.stop(t)
+	errs := map[string]error{"List": func() error { _, err := l.b.List(ctx); return err }(),
+		"Run": l.b.Run(ctx, l.root.ID, "echo hello"), "Keys": l.b.Keys(ctx, l.root.ID, "y"),
+		"Read": func() error { _, err := l.b.Read(ctx, l.root.ID, terminal.ReadSpec{}); return err }()}
+	for m, err := range errs {
+		if !errors.Is(err, terminal.ErrNoServer) || !errors.Is(err, terminal.ErrUnavailable) || errors.Is(err, terminal.ErrUncertain) {
+			t.Fatalf("%s with the server stopped = %v", m, err)
+		}
+	}
+	t.Logf("with the server stopped: %v", errs["Run"])
+	l.must("starting the server again", l.srv.start())
+	v, err := l.b.List(ctx)
+	l.must("List after the restart", err)
+	labels := map[string]string{}
+	for _, p := range v.Panes {
+		labels[p.ID] = p.Group + " " + p.Label
+	}
+	if len(v.Groups) != 1 || v.Groups[0].ID != l.g1.ID || v.Groups[0].Label != "magnum-live-g1" ||
+		labels[l.root.ID] != l.g1.ID+" shell" || labels[l.rgt.ID] != l.g1.ID+" judge" {
+		t.Fatalf("after a restart: %+v", v)
+	}
+	t.Logf("after a restart: group %s %q, panes %v", v.Groups[0].ID, v.Groups[0].Label, labels)
+	l.waitFor("a shell after the restart", func() bool {
+		p, err := l.b.Process(ctx, l.root.ID)
+		return err == nil && terminal.IdleShell(p)
+	})
+}

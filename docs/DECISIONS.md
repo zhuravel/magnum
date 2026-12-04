@@ -5674,6 +5674,123 @@ skill versions); people add theirs to the sections before it, at the end of the 
     stray import in the shim.
   - No migration, no new key, no new dependency, no herdr call changed.
 
+- **The Rex adapter: the contract on Rex 1.0.1 through its CLI** (2026-12-04, adapter wave; fix round 1 after the
+  review of 94958054).
+  - Why: each new backend gets an adapter that the contract suite holds, before any daemon uses it.
+    `internal/terminal/rexterm` puts Rex (Superlogical's terminal server) behind `terminal.Backend`. Nothing builds
+    it yet: `[panes] backend` still takes herdr alone.
+  - The mapping. An endpoint is one Rex session on magnum's own Rex server: `Endpoint{Backend: "rex", Name: <the
+    session's label>, Socket: <the server's socket>}`. A group is a window of the session and a pane is a block, both
+    by Rex's full ids (`window:<uuid>`, `block:<uuid>`). Rex's send, send-key and capture also find a block by its
+    label in any case, by the end of its id (4 characters or more) or, for `""`, the focused block (probed). So every
+    method takes a pane or a group by its full id alone, as Rex prints it, and any other name (a label, a position,
+    an id's end, an id in capitals, a window's id where a block is due) is ErrGone before rex runs: nothing is typed,
+    read or changed. Every call runs the rex binary with `-S <socket>`, autostart off (`REX_AUTOSTART=0`) and none of
+    magnum's own `REX_*` variables, which could point rex at another server, session or block or start a server.
+    `New` takes only an absolute socket path (or `unix://` and one), since `-S` also takes a host's label, and only a
+    session name that Rex reads as a label alone: digits alone, 4 hex characters or more, and a leading `-` are
+    ErrInvalidInput.
+  - One rex process per method where Rex allows it. A rex run costs about 30 ms, and `rex do -e` runs a Lua script
+    that makes several API calls in one connection (7 calls took 35 ms in the probe). So List is one script
+    (session.view, then the program status, process and title of each block), Get is one, and Open, Split, Label,
+    ClosePane, CloseGroup and Process are one each. This replaces `rex api call`, which makes one call per process.
+    The batch script stops at its first failed call, so no call runs after a failed one. The list script keeps a
+    block's call that Rex answered with an error (one with an API status: the block closed meanwhile) and stops at
+    a call the server never answered (no status: the connection broke). Input goes through `rex send` (the text on
+    stdin, never in the arguments) and `rex send-key`. Screens come from `rex capture`.
+  - Methods. Open is session.new_window. When the session does not exist, one script makes it with that window:
+    session.create, then session.attach of the new session, then its blocks. A script without `-s` may call
+    nothing of a session it is not attached to (probed: status 409, "stream is not attached to session").
+    Split is session.new_split after the anchor: Right is Rex's horizontal and Below its vertical. Label is
+    session.set_block_label. ClosePane is block.close, and a window closes with its last block while the session
+    stays. CloseGroup is session.close_window. Run is one `rex send` of the line and a carriage return. Keys sends
+    each run of named keys as one `rex send-key` (esc as escape) and each run of printable characters as one `rex
+    send`, because send-key reads characters on a US keyboard (it sends Y as y and does not know ?). ctrl+i and
+    ctrl+m go as tab and enter, the keys whose bytes (09 and 0d) a terminal sends for them: Rex 1.0.1's send-key
+    types nothing for them and exits 0 (found by the live test, which checks the bytes of every key of the
+    vocabulary). Recent is `rex capture`, RecentUnwrapped and `""` add `--unwrap`, and ANSI reads the vt format.
+    The adapter cuts the last Lines rows. Visible reads the block's size, then one vt capture. The vt capture ends
+    with every row of the screen, blank ones too, one row per screen row also where a line wrapped, and on the
+    alternate screen it is that screen alone (probed). So the screen is its last rows, as many as the size says and
+    never more. The text is those rows as the text capture writes them: without the style and other control
+    sequences, and a run of skipped cells (`ESC [ n C`, how the vt capture writes blank cells such as a tab's) as n
+    spaces. Text and screen are then of one moment. A resize between the size call and the capture moves the cut
+    by the rows it added or took. The revision is the FNV-1a hash of the text. Process takes the block's child as
+    the shell, or on macOS, where the child is login, the process under login, and Rex's foreground process with its
+    argv0. Status is the anonymous OSC 7501 record: its state, its kind only while blocked, and its effective app as
+    the program. A record with an id is a sub-task's, not the program's, and a state Rex adds later reads as
+    unknown.
+  - The session's id. Rex matches a session's label without case and lets two sessions share one. The backend
+    keeps the session's id once a call answers it, so a person who renames the session does not take it away. A
+    learned id that names no session any more is tried once more by the label (the calls never ran), so a session
+    that another process made anew is found, not made twice.
+  - Errors. Each failure keeps Rex's message (its first line, at most 512 bytes) in an exported `*rexterm.Error` with
+    the exit status and the API's status and code. Exit 4 is no connection: "no Rex server is running" (no socket,
+    or a stale one) is ErrNoServer and ErrUnavailable, and a refused or timed-out connection is ErrUnavailable
+    alone, as herdrterm's failed dial is. Exit 3 is a target not found (ErrGone), but a session target that two
+    sessions match is ErrUnavailable. The API's not_found is ErrGone, method_not_found ErrUnsupported, a timeout
+    ErrTimeout, and bad_request has no class. A script's call that the server never answered (no API status: probed
+    as "reading API control: ... EOF" when the server stopped during a script) is ErrUnavailable. A rex binary that
+    cannot run, or a rex that a signal ended, is ErrUnavailable. A context that ended before rex started is the
+    context's error (ErrTimeout for a deadline). A rex that exited on its own is its exit status even when the
+    context ended as it did, so Open returns the group Rex made rather than an error that leaves it behind. Rex
+    words a missing session two ways (`rex do`: "session target ... not found"; send, send-key and capture: "block
+    target ... not found: session scope: session ... not found"), and both make the backend forget a learned id. Rex
+    never refuses input for a blocked program, so ErrBlocked never comes. Run and Keys add ErrUncertain only when
+    input may have arrived: never for exit 2, 3 or 4, a 4xx answer or a rex that never started, always for a rex
+    that started and did not exit on its own (the context or a signal ended it), a server error or a timeout, and
+    for Keys whose later command fails after an earlier one typed. An error never carries the line typed or a pane's
+    environment value: the adapter removes them from Rex's message (a value under 4 bytes is left, so Rex's own
+    words stay).
+  - What the contract cannot say for Rex (the builder's report has them as P2s of the contract). Rex keeps no empty
+    label: a cleared label reads back "Block" and 8 digits of the id, which the adapter reads as "", and a new
+    block's label is "shell". Rex has no read of the screen alone and no read of the last lines (its docs and the
+    probes): every Read moves the whole scrollback (up to 64 MiB) through the CLI. The API's
+    `com.superlogical.terminal.format` with `max_bytes`, then `blob_read` at an offset, could read a tail bounded in
+    bytes in one script; whether a bounded read comes before the bridge polls Read is S2's decision. Truncated
+    is always false, since Rex does not say that it dropped old lines. ForegroundGroup is the foreground process's
+    pid, Argv its argv0 alone, and TTY empty. Two processes that open the session at once can make two sessions of
+    one label, and the label is then ambiguous. Rex keeps a block's environment in its saved state on disk.
+  - Tests: TestRexKeepsTheTerminalContract (the suite's 16 cases, with Linux's process tree and with macOS's, on an
+    in-memory Rex whose answers have the probed shapes: Lua's `{}` for an empty array, nulls left out, the CLI's
+    newline rule, Rex's messages and exit statuses), TestEachMethodRunsTheRexCommandsItSays,
+    TestEachBatchMakesTheAPICallsItSays, TestTypedTextGoesOnStdinNeverInTheArguments, TestRefusedInputRunsNoRex,
+    TestKeysThatFailAfterTypingAreUncertain, TestOpenMakesTheSessionOnceAndLaterGroupsGoInIt,
+    TestTheSessionIsFollowedByItsIDThenByItsLabel, TestAnAmbiguousSessionIsUnavailable,
+    TestTheStatusIsTheProgramsOwnRecord, TestRexsDefaultLabelsReadAsNone, TestAPaneThatClosesDuringListIsLeftOut,
+    TestNewRefusesAnEndpointItCannotUse, TestTheTraitsAreRexs, TestRexFailuresComeInTheirClass (22 rows, 12 of
+    them Rex's probed messages), TestAnErrorNeverCarriesTheLineOrTheEnvironment,
+    TestRedactHidesAValueInsideALongerOneWhole, TestTheShellIsTheBlocksChildOrTheProcessUnderLogin,
+    TestTheVisibleReadIsTheScreenAlone, TestRexRunsWithoutMagnumsRexVariables, TestARunTheDeadlineEndsIsUncertain,
+    TestAnEmptyLuaListReadsAsNone, TestAPaneIsNamedByItsFullIDAlone, TestAnOpenRexDidIsReturnedAsTheContextEnds,
+    TestCtrlIAndCtrlMGoAsTabAndEnter, TestAVTRowReadsAsTheTextCaptureHasIt, TestTheContextKillsRex,
+    TestAContextThatEndedBeforeRexStartedTypedNothing, TestARexThatSucceededAsTheContextEndedIsASuccess,
+    TestALostConnectionIsUnavailable, TestALiveServerThatNeverAnswersIsStopped (the live test's server is stopped
+    even when it never answered: its stop is registered before it starts). TestLiveRexAdapter (`MAGNUM_LIVE_REX=1`,
+    the binary in `MAGNUM_LIVE_REX_BIN`) starts a Rex server of its own and drives every method with plain shell
+    programs, a stop and a restart too. It also runs both scripts as Rex runs them, checks the visible read against
+    Rex's own text capture (a styled screen, the alternate screen), and presses all 98 keys of the vocabulary into
+    a program that writes the bytes it reads.
+    Mutants of the first round, all killed: a target not found read as unavailable, the API's not_found as
+    unavailable, a block named by its label, blocked read as working, Visible from the first row, Run, Keys or Split
+    without its input check, Keys certain after typing, no server read as maybe typed, magnum's `REX_*` passed on, a
+    kind kept while not blocked, the raw app as the program, a sub-task's record as the program's, Rex's default
+    label read as a label, macOS's login taken as the shell, the vt capture's last CRLF read as the CLI's newline, a
+    recent read that ignores its lines, the environment or the line left in an error, values redacted in the wrong
+    order, a block gone during List failing it, a learned id never retried by the label, Open that does not make the
+    session. And after the review (25 of 26 killed): no full-id check in Run, Keys, Read, Get or CloseGroup, any
+    name after `block:` taken as a full id, a window's id taken as a block's, Visible not cut to the screen's rows,
+    its text keeping the styles, a vt row read without its skipped cells, rex not killed by the context, a rex that
+    never started counted as maybe typed, the context's error lost when rex never started, a success the context
+    ended read as a failure, the live server's stop registered after its start, an endpoint name of digits, of hex
+    characters or with a leading `-` taken, a lost connection or a binary that cannot run without a class, the batch
+    script going on after a failed call and the list script stopping at a block Rex answered (these two killed by
+    the live test), the create script without its attach, ctrl+i sent as itself, the session-scope wording not
+    forgetting the id. The one that lives, batchIn taking a script cut short without an error, changes no answer:
+    every method with more than one call reads its last call's result, so it fails there.
+  - No migration, no new key, no new dependency. Two new environment variables for the live test,
+    `MAGNUM_LIVE_REX` and `MAGNUM_LIVE_REX_BIN`.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
