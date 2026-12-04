@@ -5503,6 +5503,63 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration (kv herdr.panes stays as every build wrote it, and reads as a herdr endpoint), no herdr call
     added, removed or changed, no new dependency; one new key, `[panes] backend`.
 
+- **The bridge's pane half: `agents.Herdr` and `herdr.View` over any terminal backend** (2026-12-04, bridge S3).
+  - Why: the bridge plan keeps `agents.Herdr` (18 methods in herdr's types) as the boundary and implements it once
+    over `terminal.Backend`, so agents.Manager, the engine, the pipeline and the factory run unchanged on Rex or
+    herdr-core. This slice builds the 13 pane methods and the guard's view in `internal/terminal/herdrshim`; no
+    daemon uses it yet, and herdr's behaviour does not change.
+  - The mapping. Snapshot is List and a Process per pane; WorkspaceCreate Open (the group is its own workspace's
+    one tab, as magnum never uses a tab); WorkspaceClose CloseGroup; PaneSplit Split (right is Right, down Below,
+    any other direction herdr's invalid_request before a call); PaneRename Label; PaneRun Run; PaneRead Read (no
+    source is recent_unwrapped, herdr's detection read refused before a call); PaneGet Get and its Process;
+    PaneSendKeys Keys; PaneClose ClosePane; PaneProcessInfo Process (Cmdline the argv joined, Argv0 its first).
+    WaitIdleShell polls Process every 250 ms with herdr's client's bounds and words; PaneWaitOutput polls Read
+    with the caller's pattern (Go's regexp takes magnum's two patterns as herdr's Rust one does), the text already
+    there counting, its matched line the whole line, its timeout herdr's own code. The waits keep the shim's
+    clock (`Options.Clock`, `Options.Poll`).
+  - Agents. A pane runs an agent while its foreground is not its shell (`terminal.IdleShell`) and either the
+    Manager's registry names its pane (`ForNames`: name and kind from the row) or its program, or a process in its
+    foreground, is a known kind (`Options.Programs`: an agent nobody named, for the guard and the Codex cap). A
+    shell back in the foreground ends the agent at once, whatever its program last reported. Its status is the
+    pane's, its program's own report: idle, working, blocked and done as they are, error as idle, none or any
+    other as unknown; a pane with no agent shows none and unknown, as herdr's do. AgentSession is nil, and
+    TerminalTitleStripped is the pane's title. A pane closed between the List and its Process is left out; any
+    other failure of a Process, or of the names, fails the snapshot, since an agent missing from a snapshot reads
+    as lost. A snapshot's Process calls run eight at once (Rex answers each on its own).
+  - Errors come back in herdr's shapes, so `herdr.IsCode`, `herdr.NoServer` and `herdr.IsTimeout` answer as on
+    herdr: invalid input herdr's refusal of the request (invalid_key for keys, invalid_request otherwise);
+    `ErrUncertain` herdr's own timeout code, before any reach class, so input that may have arrived is never sent
+    again; `ErrNoServer` `herdr.ErrUnavailable` with ECONNREFUSED; `ErrUnavailable` alone `herdr.ErrUnavailable`
+    with the backend's words but not its chain, so an errno in it (herdr-core's holder that still runs) never reads
+    as no server, which would make GuardView skip a live view; `ErrTimeout` and a context deadline
+    `herdr.ErrTimeout`; `ErrBlocked` agent_blocked; `ErrGone` the not-found of what was asked (workspace_not_found
+    for WorkspaceClose, pane_not_found otherwise); `ErrUnsupported` unknown_method; any other error keeps its
+    chain. The agent calls are the driver's (slice S4); until then each answers unknown_method and calls nothing.
+  - Layering: the shim imports the contract and `internal/herdr` alone (a row in TestTheSeamImportsNoDaemon pins
+    it, so a wider `clients` list for an adapter does not widen it), reads no registry, hook or transcript, and
+    `agents` never imports it (S4 binds the names through an optional interface), so the agents test asserts
+    `var _ Herdr = (*herdrshim.Shim)(nil)`.
+  - Measured: a snapshot of 30 panes in 3 groups is 31 backend calls on the fake (one List, 30 Process), pinned by a
+    test. Rejected: a Process only for the panes the registry names or whose program reports a kind, which would
+    miss an agent that reports nothing (Claude Code before 2.1.295).
+  - Tests: TestTerminalErrorsComeBackInHerdrsShape (every class from every pane method against the predicates of
+    herdr's own client's errors: a missing socket, a path too long for one, a deadline and a cancel before the
+    dial, and its server's codes), TestOnlyNoServerReadsAsNoServer, TestRefusedInputIsHerdrsRefusalOfTheRequest,
+    TestAnAgentIsListedOnlyWhileItsProgramRuns, TestAnAgentsStatusIsItsPanesStatus,
+    TestASnapshotOfThirtyPanesIsOneListAndAProcessPerPane, TestIdsAreTheBackendsAndLabelsOnlyLabels,
+    TestATitleIsTheStrippedTerminalTitle, TestASnapshotFailsRatherThanLoseAnAgent, TestForNamesLeavesItsShimAlone,
+    TestEachPaneMethodIsItsBackendCall, TestTheAgentCallsAreHerdrsUnknownMethod, TestTheShimIsAGuardsView,
+    TestThePollIntervalIsAnOption, the waits' four; in agents, TestEnsureWorkspaceRunsOverTheTerminalShim,
+    TestEnsurePaneRunsOverTheTerminalShim and TestRunShellRunsOverTheTerminalShim (a Manager on the shim over the
+    terminal fake, its names from the registry's starting and live rows; the herdr fake sees no call). Each failed
+    first against a stub of the same API. Mutants, all killed: workspace_not_found reported as pane_not_found, no
+    server without ECONNREFUSED, an unavailable server's chain kept (its ECONNREFUSED read as no server), the
+    uncertain class after the reach classes, an error status as unknown, names matched by label, a workspace's id
+    from its label, the idle-shell check dropped, WaitIdleShell answering a busy shell, down split right, a failed
+    Process taken as a gone pane, a refused key as invalid_request, PaneWaitOutput's default source unwrapped, and a
+    stray import in the shim.
+  - No migration, no new key, no new dependency, no herdr call changed.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

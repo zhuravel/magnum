@@ -1,0 +1,261 @@
+package agents
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
+	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
+)
+
+// The terminal shim is agents.Herdr: a Manager drives any terminal backend
+// through it. (The shim imports neither this package nor its registry; a
+// Manager hands it the names its rows record.)
+var _ Herdr = (*herdrshim.Shim)(nil)
+
+// shellBackend is the terminal fake with a shell in each pane: a line Run
+// types is echoed as typed, and one that prints a shell role's done marker
+// (ShellLine's final printf) prints the marker on a line of its own, with
+// status. It keeps the specs Open and Split were given (the fake's calls
+// show no env).
+type shellBackend struct {
+	*terminaltest.Fake
+	mu     sync.Mutex
+	status int
+	opens  []terminal.GroupSpec
+	splits []terminal.PaneSpec
+}
+
+var markerPrintf = regexp.MustCompile(`(` + donePrefix + `[A-Za-z0-9._-]+) %d`)
+
+func (b *shellBackend) Run(ctx context.Context, pane, line string) error {
+	if err := b.Fake.Run(ctx, pane, line); err != nil {
+		return err
+	}
+	b.Print(pane, "% "+line)
+	if m := markerPrintf.FindStringSubmatch(line); m != nil {
+		b.mu.Lock()
+		status := b.status
+		b.mu.Unlock()
+		b.Print(pane, "codex review: done\n"+m[1]+" "+strconv.Itoa(status))
+	}
+	return nil
+}
+
+func (b *shellBackend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
+	b.mu.Lock()
+	b.opens = append(b.opens, g)
+	b.mu.Unlock()
+	return b.Fake.Open(ctx, g)
+}
+
+func (b *shellBackend) Split(ctx context.Context, anchor string, p terminal.PaneSpec) (terminal.Pane, error) {
+	b.mu.Lock()
+	b.splits = append(b.splits, p)
+	b.mu.Unlock()
+	return b.Fake.Split(ctx, anchor, p)
+}
+
+// shimClock is the env's clock as the shim's: a wait's sleep moves it.
+type shimClock struct{ c *storetest.Clock }
+
+func (s shimClock) Now() time.Time { return s.c.Now() }
+
+func (s shimClock) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.c.Add(d)
+	return nil
+}
+
+// newShimEnv is newEnv whose Manager drives the terminal fake through the
+// shim instead of the herdr fake (which then must see no call), the agents'
+// names read from the registry's starting and live rows.
+func newShimEnv(t *testing.T) (*env, *shellBackend) {
+	t.Helper()
+	e := newEnv(t)
+	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"},
+		terminal.Traits{Splits: true, IDsSurviveRestart: true})}
+	names := func(ctx context.Context) ([]herdrshim.Named, error) {
+		ss, err := e.st.LiveSessions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]herdrshim.Named, 0, len(ss))
+		for _, s := range ss {
+			out = append(out, herdrshim.Named{Name: store.Deref(s.AgentName), Kind: store.Deref(s.AgentKind), Pane: store.Deref(s.HerdrPaneID)})
+		}
+		return out, nil
+	}
+	e.m.d.Herdr = herdrshim.New(b, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},
+		Clock: shimClock{e.clock}}).ForNames(names)
+	t.Cleanup(func() {
+		if calls := e.h.callsWith(""); len(calls) != 0 {
+			t.Errorf("the herdr fake got the calls %v, want none: the Manager drives the shim", calls)
+		}
+	})
+	return e, b
+}
+
+func backendCalls(b *shellBackend, since int) []string {
+	var out []string
+	for _, c := range b.Calls()[since:] {
+		out = append(out, c.Method+" "+c.Target)
+	}
+	return out
+}
+
+// EnsureWorkspace lays out a PR's workspace over the terminal shim as over
+// herdr: one group labeled for the PR, its root shell the judge's, the
+// review right of it and the codex-review shell below that, each pane in the
+// checkout with the PR's env and named "PR #N <role>", each recorded in a
+// starting session row by the backend's ids (the group its own tab). A
+// second call reuses the workspace by its snapshot alone, with an agent of
+// the judge's row running in its pane (the shim lists it under the row's
+// name).
+func TestEnsureWorkspaceRunsOverTheTerminalShim(t *testing.T) {
+	e, b := newShimEnv(t)
+	ws := e.workspace()
+	if !ws.Created || ws.WorkspaceID != "g1" || ws.TabID != "g1" ||
+		ws.Panes[RoleJudge] != "p1" || ws.Panes[RoleClaude] != "p2" || ws.Panes[RoleCodexReview] != "p3" {
+		t.Fatalf("workspace %+v, want g1 with the judge in p1, the review in p2 and codex-review in p3", ws)
+	}
+	want := []string{"List ", "Open ", "Label p1", "Split p1", "Label p2", "Split p2", "Label p3"}
+	if got := backendCalls(b, 0); !slices.Equal(got, want) {
+		t.Fatalf("backend calls %q, want %q", got, want)
+	}
+	if g := b.opens[0]; g.Label != "talkable#11920" || g.Cwd != "/Users/x/Projects/talkable.review1" || g.Env["WT_BRANCH"] != "review1" || g.Focus {
+		t.Fatalf("Open got %+v", g)
+	}
+	if b.splits[0].Place != terminal.Right || b.splits[1].Place != terminal.Below || b.splits[1].Env["MAGNUM_PR_URL"] != e.pr.URL {
+		t.Fatalf("splits %+v, want the review right of the judge and codex-review below it, with the PR's env", b.splits)
+	}
+	v, err := b.List(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	for _, p := range v.Panes {
+		labels = append(labels, p.ID+"="+p.Label)
+	}
+	if want := []string{"p1=PR #11920 codex-judge", "p2=PR #11920 claude-review", "p3=PR #11920 codex-review"}; !slices.Equal(labels, want) {
+		t.Fatalf("pane labels %q, want %q", labels, want)
+	}
+	for _, r := range []Role{RoleJudge, RoleClaude, RoleCodexReview} {
+		s := e.session(r)
+		if s.State != store.SessionStarting || store.Deref(s.HerdrWorkspaceID) != "g1" || store.Deref(s.HerdrTabID) != "g1" ||
+			store.Deref(s.HerdrPaneID) != ws.Panes[r] || store.Deref(s.Cwd) != "/Users/x/Projects/talkable.review1" {
+			t.Fatalf("%s session %+v", r, s)
+		}
+	}
+
+	judge := e.session(RoleJudge)
+	b.SetForeground("p1", terminal.Proc{PID: 7001, Name: "codex", Argv: []string{"codex"}})
+	b.SetStatus("p1", "codex", terminal.StatusIdle)
+	snap, err := e.m.d.Herdr.Snapshot(e.ctx)
+	if a, ok := snap.AgentByName(store.Deref(judge.AgentName)); err != nil || !ok || a.PaneID != "p1" || a.Agent != KindCodex {
+		t.Fatalf("the judge's agent in the snapshot: %+v (%v), %v; want %s in p1", a, ok, err, store.Deref(judge.AgentName))
+	}
+	n := len(b.Calls())
+	again := e.workspace()
+	if again.Created || again.WorkspaceID != "g1" || !slices.Equal(sortedKeys(again.Panes), sortedKeys(ws.Panes)) || again.Panes[RoleJudge] != "p1" {
+		t.Fatalf("the second EnsureWorkspace = %+v, want g1 reused", again)
+	}
+	if got := backendCalls(b, n); !sameCalls(got, []string{"List ", "Process p1", "Process p2", "Process p3"}) {
+		t.Fatalf("the reuse made the backend calls %q, want one snapshot: List and a Process per pane", got)
+	}
+}
+
+// sameCalls is a and b in any order (a snapshot's Process calls run at once).
+func sameCalls(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// EnsurePane adds an on-demand role's pane over the shim as over herdr:
+// claude-simplify below the judge, in the checkout, named and recorded by
+// the backend's id; a second call finds it in the snapshot and splits
+// nothing.
+func TestEnsurePaneRunsOverTheTerminalShim(t *testing.T) {
+	e, b := newShimEnv(t)
+	ws := e.workspace()
+	n := len(b.Calls())
+	env := map[string]string{"WT_BRANCH": "review1", "MAGNUM_PR_URL": e.pr.URL}
+	out, err := e.m.EnsurePane(e.ctx, e.pr, ws, "/Users/x/Projects/talkable.review1", env, e.spec(RoleSimplify))
+	if err != nil || out.Panes[RoleSimplify] != "p4" {
+		t.Fatalf("EnsurePane = %+v, %v; want claude-simplify in p4", out, err)
+	}
+	got := backendCalls(b, n)
+	if len(got) != 6 || !sameCalls(got[:4], []string{"List ", "Process p1", "Process p2", "Process p3"}) || got[4] != "Split p1" || got[5] != "Label p4" {
+		t.Fatalf("backend calls %q, want a snapshot, a split of the judge's pane and the label", got)
+	}
+	if sp := b.splits[len(b.splits)-1]; sp.Place != terminal.Below || sp.Cwd != "/Users/x/Projects/talkable.review1" || sp.Env["WT_BRANCH"] != "review1" {
+		t.Fatalf("Split got %+v, want below the judge in the checkout with the PR's env", sp)
+	}
+	if s := e.session(RoleSimplify); s.State != store.SessionStarting || store.Deref(s.HerdrPaneID) != "p4" || store.Deref(s.HerdrWorkspaceID) != "g1" {
+		t.Fatalf("claude-simplify session %+v", s)
+	}
+	if p, err := b.Get(e.ctx, "p4"); err != nil || p.Label != "PR #11920 claude-simplify" {
+		t.Fatalf("p4 = %+v, %v; want it named for claude-simplify", p, err)
+	}
+	n = len(b.Calls())
+	again, err := e.m.EnsurePane(e.ctx, e.pr, out, "/Users/x/Projects/talkable.review1", env, e.spec(RoleSimplify))
+	if err != nil || again.Panes[RoleSimplify] != "p4" || slices.Contains(backendCalls(b, n), "Split p1") {
+		t.Fatalf("the second EnsurePane = %+v, %v after %q; want p4 and no split", again, err, backendCalls(b, n))
+	}
+}
+
+// A shell role's command runs over the shim as over herdr: the idle shell
+// is checked (Process, then WaitIdleShell's poll), the line editor cleared,
+// the line typed once, and the done marker found on a line of its own by
+// polling the screen (the echo of the typed line never matches), its status
+// returned; the session goes live. A command that never prints its marker
+// times out as herdr's wait does (ErrTimeout).
+func TestRunShellRunsOverTheTerminalShim(t *testing.T) {
+	e, b := newShimEnv(t)
+	ws := e.workspace()
+	role := e.spec(RoleCodexReview)
+	pane := ws.Panes[RoleCodexReview]
+	line, err := ShellLine(role, ShellData{BaseRef: "origin/master", ReportPath: "/tmp/codex.md", Marker: DoneMarker("r-1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(b.Calls())
+	status, err := e.m.RunShell(e.ctx, e.pr, role, pane, line, DoneMarker("r-1"), 40*time.Minute)
+	if err != nil || status != 0 {
+		t.Fatalf("RunShell = %d, %v; want 0", status, err)
+	}
+	want := []string{"Process " + pane, "Process " + pane, "Keys " + pane, "Run " + pane, "Read " + pane}
+	if got := backendCalls(b, n); !slices.Equal(got, want) {
+		t.Fatalf("backend calls %q, want %q", got, want)
+	}
+	if got := b.Typed(pane); !slices.Equal(got, []string{"key:ctrl+u", "run:" + line}) {
+		t.Fatalf("typed %q, want the line editor cleared and the line once", got)
+	}
+	if s := e.session(RoleCodexReview); s.State != store.SessionLive || s.LastPromptAt == nil || store.Deref(s.AgentKind) != KindShell {
+		t.Fatalf("codex-review session %+v, want live", s)
+	}
+
+	b.mu.Lock()
+	b.status = 2
+	b.mu.Unlock()
+	line2, err := ShellLine(role, ShellData{BaseRef: "origin/master", ReportPath: "/tmp/codex.md", Marker: DoneMarker("r-2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, err := e.m.RunShell(e.ctx, e.pr, role, pane, line2, DoneMarker("r-2"), time.Minute); err != nil || status != 2 {
+		t.Fatalf("a second run = %d, %v; want its own status 2, not the first run's marker", status, err)
+	}
+	if _, err := e.m.RunShell(e.ctx, e.pr, role, pane, "true", DoneMarker("r-3"), time.Minute); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("a command that never prints its marker: err = %v, want ErrTimeout", err)
+	}
+}
