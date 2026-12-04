@@ -234,7 +234,26 @@ func redact(err error, secrets ...string) error {
 			e.Msg = strings.ReplaceAll(e.Msg, s, "[redacted]")
 		}
 	}
+	e.Msg = redactCut(e.Msg, secrets)
 	return err
+}
+
+// redactCut redacts the start of a secret a message cut at maxMsg ends with
+// (apiError cuts it and adds "..."): Rex may quote a request whose text runs
+// past the cut, so the message ends inside it. The longest such start of 4
+// bytes or more goes.
+func redactCut(msg string, secrets []string) string {
+	body, cut := strings.CutSuffix(msg, "...")
+	if !cut {
+		return msg
+	}
+	for i := max(0, len(body)-maxMsg); i <= len(body)-4; i++ {
+		tail := body[i:]
+		if slices.ContainsFunc(secrets, func(s string) bool { return len(s) >= 4 && strings.HasPrefix(s, tail) }) {
+			return body[:i] + "[redacted]..."
+		}
+	}
+	return msg
 }
 
 // redactEnv is redact of an environment's values.

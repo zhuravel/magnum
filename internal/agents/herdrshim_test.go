@@ -171,14 +171,9 @@ func TestEnsureWorkspaceRunsOverTheTerminalShim(t *testing.T) {
 	if again.Created || again.WorkspaceID != "g1" || !slices.Equal(sortedKeys(again.Panes), sortedKeys(ws.Panes)) || again.Panes[RoleJudge] != "p1" {
 		t.Fatalf("the second EnsureWorkspace = %+v, want g1 reused", again)
 	}
-	if got := backendCalls(b, n); !sameCalls(got, []string{"List ", "Process p1", "Process p2", "Process p3"}) {
-		t.Fatalf("the reuse made the backend calls %q, want one snapshot: List and a Process per pane", got)
+	if got := backendCalls(b, n); !slices.Equal(got, []string{"List "}) {
+		t.Fatalf("the reuse made the backend calls %q, want one snapshot: the List alone, which shows each pane's foreground", got)
 	}
-}
-
-// sameCalls is a and b in any order (a snapshot's Process calls run at once).
-func sameCalls(a, b []string) bool {
-	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // EnsurePane adds an on-demand role's pane over the shim as over herdr:
@@ -195,7 +190,7 @@ func TestEnsurePaneRunsOverTheTerminalShim(t *testing.T) {
 		t.Fatalf("EnsurePane = %+v, %v; want claude-simplify in p4", out, err)
 	}
 	got := backendCalls(b, n)
-	if len(got) != 6 || !sameCalls(got[:4], []string{"List ", "Process p1", "Process p2", "Process p3"}) || got[4] != "Split p1" || got[5] != "Label p4" {
+	if !slices.Equal(got, []string{"List ", "Split p1", "Label p4"}) {
 		t.Fatalf("backend calls %q, want a snapshot, a split of the judge's pane and the label", got)
 	}
 	if sp := b.splits[len(b.splits)-1]; sp.Place != terminal.Below || sp.Cwd != "/Users/x/Projects/talkable.review1" || sp.Env["WT_BRANCH"] != "review1" {

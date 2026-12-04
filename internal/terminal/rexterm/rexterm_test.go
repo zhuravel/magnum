@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/rexterm"
@@ -45,14 +47,16 @@ func opened(t *testing.T) (*fakeRex, *rexterm.Backend, terminal.Group, terminal.
 
 // Each method runs the rex commands it says, against the endpoint's socket,
 // in its session by the id the first call learned, a pane always by its id:
-// List and Get one script each, Run one send with the line on stdin, Keys
-// one command per run of named keys or characters, Read one capture (a
-// visible read the size and the vt capture).
+// List and Get one script each, Run one send with the line on stdin, Send one
+// batch, Keys one command per run of named keys or characters, a read of the
+// last lines or of the screen one tail script, a read of the whole history
+// one capture.
 func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 	f, b, g, root, p := opened(t)
 	ctx := t.Context()
 	sid := f.sessions[0].id
 	do := "do -s " + sid + " -e <batch> --args - --json"
+	tail := "do -s " + sid + " -e <tail> --args - --json"
 	for _, row := range []struct {
 		name string
 		call func() error
@@ -62,6 +66,7 @@ func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 		{"Get", func() error { _, err := b.Get(ctx, root.ID); return err }, []string{do}},
 		{"Label", func() error { return b.Label(ctx, p.ID, "judge") }, []string{do}},
 		{"Run", func() error { return b.Run(ctx, root.ID, "echo hello") }, []string{"send -s " + sid + " -b " + root.ID}},
+		{"Send", func() error { return b.Send(ctx, root.ID, "hello\nfrom alice") }, []string{do}},
 		{"Keys", func() error {
 			return b.Keys(ctx, root.ID, terminal.KeyCtrlC, terminal.KeyEsc, "y", "?", terminal.KeyEnter)
 		},
@@ -70,16 +75,19 @@ func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 		{"Read recent", func() error {
 			_, err := b.Read(ctx, root.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: 3})
 			return err
-		},
-			[]string{"capture -s " + sid + " -b " + root.ID}},
-		{"Read unwrapped", func() error { _, err := b.Read(ctx, root.ID, terminal.ReadSpec{}); return err },
+		}, []string{tail}},
+		{"Read unwrapped, ANSI", func() error {
+			_, err := b.Read(ctx, root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: 3, ANSI: true})
+			return err
+		}, []string{tail}},
+		{"Read unwrapped, all", func() error { _, err := b.Read(ctx, root.ID, terminal.ReadSpec{}); return err },
 			[]string{"capture -s " + sid + " -b " + root.ID + " --unwrap"}},
-		{"Read ANSI", func() error {
+		{"Read ANSI, all", func() error {
 			_, err := b.Read(ctx, root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped, ANSI: true})
 			return err
 		}, []string{"capture -s " + sid + " -b " + root.ID + " --format vt --unwrap"}},
 		{"Read visible", func() error { _, err := b.Read(ctx, root.ID, terminal.ReadSpec{Source: terminal.Visible}); return err },
-			[]string{do, "capture -s " + sid + " -b " + root.ID + " --format vt"}},
+			[]string{tail}},
 		{"Process", func() error { _, err := b.Process(ctx, root.ID); return err }, []string{do}},
 		{"ClosePane", func() error { return b.ClosePane(ctx, p.ID) }, []string{do}},
 		{"CloseGroup", func() error { return b.CloseGroup(ctx, g.ID) }, []string{do}},
@@ -130,8 +138,17 @@ func TestEachBatchMakesTheAPICallsItSays(t *testing.T) {
 			`session.set_block_label {"block_id":"` + p.ID + `","label":""}`},
 		{"Process", func() error { _, err := b.Process(ctx, root.ID); return err },
 			`com.superlogical.terminal.process {"args":{},"block_id":"` + root.ID + `"}`},
-		{"Read visible", func() error { _, err := b.Read(ctx, root.ID, terminal.ReadSpec{Source: terminal.Visible}); return err },
-			`com.superlogical.terminal.size {"args":{},"block_id":"` + root.ID + `"}`},
+		// Send: the status, the batch ending if it is blocked; the process,
+		// the batch ending if it ended; the paste; a wait; the status again;
+		// then one Enter. The status and the Enter are one script, so no
+		// report between them goes unread.
+		{"Send", func() error { return b.Send(ctx, root.ID, "hello\n\tfrom alice") },
+			`com.superlogical.terminal.program_status {"args":{},"block_id":"` + root.ID + `"} unless blocked | ` +
+				`com.superlogical.terminal.process {"args":{},"block_id":"` + root.ID + `"} unless ended | ` +
+				`block.event {"block_id":"` + root.ID + `","event":{"payload":{"text":"hello\n\tfrom alice"},"type":"paste"}} | ` +
+				`sleep 0.2 | ` +
+				`com.superlogical.terminal.program_status {"args":{},"block_id":"` + root.ID + `"} unless blocked | ` +
+				`com.superlogical.terminal.write {"args":{"data":"\r"},"block_id":"` + root.ID + `"}`},
 		{"ClosePane", func() error { return b.ClosePane(ctx, p.ID) }, `block.close {"block_id":"` + p.ID + `"}`},
 		{"CloseGroup", func() error { return b.CloseGroup(ctx, g.ID) }, `session.close_window {"window_id":"` + g.ID + `"}`},
 	} {
@@ -146,14 +163,20 @@ func TestEachBatchMakesTheAPICallsItSays(t *testing.T) {
 }
 
 // batchCalls is a batch's calls as "method payload | ...", each payload
-// marked session-bound by the script, not by the adapter.
+// marked session-bound by the script, not by the adapter; a call that ends
+// the batch when it finds a blocked status says "unless blocked", one that
+// ends it at a block whose process ended "unless ended", and a wait is
+// "sleep <seconds>".
 func batchCalls(t *testing.T, stdin string) string {
 	t.Helper()
 	var in struct {
 		Calls []struct {
-			Method  string         `json:"method"`
-			Session bool           `json:"session"`
-			Payload map[string]any `json:"payload"`
+			Method        string         `json:"method"`
+			Session       bool           `json:"session"`
+			Payload       map[string]any `json:"payload"`
+			Sleep         float64        `json:"sleep"`
+			UnlessBlocked bool           `json:"unless_blocked"`
+			UnlessEnded   bool           `json:"unless_ended"`
 		} `json:"calls"`
 	}
 	if err := json.Unmarshal([]byte(stdin), &in); err != nil {
@@ -161,6 +184,10 @@ func batchCalls(t *testing.T, stdin string) string {
 	}
 	var out []string
 	for _, c := range in.Calls {
+		if c.Method == "" {
+			out = append(out, fmt.Sprintf("sleep %v", c.Sleep))
+			continue
+		}
 		if !c.Session {
 			t.Errorf("%s is not bound to the session", c.Method)
 		}
@@ -171,9 +198,218 @@ func batchCalls(t *testing.T, stdin string) string {
 		if c.Payload == nil {
 			p = []byte("{}")
 		}
-		out = append(out, c.Method+" "+string(p))
+		s := c.Method + " " + string(p)
+		if c.UnlessBlocked {
+			s += " unless blocked"
+		}
+		if c.UnlessEnded {
+			s += " unless ended"
+		}
+		out = append(out, s)
 	}
 	return strings.Join(out, " | ")
+}
+
+// tailArgs are the arguments of the last tail script the fake ran.
+func tailArgs(t *testing.T, f *fakeRex) map[string]any {
+	t.Helper()
+	for _, r := range slices.Backward(f.runs) {
+		if slices.Contains(r.args, rexterm.TailScript) {
+			var in map[string]any
+			if err := json.Unmarshal([]byte(r.stdin), &in); err != nil {
+				t.Fatal(err)
+			}
+			return in
+		}
+	}
+	t.Fatal("no tail script ran")
+	return nil
+}
+
+// Each read of the last lines or of the screen asks one tail script for the
+// format and the bytes it says: the first byte of the format (its length, and
+// a result kept for blob_read), then the last back bytes of it, up to Rex's
+// largest reply; the screen in the vt format, with its size before and after.
+func TestEachReadAsksTheTailItSays(t *testing.T) {
+	f, b, _, root, _ := opened(t)
+	for _, row := range []struct {
+		spec terminal.ReadSpec
+		want string
+	}{
+		{terminal.ReadSpec{Source: terminal.Recent, Lines: 3},
+			`{"back":2048,"block_id":"` + root.ID + `","format":{"format":"text","max_bytes":1,"unwrap":false},"max_bytes":983040}`},
+		{terminal.ReadSpec{Lines: 20, ANSI: true},
+			`{"back":5120,"block_id":"` + root.ID + `","format":{"format":"vt","max_bytes":1,"unwrap":true},"max_bytes":983040}`},
+		{terminal.ReadSpec{Source: terminal.Visible},
+			`{"back":32768,"block_id":"` + root.ID + `","format":{"format":"vt","max_bytes":1,"unwrap":false},"max_bytes":983040,"size":true}`},
+	} {
+		if _, err := b.Read(t.Context(), root.ID, row.spec); err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(tailArgs(t, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != row.want {
+			t.Errorf("Read(%+v) asked\n%s\nwant\n%s", row.spec, got, row.want)
+		}
+	}
+}
+
+// A read of the last lines moves the end of the history, not all of it: over
+// a history of thousands of rows, a read of 3 lines takes a few KiB from rex,
+// in each source and format, and its text is the history's last 3 lines.
+func TestARecentReadMovesTheTailNotTheHistory(t *testing.T) {
+	f, b, _, root, _ := opened(t)
+	lines := make([]string, 4000)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("row-%05d of the history alice reads", i+1)
+	}
+	f.print(root.ID, strings.Join(lines, "\n"))
+	history := len(strings.Join(lines, "\n"))
+	for _, spec := range []terminal.ReadSpec{{Source: terminal.Recent, Lines: 3}, {Lines: 3}, {Source: terminal.Recent, Lines: 3, ANSI: true}} {
+		f.reset()
+		s, err := b.Read(t.Context(), root.ID, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Join(lines[len(lines)-3:], "\n"); s.Text != want {
+			t.Errorf("Read(%+v) = %q, want %q", spec, s.Text, want)
+		}
+		if moved := f.moved(); moved > 4096 || moved*20 > history {
+			t.Errorf("Read(%+v) moved %d bytes of a %d-byte history: the whole history, not its end", spec, moved, history)
+		}
+	}
+}
+
+// A tail that does not hold the lines asked for grows, four times longer each
+// time, until it does or it reaches the start of the history: rows longer
+// than the first tail's guess still come back whole, and a read of more lines
+// than the history has is the whole history.
+func TestARecentReadGrowsItsTailUntilItHoldsTheLines(t *testing.T) {
+	f, b, _, root, _ := opened(t)
+	long := make([]string, 50)
+	for i := range long {
+		long[i] = fmt.Sprintf("row-%02d ", i+1) + strings.Repeat("x", 1200)
+	}
+	f.print(root.ID, strings.Join(long, "\n"))
+	s, err := b.Read(t.Context(), root.ID, terminal.ReadSpec{Lines: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join(long[len(long)-3:], "\n"); s.Text != want {
+		t.Fatalf("Read of 3 lines of 1200 characters = %q", s.Text)
+	}
+	if got := tailArgs(t, f)["back"]; got != float64(4*2048) {
+		t.Errorf("the last tail went back %v bytes, want 8192: the first tail of 2048 grew once", got)
+	}
+	f.reset()
+	s, err = b.Read(t.Context(), root.ID, terminal.ReadSpec{Lines: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Text != strings.Join(long, "\n") {
+		t.Fatalf("Read of 500 lines of a 50-line history = %d bytes, want the whole history", len(s.Text))
+	}
+	if cmds := f.commands(); slices.ContainsFunc(cmds, func(c string) bool { return strings.HasPrefix(c, "capture") }) {
+		t.Errorf("a read past the history's start ran %q: the tail reached the start, so no capture is needed", cmds)
+	}
+}
+
+// A tail that starts inside the output starts inside a row, here inside a
+// two-byte character of it, which Rex reads as U+FFFD: that row is left out,
+// never returned cut, and a tail whose whole rows are too few grows. The
+// first tail (2 KiB) holds the last 2 rows of 800 bytes and the end of the
+// third.
+func TestARecentReadLeavesOutTheRowItsTailStartsInside(t *testing.T) {
+	f, b, _, root, _ := opened(t)
+	rows := make([]string, 50)
+	for i := range rows {
+		rows[i] = fmt.Sprintf("row-%02d ", i+1) + strings.Repeat("é", 396) + "x"
+	}
+	f.print(root.ID, strings.Join(rows, "\n"))
+	s, err := b.Read(t.Context(), root.ID, terminal.ReadSpec{Lines: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join(rows[len(rows)-3:], "\n"); s.Text != want {
+		t.Errorf("Read of 3 lines = %q, want the last 3 rows whole", s.Text)
+	}
+	if got := tailArgs(t, f)["back"]; got != float64(4*2048) {
+		t.Errorf("the last tail went back %v bytes, want 8192: the first held 2 whole rows and grew once", got)
+	}
+}
+
+// Send pastes the text and presses Enter once, and a program that reports
+// itself blocked after it took the paste (a dialog the paste opened) keeps its
+// Enter: Send fails with ErrBlocked and ErrUncertain, the paste typed and no
+// Enter, since an Enter in a permission dialog would approve it.
+func TestSendHoldsBackEnterWhenThePasteBlocksTheProgram(t *testing.T) {
+	f, b, _, root, _ := opened(t)
+	ctx := t.Context()
+	if err := b.Send(ctx, root.ID, "Review PR #12.\nThen post."); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.typedInto(root.ID), []string{"paste:Review PR #12.\nThen post.", "key:enter"}; !slices.Equal(got, want) {
+		t.Fatalf("typed %q, want %q", got, want)
+	}
+	f.afterPaste = func(b *frBlock) { f.record(b, map[string]any{"state": "blocked", "kind": "permission"}) }
+	err := b.Send(ctx, root.ID, "Run the tests.")
+	if !errors.Is(err, terminal.ErrBlocked) || !errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send to a program that blocked on the paste = %v, want ErrBlocked and ErrUncertain", err)
+	}
+	if got := f.typedInto(root.ID)[2:]; !slices.Equal(got, []string{"paste:Run the tests."}) {
+		t.Fatalf("Send to a program that blocked on the paste typed %q, want the paste alone, no Enter", got)
+	}
+	// A sub-task's record that is blocked (a subagent's dialog) is a dialog
+	// too: nothing is typed.
+	f.afterPaste = nil
+	f.setRecord(root.ID, map[string]any{"state": "working"})
+	f.setRecord(root.ID, map[string]any{"state": "blocked", "id": "sub/a"})
+	if err := b.Send(ctx, root.ID, "Run the tests."); !errors.Is(err, terminal.ErrBlocked) || errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send beside a blocked sub-task = %v, want ErrBlocked, nothing typed", err)
+	}
+	if got := f.typedInto(root.ID)[3:]; len(got) > 0 {
+		t.Fatalf("Send beside a blocked sub-task typed %q", got)
+	}
+}
+
+// A block command (send, send-key, capture) whose learned session id names no
+// session any more is run once more by the session's label, as a script is:
+// another process made the endpoint's session anew, and its panes are there.
+// Rex found no session, so nothing was typed the first time.
+func TestABlockCommandRetriesAStaleSessionIDByItsLabel(t *testing.T) {
+	ctx := t.Context()
+	for name, call := range map[string]func(b *rexterm.Backend, pane string) error{
+		"Run":  func(b *rexterm.Backend, pane string) error { return b.Run(ctx, pane, "echo hello") },
+		"Keys": func(b *rexterm.Backend, pane string) error { return b.Keys(ctx, pane, terminal.KeyCtrlC) },
+		"Keys of characters": func(b *rexterm.Backend, pane string) error {
+			return b.Keys(ctx, pane, "y")
+		},
+		"Read": func(b *rexterm.Backend, pane string) error {
+			_, err := b.Read(ctx, pane, terminal.ReadSpec{})
+			return err
+		},
+		"Read of lines": func(b *rexterm.Backend, pane string) error {
+			_, err := b.Read(ctx, pane, terminal.ReadSpec{Lines: 3})
+			return err
+		},
+		"Send": func(b *rexterm.Backend, pane string) error { return b.Send(ctx, pane, "hello") },
+	} {
+		f := newFakeRex(false)
+		b := f.backend("magnum-reviews")
+		if _, _, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-5"}); err != nil { // b learns the session's id
+			t.Fatal(err)
+		}
+		f.sessions = nil
+		_, root, err := f.backend("magnum-reviews").Open(ctx, terminal.GroupSpec{Label: "talkable-6"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := call(b, root.ID); err != nil {
+			t.Errorf("%s in the session made anew, with a stale learned id = %v; want the call by the label", name, err)
+		}
+	}
 }
 
 // A pane or a group is named by Rex's full id alone. Rex's send, send-key and
@@ -201,6 +437,11 @@ func TestAPaneIsNamedByItsFullIDAlone(t *testing.T) {
 		"Read of an id in capitals":    read(strings.ToUpper(p.ID)),
 		"Read of its UUID in capitals": read("block:" + strings.ToUpper(strings.TrimPrefix(p.ID, "block:"))),
 		"Run of block: and 8 last":     b.Run(ctx, "block:"+p.ID[len(p.ID)-8:], "echo hello"),
+		"Run of the id and an x":       b.Run(ctx, p.ID+"x", "echo hello"),
+		"Read of the id and a newline": read(p.ID + "\n"),
+		"Keys of a label and the id":   b.Keys(ctx, "judge "+p.ID, "y"),
+		`Send("judge")`:                b.Send(ctx, "judge", "hello\nfrom alice"),
+		"Send of the id and a space":   b.Send(ctx, p.ID+" ", "hello"),
 		`CloseGroup("window:x")`:       b.CloseGroup(ctx, "window:talkable-5"),
 		`Get("judge")`:                 get("judge"),
 		"Get of a window's id":         get(g.ID),
@@ -453,24 +694,34 @@ func TestAnAmbiguousSessionIsUnavailable(t *testing.T) {
 
 // The status is the program's anonymous OSC 7501 record: a sub-task's
 // record (one with an id) is not the program's, a state Rex may add later
-// reads as unknown, the kind counts only while blocked, and the program is
-// the record's app.
+// reads as unknown, the kind counts only while blocked, the program is the
+// record's app, and StatusAt is the record's updated_at, Rex's clock when the
+// report came, in either shape Rex writes it (probed: nanoseconds and Z on
+// Linux, microseconds and the local offset on macOS).
 func TestTheStatusIsTheProgramsOwnRecord(t *testing.T) {
+	const linuxAt, macAt = "2026-12-03T22:17:19.160383794Z", "2026-12-04T08:20:25.315081+02:00"
+	wantLinux, wantMac := time.Date(2026, time.December, 3, 22, 17, 19, 160383794, time.UTC), time.Date(2026, time.December, 4, 6, 20, 25, 315081000, time.UTC)
 	for _, row := range []struct {
 		name    string
 		records []map[string]any
 		program string
 		status  terminal.Status
 		kind    string
+		at      time.Time
 	}{
-		{"none", nil, "", "", ""},
-		{"working", []map[string]any{{"state": "working"}}, "fakeagent", terminal.StatusWorking, ""},
-		{"blocked on a permission", []map[string]any{{"state": "blocked", "kind": "permission"}}, "fakeagent", terminal.StatusBlocked, "permission"},
-		{"a kind while working", []map[string]any{{"state": "working", "kind": "permission"}}, "fakeagent", terminal.StatusWorking, ""},
-		{"a sub-task alone", []map[string]any{{"state": "blocked", "id": "sub/a"}}, "", "", ""},
-		{"a sub-task beside", []map[string]any{{"state": "blocked", "id": "sub/a"}, {"state": "done"}}, "fakeagent", terminal.StatusDone, ""},
-		{"a new state", []map[string]any{{"state": "thinking"}}, "fakeagent", terminal.StatusUnknown, ""},
-		{"the effective app", []map[string]any{{"state": "idle", "app": "claude", "effective_app": "claude-code"}}, "claude-code", terminal.StatusIdle, ""},
+		{"none", nil, "", "", "", time.Time{}},
+		{"working", []map[string]any{{"state": "working", "updated_at": linuxAt}}, "fakeagent", terminal.StatusWorking, "", wantLinux},
+		{"blocked on a permission", []map[string]any{{"state": "blocked", "kind": "permission", "updated_at": macAt}}, "fakeagent", terminal.StatusBlocked,
+			"permission", wantMac},
+		{"a kind while working", []map[string]any{{"state": "working", "kind": "permission", "updated_at": linuxAt}}, "fakeagent", terminal.StatusWorking, "",
+			wantLinux},
+		{"a sub-task alone", []map[string]any{{"state": "blocked", "id": "sub/a", "updated_at": macAt}}, "", "", "", time.Time{}},
+		{"a sub-task beside", []map[string]any{{"state": "blocked", "id": "sub/a", "updated_at": macAt}, {"state": "done", "updated_at": linuxAt}},
+			"fakeagent", terminal.StatusDone, "", wantLinux},
+		{"a new state", []map[string]any{{"state": "thinking", "updated_at": macAt}}, "fakeagent", terminal.StatusUnknown, "", wantMac},
+		{"the effective app", []map[string]any{{"state": "idle", "app": "claude", "effective_app": "claude-code", "updated_at": linuxAt}}, "claude-code",
+			terminal.StatusIdle, "", wantLinux},
+		{"a time that is no RFC 3339", []map[string]any{{"state": "idle", "updated_at": "yesterday"}}, "fakeagent", terminal.StatusIdle, "", time.Time{}},
 	} {
 		f, b, _, root, _ := opened(t)
 		for _, r := range row.records {
@@ -486,9 +737,44 @@ func TestTheStatusIsTheProgramsOwnRecord(t *testing.T) {
 		}
 		lp := v.Panes[slices.IndexFunc(v.Panes, func(q terminal.Pane) bool { return q.ID == root.ID })]
 		for _, q := range []terminal.Pane{p, lp} {
-			if q.Program != row.program || q.Status != row.status || q.Kind != row.kind {
-				t.Errorf("%s: pane = program %q, status %q, kind %q; want %q, %q, %q", row.name, q.Program, q.Status, q.Kind,
-					row.program, row.status, row.kind)
+			if q.Program != row.program || q.Status != row.status || q.Kind != row.kind || !q.StatusAt.Equal(row.at) || q.Turn != 0 {
+				t.Errorf("%s: pane = program %q, status %q, kind %q, at %v, turn %d; want %q, %q, %q, %v, 0", row.name, q.Program, q.Status, q.Kind,
+					q.StatusAt, q.Turn, row.program, row.status, row.kind, row.at)
+			}
+		}
+	}
+}
+
+// List and Get read each pane's foreground with it, from the process call
+// they make anyway: known, the shell alone exactly when Process says an idle
+// shell, and the foreground's name.
+func TestListAndGetReadTheForegroundProcessDoes(t *testing.T) {
+	for _, mac := range []bool{false, true} {
+		f := newFakeRex(mac)
+		b := f.backend("magnum-reviews")
+		_, root, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fg := range []*terminal.Proc{nil, {PID: 4242, Name: "claude", Argv: []string{"claude"}}} {
+			f.mu.Lock()
+			f.pane(root.ID).fg = fg
+			f.mu.Unlock()
+			pi, err := b.Process(t.Context(), root.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi), Name: pi.Foreground[0].Name}
+			p, err := b.Get(t.Context(), root.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := b.List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Foreground != want || len(v.Panes) != 1 || v.Panes[0].Foreground != want {
+				t.Errorf("mac %v, foreground %v: Get says %+v, List %+v; Process %+v says %+v", mac, fg, p.Foreground, v.Panes, pi, want)
 			}
 		}
 	}
@@ -528,6 +814,43 @@ func TestRexsDefaultLabelsReadAsNone(t *testing.T) {
 
 // A block that closes between List's view and its own calls is left out of
 // the list, not an error of it.
+// A block whose shell exited in its first moments Rex keeps, with no process
+// in it, only the last exit (probed: within about a quarter second of the
+// block's start, exit status 0 too). The pane is gone to List (its group
+// stays), to Get and to Process, and Send stops before its paste: ErrGone
+// alone, certain, nothing typed. Run and Read answer as Rex does: rex send
+// types into nothing and exits 0, and the screen stays.
+func TestAPaneWhoseShellEndedAtOnceIsGone(t *testing.T) {
+	f, b, g, root, p := opened(t)
+	ctx := t.Context()
+	f.endAtOnce(p.ID)
+	v, err := b.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(v.Panes))
+	for _, q := range v.Panes {
+		ids = append(ids, q.ID)
+	}
+	if !slices.Equal(ids, []string{root.ID}) || len(v.Groups) != 1 || v.Groups[0].ID != g.ID {
+		t.Errorf("List with a pane whose shell ended at once = groups %+v, panes %q; want the group and its root alone", v.Groups, ids)
+	}
+	_, errGet := b.Get(ctx, p.ID)
+	_, errProcess := b.Process(ctx, p.ID)
+	errSend := b.Send(ctx, p.ID, "hello\nfrom alice")
+	for m, err := range map[string]error{"Get": errGet, "Process": errProcess, "Send": errSend} {
+		if got := classesOf(err); !slices.Equal(got, []error{terminal.ErrGone}) {
+			t.Errorf("%s of a pane whose shell ended at once = %v, classes %v; want ErrGone alone", m, err, got)
+		}
+	}
+	if err := b.Run(ctx, p.ID, "echo hello"); err != nil {
+		t.Errorf("Run of a pane whose shell ended at once = %v, want Rex's answer: nil", err)
+	}
+	if _, err := b.Read(ctx, p.ID, terminal.ReadSpec{Lines: 3}); err != nil {
+		t.Errorf("Read of a pane whose shell ended at once = %v, want Rex's answer: its screen", err)
+	}
+}
+
 func TestAPaneThatClosesDuringListIsLeftOut(t *testing.T) {
 	f, b, _, root, p := opened(t)
 	listed := rexterm.NewWithRunner(func(ctx context.Context, stdin []byte, args []string) ([]byte, []byte, int, error) {
@@ -597,12 +920,12 @@ func TestNewRefusesAnEndpointItCannotUse(t *testing.T) {
 	}
 }
 
-// The traits: Rex splits, keeps ids and labels across a restart, and
-// claims nothing of the programs (its resume rules are the server's
-// configuration).
+// The traits: Rex splits, keeps ids and labels across a restart, claims
+// nothing of the programs (its resume rules are the server's configuration),
+// times each status report by its clock, and counts no turns.
 func TestTheTraitsAreRexs(t *testing.T) {
 	_, b, _, _, _ := opened(t)
-	if got, want := b.Traits(), (terminal.Traits{Splits: true, IDsSurviveRestart: true}); got != want {
+	if got, want := b.Traits(), (terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true}); got != want {
 		t.Fatalf("Traits = %+v, want %+v", got, want)
 	}
 }

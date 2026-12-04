@@ -3,10 +3,13 @@
 // server, a group is a window of that session, a pane is a block. Every call
 // runs the rex binary against the endpoint's socket (-S), autostart off and
 // no REX_* variable of magnum's own environment (cli.go). API calls run in a
-// Lua script of one rex process (`rex do --json`), several to a script, so
-// List is one process however many panes there are; screens come from `rex
-// capture`, input from `rex send` and `rex send-key`. Rex's own error stays
-// in the chain under the contract's class (errors.go). It logs nothing.
+// fixed Lua script of one rex process (`rex do --json`, every value as JSON
+// on its stdin), several to a script, so List is one process however many
+// panes there are and Send checks the program's status in the script that
+// types; the last lines and the screen come from a script that reads the end
+// of the output (screen.go), the whole of it from `rex capture`, Run's and
+// Keys' input from `rex send` and `rex send-key`. Rex's own error stays in
+// the chain under the contract's class (errors.go). It logs nothing.
 package rexterm
 
 import (
@@ -115,13 +118,29 @@ func (b *Backend) Endpoint() terminal.Endpoint { return b.ep }
 
 // Traits are Rex's: it splits; its ids and labels outlive a server restart;
 // whether a program comes back after one is Rex's resume rules, magnum's
-// server's configuration, so it is not claimed.
+// server's configuration, so it is not claimed. Each status record carries
+// the time its last report came, by the server's clock (StatusTimes); Rex
+// counts no turns.
 func (b *Backend) Traits() terminal.Traits {
-	return terminal.Traits{Splits: true, IDsSurviveRestart: true}
+	return terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true}
 }
 
 // List is one Lua script: session.view, then each block's program status,
-// process and title. A session that does not exist yet has no groups.
+// process (the pane's Foreground too) and title. A session that does not
+// exist yet has no groups. The view's Instance is "": Rex's ids are UUIDs
+// that no other state reuses, and server.status's instance_id is new on every
+// run of the server (a restart that keeps the ids too), so it is no identity
+// of the state the ids belong to. A block whose shell exited is not listed:
+// Rex closes it, and its window with its last block (probed: within 50 ms).
+// One whose shell exited within about a quarter second of the block's start
+// Rex keeps, with no process in it, only its last exit (probed, exit status 0
+// too). That pane is ended all the same: List leaves it out (its window stays
+// listed), Get and Process answer ErrGone, and Send stops before its paste
+// with ErrGone, nothing typed. Run, Keys, Read, Label and Split on it answer
+// as Rex does (probed: rex send and send-key type into nothing and exit 0,
+// the screen reads), so on Rex the contract's ErrGone of every call on an
+// ended pane holds for such a block in List, Get, Process and Send alone. The
+// adapter never closes it.
 func (b *Backend) List(ctx context.Context) (terminal.View, error) {
 	out, err := b.listed(ctx)
 	if errors.Is(err, errNoSession) {
@@ -134,7 +153,8 @@ func (b *Backend) List(ctx context.Context) (terminal.View, error) {
 }
 
 // Get is session.list_blocks, for the block's window and label, and the
-// block's program status, process and title, in one script.
+// block's program status, process and title, in one script. A block whose
+// process ended (see List) is ErrGone.
 func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error) {
 	if err := fullID("block", id); err != nil {
 		return terminal.Pane{}, err
@@ -155,6 +175,9 @@ func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error) {
 	var d blockDetails
 	if err := errors.Join(res.decode(1, &d.Status), res.decode(2, &d.Process), res.decode(3, &d.Title)); err != nil {
 		return terminal.Pane{}, err
+	}
+	if d.Process.ended() {
+		return terminal.Pane{}, endedBlock(id)
 	}
 	return d.pane(lb.BlockID, lb.WindowID, lb.Label), nil
 }
@@ -332,12 +355,28 @@ func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) err
 	return nil
 }
 
-// Read is `rex capture` of the block, which always returns the whole
-// scrollback (Rex has no capture of the last lines or of the screen alone):
-// Recent is its last Lines rows as the screen wraps them, RecentUnwrapped
-// (and "") its last Lines lines with soft wraps joined (0: all of them),
-// Visible the rows of the screen alone. ANSI reads Rex's vt format. The
-// revision is a hash of the text: Rex keeps none per read.
+// Read is the block's output in Rex's text format, or its vt format with
+// ANSI: Recent its last Lines rows as the screen wraps them, RecentUnwrapped
+// (and "") its last Lines lines with soft wraps joined, Visible the rows of
+// the screen alone. The revision is a hash of the text: Rex keeps none per
+// read.
+//
+// What a read moves from Rex: Rex has no read of the last lines or of the
+// screen alone, and its format method renders the whole scrollback for every
+// read; what is bounded is what crosses the socket and what magnum parses.
+// A read of Lines lines is one tailScript per try: the format's first byte
+// (its length, and a result Rex keeps for blob_read) and the last B bytes of
+// it, B from 256 a line (2 KiB at least), four times more each try until the
+// tail holds Lines rows or reaches the output's start; past five tries, or a
+// tail longer than one of Rex's replies (960 KiB as JSON writes it), it is
+// the whole output by `rex capture`. Lines 0 is the whole output by `rex
+// capture`, Rex's default. Visible is one tailScript per try too: the size,
+// the vt format's last 32 KiB (four times more each try until it holds the
+// screen's rows), and the size again, read again when the size changed (three
+// tries; then the rows of the smaller height). Each tail leaves its rendered
+// output in Rex, which keeps the newest few of a block (probed: 4) and drops
+// the rest; a tail whose result was dropped before its read is read again,
+// three tries in all, then ErrUnavailable.
 func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (terminal.Screen, error) {
 	if err := fullID("block", id); err != nil {
 		return terminal.Screen{}, err
@@ -363,6 +402,7 @@ func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (ter
 // Process is com.superlogical.terminal.process: the shell is the process
 // the block started (on macOS, the one under login), the foreground Rex's
 // foreground process, with its first argument alone (Rex returns no other).
+// A block whose process ended (see List) is ErrGone.
 func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error) {
 	if err := fullID("block", id); err != nil {
 		return terminal.Process{}, err
@@ -374,6 +414,9 @@ func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, err
 	var p processResult
 	if err := res.decode(0, &p); err != nil {
 		return terminal.Process{}, err
+	}
+	if p.ended() {
+		return terminal.Process{}, endedBlock(id)
 	}
 	return p.process(), nil
 }

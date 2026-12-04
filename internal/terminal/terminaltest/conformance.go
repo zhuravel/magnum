@@ -22,8 +22,10 @@ type Harness struct {
 	// SetForeground runs procs in the pane's foreground; none makes it an
 	// idle shell again.
 	SetForeground func(pane string, procs ...terminal.Proc)
-	// Typed is what Run ("run:<line>") and Keys ("key:<key>") typed into
-	// the pane, in order.
+	// Typed is what Run ("run:<line>"), Send (its paste "paste:<text>",
+	// then each Enter it pressed, "key:enter") and Keys ("key:<key>") typed
+	// into the pane, in order. It answers while the server is stopped too:
+	// it reads the harness's own record, never the server.
 	Typed func(pane string) []string
 	// Stop stops the server; Restart starts it again. For a backend that
 	// claims Traits.ProgramsSurviveRestart, Restart is the kind of restart
@@ -31,8 +33,17 @@ type Harness struct {
 	// stop).
 	Stop, Restart func()
 	// Block has the pane's program report itself blocked, with no kind; nil
-	// skips the case that needs it.
+	// skips the cases that need it.
 	Block func(pane string)
+	// Report has the pane's program report its status st (OSC 7501, no
+	// kind); nil skips the case that needs it.
+	Report func(pane string, st terminal.Status)
+	// End has the pane's root program, its shell, exit; nil skips the case
+	// that needs it.
+	End func(pane string)
+	// NoSend: the backend answers Send with ErrUnsupported, after the text's
+	// check (herdr, which keeps its own agent.prompt).
+	NoSend bool
 }
 
 // Conformance runs the contract suite on the backend each call of open
@@ -50,8 +61,13 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("a recent read is the last lines asked for, and no source reads as recent unwrapped", s.recentCase)
 	t.Run("a busy pane is not an idle shell", s.busyCase)
 	t.Run("run types one line and keys presses keys, in order", s.typedCase)
+	t.Run("send pastes a text of many lines whole and presses Enter once", s.sendCase)
+	t.Run("send types nothing into a program blocked on a dialog", s.sendBlockedCase)
 	t.Run("a key outside the vocabulary is refused before any input", s.badKeyCase)
 	t.Run("a line with a line break or another control byte is refused before any input", s.lineBreakCase)
+	t.Run("a text with a control byte but a line break or tab is refused before any input", s.badTextCase)
+	t.Run("a pane whose program ended is gone to every call", s.endedCase)
+	t.Run("each report moves the status's time and turn as the traits claim", s.statusTimeCase)
 	t.Run("a restart keeps the ids and the programs the traits claim", s.restartCase)
 	t.Run("a stopped server is no server to every call", s.stoppedCase)
 	t.Run("input is refused before the server is asked, a stopped one too", s.refusalBeforeServerCase)
@@ -81,6 +97,7 @@ func (s suite) openGroupCase(t *testing.T) {
 	if p := process(t, h, root.ID); !terminal.IdleShell(p) {
 		t.Fatalf("the root of a new group is no idle shell: %+v", p)
 	}
+	listedForeground(t, h, root.ID, true, "")
 }
 
 func (s suite) splitCase(t *testing.T) {
@@ -143,30 +160,57 @@ func (s suite) closedPaneCase(t *testing.T) {
 	if err := h.Backend.ClosePane(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, errGet := h.Backend.Get(ctx, p.ID)
-	_, errRead := h.Backend.Read(ctx, p.ID, terminal.ReadSpec{})
-	_, errProcess := h.Backend.Process(ctx, p.ID)
-	_, errSplit := h.Backend.Split(ctx, p.ID, terminal.PaneSpec{Place: terminal.Below})
+	goneToEveryCall(t, h, g.ID, root.ID, p.ID, "a closed pane")
+}
+
+// endedCase holds the rule that a pane whose root program ended is gone:
+// the backend may keep its screen (herdr-core's finished terminal), but the
+// contract has no pane whose program ended.
+func (s suite) endedCase(t *testing.T) {
+	h := s.open(t)
+	if h.End == nil {
+		t.Skip("the harness cannot end a pane's program")
+	}
+	g, root := openGroup(t, h, "talkable-5")
+	p := split(t, h, root.ID, terminal.Below)
+	h.End(p.ID)
+	goneToEveryCall(t, h, g.ID, root.ID, p.ID, "a pane whose shell exited")
+}
+
+// goneToEveryCall holds pane, of group g beside root, to be gone: every call
+// that names it is ErrGone, input to it certain to have typed nothing, and
+// List leaves it out while the group keeps root.
+func goneToEveryCall(t *testing.T, h Harness, g, root, pane, what string) {
+	t.Helper()
+	ctx := t.Context()
+	_, errGet := h.Backend.Get(ctx, pane)
+	_, errRead := h.Backend.Read(ctx, pane, terminal.ReadSpec{})
+	_, errProcess := h.Backend.Process(ctx, pane)
+	_, errSplit := h.Backend.Split(ctx, pane, terminal.PaneSpec{Place: terminal.Below})
 	gone := map[string]error{"Get": errGet, "Read": errRead, "Process": errProcess, "Split": errSplit,
-		"Label": h.Backend.Label(ctx, p.ID, "judge"), "ClosePane": h.Backend.ClosePane(ctx, p.ID)}
-	certain := map[string]error{"Run": h.Backend.Run(ctx, p.ID, "echo hello"), "Keys": h.Backend.Keys(ctx, p.ID, terminal.KeyEnter)}
+		"Label": h.Backend.Label(ctx, pane, "judge")}
+	certain := map[string]error{"Run": h.Backend.Run(ctx, pane, "echo hello"), "Keys": h.Backend.Keys(ctx, pane, terminal.KeyEnter)}
+	if !h.NoSend {
+		certain["Send"] = h.Backend.Send(ctx, pane, "hello\nfrom alice")
+	}
 	for m, err := range certain {
 		if errors.Is(err, terminal.ErrUncertain) {
-			t.Errorf("%s on a closed pane = %v: input to a pane that is not there cannot have arrived", m, err)
+			t.Errorf("%s on %s = %v: input to a pane that is not there cannot have arrived", m, what, err)
 		}
 		gone[m] = err
 	}
+	gone["ClosePane"] = h.Backend.ClosePane(ctx, pane)
 	for m, err := range gone {
 		if !errors.Is(err, terminal.ErrGone) {
-			t.Errorf("%s on a closed pane = %v, want ErrGone", m, err)
+			t.Errorf("%s on %s = %v, want ErrGone", m, what, err)
 		}
 	}
 	v := list(t, h)
-	if _, ok := findPane(v, p.ID); ok {
-		t.Errorf("List still shows the closed pane %s", p.ID)
+	if lp, ok := findPane(v, pane); ok {
+		t.Errorf("List still shows %s, %s: %+v", pane, what, lp)
 	}
-	if ps := panesOf(v, g.ID); len(ps) != 1 || ps[0].ID != root.ID {
-		t.Errorf("the group's panes after one closed = %+v, want the root alone", ps)
+	if ps := panesOf(v, g); len(ps) != 1 || ps[0].ID != root {
+		t.Errorf("the group's panes beside %s = %+v, want the root %s alone", what, ps, root)
 	}
 }
 
@@ -282,9 +326,32 @@ func (s suite) busyCase(t *testing.T) {
 	if !slices.ContainsFunc(p.Foreground, func(q terminal.Proc) bool { return q.PID == 4242 && q.Name == "claude" }) {
 		t.Fatalf("the foreground %+v does not show claude (4242)", p.Foreground)
 	}
+	listedForeground(t, h, root.ID, false, "claude")
 	h.SetForeground(root.ID)
 	if p := process(t, h, root.ID); !terminal.IdleShell(p) {
 		t.Fatalf("a pane whose program ended = %+v, want an idle shell", p)
+	}
+	listedForeground(t, h, root.ID, true, "")
+}
+
+// listedForeground holds List's and Get's Foreground of pane to what its
+// Process says: known by both or by neither, and when known the shell alone
+// (shell) or a leader of that name.
+func listedForeground(t *testing.T, h Harness, pane string, shell bool, name string) {
+	t.Helper()
+	got := get(t, h, pane).Foreground
+	lp, ok := findPane(list(t, h), pane)
+	if !ok {
+		t.Fatalf("List has no pane %s", pane)
+	}
+	if lp.Foreground != got {
+		t.Fatalf("List says the foreground of %s is %+v, Get %+v: one reading", pane, lp.Foreground, got)
+	}
+	if !got.Known {
+		return // the backend reads it with Process alone
+	}
+	if got.Shell != shell || !shell && got.Name != name {
+		t.Fatalf("List and Get say the foreground of %s is %+v; its Process says shell %v, leader %q", pane, got, shell, name)
 	}
 }
 
@@ -304,6 +371,112 @@ func (s suite) typedCase(t *testing.T) {
 	want := []string{"run:echo hello", "key:ctrl+c", "key:y", "key:enter", "run:exit"}
 	if got := h.Typed(root.ID); !slices.Equal(got, want) {
 		t.Fatalf("typed %q, want %q", got, want)
+	}
+}
+
+// sendText is the suite's prompt: lines, an empty one, a tab, and a line
+// that would be a command if it ran on its own.
+const sendText = "Review PR #12 at 4f2a91c.\n\tRead the diff first.\n\nexit\nThen post."
+
+func (s suite) sendCase(t *testing.T) {
+	h := s.open(t)
+	ctx := t.Context()
+	_, root := openGroup(t, h, "talkable-5")
+	err := h.Backend.Send(ctx, root.ID, sendText)
+	if h.NoSend {
+		if !errors.Is(err, terminal.ErrUnsupported) || errors.Is(err, terminal.ErrUncertain) {
+			t.Fatalf("Send on a backend without it = %v, want ErrUnsupported, nothing typed", err)
+		}
+		if got := h.Typed(root.ID); len(got) > 0 {
+			t.Fatalf("an unsupported Send typed %q", got)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Backend.Run(ctx, root.ID, "echo after"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"paste:" + sendText, "key:enter", "run:echo after"}
+	if got := h.Typed(root.ID); !slices.Equal(got, want) {
+		t.Fatalf("typed %q, want the text as one paste, one Enter, then the line run: %q", got, want)
+	}
+}
+
+func (s suite) sendBlockedCase(t *testing.T) {
+	h := s.open(t)
+	if h.Block == nil || h.NoSend {
+		t.Skip("the harness cannot block a program, or the backend has no Send")
+	}
+	_, root := openGroup(t, h, "talkable-5")
+	h.Block(root.ID)
+	err := h.Backend.Send(t.Context(), root.ID, sendText)
+	if !errors.Is(err, terminal.ErrBlocked) || errors.Is(err, terminal.ErrUncertain) {
+		t.Fatalf("Send to a blocked program = %v, want ErrBlocked with nothing typed: an Enter in its dialog would answer it", err)
+	}
+	if got := h.Typed(root.ID); len(got) > 0 {
+		t.Fatalf("Send to a blocked program typed %q", got)
+	}
+}
+
+func (s suite) badTextCase(t *testing.T) {
+	h := s.open(t)
+	ctx := t.Context()
+	_, root := openGroup(t, h, "talkable-5")
+	// An empty text is Enter alone, \r is Enter, ESC [201~ ends the paste and
+	// ^O runs a line; DEL and a C1 control are control bytes too, and a byte
+	// that is no UTF-8 is not text.
+	for _, text := range []string{"", "a\rb", "a\r\nb", "a\x1b[201~echo b", "a\x0fb", "a\x7f", "a\u009b", "a\xe9", "\x03"} {
+		err := h.Backend.Send(ctx, root.ID, text)
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("Send(%q) = %v, want ErrInvalidInput, a refusal that proves nothing was typed", text, err)
+		}
+	}
+	if got := h.Typed(root.ID); len(got) > 0 {
+		t.Fatalf("refused texts typed %q", got)
+	}
+}
+
+// statusTimeCase holds StatusAt and Turn to the traits: with StatusTimes,
+// every report that changes the status moves StatusAt forward (List and Get
+// say the same); with Turns, Turn goes up each time the status leaves
+// working; without them both stay zero.
+func (s suite) statusTimeCase(t *testing.T) {
+	h := s.open(t)
+	if h.Report == nil {
+		t.Skip("the harness cannot have a program report its status")
+	}
+	tr := h.Backend.Traits()
+	_, root := openGroup(t, h, "talkable-5")
+	reports := []terminal.Status{terminal.StatusWorking, terminal.StatusIdle, terminal.StatusWorking, terminal.StatusBlocked, terminal.StatusDone}
+	turns := []uint64{0, 1, 1, 2, 2} // the times it left working, from the first report
+	var seen []terminal.Pane
+	for i, st := range reports {
+		h.Report(root.ID, st)
+		p := get(t, h, root.ID)
+		lp, _ := findPane(list(t, h), root.ID)
+		if p.Status != st || lp.Status != st || !lp.StatusAt.Equal(p.StatusAt) || lp.Turn != p.Turn {
+			t.Fatalf("after the report %s: Get says %s at %v, turn %d; List %s at %v, turn %d", st, p.Status, p.StatusAt, p.Turn,
+				lp.Status, lp.StatusAt, lp.Turn)
+		}
+		switch {
+		case !tr.StatusTimes && !p.StatusAt.IsZero():
+			t.Errorf("a backend without status times says the status %s changed at %v", st, p.StatusAt)
+		case tr.StatusTimes && p.StatusAt.IsZero():
+			t.Errorf("a backend with status times says no time for the report %s", st)
+		case tr.StatusTimes && i > 0 && !p.StatusAt.After(seen[i-1].StatusAt):
+			t.Errorf("the report %s (from %s) left StatusAt at %v, not past %v: a new status reads as the old one", st, reports[i-1], p.StatusAt,
+				seen[i-1].StatusAt)
+		}
+		switch {
+		case !tr.Turns && p.Turn != 0:
+			t.Errorf("a backend without turns counts %d after the report %s", p.Turn, st)
+		case tr.Turns && i > 0 && p.Turn-seen[0].Turn != turns[i]:
+			t.Errorf("after the report %s the turn is %d, %d past the first; want %d: it left working %d times", st, p.Turn, p.Turn-seen[0].Turn,
+				turns[i], turns[i])
+		}
+		seen = append(seen, p)
 	}
 }
 
@@ -352,9 +525,19 @@ func (s suite) restartCase(t *testing.T) {
 		}
 	}
 	h.SetForeground(p.ID, terminal.Proc{PID: 5151, Name: "codex"})
+	before := list(t, h)
+	if again := list(t, h); again.Instance != before.Instance {
+		t.Fatalf("two Lists of one server say the instances %q and %q", before.Instance, again.Instance)
+	}
 	h.Restart()
 	tr := h.Backend.Traits()
 	v := list(t, h)
+	switch {
+	case tr.IDsSurviveRestart && v.Instance != before.Instance:
+		t.Fatalf("ids survive a restart, yet the instance went from %q to %q: every kept id would read as stale", before.Instance, v.Instance)
+	case !tr.IDsSurviveRestart && before.Instance != "" && v.Instance == before.Instance:
+		t.Fatalf("a restart renumbers the ids, yet the instance stayed %q: an old id would read as current", v.Instance)
+	}
 	judge, found := findPane(v, p.ID)
 	if tr.IDsSurviveRestart {
 		lg, okGroup := findGroup(v, g.ID)
@@ -405,14 +588,17 @@ func (s suite) stoppedCase(t *testing.T) {
 	errs["CloseGroup"] = h.Backend.CloseGroup(ctx, g.ID)
 	errs["Run"] = h.Backend.Run(ctx, root.ID, "echo hello")
 	errs["Keys"] = h.Backend.Keys(ctx, root.ID, terminal.KeyEnter)
+	if !h.NoSend {
+		errs["Send"] = h.Backend.Send(ctx, root.ID, sendText)
+	}
 	for m, err := range errs {
 		if !errors.Is(err, terminal.ErrNoServer) || !errors.Is(err, terminal.ErrUnavailable) {
 			t.Errorf("%s with the server stopped = %v, want ErrNoServer and ErrUnavailable", m, err)
 		}
 	}
-	for _, m := range []string{"Run", "Keys"} {
-		if errors.Is(errs[m], terminal.ErrUncertain) {
-			t.Errorf("%s with no server = %v: nothing can have arrived", m, errs[m])
+	for _, m := range []string{"Run", "Keys", "Send"} {
+		if err, ok := errs[m]; ok && errors.Is(err, terminal.ErrUncertain) {
+			t.Errorf("%s with no server = %v: nothing can have arrived", m, err)
 		}
 	}
 	h.Restart()
@@ -421,11 +607,12 @@ func (s suite) stoppedCase(t *testing.T) {
 	}
 }
 
-// refusalBeforeServerCase holds the contract's order: a line, a key or a
-// place that is refused is refused whether or not a server runs, since
-// checking input needs none. With the server stopped, a bad line, a bad key
-// and a bad place are ErrInvalidInput (never ErrUncertain), and nothing is
-// typed.
+// refusalBeforeServerCase holds the contract's order: a line, a text, a key
+// or a place that is refused is refused whether or not a server runs, since
+// checking input needs none. With the server stopped, a bad line, a bad
+// text, a bad key and a bad place are ErrInvalidInput, never ErrNoServer nor
+// ErrUncertain, and nothing is typed (Typed reads the harness's own record
+// while the server is stopped).
 func (s suite) refusalBeforeServerCase(t *testing.T) {
 	h := s.open(t)
 	ctx := t.Context()
@@ -438,10 +625,12 @@ func (s suite) refusalBeforeServerCase(t *testing.T) {
 		"Keys of a key outside the vocabulary": h.Backend.Keys(ctx, root.ID, "y", "Enter"),
 		"Keys of no key":                       h.Backend.Keys(ctx, root.ID),
 		"Split of an unknown place":            errPlace,
+		"Send of no text":                      h.Backend.Send(ctx, root.ID, ""),
+		"Send of a text with an escape":        h.Backend.Send(ctx, root.ID, "a\nb\x1b[201~c"),
 	}
 	for m, err := range errs {
-		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
-			t.Errorf("%s with the server stopped = %v, want ErrInvalidInput: input is checked before the server is asked", m, err)
+		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) || errors.Is(err, terminal.ErrNoServer) {
+			t.Errorf("%s with the server stopped = %v, want ErrInvalidInput alone: input is checked before the server is asked", m, err)
 		}
 	}
 	if got := h.Typed(root.ID); len(got) > 0 {

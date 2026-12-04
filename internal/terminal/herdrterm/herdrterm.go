@@ -8,6 +8,7 @@ package herdrterm
 import (
 	"cmp"
 	"context"
+	"fmt"
 
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -51,10 +52,13 @@ func (b *Backend) Endpoint() terminal.Endpoint { return b.ep }
 
 // Traits are herdr's: it splits; a server that starts again restores the
 // workspaces under ids numbered from w1, and their programs ended with it.
+// Its snapshot says no time of a status and counts no turns.
 func (b *Backend) Traits() terminal.Traits { return terminal.Traits{Splits: true} }
 
 // List is session.snapshot: the workspaces as groups and every pane, a pane
-// of a workspace the snapshot does not list with its workspace's id.
+// of a workspace the snapshot does not list with its workspace's id. It
+// reads no foreground (Process does) and names no instance: herdr's ids are
+// w<n> and w<n>:p<m> again after every restart.
 func (b *Backend) List(ctx context.Context) (terminal.View, error) {
 	s, err := b.c.Snapshot(ctx)
 	if err != nil {
@@ -126,6 +130,17 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 		return err
 	}
 	return input(b.c.PaneRun(ctx, id, line))
+}
+
+// Send is not herdr's: magnum prompts a herdr agent with herdr's own
+// agent.prompt, which this adapter does not wrap. A text Send may paste
+// (terminal.CheckText) is ErrUnsupported, with no herdr call, so nothing was
+// typed; any other is ErrInvalidInput, as on every backend.
+func (b *Backend) Send(_ context.Context, _, text string) error {
+	if err := terminal.CheckText(text); err != nil {
+		return err
+	}
+	return fmt.Errorf("herdrterm Send: %w: magnum prompts a herdr agent with agent.prompt", terminal.ErrUnsupported)
 }
 
 // Keys is pane.send_keys of keys, as magnum spells them (herdr's spelling
