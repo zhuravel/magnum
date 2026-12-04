@@ -43,6 +43,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // waitsYou is the WaitsWho of a task that waits on the operator: the word
@@ -154,6 +155,7 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 			return d, ctx.Err()
 		case err != nil: // that task's row says so; the rest of home is drawn
 			row, cards := unreadable(t, err)
+			whyOf(&row, waits.ClassUnreadable, "", now)
 			cards.Task.PRURL, cards.Task.Issue, cards.Task.IssueURL = prURL(t, registry.PRLink{}), t.JiraKey, s.issueURL(t)
 			d.Rows = append(d.Rows, row)
 			d.Cards[t.ID] = cards
@@ -608,6 +610,7 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 	}
 	row.JiraStatus = jiraStatusOf(s.tracking, t, s.down)
 	row.Help = s.help(v, row)
+	s.taskWhy(v, &row)
 	cards := tui.FactoryCards{Task: s.taskCard(v, row)}
 	cards.Task.Stagings, cards.Task.JiraStatus, cards.Task.JiraPlan = row.Stagings, row.JiraStatus, jiraPlanOf(s.cfg, s.plans, t)
 	cards.Task.StagingQA = stagingQALines(s.cfg, t, qa)

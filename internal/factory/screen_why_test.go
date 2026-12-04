@@ -1,0 +1,177 @@
+package factory
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
+)
+
+// whyRig is home with a task or a PR in each of several classes, by key:
+// the questions of a task, a stage that kept failing, a cause this build
+// does not name, a hold, a question asked in the issue, a queue for a
+// copy, an agent CLI's limit, an issue's tracker that has not answered, a
+// merge left to you, a merge past GitHub's block, CI that runs, a merged
+// PR, and your own PRs muted, a draft, needing your attention and fixed.
+func whyRig(t *testing.T) (*screenRig, map[string]waits.Class) {
+	t.Helper()
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.at(41 * time.Minute)
+	asks := r.task("PR-12345", "feature", "Credit expiry reminder email", registry.TaskActive, "questions", "", "")
+	asks = r.questions(asks, question("When does the reminder go out?", "Seven days before it expires"))
+	r.move(asks, registry.TaskNeedsYou, waitsYou, "1 question before coding", func(u *registry.TaskUpdate) {
+		u.Because("questions wait for your answers")
+	})
+	r.at(2 * time.Hour)
+	failing := r.task("PR-12346", "bug", "Coupon export", registry.TaskActive, "coding", "", "")
+	r.move(failing, registry.TaskNeedsYou, waitsYou, "the coding stage failed 5 times in a row: boom; fix its cause", func(u *registry.TaskUpdate) {
+		u.Because("a stage that keeps failing")
+	})
+	odd := r.task("PR-12347", "bug", "Odd cause", registry.TaskActive, "coding", "", "")
+	r.move(odd, registry.TaskNeedsYou, waitsYou, "something new", func(u *registry.TaskUpdate) { u.Because("a cause of a later build") })
+	r.at(18 * time.Minute)
+	r.task("PR-12388", "chore", "Weekly gem upgrades", registry.TaskQueued, "", waitMemory, "full, starts below 80% swap")
+	r.task("PR-12330", "bug", "Advocate offer email locale", registry.TaskWaiting, "questions", "rev-ann", "a question in Jira")
+	r.task("PR-12395", "bug", "Queued one", registry.TaskQueued, "", waitCopy, "all 3 in use")
+	r.task("PR-12396", "bug", "Limited one", registry.TaskActive, "coding", waitUsage, "Codex's budget is used up")
+	r.task("PR-12397", "bug", "Tracker one", registry.TaskWaiting, "", "Jira", "start when Jira answers")
+
+	r.publishedTask("PR-12320", 4531)
+	clean := probeMerge()
+	clean.MergeState = "CLEAN"
+	r.pr(4531, func(v *PRState) { approvedWith(v, clean, "nothing open at a1b2c3d · approved, merge is yours") })
+	r.publishedTask("PR-12324", 4534)
+	r.pr(4534, func(v *PRState) {
+		approvedWith(v, probeMerge(), "nothing open at a1b2c3d · approved, merge is yours: "+waits.MergePastWhy)
+	})
+	r.publishedTask("PR-12325", 4535)
+	r.pr(4535, func(v *PRState) { v.HasOpen, v.Open = true, verdict(engine.OpenWaits, "CI at a1b2c3d: 2 checks run") })
+	r.publishedTask("PR-12326", 4536)
+	r.pr(4536, func(v *PRState) { v.GHState, v.MergedAt = store.GHMerged, new(screenNow.Add(-time.Hour)) })
+
+	off := func(why string) func(*PRState) {
+		return func(v *PRState) {
+			v.HasOpen, v.Open = true, verdict(engine.OpenOff, why)
+			v.Open.Off = why
+		}
+	}
+	r.own(11, 4601, off(engine.OpenOffMuted))
+	r.own(12, 4602, off(engine.OpenOffDraft))
+	r.own(13, 4603, func(v *PRState) {
+		v.State, v.AttentionMsg = store.PRNeedsAttention, "judge blocked: the report is empty"
+	})
+	r.own(14, 4604, func(v *PRState) {
+		v.HasOpen, v.Open = true, verdict(engine.OpenFixing, "fixing, cycle 1 of 5")
+		v.Fixing, v.Fix = true, engine.FixState{Cycle: 1, Cap: 5, Phase: "fixing", Head: prHead}
+	})
+	return r, map[string]waits.Class{
+		"PR-12345": waits.ClassQuestions, "PR-12346": waits.ClassStageFailed, "PR-12347": waits.ClassTaskYours,
+		"PR-12388": waits.ClassFactoryHeld, "PR-12330": waits.ClassAskedInJira, "PR-12395": waits.ClassQueued,
+		"PR-12396": waits.ClassAgentLimit, "PR-12397": waits.ClassTrackerWait,
+		"PR-12320": waits.ClassMergeYours, "PR-12324": waits.ClassMergePast, "PR-12325": waits.ClassCIRuns, "PR-12326": waits.ClassDone,
+		"#4601": waits.ClassMuted, "#4602": waits.ClassDraft, "#4603": waits.ClassAttention, "#4604": waits.ClassFixing,
+	}
+}
+
+// Every row home draws carries the class of its wait, the one its cause
+// makes: a task's from its state and the cause the factory recorded when it
+// moved the task to you, a PR's from what magnum's registry says of it.
+func TestEveryRowHasItsClass(t *testing.T) {
+	r, want := whyRig(t)
+	d := r.data(time.Time{})
+	for key, c := range want {
+		if got := rowOf(t, d, key).Class; got != string(c) {
+			t.Errorf("%s: class %q, want %q", key, got, c)
+		}
+	}
+	if len(d.Rows) != len(want) {
+		t.Errorf("%d rows, want %d", len(d.Rows), len(want))
+	}
+}
+
+// Every row that needs you has three why lines: whom it waits on (you) and
+// since when, with its cause; why magnum did not do it; what follows your
+// move. A row that waits on others says what they do now; a row left alone
+// says nothing waits on you.
+func TestEveryNeedsYouRowHasThreeWhyLines(t *testing.T) {
+	r, _ := whyRig(t)
+	for _, row := range r.data(time.Time{}).Rows {
+		checkWhy(t, row)
+	}
+}
+
+// checkWhy fails t when row's why lines do not say what its group and
+// class say: on you, three lines (you since when, not automatic, after
+// your move); on others, what they do now; left alone, that nothing waits
+// on you; each line a class's words.
+func checkWhy(t *testing.T, row tui.FactoryRow) {
+	t.Helper()
+	info := waits.Info(waits.Class(row.Class))
+	if info.Actor == "" {
+		t.Errorf("%s: class %q is not in the table", row.Key, row.Class)
+		return
+	}
+	if len(row.Why) == 0 || len(row.Why) > 3 {
+		t.Errorf("%s: %d why lines: %q", row.Key, len(row.Why), row.Why)
+		return
+	}
+	switch row.Group {
+	case tui.GroupNeedsYou:
+		if len(row.Why) != 3 || !strings.HasPrefix(row.Why[0], "waits on you") || row.Why[1] != "not automatic: "+info.NotAuto ||
+			row.Why[2] != "after "+row.Move+": "+info.After {
+			t.Errorf("%s (%s) needs you, but its why lines are %q", row.Key, row.Class, row.Why)
+		}
+		if info.Actor != waits.ActorYou {
+			t.Errorf("%s needs you, but its class %s waits on %s", row.Key, row.Class, info.Actor)
+		}
+	case tui.GroupYours:
+		if !strings.HasPrefix(row.Why[0], "left alone, nothing waits on you: ") || !info.LeftAlone {
+			t.Errorf("%s is left alone, but its why lines are %q (class %s)", row.Key, row.Why, row.Class)
+		}
+	case tui.GroupWaits:
+		if len(row.Why) < 2 || row.Why[1] != "now: "+info.Now || info.Actor == waits.ActorYou {
+			t.Errorf("%s waits on others, but its why lines are %q (class %s)", row.Key, row.Why, row.Class)
+		}
+	}
+}
+
+// A task the factory moved to you says, first in its why, the cause it
+// recorded then (the span's reason, Engine.toOperator's because), since
+// that move; a cause this build does not name is drawn as it is.
+func TestATaskWhyNamesTheSpanReason(t *testing.T) {
+	r, _ := whyRig(t)
+	d := r.data(time.Time{})
+	row := rowOf(t, d, "PR-12346")
+	if want := "waits on you since 07:05: a stage that keeps failing"; len(row.Why) == 0 || row.Why[0] != want {
+		t.Errorf("the failing stage's why %q, want first %q", row.Why, want)
+	}
+	if want := "not automatic: the factory stops a stage that failed 5 times in a row"; len(row.Why) < 2 || row.Why[1] != want {
+		t.Errorf("the failing stage's why %q, want second %q", row.Why, want)
+	}
+	if odd := rowOf(t, d, "PR-12347"); len(odd.Why) == 0 || odd.Why[0] != "waits on you since 07:05: a cause of a later build" {
+		t.Errorf("a cause this build does not name: %q", odd.Why)
+	}
+	if q := rowOf(t, d, "PR-12345"); len(q.Why) == 0 || q.Why[0] != "waits on you since 08:24: questions wait for your answers" {
+		t.Errorf("the questions' why %q", q.Why)
+	}
+}
+
+// A merge past GitHub's block says so in its why: GitHub marks it blocked
+// by a repository rule, and you can merge past it, since the fact that
+// made it yours; magnum never merges; after your merge on GitHub nothing
+// waits on it.
+func TestTheWhyOfAMergePastRowSaysYouCanMergePastTheBlock(t *testing.T) {
+	r, _ := whyRig(t)
+	row := rowOf(t, r.data(time.Time{}), "PR-12324")
+	want := []string{"waits on you since 08:35 (CI passed at a1b2c3d): approved, merge is yours: " + waits.MergePastWhy,
+		"not automatic: magnum never merges", "after merge #4534 on GitHub: GitHub merges the PR, and nothing more waits on it"}
+	if len(row.Why) != 3 || row.Why[0] != want[0] || row.Why[1] != want[1] || row.Why[2] != want[2] {
+		t.Errorf("the merge past the block's why:\n got %q\nwant %q", row.Why, want)
+	}
+}

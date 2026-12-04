@@ -407,7 +407,7 @@ func cleanFactoryRow(r FactoryRow) FactoryRow {
 	r.Key, r.GitHub, r.Jira, r.Title, r.Repo = cleanText(r.Key), cleanText(r.GitHub), cleanText(r.Jira), cleanText(r.Title), cleanText(r.Repo)
 	r.Move, r.MoveShort, r.Frees = cleanText(r.Move), cleanText(r.MoveShort), cleanText(r.Frees)
 	r.Help, r.HelpShort, r.HelpLong = cleanText(r.Help), cleanText(r.HelpShort), cleanText(r.HelpLong)
-	r.BeganWhat = cleanText(r.BeganWhat)
+	r.BeganWhat, r.Class, r.Why = cleanText(r.BeganWhat), cleanText(r.Class), cleanAll(r.Why)
 	r.WaitsOn = slices.Clone(r.WaitsOn)
 	for i, w := range r.WaitsOn {
 		r.WaitsOn[i] = WaitsOn{Who: cleanText(w.Who), What: cleanText(w.What), OnYou: w.OnYou,

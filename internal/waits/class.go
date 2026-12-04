@@ -53,7 +53,9 @@ type ClassInfo struct {
 // delivery is unknown after a restart, a task the factory failed twice on,
 // a cause this build does not name, and a task the screen cannot read. On
 // others: the task at work, a hold of the factory, the queue for a copy,
-// an agent CLI's limit or login, and a task that is done.
+// an agent CLI's limit or login, the issue's tracker that has not answered
+// yet, a question you asked someone in the issue (its author, mostly), and
+// a task that is done.
 const (
 	ClassQuestions    Class = "task_questions"
 	ClassReadyCard    Class = "ready_card"
@@ -76,6 +78,8 @@ const (
 	ClassFactoryHeld Class = "factory_held"
 	ClassQueued      Class = "queued"
 	ClassAgentLimit  Class = "agent_limit"
+	ClassTrackerWait Class = "tracker_wait"
+	ClassAskedInJira Class = "asked_in_issue"
 	ClassDone        Class = "done"
 )
 
@@ -206,6 +210,10 @@ var classTable = []struct {
 		After: "the task goes on by itself once the hold lifts"}},
 	{ClassQueued, ClassInfo{Actor: ActorFactory, Now: "the task waits for a free copy",
 		After: "the task starts once a copy frees"}},
+	{ClassTrackerWait, ClassInfo{Actor: ActorFactory, Now: "the factory reads the task's issue until its tracker answers",
+		After: "the task starts, or needs you if the tracker does not answer"}},
+	{ClassAskedInJira, ClassInfo{Actor: ActorAuthor, Now: "the person you asked answers in the issue",
+		After: "the factory reads the answer and goes on"}},
 	{ClassAgentLimit, ClassInfo{Actor: ActorFactory, Now: "an agent CLI's limit or login holds the task",
 		After: "the task goes on once the CLI runs again"}},
 	{ClassDone, ClassInfo{Actor: ActorNobody, Now: "nothing waits on it"}},

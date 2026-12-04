@@ -214,6 +214,9 @@ func (r *screenRig) data(lastSeen time.Time) tui.FactoryData {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	for _, row := range d.Rows { // every row any test builds carries its class and says why (screen_why_test.go)
+		checkWhy(r.t, row)
+	}
 	return d
 }
 

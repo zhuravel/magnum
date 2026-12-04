@@ -88,6 +88,7 @@ func deployFirst(w prWait, paths []string, envs []staging.EnvStatus, left string
 		return lead + " · " + s
 	}
 	w.group, w.mark, w.on.Who, w.on.OnYou = tui.GroupNeedsYou, tui.MarkNeedsYou, waitsYou, true // a wait on CI or the reviewers too: the deploy is yours first
+	w.class, w.cause = waits.ClassDeployFirst, lead
 	w.on.What, w.on.Short, w.on.Long, w.help = first(w.on.What), firstClause(words), first(w.on.Long), first(w.help)
 	move := deployMove
 	if _, rest, ok := strings.Cut(w.move, " · "); ok { // what the merge move said after it: the optional calls
@@ -127,7 +128,8 @@ func deploying(w prWait, st PRState, paths []string, envs []staging.EnvStatus) p
 	if s, words := autoWait(st); s != "" {
 		short, what = s, " · "+words
 	}
-	d := waitsWait(waitMagnum, short+" ("+staging.MigrationWords(migrations)+")"+what, short, "")
+	d := waitsWait(waits.ClassDeploying, waitMagnum, short+" ("+staging.MigrationWords(migrations)+")"+what, short, "")
+
 	d.since = w.since
 	return d
 }
