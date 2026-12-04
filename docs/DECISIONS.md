@@ -39057,6 +39057,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (TestTheBoardsMergeMarkFollowsTheMergeJudge), and the engine's and the factory's look blind to the merge
     facts (TestTheLooksIdleVerdictFollowsTheMergeJudge, TestTheFactorysLookFollowsTheMergeJudge). No survivors.
   - No migration (kv records), no new configuration key, no new dependency.
+- **The merge judge after its review: the deploy first, magnum's own required checks, kept answers and true
+  facts** (2026-12-04, the factory desk's slice 1, part B, fix round 1, the review of df217837). The review
+  found one P2 and nine P3s. The orchestrator's rulings bind; P3-4 (rebuilt words drop the optional calls for
+  about one tick) is accepted with no change.
+  - This supersedes the part B entry above where they differ: the deploy-first rule, the required checks of
+    the judge and the onset, the rules record's checks, and a failed merge-past read that records `can` false.
+  - P2-1. Rule 8 (deploy to a staging first) is decided before the merge judge, for every approved PR whatever
+    its class. Before, only a merge the judge left to you deployed first, so a merge magnum could not judge
+    sent you to GitHub's button without the deploy. The factory's wait at the merge step carries `approved`;
+    the board has PROpen.Approved and PRBoardRow.AtMergeStep, and the JSON has `open.approved`.
+  - P3-1. The judge and the onset take the required checks from magnum's CI wait (waits.RequiredCI from
+    fixwork.HeadCI over store.RequiredChecks): the configured patterns, else GitHub's list (rulesets, else
+    classic branch protection), without `ignore_checks`. Before, the judge read the rulesets' checks by exact
+    name, so an ignored third-party check made every approved PR wait on CI. The rules record keeps only
+    what that list lacks: the approvals and the last-push rule.
+  - P3-2. A failed merge-past read keeps the last answer of the same head (Can, At) beside TriedAt and Err.
+    Both reads are tried again 5 minutes after a failure (mergeRetryEvery), well inside their 2-hour bounds.
+    Only the daemon's context ending is a stop: a read that the pass's 2-minute limit cuts short is a failed
+    read, recorded and backed off.
+  - P3-3. Only your own PRs get the merge-past read, since the judge judges only those (the factory publishes
+    as you). The rules stay a read of their own, one REST call per repository per hour. Folding them into the
+    required-checks read would change that read's 6-hour refresh and its identity, a larger change than one
+    shared cache.
+  - P3-5. The approvals come from the review gate's opinions (latestOpinionatedReviews, writersOnly), which
+    GitHub's review decision counts, with their submittedAt. A later COMMENTED review hides an approval in
+    latestReviews, so the judge asked again a reviewer whose approval GitHub still counts.
+  - P3-6. GitHub's UNKNOWN, and a merge state read at another head (MergeFacts.MergeStateHead), are
+    BlockedUnknown with their own words, never a merge GitHub allows. A conflict read at an older head is no
+    conflict at the head.
+  - P3-7. The facts say what is true. A PR into another base than the default branch says "magnum reads no
+    branch rules of the base <base>" (MergeFacts.OtherBase) and nothing of the merge past. A PR whose base
+    requires no review gets no merge-past read, and its facts say nothing of it.
+  - P3-8. The card's CI line of a block that magnum's own facts do not explain uses the judge's words on your
+    own PR (prview.Merge.Judged), so it never says "a rule magnum does not read" beside "you can merge past
+    it". A colleague's PR keeps those words.
+  - P3-9. Two new tests kill the two surviving mutants: the rules of the default branch used for a stacked PR
+    (TestAStackedPRIsNotJudgedByTheDefaultBranchsRules) and magnum's review of an older head taken for the
+    onset (TestAReviewOfAnOlderHeadIsNotTheOnset).
+  - Each fix has a test that failed first. The mutants run by hand were all killed: the stop tested on the
+    pass's context, a failure that overwrites the kept answer, the merge-past read for a colleague's PR, the
+    approvals from latestReviews, and the base check of the rules.
+  - No migration (kv records; the gate's opinions gain a time), no new configuration key, no new dependency.
 
 ## Learned rules
 

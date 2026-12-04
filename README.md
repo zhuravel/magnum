@@ -4482,21 +4482,32 @@ the start waits and is tried again too. A dry-run
 daemon reads and decides, but writes nothing and starts nothing.
 
 "Merge is yours" rests on more than GitHub's review decision, because a repository whose admins merge past
-its rules reads BLOCKED on every approved PR. After each poll of a repository with open PRs, Magnum reads,
-off the tick, the rules GitHub applies to its default branch (kv `repo.<owner>/<repo>.rules`: the checks they
-require, the approvals, whether the last push must be approved; at most once an hour, and a failed read keeps
-the last rules that worked beside its error). For a PR whose review decision is APPROVED, whose merge GitHub
-marks BLOCKED at its head and whose required checks passed there, it then reads as your gh identity (never the
-App) whether you can merge past the block (kv `pr.<id>.merge_past`: the head, the answer, when; once per head
-and again after an hour; none while your GitHub budget is low). The merge is yours when GitHub allows it, or
-when it blocks it and Magnum read at the head, within 2 hours and with rules read within 2 hours, that you can
-merge past the block ("approved, merge is yours: GitHub marks it blocked by a repository rule, and you can
-merge past it"). Otherwise the idle verdict, the board's merge mark and the factory screen say why: a check the
-rules require that has not passed at the head (it waits on CI), an approval of an older commit where the rules
-want the last push approved ("rev-ann's approval is of b9b9b9b: …"; ask rev-ann again, or it waits on the
-reviewers you asked), a conflict, or "GitHub blocks the merge; magnum cannot read which rule", whose long form
-on the factory screen lists what Magnum read and when ("magnum last read it at 14:05"), with `b` opening the
-PR. No merge state recorded (an earlier build's read) leaves the review decision to decide, as before.
+its rules reads BLOCKED on every approved PR. Magnum judges the merge of your own PRs (the factory's among
+them), never a colleague's. The required checks are the ones Magnum's CI wait reads: `required_checks`, else
+GitHub's list for the default branch (its rulesets, else its classic branch protection), without the checks
+`ignore_checks` names. After each poll of a repository with open PRs, Magnum reads, off the tick, the rules
+GitHub applies to its default branch beside those checks (kv `repo.<owner>/<repo>.rules`: the approvals,
+whether the last push must be approved; once an hour). For your own PR whose review decision is APPROVED, whose
+merge GitHub marks BLOCKED at its head and whose required checks passed there, it then reads as your gh
+identity (never the App) whether you can merge past the block (kv `pr.<id>.merge_past`: the head, the answer
+and when, and when a read was last tried and why it failed; once per head and again after an hour; none while
+your GitHub budget is low). A failed read, or one cut short by the read's 2-minute limit, is tried again 5
+minutes later and never replaces the last answer of the same head. The approvals are each reviewer's latest
+approval or changes request among those with write access, which GitHub's review decision counts, so a later
+comment never hides an approval. The merge is yours when GitHub allows it at the head, or when it blocks it and
+Magnum read at the head, within 2 hours and with rules read within 2 hours, that you can merge past the block
+("approved, merge is yours: GitHub marks it blocked by a repository rule, and you can merge past it").
+Otherwise the idle verdict, the board's merge mark and the factory screen say why: a required check that has
+not passed at the head (it waits on CI), an approval of an older commit where the rules want the last push
+approved ("rev-ann's approval is of b9b9b9b: …"; ask rev-ann again, or it waits on the reviewers you asked), a
+conflict, "GitHub is still computing whether it can merge" (GitHub's UNKNOWN), "magnum read GitHub's merge
+state at b9b9b9b, not at a1b2c3d" (the state of an older head), or "GitHub blocks the merge; magnum cannot read
+which rule", whose long form on the factory screen lists what Magnum read and when ("magnum last read it at
+14:05"), with `b` opening the PR. A PR into another base than the default branch says "magnum reads no branch
+rules of the base <base>", and one whose base requires no review says nothing of the merge past, which Magnum
+reads only of an approved PR. The card's CI line says a block of your own PR in the same words. No merge state
+recorded (an earlier build's read) leaves the review decision to decide, as before. A migration that no staging
+ran goes to a staging first whatever the judge says of the merge (Before the merge).
 
 What a loop was handed is remembered by key: the items of the `external-threads.json` its fixer got (never
 the look's own read), Magnum's review it worked on, Magnum's rebuttals and the conflict. The look tracks a
