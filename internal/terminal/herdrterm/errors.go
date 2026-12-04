@@ -75,10 +75,13 @@ func codeClasses(err error) []error {
 }
 
 // mayHaveArrived reports whether input may have reached the pane before err:
-// not when the dial failed (herdr.ErrUnavailable: nothing was sent), nor
-// when herdr answered with an error other than its timeout (it checks a
-// request before it types); a timeout, a cancel or an answer lost after the
-// request went out may have.
+// not when the dial failed on its own (herdr.ErrUnavailable: nothing was
+// sent), nor when herdr answered with an error other than its timeout (it
+// checks a request before it types); a timeout, a cancel or an answer lost
+// after the request went out may have. A dial the context cut short counts
+// as uncertain, the safe side: nothing was sent, but herdr's client returns
+// it without herdr.ErrUnavailable, so it cannot be told from a cancel that
+// came after the request.
 func mayHaveArrived(err error) bool {
 	if errors.Is(err, herdr.ErrUnavailable) {
 		return false

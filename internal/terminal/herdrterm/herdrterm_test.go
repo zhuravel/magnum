@@ -152,8 +152,9 @@ var allClasses = map[string]error{
 // (herdr.NoServer), herdr.ErrUnavailable, the error itself and its words
 // (the message is herdr's alone). Run and Keys
 // add ErrUncertain where input may have arrived: a timeout, a cancel or an
-// answer lost after the request went out, never a dial that failed or an
-// answer of herdr's other than its timeout.
+// answer lost after the request went out (and a dial the context cut short,
+// the safe side), never a dial that failed on its own or an answer of
+// herdr's other than its timeout.
 func TestHerdrErrorsKeepTheirCodeAndGainOneClass(t *testing.T) {
 	code := func(c string) error { return &herdr.Error{Method: "pane.read", Code: c, Message: "refused"} }
 	dial := func(errno syscall.Errno) error {
