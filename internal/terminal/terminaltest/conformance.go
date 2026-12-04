@@ -51,7 +51,7 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("a busy pane is not an idle shell", s.busyCase)
 	t.Run("run types one line and keys presses keys, in order", s.typedCase)
 	t.Run("a key outside the vocabulary is refused before any input", s.badKeyCase)
-	t.Run("a line with a line break is refused before any input", s.lineBreakCase)
+	t.Run("a line with a line break or another control byte is refused before any input", s.lineBreakCase)
 	t.Run("a restart keeps the ids and the programs the traits claim", s.restartCase)
 	t.Run("a stopped server is no server to every call", s.stoppedCase)
 	t.Run("a backend that cannot report a kind leaves it empty", s.kindCase)
@@ -316,7 +316,11 @@ func (s suite) lineBreakCase(t *testing.T) {
 	h := s.open(t)
 	ctx := t.Context()
 	_, root := openGroup(t, h, "talkable-5")
-	for _, line := range []string{"echo a\necho b", "echo a\r", "echo a\r\n"} {
+	// A line break runs a second command, ^O accepts the line, ESC [201~ ends
+	// a bracketed paste, DEL and a C1 control (U+009B, CSI) are control bytes
+	// too, and a byte that is no UTF-8 is not text.
+	for _, line := range []string{"echo a\necho b", "echo a\r", "echo a\r\n", "echo a\x0fecho b", "echo a\x1b[201~echo b", "echo a\x7f",
+		"echo a\u009b", "echo a\xe9"} {
 		err := h.Backend.Run(ctx, root.ID, line)
 		if !errors.Is(err, terminal.ErrInvalidInput) || errors.Is(err, terminal.ErrUncertain) {
 			t.Errorf("Run(%q) = %v, want ErrInvalidInput, a refusal that proves nothing was typed", line, err)

@@ -243,7 +243,10 @@ func (f *Fake) CloseGroup(ctx context.Context, group string) error {
 	return nil
 }
 
-// Run types line and Enter: Typed shows "run:<line>".
+// Run types line and Enter: Typed shows "run:<line>". A line that is not one
+// printable line (terminal.CheckLine: a line break or another control byte,
+// or text that is not valid UTF-8) is refused with ErrInvalidInput, and
+// nothing is typed.
 func (f *Fake) Run(ctx context.Context, pane, line string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

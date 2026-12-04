@@ -30,7 +30,7 @@ var (
 	// ErrUnsupported: the backend has no such call.
 	ErrUnsupported = errors.New("terminal call not supported")
 	// ErrInvalidInput: Run or Keys refused its input before typing any of
-	// it (a line with a line break, a key outside the vocabulary), so
+	// it (a line with a control byte, a key outside the vocabulary), so
 	// nothing was typed and the backend was never called.
 	ErrInvalidInput = errors.New("terminal input refused")
 )

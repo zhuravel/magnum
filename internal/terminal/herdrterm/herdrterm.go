@@ -120,7 +120,7 @@ func (b *Backend) CloseGroup(ctx context.Context, group string) error {
 }
 
 // Run is pane.send_input of line and Enter, in one call, once line is one
-// line.
+// printable line (terminal.CheckLine).
 func (b *Backend) Run(ctx context.Context, id, line string) error {
 	if err := terminal.CheckLine(line); err != nil {
 		return err

@@ -101,11 +101,12 @@ type Backend interface {
 	ClosePane(ctx context.Context, pane string) error
 	// CloseGroup closes a group and every pane in it, and no other.
 	CloseGroup(ctx context.Context, group string) error
-	// Run types line, one line with no line break, and then Enter. A line
-	// with a line break is refused (ErrInvalidInput, CheckLine) before any of
-	// it is typed. It may fail with ErrBlocked where the backend refuses a
-	// program that waits on a dialog. It never reports that a program
-	// started.
+	// Run types line, one printable line (tab and every printable character
+	// pass), and then Enter. A line with a line break or any other control
+	// byte (^O, ESC, DEL, a C1 control) or text that is not valid UTF-8 is
+	// refused (ErrInvalidInput, CheckLine) before any of it is typed. It may
+	// fail with ErrBlocked where the backend refuses a program that waits on
+	// a dialog. It never reports that a program started.
 	Run(ctx context.Context, pane, line string) error
 	// Keys presses keys, in order. A key outside the vocabulary (ValidKey)
 	// is refused (ErrInvalidInput, CheckKeys) before any is pressed.
