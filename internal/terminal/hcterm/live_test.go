@@ -168,12 +168,13 @@ func TestLiveHerdrCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("Run into a shell took %s", time.Since(start).Round(time.Millisecond))
-	after := waitText(t, reviews, root.ID, terminal.ReadSpec{Lines: 5}, "hello from "+mark+", history in ")
-	if hist := strings.Contains(after.Text, ", history in "+c.zdot+"/") || strings.Contains(after.Text, ", history in /dev/null"); !hist {
-		t.Fatalf("the shell's history file is not the test's: %q", after.Text)
+	printed := "hello from " + mark + ", history in " // the output's words, never the typed line's
+	after := waitText(t, reviews, root.ID, terminal.ReadSpec{Lines: 5}, printed)
+	_, hist, _ := strings.Cut(after.Text, printed)
+	if hist = firstLine(hist); hist != "/dev/null" && !strings.HasPrefix(hist, c.zdot+"/") {
+		t.Fatalf("the shell's history file %q is not the test's (ZDOTDIR %s): %q", hist, c.zdot, after.Text)
 	}
-	_, hist, _ := strings.Cut(after.Text, ", history in ")
-	t.Logf("the shell's history file: %s (ZDOTDIR %s)", firstLine(hist), c.zdot)
+	t.Logf("the shell's history file: %s (ZDOTDIR %s)", hist, c.zdot)
 	if after.Revision == before.Revision {
 		t.Fatalf("the text changed and the revision stayed %d", after.Revision)
 	}
