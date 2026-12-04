@@ -1,0 +1,362 @@
+// Package rexterm is the terminal contract on Rex (Superlogical's terminal
+// server, 1.0.1), through its CLI: an Endpoint is one Rex session on one
+// server, a group is a window of that session, a pane is a block. Every call
+// runs the rex binary against the endpoint's socket (-S), autostart off and
+// no REX_* variable of magnum's own environment (cli.go). API calls run in a
+// Lua script of one rex process (`rex do --json`), several to a script, so
+// List is one process however many panes there are; screens come from `rex
+// capture`, input from `rex send` and `rex send-key`. Rex's own error stays
+// in the chain under the contract's class (errors.go). It logs nothing.
+package rexterm
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/zhuravel/magnum/internal/terminal"
+)
+
+// BackendRex is Rex's name: Endpoint.Backend of every rexterm backend.
+const BackendRex = "rex"
+
+// shellFlavor is the block magnum's panes are: a terminal running the
+// user's login shell.
+const shellFlavor = "com.superlogical.terminal.shell"
+
+// Backend is one Rex session as a terminal.Backend: its windows are the
+// groups, their blocks the panes.
+type Backend struct {
+	run runner
+	ep  terminal.Endpoint
+
+	mu sync.Mutex
+	// session is the session's id once a call learned it, "" before: the
+	// endpoint names the session by its label, which Rex lets two sessions
+	// share and lets a person change, while the id stays.
+	session string
+	// open serializes Open, so this backend never makes two sessions of
+	// the endpoint's label.
+	open sync.Mutex
+}
+
+var _ terminal.Backend = (*Backend)(nil)
+
+// New is the backend of the Rex session ep.Name on the server whose socket
+// is ep.Socket (a path, or unix:// and a path), run through the rex binary
+// bin (a path, or a name on PATH). The session need not exist: Open makes it.
+func New(bin string, ep terminal.Endpoint) (*Backend, error) {
+	if err := checkEndpoint(ep); err != nil {
+		return nil, err
+	}
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		return nil, fmt.Errorf("rexterm: the rex binary: %w", err)
+	}
+	ep.Backend = BackendRex
+	return &Backend{run: execRunner(path), ep: ep}, nil
+}
+
+// checkEndpoint refuses an endpoint that is not one session of a local Rex
+// server: another backend's, no session, or a socket that is not an
+// absolute path (rex -S also takes a host's label, which may be remote).
+func checkEndpoint(ep terminal.Endpoint) error {
+	if ep.Backend != "" && ep.Backend != BackendRex {
+		return fmt.Errorf("rexterm: the endpoint is of backend %q, not %s", ep.Backend, BackendRex)
+	}
+	if strings.TrimSpace(ep.Name) == "" {
+		return errors.New("rexterm: the endpoint names no session")
+	}
+	if !filepath.IsAbs(strings.TrimPrefix(ep.Socket, "unix://")) {
+		return fmt.Errorf("rexterm: the socket %q is not an absolute path", ep.Socket)
+	}
+	return nil
+}
+
+// Endpoint is the Rex session.
+func (b *Backend) Endpoint() terminal.Endpoint { return b.ep }
+
+// Traits are Rex's: it splits; its ids and labels outlive a server restart;
+// whether a program comes back after one is Rex's resume rules, magnum's
+// server's configuration, so it is not claimed.
+func (b *Backend) Traits() terminal.Traits {
+	return terminal.Traits{Splits: true, IDsSurviveRestart: true}
+}
+
+// List is one Lua script: session.view, then each block's program status,
+// process and title. A session that does not exist yet has no groups.
+func (b *Backend) List(ctx context.Context) (terminal.View, error) {
+	out, err := b.listed(ctx)
+	if errors.Is(err, errNoSession) {
+		return terminal.View{}, nil
+	}
+	if err != nil {
+		return terminal.View{}, err
+	}
+	return out.view()
+}
+
+// Get is session.list_blocks, for the block's window and label, and the
+// block's program status, process and title, in one script.
+func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error) {
+	res, err := b.batch(ctx, listBlocks(), blockCall(methodStatus, id), blockCall(methodProcess, id),
+		blockCall(methodTitle, id))
+	if err != nil {
+		return terminal.Pane{}, err
+	}
+	var bl blocksResult
+	if err := res.decode(0, &bl); err != nil {
+		return terminal.Pane{}, err
+	}
+	lb, ok := bl.find(id)
+	if !ok {
+		return terminal.Pane{}, goneBlock(id)
+	}
+	var d blockDetails
+	if err := errors.Join(res.decode(1, &d.Status), res.decode(2, &d.Process), res.decode(3, &d.Title)); err != nil {
+		return terminal.Pane{}, err
+	}
+	return d.pane(lb.BlockID, lb.WindowID, lb.Label), nil
+}
+
+// Open is session.new_window in the endpoint's session, its root block a
+// shell in g.Cwd with g.Env; when the session does not exist, session.create
+// makes it with that window.
+func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
+	b.open.Lock()
+	defer b.open.Unlock()
+	spec := newWindow{Label: g.Label, Focus: g.Focus, Layout: shellLayout(g.Cwd, g.Env)}
+	res, err := b.batch(ctx, call{Method: "session.new_window", Session: true, Payload: spec}, listBlocks())
+	if errors.Is(err, errNoSession) {
+		return b.create(ctx, g)
+	}
+	if err != nil {
+		return terminal.Group{}, terminal.Pane{}, redactEnv(err, g.Env)
+	}
+	var w windowMade
+	if err := res.decode(0, &w); err != nil {
+		return terminal.Group{}, terminal.Pane{}, err
+	}
+	return b.opened(res, w, g)
+}
+
+// create is Open in a session that does not exist yet: session.create of the
+// endpoint's label with the window, the session's id learned from it. The
+// new session's window takes no focus.
+func (b *Backend) create(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
+	w := initialWindow{Label: g.Label, Layout: shellLayout(g.Cwd, g.Env)}
+	res, err := b.batchIn(ctx, "", call{Method: "session.create", Payload: newSession{Label: b.ep.Name, Windows: []initialWindow{w}}})
+	if err == nil {
+		err = res.firstError()
+	}
+	if err != nil {
+		return terminal.Group{}, terminal.Pane{}, redactEnv(err, g.Env)
+	}
+	var made sessionMade
+	if err := res.decode(0, &made); err != nil {
+		return terminal.Group{}, terminal.Pane{}, err
+	}
+	if len(made.Windows) != 1 {
+		return terminal.Group{}, terminal.Pane{}, fmt.Errorf("rexterm: session.create made %d windows, want 1", len(made.Windows))
+	}
+	b.learn(made.SessionID)
+	res, err = b.batch(ctx, listBlocks())
+	if err != nil {
+		return terminal.Group{}, terminal.Pane{}, err
+	}
+	return b.opened(res, made.Windows[0], g)
+}
+
+// opened is Open's answer from the window Rex made and the list of blocks
+// read right after (the batch's last call): the root's label is Rex's.
+func (b *Backend) opened(res batchResult, w windowMade, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
+	if len(w.BlockIDs) != 1 || w.WindowID == "" {
+		return terminal.Group{}, terminal.Pane{}, fmt.Errorf("rexterm: the new window has %d blocks, want 1", len(w.BlockIDs))
+	}
+	var bl blocksResult
+	if err := res.decode(len(res.Results)-1, &bl); err != nil {
+		return terminal.Group{}, terminal.Pane{}, err
+	}
+	root := terminal.Pane{ID: w.BlockIDs[0], Group: w.WindowID, Cwd: g.Cwd, ForegroundCwd: g.Cwd}
+	if lb, ok := bl.find(root.ID); ok {
+		root.Label = blockLabel(lb.BlockID, lb.Label)
+	}
+	return terminal.Group{ID: w.WindowID, Label: g.Label}, root, nil
+}
+
+// Split is session.new_split of the anchor: Right beside it (Rex's
+// horizontal), Below under it (vertical), after it either way. Any other
+// place is refused (CheckPlace) before rex runs.
+func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error) {
+	if err := terminal.CheckPlace(s.Place); err != nil {
+		return terminal.Pane{}, err
+	}
+	res, err := b.batch(ctx, call{Method: "session.new_split", Session: true, Payload: newSplit{
+		Anchor: anchor, Direction: direction(s.Place), Side: "after", Focus: s.Focus, Layout: shellLayout(s.Cwd, s.Env),
+	}}, listBlocks())
+	if err != nil {
+		return terminal.Pane{}, redactEnv(err, s.Env)
+	}
+	var made splitMade
+	if err := res.decode(0, &made); err != nil {
+		return terminal.Pane{}, err
+	}
+	if len(made.BlockIDs) != 1 {
+		return terminal.Pane{}, fmt.Errorf("rexterm: the split made %d blocks, want 1", len(made.BlockIDs))
+	}
+	var bl blocksResult
+	if err := res.decode(1, &bl); err != nil {
+		return terminal.Pane{}, err
+	}
+	lb, ok := bl.find(made.BlockIDs[0])
+	if !ok {
+		return terminal.Pane{}, goneBlock(made.BlockIDs[0])
+	}
+	return terminal.Pane{ID: lb.BlockID, Group: lb.WindowID, Label: blockLabel(lb.BlockID, lb.Label), Cwd: s.Cwd,
+		ForegroundCwd: s.Cwd}, nil
+}
+
+// Label is session.set_block_label. Rex keeps no empty label: "" gives the
+// block its default ("Block" and its id's last 8 digits), which reads as "".
+func (b *Backend) Label(ctx context.Context, id, label string) error {
+	_, err := b.batch(ctx, call{Method: "session.set_block_label", Session: true,
+		Payload: map[string]string{"block_id": id, "label": label}})
+	return err
+}
+
+// ClosePane is block.close: the program in it ends; a window whose last
+// block closes closes with it.
+func (b *Backend) ClosePane(ctx context.Context, id string) error {
+	_, err := b.batch(ctx, call{Method: "block.close", Session: true, Payload: map[string]string{"block_id": id}})
+	return err
+}
+
+// CloseGroup is session.close_window. The session stays when its last
+// window closes.
+func (b *Backend) CloseGroup(ctx context.Context, group string) error {
+	_, err := b.batch(ctx, call{Method: "session.close_window", Session: true,
+		Payload: map[string]string{"window_id": group}})
+	return err
+}
+
+// Run is one `rex send` of line and a carriage return (Enter), the text on
+// rex's stdin, never in its arguments, once CheckLine takes the line (one
+// printable line).
+func (b *Backend) Run(ctx context.Context, id, line string) error {
+	if err := terminal.CheckLine(line); err != nil {
+		return err
+	}
+	return redact(b.input(ctx, id, []byte(line+"\r")), line)
+}
+
+// Keys presses keys in order: each run of named and control keys is one
+// `rex send-key` (Rex's spelling: escape for esc), each run of printable
+// characters one `rex send` of the characters, since send-key reads them on
+// a US keyboard (Y comes as y, ? is no key). After a call that typed, a
+// failure is also ErrUncertain.
+func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error {
+	if err := terminal.CheckKeys(keys...); err != nil {
+		return err
+	}
+	for i, r := range keyRuns(keys) {
+		var err error
+		if r.text != "" {
+			err = b.input(ctx, id, []byte(r.text))
+		} else {
+			err = b.sendKeys(ctx, id, r.names)
+		}
+		if err != nil {
+			if i > 0 {
+				err = typedSome(err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Read is `rex capture` of the block, which always returns the whole
+// scrollback: Recent is its last Lines rows as the screen wraps them,
+// RecentUnwrapped (and "") its last Lines lines with soft wraps joined (0:
+// all of them), Visible the rows of the screen alone. ANSI reads Rex's vt
+// format. The revision is a hash of the text: Rex keeps none per read.
+func (b *Backend) Read(ctx context.Context, id string, r terminal.ReadSpec) (terminal.Screen, error) {
+	var (
+		text string
+		err  error
+	)
+	switch r.Source {
+	case terminal.Visible:
+		text, err = b.visible(ctx, id, r.ANSI)
+	case terminal.Recent, terminal.RecentUnwrapped, "":
+		text, err = b.recent(ctx, id, r.Source != terminal.Recent, r.ANSI, r.Lines)
+	default:
+		return terminal.Screen{}, fmt.Errorf("rexterm: read: unknown source %q", string(r.Source))
+	}
+	if err != nil {
+		return terminal.Screen{}, err
+	}
+	return terminal.Screen{Text: text, Revision: revision(text)}, nil
+}
+
+// Process is com.superlogical.terminal.process: the shell is the process
+// the block started (on macOS, the one under login), the foreground Rex's
+// foreground process, with its first argument alone (Rex returns no other).
+func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error) {
+	res, err := b.batch(ctx, blockCall(methodProcess, id))
+	if err != nil {
+		return terminal.Process{}, err
+	}
+	var p processResult
+	if err := res.decode(0, &p); err != nil {
+		return terminal.Process{}, err
+	}
+	return p.process(), nil
+}
+
+// direction is Rex's split direction of a place CheckPlace took: vertical
+// stacks the new block under its anchor, horizontal puts it beside.
+func direction(p terminal.Place) string {
+	if p == terminal.Below {
+		return "vertical"
+	}
+	return "horizontal"
+}
+
+// goneBlock is the error of a block the session does not list.
+func goneBlock(id string) error {
+	return classed(&Error{Op: "session.list_blocks", Exit: 0, Msg: fmt.Sprintf("block %s is not in the session", id),
+		Code: "not_found"}, []error{terminal.ErrGone})
+}
+
+// target is what -s names: the session's id once learned, else its label.
+func (b *Backend) target() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return cmp.Or(b.session, b.ep.Name)
+}
+
+// learn keeps the session's id that a call answered with.
+func (b *Backend) learn(id string) {
+	if id == "" || id == zeroSession {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.session = id
+}
+
+// forget drops the learned id when -s named it and Rex found no such
+// session: the next call names the session by its label again.
+func (b *Backend) forget(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.session == id {
+		b.session = ""
+	}
+}
