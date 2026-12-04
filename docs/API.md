@@ -47279,7 +47279,7 @@ const (
 	WhyWaitsFmt   = "waits on %s"
 	WhySinceFmt   = " since %s"
 	WhyBeganFmt   = " (%s)"
-	WhyAloneFmt   = "left alone, nothing waits on you: %s"
+	WhyAloneFmt   = "left alone: %s"
 	WhyNotAutoFmt = "not automatic: %s"
 	WhyNowFmt     = "now: %s"
 	WhyAfterFmt   = "after %s: %s"
@@ -47389,13 +47389,13 @@ func WhyLines(c Class, f WhyFacts, now time.Time) []string
     panel) at now, three at most: (1) the cause, whom it waits on and since
     when, with the fact that began it ("waits on you since 14:05 (rev-ann
     approved): approved by rev-ann, merge is yours"); a class left alone says
-    it waits on nobody, with no since; a task that is done says its words alone;
-    (2) on you, or left alone, why magnum did not do it ("not automatic:
-    magnum never merges"), else what the one who acts does now ("now: CI runs
-    at the head"); (3) what follows the move ("after merge #12 on GitHub:
-    GitHub merges the PR, …"), or with no move what follows ("then: …"); none
-    when the class says nothing follows. A class the table does not know has the
-    first line alone.
+    it is left alone and why, with no since and naming no one ("left alone:
+    #12 is muted"); a task that is done says its words alone; (2) on you, or
+    left alone, why magnum did not do it ("not automatic: magnum never merges"),
+    else what the one who acts does now ("now: CI runs at the head"); (3) what
+    follows the move ("after merge #12 on GitHub: GitHub merges the PR, …"),
+    or with no move what follows ("then: …"); none when the class says nothing
+    follows. A class the table does not know has the first line alone.
 
 
 TYPES
@@ -47415,6 +47415,10 @@ const (
 )
     The actors.
 
+func (a Actor) Words() string
+    Words is actor a as the why's first line names it ("waits on the factory"):
+    a plain word, never a column's.
+
 type Approval struct {
 	Login, Commit string
 	At            time.Time
@@ -47427,15 +47431,26 @@ type Class string
 const (
 	ClassQuestions    Class = "task_questions"
 	ClassReadyCard    Class = "ready_card"
-	ClassAgentPrompt  Class = "agent_needs_you"
+	ClassAgentDialog  Class = "agent_dialog"
+	ClassAgentStuck   Class = "agent_stuck"
 	ClassStageFailed  Class = "stage_failed"
+	ClassChecksFailed Class = "checks_failed"
 	ClassGitHubDown   Class = "github_down"
 	ClassLeftChanges  Class = "left_changes"
+	ClassCopyState    Class = "copy_state"
+	ClassSetup        Class = "setup_missing"
+	ClassBranchMoved  Class = "branch_moved"
+	ClassStepMissing  Class = "step_missing"
+	ClassBaseMerge    Class = "base_merge"
+	ClassStackOrder   Class = "stack_order"
+	ClassAgentFile    Class = "agent_file"
 	ClassTracker      Class = "tracker"
 	ClassNoLogin      Class = "no_login"
 	ClassKeyTaken     Class = "key_taken"
 	ClassClaimRefused Class = "claim_refused"
 	ClassQA           Class = "qa_needs_you"
+	ClassQADefects    Class = "qa_defects"
+	ClassReviewFailed Class = "review_failed"
 	ClassReviewStop   Class = "review_stop"
 	ClassUnknown      Class = "unknown_delivery"
 	ClassFailedTwice  Class = "failed_twice"
@@ -47450,14 +47465,21 @@ const (
 	ClassAskedInJira Class = "asked_in_issue"
 	ClassDone        Class = "done"
 )
-    The classes of a task's wait. On you, as the factory's moves to you name
-    their cause (toOperator's because): its questions, its ready card, an agent
-    that needs you, a stage that keeps failing, GitHub that did not answer
-    for 30 minutes, changes a check or a base run left, the issue's tracker,
-    no login for the branch, a key that already has a task, a claim's switch
-    refused, QA, the local review's stop, a prompt whose delivery is unknown
-    after a restart, a task the factory failed twice on, a cause this build does
-    not name, and a task the screen cannot read. On others: the task at work,
+    The classes of a task's wait. On you, each as true as the stops it stands
+    for: its questions, its ready card, an agent's dialog the factory does
+    not answer, an agent whose recoveries ran out, a step that kept failing,
+    the factory's checks that kept crashing, GitHub that did not answer for 30
+    minutes, changes a check, a base run or a round left, a copy not as a stage
+    needs it, a config or a machine that lacks what a step needs, a branch
+    or a card that changed after your push, a step before the stage that did
+    not pass, the base the writer could not merge, a stacked task whose lower
+    task is not pushed, an agent's file not valid after its nudge, the issue's
+    tracker, no login for the branch, a key that already has a task, a claim's
+    switch refused, QA that could not run or judge, QA's defects the writer did
+    not fix, the local review that could not run or finish, its stop, a prompt
+    whose delivery is unknown, a task the factory's code panicked on twice,
+    a stop the factory knows no safe next step for (and a cause this build does
+    not name), and a task the screen cannot read. On others: the task at work,
     a hold of the factory, the queue for a copy, an agent CLI's limit or login,
     the issue's tracker that has not answered yet, a question you asked someone
     in the issue (its author, mostly), and a task that is done.
@@ -47476,45 +47498,49 @@ const (
 	ClassBaseline    Class = "baseline"
 	ClassNotReviewed Class = "not_reviewed"
 
-	ClassDaemonDown  Class = "daemon_down"
-	ClassLooking     Class = "looking"
-	ClassReviewing   Class = "reviewing"
-	ClassReviewNext  Class = "review_next"
-	ClassFixing      Class = "fixing"
-	ClassRereview    Class = "rereview"
-	ClassFixStarting Class = "fix_starting"
-	ClassFixHeld     Class = "fix_held"
-
-	ClassAttention  Class = "attention"
-	ClassStalemate  Class = "stalemate"
-	ClassFixerItems Class = "fixer_items"
-	ClassFixerCalls Class = "fixer_calls"
-	ClassCIMissing  Class = "ci_missing"
-	ClassCIFix      Class = "ci_fix"
-	ClassCIYours    Class = "ci_yours"
-	ClassThreads    Class = "threads"
-	ClassReviewOwed Class = "review_owed"
-	ClassFindings   Class = "findings"
-	ClassLoopsUsed  Class = "loops_used"
-	ClassVerdictYou Class = "verdict_needs_you"
-	ClassFixerTakes Class = "fixer_takes"
-	ClassCIRuns     Class = "ci_runs"
-	ClassCIUnread   Class = "ci_unread"
-	ClassCIStarting Class = "ci_starting"
-	ClassNoApproval Class = "no_approval_yet"
-	ClassAsked      Class = "reviewers_asked"
-	ClassAskedAgain Class = "changes_asked_again"
-	ClassChanges    Class = "changes_requested"
-	ClassNoneAsked  Class = "no_reviewer_asked"
-	ClassSettling   Class = "settling"
-	ClassLookWaits  Class = "look_waits"
-
+	ClassDaemonDown       Class = "daemon_down"
+	ClassLooking          Class = "looking"
+	ClassReviewing        Class = "reviewing"
+	ClassReviewNext       Class = "review_next"
+	ClassFixing           Class = "fixing"
+	ClassFactoryFixing    Class = "factory_fixing"
+	ClassRereview         Class = "rereview"
+	ClassFixStarting      Class = "fix_starting"
+	ClassFixHeld          Class = "fix_held"
+	ClassAttention        Class = "attention"
+	ClassStalemate        Class = "stalemate"
+	ClassFixerItems       Class = "fixer_items"
+	ClassFixerCalls       Class = "fixer_calls"
+	ClassCIMissing        Class = "ci_missing"
+	ClassCIFix            Class = "ci_fix"
+	ClassCIYours          Class = "ci_yours"
+	ClassThreads          Class = "threads"
+	ClassReply            Class = "reply_waits"
+	ClassReviewOwed       Class = "review_owed"
+	ClassReviewLate       Class = "review_late"
+	ClassFindings         Class = "findings"
+	ClassLoopsUsed        Class = "loops_used"
+	ClassVerdictYou       Class = "verdict_needs_you"
+	ClassFixerTakes       Class = "fixer_takes"
+	ClassCIRuns           Class = "ci_runs"
+	ClassCIUnread         Class = "ci_unread"
+	ClassCIStarting       Class = "ci_starting"
+	ClassNoApproval       Class = "no_approval_yet"
+	ClassAsked            Class = "reviewers_asked"
+	ClassAskedAgain       Class = "changes_asked_again"
+	ClassChanges          Class = "changes_requested"
+	ClassNoneAsked        Class = "no_reviewer_asked"
+	ClassSettling         Class = "settling"
+	ClassLookWaits        Class = "look_waits"
 	ClassMergeYours       Class = "merge_yours"
 	ClassMergePast        Class = "merge_past"
 	ClassNewApproval      Class = "new_approval"
 	ClassNewApprovalAsked Class = "new_approval_asked"
 	ClassChecksOwed       Class = "checks_owed"
 	ClassConflicts        Class = "conflicts"
+	ClassBehind           Class = "behind_base"
+	ClassMergeUnread      Class = "merge_unread"
+	ClassMergeDraft       Class = "merge_draft"
 	ClassBlockedUnknown   Class = "blocked_unknown"
 	ClassReviewWanted     Class = "review_wanted"
 
@@ -47523,26 +47549,31 @@ const (
 )
     The classes of a PR's wait: magnum's registry not read, a PR magnum
     has not picked up, closed (on you, or within its grace for a reopen),
-    in a repository magnum does not watch; left alone (muted, a draft,
-    a head in a fork, your own PR a watch leaves out, open before magnum's first
-    sync, one magnum does not review); magnum's daemon down, its look owed,
-    its round, its review to come, its fix loop at work, re-reviewing its push,
-    starting, or held in line; an attention, a stalemate, the items and the
-    calls the fixer left you; a verdict that needs you by its reason (a
-    check that did not run, a failed one the CI fix may or may not take,
-    threads, magnum's review owed, findings, the day's loops used, any other);
-    CI that runs or is not read yet; the reviewers (no approval read yet, asked,
-    asked again after their changes), changes asked of you, no reviewer asked;
-    the look's own waits (settling, hands off); the merge judge's classes;
-    and the staging deploy before the merge, or under way.
+    in a repository magnum does not watch; left alone (muted, a draft, a head
+    in a fork, your own PR a watch leaves out, open before magnum's first sync,
+    one magnum does not review); magnum's daemon down, its look owed, its round,
+    its review to come, its fix loop at work (magnum's, or the factory's on a PR
+    it fixes), re-reviewing its push, starting, or held in line; an attention, a
+    stalemate, the items and the calls the fixer left you; a verdict that needs
+    you by its reason (a check that did not run, a failed one the CI fix may or
+    may not take, threads, a reply of magnum's, magnum's review owed or late,
+    findings, the loops used, any other); CI that runs or is not read yet; the
+    reviewers (no approval read yet, asked, asked again after their changes),
+    changes asked of you, no reviewer asked; the look's own waits (settling,
+    a step that moves by itself); the merge judge's classes, its block by cause
+    (behind the base, a merge state not read at the head, a draft, a rule magnum
+    cannot read); and the staging deploy before the merge, or under way.
 
 func Classes() []Class
     Classes are every class of the table, in its order.
 
-func MergeWaitClass(m MergeClass, asked bool) Class
+func MergeWaitClass(v MergeVerdict, asked bool) Class
     MergeWaitClass is the class of a wait at the merge step that the merge
-    judge's class m decides: asked says a reviewer was asked since, so a new
-    approval waits on the reviewers, not on you.
+    judge's verdict v decides: asked says a reviewer was asked since,
+    so a new approval waits on the reviewers, not on you. A merge the judge
+    cannot leave to you takes the class of its cause: a branch behind its base,
+    a merge state GitHub is still computing or magnum read at another head,
+    a draft, a block whose rule magnum cannot read.
 
 type ClassInfo struct {
 	Actor     Actor
@@ -47818,11 +47849,12 @@ type WhyFacts struct {
 	Move       string
 }
     WhyFacts are what a wait's why lines say beside its class (WhyLines):
-    who the row names as acting ("you", "magnum", "CI", "rev-ann"; unused for a
-    class left alone), what waits in its own words (Cause: the row's blocker,
-    or the cause the factory recorded when it moved a task to you), since
-    when (Since; zero: not known) and the fact that began it (Began: "rev-ann
-    approved"; "" for none), and the row's move ("" for none).
+    who the row names as acting ("you", "magnum", "CI", "rev-ann"; "" for the
+    class's actor in its words, "the factory"; unused for a class left alone),
+    what waits in its own words (Cause: the row's help line, the words a stop,
+    a question or the fixer left), since when (Since; zero: not known) and the
+    fact that began it (Began: "rev-ann approved"; "" for none), and the row's
+    move ("" for none).
 
 ```
 

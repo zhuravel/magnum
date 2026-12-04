@@ -227,21 +227,8 @@ func declaredBecauses(t *testing.T, f *ast.File) (vars, funcs, listed map[string
 					continue
 				}
 				for i, n := range vs.Names {
-					if i >= len(vs.Values) {
-						continue
-					}
-					switch v := vs.Values[i].(type) {
-					case *ast.CompositeLit:
-						if id, ok := v.Type.(*ast.Ident); ok && id.Name == "because" {
-							vars[n.Name] = true
-						}
-						if _, ok := v.Type.(*ast.ArrayType); ok && n.Name == "becauses" {
-							for _, el := range v.Elts {
-								if id, ok := el.(*ast.Ident); ok {
-									listed[id.Name] = true
-								}
-							}
-						}
+					if v, ok := valueAt(vs, i).(*ast.CompositeLit); ok {
+						declaredValue(n.Name, v, vars, listed)
 					}
 				}
 			}
@@ -257,6 +244,30 @@ func declaredBecauses(t *testing.T, f *ast.File) (vars, funcs, listed map[string
 		t.Fatalf("because.go declares %d becauses and %d funcs: the parse is wrong", len(vars), len(funcs))
 	}
 	return vars, funcs, listed
+}
+
+// valueAt is the value of vs's i-th name, nil when it has none.
+func valueAt(vs *ast.ValueSpec, i int) ast.Expr {
+	if i >= len(vs.Values) {
+		return nil
+	}
+	return vs.Values[i]
+}
+
+// declaredValue records package var name of value v: a because (vars), or
+// the list becauses and the names it lists (listed).
+func declaredValue(name string, v *ast.CompositeLit, vars, listed map[string]bool) {
+	if id, ok := v.Type.(*ast.Ident); ok && id.Name == "because" {
+		vars[name] = true
+	}
+	if _, ok := v.Type.(*ast.ArrayType); !ok || name != "becauses" {
+		return
+	}
+	for _, el := range v.Elts {
+		if id, ok := el.(*ast.Ident); ok {
+			listed[id.Name] = true
+		}
+	}
 }
 
 // becauseChecker walks a func's body and records each because it cannot
