@@ -1,0 +1,453 @@
+package hcterm_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/hcterm"
+)
+
+// liveCore is a herdr-core session of the live test's own: its name, the hc
+// binary that starts and stops it, its state directory, its socket and the
+// folder its terminals start in.
+type liveCore struct {
+	t                         *testing.T
+	bin, session, state, work string
+	socket                    string
+}
+
+// dir is a new folder for a terminal to start in, under /tmp: the test's
+// TMPDIR may be on a removable volume, where the core's shells wait at their
+// start for a macOS permission no test can give (Removable Volumes).
+func (c *liveCore) dir() string {
+	d, err := os.MkdirTemp(c.work, "w")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return d
+}
+
+// MAGNUM_LIVE_HERDR_CORE=1 runs the adapter against a real herdr-core, the
+// binary MAGNUM_LIVE_HERDR_CORE_BIN names, in a core session of its own
+// (magnum-live-<random>) with plain shell programs (printf, seq, cat, sleep).
+// hc keeps a session's state in ~/.local/state/herdr-core/<session> and has
+// no setting to move it: the cleanup stops that session and removes exactly
+// that directory, also when the test fails. It never names another session
+// (default, or the app check's): every hc command it runs has HC_SESSION set
+// and no HC_SOCKET.
+func TestLiveHerdrCore(t *testing.T) {
+	if os.Getenv("MAGNUM_LIVE_HERDR_CORE") != "1" {
+		t.Skip("set MAGNUM_LIVE_HERDR_CORE=1 and MAGNUM_LIVE_HERDR_CORE_BIN to run against a real herdr-core")
+	}
+	c := startLiveCore(t)
+	ctx := t.Context()
+	reviews, err := hcterm.New(terminal.Endpoint{Name: "reviews", Socket: c.socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory, err := hcterm.New(terminal.Endpoint{Name: "factory", Socket: c.socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := "m-" + randHex(4)
+
+	start := time.Now()
+	g1, root, err := reviews.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir(), Env: map[string]string{"MAGNUM_LIVE_MARK": mark}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Open: group %s, root %s (%s)", g1.ID, root.ID, time.Since(start).Round(time.Millisecond))
+	idle := waitIdle(t, reviews, root.ID)
+	idleAt := time.Since(start)
+	waitPrompt(t, reviews, root.ID)
+	t.Logf("the root's shell: an idle shell %s after Open (%+v), its prompt drawn %s after Open",
+		idleAt.Round(time.Millisecond), idle, time.Since(start).Round(time.Millisecond))
+
+	p, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: c.dir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reviews.Label(ctx, p.ID, "judge"); err != nil {
+		t.Fatal(err)
+	}
+	g2, r2, err := reviews.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fr, err := factory.Open(ctx, terminal.GroupSpec{Label: "example-5", Cwd: c.dir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := reviews.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("List of reviews: %+v", v)
+	if len(v.Groups) != 2 || len(v.Panes) != 3 || v.Groups[0].Label != "example-5" || v.Groups[1].Label != "example-5" {
+		t.Fatalf("List = %+v, want two groups labeled example-5 and three panes", v)
+	}
+	for _, q := range v.Panes {
+		if q.ID == fr.ID {
+			t.Fatalf("reviews lists factory's pane %s", fr.ID)
+		}
+	}
+	if got := get(t, reviews, p.ID); got.Label != "judge" || got.Group != g1.ID {
+		t.Fatalf("the split = %+v, want judge in %s", got, g1.ID)
+	}
+	if _, err := reviews.Get(ctx, fr.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("reviews' Get of factory's pane = %v, want ErrGone", err)
+	}
+
+	// Run, with the group's env; a read of what it printed, and a revision that moves.
+	before := read(t, reviews, root.ID, terminal.ReadSpec{Lines: 5})
+	start = time.Now()
+	if err := reviews.Run(ctx, root.ID, `command printf 'hello from %s\n' "$MAGNUM_LIVE_MARK"`); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Run into a shell took %s", time.Since(start).Round(time.Millisecond))
+	after := waitText(t, reviews, root.ID, terminal.ReadSpec{Lines: 5}, "hello from "+mark)
+	if after.Revision == before.Revision {
+		t.Fatalf("the text changed and the revision stayed %d", after.Revision)
+	}
+
+	// The visible screen leaves out what scrolled off; a recent read is the last lines asked for.
+	waitPrompt(t, reviews, p.ID)
+	if err := reviews.Run(ctx, p.ID, "command seq -f row-%04g 1 130"); err != nil {
+		t.Fatal(err)
+	}
+	waitText(t, reviews, p.ID, terminal.ReadSpec{Source: terminal.Visible}, "row-0130")
+	vis := read(t, reviews, p.ID, terminal.ReadSpec{Source: terminal.Visible})
+	recent := read(t, reviews, p.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: 3, ANSI: true})
+	all := read(t, reviews, p.ID, terminal.ReadSpec{Lines: 200})
+	t.Logf("visible: %d lines, from %q; recent 3: %q; recent 200: %d lines, truncated %v",
+		strings.Count(vis.Text, "\n")+1, firstLine(vis.Text), recent.Text, strings.Count(all.Text, "\n")+1, all.Truncated)
+	if strings.Contains(vis.Text, "row-0005\n") || !strings.Contains(recent.Text, "row-0130") || strings.Contains(recent.Text, "row-0127") ||
+		strings.Count(recent.Text, "\n") > 2 || !strings.Contains(all.Text, "row-0001") {
+		t.Fatalf("reads: visible from %q, recent 3 %q, recent 200 without row-0001: %v", firstLine(vis.Text), recent.Text, !strings.Contains(all.Text, "row-0001"))
+	}
+
+	// Keys, in magnum's spelling, to cat; a busy pane is no idle shell, and ctrl+c makes it one again.
+	waitPrompt(t, reviews, r2.ID)
+	if err := reviews.Run(ctx, r2.ID, "command cat"); err != nil {
+		t.Fatal(err)
+	}
+	waitBusy(t, reviews, r2.ID, "cat")
+	if err := reviews.Keys(ctx, r2.ID, "y", "e", "s", "/", terminal.KeyEnter); err != nil {
+		t.Fatal(err)
+	}
+	waitText(t, reviews, r2.ID, terminal.ReadSpec{Lines: 5}, "yes/\nyes/")
+	if err := reviews.Keys(ctx, r2.ID, terminal.KeyCtrlC); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, reviews, r2.ID)
+	for _, k := range []terminal.Key{"!", "Y"} { // hc refuses "!", and types y for "Y"
+		if err := reviews.Keys(ctx, r2.ID, k); !errors.Is(err, terminal.ErrInvalidInput) {
+			t.Fatalf("Keys(%s) = %v, want ErrInvalidInput: hc does not press it as it is", k, err)
+		}
+	}
+
+	// A program's OSC 7501 status: blocked with no kind, then with one; send refuses a blocked program.
+	for _, st := range []struct{ report, kind string }{{"state=blocked:app=fake", ""}, {"state=blocked:kind=permission:app=fake", "permission"}} {
+		blk, err := reviews.Split(ctx, root.ID, terminal.PaneSpec{Cwd: c.dir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitPrompt(t, reviews, blk.ID)
+		if err := reviews.Run(ctx, blk.ID, `command printf '\033]7501;`+st.report+`\033\\'; command sleep 300`); err != nil {
+			t.Fatal(err)
+		}
+		got := waitPane(t, reviews, blk.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusBlocked })
+		if got.Program != "fake" || got.Kind != st.kind {
+			t.Fatalf("a program that reports %s = program %q, kind %q", st.report, got.Program, got.Kind)
+		}
+		err = reviews.Run(ctx, blk.ID, "echo should-not-run")
+		t.Logf("%s: pane %+v; Run = %v", st.report, got, err)
+		if !errors.Is(err, terminal.ErrBlocked) || errors.Is(err, terminal.ErrUncertain) {
+			t.Fatalf("Run into a blocked program = %v, want ErrBlocked", err)
+		}
+		if err := reviews.Keys(ctx, blk.ID, terminal.KeyCtrlC); err != nil {
+			t.Fatalf("Keys to a blocked program = %v: hc presses keys whatever the status", err)
+		}
+		waitIdle(t, reviews, blk.ID)
+		t.Logf("after ctrl+c the shell is back in the foreground; status %q", get(t, reviews, blk.ID).Status)
+		if err := reviews.ClosePane(ctx, blk.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The core's own restart keeps the ids, the labels and the programs.
+	if err := reviews.Run(ctx, p.ID, "command sleep 400"); err != nil {
+		t.Fatal(err)
+	}
+	busy := waitBusy(t, reviews, p.ID, "sleep")
+	c.hc("server", "restart", "--json")
+	waitList(t, reviews)
+	v2, err := reviews.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !samePanes(v, v2) {
+		t.Fatalf("after a restart List = %+v, want %+v", v2, v)
+	}
+	if again := process(t, reviews, p.ID); again.ForegroundGroup != busy.ForegroundGroup || again.ShellPID != busy.ShellPID {
+		t.Fatalf("after a restart the judge's process = %+v, want %+v", again, busy)
+	}
+	t.Logf("after hc server restart: the same %d panes, the judge's sleep still %d", len(v2.Panes), busy.ForegroundGroup)
+
+	// Close a pane, then a group; the other group stays.
+	if err := reviews.ClosePane(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reviews.Get(ctx, p.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Get of a closed pane = %v, want ErrGone", err)
+	}
+	if err := reviews.ClosePane(ctx, p.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("ClosePane of a closed pane = %v, want ErrGone", err)
+	}
+	if err := reviews.CloseGroup(ctx, g2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if v3, err := reviews.List(ctx); err != nil || len(v3.Groups) != 1 || v3.Groups[0].ID != g1.ID || len(v3.Panes) != 1 {
+		t.Fatalf("List after closing a pane and a group = %+v, %v; want %s and its root", v3, err, g1.ID)
+	}
+
+	// hc server stop: no server to every call, and input proven not typed; after a start the panes are gone.
+	c.hc("server", "stop", "--json")
+	errs := every(ctx, reviews, g1.ID)
+	for m, err := range errs {
+		if !errors.Is(err, terminal.ErrNoServer) || !errors.Is(err, terminal.ErrUnavailable) {
+			t.Errorf("%s with the core stopped = %v, want ErrNoServer", m, err)
+		}
+	}
+	if errors.Is(errs["Run"], terminal.ErrUncertain) || errors.Is(errs["Keys"], terminal.ErrUncertain) {
+		t.Errorf("Run %v, Keys %v with no core: nothing can have arrived", errs["Run"], errs["Keys"])
+	}
+	t.Logf("with the core stopped, Get = %v", errs["Get"])
+	c.hc("server", "start", "--json")
+	waitList(t, reviews)
+	if _, err := reviews.Get(ctx, root.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Get after hc server stop and start = %v, want ErrGone: its program ended", err)
+	}
+}
+
+// startLiveCore starts a core session of the test's own and registers its
+// stop and removal.
+func startLiveCore(t *testing.T) *liveCore {
+	t.Helper()
+	bin := os.Getenv("MAGNUM_LIVE_HERDR_CORE_BIN")
+	if bin == "" {
+		t.Fatal("MAGNUM_LIVE_HERDR_CORE_BIN is not set: the hc binary to run")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := "magnum-live-" + randHex(3)
+	c := &liveCore{t: t, bin: bin, session: session, state: filepath.Join(home, ".local", "state", "herdr-core", session)}
+	if _, err := os.Stat(c.state); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s exists already (%v): not this test's", c.state, err)
+	}
+	if c.work, err = os.MkdirTemp("/tmp", session+"-"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(c.work) }) // after the core stopped: cleanups run last first
+	t.Cleanup(c.remove)
+	t.Logf("hc: %s", strings.TrimSpace(string(c.hc("--version"))))
+	t.Logf("server start: %s", c.hc("server", "start", "--json"))
+	lock, err := os.ReadFile(filepath.Join(c.state, "core.lock")) // the socket's path, where the core listens
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.socket = strings.TrimSpace(string(lock))
+	t.Logf("session %s, socket %s", session, c.socket)
+	return c
+}
+
+// hc runs the binary for the test's session alone: HC_SESSION set, and none
+// of the variables that would aim it elsewhere.
+func (c *liveCore) hc(args ...string) []byte {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.bin, args...)
+	cmd.Env = []string{"HC_SESSION=" + c.session}
+	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG"} {
+		if v, ok := os.LookupEnv(k); ok {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		c.t.Fatalf("hc %s: %v (%s)", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+// remove stops the session's core (its terminals end with it) and removes
+// its state directory, the one this test made, by its full name.
+func (c *liveCore) remove() {
+	t := c.t
+	if !strings.HasPrefix(c.session, "magnum-live-") || filepath.Base(c.state) != c.session {
+		t.Errorf("refusing to remove %s: not a live test's session", c.state)
+		return
+	}
+	cmd := exec.Command(c.bin, "server", "stop", "--json")
+	cmd.Env = []string{"HC_SESSION=" + c.session}
+	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG"} {
+		if v, ok := os.LookupEnv(k); ok {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("hc server stop of %s: %v (%s)", c.session, err, out)
+	}
+	if err := os.RemoveAll(c.state); err != nil {
+		t.Errorf("remove %s: %v", c.state, err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if out, err := exec.Command("ps", "-axo", "pid=,args=").Output(); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line, c.session) {
+				t.Errorf("a process of %s is left: %s", c.session, line)
+			}
+		}
+	}
+	t.Logf("stopped %s and removed %s", c.session, c.state)
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// eventually polls ok every 50 ms for up to 10 s.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if ok() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after 10 s: %s", what)
+		}
+	}
+}
+
+func get(t *testing.T, b *hcterm.Backend, id string) terminal.Pane {
+	t.Helper()
+	p, err := b.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func read(t *testing.T, b *hcterm.Backend, id string, rs terminal.ReadSpec) terminal.Screen {
+	t.Helper()
+	s, err := b.Read(t.Context(), id, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func process(t *testing.T, b *hcterm.Backend, id string) terminal.Process {
+	t.Helper()
+	p, err := b.Process(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func waitIdle(t *testing.T, b *hcterm.Backend, id string) terminal.Process {
+	t.Helper()
+	var p terminal.Process
+	eventually(t, id+" is an idle shell", func() bool { p = process(t, b, id); return terminal.IdleShell(p) })
+	return p
+}
+
+// waitPrompt waits for a new shell to be ready for a line: an idle shell
+// that has drawn its prompt. The core reports the shell in the foreground
+// about a second before a login zsh draws its prompt, and a line typed in
+// between can be lost to its startup.
+func waitPrompt(t *testing.T, b *hcterm.Backend, id string) {
+	t.Helper()
+	waitIdle(t, b, id)
+	eventually(t, id+" draws its prompt", func() bool { return read(t, b, id, terminal.ReadSpec{Source: terminal.Visible}).Text != "" })
+}
+
+func waitBusy(t *testing.T, b *hcterm.Backend, id, name string) terminal.Process {
+	t.Helper()
+	var p terminal.Process
+	t.Cleanup(func() {
+		if t.Failed() {
+			s, _ := b.Read(context.Background(), id, terminal.ReadSpec{Lines: 5})
+			t.Logf("the last process of %s: %+v; its screen %q", id, p, s.Text)
+		}
+	})
+	eventually(t, id+" runs "+name, func() bool {
+		p = process(t, b, id)
+		return !terminal.IdleShell(p) && len(p.Foreground) > 0 && p.Foreground[0].Name == name
+	})
+	return p
+}
+
+func waitText(t *testing.T, b *hcterm.Backend, id string, rs terminal.ReadSpec, text string) terminal.Screen {
+	t.Helper()
+	var s terminal.Screen
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the last read of %s (%+v): %q", id, rs, s.Text)
+		}
+	})
+	eventually(t, id+" shows "+text, func() bool { s = read(t, b, id, rs); return strings.Contains(s.Text, text) })
+	return s
+}
+
+func waitPane(t *testing.T, b *hcterm.Backend, id string, ok func(terminal.Pane) bool) terminal.Pane {
+	t.Helper()
+	var p terminal.Pane
+	eventually(t, id+"'s state", func() bool { p = get(t, b, id); return ok(p) })
+	return p
+}
+
+// waitList waits for the core to answer again after it starts.
+func waitList(t *testing.T, b *hcterm.Backend) {
+	t.Helper()
+	eventually(t, "the core answers", func() bool { _, err := b.List(t.Context()); return err == nil })
+}
+
+// samePanes reports whether two listings have the same groups and the same
+// panes by id, group and label.
+func samePanes(a, b terminal.View) bool {
+	if len(a.Groups) != len(b.Groups) || len(a.Panes) != len(b.Panes) {
+		return false
+	}
+	for i := range a.Groups {
+		if a.Groups[i] != b.Groups[i] {
+			return false
+		}
+	}
+	for i := range a.Panes {
+		if a.Panes[i].ID != b.Panes[i].ID || a.Panes[i].Group != b.Panes[i].Group || a.Panes[i].Label != b.Panes[i].Label {
+			return false
+		}
+	}
+	return true
+}
