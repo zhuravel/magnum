@@ -50,6 +50,25 @@ func TestAMergeRowWaitedSinceTheLastOfReviewCIAndApproval(t *testing.T) {
 	}
 }
 
+// Magnum's review of an older head is no fact of the merge at the head
+// (the review of df217837, P3-9: the mutant that took it survived every
+// test): the row waited since the later of the checks and the approval,
+// even when that review is newer than both.
+func TestAReviewOfAnOlderHeadIsNotTheOnset(t *testing.T) {
+	h := func(n int) time.Time { return screenNow.Add(-time.Duration(n) * time.Hour) }
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.publishedTask("PR-12324", 4534)
+	r.pr(4534, func(v *PRState) {
+		onsetPR(v, h(1), h(3), h(2), h(1))
+		v.Review.SHA = strings.Repeat("b9", 20) // magnum reviewed the commit before the head
+	})
+	row := rowOf(t, r.data(time.Time{}), "PR-12324")
+	if !row.Began.Equal(h(2)) || row.BeganWhat != "rev-ann approved" {
+		t.Errorf("began %v %q; want rev-ann's approval at %v, never the older head's review", row.Began, row.BeganWhat, h(2))
+	}
+}
+
 // Outside autofix = "open" (no verdict of the look), the merge magnum's
 // clean review leads to begins at the same facts as the look's.
 func TestAMergeWithoutAVerdictBeganAtTheSameFacts(t *testing.T) {
