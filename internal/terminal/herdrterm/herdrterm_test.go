@@ -92,20 +92,21 @@ func TestARefusalBeforeTheCallMakesNoHerdrCall(t *testing.T) {
 	}
 }
 
-// cannedHerdr answers every call with its fields: a fixed snapshot, read and
-// process info, and err.
+// cannedHerdr answers every call with its fields: a fixed snapshot, new
+// workspace, read and process info, and err.
 type cannedHerdr struct {
-	snap herdr.Snapshot
-	read herdr.ReadResult
-	proc herdr.ProcessInfo
-	err  error
+	snap    herdr.Snapshot
+	created herdr.WorkspaceCreated
+	read    herdr.ReadResult
+	proc    herdr.ProcessInfo
+	err     error
 }
 
 var _ herdrterm.Client = cannedHerdr{}
 
 func (c cannedHerdr) Snapshot(context.Context) (herdr.Snapshot, error) { return c.snap, c.err }
 func (c cannedHerdr) WorkspaceCreate(context.Context, herdr.WorkspaceCreateOptions) (herdr.WorkspaceCreated, error) {
-	return herdr.WorkspaceCreated{}, c.err
+	return c.created, c.err
 }
 func (c cannedHerdr) WorkspaceClose(context.Context, string) error { return c.err }
 func (c cannedHerdr) PaneSplit(context.Context, string, herdr.SplitOptions) (herdr.Pane, error) {
@@ -276,6 +277,22 @@ func TestAReadAndAProcessInfoComeThroughAsHerdrGaveThem(t *testing.T) {
 // The backend names its herdr session as its endpoint, herdr's traits (it
 // splits; a restart renumbers the ids and ends the programs), and asks herdr
 // nothing for either.
+// Open's root pane is in the new group: the workspace herdr made, also when
+// herdr's answer leaves the root pane's workspace out.
+func TestOpenPutsTheRootPaneInTheNewGroup(t *testing.T) {
+	for _, rootWS := range []string{"", "w7"} {
+		created := herdr.WorkspaceCreated{Workspace: herdr.Workspace{ID: "w7", Label: "talkable-5"},
+			RootPane: herdr.Pane{ID: "w7:p1", WorkspaceID: rootWS}}
+		g, root, err := herdrterm.New(cannedHerdr{created: created}, herdr.Session{}).Open(t.Context(), terminal.GroupSpec{Label: "talkable-5"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g != (terminal.Group{ID: "w7", Label: "talkable-5"}) || root.ID != "w7:p1" || root.Group != "w7" {
+			t.Fatalf("with the root's workspace %q, Open gave group %+v and root %+v; want the root in w7", rootWS, g, root)
+		}
+	}
+}
+
 func TestTheHerdrBackendNamesItsSessionAndItsTraits(t *testing.T) {
 	f := newFakeHerdr()
 	b := herdrterm.New(f, herdr.Session{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"})

@@ -47,11 +47,12 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("closing a group closes its panes and no others", s.closeGroupCase)
 	t.Run("a read shows what was printed and the revision moves when the text does", s.readCase)
 	t.Run("the visible read leaves out what scrolled off", s.visibleCase)
+	t.Run("a recent read is the last lines asked for, and no source reads as recent unwrapped", s.recentCase)
 	t.Run("a busy pane is not an idle shell", s.busyCase)
 	t.Run("run types one line and keys presses keys, in order", s.typedCase)
 	t.Run("a key outside the vocabulary is refused before any input", s.badKeyCase)
 	t.Run("a restart keeps the ids and the programs the traits claim", s.restartCase)
-	t.Run("a stopped server is no server", s.stoppedCase)
+	t.Run("a stopped server is no server to every call", s.stoppedCase)
 	t.Run("a backend that cannot report a kind leaves it empty", s.kindCase)
 }
 
@@ -224,10 +225,7 @@ func (s suite) visibleCase(t *testing.T) {
 	h := s.open(t)
 	_, root := openGroup(t, h, "talkable-5")
 	n := h.Rows + 5
-	lines := make([]string, n)
-	for i := range lines {
-		lines[i] = fmt.Sprintf("row-%04d", i+1)
-	}
+	lines := rows(n)
 	h.Print(root.ID, strings.Join(lines, "\n"))
 	vis := read(t, h, root.ID, terminal.ReadSpec{Source: terminal.Visible})
 	if !strings.Contains(vis.Text, lines[n-1]) {
@@ -240,6 +238,25 @@ func (s suite) visibleCase(t *testing.T) {
 	}
 	if all := read(t, h, root.ID, terminal.ReadSpec{Source: terminal.Recent, Lines: n}); !strings.Contains(all.Text, lines[0]) {
 		t.Fatalf("a recent read of %d lines = %q, want the history with %s", n, all.Text, lines[0])
+	}
+}
+
+func (s suite) recentCase(t *testing.T) {
+	h := s.open(t)
+	_, root := openGroup(t, h, "talkable-5")
+	n := h.Rows + 5
+	lines := rows(n)
+	h.Print(root.ID, strings.Join(lines, "\n"))
+	for _, src := range []terminal.Source{terminal.Recent, terminal.RecentUnwrapped, ""} {
+		got := read(t, h, root.ID, terminal.ReadSpec{Source: src, Lines: 3})
+		if have := strings.Split(strings.TrimRight(got.Text, "\n"), "\n"); len(have) > 3 ||
+			!strings.Contains(got.Text, lines[n-1]) || strings.Contains(got.Text, lines[n-4]) {
+			t.Errorf("Read(%q, 3 lines) = %q, want the last 3 lines, to %s", src, got.Text, lines[n-1])
+		}
+	}
+	unwrapped := read(t, h, root.ID, terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: n})
+	if none := read(t, h, root.ID, terminal.ReadSpec{Lines: n}); none.Text != unwrapped.Text || !strings.Contains(none.Text, lines[0]) {
+		t.Fatalf("a read of %d lines with no source = %q, want it read as recent unwrapped, the history from %s: %q", n, none.Text, lines[0], unwrapped.Text)
 	}
 }
 
@@ -344,18 +361,29 @@ func (s suite) restartCase(t *testing.T) {
 func (s suite) stoppedCase(t *testing.T) {
 	h := s.open(t)
 	ctx := t.Context()
-	_, root := openGroup(t, h, "talkable-5")
+	g, root := openGroup(t, h, "talkable-5")
 	h.Stop()
-	_, errList := h.Backend.List(ctx)
-	_, errRead := h.Backend.Read(ctx, root.ID, terminal.ReadSpec{})
-	errRun := h.Backend.Run(ctx, root.ID, "echo hello")
-	for m, err := range map[string]error{"List": errList, "Read": errRead, "Run": errRun} {
+	errs := map[string]error{}
+	_, errs["List"] = h.Backend.List(ctx)
+	_, errs["Get"] = h.Backend.Get(ctx, root.ID)
+	_, _, errs["Open"] = h.Backend.Open(ctx, terminal.GroupSpec{Label: "talkable-6", Cwd: t.TempDir()})
+	_, errs["Split"] = h.Backend.Split(ctx, root.ID, terminal.PaneSpec{Place: terminal.Below, Cwd: t.TempDir()})
+	_, errs["Read"] = h.Backend.Read(ctx, root.ID, terminal.ReadSpec{})
+	_, errs["Process"] = h.Backend.Process(ctx, root.ID)
+	errs["Label"] = h.Backend.Label(ctx, root.ID, "judge")
+	errs["ClosePane"] = h.Backend.ClosePane(ctx, root.ID)
+	errs["CloseGroup"] = h.Backend.CloseGroup(ctx, g.ID)
+	errs["Run"] = h.Backend.Run(ctx, root.ID, "echo hello")
+	errs["Keys"] = h.Backend.Keys(ctx, root.ID, terminal.KeyEnter)
+	for m, err := range errs {
 		if !errors.Is(err, terminal.ErrNoServer) || !errors.Is(err, terminal.ErrUnavailable) {
 			t.Errorf("%s with the server stopped = %v, want ErrNoServer and ErrUnavailable", m, err)
 		}
 	}
-	if errors.Is(errRun, terminal.ErrUncertain) {
-		t.Errorf("Run with no server = %v: nothing can have arrived", errRun)
+	for _, m := range []string{"Run", "Keys"} {
+		if errors.Is(errs[m], terminal.ErrUncertain) {
+			t.Errorf("%s with no server = %v: nothing can have arrived", m, errs[m])
+		}
 	}
 	h.Restart()
 	if _, err := h.Backend.List(ctx); err != nil {
@@ -462,6 +490,15 @@ func checkKind(t *testing.T, p terminal.Pane) {
 	if p.Kind != "" && p.Status != terminal.StatusBlocked {
 		t.Fatalf("pane %s has kind %q with status %q: a kind is only a blocked program's", p.ID, p.Kind, p.Status)
 	}
+}
+
+// rows are n numbered lines: row-0001 and on.
+func rows(n int) []string {
+	lines := make([]string, n)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("row-%04d", i+1)
+	}
+	return lines
 }
 
 func findGroup(v terminal.View, id string) (terminal.Group, bool) {
