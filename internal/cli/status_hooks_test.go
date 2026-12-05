@@ -3,12 +3,15 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -93,5 +96,75 @@ func TestStatusShowsHowOftenTheHookStateAgreedWithHerdr(t *testing.T) {
 	const want = "shadow:   the hooks' state agreed with herdr's status at the observe passes of the last 24 h: claude 93% of 200 readings, codex 33% of 3 readings"
 	if line := shadowLine(); line != want {
 		t.Fatalf("line = %q\nwant   %q", line, want)
+	}
+}
+
+// On a backend whose agents report their own status (herdr-core, Rex),
+// `magnum status` prints one shadow line per backend: how often, per kind,
+// the hooks agreed with the pane at the observe passes and the hooks and
+// the pane with the transcript at the turn ends, over the last 24 hours, the
+// registry's counts (a daemon on that backend) and the trials' (`magnum eval
+// run --panes`) summed; herdr's line stays as it was, and an older trial, a
+// run in the configured panes and a trial's case before the window do not
+// count. --json carries the counts.
+func TestStatusShowsTheShadowOfEachHintBackend(t *testing.T) {
+	f, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	hour := now.UTC().Truncate(time.Hour)
+	tally := fmt.Sprintf(`[{"hour":%q,"kind":"claude","agreed":90,"differed":10},`+
+		`{"hour":%q,"kind":"claude","panes":"herdr-core","pair":"hooks/pane","agreed":91,"differed":9}]`,
+		store.FormatTime(hour), store.FormatTime(hour))
+	if err := st.SetKV(ctx, store.KVHookAgreement, tally); err != nil {
+		t.Fatal(err)
+	}
+	root := evalRunsRoot(f.Ctx.Layout)
+	saveRun := func(at time.Time, panes string, cases ...eval.CaseRun) {
+		t.Helper()
+		id, dir, err := eval.NewRunDir(root, at.Local())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := eval.SaveRun(dir, eval.Run{ID: id, Panes: panes, Started: at, Cases: cases}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shadow := func(at time.Time, s ...eval.Shadow) eval.CaseRun {
+		return eval.CaseRun{Case: "geo", Started: at, Shadow: s}
+	}
+	saveRun(now.Add(-time.Hour), "herdr-core",
+		shadow(now.Add(-time.Hour), eval.Shadow{Kind: "claude", Pair: "hooks/pane", Agreed: 91, Differed: 9},
+			eval.Shadow{Kind: "claude", Pair: "pane/transcript", Agreed: 29, Differed: 1}),
+		shadow(now.Add(-50*time.Minute), eval.Shadow{Kind: "claude", Pair: "hooks/transcript", Agreed: 3, Differed: 1}))
+	saveRun(now.Add(-25*time.Hour), "herdr-core", shadow(now.Add(-25*time.Hour), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1}))
+	saveRun(now.Add(-26*time.Hour), "rex", shadow(now.Add(-26*time.Hour), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1}))
+	saveRun(now.Add(-2*time.Hour), "", shadow(now.Add(-2*time.Hour), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1}))
+	saveRun(now.Add(-30*time.Minute), "rex", shadow(now.Add(-30*time.Minute), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1, Differed: 1}))
+
+	r, err := statusGather(ctx, d, statusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	statusRender(&b, r)
+	var lines []string
+	for line := range strings.SplitSeq(b.String(), "\n") {
+		if strings.HasPrefix(line, "shadow:") {
+			lines = append(lines, line)
+		}
+	}
+	want := []string{
+		"shadow:   the hooks' state agreed with herdr's status at the observe passes of the last 24 h: claude 90% of 100 readings",
+		"shadow:   herdr-core in the last 24 h: claude hooks/pane 91% of 200, turn ends hooks/transcript 75% of 4, pane/transcript 96% of 30",
+		"shadow:   rex in the last 24 h: codex hooks/pane 50% of 2",
+	}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	js, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `"shadow":[{"panes":"herdr-core","counts":[{"kind":"claude","pair":"hooks/pane","agreed":182,"differed":18}`) {
+		t.Fatalf("--json lacks the counts: %s", js)
 	}
 }

@@ -451,6 +451,14 @@ func (l Layout) FactoryHookSocket() string {
 	return filepath.Join(l.State(), "run", "factory-hooks.sock")
 }
 
+// EvalHookSocket is the hook socket of an eval replay's agents tagged tag
+// (run/<tag>-hooks.sock under State): a replay in other panes than herdr's
+// (`magnum eval run --panes`) listens there while its case runs, so its
+// agents' hooks are counted against their pane and transcript.
+func (l Layout) EvalHookSocket(tag string) string {
+	return filepath.Join(l.State(), "run", tag+"-hooks.sock")
+}
+
 // SocketPathLimit is the length at which a Unix socket's path is unusable:
 // macOS's sun_path holds 104 bytes, its terminating NUL included.
 const SocketPathLimit = 104

@@ -38,6 +38,7 @@ import (
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -139,6 +140,18 @@ type Deps struct {
 	// never takes a folder a round of its holds. nil = none (`magnum eval`,
 	// the skill gate's replays: their panes keep the TMPDIR they inherit).
 	Scratch *scratch.Space
+	// Panes is the destination of the case's panes in a trial of another
+	// backend than herdr (`magnum eval run --panes`): herdr-core's space
+	// eval in magnum's core session, or Rex's session eval on magnum's own
+	// server, never the review or factory panes (app.Options.Panes). A
+	// trial's case listens for its agents' hooks (listenHooks) and records
+	// its shadow tally (eval.CaseRun.Shadow). Zero = the configured review
+	// panes, as before: the daemon's skill gate and the factory's local
+	// review leave it zero.
+	Panes terminal.Endpoint
+	// backends opens a trial's backend (app.Options.Backends; nil = the
+	// adapters): the tests' seam.
+	backends app.Backends
 	// localRound replaces a local round's engine (RunLocal; nil = the
 	// real one, runLocalRound): the tests' seam.
 	localRound localRoundFunc
@@ -363,7 +376,8 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 	if logger == nil {
 		logger = app.NewLogger(nil, d.Stderr, slog.LevelWarn)
 	}
-	a, err := app.New(cfg, layout, app.Options{AgentTag: o.AgentTag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner})
+	a, err := app.New(cfg, layout, app.Options{AgentTag: o.AgentTag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner,
+		Panes: d.Panes, Backends: d.backends})
 	if err != nil {
 		return fail(OutcomeError, err)
 	}
@@ -402,7 +416,9 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 	if round == nil {
 		round = d.runEvalRound
 	}
-	d.progress("reviewing in herdr workspace \"eval %s#%d\", agents tagged %s (blind, nothing is posted)", ec.Repo, ec.Number, a.AgentTag)
+	d.progress("reviewing in %s, agents tagged %s (blind, nothing is posted)", d.where(fmt.Sprintf("eval %s#%d", ec.Repo, ec.Number)), a.AgentTag)
+	stopHooks := d.listenHooks(ctx, a, a.AgentTag)
+	defer stopHooks()
 	res, runErr := round(ctx, a, ec.Name, engine.EvalCase{
 		Owner: ec.Owner, Repo: ec.Repo, Number: ec.Number, URL: cmp.Or(pd.URL, fmt.Sprintf("https://github.com/%s/pull/%d", full, ec.Number)),
 		Head: ec.Head, BaseRef: cmp.Or(ec.Base, pd.BaseRefName), DefaultBranch: cmp.Or(ec.Base, pd.BaseRefName),
@@ -410,6 +426,8 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 		Checkout: wt, CheckoutEnv: prep.plan.Env, Worktrees: worktrees, MainClone: mainClone, Watch: *w, Identity: w.Identity, Notes: notes,
 		JudgeOnly: o.JudgeOnly, Reports: reports,
 	})
+	stopHooks()
+	cr.Shadow = d.caseShadow(context.WithoutCancel(ctx), a)
 	cr.ReportDir = res.ReportDir
 	cr.Outcome = cmp.Or(res.Outcome, pipeline.OutcomeError)
 	if runErr != nil {

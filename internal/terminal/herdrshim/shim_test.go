@@ -199,3 +199,23 @@ func TestThePollIntervalIsAnOption(t *testing.T) {
 		t.Fatalf("slept %v, want three of 1s", got)
 	}
 }
+
+// The shim's agents report their own status through the pane (OSC 7501 on
+// Rex and herdr-core), a hint where herdr's is decided: HintBackend names
+// the backend, also on a copy bound to a Manager's names.
+func TestTheShimNamesItsBackendAsTheHintsSource(t *testing.T) {
+	for _, backend := range []string{terminal.BackendRex, terminal.BackendHerdrCore} {
+		b := terminaltest.NewFake(terminal.Endpoint{Backend: backend, Name: "eval", Socket: "/tmp/x.sock"}, terminal.Traits{})
+		s := herdrshim.New(b, herdrshim.Options{})
+		if got := s.HintBackend(); got != backend {
+			t.Errorf("HintBackend = %q, want %q", got, backend)
+		}
+		if got := s.ForNames(nil).HintBackend(); got != backend {
+			t.Errorf("a bound copy's HintBackend = %q, want %q", got, backend)
+		}
+	}
+	herdr := terminaltest.NewFake(terminal.Endpoint{Backend: terminal.BackendHerdr, Name: "default", Socket: "/tmp/h.sock"}, terminal.Traits{})
+	if got := herdrshim.New(herdr, herdrshim.Options{}).HintBackend(); got != "" {
+		t.Errorf("over herdr HintBackend = %q, want none: the status is herdr's", got)
+	}
+}

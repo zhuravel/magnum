@@ -145,6 +145,10 @@ type LocalResult struct {
 	// ConfigKey names what to configure when the round could not run for
 	// a configuration problem (ConfigError); "" otherwise.
 	ConfigKey string
+	// Shadow is the round's shadow tally in a trial of another backend
+	// (Deps.Panes: localShadow); nil otherwise, so the factory's result
+	// files never carry it.
+	Shadow []eval.Shadow `json:",omitempty"`
 }
 
 // LocalFinding is one finding of a local round: its Severity (P0 to P3, ""
@@ -474,10 +478,10 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	if run == nil {
 		run = d.runLocalRound
 	}
-	d.progress("local round %d of %s in herdr workspace \"eval %s#%d\", agents tagged %s (blind, nothing is posted)", c.Round, c.owner(), name, number, tag)
+	d.progress("local round %d of %s in %s, agents tagged %s (blind, nothing is posted)", c.Round, c.owner(), d.where(fmt.Sprintf("eval %s#%d", name, number)), tag)
 	res, runErr := run(ctx, LocalReviewConfig(d.Config), layout, tag, lr)
 	out := LocalResult{Outcome: cmp.Or(res.Outcome, pipeline.OutcomeError), ReportDir: res.ReportDir, Round: c.Round, Number: number, Tag: tag,
-		Scratch: scratch, Error: res.Error}
+		Scratch: scratch, Error: res.Error, Shadow: d.localShadow(context.WithoutCancel(ctx), layout)}
 	if runErr != nil {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -560,11 +564,14 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	if logger == nil {
 		logger = app.NewLogger(nil, d.Stderr, slog.LevelWarn)
 	}
-	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner, Scratch: d.Scratch})
+	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner, Scratch: d.Scratch,
+		Panes: d.Panes, Backends: d.backends})
 	if err != nil {
 		return pipeline.RoundResult{}, err
 	}
 	defer a.Close()
+	stopHooks := d.listenHooks(ctx, a, tag)
+	defer stopHooks()
 	e := engine.FromApp(a)
 	res, pr, err := e.RunLocal(ctx, lr)
 	if pr.ID != 0 {
@@ -573,6 +580,10 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 			d.warn("local round of %s#%d: closing its agents: %v (close the herdr workspace by hand)", lr.Repo, lr.Number, rerr)
 		}
 		cancel()
+	}
+	stopHooks()
+	if d.trial() { // the tally's last counts into the round's registry, which RunLocal reads (localShadow)
+		a.Agents.FlushHookTally(context.WithoutCancel(ctx))
 	}
 	return res, err
 }

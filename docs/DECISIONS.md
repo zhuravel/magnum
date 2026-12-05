@@ -6494,6 +6494,64 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Left for S10 (the S6 review's P3-2): a Rex restart after `--drain` still ends a factory stage agent in its turn.
   - No migration, no new key, no new dependency, no new environment variable.
 
+- **Trials of herdr-core and Rex in eval, and the three-way shadow tally** (2026-12-05, bridge S7; plan §6 step 1).
+  - `magnum eval run --panes rex|herdr-core` replays the cases with their panes in a scratch destination of
+    magnum's own server: herdr-core's space `eval` in `[herdr_core] session` (one tab per case), Rex's session
+    `eval` on `[rex] socket` (one window per case). The flag is per run. `[panes]` validation does not change, the
+    daemons, their skill gate and eval-at.sh stay on herdr, and a replay without the flag is as before. The tagged
+    App takes the destination (`app.Options.Panes`). An untagged App refuses one, because the daemon and the CLI
+    open their panes where the registry's ids came from.
+  - The run refuses before it makes its directory when the server does not answer, and names `magnum panes up
+    herdr-core` or `magnum panes up rex`. It asks the core for its hello on `[herdr_core] socket` (which never
+    starts a core) and Rex for `server.version` with autostart off. It also refuses a config that names the review
+    or factory space (or session) `eval`, the Herdr app's own core session, and any other backend. Why a refusal
+    and not a start: only `panes up` brings a server up (S6), on the operator's word.
+  - Each case of a trial hears its agents' hooks on a socket of its own (`run/<agent tag>-hooks.sock` in the state
+    directory, given to its panes as `MAGNUM_HOOK_SOCKET`). The events go to the agents' Wake, as the daemon's
+    listener hands them on, and the case removes the socket when it ends. Why: without hooks a trial cannot count
+    the hooks' state, which D2 is decided on. A herdr replay still has no listener. When the path is too long for a
+    socket, the run says so and the case compares the pane with the transcript alone.
+  - The three sources. On a backend whose agents report their own status through the pane (herdrshim's
+    `HintBackend`), each observe pass counts the hooks' state against the pane's status (`hooks/pane`). Each turn
+    that an observe pass or a hook's look ends counts the pane's status and the hooks' own state against the
+    transcript or rollout (`pane/transcript`, `hooks/transcript`), per kind and hour. The rows go into herdr's kv
+    (`store.KVHookAgreement`) with `panes` and `pair`. herdr's rows name neither, so herdr's numbers and
+    `ReadHookAgreement` do not change, and `ReadShadowAgreement` reads the other rows. The hooks' own state is idle
+    only by an event of theirs: a state that the transcript moved would agree with the transcript by
+    construction. A turn whose transcript cannot be read counts for nothing.
+  - Results. `run.json` records `panes` per run and `shadow` per case (no migration: run files, and a trial's tally
+    lives in its case's scratch registry). The report's header says `panes herdr-core`, a `shadow (herdr-core):`
+    line follows the codex line, and the line against the previous run names that run's panes when they differ.
+    A trial is never a baseline (Baselines, JudgeBaselines). A judge-only run takes the reports of a full replay
+    in the same panes only (ReviewedOtherwise). The daemon's gate reads no trial (`eval.WithoutTrials`). Why: a
+    trial measures the backend, not the skill, and its durations differ, because hooks end turns sooner.
+  - `magnum status` prints one `shadow:` line per backend after herdr's line. It sums the registry's rows (none
+    while both daemons stay on herdr) and the trials whose cases were replayed in the last 24 hours, read from
+    their `run.json`, because eval never writes the live registry. Nothing decides on these counts: D2 is
+    decided later on them.
+  - Limits. A turn that the pane never ended (a time-up) is no turn end, so the pane's lateness shows only in
+    `hooks/pane`. A turn that the hooks end always agrees on `pane/transcript`, because that end needs the pane idle
+    and the transcript ended.
+  - Tests: TestATaggedAppOpensItsPanesInTheDestinationItIsGiven, TestAnUntaggedAppRefusesADestination,
+    TestATrialCaseRunsInItsScratchDestinationAndHearsItsHooks (herdr-core and Rex over the terminaltest fake: the
+    destination alone is opened), TestACaseWithoutADestinationReplaysInHerdrAsBefore,
+    TestATrialWithoutAHookSocketSaysSoAndRunsOn, TestALocalRoundOfATrialRecordsItsShadow,
+    TestALocalRoundOfATrialThatOpenedNoRegistryHasNoShadow, TestALocalCaseOfATrialRecordsItsRoundsShadow,
+    TestATrialWaitsForAnotherReplayOfItsCase,
+    TestOnAHintBackendThePassesCompareTheHooksWithThePane, TestOnHerdrTheTallyKeepsItsRowsAndCountsNoTurnEnd,
+    TestATurnEndOnAHintBackendCountsTheHooksAndThePaneAgainstTheTranscript (Claude and Codex, per hour),
+    TestOnAHintBackendADisagreementNamesThePane, TestEvalRunOnHerdrCoreRefusesWhileItsSessionIsDown,
+    TestEvalRunOnRexRefusesWhileItsServerIsDown, TestEvalRunRefusesPanesThatAreNoTrial,
+    TestATrialsCasesReplayInItsDestinationAndRecordTheirShadow, TestTheDaemonsGateReadsNoTrial,
+    TestARunInOtherPanesIsATrialNoBaselineTakes, TestStatusShowsTheShadowOfEachHintBackend.
+  - Mutants: 56 of 61 killed (the tally 15, eval's results and report 12, the trial's replay 13 of 18, the App 2,
+    the CLI and status 14). Three survivors are equivalent: a ping woken (Wake finds no session for it), and the
+    trial guards of caseShadow and localShadow (outside a trial the backend filter keeps nothing; the guards keep
+    a herdr replay from flushing or opening anything). Two survivors are wiring that the fakes cannot see: the
+    last FlushHookTally of a case and of a local round, because the fakes run no observe pass. FlushHookTally
+    itself is pinned in agents.
+  - No migration, no new key, no new dependency, no new environment variable.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/launchd"
@@ -334,6 +335,19 @@ type statusDaemon struct {
 	// 24 hours (agents.ReadHookAgreement); empty while no pass compared
 	// them.
 	HookAgreement []agents.HookAgreement `json:"hook_agreement,omitempty"`
+	// Shadow is, per backend whose agents report their own status through
+	// the pane (herdr-core, Rex), how often the hooks, the pane's status and
+	// the transcript agreed in the last 24 hours (statusShadowOf): the
+	// registry's counts and the trials' (`magnum eval run --panes`) summed;
+	// empty while neither counted any.
+	Shadow []statusShadow `json:"shadow,omitempty"`
+}
+
+// statusShadow is one hint backend's shadow tally (eval.Shadow: per kind and
+// pair of sources) of the last 24 hours.
+type statusShadow struct {
+	Panes  string        `json:"panes"`
+	Counts []eval.Shadow `json:"counts"`
 }
 
 // statusConfig is the user config (Path) while its bytes differ from the

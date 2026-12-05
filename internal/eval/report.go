@@ -57,6 +57,9 @@ type CaseRun struct {
 	// case, whose inputs are the run's, and for a local replay from before they were recorded
 	// (CaseInputs).
 	Inputs string `json:"inputs,omitempty"`
+	// Shadow is the case's shadow tally in a trial of another backend (Run.Panes): how often its
+	// agents' hooks, pane status and transcript agreed (Shadow); nil in the configured panes.
+	Shadow []Shadow `json:"shadow,omitempty"`
 }
 
 // outcomeDryRun is a replay's outcome when the judge wrote its planned review (pipeline.OutcomeDryRun).
@@ -85,11 +88,15 @@ func FullReplayFor(runs []Run, caseName, head string, like *Run) (Run, CaseRun, 
 // ReviewedOtherwise says how r's reviewers read other inputs than like's would ("" = they read the
 // same): other reviewer inputs (ReviewerInputs; a run that recorded none, from before they were
 // recorded, counts as other), or the notes given where like withholds them or withheld where like
-// gives them (NoNotes: the reviewers' prompts point at the notes too). The notes' content is not
-// compared: it moves with every curation, and a judge-only replay measures a judge change on the
-// same reports, not on the notes the reviewers read then.
+// gives them (NoNotes: the reviewers' prompts point at the notes too), or other panes (Panes: a
+// trial of a backend takes the reports of a trial of the same backend alone, and a run in the
+// configured panes never a trial's). The notes' content is not compared: it moves with every
+// curation, and a judge-only replay measures a judge change on the same reports, not on the notes
+// the reviewers read then.
 func (r Run) ReviewedOtherwise(like Run) string {
 	switch {
+	case r.Panes != like.Panes:
+		return "its reviewers ran in " + panesLabel(r.Panes)
 	case r.ReviewerInputs == "":
 		return "it recorded no reviewer inputs"
 	case r.ReviewerInputs != like.ReviewerInputs:
@@ -138,6 +145,12 @@ type Run struct {
 	// CorpusAlone is set when the run read Corpus alone (--corpus FILE), without the learned corpus
 	// the daemon writes; `eval score` reads it alone again. Runs before it was recorded read both.
 	CorpusAlone bool `json:"corpus_alone,omitempty"`
+	// Panes is the backend whose scratch destination the run's panes ran in (`magnum eval run
+	// --panes`: "herdr-core", "rex"), a trial of that backend; "" = the configured review panes, as
+	// every run before it. A trial is no baseline (Baselines, JudgeBaselines), its full replays give
+	// their reports only to a trial of the same backend (ReviewedOtherwise), and the daemon's skill
+	// gate reads none (WithoutTrials).
+	Panes string `json:"panes,omitempty"`
 }
 
 // Totals sums the scored cases of a run.
@@ -226,6 +239,35 @@ func ListRuns(root string) ([]Run, error) {
 	var runs []Run
 	for _, e := range entries {
 		if r, err := LoadRun(filepath.Join(root, e.Name())); err == nil {
+			runs = append(runs, r)
+		}
+	}
+	slices.SortStableFunc(runs, func(a, b Run) int { return cmp.Compare(a.ID, b.ID) })
+	return runs, nil
+}
+
+// RunsSince is ListRuns of the runs whose id (RunIDFormat, in local time, as `magnum eval run`
+// names a run) says they started at or after since: an older run's file, and a directory whose name
+// is no run id, are not read. A missing root has no runs.
+func RunsSince(root string, since time.Time) ([]Run, error) {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("eval: list runs: %w", err)
+	}
+	var runs []Run
+	for _, e := range entries {
+		name := e.Name()
+		if len(name) < len(RunIDFormat) {
+			continue
+		}
+		at, err := time.ParseInLocation(RunIDFormat, name[:len(RunIDFormat)], time.Local)
+		if err != nil || at.Before(since) {
+			continue
+		}
+		if r, err := LoadRun(filepath.Join(root, name)); err == nil {
 			runs = append(runs, r)
 		}
 	}
@@ -353,10 +395,17 @@ func WriteText(w io.Writer, r Run, prev *Run) {
 	if line := codexLine(r); line != "" {
 		fmt.Fprintln(w, line)
 	}
+	if s := ShadowText(runShadow(r)); s != "" {
+		fmt.Fprintf(w, "shadow (%s): %s\n", r.Panes, s)
+	}
 	if prev != nil {
 		p := prev.Totals()
-		fmt.Fprintf(w, "vs %s: recall %d%% → %d%% (%+d pts), noise %d → %d",
-			prev.ID, percent(p.Recall), percent(t.Recall), percent(t.Recall)-percent(p.Recall), p.Noise, t.Noise)
+		where := ""
+		if prev.Panes != r.Panes {
+			where = " (in " + panesLabel(prev.Panes) + ")"
+		}
+		fmt.Fprintf(w, "vs %s%s: recall %d%% → %d%% (%+d pts), noise %d → %d",
+			prev.ID, where, percent(p.Recall), percent(t.Recall), percent(t.Recall)-percent(p.Recall), p.Noise, t.Noise)
 		if t.Absent > 0 || p.Absent > 0 {
 			fmt.Fprintf(w, ", absent hits %d → %d", p.AbsentHits, t.AbsentHits)
 		}
@@ -411,6 +460,12 @@ func WriteMarkdown(w io.Writer, r Run) {
 	}
 	if r.NoNotes {
 		fmt.Fprintf(w, "- Notes: withheld\n")
+	}
+	if r.Panes != "" {
+		fmt.Fprintf(w, "- Panes: %s (`magnum eval run --panes %s`, a scratch destination of their own)\n", r.Panes, r.Panes)
+	}
+	if s := ShadowText(runShadow(r)); s != "" {
+		fmt.Fprintf(w, "- Shadow: %s\n", s)
 	}
 	if line := codexLine(r); line != "" {
 		fmt.Fprintf(w, "- Codex: %s\n", strings.TrimPrefix(line, "codex: "))
@@ -493,6 +548,9 @@ func runHeader(r Run) string {
 	}
 	if slices.ContainsFunc(r.Cases, func(c CaseRun) bool { return c.JudgeOnly }) {
 		h += "  judge-only"
+	}
+	if r.Panes != "" {
+		h += "  panes " + r.Panes
 	}
 	return h
 }

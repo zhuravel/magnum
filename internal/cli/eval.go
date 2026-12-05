@@ -33,12 +33,13 @@ import (
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
 const (
 	evalUsage    = "run|add|score|list|show|baseline|guards"
-	evalRunUsage = "[--corpus FILE] [--case NAME]... [--label TEXT] [--candidate DIR] [--judge-only] [--no-notes] [--keep] [--force]"
+	evalRunUsage = "[--corpus FILE] [--case NAME]... [--label TEXT] [--candidate DIR] [--judge-only] [--no-notes] [--keep] [--force] [--panes rex|herdr-core]"
 	// evalCorpusFile is the default corpus, in the user config's directory
 	// (~/.config/magnum); evalLegacyCorpusFile its old place in a checkout.
 	evalCorpusFile       = "eval.toml"
@@ -60,6 +61,8 @@ type evalSystem struct {
 	Runner execx.Runner
 	// Now is the run's clock: its id, its start and end, its cases' times.
 	Now func() time.Time
+	// RunCase replays one case; nil means evalrun.RunCase.
+	RunCase func(context.Context, evalrun.Deps, eval.Case, evalrun.Options) eval.CaseRun
 }
 
 // evalSys is the real system; tests replace it.
@@ -111,7 +114,7 @@ func newEvalCmd(c *Context) *cobra.Command {
 
 // evalRunFlags are the parsed `magnum eval run` flags.
 type evalRunFlags struct {
-	corpus, label, candidate        string
+	corpus, label, candidate, panes string
 	cases                           []string
 	judgeOnly, noNotes, keep, force bool
 }
@@ -129,7 +132,14 @@ func newEvalRunCmd(c *Context) *cobra.Command {
 			"at a time, whoever starts it (this command, eval-at.sh, the daemon's skill gate): a case another replay holds "+
 			"waits for it to end (state/eval/locks/<case>.lock), saying so once. --no-notes "+
 			"withholds the repository notes from every role (by default each reads a scratch copy of them). --keep leaves "+
-			"each case's worktree in place. --force runs past the Codex soft cap.",
+			"each case's worktree in place. --force runs past the Codex soft cap. --panes rex|herdr-core runs a trial of that "+
+			"backend: each case's panes go to a scratch destination of magnum's own server, herdr-core's space \""+evalPanesName+
+			"\" in [herdr_core] session (`magnum panes up herdr-core` first) or Rex's session \""+evalPanesName+"\" on [rex] "+
+			"socket (`magnum panes up rex` first), never the review or factory panes, and the run refuses to start while that "+
+			"server does not answer. Its agents' hooks are heard on a socket of the case's own, and the run records the backend "+
+			"and, per case, how often the hooks, the pane's status and the transcript agreed (the shadow line of its report and "+
+			"of `magnum status`). A trial is never a baseline, and the daemon's skill gate reads none. Without --panes the "+
+			"replays run in the configured panes, as always.",
 		func(pos []string) int {
 			if len(pos) > 0 {
 				return inspUsage(c, "eval run", "no arguments expected", evalRunUsage)
@@ -145,6 +155,7 @@ func newEvalRunCmd(c *Context) *cobra.Command {
 	fs.BoolVar(&f.noNotes, "no-notes", false, "withhold the repository notes from every role")
 	fs.BoolVar(&f.keep, "keep", false, "keep each case's worktree")
 	fs.BoolVar(&f.force, "force", false, "run even when the Codex budget is past [usage] codex_soft")
+	fs.StringVar(&f.panes, "panes", "", "a trial of rex or herdr-core: the panes in a scratch destination of magnum's own server")
 	return cmd
 }
 
@@ -290,6 +301,10 @@ func runEvalRun(c *Context, f evalRunFlags) int {
 		return cmdFail(c, "eval run", fmt.Errorf("the %s replays eval cases now; a run would replay beside it\n"+
 			"fix: run it again once the gate ended (`magnum learn` lists the proposal it decides)", gate))
 	}
+	panes, err := evalPanes(ctx, c, f.panes) // a trial's scratch destination, refused before anything starts
+	if err != nil {
+		return cmdFail(c, "eval run", err)
+	}
 
 	now := evalSys.Now
 	started := now()
@@ -301,18 +316,25 @@ func runEvalRun(c *Context, f evalRunFlags) int {
 		ID: id, Label: f.label, Corpus: path, CorpusAlone: learned == "", Started: started, Candidate: f.candidate,
 		Models: evalModels(cfg), Inputs: evalrun.Inputs(cfg), ReviewerInputs: evalrun.ReviewerInputs(cfg), NoNotes: f.noNotes,
 	}
-	deps := evalrun.Deps{Layout: c.Layout, Config: c.Config, Now: now, Stderr: c.Stderr,
+	if panes != (terminal.Endpoint{}) {
+		run.Panes = panes.BackendName()
+	}
+	deps := evalrun.Deps{Layout: c.Layout, Config: c.Config, Now: now, Stderr: c.Stderr, Panes: panes,
 		Logger:   app.NewLogger(nil, c.Stderr, slog.LevelWarn),
 		Progress: func(format string, args ...any) { fmt.Fprintf(c.Stdout, "      "+format+"\n", args...) },
 		Warn:     func(format string, args ...any) { fmt.Fprintf(c.Stderr, "magnum eval run: "+format+"\n", args...) }}
 	opts := evalrun.Options{Candidate: f.candidate, JudgeOnly: f.judgeOnly, NoNotes: f.noNotes, Keep: f.keep, Force: f.force, AgentTag: evalAgentTag(run.ID), RunDir: dir}
 	run.Commit, run.Dirty = evalMagnumCommit(ctx, c)
-	fmt.Fprintf(c.Stdout, "eval run %s: %d case(s)%s, corpus %s, results in %s\n", run.ID, len(cases), evalLearnedCases(learned, cases),
-		evalCorpusNames(path, learned, local), inspTilde(dir))
+	fmt.Fprintf(c.Stdout, "eval run %s: %d case(s)%s, corpus %s, results in %s%s\n", run.ID, len(cases), evalLearnedCases(learned, cases),
+		evalCorpusNames(path, learned, local), inspTilde(dir), evalPanesWhere(panes))
 	if _, err := eval.LoadFlagged(evalRunsRoot(c.Layout)); err != nil { // eval/flagged.go: refused replays are never run again
 		return cmdFail(c, "eval run", err)
 	}
 	stopped := ""
+	runCase := evalSys.RunCase
+	if runCase == nil {
+		runCase = evalrun.RunCase
+	}
 	for i, ec := range cases {
 		cr := eval.CaseRun{Case: ec.Name, Kind: ec.Kind, PR: ec.PR, Head: ec.Head, Started: now()}
 		refused := ""
@@ -329,7 +351,7 @@ func runEvalRun(c *Context, f evalRunFlags) int {
 			fmt.Fprintf(c.Stdout, "[%d/%d] %s %s refused: %s\n", i+1, len(cases), ec.Name, evalCaseWhat(ec), cr.Error)
 		default:
 			fmt.Fprintf(c.Stdout, "[%d/%d] %s %s at %s\n", i+1, len(cases), ec.Name, evalCaseWhat(ec), textx.ShortSHA(ec.Head))
-			cr = evalrun.RunCase(ctx, deps, ec, opts) // it flags a refused replay itself
+			cr = runCase(ctx, deps, ec, opts) // it flags a refused replay itself
 			if cr.Outcome == pipeline.OutcomeUsageLimit || cr.Outcome == pipeline.OutcomeLoginRequired {
 				stopped = "an earlier case hit " + cr.Outcome
 			}

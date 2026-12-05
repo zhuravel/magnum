@@ -225,7 +225,7 @@ func (d Deps) replayLocal(ctx context.Context, cfg *config.Config, w *config.Wat
 	ld := d
 	ld.Config = cfg
 	res, err := RunLocal(ctx, ld, lc)
-	cr.ReportDir = res.ReportDir
+	cr.ReportDir, cr.Shadow = res.ReportDir, res.Shadow
 	switch ce := (*ConfigError)(nil); {
 	case errors.As(err, &ce):
 		return fail(eval.OutcomeConfigError, err)

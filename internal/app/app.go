@@ -79,6 +79,12 @@ type Options struct {
 	// (OpenPanesWith): tests give terminaltest fakes; nil is the adapters,
 	// rexterm and hcterm.
 	Backends Backends
+	// Panes is a tagged App's own destination of its panes, in place of the
+	// configured review panes (ReviewPanes): `magnum eval run --panes`'s
+	// scratch one (herdr-core's space eval, Rex's session eval). Zero = the
+	// review panes. An untagged App refuses one: the daemon and the CLI open
+	// their panes where the registry's ids came from (panesBinding).
+	Panes terminal.Endpoint
 	// AgentTag tags the agents this App starts (agents.Deps.Tag,
 	// pipeline.Runner.AgentTag) and turns its toasts off: magnum eval uses
 	// "eval" with a scratch layout, so its rounds never meet the PR's own
@@ -254,7 +260,7 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	}
 
 	// Clients.
-	binding, err := panesBinding(context.Background(), st, cfg, opts.AgentTag)
+	binding, err := panesBinding(context.Background(), st, cfg, opts.AgentTag, opts.Panes)
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)
 	}
@@ -477,15 +483,23 @@ func (a *App) wire() {
 
 // panesBinding is where the App opens magnum's panes. A tagged App (an
 // eval replay, the factory's local review) runs on a registry of its own
-// and opens them where the config puts the review panes (ReviewPanes). The
-// untagged one, on the real registry (the daemon, the CLI), opens them where
-// the registry's ids came from (RecordedPanes), your herdr session when it
-// records none, as every build before the record: each server numbers its
-// own ids, and only the daemon's move, which parks every session first,
-// takes the panes where the config says.
-func panesBinding(ctx context.Context, st *store.Store, cfg *config.Config, tag string) (terminal.Endpoint, error) {
-	if tag != "" {
+// and opens them in the destination it is given (Options.Panes, own:
+// `magnum eval run --panes`'s scratch one), else where the config puts the
+// review panes (ReviewPanes). The untagged one, on the real registry (the
+// daemon, the CLI), opens them where the registry's ids came from
+// (RecordedPanes), your herdr session when it records none, as every build
+// before the record: each server numbers its own ids, and only the daemon's
+// move, which parks every session first, takes the panes where the config
+// says; it refuses a destination of its own.
+func panesBinding(ctx context.Context, st *store.Store, cfg *config.Config, tag string, own terminal.Endpoint) (terminal.Endpoint, error) {
+	switch {
+	case tag != "" && own != (terminal.Endpoint{}):
+		return own, nil
+	case tag != "":
 		return cfg.ReviewPanes(), nil
+	case own != (terminal.Endpoint{}):
+		return terminal.Endpoint{}, fmt.Errorf("a destination of the panes (%s %s) is a tagged App's alone: an untagged one opens its "+
+			"panes where the registry's ids came from", own.BackendName(), own.Name)
 	}
 	b, ok, err := RecordedPanes(ctx, st)
 	if err != nil || !ok {

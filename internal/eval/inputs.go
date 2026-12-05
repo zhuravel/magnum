@@ -162,8 +162,9 @@ type Baseline struct {
 // Baselines lists, newest run first, the stored replays of c that a run with inputs (Run.Inputs:
 // the judge skill, the roles' prompts, the role config, the stakes lines and the simplification
 // caps; a local case's own, CaseInputs) may reuse instead of replaying c: replays that recorded the
-// same inputs in runs from a clean checkout, whose case of c's name reviewed c's head with every role (not a judge-only replay,
-// CaseRun.JudgeOnly) and has a score. Unknown inputs ("") reuse nothing. The inputs leave
+// same inputs in runs from a clean checkout in the configured panes (never a trial of another backend, Run.Panes), whose case of
+// c's name reviewed c's head with every role (not a judge-only replay, CaseRun.JudgeOnly) and has a score. Unknown inputs ("")
+// reuse nothing. The inputs leave
 // magnum's code out, so the caller decides whether the code of Commit reviews as its own does
 // (eval-at.sh compares the Go files of the two commits).
 func Baselines(runs []Run, inputs string, c Case) []Baseline {
@@ -172,7 +173,7 @@ func Baselines(runs []Run, inputs string, c Case) []Baseline {
 		return nil
 	}
 	for _, r := range slices.Backward(runs) {
-		if r.Dirty {
+		if r.Dirty || r.Panes != "" {
 			continue
 		}
 		for _, cr := range r.Cases {
@@ -190,14 +191,15 @@ func Baselines(runs []Run, inputs string, c Case) []Baseline {
 // FullReplayFor): that run's own case of c when it recorded inputs, and judge-only replays of c on
 // its reports (CaseRun.ReportsRun) that recorded inputs; clean runs with a score only, as for
 // Baselines. Comparing a judge-only candidate with one of these, never with another full replay,
-// keeps the reviewers' variance between two full replays out of the comparison.
+// keeps the reviewers' variance between two full replays out of the comparison. A trial of another
+// backend (Run.Panes) is none, as for Baselines.
 func JudgeBaselines(runs []Run, inputs string, c Case, reports string) []Baseline {
 	if inputs == "" || reports == "" {
 		return nil
 	}
 	var out []Baseline
 	for _, r := range slices.Backward(runs) {
-		if r.Dirty {
+		if r.Dirty || r.Panes != "" {
 			continue
 		}
 		for _, cr := range r.Cases {
