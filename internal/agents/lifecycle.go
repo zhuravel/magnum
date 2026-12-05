@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
@@ -186,7 +187,7 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		return m.retire(ctx, s)
 	}
 	if k, ok := m.kindSpec(m.sessionKind(s)); ok && len(k.ExitKeys) > 0 {
-		sent, timedOut, err := m.sendExitKeys(ctx, pane, k.ExitKeys)
+		sent, timedOut, err := m.sendExitKeys(ctx, s, pane, k.ExitKeys)
 		switch {
 		case err == nil && timedOut == nil:
 			return m.retire(ctx, s)
@@ -210,21 +211,42 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 	return nil
 }
 
-// sendExitKeys sends keys, the exit keys of a session's kind, to pane and
+// sendExitKeys sends keys, the exit keys of session s's kind, to pane and
 // waits up to QuitIdleTimeout for it to be an idle shell again (forceQuit,
 // the early park's earlyQuit): waited is herdr's timeout when it is still
 // none, and a pane gone counts as quit. err is herdr's refusal of the keys
 // (sent false: the wait never ran) or a wait that failed otherwise (sent).
-func (m *Manager) sendExitKeys(ctx context.Context, pane string, keys []string) (sent bool, waited, err error) {
-	if err := m.d.Herdr.PaneSendKeys(ctx, pane, keys...); err != nil {
-		if isGone(err) {
-			return true, nil, nil
-		}
+// The keys are a command under a delivery record (the word they type, such
+// as /exit: openDelivery, which a record that cannot be written refuses
+// where the records decide, sent false): sent once herdr took them, yes by
+// the screen once the pane is an idle shell, no when herdr refused them,
+// abandoned when the pane is gone; one still sent when the wait ends is
+// abandoned with its session (retireAs).
+func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string, keys []string) (sent bool, waited, err error) {
+	word := keysWord(keys)
+	if word == "" {
+		word = strings.Join(keys, " ")
+	}
+	id, err := m.openDelivery(ctx, s, "", store.DeliverCommand, word)
+	if err != nil {
 		return false, nil, err
 	}
+	if err := m.d.Herdr.PaneSendKeys(ctx, pane, keys...); err != nil {
+		if isGone(err) {
+			m.abandonDelivery(ctx, id)
+			return true, nil, nil
+		}
+		m.settleTyped(ctx, s, id, err)
+		return false, nil, err
+	}
+	m.deliverySent(ctx, id)
 	_, err = m.d.Herdr.WaitIdleShell(ctx, pane, QuitIdleTimeout)
 	switch {
-	case err == nil, isGone(err):
+	case err == nil:
+		m.settleExit(ctx, id)
+		return true, nil, nil
+	case isGone(err):
+		m.abandonDelivery(ctx, id)
 		return true, nil, nil
 	case herdr.IsTimeout(err):
 		return true, err, nil
@@ -260,6 +282,9 @@ func (m *Manager) retireAs(ctx context.Context, s store.Session, to string) erro
 	}
 	if err == nil && slices.Contains(scratchRetired, to) {
 		m.dropScratch(ctx, s)
+	}
+	if err == nil {
+		m.abandonDeliveries(ctx, s) // its agent no longer runs: nothing will prove its last text
 	}
 	return nil
 }

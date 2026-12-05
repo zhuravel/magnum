@@ -188,17 +188,26 @@ func (c *Context) writeRestartEvent(ctx context.Context, level, kind, msg string
 // most timeout. It returns a function that lifts the drain (the new daemon
 // also lifts it when it starts), and false when it gave up (timeout,
 // interrupt, unreadable registry), with the drain already lifted. With
-// nothing in flight it takes no drain, unless hold: then the drain holds
-// until the caller lifts it, for a command that waits for more after it.
+// nothing in flight it takes no drain, unless hold: then it takes the drain
+// first and reads the rounds in flight after it, so a round the daemon
+// claimed in the moment before the drain began is waited for too, and the
+// drain holds until the caller lifts it, for a command that waits for more
+// after it.
 func drainRounds(ctx context.Context, c *Context, cmd string, timeout time.Duration, hold bool) (func(), bool) {
-	rounds, err := c.activeRounds(ctx)
-	switch {
-	case err != nil:
+	cannotTell := func(err error) (func(), bool) {
 		fmt.Fprintf(c.Stderr, "magnum %s: cannot tell whether review rounds are in flight (reading %s: %v)\n"+
 			"fix: retry in a moment, or pass --now to restart anyway\n", cmd, inspTilde(c.Layout.DB()), err)
 		return func() {}, false
-	case rounds.none() && !hold:
-		return func() {}, true
+	}
+	var rounds inFlight
+	if !hold {
+		var err error
+		if rounds, err = c.activeRounds(ctx); err != nil {
+			return cannotTell(err)
+		}
+		if rounds.none() {
+			return func() {}, true
+		}
 	}
 	value, err := c.startDrain(ctx, cmd)
 	if err != nil {
@@ -209,6 +218,12 @@ func drainRounds(ctx context.Context, c *Context, cmd string, timeout time.Durat
 	lift := func(why string) {
 		if err := c.endDrain(context.WithoutCancel(ctx), value, why); err != nil {
 			fmt.Fprintf(c.Stderr, "magnum %s: warning: could not lift the drain (%v); the daemon lifts it once this command is gone\n", cmd, err)
+		}
+	}
+	if hold { // the drain first, then the read: nothing claimed before the drain goes unseen
+		if rounds, err = c.activeRounds(ctx); err != nil {
+			lift(fmt.Sprintf("`magnum %s --drain` could not read the rounds in flight; nothing was restarted", cmd))
+			return cannotTell(err)
 		}
 	}
 	if rounds.none() {

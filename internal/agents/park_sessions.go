@@ -217,7 +217,7 @@ func (m *Manager) earlyQuit(ctx context.Context, s *store.Session, a herdr.Agent
 	if quit, err := m.idlePrompt(ctx, *s, pane, a, conv, "after its ctrl+c, no exit keys sent"); err != nil || quit {
 		return false, nil, err
 	}
-	sent, waited, err := m.sendExitKeys(ctx, pane, k.ExitKeys)
+	sent, waited, err := m.sendExitKeys(ctx, *s, pane, k.ExitKeys)
 	switch {
 	case err != nil && !sent:
 		return false, nil, fmt.Errorf("agents: quit session %d: exit keys: %w", s.ID, err)

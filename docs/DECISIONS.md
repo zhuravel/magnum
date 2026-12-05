@@ -6552,6 +6552,132 @@ skill versions); people add theirs to the sections before it, at the end of the 
     itself is pinned in agents.
   - No migration, no new key, no new dependency, no new environment variable.
 
+- **The S7 review's fixes: a trial's judge-only rule and inputs, magnum's own sockets, the drain's order, the
+  screens' reads** (2026-12-05, bridge S8, first commit; the 8 P3s of the S7 review).
+  - A judge-only trial takes the reports of a full trial of its own backend only. RunCase's `like` now carries the
+    trial's panes (`Deps.panes`: "" outside a trial, since a zero Endpoint names herdr), and the refusal names the
+    full trial to run with its `--panes`. In S7 it took herdr's newer replay. Test:
+    TestAJudgeOnlyTrialTakesItsBackendsFullTrialAndRefusesHerdrs (failed first: it took herdr's run).
+  - A trial's `inputs` and `reviewer_inputs` (and a local case's `inputs`) name the backend after the hash
+    (`eval.TrialInputs`: `<hash>+herdr-core`). Why this and not a note in eval-at.sh: Baselines, JudgeBaselines and
+    FullReplayFor compare the strings as they are, so no build, a pre-S7 one included, takes a new trial for a
+    replay in the configured panes. It is one helper at three sites, and it keeps the judge-only rule above,
+    because the judge-only `like` is mixed the same way. Residuals: the S7 trials already stored keep plain inputs,
+    so an older build can still match them, and a new judge-only trial refuses them as "other prompts". Tests:
+    TestATrialsInputsNameItsBackend, TestATrialRecordsInputsNoOlderBuildMatches (failed first: an older build took
+    the trial for a baseline and a judge baseline), TestALocalCaseOfATrialRecordsItsRoundsShadow.
+  - magnum's own sockets only. `config.CheckHerdrCoreSocket` refuses a `[herdr_core] socket` named `default.sock`
+    or in a folder `default` (the Herdr app's session, in any case), and one hc lays out for another session
+    (`<name>/<name>.sock`, `herdr-core/<name>.sock`). `config.CheckRexSocket` refuses Rex for Mac's own server's
+    socket (`rexterm.MacSocket` under the home, in any case). Validation, `panes up`, `panes restart` and `eval run
+    --panes` refuse them before they write or start anything (`hcSessionOwn`, `rexSetupOf`). Why by the name alone:
+    the check reads no file and starts no server. Not refused: a socket of another shape, and a Rex `state_dir` set
+    by hand to the app's folder with another socket. Tests: new rows of TestTheRexAndHerdrCoreKeysAreChecked
+    (failed first: each loaded), TestTheSessionsOwnSocketsLoad, TestThePanesCommandsRefuseASocketThatIsNotMagnums
+    (failed first: the commands reached the servers).
+  - `panes restart --drain` (drainRounds with hold) takes the drain first and then reads the rounds in flight, so a
+    round the daemon claimed just before the drain began is waited for. A read that fails after the drain lifts it.
+    Tests: TestPanesRestartWaitsForARoundClaimedAsItsDrainBegins (a trigger claims a round at the drain's write;
+    failed first: "nothing in flight"), TestPanesRestartLiftsItsDrainWhenItCannotReadTheRoundsAfterIt.
+  - The final flushes are pinned. The fakes now drive the App's manager through its own calls: a live Claude
+    session in a terminaltest pane at rest, its SessionStart hook, and two observe passes within the minute. The
+    first pass writes its count, and the second's reaches the case only through the final flush. A local round's
+    engine has a tests' seam for that (`Deps.runLocal`). The status window gets a trial that started 25 hours ago
+    with a case replayed 10 minutes ago. Tests: TestATrialCaseRecordsTheCountsItsManagerStillHolds,
+    TestATrialLocalRoundRecordsTheCountsItsManagerStillHolds, TestStatusShowsTheShadowOfEachHintBackend.
+  - `magnum eval guards` reads no trial (`eval.WithoutTrials`), as the gate it mirrors. Test: trial rows in
+    TestEvalGuardsPrintsTheCasesTheGateWouldGuard (failed first: "old\ngeo\n").
+  - The dashboard and the board read no eval run. `statusOptions.Shadow` gathers the shadow tally, which `magnum
+    status` and its `--json` set and the dashboard's source clears, and screenFacts never reads it. Test:
+    TestTheScreensReadNoEvalRunsForTheShadow (failed first: 3 reads at one refresh).
+  - A round whose agents stay open says where its panes are (`Deps.release`, `Deps.where`): the herdr workspace, or
+    the trial's tab or window. The README says the hook socket is named after the agent tag. Test:
+    TestARoundWhoseAgentsStayOpenSaysWhereItsPanesAre (failed first: "close the herdr workspace by hand").
+  - Mutants, 29, all killed: the judge-only `like` without its panes or its mixed inputs, the command without
+    `--panes`, the inputs unmixed in the CLI and in a local case, TrialInputs without its "" guard, each socket rule
+    (`default` by folder, by file, case-sensitive; another session; the `herdr-core` folder; the session compared
+    case-sensitively; Rex case-sensitive), each call (both validations, the CLI's two, eval's), the drain's old
+    order, no lift after a failed read, the final flush of a case and of a local round (R7, both), the window
+    without its extra day (E), eval guards reading trials, `status` without the shadow, the dashboard keeping it,
+    gather ignoring it, the old release wording, and the local round's old inline warning.
+  - No migration, no new key, no new dependency, no new environment variable.
+
+- **The delivery-intent record** (2026-12-05, bridge S8; plan §3, D1 "New table").
+  - Migration 0033 adds `deliveries`, exactly as plan §3 shapes it: one row per text that magnum types into an
+    agent's pane (`prompt`, `continue`, `tell`, `command`), written in `intent` before the first byte, moved to `sent`
+    when the paste returned, and settled `yes`, `no`, `unknown` or `abandoned` with its proof (`transcript`, `ack`,
+    `screen`, `operator`). The unique partial index `deliveries_open` keeps at most one open record (intent, sent,
+    unknown) per session. The row holds the sha256 of the text as typed (`agents.PromptDigest`: CRLF to LF, trimmed),
+    its length and the transcript's cursor, never the text. Both magnum.db and the factory's agents.db get it, since
+    both open `internal/store`.
+  - Every path that types text into an agent writes a record (`agents.typeText`): Submit's prompt and its
+    continuation, the resend after a Codex dialog ate a prompt (whose first record settles `no` by the screen),
+    `continueAfterDeny`, Tell and Retell (with or without the esc first), and the exit keys (`/exit`) that Quit and a
+    park type (a `command`, proven `yes` by the screen when the pane is a shell again). Keys (esc, ctrl+c, ctrl+u, a
+    dialog's answer) and the launch line typed into a shell are no text to an agent and have no record. herdrshim's
+    `AgentPromptPhased` and `AgentStopPromptPhased` say `sent` once the backend's send returned, before the ack wait
+    (Rex's send is one `rex do` script, so its paste and its Enter are one step).
+  - Settling. The observe pass and both daemons' starts call `ReconcileDeliveries`. The transcript (Claude's) or the
+    rollout (Codex's), read from the record's cursor, proves `yes`: a user turn of the digest stamped no earlier than
+    5 s before the record (Claude's queued turns count). A fresh Claude conversation has no path at the intent, so the
+    cursor holds the project folder and the time, and the proof needs exactly one transcript changed since that
+    holds the digest. A contract answer that proves nothing was typed (`agent_not_ready`, `agent_blocked`,
+    `agent_not_found`, herdr unreachable) settles `no`, an uncertain send `unknown`. A record in intent or sent that
+    a daemon before this one wrote (created before the Manager started) is `unknown` when the transcript has no
+    proof. A record is `abandoned` when its session is gone, retired or of another generation, or when its run ended
+    after the record was written. A lost session keeps its record open: its agent may still run.
+  - herdr (the operator's ruling for S8: herdr behaves as today). The records are shadow there: herdr's ack settles
+    `yes`, a new text abandons the open record, and a record the registry refuses is logged while the text is typed
+    all the same. Why: a hold or a refusal on herdr would change what its agents see, which S8 must not do.
+  - Rex and herdr-core (the shim's hint backends). A session's open record holds its next text: Submit and Tell look
+    again every 5 s for up to `DeliveryWait` (2 minutes), then refuse with `ErrDeliveryOpen`, which wraps `ErrBusy`,
+    so the round hears that the agent is busy and the factory's ledger that nothing was typed. A continuation after a
+    deny types only when the record settles at that look. A record that cannot be written types nothing
+    (`agent_not_ready`). A send that returned stays `sent` for Claude and Codex until the transcript proves it; other
+    kinds settle `yes` by the ack. A `command` always replaces the open record, since `/exit` must reach an agent
+    whose prompt is not proven. Why: on these backends nothing else tells a typed prompt from a lost one, and a
+    second prompt over an unproven one is how a turn gets two prompts.
+  - The factory keeps its ledger (task level) and reads the record of a prompt's run by its digest
+    (`Manager.Typed`; `PromptHash` is now `agents.PromptDigest`). A send whose error says nothing certain is
+    `DeliveredYes` when the record is `yes`, `DeliveredNo` when it is `no`, and unknown otherwise. On a hold backend,
+    no record means nothing was typed. A prompt of unknown delivery whose record is `no` settles `DeliveredNo` at the
+    first look. The ledger's proof of a miss settles the record `no` by the transcript, and `magnum factory let-go`
+    settles it `abandoned` by the operator, so neither holds the role's next prompt. The factory's start settles the
+    records before the ledger reads them (`Runtime.ReconcileRecords`). findPrompt moved to `agents.FindPrompt`.
+  - Retention. magnum.db prunes the records that settled `yes`, `no` or `abandoned` with the events (`[daemon]
+    keep_events`, by created_at); an open record is never pruned, since it still holds its session. The factory's
+    agents.db prunes nothing, as for its other tables. Why: the records are the history of what was typed, as the
+    events are of what was done.
+  - `magnum status` and `--json` (never the dashboard or the board) print `deliveries (24 h): N proven by
+    transcript, M by ack (herdr), K unknown` and one line per record still open a minute after it was written, with
+    `; its next prompt waits` off herdr. The status reads magnum.db alone.
+  - Tests, failing first: TestADeliveryGoesFromIntentToSentAndSettlesOnce, TestASessionHoldsOneOpenDeliveryAtATime,
+    TestThePruneDeletesOldSettledDeliveriesAndKeepsOpenOnes, TestCountDeliveriesCountsTheWindowByProof,
+    TestTheDeliveryQueriesUseTheirIndexes, TestMigrationV32ToV33AddsTheDeliveries (store);
+    TestAPromptOnHerdrIsRecordedAndSettledByItsAck, TestASecondPromptOnHerdrAbandonsTheOpenRecord,
+    TestARecordTheRegistryRefusesNeverStopsAPromptOnHerdr, TestAPromptOverTheShimStaysSentUntilItsTranscriptProvesIt,
+    TestAnOpenRecordHoldsTheNextPromptOverTheShim, TestAnOpenRecordHoldsANoteOverTheShim,
+    TestAHoldEndsWhenTheTranscriptProvesTheOpenRecord, TestARecordTheRegistryRefusesTypesNothingOverTheShim,
+    TestASendSettlesItsRecordByWhatTheContractProves,
+    TestARecordACrashLeftIsSettledFromTheTranscript (Claude and Codex, at intent, at sent, after the Enter),
+    TestARecordOfThisDaemonStaysSentUntilProven, TestAFreshClaudeConversationIsProvenThroughItsProjectFolder,
+    TestTheConversationNamedSinceTheIntentProvesARecord, TestARecordIsAbandonedWithItsSessionOrItsRun,
+    TestNotesAndContinuationsAreRecordedWithinTheirRun, TestTheExitKeysAreACommandWithARecord,
+    TestRetiringASessionAbandonsItsOpenRecord, TestFindPromptMatchesATurnByItsDigest,
+    TestAPromptADialogAteIsSettledNoByTheScreen, TestAPromptOverTheShimIsSentBeforeItsAck,
+    TestAContinuationWaitsForTheLastTextsProofOverTheShim, TestTypedReadsTheNewestRecordOfAText (agents);
+    TestAgentPromptPhasedSaysSentOnceTheSendReturned, TestAgentStopPromptPhasedSaysSentOnceTheSendReturned
+    (herdrshim); TestTheStartSettlesTheDeliveryRecordsAnEarlierDaemonLeftOpen (engine);
+    TestTheStartSettlesTheDeliveryRecordsBeforeTheLedgersReads (factory); TestTheLedgerReadsThePromptsDeliveryRecord,
+    TestASendTheRecordProvesIsDeliveredDespiteItsError, TestLettingAPromptGoSettlesItsRecord,
+    TestAPromptItsRecordSaysWasNeverTypedIsNoAtOnce, TestTheProofOfAMissSettlesTheRecordNo (factory runtime);
+    TestStatusCountsTheDeliveryRecordsOfTheLastDay, TestTheScreensReadNoDeliveryRecords,
+    TestStatusPrintsTheDeliveriesLine (cli). herdr's existing pipeline, agents and factory tests assert what they
+    asserted. The shim's Tell tests now write the transcript proof of the prompt before the note, since the hold
+    waits for it.
+  - Mutants: 53, all killed (agents 31, herdrshim 3, factory 7, engine 2, store 4, cli 6).
+  - Migration 0033 only; no new key, no new dependency, no new environment variable.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

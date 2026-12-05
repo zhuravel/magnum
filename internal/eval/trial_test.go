@@ -48,6 +48,22 @@ func TestARunInOtherPanesIsATrialNoBaselineTakes(t *testing.T) {
 	}
 }
 
+// A trial's inputs name its backend, so that they match no replay's in the
+// configured panes; unknown inputs stay unknown, and the configured panes
+// keep their inputs.
+func TestATrialsInputsNameItsBackend(t *testing.T) {
+	for _, c := range []struct{ inputs, panes, want string }{
+		{"0123456789ab", "herdr-core", "0123456789ab+herdr-core"},
+		{"0123456789ab", "rex", "0123456789ab+rex"},
+		{"0123456789ab", "", "0123456789ab"},
+		{"", "rex", ""},
+	} {
+		if got := TrialInputs(c.inputs, c.panes); got != c.want {
+			t.Errorf("TrialInputs(%q, %q) = %q, want %q", c.inputs, c.panes, got, c.want)
+		}
+	}
+}
+
 // A trial's report names its panes in the header, sums its cases' shadow
 // tally into one line, and its comparison names the other run's panes when
 // they differ; a run in the configured panes reads as before.

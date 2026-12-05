@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal/rexterm"
@@ -18,7 +20,8 @@ type Rex struct {
 	// Binary is the rex CLI: "" = rex on PATH, else on macOS the CLI in Rex
 	// for Mac's server bundle (rexterm.FindCLI).
 	Binary string `toml:"binary"`
-	// Socket is the server's socket: "" = server.sock in StateDir.
+	// Socket is the server's socket: "" = server.sock in StateDir; never
+	// Rex for Mac's own server's (CheckRexSocket).
 	Socket string `toml:"socket"`
 	// StateDir is the server's state: "" = <state dir>/rex.
 	StateDir string `toml:"state_dir"`
@@ -51,12 +54,27 @@ func (c *Config) expandRex() {
 	}
 }
 
+// CheckRexSocket refuses a [rex] socket that is Rex for Mac's own server's:
+// rexterm.MacSocket under home, compared in any case (macOS's file names
+// ignore it). magnum's Rex server is its own, with no resume rules: a
+// trial's panes, `magnum panes up rex` and `magnum panes restart rex` would
+// reach your sessions on the app's server and take it for magnum's. A
+// state_dir in the app's folder gives its socket too.
+func CheckRexSocket(socket, home string) error {
+	if socket == "" || home == "" || !strings.EqualFold(filepath.Clean(socket), filepath.Join(home, rexterm.MacSocket)) {
+		return nil
+	}
+	return fmt.Errorf("rex.socket %q is the socket of Rex for Mac's own server, yours: magnum's Rex server is its own, "+
+		"and a trial or `magnum panes up rex` would reach your sessions (leave it empty: server.sock in rex.state_dir, "+
+		"outside the app's folder)", socket)
+}
+
 // validateRex checks [rex]: each session's name is one Rex reads as a label
 // alone (never digits alone, 4 hex characters or more, or a leading -; see
 // rexterm.LabelOnly) and a session name hc and herdr take too, the two
 // apart (one session would hold the review panes and the factory's
 // copies); a positive window cap; absolute paths (or empty, without a
-// layout).
+// layout); a socket that is not Rex for Mac's (CheckRexSocket).
 func (c *Config) validateRex() []error {
 	r := c.Rex
 	var errs []error
@@ -76,6 +94,11 @@ func (c *Config) validateRex() []error {
 	for _, p := range []struct{ key, path string }{{"rex.socket", r.Socket}, {"rex.state_dir", r.StateDir}} {
 		if p.path != "" && !filepath.IsAbs(p.path) {
 			errs = append(errs, fmt.Errorf("%s must be absolute after ~ expands (or empty for its default), got %q", p.key, p.path))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if err := CheckRexSocket(r.Socket, home); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errs

@@ -400,6 +400,16 @@ func (s *Shim) resolve(ctx context.Context, target string) (string, error) {
 //     an Until of none is idle, done or blocked). With no wait it answers
 //     once the text is sent.
 func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr.PromptWait) (herdr.AgentInfo, error) {
+	return s.AgentPromptPhased(ctx, target, text, wait, nil)
+}
+
+// AgentPromptPhased is AgentPrompt, calling sent (when not nil) once its
+// Send returned with the text typed, before the ack's wait: the moment the
+// agents' delivery record of the text moves to sent. The backend's Send is
+// one call (Rex's one batch of the paste, a look and the Enter; herdr-core's
+// send), so sent comes after the Enter; it never comes when nothing was
+// typed or the Send's error leaves it uncertain.
+func (s *Shim) AgentPromptPhased(ctx context.Context, target, text string, wait *herdr.PromptWait, sent func()) (herdr.AgentInfo, error) {
 	if err := terminal.CheckText(text); err != nil {
 		return herdr.AgentInfo{}, herdrError(onAgent(mAgentPrompt), err)
 	}
@@ -413,6 +423,9 @@ func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr
 	}
 	if err := s.send(ctx, target, pane, text); err != nil {
 		return herdr.AgentInfo{}, err
+	}
+	if sent != nil {
+		sent()
 	}
 	if wait == nil {
 		return a, nil
@@ -469,6 +482,12 @@ func (s *Shim) StopsToTell() bool { return s.b.Traits().SendsOnlyAtRest }
 // herdr's own client has no such call) it is AgentPrompt with no wait: an
 // agent at work gets the text, and no key is pressed.
 func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stopped bool, err error) {
+	return s.AgentStopPromptPhased(ctx, target, text, nil)
+}
+
+// AgentStopPromptPhased is AgentStopPrompt, calling sent (when not nil) once
+// its Send returned with the text typed, as AgentPromptPhased does.
+func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (stopped bool, err error) {
 	if err := terminal.CheckText(text); err != nil {
 		return false, herdrError(onAgent(mAgentPrompt), err)
 	}
@@ -487,7 +506,13 @@ func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stoppe
 	case !s.takes(p.Status):
 		return false, notTaken(target, pane, p.Status)
 	}
-	return stopped, s.send(ctx, target, pane, text)
+	if err := s.send(ctx, target, pane, text); err != nil {
+		return stopped, err
+	}
+	if sent != nil {
+		sent()
+	}
+	return stopped, nil
 }
 
 // stopTurn presses esc in pane, where the agent target names reports

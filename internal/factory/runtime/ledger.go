@@ -9,23 +9,20 @@ package runtime
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
 // PromptHash is the ledger's hash of a prompt: the sha256 of its text with
 // the line ends made \n and the surrounding space trimmed, as a transcript
-// records it.
-func PromptHash(text string) string {
-	sum := sha256.Sum256([]byte(normalPrompt(text)))
-	return hex.EncodeToString(sum[:])
-}
+// records it; the digest the agents' delivery record of the prompt keeps
+// (agents.PromptDigest), so the ledger's entry finds its record.
+func PromptHash(text string) string { return agents.PromptDigest(text) }
 
 func normalPrompt(text string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))

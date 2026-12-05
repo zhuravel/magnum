@@ -249,6 +249,10 @@ func (r *Runtime) send(ctx context.Context, t registry.Task, a registry.Attempt,
 		verdict = registry.DeliveredNo
 	case rerr == nil && (cur.State == store.RunWorking || cur.State == store.RunSubmitted && cur.Error == nil):
 		verdict = registry.DeliveredYes // acked: working, or blocked once it was in
+	default:
+		// The delivery records tell a prompt never typed from one typed and
+		// not proven (recorded).
+		verdict = r.recorded(ctx, run.ID, e.Hash)
 	}
 	// Any other error may have come after herdr typed the prompt (the
 	// connection closed while herdr waited for the agent to work, Submit's
@@ -366,6 +370,9 @@ func (r *Runtime) letGoWhere(ctx context.Context, id int64, keep func(registry.L
 			return n, fmt.Errorf("let go of prompt %d: %w", e.ID, err)
 		}
 		n++
+		// Its delivery record, open, would hold the role's next prompt
+		// where the records decide: you let it go.
+		r.mgr.SettleRunDelivery(ctx, e.RunID, e.Hash, store.DeliveryAbandoned, store.ProofOperator)
 		r.mu.Lock()
 		delete(r.misses, e.ID)
 		delete(r.once, unknownKey(e.ID))
@@ -429,6 +436,12 @@ const LetGoWhy = "its prompt was let go"
 
 func unknownKey(entry int64) string { return fmt.Sprintf("unknown:%d", entry) }
 
+// ReconcileRecords settles the delivery records the factory's agents left
+// open (agents.Manager.ReconcileDeliveries): the factory daemon's start
+// does, before it reads the ledger's prompts of unknown delivery; the
+// observe passes do it from then on.
+func (r *Runtime) ReconcileRecords(ctx context.Context) error { return r.mgr.ReconcileDeliveries(ctx) }
+
 // Reconcile settles the delivery of ledger entry e from its agent's
 // transcript and returns the verdict (registry.DeliveredYes, DeliveredNo
 // or DeliveredUnknown, or the stored DeliveredAbandoned of a prompt you let
@@ -469,6 +482,18 @@ func (r *Runtime) reconcile(ctx context.Context, e registry.LedgerEntry, reads t
 	}
 	if err != nil {
 		return registry.DeliveredUnknown, fmt.Errorf("reconcile prompt %d: %w", e.ID, err)
+	}
+	if r.recorded(ctx, run.ID, e.Hash) == registry.DeliveredNo {
+		// The delivery records prove it was never typed: no transcript
+		// read is needed.
+		r.mu.Lock()
+		delete(r.misses, e.ID)
+		r.mu.Unlock()
+		if v := r.settleTo(ctx, e, registry.DeliveredNo); v != registry.DeliveredNo {
+			return v, nil
+		}
+		r.abandon(ctx, run.ID, "the prompt was never typed (its delivery record says so)")
+		return registry.DeliveredNo, nil
 	}
 	s, ok := r.sessionOf(ctx, run)
 	if !ok {
@@ -513,6 +538,7 @@ func (r *Runtime) reconcile(ctx context.Context, e registry.LedgerEntry, reads t
 	if v := r.settleTo(ctx, e, registry.DeliveredNo); v != registry.DeliveredNo {
 		return v, nil // settled meanwhile (let go): never a "no" to resend on
 	}
+	r.mgr.SettleRunDelivery(ctx, run.ID, e.Hash, store.DeliveryNo, store.ProofTranscript) // its record settles by the same proof
 	r.abandon(ctx, run.ID, "the prompt never arrived (its transcript, read twice, has no such turn)")
 	return registry.DeliveredNo, nil
 }
@@ -556,28 +582,41 @@ func (r *Runtime) submitted(ctx context.Context, run store.Run, s store.Session,
 }
 
 // findPrompt looks for a turn with the prompt hash hash in the transcript
-// at path of a session of kind, stamped at or after since: its time, and
-// the latest stamp of any line of the transcript. Its user turns are reads'
-// when the pass read them already.
+// at path of a session of kind, stamped at or after since (agents.FindPrompt,
+// the delivery records' proof): its time, and the latest stamp of any line
+// of the transcript. Its user turns are reads' when the pass read them
+// already.
 func (r *Runtime) findPrompt(reads turnReads, kind, path string, since time.Time, hash string) (at time.Time, found bool, last time.Time, err error) {
 	turns, err := r.userTurns(reads, kind, path)
 	if err != nil {
 		return at, false, last, err
 	}
-	if kind == agents.KindClaude {
-		queued, err := agents.ClaudeQueuedTurns(path, since)
-		if err != nil {
-			return at, false, last, err
-		}
-		turns = append(slices.Clip(turns), queued...)
+	if turns == nil {
+		turns = []agents.UserTurn{} // read: none, which FindPrompt must not read again
 	}
-	for _, t := range turns {
-		if !t.At.Before(since) && PromptHash(t.Text) == hash {
-			return t.At, true, last, nil
-		}
+	if at, found, err = agents.FindPrompt(kind, path, since, hash, turns); err != nil || found {
+		return at, found, last, err
 	}
 	last, err = lastStamp(path)
 	return at, false, last, err
+}
+
+// recorded is the verdict the agents' delivery records give a prompt of
+// hash typed within run runID whose send said nothing certain: DeliveredNo
+// when they prove it was never typed, DeliveredYes when they prove it
+// arrived, else DeliveredUnknown (typed and not proven, or no record on
+// herdr, whose records are shadow).
+func (r *Runtime) recorded(ctx context.Context, runID, hash string) string {
+	t, err := r.mgr.Typed(ctx, runID, hash)
+	switch {
+	case err != nil:
+		r.log.Warn("read a prompt's delivery records", "run", runID, "err", err)
+	case t == agents.TypedNever:
+		return registry.DeliveredNo
+	case t == agents.TypedProven:
+		return registry.DeliveredYes
+	}
+	return registry.DeliveredUnknown
 }
 
 // stamped is the part of a transcript line every reader here needs.

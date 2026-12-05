@@ -8,7 +8,8 @@ package cli
 // pace when it reaches a cap before the window resets, and the notes
 // curation proposals waiting for review.
 // Both screens read them from the registry with every refresh, without
-// launchctl or herdr.
+// launchctl, herdr or the eval runs (the shadow tally is `magnum status`'s
+// alone: statusOptions.Shadow).
 
 import (
 	"context"

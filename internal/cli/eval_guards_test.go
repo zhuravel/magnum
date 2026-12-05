@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,9 +31,9 @@ func TestEvalGuardsPrintsTheCasesTheGateWouldGuard(t *testing.T) {
 	writeEvalFile(t, corpus, toml)
 	root := evalRunsRoot(f.Ctx.Layout)
 	day := func(d int) time.Time { return time.Date(2026, 10, d, 9, 0, 0, 0, time.UTC) }
-	replay := func(id string, at time.Time, name string, found int) {
-		r := eval.Run{ID: id, Inputs: "0123456789ab", Started: at, Cases: []eval.CaseRun{{Case: name, Head: evalTestHead, Outcome: "dry_run",
-			Score: &eval.Score{Found: found, Total: 1}}}}
+	replay := func(id string, at time.Time, name string, found int, panes ...string) {
+		r := eval.Run{ID: id, Inputs: "0123456789ab", Panes: strings.Join(panes, ""), Started: at,
+			Cases: []eval.CaseRun{{Case: name, Head: evalTestHead, Outcome: "dry_run", Score: &eval.Score{Found: found, Total: 1}}}}
 		if err := eval.SaveRun(filepath.Join(root, id), r); err != nil {
 			t.Fatal(err)
 		}
@@ -44,6 +45,9 @@ func TestEvalGuardsPrintsTheCasesTheGateWouldGuard(t *testing.T) {
 	replay("20261004-090000", day(4), "map", 0) // its newest found nothing
 	replay("20261004-100000", day(4), "unwatched", 1)
 	replay("20261004-110000", day(4), "flagged", 1)
+	// Trials of another backend, newer than every replay: read, copy would be the newest replayed and map a guard.
+	replay("20261005-090000", day(5), "copy", 1, "herdr-core")
+	replay("20261005-100000", day(5), "map", 1, "rex")
 	if err := eval.MarkFlagged(root, eval.Flagged{Case: "flagged", PR: "talkable/talkable#8", Run: "20261004-110000", Reason: "refused"}); err != nil {
 		t.Fatal(err)
 	}

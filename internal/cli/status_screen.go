@@ -63,11 +63,21 @@ func (k kvColumnWidths) SaveWidths(ctx context.Context, screen string, w map[str
 	return k.st.SetKV(ctx, key, string(b))
 }
 
+// statusScreenOptions are o as a screen gathers them: no GitHub call with
+// each refresh, and nothing that only `magnum status` prints (the shadow
+// tally, the delivery records).
+func statusScreenOptions(o statusOptions) statusOptions {
+	o.NoGitHub, o.Shadow, o.Deliveries = true, false, false
+	return o
+}
+
 // statusDashSource gathers one dashboard snapshot per refresh. Refreshes never
 // ask GitHub for the manual worktrees' PR states: with --all that would spend
-// rate budget every 2s.
+// rate budget every 2s; nor do they read the eval runs for the shadow tally
+// or the delivery records, which the dashboard does not show
+// (statusScreenOptions).
 func statusDashSource(d statusDeps, o statusOptions) tui.SourceFunc {
-	o.NoGitHub = true
+	o = statusScreenOptions(o)
 	defRepo := ""
 	if d.Config != nil {
 		defRepo = d.Config.Daemon.DefaultRepo

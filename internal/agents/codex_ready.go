@@ -358,7 +358,8 @@ func (m *Manager) codexRetry(ctx context.Context, run store.Run, sess store.Sess
 	if ctx.Err() != nil {
 		return herdr.AgentInfo{}, perr // nothing more is sent
 	}
-	info, err := m.d.Herdr.AgentPrompt(ctx, target(sess), text, wait)
+	m.dialogAte(ctx, sess, text) // its record settles no, by the screen, before the text goes again
+	info, err := m.agentPrompt(ctx, sess, run.ID, deliverWhat(run), text, wait)
 	if err == nil || ctx.Err() != nil || !herdr.IsCode(err, herdr.CodeAgentPromptStalled) {
 		return info, err
 	}

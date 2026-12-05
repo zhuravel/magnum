@@ -204,10 +204,36 @@ func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
 		{"[herdr_core]\nreview_space = \"\"\n", `herdr_core.review_space ""`},
 		{"[herdr_core]\nfactory_space = \"reviews\"\n", "herdr_core.review_space and herdr_core.factory_space"},
 		{"[herdr_core]\nsocket = \"hc.sock\"\n", "herdr_core.socket"},
+		// Another core session's socket, the Herdr app's own above all (S7 review's P3-3).
+		{"[herdr_core]\nsocket = \"~/.local/state/herdr-core/default/default.sock\"\n", `is the socket of the Herdr app's own core session`},
+		{"[herdr_core]\nsocket = \"~/.local/state/herdr-core/Default/Default.sock\"\n", `is the socket of the Herdr app's own core session`},
+		{"[herdr_core]\nsocket = \"/run/user/501/herdr-core/DEFAULT.sock\"\n", `is the socket of the Herdr app's own core session`},
+		{"[herdr_core]\nsocket = \"/tmp/default/hc.sock\"\n", `is the socket of the Herdr app's own core session`},
+		{"[herdr_core]\nsocket = \"~/.local/state/herdr-core/reviews/reviews.sock\"\n", `is the socket of core session "reviews", not of herdr_core.session "magnum"`},
+		{"[herdr_core]\nsocket = \"/run/user/501/herdr-core/factory.sock\"\n", `is the socket of core session "factory", not of herdr_core.session "magnum"`},
+		{"[rex]\nsocket = \"~/Library/Application Support/rex/server.sock\"\n", `is the socket of Rex for Mac's own server`},
+		{"[rex]\nsocket = \"~/library/application support/Rex/Server.sock\"\n", `is the socket of Rex for Mac's own server`},
+		{"[rex]\nstate_dir = \"~/Library/Application Support/rex\"\n", `is the socket of Rex for Mac's own server`},
 	} {
 		_, _, err := loadUser(t, snapTOML+"\n"+c.body)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: err = %v, want one containing %s", c.body, err, c.want)
+		}
+	}
+}
+
+// A socket of the session's own, in either of hc's layouts, or of another
+// shape, loads; so does a Rex socket that is not Rex for Mac's.
+func TestTheSessionsOwnSocketsLoad(t *testing.T) {
+	for _, body := range []string{
+		"[herdr_core]\nsocket = \"~/.local/state/herdr-core/magnum/magnum.sock\"\n",
+		"[herdr_core]\nsocket = \"/run/user/501/herdr-core/Magnum.sock\"\n",
+		"[herdr_core]\nsession = \"mg\"\nsocket = \"/tmp/magnum-test-hc.sock\"\n",
+		"[rex]\nsocket = \"~/Library/Application Support/magnum-rex/server.sock\"\n",
+		"[rex]\nstate_dir = \"~/rex-state\"\n",
+	} {
+		if _, _, err := loadUser(t, snapTOML+"\n"+body); err != nil {
+			t.Errorf("%q: %v", body, err)
 		}
 	}
 }

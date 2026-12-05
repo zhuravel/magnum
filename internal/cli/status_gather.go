@@ -55,6 +55,12 @@ func statusGather(ctx context.Context, d statusDeps, o statusOptions) (statusRep
 	kv := statusKV{ctx: ctx, st: d.Store}
 
 	statusGatherDaemon(ctx, d, kv, &r)
+	if o.Shadow { // `magnum status` and --json alone: it reads the eval runs' files, and no screen shows it
+		r.Daemon.Shadow = statusShadowOf(ctx, d, r.GeneratedAt)
+	}
+	if o.Deliveries { // `magnum status` and --json alone: no screen shows them
+		r.Daemon.Deliveries = statusDeliveriesOf(ctx, d.Store, now)
+	}
 	statusGatherConfig(ctx, d, &r)  // after the daemon: it needs the daemon's pid and launchd's
 	statusGatherGitHub(kv, now, &r) // before the pauses: the budget pause comes first
 	statusGatherWebhooks(ctx, d, &r)
@@ -182,7 +188,6 @@ func statusGatherDaemon(ctx context.Context, d statusDeps, kv statusKV, r *statu
 	if a, err := agents.ReadHookAgreement(ctx, d.Store, r.GeneratedAt); err == nil {
 		r.Daemon.HookAgreement = a
 	}
-	r.Daemon.Shadow = statusShadowOf(ctx, d, r.GeneratedAt)
 	r.Daemon.PromptsLoadedAt = kv.getTime(engine.KVPromptsLoadedAt)
 	if n := kv.getInt(engine.KVPromptsChanged); n != nil && *n > 0 {
 		r.Daemon.PromptsChanged = *n

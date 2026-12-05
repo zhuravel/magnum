@@ -142,6 +142,56 @@ func TestATrialsCasesReplayInItsDestinationAndRecordTheirShadow(t *testing.T) {
 	}
 }
 
+// A trial records inputs that no build matches with a replay in the
+// configured panes, one from before trials included: such a build reads no
+// panes in run.json, and would take the trial for a baseline, a judge's
+// baseline or the full replay a judge-only run takes its reports from (the
+// S7 review's P3-2). A run in the configured panes records them as before,
+// and such a build still matches it.
+func TestATrialRecordsInputsNoOlderBuildMatches(t *testing.T) {
+	for _, backend := range []string{"", "herdr-core", "rex"} {
+		t.Run("panes "+backend, func(t *testing.T) {
+			dt := evalPanesTest(t)
+			hcUpAt(t)
+			evalSys.RunCase = func(_ context.Context, _ evalrun.Deps, ec eval.Case, _ evalrun.Options) eval.CaseRun {
+				return eval.CaseRun{Case: ec.Name, Kind: ec.Kind, PR: ec.PR, Head: ec.Head, Outcome: pipeline.OutcomeDryRun,
+					ReportDir: t.TempDir(), Score: &eval.Score{Found: 1, Total: 1}}
+			}
+			args := []string{"run", "--corpus", evalCorpusOf(t, "geo", "example/widgets#3")}
+			if backend != "" {
+				args = append(args, "--panes", backend)
+			}
+			if code := dt.run("eval", args...); code != 0 {
+				t.Fatalf("exit %d; stderr %s", code, dt.stderr)
+			}
+			runs, err := eval.ListRuns(evalRunsRoot(dt.ctx.Layout))
+			if err != nil || len(runs) != 1 || len(runs[0].Cases) != 1 {
+				t.Fatalf("runs %+v, %v; want one run of one case", runs, err)
+			}
+			r := runs[0]
+			r.Panes = "" // as a build before trials reads it
+			inputs, reviewers := evalrun.Inputs(dt.ctx.Config), evalrun.ReviewerInputs(dt.ctx.Config)
+			c := eval.Case{Name: "geo", Head: r.Cases[0].Head}
+			old := []eval.Run{r}
+			_, _, full := eval.FullReplayFor(old, c.Name, c.Head, &eval.Run{ReviewerInputs: reviewers})
+			matched := map[string]bool{
+				"a baseline":       len(eval.Baselines(old, inputs, c)) > 0,
+				"a judge baseline": len(eval.JudgeBaselines(old, inputs, c, r.ID)) > 0,
+				"a full replay":    full,
+			}
+			for what, m := range matched {
+				if m != (backend == "") {
+					t.Errorf("an older build takes the run (inputs %q, reviewer inputs %q) for %s: %v, want %v",
+						r.Inputs, r.ReviewerInputs, what, m, backend == "")
+				}
+			}
+			if r.Inputs == "" || r.ReviewerInputs == "" {
+				t.Errorf("inputs %q, reviewer inputs %q; want both recorded", r.Inputs, r.ReviewerInputs)
+			}
+		})
+	}
+}
+
 // --panes takes rex or herdr-core alone, and never a destination the
 // config gives the review or factory panes: a space or session named eval
 // would be theirs.

@@ -478,7 +478,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	if run == nil {
 		run = d.runLocalRound
 	}
-	d.progress("local round %d of %s in %s, agents tagged %s (blind, nothing is posted)", c.Round, c.owner(), d.where(fmt.Sprintf("eval %s#%d", name, number)), tag)
+	d.progress("local round %d of %s in %s, agents tagged %s (blind, nothing is posted)", c.Round, c.owner(), d.where(name, number), tag)
 	res, runErr := run(ctx, LocalReviewConfig(d.Config), layout, tag, lr)
 	out := LocalResult{Outcome: cmp.Or(res.Outcome, pipeline.OutcomeError), ReportDir: res.ReportDir, Round: c.Round, Number: number, Tag: tag,
 		Scratch: scratch, Error: res.Error, Shadow: d.localShadow(context.WithoutCancel(ctx), layout)}
@@ -573,13 +573,16 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	stopHooks := d.listenHooks(ctx, a, tag)
 	defer stopHooks()
 	e := engine.FromApp(a)
-	res, pr, err := e.RunLocal(ctx, lr)
-	if pr.ID != 0 {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReleaseTimeout)
-		if rerr := e.ReleaseEval(rctx, pr); rerr != nil {
-			d.warn("local round of %s#%d: closing its agents: %v (close the herdr workspace by hand)", lr.Repo, lr.Number, rerr)
+	run := d.runLocal
+	if run == nil {
+		run = func(ctx context.Context, _ *app.App, lr engine.LocalRound) (pipeline.RoundResult, store.PR, error) {
+			return e.RunLocal(ctx, lr)
 		}
-		cancel()
+	}
+	res, pr, err := run(ctx, a, lr)
+	if pr.ID != 0 {
+		d.release(ctx, fmt.Sprintf("local round of %s#%d", lr.Repo, lr.Number), lr.Repo, lr.Number,
+			func(ctx context.Context) error { return e.ReleaseEval(ctx, pr) })
 	}
 	stopHooks()
 	if d.trial() { // the tally's last counts into the round's registry, which RunLocal reads (localShadow)

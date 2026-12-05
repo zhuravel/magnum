@@ -867,6 +867,22 @@ var (
 )
     Sentinel errors; match with errors.Is.
 
+var (
+	DeliveryWait = 2 * time.Minute
+)
+    DeliveryWait is how long a text waits for the open record of an earlier
+    one to its session to settle (awaitDelivery) before it is refused with
+    ErrDeliveryOpen; deliveryPoll is how often the wait reads the transcript
+    again. Variables for tests.
+
+var ErrDeliveryOpen = fmt.Errorf("a text typed before is not proven yet: %w", ErrBusy)
+    ErrDeliveryOpen says a text typed before into the same session is not proven
+    yet (its delivery record is open: typed, or about to be, with no transcript
+    turn to show it arrived), and the session's backend holds the next text
+    until it is (Rex, herdr-core): nothing was typed. It wraps ErrBusy, so a
+    round reports the role busy and the factory takes it as a prompt that never
+    left.
+
 var ErrHerdrUnread = errors.New("herdr cannot say what the shell panes run")
     ErrHerdrUnread is ClearShellPanes' answer when herdr cannot say what the
     PR's shell panes in the checkout run: no hold of a command, only a look that
@@ -974,6 +990,14 @@ func ExactTarget(p string) string
     import names, nor anything under it, so a change there is none; a commit
     that makes p a file or a link, or a path on the way to it a link, is,
     which a match of the path against the target the other way round finds.
+
+func FindPrompt(kind, path string, since time.Time, digest string, turns []UserTurn) (at time.Time, found bool, err error)
+    FindPrompt looks for a user turn whose text has the digest digest
+    (PromptDigest) in the transcript at path of a session of kind (KindClaude
+    or KindCodex), stamped at or after since, and returns its stamp. turns are
+    the file's user turns when the caller read them already (ClaudeUserTurns,
+    CodexUserTurns); nil reads them. A Claude transcript's queued prompts
+    (ClaudeQueuedTurns) count too.
 
 func FixReplyLine(magnum string) string
     FixReplyLine is the line the fixer posts each of its replies through
@@ -1272,6 +1296,12 @@ func ProjectTouched(kind string, paths []string) bool
     directory, or under a directory of such a name (a .claude/ below the
     root), in any case (pathOf: macOS opens .Claude/settings.json for
     .claude/settings.json). A kind magnum does not compare touches nothing.
+
+func PromptDigest(text string) string
+    PromptDigest is the digest a delivery record (and the factory's ledger)
+    keeps of a text in place of the text: the SHA-256, in hex, of the text with
+    its line ends as LF and its ends trimmed, as a transcript records what was
+    typed.
 
 func PushLine(magnum, checkout, base string) string
     PushLine is the line a fixer App pushes with (FixPromptInput.PushCommand):
@@ -2816,6 +2846,11 @@ func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (s
     text): agent.read by agent name, falling back to pane.read (shell panes,
     agents that exited).
 
+func (m *Manager) ReconcileDeliveries(ctx context.Context) error
+    ReconcileDeliveries settles the open delivery records it can
+    (reconcileDelivery), each in its turn; the daemons call it at their start,
+    and every observe pass does. A failure to read them is returned.
+
 func (m *Manager) RecordSessionID(ctx context.Context, s store.Session) (string, error)
     RecordSessionID reads the session's pane and stores agent_session.value as
     session_id when herdr reports one (after the first prompt) and it differs.
@@ -2899,6 +2934,14 @@ func (m *Manager) SetHookSocket(path string)
     made from then on without the hook env; a pane already made keeps its env.
     It takes the Manager's lock, under which the pane env reads the socket,
     so it may run beside a start.
+
+func (m *Manager) SettleRunDelivery(ctx context.Context, runID, digest, state, proof string)
+    SettleRunDelivery settles the open record of the text of digest typed within
+    run runID to state (store.DeliveryNo, store.DeliveryAbandoned) with proof,
+    for what the factory proved of a prompt: a miss (no, by the transcript:
+    two reads RedeliverAfter apart with no turn of it) or your letting it go
+    (abandoned, by the operator). Where the records decide, the session's next
+    text no longer waits for it.
 
 func (m *Manager) ShellLaunched(runID string) bool
     ShellLaunched reports whether RunShell typed, or tried to type, the line
@@ -3015,18 +3058,23 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error
     inside daemon.human_cooldown after a human typed into the session,
     and with ErrNoSession unless the role's session is live, and it holds a
     prompt to a judge still finishing the turn of its last run until herdr
-    shows the agent no longer working (awaitTail; ErrBusy after tailWait);
-    each refusal leaves the run pending for the caller to retry or abandon.
-    A role whose newest session is lost while a fresh herdr snapshot still shows
-    its agent gets that session back live (rebindLost) instead of a refusal.
-    Before sending, a session on a limited model switches to a fallback,
-    and one magnum switched earlier switches back once its role's model is no
-    longer limited (ensureModel). The first prompt of a Codex session (a new or
-    resumed one, never prompted) waits until its screen shows the composer and
-    no startup dialog for CodexPromptSettle, answering the hooks review and the
-    folder access it finds (codexPromptReady); a later prompt to a Codex session
-    answers them first. The prompt waits for the agent to reach working or
-    blocked (PromptAckTimeout):
+    shows the agent no longer working (awaitTail; ErrBusy after tailWait), and,
+    on a backend whose delivery records decide (Rex, herdr-core), a prompt to
+    a session whose last text is not proven yet until it is (awaitDelivery;
+    ErrDeliveryOpen after DeliveryWait); each refusal leaves the run pending
+    for the caller to retry or abandon. Every send writes its delivery record
+    first (agentPrompt): on those backends a record that cannot be written types
+    nothing (agent_not_ready); on herdr the record is shadow, and its failure
+    is only logged. A role whose newest session is lost while a fresh herdr
+    snapshot still shows its agent gets that session back live (rebindLost)
+    instead of a refusal. Before sending, a session on a limited model switches
+    to a fallback, and one magnum switched earlier switches back once its
+    role's model is no longer limited (ensureModel). The first prompt of a
+    Codex session (a new or resumed one, never prompted) waits until its screen
+    shows the composer and no startup dialog for CodexPromptSettle, answering
+    the hooks review and the folder access it finds (codexPromptReady); a later
+    prompt to a Codex session answers them first. The prompt waits for the agent
+    to reach working or blocked (PromptAckTimeout):
 
       - working: run working (submitted_at, working_seen_at).
       - blocked after submission: run submitted, ErrBlocked.
@@ -3170,6 +3218,11 @@ func (m *Manager) TurnError(ctx context.Context, run store.Run) (TurnError, bool
     without an error, its helpers' turns too. A session without a rollout to
     read (no session id: herdr's session hook off) is logged once, not at each
     of its turns.
+
+func (m *Manager) Typed(ctx context.Context, runID, digest string) (Typed, error)
+    Typed reads what the records of run runID say of the text of digest digest
+    (PromptDigest) typed within it: its newest record of that digest. The
+    factory reads it to tell a prompt never typed from one typed and not proven.
 
 func (m *Manager) TypedDuringRun(ctx context.Context, run store.Run) bool
     TypedDuringRun reports whether someone typed into the pane of run's session
@@ -3938,6 +3991,25 @@ type TurnError struct {
 }
     TurnError is the error a Codex turn ended with, as its rollout records it.
 
+type Typed int
+    Typed is what the delivery records of a run say of a text typed within it
+    (Manager.Typed).
+
+const (
+	// TypedUnrecorded is no record of the text, on herdr, whose records are
+	// shadow (one the registry refused is logged and the text typed all the
+	// same): nothing is known from the records.
+	TypedUnrecorded Typed = iota
+	// TypedNever is nothing typed: the record settled no, or there is no
+	// record where every text gets one before its first byte (Rex,
+	// herdr-core).
+	TypedNever
+	// TypedMaybe is typed, or about to be, with no proof yet (intent, sent,
+	// unknown) or none ever to come (abandoned).
+	TypedMaybe
+	// TypedProven is proven by the transcript or the backend's ack.
+	TypedProven
+)
 type UserTurn struct {
 	At   time.Time // when the CLI stamped it
 	Text string
@@ -5923,6 +5995,25 @@ func CheckHerdrCoreSession(name string) error
     core session of their own, so that `magnum panes restart herdr-core` never
     restarts the core behind his Herdr window, nor ends its streams.
 
+func CheckHerdrCoreSocket(session, socket string) error
+    CheckHerdrCoreSocket refuses a core socket that is not session's (its
+    [herdr_core] session) but another core session's: the Herdr app's own
+    (HerdrCoreYours, in any case, as the socket's name or its folder's),
+    and one hc lays out for another session, <name>/<name>.sock in hc's state or
+    <name>.sock in a folder herdr-core ($XDG_RUNTIME_DIR's), the name compared
+    in any case. A trial's panes, `magnum panes up` and `magnum panes restart`
+    would reach that session's core, the one behind your Herdr window, and take
+    it for magnum's. "" (the session's own) and a socket of another shape are
+    magnum's to name.
+
+func CheckRexSocket(socket, home string) error
+    CheckRexSocket refuses a [rex] socket that is Rex for Mac's own server's:
+    rexterm.MacSocket under home, compared in any case (macOS's file names
+    ignore it). magnum's Rex server is its own, with no resume rules: a trial's
+    panes, `magnum panes up rex` and `magnum panes restart rex` would reach your
+    sessions on the app's server and take it for magnum's. A state_dir in the
+    app's folder gives its socket too.
+
 func DefaultCriticModel(kind string) string
     DefaultCriticModel is the critic's model of a kind the config names without
     choosing a model: fable, the strongest Claude model (a second opinion on the
@@ -7636,7 +7727,7 @@ type HerdrCore struct {
 	// Session is the core session (hc's HC_SESSION).
 	Session string `toml:"session"`
 	// Socket is its core's socket: "" = the session's own
-	// (HerdrCoreSocket).
+	// (HerdrCoreSocket); never another session's (CheckHerdrCoreSocket).
 	Socket string `toml:"socket"`
 	// ReviewSpace and FactorySpace are the spaces of the review panes and
 	// of the factory's (the terminals' herdr.space label, hcterm's
@@ -8765,7 +8856,8 @@ type Rex struct {
 	// Binary is the rex CLI: "" = rex on PATH, else on macOS the CLI in Rex
 	// for Mac's server bundle (rexterm.FindCLI).
 	Binary string `toml:"binary"`
-	// Socket is the server's socket: "" = server.sock in StateDir.
+	// Socket is the server's socket: "" = server.sock in StateDir; never
+	// Rex for Mac's own server's (CheckRexSocket).
 	Socket string `toml:"socket"`
 	// StateDir is the server's state: "" = <state dir>/rex.
 	StateDir string `toml:"state_dir"`
@@ -14689,6 +14781,15 @@ func ShadowText(ss []Shadow) string
     hooks/transcript 95% of 20, pane/transcript 97% of 20; codex ..."), each
     share cut down to a whole percent; "" without a reading. ss is AddShadow's
     order.
+
+func TrialInputs(inputs, panes string) string
+    TrialInputs are the inputs a trial of backend panes records for inputs
+    (Run.Inputs, Run.ReviewerInputs, a local case's CaseRun.Inputs): inputs with
+    the backend added, "0123456789ab+herdr-core". Baselines, JudgeBaselines
+    and FullReplayFor match inputs as they are, so no build takes a trial for a
+    replay in the configured panes, not even one from before trials, which reads
+    no Run.Panes. Unknown inputs ("") and the configured panes (panes "") keep
+    inputs as they are.
 
 func ValidName(name string) bool
     ValidName reports whether name may name a case (and a defect):
@@ -21325,9 +21426,10 @@ func OwnerTask(nodeID string) (int64, bool)
     that is no task's.
 
 func PromptHash(text string) string
-    PromptHash is the ledger's hash of a prompt: the sha256 of its text with the
-    line ends made \n and the surrounding space trimmed, as a transcript records
-    it.
+    PromptHash is the ledger's hash of a prompt: the sha256 of its text with
+    the line ends made \n and the surrounding space trimmed, as a transcript
+    records it; the digest the agents' delivery record of the prompt keeps
+    (agents.PromptDigest), so the ledger's entry finds its record.
 
 func RecoveryAlert(what string) bool
     RecoveryAlert reports whether what, an alert's text after its task's key,
@@ -22002,6 +22104,12 @@ func (r *Runtime) Reconcile(ctx context.Context, e registry.LedgerEntry) (string
     transcript written past the prompt, with the run never submitted (pending,
     or failed before it was) and the session not prompted since. Every other
     case (no transcript, a run that went further) stays unknown.
+
+func (r *Runtime) ReconcileRecords(ctx context.Context) error
+    ReconcileRecords settles the delivery records the factory's agents left
+    open (agents.Manager.ReconcileDeliveries): the factory daemon's start does,
+    before it reads the ledger's prompts of unknown delivery; the observe passes
+    do it from then on.
 
 func (r *Runtime) Recover(ctx context.Context, t registry.Task) ([]string, error)
     Recover reconciles task t's sessions with herdr after a restart, before
@@ -40211,6 +40319,41 @@ const (
     (declines.verdict).
 
 const (
+	DeliveryIntent    = "intent"
+	DeliverySent      = "sent"
+	DeliveryYes       = "yes"
+	DeliveryNo        = "no"
+	DeliveryUnknown   = "unknown"
+	DeliveryAbandoned = "abandoned"
+)
+    Delivery states (deliveries.state): DeliveryIntent before the first byte,
+    DeliverySent once the send returned, and the settled ones: DeliveryYes
+    (the agent has it), DeliveryNo (it never had it), DeliveryAbandoned (given
+    up with its run or its session, or put aside by a newer prompt on herdr).
+    DeliveryUnknown is open: an uncertain send, or a crash with no proof.
+
+const (
+	DeliverPrompt   = "prompt"
+	DeliverContinue = "continue"
+	DeliverTell     = "tell"
+	DeliverCommand  = "command"
+)
+    What a delivery typed (deliveries.what): a run's prompt, a continuation of
+    a turn (a run of kind continue, the text after a denied permission prompt),
+    a note within a run (Tell, Retell) and a command (an exit).
+
+const (
+	ProofTranscript = "transcript"
+	ProofAck        = "ack"
+	ProofScreen     = "screen"
+	ProofOperator   = "operator"
+)
+    How a delivery was settled (deliveries.proof): the agent's transcript or
+    rollout; the backend's own answer (herdr's ack of a prompt, a refusal that
+    typed nothing); the screen or the process (an exit that left the shell,
+    a startup dialog that ate a prompt); the operator.
+
+const (
 	FindingPosted   = "posted"
 	FindingRejected = "rejected"
 )
@@ -40862,6 +41005,11 @@ func NeedsMeWords(refused string) string
     or actions", which the toast, the board's card and `magnum tui --json`'s
     needs_me_reason say.
 
+func OpenDeliveryState(state string) bool
+    OpenDeliveryState reports whether state is an open one (intent, sent,
+    unknown): a record that holds its session's next prompt on a backend that
+    waits for its proof.
+
 func ParseReviewResult(data []byte, sum *ReviewSummary) bool
     ParseReviewResult fills sum from a judge result file (the skill's section 8
     JSON): new findings by priority, simplifications suggested (the candidates'
@@ -41297,6 +41445,59 @@ type DeclineFilter struct {
 	SkillSHA string   // "" = any skill
 }
     DeclineFilter selects declines; zero values select everything.
+
+type Delivery struct {
+	ID        int64 `json:"id"`
+	SessionID int64 `json:"session_id"`
+	// Generation is the session's generation when the text was typed.
+	Generation int `json:"generation"`
+	// RunID is the run the text belongs to; nil for none.
+	RunID   *string `json:"run_id,omitempty"`
+	What    string  `json:"what"`    // Deliver*
+	Backend string  `json:"backend"` // herdr, rex or herdr-core
+	Pane    string  `json:"pane"`
+	// Digest is the sha256 of the text as typed (agents.PromptDigest);
+	// Bytes its length. The text itself is never stored.
+	Digest string `json:"digest"`
+	Bytes  int    `json:"bytes"`
+	// Conversation is the agent's session id the text went to: the one
+	// expected at the intent, the one the proof found once settled; nil
+	// while none is known.
+	Conversation *string        `json:"conversation,omitempty"`
+	Cursor       DeliveryCursor `json:"cursor"`
+	State        string         `json:"state"`           // Delivery*
+	Proof        *string        `json:"proof,omitempty"` // Proof*
+	CreatedAt    time.Time      `json:"created_at"`
+	SentAt       *time.Time     `json:"sent_at,omitempty"`
+	SettledAt    *time.Time     `json:"settled_at,omitempty"`
+}
+    Delivery is one text typed, or about to be typed, into an agent's pane
+    (deliveries).
+
+type DeliveryCounts struct {
+	// Proven counts the records settled yes, by proof (Proof*; "" for none).
+	Proven map[string]int `json:"proven,omitempty"`
+	// No counts the records settled no, Abandoned those given up.
+	No        int `json:"no"`
+	Abandoned int `json:"abandoned"`
+	// Unknown counts the records left unknown, Pending those still in
+	// intent or sent.
+	Unknown int `json:"unknown"`
+	Pending int `json:"pending"`
+}
+    DeliveryCounts counts the records created in a window by how they settled.
+
+type DeliveryCursor struct {
+	Path string    `json:"path,omitempty"`
+	Size int64     `json:"size,omitempty"`
+	Dir  string    `json:"dir,omitempty"`
+	At   time.Time `json:"at,omitzero"`
+}
+    DeliveryCursor is where the agent's record of its conversation stood at a
+    delivery's intent: the transcript or rollout (Path) and its size (Size),
+    so the proof reads only what came after; for a fresh Claude conversation,
+    whose transcript has no name yet, its project folder (Dir) and the time (At)
+    instead.
 
 type Event struct {
 	ID      int64           `json:"id"`
@@ -42149,6 +42350,8 @@ type ProposalMiss struct {
 type PruneResult struct {
 	Events   int64
 	Requests int64
+	// Deliveries counts the settled delivery records deleted.
+	Deliveries int64
 }
     PruneResult counts the rows Prune deleted.
 
@@ -42650,6 +42853,9 @@ func (s *Store) CountCritiquesSince(ctx context.Context, since time.Time) (int, 
 func (s *Store) CountDeclines(ctx context.Context, f DeclineFilter) (int, error)
     CountDeclines counts the declines f selects.
 
+func (s *Store) CountDeliveries(ctx context.Context, since time.Time) (DeliveryCounts, error)
+    CountDeliveries counts the records created at or after since.
+
 func (s *Store) CountLearnProposals(ctx context.Context, state string) (int, error)
     CountLearnProposals counts the proposals in state.
 
@@ -42725,6 +42931,17 @@ func (s *Store) DeleteKV(ctx context.Context, key string) error
 func (s *Store) DeleteKVIf(ctx context.Context, key, value string) (bool, error)
     DeleteKVIf removes key only while it still holds value, and reports whether
     it did (SetKVIf's counterpart).
+
+func (s *Store) DeliveriesOfRun(ctx context.Context, runID string) ([]Delivery, error)
+    DeliveriesOfRun returns the records of run id, oldest first.
+
+func (s *Store) DeliveryByID(ctx context.Context, id int64) (Delivery, error)
+    DeliveryByID looks up a delivery record by id.
+
+func (s *Store) DeliverySent(ctx context.Context, id int64) error
+    DeliverySent moves record id from intent to sent, at now: the backend's send
+    returned. A record no longer in intent (settled meanwhile) is ErrConflict,
+    one that is not there ErrNotFound.
 
 func (s *Store) EndCritique(ctx context.Context, id int64, in CritiqueEnd) error
     EndCritique records how critique id ended, once: ErrConflict when it ended
@@ -43001,6 +43218,22 @@ func (s *Store) OpenAssignment(ctx context.Context, a Assignment) (Assignment, e
 func (s *Store) OpenAssignmentBySlot(ctx context.Context, slotID int64) (Assignment, error)
     OpenAssignmentBySlot returns the slot's open assignment.
 
+func (s *Store) OpenDeliveries(ctx context.Context) ([]Delivery, error)
+    OpenDeliveries returns every open record (intent, sent, unknown), oldest
+    first.
+
+func (s *Store) OpenDelivery(ctx context.Context, d Delivery, displace bool) (Delivery, error)
+    OpenDelivery writes d as a new record in state intent, created now,
+    and returns it: the record a text gets before its first byte is typed.
+    A session already holding an open record (intent, sent, unknown) is
+    ErrConflict, unless displace: then that record is settled abandoned in the
+    same transaction first (herdr, where a new prompt never waits for an old
+    one's proof). SessionID, What (Deliver*), Backend and Digest are required.
+
+func (s *Store) OpenDeliveryOf(ctx context.Context, sessionID int64) (Delivery, error)
+    OpenDeliveryOf returns session id's open record (ErrNotFound when it has
+    none).
+
 func (s *Store) PRByID(ctx context.Context, id int64) (PR, error)
     PRByID looks up a PR by id.
 
@@ -43077,6 +43310,12 @@ func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duratio
     like any other; a sequence that did run again would repeat its steps, which
     package steps already requires to be idempotent. Superseded generations are
     pruned by age as before.
+
+    The settled delivery records (yes, no, abandoned) go with the events,
+    by keepEvents from their creation: they are the history of what was typed,
+    as the events are of what was done. An open one (intent, sent, unknown) is
+    never pruned, however old: it still holds its session's next prompt where
+    the backend waits for its proof.
 
 func (s *Store) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error)
     RecentRequests returns every pending request (up to RecentPendingMax) and
@@ -43246,6 +43485,14 @@ func (s *Store) SetRepoClonePath(ctx context.Context, repoID int64, path string)
     SetRepoClonePath records where the repository's main clone lives; "" clears
     a path that turned out not to be a clone (UpsertRepo can only keep or
     replace it).
+
+func (s *Store) SettleDelivery(ctx context.Context, id int64, state, proof, conversation string) error
+    SettleDelivery moves open record id (intent, sent or unknown) to state:
+    DeliveryYes, DeliveryNo or DeliveryAbandoned, which close it (settled_at
+    now), or DeliveryUnknown, which keeps it open. proof (Proof*, "" for none)
+    says how it was settled; conversation, when not "", is the agent's session
+    id the proof found. A record no longer open is ErrConflict (the first
+    settlement stands), one that is not there ErrNotFound.
 
 func (s *Store) ShouldSend(ctx context.Context, key string, window time.Duration) (bool, error)
     ShouldSend is the notification dedup gate: it returns true (and records
@@ -44423,6 +44670,14 @@ func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr
         none is idle, done or blocked). With no wait it answers once the text is
         sent.
 
+func (s *Shim) AgentPromptPhased(ctx context.Context, target, text string, wait *herdr.PromptWait, sent func()) (herdr.AgentInfo, error)
+    AgentPromptPhased is AgentPrompt, calling sent (when not nil) once its Send
+    returned with the text typed, before the ack's wait: the moment the agents'
+    delivery record of the text moves to sent. The backend's Send is one call
+    (Rex's one batch of the paste, a look and the Enter; herdr-core's send),
+    so sent comes after the Enter; it never comes when nothing was typed or the
+    Send's error leaves it uncertain.
+
 func (s *Shim) AgentRead(ctx context.Context, target string, o herdr.ReadOptions) (herdr.ReadResult, error)
     AgentRead reads the pane of the agent target names (resolve), as PaneRead
     reads a pane; a target that names nothing is agent_not_found.
@@ -44498,6 +44753,10 @@ func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stoppe
     Elsewhere (Rex, whose Send looks at the status again before its Enter;
     herdr's own client has no such call) it is AgentPrompt with no wait:
     an agent at work gets the text, and no key is pressed.
+
+func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (stopped bool, err error)
+    AgentStopPromptPhased is AgentStopPrompt, calling sent (when not nil) once
+    its Send returned with the text typed, as AgentPromptPhased does.
 
 func (s *Shim) ForNames(n Names) *Shim
     ForNames is a copy of s whose agents' names come from n (one Manager's
@@ -44721,6 +44980,12 @@ const InitLua = "rex.set(\"resume.defaults\", false)\n"
 const MacCLI = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
     MacCLI is where Rex for Mac keeps its server's CLI, under the user's home.
     It is not on PATH, and its path has spaces.
+
+const MacSocket = "Library/Application Support/rex/server.sock"
+    MacSocket is where Rex for Mac's own server listens, under the user's home:
+    the endpoint of the app's launchd agent (Rex for Mac 1.0, seen on the
+    operator's Mac), in the server's state folder. That server is the
+    operator's, never magnum's.
 
 const MinAPI = 31
     MinAPI is the oldest API revision the adapter speaks: Rex 1.0.1's.

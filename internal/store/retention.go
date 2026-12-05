@@ -11,6 +11,8 @@ import (
 type PruneResult struct {
 	Events   int64
 	Requests int64
+	// Deliveries counts the settled delivery records deleted.
+	Deliveries int64
 }
 
 // Prune deletes events older than keepEvents and handled requests (state
@@ -28,6 +30,12 @@ type PruneResult struct {
 // like any other; a sequence that did run again would repeat its steps, which
 // package steps already requires to be idempotent. Superseded generations are
 // pruned by age as before.
+//
+// The settled delivery records (yes, no, abandoned) go with the events, by
+// keepEvents from their creation: they are the history of what was typed,
+// as the events are of what was done. An open one (intent, sent, unknown) is
+// never pruned, however old: it still holds its session's next prompt where
+// the backend waits for its proof.
 func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duration) (PruneResult, error) {
 	var out PruneResult
 	now := s.now()
@@ -46,6 +54,14 @@ WHERE at < ?
 			}
 			if out.Events, err = res.RowsAffected(); err != nil {
 				return fmt.Errorf("events: %w", err)
+			}
+			res, err = tx.ExecContext(ctx, "DELETE FROM deliveries WHERE state IN (?, ?, ?) AND created_at < ?",
+				DeliveryYes, DeliveryNo, DeliveryAbandoned, FormatTime(cutoff))
+			if err != nil {
+				return fmt.Errorf("deliveries: %w", err)
+			}
+			if out.Deliveries, err = res.RowsAffected(); err != nil {
+				return fmt.Errorf("deliveries: %w", err)
 			}
 		}
 		if keepRequests > 0 {

@@ -121,6 +121,9 @@ type fakeRuntime struct {
 	recoverErr  error
 	verdict     func(e registry.LedgerEntry) string
 	unknownNext map[string]bool
+	// records counts the ReconcileRecords calls, recordsAt the calls made
+	// before the last one.
+	records, recordsAt int
 	// failRecover is Recover's error for a task (on top of recoverErr).
 	// provable are the entries whose transcript can prove they never
 	// arrived (written past the prompt, the run never submitted): as the
@@ -332,6 +335,17 @@ func (f *fakeRuntime) setFailRecover(id int64, err error) {
 		f.failRecover = map[int64]error{}
 	}
 	f.failRecover[id] = err
+}
+
+// ReconcileRecords counts the call in records and keeps in recordsAt how
+// many calls came before it (outside calls, whose order the startup's test
+// pins).
+func (f *fakeRuntime) ReconcileRecords(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.records++
+	f.recordsAt = len(f.calls)
+	return nil
 }
 
 // note adds what to the calls (a collaborator's call in the same order).

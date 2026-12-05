@@ -317,7 +317,9 @@ func runEvalRun(c *Context, f evalRunFlags) int {
 		Models: evalModels(cfg), Inputs: evalrun.Inputs(cfg), ReviewerInputs: evalrun.ReviewerInputs(cfg), NoNotes: f.noNotes,
 	}
 	if panes != (terminal.Endpoint{}) {
+		// A trial's inputs name its backend: no build, an older one included, takes it for a replay in the configured panes.
 		run.Panes = panes.BackendName()
+		run.Inputs, run.ReviewerInputs = eval.TrialInputs(run.Inputs, run.Panes), eval.TrialInputs(run.ReviewerInputs, run.Panes)
 	}
 	deps := evalrun.Deps{Layout: c.Layout, Config: c.Config, Now: now, Stderr: c.Stderr, Panes: panes,
 		Logger:   app.NewLogger(nil, c.Stderr, slog.LevelWarn),
