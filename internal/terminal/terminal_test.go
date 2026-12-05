@@ -246,6 +246,109 @@ func TestAHerdrPanesRecordDecodesAsAHerdrEndpoint(t *testing.T) {
 	if got := (terminal.Endpoint{Backend: "rex"}).BackendName(); got != "rex" {
 		t.Fatalf("BackendName() of a rex endpoint = %q", got)
 	}
+	if ep.Scope != "" || ep.Instance != "" {
+		t.Fatalf("an old record decoded with a scope or an instance: %+v", ep)
+	}
+}
+
+// The record a herdr binding writes is the one every build wrote, so a build
+// before the backends reads it, whether the binding names herdr or not; a
+// binding of another backend names it, with its scope and instance, and
+// reads back as itself.
+func TestTheRecordOfABindingNamesItsBackendOffHerdrAlone(t *testing.T) {
+	for _, ep := range []terminal.Endpoint{
+		{Backend: terminal.BackendHerdr, Name: "reviews", Socket: "/tmp/x.sock"},
+		{Name: "reviews", Socket: "/tmp/x.sock"},
+	} {
+		b, err := json.Marshal(ep.Recorded())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != `{"name":"reviews","socket":"/tmp/x.sock"}` {
+			t.Fatalf("the record of %+v = %s, want the herdr.panes record every build wrote", ep, b)
+		}
+	}
+	rex := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/tmp/rex.sock", Scope: "session:1"}
+	b, err := json.Marshal(rex.Recorded())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"backend":"rex","name":"reviews","socket":"/tmp/rex.sock","scope":"session:1"}` {
+		t.Fatalf("the record of a rex binding = %s", b)
+	}
+	var back terminal.Endpoint
+	if err := json.Unmarshal(b, &back); err != nil || back != rex {
+		t.Fatalf("the rex record read back as %+v, %v; want %+v", back, err, rex)
+	}
+	if terminal.BackendRex != "rex" || terminal.BackendHerdrCore != "herdr-core" {
+		t.Fatalf("the backends' names changed: %q, %q", terminal.BackendRex, terminal.BackendHerdrCore)
+	}
+}
+
+// The binding comparison: on herdr a server is its socket, so two sessions
+// on one socket are one destination, as every herdr comparison was; Rex's
+// sessions and herdr-core's spaces share their server's socket, so there
+// the name tells them apart, and a scope or an instance both sides know.
+func TestSameComparesBindingsNotSockets(t *testing.T) {
+	const sock = "/tmp/magnum/one.sock"
+	herdrEP := func(name, socket string) terminal.Endpoint { return terminal.Endpoint{Name: name, Socket: socket} }
+	hc := func(space string) terminal.Endpoint {
+		return terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: space, Socket: sock}
+	}
+	rex := func(label, scope string) terminal.Endpoint {
+		return terminal.Endpoint{Backend: terminal.BackendRex, Name: label, Socket: sock, Scope: scope}
+	}
+	for _, c := range []struct {
+		name string
+		a, b terminal.Endpoint
+		want bool
+	}{
+		{"herdr: one socket, two names", herdrEP("reviews", sock), herdrEP("default", sock), true},
+		{"herdr: one path spelled twice", herdrEP("reviews", sock), herdrEP("reviews", "/tmp//magnum/./one.sock"), true},
+		{"herdr: two sockets, one name", herdrEP("reviews", sock), herdrEP("reviews", "/tmp/magnum/two.sock"), false},
+		{"herdr: no backend is herdr's", herdrEP("reviews", sock), terminal.Endpoint{Backend: "herdr", Name: "x", Socket: sock}, true},
+		{"hc: one socket, two spaces", hc("reviews"), hc("factory"), false},
+		{"hc: one space", hc("reviews"), hc("reviews"), true},
+		{"hc: one space, two cores", terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: sock, Instance: "c1"},
+			terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: sock, Instance: "c2"}, false},
+		{"hc: an instance one side knows", terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: sock, Instance: "c1"},
+			hc("reviews"), true},
+		{"hc: one space on two sockets", hc("reviews"), terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/tmp/o.sock"}, false},
+		{"rex: one socket, two sessions", rex("reviews", ""), rex("factory", ""), false},
+		{"rex: one label, two sessions", rex("reviews", "s1"), rex("reviews", "s2"), false},
+		{"rex: a scope one side knows", rex("reviews", "s1"), rex("reviews", ""), true},
+		{"two backends on one socket", herdrEP("reviews", sock), hc("reviews"), false},
+		{"rex and herdr-core on one socket", rex("reviews", ""), hc("reviews"), false},
+	} {
+		if got := c.a.Same(c.b); got != c.want {
+			t.Errorf("%s: %+v.Same(%+v) = %v, want %v", c.name, c.a, c.b, got, c.want)
+		}
+		if got := c.b.Same(c.a); got != c.want {
+			t.Errorf("%s, the other way: %+v.Same(%+v) = %v, want %v", c.name, c.b, c.a, got, c.want)
+		}
+	}
+}
+
+// A binding is named by its backend's word for its place, and a move between
+// two herdr sessions in the words every build used ("herdr session default
+// to reviews"); a move that leaves herdr names both places.
+func TestABindingIsNamedByItsBackendsPlace(t *testing.T) {
+	herdrDefault := terminal.Endpoint{Name: "default", Socket: "/run/herdr/herdr.sock"}
+	herdrReviews := terminal.Endpoint{Backend: terminal.BackendHerdr, Name: "reviews", Socket: "/run/herdr/reviews.sock"}
+	rex := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/run/rex.sock"}
+	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "factory", Socket: "/run/hc.sock"}
+	for _, c := range []struct{ got, want string }{
+		{herdrDefault.Where(), "herdr session default"},
+		{rex.Where(), "Rex session reviews"},
+		{hc.Where(), "herdr-core space factory"},
+		{terminal.Between(herdrDefault, herdrReviews), "herdr session default to reviews"},
+		{terminal.Between(herdrDefault, rex), "herdr session default to Rex session reviews"},
+		{terminal.Between(hc, herdrReviews), "herdr-core space factory to herdr session reviews"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%q, want %q", c.got, c.want)
+		}
+	}
 }
 
 // The seam and its adapters import no daemon: the contract only the standard

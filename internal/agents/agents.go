@@ -435,6 +435,14 @@ func New(d Deps) *Manager {
 	return m
 }
 
+// Herdr is the herdr the Manager drives: Deps.Herdr, or, where it takes its
+// names from a registry (the terminal bridge), its copy bound to this
+// Manager's (agentNames). A caller that reads the Manager's agents
+// elsewhere (the engine's snapshots, a round's keys, the slot guard's own
+// side) reads them through it, so an agent this Manager started is listed
+// and found by its name off herdr too.
+func (m *Manager) Herdr() Herdr { return m.d.Herdr }
+
 // agentNames are the agents the Manager's registry names, for a Herdr that
 // holds none (namedHerdr): each starting or live row with an agent name and
 // a pane, its kind, and whether it is still starting.

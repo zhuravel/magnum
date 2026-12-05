@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
 
 const (
@@ -391,6 +392,7 @@ func (c *paneAgent) setup(ctx context.Context) error {
 	}
 	c.cfg, c.st = &cfg, st
 	c.mgr = c.d.Agents(st, &cfg, layout)
+	c.bindNames()
 	c.hook = c.d.Hooks.add(c.spec.what, st, c.mgr) // hooks.go: its pane's hook events wake mgr
 	c.obs = New(Deps{Config: &cfg, Layout: layout, Store: st, Logger: c.d.Logger, Now: c.d.Now, Sleep: c.d.Sleep,
 		Herdr: c.d.Herdr, Agents: c.mgr})
@@ -429,6 +431,25 @@ func (c *paneAgent) ensureAgent(ctx context.Context) (*pipeline.Pause, error) {
 		return nil, fmt.Errorf("the %q workspace has no pane for the agent", c.spec.workspace)
 	}
 	return nil, c.mgr.StartAgent(ctx, c.pr, c.role, pane, "")
+}
+
+// bindNames points the job's snapshots, keys and closes at its manager's
+// view (agents.Manager.Herdr) where the herdr it was given names no agents
+// of its own: the terminal bridge off herdr, which names an agent only from
+// a registry, here the job's scratch one. On herdr the view is the client
+// itself, so nothing changes there.
+func (c *paneAgent) bindNames() {
+	if _, named := c.d.Herdr.(interface {
+		ForNames(n herdrshim.Names) *herdrshim.Shim
+	}); !named {
+		return
+	}
+	v, ok := c.mgr.(interface{ Herdr() agents.Herdr })
+	if !ok {
+		return
+	}
+	h := v.Herdr()
+	c.d.Herdr, c.d.Keys, c.d.CloseWorkspace = h, h.AgentSendKeys, h.WorkspaceClose
 }
 
 // clearLeftover ends an agent with the run's tagged name that is not in

@@ -215,6 +215,37 @@ func TestEnsureWorkspaceRunsOverTheTerminalShim(t *testing.T) {
 	}
 }
 
+// The Manager's herdr is the one it drives: herdr's own client as it was
+// given, and over the shim the copy bound to this Manager's registry, so a
+// caller that reads the Manager's agents elsewhere (the engine's snapshots,
+// a round's keys, the slot guard) finds them by their names; the shim it was
+// given knows none.
+func TestTheManagersHerdrKnowsItsAgentsNames(t *testing.T) {
+	plain := newEnv(t)
+	if got := plain.m.Herdr(); got != plain.m.d.Herdr || got == nil {
+		t.Fatalf("on herdr Herdr() = %v, want the client the Manager was given", got)
+	}
+
+	e, b := newShimEnv(t)
+	given := e.m.d.Herdr // New replaced it with the bound copy
+	e.workspace()
+	judge := e.session(RoleJudge)
+	b.SetForeground("p1", terminal.Proc{PID: 7001, Name: "codex", Argv: []string{"codex"}})
+	b.SetStatus("p1", "codex", terminal.StatusIdle)
+	snap, err := e.m.Herdr().Snapshot(e.ctx)
+	if a, ok := snap.AgentByName(store.Deref(judge.AgentName)); err != nil || !ok || a.PaneID != "p1" {
+		t.Fatalf("the Manager's herdr lists %+v (%v), %v; want the judge's agent in p1 by its name", snap.Agents, ok, err)
+	}
+	if e.m.Herdr() != given {
+		t.Fatal("Herdr() is not the copy the Manager drives")
+	}
+	unbound := herdrshim.New(b, herdrshim.Options{})
+	snap, err = unbound.Snapshot(e.ctx)
+	if _, ok := snap.AgentByName(store.Deref(judge.AgentName)); err != nil || ok {
+		t.Fatalf("a shim bound to no registry lists the judge by its name (%v): the test proves nothing", err)
+	}
+}
+
 // EnsurePane adds an on-demand role's pane over the shim as over herdr:
 // claude-simplify below the judge, in the checkout, named and recorded by
 // the backend's id; a second call finds it in the snapshot and splits

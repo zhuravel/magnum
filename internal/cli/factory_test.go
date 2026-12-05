@@ -439,26 +439,6 @@ func TestTheFactoryDaemonBuildsWithItsRuntime(t *testing.T) {
 	}
 }
 
-// The factory's panes open as [panes] backend says, through the one
-// function the review daemon's open through (app.OpenTerminal): a backend
-// this build does not have, set after the config was validated, builds no
-// daemon and names it.
-func TestTheFactoryDaemonOpensItsPanesThroughThePanesBackend(t *testing.T) {
-	cfg := config.Defaults()
-	cfg.Panes.Backend = "rex"
-	c := &Context{Version: "test", Layout: paths.Layout{Home: t.TempDir()}, Config: cfg, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
-	storetest.Seed(t, c.Layout.FactoryAgentsDB())
-	registrytest.Seed(t, c.Layout.FactoryDB())
-	d, err := buildFactoryDaemon(c, slog.LevelInfo)
-	if err == nil {
-		d.Close()
-		t.Fatal("the factory daemon built with its panes on rex")
-	}
-	if !strings.Contains(err.Error(), `panes.backend "rex"`) {
-		t.Fatalf("the build failed with %v, want the panes' backend named", err)
-	}
-}
-
 // The factory's git runs in the C locale: its refusals are read from git's
 // English messages (a switch refused over your untracked file), and a
 // daemon started in a terminal of another language with a git that ships

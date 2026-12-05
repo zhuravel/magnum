@@ -85,7 +85,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
-| [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr today; Rex and herdr-core are planned): what any such backend must do, in magnum's own types. |
+| [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr; Rex and herdr-core are built, not yet selectable): what any such backend must do, in magnum's own types. |
 | [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
 | [herdrshim](#herdrshim) | Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr) and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge that lets the code written against herdr run its panes on another backend, unchanged. |
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
@@ -2506,6 +2506,14 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
     text. A role that is not a fix role, or a run without a report path,
     is an error.
 
+func (m *Manager) Herdr() Herdr
+    Herdr is the herdr the Manager drives: Deps.Herdr, or, where it takes
+    its names from a registry (the terminal bridge), its copy bound to this
+    Manager's (agentNames). A caller that reads the Manager's agents elsewhere
+    (the engine's snapshots, a round's keys, the slot guard's own side) reads
+    them through it, so an agent this Manager started is listed and found by its
+    name off herdr too.
+
 func (m *Manager) InterruptShell(ctx context.Context, run store.Run) error
     InterruptShell sends ctrl+c to the command a shell role's run left in its
     pane, only once RunShell typed the run's line (ShellLaunched) and only
@@ -3996,6 +4004,9 @@ const (
 
 FUNCTIONS
 
+func HerdrSession(b terminal.Endpoint) herdr.Session
+    HerdrSession is herdr's session of a herdr binding: its name and socket.
+
 func Interactive(f *os.File) bool
     Interactive reports whether f is a terminal (so logs are mirrored to it
     and prompts may be shown). It asks the terminal driver (the termios ioctl
@@ -4019,13 +4030,17 @@ func NewLogger(file io.Writer, stderr io.Writer, level slog.Leveler) *slog.Logge
     NewLogger builds magnum's logger: JSON lines to file (when non-nil) plus
     human-readable text to stderr (when non-nil), both behind RedactHandler.
 
-func OpenTerminal(cfg *config.Config, s herdr.Session, log execx.Logger) (*herdr.Client, terminal.Backend, error)
-    OpenTerminal opens the pane session s as [panes] backend says, the one
-    place both daemons do (New for the review daemon and the CLI, the factory
-    daemon's runtime): herdr's client of s, which the layers drive as before
-    (agents.Herdr and the rest), and the same client through the terminal seam.
-    log gets the client's calls. A backend this build does not have opens
-    nothing; Validate refuses it first.
+func ParsePanes(raw string) (terminal.Endpoint, error)
+    ParsePanes reads a record of kv store.KVHerdrPanes (RecordedPanes):
+    an old herdr record, {"name","socket"}, is a herdr binding. One that names
+    no destination or a backend this build does not have is an error.
+
+func RecordedPanes(ctx context.Context, st *store.Store) (terminal.Endpoint, bool, error)
+    RecordedPanes is the binding a registry records (store.KVHerdrPanes),
+    where its ids came from: the review daemon's registry, and the factory's
+    agents store. False when it records none. A record that names no destination
+    (no name, a socket that is not absolute) or a backend this build does not
+    have is an error: the ids could be any server's.
 
 
 TYPES
@@ -4056,21 +4071,28 @@ type App struct {
 	// socket.
 	HookFailures chan HookFailure
 
-	// Herdr is the client of the herdr session magnum's panes are in,
-	// PaneSession: the agents, the rounds' keys and the engine drive it,
-	// and the registry's herdr ids are its server's.
+	// Panes is the stack of magnum's panes (OpenPanes) on their binding,
+	// where the registry's ids came from (Panes.Binding): its Agents is the
+	// one the agents, the rounds' keys, the engine and the slot guard
+	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
+	Panes Panes
+	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
+	// herdr, where the herdr-only features (focus, the reveal, sidebar
+	// tokens, popups) skip. PaneSession is that session, the binding as
+	// herdr names it; zero off herdr.
 	Herdr       *herdr.Client
 	PaneSession herdr.Session
-	// Terminal is the pane session through the terminal seam ([panes]
-	// backend, OpenTerminal): it wraps Herdr, the same client of the same
-	// server. `magnum watch` reads through it.
+	// Terminal is Panes.Terminal, the panes through the terminal seam: on
+	// herdr it wraps Herdr, the same client of the same server. `magnum
+	// watch` reads through it.
 	Terminal terminal.Backend
 	// Yours is a client of your herdr session ([herdr] socket), nil while
-	// the panes are in it (Herdr is then yours).
+	// the panes are in it (Herdr is then yours): a binding comparison, so
+	// panes on another backend never are.
 	Yours *herdr.Client
 	// Guard is the herdr the slot guard and the inventory read: the panes'
-	// session and yours, its ids prefixed (herdr.GuardView), so your agents
-	// and consoles in a checkout hold it wherever magnum's panes are.
+	// (Panes.Agents) and yours, its ids prefixed (herdr.GuardView), so your
+	// agents and consoles in a checkout hold it wherever magnum's panes are.
 	Guard herdr.GuardView
 	// GitHub returns the gh client acting as the named identity (nil for an
 	// unknown name). Clients are created once and shared.
@@ -4089,9 +4111,9 @@ type App struct {
 	// acts as that identity).
 	Pipeline map[string]*pipeline.Runner
 	Cleanup  *cleanup.Planner
-	// Notify toasts in your session (Yours, else Herdr): the one you look
-	// at. Sidebar labels magnum's workspaces (herdr's sidebar tokens) in
-	// the panes' session.
+	// Notify toasts in your session (Yours, else Herdr; osascript with
+	// neither): the one you look at. Sidebar labels magnum's workspaces
+	// (herdr's sidebar tokens) in the panes' session; nil off herdr.
 	Notify  *notify.Notifier
 	Sidebar *notify.Notifier
 
@@ -4121,6 +4143,9 @@ func (a *App) SendHookFailure(s store.Session, f agents.StopFailure, h agents.He
     listener's goroutine or on one of Wake's; a failure the full queue has no
     room for is dropped with a debug line (the run's own end reads its screen
     again). Without a listener (no queue) it does nothing.
+
+type Backends func(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error)
+    Backends opens the terminal of a binding off herdr (OpenPanesWith).
 
 type HookFailure struct {
 	Session store.Session
@@ -4161,6 +4186,10 @@ type Options struct {
 	// HerdrSocket overrides the socket of the herdr session magnum's panes
 	// are in (tests).
 	HerdrSocket string
+	// Backends opens the panes' terminal where the binding is not herdr's
+	// (OpenPanesWith): tests give terminaltest fakes; nil is the adapters,
+	// rexterm and hcterm.
+	Backends Backends
 	// AgentTag tags the agents this App starts (agents.Deps.Tag,
 	// pipeline.Runner.AgentTag) and turns its toasts off: magnum eval uses
 	// "eval" with a scratch layout, so its rounds never meet the PR's own
@@ -4197,6 +4226,44 @@ type Options struct {
 	Services *services.Checker
 }
     Options tune New.
+
+type Panes struct {
+	// Herdr is herdr's client of the binding's session; nil off herdr,
+	// where the herdr-only features (focus, the reveal and the window a
+	// daemon opens on its session, sidebar tokens, popups, the server's
+	// stop) skip.
+	Herdr *herdr.Client
+	// Terminal is the binding through the terminal seam: herdrterm over
+	// Herdr on herdr, rexterm or hcterm off it.
+	Terminal terminal.Backend
+	// Agents is what the agents layer drives (agents.Herdr): Herdr on
+	// herdr; off it the terminal bridge over Terminal (herdrshim), which
+	// knows an agent's name only once an agents.Manager binds it to its
+	// registry, as agents.New does (agents.Manager.Herdr: App.Panes holds
+	// the App's manager's).
+	Agents agents.Herdr
+	// Binding is where the panes are.
+	Binding terminal.Endpoint
+}
+    Panes is one daemon's stack of magnum's panes, as OpenPanes opens it on a
+    binding: the review daemon's (App.Panes), the factory's, a tagged App's (an
+    eval replay, the factory's local review).
+
+func OpenPanes(cfg *config.Config, b terminal.Endpoint, log execx.Logger) (Panes, error)
+    OpenPanes opens the stack of magnum's panes on binding b, the one place both
+    daemons do (New for the review daemon, a tagged App and the CLI; the factory
+    daemon for its runtime): on herdr, herdr's client of b's session, which the
+    layers drive as every build did, and the same client through the terminal
+    seam; on Rex or herdr-core their adapter (rexterm through [rex] binary,
+    hcterm) and the terminal bridge over it. log gets herdr's client's calls.
+    A binding of a backend this build does not have opens nothing. [panes] does
+    not take Rex or herdr-core yet (Validate), so only a binding a registry
+    records, or a test, opens one.
+
+func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, open Backends) (Panes, error)
+    OpenPanesWith is OpenPanes with the terminal off herdr opened by open (nil:
+    the adapters, openAdapter): tests give terminaltest fakes, so no Rex or
+    herdr-core server is ever reached.
 
 type Printf struct {
 	Logger *slog.Logger
@@ -5858,6 +5925,17 @@ func DefaultRelatedIgnore() []string
     DefaultRelatedIgnore is [pipeline] related_ignore's default: lockfiles,
     which most dependency changes touch whatever else they do.
 
+func HerdrCoreSocket(name string) string
+    HerdrCoreSocket is the core socket of herdr-core session name
+    as hc lays its state out without $XDG_RUNTIME_DIR (macOS):
+    ~/.local/state/herdr-core/<name>/<name>.sock. It never reads the
+    environment; a core elsewhere ($XDG_STATE_HOME, Linux's $XDG_RUNTIME_DIR) is
+    named by [herdr_core] socket.
+
+func HerdrPanes(s herdr.Session) terminal.Endpoint
+    HerdrPanes is herdr session s as an endpoint of herdr's, the one herdrterm
+    opens.
+
 func Issue(title string, trackers []Tracker) (key, url string)
     Issue finds the first issue key in title that one of trackers knows
     (leftmost; at one position, the earlier tracker) and returns the key
@@ -6031,6 +6109,8 @@ type Config struct {
 	Herdr      Herdr      `toml:"herdr"`
 	Terminal   Terminal   `toml:"terminal"`
 	Panes      Panes      `toml:"panes"`
+	Rex        Rex        `toml:"rex"`
+	HerdrCore  HerdrCore  `toml:"herdr_core"`
 	GitHub     GitHub     `toml:"github"`
 	Pipeline   Pipeline   `toml:"pipeline"`
 	Usage      Usage      `toml:"usage"`
@@ -6254,6 +6334,11 @@ func (c *Config) FactoryHerdr() herdr.Session
     (herdr.SessionSocket; herdr's default session, "default", keeps herdr's
     default socket).
 
+func (c *Config) FactoryPanes() terminal.Endpoint
+    FactoryPanes is where the config puts the factory's panes, on [panes]
+    factory (PanesFactory): herdr's factory session (FactoryHerdr), the [rex]
+    factory_session, or the [herdr_core] factory_space.
+
 func (c *Config) FactoryRepo(full string) (FactoryRepo, bool)
     FactoryRepo returns the [[factory.repo]] for owner/name (case ignored).
 
@@ -6413,6 +6498,10 @@ func (c *Config) PanesBackend() string
     PanesBackend is the backend of magnum's panes: [panes] backend, herdr when
     it is empty.
 
+func (c *Config) PanesFactory() string
+    PanesFactory is the backend of the factory's panes: [panes] factory,
+    the review panes' (PanesBackend) when it is empty.
+
 func (c *Config) PoolFor(fullName string) *Pool
     PoolFor returns the pool for owner/name, or nil (per-PR worktree repos).
 
@@ -6457,6 +6546,14 @@ func (c *Config) ReviewHerdr() herdr.Session
     herdr review_session is "", else that session, on herdr review_socket or
     the session's own socket (herdr.SessionSocket: "default" is herdr's default
     session on its default socket).
+
+func (c *Config) ReviewPanes() terminal.Endpoint
+    ReviewPanes is where the config puts magnum's review panes, on [panes]
+    backend: herdr's review session (ReviewHerdr), the [rex] review_session
+    on magnum's own Rex server, or the [herdr_core] review_space of its core
+    session. It is a destination the config names, never bound (no Scope,
+    no Instance): the App opens the panes where the registry's ids came from,
+    and the daemon moves them here.
 
 func (c *Config) ReviewWorkPaths() []string
     ReviewWorkPaths are the paths the review daemon's work opens: each
@@ -6679,6 +6776,11 @@ func (c *Config) YourHerdr() herdr.Session
     YourHerdr is your herdr session: terminal session ("" = herdr's default
     session) on herdr socket. Toasts show there, and the slot guards read your
     agents there.
+
+func (c *Config) YourPanes() terminal.Endpoint
+    YourPanes is your herdr session (YourHerdr) as an endpoint: yours stays
+    herdr's whatever [panes] says; it shows the toasts and gives the guards your
+    agents.
 
 type CurateTriggers []string
     CurateTriggers is [notes] curate: the triggers of a curation, written as
@@ -7468,6 +7570,29 @@ type Herdr struct {
 	ToastEveryReview bool   `toml:"toast_every_review"`
 }
 
+type HerdrCore struct {
+	// Binary is the hc CLI: "" = hc on PATH.
+	Binary string `toml:"binary"`
+	// Session is the core session (hc's HC_SESSION).
+	Session string `toml:"session"`
+	// Socket is its core's socket: "" = the session's own
+	// (HerdrCoreSocket).
+	Socket string `toml:"socket"`
+	// ReviewSpace and FactorySpace are the spaces of the review panes and
+	// of the factory's (the terminals' herdr.space label, hcterm's
+	// Endpoint.Name).
+	ReviewSpace  string `toml:"review_space"`
+	FactorySpace string `toml:"factory_space"`
+}
+    HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
+    app) where magnum's panes run on [panes] backend (or factory) "herdr-core",
+    which no daemon takes yet: one core session holds both daemons' panes,
+    each in a space of its own, which the Herdr app's sidebar shows.
+
+func DefaultHerdrCore() HerdrCore
+    DefaultHerdrCore is [herdr_core] before any layer: session magnum with the
+    spaces reviews and factory, on the session's own socket.
+
 type Identity struct {
 	Name            string `toml:"name"`
 	Kind            string `toml:"kind"` // gh | app
@@ -8053,9 +8178,16 @@ func DefaultNotes() Notes
     DefaultNotes returns the built-in [notes] values.
 
 type Panes struct {
-	// Backend is the program that runs them: "herdr" ("" too), the only one
-	// built. Rex and herdr-core are planned; any other value is refused.
+	// Backend is the program that runs them: "herdr" ("" too), the one the
+	// daemons take. Rex ("rex", [rex]) and herdr-core ("herdr-core",
+	// [herdr_core]) are built but not selectable yet; any other value is
+	// refused.
 	Backend string `toml:"backend"`
+	// Factory is the backend of the factory's panes: "" follows Backend
+	// (the default), any other value takes the same values and wins over
+	// it. The factory's local review follows the review panes (Backend),
+	// not this.
+	Factory string `toml:"factory"`
 }
     Panes is [panes]: where magnum's own panes run, for both daemons (the review
     panes of herdr and the factory's of [factory] alike).
@@ -8568,6 +8700,32 @@ func (r Repo) RenderEnv(slug, path, clone string) map[string]string
 func (r Repo) WTHooksEnabled() bool
     WTHooksEnabled reports whether .config/wt.toml hooks may run (wt_hooks,
     default true).
+
+type Rex struct {
+	// Binary is the rex CLI: "" = rex on PATH.
+	Binary string `toml:"binary"`
+	// Socket is the server's socket: "" = server.sock in StateDir.
+	Socket string `toml:"socket"`
+	// StateDir is the server's state: "" = <state dir>/rex.
+	StateDir string `toml:"state_dir"`
+	// ReviewSession and FactorySession label the sessions of the review
+	// panes and of the factory's.
+	ReviewSession  string `toml:"review_session"`
+	FactorySession string `toml:"factory_session"`
+	// MaxWindows is the server's cap of windows per session (Rex's own
+	// default is 64), which its start passes.
+	MaxWindows int `toml:"max_windows"`
+}
+    Rex is [rex]: magnum's own Rex server, where its panes run on [panes]
+    backend (or factory) "rex", which no daemon takes yet. The server is
+    magnum's alone, never the Rex app's (its resume rules off, so magnum is the
+    only one that brings an agent back), and its two sessions hold the review
+    panes and the factory's, bound by their full ids once a move records them (a
+    label is never an address).
+
+func DefaultRex() Rex
+    DefaultRex is [rex] before any layer: the sessions reviews and factory,
+    256 windows each; the paths follow the layout (expandRex).
 
 type Role struct {
 	// Name: unique, ^[a-z][a-z0-9-]{0,23}$; pane labels, titles, agent
@@ -11990,14 +12148,16 @@ type Deps struct {
 	// tagged and never dispatches. Its working Codex agents count toward
 	// max_total_working_codex beside the panes'.
 	Yours Herdr
-	// PaneSession is the herdr session Herdr and Agents drive, whose server
-	// numbered the registry's herdr ids (app.App.PaneSession, which FromApp
+	// Binding is where Herdr and Agents drive magnum's panes, whose server
+	// numbered the registry's ids (app.App's Panes.Binding, which FromApp
 	// sets for an untagged App only: a tagged one runs on a scratch registry
-	// in the configured session). The start records it (store.KVHerdrPanes)
-	// when nothing does, and while [herdr] review_session names another
-	// session the daemon moves magnum's panes there (pane_move.go); zero =
-	// nothing is recorded or moved.
-	PaneSession herdr.Session
+	// where the config puts the review panes). The start records it
+	// (store.KVHerdrPanes) when nothing does, and while the config puts the
+	// review panes elsewhere (config.Config.ReviewPanes: on herdr, [herdr]
+	// review_session) the daemon moves them there (pane_move.go), compared
+	// as bindings (terminal.Endpoint.Same); zero = nothing is recorded or
+	// moved.
+	Binding terminal.Endpoint
 	// OpenHerdr opens a client of the panes' herdr session (`herdr
 	// --session <name>`, which starts its server) in a new terminal window,
 	// which the daemon does while that session does not answer (openHerdr).
@@ -13196,14 +13356,15 @@ type PRTarget struct {
     daemon.default_repo.
 
 type PanesMove struct {
-	From    herdr.Session `json:"from"`
-	To      herdr.Session `json:"to"`
-	Since   time.Time     `json:"since"`
-	Subject string        `json:"subject,omitempty"`
-	Reason  string        `json:"reason"`
+	From    terminal.Endpoint `json:"from"`
+	To      terminal.Endpoint `json:"to"`
+	Since   time.Time         `json:"since"`
+	Subject string            `json:"subject,omitempty"`
+	Reason  string            `json:"reason"`
 }
-    PanesMove is a move of magnum's panes that waits (KVHerdrPanesMove):
-    the session the registry's ids belong to and the one the config names,
+    PanesMove is a move of magnum's panes that waits (KVHerdrPanesMove): the
+    binding the registry's ids belong to and the destination the config names
+    (each as the registry records it: a herdr session as every build wrote it),
     since when it waits, and why the last try stopped short: Subject is the PR
     whose park was refused ("" when the old server did not answer or ran none,
     the registry could not be read, or the restart was refused).
@@ -21005,7 +21166,7 @@ FUNCTIONS
 func DeniedLine(volume, app string) string
     DeniedLine is what a task waits on you for once macOS still blocks the
     factory's herdr server from reading volume after its one heal: whom to
-    allow (herdr, magnum and app, the [terminal] app the engine's reveal starts
+    allow (herdr, magnum and app, the terminal app the engine's reveal starts
     the server from, when it is one) and where, as macOS names the setting:
     Removable Volumes under Files & Folders for a mounted volume, Full Disk
     Access where that toggle is absent; then your retry.
@@ -21125,12 +21286,12 @@ type Copy struct {
     its number, its Redis offset). Its panes run in Path with Env.
 
 type DeniedError struct{ Volume, App, Held string }
-    DeniedError is Send's answer while macOS blocks the factory's herdr server
-    from reading Volume after the heal, or while the factory may not heal it
-    (its herdr session is yours, its herdr has no server.stop), or once Held
-    (what lives in its session) held the stop for holdLimit: the task needs
-    you until your retry, with DeniedLine (App is the [terminal] app), or with
-    heldLine once something held it.
+    DeniedError is Send's answer while macOS blocks the factory's herdr
+    server from reading Volume after the heal, or while the factory may not
+    heal it (its herdr session is yours, its herdr has no server.stop),
+    or once Held (what lives in its session) held the stop for holdLimit: the
+    task needs you until your retry, with DeniedLine (App is the terminal app),
+    or with heldLine once something held it.
 
 func (e *DeniedError) Error() string
     Error is the line the task waits on you for: heldLine when Held is set,
@@ -21565,6 +21726,12 @@ func (r *Runtime) GuardStages(g StageGuard)
     GuardStages sets the check mayRestart asks for a stage role that runs on
     Codex (the engine sets it once it is built); nil checks nothing. A role of
     another kind never asks it.
+
+func (r *Runtime) Herdr() agents.Herdr
+    Herdr is the herdr the runtime drives its agents through (Deps.Herdr as its
+    agents manager binds it, agents.Manager.Herdr): the copies' guard and their
+    snapshots read the factory's agents through it, by their names off herdr
+    too.
 
 func (r *Runtime) HerdrUp(ctx context.Context) error
     HerdrUp asks the factory's herdr session whether it answers (a snapshot):
@@ -43230,14 +43397,14 @@ func (c *Clock) Set(t time.Time)
 ```text
 package terminal // import "github.com/zhuravel/magnum/internal/terminal"
 
-Package terminal is the contract between magnum and the program that runs its
-panes (herdr today; Rex and herdr-core are planned): what any such backend
-must do, in magnum's own types. It holds endpoints, groups and panes addressed
-by opaque ids, a one-call listing, layout, shell input, pasted text and keys,
-screen reads, process info, the error classes and the key vocabulary. It imports
-the standard library alone; an adapter (internal/terminal/herdrterm, rexterm,
-hcterm) implements it, and the contract suite in internal/terminal/terminaltest
-holds every adapter to it.
+Package terminal is the contract between magnum and the program that runs
+its panes (herdr; Rex and herdr-core are built, not yet selectable):
+what any such backend must do, in magnum's own types. It holds endpoints,
+groups and panes addressed by opaque ids, a one-call listing, layout,
+shell input, pasted text and keys, screen reads, process info, the error classes
+and the key vocabulary. It imports the standard library alone; an adapter
+(internal/terminal/herdrterm, rexterm, hcterm) implements it, and the contract
+suite in internal/terminal/terminaltest holds every adapter to it.
 
 The rules every backend keeps:
   - Ids are opaque and good only on the Endpoint that gave them, and only while
@@ -43271,9 +43438,15 @@ The rules every backend keeps:
 
 CONSTANTS
 
-const BackendHerdr = "herdr"
-    BackendHerdr is herdr's name, the only backend built: Endpoint.Backend,
-    and the value of [panes] backend.
+const (
+	BackendHerdr     = "herdr"
+	BackendRex       = "rex"
+	BackendHerdrCore = "herdr-core"
+)
+    The backends' names: Endpoint.Backend, and the values of [panes] backend
+    and factory. herdr is the one the daemons run on; Rex's (rexterm) and
+    herdr-core's (hcterm) adapters are built, and a daemon's panes can be opened
+    on them (app.OpenPanes), but [panes] does not take them yet.
 
 
 VARIABLES
@@ -43331,6 +43504,12 @@ var (
 
 
 FUNCTIONS
+
+func Between(from, to Endpoint) string
+    Between names a move of magnum's panes from from to to in words: herdr's own
+    between two herdr sessions ("herdr session default to reviews"), as every
+    build said, and both places otherwise ("herdr session default to Rex session
+    reviews").
 
 func CheckKeys(keys ...Key) error
     CheckKeys is nil when keys are one or more keys of the vocabulary, else an
@@ -43454,16 +43633,42 @@ type Backend interface {
     Keys and Split: ErrInvalidInput).
 
 type Endpoint struct {
-	Backend string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
-	Name    string `json:"name"`
-	Socket  string `json:"socket"`
+	Backend  string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
+	Name     string `json:"name"`
+	Socket   string `json:"socket"`
+	Scope    string `json:"scope,omitempty"`    // the destination's own id once bound: "" before, and on herdr
+	Instance string `json:"instance,omitempty"` // the server state's id once bound: "" before, and on herdr and Rex
 }
-    Endpoint is one server of a backend: its name (`herdr --session <name>` for
-    herdr) and its socket. It is the registry's kv herdr.panes record as every
-    build wrote it, which names no backend: that reads as herdr.
+    Endpoint is where magnum's panes are, their binding: the backend, the name
+    of the destination on its server (`herdr --session <name>` for herdr, a Rex
+    session's label, a herdr-core space) and the server's socket, and, once
+    bound, the backend's own id of that destination (Scope: Rex's full session
+    id, since a label is never an address) and of the server's state (Instance:
+    herdr-core's core id, which a wiped state gets anew). It is the registry's
+    kv herdr.panes record (Recorded): as every build before the backends wrote
+    it, it names no backend and reads as herdr's.
 
 func (e Endpoint) BackendName() string
     BackendName is the backend the endpoint is of: Backend, else herdr.
+
+func (e Endpoint) Recorded() Endpoint
+    Recorded is e as the registry's kv herdr.panes records it: a herdr endpoint
+    names no backend, so its record stays the one every build wrote and every
+    build reads; any other names its own.
+
+func (e Endpoint) Same(o Endpoint) bool
+    Same reports whether e and o are one destination of magnum's panes, whose
+    ids are good on both: the binding comparison. A herdr server is its socket
+    (each session has its own), so two herdr endpoints are one where their
+    sockets are one path, whatever their names, as every comparison of herdr
+    sessions was. Rex's sessions and herdr-core's spaces share their server's
+    socket, so there the name must match too, and the Scope and the Instance
+    where both endpoints have one (an endpoint the config names has neither
+    until it is bound). Endpoints of two backends are never one.
+
+func (e Endpoint) Where() string
+    Where names e in words: "herdr session reviews", "Rex session reviews",
+    "herdr-core space reviews".
 
 type Foreground struct {
 	Known bool
@@ -43720,7 +43925,7 @@ a restart; never its name.
 
 CONSTANTS
 
-const BackendName = "herdr-core"
+const BackendName = terminal.BackendHerdrCore
     BackendName is herdr-core's name, as Endpoint.Backend says it.
 
 
@@ -44209,8 +44414,17 @@ It logs nothing.
 
 CONSTANTS
 
-const BackendRex = "rex"
+const BackendRex = terminal.BackendRex
     BackendRex is Rex's name: Endpoint.Backend of every rexterm backend.
+
+
+FUNCTIONS
+
+func LabelOnly(name string) bool
+    LabelOnly reports whether -s reads name as a label alone: Rex finds a
+    session by its position too, and by the end of its id (4 characters or more,
+    probed for blocks), and a leading - is a flag. The config checks [rex]'s
+    session names by it.
 
 
 TYPES

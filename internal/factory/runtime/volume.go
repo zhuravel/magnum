@@ -41,6 +41,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -605,8 +606,7 @@ func (r *Runtime) stopFor(ctx context.Context, t registry.Task, a registry.Attem
 	r.mu.Unlock()
 	stopper, ok := r.d.Herdr.(serverStopper)
 	if !ok || !ownSession(r.d.Config) {
-		return r.tell(ctx, t, st, h, st.role.Name+"'s agent exited at its start ("+line+"); the factory's herdr session is not its own, "+
-			"so it never stops its server", "")
+		return r.tell(ctx, t, st, h, st.role.Name+"'s agent exited at its start ("+line+"); "+notOwnSession(r.d.Config), "")
 	}
 	if err := r.mayRestart(ctx, t, st); err != nil {
 		return err
@@ -767,14 +767,30 @@ func (r *Runtime) healStep(ctx context.Context, t registry.Task, a registry.Atte
 
 // ownSession reports whether the factory's herdr session is its own: a
 // named session that is neither yours ([terminal] session, [herdr] socket)
-// nor magnum's review panes'. Only its server may a heal stop.
+// nor magnum's review panes'. Only its server may a heal stop. The
+// comparisons are of bindings (terminal.Endpoint.Same: on herdr one
+// socket, one server); the factory's panes off herdr are in no herdr
+// session, so it stops no server there.
 func ownSession(c *config.Config) bool {
-	f, y, rv := c.FactoryHerdr(), c.YourHerdr(), c.ReviewHerdr()
+	f, y, rv := c.FactoryPanes(), c.YourPanes(), c.ReviewPanes()
+	if f.BackendName() != terminal.BackendHerdr {
+		return false
+	}
 	if f.Name == "default" || f.Name == y.Name || f.Name == rv.Name {
 		return false
 	}
-	same := func(a, b string) bool { return a != "" && b != "" && filepath.Clean(a) == filepath.Clean(b) }
-	return !same(f.Socket, y.Socket) && !same(f.Socket, rv.Socket) && !same(f.Socket, herdr.SessionSocket(y.Name))
+	same := func(a, b terminal.Endpoint) bool { return a.Socket != "" && b.Socket != "" && a.Same(b) }
+	yourName := config.HerdrPanes(herdr.Session{Name: y.Name, Socket: herdr.SessionSocket(y.Name)})
+	return !same(f, y) && !same(f, rv) && !same(f, yourName)
+}
+
+// notOwnSession says why a heal stops no server (ownSession false, or a
+// herdr with no stop): on herdr in the words every build used.
+func notOwnSession(c *config.Config) string {
+	if f := c.FactoryPanes(); f.BackendName() != terminal.BackendHerdr {
+		return "the factory's panes are in " + f.Where() + ", whose server it never stops"
+	}
+	return "the factory's herdr session is not its own, so it never stops its server"
 }
 
 // othersLive names what a stop of the factory's herdr server would end

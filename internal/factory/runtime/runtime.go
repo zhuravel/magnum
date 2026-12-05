@@ -394,8 +394,18 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 		Clock: d.Clock, Sleep: s.sleep, ClaudeDir: s.claudeDir, CodexHome: s.codexHome, Log: slogLogger{log},
 		Tag: Tag, OwnerName: r.ownerName, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
 		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch})
+	// The runtime's own reads (snapshots, screens, closes) go through the
+	// herdr its manager drives: off herdr the terminal bridge bound to the
+	// agents store's names; on herdr the same client.
+	r.d.Herdr = r.mgr.Herdr()
 	return r, nil
 }
+
+// Herdr is the herdr the runtime drives its agents through (Deps.Herdr as
+// its agents manager binds it, agents.Manager.Herdr): the copies' guard
+// and their snapshots read the factory's agents through it, by their names
+// off herdr too.
+func (r *Runtime) Herdr() agents.Herdr { return r.d.Herdr }
 
 // ErrDraining is a launch the daemon's drain stopped while it waited for the
 // stagger (BeginDrain): no agent started.

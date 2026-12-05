@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // The CLI and the herdr sessions: magnum's review panes run in the session
@@ -26,8 +27,8 @@ import (
 // plugin runs and the toasts show.
 
 // reviewsSession is a named review session of the act harness's.
-func reviewsSession(h *actHarness) herdr.Session {
-	return herdr.Session{Name: "reviews", Socket: filepath.Join(h.home, "reviews.sock")}
+func reviewsSession(h *actHarness) terminal.Endpoint {
+	return terminal.Endpoint{Name: "reviews", Socket: filepath.Join(h.home, "reviews.sock")}
 }
 
 // `magnum open` reveals a client of the session magnum's panes are in, the
@@ -50,12 +51,12 @@ func TestOpenRevealsTheClientOfThePaneSession(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if hc, ok := d.Herdr.(*herdr.Client); d.PaneSession != recorded || !ok || hc.Socket != recorded.Socket {
-		t.Fatalf("the act commands drive %+v in session %+v, want the recorded %+v", d.Herdr, d.PaneSession, recorded)
+	if hc, ok := d.Herdr.(*herdr.Client); d.Binding != (terminal.Endpoint{Name: recorded.Name, Socket: recorded.Socket}) || !ok || hc.Socket != recorded.Socket {
+		t.Fatalf("the act commands drive %+v in session %+v, want the recorded %+v", d.Herdr, d.Binding, recorded)
 	}
 
 	h := newActHarness(t)
-	h.d.PaneSession = reviewsSession(h)
+	h.d.Binding = reviewsSession(h)
 	pr := h.seedPR("talkable/talkable", 5, store.PRReviewed)
 	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", "p_1", "w_1")
 	if code := h.cmd("open", "5", "--new-window"); code != 0 {
@@ -72,7 +73,7 @@ func TestOpenRevealsTheClientOfThePaneSession(t *testing.T) {
 func TestHerdrErrNamesThePaneSession(t *testing.T) {
 	h := newActHarness(t)
 	reviews := reviewsSession(h)
-	h.d.PaneSession = reviews
+	h.d.Binding = reviews
 	pr := h.seedPR("talkable/talkable", 5, store.PRReviewed)
 	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", "p_1", "w_1")
 	h.hd.focusErr = map[string]error{"mg-talkable-5-judge": fmt.Errorf("herdr agent.focus: %w: %w", herdr.ErrUnavailable, syscall.ENOENT)}
@@ -83,7 +84,7 @@ func TestHerdrErrNamesThePaneSession(t *testing.T) {
 		"start `herdr --session reviews`, then retry")
 
 	h.errb.Reset()
-	h.d.PaneSession = herdr.Session{Name: "default", Socket: h.d.Cfg.Herdr.Socket}
+	h.d.Binding = terminal.Endpoint{Name: "default", Socket: h.d.Cfg.Herdr.Socket}
 	if code := h.cmd("open", "5"); code != 1 {
 		t.Fatalf("exit %d, want 1: %s", code, h.errb.String())
 	}
@@ -101,7 +102,7 @@ func TestHerdrErrNamesThePaneSession(t *testing.T) {
 func TestAWorkspaceIDFromAnotherHerdrSessionIsNotTrusted(t *testing.T) {
 	h := newActHarness(t)
 	reviews := reviewsSession(h)
-	h.d.PaneSession = reviews
+	h.d.Binding = reviews
 	inReviews := h.seedPR("talkable/talkable", 5, store.PRReviewed)
 	h.session(inReviews.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", "p_1", "w_1")
 	inSlot := h.seedPR("talkable/talkable", 6, store.PRReviewed)
@@ -173,8 +174,8 @@ func TestUIOpenOpensThePopupInTheSessionThePluginRanIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hc, ok := d.Herdr.(*herdr.Client); !ok || hc.Socket != tc.want.Socket || d.PaneSession != tc.want {
-			t.Fatalf("with HERDR_SOCKET_PATH %q the popup opens through %+v in %+v, want %+v", tc.env, d.Herdr, d.PaneSession, tc.want)
+		if hc, ok := d.Herdr.(*herdr.Client); !ok || hc.Socket != tc.want.Socket || d.Binding != config.HerdrPanes(tc.want) {
+			t.Fatalf("with HERDR_SOCKET_PATH %q the popup opens through %+v in %+v, want %+v", tc.env, d.Herdr, d.Binding, tc.want)
 		}
 	}
 }
@@ -185,7 +186,7 @@ func TestUIOpenOpensThePopupInTheSessionThePluginRanIn(t *testing.T) {
 // counted.
 func TestStatusCountsWorkingAgentsInBothSessions(t *testing.T) {
 	_, _, d, _ := statusFixture(t)
-	d.PaneSession = herdr.Session{Name: "reviews", Socket: "/run/herdr/reviews.sock"}
+	d.Binding = terminal.Endpoint{Name: "reviews", Socket: "/run/herdr/reviews.sock"}
 	d.Yours = fakeSnap{snap: herdr.Snapshot{Agents: []herdr.AgentInfo{{Agent: "codex", AgentStatus: herdr.StatusWorking},
 		{Agent: "claude", AgentStatus: herdr.StatusWorking}, {Agent: "codex", AgentStatus: herdr.StatusIdle}}}}
 	text := func() (statusReport, string) {
@@ -222,7 +223,7 @@ func TestStatusCountsWorkingAgentsInBothSessions(t *testing.T) {
 // panes, in the text and on the dashboard.
 func TestStatusNamesTheHerdrSessionThatIsDown(t *testing.T) {
 	_, _, d, _ := statusFixture(t)
-	d.PaneSession = herdr.Session{Name: "reviews", Socket: "/run/herdr/reviews.sock"}
+	d.Binding = terminal.Endpoint{Name: "reviews", Socket: "/run/herdr/reviews.sock"}
 	d.Herdr = fakeSnap{err: fmt.Errorf("herdr session.snapshot: %w: %w", herdr.ErrUnavailable, syscall.ENOENT)}
 	r, err := statusGather(context.Background(), d, statusOptions{})
 	if err != nil {
@@ -241,8 +242,8 @@ func TestStatusNamesTheHerdrSessionThatIsDown(t *testing.T) {
 // does not run yet is a warning that says how it starts.
 func TestStatusShowsAMoveOfThePanes(t *testing.T) {
 	_, st, d, now := statusFixture(t)
-	from := d.Config.YourHerdr()
-	d.PaneSession = from
+	from := d.Config.YourPanes()
+	d.Binding = from
 	d.Config.Herdr.ReviewSession = "reviews"
 	pauses := func() (statusReport, string) {
 		t.Helper()
@@ -257,7 +258,7 @@ func TestStatusShowsAMoveOfThePanes(t *testing.T) {
 	_, out := pauses()
 	actContains(t, out, "moving magnum's panes from herdr session default to reviews", "no new round starts")
 
-	mv := engine.PanesMove{From: from, To: d.Config.ReviewHerdr(), Since: now.Add(-40 * time.Minute),
+	mv := engine.PanesMove{From: from, To: d.Config.ReviewPanes(), Since: now.Add(-40 * time.Minute),
 		Subject: "pr:talkable/talkable#5", Reason: "an agent works in its pane"}
 	raw, _ := json.Marshal(mv)
 	if err := st.SetKV(context.Background(), engine.KVHerdrPanesMove, string(raw)); err != nil {
@@ -283,7 +284,7 @@ func TestStatusShowsAMoveOfThePanes(t *testing.T) {
 // says that its herdr reads are the old session's and to reopen it.
 func TestStatusOpenAcrossAMoveOfThePanesReadsWhereTheyAreNow(t *testing.T) {
 	_, st, d, _ := statusFixture(t)
-	d.PaneSession = d.Config.YourHerdr() // where the panes were when it opened
+	d.Binding = d.Config.YourPanes() // where the panes were when it opened
 	d.Config.Herdr.ReviewSession = "reviews"
 	raw, _ := json.Marshal(d.Config.ReviewHerdr())
 	if err := st.SetKV(context.Background(), store.KVHerdrPanes, string(raw)); err != nil {
@@ -319,9 +320,9 @@ func TestTheScreensKeysFollowAMoveOfThePanes(t *testing.T) {
 	actNewDeps = func(*Context, actMode) (*actDeps, error) {
 		opened++
 		d := *h.d
-		d.PaneSession = herdr.Session{Name: "default", Socket: h.d.Cfg.Herdr.Socket}
+		d.Binding = terminal.Endpoint{Name: "default", Socket: h.d.Cfg.Herdr.Socket}
 		if v, ok, err := h.st.GetKV(h.ctx, store.KVHerdrPanes); err == nil && ok {
-			if err := json.Unmarshal([]byte(v), &d.PaneSession); err != nil {
+			if err := json.Unmarshal([]byte(v), &d.Binding); err != nil {
 				t.Error(err)
 			}
 		}

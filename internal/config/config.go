@@ -66,6 +66,8 @@ type Config struct {
 	Herdr      Herdr      `toml:"herdr"`
 	Terminal   Terminal   `toml:"terminal"`
 	Panes      Panes      `toml:"panes"`
+	Rex        Rex        `toml:"rex"`
+	HerdrCore  HerdrCore  `toml:"herdr_core"`
 	GitHub     GitHub     `toml:"github"`
 	Pipeline   Pipeline   `toml:"pipeline"`
 	Usage      Usage      `toml:"usage"`
@@ -999,7 +1001,7 @@ func LoadWithOptions(layout paths.Layout, file string, opts LoadOptions) (*Confi
 }
 
 // applyOverlay merges the user config: [[identity]], [[watch]], [[pool]]
-// and [[repo]] entries are appended; keys present under [daemon], [herdr], [terminal], [panes],
+// and [[repo]] entries are appended; keys present under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core],
 // [github], [pipeline], [usage], [triage], [learn], [notes], [board], [webhooks], [jira], [staging] and [factory] override the committed values key by key,
 // and [spend.<level>] tables merge into the base's by level, role and key (mergeSpendLevels).
 // Its [kinds.<name>] keys and [[role]] blocks are returned for buildPipeline:
@@ -1023,6 +1025,8 @@ func (c *Config) applyOverlay(path string, data []byte) (*layer, error) {
 	overlaySection(md, "herdr", &c.Herdr, &o.Herdr)
 	overlaySection(md, "terminal", &c.Terminal, &o.Terminal)
 	overlaySection(md, "panes", &c.Panes, &o.Panes)
+	overlaySection(md, "rex", &c.Rex, &o.Rex)
+	overlaySection(md, "herdr_core", &c.HerdrCore, &o.HerdrCore)
 	overlaySection(md, "github", &c.GitHub, &o.GitHub)
 	overlaySection(md, "pipeline", &c.Pipeline, &o.Pipeline)
 	overlaySection(md, "usage", &c.Usage, &o.Usage)
@@ -1133,19 +1137,21 @@ func Defaults() *Config {
 			ShellPath:                true,
 			OpenHold:                 Duration{30 * time.Minute},
 		},
-		Herdr:    Herdr{Socket: "~/.config/herdr/herdr.sock", Notify: true},
-		Terminal: Terminal{App: "Terminal", Session: "default", Mouse: true, Icons: "unicode"},
-		Panes:    Panes{Backend: terminal.BackendHerdr},
-		GitHub:   GitHub{Transport: "gh", BudgetFloor: DefaultBudgetFloor},
-		Pipeline: Pipeline{PromptsDir: "{{repo}}/prompts", JudgeOwnPass: OwnPassParallel, RelatedLookback: Duration{14 * 24 * time.Hour}, RelatedIgnore: DefaultRelatedIgnore(), JudgeFreshAfter: Duration{90 * time.Minute}, FullPassEvery: DefaultFullPassEvery, AuditEvery: DefaultAuditEvery, ApproveAfterFullPass: DefaultApproveAfterFullPass, MaxSimplifications: DefaultMaxSimplifications, FullPassLines: DefaultFullPassLines, FullPassFiles: DefaultFullPassFiles, FullPassAfter: Duration{DefaultFullPassAfter}, JudgeFallback: DefaultJudgeFallback, FixRole: RoleClaudeFix, FixCycles: DefaultFixCycles, Autofix: AutofixNever, SettleQuiet: Duration{3 * time.Minute}, SettleMax: Duration{20 * time.Minute}, MagnumLateAfter: Duration{2 * time.Hour}, AutofixMaxLoops: DefaultAutofixMaxLoops, HandsOffAfterPush: Duration{30 * time.Minute}, FixCompactAt: DefaultFixCompactAt, WhiteboardRole: RoleClaudeWhiteboard, Spend: SpendMedium},
-		Usage:    Usage{CodexSoft: 80, CodexHard: 95},
-		Staging:  Staging{StaleCleanup: StaleCleanupPush, AutoDeploy: true},
-		Triage:   DefaultTriage(),
-		Learn:    DefaultLearn(),
-		Notes:    DefaultNotes(),
-		Board:    Board{RecentClosed: Duration{24 * time.Hour}, Shimmer: true, OwnPRs: OwnPRsBoard},
-		Webhooks: Webhooks{Mode: WebhooksOff, Wait: Duration{25 * time.Second}, StaleAfter: Duration{90 * time.Second}},
-		Factory:  DefaultFactory(),
+		Herdr:     Herdr{Socket: "~/.config/herdr/herdr.sock", Notify: true},
+		Terminal:  Terminal{App: "Terminal", Session: "default", Mouse: true, Icons: "unicode"},
+		Panes:     Panes{Backend: terminal.BackendHerdr},
+		Rex:       DefaultRex(),
+		HerdrCore: DefaultHerdrCore(),
+		GitHub:    GitHub{Transport: "gh", BudgetFloor: DefaultBudgetFloor},
+		Pipeline:  Pipeline{PromptsDir: "{{repo}}/prompts", JudgeOwnPass: OwnPassParallel, RelatedLookback: Duration{14 * 24 * time.Hour}, RelatedIgnore: DefaultRelatedIgnore(), JudgeFreshAfter: Duration{90 * time.Minute}, FullPassEvery: DefaultFullPassEvery, AuditEvery: DefaultAuditEvery, ApproveAfterFullPass: DefaultApproveAfterFullPass, MaxSimplifications: DefaultMaxSimplifications, FullPassLines: DefaultFullPassLines, FullPassFiles: DefaultFullPassFiles, FullPassAfter: Duration{DefaultFullPassAfter}, JudgeFallback: DefaultJudgeFallback, FixRole: RoleClaudeFix, FixCycles: DefaultFixCycles, Autofix: AutofixNever, SettleQuiet: Duration{3 * time.Minute}, SettleMax: Duration{20 * time.Minute}, MagnumLateAfter: Duration{2 * time.Hour}, AutofixMaxLoops: DefaultAutofixMaxLoops, HandsOffAfterPush: Duration{30 * time.Minute}, FixCompactAt: DefaultFixCompactAt, WhiteboardRole: RoleClaudeWhiteboard, Spend: SpendMedium},
+		Usage:     Usage{CodexSoft: 80, CodexHard: 95},
+		Staging:   Staging{StaleCleanup: StaleCleanupPush, AutoDeploy: true},
+		Triage:    DefaultTriage(),
+		Learn:     DefaultLearn(),
+		Notes:     DefaultNotes(),
+		Board:     Board{RecentClosed: Duration{24 * time.Hour}, Shimmer: true, OwnPRs: OwnPRsBoard},
+		Webhooks:  Webhooks{Mode: WebhooksOff, Wait: Duration{25 * time.Second}, StaleAfter: Duration{90 * time.Second}},
+		Factory:   DefaultFactory(),
 	}
 	c.Normalize()
 	return c
@@ -1181,6 +1187,8 @@ func (c *Config) expand() {
 	c.Jira.TokenFile = c.configPath(c.Jira.TokenFile)
 	c.Linear.TokenFile = c.configPath(c.Linear.TokenFile)
 	c.expandStaging()
+	c.expandRex()
+	c.expandHerdrCore()
 	c.expandFactory()
 	for i := range c.Watches {
 		c.Watches[i].CloneRoot = paths.Expand(c.Watches[i].CloneRoot)

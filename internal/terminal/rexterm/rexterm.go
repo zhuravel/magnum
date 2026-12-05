@@ -27,7 +27,7 @@ import (
 )
 
 // BackendRex is Rex's name: Endpoint.Backend of every rexterm backend.
-const BackendRex = "rex"
+const BackendRex = terminal.BackendRex
 
 // shellFlavor is the block magnum's panes are: a terminal running the
 // user's login shell.
@@ -78,7 +78,7 @@ func checkEndpoint(ep terminal.Endpoint) error {
 	if strings.TrimSpace(ep.Name) == "" {
 		return fmt.Errorf("%w: rexterm: the endpoint names no session", terminal.ErrInvalidInput)
 	}
-	if !labelOnly(ep.Name) {
+	if !LabelOnly(ep.Name) {
 		return fmt.Errorf("%w: rexterm: Rex would read the session name %q as more than a label (digits alone, 4 hex characters or more, or a leading -)",
 			terminal.ErrInvalidInput, ep.Name)
 	}
@@ -88,10 +88,11 @@ func checkEndpoint(ep terminal.Endpoint) error {
 	return nil
 }
 
-// labelOnly reports whether -s reads name as a label alone: Rex finds a
+// LabelOnly reports whether -s reads name as a label alone: Rex finds a
 // session by its position too, and by the end of its id (4 characters or
-// more, probed for blocks), and a leading - is a flag.
-func labelOnly(name string) bool {
+// more, probed for blocks), and a leading - is a flag. The config checks
+// [rex]'s session names by it.
+func LabelOnly(name string) bool {
 	return !strings.HasPrefix(name, "-") && !digitsRe.MatchString(name) && !hexRe.MatchString(name)
 }
 

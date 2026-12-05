@@ -38,7 +38,7 @@ var stagingAutoHolds = []struct {
 // its herdr ids are your session's (withPanesInYours on its Deps), and the
 // config names session reviews.
 func movePanesHold(h *harness) {
-	h.e.d.PaneSession, h.cfg.Herdr.Socket = yourPanes, yourPanes.Socket
+	h.e.d.Binding, h.cfg.Herdr.Socket = yourPanes, yourPanes.Socket
 	h.moveToReviews()
 }
 

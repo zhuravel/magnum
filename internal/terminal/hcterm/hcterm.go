@@ -31,7 +31,7 @@ import (
 )
 
 // BackendName is herdr-core's name, as Endpoint.Backend says it.
-const BackendName = "herdr-core"
+const BackendName = terminal.BackendHerdrCore
 
 // The labels the adapter keeps on its terminals.
 const (

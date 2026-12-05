@@ -35,6 +35,17 @@ import (
 // config.
 func appEngine(t *testing.T, panes *herdr.Session, opts app.Options, edit func(*config.Config), mods ...func(*Deps)) (*Engine, *app.App, string) {
 	t.Helper()
+	var rec []byte
+	if panes != nil {
+		rec, _ = json.Marshal(panes)
+	}
+	return appEngineRecorded(t, rec, opts, edit, mods...)
+}
+
+// appEngineRecorded is appEngine on a registry whose kv store.KVHerdrPanes
+// holds rec (nil: none).
+func appEngineRecorded(t *testing.T, rec []byte, opts app.Options, edit func(*config.Config), mods ...func(*Deps)) (*Engine, *app.App, string) {
+	t.Helper()
 	storetest.Parallel(t)
 	home := t.TempDir()
 	cfgText := strings.ReplaceAll(testConfigTOML, "HOME", home)
@@ -51,9 +62,8 @@ func appEngine(t *testing.T, panes *herdr.Session, opts app.Options, edit func(*
 		edit(cfg)
 	}
 	st := storetest.OpenFile(t, layout.DB())
-	if panes != nil {
-		b, _ := json.Marshal(panes)
-		if err := st.SetKV(context.Background(), store.KVHerdrPanes, string(b)); err != nil {
+	if rec != nil {
+		if err := st.SetKV(context.Background(), store.KVHerdrPanes, string(rec)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -276,7 +286,7 @@ func launchedSessions(run *execx.Fake) []string {
 func TestADownReviewSessionIsOpenedAtMostTwiceAnHour(t *testing.T) {
 	var opened atomic.Int32
 	h := newHarness(t, func(h *harness) {
-		h.d.PaneSession = reviewsPanes
+		h.d.Binding = reviewsPanes
 		h.moveToReviews()
 		h.d.OpenHerdr = func(context.Context) error { opened.Add(1); return nil }
 	})
@@ -371,7 +381,7 @@ func TestAReviewSessionThatRunsButDoesNotAnswerIsNotOpened(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var opened atomic.Int32
 			h := newHarness(t, func(h *harness) {
-				h.d.PaneSession = reviewsPanes
+				h.d.Binding = reviewsPanes
 				h.moveToReviews()
 				h.d.OpenHerdr = func(context.Context) error { opened.Add(1); return nil }
 			})
@@ -399,7 +409,7 @@ func TestAReviewSessionThatRunsButDoesNotAnswerIsNotOpened(t *testing.T) {
 func TestADownReviewSessionIsNotOpenedWhileThePanesMoveAway(t *testing.T) {
 	var opened atomic.Int32
 	h := newHarness(t, func(h *harness) {
-		h.d.PaneSession = reviewsPanes
+		h.d.Binding = reviewsPanes
 		h.d.OpenHerdr = func(context.Context) error { opened.Add(1); return nil }
 	})
 	h.hd.mu.Lock()

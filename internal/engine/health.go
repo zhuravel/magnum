@@ -167,7 +167,7 @@ func (e *Engine) openPaneSession(ctx context.Context, cause error, waits string)
 		return
 	}
 	e.herdrOpened = now
-	name := e.d.PaneSession.Name
+	name := e.d.Binding.Name
 	if err := e.d.OpenHerdr(ctx); err != nil {
 		e.event(ctx, "warn", "", "herdr.opened",
 			fmt.Sprintf("could not open `herdr --session %s`, the herdr session of magnum's panes, where no server runs (%v): %v; it is tried again in %s",

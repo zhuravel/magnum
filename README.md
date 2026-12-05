@@ -419,14 +419,49 @@ point them back at your session and set `review_session` to that session, and no
 too (`[factory] herdr_session = "default"`).
 
 `[panes] backend` is the program that runs magnum's own panes, for both daemons (the review panes and the
-factory's). `"herdr"`, the default, is the only one built, and `""` means herdr too. Rex and herdr-core are
-planned, and any other value is refused (`magnum config` names it). `[herdr]` and `[factory]` still name the
-sessions and their sockets.
+factory's). `"herdr"`, the default, is the one the daemons take, and `""` means herdr too. `"rex"` and
+`"herdr-core"` are built but not selectable yet: `magnum config` refuses them, and any other value, and names
+the value. `[panes] factory` puts the factory's panes on another backend than `backend` (`""`, the default,
+follows `backend`; the same values are refused the same way); the factory's local review opens its rounds
+where `backend` puts the review panes. On herdr, `[herdr]` and `[factory]` still name the sessions and their
+sockets. `magnum config` prints a `panes:` line that says where the review panes and the factory's go.
 
 ```toml
 [panes]
 backend = "herdr"
+# factory = ""
 ```
+
+`[rex]` describes magnum's own Rex server, for when `[panes]` takes `"rex"`: `binary` is the rex CLI (`""`
+is rex on PATH), `state_dir` is the server's state (`""` is `rex` in magnum's state directory), and
+`socket` is its socket (`""` is `server.sock` in `state_dir`). `review_session` (`"reviews"`) and
+`factory_session` (`"factory"`) are the two sessions, which must differ and be labels Rex reads as names
+(not digits alone, not 4 or more hex characters). `max_windows` (256) is the windows per session.
+`[herdr_core]` describes the herdr-core session (the Herdr app's core) for `"herdr-core"`: `binary` is the
+hc CLI, `session` (`"magnum"`) is the one core session that holds both daemons' panes, `socket` is its
+core's socket (`""` is `~/.local/state/herdr-core/<session>/<session>.sock`), and `review_space`
+(`"reviews"`) and `factory_space` (`"factory"`) are the two spaces, which must differ. Paths must be
+absolute when set.
+
+```toml
+[rex]
+binary = ""
+review_session = "reviews"
+factory_session = "factory"
+max_windows = 256
+
+[herdr_core]
+binary = ""
+session = "magnum"
+review_space = "reviews"
+factory_space = "factory"
+```
+
+Each registry records where its panes' ids come from (kv `herdr.panes`: magnum's registry, and the
+factory's agents store), as the binding of a backend, a place and a socket. A herdr record keeps the form
+every build wrote. Two bindings are one where the ids are good on both: on herdr one socket, whatever the
+session's name; on Rex and herdr-core the socket and the session or space, since one server holds both.
+`status` names the place off herdr, and focus, reveal, sidebar tokens and popups stay herdr's.
 
 A command handed to the daemon waits up to 30 s for its answer (the daemon answers requests before its
 GitHub poll and between the poll's GitHub calls, so one waits for a single call); a request still pending says how to follow it (`magnum logs request:<id> -f`). A request

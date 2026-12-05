@@ -3,9 +3,10 @@ package engine
 // The move of magnum's panes to another herdr session. Each herdr server
 // numbers its workspaces, tabs and panes from w1, so the registry's herdr
 // ids are good only on the server that gave them: store.KVHerdrPanes names
-// it, and the App opens its panes there (Deps.PaneSession), never where the
+// it, and the App opens its panes there (Deps.Binding), never where the
 // config says. When [herdr] review_session names another session
-// (config.Config.ReviewHerdr), the daemon moves them. Until then it holds
+// (config.Config.ReviewHerdr; ReviewPanes on [panes] backend, compared as
+// bindings, terminal.Endpoint.Same), the daemon moves them. Until then it holds
 // whatever would open panes in the old session, as a drain does
 // (panesMoving: rounds, retros, curations, the gate, fixes, whiteboards,
 // opens). At the first tick with nothing in flight (restartForBuild) it
@@ -31,7 +32,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +39,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -87,16 +88,18 @@ func (e *Engine) panesMoved() error {
 }
 
 // PanesMove is a move of magnum's panes that waits (KVHerdrPanesMove): the
-// session the registry's ids belong to and the one the config names, since
-// when it waits, and why the last try stopped short: Subject is the PR
+// binding the registry's ids belong to and the destination the config
+// names (each as the registry records it: a herdr session as every build
+// wrote it), since when it waits, and why the last try stopped short:
+// Subject is the PR
 // whose park was refused ("" when the old server did not answer or ran
 // none, the registry could not be read, or the restart was refused).
 type PanesMove struct {
-	From    herdr.Session `json:"from"`
-	To      herdr.Session `json:"to"`
-	Since   time.Time     `json:"since"`
-	Subject string        `json:"subject,omitempty"`
-	Reason  string        `json:"reason"`
+	From    terminal.Endpoint `json:"from"`
+	To      terminal.Endpoint `json:"to"`
+	Since   time.Time         `json:"since"`
+	Subject string            `json:"subject,omitempty"`
+	Reason  string            `json:"reason"`
 }
 
 // ReadPanesMove reads KVHerdrPanesMove (false when no move waits, or the
@@ -113,24 +116,21 @@ func ReadPanesMove(ctx context.Context, st *store.Store) (PanesMove, bool) {
 	return m, true
 }
 
-// sameServer reports whether two herdr sessions are one server: their
-// sockets are one path.
-func sameServer(a, b herdr.Session) bool {
-	return filepath.Clean(a.Socket) == filepath.Clean(b.Socket)
-}
-
-// panesMoveDue is the move this daemon owes: from the session the
-// registry's herdr ids belong to (Deps.PaneSession) to the one the config
-// names, when they are two servers. None for a daemon that knows no
-// session (a replay's engine), a dry run, `magnum daemon --once` (no
-// launchd starts it again) or one with no agents to park.
-func (e *Engine) panesMoveDue() (from, to herdr.Session, ok bool) {
-	from = e.d.PaneSession
+// panesMoveDue is the move this daemon owes: from the binding the
+// registry's ids belong to (Deps.Binding) to where the config puts the
+// review panes (config.Config.ReviewPanes), when they are two destinations
+// (terminal.Endpoint.Same: on herdr two servers, as before; on Rex and
+// herdr-core, whose destinations share their server's socket, two sessions
+// or spaces). None for a daemon that knows no binding (a replay's engine),
+// a dry run, `magnum daemon --once` (no launchd starts it again) or one
+// with no agents to park.
+func (e *Engine) panesMoveDue() (from, to terminal.Endpoint, ok bool) {
+	from = e.d.Binding
 	if e.d.DryRun || e.once || e.d.Agents == nil || e.d.Herdr == nil || from.Socket == "" || e.cfg == nil {
-		return herdr.Session{}, herdr.Session{}, false
+		return terminal.Endpoint{}, terminal.Endpoint{}, false
 	}
-	to = e.cfg.ReviewHerdr()
-	return from, to, !sameServer(from, to)
+	to = e.cfg.ReviewPanes()
+	return from, to, !from.Same(to)
 }
 
 // panesMoving is why the daemon holds new work for a move of magnum's
@@ -140,33 +140,35 @@ func (e *Engine) panesMoving() string {
 	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("moving magnum's panes from herdr session %s to %s", from.Name, to.Name)
+	return "moving magnum's panes from " + terminal.Between(from, to)
 }
 
-// recordPanes writes, at startup, the herdr session the registry's ids
-// belong to when nothing records it yet: the App's (Deps.PaneSession), your
-// session while the registry recorded none, where every build before the
-// record opened its panes. A record stays, but for its name while the
-// config names the same server (a renamed [terminal] session: the reveals
-// use the name), and a move's wait is dropped once the config no longer
-// asks for one. A dry run and an engine that knows no session (a replay's)
-// write nothing.
+// recordPanes writes, at startup, the binding the registry's ids belong to
+// when nothing records it yet: the App's (Deps.Binding), your herdr session
+// while the registry recorded none, where every build before the record
+// opened its panes; a herdr binding as every build wrote it
+// (terminal.Endpoint.Recorded). A record stays, but for its name while the
+// config puts the review panes in the same destination (on herdr a renamed
+// [terminal] session: the reveals use the name), and a move's wait is
+// dropped once the config no longer asks for one. A dry run and an engine
+// that knows no binding (a replay's) write nothing.
 func (e *Engine) recordPanes(ctx context.Context) {
-	s := e.d.PaneSession
+	s := e.d.Binding
 	if e.d.DryRun || s.Socket == "" || e.cfg == nil {
 		return
 	}
-	if want := e.cfg.ReviewHerdr(); sameServer(s, want) {
+	if want := e.cfg.ReviewPanes(); s.Same(want) {
 		e.delKV(ctx, KVHerdrPanesMove)
 		s.Name = want.Name
 	}
+	s = s.Recorded()
 	if v, ok := e.getKV(ctx, store.KVHerdrPanes); ok {
-		var rec herdr.Session
-		if json.Unmarshal([]byte(v), &rec) == nil && rec == s {
+		var rec terminal.Endpoint
+		if json.Unmarshal([]byte(v), &rec) == nil && rec.Recorded() == s {
 			return
 		}
-		if !sameServer(rec, s) {
-			return // the App refuses a record it cannot read; one of another server is the move's to change
+		if !rec.Same(s) {
+			return // the App refuses a record it cannot read; one of another destination is the move's to change
 		}
 	}
 	if raw, err := json.Marshal(s); err == nil {
@@ -185,10 +187,10 @@ func (e *Engine) recordPanes(ctx context.Context) {
 // the next idle tick tries again. A PR whose round is in flight is never
 // parked: restartBusy keeps the move off while any is, and the PR's own
 // state and reservation are checked again.
-func (e *Engine) movePanes(ctx context.Context, from, to herdr.Session) bool {
+func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool {
 	if _, waiting := ReadPanesMove(ctx, e.st); !waiting && !e.movingBegun {
 		e.event(ctx, "info", "", "herdr.panes_move_begin",
-			fmt.Sprintf("moving magnum's panes from herdr session %s to %s: parking every PR's sessions in %s", from.Name, to.Name, from.Name),
+			fmt.Sprintf("moving magnum's panes from %s: parking every PR's sessions in %s", terminal.Between(from, to), from.Name),
 			map[string]any{"from": from.Name, "to": to.Name})
 	}
 	e.movingBegun = true
@@ -201,7 +203,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to herdr.Session) bool {
 			if herdr.NoServer(err) {
 				return e.moveNoServer(ctx, from, to, err)
 			}
-			return e.panesMoveWaits(ctx, from, to, "", fmt.Sprintf("herdr session %s does not answer: %v", from.Name, err))
+			return e.panesMoveWaits(ctx, from, to, "", fmt.Sprintf("%s does not answer: %v", from.Where(), err))
 		}
 	}
 	var held struct{ subject, reason string }
@@ -223,7 +225,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to herdr.Session) bool {
 	if err != nil {
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot forget the herdr ids: "+err.Error())
 	}
-	raw, _ := json.Marshal(to)
+	raw, _ := json.Marshal(to.Recorded())
 	if err := e.st.SetKV(ctx, store.KVHerdrPanes, string(raw)); err != nil {
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot record the new session: "+err.Error())
 	}
@@ -237,10 +239,10 @@ func (e *Engine) movePanes(ctx context.Context, from, to herdr.Session) bool {
 			". The conversations resume when the PRs' rounds or opens need them."
 	}
 	e.event(ctx, "info", "", "herdr.panes_moved",
-		fmt.Sprintf("magnum's panes moved from herdr session %s to herdr session %s (%s; %d sessions forgot their herdr ids and resume by their conversations); %s",
-			from.Name, to.Name, how, n, next),
+		fmt.Sprintf("magnum's panes moved from %s to %s (%s; %d sessions forgot their herdr ids and resume by their conversations); %s",
+			from.Where(), to.Where(), how, n, next),
 		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n})
-	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to herdr session "+to.Name, body, time.Hour)
+	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to "+to.Where(), body, time.Hour)
 	return true
 }
 
@@ -255,7 +257,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to herdr.Session) bool {
 // agents, some without the names magnum gave them, and Park finds a
 // session's agent only by its name, its pane or its workspace, so such an
 // agent would go on in the old session.
-func (e *Engine) parkForMove(ctx context.Context, id int64, to herdr.Session) (subject, reason string, err error) {
+func (e *Engine) parkForMove(ctx context.Context, id int64, to terminal.Endpoint) (subject, reason string, err error) {
 	pr, err := e.st.PRByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", "", nil
@@ -267,7 +269,7 @@ func (e *Engine) parkForMove(ctx context.Context, id int64, to herdr.Session) (s
 	if slices.Contains(store.InFlightStates, pr.State) {
 		return subject, "its round is " + pr.State, nil
 	}
-	if !e.reserveSlotWork(pr.ID, "its sessions are being parked to move magnum's panes to herdr session "+to.Name) {
+	if !e.reserveSlotWork(pr.ID, "its sessions are being parked to move magnum's panes to "+to.Where()) {
 		return subject, e.heldReason(pr.ID), nil
 	}
 	defer e.endEviction(pr.ID)
@@ -294,11 +296,11 @@ func (e *Engine) parkForMove(ctx context.Context, id int64, to herdr.Session) (s
 // opens (FromApp sets no opener while the panes are there), and the wait
 // names the command that starts it. Once the server answers, the next idle
 // tick parks what it restored.
-func (e *Engine) moveNoServer(ctx context.Context, from, to herdr.Session, cause error) bool {
+func (e *Engine) moveNoServer(ctx context.Context, from, to terminal.Endpoint, cause error) bool {
 	how := "start it (`" + herdrCommand(from.Name) + "`)"
 	if e.d.OpenHerdr != nil {
 		how = "the daemon opens `" + herdrCommand(from.Name) + "` to start it"
-		e.openPaneSession(ctx, cause, "the move of magnum's panes to herdr session "+to.Name+" waits to park what it restores")
+		e.openPaneSession(ctx, cause, "the move of magnum's panes to "+to.Where()+" waits to park what it restores")
 	}
 	return e.panesMoveWaits(ctx, from, to, "", fmt.Sprintf(
 		"no herdr server runs in session %s, which restores magnum's panes when it starts: %s, and the move parks them there",
@@ -318,15 +320,15 @@ func herdrCommand(name string) string {
 // which `magnum status` reads), says so in an event once per reason, and
 // toasts in your session once the move has waited panesMoveToastAfter. It
 // reports false: the move is not done.
-func (e *Engine) panesMoveWaits(ctx context.Context, from, to herdr.Session, subject, reason string) bool {
+func (e *Engine) panesMoveWaits(ctx context.Context, from, to terminal.Endpoint, subject, reason string) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	reason = execx.Redact(reason)
 	now := e.now()
-	mv := PanesMove{From: from, To: to, Since: now, Subject: subject, Reason: reason}
+	mv := PanesMove{From: from.Recorded(), To: to.Recorded(), Since: now, Subject: subject, Reason: reason} // herdr's as every build wrote them
 	prev, had := ReadPanesMove(ctx, e.st)
-	if had && prev.From == from && prev.To == to {
+	if had && prev.From.Recorded() == mv.From && prev.To.Recorded() == mv.To {
 		mv.Since = prev.Since
 	}
 	on := "" // the PR it waits on; the reason says what else it waits on
@@ -335,15 +337,15 @@ func (e *Engine) panesMoveWaits(ctx context.Context, from, to herdr.Session, sub
 	}
 	if !had || prev.Subject != subject || prev.Reason != reason {
 		e.event(ctx, "warn", subject, "herdr.panes_move_waits",
-			fmt.Sprintf("the move of magnum's panes from herdr session %s to %s waits%s: %s; new rounds wait too, and the next tick with nothing in flight tries again",
-				from.Name, to.Name, on, reason),
+			fmt.Sprintf("the move of magnum's panes from %s waits%s: %s; new rounds wait too, and the next tick with nothing in flight tries again",
+				terminal.Between(from, to), on, reason),
 			map[string]any{"from": from.Name, "to": to.Name})
 	}
 	if raw, err := json.Marshal(mv); err == nil {
 		e.setKV(ctx, KVHerdrPanesMove, string(raw))
 	}
 	if now.Sub(mv.Since) >= panesMoveToastAfter {
-		e.urgent("panes-move-waits:"+to.Name, "magnum: its panes wait to move to herdr session "+to.Name,
+		e.urgent("panes-move-waits:"+to.Name, "magnum: its panes wait to move to "+to.Where(),
 			fmt.Sprintf("Since %s%s: %s. No round starts until they move.", mv.Since.Local().Format("15:04"), on, reason),
 			panesMoveToastSpan)
 	}
