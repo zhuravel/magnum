@@ -19,7 +19,7 @@ type HerdrCore struct {
 	// Session is the core session (hc's HC_SESSION).
 	Session string `toml:"session"`
 	// Socket is its core's socket: "" = the session's own
-	// (HerdrCoreSocket).
+	// (HerdrCoreSocket); never another session's (CheckHerdrCoreSocket).
 	Socket string `toml:"socket"`
 	// ReviewSpace and FactorySpace are the spaces of the review panes and
 	// of the factory's (the terminals' herdr.space label, hcterm's
@@ -52,6 +52,33 @@ func CheckHerdrCoreSession(name string) error {
 	return nil
 }
 
+// CheckHerdrCoreSocket refuses a core socket that is not session's (its
+// [herdr_core] session) but another core session's: the Herdr app's own
+// (HerdrCoreYours, in any case, as the socket's name or its folder's), and
+// one hc lays out for another session, <name>/<name>.sock in hc's state or
+// <name>.sock in a folder herdr-core ($XDG_RUNTIME_DIR's), the name compared
+// in any case. A trial's panes, `magnum panes up` and `magnum panes
+// restart` would reach that session's core, the one behind your Herdr
+// window, and take it for magnum's. "" (the session's own) and a socket of
+// another shape are magnum's to name.
+func CheckHerdrCoreSocket(session, socket string) error {
+	if socket == "" {
+		return nil
+	}
+	file, dir := filepath.Base(socket), filepath.Base(filepath.Dir(socket))
+	name, isSock := strings.CutSuffix(file, ".sock")
+	if strings.EqualFold(dir, HerdrCoreYours) || isSock && strings.EqualFold(name, HerdrCoreYours) {
+		return fmt.Errorf("herdr_core.socket %q is the socket of the Herdr app's own core session, yours: a trial or a "+
+			"restart of magnum's core would reach the core behind your Herdr window (leave it empty: the socket of "+
+			"herdr_core.session)", socket)
+	}
+	if isSock && (strings.EqualFold(dir, name) || dir == "herdr-core") && !strings.EqualFold(name, session) {
+		return fmt.Errorf("herdr_core.socket %q is the socket of core session %q, not of herdr_core.session %q: a trial or "+
+			"a restart of magnum's core would reach that session's core (leave it empty: the session's own socket)", socket, name, session)
+	}
+	return nil
+}
+
 // HerdrCoreSocket is the core socket of herdr-core session name as hc lays
 // its state out without $XDG_RUNTIME_DIR (macOS):
 // ~/.local/state/herdr-core/<name>/<name>.sock. It never reads the
@@ -74,7 +101,8 @@ func (c *Config) expandHerdrCore() {
 // validateHerdrCore checks [herdr_core]: a session name hc takes as a
 // folder's and that is not the operator's own, two spaces named alike and apart (one space would hold the
 // review panes and the factory's copies), an absolute socket (or empty,
-// before it is resolved).
+// before it is resolved) that is no other core session's
+// (CheckHerdrCoreSocket).
 func (c *Config) validateHerdrCore() []error {
 	h := c.HerdrCore
 	var errs []error
@@ -86,6 +114,9 @@ func (c *Config) validateHerdrCore() []error {
 		}
 	}
 	if err := CheckHerdrCoreSession(h.Session); err != nil {
+		errs = append(errs, err)
+	}
+	if err := CheckHerdrCoreSocket(h.Session, h.Socket); err != nil {
 		errs = append(errs, err)
 	}
 	if h.ReviewSpace != "" && h.ReviewSpace == h.FactorySpace {

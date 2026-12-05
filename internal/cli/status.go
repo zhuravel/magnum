@@ -78,7 +78,7 @@ func runStatus(c *Context, f statusFlags, pos []string) int {
 	defer cancel()
 
 	d := newStatusDeps(a, c.Version)
-	o := statusOptions{All: f.all, Sizes: f.sizes, NoGitHub: f.watch}
+	o := statusOptions{All: f.all, Sizes: f.sizes, NoGitHub: f.watch, Shadow: true}
 	if len(pos) == 1 {
 		o.Ref = pos[0]
 	}
@@ -202,6 +202,10 @@ type statusOptions struct {
 	// NoGitHub keeps --all from asking GitHub for manual worktree PR states
 	// (--watch would otherwise spend rate budget every redraw).
 	NoGitHub bool
+	// Shadow gathers the shadow tally of each hint backend (statusShadowOf,
+	// which reads the eval runs of the last two days): `magnum status` and
+	// its --json print it, the dashboard and the board show none.
+	Shadow bool
 }
 
 // statusReport is everything `magnum status` shows (and prints with --json).

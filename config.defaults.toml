@@ -162,7 +162,8 @@ backend = "herdr"                 # the program that runs magnum's own panes, th
                                   # zhuravel.magnum.rex runs it, resume rules off; `magnum panes up rex` brings it up,
                                   # `magnum panes restart rex --drain` restarts it
 binary = ""                       # the rex CLI: "" = rex on PATH, else (macOS) the CLI in Rex for Mac's server bundle
-# socket = ""                     # the server's socket: "" = server.sock in state_dir
+# socket = ""                     # the server's socket: "" = server.sock in state_dir; never Rex for Mac's own
+                                  # server's (~/Library/Application Support/rex/server.sock), which is refused
 # state_dir = ""                  # the server's state: "" = <state dir>/rex
 review_session = "reviews"        # the session of the review panes, a label Rex reads as one (never digits alone
 factory_session = "factory"       # or 4 hex characters or more); the factory's, apart from it. A move binds each
@@ -175,7 +176,8 @@ max_windows = 256                 # the server's windows per session (Rex's own 
 binary = ""                       # the hc CLI: "" = hc on PATH
 session = "magnum"                # the one core session that holds both daemons' panes (never "default", the
                                   # Herdr app's own: a restart of magnum's core would restart yours)
-# socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock
+# socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock;
+                                  # another session's (default's in any case) is refused
 review_space = "reviews"          # the review panes' space in the Herdr app
 factory_space = "factory"         # the factory's, apart from it
 

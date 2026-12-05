@@ -65,9 +65,10 @@ func (k kvColumnWidths) SaveWidths(ctx context.Context, screen string, w map[str
 
 // statusDashSource gathers one dashboard snapshot per refresh. Refreshes never
 // ask GitHub for the manual worktrees' PR states: with --all that would spend
-// rate budget every 2s.
+// rate budget every 2s; nor do they read the eval runs for the shadow tally,
+// which the dashboard does not show.
 func statusDashSource(d statusDeps, o statusOptions) tui.SourceFunc {
-	o.NoGitHub = true
+	o.NoGitHub, o.Shadow = true, false
 	defRepo := ""
 	if d.Config != nil {
 		defRepo = d.Config.Daemon.DefaultRepo

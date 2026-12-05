@@ -11,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
@@ -298,6 +301,55 @@ func TestPanesUpAndRestartRefuseTheHerdrAppsOwnSession(t *testing.T) {
 	}
 }
 
+// panes up, panes restart and eval run --panes refuse a [herdr_core] socket
+// of another core session, the Herdr app's own above all, and a [rex]
+// socket that is Rex for Mac's own server's, before they look at a server
+// or run anything (the S7 review's P3-3): a hand-set socket would reach the
+// core behind your Herdr window, another session's core or your Rex
+// sessions, which magnum would take for its own.
+func TestThePanesCommandsRefuseASocketThatIsNotMagnums(t *testing.T) {
+	corpus := evalCorpusOf(t, "geo", "example/widgets#3")
+	for _, c := range []struct {
+		name, backend, want string
+		socket              func(dt *daemonGroupTest) (hc, rex string)
+	}{
+		{"the Herdr app's core", "herdr-core", "is the socket of the Herdr app's own core session",
+			func(*daemonGroupTest) (string, string) { return "/tmp/hc/Default/Default.sock", testRexSocket }},
+		{"another core session", "herdr-core", `is the socket of core session "reviews"`,
+			func(*daemonGroupTest) (string, string) { return "/tmp/hc/reviews/reviews.sock", testRexSocket }},
+		{"Rex for Mac's server", "rex", "is the socket of Rex for Mac's own server",
+			func(dt *daemonGroupTest) (string, string) {
+				return testHCSocket, filepath.Join(dt.userHome, rexterm.MacSocket)
+			}},
+	} {
+		for _, args := range [][]string{{"panes", "up", c.backend}, {"panes", "restart", c.backend, "--now"},
+			{"eval", "run", "--panes", c.backend, "--corpus", corpus}} {
+			t.Run(c.name+"/"+args[0]+" "+args[1], func(t *testing.T) {
+				dt := evalPanesTest(t)
+				cfg := *dt.ctx.preset
+				cfg.HerdrCore.Socket, cfg.Rex.Socket = c.socket(dt)
+				dt.ctx.preset = &cfg
+				daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+					t.Error("a core was looked at")
+					return hcterm.Hello{Generation: 1, Version: hcterm.MinVersion, CoreID: "c1e3"}, nil
+				}
+				if code := dt.run(args[0], args[1:]...); code != 1 {
+					t.Fatalf("exit %d, want 1; stdout %s", code, dt.stdout)
+				}
+				actContains(t, dt.stderr.String(), c.want)
+				for _, call := range dt.fake.Calls {
+					if call.Name == dt.rexBin() || call.Name == dt.hcBin() || call.Name == "launchctl" || call.Name == "/usr/bin/env" {
+						t.Errorf("ran %v", argv(call))
+					}
+				}
+				if runs, _ := eval.ListRuns(evalRunsRoot(dt.ctx.Layout)); len(runs) != 0 {
+					t.Errorf("runs %+v, want none", runs)
+				}
+			})
+		}
+	}
+}
+
 // up needs one server named, and only magnum's.
 func TestPanesUpNeedsOneOfMagnumsServers(t *testing.T) {
 	dt := panesTest(t)
@@ -555,6 +607,82 @@ func TestPanesRestartLiftsTheReviewDrainWhenTheFactoryCannotBeDrained(t *testing
 	}
 	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout")); n != 0 {
 		t.Errorf("%d bootouts after the factory guard gave up", n)
+	}
+}
+
+// panes restart --drain takes the review daemon's drain first and reads the
+// rounds in flight after it: a round the daemon claimed in the moment before
+// the drain began (here, as the drain is written) is waited for, never cut
+// by the restart (the S7 review's P3-4).
+func TestPanesRestartWaitsForARoundClaimedAsItsDrainBegins(t *testing.T) {
+	var dt *daemonGroupTest
+	inFlightAtBootout := true
+	dt = panesTest(t, atBootout(func() {
+		rounds, err := dt.ctx.activeRounds(context.Background())
+		inFlightAtBootout = err != nil || !rounds.none()
+	})...)
+	dt.selectPanes("rex", "")
+	dt.writeRexPlist(t)
+	seedIdleRegistry(t, dt)
+	st, err := store.Open(dt.ctx.Layout.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspSeedPR(t, st, "talkable/talkable", 42, store.PRQueued, nil)
+	// The daemon's tick claims #42 in the same moment as the drain begins.
+	if _, err := st.DB().Exec(`CREATE TRIGGER claim_at_drain AFTER INSERT ON kv WHEN NEW.key = '` + engine.KVDaemonDraining + `'
+BEGIN UPDATE prs SET state = '` + store.PRReviewing + `' WHERE number = 42; END`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+	waits := 0
+	daemonSys.Sleep = func(context.Context, time.Duration) error {
+		if waits++; waits == 2 {
+			finishRound(t, dt)
+		}
+		return nil
+	}
+	if code := dt.run("panes", "restart", "rex", "--drain"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	actContains(t, dt.stdout.String(), "waiting for 1 round(s) in flight", "talkable/talkable#42 (reviewing)", "drained after 10s")
+	if inFlightAtBootout {
+		t.Error("the Rex job was booted out under a review round in flight")
+	}
+	if _, ok := draining(t, dt); ok {
+		t.Error("the review drain was kept after the restart")
+	}
+}
+
+// A panes restart whose read of the rounds in flight fails after it took the
+// review drain lifts the drain and restarts nothing.
+func TestPanesRestartLiftsItsDrainWhenItCannotReadTheRoundsAfterIt(t *testing.T) {
+	dt := panesTest(t)
+	dt.selectPanes("rex", "")
+	dt.writeRexPlist(t)
+	seedIdleRegistry(t, dt)
+	st, err := store.Open(dt.ctx.Layout.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspSeedPR(t, st, "talkable/talkable", 42, store.PRQueued, nil)
+	// As the drain is written, #42's row turns into one the read cannot scan.
+	if _, err := st.DB().Exec(`CREATE TRIGGER unreadable_at_drain AFTER INSERT ON kv WHEN NEW.key = '` + engine.KVDaemonDraining + `'
+BEGIN UPDATE prs SET state = '` + store.PRReviewing + `', number = 'x' WHERE number = 42; END`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+	if code := dt.run("panes", "restart", "rex", "--drain"); code != 1 {
+		t.Fatalf("exit %d, want 1; stdout: %s", code, dt.stdout)
+	}
+	actContains(t, dt.stderr.String(), "cannot tell whether review rounds are in flight")
+	if _, ok := draining(t, dt); ok {
+		t.Error("the review drain was kept after the read failed")
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout")); n != 0 {
+		t.Errorf("%d bootouts after the read failed", n)
 	}
 }
 

@@ -12,6 +12,10 @@ import (
 	"github.com/zhuravel/magnum/internal/eval"
 )
 
+// statusTrials reads the eval runs statusShadowOf sums (eval.RunsSince): the
+// tests' seam.
+var statusTrials = eval.RunsSince
+
 // statusShadowOf is the shadow tally of each backend whose agents report
 // their own status through the pane, over the hour of now and the 23 before
 // it, sorted by backend: the registry's (agents.ReadShadowAgreement: a
@@ -30,7 +34,7 @@ func statusShadowOf(ctx context.Context, d statusDeps, now time.Time) []statusSh
 	from := now.UTC().Truncate(time.Hour).Add(-23 * time.Hour)
 	// A run's id dates its start; one that started a day before the window
 	// can still hold a case replayed in it.
-	runs, _ := eval.RunsSince(evalRunsRoot(d.Layout), from.Add(-24*time.Hour))
+	runs, _ := statusTrials(evalRunsRoot(d.Layout), from.Add(-24*time.Hour))
 	for _, r := range runs {
 		if r.Panes == "" {
 			continue

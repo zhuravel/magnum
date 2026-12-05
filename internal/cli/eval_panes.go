@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
 
@@ -21,10 +20,12 @@ const evalPanesName = "eval"
 // (evalPanesName on magnum's own server of backend), zero without the flag.
 // It refuses any other backend (herdr's panes are the configured ones), a
 // destination the config gives the review or factory panes, the Herdr app's
-// own core session, and a server that does not answer, saying how to bring
-// it up: the run then makes nothing and starts nothing. It asks herdr-core's
-// core for its hello on [herdr_core] socket (which never starts a core) and
-// Rex's server for its version on [rex] socket (REX_AUTOSTART=0).
+// own core session, a socket that is another core session's or Rex for
+// Mac's own server's (hcSessionOwn, rexSetupOf), and a server that does not
+// answer, saying how to bring it up: the run then makes nothing and starts
+// nothing. It asks herdr-core's core for its hello on [herdr_core] socket
+// (which never starts a core) and Rex's server for its version on [rex]
+// socket (REX_AUTOSTART=0).
 func evalPanes(ctx context.Context, c *Context, backend string) (terminal.Endpoint, error) {
 	cfg := c.Config
 	switch backend {
@@ -35,7 +36,7 @@ func evalPanes(ctx context.Context, c *Context, backend string) (terminal.Endpoi
 		if err := evalPanesApart("herdr_core", "space", h.ReviewSpace, h.FactorySpace); err != nil {
 			return terminal.Endpoint{}, err
 		}
-		if err := config.CheckHerdrCoreSession(h.Session); err != nil {
+		if err := hcSessionOwn(h); err != nil {
 			return terminal.Endpoint{}, err
 		}
 		if err := socketTooLong("[herdr_core] socket", h.Socket); err != nil {

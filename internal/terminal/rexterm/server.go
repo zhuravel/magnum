@@ -22,6 +22,12 @@ import (
 // It is not on PATH, and its path has spaces.
 const MacCLI = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 
+// MacSocket is where Rex for Mac's own server listens, under the user's
+// home: the endpoint of the app's launchd agent (Rex for Mac 1.0, seen on
+// the operator's Mac), in the server's state folder. That server is the
+// operator's, never magnum's.
+const MacSocket = "Library/Application Support/rex/server.sock"
+
 // InitLua is the config file of magnum's own server: no resume rules, so the
 // server never starts a program again by itself.
 const InitLua = "rex.set(\"resume.defaults\", false)\n"

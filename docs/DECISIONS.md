@@ -6552,6 +6552,56 @@ skill versions); people add theirs to the sections before it, at the end of the 
     itself is pinned in agents.
   - No migration, no new key, no new dependency, no new environment variable.
 
+- **The S7 review's fixes: a trial's judge-only rule and inputs, magnum's own sockets, the drain's order, the
+  screens' reads** (2026-12-05, bridge S8, first commit; the 8 P3s of the S7 review).
+  - A judge-only trial takes the reports of a full trial of its own backend only. RunCase's `like` now carries the
+    trial's panes (`Deps.panes`: "" outside a trial, since a zero Endpoint names herdr), and the refusal names the
+    full trial to run with its `--panes`. In S7 it took herdr's newer replay. Test:
+    TestAJudgeOnlyTrialTakesItsBackendsFullTrialAndRefusesHerdrs (failed first: it took herdr's run).
+  - A trial's `inputs` and `reviewer_inputs` (and a local case's `inputs`) name the backend after the hash
+    (`eval.TrialInputs`: `<hash>+herdr-core`). Why this and not a note in eval-at.sh: Baselines, JudgeBaselines and
+    FullReplayFor compare the strings as they are, so no build, a pre-S7 one included, takes a new trial for a
+    replay in the configured panes. It is one helper at three sites, and it keeps the judge-only rule above,
+    because the judge-only `like` is mixed the same way. Residuals: the S7 trials already stored keep plain inputs,
+    so an older build can still match them, and a new judge-only trial refuses them as "other prompts". Tests:
+    TestATrialsInputsNameItsBackend, TestATrialRecordsInputsNoOlderBuildMatches (failed first: an older build took
+    the trial for a baseline and a judge baseline), TestALocalCaseOfATrialRecordsItsRoundsShadow.
+  - magnum's own sockets only. `config.CheckHerdrCoreSocket` refuses a `[herdr_core] socket` named `default.sock`
+    or in a folder `default` (the Herdr app's session, in any case), and one hc lays out for another session
+    (`<name>/<name>.sock`, `herdr-core/<name>.sock`). `config.CheckRexSocket` refuses Rex for Mac's own server's
+    socket (`rexterm.MacSocket` under the home, in any case). Validation, `panes up`, `panes restart` and `eval run
+    --panes` refuse them before they write or start anything (`hcSessionOwn`, `rexSetupOf`). Why by the name alone:
+    the check reads no file and starts no server. Not refused: a socket of another shape, and a Rex `state_dir` set
+    by hand to the app's folder with another socket. Tests: new rows of TestTheRexAndHerdrCoreKeysAreChecked
+    (failed first: each loaded), TestTheSessionsOwnSocketsLoad, TestThePanesCommandsRefuseASocketThatIsNotMagnums
+    (failed first: the commands reached the servers).
+  - `panes restart --drain` (drainRounds with hold) takes the drain first and then reads the rounds in flight, so a
+    round the daemon claimed just before the drain began is waited for. A read that fails after the drain lifts it.
+    Tests: TestPanesRestartWaitsForARoundClaimedAsItsDrainBegins (a trigger claims a round at the drain's write;
+    failed first: "nothing in flight"), TestPanesRestartLiftsItsDrainWhenItCannotReadTheRoundsAfterIt.
+  - The final flushes are pinned. The fakes now drive the App's manager through its own calls: a live Claude
+    session in a terminaltest pane at rest, its SessionStart hook, and two observe passes within the minute. The
+    first pass writes its count, and the second's reaches the case only through the final flush. A local round's
+    engine has a tests' seam for that (`Deps.runLocal`). The status window gets a trial that started 25 hours ago
+    with a case replayed 10 minutes ago. Tests: TestATrialCaseRecordsTheCountsItsManagerStillHolds,
+    TestATrialLocalRoundRecordsTheCountsItsManagerStillHolds, TestStatusShowsTheShadowOfEachHintBackend.
+  - `magnum eval guards` reads no trial (`eval.WithoutTrials`), as the gate it mirrors. Test: trial rows in
+    TestEvalGuardsPrintsTheCasesTheGateWouldGuard (failed first: "old\ngeo\n").
+  - The dashboard and the board read no eval run. `statusOptions.Shadow` gathers the shadow tally, which `magnum
+    status` and its `--json` set and the dashboard's source clears, and screenFacts never reads it. Test:
+    TestTheScreensReadNoEvalRunsForTheShadow (failed first: 3 reads at one refresh).
+  - A round whose agents stay open says where its panes are (`Deps.release`, `Deps.where`): the herdr workspace, or
+    the trial's tab or window. The README says the hook socket is named after the agent tag. Test:
+    TestARoundWhoseAgentsStayOpenSaysWhereItsPanesAre (failed first: "close the herdr workspace by hand").
+  - Mutants, 29, all killed: the judge-only `like` without its panes or its mixed inputs, the command without
+    `--panes`, the inputs unmixed in the CLI and in a local case, TrialInputs without its "" guard, each socket rule
+    (`default` by folder, by file, case-sensitive; another session; the `herdr-core` folder; the session compared
+    case-sensitively; Rex case-sensitive), each call (both validations, the CLI's two, eval's), the drain's old
+    order, no lift after a failed read, the final flush of a case and of a local round (R7, both), the window
+    without its extra day (E), eval guards reading trials, `status` without the shadow, the dashboard keeping it,
+    gather ignoring it, the old release wording, and the local round's old inline warning.
+  - No migration, no new key, no new dependency, no new environment variable.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

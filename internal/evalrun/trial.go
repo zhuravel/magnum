@@ -27,10 +27,21 @@ import (
 // (Deps.Panes).
 func (d Deps) trial() bool { return d.Panes != (terminal.Endpoint{}) }
 
-// where names where a case's panes are, in its group labelled label: a
-// herdr workspace, else the trial's space and tab (herdr-core) or session
-// and window (Rex).
-func (d Deps) where(label string) string {
+// panes is the trial's backend as a run records it (eval.Run.Panes): ""
+// outside a trial, the configured panes.
+func (d Deps) panes() string {
+	if !d.trial() {
+		return ""
+	}
+	return d.Panes.BackendName()
+}
+
+// where names where the panes of a case's round of PR repo#number are, in
+// its group labelled "eval <repo>#<number>" (the engine's): a herdr
+// workspace, else the trial's space and tab (herdr-core) or session and
+// window (Rex).
+func (d Deps) where(repo string, number int) string {
+	label := fmt.Sprintf("eval %s#%d", repo, number)
 	switch d.Panes.BackendName() {
 	case terminal.BackendHerdrCore:
 		return fmt.Sprintf("herdr-core space %q, tab %q", d.Panes.Name, label)
@@ -38,6 +49,18 @@ func (d Deps) where(label string) string {
 		return fmt.Sprintf("Rex session %q, window %q", d.Panes.Name, label)
 	}
 	return fmt.Sprintf("herdr workspace %q", label)
+}
+
+// release closes the agents of a case's round of PR repo#number (release:
+// the engine's ReleaseEval) within ReleaseTimeout, whatever the round
+// answered. A failure is said, what naming the round, with where its panes
+// are (where), to close by hand.
+func (d Deps) release(ctx context.Context, what, repo string, number int, release func(context.Context) error) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReleaseTimeout)
+	defer cancel()
+	if err := release(rctx); err != nil {
+		d.warn("%s: closing its agents: %v (close its panes in %s by hand)", what, err, d.where(repo, number))
+	}
 }
 
 // listenHooks listens, in a trial, for the hooks of app a's agents (tagged

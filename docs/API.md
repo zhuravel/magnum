@@ -5923,6 +5923,25 @@ func CheckHerdrCoreSession(name string) error
     core session of their own, so that `magnum panes restart herdr-core` never
     restarts the core behind his Herdr window, nor ends its streams.
 
+func CheckHerdrCoreSocket(session, socket string) error
+    CheckHerdrCoreSocket refuses a core socket that is not session's (its
+    [herdr_core] session) but another core session's: the Herdr app's own
+    (HerdrCoreYours, in any case, as the socket's name or its folder's),
+    and one hc lays out for another session, <name>/<name>.sock in hc's state or
+    <name>.sock in a folder herdr-core ($XDG_RUNTIME_DIR's), the name compared
+    in any case. A trial's panes, `magnum panes up` and `magnum panes restart`
+    would reach that session's core, the one behind your Herdr window, and take
+    it for magnum's. "" (the session's own) and a socket of another shape are
+    magnum's to name.
+
+func CheckRexSocket(socket, home string) error
+    CheckRexSocket refuses a [rex] socket that is Rex for Mac's own server's:
+    rexterm.MacSocket under home, compared in any case (macOS's file names
+    ignore it). magnum's Rex server is its own, with no resume rules: a trial's
+    panes, `magnum panes up rex` and `magnum panes restart rex` would reach your
+    sessions on the app's server and take it for magnum's. A state_dir in the
+    app's folder gives its socket too.
+
 func DefaultCriticModel(kind string) string
     DefaultCriticModel is the critic's model of a kind the config names without
     choosing a model: fable, the strongest Claude model (a second opinion on the
@@ -7636,7 +7655,7 @@ type HerdrCore struct {
 	// Session is the core session (hc's HC_SESSION).
 	Session string `toml:"session"`
 	// Socket is its core's socket: "" = the session's own
-	// (HerdrCoreSocket).
+	// (HerdrCoreSocket); never another session's (CheckHerdrCoreSocket).
 	Socket string `toml:"socket"`
 	// ReviewSpace and FactorySpace are the spaces of the review panes and
 	// of the factory's (the terminals' herdr.space label, hcterm's
@@ -8765,7 +8784,8 @@ type Rex struct {
 	// Binary is the rex CLI: "" = rex on PATH, else on macOS the CLI in Rex
 	// for Mac's server bundle (rexterm.FindCLI).
 	Binary string `toml:"binary"`
-	// Socket is the server's socket: "" = server.sock in StateDir.
+	// Socket is the server's socket: "" = server.sock in StateDir; never
+	// Rex for Mac's own server's (CheckRexSocket).
 	Socket string `toml:"socket"`
 	// StateDir is the server's state: "" = <state dir>/rex.
 	StateDir string `toml:"state_dir"`
@@ -14689,6 +14709,15 @@ func ShadowText(ss []Shadow) string
     hooks/transcript 95% of 20, pane/transcript 97% of 20; codex ..."), each
     share cut down to a whole percent; "" without a reading. ss is AddShadow's
     order.
+
+func TrialInputs(inputs, panes string) string
+    TrialInputs are the inputs a trial of backend panes records for inputs
+    (Run.Inputs, Run.ReviewerInputs, a local case's CaseRun.Inputs): inputs with
+    the backend added, "0123456789ab+herdr-core". Baselines, JudgeBaselines
+    and FullReplayFor match inputs as they are, so no build takes a trial for a
+    replay in the configured panes, not even one from before trials, which reads
+    no Run.Panes. Unknown inputs ("") and the configured panes (panes "") keep
+    inputs as they are.
 
 func ValidName(name string) bool
     ValidName reports whether name may name a case (and a defect):
@@ -44721,6 +44750,12 @@ const InitLua = "rex.set(\"resume.defaults\", false)\n"
 const MacCLI = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
     MacCLI is where Rex for Mac keeps its server's CLI, under the user's home.
     It is not on PATH, and its path has spaces.
+
+const MacSocket = "Library/Application Support/rex/server.sock"
+    MacSocket is where Rex for Mac's own server listens, under the user's home:
+    the endpoint of the app's launchd agent (Rex for Mac 1.0, seen on the
+    operator's Mac), in the server's state folder. That server is the
+    operator's, never magnum's.
 
 const MinAPI = 31
     MinAPI is the oldest API revision the adapter speaks: Rex 1.0.1's.

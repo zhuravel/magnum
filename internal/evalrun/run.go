@@ -158,6 +158,11 @@ type Deps struct {
 	// evalRound replaces a posted case's engine (RunCase; nil = the real
 	// one, runEvalRound): the tests' seam.
 	evalRound evalRoundFunc
+	// runLocal replaces the engine's RunLocal of a local round's app in
+	// runLocalRound (nil = the engine's), which still makes the app,
+	// listens for the hooks, releases the agents and flushes the tally:
+	// the tests' seam.
+	runLocal func(ctx context.Context, a *app.App, lr engine.LocalRound) (pipeline.RoundResult, store.PR, error)
 	// lookPath finds mise for a case worktree's commands
 	// (slots.Deps.LookPath; nil = exec.LookPath): the tests' seam.
 	lookPath func(file string) (string, error)
@@ -177,11 +182,7 @@ func (d Deps) runEvalRound(ctx context.Context, a *app.App, name string, c engin
 	if pr.ID != 0 {
 		// A judge still at work is interrupted, then the workspace closed;
 		// the error names each workspace that stays open.
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReleaseTimeout)
-		if rerr := e.ReleaseEval(rctx, pr); rerr != nil {
-			d.warn("%s: closing the eval agents: %v (close the herdr workspace by hand)", name, rerr)
-		}
-		cancel()
+		d.release(ctx, name, c.Repo, c.Number, func(ctx context.Context) error { return e.ReleaseEval(ctx, pr) })
 	}
 	return res, err
 }
@@ -327,14 +328,16 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 		if err != nil {
 			return fail(OutcomeError, err)
 		}
-		like := eval.Run{ReviewerInputs: ReviewerInputs(cfg), NoNotes: o.NoNotes}
+		// A trial takes a full trial of its own backend alone (eval.Run.ReviewedOtherwise), whose
+		// reviewer inputs name the backend (eval.TrialInputs).
+		like := eval.Run{ReviewerInputs: eval.TrialInputs(ReviewerInputs(cfg), d.panes()), NoNotes: o.NoNotes, Panes: d.panes()}
 		r, fc, ok := eval.FullReplayFor(runs, ec.Name, ec.Head, &like)
 		if !ok || fc.ReportDir == "" {
 			why := "has no scored full replay"
 			if other, _, ok := eval.FullReplayFor(runs, ec.Name, ec.Head, nil); ok && other.ReviewedOtherwise(like) != "" {
 				why += fmt.Sprintf(" whose reviewers read what this replay's would (the newest, run %s, does not count: %s)", other.ID, other.ReviewedOtherwise(like))
 			}
-			return fail(OutcomeError, fmt.Errorf("%w: case %q at %s %s; run `%s` first", ErrNoFullReplay, ec.Name, textx.ShortSHA(ec.Head), why, fullReplayCommand(ec, o)))
+			return fail(OutcomeError, fmt.Errorf("%w: case %q at %s %s; run `%s` first", ErrNoFullReplay, ec.Name, textx.ShortSHA(ec.Head), why, d.fullReplayCommand(ec, o)))
 		}
 		stored, cr.JudgeOnly, cr.ReportsRun = fc, true, r.ID
 	}
@@ -344,7 +347,8 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 	cr.CodexBefore = codexUsed(ctx, cfg) // the points the case uses
 	defer func() { out.CodexAfter = codexUsed(context.WithoutCancel(ctx), cfg) }()
 	if ec.Local() {
-		cr.Inputs = LocalReviewInputs(cfg) // what its round reads, not the run's (the posted reviewer prompt)
+		// What its round reads, not the run's (the posted reviewer prompt); a trial's inputs name its backend.
+		cr.Inputs = eval.TrialInputs(LocalReviewInputs(cfg), d.panes())
 		return d.replayLocal(ctx, cfg, w, ec, local, o, cr)
 	}
 
@@ -369,7 +373,7 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 		}
 		if !slices.ContainsFunc(reports, func(r agents.Report) bool { return r.Status == pipeline.ReportOK }) {
 			return fail(OutcomeError, fmt.Errorf("%w: run %s left no reviewer report in %s (removed since?); run `%s` first",
-				ErrNoFullReplay, cr.ReportsRun, tilde(stored.ReportDir), fullReplayCommand(ec, o)))
+				ErrNoFullReplay, cr.ReportsRun, tilde(stored.ReportDir), d.fullReplayCommand(ec, o)))
 		}
 	}
 	logger := d.Logger
@@ -416,7 +420,7 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 	if round == nil {
 		round = d.runEvalRound
 	}
-	d.progress("reviewing in %s, agents tagged %s (blind, nothing is posted)", d.where(fmt.Sprintf("eval %s#%d", ec.Repo, ec.Number)), a.AgentTag)
+	d.progress("reviewing in %s, agents tagged %s (blind, nothing is posted)", d.where(ec.Repo, ec.Number), a.AgentTag)
 	stopHooks := d.listenHooks(ctx, a, a.AgentTag)
 	defer stopHooks()
 	res, runErr := round(ctx, a, ec.Name, engine.EvalCase{
@@ -462,14 +466,18 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 
 // fullReplayCommand is the `magnum eval run` that makes the full replay a
 // judge-only replay of ec with o's settings can take its reports from: the
-// same candidate and notes setting, without --judge-only.
-func fullReplayCommand(ec eval.Case, o Options) string {
+// same candidate and notes setting, and in a trial the same panes (Panes),
+// without --judge-only.
+func (d Deps) fullReplayCommand(ec eval.Case, o Options) string {
 	cmd := "magnum eval run --case " + ec.Name
 	if o.Candidate != "" {
 		cmd += " --candidate " + tilde(o.Candidate)
 	}
 	if o.NoNotes {
 		cmd += " --no-notes"
+	}
+	if d.trial() {
+		cmd += " --panes " + d.panes()
 	}
 	return cmd
 }

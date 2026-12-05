@@ -110,6 +110,20 @@ func WithoutTrials(runs []Run) []Run {
 	return slices.DeleteFunc(slices.Clone(runs), func(r Run) bool { return r.Panes != "" })
 }
 
+// TrialInputs are the inputs a trial of backend panes records for inputs
+// (Run.Inputs, Run.ReviewerInputs, a local case's CaseRun.Inputs): inputs
+// with the backend added, "0123456789ab+herdr-core". Baselines,
+// JudgeBaselines and FullReplayFor match inputs as they are, so no build
+// takes a trial for a replay in the configured panes, not even one from
+// before trials, which reads no Run.Panes. Unknown inputs ("") and the
+// configured panes (panes "") keep inputs as they are.
+func TrialInputs(inputs, panes string) string {
+	if inputs == "" || panes == "" {
+		return inputs
+	}
+	return inputs + "+" + panes
+}
+
 // panesLabel names where a run's panes ran in a comparison: "the configured
 // panes", or "<backend>'s eval panes" for a trial.
 func panesLabel(panes string) string {

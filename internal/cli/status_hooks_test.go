@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // While the daemon runs, `magnum status` says whether its hook listener is
@@ -106,7 +108,8 @@ func TestStatusShowsHowOftenTheHookStateAgreedWithHerdr(t *testing.T) {
 // registry's counts (a daemon on that backend) and the trials' (`magnum eval
 // run --panes`) summed; herdr's line stays as it was, and an older trial, a
 // run in the configured panes and a trial's case before the window do not
-// count. --json carries the counts.
+// count, but a case replayed in the window of a trial that started the day
+// before does. --json carries the counts.
 func TestStatusShowsTheShadowOfEachHintBackend(t *testing.T) {
 	f, st, d, now := statusFixture(t)
 	ctx := context.Background()
@@ -139,8 +142,10 @@ func TestStatusShowsTheShadowOfEachHintBackend(t *testing.T) {
 	saveRun(now.Add(-26*time.Hour), "rex", shadow(now.Add(-26*time.Hour), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1}))
 	saveRun(now.Add(-2*time.Hour), "", shadow(now.Add(-2*time.Hour), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1}))
 	saveRun(now.Add(-30*time.Minute), "rex", shadow(now.Add(-30*time.Minute), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1, Differed: 1}))
+	// A trial that started a day before the window (its id dates its start) with a case replayed in it.
+	saveRun(now.Add(-25*time.Hour-30*time.Minute), "rex", shadow(now.Add(-10*time.Minute), eval.Shadow{Kind: "codex", Pair: "hooks/pane", Agreed: 1}))
 
-	r, err := statusGather(ctx, d, statusOptions{})
+	r, err := statusGather(ctx, d, statusOptions{Shadow: true}) // as `magnum status` gathers it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +160,7 @@ func TestStatusShowsTheShadowOfEachHintBackend(t *testing.T) {
 	want := []string{
 		"shadow:   the hooks' state agreed with herdr's status at the observe passes of the last 24 h: claude 90% of 100 readings",
 		"shadow:   herdr-core in the last 24 h: claude hooks/pane 91% of 200, turn ends hooks/transcript 75% of 4, pane/transcript 96% of 30",
-		"shadow:   rex in the last 24 h: codex hooks/pane 50% of 2",
+		"shadow:   rex in the last 24 h: codex hooks/pane 66% of 3",
 	}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
@@ -166,5 +171,37 @@ func TestStatusShowsTheShadowOfEachHintBackend(t *testing.T) {
 	}
 	if !strings.Contains(string(js), `"shadow":[{"panes":"herdr-core","counts":[{"kind":"claude","pair":"hooks/pane","agreed":182,"differed":18}`) {
 		t.Fatalf("--json lacks the counts: %s", js)
+	}
+}
+
+// The dashboard and the PR board read no eval run at their refreshes: they
+// show no shadow tally, which `magnum status` and its --json alone gather
+// (statusShadowOf reads the runs of the last two days at each call).
+func TestTheScreensReadNoEvalRunsForTheShadow(t *testing.T) {
+	storetest.Serial(t)
+	f, _, d, _ := statusFixture(t)
+	var reads atomic.Int32
+	read := statusTrials
+	statusTrials = func(root string, since time.Time) ([]eval.Run, error) {
+		reads.Add(1)
+		return read(root, since)
+	}
+	t.Cleanup(func() { statusTrials = read })
+	ctx := context.Background()
+	if _, err := statusDashSource(d, statusOptions{Shadow: true})(ctx); err != nil { // as runStatus hands its options on
+		t.Fatal(err)
+	}
+	screenFacts(ctx, d)
+	if n := reads.Load(); n != 0 {
+		t.Fatalf("a refresh of the screens read the eval runs %d times, want none", n)
+	}
+	for _, args := range [][]string{{"status"}, {"status", "--json"}} {
+		reads.Store(0)
+		if code := f.run(args[0], args[1:]...); code != 0 {
+			t.Fatalf("%v: exit %d; stderr %s", args, code, f.Err)
+		}
+		if n := reads.Load(); n != 1 {
+			t.Fatalf("%v read the eval runs %d times, want once", args, n)
+		}
 	}
 }

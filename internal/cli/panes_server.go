@@ -299,7 +299,8 @@ type rexSetup struct {
 }
 
 // rexSetupOf reads [rex] into a rexSetup, refusing a CLI it cannot find, a
-// state it cannot name and a socket too long to bind.
+// state it cannot name, Rex for Mac's own server's socket
+// (config.CheckRexSocket) and a socket too long to bind.
 func rexSetupOf(c *Context) (rexSetup, error) {
 	userHome, err := daemonSys.UserHome()
 	if err != nil {
@@ -307,6 +308,9 @@ func rexSetupOf(c *Context) (rexSetup, error) {
 	}
 	if c.Config.Rex.StateDir == "" || c.Config.Rex.Socket == "" {
 		return rexSetup{}, errors.New("[rex] names no state_dir or socket, and no state directory gives their defaults\nfix: set [rex] state_dir")
+	}
+	if err := config.CheckRexSocket(c.Config.Rex.Socket, userHome); err != nil {
+		return rexSetup{}, err
 	}
 	if err := socketTooLong("[rex] socket", c.Config.Rex.Socket); err != nil {
 		return rexSetup{}, err
@@ -397,10 +401,10 @@ func rexAwait(ctx context.Context, c *Context, run execx.Runner, cli string) err
 }
 
 // hcSetupOf reads [herdr_core] for a start or a restart: the hc CLI and the
-// user's home, refusing the operator's own session and a socket too long
-// to bind.
+// user's home, refusing the operator's own session, another core session's
+// socket (yours above all) and a socket too long to bind.
 func hcSetupOf(c *Context) (hc, userHome string, err error) {
-	if err := config.CheckHerdrCoreSession(c.Config.HerdrCore.Session); err != nil {
+	if err := hcSessionOwn(c.Config.HerdrCore); err != nil {
 		return "", "", err
 	}
 	if err := socketTooLong("[herdr_core] socket", c.Config.HerdrCore.Socket); err != nil {
@@ -413,6 +417,17 @@ func hcSetupOf(c *Context) (hc, userHome string, err error) {
 		return "", "", fmt.Errorf("find your home directory: %w\nfix: set HOME", err)
 	}
 	return hc, userHome, nil
+}
+
+// hcSessionOwn refuses a [herdr_core] whose session or socket is not
+// magnum's own, as validation does (config.CheckHerdrCoreSession and
+// CheckHerdrCoreSocket), for a config that came by another way: the Herdr
+// app's own session, or another core session's socket.
+func hcSessionOwn(h config.HerdrCore) error {
+	if err := config.CheckHerdrCoreSession(h.Session); err != nil {
+		return err
+	}
+	return config.CheckHerdrCoreSocket(h.Session, h.Socket)
 }
 
 // hcUp starts the core of [herdr_core] session unless one answers on its
