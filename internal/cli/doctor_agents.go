@@ -132,7 +132,7 @@ func doctorKindUsers(cfg *config.Config, kind string) []string {
 // (wrapper detection; a plain binary must get the kind's autonomy flag, see
 // doctorPlainBinary).
 func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
-	var out, wrappers []doctorCheck
+	var out, wrappers, versions []doctorCheck
 	for _, kind := range doctorKinds(d.Config) {
 		k, _ := d.Config.KindSpec(kind)
 		users := strings.Join(doctorKindUsers(d.Config, kind), ", ")
@@ -149,8 +149,12 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 			out = append(out, doctorFailed(kind, fmt.Sprintf("%s (used by %s) is not on PATH in zsh", kind, users), doctorInstall(kind)))
 		default:
 			label := kind
-			if version, err := doctorExec(ctx, d, 15*time.Second, "", nil, kind, "--version"); err == nil && version != "" {
+			version, verr := doctorExec(ctx, d, 15*time.Second, "", nil, kind, "--version")
+			if verr == nil && version != "" {
 				label = kind + " " + textx.FirstLine(version)
+			}
+			if c, ok := doctorPaneHookVersion(d, kind, version, verr); ok {
+				versions = append(versions, c)
 			}
 			out = append(out, doctorOK(kind, fmt.Sprintf("%s is on PATH (zsh %s; used by %s)", label, what, users)))
 		}
@@ -177,7 +181,7 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 			wrappers = append(wrappers, doctorNoDaemon(ctx, d, kind, k.NoDaemonFlag(), fn))
 		}
 	}
-	return append(out, wrappers...)
+	return append(append(out, wrappers...), versions...)
 }
 
 // doctorNoDaemon is the "<kind> daemon" line of a kind with no_daemon args
@@ -281,6 +285,9 @@ func doctorSessionHooks(ctx context.Context, d doctorDeps) []doctorCheck {
 	homes, users := agents.CodexHookHomes(d.Config, d.Agents.CodexHome)
 	if len(homes) == 0 {
 		return nil
+	}
+	if !doctorHerdrRunsPanes(d.Config) {
+		return doctorSessionIDs(ctx, d) // herdr's hook is herdr's; magnum's own hooks report the ids off it
 	}
 	var out []doctorCheck
 	for _, home := range homes {
@@ -436,7 +443,25 @@ func doctorAgentHooks(_ context.Context, d doctorDeps) []doctorCheck {
 			out = append(out, doctorWarned(name, fmt.Sprintf("%s are %s (%s): %s", what, strings.TrimPrefix(s.line(), t.label()+": "), used, blind), fix))
 		}
 	}
-	return out
+	return doctorHooksOffHerdr(d, out)
+}
+
+// doctorHooksOffHerdr makes each hook row that warns a failure while doctor
+// checks a pane server of magnum's (d.PaneServers): the agents in those
+// panes report their turns, prompts and session ids to magnum through these
+// hooks, with no herdr integration beside them. On herdr they only warn.
+func doctorHooksOffHerdr(d doctorDeps, rows []doctorCheck) []doctorCheck {
+	if len(d.PaneServers) == 0 {
+		return rows
+	}
+	for i := range rows {
+		if rows[i].Status == doctorWarn {
+			rows[i].Status = doctorFail
+			rows[i].Detail += fmt.Sprintf("; magnum's own panes (%s) need them, with no herdr integration beside them",
+				strings.Join(d.PaneServers, ", "))
+		}
+	}
+	return rows
 }
 
 // doctorRoleNames names roles for a doctor line: the first three, then how

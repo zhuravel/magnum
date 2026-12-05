@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,10 +29,11 @@ import (
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-const doctorUsage = "[--json]"
+const doctorUsage = "[--json] [--panes rex|herdr-core]"
 
 func newDoctorCmd(c *Context) *cobra.Command {
 	var asJSON bool
+	var panes string
 	cmd := newCommand(groupInspect, "doctor "+doctorUsage, "check herdr, the agent CLIs, prompts, gh, MySQL, clones, SSH, disk, launchd and the registry",
 		"Check everything magnum depends on: config, herdr (the session of magnum's review panes and, while those run in "+
 			"[herdr] review_session, yours; a move of the panes that waits or is due; version and socket methods), every agent CLI the "+
@@ -72,9 +74,20 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"step discards nothing and retries), and the factory's pause.json and reboot-drain.json "+
 			"(a WARN for one its daemon cannot read: an unreadable pause holds nothing, an unreadable drain holds until "+
 			"`magnum resume`). "+
+			"For each of magnum's own pane servers that [panes] backend or factory selects, and the one --panes names (rex or "+
+			"herdr-core, before the config selects it), it checks the server without starting one: Rex's socket path (under 104 "+
+			"bytes), the rex CLI and its version, that [rex] state_dir's init.lua has no resume rules (`rex config check`), that "+
+			"magnum's server answers (REX_AUTOSTART=0) at API revision 31 or later with every method magnum calls (`rex api list`), "+
+			"a WARN when the CLI's version is not the server's or, on macOS, when the server is older than Rex for Mac's own CLI; "+
+			"herdr-core's socket path and the core's hello over it (never the hc CLI, which starts a core): protocol generation 1, hc "+
+			"0.1.23 or later, every method magnum calls and the status feature; where the factory's agents store records its panes "+
+			"against where the config puts them (a WARN when elsewhere); a WARN for Claude Code below 2.1.295 or Codex below 0.163.0, "+
+			"whose hook events those panes read; and magnum's agent hooks fail, rather than warn, when not current. herdr's Codex "+
+			"session hook is checked only while herdr runs either daemon's panes. "+
 			"Each check prints PASS, WARN, FAIL or SKIP with the exact fix. Read-only; exits 1 when a check fails.",
-		func(pos []string) int { return runDoctor(c, asJSON, pos) })
+		func(pos []string) int { return runDoctor(c, asJSON, panes, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().StringVar(&panes, "panes", "", "also check magnum's own pane server of this backend (rex or herdr-core) before [panes] selects it")
 	return cmd
 }
 
@@ -124,16 +137,20 @@ type doctorDeps struct {
 	// is the client of its herdr session, nil off herdr (the herdr checks
 	// then skip); Yours is your session's while the panes are elsewhere
 	// (nil = the same).
-	Herdr     doctorHerdr
-	Yours     doctorHerdr
-	Binding   terminal.Endpoint
-	Agents    doctorAgents
-	MySQL     doctorMySQL // nil: the DSN is invalid
-	Inventory statusScanner
-	Launchd   func(ctx context.Context) (launchd.Info, error)
-	DiskFree  func(path string) (uint64, error)
-	Getenv    func(string) string
-	UserHome  string
+	Herdr   doctorHerdr
+	Yours   doctorHerdr
+	Binding terminal.Endpoint
+	// PaneServers are the backends of magnum's own pane servers doctor
+	// checks (doctor_panes.go): those [panes] selects and the one --panes
+	// names; none while herdr runs every pane.
+	PaneServers []string
+	Agents      doctorAgents
+	MySQL       doctorMySQL // nil: the DSN is invalid
+	Inventory   statusScanner
+	Launchd     func(ctx context.Context) (launchd.Info, error)
+	DiskFree    func(path string) (uint64, error)
+	Getenv      func(string) string
+	UserHome    string
 	// Executable reports whether path is an executable file, as a lookup
 	// on the daemons' PATH reads it (doctorDaemonLookPath); nil: os.Stat.
 	Executable func(path string) bool
@@ -164,9 +181,12 @@ func (d doctorDeps) stat(path string) (fs.FileInfo, error) {
 // doctorDiskFree reads the free bytes of a path (a seam for tests).
 var doctorDiskFree = inspDiskFree
 
-func runDoctor(c *Context, asJSON bool, pos []string) int {
+func runDoctor(c *Context, asJSON bool, panes string, pos []string) int {
 	if len(pos) > 0 {
 		return inspUsage(c, "doctor", "takes no arguments", doctorUsage)
+	}
+	if panes != "" && !slices.Contains(paneServerBackends, panes) {
+		return inspUsage(c, "doctor", fmt.Sprintf("--panes takes rex or herdr-core, not %q", panes), doctorUsage)
 	}
 	a, err := inspOpenApp(c, false)
 	if err != nil {
@@ -177,7 +197,7 @@ func runDoctor(c *Context, asJSON bool, pos []string) int {
 	defer cancel()
 	d := doctorDeps{
 		Config: a.Config, Layout: a.Layout, ConfigFile: configFileInUse(c), Store: a.Store, Run: a.Runner, Agents: a.Agents,
-		Binding: a.Panes.Binding, Inventory: a.Inventory,
+		Binding: a.Panes.Binding, Inventory: a.Inventory, PaneServers: doctorPaneServerList(a.Config, panes),
 		Launchd: func(ctx context.Context) (launchd.Info, error) {
 			return launchd.Status(ctx, a.Runner, os.Getuid(), launchd.DefaultLabel)
 		},
@@ -242,7 +262,7 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 // a fixed order.
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
-		doctorConfig, doctorHerdrChecks, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis,
+		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis,
 		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}

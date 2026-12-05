@@ -1608,6 +1608,8 @@ func TestTheLookReadsPsRows(t *testing.T) {
 		{"a fake agent at work", "88553 88588 Ss   zsh\n88588 88588 S+   Python\n", "Python", ""},
 		{"a native Claude Code, named by its version", "88553 88588 Ss   zsh\n88588 88588 S+   2.1.334\n", "2.1.334", ""},
 		{"a name ps cut", "88553 88588 Ss   zsh\n88588 88588 S+   com.example.agen\n", "com.example.agent-helper", ""},
+		{"a name Linux cut at 15", "88553 88588 Ss   zsh\n88588 88588 S+   com.example.age\n", "com.example.agent-helper", ""},
+		{"a name of 14 that only starts the core's", "88553 88588 Ss   zsh\n88588 88588 S+   com.example.ag\n", "com.example.agent-helper", `is "com.example.ag" now`},
 		{"a name with spaces", "88553 88588 Ss   zsh\n88588 88588 S+   Code Helper\n", "Code Helper", ""},
 		{"the program ended, its shell back", "88553 88553 Ss+  zsh\n", "Python", "no process runs"},
 		{"the program a zombie", "88553 88588 Ss   zsh\n88588 88588 Z+   Python\n", "Python", "zombie"},
@@ -1625,6 +1627,40 @@ func TestTheLookReadsPsRows(t *testing.T) {
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s: %v, want an error saying %q", c.name, err, c.want)
 		}
+	}
+}
+
+// The default look's one ps asks for the shell's row and the program's,
+// each column in its own -o with an empty header (procps may read a header
+// after "=" to the end of its argument), and this system's ps answers both
+// rows with the four columns and no header line. The probe's ps of the
+// program alone would miss the shell's row, and every real Send would be
+// refused.
+func TestTheLooksPsAsksForTheShellAndTheProgram(t *testing.T) {
+	want := []string{"-o", "pid=", "-o", "tpgid=", "-o", "stat=", "-o", "ucomm=", "-p", "88553,88588"}
+	if got := hcterm.PsArgs(88553, 88588); !slices.Equal(got, want) {
+		t.Fatalf("ps %q, want ps %q", got, want)
+	}
+	cmd := exec.CommandContext(t.Context(), "sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	shell, fg := os.Getpid(), cmd.Process.Pid
+	out, err := exec.CommandContext(t.Context(), "ps", hcterm.PsArgs(shell, fg)...).Output()
+	if err != nil {
+		t.Fatalf("ps %q: %v", hcterm.PsArgs(shell, fg), err)
+	}
+	rows := map[string]int{}
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			t.Fatalf("ps printed %q, want rows of pid, tpgid, stat and name alone", out)
+		}
+		rows[f[0]] = len(f)
+	}
+	if len(rows) != 2 || rows[strconv.Itoa(shell)] == 0 || rows[strconv.Itoa(fg)] == 0 {
+		t.Fatalf("ps printed %q, want the rows of pids %d and %d", out, shell, fg)
 	}
 }
 

@@ -187,3 +187,47 @@ func TestStripTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionIsTheFirstDottedNumberInACLIsAnswer(t *testing.T) {
+	for in, want := range map[string]string{
+		"2.1.336 (Claude Code)":      "2.1.336",
+		"codex-cli 0.173.0":          "0.173.0",
+		"rex 1.0.1\ncommit: 0a1b2c3": "1.0.1",
+		"hc 0.1.23":                  "0.1.23",
+		"v2.5":                       "2.5",
+		"build 42 of 3.4.5":          "3.4.5", // a lone number is no version
+		"version 7":                  "",
+		"":                           "",
+		"1. done":                    "",
+	} {
+		if got := Version(in); got != want {
+			t.Errorf("Version(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCompareVersionsComparesEachPartAsANumber(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+		ok   bool
+	}{
+		{"2.1.336", "2.1.295", 1, true},
+		{"0.163.0", "0.173.0", -1, true},
+		{"0.1.23", "0.1.23", 0, true},
+		{"0.1.9", "0.1.23", -1, true}, // numbers, not text
+		{"1.0", "1.0.0", 0, true},     // a missing part is 0
+		{"1.0", "1.0.1", -1, true},
+		{"1.0.1", "1", 1, true},
+		{"", "1.0", 0, false},
+		{"1.x", "1.0", 0, false},
+		{"1.0", "1..0", 0, false},
+		{"1.+2", "1.2", 0, false}, // a sign is no digit
+	}
+	for _, c := range cases {
+		got, ok := CompareVersions(c.a, c.b)
+		if got != c.want || ok != c.ok {
+			t.Errorf("CompareVersions(%q, %q) = %d, %v, want %d, %v", c.a, c.b, got, ok, c.want, c.ok)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
+	"github.com/zhuravel/magnum/internal/terminal/rexterm"
 	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
 )
 
@@ -508,6 +510,27 @@ func TestOpenPanesOffHerdrIsTheBridgeOverTheBackendsAdapter(t *testing.T) {
 	rex := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: filepath.Join(dir, "rex.sock")}
 	if p, err := OpenPanes(cfg, rex, nil); err == nil || p != (Panes{}) || !strings.Contains(err.Error(), "rex") {
 		t.Fatalf("OpenPanes(rex) with no rex binary = %+v, %v; want nothing and the error", p, err)
+	}
+
+	// An empty [rex] binary is rex on PATH, else (macOS) the CLI inside Rex
+	// for Mac's server bundle, which is not on PATH: as `magnum panes up rex`
+	// finds it (rexterm.FindCLI).
+	if runtime.GOOS == "darwin" {
+		storetest.Serial(t) // t.Setenv
+		home := t.TempDir()
+		bundled := filepath.Join(home, rexterm.MacCLI)
+		if err := os.MkdirAll(filepath.Dir(bundled), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bundled, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("PATH", t.TempDir())
+		cfg.Rex.Binary = ""
+		if p, err := OpenPanes(cfg, rex, nil); err != nil || p.Binding != rex {
+			t.Fatalf("OpenPanes(rex) with the bundle's CLI alone = %+v, %v; want Rex's adapter", p, err)
+		}
 	}
 
 	for _, b := range []terminal.Endpoint{rex, hc} {

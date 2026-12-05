@@ -18,6 +18,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
@@ -181,13 +182,21 @@ func (m *moveAgents) parkedBefore(prID int64) (seen, before bool) {
 // tagged App's engine (a replay, the factory's local review), on a scratch
 // registry, gets none, and so records and moves nothing.
 func TestTheStartRecordsWhereTheRegistrysPanesAre(t *testing.T) {
-	h := newHarness(t, withPanesInYours)
+	// The binding names herdr, as FromApp gives it from a registry with no
+	// record (config.HerdrPanes): the record keeps the bytes every build
+	// wrote, with no backend in them.
+	h := newHarness(t, withPanesInYours, func(h *harness) {
+		h.d.Binding = config.HerdrPanes(herdr.Session{Name: yourPanes.Name, Socket: yourPanes.Socket})
+	})
 	if _, ok := h.panesRecord(); ok {
 		t.Fatal("a record before any start")
 	}
 	h.startup()
 	if got, ok := h.panesRecord(); !ok || got != yourPanes {
 		t.Fatalf("the start recorded %+v, %v; want your session %+v", got, ok, yourPanes)
+	}
+	if raw, _ := kvValue(h, store.KVHerdrPanes); raw != `{"name":"default","socket":"/run/herdr/herdr.sock"}` {
+		t.Fatalf("the start wrote %s %q, want herdr's record as every build wrote it", store.KVHerdrPanes, raw)
 	}
 
 	h.moveToReviews()

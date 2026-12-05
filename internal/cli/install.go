@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 const installUsage = "install [--plugin] [--gh] [--no-launchd] [--now | --drain [--timeout D]] [--dry-run]"
@@ -36,7 +37,8 @@ func newInstallCmd(c *Context) *cobra.Command {
 			"fails. Reloading the agent restarts a running daemon, so while review rounds, a notes curation or critique, the retro, a skill edit or gate, a fix job, a whiteboard job, "+
 			"a job on the heavy worker or a GitHub write as you (an automatic approval or its withdrawal) are in flight it is "+
 			"refused (it abandons them); --drain starts nothing new and waits for those in flight (at most "+
-			"--timeout), --now installs at once.",
+			"--timeout), --now installs at once. When [panes] runs magnum's panes on rex or herdr-core, install also brings that "+
+			"server up as `magnum panes up` does, and leaves one that runs as it is.",
 		func(pos []string) int { return runInstallCmd(c, f, pos) })
 	fs := cmd.Flags()
 	fs.BoolVar(&f.plugin, "plugin", false, "also link the herdr plugin "+pluginID+" (a checkout's own, else the embedded one written to the data directory)")
@@ -84,6 +86,19 @@ func runInstallCmd(c *Context, f installFlags, pos []string) int {
 	if !noLaunchd {
 		if code := installLaunchAgent(ctx, c, run, dry, f.restart); code != 0 {
 			return code
+		}
+	}
+
+	// 2b. magnum's own pane servers, for the backends the config selects
+	// (panes_server.go): none while its panes run in herdr. A server that
+	// runs is left running (a restart is `magnum panes restart`'s alone);
+	// --no-launchd leaves the Rex job, a LaunchAgent, alone too.
+	for _, b := range selectedPaneServers(c.Config) {
+		if noLaunchd && b == terminal.BackendRex {
+			continue
+		}
+		if err := paneServerUp(ctx, c, run, b, dry); err != nil {
+			return fail("%v", err)
 		}
 	}
 

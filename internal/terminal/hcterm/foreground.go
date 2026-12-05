@@ -58,22 +58,34 @@ func notReady(addr, why string) error {
 }
 
 // psForeground is the default foregroundCheck: one ps of both processes
-// (pid, the foreground group of its terminal, state and accounting name;
-// the same columns on macOS and on Linux's procps), read by foregroundNow.
-// It reads the operating system's own table of processes, never the core's
-// sample, so a program that ended since the core's last sample is seen gone
-// within the few milliseconds the look takes.
+// (psArgs), read by foregroundNow. It reads the operating system's own
+// table of processes, never the core's sample, so a program that ended
+// since the core's last sample is seen gone within the few milliseconds the
+// look takes.
 func psForeground(ctx context.Context, shell, fg int, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, psWait)
 	defer cancel()
-	pids := strconv.Itoa(shell) + "," + strconv.Itoa(fg)
-	out, err := exec.CommandContext(ctx, "ps", "-o", "pid=,tpgid=,stat=,ucomm=", "-p", pids).Output()
+	out, err := exec.CommandContext(ctx, "ps", psArgs(shell, fg)...).Output() //nolint:gosec // G204: ps of two pids, never input
 	if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
 		return fmt.Errorf("ps cannot say whether it runs: %w", err)
 	}
 	// ps exits 1 when a pid it was given runs no process, and prints the rows
 	// of those that do: what is missing says the rest.
 	return foregroundNow(string(out), shell, fg, name)
+}
+
+// psArgs is psForeground's ps arguments: the shell's and the program's
+// rows (-p takes a comma list on macOS and on Linux's procps alike), each
+// with its pid, its terminal's foreground group, its state and its
+// accounting name, the keywords both systems have (procps's ucomm is an
+// alias of comm), with no header. Each column has its own -o: on procps a
+// header after "=" may run to the end of its argument, so "-o pid=,tpgid="
+// can be one column headed ",tpgid=" there (its manual: use several -o when
+// in doubt), while several -o, each with an empty header, print no header
+// line on both systems.
+func psArgs(shell, fg int) []string {
+	return []string{"-o", "pid=", "-o", "tpgid=", "-o", "stat=", "-o", "ucomm=",
+		"-p", strconv.Itoa(shell) + "," + strconv.Itoa(fg)}
 }
 
 // psRow is one row of psForeground's ps.

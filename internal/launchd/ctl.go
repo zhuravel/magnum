@@ -154,6 +154,14 @@ func load(ctx context.Context, run execx.Runner, uid int, label, path, op string
 	if err != nil {
 		return fmt.Errorf("launchd %s: waiting for %s to unload: %w", op, label, err)
 	}
+	return bootstrap(ctx, run, uid, label, path, stillLoaded, tm)
+}
+
+// bootstrap is the end of Install's sequence: enable (best effort: it
+// undoes an old disable), then bootstrap of the plist at path, retried on
+// the transient "Input/output error". stillLoaded says the job was still
+// loaded after the wait for its bootout, which an exhausted retry names.
+func bootstrap(ctx context.Context, run execx.Runner, uid int, label, path string, stillLoaded bool, tm timing) error {
 	_, _ = run.Run(ctx, launchctl("launchctl enable", true, "enable", target(uid, label)))
 
 	var lastErr error
@@ -174,6 +182,58 @@ func load(ctx context.Context, run execx.Runner, uid int, label, path, op string
 	}
 	return fmt.Errorf("launchctl bootstrap %s failed after %d attempts%s: %w",
 		domain(uid), bootstrapAttempts, bootstrapEvidence(ctx, run, uid, label, stillLoaded), lastErr)
+}
+
+// Ensured is what Ensure did.
+type Ensured struct {
+	// Wrote says the plist on disk was new or differed, and was written.
+	Wrote bool
+	// Loaded says the job was not loaded and Ensure loaded it now.
+	Loaded bool
+	// Stale says the job was loaded already, by a plist other than the one
+	// written now: it runs as it was until a reload (Install) of the new one.
+	Stale bool
+}
+
+// Ensure writes plist to path (0644, atomically) when the file differs, and
+// loads the job when launchd does not know it (enable, then bootstrap, with
+// Install's retries), but never unloads it: a job that runs is left
+// running, also when its plist changed (Ensured.Stale), so Ensure never
+// restarts what the job runs. A state launchd cannot report is an error,
+// with the plist written and nothing loaded. The label is read from the
+// plist itself.
+func Ensure(ctx context.Context, run execx.Runner, uid int, path string, plist []byte) (Ensured, error) {
+	return ensure(ctx, run, uid, path, plist, realTiming)
+}
+
+func ensure(ctx context.Context, run execx.Runner, uid int, path string, plist []byte, tm timing) (Ensured, error) {
+	var did Ensured
+	label, err := labelFromPlist(plist)
+	if err != nil {
+		return did, fmt.Errorf("launchd ensure: %w", err)
+	}
+	if cur, err := os.ReadFile(path); err != nil || !bytes.Equal(cur, plist) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // G301: ~/Library/LaunchAgents, as Install makes it
+			return did, fmt.Errorf("launchd ensure: write %s: %w", path, err)
+		}
+		if err := fsx.WriteFileAtomic(path, plist, 0o644); err != nil {
+			return did, fmt.Errorf("launchd ensure: write %s: %w", path, err)
+		}
+		did.Wrote = true
+	}
+	st, err := Status(ctx, run, uid, label)
+	switch {
+	case err != nil:
+		return did, fmt.Errorf("launchd ensure: %w", err)
+	case st.Loaded():
+		did.Stale = did.Wrote
+		return did, nil
+	}
+	if err := bootstrap(ctx, run, uid, label, path, false, tm); err != nil {
+		return did, fmt.Errorf("launchd ensure: %w", err)
+	}
+	did.Loaded = true
+	return did, nil
 }
 
 // waitUnloaded polls Status until launchd no longer knows the job, for at most

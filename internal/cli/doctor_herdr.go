@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +25,11 @@ import (
 // that this build checks herdr's alone, and the move's check stays.
 func doctorHerdrChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 	if d.Herdr == nil {
-		return append([]doctorCheck{doctorWarned("panes", "magnum's review panes are in "+d.Binding.Where()+" (socket "+
-			inspTilde(d.Binding.Socket)+"): this build checks herdr's sessions alone", "check that server by hand until "+
-			"doctor checks it")}, doctorPanesMove(ctx, d)...)
+		out := []doctorCheck{doctorPanesElsewhere(d)}
+		if d.Yours != nil { // the toasts and the slot guards read your session wherever the panes are
+			out = append(out, doctorYourHerdr(ctx, d))
+		}
+		return append(out, doctorPanesMove(ctx, d)...)
 	}
 	panes := app.HerdrSession(d.Binding)
 	if panes.Socket == "" {
@@ -107,6 +110,19 @@ func doctorHerdrChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 			len(required)+len(herdr.OptionalMethods()), proto)))
 	}
 	return out
+}
+
+// doctorPanesElsewhere is the "panes" row while magnum's review panes are
+// on a server of its own (d.Binding, off herdr): it passes when doctor
+// checks that server (d.PaneServers: the rex or herdr-core rows), and
+// warns, naming the flag that checks it, when it does not.
+func doctorPanesElsewhere(d doctorDeps) doctorCheck {
+	where := "magnum's review panes are in " + d.Binding.Where() + " (socket " + inspTilde(d.Binding.Socket) + ")"
+	backend := d.Binding.BackendName()
+	if slices.Contains(d.PaneServers, backend) {
+		return doctorOK("panes", where+": the "+backend+" rows check its server")
+	}
+	return doctorWarned("panes", where+", a server this run of doctor does not check", "`magnum doctor --panes "+backend+"` checks it")
 }
 
 // doctorYourHerdr checks your herdr session ([herdr] socket) while

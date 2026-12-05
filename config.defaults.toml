@@ -158,8 +158,10 @@ backend = "herdr"                 # the program that runs magnum's own panes, th
 # factory = ""                    # the factory's panes on another backend: "" = backend above (the same values);
                                   # the factory's local review follows backend, not this
 
-[rex]                             # magnum's own Rex server, for [panes] "rex" (not selectable yet)
-binary = ""                       # the rex CLI: "" = rex on PATH
+[rex]                             # magnum's own Rex server, for [panes] "rex" (not selectable yet): the LaunchAgent
+                                  # zhuravel.magnum.rex runs it, resume rules off; `magnum panes up rex` brings it up,
+                                  # `magnum panes restart rex --drain` restarts it
+binary = ""                       # the rex CLI: "" = rex on PATH, else (macOS) the CLI in Rex for Mac's server bundle
 # socket = ""                     # the server's socket: "" = server.sock in state_dir
 # state_dir = ""                  # the server's state: "" = <state dir>/rex
 review_session = "reviews"        # the session of the review panes, a label Rex reads as one (never digits alone
@@ -168,7 +170,8 @@ factory_session = "factory"       # or 4 hex characters or more); the factory's,
 max_windows = 256                 # the server's windows per session (Rex's own default is 64)
 
 [herdr_core]                      # the herdr-core session (the Herdr app's core), for [panes] "herdr-core" (not
-                                  # selectable yet)
+                                  # selectable yet): `magnum panes up herdr-core` starts its core, which runs on by
+                                  # itself; `magnum panes restart herdr-core --drain` restarts it
 binary = ""                       # the hc CLI: "" = hc on PATH
 session = "magnum"                # the one core session that holds both daemons' panes
 # socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock

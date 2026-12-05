@@ -83,23 +83,11 @@ func (b *Backend) callCore(ctx context.Context, method string, params, out any) 
 		ctx, cancel = context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 	}
-	conn, err := b.dial(ctx, method)
+	conn, r, h, done, err := b.greet(ctx, method, method+": hello")
 	if err != nil {
 		return "", err
 	}
-	defer conn.Close()
-	if err := conn.SetDeadline(b.helloBy(ctx)); err != nil { // nothing was sent
-		return "", classed(fmt.Errorf("hc %s: %w", method, err), []error{terminal.ErrUnavailable})
-	}
-	stop := context.AfterFunc(ctx, func() {
-		_ = conn.SetDeadline(time.Unix(1, 0)) // unblocks the read; a closed connection's error is no news
-	})
-	defer stop()
-	r := bufio.NewReader(conn)
-	core, err := hello(ctx, conn, r, method)
-	if err != nil {
-		return "", err
-	}
+	defer done()
 	if err := ready(ctx, conn, method); err != nil {
 		return "", err
 	}
@@ -107,7 +95,36 @@ func (b *Backend) callCore(ctx context.Context, method string, params, out any) 
 	if err != nil {
 		return "", sent(ctx, method, input, err)
 	}
-	return core, decode(method, input, id, line, out)
+	return h.Core.ID, decode(method, input, id, line, out)
+}
+
+// greet dials the core for a call of method and says hello on the
+// connection, its deadline helloBy, and returns the connection with its
+// reader and the hello's answer. done stops ctx's watch over the connection
+// and closes it; the caller calls it once greet succeeded. name is how the
+// hello's errors name it. Nothing but the hello was sent when it fails.
+func (b *Backend) greet(ctx context.Context, method, name string) (conn net.Conn, r *bufio.Reader, h helloResult, done func(), err error) {
+	conn, err = b.dial(ctx, method)
+	if err != nil {
+		return nil, nil, h, nil, err
+	}
+	if derr := conn.SetDeadline(b.helloBy(ctx)); derr != nil { // nothing was sent
+		_ = conn.Close()
+		return nil, nil, h, nil, classed(fmt.Errorf("hc %s: %w", method, derr), []error{terminal.ErrUnavailable})
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Unix(1, 0)) // unblocks the read; a closed connection's error is no news
+	})
+	done = func() {
+		stop()
+		_ = conn.Close()
+	}
+	r = bufio.NewReader(conn)
+	if h, err = hello(ctx, conn, r, name); err != nil {
+		done()
+		return nil, nil, h, nil, err
+	}
+	return conn, r, h, done, nil
 }
 
 // helloBy is when a hello on a connection of ctx must have answered: its own
@@ -167,38 +184,32 @@ func exchange(conn net.Conn, r *bufio.Reader, req []byte) ([]byte, error) {
 // protocol generation 1, and a core that refuses it (unsupported_generation,
 // the connection kept open) or answers another generation is ErrUnsupported,
 // with both generations or the core's version in the error. It returns the
-// core's id (core.id: random, kept until its state is wiped). Its errors
-// name the call and its hello ("hc terminal.send: hello: ..."), and are
-// never ErrUncertain: the caller's request has not gone out.
-func hello(ctx context.Context, conn net.Conn, r *bufio.Reader, method string) (string, error) {
-	name := method + ": hello"
+// core's answer, whose core.id is random and kept until its state is wiped.
+// name is how its errors name it: the call and its hello ("hc
+// terminal.send: hello: ..."). They are never ErrUncertain: the caller's
+// request has not gone out.
+func hello(ctx context.Context, conn net.Conn, r *bufio.Reader, name string) (helloResult, error) {
 	id := reqSeq.Add(1)
 	req, err := encode(id, "hello", map[string]any{"generation": generation})
 	if err != nil {
-		return "", fmt.Errorf("hc %s: %w", name, err)
+		return helloResult{}, fmt.Errorf("hc %s: %w", name, err)
 	}
 	line, err := exchange(conn, r, req)
 	if err != nil {
-		return "", sent(ctx, name, false, err)
+		return helloResult{}, sent(ctx, name, false, err)
 	}
-	var res struct {
-		Generation int    `json:"generation"`
-		Version    string `json:"version"`
-		Core       struct {
-			ID string `json:"id"`
-		} `json:"core"`
-	}
+	var res helloResult
 	if err := decode(name, false, id, line, &res); err != nil {
 		if he, ok := errors.AsType[*hcError](err); ok && he.Kind == "unsupported_generation" {
-			return "", fmt.Errorf("%w: %s; the adapter speaks generation %d", err, he.Hint, generation)
+			return helloResult{}, fmt.Errorf("%w: %s; the adapter speaks generation %d", err, he.Hint, generation)
 		}
-		return "", err
+		return helloResult{}, err
 	}
 	if res.Generation != generation {
-		return "", classed(fmt.Errorf("hc %s: the core (hc %s) speaks protocol generation %d; the adapter speaks generation %d",
+		return helloResult{}, classed(fmt.Errorf("hc %s: the core (hc %s) speaks protocol generation %d; the adapter speaks generation %d",
 			name, res.Version, res.Generation, generation), []error{terminal.ErrUnsupported})
 	}
-	return res.Core.ID, nil
+	return res, nil
 }
 
 // dial connects to the core's socket. Nothing was sent when it fails, so its

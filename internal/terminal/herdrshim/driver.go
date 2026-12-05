@@ -458,6 +458,12 @@ func (s *Shim) StopsToTell() bool { return s.b.Traits().SendsOnlyAtRest }
 //     work after stopWait, an esc that failed and the caller's context
 //     ending are agent_not_ready, each saying whether esc was pressed.
 //     Nothing is typed for any of them.
+//   - What is left: esc is pressed with no look at the moment of the press
+//     (herdr-core's keys take no if), so a dialog the agent opens between
+//     the read that saw it working and the press (milliseconds; up to about
+//     3 s while a person types, as keys wait for quiet) gets esc, which is
+//     "No" on Claude Code and Codex: a deny magnum did not record, never a
+//     Yes. The wait then sees the agent blocked, or at rest, as above.
 //
 // Elsewhere (Rex, whose Send looks at the status again before its Enter;
 // herdr's own client has no such call) it is AgentPrompt with no wait: an

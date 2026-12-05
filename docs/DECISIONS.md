@@ -6350,6 +6350,115 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new key, no new dependency, no new environment variable, no herdr call changed. The README
     is unchanged: herdr-core is not selectable yet.
 
+- **The S5 and musts reviews' pins: herdr's record bytes, ps on Linux, the log after an esc, the windows left**
+  (2026-12-05, bridge S6's first commit; P3-1 of the S5 review, P3-1 to P3-3 of the musts review).
+  - The review daemon's first record of a binding that names herdr (as `FromApp` gives it from a registry with
+    no record: `config.HerdrPanes`) keeps the bytes every build wrote, `{"name":…,"socket":…}` with no backend.
+    `recordPanes`'s `s.Recorded()` was right but unpinned (the engine harness's binding named no backend);
+    `TestTheStartRecordsWhereTheRegistrysPanesAre` now starts from herdr's binding and checks the raw kv string.
+  - The look at the agent's process (D10 above) now runs `ps -o pid= -o tpgid= -o stat= -o ucomm= -p
+    <shell>,<program>` (`psArgs`), each column in its own `-o`. The one `-o pid=,tpgid=,stat=,ucomm=` worked on
+    macOS, but procps's manual says a header after `=` may run to the end of its argument ("output may be one
+    column named X,comm=Y … use multiple -o options when in doubt"), which would have refused every Send after
+    the server move to Linux. Several `-o`, each with an empty header, print no header line on both; `-p` takes
+    a comma list on both, and `pid`, `tpgid`, `stat` and `ucomm` (procps: an alias of comm) are keywords of
+    both. `TestTheLooksPsAsksForTheShellAndTheProgram` pins the argv (the shell's pid with the program's: without
+    it every real Send is refused, which only the live test saw) and runs it on this machine's ps, so the run on
+    Linux at S15 checks procps too. `TestTheLookReadsPsRows` gains a name Linux cut at 15 bytes (taken) and one
+    of 14 (refused), which pin `sameName`'s bound from both sides.
+  - Tell's log after an esc says "typed nothing" only for the codes that prove it (agent_not_ready,
+    agent_blocked, agent_not_found: `typedNothing`); any other error, an uncertain Send above all, logs "the note
+    may have been typed". The ledger already counted it unknown. Test, failing first:
+    `TestTheLogAfterAnInterruptNeverSaysNothingWasTypedWhenTheNoteMayHaveBeen`.
+  - Three windows the musts leave, now written in hcterm's Send doc and herdrshim's AgentStopPrompt doc:
+    - esc is pressed with no look at the press (herdr-core's keys take no `if`): a dialog that opens between the
+      read that saw the agent working and the press (milliseconds; up to about 3 s while a person types, since
+      keys wait for quiet) gets esc, "No" on Claude Code and Codex: a deny magnum did not record, never a Yes.
+      The wait then sees the agent blocked (agent_blocked, nothing typed) or at rest, and sends the note.
+    - On the done path, a dialog the new turn opens within the ~200 ms between the paste and hc's Enter gets the
+      Enter, a Yes. Model latency makes it practically unreachable, and hc still refuses a program blocked at
+      the paste; it is the one case `SendsOnlyAtRest` exists to exclude.
+    - With a person typing in a viewer, the window between the look and the paste includes hc's draft hold (up
+      to 60 s after their last key); hc's `if: "idle"` is checked after the hold, but a program that just ended
+      still reads as its last status there for up to half a second.
+  - Left for S7 or S9 (the musts review's P3-4): on herdr-core a time-up turn that ends without a report reads
+    "stalled" (magnum's own esc left "Interrupted" on screen, which `stalledRules` match) where herdr reads
+    "missing". Both pass; only the cause shown misleads. The fix needs the run to know a Tell stopped it, which
+    is more than a pin.
+  - Mutants, all killed: `recordPanes` without `Recorded()`; `sameName`'s bound at 16 or 14; ps asked about the
+    program alone; the columns in one `-o`; `typedNothing` true for any error or without agent_not_ready.
+- **Bridge S6: magnum's own pane servers, brought up, restarted and checked** (2026-12-05, bridge S6; the
+  operator's D5 and D6).
+  - Why: S7 tries Rex and herdr-core before S11 lets `[panes]` select them. On each, magnum runs a server of its
+    own, never the operator's: a Rex server with resume off, so that only magnum brings an agent back, and one
+    herdr-core session (`magnum`) with the spaces `reviews` and `factory`. This slice brings them up, restarts
+    them and checks them. Nothing starts while the config selects herdr.
+  - Rex: the LaunchAgent `zhuravel.magnum.rex` runs `<cli> server run --listen unix://<socket> --state-dir
+    <state_dir> --config <state_dir>/init.lua --max-windows N`. `init.lua` is `rex.set("resume.defaults",
+    false)`. The job is Interactive like the daemons, launchd restarts it after an abnormal exit (a clean `rex
+    server stop` stays stopped), and its output goes to `logs/rex-launchd.log`. Its environment is PATH
+    (launchdPATH), HOME, SHELL, and USER, LOGNAME, LANG, TMPDIR and SSH_AUTH_SOCK from the environment that
+    brings it up (paneServerEnv). macOS's own ssh-agent socket stays out, because launchd gives a job that one
+    anew at each login. Nothing else goes in: no REX_*, HC_*, MAGNUM_* or HERDR_*, and no CLAUDECODE of a Claude
+    session the command runs in, which would make every Claude in the panes a nested one. A `launchctl setenv`
+    of the user's still reaches any launchd job; magnum sets none.
+  - The rex CLI: `[rex] binary` `""` is rex on PATH, else on macOS the CLI in Rex for Mac's server bundle
+    (`~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex`).
+    Probed: it is not on PATH, and Rex.app 1.0.0 carries server 1.0.1. The job runs that path through
+    `Versions/Current`, so it runs a newer bundle's rex after its next restart. `app.OpenPanes` finds the CLI the
+    same way (`rexterm.FindCLI`); before, an empty binary was rex on PATH alone.
+  - herdr-core, probed on hc 0.1.23 in sessions of its own under /tmp: `hc server start` gives a core in its own
+    process session and group, with parent pid 1. A SIGTERM and a SIGKILL to the starter's process group (what
+    launchd does when it stops a job) leave the core, its holder and their terminals running. So the core keeps
+    itself alive, and no LaunchAgent runs it. Nothing starts it again after a reboot or a crash: `magnum panes up
+    herdr-core` does, and `magnum install` when the config selects it. The daemons do not start it yet (S10 or
+    S11 decides). Every hc CLI command but `--version` starts a core when none runs (`server status` too), so
+    magnum's looks are the hello over the socket alone. The RPC `server.restart` only stops the core (it answers
+    `{"stopped":true}` and closes the connection, and no core follows); the CLI's `hc server restart` starts the
+    new one "with its existing environment", its programs kept. So magnum restarts through the CLI. The start
+    runs `/usr/bin/env -i` with paneServerEnv's environment and `HC_SESSION`, in a session of its own (NoTTY).
+  - Commands: `magnum panes` prints one line per server. `magnum panes up rex|herdr-core [--dry-run]` brings one
+    up whatever `[panes]` selects and prints what it writes and starts. For Rex it writes init.lua and the plist
+    through `launchd.Ensure`: it loads a job launchd does not know and never unloads one, so a job that runs is
+    left running also when its plist changed, and the output names `magnum panes restart rex --drain`. For
+    herdr-core it starts a core when none answers. Both wait up to 20 s for an answer. `magnum panes restart
+    [rex|herdr-core] --drain [--timeout D] | --now` is the only way either restarts. Without a flag it exits 2,
+    as daemon-restart does. On herdr it says there is nothing of magnum's to restart. A server that was never
+    brought up is refused before any drain. Then it drains the review daemon (guardRounds, as `daemon-restart
+    --drain` does) and the factory daemon (guardFactoryRestart), restarts the server (Rex: launchd.Install of the
+    plist written now, which ends every program in magnum's Rex panes; herdr-core: `hc server restart`, whose
+    programs keep running), waits for it to answer and lifts both drains. The restart step runs to its end after
+    ctrl+c, as daemon-restart's does.
+  - The factory drain's words name the command (`factoryHold`). The lines about a repair the restart cuts and a
+    fix loop the restarted daemon goes on with are factory install's alone: panes restart leaves the factory
+    daemon running and lifts its drain itself.
+  - `magnum install` brings up the servers `[panes]` selects (`--no-launchd` leaves the Rex job alone).
+    `magnum status` adds one `server:` line per server `[panes]` selects, read without a start (REX_AUTOSTART=0,
+    the core's hello). A socket path over 103 bytes is refused before anything is written: a unix socket's path
+    holds 104 bytes with its NUL, and hc refuses a longer one too.
+  - Doctor checks each server `[panes]` selects, and the one `magnum doctor --panes rex|herdr-core` names (for a
+    trial before the switch). On herdr alone it checks none.
+    - Rex: the socket's length, the CLI and its `rex version`, and init.lua's resume rules (`REX_CONFIG=<init.lua>
+      rex config check` must say "resume rules: 0", else a FAIL). Then the server's answer (server.version), its
+      API revision (31 or later), its version against the CLI's (a WARN when they differ), and `rex api list`
+      against every method rexterm calls (`rexterm.Methods`, which a test pins against the package's source). On
+      macOS, a server older than Rex for Mac's bundle is a WARN.
+    - herdr-core, from the hello alone: a core answers, generation 1 and hc 0.1.23 or later, every method hcterm
+      calls (`hcterm.Methods`, pinned the same way), the `status` feature, and the socket's length.
+    - Both: Claude Code below 2.1.295 and Codex below 0.163.0 are a WARN, from the `--version` doctor already
+      reads. A row of magnum's agent hook that warns on herdr fails while a pane server is checked, because off
+      herdr the panes' state comes from those hooks. The factory's recorded binding against `[panes]` is a WARN
+      when they differ; the review side's "herdr move" row already compares its own.
+    - herdr's Codex session hook is checked only while herdr runs either side's panes. Off herdr, the "panes" row
+      passes when doctor checks that server, and doctor still checks your own herdr session (the S5 review's
+      note: it skipped it).
+  - Left for later: `magnum uninstall` leaves the Rex job and the core running. After a reboot nothing starts the
+    core until a bring-up. A Rex restart after a drain still ends a factory stage agent in its turn: the factory's
+    drain waits for rounds, checks, claims, talks and QA runs, not for a stage's turn (S7 checks it before the
+    switch).
+  - Mutants, all killed in the end: launchd.Ensure (5), the panes commands, status and install (15), rexterm and
+    textx (19), hcterm (10), doctor (41).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

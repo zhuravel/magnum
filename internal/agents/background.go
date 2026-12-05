@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -599,12 +600,23 @@ func (m *Manager) prompt(ctx context.Context, s store.Session, run store.Run, te
 	}
 	stopped, err := st.AgentStopPrompt(ctx, target(s), text)
 	switch {
-	case stopped && err != nil:
+	case stopped && typedNothing(err):
 		m.logErr(ctx, err, "agents: tell %s: pressed the interrupt (esc) of %s's agent at work, and typed nothing: %v", run.ID, s.Role, err)
+	case stopped && err != nil:
+		m.logErr(ctx, err, "agents: tell %s: pressed the interrupt (esc) of %s's agent at work, then the note may have been typed: %v", run.ID, s.Role, err)
 	case stopped:
 		m.logf("agents: tell %s: pressed the interrupt (esc) of %s's agent at work, then told it at rest", run.ID, s.Role)
 	}
 	return err
+}
+
+// typedNothing reports whether a note's error proves nothing was typed: the
+// agent was not ready, was blocked or was gone before the paste (herdr's
+// answers that it took nothing). Any other error, an uncertain send above
+// all, may have left the note in the agent.
+func typedNothing(err error) bool {
+	return herdr.IsCode(err, herdr.CodeAgentNotReady) || herdr.IsCode(err, herdr.CodeAgentBlocked) ||
+		herdr.IsCode(err, herdr.CodeAgentNotFound)
 }
 
 // setTelling marks session id as told by Tell right now, with its agent

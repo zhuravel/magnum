@@ -138,7 +138,7 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 	}
 	// The restart cuts what the factory daemon runs off its loop: refused
 	// while anything runs, unless --now; --drain waits for it.
-	lift, ok := guardFactoryRestart(ctx, c, run, f)
+	lift, ok := guardFactoryRestart(ctx, c, run, factoryInstallHold, f)
 	if !ok {
 		return 1
 	}
