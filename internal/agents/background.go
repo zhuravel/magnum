@@ -508,10 +508,45 @@ func (m *Manager) TypedDuringRun(ctx context.Context, run store.Run) bool {
 // are reset and its last_prompt_at set (so the turn the text starts is not
 // taken for someone typing). A run without a live agent session fails with
 // ErrNoSession (ErrNotAgent for a shell role's pane).
+//
+// Where an agent at work must stop its turn before it can be told anything
+// (a Herdr that StopsToTell: the terminal bridge on herdr-core, whose Send
+// types only into a program at rest), Tell presses the agent's interrupt
+// first and sends the text once the agent is at rest (AgentStopPrompt): a
+// blocked agent, or a dialog on screen, gets nothing pressed (ErrBlocked),
+// and one that does not come to rest in time gets nothing typed
+// (agent_not_ready), the log saying the interrupt was pressed. While it
+// tells, the observe pass holds the run's turn going (telling), so the rest
+// the interrupt brings never ends the run before the text is typed.
+// Elsewhere an agent at work gets the text as before, with no key pressed.
+//
+// A note and a quit of one session take turns (turnAt): Tell waits for a
+// quit under way (Quit, QuitHard, a park's), and then finds the session
+// quit (ErrNoSession) with nothing typed.
 func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error {
+	return m.tell(ctx, run, text, true)
+}
+
+// stopTeller is a Herdr whose agents at work must stop their turn before
+// they can be told anything (herdrshim.Shim): StopsToTell says whether they
+// must, and AgentStopPrompt presses the interrupt, waits for rest and sends,
+// reporting whether it pressed the interrupt.
+type stopTeller interface {
+	StopsToTell() bool
+	AgentStopPrompt(ctx context.Context, target, text string) (stopped bool, err error)
+}
+
+// tell is Tell; stop says an agent at work may be stopped to be told (Tell
+// and not Retell, whose run ended).
+func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop bool) error {
 	if run.SessionID == nil {
 		return fmt.Errorf("agents: tell %s: %w", run.ID, ErrNoSession)
 	}
+	release, err := m.turnAt(ctx, *run.SessionID)
+	if err != nil {
+		return fmt.Errorf("agents: tell %s: %w", run.ID, err)
+	}
+	defer release()
 	s, err := m.d.Store.SessionByID(ctx, *run.SessionID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && s.State != store.SessionLive) {
 		return fmt.Errorf("agents: tell %s: %w", run.ID, ErrNoSession)
@@ -532,7 +567,12 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error {
 			return fmt.Errorf("agents: tell %s: a dialog is on screen: %w", run.ID, ErrBlocked)
 		}
 	}
-	if _, err := m.d.Herdr.AgentPrompt(ctx, target(s), text, nil); err != nil {
+	st, stops := m.d.Herdr.(stopTeller)
+	if stops = stops && stop && st.StopsToTell(); stops {
+		m.setTelling(s.ID, true)
+		defer m.setTelling(s.ID, false) // after the session's update below
+	}
+	if err := m.prompt(ctx, s, run, text, st, stops); err != nil {
 		return fmt.Errorf("agents: tell %s: %w", run.ID, mapHerdr(err))
 	}
 	w := m.watch(s.ID, run)
@@ -549,13 +589,89 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error {
 	return nil
 }
 
+// prompt types text to the agent of session s within run (tell): through
+// st, stopping an agent at work first, when stops; else as herdr's
+// agent.prompt with no wait. A pressed interrupt is logged.
+func (m *Manager) prompt(ctx context.Context, s store.Session, run store.Run, text string, st stopTeller, stops bool) error {
+	if !stops {
+		_, err := m.d.Herdr.AgentPrompt(ctx, target(s), text, nil)
+		return err
+	}
+	stopped, err := st.AgentStopPrompt(ctx, target(s), text)
+	switch {
+	case stopped && err != nil:
+		m.logErr(ctx, err, "agents: tell %s: pressed the interrupt (esc) of %s's agent at work, and typed nothing: %v", run.ID, s.Role, err)
+	case stopped:
+		m.logf("agents: tell %s: pressed the interrupt (esc) of %s's agent at work, then told it at rest", run.ID, s.Role)
+	}
+	return err
+}
+
+// setTelling marks session id as told by Tell right now, with its agent
+// stopped first, during which the observe pass holds its run's turn going
+// (telling).
+func (m *Manager) setTelling(id int64, on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if on {
+		m.telling[id] = true
+	} else {
+		delete(m.telling, id)
+	}
+}
+
+func (m *Manager) isTelling(id int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.telling[id]
+}
+
+// turnAt waits for session id's turn at its pane, which a note (tell) and a
+// quit (Quit, QuitHard, a park's quit of one agent) take, so magnum never
+// types a note into a pane whose agent it is quitting, nor quits an agent
+// while it types a note to it; release gives the turn back. A context that
+// ends first is its error.
+func (m *Manager) turnAt(ctx context.Context, id int64) (release func(), err error) {
+	m.mu.Lock()
+	t := m.turns[id]
+	if t == nil {
+		t = &paneTurn{ch: make(chan struct{}, 1)}
+		m.turns[id] = t
+	}
+	t.n++
+	m.mu.Unlock()
+	leave := func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if t.n--; t.n == 0 {
+			delete(m.turns, id)
+		}
+	}
+	select {
+	case t.ch <- struct{}{}:
+		return func() { <-t.ch; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
+}
+
+// paneTurn is a session's turn at its pane (turnAt): ch holds the one who
+// has it, n counts those who have it or wait for it.
+type paneTurn struct {
+	ch chan struct{}
+	n  int
+}
+
 // Retell is Tell for run, whose turn ended: it types text to the agent of
 // the run's session within that run and puts the run back at work (ended
 // to working, its ended_at cleared), so the observe pass ends it again once
 // the agent ends the turn the text starts. A fix settle has its fixer
 // rewrite a report that does not fit the skill's format this way. Tell's
 // errors are its own (ErrNoSession, ErrNotAgent, ErrBlocked); a run that is
-// not ended fails the transition, and nothing is typed then.
+// not ended fails the transition, and nothing is typed then. It never
+// presses an interrupt: an agent at work where the backend types only at
+// rest (herdr-core) is refused, agent_not_ready, with nothing typed.
 func (m *Manager) Retell(ctx context.Context, run store.Run, text string) error {
 	cur, err := m.d.Store.RunByID(ctx, run.ID)
 	if err != nil {
@@ -564,7 +680,7 @@ func (m *Manager) Retell(ctx context.Context, run store.Run, text string) error 
 	if cur.State != store.RunEnded {
 		return fmt.Errorf("agents: retell %s: the run is %s, not ended", run.ID, cur.State)
 	}
-	if err := m.Tell(ctx, cur, text); err != nil {
+	if err := m.tell(ctx, cur, text, false); err != nil {
 		return err
 	}
 	if err := m.d.Store.TransitionRun(ctx, run.ID, []string{store.RunEnded}, store.RunWorking, func(u *store.RunUpdate) {

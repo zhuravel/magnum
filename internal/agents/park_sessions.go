@@ -149,6 +149,11 @@ const parkEndTimeout = 10 * time.Second
 // CloseRetiredPanes, as after the PR's park; note says so for
 // the ok event, and how the agent quit when its exit keys quit it.
 func (m *Manager) parkOne(ctx context.Context, snap herdr.Snapshot, s store.Session, a herdr.AgentInfo, listed bool) (note string, err error) {
+	release, err := m.turnAt(ctx, s.ID) // no note to s until it is parked (Tell)
+	if err != nil {
+		return "", fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+	}
+	defer release()
 	if listed {
 		exitKeys, waited, err := m.earlyQuit(ctx, &s, a)
 		switch {

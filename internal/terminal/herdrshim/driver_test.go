@@ -711,3 +711,171 @@ func TestAnAgentIsKnownByItsFirstArgument(t *testing.T) {
 		})
 	}
 }
+
+// A report of the kind newer than the launch is no start while the pane's
+// shell alone is in its foreground (a status the backend keeps a moment
+// after its program ended, or one the launch's failure left): the start
+// waits for the kind to run, and times out when it never does.
+func TestAgentStartTakesNoReportOfTheKindFromABareShell(t *testing.T) {
+	r := newRigWith(t, hcTraits)
+	_, ids := r.open("talkable-5", 1)
+	r.fake.OnInput(func(pane string, typed []string) {
+		for _, in := range typed {
+			if strings.HasPrefix(in, "run:claude") {
+				r.fake.SetStatus(pane, "claude", terminal.StatusIdle) // the shell stays in the foreground
+			}
+		}
+	})
+	_, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-review", Kind: "claude", PaneID: ids[0], Timeout: 10 * time.Second})
+	if !herdr.IsCode(err, herdr.CodeTimeout) {
+		t.Fatalf("AgentStart whose shell alone runs under a fresh report of claude = %v, want herdr's timeout", err)
+	}
+}
+
+// stopping is a prompting rig whose agent reports st and, when it is
+// pressed esc, does what onEsc does (nothing when nil): the agent at work
+// that an interrupt stops.
+func stopping(t *testing.T, tr terminal.Traits, st terminal.Status, onEsc func(pane string)) (*rig, string) {
+	t.Helper()
+	r, pane := prompting(t, tr, st, program{})
+	r.fake.OnInput(func(p string, typed []string) {
+		if slices.Contains(typed, "key:esc") && onEsc != nil {
+			onEsc(p)
+		}
+	})
+	return r, pane
+}
+
+// On a backend whose Send types only at rest (herdr-core), a note to an
+// agent at work presses esc first, waits for the agent to come to rest and
+// only then sends the note, once; on the others (Rex, herdr) the note goes
+// to the agent at work as AgentPrompt sends it, with no key pressed.
+func TestAgentStopPromptStopsAnAgentAtWorkOnlyWhereSendTypesAtRestAlone(t *testing.T) {
+	for name, tr := range map[string]terminal.Traits{"rex": rexTraits, "herdr-core": hcTraits, "herdr": herdrTraits} {
+		t.Run(name, func(t *testing.T) {
+			var r *rig
+			r, pane := stopping(t, tr, terminal.StatusWorking, func(p string) {
+				r.fake.SetStatus(p, "claude", terminal.StatusIdle)
+			})
+			if r.shim.StopsToTell() != tr.SendsOnlyAtRest {
+				t.Fatalf("StopsToTell = %t on traits %+v", r.shim.StopsToTell(), tr)
+			}
+			stopped, err := r.shim.AgentStopPrompt(r.ctx, "mg-5-review", "Time is up.\nWrite your report.")
+			want := []string{"paste:Time is up.\nWrite your report.", "key:enter"}
+			if tr.SendsOnlyAtRest {
+				want = append([]string{"key:esc"}, want...)
+			}
+			if err != nil || stopped != tr.SendsOnlyAtRest || !slices.Equal(r.fake.Typed(pane), want) {
+				t.Fatalf("AgentStopPrompt = %t, %v; typed %q, want %q", stopped, err, r.fake.Typed(pane), want)
+			}
+		})
+	}
+}
+
+// An agent at rest gets the note with no key pressed; one that reports a
+// dialog, an error or nothing, or whose shell alone runs, gets nothing and
+// no key: the refusals of AgentPrompt.
+func TestAgentStopPromptPressesNothingButForAnAgentAtWork(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(r *rig, pane string)
+		code string
+	}{
+		{"idle", func(r *rig, pane string) { r.fake.SetStatus(pane, "claude", terminal.StatusIdle) }, ""},
+		{"done", func(r *rig, pane string) { r.fake.SetStatus(pane, "claude", terminal.StatusDone) }, ""},
+		{"blocked", func(r *rig, pane string) { r.fake.SetBlocked(pane, "claude", "permission") }, herdr.CodeAgentBlocked},
+		{"error", func(r *rig, pane string) { r.fake.SetStatus(pane, "claude", terminal.StatusError) }, herdr.CodeAgentNotReady},
+		{"silent", func(*rig, string) {}, herdr.CodeAgentNotReady},
+		{"the shell alone", func(r *rig, pane string) { r.fake.SetForeground(pane) }, herdr.CodeAgentNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, pane := stopping(t, hcTraits, "", nil)
+			c.set(r, pane)
+			stopped, err := r.shim.AgentStopPrompt(r.ctx, "mg-5-review", "Time is up.")
+			typed := r.fake.Typed(pane)
+			switch {
+			case stopped || slices.Contains(typed, "key:esc"):
+				t.Fatalf("AgentStopPrompt = %t, %v; typed %q: want no key pressed", stopped, err, typed)
+			case c.code == "" && (err != nil || len(typed) != 2):
+				t.Fatalf("AgentStopPrompt = %v; typed %q: want the note", err, typed)
+			case c.code != "" && (!herdr.IsCode(err, c.code) || len(typed) > 0 || r.sends() != 0):
+				t.Fatalf("AgentStopPrompt = %v after %d sends; typed %q: want %s before any Send", err, r.sends(), typed, c.code)
+			}
+		})
+	}
+}
+
+// After its esc, an agent still at work after stopWait (30 s), or one that
+// opens a dialog, or whose shell comes back, gets nothing: agent_not_ready,
+// agent_blocked and agent_not_found. So does an esc that failed: a press
+// that may have arrived says so, and one into a pane that is gone is
+// agent_not_found. A context that ends during the wait is agent_not_ready.
+// No Send is made for any of them.
+func TestAgentStopPromptTypesNothingWhenTheAgentDoesNotComeToRest(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		onEsc   func(r *rig, pane string)
+		keysErr error
+		code    string
+		pressed bool
+		waited  time.Duration
+	}{
+		{"still at work", nil, nil, herdr.CodeAgentNotReady, true, 30 * time.Second},
+		{"a dialog", func(r *rig, pane string) { r.fake.SetBlocked(pane, "claude", "permission") }, nil, herdr.CodeAgentBlocked, true, 0},
+		{"its shell back", func(r *rig, pane string) { r.fake.SetForeground(pane) }, nil, herdr.CodeAgentNotFound, true, 0},
+		{"a press that may have arrived", nil, fmt.Errorf("hc terminal.keys: %w: %w", terminal.ErrUncertain, terminal.ErrUnavailable),
+			herdr.CodeAgentNotReady, true, 0},
+		{"a press that failed", nil, fmt.Errorf("hc terminal.keys: %w", terminal.ErrUnavailable), herdr.CodeAgentNotReady, false, 0},
+		{"a pane that is gone", nil, fmt.Errorf("hc terminal.keys: %w", terminal.ErrGone), herdr.CodeAgentNotFound, false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var r *rig
+			r, _ = stopping(t, hcTraits, terminal.StatusWorking, func(p string) {
+				if c.onEsc != nil {
+					c.onEsc(r, p)
+				}
+			})
+			r.fake.Fail("Keys", c.keysErr)
+			stopped, err := r.shim.AgentStopPrompt(r.ctx, "mg-5-review", "Time is up.")
+			if !herdr.IsCode(err, c.code) || stopped != c.pressed || r.sends() != 0 {
+				t.Fatalf("AgentStopPrompt = %t, %v after %d sends; want %s, pressed %t, no Send", stopped, err, r.sends(), c.code, c.pressed)
+			}
+			if c.code == herdr.CodeAgentNotReady && !strings.Contains(err.Error(), "nothing was typed") {
+				t.Fatalf("AgentStopPrompt = %v, want it to say nothing was typed", err)
+			}
+			if c.waited > 0 && (r.slept() < c.waited || r.slept() > c.waited+time.Second) {
+				t.Fatalf("gave up after %s, want %s", r.slept(), c.waited)
+			}
+		})
+	}
+	r, pane := stopping(t, hcTraits, terminal.StatusWorking, nil)
+	ctx, cancel := context.WithCancel(r.ctx)
+	r.clock.onSleep = func(n int) {
+		if n == 3 {
+			cancel()
+		}
+	}
+	stopped, err := r.shim.AgentStopPrompt(ctx, "mg-5-review", "Time is up.")
+	if !herdr.IsCode(err, herdr.CodeAgentNotReady) || !stopped || r.sends() != 0 || !slices.Equal(r.fake.Typed(pane), []string{"key:esc"}) {
+		t.Fatalf("AgentStopPrompt cut short = %t, %v; typed %q: want agent_not_ready, esc alone", stopped, err, r.fake.Typed(pane))
+	}
+}
+
+// The wait after esc looks again after a read that fails, and sends once
+// the agent is at rest.
+func TestAgentStopPromptLooksAgainAfterAFailedRead(t *testing.T) {
+	r, pane := stopping(t, hcTraits, terminal.StatusWorking, nil)
+	r.clock.onSleep = func(n int) {
+		switch n {
+		case 1:
+			r.fake.Fail("Get", fmt.Errorf("hc terminal.get: %w", terminal.ErrUnavailable))
+		case 2:
+			r.fake.Fail("Get", nil)
+			r.fake.SetStatus(pane, "claude", terminal.StatusDone)
+		}
+	}
+	stopped, err := r.shim.AgentStopPrompt(r.ctx, "mg-5-review", "Time is up.")
+	if err != nil || !stopped || !slices.Equal(r.fake.Typed(pane), []string{"key:esc", "paste:Time is up.", "key:enter"}) {
+		t.Fatalf("AgentStopPrompt = %t, %v; typed %q: want esc, then the note", stopped, err, r.fake.Typed(pane))
+	}
+}

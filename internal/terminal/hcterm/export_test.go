@@ -14,3 +14,16 @@ func SetHelloWait(b *Backend, d time.Duration) { b.helloWait = d }
 func CallForTest(ctx context.Context, b *Backend, method string, params any) error {
 	return b.call(ctx, method, params, nil)
 }
+
+// SetForegroundCheck has b's Sends look at a terminal's foreground with check
+// in place of ps (psForeground), so a test's fake core's made-up pids can be
+// looked at.
+func SetForegroundCheck(b *Backend, check func(ctx context.Context, shell, fg int, name string) error) {
+	b.fgCheck = check
+}
+
+// ForegroundNow is psForeground's reading of ps's rows.
+var ForegroundNow = foregroundNow
+
+// PsForeground is the default look, through ps.
+var PsForeground = psForeground

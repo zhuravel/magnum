@@ -330,6 +330,11 @@ type Manager struct {
 	liveAt map[int64]time.Time
 	// switching marks the sessions SwitchModel is switching right now.
 	switching map[int64]bool
+	// telling marks the sessions Tell tells right now, their agents stopped
+	// first (setTelling); turns are the sessions' turns at their panes that
+	// a note or a quit has or waits for (turnAt).
+	telling map[int64]bool
+	turns   map[int64]*paneTurn
 	// compacting marks the sessions Compact is compacting right now.
 	compacting map[int64]bool
 	// sidMissing marks the kinds sessionIDMissing has warned about, and
@@ -422,7 +427,7 @@ func New(d Deps) *Manager {
 	m := &Manager{d: d, sleep: sleep, wrapper: map[string]bool{}, noDaemon: map[string]noDaemonAnswer{}, noDaemonSaid: map[string]string{},
 		deaths: deaths, health: map[string][]healthRule{},
 		titles: map[int64]*titleState{}, denies: map[int64]*denyState{}, liveAt: map[int64]time.Time{}, idleFrom: map[int64]time.Time{},
-		switching: map[int64]bool{}, compacting: map[int64]bool{}, sidMissing: map[string]bool{}, rolloutWarned: map[int64]bool{},
+		switching: map[int64]bool{}, telling: map[int64]bool{}, turns: map[int64]*paneTurn{}, compacting: map[int64]bool{}, sidMissing: map[string]bool{}, rolloutWarned: map[int64]bool{},
 		recovered: map[int64]string{}, recoverLogged: map[int64]bool{}, rolloutHeld: map[string]bool{},
 		bg: map[int64]*bgWatch{}, settingsLock: make(chan struct{}, 1), replaced: map[string]string{}, launched: map[string]bool{},
 		jobs: map[string]ownedShell{}, lookedAt: map[int64]time.Time{}, woken: map[int64]*woken{},

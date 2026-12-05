@@ -2768,12 +2768,13 @@ func (m *Manager) Quit(ctx context.Context, s store.Session) error
     agent of a kind with exit keys that herdr lists for a session with a pane is
     quit as the early park quits it (earlyQuit: one ctrl+c, then its exit keys,
     each after the look at a bare composer, ErrBusy with no key sent otherwise):
-    two ctrl+c did not quit Claude 2.1.303 nor 2.1.311 at its idle prompt,
-    and the quit before a checkout that changed AGENTS.md failed every attempt.
-    The session id is captured first (RecordSessionID); the session becomes
-    parked when it is resumable (an agent session with a session id whose kind
-    reports ids), else closed. A pane or agent that is already gone counts as
-    quit. For a shell role's pane this interrupts the running command.
+    two ctrl+c did not quit Claude 2.1.303 nor 2.1.311 at its idle prompt, and
+    the quit before a checkout that changed AGENTS.md failed every attempt. The
+    session id is captured first (RecordSessionID); the session becomes parked
+    when it is resumable (an agent session with a session id whose kind reports
+    ids), else closed. A pane or agent that is already gone counts as quit. For
+    a shell role's pane this interrupts the running command. A note Tell types
+    to the session goes first, whole, and none goes during the quit (turnAt).
 
 func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     QuitHard quits session s alone the way ParkHard quits each of a PR's agents:
@@ -2783,7 +2784,7 @@ func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     sessions as they are, and neither a run in flight nor an agent at work stops
     it: a turn that hangs is what it is for (the caller abandons the hung run
     first). The session becomes parked when it is resumable and quit before the
-    close, else closed.
+    close, else closed. It takes the session's turn as Quit does.
 
 func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
     ReadRecent returns the last lines of a session's pane output (unwrapped
@@ -2833,7 +2834,9 @@ func (m *Manager) Retell(ctx context.Context, run store.Run, text string) error
     agent ends the turn the text starts. A fix settle has its fixer rewrite a
     report that does not fit the skill's format this way. Tell's errors are its
     own (ErrNoSession, ErrNotAgent, ErrBlocked); a run that is not ended fails
-    the transition, and nothing is typed then.
+    the transition, and nothing is typed then. It never presses an interrupt: an
+    agent at work where the backend types only at rest (herdr-core) is refused,
+    agent_not_ready, with nothing typed.
 
 func (m *Manager) RolePrompt(role config.Role, promptKind string, data any) (string, error)
     RolePrompt resolves the role's prompt of a prompt kind
@@ -3076,6 +3079,21 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error
     last_prompt_at set (so the turn the text starts is not taken for someone
     typing). A run without a live agent session fails with ErrNoSession
     (ErrNotAgent for a shell role's pane).
+
+    Where an agent at work must stop its turn before it can be told anything (a
+    Herdr that StopsToTell: the terminal bridge on herdr-core, whose Send types
+    only into a program at rest), Tell presses the agent's interrupt first and
+    sends the text once the agent is at rest (AgentStopPrompt): a blocked agent,
+    or a dialog on screen, gets nothing pressed (ErrBlocked), and one that
+    does not come to rest in time gets nothing typed (agent_not_ready), the log
+    saying the interrupt was pressed. While it tells, the observe pass holds the
+    run's turn going (telling), so the rest the interrupt brings never ends the
+    run before the text is typed. Elsewhere an agent at work gets the text as
+    before, with no key pressed.
+
+    A note and a quit of one session take turns (turnAt): Tell waits for a
+    quit under way (Quit, QuitHard, a park's), and then finds the session quit
+    (ErrNoSession) with nothing typed.
 
 func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error
     TidyScratch tidies the scratch folders of pr's sessions at the end of
@@ -43605,15 +43623,18 @@ type Backend interface {
 	// its terminal.send presses Enter about 200 ms after the paste without a
 	// second look, so there Send types only into a program that reports
 	// itself at rest, idle or done, Traits.SendsOnlyAtRest, which opens no
-	// dialog in between; see hcterm's Send). Where the pane's shell alone runs (the program
-	// ended: the shell would run each line as a command), Send types nothing
-	// and fails with ErrNotReady; a backend checks that in the same step as
-	// it types too (herdr-core: its status of a program clears once the
-	// shell is back in the foreground, which it samples every half second,
-	// and a Send there then refuses; within that half second it does not
-	// see the shell). Each check holds where the backend sees what it checks:
-	// a dialog the program does not report, or a shell the backend has not
-	// sampled yet, gets the text. An error of ErrUncertain says the
+	// dialog in between; see hcterm's Send). Where the pane's shell alone
+	// runs (the program ended: the shell would run each line as a command),
+	// Send types nothing and fails with ErrNotReady; a backend checks that
+	// in the same step as it types too, or right before (herdr-core samples
+	// the foreground only every half second, so its adapter looks at the
+	// program the core names on this machine right before the paste, and
+	// refuses one that ended, and any terminal of another machine). Each
+	// check holds where the backend sees what it checks: a dialog the
+	// program does not report gets the text, and so does a shell that
+	// takes the foreground between herdr-core's look and its paste (a
+	// program that ends within those few milliseconds). An error of
+	// ErrUncertain says the
 	// paste may have arrived and the Enter may or may not have; any other
 	// error proves that nothing was typed. A backend without it (herdr,
 	// which keeps its own agent.prompt) fails with ErrUnsupported, after the
@@ -43876,9 +43897,11 @@ type Traits struct {
 	// backend, and any other with ErrNotReady. herdr-core's: its
 	// terminal.send presses Enter about 200 ms after the paste without a
 	// second look at the status, so its adapter asks it to type only into a
-	// program whose status is still the idle or done it just read (if),
-	// which opens no dialog in between. Without it Send types into a program
-	// of any status but blocked.
+	// program whose status is still the idle it just read (if), which opens
+	// no dialog in between, and into one that reports done (which hc's if
+	// does not take) only while a second read still shows the same turn
+	// done (see hcterm's Send for what is left). Without it Send types into
+	// a program of any status but blocked.
 	SendsOnlyAtRest bool
 }
     Traits are the differences between the backends that the contract does not
@@ -44035,18 +44058,41 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
         when it reports a status and did not (at once when it reports none).
         The caller's context alone bounds it: one that ends after the request
         went out is ErrUncertain, with the text perhaps typed.
+      - Its if takes idle or working alone (the enum IdleOrWorking): "done" is
+        refused, invalid_params, with nothing typed.
+      - It samples a terminal's foreground about twice a second, and clears
+        a program's status once it finds the shell back there: a program that
+        ended within the last half second still reads as its last status
+        (probed: a fake agent's pid was gone about 0.2 s after the Enter that
+        quit it, and hc named it with its status for up to 0.42 s more).
 
-    So Send asks hc to type only into a program whose status is still the one
-    at rest that terminal.get just read: done when it read done (a turn the
-    program ended), else idle (if, checked in the same step as the paste,
-    after a person's draft is held). A program at rest at its prompt opens
-    no dialog between the paste and the Enter, and one that went working
-    meanwhile (a person sent their draft) is refused. Any other status, or none,
-    is ErrNotReady with nothing typed (status_mismatch): a program that reports
-    working or error, or reports nothing, is never prompted here. The same check
-    keeps a text out of a shell: hc clears a program's status once its shell is
-    back in the foreground (it samples the foreground every 500 ms, so a program
-    that ended within the last half second still reads as its last status).
+    So Send types only into a program at rest, and never on the core's sample
+    alone:
+      - The terminal is read (terminal.get), and the foreground it names is
+        looked at on this machine right before the send (checkForeground:
+        ps says the process runs, is no zombie, has the name the core gave
+        and leads the foreground of the terminal's shell now). A record with
+        no foreground, with the shell alone, of another machine's terminal
+        (machine/t7), or whose program the look finds gone or changed,
+        is ErrNotReady, nothing typed. This closes the core's half second:
+        a program that ended between the look and the paste (a few milliseconds)
+        still gets the text, and its shell then reads it.
+      - A program that reports idle gets the text only while its status is still
+        idle (if "idle", checked in the same step as the paste, after a person's
+        draft is held): a program at rest at its prompt opens no dialog between
+        the paste and the Enter, and one that went working meanwhile (a person
+        sent their draft) is refused.
+      - A program that reports done (a turn it ended) has no if that hc takes:
+        it is read again right after the look, and gets the text only when
+        the second read still shows it done, of the same turn, with the same
+        foreground (anything else is ErrNotReady, nothing typed), and then with
+        no if: hc's own refusal of a blocked program stays, in the same step as
+        the paste. What is left: a turn that starts between that read and the
+        paste (a person's draft that hc held the paste for, or the program's
+        own), which gets the paste, and its Enter about 200 ms later.
+      - Any other status, or none, is asked for idle, which hc refuses
+        (status_mismatch): ErrNotReady with nothing typed. A program that
+        reports working or error, or reports nothing, is never prompted here.
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is terminal.run of a shell labeled with the anchor's tab, after
@@ -44089,11 +44135,16 @@ The agent calls are the driver (driver.go): AgentStart types the kind and
 its quoted args into a proven idle shell and waits for the agent to be ready;
 AgentPrompt sends a prompt only to an agent that reports no dialog and is at
 rest (idle or done), or at work where the backend's Send looks at the status
-again before its Enter (Rex), never into a bare shell, and acks it by a status
-newer than the send; AgentRead and AgentSendKeys find the agent's pane by
-its name; AgentRename does nothing (the registry holds the name). It imports
-the contract and herdr's types alone, reads no registry, hook or transcript,
-and logs nothing of its own.
+again before its Enter (Rex), never into a bare shell the backend shows (a
+shell that takes the foreground after the backend's last look still gets it:
+on herdr-core, a program that ends in the few milliseconds between its
+adapter's look and the paste), and acks it by a status newer than the send;
+AgentStopPrompt sends a note an agent must read now, at work or not, pressing
+esc first and waiting for the agent to come to rest where the backend types only
+into a program at rest (herdr-core, StopsToTell); AgentRead and AgentSendKeys
+find the agent's pane by its name; AgentRename does nothing (the registry holds
+the name). It imports the contract and herdr's types alone, reads no registry,
+hook or transcript, and logs nothing of its own.
 
 CONSTANTS
 
@@ -44145,8 +44196,10 @@ func New(b terminal.Backend, o Options) *Shim
     New is the shim of backend b. It names no agent until ForNames.
 
 func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr.PromptWait) (herdr.AgentInfo, error)
-    AgentPrompt sends text to the agent target names (its row's name, or a pane
-    id) as herdr's agent.prompt, never into a dialog and never into a shell:
+    AgentPrompt sends text to the agent target names (its row's name, or a
+    pane id) as herdr's agent.prompt, never into a dialog or a shell it or the
+    backend's Send sees (a shell that takes the foreground after the Send's last
+    look gets the text; see the backend's Send for how late it looks):
 
       - A text Send may not paste is refused first (invalid_request).
       - The pane is read (Get, and its Process where the Get shows no
@@ -44219,6 +44272,31 @@ func (s *Shim) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr
     The agent comes back under o.Name and o.Kind, its status the newer one it
     reported (unknown when none), and Argv is the kind and its args.
 
+func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stopped bool, err error)
+    AgentStopPrompt sends text to the agent target names as AgentPrompt with
+    no wait does, a note the agent must read now, at work or not. Where an
+    agent at work must stop first (StopsToTell) and the agent reports working,
+    it presses esc (the interrupt Claude Code and Codex stop a turn at, and
+    the one herdr-core's terminal.interrupt presses for a program that reports
+    a status) and looks at the pane every Options.Poll, for up to stopWait,
+    until the agent is at rest; only then is the text sent, by the one Send
+    AgentPrompt makes. stopped says that esc was pressed, or may have been (its
+    error uncertain), also when an error follows:
+
+      - Whatever AgentPrompt refuses before its Send, this refuses with nothing
+        pressed: a blocked agent (agent_blocked), a shell alone or no agent
+        (agent_not_found), an unknown foreground, or an agent that reports an
+        error or nothing (agent_not_ready).
+      - After esc: a dialog the agent reports (agent_blocked) or the shell back
+        alone (agent_not_found) ends the wait at once; an agent still at work
+        after stopWait, an esc that failed and the caller's context ending are
+        agent_not_ready, each saying whether esc was pressed. Nothing is typed
+        for any of them.
+
+    Elsewhere (Rex, whose Send looks at the status again before its Enter;
+    herdr's own client has no such call) it is AgentPrompt with no wait:
+    an agent at work gets the text, and no key is pressed.
+
 func (s *Shim) ForNames(n Names) *Shim
     ForNames is a copy of s whose agents' names come from n (one Manager's
     registry); s itself is unchanged.
@@ -44281,6 +44359,12 @@ func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error)
     backend call. A pane closed between the List and its Process is left out.
     Any other failure fails the whole snapshot, the Names source's too:
     a snapshot without an agent that runs would read as that agent lost.
+
+func (s *Shim) StopsToTell() bool
+    StopsToTell reports whether an agent at work must stop its turn before it
+    can be told anything (AgentStopPrompt): where the backend's Send types
+    only into a program at rest (Traits.SendsOnlyAtRest, herdr-core), whose
+    AgentPrompt refuses an agent at work.
 
 func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Duration) (herdr.ProcessInfo, error)
     WaitIdleShell polls the pane's Process every Options.Poll until it is an

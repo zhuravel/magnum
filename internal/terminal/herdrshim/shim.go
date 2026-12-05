@@ -22,8 +22,14 @@
 // its quoted args into a proven idle shell and waits for the agent to be
 // ready; AgentPrompt sends a prompt only to an agent that reports no dialog
 // and is at rest (idle or done), or at work where the backend's Send looks
-// at the status again before its Enter (Rex), never into a bare shell, and
-// acks it by a status newer than the send; AgentRead and AgentSendKeys find
+// at the status again before its Enter (Rex), never into a bare shell the
+// backend shows (a shell that takes the foreground after the backend's last
+// look still gets it: on herdr-core, a program that ends in the few
+// milliseconds between its adapter's look and the paste), and acks it by a
+// status newer than the send; AgentStopPrompt sends a note an agent must
+// read now, at work or not, pressing esc first and waiting for the agent to
+// come to rest where the backend types only into a program at rest
+// (herdr-core, StopsToTell); AgentRead and AgentSendKeys find
 // the agent's pane by its name; AgentRename does nothing (the registry holds
 // the name). It imports the contract and herdr's types alone, reads no
 // registry, hook or transcript, and logs nothing of its own.
