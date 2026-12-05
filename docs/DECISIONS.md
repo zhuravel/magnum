@@ -6350,6 +6350,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new key, no new dependency, no new environment variable, no herdr call changed. The README
     is unchanged: herdr-core is not selectable yet.
 
+- **The S5 and musts reviews' pins: herdr's record bytes, ps on Linux, the log after an esc, the windows left**
+  (2026-12-05, bridge S6's first commit; P3-1 of the S5 review, P3-1 to P3-3 of the musts review).
+  - The review daemon's first record of a binding that names herdr (as `FromApp` gives it from a registry with
+    no record: `config.HerdrPanes`) keeps the bytes every build wrote, `{"name":…,"socket":…}` with no backend.
+    `recordPanes`'s `s.Recorded()` was right but unpinned (the engine harness's binding named no backend);
+    `TestTheStartRecordsWhereTheRegistrysPanesAre` now starts from herdr's binding and checks the raw kv string.
+  - The look at the agent's process (D10 above) now runs `ps -o pid= -o tpgid= -o stat= -o ucomm= -p
+    <shell>,<program>` (`psArgs`), each column in its own `-o`. The one `-o pid=,tpgid=,stat=,ucomm=` worked on
+    macOS, but procps's manual says a header after `=` may run to the end of its argument ("output may be one
+    column named X,comm=Y … use multiple -o options when in doubt"), which would have refused every Send after
+    the server move to Linux. Several `-o`, each with an empty header, print no header line on both; `-p` takes
+    a comma list on both, and `pid`, `tpgid`, `stat` and `ucomm` (procps: an alias of comm) are keywords of
+    both. `TestTheLooksPsAsksForTheShellAndTheProgram` pins the argv (the shell's pid with the program's: without
+    it every real Send is refused, which only the live test saw) and runs it on this machine's ps, so the run on
+    Linux at S15 checks procps too. `TestTheLookReadsPsRows` gains a name Linux cut at 15 bytes (taken) and one
+    of 14 (refused), which pin `sameName`'s bound from both sides.
+  - Tell's log after an esc says "typed nothing" only for the codes that prove it (agent_not_ready,
+    agent_blocked, agent_not_found: `typedNothing`); any other error, an uncertain Send above all, logs "the note
+    may have been typed". The ledger already counted it unknown. Test, failing first:
+    `TestTheLogAfterAnInterruptNeverSaysNothingWasTypedWhenTheNoteMayHaveBeen`.
+  - Three windows the musts leave, now written in hcterm's Send doc and herdrshim's AgentStopPrompt doc:
+    - esc is pressed with no look at the press (herdr-core's keys take no `if`): a dialog that opens between the
+      read that saw the agent working and the press (milliseconds; up to about 3 s while a person types, since
+      keys wait for quiet) gets esc, "No" on Claude Code and Codex: a deny magnum did not record, never a Yes.
+      The wait then sees the agent blocked (agent_blocked, nothing typed) or at rest, and sends the note.
+    - On the done path, a dialog the new turn opens within the ~200 ms between the paste and hc's Enter gets the
+      Enter, a Yes. Model latency makes it practically unreachable, and hc still refuses a program blocked at
+      the paste; it is the one case `SendsOnlyAtRest` exists to exclude.
+    - With a person typing in a viewer, the window between the look and the paste includes hc's draft hold (up
+      to 60 s after their last key); hc's `if: "idle"` is checked after the hold, but a program that just ended
+      still reads as its last status there for up to half a second.
+  - Left for S7 or S9 (the musts review's P3-4): on herdr-core a time-up turn that ends without a report reads
+    "stalled" (magnum's own esc left "Interrupted" on screen, which `stalledRules` match) where herdr reads
+    "missing". Both pass; only the cause shown misleads. The fix needs the run to know a Tell stopped it, which
+    is more than a pin.
+  - Mutants, all killed: `recordPanes` without `Recorded()`; `sameName`'s bound at 16 or 14; ps asked about the
+    program alone; the columns in one `-o`; `typedNothing` true for any error or without agent_not_ready.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

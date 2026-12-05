@@ -27,3 +27,6 @@ var ForegroundNow = foregroundNow
 
 // PsForeground is the default look, through ps.
 var PsForeground = psForeground
+
+// PsArgs is the default look's ps arguments.
+var PsArgs = psArgs

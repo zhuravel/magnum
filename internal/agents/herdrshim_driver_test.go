@@ -363,6 +363,30 @@ func TestTellTypesNothingIntoAnAgentTheInterruptDidNotStop(t *testing.T) {
 	}
 }
 
+// A note whose Send is uncertain after the interrupt brought the agent to
+// rest may be in the agent: the log says the interrupt was pressed and the
+// note may have been typed, never that nothing was (the factory's ledger
+// counts it unknown, not never sent).
+func TestTheLogAfterAnInterruptNeverSaysNothingWasTypedWhenTheNoteMayHaveBeen(t *testing.T) {
+	var b *shellBackend
+	e, b, pane, run := tellingAtWork(t, hcEnvTraits, func(pane, key string) {
+		if key == "esc" {
+			b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+		}
+	})
+	b.Fail("Send", fmt.Errorf("hc terminal.send: %w: %w: the answer was lost", terminal.ErrUncertain, terminal.ErrUnavailable))
+	if err := e.m.Tell(e.ctx, run, "Your time is up: write your report now."); err == nil {
+		t.Fatal("Tell with an uncertain Send = nil, want its error")
+	}
+	if got := keyed(b, pane, 0); !slices.Contains(got, "key:esc") {
+		t.Fatalf("typed %q, want the interrupt pressed", got)
+	}
+	rs := e.logs.records("pressed the interrupt (esc)")
+	if len(rs) != 1 || strings.Contains(rs[0].line, "typed nothing") || !strings.Contains(rs[0].line, "may have been typed") {
+		t.Fatalf("log %q, want one line that says the interrupt was pressed and the note may have been typed", e.logs.lines)
+	}
+}
+
 // A blocked agent, or a dialog on screen, gets no key and no text: Tell
 // fails with ErrBlocked, where it also stops an agent at work.
 func TestTellPressesNothingIntoADialog(t *testing.T) {

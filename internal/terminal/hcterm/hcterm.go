@@ -324,7 +324,11 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 //     (machine/t7), or whose program the look finds gone or changed, is
 //     ErrNotReady, nothing typed. This closes the core's half second: a
 //     program that ended between the look and the paste (a few
-//     milliseconds) still gets the text, and its shell then reads it.
+//     milliseconds) still gets the text, and its shell then reads it. With
+//     a person typing in a viewer, that window includes hc's hold of the
+//     paste for their draft (up to 60 s after their last key): the look
+//     comes before the hold, and hc's own check after it reads the status
+//     of a program that just ended as its last one for up to half a second.
 //   - A program that reports idle gets the text only while its status is
 //     still idle (if "idle", checked in the same step as the paste, after a
 //     person's draft is held): a program at rest at its prompt opens no
@@ -337,7 +341,12 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 //     no if: hc's own refusal of a blocked program stays, in the same step as
 //     the paste. What is left: a turn that starts between that read and the
 //     paste (a person's draft that hc held the paste for, or the program's
-//     own), which gets the paste, and its Enter about 200 ms later.
+//     own), which gets the paste, and its Enter about 200 ms later: a dialog
+//     that turn opens within those 200 ms gets the Enter, which is a Yes on
+//     Claude Code and Codex. A model's answer takes longer than that, and hc
+//     still refuses a program blocked at the moment of the paste, so it is
+//     practically unreachable, but it is the one case SendsOnlyAtRest
+//     exists to exclude.
 //   - Any other status, or none, is asked for idle, which hc refuses
 //     (status_mismatch): ErrNotReady with nothing typed. A program that
 //     reports working or error, or reports nothing, is never prompted here.
