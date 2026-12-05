@@ -339,6 +339,74 @@ func TestATimeUpThatCannotBeSentEndsTheTurnAtItsTimeout(t *testing.T) {
 	}
 }
 
+// wrapAt breaks text into lines of at most width characters, as a pane of
+// that width shows a long line.
+func wrapAt(text string, width int) string {
+	var b strings.Builder
+	r := []rune(text)
+	for len(r) > width {
+		b.WriteString(string(r[:width]) + "\n")
+		r = r[width:]
+	}
+	b.WriteString(string(r))
+	return b.String()
+}
+
+// On herdr-core magnum stops a reviewer at work before it tells it its
+// time is up (stop then tell): Claude then shows "Interrupted" above the
+// note. A turn that ends after the note without a report reads missing, as
+// on herdr where no esc is pressed: the interrupt was magnum's own, never
+// a stalled turn (the musts review's P3-4). The note wraps in the pane,
+// the report's path with it.
+func TestATimeUpTurnAfterMagnumsOwnInterruptReadsMissingNotStalled(t *testing.T) {
+	for _, interrupted := range []string{
+		"  ⎿  Interrupted · What should Claude do instead?\n",                   // Claude
+		"■ Conversation interrupted - tell the model what to do differently.\n", // Codex
+	} {
+		e := newEnv(t)
+		e.ag.behaviors[agents.RoleClaude] = []behavior{hang()}
+		e.ag.onTell = func(f *fakeAgents, run store.Run, text string) error {
+			f.mu.Lock()
+			f.reads[agents.RoleClaude] = "⏺ Bash(bundle exec rspec spec/models)\n  ⎿  Running in the background\n" + interrupted +
+				"\n> " + wrapAt(text, 60) + "\n\n⏺ Stopped the spec run; writing what I found.\n"
+			f.mu.Unlock()
+			return f.end(run.ID) // the turn ends with no report
+		}
+		e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(604, "COMMENTED", "COMMENT").behavior(t)}
+
+		res, err := e.r.RunRound(e.ctx, e.input(KindInitial))
+		if err != nil {
+			t.Fatalf("RunRound: %v", err)
+		}
+		if got := res.Reports[agents.RoleClaude]; got.Status != ReportMissing || got.Health != nil {
+			t.Errorf("%q: claude report = %+v, want missing (magnum's own interrupt is no stall)", interrupted, got)
+		}
+	}
+}
+
+// A turn that stalls after the time-up note still reads stalled: only the
+// screen before the note, where magnum's own interrupt shows, is left out.
+func TestATimeUpTurnThatStallsAfterTheNoteReadsStalled(t *testing.T) {
+	e := newEnv(t)
+	e.ag.behaviors[agents.RoleClaude] = []behavior{hang()}
+	e.ag.onTell = func(f *fakeAgents, run store.Run, text string) error {
+		f.mu.Lock()
+		f.reads[agents.RoleClaude] = "  ⎿  Interrupted · What should Claude do instead?\n\n> " + wrapAt(text, 60) +
+			"\n\n⏺ Writing the report.\n  ⎿  Prompt is too long\n"
+		f.mu.Unlock()
+		return f.end(run.ID)
+	}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(605, "COMMENTED", "COMMENT").behavior(t)}
+
+	res, err := e.r.RunRound(e.ctx, e.input(KindInitial))
+	if err != nil {
+		t.Fatalf("RunRound: %v", err)
+	}
+	if got := res.Reports[agents.RoleClaude]; got.Status != string(agents.HealthStalled) {
+		t.Fatalf("claude report = %+v, want stalled (the prompt grew too long after the note)", got)
+	}
+}
+
 // A shell role has no agent to ask: its command is interrupted at its
 // timeout, as before.
 func TestAShellRoleOutOfTimeIsNotAskedForItsReport(t *testing.T) {

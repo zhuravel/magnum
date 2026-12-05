@@ -391,6 +391,17 @@ const (
     Compaction timing.
 
 const (
+	PairHooksPane       = "hooks/pane"
+	PairHooksTranscript = "hooks/transcript"
+	PairPaneTranscript  = "pane/transcript"
+)
+    The pairs of sources a hint backend's tally compares (HookAgreement.Pair;
+    herdr's own compares the hooks with herdr's status and names none): at each
+    observe pass the hooks' state with the pane's status, and at each turn end
+    the hooks' own state and the pane's status with the transcript (Claude) or
+    rollout (Codex).
+
+const (
 	EventHooksTrusted  = "agents.hooks_trusted"
 	EventHooksDeclined = "agents.hooks_declined"
 )
@@ -1847,17 +1858,27 @@ type Herdr interface {
 
 type HookAgreement struct {
 	Kind     string `json:"kind"`
+	Panes    string `json:"panes,omitempty"`
+	Pair     string `json:"pair,omitempty"`
 	Agreed   int    `json:"agreed"`
 	Differed int    `json:"differed"`
 }
-    HookAgreement is how often the hooks' state of a kind's sessions agreed with
-    herdr's status at the observe passes (ReadHookAgreement).
+    HookAgreement is how often the hooks' state of a kind's sessions agreed
+    with herdr's status at the observe passes (ReadHookAgreement), or, of a
+    hint backend (Panes, its name), how often the two sources of Pair agreed
+    (ReadShadowAgreement).
 
 func ReadHookAgreement(ctx context.Context, st *store.Store, now time.Time) ([]HookAgreement, error)
     ReadHookAgreement is how often, per agent kind (by name), the hooks' state
     of a session agreed with herdr's status at the observe passes of the current
     hour and the 23 before it, as now reads them; kinds without a reading are
-    left out.
+    left out, and so are the hint backends' pairs (ReadShadowAgreement).
+
+func ReadShadowAgreement(ctx context.Context, st *store.Store, now time.Time) ([]HookAgreement, error)
+    ReadShadowAgreement is how often, per hint backend, agent kind and pair
+    of sources (PairHooksPane, PairHooksTranscript, PairPaneTranscript),
+    the two agreed in the current hour and the 23 before it, as now reads them,
+    in that order; herdr's tally is left out (ReadHookAgreement).
 
 type HookState string
     HookState is a session's state as its agent's own hooks tell it.
@@ -2505,6 +2526,10 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
     SkillPath (config.RoleSkillPath, Config.SkillFile). It never carries PR
     text. A role that is not a fix role, or a run without a report path,
     is an error.
+
+func (m *Manager) FlushHookTally(ctx context.Context)
+    FlushHookTally adds the passes' tally to the registry's now, whenever it was
+    last added: a replay's end (evalrun), whose registry goes with it.
 
 func (m *Manager) Herdr() Herdr
     Herdr is the herdr the Manager drives: Deps.Herdr, or, where it takes
@@ -4208,6 +4233,12 @@ type Options struct {
 	// (OpenPanesWith): tests give terminaltest fakes; nil is the adapters,
 	// rexterm and hcterm.
 	Backends Backends
+	// Panes is a tagged App's own destination of its panes, in place of the
+	// configured review panes (ReviewPanes): `magnum eval run --panes`'s
+	// scratch one (herdr-core's space eval, Rex's session eval). Zero = the
+	// review panes. An untagged App refuses one: the daemon and the CLI open
+	// their panes where the registry's ids came from (panesBinding).
+	Panes terminal.Endpoint
 	// AgentTag tags the agents this App starts (agents.Deps.Tag,
 	// pipeline.Runner.AgentTag) and turns its toasts off: magnum eval uses
 	// "eval" with a scratch layout, so its rounds never meet the PR's own
@@ -5749,6 +5780,10 @@ const FactoryStagingWalkerRole = "fx-qa-staging"
     PR's head on a staging environment (internal/factory's staging_qa.go).
     No stage names it.
 
+const HerdrCoreYours = "default"
+    HerdrCoreYours is the core session of the Herdr app's own window (hc's
+    session when HC_SESSION is unset): the operator's, never magnum's.
+
 const LearnRoleName = "retro"
     LearnRoleName is the name of the role the retro's classifying agent runs as
     (LearnRole).
@@ -5880,6 +5915,13 @@ FUNCTIONS
 func AutofixStarts(v string) bool
     AutofixStarts reports whether autofix value v starts fix loops by itself
     (AutofixOwn or AutofixOpen).
+
+func CheckHerdrCoreSession(name string) error
+    CheckHerdrCoreSession refuses a core session that is the operator's own
+    (HerdrCoreYours, in any case: hc keeps a session's state in a folder of
+    its name, and macOS's file names ignore case). magnum's panes run in a
+    core session of their own, so that `magnum panes restart herdr-core` never
+    restarts the core behind his Herdr window, nor ends its streams.
 
 func DefaultCriticModel(kind string) string
     DefaultCriticModel is the critic's model of a kind the config names without
@@ -14641,6 +14683,13 @@ func SaveRun(dir string, r Run) error
     SaveRun writes dir/run.json atomically (a temporary file in dir, then a
     rename), mode 0600; dir is created with mode 0700.
 
+func ShadowText(ss []Shadow) string
+    ShadowText is the shadow line's value, per kind in order: the passes'
+    pairs, then the turn ends' ("claude hooks/pane 91% of 200, turn ends
+    hooks/transcript 95% of 20, pane/transcript 97% of 20; codex ..."), each
+    share cut down to a whole percent; "" without a reading. ss is AddShadow's
+    order.
+
 func ValidName(name string) bool
     ValidName reports whether name may name a case (and a defect):
     [a-z0-9][a-z0-9-]{0,47}.
@@ -14679,8 +14728,9 @@ func Baselines(runs []Run, inputs string, c Case) []Baseline
     Baselines lists, newest run first, the stored replays of c that a run with
     inputs (Run.Inputs: the judge skill, the roles' prompts, the role config,
     the stakes lines and the simplification caps; a local case's own,
-    CaseInputs) may reuse instead of replaying c: replays that recorded the same
-    inputs in runs from a clean checkout, whose case of c's name reviewed c's
+    CaseInputs) may reuse instead of replaying c: replays that recorded the
+    same inputs in runs from a clean checkout in the configured panes (never a
+    trial of another backend, Run.Panes), whose case of c's name reviewed c's
     head with every role (not a judge-only replay, CaseRun.JudgeOnly) and has
     a score. Unknown inputs ("") reuse nothing. The inputs leave magnum's code
     out, so the caller decides whether the code of Commit reviews as its own
@@ -14694,7 +14744,8 @@ func JudgeBaselines(runs []Run, inputs string, c Case, reports string) []Baselin
     (CaseRun.ReportsRun) that recorded inputs; clean runs with a score only,
     as for Baselines. Comparing a judge-only candidate with one of these,
     never with another full replay, keeps the reviewers' variance between two
-    full replays out of the comparison.
+    full replays out of the comparison. A trial of another backend (Run.Panes)
+    is none, as for Baselines.
 
 type Case struct {
 	Name string `toml:"name"`           // unique, [a-z0-9][a-z0-9-]{0,47}
@@ -14763,6 +14814,9 @@ type CaseRun struct {
 	// case, whose inputs are the run's, and for a local replay from before they were recorded
 	// (CaseInputs).
 	Inputs string `json:"inputs,omitempty"`
+	// Shadow is the case's shadow tally in a trial of another backend (Run.Panes): how often its
+	// agents' hooks, pane status and transcript agreed (Shadow); nil in the configured panes.
+	Shadow []Shadow `json:"shadow,omitempty"`
 }
     CaseRun is one case of a replay: what became of the review round and,
     when it left a result, the score.
@@ -14932,6 +14986,12 @@ type Run struct {
 	// CorpusAlone is set when the run read Corpus alone (--corpus FILE), without the learned corpus
 	// the daemon writes; `eval score` reads it alone again. Runs before it was recorded read both.
 	CorpusAlone bool `json:"corpus_alone,omitempty"`
+	// Panes is the backend whose scratch destination the run's panes ran in (`magnum eval run
+	// --panes`: "herdr-core", "rex"), a trial of that backend; "" = the configured review panes, as
+	// every run before it. A trial is no baseline (Baselines, JudgeBaselines), its full replays give
+	// their reports only to a trial of the same backend (ReviewedOtherwise), and the daemon's skill
+	// gate reads none (WithoutTrials).
+	Panes string `json:"panes,omitempty"`
 }
     Run is one replay of a corpus.
 
@@ -14963,15 +15023,28 @@ func RunsBefore(runs []Run, t time.Time) []Run
     replayed before t (ReplayedAt; an undated replay counts as before), a run
     left with none dropped. A zero t keeps them all. runs is not changed.
 
+func RunsSince(root string, since time.Time) ([]Run, error)
+    RunsSince is ListRuns of the runs whose id (RunIDFormat, in local time,
+    as `magnum eval run` names a run) says they started at or after since:
+    an older run's file, and a directory whose name is no run id, are not read.
+    A missing root has no runs.
+
+func WithoutTrials(runs []Run) []Run
+    WithoutTrials is runs without the trials of another backend (Run.Panes):
+    the runs the daemon's skill gate reads, all replayed in the configured panes
+    as its own are. runs is not changed.
+
 func (r Run) ReviewedOtherwise(like Run) string
     ReviewedOtherwise says how r's reviewers read other inputs than like's
     would ("" = they read the same): other reviewer inputs (ReviewerInputs;
     a run that recorded none, from before they were recorded, counts as other),
-    or the notes given where like withholds them or withheld where like gives
-    them (NoNotes: the reviewers' prompts point at the notes too). The notes'
-    content is not compared: it moves with every curation, and a judge-only
-    replay measures a judge change on the same reports, not on the notes the
-    reviewers read then.
+    or the notes given where like withholds them or withheld where like
+    gives them (NoNotes: the reviewers' prompts point at the notes too),
+    or other panes (Panes: a trial of a backend takes the reports of a trial of
+    the same backend alone, and a run in the configured panes never a trial's).
+    The notes' content is not compared: it moves with every curation, and a
+    judge-only replay measures a judge change on the same reports, not on the
+    notes the reviewers read then.
 
 func (r Run) Totals() Totals
     Totals adds up the scores of the run. Cases without a score count in Cases
@@ -15015,6 +15088,25 @@ func ScoreCase(c Case, r Result) Score
 func (s Score) SeverityOK() int
     SeverityOK counts the found defects that were reported at the wanted
     severity or stronger.
+
+type Shadow struct {
+	Kind     string `json:"kind"`
+	Pair     string `json:"pair"`
+	Agreed   int    `json:"agreed"`
+	Differed int    `json:"differed"`
+}
+    Shadow is how often, in a replay on a backend whose agents report
+    their own status through the pane (Run.Panes: herdr-core, Rex),
+    two sources of an agent kind's turn agreed: Pair names them as the
+    agents' manager counts them (agents.PairHooksPane at each observe pass;
+    agents.PairHooksTranscript and agents.PairPaneTranscript at each turn end,
+    the pairs against the transcript), and the counts are the case's whole tally
+    (agents.ReadShadowAgreement of its scratch registry). Nothing reads it to
+    decide anything: it is the evidence the bridge's agent truth is decided on.
+
+func AddShadow(lists ...[]Shadow) []Shadow
+    AddShadow sums the counts of every list per kind and pair, sorted by kind,
+    then pair; a pair without a reading is left out.
 
 type Totals struct {
 	Cases           int // all cases of the run
@@ -15344,6 +15436,15 @@ type Deps struct {
 	// never takes a folder a round of its holds. nil = none (`magnum eval`,
 	// the skill gate's replays: their panes keep the TMPDIR they inherit).
 	Scratch *scratch.Space
+	// Panes is the destination of the case's panes in a trial of another
+	// backend than herdr (`magnum eval run --panes`): herdr-core's space
+	// eval in magnum's core session, or Rex's session eval on magnum's own
+	// server, never the review or factory panes (app.Options.Panes). A
+	// trial's case listens for its agents' hooks (listenHooks) and records
+	// its shadow tally (eval.CaseRun.Shadow). Zero = the configured review
+	// panes, as before: the daemon's skill gate and the factory's local
+	// review leave it zero.
+	Panes terminal.Endpoint
 
 	// Has unexported fields.
 }
@@ -15486,6 +15587,10 @@ type LocalResult struct {
 	// ConfigKey names what to configure when the round could not run for
 	// a configuration problem (ConfigError); "" otherwise.
 	ConfigKey string
+	// Shadow is the round's shadow tally in a trial of another backend
+	// (Deps.Panes: localShadow); nil otherwise, so the factory's result
+	// files never carry it.
+	Shadow []eval.Shadow `json:",omitempty"`
 }
     LocalResult is what a local round found: the round's Outcome (dry_run when
     it finished), its ReportDir, the judge's Verdict ("" when its result file is
@@ -33802,6 +33907,12 @@ func (l Layout) Eval() string
     and the gate of a skill proposal), with the flagged cases and the cases'
     worktrees (wt/).
 
+func (l Layout) EvalHookSocket(tag string) string
+    EvalHookSocket is the hook socket of an eval replay's agents tagged tag
+    (run/<tag>-hooks.sock under State): a replay in other panes than herdr's
+    (`magnum eval run --panes`) listens there while its case runs, so its
+    agents' hooks are counted against their pane and transcript.
+
 func (l Layout) FactoryAgentsDB() string
     FactoryAgentsDB is the registry of the factory's agent sessions (agents.db),
     beside FactoryDB.
@@ -43978,13 +44089,6 @@ const MinVersion = "0.1.23"
 
 FUNCTIONS
 
-func EnvUnset(environ []string) []string
-    EnvUnset are the names, never the values, of the variables an hc run of
-    magnum's must not inherit from environ (os.Environ's form): every HC_* (the
-    session, the socket, a terminal's id: they retarget a call) and REX_* set
-    in it, and XDG_STATE_HOME and XDG_RUNTIME_DIR always. They are sorted and
-    unique, for an execx.Cmd's Unset.
-
 func Features() []string
     Features are the hello's features the adapter needs: status, each terminal's
     program status (state, status_ms, turn), which an agent's state is read
@@ -44398,6 +44502,13 @@ func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stoppe
 func (s *Shim) ForNames(n Names) *Shim
     ForNames is a copy of s whose agents' names come from n (one Manager's
     registry); s itself is unchanged.
+
+func (s *Shim) HintBackend() string
+    HintBackend names the backend (its Endpoint's) whose programs report their
+    own status through the pane (OSC 7501 on Rex and herdr-core), which the shim
+    gives as each agent's status: a hint, where herdr's is decided. The agents'
+    manager counts its hooks against it in shadow (agents.ReadShadowAgreement).
+    Over herdr it is "": the status is herdr's.
 
 func (s *Shim) PaneClose(ctx context.Context, paneID string) error
     PaneClose closes one pane (ClosePane).

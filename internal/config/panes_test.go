@@ -199,6 +199,8 @@ func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
 		{"[rex]\nstate_dir = \"state\"\n", "rex.state_dir"},
 		{"[herdr_core]\nsession = \"../escape\"\n", `herdr_core.session "../escape"`},
 		{"[herdr_core]\nsession = \"\"\n", `herdr_core.session ""`},
+		{"[herdr_core]\nsession = \"default\"\n", `herdr_core.session "default" is the Herdr app's own session`},
+		{"[herdr_core]\nsession = \"DEFAULT\"\n", `herdr_core.session "DEFAULT" is the Herdr app's own session`},
 		{"[herdr_core]\nreview_space = \"\"\n", `herdr_core.review_space ""`},
 		{"[herdr_core]\nfactory_space = \"reviews\"\n", "herdr_core.review_space and herdr_core.factory_space"},
 		{"[herdr_core]\nsocket = \"hc.sock\"\n", "herdr_core.socket"},

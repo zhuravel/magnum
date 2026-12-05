@@ -13,6 +13,15 @@ package agents
 // agent kind and hour, as agreed or not (store.KVHookAgreement), which
 // `magnum status` sums over the last 24 hours (ReadHookAgreement): the
 // measure that decides whether the hooks can stand in for herdr's status.
+//
+// On a backend whose agents report their own status through the pane (a
+// hint: herdrshim on Rex and herdr-core, HintBackend), the passes compare
+// the hooks' state with that report instead (PairHooksPane), and each turn
+// an observe pass or a hook's look ends counts the pane's status and the
+// hooks' own state against the transcript or rollout (PairPaneTranscript,
+// PairHooksTranscript): the three sources the bridge's agent truth weighs
+// (ReadShadowAgreement). Those rows name the backend and the pair; herdr's
+// name neither, as before. Nothing reads either tally to decide anything.
 
 import (
 	"cmp"
@@ -84,18 +93,76 @@ type hookShadow struct {
 	told  map[hookPair]bool
 }
 
-// hookTallyKey is one kind's hour (its start, UTC) in the tally.
+// The pairs of sources a hint backend's tally compares (HookAgreement.Pair;
+// herdr's own compares the hooks with herdr's status and names none): at
+// each observe pass the hooks' state with the pane's status, and at each
+// turn end the hooks' own state and the pane's status with the transcript
+// (Claude) or rollout (Codex).
+const (
+	PairHooksPane       = "hooks/pane"
+	PairHooksTranscript = "hooks/transcript"
+	PairPaneTranscript  = "pane/transcript"
+)
+
+// hookTallyKey is one kind's hour (its start, UTC) in the tally, of a pane
+// backend's pair of sources ("" and "": herdr's tally).
 type hookTallyKey struct {
-	kind string
-	hour time.Time
+	kind        string
+	panes, pair string
+	hour        time.Time
 }
 
 // HookAgreement is how often the hooks' state of a kind's sessions agreed
-// with herdr's status at the observe passes (ReadHookAgreement).
+// with herdr's status at the observe passes (ReadHookAgreement), or, of a
+// hint backend (Panes, its name), how often the two sources of Pair agreed
+// (ReadShadowAgreement).
 type HookAgreement struct {
 	Kind     string `json:"kind"`
+	Panes    string `json:"panes,omitempty"`
+	Pair     string `json:"pair,omitempty"`
 	Agreed   int    `json:"agreed"`
 	Differed int    `json:"differed"`
+}
+
+// key is a's tally key in hour.
+func (a HookAgreement) key(hour time.Time) hookTallyKey {
+	return hookTallyKey{kind: a.Kind, panes: a.Panes, pair: a.Pair, hour: hour}
+}
+
+// add is a with c's counts added.
+func (a HookAgreement) add(c HookAgreement) HookAgreement {
+	a.Agreed, a.Differed = a.Agreed+c.Agreed, a.Differed+c.Differed
+	return a
+}
+
+// hintHerdr is a Herdr whose agents' status is their own report through
+// the pane (herdrshim.Shim on Rex and herdr-core: OSC 7501), a hint where
+// herdr's is decided: HintBackend names the backend.
+type hintHerdr interface {
+	HintBackend() string
+}
+
+// hintBackend is the backend whose agents' status the Manager's Herdr
+// reports from the pane, "" on herdr.
+func (m *Manager) hintBackend() string {
+	if h, ok := m.d.Herdr.(hintHerdr); ok {
+		return h.HintBackend()
+	}
+	return ""
+}
+
+// count adds one reading of kind to the passes' tally (under mu): of
+// herdr's, or of backend panes' pair.
+func (m *Manager) count(kind, panes, pair string, at time.Time, agreed bool) {
+	k := hookTallyKey{kind: kind, panes: panes, pair: pair, hour: at.UTC().Truncate(time.Hour)}
+	c := m.hookTallies[k]
+	c.Kind, c.Panes, c.Pair = kind, panes, pair
+	if agreed {
+		c.Agreed++
+	} else {
+		c.Differed++
+	}
+	m.hookTallies[k] = c
 }
 
 // hookTallyRow is one kind's hour in store.KVHookAgreement.
@@ -147,6 +214,13 @@ func (m *Manager) noteHookEvent(s store.Session, ev agenthooks.Event) {
 	}
 }
 
+// ownEnd says whether the hooks themselves said the session's turn ended:
+// idle or ready by an event of theirs, never by the transcript or rollout
+// (hookTurnEnded), which the turn-end tally compares them with.
+func (h *hookShadow) ownEnd() bool {
+	return h.state.agreesWith(HookIdle) && h.by != byTranscript && h.by != byRollout
+}
+
 // hookStateOf is session id's hooks' state ("" when they said nothing).
 func (m *Manager) hookStateOf(id int64) HookState {
 	m.mu.Lock()
@@ -182,10 +256,11 @@ func (s HookState) agreesWith(h HookState) bool {
 
 // shadowHookState compares, for a pass's observation o read from a
 // snapshot captured at at, the hooks' state of o's session with herdr's
-// status (o.Status), under the observe lock. While the hooks say working
-// and herdr idle, the session's transcript or rollout may settle it
-// (hookTurnEnded). A reading of both counts in the tally; a disagreement
-// that ends writes its event (hookDiffEnded).
+// status (o.Status; on a hint backend the pane's), under the observe lock.
+// While the hooks say working and herdr idle, the session's transcript or
+// rollout may settle it (hookTurnEnded). A reading of both counts in the
+// tally (on a hint backend as PairHooksPane); a disagreement that ends
+// writes its event (hookDiffEnded).
 func (m *Manager) shadowHookState(ctx context.Context, o Observation, at time.Time) {
 	s := o.Session
 	m.mu.Lock()
@@ -209,23 +284,44 @@ func (m *Manager) shadowHookState(ctx context.Context, o Observation, at time.Ti
 			m.mu.Unlock()
 		}
 	}
+	panes, pair := m.hintBackend(), ""
+	if panes != "" {
+		pair = PairHooksPane
+	}
 	m.mu.Lock()
 	ended, kind := m.compareHookState(h, o, herdrState, at), h.kind
 	if h.state != "" && herdrState != "" {
-		agreed := h.state.agreesWith(herdrState)
-		key := hookTallyKey{kind: kind, hour: at.UTC().Truncate(time.Hour)}
-		c := m.hookTallies[key]
-		if agreed {
-			c.Agreed++
-		} else {
-			c.Differed++
-		}
-		c.Kind = kind
-		m.hookTallies[key] = c
+		m.count(kind, panes, pair, at, h.state.agreesWith(herdrState))
 	}
 	m.mu.Unlock()
 	if ended != nil {
 		m.hookDiffEnded(ctx, s, kind, *ended)
+	}
+}
+
+// shadowTurnEnd counts, on a hint backend, the turn that observation o
+// (a pass's or a hook's look's, read at at) ended: did the pane's status
+// (o.Status, idle or done since it ended the run) and the hooks' own state
+// (ownEnd; a session the hooks said nothing of counts for the pane alone)
+// say what the transcript or rollout does, that the turn ended after the
+// run's prompt (promptAt)? A turn whose file cannot be found or read
+// counts for nothing. Under the observe lock; on herdr it counts nothing.
+func (m *Manager) shadowTurnEnd(o Observation, at time.Time) {
+	panes := m.hintBackend()
+	if panes == "" || o.Kind != ObsCompleted || o.Run == nil {
+		return
+	}
+	s := o.Session
+	_, ended, ok := m.turnEndShown(s, promptAt(s, *o.Run))
+	if !ok {
+		return
+	}
+	kind := m.sessionKind(s)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.count(kind, panes, PairPaneTranscript, at, ended == (herdrHookState(o.Status) == HookIdle))
+	if h := m.hookStates[s.ID]; h != nil && h.state != "" {
+		m.count(kind, panes, PairHooksTranscript, at, ended == h.ownEnd())
 	}
 }
 
@@ -267,40 +363,65 @@ func (m *Manager) compareHookState(h *hookShadow, o Observation, herdrState Hook
 }
 
 // hookDiffEnded writes the agent.hook_state_differs event of session s
-// (of kind) for disagreement d.
+// (of kind) for disagreement d. On a hint backend the status it differed
+// from is the pane's, which the message names, and data panes the backend.
 func (m *Manager) hookDiffEnded(ctx context.Context, s store.Session, kind string, d hookDiff) {
 	took := d.seen.Sub(d.since).Round(time.Second)
+	data := map[string]any{"role": s.Role, "session": s.ID, "kind": kind, "hook": string(d.pair.hook), "herdr": string(d.pair.herdr),
+		"by": d.by, "seconds": int(took.Seconds())}
 	msg := fmt.Sprintf("%s (session %d): its hooks said %s while herdr said %s, for %s (herdr's status stays the truth)",
 		s.Role, s.ID, d.pair.hook, d.pair.herdr, took)
-	m.event(ctx, m.prSubject(ctx, s.PRID), "info", EventHookStateDiffers, msg, map[string]any{"role": s.Role, "session": s.ID,
-		"kind": kind, "hook": string(d.pair.hook), "herdr": string(d.pair.herdr), "by": d.by, "seconds": int(took.Seconds())})
+	if panes := m.hintBackend(); panes != "" {
+		data["panes"] = panes
+		msg = fmt.Sprintf("%s (session %d): its hooks said %s while its pane (%s) said %s, for %s",
+			s.Role, s.ID, d.pair.hook, panes, d.pair.herdr, took)
+	}
+	m.event(ctx, m.prSubject(ctx, s.PRID), "info", EventHookStateDiffers, msg, data)
 }
 
-// hookTurnEnded says what shows that session s's turn ended after since:
-// "transcript" for a Claude turn_duration of the main thread stamped after
-// since, "rollout" for a Codex task_complete or turn_aborted stamped at or
-// after it; "" when neither does, the session has no id yet, or the file
-// cannot be found or read.
+// What moved the hooks' state besides their events (hookShadow.by).
+const (
+	byTranscript = "transcript"
+	byRollout    = "rollout"
+)
+
+// hookTurnEnded says what shows that session s's turn ended after since
+// (turnEndShown): "transcript" or "rollout"; "" when neither does, the
+// session has no id yet, or the file cannot be found or read.
 func (m *Manager) hookTurnEnded(s store.Session, since time.Time) string {
-	sid := store.Deref(s.SessionID)
-	if sid == "" {
-		return ""
-	}
-	switch m.sessionKind(s) {
-	case KindClaude:
-		if path, err := m.transcriptPath(s, sid); err == nil {
-			if ended, err := claudeTurnEndedAfter(path, since); err == nil && ended {
-				return "transcript"
-			}
-		}
-	case KindCodex:
-		if path, err := m.rolloutPath(s, sid); err == nil {
-			if ended, err := turnEndedSince(path, since); err == nil && ended {
-				return "rollout"
-			}
-		}
+	if by, ended, _ := m.turnEndShown(s, since); ended {
+		return by
 	}
 	return ""
+}
+
+// turnEndShown reads whether session s's own file shows its turn ended
+// after since: the transcript (by "transcript") for a Claude turn_duration
+// of the main thread stamped after since, the rollout ("rollout") for a
+// Codex task_complete or turn_aborted stamped at or after it. ok is false
+// when it cannot tell: no session id yet, another kind, a file it cannot
+// find or read.
+func (m *Manager) turnEndShown(s store.Session, since time.Time) (by string, ended, ok bool) {
+	sid := store.Deref(s.SessionID)
+	if sid == "" {
+		return "", false, false
+	}
+	var err error
+	switch m.sessionKind(s) {
+	case KindClaude:
+		var path string
+		if path, err = m.transcriptPath(s, sid); err == nil {
+			ended, err = claudeTurnEndedAfter(path, since)
+		}
+		return byTranscript, ended, err == nil
+	case KindCodex:
+		var path string
+		if path, err = m.rolloutPath(s, sid); err == nil {
+			ended, err = turnEndedSince(path, since)
+		}
+		return byRollout, ended, err == nil
+	}
+	return "", false, false
 }
 
 // hookObserveEvery is the observe interval a disagreement must outlast to
@@ -352,6 +473,17 @@ func (m *Manager) forgetHookStates(ctx context.Context, live []store.Session) {
 	}
 }
 
+// FlushHookTally adds the passes' tally to the registry's now, whenever it
+// was last added: a replay's end (evalrun), whose registry goes with it.
+func (m *Manager) FlushHookTally(ctx context.Context) {
+	m.obsMu.Lock()
+	defer m.obsMu.Unlock()
+	m.mu.Lock()
+	m.hookFlushed = time.Time{}
+	m.mu.Unlock()
+	m.flushHookTally(ctx, m.now())
+}
+
 // flushHookTally adds the passes' tally to the registry's
 // (store.KVHookAgreement) at most once per hookTallyEvery, under the
 // observe lock; counts a failed write kept are added at the next flush.
@@ -369,8 +501,8 @@ func (m *Manager) flushHookTally(ctx context.Context, now time.Time) {
 		m.mu.Lock()
 		for k, c := range pending {
 			n := m.hookTallies[k]
-			n.Kind, n.Agreed, n.Differed = c.Kind, n.Agreed+c.Agreed, n.Differed+c.Differed
-			m.hookTallies[k] = n
+			n.Kind, n.Panes, n.Pair = c.Kind, c.Panes, c.Pair
+			m.hookTallies[k] = n.add(c)
 		}
 		m.mu.Unlock()
 	}
@@ -387,16 +519,16 @@ func addHookTally(ctx context.Context, st *store.Store, pending map[hookTallyKey
 		}
 		sums := map[hookTallyKey]HookAgreement{}
 		for _, r := range readHookTally(old) {
-			sums[hookTallyKey{kind: r.Kind, hour: r.Hour}] = r.HookAgreement
+			sums[r.key(r.Hour)] = r.HookAgreement
 		}
 		for k, c := range pending {
 			s := sums[k]
-			s.Kind, s.Agreed, s.Differed = k.kind, s.Agreed+c.Agreed, s.Differed+c.Differed
-			sums[k] = s
+			s.Kind, s.Panes, s.Pair = k.kind, k.panes, k.pair
+			sums[k] = s.add(c)
 		}
 		var rows []hookTallyRow
 		for _, k := range slices.SortedFunc(maps.Keys(sums), func(a, b hookTallyKey) int {
-			return cmp.Or(a.hour.Compare(b.hour), cmp.Compare(a.kind, b.kind))
+			return cmp.Or(a.hour.Compare(b.hour), cmp.Compare(a.kind, b.kind), cmp.Compare(a.panes, b.panes), cmp.Compare(a.pair, b.pair))
 		}) {
 			if now.Sub(k.hour) <= hookTallyKeep {
 				rows = append(rows, hookTallyRow{Hour: k.hour, HookAgreement: sums[k]})
@@ -429,24 +561,42 @@ func readHookTally(v string) []hookTallyRow {
 // ReadHookAgreement is how often, per agent kind (by name), the hooks'
 // state of a session agreed with herdr's status at the observe passes of
 // the current hour and the 23 before it, as now reads them; kinds without
-// a reading are left out.
+// a reading are left out, and so are the hint backends' pairs
+// (ReadShadowAgreement).
 func ReadHookAgreement(ctx context.Context, st *store.Store, now time.Time) ([]HookAgreement, error) {
+	return readAgreement(ctx, st, now, false)
+}
+
+// ReadShadowAgreement is how often, per hint backend, agent kind and pair
+// of sources (PairHooksPane, PairHooksTranscript, PairPaneTranscript),
+// the two agreed in the current hour and the 23 before it, as now reads
+// them, in that order; herdr's tally is left out (ReadHookAgreement).
+func ReadShadowAgreement(ctx context.Context, st *store.Store, now time.Time) ([]HookAgreement, error) {
+	return readAgreement(ctx, st, now, true)
+}
+
+// readAgreement sums the tally's rows of the last 24 hours per backend,
+// kind and pair: the hint backends' (hint), else herdr's.
+func readAgreement(ctx context.Context, st *store.Store, now time.Time, hint bool) ([]HookAgreement, error) {
 	v, _, err := st.GetKV(ctx, store.KVHookAgreement)
 	if err != nil {
 		return nil, err
 	}
 	from := now.UTC().Truncate(time.Hour).Add(-23 * time.Hour)
-	sums := map[string]HookAgreement{}
+	sums := map[hookTallyKey]HookAgreement{}
 	for _, r := range readHookTally(v) {
-		if r.Hour.Before(from) || r.Agreed+r.Differed <= 0 {
+		if r.Hour.Before(from) || r.Agreed+r.Differed <= 0 || (r.Pair != "") != hint {
 			continue
 		}
-		s := sums[r.Kind]
-		s.Kind, s.Agreed, s.Differed = r.Kind, s.Agreed+r.Agreed, s.Differed+r.Differed
-		sums[r.Kind] = s
+		k := r.key(time.Time{})
+		s := sums[k]
+		s.Kind, s.Panes, s.Pair = r.Kind, r.Panes, r.Pair
+		sums[k] = s.add(r.HookAgreement)
 	}
 	out := make([]HookAgreement, 0, len(sums))
-	for _, k := range slices.Sorted(maps.Keys(sums)) {
+	for _, k := range slices.SortedFunc(maps.Keys(sums), func(a, b hookTallyKey) int {
+		return cmp.Or(cmp.Compare(a.panes, b.panes), cmp.Compare(a.kind, b.kind), cmp.Compare(a.pair, b.pair))
+	}) {
 		out = append(out, sums[k])
 	}
 	return out, nil

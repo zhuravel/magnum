@@ -3,9 +3,9 @@ package hcterm
 // The core as a whole, for magnum's doctor and its bring-up of a session:
 // the handshake's answer (Hello), what the adapter needs of a core (Methods,
 // Features, MinVersion), the record `hc server start|restart|status --json`
-// prints (ParseServerStatus), and the variables an hc run must not inherit
-// (EnvUnset). The hc CLI starts a core when none runs (status too), so a
-// look at a session that must start nothing is Hello, over the socket.
+// prints (ParseServerStatus). The hc CLI starts a core when none runs
+// (status too), so a look at a session that must start nothing is Hello,
+// over the socket.
 
 import (
 	"bytes"
@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // Hello is the core's answer to the handshake in the adapter's protocol
@@ -117,26 +116,4 @@ func ParseServerStatus(out []byte) (ServerStatus, error) {
 		return ServerStatus{}, fmt.Errorf("hc server: %w", errNoCorePID)
 	}
 	return ServerStatus{CoreID: raw.Core.ID, CoreName: raw.Core.Name, Version: raw.Version, PID: *raw.PID, Live: raw.Live}, nil
-}
-
-// envAlwaysUnset are the variables an hc run never inherits, set or not:
-// hc keeps a session's state and socket under XDG_STATE_HOME (and
-// XDG_RUNTIME_DIR), so either would move the session magnum means.
-var envAlwaysUnset = []string{"XDG_RUNTIME_DIR", "XDG_STATE_HOME"}
-
-// EnvUnset are the names, never the values, of the variables an hc run of
-// magnum's must not inherit from environ (os.Environ's form): every HC_*
-// (the session, the socket, a terminal's id: they retarget a call) and REX_*
-// set in it, and XDG_STATE_HOME and XDG_RUNTIME_DIR always. They are sorted
-// and unique, for an execx.Cmd's Unset.
-func EnvUnset(environ []string) []string {
-	out := slices.Clone(envAlwaysUnset)
-	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "HC_") || strings.HasPrefix(name, "REX_") {
-			out = append(out, name)
-		}
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
 }

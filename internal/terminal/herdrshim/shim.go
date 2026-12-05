@@ -115,6 +115,18 @@ func (s *Shim) ForNames(n Names) *Shim {
 	return &c
 }
 
+// HintBackend names the backend (its Endpoint's) whose programs report
+// their own status through the pane (OSC 7501 on Rex and herdr-core),
+// which the shim gives as each agent's status: a hint, where herdr's is
+// decided. The agents' manager counts its hooks against it in shadow
+// (agents.ReadShadowAgreement). Over herdr it is "": the status is herdr's.
+func (s *Shim) HintBackend() string {
+	if b := s.b.Endpoint().BackendName(); b != terminal.BackendHerdr {
+		return b
+	}
+	return ""
+}
+
 // The socket methods of herdr's client, as its errors name them.
 const (
 	mSnapshot     = "session.snapshot"

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/paths"
 )
@@ -33,6 +34,24 @@ func DefaultHerdrCore() HerdrCore {
 	return HerdrCore{Session: "magnum", ReviewSpace: "reviews", FactorySpace: "factory"}
 }
 
+// HerdrCoreYours is the core session of the Herdr app's own window (hc's
+// session when HC_SESSION is unset): the operator's, never magnum's.
+const HerdrCoreYours = "default"
+
+// CheckHerdrCoreSession refuses a core session that is the operator's own
+// (HerdrCoreYours, in any case: hc keeps a session's state in a folder of
+// its name, and macOS's file names ignore case). magnum's panes run in a
+// core session of their own, so that `magnum panes restart herdr-core`
+// never restarts the core behind his Herdr window, nor ends its streams.
+func CheckHerdrCoreSession(name string) error {
+	if strings.EqualFold(name, HerdrCoreYours) {
+		return fmt.Errorf("herdr_core.session %q is the Herdr app's own session, yours: magnum's panes run in a core "+
+			"session of their own, so that a restart of magnum's core never restarts the one behind your Herdr window "+
+			"(leave it \"magnum\")", name)
+	}
+	return nil
+}
+
 // HerdrCoreSocket is the core socket of herdr-core session name as hc lays
 // its state out without $XDG_RUNTIME_DIR (macOS):
 // ~/.local/state/herdr-core/<name>/<name>.sock. It never reads the
@@ -53,7 +72,7 @@ func (c *Config) expandHerdrCore() {
 }
 
 // validateHerdrCore checks [herdr_core]: a session name hc takes as a
-// folder's, two spaces named alike and apart (one space would hold the
+// folder's and that is not the operator's own, two spaces named alike and apart (one space would hold the
 // review panes and the factory's copies), an absolute socket (or empty,
 // before it is resolved).
 func (c *Config) validateHerdrCore() []error {
@@ -65,6 +84,9 @@ func (c *Config) validateHerdrCore() []error {
 		if !herdrSessionRe.MatchString(s.name) {
 			errs = append(errs, fmt.Errorf("%s %q must be a name of letters, digits, . _ - (not starting with . _ -)", s.key, s.name))
 		}
+	}
+	if err := CheckHerdrCoreSession(h.Session); err != nil {
+		errs = append(errs, err)
 	}
 	if h.ReviewSpace != "" && h.ReviewSpace == h.FactorySpace {
 		errs = append(errs, fmt.Errorf("herdr_core.review_space and herdr_core.factory_space are both %q: magnum's review panes "+

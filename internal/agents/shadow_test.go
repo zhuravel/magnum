@@ -1,0 +1,277 @@
+package agents
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/agenthooks"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// hintFake is the herdr fake as a backend whose agents report their own
+// status through the pane (herdrshim on Rex and herdr-core): its status is
+// the pane's, a hint.
+type hintFake struct {
+	*fakeHerdr
+	backend string
+}
+
+func (h hintFake) HintBackend() string { return h.backend }
+
+// newHintEnv is newEnv whose Manager drives the herdr fake as hint backend
+// backend.
+func newHintEnv(t *testing.T, backend string) *env {
+	t.Helper()
+	e := newEnv(t)
+	d := e.m.d
+	d.Herdr = hintFake{fakeHerdr: e.h, backend: backend}
+	sleep := e.m.sleep
+	e.m = New(d)
+	e.m.sleep = sleep
+	return e
+}
+
+// tallyRows are the raw rows of the tally the registry holds.
+func (e *env) tallyRows() []map[string]any {
+	e.t.Helper()
+	v, _, err := e.st.GetKV(e.ctx, store.KVHookAgreement)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var rows []map[string]any
+	if v != "" {
+		if err := json.Unmarshal([]byte(v), &rows); err != nil {
+			e.t.Fatalf("the tally %q: %v", v, err)
+		}
+	}
+	return rows
+}
+
+// shadow flushes the passes' tally and reads the pane backends'.
+func (e *env) shadow() []HookAgreement {
+	e.t.Helper()
+	e.m.FlushHookTally(e.ctx)
+	got, err := ReadShadowAgreement(e.ctx, e.st, e.clock.Now())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return got
+}
+
+// On a backend whose agents report their own status (a hint: herdr-core,
+// Rex), each pass compares the hooks' state with the pane's status, per
+// backend, kind and hour, apart from herdr's own tally, which the pass
+// leaves alone: ReadHookAgreement reads nothing of it.
+func TestOnAHintBackendThePassesCompareTheHooksWithThePane(t *testing.T) {
+	e := newHintEnv(t, "herdr-core")
+	e.started()
+	e.wake(e.hookEv(RoleClaude, agenthooks.NameSessionStart, claudeSID))
+	e.wake(e.hookEv(RoleJudge, agenthooks.NameUserPromptSubmit, codexSID)) // the pane shows the judge idle
+	for range 3 {
+		e.clock.Add(10 * time.Second)
+		e.observe()
+	}
+	want := []HookAgreement{
+		{Kind: KindClaude, Panes: "herdr-core", Pair: PairHooksPane, Agreed: 3},
+		{Kind: KindCodex, Panes: "herdr-core", Pair: PairHooksPane, Differed: 3},
+	}
+	if got := e.shadow(); !slices.Equal(got, want) {
+		t.Fatalf("shadow = %+v, want %+v", got, want)
+	}
+	if got, _ := ReadHookAgreement(e.ctx, e.st, e.clock.Now()); len(got) != 0 {
+		t.Fatalf("herdr's tally = %+v, want nothing: no herdr status was read", got)
+	}
+	for _, r := range e.tallyRows() {
+		if r["panes"] != "herdr-core" || r["pair"] != PairHooksPane {
+			t.Fatalf("row %v, want the backend and the pair named", r)
+		}
+	}
+}
+
+// On herdr the tally is as before: its rows name no backend and no pair,
+// no turn end is counted, and the pane backends' tally holds nothing.
+func TestOnHerdrTheTallyKeepsItsRowsAndCountsNoTurnEnd(t *testing.T) {
+	e := newEnv(t)
+	tr := e.claudeTranscript()
+	e.claudeTurnDone(tr)
+	e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID)) // ends the run
+	e.clock.Add(10 * time.Second)
+	e.observe()
+	if got := e.shadow(); len(got) != 0 {
+		t.Fatalf("shadow on herdr = %+v, want nothing", got)
+	}
+	rows := e.tallyRows()
+	if len(rows) == 0 {
+		t.Fatal("herdr's pass counted nothing")
+	}
+	for _, r := range rows {
+		if _, ok := r["pair"]; ok {
+			t.Fatalf("herdr's row %v names a pair", r)
+		}
+		if _, ok := r["panes"]; ok {
+			t.Fatalf("herdr's row %v names a backend", r)
+		}
+	}
+}
+
+// At each turn an observe pass or a hook's look ends on a hint backend, the
+// pane's status and the hooks' own state (never one the transcript moved)
+// count against the transcript: did the turn end after the prompt? Per
+// kind and hour.
+func TestATurnEndOnAHintBackendCountsTheHooksAndThePaneAgainstTheTranscript(t *testing.T) {
+	t.Run("all three agree", func(t *testing.T) {
+		e := newHintEnv(t, "rex")
+		tr := e.claudeTranscript()
+		id := e.claudeTurnDone(tr)
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID)) // the look ends the run
+		if r := e.run1(id); r.State != store.RunEnded {
+			t.Fatalf("run %s, want ended by the Stop", r.State)
+		}
+		want := []HookAgreement{
+			{Kind: KindClaude, Panes: "rex", Pair: PairHooksTranscript, Agreed: 1},
+			{Kind: KindClaude, Panes: "rex", Pair: PairPaneTranscript, Agreed: 1},
+		}
+		if got := e.shadow(); !slices.Equal(got, want) {
+			t.Fatalf("shadow = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("the pane ends a turn the transcript goes on with", func(t *testing.T) {
+		e := newHintEnv(t, "herdr-core")
+		tr := e.claudeTranscript()
+		id := e.promptClaude()
+		prompted := e.clock.Now()
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameUserPromptSubmit, claudeSID))
+		tr.add(userPrompt(prompted, "/code-review"), assistantSays(prompted.Add(5*time.Second), "Reading the diff."))
+		e.idleTicks(2) // the pane says idle twice: the pass ends the run
+		if r := e.run1(id); r.State != store.RunEnded {
+			t.Fatalf("run %s, want ended by the pane", r.State)
+		}
+		got := e.shadow()
+		want := []HookAgreement{
+			{Kind: KindClaude, Panes: "herdr-core", Pair: PairHooksPane, Differed: 2},
+			{Kind: KindClaude, Panes: "herdr-core", Pair: PairHooksTranscript, Agreed: 1},
+			{Kind: KindClaude, Panes: "herdr-core", Pair: PairPaneTranscript, Differed: 1},
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("shadow = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("the transcript moved the hooks, which never said the turn ended", func(t *testing.T) {
+		e := newHintEnv(t, "herdr-core")
+		tr := e.claudeTranscript()
+		id := e.promptClaude()
+		prompted := e.clock.Now()
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameUserPromptSubmit, claudeSID))
+		tr.add(userPrompt(prompted, "/code-review"), turnEnded(prompted.Add(20*time.Second)))
+		e.clock.Add(30 * time.Second)
+		e.idleTicks(2)
+		if r := e.run1(id); r.State != store.RunEnded {
+			t.Fatalf("run %s, want ended by the pane", r.State)
+		}
+		got := e.shadow()
+		if i := slices.IndexFunc(got, func(a HookAgreement) bool { return a.Pair == PairHooksTranscript }); i < 0 || got[i].Differed != 1 {
+			t.Fatalf("shadow = %+v, want the hooks' own working counted against the transcript's end", got)
+		}
+		if i := slices.IndexFunc(got, func(a HookAgreement) bool { return a.Pair == PairPaneTranscript }); i < 0 || got[i].Agreed != 1 {
+			t.Fatalf("shadow = %+v, want the pane's end agreeing with the transcript's", got)
+		}
+	})
+	t.Run("the rollout moved a Codex session's hooks", func(t *testing.T) {
+		e := newHintEnv(t, "rex")
+		home, run := e.codexTurn(true)
+		e.wake(e.hookEv(RoleJudge, agenthooks.NameUserPromptSubmit, codexSID))
+		done := func() {
+			now := e.clock.Now()
+			e.rolloutAt(home, now, taskComplete(now, "", ""))
+		}
+		if tick := e.codexIdleTicks(3, done); tick == 0 {
+			t.Fatalf("run %s never ended", run.ID)
+		}
+		got := e.shadow()
+		if i := slices.IndexFunc(got, func(a HookAgreement) bool { return a.Kind == KindCodex && a.Pair == PairHooksTranscript }); i < 0 || got[i].Differed != 1 {
+			t.Fatalf("shadow = %+v, want the hooks' own working counted against the rollout's end", got)
+		}
+		if i := slices.IndexFunc(got, func(a HookAgreement) bool { return a.Kind == KindCodex && a.Pair == PairPaneTranscript }); i < 0 || got[i].Agreed != 1 {
+			t.Fatalf("shadow = %+v, want the pane's end agreeing with the rollout's", got)
+		}
+	})
+	t.Run("per hour", func(t *testing.T) {
+		e := newHintEnv(t, "rex")
+		tr := e.claudeTranscript()
+		e.claudeTurnDone(tr)
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID))
+		e.m.FlushHookTally(e.ctx)
+		e.clock.Add(time.Hour)
+		id, err := e.m.Prompt(e.ctx, e.pr, RoleClaude, store.RunInitial, "/code-review again")
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompted := e.clock.Now()
+		e.h.setAgentStatus(claudeAgent, herdr.StatusWorking)
+		e.clock.Add(10 * time.Second)
+		e.observe()
+		tr.add(userPrompt(prompted, "/code-review again"), turnEnded(prompted.Add(15*time.Second)))
+		e.clock.Add(10 * time.Second)
+		e.h.setAgentStatus(claudeAgent, herdr.StatusIdle)
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID))
+		if r := e.run1(id); r.State != store.RunEnded {
+			t.Fatalf("second run %s, want ended", r.State)
+		}
+		e.m.FlushHookTally(e.ctx)
+		hours := map[string]bool{}
+		for _, r := range e.tallyRows() {
+			if r["pair"] == PairPaneTranscript {
+				hours[r["hour"].(string)] = true
+			}
+		}
+		if len(hours) != 2 {
+			t.Fatalf("turn-end rows in hours %v, want two hours", hours)
+		}
+		for _, a := range e.shadow() {
+			if a.Pair == PairPaneTranscript && a.Agreed != 2 {
+				t.Fatalf("pane/transcript = %+v, want the two hours summed", a)
+			}
+		}
+	})
+}
+
+// On a hint backend a disagreement's event names the pane's status as what
+// the hooks differed from, and the backend.
+func TestOnAHintBackendADisagreementNamesThePane(t *testing.T) {
+	e := newHintEnv(t, "herdr-core")
+	e.started()
+	e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID))
+	e.h.setAgentStatus(claudeAgent, herdr.StatusWorking)
+	for range 3 {
+		e.clock.Add(10 * time.Second)
+		e.observe()
+	}
+	e.h.setAgentStatus(claudeAgent, herdr.StatusIdle)
+	e.clock.Add(10 * time.Second)
+	e.observe()
+	got := e.differs()
+	if len(got) != 1 {
+		t.Fatalf("events = %v, want one", got)
+	}
+	msg, _ := got[0]["message"].(string)
+	if got[0]["panes"] != "herdr-core" || !strings.Contains(msg, "while its pane (herdr-core) said working") || strings.Contains(msg, "herdr's status") {
+		t.Fatalf("event = %v", got[0])
+	}
+}
+
+// The Manager over the terminal shim counts its agents' status as the
+// pane's hint (New binds the shim to its names, the backend still named);
+// over herdr's client it is herdr's.
+func TestTheManagerOverTheShimIsAHintBackend(t *testing.T) {
+	e, _ := newShimEnv(t)
+	if got := e.m.hintBackend(); got != "rex" {
+		t.Fatalf("over the shim: %q, want rex", got)
+	}
+	if got := newEnv(t).m.hintBackend(); got != "" {
+		t.Fatalf("over herdr: %q, want none", got)
+	}
+}

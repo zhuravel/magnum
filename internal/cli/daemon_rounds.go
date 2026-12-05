@@ -67,7 +67,10 @@ func daemonGate(c *Context, a *app.App) func(*engine.Deps) {
 			}
 			return evalrun.Inputs(cfg), evalrun.ReviewerInputs(cfg), nil
 		}
-		d.EvalRuns = func() ([]eval.Run, error) { return eval.ListRuns(evalrun.RunsRoot(a.Layout)) }
+		d.EvalRuns = func() ([]eval.Run, error) { // the trials of another backend (`eval run --panes`) left out: the gate replays in its own panes
+			runs, err := eval.ListRuns(evalrun.RunsRoot(a.Layout))
+			return eval.WithoutTrials(runs), err
+		}
 		d.EvalLocalInputs = func(candidate string) (string, error) {
 			cfg := a.Config
 			if candidate != "" {

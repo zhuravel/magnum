@@ -173,7 +173,8 @@ max_windows = 256                 # the server's windows per session (Rex's own 
                                   # selectable yet): `magnum panes up herdr-core` starts its core, which runs on by
                                   # itself; `magnum panes restart herdr-core --drain` restarts it
 binary = ""                       # the hc CLI: "" = hc on PATH
-session = "magnum"                # the one core session that holds both daemons' panes
+session = "magnum"                # the one core session that holds both daemons' panes (never "default", the
+                                  # Herdr app's own: a restart of magnum's core would restart yours)
 # socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock
 review_space = "reviews"          # the review panes' space in the Herdr app
 factory_space = "factory"         # the factory's, apart from it

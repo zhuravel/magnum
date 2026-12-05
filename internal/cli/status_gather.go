@@ -182,6 +182,7 @@ func statusGatherDaemon(ctx context.Context, d statusDeps, kv statusKV, r *statu
 	if a, err := agents.ReadHookAgreement(ctx, d.Store, r.GeneratedAt); err == nil {
 		r.Daemon.HookAgreement = a
 	}
+	r.Daemon.Shadow = statusShadowOf(ctx, d, r.GeneratedAt)
 	r.Daemon.PromptsLoadedAt = kv.getTime(engine.KVPromptsLoadedAt)
 	if n := kv.getInt(engine.KVPromptsChanged); n != nil && *n > 0 {
 		r.Daemon.PromptsChanged = *n

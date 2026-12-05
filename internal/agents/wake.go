@@ -369,6 +369,7 @@ func (m *Manager) look(ctx context.Context, id int64, hint *agenthooks.Event) (O
 	if o.Kind == ObsCompleted || o.Kind == ObsLost {
 		m.wakeEnded()
 	}
+	m.shadowTurnEnd(o, capturedAt) // in shadow, as the pass's
 	m.keepWoken(o)
 	return o, lookDone
 }

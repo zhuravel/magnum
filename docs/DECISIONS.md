@@ -6387,6 +6387,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     is more than a pin.
   - Mutants, all killed: `recordPanes` without `Recorded()`; `sameName`'s bound at 16 or 14; ps asked about the
     program alone; the columns in one `-o`; `typedNothing` true for any error or without agent_not_ready.
+
 - **Bridge S6: magnum's own pane servers, brought up, restarted and checked** (2026-12-05, bridge S6; the
   operator's D5 and D6).
   - Why: S7 tries Rex and herdr-core before S11 lets `[panes]` select them. On each, magnum runs a server of its
@@ -6458,6 +6459,98 @@ skill versions); people add theirs to the sections before it, at the end of the 
     switch).
   - Mutants, all killed in the end: launchd.Ensure (5), the panes commands, status and install (15), rexterm and
     textx (19), hcterm (10), doctor (41).
+
+- **The S6 review's fixes and a time-up after magnum's own interrupt** (2026-12-05, bridge S7's first commit; P3-1,
+  P3-3, P3-4 and P3-5 of the S6 review, P3-4 of the musts review).
+  - `magnum panes restart --drain` holds the review daemon's drain from its start to its end, also when no round
+    is in flight at its start (`holdRounds`: drainRounds with `hold`). Before, an idle review daemon got no drain
+    (right for daemon-restart, which restarts it at once), so while the command then waited for the factory's
+    work, up to `--timeout`, the review daemon could start a round on the server the restart stopped next. It
+    says `draining (pid N): no new rounds start; nothing in flight`. A running review daemon whose registry cannot
+    take the drain now fails the command (`cannot start the drain`), as a drain with rounds in flight did.
+    daemon-restart and install keep their drain as it was. Tests:
+    TestPanesRestartHoldsAnIdleReviewDaemonsDrainWhileItWaitsForTheFactory (failed first: drained in 0 of 3
+    waits), and the three lines no test pinned: TestPanesRestartLiftsTheReviewDrainWhenTheFactoryCannotBeDrained,
+    TestPanesRestartLoadsTheRexJobAgainAfterAnInterruptAtItsBootout (its runner starts nothing under an ended
+    context, as a real one), TestInstallWithoutLaunchdWritesNoRexJob.
+  - `[herdr_core] session = "default"` is refused, in any case (hc keeps a session's state in a folder of its name,
+    and macOS's file names ignore case): it is the Herdr app's own core session, the operator's, and `magnum panes
+    restart herdr-core` would restart the core behind his Herdr window. The config refuses it as it loads
+    (`config.CheckHerdrCoreSession`), and `panes up` and `panes restart` refuse it again before any call
+    (hcSetupOf), for a config that came by another way. A socket set to another session's socket is not checked.
+  - `hcterm.EnvUnset` is gone: nothing called it (hc runs through `/usr/bin/env -i`). The core runs on until a
+    reboot, a logout or `hc server stop`: a logout ends it too, which the S6 entry above leaves out.
+  - A reviewer's time-up turn that ends without its report reads missing on herdr-core as on herdr, never stalled.
+    There Tell stops an agent at work before it types the note (stop then tell), and Claude's "Interrupted · What
+    should Claude do instead?" (Codex's "Conversation interrupted") shows above the note, which `stalledRules`
+    match. After the note went out, the screen is read from its opening words on (`timeUpAnchor`, "Time is up:",
+    short enough to stay on one line), where before it was read from the report's path, which wraps with the note
+    in a narrow pane and is then found nowhere. A turn that stalls after the note still reads stalled. Tests:
+    TestATimeUpTurnAfterMagnumsOwnInterruptReadsMissingNotStalled (failed first: stalled, for Claude and Codex),
+    TestATimeUpTurnThatStallsAfterTheNoteReadsStalled.
+  - Mutants, all killed: the hold dropped, the hold ignored, the hold on every command, the review lift after the
+    factory guard, the restart step on the command's context, install --no-launchd writing the Rex job, the
+    session check dropped from the config and from the CLI, the check case-sensitive, the time-up's anchor kept.
+  - Left for S10 (the S6 review's P3-2): a Rex restart after `--drain` still ends a factory stage agent in its turn.
+  - No migration, no new key, no new dependency, no new environment variable.
+
+- **Trials of herdr-core and Rex in eval, and the three-way shadow tally** (2026-12-05, bridge S7; plan §6 step 1).
+  - `magnum eval run --panes rex|herdr-core` replays the cases with their panes in a scratch destination of
+    magnum's own server: herdr-core's space `eval` in `[herdr_core] session` (one tab per case), Rex's session
+    `eval` on `[rex] socket` (one window per case). The flag is per run. `[panes]` validation does not change, the
+    daemons, their skill gate and eval-at.sh stay on herdr, and a replay without the flag is as before. The tagged
+    App takes the destination (`app.Options.Panes`). An untagged App refuses one, because the daemon and the CLI
+    open their panes where the registry's ids came from.
+  - The run refuses before it makes its directory when the server does not answer, and names `magnum panes up
+    herdr-core` or `magnum panes up rex`. It asks the core for its hello on `[herdr_core] socket` (which never
+    starts a core) and Rex for `server.version` with autostart off. It also refuses a config that names the review
+    or factory space (or session) `eval`, the Herdr app's own core session, and any other backend. Why a refusal
+    and not a start: only `panes up` brings a server up (S6), on the operator's word.
+  - Each case of a trial hears its agents' hooks on a socket of its own (`run/<agent tag>-hooks.sock` in the state
+    directory, given to its panes as `MAGNUM_HOOK_SOCKET`). The events go to the agents' Wake, as the daemon's
+    listener hands them on, and the case removes the socket when it ends. Why: without hooks a trial cannot count
+    the hooks' state, which D2 is decided on. A herdr replay still has no listener. When the path is too long for a
+    socket, the run says so and the case compares the pane with the transcript alone.
+  - The three sources. On a backend whose agents report their own status through the pane (herdrshim's
+    `HintBackend`), each observe pass counts the hooks' state against the pane's status (`hooks/pane`). Each turn
+    that an observe pass or a hook's look ends counts the pane's status and the hooks' own state against the
+    transcript or rollout (`pane/transcript`, `hooks/transcript`), per kind and hour. The rows go into herdr's kv
+    (`store.KVHookAgreement`) with `panes` and `pair`. herdr's rows name neither, so herdr's numbers and
+    `ReadHookAgreement` do not change, and `ReadShadowAgreement` reads the other rows. The hooks' own state is idle
+    only by an event of theirs: a state that the transcript moved would agree with the transcript by
+    construction. A turn whose transcript cannot be read counts for nothing.
+  - Results. `run.json` records `panes` per run and `shadow` per case (no migration: run files, and a trial's tally
+    lives in its case's scratch registry). The report's header says `panes herdr-core`, a `shadow (herdr-core):`
+    line follows the codex line, and the line against the previous run names that run's panes when they differ.
+    A trial is never a baseline (Baselines, JudgeBaselines). A judge-only run takes the reports of a full replay
+    in the same panes only (ReviewedOtherwise). The daemon's gate reads no trial (`eval.WithoutTrials`). Why: a
+    trial measures the backend, not the skill, and its durations differ, because hooks end turns sooner.
+  - `magnum status` prints one `shadow:` line per backend after herdr's line. It sums the registry's rows (none
+    while both daemons stay on herdr) and the trials whose cases were replayed in the last 24 hours, read from
+    their `run.json`, because eval never writes the live registry. Nothing decides on these counts: D2 is
+    decided later on them.
+  - Limits. A turn that the pane never ended (a time-up) is no turn end, so the pane's lateness shows only in
+    `hooks/pane`. A turn that the hooks end always agrees on `pane/transcript`, because that end needs the pane idle
+    and the transcript ended.
+  - Tests: TestATaggedAppOpensItsPanesInTheDestinationItIsGiven, TestAnUntaggedAppRefusesADestination,
+    TestATrialCaseRunsInItsScratchDestinationAndHearsItsHooks (herdr-core and Rex over the terminaltest fake: the
+    destination alone is opened), TestACaseWithoutADestinationReplaysInHerdrAsBefore,
+    TestATrialWithoutAHookSocketSaysSoAndRunsOn, TestALocalRoundOfATrialRecordsItsShadow,
+    TestALocalRoundOfATrialThatOpenedNoRegistryHasNoShadow, TestALocalCaseOfATrialRecordsItsRoundsShadow,
+    TestATrialWaitsForAnotherReplayOfItsCase,
+    TestOnAHintBackendThePassesCompareTheHooksWithThePane, TestOnHerdrTheTallyKeepsItsRowsAndCountsNoTurnEnd,
+    TestATurnEndOnAHintBackendCountsTheHooksAndThePaneAgainstTheTranscript (Claude and Codex, per hour),
+    TestOnAHintBackendADisagreementNamesThePane, TestEvalRunOnHerdrCoreRefusesWhileItsSessionIsDown,
+    TestEvalRunOnRexRefusesWhileItsServerIsDown, TestEvalRunRefusesPanesThatAreNoTrial,
+    TestATrialsCasesReplayInItsDestinationAndRecordTheirShadow, TestTheDaemonsGateReadsNoTrial,
+    TestARunInOtherPanesIsATrialNoBaselineTakes, TestStatusShowsTheShadowOfEachHintBackend.
+  - Mutants: 56 of 61 killed (the tally 15, eval's results and report 12, the trial's replay 13 of 18, the App 2,
+    the CLI and status 14). Three survivors are equivalent: a ping woken (Wake finds no session for it), and the
+    trial guards of caseShadow and localShadow (outside a trial the backend filter keeps nothing; the guards keep
+    a herdr replay from flushing or opening anything). Two survivors are wiring that the fakes cannot see: the
+    last FlushHookTally of a case and of a local round, because the fakes run no observe pass. FlushHookTally
+    itself is pinned in agents.
+  - No migration, no new key, no new dependency, no new environment variable.
 
 ## Screens and commands
 

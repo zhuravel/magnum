@@ -78,6 +78,7 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 	if line := statusHookAgreementText(dm.HookAgreement); line != "" {
 		fmt.Fprintf(w, "shadow:   %s\n", line)
 	}
+	statusShadowRender(w, dm.Shadow)
 	if dm.Skew != "" {
 		fmt.Fprintf(w, "build:    %s\n", statusSafe(dm.Skew, 0))
 	}

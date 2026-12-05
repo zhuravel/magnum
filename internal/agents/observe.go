@@ -241,6 +241,7 @@ func (m *Manager) observeAt(ctx context.Context, snap herdr.Snapshot, capturedAt
 			m.wakeEnded() // the waiter goes on now, not at its next poll
 		}
 		m.shadowHookState(ctx, o, capturedAt) // in shadow: nothing above reads it
+		m.shadowTurnEnd(o, capturedAt)
 		out = append(out, o)
 	}
 	m.forgetHookStates(ctx, sessions)
