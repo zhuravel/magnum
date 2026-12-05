@@ -6168,6 +6168,83 @@ skill versions); people add theirs to the sections before it, at the end of the 
       without argv0 on the Fake, Rex and herdr-core. Round 1's safety mutants still die.
   - No migration, no new key, no new dependency, no new environment variable, no herdr call changed.
 
+- **The bridge's binding: both daemons open their panes through one constructor** (2026-12-05, bridge S5).
+  - Why: the review engine, the act commands and the factory daemon each built a herdr client from a socket. Rex
+    and herdr-core keep several sessions or spaces behind one socket, so a socket no longer names a place of panes.
+    This slice makes every builder go through one constructor on a binding, and every comparison a binding
+    comparison. Only tests open a Rex or herdr-core stack: `[panes] backend` and `[panes] factory` still refuse
+    `rex` and `herdr-core` with a message that they are built but not selectable yet (S11 lifts it).
+  - The binding is `terminal.Endpoint`: Backend, Name, Socket, and two new ids, Scope (Rex's full session id) and
+    Instance (herdr-core's core id), both omitempty. herdr-core's space is the endpoint's Name, not its Scope: the
+    plan put the space in Scope, but the config names the space, and Name is what the config names on every
+    backend. `Recorded()` writes a herdr binding without a backend, so kv `herdr.panes` on herdr holds the bytes
+    every build wrote (`{"name":…,"socket":…}`), and a record with no backend reads as herdr. A record of a backend
+    this build does not have is refused with the backend and the record named (`app.ParsePanes`).
+  - `Endpoint.Same` is the binding comparison. Two herdr endpoints are one where their cleaned sockets are one,
+    whatever their names, as every herdr comparison was. On Rex and herdr-core the name must match too, and Scope
+    and Instance where both sides have one (the config's destination has neither until it is bound). Endpoints of
+    two backends are never one, also on one path. The comparisons in app.go (yours), pane_move.go (the move), the
+    engine's window on the panes' session, the act commands' plugin workspace, the factory's guard, its review
+    session's window and volume.go (which server a heal may stop) all use it. On herdr the result is the same as
+    before. The factory daemon's check of yours used a raw `!=` of sockets and now cleans them like every other
+    comparison. `Where()` and `Between()` are the words: "herdr session X to Y" between two herdr sessions as
+    before, "Rex session X" and "herdr-core space X" off herdr.
+  - `app.OpenPanes` (and `OpenPanesWith`, with a `Backends` seam for tests) returns `app.Panes`: Herdr, Terminal,
+    Agents and Binding. On herdr it is the one client as before (`Agents` is that client). Off herdr Herdr is nil,
+    Terminal is rexterm or hcterm, and Agents is herdrshim over it. The App's wiring binds `Panes.Agents` to its
+    agents manager's names (`agents.Manager.Herdr`, the copy `agents.New` binds through `ForNames`), and the
+    engine, the rounds' keys and the slot guard read that view. A pane job (retro, curator, critic, editor, staging
+    resolver) reads its own scratch manager's view (`paneAgent.bindNames`), and the factory runtime its own
+    (`runtime.Runtime.Herdr`). Otherwise an agent started off herdr would not be found by its name.
+  - Where Herdr is nil, what only herdr has skips with no error: focus (`magnum open` finds the pane, says why it
+    focuses nothing and exits 0), reveal, the window on the panes' session, sidebar tokens, popups (the act
+    bridge refuses `AgentFocus` and `PluginPaneOpen`), and a heal's server stop. Toasts go to your herdr session,
+    which stays herdr (D7), else osascript as before. `magnum status` names the panes' place off herdr ("; panes in
+    Rex session reviews", "Rex session reviews unreachable"), and doctor's herdr checks give one `panes` WARN that
+    names the place. Doctor's own rows for Rex and herdr-core are S6.
+  - The factory records its binding in its agents store, kv `herdr.panes` (store.KVHerdrPanes), the table it
+    already has, so there is no migration. The config wins, as it always did for the factory: a record of the
+    same destination lends its Scope and Instance, and a record of another place, or one this build cannot read,
+    is replaced with a warning. The record is written only after the panes opened.
+  - Config: `[panes] factory` ("" follows `[panes] backend`; D4), `[rex]` (binary, socket, state_dir,
+    review_session, factory_session, max_windows) and `[herdr_core]` (binary, session, socket, review_space,
+    factory_space), with defaults in config.defaults.toml and validation of each. `Config.ReviewPanes`, `FactoryPanes` and `YourPanes` give the
+    destinations. A backend name no build has keeps its name in the endpoint, so nothing opens it as herdr.
+    `magnum config` prints a `panes:` line with where the review and the factory panes go.
+  - Tests. In terminal: TestSameComparesBindingsNotSockets, TestTheRecordOfABindingNamesItsBackendOffHerdrAlone,
+    TestABindingIsNamedByItsBackendsPlace. In app: TestAnAppOnARexBindingDrivesTheBridgeAndNoHerdrClient,
+    TestATaggedAppOpensItsPanesWhereTheBackendPutsTheReviewPanes, TestARecordOfAnUnknownBackendIsRefused,
+    TestABindingOffHerdrIsNeverYourSessionWhateverItsSocket, and TestOneSessionIsOneClient still passes. In agents:
+    TestTheManagersHerdrKnowsItsAgentsNames. In engine: TestAnEngineOnARexBindingDrivesTheBridgeAndSkipsHerdrsOwnFeatures,
+    TestAnEngineOnHerdrKeepsHerdrsOwnFeatures, TestAPaneJobReadsItsAgentsThroughItsManagersNamesOffHerdr,
+    TestAMoveIsDueBetweenBindingsNotSockets, TestYourSessionSpelledOtherwiseIsNeverOpened. In the factory runtime:
+    TestTheRuntimeReadsItsAgentsThroughItsManagersNamesOffHerdr, TestTheRuntimeOnHerdrReadsTheClientItWasGiven,
+    TestAHealThatStopsNoServerSaysWhereThePanesAre, and new cases of TestTheHealStopsOnlyTheFactorysOwnHerdrSession.
+    In cli: TestTheFactoryDaemonOffHerdrDrivesTheBridge (Rex and herdr-core),
+    TestTheFactoryDaemonRefusesABackendItDoesNotHave, TestTheFactoryRecordsWhereItsPanesAre,
+    TestTheFactoryReadsMagnumsReviewPanesOffHerdr, TestTheReviewPanesSpelledOtherwiseAreOneSession,
+    TestTheFactoryInYourSessionReadsItOnce, TestTheActCommandsReadThePanesWhereTheAppOpenedThem,
+    TestOpenOffHerdrFindsThePaneAndFocusesNothing, TestOffHerdrTheActCommandsNameWhereThePanesAre,
+    TestStatusAndDoctorOffHerdr, TestStatusNamesThePanesPlaceOffHerdr, TestConfigSaysWhereThePanesAre and
+    TestTheCLISaysAMoveIsDueBetweenBindings. In config: TestOnlyTheHerdrBackendIsSelectable,
+    TestThePanesFactoryFollowsTheBackendUnlessSet, TestTheRexAndHerdrCoreTablesHaveTheirDefaults,
+    TestTheUserLayerSetsRexAndHerdrCoreKeyByKey, TestTheRexAndHerdrCoreKeysAreChecked and
+    TestThePanesDestinationsFollowTheBackends; the defaults still load standalone.
+  - Mutants, all killed: Same without the name, the scope or the instance, on raw sockets, or with herdr comparing
+    names; Recorded keeping herdr's backend; Between without herdr's words; validation taking rex or skipping
+    `panes.factory`; PanesFactory not following backend; an unknown backend read as herdr; a record of an unknown
+    backend taken; the App's yours, the engine's window, the act commands' plugin check, the factory's guard, its
+    review window and the CLI's move on raw sockets; the App's agents not bound to its manager; the sidebar, the
+    pane session, focus and reveal kept off herdr; a pane job or the runtime not rebound to its manager's names;
+    a heal's own-session check without its backend check or without your named session's socket; the factory's
+    record without the lent ids, written before the open, or not rewritten; status and doctor without the place.
+    Two are equivalent: the toasts' osascript fallback off herdr (yours always exists there), and the empty-socket
+    guard of ownSession (the factory's socket is never empty).
+  - Left for later slices: focus and reveal in helpers_daemon.go, open_factory.go, factory_actions.go and
+    factory_talk.go are still herdr's (S12). Off herdr, a pane job's clearLeftover cannot find a leftover agent
+    that no registry names. `ErrRestartForPanes` still says "herdr session".
+  - No migration, no new dependency, no new environment variable, no herdr call changed.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

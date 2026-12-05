@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // The move of magnum's panes to the herdr session the config names
@@ -29,17 +30,17 @@ import (
 // store.KVHerdrPanes records, and only an idle daemon takes them elsewhere.
 
 var (
-	yourPanes    = herdr.Session{Name: "default", Socket: "/run/herdr/herdr.sock"}
-	reviewsPanes = herdr.Session{Name: "reviews", Socket: "/run/herdr/sessions/reviews/herdr.sock"}
+	yourPanes    = terminal.Endpoint{Name: "default", Socket: "/run/herdr/herdr.sock"}
+	reviewsPanes = terminal.Endpoint{Name: "reviews", Socket: "/run/herdr/sessions/reviews/herdr.sock"}
 )
 
 // withPanesInYours makes the registry's herdr ids those of your session
-// (Deps.PaneSession, as FromApp sets it from the App's), which the config
+// (Deps.Binding, as FromApp sets it from the App's), which the config
 // names too: no move is due until moveToReviews. The idle park is off, so
 // only the move parks.
 func withPanesInYours(h *harness) {
 	h.cfg.Herdr.Socket = yourPanes.Socket
-	h.d.PaneSession = yourPanes
+	h.d.Binding = yourPanes
 	h.cfg.Daemon.ParkIdleAfter.Duration = 0
 }
 
@@ -51,13 +52,13 @@ func (h *harness) moveToReviews() {
 
 // panesRecord is the session the registry records its herdr ids as of
 // (store.KVHerdrPanes); false for none.
-func (h *harness) panesRecord() (herdr.Session, bool) {
+func (h *harness) panesRecord() (terminal.Endpoint, bool) {
 	h.t.Helper()
 	v, ok := kvValue(h, store.KVHerdrPanes)
 	if !ok {
-		return herdr.Session{}, false
+		return terminal.Endpoint{}, false
 	}
-	var s herdr.Session
+	var s terminal.Endpoint
 	if err := json.Unmarshal([]byte(v), &s); err != nil {
 		h.t.Fatalf("kv %s = %q: %v", store.KVHerdrPanes, v, err)
 	}
@@ -198,16 +199,16 @@ func TestTheStartRecordsWhereTheRegistrysPanesAre(t *testing.T) {
 	h.cfg.Herdr.ReviewSession, h.cfg.Herdr.ReviewSocket = "", ""
 	h.cfg.Terminal.Session = "work"
 	h.startup()
-	if got, _ := h.panesRecord(); got != (herdr.Session{Name: "work", Socket: yourPanes.Socket}) {
+	if got, _ := h.panesRecord(); got != (terminal.Endpoint{Name: "work", Socket: yourPanes.Socket}) {
 		t.Fatalf("your session renamed on the same server: the record is %+v, want it named work", got)
 	}
 
 	e, a, _ := appEngine(t, nil, app.Options{DryRun: true}, nil)
-	if e.d.PaneSession != a.PaneSession || e.d.PaneSession.Socket == "" {
-		t.Fatalf("FromApp's PaneSession = %+v, want the App's %+v", e.d.PaneSession, a.PaneSession)
+	if e.d.Binding != a.Panes.Binding || e.d.Binding.Socket == "" {
+		t.Fatalf("FromApp's Binding = %+v, want the App's %+v", e.d.Binding, a.Panes.Binding)
 	}
-	if e, _, _ := appEngine(t, nil, app.Options{DryRun: true, AgentTag: "eval-1"}, nil); e.d.PaneSession != (herdr.Session{}) {
-		t.Fatalf("a tagged engine's PaneSession = %+v, want none", e.d.PaneSession)
+	if e, _, _ := appEngine(t, nil, app.Options{DryRun: true, AgentTag: "eval-1"}, nil); e.d.Binding != (terminal.Endpoint{}) {
+		t.Fatalf("a tagged engine's Binding = %+v, want none", e.d.Binding)
 	}
 }
 
@@ -226,7 +227,7 @@ func TestNoMoveWhenThePanesAreWhereTheConfigSays(t *testing.T) {
 		{"session reviews", func(h *harness) {
 			h.moveToReviews()
 			h.cfg.Herdr.ReviewSocket = "/run/herdr/sessions/../sessions/reviews/herdr.sock"
-			h.d.PaneSession = reviewsPanes
+			h.d.Binding = reviewsPanes
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -430,7 +431,7 @@ func TestAMoveParksEveryPRsSessionsThenRestarts(t *testing.T) {
 // does not wait for the server.
 func TestAMoveFromASessionWithNoServerWaitsForItsServer(t *testing.T) {
 	storetest.Parallel(t)
-	noServer := func(s herdr.Session) error {
+	noServer := func(s terminal.Endpoint) error {
 		return fmt.Errorf("herdr session.snapshot: %w: dial unix %s: %w", herdr.ErrUnavailable, s.Socket, syscall.ECONNREFUSED)
 	}
 	for _, tc := range []struct {
@@ -448,7 +449,7 @@ func TestAMoveFromASessionWithNoServerWaitsForItsServer(t *testing.T) {
 			var opened atomic.Int32
 			h := newHarness(t, withPanesInYours, withMoveAgents(&ma), func(h *harness) {
 				if tc.named {
-					h.d.PaneSession = reviewsPanes
+					h.d.Binding = reviewsPanes
 					h.moveToReviews()
 					h.d.OpenHerdr = func(context.Context) error { opened.Add(1); return nil }
 				}

@@ -1,5 +1,5 @@
 // Package terminal is the contract between magnum and the program that runs
-// its panes (herdr today; Rex and herdr-core are planned): what any such
+// its panes (herdr; Rex and herdr-core are built, not yet selectable): what any such
 // backend must do, in magnum's own types. It holds endpoints, groups and
 // panes addressed by opaque ids, a one-call listing, layout, shell input,
 // pasted text and keys, screen reads, process info, the error classes and
@@ -43,24 +43,91 @@ package terminal
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"time"
 )
 
-// BackendHerdr is herdr's name, the only backend built: Endpoint.Backend,
-// and the value of [panes] backend.
-const BackendHerdr = "herdr"
+// The backends' names: Endpoint.Backend, and the values of [panes] backend
+// and factory. herdr is the one the daemons run on; Rex's (rexterm) and
+// herdr-core's (hcterm) adapters are built, and a daemon's panes can be
+// opened on them (app.OpenPanes), but [panes] does not take them yet.
+const (
+	BackendHerdr     = "herdr"
+	BackendRex       = "rex"
+	BackendHerdrCore = "herdr-core"
+)
 
-// Endpoint is one server of a backend: its name (`herdr --session <name>`
-// for herdr) and its socket. It is the registry's kv herdr.panes record as
-// every build wrote it, which names no backend: that reads as herdr.
+// Endpoint is where magnum's panes are, their binding: the backend, the
+// name of the destination on its server (`herdr --session <name>` for
+// herdr, a Rex session's label, a herdr-core space) and the server's
+// socket, and, once bound, the backend's own id of that destination (Scope:
+// Rex's full session id, since a label is never an address) and of the
+// server's state (Instance: herdr-core's core id, which a wiped state gets
+// anew). It is the registry's kv herdr.panes record (Recorded): as every
+// build before the backends wrote it, it names no backend and reads as
+// herdr's.
 type Endpoint struct {
-	Backend string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
-	Name    string `json:"name"`
-	Socket  string `json:"socket"`
+	Backend  string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
+	Name     string `json:"name"`
+	Socket   string `json:"socket"`
+	Scope    string `json:"scope,omitempty"`    // the destination's own id once bound: "" before, and on herdr
+	Instance string `json:"instance,omitempty"` // the server state's id once bound: "" before, and on herdr and Rex
 }
 
 // BackendName is the backend the endpoint is of: Backend, else herdr.
 func (e Endpoint) BackendName() string { return cmp.Or(e.Backend, BackendHerdr) }
+
+// Same reports whether e and o are one destination of magnum's panes, whose
+// ids are good on both: the binding comparison. A herdr server is its
+// socket (each session has its own), so two herdr endpoints are one where
+// their sockets are one path, whatever their names, as every comparison of
+// herdr sessions was. Rex's sessions and herdr-core's spaces share their
+// server's socket, so there the name must match too, and the Scope and the
+// Instance where both endpoints have one (an endpoint the config names has
+// neither until it is bound). Endpoints of two backends are never one.
+func (e Endpoint) Same(o Endpoint) bool {
+	if e.BackendName() != o.BackendName() || filepath.Clean(e.Socket) != filepath.Clean(o.Socket) {
+		return false
+	}
+	if e.BackendName() == BackendHerdr {
+		return true
+	}
+	known := func(a, b string) bool { return a == "" || b == "" || a == b }
+	return e.Name == o.Name && known(e.Scope, o.Scope) && known(e.Instance, o.Instance)
+}
+
+// Recorded is e as the registry's kv herdr.panes records it: a herdr
+// endpoint names no backend, so its record stays the one every build wrote
+// and every build reads; any other names its own.
+func (e Endpoint) Recorded() Endpoint {
+	if e.BackendName() == BackendHerdr {
+		e.Backend = ""
+	}
+	return e
+}
+
+// Where names e in words: "herdr session reviews", "Rex session reviews",
+// "herdr-core space reviews".
+func (e Endpoint) Where() string {
+	switch e.BackendName() {
+	case BackendRex:
+		return "Rex session " + e.Name
+	case BackendHerdrCore:
+		return "herdr-core space " + e.Name
+	}
+	return e.BackendName() + " session " + e.Name
+}
+
+// Between names a move of magnum's panes from from to to in words: herdr's
+// own between two herdr sessions ("herdr session default to reviews"), as
+// every build said, and both places otherwise ("herdr session default to
+// Rex session reviews").
+func Between(from, to Endpoint) string {
+	if from.BackendName() == BackendHerdr && to.BackendName() == BackendHerdr {
+		return from.Where() + " to " + to.Name
+	}
+	return from.Where() + " to " + to.Where()
+}
 
 // Traits are the differences between the backends that the contract does not
 // hide.

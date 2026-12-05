@@ -49,6 +49,7 @@ import (
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/usage"
 )
 
@@ -463,14 +464,16 @@ type Deps struct {
 	// tagged and never dispatches. Its working Codex agents count toward
 	// max_total_working_codex beside the panes'.
 	Yours Herdr
-	// PaneSession is the herdr session Herdr and Agents drive, whose server
-	// numbered the registry's herdr ids (app.App.PaneSession, which FromApp
+	// Binding is where Herdr and Agents drive magnum's panes, whose server
+	// numbered the registry's ids (app.App's Panes.Binding, which FromApp
 	// sets for an untagged App only: a tagged one runs on a scratch registry
-	// in the configured session). The start records it (store.KVHerdrPanes)
-	// when nothing does, and while [herdr] review_session names another
-	// session the daemon moves magnum's panes there (pane_move.go); zero =
-	// nothing is recorded or moved.
-	PaneSession herdr.Session
+	// where the config puts the review panes). The start records it
+	// (store.KVHerdrPanes) when nothing does, and while the config puts the
+	// review panes elsewhere (config.Config.ReviewPanes: on herdr, [herdr]
+	// review_session) the daemon moves them there (pane_move.go), compared
+	// as bindings (terminal.Endpoint.Same); zero = nothing is recorded or
+	// moved.
+	Binding terminal.Endpoint
 	// OpenHerdr opens a client of the panes' herdr session (`herdr
 	// --session <name>`, which starts its server) in a new terminal window,
 	// which the daemon does while that session does not answer (openHerdr).
@@ -1110,12 +1113,35 @@ func New(d Deps) *Engine {
 	return e
 }
 
+// appAgentsHerdr is the herdr the App's agents drive (app.App's
+// Panes.Agents: on herdr its client, off it the terminal bridge bound to the
+// App's manager's names), or its herdr client where an App holds no stack
+// of panes (an App a test builds); nil with neither, never a nil client in
+// the interface.
+func appAgentsHerdr(a *app.App) agents.Herdr {
+	switch {
+	case a.Panes.Agents != nil:
+		return a.Panes.Agents
+	case a.Herdr != nil:
+		return a.Herdr
+	}
+	return nil
+}
+
+// appHerdr is appAgentsHerdr as the tick reads it (Deps.Herdr).
+func appHerdr(a *app.App) Herdr {
+	if h := appAgentsHerdr(a); h != nil {
+		return h
+	}
+	return nil
+}
+
 // FromApp wires an engine to the App's real components; mods then change
 // its Deps (the daemon's wiring sets the gate's eval seams there).
 func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	d := Deps{
 		Config: a.Config, Layout: a.Layout, Store: a.Store, Logger: a.Logger, DryRun: a.DryRun,
-		Herdr: a.Herdr, Agents: a.Agents, Slots: a.Slots, Git: a.Git, Inventory: a.Inventory,
+		Herdr: appHerdr(a), Agents: a.Agents, Slots: a.Slots, Git: a.Git, Inventory: a.Inventory,
 		Cleanup: a.Cleanup, Notifier: a.Notify, Identities: a.Identities, Usage: usage.Codex, UsageAt: usage.CodexAt, Runner: a.Runner,
 		MemoryRunner: a.Runner, CodexLogin: usage.CodexLogin,
 		agentHooks: &hookRouter{}, // the pane agents below register in the engine's
@@ -1151,7 +1177,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		if a.Yours != nil {
 			d.Yours = a.Yours
 		}
-		d.PaneSession = a.PaneSession
+		d.Binding = a.Panes.Binding
 		// stall.go: the volumes the slots are on, which a stall names.
 		if cfg := a.Config; cfg != nil {
 			d.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.ReviewWorkPaths()) }
@@ -1160,10 +1186,12 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	if a.Sidebar != nil {
 		d.Sidebar = a.Sidebar.Sidebar
 	}
-	if h := a.Herdr; h != nil && !a.DryRun && a.AgentTag == "" && a.Config != nil {
+	if h := appAgentsHerdr(a); h != nil && !a.DryRun && a.AgentTag == "" && a.Config != nil {
 		// The retro's agent (retro_pane.go): an agents manager of its own,
 		// over a scratch registry, tagged apart from the PRs' agents; the
-		// live registry shares the per-model limits with the rounds.
+		// live registry shares the per-model limits with the rounds. Off
+		// herdr each job reads its agents through its own manager's view
+		// (paneAgent.open).
 		pd := paneDeps{
 			Config: a.Config, Layout: a.Layout, Logger: a.Logger, Herdr: h, Keys: h.AgentSendKeys, CloseWorkspace: h.WorkspaceClose,
 			Store: a.Store, Hooks: d.agentHooks, Agents: learnAgents(h, a), // hooks.go
@@ -1223,18 +1251,20 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		d.stagingResolver = bound.resolver // staging_resolve.go
 	}
 	d.Merges, d.mergesOwned = mergesFromApp(a, d.Staging, bound) // base_merge_git.go
-	if a.Runner != nil && a.Config != nil {
+	if a.Runner != nil && a.Config != nil && a.Herdr != nil {
 		// The session revealed is the panes': it shows the PR's agents.
-		terminal, herdrBin, session := a.Config.Terminal, os.Getenv("HERDR_BIN_PATH"), a.PaneSession.Name
+		// Off herdr there is no herdr client to reveal (S12 reveals the
+		// other backends).
+		term, herdrBin, session := a.Config.Terminal, os.Getenv("HERDR_BIN_PATH"), a.PaneSession.Name
 		d.Reveal = func(ctx context.Context) error {
-			_, err := reveal.Reveal(ctx, a.Runner, terminal, herdrBin, reveal.Options{Session: session})
+			_, err := reveal.Reveal(ctx, a.Runner, term, herdrBin, reveal.Options{Session: session})
 			return err
 		}
-		if a.AgentTag == "" && !a.DryRun && !sameServer(a.PaneSession, a.Config.YourHerdr()) {
+		if a.AgentTag == "" && !a.DryRun && !a.Panes.Binding.Same(a.Config.YourPanes()) {
 			// The daemon opens a named session of its panes that does not
 			// answer (openHerdr), never yours.
 			d.OpenHerdr = func(ctx context.Context) error {
-				_, err := reveal.Reveal(ctx, a.Runner, terminal, herdrBin, reveal.Options{Session: session, NewWindow: true})
+				_, err := reveal.Reveal(ctx, a.Runner, term, herdrBin, reveal.Options{Session: session, NewWindow: true})
 				return err
 			}
 		}

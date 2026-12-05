@@ -5,23 +5,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
-// doctorHerdrChecks checks the herdr session of magnum's panes (PaneSession:
+// doctorHerdrChecks checks the herdr session of magnum's panes (Binding:
 // a FAIL when it does not answer, as no round can run), yours while the
 // panes are in another (a WARN: the toasts show with osascript, and the
 // slot guards read no agent of yours or hold every slot), a review session
 // that is your own (doctorReviewIsYours), a move of the panes that waits or
 // is due (doctorPanesMove), and the herdr CLI and server's version and
-// methods.
+// methods. Panes off herdr have no herdr client (Herdr nil): a WARN says
+// that this build checks herdr's alone, and the move's check stays.
 func doctorHerdrChecks(ctx context.Context, d doctorDeps) []doctorCheck {
-	panes := d.PaneSession
+	if d.Herdr == nil {
+		return append([]doctorCheck{doctorWarned("panes", "magnum's review panes are in "+d.Binding.Where()+" (socket "+
+			inspTilde(d.Binding.Socket)+"): this build checks herdr's sessions alone", "check that server by hand until "+
+			"doctor checks it")}, doctorPanesMove(ctx, d)...)
+	}
+	panes := app.HerdrSession(d.Binding)
 	if panes.Socket == "" {
 		panes = d.Config.YourHerdr()
 	}
@@ -134,7 +141,7 @@ func doctorReviewIsYours(d doctorDeps) (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	review, yours := d.Config.ReviewHerdr(), d.Config.YourHerdr()
-	if filepath.Clean(review.Socket) != filepath.Clean(yours.Socket) {
+	if !d.Config.ReviewPanes().Same(d.Config.YourPanes()) {
 		return doctorCheck{}, false
 	}
 	return doctorWarned("herdr review session", fmt.Sprintf("[herdr] review_session %q is your own session ([herdr] socket %s): "+
@@ -151,11 +158,11 @@ func doctorPanesMove(ctx context.Context, d doctorDeps) []doctorCheck {
 		return nil
 	}
 	if mv, ok := engine.ReadPanesMove(ctx, d.Store); ok {
-		return []doctorCheck{doctorWarned("herdr move", fmt.Sprintf("the move of magnum's panes from herdr session %s to %s %s "+
-			"(since %s); no round starts until they move", mv.From.Name, mv.To.Name, panesMoveWait(mv), inspClock(time.Now(), mv.Since)),
+		return []doctorCheck{doctorWarned("herdr move", fmt.Sprintf("the move of magnum's panes from %s %s "+
+			"(since %s); no round starts until they move", terminal.Between(mv.From, mv.To), panesMoveWait(mv), inspClock(time.Now(), mv.Since)),
 			"the daemon tries again at each moment with nothing in flight: lift what holds it (`magnum logs` shows herdr.panes_move_waits)")}
 	}
-	if due := panesMoveDue(d.PaneSession, d.Config.ReviewHerdr()); due != "" {
+	if due := panesMoveDue(d.Binding, d.Config.ReviewPanes()); due != "" {
 		return []doctorCheck{doctorWarned("herdr move", due+": the daemon running this config moves them at its first moment "+
 			"with nothing in flight, and starts no round until then", "a daemon started before the change: `magnum daemon-restart --drain`")}
 	}
@@ -211,6 +218,9 @@ func doctorPluginCheck(ctx context.Context, d doctorDeps) []doctorCheck {
 	h := d.Yours // the plugin is linked in your session
 	if h == nil {
 		h = d.Herdr
+	}
+	if h == nil {
+		return nil // no herdr session at all to list plugins in
 	}
 	if err := h.Call(ctx, "plugin.list", map[string]any{}, &out); err != nil {
 		return []doctorCheck{doctorWarned("plugin", "could not list herdr plugins: "+err.Error(), "start herdr, then "+link)}

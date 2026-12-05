@@ -519,6 +519,9 @@ func statusRoundsText(r statusReport) string {
 			if ag.YoursError != "" {
 				rounds += "; your herdr session unreachable, its agents not counted"
 			}
+			if ag.Where != "" {
+				rounds += "; panes in " + statusSafe(ag.Where, 0)
+			}
 		} else {
 			rounds += "; " + statusHerdrDown(ag)
 		}
@@ -529,6 +532,9 @@ func statusRoundsText(r statusReport) string {
 // statusHerdrDown says that the herdr session of magnum's panes does not
 // answer, naming it when known.
 func statusHerdrDown(ag *statusAgents) string {
+	if ag.Where != "" {
+		return statusSafe(ag.Where, 0) + " unreachable"
+	}
 	if ag.Session == "" {
 		return "herdr unreachable"
 	}

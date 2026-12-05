@@ -6,6 +6,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,7 +40,10 @@ import (
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/hcterm"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 	"github.com/zhuravel/magnum/internal/terminal/herdrterm"
+	"github.com/zhuravel/magnum/internal/terminal/rexterm"
 )
 
 // Options tune New.
@@ -72,6 +76,10 @@ type Options struct {
 	// HerdrSocket overrides the socket of the herdr session magnum's panes
 	// are in (tests).
 	HerdrSocket string
+	// Backends opens the panes' terminal where the binding is not herdr's
+	// (OpenPanesWith): tests give terminaltest fakes; nil is the adapters,
+	// rexterm and hcterm.
+	Backends Backends
 	// AgentTag tags the agents this App starts (agents.Deps.Tag,
 	// pipeline.Runner.AgentTag) and turns its toasts off: magnum eval uses
 	// "eval" with a scratch layout, so its rounds never meet the PR's own
@@ -135,21 +143,28 @@ type App struct {
 	// socket.
 	HookFailures chan HookFailure
 
-	// Herdr is the client of the herdr session magnum's panes are in,
-	// PaneSession: the agents, the rounds' keys and the engine drive it,
-	// and the registry's herdr ids are its server's.
+	// Panes is the stack of magnum's panes (OpenPanes) on their binding,
+	// where the registry's ids came from (Panes.Binding): its Agents is the
+	// one the agents, the rounds' keys, the engine and the slot guard
+	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
+	Panes Panes
+	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
+	// herdr, where the herdr-only features (focus, the reveal, sidebar
+	// tokens, popups) skip. PaneSession is that session, the binding as
+	// herdr names it; zero off herdr.
 	Herdr       *herdr.Client
 	PaneSession herdr.Session
-	// Terminal is the pane session through the terminal seam ([panes]
-	// backend, OpenTerminal): it wraps Herdr, the same client of the same
-	// server. `magnum watch` reads through it.
+	// Terminal is Panes.Terminal, the panes through the terminal seam: on
+	// herdr it wraps Herdr, the same client of the same server. `magnum
+	// watch` reads through it.
 	Terminal terminal.Backend
 	// Yours is a client of your herdr session ([herdr] socket), nil while
-	// the panes are in it (Herdr is then yours).
+	// the panes are in it (Herdr is then yours): a binding comparison, so
+	// panes on another backend never are.
 	Yours *herdr.Client
 	// Guard is the herdr the slot guard and the inventory read: the panes'
-	// session and yours, its ids prefixed (herdr.GuardView), so your agents
-	// and consoles in a checkout hold it wherever magnum's panes are.
+	// (Panes.Agents) and yours, its ids prefixed (herdr.GuardView), so your
+	// agents and consoles in a checkout hold it wherever magnum's panes are.
 	Guard herdr.GuardView
 	// GitHub returns the gh client acting as the named identity (nil for an
 	// unknown name). Clients are created once and shared.
@@ -168,9 +183,9 @@ type App struct {
 	// acts as that identity).
 	Pipeline map[string]*pipeline.Runner
 	Cleanup  *cleanup.Planner
-	// Notify toasts in your session (Yours, else Herdr): the one you look
-	// at. Sidebar labels magnum's workspaces (herdr's sidebar tokens) in
-	// the panes' session.
+	// Notify toasts in your session (Yours, else Herdr; osascript with
+	// neither): the one you look at. Sidebar labels magnum's workspaces
+	// (herdr's sidebar tokens) in the panes' session; nil off herdr.
 	Notify  *notify.Notifier
 	Sidebar *notify.Notifier
 
@@ -240,20 +255,23 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	}
 
 	// Clients.
-	if a.PaneSession, err = paneSession(context.Background(), st, cfg, opts.AgentTag); err != nil {
+	binding, err := panesBinding(context.Background(), st, cfg, opts.AgentTag)
+	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)
 	}
 	if opts.HerdrSocket != "" {
-		a.PaneSession.Socket = opts.HerdrSocket
+		binding.Socket = opts.HerdrSocket
 	}
 	herdrLog := Printf{Logger: a.Logger, Level: slog.LevelDebug, Src: "herdr"}
-	if a.Herdr, a.Terminal, err = OpenTerminal(cfg, a.PaneSession, herdrLog); err != nil {
+	if a.Panes, err = OpenPanesWith(cfg, binding, herdrLog, opts.Backends); err != nil {
 		return nil, fmt.Errorf("app: %w", err)
 	}
-	a.Guard = herdr.GuardView{Own: a.Herdr}
-	if filepath.Clean(cfg.Herdr.Socket) != filepath.Clean(a.PaneSession.Socket) {
+	a.Herdr, a.Terminal = a.Panes.Herdr, a.Panes.Terminal
+	if a.Herdr != nil {
+		a.PaneSession = HerdrSession(binding)
+	}
+	if !binding.Same(cfg.YourPanes()) {
 		a.Yours = &herdr.Client{Socket: cfg.Herdr.Socket, Logger: herdrLog}
-		a.Guard.Yours = a.Yours
 	}
 	a.Git = gitx.New(a.Runner)
 	a.Git.HTTPSFetch = true // fetch over HTTPS through gh, independent of the user's SSH agent
@@ -378,6 +396,24 @@ func (a *App) wire() {
 	if a.MySQL != nil {
 		my, invMy, cleanMy = a.MySQL, a.MySQL, a.MySQL
 	}
+	// The agents manager first: the others read its agents through the
+	// herdr it binds to its registry (agents.Manager.Herdr; on herdr the
+	// same client).
+	a.Agents = agents.New(agents.Deps{
+		Herdr: a.Panes.Agents, Store: a.Store, Runner: a.Runner, Config: cfg, Layout: a.Layout, Tag: a.AgentTag,
+		IdentityEnv: a.identityEnv, FixerEnv: identity.FixerEnv(cfg), Log: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "agents"},
+		Toast:        a.toastAsync,
+		Signal:       syscall.Kill, // StopShell's, for a command it proved its own
+		SkipGoneDirs: true,
+		HookSocket:   a.HookSocket, // the panes' MAGNUM_HOOK_SOCKET while the daemon listens
+		HookFailure:  a.hookFailure(),
+		Scratch:      a.Scratch, // the panes' TMPDIR on their checkout's volume
+	})
+	a.Panes.Agents = a.Agents.Herdr()
+	a.Guard = herdr.GuardView{Own: a.Panes.Agents}
+	if a.Yours != nil {
+		a.Guard.Yours = a.Yours
+	}
 	serviceDown := a.Services.PoolsDown(cfg) // a reload that failed while a service of the machine is down breaks no slot
 	a.Slots = slots.New(slots.Deps{
 		Store: a.Store, Run: a.Runner, Git: a.Git, MySQL: my,
@@ -393,16 +429,6 @@ func (a *App) wire() {
 		Store: a.Store, Git: a.Git, MySQL: invMy, Herdr: a.Guard, GitHub: invGH,
 		Runner: a.Runner, Config: cfg,
 	}
-	a.Agents = agents.New(agents.Deps{
-		Herdr: a.Herdr, Store: a.Store, Runner: a.Runner, Config: cfg, Layout: a.Layout, Tag: a.AgentTag,
-		IdentityEnv: a.identityEnv, FixerEnv: identity.FixerEnv(cfg), Log: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "agents"},
-		Toast:        a.toastAsync,
-		Signal:       syscall.Kill, // StopShell's, for a command it proved its own
-		SkipGoneDirs: true,
-		HookSocket:   a.HookSocket, // the panes' MAGNUM_HOOK_SOCKET while the daemon listens
-		HookFailure:  a.hookFailure(),
-		Scratch:      a.Scratch, // the panes' TMPDIR on their checkout's volume
-	})
 	// One Jira client and one Linear client for every identity's rounds,
 	// each made when its table is on (either without the other): a token
 	// file problem warns once per daemon start (WarnTokenFile).
@@ -417,7 +443,7 @@ func (a *App) wire() {
 	for name, src := range a.Identities {
 		a.Pipeline[name] = &pipeline.Runner{
 			Tickets: tickets, Linear: linearTickets,
-			Agents: a.Agents, GitHub: a.gh[name], Git: a.Git, Exec: a.Runner, Keys: a.Herdr,
+			Agents: a.Agents, GitHub: a.gh[name], Git: a.Git, Exec: a.Runner, Keys: a.Panes.Agents,
 			Store: a.Store, Identity: src, SelfLogin: selfLogin(cfg, name),
 			Config: cfg, Layout: a.Layout, AgentTag: a.AgentTag, Mise: a.Mise,
 			Logger: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "pipeline"},
@@ -429,9 +455,15 @@ func (a *App) wire() {
 		Runner: a.Runner, Config: cfg, Park: a.Agents.ParkClosingPanes,
 		Log: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "cleanup"},
 	}
-	toasts := a.Herdr
-	if a.Yours != nil {
+	// Toasts show in your herdr session, else in the panes' while they are
+	// in yours; with neither (panes off herdr, and no session of yours) a
+	// Notifier with no herdr goes to osascript.
+	var toasts notify.HerdrClient
+	switch {
+	case a.Yours != nil:
 		toasts = a.Yours
+	case a.Herdr != nil:
+		toasts = a.Herdr
 	}
 	notifyLog := Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "notify"}
 	a.Notify = &notify.Notifier{
@@ -439,46 +471,144 @@ func (a *App) wire() {
 		Enabled: cfg.Herdr.Notify && !a.DryRun && a.AgentTag == "",
 		Log:     notifyLog,
 	}
-	a.Sidebar = &notify.Notifier{Herdr: a.Herdr, Log: notifyLog}
+	if a.Herdr != nil { // sidebar tokens are herdr's alone
+		a.Sidebar = &notify.Notifier{Herdr: a.Herdr, Log: notifyLog}
+	}
 }
 
-// paneSession is the herdr session the App opens magnum's panes in. A
-// tagged App (an eval replay, the factory's local review) runs on a
-// registry of its own and opens them in the configured review session. The
+// panesBinding is where the App opens magnum's panes. A tagged App (an
+// eval replay, the factory's local review) runs on a registry of its own
+// and opens them where the config puts the review panes (ReviewPanes). The
 // untagged one, on the real registry (the daemon, the CLI), opens them where
-// the registry's herdr ids came from (store.KVHerdrPanes), your session when
-// it records none, as every build before the key: each herdr server numbers
-// its own ids, and only the daemon's move, which parks every session first,
-// takes the panes to the session the config names. A record that names no
-// session is an error: the ids could be any server's.
-func paneSession(ctx context.Context, st *store.Store, cfg *config.Config, tag string) (herdr.Session, error) {
+// the registry's ids came from (RecordedPanes), your herdr session when it
+// records none, as every build before the record: each server numbers its
+// own ids, and only the daemon's move, which parks every session first,
+// takes the panes where the config says.
+func panesBinding(ctx context.Context, st *store.Store, cfg *config.Config, tag string) (terminal.Endpoint, error) {
 	if tag != "" {
-		return cfg.ReviewHerdr(), nil
+		return cfg.ReviewPanes(), nil
 	}
+	b, ok, err := RecordedPanes(ctx, st)
+	if err != nil || !ok {
+		return cfg.YourPanes(), err
+	}
+	return b, nil
+}
+
+// RecordedPanes is the binding a registry records (store.KVHerdrPanes),
+// where its ids came from: the review daemon's registry, and the factory's
+// agents store. False when it records none. A record that names no
+// destination (no name, a socket that is not absolute) or a backend this
+// build does not have is an error: the ids could be any server's.
+func RecordedPanes(ctx context.Context, st *store.Store) (terminal.Endpoint, bool, error) {
 	v, ok, err := st.GetKV(ctx, store.KVHerdrPanes)
 	if err != nil || !ok {
-		return cfg.YourHerdr(), err
+		return terminal.Endpoint{}, false, err
 	}
-	var s herdr.Session
-	if err := json.Unmarshal([]byte(v), &s); err != nil || s.Name == "" || !filepath.IsAbs(s.Socket) {
-		return herdr.Session{}, fmt.Errorf("kv %s holds no herdr session (%q): the registry's herdr ids are no known "+
-			"server's", store.KVHerdrPanes, v)
-	}
-	return s, nil
+	b, err := ParsePanes(v)
+	return b, err == nil, err
 }
 
-// OpenTerminal opens the pane session s as [panes] backend says, the one
-// place both daemons do (New for the review daemon and the CLI, the factory
-// daemon's runtime): herdr's client of s, which the layers drive as before
-// (agents.Herdr and the rest), and the same client through the terminal
-// seam. log gets the client's calls. A backend this build does not have
-// opens nothing; Validate refuses it first.
-func OpenTerminal(cfg *config.Config, s herdr.Session, log execx.Logger) (*herdr.Client, terminal.Backend, error) {
-	if b := cfg.PanesBackend(); b != terminal.BackendHerdr {
-		return nil, nil, fmt.Errorf("panes.backend %q: this build runs magnum's panes in herdr alone", b)
+// ParsePanes reads a record of kv store.KVHerdrPanes (RecordedPanes): an
+// old herdr record, {"name","socket"}, is a herdr binding. One that names no
+// destination or a backend this build does not have is an error.
+func ParsePanes(raw string) (terminal.Endpoint, error) {
+	var b terminal.Endpoint
+	if err := json.Unmarshal([]byte(raw), &b); err != nil || b.Name == "" || !filepath.IsAbs(b.Socket) {
+		return terminal.Endpoint{}, fmt.Errorf("kv %s names no destination of magnum's panes (%q): the registry's ids are no "+
+			"known server's", store.KVHerdrPanes, raw)
 	}
-	c := &herdr.Client{Socket: s.Socket, Logger: log}
-	return c, herdrterm.New(c, s), nil
+	if !slices.Contains([]string{terminal.BackendHerdr, terminal.BackendRex, terminal.BackendHerdrCore}, b.BackendName()) {
+		return terminal.Endpoint{}, fmt.Errorf("kv %s names backend %q, which this build does not have: the registry's ids "+
+			"are its server's", store.KVHerdrPanes, b.Backend)
+	}
+	return b, nil
+}
+
+// HerdrSession is herdr's session of a herdr binding: its name and socket.
+func HerdrSession(b terminal.Endpoint) herdr.Session {
+	return herdr.Session{Name: b.Name, Socket: b.Socket}
+}
+
+// Panes is one daemon's stack of magnum's panes, as OpenPanes opens it on
+// a binding: the review daemon's (App.Panes), the factory's, a tagged
+// App's (an eval replay, the factory's local review).
+type Panes struct {
+	// Herdr is herdr's client of the binding's session; nil off herdr,
+	// where the herdr-only features (focus, the reveal and the window a
+	// daemon opens on its session, sidebar tokens, popups, the server's
+	// stop) skip.
+	Herdr *herdr.Client
+	// Terminal is the binding through the terminal seam: herdrterm over
+	// Herdr on herdr, rexterm or hcterm off it.
+	Terminal terminal.Backend
+	// Agents is what the agents layer drives (agents.Herdr): Herdr on
+	// herdr; off it the terminal bridge over Terminal (herdrshim), which
+	// knows an agent's name only once an agents.Manager binds it to its
+	// registry, as agents.New does (agents.Manager.Herdr: App.Panes holds
+	// the App's manager's).
+	Agents agents.Herdr
+	// Binding is where the panes are.
+	Binding terminal.Endpoint
+}
+
+// Backends opens the terminal of a binding off herdr (OpenPanesWith).
+type Backends func(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error)
+
+// OpenPanes opens the stack of magnum's panes on binding b, the one place
+// both daemons do (New for the review daemon, a tagged App and the CLI;
+// the factory daemon for its runtime): on herdr, herdr's client of b's
+// session, which the layers drive as every build did, and the same client
+// through the terminal seam; on Rex or herdr-core their adapter (rexterm
+// through [rex] binary, hcterm) and the terminal bridge over it. log gets
+// herdr's client's calls. A binding of a backend this build does not have
+// opens nothing. [panes] does not take Rex or herdr-core yet (Validate), so
+// only a binding a registry records, or a test, opens one.
+func OpenPanes(cfg *config.Config, b terminal.Endpoint, log execx.Logger) (Panes, error) {
+	return OpenPanesWith(cfg, b, log, nil)
+}
+
+// OpenPanesWith is OpenPanes with the terminal off herdr opened by open (nil:
+// the adapters, openAdapter): tests give terminaltest fakes, so no Rex or
+// herdr-core server is ever reached.
+func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, open Backends) (Panes, error) {
+	switch b.BackendName() {
+	case terminal.BackendHerdr:
+		c := &herdr.Client{Socket: b.Socket, Logger: log}
+		return Panes{Herdr: c, Terminal: herdrterm.New(c, HerdrSession(b)), Agents: c, Binding: b}, nil
+	case terminal.BackendRex, terminal.BackendHerdrCore:
+	default:
+		return Panes{}, fmt.Errorf("magnum's panes are bound to backend %q, which this build does not have", b.Backend)
+	}
+	if open == nil {
+		open = openAdapter
+	}
+	t, err := open(cfg, b)
+	if err != nil {
+		return Panes{}, fmt.Errorf("open magnum's panes in %s %s: %w", b.BackendName(), b.Name, err)
+	}
+	return Panes{Terminal: t, Agents: herdrshim.New(t, herdrshim.Options{Programs: agentPrograms(cfg)}), Binding: b}, nil
+}
+
+// openAdapter is the terminal of a binding off herdr: Rex's session through
+// the rex CLI ([rex] binary, rex on PATH), herdr-core's space over its
+// core's socket.
+func openAdapter(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+	if b.BackendName() == terminal.BackendRex {
+		return rexterm.New(cmp.Or(cfg.Rex.Binary, "rex"), b)
+	}
+	return hcterm.New(b)
+}
+
+// agentPrograms maps each agent kind the config declares, as a pane names
+// its program, to itself: the bridge lists such a pane's program as an
+// agent nobody named (another's, for the guard and the Codex cap).
+func agentPrograms(cfg *config.Config) map[string]string {
+	out := map[string]string{}
+	for k := range cfg.Kinds {
+		out[k] = k
+	}
+	return out
 }
 
 // agentToastWindow dedupes the agents' toasts by key (agents.Deps.Toast),

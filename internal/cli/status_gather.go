@@ -32,6 +32,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/tui"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -240,15 +241,15 @@ func statusGatherConfig(ctx context.Context, d statusDeps, r *statusReport) {
 // and a warning says how the move starts. Where the panes are is the
 // registry's record (store.KVHerdrPanes), read at each gather: a status
 // open across a move (`--watch`, the dashboard) shows no pause once they
-// moved, and a warning says that its herdr reads, the App's clients of
-// PaneSession, are the old session's.
+// moved, and a warning says that its herdr reads, the App's of Binding, are
+// the old session's. Where they are compares as bindings.
 func statusGatherPanesMove(d statusDeps, kv statusKV, r *statusReport) {
-	panes := d.PaneSession
+	panes := d.Binding
 	if v, ok := kv.get(store.KVHerdrPanes); ok {
 		if s, ok := panesRecorded(v); ok {
-			if d.PaneSession.Socket != "" && !herdrSameServer(s, d.PaneSession) {
-				r.Warnings = append(r.Warnings, fmt.Sprintf("herdr: magnum's panes moved to herdr session %s after this status opened: "+
-					"it still reads herdr session %s for working agents and panes; reopen it", s.Name, d.PaneSession.Name))
+			if d.Binding.Socket != "" && !s.Same(d.Binding) {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("herdr: magnum's panes moved to %s after this status opened: "+
+					"it still reads %s for working agents and panes; reopen it", s.Where(), d.Binding.Where()))
 			}
 			panes = s
 		}
@@ -257,7 +258,7 @@ func statusGatherPanesMove(d statusDeps, kv statusKV, r *statusReport) {
 		var mv engine.PanesMove
 		if json.Unmarshal([]byte(raw), &mv) == nil && !mv.Since.IsZero() {
 			r.Pauses = append(r.Pauses, statusPause{Scope: "herdr", Since: &mv.Since,
-				Reason: fmt.Sprintf("moving magnum's panes from herdr session %s to %s", mv.From.Name, mv.To.Name),
+				Reason: "moving magnum's panes from " + terminal.Between(mv.From, mv.To),
 				Detail: panesMoveWait(mv) + "; no new round starts until they move",
 				Fix:    "the daemon tries again at each moment with nothing in flight: lift what holds it (`magnum logs` shows herdr.panes_move_waits)"})
 			return
@@ -266,13 +267,13 @@ func statusGatherPanesMove(d statusDeps, kv statusKV, r *statusReport) {
 	if d.Config == nil {
 		return
 	}
-	to := d.Config.ReviewHerdr()
+	to := d.Config.ReviewPanes()
 	due := panesMoveDue(panes, to)
 	switch {
 	case due == "":
 	case r.Daemon.Running && r.Daemon.Config == nil:
 		r.Pauses = append(r.Pauses, statusPause{Scope: "herdr",
-			Reason: fmt.Sprintf("moving magnum's panes from herdr session %s to %s", panes.Name, to.Name),
+			Reason: "moving magnum's panes from " + terminal.Between(panes, to),
 			Detail: "no new round starts; once none is in flight the daemon parks every PR's sessions and restarts in " + to.Name,
 			Fix:    "wait for the rounds in flight to end"})
 	default:
@@ -889,7 +890,10 @@ func statusGatherAgents(ctx context.Context, d statusDeps, r *statusReport) {
 	if d.Herdr == nil {
 		return
 	}
-	ag := &statusAgents{Session: d.PaneSession.Name}
+	ag := &statusAgents{Session: d.Binding.Name}
+	if d.Binding.BackendName() != terminal.BackendHerdr {
+		ag.Where = d.Binding.Where() // off herdr: the backend's place, which the text names
+	}
 	if d.Config != nil {
 		ag.MaxCodex = d.Config.Daemon.MaxTotalWorkingCodex
 	}

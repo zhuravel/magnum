@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -75,21 +76,183 @@ func baseWithoutPanes(t *testing.T) string {
 	return head + "\n[" + tail
 }
 
-// Only herdr is built: Rex, herdr-core, any other name and herdr's own name
-// spelled otherwise are refused, in the user layer and on a config built in
-// code alike, with the key and the one value taken named.
-func TestOnlyTheHerdrBackendIsBuilt(t *testing.T) {
-	for _, v := range []string{"rex", "herdr-core", "Herdr", "tmux"} {
-		_, _, err := loadUser(t, snapTOML+"\n[panes]\nbackend = \""+v+"\"\n")
-		for _, want := range []string{`panes.backend "` + v + `"`, `only "herdr"`} {
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("backend %q in the user layer: err = %v, want one containing %s", v, err, want)
+// Only herdr runs magnum's panes: Rex and herdr-core are built but refused
+// as not selectable yet, and any other name, herdr's own spelled otherwise
+// too, is refused as unknown; in backend and in factory alike, in the user
+// layer and on a config built in code, with the key and the value named.
+func TestOnlyTheHerdrBackendIsSelectable(t *testing.T) {
+	for _, key := range []string{"backend", "factory"} {
+		for _, c := range []struct{ v, want string }{
+			{"rex", "not selectable yet"},
+			{"herdr-core", "not selectable yet"},
+			{"Herdr", `only "herdr"`},
+			{"tmux", `only "herdr"`},
+		} {
+			_, _, err := loadUser(t, snapTOML+"\n[panes]\n"+key+" = \""+c.v+"\"\n")
+			for _, want := range []string{`panes.` + key + ` "` + c.v + `"`, c.want} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s %q in the user layer: err = %v, want one containing %s", key, c.v, err, want)
+				}
+			}
+			cfg := validPipelineConfig()
+			if key == "backend" {
+				cfg.Panes.Backend = c.v
+			} else {
+				cfg.Panes.Factory = c.v
+			}
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), `panes.`+key+` "`+c.v+`"`) || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s %q: Validate() = %v, want it named and %s", key, c.v, err, c.want)
 			}
 		}
-		cfg := validPipelineConfig()
-		cfg.Panes.Backend = v
-		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), `panes.backend "`+v+`"`) {
-			t.Errorf("backend %q: Validate() = %v", v, err)
+	}
+}
+
+// [panes] factory is the factory's backend: "" (the default) follows
+// backend, and a value of its own wins over it (D4).
+func TestThePanesFactoryFollowsTheBackendUnlessSet(t *testing.T) {
+	d := Defaults()
+	if d.Panes.Factory != "" || d.PanesFactory() != terminal.BackendHerdr {
+		t.Fatalf("Defaults(): [panes] factory %q, PanesFactory() %q; want \"\", herdr", d.Panes.Factory, d.PanesFactory())
+	}
+	cfg, _, err := loadUser(t, snapTOML+"\n[panes]\nfactory = \"herdr\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Panes.Factory != "herdr" || cfg.PanesFactory() != "herdr" {
+		t.Fatalf("factory = \"herdr\": %q, PanesFactory() %q", cfg.Panes.Factory, cfg.PanesFactory())
+	}
+	// Built in code (Validate refuses both for now): "" follows the backend,
+	// a value of its own does not.
+	c := Defaults()
+	c.Panes.Backend = terminal.BackendHerdrCore
+	if got := c.PanesFactory(); got != terminal.BackendHerdrCore {
+		t.Fatalf("factory \"\" under backend herdr-core: PanesFactory() = %q, want herdr-core", got)
+	}
+	c.Panes.Factory = terminal.BackendHerdr
+	if got := c.PanesFactory(); got != terminal.BackendHerdr {
+		t.Fatalf("factory herdr under backend herdr-core: PanesFactory() = %q, want herdr", got)
+	}
+}
+
+// [rex] and [herdr_core] carry the plan's defaults in the embedded file,
+// which loads standalone: magnum's own Rex server under the state dir, its
+// sessions reviews and factory; one herdr-core session magnum on its own
+// socket, its spaces reviews and factory.
+func TestTheRexAndHerdrCoreTablesHaveTheirDefaults(t *testing.T) {
+	root := repoRoot(t)
+	home := t.TempDir()
+	cfg, err := LoadWithOptions(paths.Layout{Home: home}, filepath.Join(root, "config.defaults.toml"), LoadOptions{NoOverlay: true})
+	if err != nil {
+		t.Fatalf("config.defaults.toml does not load standalone: %v", err)
+	}
+	state := paths.Layout{Home: home}.State()
+	wantRex := Rex{Binary: "", Socket: filepath.Join(state, "rex", "server.sock"), StateDir: filepath.Join(state, "rex"),
+		ReviewSession: "reviews", FactorySession: "factory", MaxWindows: 256}
+	if cfg.Rex != wantRex {
+		t.Errorf("[rex] = %+v, want %+v", cfg.Rex, wantRex)
+	}
+	wantHC := HerdrCore{Binary: "", Session: "magnum", Socket: paths.Expand("~/.local/state/herdr-core/magnum/magnum.sock"),
+		ReviewSpace: "reviews", FactorySpace: "factory"}
+	if cfg.HerdrCore != wantHC {
+		t.Errorf("[herdr_core] = %+v, want %+v", cfg.HerdrCore, wantHC)
+	}
+	d := Defaults()
+	if d.Rex.ReviewSession != "reviews" || d.Rex.FactorySession != "factory" || d.Rex.MaxWindows != 256 ||
+		d.HerdrCore.Session != "magnum" || d.HerdrCore.ReviewSpace != "reviews" || d.HerdrCore.FactorySpace != "factory" {
+		t.Errorf("Defaults(): [rex] %+v, [herdr_core] %+v", d.Rex, d.HerdrCore)
+	}
+}
+
+// The user layer sets [rex] and [herdr_core] key by key: a socket, a state
+// dir and a session of its own, a socket that follows a state dir it moved,
+// and a core socket that follows the session it names.
+func TestTheUserLayerSetsRexAndHerdrCoreKeyByKey(t *testing.T) {
+	cfg, _, err := loadUser(t, snapTOML+"\n[rex]\nstate_dir = \"~/rex-state\"\nreview_session = \"magnum-reviews\"\n"+
+		"\n[herdr_core]\nsession = \"mg\"\nfactory_space = \"tasks\"\nbinary = \"/opt/hc/bin/hc\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := paths.Expand("~/rex-state"); cfg.Rex.StateDir != want || cfg.Rex.Socket != filepath.Join(want, "server.sock") {
+		t.Errorf("[rex] state_dir %q, socket %q; want %s and its server.sock", cfg.Rex.StateDir, cfg.Rex.Socket, want)
+	}
+	if cfg.Rex.ReviewSession != "magnum-reviews" || cfg.Rex.FactorySession != "factory" {
+		t.Errorf("[rex] sessions %q, %q", cfg.Rex.ReviewSession, cfg.Rex.FactorySession)
+	}
+	if cfg.HerdrCore.Session != "mg" || cfg.HerdrCore.Socket != paths.Expand("~/.local/state/herdr-core/mg/mg.sock") ||
+		cfg.HerdrCore.ReviewSpace != "reviews" || cfg.HerdrCore.FactorySpace != "tasks" || cfg.HerdrCore.Binary != "/opt/hc/bin/hc" {
+		t.Errorf("[herdr_core] = %+v", cfg.HerdrCore)
+	}
+}
+
+// [rex] and [herdr_core] are checked as they load, though no daemon takes
+// them yet: names Rex reads as a label alone and hc takes as a folder,
+// two destinations apart, a positive window cap and absolute sockets.
+func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{"[rex]\nreview_session = \"cafe\"\n", `rex.review_session "cafe"`},
+		{"[rex]\nfactory_session = \"1234\"\n", `rex.factory_session "1234"`},
+		{"[rex]\nreview_session = \"../x\"\n", `rex.review_session "../x"`},
+		{"[rex]\nfactory_session = \"\"\n", `rex.factory_session ""`},
+		{"[rex]\nfactory_session = \"reviews\"\n", "rex.review_session and rex.factory_session"},
+		{"[rex]\nmax_windows = 0\n", "rex.max_windows"},
+		{"[rex]\nsocket = \"rex.sock\"\n", "rex.socket"},
+		{"[rex]\nstate_dir = \"state\"\n", "rex.state_dir"},
+		{"[herdr_core]\nsession = \"../escape\"\n", `herdr_core.session "../escape"`},
+		{"[herdr_core]\nsession = \"\"\n", `herdr_core.session ""`},
+		{"[herdr_core]\nreview_space = \"\"\n", `herdr_core.review_space ""`},
+		{"[herdr_core]\nfactory_space = \"reviews\"\n", "herdr_core.review_space and herdr_core.factory_space"},
+		{"[herdr_core]\nsocket = \"hc.sock\"\n", "herdr_core.socket"},
+	} {
+		_, _, err := loadUser(t, snapTOML+"\n"+c.body)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: err = %v, want one containing %s", c.body, err, c.want)
 		}
+	}
+}
+
+// The destinations of the panes follow [panes]: on herdr the herdr sessions
+// as every build named them; on Rex the sessions [rex] names on magnum's
+// own server, one socket; on herdr-core the spaces [herdr_core] names in its
+// one core session. The factory's follow [panes] factory, the review's
+// [panes] backend, and yours stays herdr's whatever they say (D7).
+func TestThePanesDestinationsFollowTheBackends(t *testing.T) {
+	cfg, _, err := loadUser(t, snapTOML+"\n[herdr]\nreview_session = \"reviews\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	herdrOf := func(s herdr.Session) terminal.Endpoint {
+		return terminal.Endpoint{Backend: terminal.BackendHerdr, Name: s.Name, Socket: s.Socket}
+	}
+	if got, want := cfg.ReviewPanes(), herdrOf(cfg.ReviewHerdr()); got != want {
+		t.Errorf("herdr: ReviewPanes() = %+v, want %+v", got, want)
+	}
+	if got, want := cfg.FactoryPanes(), herdrOf(cfg.FactoryHerdr()); got != want {
+		t.Errorf("herdr: FactoryPanes() = %+v, want %+v", got, want)
+	}
+	yours := herdrOf(cfg.YourHerdr())
+	if got := cfg.YourPanes(); got != yours {
+		t.Errorf("YourPanes() = %+v, want %+v", got, yours)
+	}
+
+	cfg.Panes.Backend = terminal.BackendRex // built in code: Validate refuses it for now
+	rex := func(name string) terminal.Endpoint {
+		return terminal.Endpoint{Backend: terminal.BackendRex, Name: name, Socket: cfg.Rex.Socket}
+	}
+	if got := cfg.ReviewPanes(); got != rex("reviews") {
+		t.Errorf("rex: ReviewPanes() = %+v", got)
+	}
+	if got := cfg.FactoryPanes(); got != rex("factory") {
+		t.Errorf("rex: FactoryPanes() = %+v", got)
+	}
+	if cfg.ReviewPanes().Same(cfg.FactoryPanes()) || cfg.YourPanes() != yours {
+		t.Errorf("rex: the review and the factory's sessions are one destination, or yours moved: %+v", cfg.YourPanes())
+	}
+
+	cfg.Panes.Backend, cfg.Panes.Factory = terminal.BackendHerdrCore, terminal.BackendHerdr
+	if got, want := cfg.ReviewPanes(), (terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: cfg.HerdrCore.Socket}); got != want {
+		t.Errorf("herdr-core: ReviewPanes() = %+v, want %+v", got, want)
+	}
+	if got, want := cfg.FactoryPanes(), herdrOf(cfg.FactoryHerdr()); got != want {
+		t.Errorf("herdr-core with the factory on herdr: FactoryPanes() = %+v, want %+v", got, want)
 	}
 }

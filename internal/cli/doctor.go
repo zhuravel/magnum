@@ -24,6 +24,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -119,19 +120,20 @@ type doctorDeps struct {
 	ConfigFile string // the config file that was loaded; "" means Layout.Config()
 	Store      *store.Store
 	Run        execx.Runner
-	// Herdr is the client of PaneSession, the herdr session magnum's panes
-	// are in (app.App.PaneSession); Yours is your session's while they are
-	// in another (nil = the same).
-	Herdr       doctorHerdr
-	Yours       doctorHerdr
-	PaneSession herdr.Session
-	Agents      doctorAgents
-	MySQL       doctorMySQL // nil: the DSN is invalid
-	Inventory   statusScanner
-	Launchd     func(ctx context.Context) (launchd.Info, error)
-	DiskFree    func(path string) (uint64, error)
-	Getenv      func(string) string
-	UserHome    string
+	// Binding is where magnum's panes are (app.App's Panes.Binding). Herdr
+	// is the client of its herdr session, nil off herdr (the herdr checks
+	// then skip); Yours is your session's while the panes are elsewhere
+	// (nil = the same).
+	Herdr     doctorHerdr
+	Yours     doctorHerdr
+	Binding   terminal.Endpoint
+	Agents    doctorAgents
+	MySQL     doctorMySQL // nil: the DSN is invalid
+	Inventory statusScanner
+	Launchd   func(ctx context.Context) (launchd.Info, error)
+	DiskFree  func(path string) (uint64, error)
+	Getenv    func(string) string
+	UserHome  string
 	// Executable reports whether path is an executable file, as a lookup
 	// on the daemons' PATH reads it (doctorDaemonLookPath); nil: os.Stat.
 	Executable func(path string) bool
@@ -174,8 +176,8 @@ func runDoctor(c *Context, asJSON bool, pos []string) int {
 	ctx, cancel := signalContext()
 	defer cancel()
 	d := doctorDeps{
-		Config: a.Config, Layout: a.Layout, ConfigFile: configFileInUse(c), Store: a.Store, Run: a.Runner, Herdr: a.Herdr, Agents: a.Agents,
-		PaneSession: a.PaneSession, Inventory: a.Inventory,
+		Config: a.Config, Layout: a.Layout, ConfigFile: configFileInUse(c), Store: a.Store, Run: a.Runner, Agents: a.Agents,
+		Binding: a.Panes.Binding, Inventory: a.Inventory,
 		Launchd: func(ctx context.Context) (launchd.Info, error) {
 			return launchd.Status(ctx, a.Runner, os.Getuid(), launchd.DefaultLabel)
 		},
@@ -186,6 +188,9 @@ func runDoctor(c *Context, asJSON bool, pos []string) int {
 	}
 	if a.MySQL != nil {
 		d.MySQL = a.MySQL
+	}
+	if a.Herdr != nil { // never a nil client in the interface
+		d.Herdr = a.Herdr
 	}
 	if a.Yours != nil {
 		d.Yours = a.Yours

@@ -67,14 +67,16 @@ type actDeps struct {
 	Layout paths.Layout
 	Store  *store.Store // nil in light mode
 
-	// Herdr is the client of PaneSession, the herdr session magnum's panes
-	// are in (app.App.PaneSession: where the registry's herdr ids came
-	// from): a focus reveals a client of it, herdrErr names it, and a
-	// plugin's workspace id names a PR only when the plugin ran there. In
-	// light mode (ui open) it is the session the plugin ran in.
-	Herdr       actHerdr
-	PaneSession herdr.Session
-	// Terminal reads PaneSession's panes through the terminal seam
+	// Binding is where magnum's panes are (app.App's Panes.Binding: where
+	// the registry's ids came from): a focus reveals a client of its herdr
+	// session, herdrErr names it, and a plugin's workspace id names a PR
+	// only when the plugin ran there. In light mode (ui open) it is the
+	// herdr session the plugin ran in. Herdr reads and focuses its panes:
+	// the client of its herdr session, or off herdr the terminal bridge
+	// (actBridge), which focuses nothing.
+	Herdr   actHerdr
+	Binding terminal.Endpoint
+	// Terminal reads Binding's panes through the terminal seam
 	// (app.App.Terminal: the same client as Herdr): `magnum watch` mirrors a
 	// pane through it. nil in light mode, where no command reads a pane.
 	Terminal terminal.Reader
@@ -177,8 +179,8 @@ var actNewDeps = func(c *Context, mode actMode) (*actDeps, error) {
 	if mode == actLight {
 		// A popup opens in the session the plugin ran in (herdr sets
 		// $HERDR_SOCKET_PATH in its actions), yours outside herdr.
-		d.PaneSession = actHerdrSession(cfg, os.Getenv("HERDR_SOCKET_PATH"))
-		d.Herdr = &herdr.Client{Socket: d.PaneSession.Socket}
+		s := actHerdrSession(cfg, os.Getenv("HERDR_SOCKET_PATH"))
+		d.Binding, d.Herdr = config.HerdrPanes(s), &herdr.Client{Socket: s.Socket}
 		d.Run = &execx.Real{}
 		d.Reveal = func(ctx context.Context, opts reveal.Options) (reveal.Outcome, error) {
 			return reveal.Reveal(ctx, d.Run, cfg.Terminal, herdrBin, opts)
@@ -193,7 +195,7 @@ var actNewDeps = func(c *Context, mode actMode) (*actDeps, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.Store, d.Herdr, d.PaneSession, d.Run, d.Cleanup, d.close = a.Store, a.Herdr, a.PaneSession, a.Runner, a.Cleanup, a.Close
+	d.Store, d.Herdr, d.Binding, d.Run, d.Cleanup, d.close = a.Store, actPanesHerdr(a), a.Panes.Binding, a.Runner, a.Cleanup, a.Close
 	d.Terminal = a.Terminal
 	if layout.Valid() {
 		d.FactoryLinks = func(ctx context.Context) (*factoryread.Links, error) { return factoryread.ReadLinks(ctx, layout) }
@@ -224,6 +226,38 @@ var actNewDeps = func(c *Context, mode actMode) (*actDeps, error) {
 		return reveal.Reveal(ctx, a.Runner, cfg.Terminal, herdrBin, opts)
 	}
 	return d, nil
+}
+
+// actPanesHerdr is what the act commands read and focus magnum's panes
+// through: the App's herdr client on herdr; off herdr the terminal bridge
+// bound to the App's names (actBridge); nil with neither, never a nil client
+// in the interface.
+func actPanesHerdr(a *app.App) actHerdr {
+	switch {
+	case a.Herdr != nil:
+		return a.Herdr
+	case a.Panes.Agents != nil:
+		return actBridge{a.Panes.Agents}
+	}
+	return nil
+}
+
+// errHerdrOnly is a herdr feature asked of panes off herdr (actBridge):
+// this build focuses and opens popups in herdr alone.
+var errHerdrOnly = errors.New("magnum's panes are not in herdr: this build focuses panes and opens popups in herdr alone")
+
+// actBridge is the act commands' herdr off herdr: the terminal bridge the
+// App bound to its agents manager's names reads the snapshots and screens;
+// herdr's focus and popups have no counterpart there yet, so they refuse
+// (focus skips them first).
+type actBridge struct{ agents.Herdr }
+
+// AgentFocus refuses: there is no herdr client to focus in.
+func (actBridge) AgentFocus(context.Context, string) error { return errHerdrOnly }
+
+// PluginPaneOpen refuses: popups are herdr's plugin panes.
+func (actBridge) PluginPaneOpen(context.Context, herdr.PluginPaneOptions) (herdr.PluginPane, error) {
+	return herdr.PluginPane{}, errHerdrOnly
 }
 
 // actHerdrSession is the herdr session of socket: your session for ""
@@ -476,7 +510,7 @@ func (d *actDeps) resolve(ctx context.Context, ref, workspace, cwd string) (actT
 	switch {
 	case other != "" && cwd == "":
 		return actTarget{}, fmt.Errorf("herdr workspace %s is in another herdr session than magnum's panes (%s): pass a PR (URL, owner/repo#N, repo#N or N)",
-			other, d.PaneSession.Name)
+			other, d.Binding.Name)
 	case workspace != "" && cwd != "":
 		return actTarget{}, fmt.Errorf("no magnum PR in herdr workspace %s or %s: pass a PR (URL, owner/repo#N, repo#N or N)", workspace, cwd)
 	case workspace != "":
@@ -559,10 +593,10 @@ func verbFix(verb string, err error) error {
 // from w1, so one of your session's ids can be a magnum workspace's. herdr
 // names the session a plugin runs in ($HERDR_SOCKET_PATH); unset (the flag
 // typed outside herdr), or with no session known, the id is taken as the
-// panes'.
+// panes'. A binding comparison: panes off herdr are in no plugin's session.
 func (d *actDeps) paneWorkspace() bool {
 	env := d.getenv("HERDR_SOCKET_PATH")
-	return env == "" || d.PaneSession.Socket == "" || filepath.Clean(env) == filepath.Clean(d.PaneSession.Socket)
+	return env == "" || d.Binding.Socket == "" || d.Binding.Same(config.HerdrPanes(herdr.Session{Socket: env}))
 }
 
 // resolveWorkspace maps a herdr workspace to the PR whose session lives in it.
@@ -765,29 +799,38 @@ type actFocusResult struct {
 	Reason      string          `json:"reason,omitempty"`
 	Note        string          `json:"note,omitempty"`
 	Reveal      *reveal.Outcome `json:"reveal,omitempty"`
+	// Unfocused: magnum's panes are off herdr, where this build focuses and
+	// reveals nothing (focus): the pane was found, not focused.
+	Unfocused bool `json:"unfocused,omitempty"`
 }
 
-// herdrErr turns a herdr failure into an error with the fix, naming the
-// herdr session the act commands drive (PaneSession, your session when none
-// is set) and the command that starts it: `herdr` for your default session,
-// `herdr --session <name>` for a named one.
+// herdrErr turns a herdr failure into an error with the fix, naming where
+// the act commands drive magnum's panes (Binding, your herdr session when
+// none is set) and, on herdr, the command that starts it: `herdr` for your
+// default session, `herdr --session <name>` for a named one.
 func (d *actDeps) herdrErr(err error) error {
 	if !errors.Is(err, herdr.ErrUnavailable) {
 		return err
 	}
-	s := d.PaneSession
-	if s.Socket == "" {
-		s = d.Cfg.YourHerdr()
+	b := d.Binding
+	if b.Socket == "" {
+		b = d.Cfg.YourPanes()
 	}
-	if s.Name == "" || s.Name == "default" {
+	s := app.HerdrSession(b)
+	switch {
+	case b.BackendName() != terminal.BackendHerdr:
+		return fmt.Errorf("%s is not running (socket %s): start it, then retry: %w", b.Where(), s.Socket, err)
+	case s.Name == "" || s.Name == "default":
 		return fmt.Errorf("herdr is not running (socket %s): start herdr, then retry: %w", s.Socket, err)
 	}
 	return fmt.Errorf("herdr session %s is not running (socket %s): start `herdr --session %s`, then retry: %w", s.Name, s.Socket, s.Name, err)
 }
 
 // focus focuses the session's agent (or pane) in herdr, then reveals a
-// client of the herdr session it is in (PaneSession; "" names [terminal]
-// session) in the configured terminal unless noReveal.
+// client of the herdr session it is in (Binding; "" names [terminal]
+// session) in the configured terminal unless noReveal. Off herdr it
+// focuses and reveals nothing: the result names the pane, says why
+// (Unfocused, Note), and no error stops the command.
 func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Session, noReveal, newWindow bool) error {
 	target := store.Deref(sess.AgentName)
 	if target == "" {
@@ -797,13 +840,19 @@ func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Ses
 		return fmt.Errorf("the %s session of %s has no herdr pane recorded", actRoleName(sess.Role), res.PR)
 	}
 	res.Agent, res.PaneID, res.WorkspaceID = store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID), store.Deref(sess.HerdrWorkspaceID)
+	if d.Binding.BackendName() != terminal.BackendHerdr {
+		res.Unfocused = true
+		res.Note = strings.TrimPrefix(res.Note+"; magnum's panes are in "+d.Binding.Where()+", and this build focuses and "+
+			"reveals herdr's alone", "; ")
+		return nil
+	}
 	if err := d.Herdr.AgentFocus(ctx, target); err != nil {
 		return fmt.Errorf("focus %s in herdr: %w", target, d.herdrErr(err))
 	}
 	if noReveal {
 		return nil
 	}
-	out, err := d.Reveal(ctx, reveal.Options{Session: d.PaneSession.Name, NewWindow: newWindow})
+	out, err := d.Reveal(ctx, reveal.Options{Session: d.Binding.Name, NewWindow: newWindow})
 	if _, denied := errors.AsType[*reveal.AutomationError](err); denied {
 		return fmt.Errorf("focused %s in herdr, but %w", target, err) // its fix is a permission, not [terminal]
 	}
@@ -825,7 +874,11 @@ func actFocusLine(r actFocusResult) string {
 	if who == "" {
 		who = "pane " + r.PaneID
 	}
-	fmt.Fprintf(&b, ": focused %s", who)
+	verb := "focused"
+	if r.Unfocused {
+		verb = "found"
+	}
+	fmt.Fprintf(&b, ": %s %s", verb, who)
 	if r.Reveal != nil {
 		fmt.Fprintf(&b, "; %s", r.Reveal.String())
 	}

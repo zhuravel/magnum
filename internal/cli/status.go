@@ -21,6 +21,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -125,13 +126,16 @@ func runStatus(c *Context, f statusFlags, pos []string) int {
 // newStatusDeps reads everything status shows from a.
 func newStatusDeps(a *app.App, version string) statusDeps {
 	d := statusDeps{
-		Store: a.Store, Config: a.Config, Layout: a.Layout, Inventory: a.Inventory, Herdr: a.Herdr, PaneSession: a.PaneSession,
+		Store: a.Store, Config: a.Config, Layout: a.Layout, Inventory: a.Inventory, Binding: a.Panes.Binding,
 		Launchd: func(ctx context.Context) (launchd.Info, error) {
 			return launchd.Status(ctx, a.Runner, os.Getuid(), launchd.DefaultLabel)
 		},
 		DaemonPID: func() (int, error) { return engine.DaemonPID(a.Layout) },
 		DiskFree:  inspDiskFree, DiskPath: inspHome(), Now: inspNow,
 		Version: version, Factory: statusFactoryControl(a.Layout), Volumes: stall.System().Volumes,
+	}
+	if a.Panes.Agents != nil { // never a nil client in the interface
+		d.Herdr = a.Panes.Agents
 	}
 	if a.Yours != nil {
 		d.Yours = a.Yours
@@ -155,18 +159,19 @@ type statusDeps struct {
 	Config    *config.Config
 	Layout    paths.Layout
 	Inventory statusScanner
-	// Herdr is the client of PaneSession, the herdr session magnum's panes
-	// are in (app.App.PaneSession); Yours is your session's while they are
-	// in another (nil = the same): the working agents of both count, as
-	// they do toward max_total_working_codex.
-	Herdr       statusHerdr
-	Yours       statusHerdr
-	PaneSession herdr.Session
-	Launchd     func(ctx context.Context) (launchd.Info, error)
-	DaemonPID   func() (int, error)
-	DiskFree    func(path string) (uint64, error)
-	DiskPath    string
-	Now         func() time.Time
+	// Herdr reads magnum's panes where they are, Binding (app.App's Panes:
+	// on herdr the client of its session, off it the terminal bridge bound
+	// to the App's names); Yours is your herdr session's while they are
+	// elsewhere (nil = the same): the working agents of both count, as they
+	// do toward max_total_working_codex.
+	Herdr     statusHerdr
+	Yours     statusHerdr
+	Binding   terminal.Endpoint
+	Launchd   func(ctx context.Context) (launchd.Info, error)
+	DaemonPID func() (int, error)
+	DiskFree  func(path string) (uint64, error)
+	DiskPath  string
+	Now       func() time.Time
 	// Version is this binary's build and ModTime reads a binary's mtime
 	// (nil = engine.FileModTime): the daemon's build skew.
 	Version string
@@ -487,8 +492,11 @@ type statusAgents struct {
 	// Error are of; YoursError says why your session, whose working agents
 	// count too while the panes are in another, could not be read ("" =
 	// read, the same session, or no server of yours running: none works).
-	Session       string `json:"session,omitempty"`
-	YoursError    string `json:"yours_error,omitempty"`
+	Session    string `json:"session,omitempty"`
+	YoursError string `json:"yours_error,omitempty"`
+	// Where names the panes' place off herdr ("Rex session reviews"); ""
+	// on herdr, where Session is herdr's session.
+	Where         string `json:"where,omitempty"`
 	WorkingCodex  int    `json:"working_codex"`
 	WorkingClaude int    `json:"working_claude"`
 	MaxCodex      int    `json:"max_codex"`

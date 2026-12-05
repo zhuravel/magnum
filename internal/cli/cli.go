@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // Context carries what every command needs.
@@ -265,6 +266,7 @@ func newConfigCmd(c *Context) *cobra.Command {
 			fmt.Fprintf(c.Stdout, "checkout: %s\nconfig:   %s\ndata:     %s\nstate:    %s\nskill:    %s\nwatches: %d  identities: %d  pools: %d\nprompts: %d renders ok\n",
 				checkout, configSources(c.Config, configFileInUse(c), c.Layout), c.Layout.Data(), c.Layout.State(), skill, len(c.Config.Watches), len(c.Config.Identities), len(c.Config.Pools), n)
 			fmt.Fprintf(c.Stdout, "spend:   %s for the review and the factory roles; `magnum roles` shows their models and efforts\n", rolesSpend(c.Config))
+			fmt.Fprintln(c.Stdout, "panes:   "+configPanesLine(c.Config))
 			for _, r := range c.Config.Factory.Repos {
 				if r.RedisDatabases() > 0 {
 					fmt.Fprintf(c.Stdout, "redis:   %s by the configuration (max_copies + fix_copies); `magnum doctor` also counts the copies "+
@@ -276,6 +278,18 @@ func newConfigCmd(c *Context) *cobra.Command {
 			}
 			return 0
 		})
+}
+
+// configPanesLine says where the config puts magnum's panes ([panes]
+// backend and factory): the review panes', the factory's, and their
+// sockets, one place when both are one.
+func configPanesLine(cfg *config.Config) string {
+	at := func(b terminal.Endpoint) string { return b.Where() + " (" + inspTilde(b.Socket) + ")" }
+	r, f := cfg.ReviewPanes(), cfg.FactoryPanes()
+	if r == f {
+		return "the review and the factory panes in " + at(r)
+	}
+	return "the review panes in " + at(r) + ", the factory's in " + at(f)
 }
 
 // checkConfigAndPrompts loads the configuration and renders every prompt

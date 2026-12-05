@@ -1,7 +1,7 @@
 # magnum's built-in configuration: embedded in the binary (rebuild after editing), every key documented.
 # Your settings do not go here: put them in ~/.config/magnum/config.toml ($XDG_CONFIG_HOME/magnum/config.toml
 # when that is set; `magnum init` writes one). Its [[watch]], [[identity]], [[pool]] and [[repo]] blocks are
-# appended, any key it sets under [daemon], [herdr], [terminal], [panes], [board], [github], [pipeline], [usage], [triage],
+# appended, any key it sets under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core], [board], [github], [pipeline], [usage], [triage],
 # [learn], [notes], [webhooks], [jira], [linear], [staging], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
 # kinds merge by name, see its section), its [[role]] blocks override the role of the same
 # name key by key (other names are appended), and its [spend.<level>] tables merge by level, role and key. App private keys are PEM files ([[identity]] private_key_file, by
@@ -152,8 +152,28 @@ icons = "unicode"                 # unicode | nerd (Nerd Font icons in their sta
 
 [panes]
 backend = "herdr"                 # the program that runs magnum's own panes, the review daemon's and the factory's:
-                                  # "herdr" ("" too) is the only one built; Rex and herdr-core are planned, and any
-                                  # other value is refused. [herdr] and [factory] still name the sessions
+                                  # "herdr" ("" too) is the one the daemons take; "rex" ([rex]) and "herdr-core"
+                                  # ([herdr_core]) are built but not selectable yet, and any other value is refused.
+                                  # On herdr, [herdr] and [factory] name the sessions
+# factory = ""                    # the factory's panes on another backend: "" = backend above (the same values);
+                                  # the factory's local review follows backend, not this
+
+[rex]                             # magnum's own Rex server, for [panes] "rex" (not selectable yet)
+binary = ""                       # the rex CLI: "" = rex on PATH
+# socket = ""                     # the server's socket: "" = server.sock in state_dir
+# state_dir = ""                  # the server's state: "" = <state dir>/rex
+review_session = "reviews"        # the session of the review panes, a label Rex reads as one (never digits alone
+factory_session = "factory"       # or 4 hex characters or more); the factory's, apart from it. A move binds each
+                                  # by its full id
+max_windows = 256                 # the server's windows per session (Rex's own default is 64)
+
+[herdr_core]                      # the herdr-core session (the Herdr app's core), for [panes] "herdr-core" (not
+                                  # selectable yet)
+binary = ""                       # the hc CLI: "" = hc on PATH
+session = "magnum"                # the one core session that holds both daemons' panes
+# socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock
+review_space = "reviews"          # the review panes' space in the Herdr app
+factory_space = "factory"         # the factory's, apart from it
 
 [board]
 # badges = { "Flagged" = "🚩" }     # GitHub label → what the PR board shows before the title (case and leading

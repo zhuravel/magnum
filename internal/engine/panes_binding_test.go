@@ -1,0 +1,206 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
+	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
+)
+
+// Magnum's panes off herdr (S5: a binding only a registry's record or a
+// test gives, [panes] backend still takes herdr alone): the engine drives
+// the terminal bridge the App bound to its agents manager, and what only
+// herdr has skips.
+
+// An engine on a registry whose ids a Rex server numbered reads its agents
+// through the App's bound bridge, knows the binding, and has no focus, no
+// reveal, no window on the panes' session and no sidebar tokens; the pane
+// jobs are wired over the bridge all the same.
+func TestAnEngineOnARexBindingDrivesTheBridgeAndSkipsHerdrsOwnFeatures(t *testing.T) {
+	rec := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/nonexistent/rex/server.sock", Scope: "session:1"}
+	fake := terminaltest.NewFake(rec, terminal.Traits{Splits: true, StatusTimes: true})
+	open := func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+		if b != rec {
+			t.Errorf("the panes opened on %+v, want the recorded %+v", b, rec)
+		}
+		return fake, nil
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, a, _ := appEngineRecorded(t, raw, app.Options{Backends: open}, nil)
+	if _, ok := e.d.Herdr.(*herdrshim.Shim); !ok || e.d.Herdr != a.Panes.Agents || a.Panes.Agents != a.Agents.Herdr() {
+		t.Fatalf("the engine reads %T %v, want the App's bridge bound to its manager %v", e.d.Herdr, e.d.Herdr, a.Agents.Herdr())
+	}
+	if e.d.Binding != rec {
+		t.Fatalf("the engine's binding = %+v, want the recorded %+v", e.d.Binding, rec)
+	}
+	if e.d.Focus != nil || e.d.Reveal != nil || e.d.OpenHerdr != nil || e.d.Sidebar != nil {
+		t.Fatalf("herdr's own features off herdr: focus %t, reveal %t, open %t, sidebar %t",
+			e.d.Focus != nil, e.d.Reveal != nil, e.d.OpenHerdr != nil, e.d.Sidebar != nil)
+	}
+	if e.d.Classifier == nil || e.d.Curator == nil || e.d.Critic == nil || e.d.Editor == nil || e.d.stagingAgents == nil {
+		t.Fatal("the pane jobs are not wired over the bridge")
+	}
+
+	// What reaches for them skips without an error: a sidebar token, an
+	// attention's reveal.
+	ctx := context.Background()
+	e.sidebar(ctx, "g1", map[string]string{"magnum": "reviewing"})
+	if calls := fake.Calls(); len(calls) != 0 {
+		t.Fatalf("the skipped features reached the backend: %+v", calls)
+	}
+}
+
+// On herdr nothing moved: the engine reads the App's client, and focus,
+// reveal and sidebar tokens are wired as before.
+func TestAnEngineOnHerdrKeepsHerdrsOwnFeatures(t *testing.T) {
+	e, a, _ := appEngine(t, &herdr.Session{Name: "reviews", Socket: "/nonexistent/reviews/herdr.sock"}, app.Options{}, nil)
+	if a.Herdr == nil || e.d.Herdr != Herdr(a.Herdr) || a.Panes.Agents != agents.Herdr(a.Herdr) {
+		t.Fatalf("the engine reads %v, want the App's herdr client %v", e.d.Herdr, a.Herdr)
+	}
+	if e.d.Focus == nil || e.d.Reveal == nil || e.d.OpenHerdr == nil || e.d.Sidebar == nil {
+		t.Fatalf("herdr's own features on herdr: focus %t, reveal %t, open %t, sidebar %t",
+			e.d.Focus != nil, e.d.Reveal != nil, e.d.OpenHerdr != nil, e.d.Sidebar != nil)
+	}
+	want := terminal.Endpoint{Name: "reviews", Socket: "/nonexistent/reviews/herdr.sock"}
+	if !e.d.Binding.Same(want) || e.d.Binding.Name != want.Name {
+		t.Fatalf("the engine's binding = %+v, want %+v", e.d.Binding, want)
+	}
+}
+
+// A pane job's snapshots, keys and closes go through its own manager's
+// names off herdr (paneAgent.bindNames, at its setup): the bridge the daemon
+// hands it names no agent, so the job and its observer read its agent
+// through the view its scratch manager bound. A herdr client, which names
+// its agents itself, stays.
+func TestAPaneJobReadsItsAgentsThroughItsManagersNamesOffHerdr(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	fake := terminaltest.NewFake(terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/nonexistent/rex.sock"},
+		terminal.Traits{Splits: true, StatusTimes: true})
+	raw := herdrshim.New(fake, herdrshim.Options{})
+	c := &paneAgent{d: paneDeps{Config: h.cfg, Layout: h.layout, Logger: h.d.Logger, Now: h.clock.Now, OpenScratch: openScratch,
+		Herdr: raw, Keys: raw.AgentSendKeys, CloseWorkspace: raw.WorkspaceClose,
+		Agents: func(st *store.Store, _ *config.Config, _ paths.Layout) paneAgents {
+			return agents.New(agents.Deps{Herdr: raw, Store: st})
+		}}, spec: retroPane, dir: t.TempDir(), id: "r1"}
+	if err := c.setup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.st.Close() })
+	mgr, st := c.mgr.(*agents.Manager), c.st
+	if c.d.Herdr != Herdr(mgr.Herdr()) || c.d.Herdr == Herdr(raw) || c.obs.d.Herdr != c.d.Herdr {
+		t.Fatalf("the job reads %p and its observer %p, want its manager's view %p (the daemon's bridge is %p)",
+			c.d.Herdr, c.obs.d.Herdr, mgr.Herdr(), raw)
+	}
+
+	// The scratch registry's agent is listed and keyed by its name.
+	_, root, err := fake.Open(ctx, terminal.GroupSpec{Label: "learn retro"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.SetForeground(root.ID, terminal.Proc{PID: 9, Name: "claude", Argv: []string{"claude"}})
+	const name = "mg-learn-claude-retro"
+	if _, err := st.CreateSession(ctx, store.Session{PRID: c.pr.ID, Role: config.LearnRoleName, AgentName: new(name),
+		HerdrWorkspaceID: new(root.Group), HerdrPaneID: new(root.ID), State: store.SessionLive}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := c.d.Herdr.Snapshot(ctx)
+	if a, ok := snap.AgentByName(name); err != nil || !ok || a.PaneID != root.ID {
+		t.Fatalf("the job's snapshot = %+v, %v; want its agent by its name in %s", snap.Agents, err, root.ID)
+	}
+	if err := c.d.Keys(ctx, name, "esc"); err != nil {
+		t.Fatalf("the job's keys to its agent: %v", err)
+	}
+	if typed := fake.Typed(root.ID); !slices.Contains(typed, "key:esc") {
+		t.Fatalf("the agent's pane got %q, want esc", typed)
+	}
+
+	// On herdr the job keeps the client it was given.
+	hd := newEvalHerdr()
+	keys := func(context.Context, string, ...string) error { return nil }
+	j := &paneAgent{d: paneDeps{Herdr: hd, Keys: keys}, mgr: agents.New(agents.Deps{Herdr: hd, Store: st})}
+	j.bindNames()
+	if j.d.Herdr != Herdr(hd) || j.d.CloseWorkspace != nil {
+		t.Fatalf("on herdr the job reads %v (close %t), want the client it was given", j.d.Herdr, j.d.CloseWorkspace != nil)
+	}
+}
+
+// A move of magnum's panes is due when the binding the registry records and
+// where the config puts the review panes differ as bindings
+// (terminal.Endpoint.Same): on herdr a socket is a server, so a renamed
+// session on one socket is no move; on herdr-core one core holds both
+// daemons' spaces, so two spaces on one socket are; on Rex the recorded
+// session's id, which the config cannot know, does not make one.
+func TestAMoveIsDueBetweenBindingsNotSockets(t *testing.T) {
+	storetest.Parallel(t)
+	const core = "/run/hc/magnum/magnum.sock"
+	hc := func(c *config.Config) {
+		c.Panes.Backend, c.HerdrCore.Socket, c.HerdrCore.ReviewSpace = terminal.BackendHerdrCore, core, "reviews"
+	}
+	rex := func(name string) func(c *config.Config) {
+		return func(c *config.Config) {
+			c.Panes.Backend, c.Rex.Socket, c.Rex.ReviewSession = terminal.BackendRex, "/run/rex/server.sock", name
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		binding terminal.Endpoint
+		config  func(*config.Config)
+		due     bool
+	}{
+		{"herdr, a renamed session on one socket", terminal.Endpoint{Name: "default", Socket: yourPanes.Socket},
+			func(c *config.Config) { c.Terminal.Session = "work" }, false},
+		{"herdr, another session's socket", yourPanes,
+			func(c *config.Config) {
+				c.Herdr.ReviewSession, c.Herdr.ReviewSocket = reviewsPanes.Name, reviewsPanes.Socket
+			}, true},
+		{"herdr-core, the factory's space of one core", terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "factory", Socket: core}, hc, true},
+		{"herdr-core, the review space", terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: core, Instance: "core-1"}, hc, false},
+		{"rex, the recorded session by its id", terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/run/rex/server.sock",
+			Scope: "session:7"}, rex("reviews"), false},
+		{"rex, another session of one server", terminal.Endpoint{Backend: terminal.BackendRex, Name: "factory", Socket: "/run/rex/server.sock"},
+			rex("reviews"), true},
+		{"herdr to rex on the same path", terminal.Endpoint{Name: "default", Socket: "/run/rex/server.sock"}, rex("default"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, withPanesInYours, func(h *harness) {
+				h.d.Binding = tc.binding
+				tc.config(h.cfg)
+			})
+			from, to, due := h.e.panesMoveDue()
+			if due != tc.due {
+				t.Fatalf("a move from %+v to %+v due = %t, want %t", from, to, due, tc.due)
+			}
+		})
+	}
+}
+
+// Your session is yours however its socket is spelled: the binding compares
+// cleaned paths, so a registry recorded at your socket, with the config's
+// path spelled otherwise, gets no opener of a session of its own.
+func TestYourSessionSpelledOtherwiseIsNeverOpened(t *testing.T) {
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/bin/sh"}}}}
+	e, a, _ := appEngine(t, &herdr.Session{Name: "default", Socket: "/nonexistent/yours/herdr.sock"}, app.Options{Runner: run},
+		func(c *config.Config) {
+			openWiring(run, "")(c)
+			c.Herdr.Socket = "/nonexistent/yours/./herdr.sock"
+		})
+	if e.d.OpenHerdr != nil || a.Yours != nil {
+		t.Fatalf("panes in your session spelled otherwise: opener %t, a second client of yours %v", e.d.OpenHerdr != nil, a.Yours)
+	}
+}

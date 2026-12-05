@@ -5,7 +5,6 @@ package cli
 // that brings one wires it here, with a test that the daemon still builds.
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -358,8 +356,10 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	git := gitx.New(d.GitRun)
 	git.HTTPSFetch = true
 	memory := func(ctx context.Context) engine.MemorySample { return engine.ReadMemory(ctx, quiet, time.Now()) }
-	// The factory's panes open as [panes] backend says, as the review daemon's do.
-	h, _, err := app.OpenTerminal(cfg, cfg.FactoryHerdr(), app.Printf{Logger: d.Log, Level: slog.LevelDebug, Src: "herdr"})
+	// The factory's panes open where [panes] factory says, through the one
+	// constructor the review daemon's open through, recorded in its agents
+	// store.
+	panes, err := factoryPanes(context.Background(), cfg, d.Agents, d.Log)
 	if err != nil {
 		return nil, fmt.Errorf("factory: %w", err)
 	}
@@ -393,7 +393,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	if home := inspHome(); home != "" && !testing.Testing() {
 		sp = scratch.New(scratch.Factory, home)
 	}
-	if d.Runtime, err = runtime.New(runtime.Deps{Config: cfg, Layout: l, Herdr: h, Store: d.Agents, Registry: d.Registry,
+	if d.Runtime, err = runtime.New(runtime.Deps{Config: cfg, Layout: l, Herdr: panes.Agents, Store: d.Agents, Registry: d.Registry,
 		Runner: run, Memory: memory, MayStart: mayStart, MayPrompt: mayPrompt, IdentityEnv: ids.env, FixerEnv: identity.FixerEnv(cfg),
 		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
@@ -405,7 +405,6 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		MemProcs: func(ctx context.Context) ([]factory.MemProc, error) { return factory.ReadMemProcs(ctx, quiet) },
 		Disk:     inspDiskFree,
 		HerdrUp:  d.Runtime.HerdrUp,
-		Reveal:   factoryReveal(cfg, run),
 		// The controls (factory/control.go): the build work.json names, and
 		// the Mac's boot time, which ends a drain for a reboot.
 		Build: engine.CurrentBuild(c.Version, "").Label(),
@@ -448,32 +447,26 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// A factory in your own session (the same socket) is one session. The
 	// local review's rounds open in magnum's review session, in the copies:
 	// a pane you open there holds a copy too, so a review session that is
-	// neither is a third view.
-	herdrLog := app.Printf{Logger: d.Log, Level: slog.LevelDebug, Src: "herdr"}
-	d.Guard = herdr.GuardView{Own: h}
-	yours := h
-	if ys := cmp.Or(cfg.Herdr.Socket, herdr.DefaultSocket()); ys != h.Socket {
-		yours = &herdr.Client{Socket: ys, Logger: herdrLog}
-		d.Guard.Yours = yours
-	}
-	if rs := cfg.ReviewHerdr().Socket; rs != "" && filepath.Clean(rs) != filepath.Clean(h.Socket) &&
-		filepath.Clean(rs) != filepath.Clean(yours.Socket) {
-		d.Guard.Review = &herdr.Client{Socket: rs, Logger: herdrLog}
-	}
+	// neither is a third view (factoryGuard).
+	var yours *herdr.Client
+	d.Guard, yours = factoryGuard(cfg, panes, d.Runtime.Herdr(), d.Log)
 	// The alerts (spec 9.F): magnum's toasts on your session, where your
 	// terminal shows them (osascript when herdr cannot), as [herdr] notify
 	// allows, each deduplicated in the agents store so a restart repeats
 	// none; the tasks' sidebar tokens on the factory's session, where their
-	// workspaces are.
+	// workspaces are, and its reveal: herdr's alone, so none off herdr.
 	d.Notifier = &notify.Notifier{Herdr: yours, Store: d.Agents, Runner: run, Enabled: cfg.Herdr.Notify,
 		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
-	d.Sidebar = &notify.Notifier{Herdr: h, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
-	deps.Notifier, deps.Sidebar = d.Notifier, d.Sidebar.Sidebar
+	deps.Notifier = d.Notifier
+	if panes.Herdr != nil {
+		d.Sidebar = &notify.Notifier{Herdr: panes.Herdr, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
+		deps.Sidebar, deps.Reveal = d.Sidebar.Sidebar, factoryReveal(cfg, run)
+	}
 	// The loop's watchdog names the volumes the copies are on when it says
 	// a stall (factory/stall.go): read from the mount table, never opened.
 	deps.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.FactoryWorkPaths()) }
-	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs, deps.Services), d.Agents, git, run, copyDBs, h.Snapshot,
-		d.Runtime.Owner, d.Runtime)
+	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs, deps.Services), d.Agents, git, run, copyDBs,
+		d.Runtime.Herdr().Snapshot, d.Runtime.Owner, d.Runtime)
 	deps.Copies = d.Copies
 	// The publish: gh as your gh identity, the one the local review runs as.
 	d.GitHub = factory.NewGitHub(cfg, run)
@@ -841,27 +834,6 @@ func (s *stagingIdentities) warnLocked(repo, what string, err error) {
 // stagingNumbers are the numbers of a cause's words, which change from one
 // try to the next (a timeout's seconds, a temporary file's name).
 var stagingNumbers = regexp.MustCompile(`[0-9]+(?:[.,][0-9]+)*`)
-
-// factoryReviewSession is how the local review sees magnum's review session
-// (Config.ReviewHerdr: [herdr] review_session, yours by default), where its
-// rounds open their panes: up pings it, and open opens a client of it in a
-// new terminal window (internal/reveal), nil while that session is yours,
-// which the factory never opens.
-func factoryReviewSession(cfg *config.Config, run execx.Runner, log execx.Logger) (up, open func(ctx context.Context) error) {
-	s := cfg.ReviewHerdr()
-	h := &herdr.Client{Socket: s.Socket, Logger: log}
-	up = func(ctx context.Context) error {
-		_, err := h.Ping(ctx)
-		return err
-	}
-	if filepath.Clean(s.Socket) != filepath.Clean(cfg.YourHerdr().Socket) {
-		open = func(ctx context.Context) error {
-			_, err := reveal.Reveal(ctx, run, cfg.Terminal, "", reveal.Options{Session: s.Name, NewWindow: true})
-			return err
-		}
-	}
-	return up, open
-}
 
 // factoryReveal opens a terminal on the factory's herdr session
 // (`herdr --session <herdr_session>`) through internal/reveal, in the

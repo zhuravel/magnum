@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // Doctor requires the herdr methods magnum sends and no others: a server
@@ -63,7 +64,7 @@ func TestDoctorChecksThePaneSessionAndYours(t *testing.T) {
 	_, d, panes, _ := doctorFixture(t)
 	yours := &fakeDoctorHerdr{info: panes.info, plugins: []string{"zhuravel.magnum"}}
 	panes.plugins = nil // linked in your session only: the plugin check must read yours
-	d.Yours, d.PaneSession = yours, herdr.Session{Name: "reviews", Socket: "/run/herdr/reviews.sock"}
+	d.Yours, d.Binding = yours, terminal.Endpoint{Name: "reviews", Socket: "/run/herdr/reviews.sock"}
 	run := func() map[string]doctorCheck {
 		t.Helper()
 		return doctorByName(doctorHerdrChecks(context.Background(), d))
@@ -118,7 +119,7 @@ func TestDoctorWarnsOfAReviewSessionThatIsYourOwn(t *testing.T) {
 	_, d, _, _ := doctorFixture(t)
 	reviews := herdr.SessionSocket("reviews")
 	d.Config.Terminal.Session, d.Config.Herdr.Socket, d.Config.Herdr.ReviewSession = "reviews", reviews, "reviews"
-	d.PaneSession = d.Config.YourHerdr()
+	d.Binding = d.Config.YourPanes()
 	c, ok := doctorByName(doctorHerdrChecks(context.Background(), d))["herdr review session"]
 	if !ok || c.Status != doctorWarn || !strings.Contains(c.Detail, "your own session") || !strings.Contains(c.Fix, "[herdr] socket") {
 		t.Fatalf("herdr review session = %+v (found %v), want a warning that it is your own session", c, ok)
@@ -140,7 +141,7 @@ func TestDoctorWarnsOfAReviewSessionThatIsYourOwn(t *testing.T) {
 // second herdr check.
 func TestDoctorPingsOneSessionOnce(t *testing.T) {
 	_, d, h, _ := doctorFixture(t)
-	d.PaneSession = d.Config.YourHerdr()
+	d.Binding = d.Config.YourPanes()
 	m := doctorByName(doctorHerdrChecks(context.Background(), d))
 	if n := h.pings.Load(); n != 1 {
 		t.Fatalf("%d pings of your session, want 1", n)
@@ -158,7 +159,7 @@ func TestDoctorPingsOneSessionOnce(t *testing.T) {
 // the one the registry's panes are in; with no move, it says nothing.
 func TestDoctorWarnsOfAMoveThatWaits(t *testing.T) {
 	_, d, _, _ := doctorFixture(t)
-	d.PaneSession = d.Config.YourHerdr()
+	d.Binding = d.Config.YourPanes()
 	if c, ok := doctorByName(doctorHerdrChecks(context.Background(), d))["herdr move"]; ok {
 		t.Fatalf("no move is due, yet %+v", c)
 	}
@@ -169,7 +170,7 @@ func TestDoctorWarnsOfAMoveThatWaits(t *testing.T) {
 		t.Fatalf("herdr move = %+v, want a warning of the move the config asks for", c)
 	}
 
-	mv := engine.PanesMove{From: d.PaneSession, To: d.Config.ReviewHerdr(), Since: time.Now().Add(-40 * time.Minute),
+	mv := engine.PanesMove{From: d.Binding, To: d.Config.ReviewPanes(), Since: time.Now().Add(-40 * time.Minute),
 		Subject: "pr:talkable/talkable#5", Reason: "an agent works in its pane"}
 	raw, _ := json.Marshal(mv)
 	if err := d.Store.SetKV(context.Background(), engine.KVHerdrPanesMove, string(raw)); err != nil {

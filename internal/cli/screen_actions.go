@@ -79,7 +79,7 @@ func (s *screenActions) Close() error {
 // registry records them now, as a command run now would.
 func (s *screenActions) deps() (*actDeps, error) {
 	if s.d != nil {
-		if !panesMoved(context.Background(), s.d.Store, s.d.PaneSession) {
+		if !panesMoved(context.Background(), s.d.Store, s.d.Binding) {
 			return s.d, nil
 		}
 	}

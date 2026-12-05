@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,12 +18,16 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/hcterm"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
+	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
 )
 
 // The herdr sessions an App talks to: the one of magnum's panes, whose ids
@@ -138,6 +143,24 @@ func recordPanes(s herdr.Session) func(t *testing.T, layout paths.Layout) {
 			t.Fatal(err)
 		}
 		if err := st.SetKV(context.Background(), store.KVHerdrPanes, string(b)); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// recordBinding is recordPanes of any binding, as Recorded writes it.
+func recordBinding(b terminal.Endpoint) func(t *testing.T, layout paths.Layout) {
+	return func(t *testing.T, layout paths.Layout) {
+		t.Helper()
+		st := storetest.OpenFile(t, layout.DB())
+		raw, err := json.Marshal(b.Recorded())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetKV(context.Background(), store.KVHerdrPanes, string(raw)); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.Close(); err != nil {
@@ -401,19 +424,240 @@ func TestTheTerminalSeamIsThePaneSessionsServer(t *testing.T) {
 	}
 }
 
-// A backend this build does not have opens nothing: no client, no seam, and
-// an error that names it (Validate refuses it first; this holds when a
-// config is changed after it).
-func TestOpenTerminalRefusesABackendItDoesNotBuild(t *testing.T) {
-	cfg := config.Defaults()
-	cfg.Panes.Backend = "rex"
-	c, b, err := OpenTerminal(cfg, herdr.Session{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"}, nil)
-	if c != nil || b != nil || err == nil || !strings.Contains(err.Error(), `"rex"`) {
-		t.Fatalf("OpenTerminal of rex = %v, %v, %v; want nothing and an error naming rex", c, b, err)
+// On herdr the App's stack is today's: one client of the panes' session,
+// which the agents, the rounds' keys, the guard's own side and the sidebar
+// share, its session the binding a record of every build names, with no
+// backend.
+func TestOnHerdrTheAppsPanesAreTodaysClient(t *testing.T) {
+	yours, reviews := newHerdrServer(t, herdr.Snapshot{}), newHerdrServer(t, herdr.Snapshot{})
+	recorded := herdr.Session{Name: "reviews", Socket: reviews.socket}
+	a, _ := testAppSeeded(t, herdrConfig(yours.socket, reviews.socket), Options{}, recordPanes(recorded))
+	if a.Panes.Herdr != a.Herdr || a.Herdr == nil || a.Herdr.Socket != reviews.socket || a.PaneSession != recorded {
+		t.Fatalf("the panes' client %v and the App's %v (session %+v), want one of %+v", a.Panes.Herdr, a.Herdr, a.PaneSession, recorded)
 	}
-	cfg.Panes.Backend = ""
-	c, b, err = OpenTerminal(cfg, herdr.Session{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"}, nil)
-	if err != nil || c == nil || c.Socket != "/tmp/talkable-herdr.sock" || b == nil || b.Endpoint().Name != "reviews" {
-		t.Fatalf("OpenTerminal of \"\" = %v, %v, %v; want herdr's client of the session and its seam", c, b, err)
+	if a.Panes.Binding != (terminal.Endpoint{Name: "reviews", Socket: reviews.socket}) || a.Panes.Binding.BackendName() != terminal.BackendHerdr {
+		t.Fatalf("the binding %+v, want the record as it was written, herdr's", a.Panes.Binding)
+	}
+	if c, ok := a.Panes.Agents.(*herdr.Client); !ok || c != a.Herdr || a.Agents.Herdr() != a.Panes.Agents {
+		t.Fatalf("the agents drive %v, want the one client", a.Panes.Agents)
+	}
+	if a.Guard.Own != a.Panes.Agents || a.Sidebar == nil || a.Sidebar.Herdr != a.Herdr || a.Terminal != a.Panes.Terminal {
+		t.Fatalf("the guard reads %v, the sidebar %v; want the one client", a.Guard.Own, a.Sidebar)
+	}
+	for name, r := range a.Pipeline {
+		if c, ok := r.Keys.(*herdr.Client); !ok || c != a.Herdr {
+			t.Fatalf("the %s rounds' keys go to %v, want the one client", name, r.Keys)
+		}
+	}
+}
+
+// On herdr the stack is herdr's one client: the agents layer drives it, the
+// seam wraps it, and the binding is the session's, as every build opened
+// it; a binding that names no backend (the record as every build wrote it)
+// is herdr's.
+func TestOpenPanesOnHerdrIsHerdrsOneClient(t *testing.T) {
+	cfg := config.Defaults()
+	for _, b := range []terminal.Endpoint{
+		{Name: "reviews", Socket: "/tmp/talkable-herdr.sock"},
+		{Backend: terminal.BackendHerdr, Name: "reviews", Socket: "/tmp/talkable-herdr.sock"},
+	} {
+		p, err := OpenPanes(cfg, b, nil)
+		if err != nil || p.Herdr == nil || p.Herdr.Socket != "/tmp/talkable-herdr.sock" {
+			t.Fatalf("OpenPanes(%+v) = %+v, %v; want herdr's client of the session", b, p, err)
+		}
+		if c, ok := p.Agents.(*herdr.Client); !ok || c != p.Herdr {
+			t.Fatalf("the agents drive %T %v, want the one client %v", p.Agents, p.Agents, p.Herdr)
+		}
+		want := terminal.Endpoint{Backend: "herdr", Name: "reviews", Socket: "/tmp/talkable-herdr.sock"}
+		if p.Terminal == nil || p.Terminal.Endpoint() != want || p.Binding != b {
+			t.Fatalf("the seam at %v, the binding %+v; want %+v and %+v", p.Terminal, p.Binding, want, b)
+		}
+	}
+}
+
+// A binding of a backend this build does not have opens nothing: no client,
+// no seam, and an error that names it.
+func TestOpenPanesRefusesABackendItDoesNotHave(t *testing.T) {
+	p, err := OpenPanes(config.Defaults(), terminal.Endpoint{Backend: "tmux", Name: "reviews", Socket: "/tmp/tmux.sock"}, nil)
+	if p != (Panes{}) || err == nil || !strings.Contains(err.Error(), `"tmux"`) {
+		t.Fatalf("OpenPanes of tmux = %+v, %v; want nothing and an error naming tmux", p, err)
+	}
+}
+
+// Off herdr the stack is the backend's adapter and the terminal bridge over
+// it, with no herdr client: herdr-core's adapter of the binding's space on
+// its core's socket (made without a call: no core is reached), Rex's through
+// the [rex] binary (one that is not there opens nothing), or what a test
+// opens in their place.
+func TestOpenPanesOffHerdrIsTheBridgeOverTheBackendsAdapter(t *testing.T) {
+	cfg := config.Defaults()
+	dir := t.TempDir()
+	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: filepath.Join(dir, "magnum.sock")}
+	p, err := OpenPanes(cfg, hc, nil)
+	if err != nil || p.Herdr != nil || p.Binding != hc {
+		t.Fatalf("OpenPanes(herdr-core) = %+v, %v; want no herdr client", p, err)
+	}
+	if _, ok := p.Terminal.(*hcterm.Backend); !ok || p.Terminal.Endpoint() != hc {
+		t.Fatalf("the terminal is %T at %+v, want herdr-core's adapter of %+v", p.Terminal, p.Terminal.Endpoint(), hc)
+	}
+	if _, ok := p.Agents.(*herdrshim.Shim); !ok {
+		t.Fatalf("the agents drive %T, want the terminal bridge", p.Agents)
+	}
+
+	cfg.Rex.Binary = filepath.Join(dir, "no-rex")
+	rex := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: filepath.Join(dir, "rex.sock")}
+	if p, err := OpenPanes(cfg, rex, nil); err == nil || p != (Panes{}) || !strings.Contains(err.Error(), "rex") {
+		t.Fatalf("OpenPanes(rex) with no rex binary = %+v, %v; want nothing and the error", p, err)
+	}
+
+	for _, b := range []terminal.Endpoint{rex, hc} {
+		fake := terminaltest.NewFake(b, terminal.Traits{})
+		var asked terminal.Endpoint
+		p, err := OpenPanesWith(cfg, b, nil, func(_ *config.Config, e terminal.Endpoint) (terminal.Backend, error) {
+			asked = e
+			return fake, nil
+		})
+		if err != nil || p.Herdr != nil || p.Terminal != fake || asked != b || p.Binding != b {
+			t.Fatalf("OpenPanesWith(%s) = %+v, %v (asked for %+v); want the fake and no herdr client", b.Backend, p, err, asked)
+		}
+		if _, err := p.Agents.Snapshot(context.Background()); err != nil {
+			t.Fatalf("the bridge over %s: %v", b.Backend, err)
+		}
+		if calls := fake.Calls(); len(calls) == 0 || calls[0].Method != "List" {
+			t.Fatalf("the bridge's snapshot made the calls %+v, want the fake's List", calls)
+		}
+	}
+}
+
+// A registry whose record names Rex (as a move will write it) opens its
+// panes there: the bridge over the backend, bound to the App's agents
+// manager's names (the one the rounds' keys, the guard and the engine
+// read), no herdr client and no herdr session of the panes, your herdr
+// session for the toasts and the guard, and no sidebar tokens. The record
+// as every build wrote it stays herdr's.
+func TestAnAppOnARexBindingDrivesTheBridgeAndNoHerdrClient(t *testing.T) {
+	yours := newHerdrServer(t, herdr.Snapshot{})
+	dir := t.TempDir()
+	rec := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: filepath.Join(dir, "rex.sock"), Scope: "session:1"}
+	fake := terminaltest.NewFake(rec, terminal.Traits{Splits: true, StatusTimes: true})
+	open := func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+		if b != rec {
+			return nil, fmt.Errorf("asked for %+v", b)
+		}
+		return fake, nil
+	}
+	a, _ := testAppSeeded(t, herdrConfig(yours.socket, ""), Options{Backends: open}, recordBinding(rec))
+	if a.Herdr != nil || a.Panes.Herdr != nil || a.PaneSession != (herdr.Session{}) || a.Sidebar != nil {
+		t.Fatalf("herdr on a rex binding: client %v, session %+v, sidebar %v", a.Herdr, a.PaneSession, a.Sidebar)
+	}
+	if a.Panes.Binding != rec || a.Terminal != fake || a.Panes.Terminal != fake {
+		t.Fatalf("the panes at %+v through %v, want %+v through the fake", a.Panes.Binding, a.Terminal, rec)
+	}
+	if _, ok := a.Panes.Agents.(*herdrshim.Shim); !ok || a.Panes.Agents != a.Agents.Herdr() {
+		t.Fatalf("the panes' agents are %T, want the bridge bound to the App's manager", a.Panes.Agents)
+	}
+	for name, r := range a.Pipeline {
+		if r.Keys != a.Panes.Agents {
+			t.Fatalf("the %s rounds' keys go to %v, want the bound bridge", name, r.Keys)
+		}
+	}
+	if a.Guard.Own != a.Panes.Agents || a.Yours == nil || a.Yours.Socket != yours.socket || a.Guard.Yours != a.Yours {
+		t.Fatalf("the guard reads %v and %v, yours %v; want the bound bridge and your session", a.Guard.Own, a.Guard.Yours, a.Yours)
+	}
+	if a.Notify.Herdr != a.Yours {
+		t.Fatalf("toasts go to %v, want your herdr session", a.Notify.Herdr)
+	}
+
+	// The manager's names reach every reader: an agent it records in a pane
+	// of the backend is listed by its name in the guard's view.
+	ctx := context.Background()
+	_, root, err := fake.Open(ctx, terminal.GroupSpec{Label: "talkable-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.SetForeground(root.ID, terminal.Proc{PID: 9, Name: "codex", Argv: []string{"codex"}})
+	repo, err := a.Store.UpsertRepo(ctx, store.Repo{NodeID: "R", Owner: "talkable", Name: "talkable", Mode: store.RepoModePool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.Store.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: "P", Number: 1, URL: "u", HeadSHA: "abc",
+		InitialState: store.PRReviewed, Identity: "talkable-app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.CreateSession(ctx, store.Session{PRID: res.PR.ID, Role: store.RoleJudge, AgentName: new("mg-talkable-1-codex-judge"),
+		HerdrWorkspaceID: new("g1"), HerdrPaneID: new(root.ID), State: store.SessionLive}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := a.Guard.Snapshot(ctx)
+	if ag, ok := snap.AgentByName("mg-talkable-1-codex-judge"); err != nil || !ok || ag.PaneID != root.ID {
+		t.Fatalf("the guard's snapshot = %+v, %v; want the judge's agent by its name in %s", snap.Agents, err, root.ID)
+	}
+}
+
+// Your herdr session is told apart from the panes' binding by the binding,
+// not by the socket's path: a Rex server at the very path of your herdr's
+// socket is still not your session, so the App opens a client of yours for
+// the toasts and the guard.
+func TestABindingOffHerdrIsNeverYourSessionWhateverItsSocket(t *testing.T) {
+	yours := newHerdrServer(t, herdr.Snapshot{})
+	rec := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: yours.socket}
+	open := func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+		return terminaltest.NewFake(b, terminal.Traits{}), nil
+	}
+	a, _ := testAppSeeded(t, herdrConfig(yours.socket, ""), Options{Backends: open}, recordBinding(rec))
+	if a.Yours == nil || a.Yours.Socket != yours.socket || a.Notify.Herdr != a.Yours {
+		t.Fatalf("yours = %v, toasts to %v; want a client of your session on %s", a.Yours, a.Notify.Herdr, yours.socket)
+	}
+}
+
+// A tagged App (an eval replay, the factory's local review) opens its panes
+// where the config puts the review panes, on [panes] backend: herdr-core's
+// review space there, through the bridge, set in code (Validate refuses it
+// for now).
+func TestATaggedAppOpensItsPanesWhereTheBackendPutsTheReviewPanes(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(testConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layout := paths.Layout{Home: home}
+	storetest.Seed(t, layout.DB())
+	cfg, err := config.Load(layout, filepath.Join(home, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Panes.Backend = terminal.BackendHerdrCore
+	var asked terminal.Endpoint
+	a, err := New(cfg, layout, Options{AgentTag: "eval", Runner: &execx.Fake{}, Logger: slog.New(slog.DiscardHandler),
+		Backends: func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+			asked = b
+			return terminaltest.NewFake(b, terminal.Traits{}), nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	want := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: cfg.HerdrCore.Socket}
+	if asked != want || a.Panes.Binding != want || a.Herdr != nil {
+		t.Fatalf("a tagged App on herdr-core opened %+v (binding %+v, herdr %v); want %+v and no herdr client", asked, a.Panes.Binding, a.Herdr, want)
+	}
+}
+
+// A record that names a backend this build does not have is refused: its
+// ids are that server's, and no backend here reads them.
+func TestARecordOfAnUnknownBackendIsRefused(t *testing.T) {
+	home := t.TempDir()
+	layout := paths.Layout{Home: home}
+	recordBinding(terminal.Endpoint{Backend: "tmux", Name: "reviews", Socket: "/tmp/tmux.sock"})(t, layout)
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(testConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := newTestApp(t, layout, Options{})
+	if err == nil {
+		a.Close()
+		t.Fatal("an App on a registry bound to tmux opened")
+	}
+	if !strings.Contains(err.Error(), `"tmux"`) || !strings.Contains(err.Error(), store.KVHerdrPanes) {
+		t.Fatalf("the error does not name the backend and the record: %v", err)
 	}
 }
