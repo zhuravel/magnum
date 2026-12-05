@@ -408,6 +408,10 @@ func (m *Manager) continueAfterDeny(ctx context.Context, s store.Session, run st
 		m.logf("agents: continue %s after a deny: the composer is not empty; not typing into it", ref)
 		return false
 	}
+	if !m.mayType(ctx, s) {
+		m.logf("agents: continue %s after a deny: the last text typed to it is not proven yet; not typing more", ref)
+		return false
+	}
 	m.mu.Lock()
 	if !st.cont {
 		m.mu.Unlock()
@@ -422,7 +426,7 @@ func (m *Manager) continueAfterDeny(ctx context.Context, s store.Session, run st
 	st.count++
 	n := st.count
 	m.mu.Unlock()
-	if _, err := m.d.Herdr.AgentPrompt(ctx, target(s), spec.AfterDenyPrompt, nil); err != nil {
+	if _, err := m.agentPrompt(ctx, s, run.ID, store.DeliverContinue, spec.AfterDenyPrompt, nil); err != nil {
 		m.logErr(ctx, err, "agents: continue %s after a deny: %v", ref, mapHerdr(err))
 		return false
 	}

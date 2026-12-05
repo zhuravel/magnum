@@ -308,14 +308,15 @@ type Inventory interface {
 
 // Compile-time checks that the real components satisfy the ports.
 var (
-	_ GitHub    = (*github.Client)(nil)
-	_ Herdr     = (*herdr.Client)(nil)
-	_ Agents    = (*agents.Manager)(nil)
-	_ Rounds    = (*pipeline.Runner)(nil)
-	_ Slots     = (*slots.Manager)(nil)
-	_ Git       = (*gitx.Client)(nil)
-	_ Cleaner   = (*cleanup.Planner)(nil)
-	_ Inventory = (*inventory.Scanner)(nil)
+	_ GitHub             = (*github.Client)(nil)
+	_ Herdr              = (*herdr.Client)(nil)
+	_ Agents             = (*agents.Manager)(nil)
+	_ deliveryReconciler = (*agents.Manager)(nil)
+	_ Rounds             = (*pipeline.Runner)(nil)
+	_ Slots              = (*slots.Manager)(nil)
+	_ Git                = (*gitx.Client)(nil)
+	_ Cleaner            = (*cleanup.Planner)(nil)
+	_ Inventory          = (*inventory.Scanner)(nil)
 )
 
 // Deps are the engine's collaborators. Config, Store and Logger are
@@ -1621,6 +1622,26 @@ func (e *Engine) Tick(ctx context.Context) error {
 // a retry of the PRs failed rounds parked under another build, config or
 // prompts, a re-classification of ineligible PRs under the config just
 // loaded and an inventory reconcile (queued on the heavy worker).
+// deliveryReconciler is an Agents that settles the delivery records the
+// agents' prompts write (agents.Manager.ReconcileDeliveries).
+type deliveryReconciler interface {
+	ReconcileDeliveries(ctx context.Context) error
+}
+
+// reconcileDeliveries settles, at the start, the delivery records an
+// earlier daemon left open: from the transcripts, with their sessions and
+// runs, else unknown (a stop that cut a typing short proves nothing). The
+// observe passes do it from then on. A dry run changes nothing.
+func (e *Engine) reconcileDeliveries(ctx context.Context) {
+	r, ok := e.d.Agents.(deliveryReconciler)
+	if !ok || e.d.DryRun {
+		return
+	}
+	if err := r.ReconcileDeliveries(ctx); err != nil {
+		e.warnUnlessStopped(ctx, err, "settle the delivery records at the start")
+	}
+}
+
 func (e *Engine) startup(ctx context.Context) {
 	// The previous daemon's last tick, before this one writes its own:
 	// requests queued after it were never seen by a daemon (expireRequests).
@@ -1651,6 +1672,7 @@ func (e *Engine) startup(ctx context.Context) {
 	e.noteRepliesSince(ctx)
 	e.warmIdentities(ctx, true)
 	e.recoverRows(ctx)
+	e.reconcileDeliveries(ctx) // the delivery records an earlier daemon left open (agents.Manager.ReconcileDeliveries)
 	// open_hold.go: a lasting pin of an earlier open becomes a hold.
 	e.convertOpenPins(ctx)
 	e.recoverFixes(ctx)           // fix.go: a fixer at work never survives a restart

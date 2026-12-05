@@ -42,7 +42,8 @@ reconcile_interval = "10m"          # reconcile and prune; must be positive (0 w
 default_repo = ""                 # "owner/name": lets `magnum review 123` omit the repository (set it in your config)
 min_free_disk_gb = 15                # a slot or worktree needs this much free disk (0 = no check)
 keep_events = "30d"               # audit events older than this are pruned on every reconcile ("0" keeps all); the step
-                                  # rows a checkout resumes from are kept only while their subject has an event inside it
+                                  # rows a checkout resumes from are kept only while their subject has an event inside it,
+                                  # and the delivery records that settled go with them (by when they were written)
 keep_requests = "7d"              # handled CLI requests older than this are pruned the same way
 max_round_restarts = 2            # a push while the reviewers run restarts them on the new head (0 = never)
 burst_quiet_period = "15m"        # replaces push_quiet_period after a burst of pushes:

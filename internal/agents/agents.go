@@ -412,6 +412,10 @@ type Manager struct {
 	hookStates  map[int64]*hookShadow
 	hookTallies map[hookTallyKey]HookAgreement
 	hookFlushed time.Time
+	// started is when the Manager was made: a delivery record left in
+	// intent or sent from before it was cut short by an earlier daemon's
+	// end (reconcileDelivery).
+	started time.Time
 }
 
 // New returns a Manager.
@@ -434,6 +438,7 @@ func New(d Deps) *Manager {
 		hookIDs: map[int64]agenthooks.Event{}, looks: map[int64]*lookMark{}, failing: map[int64]*lookMark{}, failed: map[int64]failKey{},
 		relooks: map[int64]*relook{}, hooksAnswered: map[string]time.Time{}, launches: map[int64]time.Time{},
 		hookStates: map[int64]*hookShadow{}, hookTallies: map[hookTallyKey]HookAgreement{}}
+	m.started = m.now()
 	if n, ok := m.d.Herdr.(namedHerdr); ok {
 		m.d.Herdr = n.ForNames(m.agentNames)
 	}

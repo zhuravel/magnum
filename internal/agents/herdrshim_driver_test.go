@@ -262,10 +262,14 @@ func tellingAtWork(t *testing.T, tr terminal.Traits, onKey func(pane, key string
 	e, b := newShimEnvWith(t, tr)
 	script(b, atRest, []terminal.Status{terminal.StatusWorking}, onKey)
 	ws := e.started()
+	tx := e.claudeTranscript()
 	id, err := e.m.Prompt(e.ctx, e.pr, RoleClaude, store.RunInitial, "/code-review https://x high")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The agent took the prompt, as its transcript shows: the proof the
+	// prompt's delivery record waits for before a note may follow it.
+	tx.add(humanPrompt(e.clock.Now(), "/code-review https://x high"))
 	run := e.run1(id)
 	if run.State != store.RunWorking {
 		t.Fatalf("run %+v, want working", run)

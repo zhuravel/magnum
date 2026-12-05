@@ -213,11 +213,23 @@ func (m *Manager) helperTurnError(s store.Session, sid, path string, since time.
 // contains marker (most lines are never decoded), in order, until fn
 // returns false.
 func eachRolloutLine(path, marker string, fn func(line []byte) bool) error {
+	return eachLineFrom(path, 0, marker, fn)
+}
+
+// eachLineFrom is eachRolloutLine over the file at path from byte from on
+// (a delivery's cursor: what was written after it). A cursor that cut a
+// line leaves its rest, which is no JSON, for fn to skip.
+func eachLineFrom(path string, from int64, marker string, fn func(line []byte) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if from > 0 {
+		if _, err := f.Seek(from, io.SeekStart); err != nil {
+			return err
+		}
+	}
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')

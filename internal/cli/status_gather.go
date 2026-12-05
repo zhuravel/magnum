@@ -58,6 +58,9 @@ func statusGather(ctx context.Context, d statusDeps, o statusOptions) (statusRep
 	if o.Shadow { // `magnum status` and --json alone: it reads the eval runs' files, and no screen shows it
 		r.Daemon.Shadow = statusShadowOf(ctx, d, r.GeneratedAt)
 	}
+	if o.Deliveries { // `magnum status` and --json alone: no screen shows them
+		r.Daemon.Deliveries = statusDeliveriesOf(ctx, d.Store, now)
+	}
 	statusGatherConfig(ctx, d, &r)  // after the daemon: it needs the daemon's pid and launchd's
 	statusGatherGitHub(kv, now, &r) // before the pauses: the budget pause comes first
 	statusGatherWebhooks(ctx, d, &r)

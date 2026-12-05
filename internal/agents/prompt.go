@@ -134,8 +134,14 @@ func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text
 // daemon.human_cooldown after a human typed into the session, and with
 // ErrNoSession unless the role's session is live, and it holds a prompt to
 // a judge still finishing the turn of its last run until herdr shows the
-// agent no longer working (awaitTail; ErrBusy after tailWait); each refusal
-// leaves the run pending for the caller to retry or abandon. A role whose
+// agent no longer working (awaitTail; ErrBusy after tailWait), and, on a
+// backend whose delivery records decide (Rex, herdr-core), a prompt to a
+// session whose last text is not proven yet until it is (awaitDelivery;
+// ErrDeliveryOpen after DeliveryWait); each refusal leaves the run pending
+// for the caller to retry or abandon. Every send writes its delivery
+// record first (agentPrompt): on those backends a record that cannot be
+// written types nothing (agent_not_ready); on herdr the record is shadow,
+// and its failure is only logged. A role whose
 // newest session is lost while a fresh herdr snapshot still shows its agent
 // gets that session back live (rebindLost) instead of a refusal. Before
 // sending, a session on a limited model switches to a fallback, and one
@@ -200,7 +206,7 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	if until := m.d.Config.Daemon.CooldownUntil(pr.HumanActiveAt); now.Before(until) {
 		return fmt.Errorf("agents: submit %s: until %s: %w", run.ID, until.Format(time.RFC3339), ErrHumanActive)
 	}
-	if err := m.awaitTail(ctx, sess); err != nil {
+	if err := m.awaitTurn(ctx, sess); err != nil {
 		return fmt.Errorf("agents: submit %s: %w", run.ID, err) // nothing sent: the run stays pending
 	}
 	m.ensureModel(ctx, sess)
@@ -236,7 +242,7 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 		}
 	}
 	wait := &herdr.PromptWait{Until: []herdr.Status{herdr.StatusWorking, herdr.StatusBlocked}, Timeout: PromptAckTimeout}
-	info, perr := m.d.Herdr.AgentPrompt(ctx, target(sess), text, wait)
+	info, perr := m.agentPrompt(ctx, sess, run.ID, deliverWhat(run), text, wait)
 	if codexFirst && perr != nil && ctx.Err() == nil && herdr.IsCode(perr, herdr.CodeAgentPromptStalled) {
 		// herdr did not see Codex take its first prompt: a startup dialog
 		// that came after the wait may have eaten it (codexRetry).
@@ -245,12 +251,12 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	if perr != nil && ctx.Err() == nil && herdr.IsCode(perr, herdr.CodeAgentBlocked) && m.trustRetry(ctx, run.ID, sess) {
 		// Rejected before sending: answering a first-launch trust dialog
 		// makes the one re-send safe.
-		info, perr = m.d.Herdr.AgentPrompt(ctx, target(sess), text, wait)
+		info, perr = m.agentPrompt(ctx, sess, run.ID, deliverWhat(run), text, wait)
 	}
 	if perr != nil && ctx.Err() == nil && herdr.IsCode(perr, codeAgentNotReady) && m.waitRegistered(ctx, sess) {
 		// Rejected before sending: herdr had not registered the agent yet (a
 		// resumed Claude Code takes a moment to show up as a named agent).
-		info, perr = m.d.Herdr.AgentPrompt(ctx, target(sess), text, wait)
+		info, perr = m.agentPrompt(ctx, sess, run.ID, deliverWhat(run), text, wait)
 	}
 	if perr != nil && ctx.Err() == nil && (herdr.IsCode(perr, codeAgentNotReady) || herdr.IsCode(perr, herdr.CodeAgentNotFound)) {
 		// The agent is gone: a CLI that died at its launch said why in the
@@ -310,6 +316,25 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 		return fmt.Errorf("agents: prompt %s: acked as blocked: %w", target(sess), ErrBlocked)
 	}
 	return nil
+}
+
+// deliverWhat is what a delivery record calls run's prompt: a continuation
+// for a run of kind continue, else a prompt.
+func deliverWhat(run store.Run) string {
+	if run.Kind == store.RunContinue {
+		return store.DeliverContinue
+	}
+	return store.DeliverPrompt
+}
+
+// awaitTurn holds a prompt until session s may take it: the turn of its
+// judge's last run ended (awaitTail), and, where the delivery records
+// decide, the last text typed to it is proven (awaitDelivery).
+func (m *Manager) awaitTurn(ctx context.Context, s store.Session) error {
+	if err := m.awaitTail(ctx, s); err != nil {
+		return err
+	}
+	return m.awaitDelivery(ctx, s)
 }
 
 // awaitTail holds a prompt to a judge whose agent is still finishing the

@@ -78,7 +78,7 @@ func runStatus(c *Context, f statusFlags, pos []string) int {
 	defer cancel()
 
 	d := newStatusDeps(a, c.Version)
-	o := statusOptions{All: f.all, Sizes: f.sizes, NoGitHub: f.watch, Shadow: true}
+	o := statusOptions{All: f.all, Sizes: f.sizes, NoGitHub: f.watch, Shadow: true, Deliveries: true}
 	if len(pos) == 1 {
 		o.Ref = pos[0]
 	}
@@ -206,6 +206,10 @@ type statusOptions struct {
 	// which reads the eval runs of the last two days): `magnum status` and
 	// its --json print it, the dashboard and the board show none.
 	Shadow bool
+	// Deliveries gathers the delivery records (statusDeliveriesOf):
+	// `magnum status` and --json alone, never a screen
+	// (statusScreenOptions).
+	Deliveries bool
 }
 
 // statusReport is everything `magnum status` shows (and prints with --json).
@@ -345,6 +349,10 @@ type statusDaemon struct {
 	// registry's counts and the trials' (`magnum eval run --panes`) summed;
 	// empty while neither counted any.
 	Shadow []statusShadow `json:"shadow,omitempty"`
+	// Deliveries is what the delivery records of the last 24 hours say
+	// (statusDeliveriesOf), for `magnum status` and --json alone; nil while
+	// there is none and none is open.
+	Deliveries *statusDeliveries `json:"deliveries,omitempty"`
 }
 
 // statusShadow is one hint backend's shadow tally (eval.Shadow: per kind and

@@ -879,3 +879,54 @@ func TestAgentStopPromptLooksAgainAfterAFailedRead(t *testing.T) {
 		t.Fatalf("AgentStopPrompt = %t, %v; typed %q: want esc, then the note", stopped, err, r.fake.Typed(pane))
 	}
 }
+
+// The phased prompt says when its text was typed: sent runs once, right
+// after the one Send returned (the paste and its Enter typed), before the
+// ack's wait begins, so the agents' delivery record moves to sent before
+// the ack. A refusal before the Send, or a Send that may or may not have
+// typed (ErrUncertain), never calls it.
+func TestAgentPromptPhasedSaysSentOnceTheSendReturned(t *testing.T) {
+	for name, tr := range map[string]terminal.Traits{"rex": rexTraits, "herdr-core": hcTraits} {
+		t.Run(name, func(t *testing.T) {
+			r, pane := prompting(t, tr, terminal.StatusIdle, program{onPaste: []terminal.Status{terminal.StatusWorking}})
+			var at []string
+			_, err := r.shim.AgentPromptPhased(r.ctx, "mg-5-review", "Review PR #12.", ackWait, func() {
+				at = append(at, fmt.Sprintf("%d sends, %d typed, slept %s", r.sends(), len(r.fake.Typed(pane)), r.slept()))
+			})
+			if err != nil || !slices.Equal(at, []string{"1 sends, 2 typed, slept 0s"}) {
+				t.Fatalf("AgentPromptPhased = %v, sent at %q; want once, after the paste and its Enter, before the ack's wait", err, at)
+			}
+		})
+	}
+	for name, set := range map[string]func(r *rig, pane string){
+		"blocked":   func(r *rig, pane string) { r.fake.SetBlocked(pane, "claude", "permission") },
+		"uncertain": func(r *rig, _ string) { r.fake.Fail("Send", fmt.Errorf("rex do: %w", terminal.ErrUncertain)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, pane := prompting(t, rexTraits, terminal.StatusIdle, program{})
+			set(r, pane)
+			called := false
+			if _, err := r.shim.AgentPromptPhased(r.ctx, "mg-5-review", "Review PR #12.", ackWait, func() { called = true }); err == nil || called {
+				t.Fatalf("AgentPromptPhased = %v, sent called %t; want the error and no sent", err, called)
+			}
+		})
+	}
+}
+
+// The phased note says sent once its Send returned, after the interrupt
+// where one is pressed; a note that is never sent never calls it.
+func TestAgentStopPromptPhasedSaysSentOnceTheSendReturned(t *testing.T) {
+	var r *rig
+	r, pane := stopping(t, hcTraits, terminal.StatusWorking, func(p string) { r.fake.SetStatus(p, "claude", terminal.StatusIdle) })
+	var typed []string
+	stopped, err := r.shim.AgentStopPromptPhased(r.ctx, "mg-5-review", "Time is up.", func() { typed = r.fake.Typed(pane) })
+	if err != nil || !stopped || !slices.Equal(typed, []string{"key:esc", "paste:Time is up.", "key:enter"}) {
+		t.Fatalf("AgentStopPromptPhased = %t, %v; sent saw %q, want it after the esc, the paste and the Enter", stopped, err, typed)
+	}
+	r2, pane2 := stopping(t, hcTraits, "", nil)
+	r2.fake.SetBlocked(pane2, "claude", "permission")
+	called := false
+	if _, err := r2.shim.AgentStopPromptPhased(r2.ctx, "mg-5-review", "Time is up.", func() { called = true }); err == nil || called {
+		t.Fatalf("AgentStopPromptPhased into a dialog = %v, sent called %t; want the refusal and no sent", err, called)
+	}
+}

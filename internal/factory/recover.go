@@ -270,6 +270,12 @@ func (e *Engine) cutRounds(ctx context.Context, tasks []registry.Task) {
 	}
 }
 
+// recordReconciler is a Runtime that settles the delivery records its
+// agents' prompts write (runtime.Runtime.ReconcileRecords).
+type recordReconciler interface {
+	ReconcileRecords(ctx context.Context) error
+}
+
 // reconcileDeliveries reads each prompt of unknown delivery once
 // (Runtime.Reconcile): one its transcript shows arrived is delivered and
 // its run watched, never sent again; any other is sent to nobody, and its
@@ -279,10 +285,17 @@ func (e *Engine) cutRounds(ctx context.Context, tasks []registry.Task) {
 // (the runtime keeps the first in memory), which the observe pass makes and
 // says (EventUndelivered); this read begins it (Runtime.Proving). Then the
 // wait on you of each task read is settled from its ledger (settleUnknown):
-// none while a proof is under way.
+// none while a proof is under way. First the agents' delivery records an
+// earlier daemon left open are settled (recordReconciler), so the ledger's
+// reads find each prompt's record as the transcript left it.
 func (e *Engine) reconcileDeliveries(ctx context.Context) {
 	if e.d.Runtime == nil {
 		return
+	}
+	if rr, ok := e.d.Runtime.(recordReconciler); ok {
+		if err := rr.ReconcileRecords(ctx); err != nil {
+			e.log.Warn("settle the delivery records at the startup", "err", err)
+		}
 	}
 	es, err := e.reg.Undelivered(ctx)
 	if err != nil {

@@ -1305,6 +1305,13 @@ func (f *fakeAgents) Wake(_ context.Context, ev agenthooks.Event) {
 // WaitWakes records the call.
 func (f *fakeAgents) WaitWakes() { f.record("wait wakes") }
 
+// ReconcileDeliveries records the call (the start's settling of the
+// delivery records).
+func (f *fakeAgents) ReconcileDeliveries(context.Context) error {
+	f.record("reconcile deliveries")
+	return nil
+}
+
 // wakes are the hook events Wake was given so far.
 func (f *fakeAgents) wakes() []agenthooks.Event {
 	f.mu.Lock()

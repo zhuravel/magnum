@@ -86,9 +86,15 @@ func (r *replies) turn() []string {
 // and taken into the turn it was in is an attachment entry, not a user
 // entry, and is not returned.
 func ClaudeUserTurns(path string, since time.Time) ([]UserTurn, error) {
+	return claudeUserTurnsFrom(path, 0, since)
+}
+
+// claudeUserTurnsFrom is ClaudeUserTurns over what the transcript holds
+// from byte from on (Before then knows only the turns after it).
+func claudeUserTurnsFrom(path string, from int64, since time.Time) ([]UserTurn, error) {
 	var out []UserTurn
 	var said replies
-	err := eachRolloutLine(path, "", func(line []byte) bool {
+	err := eachLineFrom(path, from, "", func(line []byte) bool {
 		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) {
 			return true // most lines: no JSON decoding
 		}
@@ -209,8 +215,14 @@ const OriginQueued = "queued"
 // arrived, or counts what someone typed, reads both; one prompt may appear
 // twice (queued, then taken in). Lines that are no JSON are skipped.
 func ClaudeQueuedTurns(path string, since time.Time) ([]UserTurn, error) {
+	return claudeQueuedTurnsFrom(path, 0, since)
+}
+
+// claudeQueuedTurnsFrom is ClaudeQueuedTurns over what the transcript holds
+// from byte from on.
+func claudeQueuedTurnsFrom(path string, from int64, since time.Time) ([]UserTurn, error) {
 	var out []UserTurn
-	err := eachRolloutLine(path, `"queue`, func(line []byte) bool {
+	err := eachLineFrom(path, from, `"queue`, func(line []byte) bool {
 		var e tEntry
 		if json.Unmarshal(line, &e) != nil || e.IsSidechain || e.Timestamp.Before(since) {
 			return true
@@ -257,9 +269,15 @@ func (e *tEntry) originName() string {
 // output never pushes a prompt out of reach. An empty message and a line
 // that is no JSON are skipped.
 func CodexUserTurns(path string, since time.Time) ([]UserTurn, error) {
+	return codexUserTurnsFrom(path, 0, since)
+}
+
+// codexUserTurnsFrom is CodexUserTurns over what the rollout holds from
+// byte from on.
+func codexUserTurnsFrom(path string, from int64, since time.Time) ([]UserTurn, error) {
 	var out []UserTurn
 	var said replies
-	err := eachRolloutLine(path, `_message"`, func(line []byte) bool { // "user_message" and "agent_message"
+	err := eachLineFrom(path, from, `_message"`, func(line []byte) bool { // "user_message" and "agent_message"
 		var ev rolloutEvent
 		if json.Unmarshal(line, &ev) != nil || ev.Payload.Message == "" {
 			return true

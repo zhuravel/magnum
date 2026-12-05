@@ -79,6 +79,7 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 		fmt.Fprintf(w, "shadow:   %s\n", line)
 	}
 	statusShadowRender(w, dm.Shadow)
+	statusDeliveriesRender(w, dm.Deliveries) // status_deliveries.go
 	if dm.Skew != "" {
 		fmt.Fprintf(w, "build:    %s\n", statusSafe(dm.Skew, 0))
 	}

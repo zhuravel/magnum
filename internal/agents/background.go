@@ -568,6 +568,9 @@ func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop boo
 			return fmt.Errorf("agents: tell %s: a dialog is on screen: %w", run.ID, ErrBlocked)
 		}
 	}
+	if err := m.awaitDelivery(ctx, s); err != nil {
+		return fmt.Errorf("agents: tell %s: %w", run.ID, err) // nothing typed
+	}
 	st, stops := m.d.Herdr.(stopTeller)
 	if stops = stops && stop && st.StopsToTell(); stops {
 		m.setTelling(s.ID, true)
@@ -590,15 +593,25 @@ func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop boo
 	return nil
 }
 
-// prompt types text to the agent of session s within run (tell): through
-// st, stopping an agent at work first, when stops; else as herdr's
-// agent.prompt with no wait. A pressed interrupt is logged.
+// prompt types text to the agent of session s within run (tell), under a
+// delivery record (a tell: typeText): through st, stopping an agent at work
+// first, when stops; else as herdr's agent.prompt with no wait. A pressed
+// interrupt is logged.
 func (m *Manager) prompt(ctx context.Context, s store.Session, run store.Run, text string, st stopTeller, stops bool) error {
 	if !stops {
-		_, err := m.d.Herdr.AgentPrompt(ctx, target(s), text, nil)
+		_, err := m.agentPrompt(ctx, s, run.ID, store.DeliverTell, text, nil)
 		return err
 	}
-	stopped, err := st.AgentStopPrompt(ctx, target(s), text)
+	var stopped bool
+	err := m.typeText(ctx, s, run.ID, store.DeliverTell, text, func(sent func()) error {
+		var err error
+		if pp, ok := st.(phasedPrompter); ok {
+			stopped, err = pp.AgentStopPromptPhased(ctx, target(s), text, sent)
+		} else {
+			stopped, err = st.AgentStopPrompt(ctx, target(s), text)
+		}
+		return err
+	})
 	switch {
 	case stopped && typedNothing(err):
 		m.logErr(ctx, err, "agents: tell %s: pressed the interrupt (esc) of %s's agent at work, and typed nothing: %v", run.ID, s.Role, err)

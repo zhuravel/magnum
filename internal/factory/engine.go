@@ -173,7 +173,10 @@ type Runtime interface {
 }
 
 // The runtime the daemon wires (internal/factory/runtime) is the engine's.
-var _ Runtime = (*runtime.Runtime)(nil)
+var (
+	_ Runtime          = (*runtime.Runtime)(nil)
+	_ recordReconciler = (*runtime.Runtime)(nil)
+)
 
 // Copy is a task's copy of a repository: its name and path, its number
 // (copy {n}), the port of its server and its environment (runtime.Copy: a

@@ -205,7 +205,8 @@ func (e *Engine) reconcile(ctx context.Context) error {
 }
 
 // prune applies [daemon] keep_events and keep_requests (store.Prune): the
-// audit events and handled requests older than them are deleted, once per
+// audit events (and the settled delivery records, with the events' window)
+// and handled requests older than them are deleted, once per
 // reconcile; so are the retro's and the skill editor's run directories and
 // the notes curations' scratch directories past their 30 days (pruneRetro,
 // pruneEdits, pruneCurations), the slots' saves past their 14 days
@@ -232,8 +233,8 @@ func (e *Engine) prune(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if res.Events > 0 || res.Requests > 0 {
-		e.log.Info("pruned old rows", "events", res.Events, "requests", res.Requests,
+	if res.Events > 0 || res.Requests > 0 || res.Deliveries > 0 {
+		e.log.Info("pruned old rows", "events", res.Events, "requests", res.Requests, "deliveries", res.Deliveries,
 			"keep_events", keepEvents.String(), "keep_requests", keepRequests.String())
 	}
 	return nil

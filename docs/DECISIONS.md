@@ -6602,6 +6602,82 @@ skill versions); people add theirs to the sections before it, at the end of the 
     gather ignoring it, the old release wording, and the local round's old inline warning.
   - No migration, no new key, no new dependency, no new environment variable.
 
+- **The delivery-intent record** (2026-12-05, bridge S8; plan §3, D1 "New table").
+  - Migration 0033 adds `deliveries`, exactly as plan §3 shapes it: one row per text that magnum types into an
+    agent's pane (`prompt`, `continue`, `tell`, `command`), written in `intent` before the first byte, moved to `sent`
+    when the paste returned, and settled `yes`, `no`, `unknown` or `abandoned` with its proof (`transcript`, `ack`,
+    `screen`, `operator`). The unique partial index `deliveries_open` keeps at most one open record (intent, sent,
+    unknown) per session. The row holds the sha256 of the text as typed (`agents.PromptDigest`: CRLF to LF, trimmed),
+    its length and the transcript's cursor, never the text. Both magnum.db and the factory's agents.db get it, since
+    both open `internal/store`.
+  - Every path that types text into an agent writes a record (`agents.typeText`): Submit's prompt and its
+    continuation, the resend after a Codex dialog ate a prompt (whose first record settles `no` by the screen),
+    `continueAfterDeny`, Tell and Retell (with or without the esc first), and the exit keys (`/exit`) that Quit and a
+    park type (a `command`, proven `yes` by the screen when the pane is a shell again). Keys (esc, ctrl+c, ctrl+u, a
+    dialog's answer) and the launch line typed into a shell are no text to an agent and have no record. herdrshim's
+    `AgentPromptPhased` and `AgentStopPromptPhased` say `sent` once the backend's send returned, before the ack wait
+    (Rex's send is one `rex do` script, so its paste and its Enter are one step).
+  - Settling. The observe pass and both daemons' starts call `ReconcileDeliveries`. The transcript (Claude's) or the
+    rollout (Codex's), read from the record's cursor, proves `yes`: a user turn of the digest stamped no earlier than
+    5 s before the record (Claude's queued turns count). A fresh Claude conversation has no path at the intent, so the
+    cursor holds the project folder and the time, and the proof needs exactly one transcript changed since that
+    holds the digest. A contract answer that proves nothing was typed (`agent_not_ready`, `agent_blocked`,
+    `agent_not_found`, herdr unreachable) settles `no`, an uncertain send `unknown`. A record in intent or sent that
+    a daemon before this one wrote (created before the Manager started) is `unknown` when the transcript has no
+    proof. A record is `abandoned` when its session is gone, retired or of another generation, or when its run ended
+    after the record was written. A lost session keeps its record open: its agent may still run.
+  - herdr (the operator's ruling for S8: herdr behaves as today). The records are shadow there: herdr's ack settles
+    `yes`, a new text abandons the open record, and a record the registry refuses is logged while the text is typed
+    all the same. Why: a hold or a refusal on herdr would change what its agents see, which S8 must not do.
+  - Rex and herdr-core (the shim's hint backends). A session's open record holds its next text: Submit and Tell look
+    again every 5 s for up to `DeliveryWait` (2 minutes), then refuse with `ErrDeliveryOpen`, which wraps `ErrBusy`,
+    so the round hears that the agent is busy and the factory's ledger that nothing was typed. A continuation after a
+    deny types only when the record settles at that look. A record that cannot be written types nothing
+    (`agent_not_ready`). A send that returned stays `sent` for Claude and Codex until the transcript proves it; other
+    kinds settle `yes` by the ack. A `command` always replaces the open record, since `/exit` must reach an agent
+    whose prompt is not proven. Why: on these backends nothing else tells a typed prompt from a lost one, and a
+    second prompt over an unproven one is how a turn gets two prompts.
+  - The factory keeps its ledger (task level) and reads the record of a prompt's run by its digest
+    (`Manager.Typed`; `PromptHash` is now `agents.PromptDigest`). A send whose error says nothing certain is
+    `DeliveredYes` when the record is `yes`, `DeliveredNo` when it is `no`, and unknown otherwise. On a hold backend,
+    no record means nothing was typed. A prompt of unknown delivery whose record is `no` settles `DeliveredNo` at the
+    first look. The ledger's proof of a miss settles the record `no` by the transcript, and `magnum factory let-go`
+    settles it `abandoned` by the operator, so neither holds the role's next prompt. The factory's start settles the
+    records before the ledger reads them (`Runtime.ReconcileRecords`). findPrompt moved to `agents.FindPrompt`.
+  - Retention. magnum.db prunes the records that settled `yes`, `no` or `abandoned` with the events (`[daemon]
+    keep_events`, by created_at); an open record is never pruned, since it still holds its session. The factory's
+    agents.db prunes nothing, as for its other tables. Why: the records are the history of what was typed, as the
+    events are of what was done.
+  - `magnum status` and `--json` (never the dashboard or the board) print `deliveries (24 h): N proven by
+    transcript, M by ack (herdr), K unknown` and one line per record still open a minute after it was written, with
+    `; its next prompt waits` off herdr. The status reads magnum.db alone.
+  - Tests, failing first: TestADeliveryGoesFromIntentToSentAndSettlesOnce, TestASessionHoldsOneOpenDeliveryAtATime,
+    TestThePruneDeletesOldSettledDeliveriesAndKeepsOpenOnes, TestCountDeliveriesCountsTheWindowByProof,
+    TestTheDeliveryQueriesUseTheirIndexes, TestMigrationV32ToV33AddsTheDeliveries (store);
+    TestAPromptOnHerdrIsRecordedAndSettledByItsAck, TestASecondPromptOnHerdrAbandonsTheOpenRecord,
+    TestARecordTheRegistryRefusesNeverStopsAPromptOnHerdr, TestAPromptOverTheShimStaysSentUntilItsTranscriptProvesIt,
+    TestAnOpenRecordHoldsTheNextPromptOverTheShim, TestAnOpenRecordHoldsANoteOverTheShim,
+    TestAHoldEndsWhenTheTranscriptProvesTheOpenRecord, TestARecordTheRegistryRefusesTypesNothingOverTheShim,
+    TestASendSettlesItsRecordByWhatTheContractProves,
+    TestARecordACrashLeftIsSettledFromTheTranscript (Claude and Codex, at intent, at sent, after the Enter),
+    TestARecordOfThisDaemonStaysSentUntilProven, TestAFreshClaudeConversationIsProvenThroughItsProjectFolder,
+    TestTheConversationNamedSinceTheIntentProvesARecord, TestARecordIsAbandonedWithItsSessionOrItsRun,
+    TestNotesAndContinuationsAreRecordedWithinTheirRun, TestTheExitKeysAreACommandWithARecord,
+    TestRetiringASessionAbandonsItsOpenRecord, TestFindPromptMatchesATurnByItsDigest,
+    TestAPromptADialogAteIsSettledNoByTheScreen, TestAPromptOverTheShimIsSentBeforeItsAck,
+    TestAContinuationWaitsForTheLastTextsProofOverTheShim, TestTypedReadsTheNewestRecordOfAText (agents);
+    TestAgentPromptPhasedSaysSentOnceTheSendReturned, TestAgentStopPromptPhasedSaysSentOnceTheSendReturned
+    (herdrshim); TestTheStartSettlesTheDeliveryRecordsAnEarlierDaemonLeftOpen (engine);
+    TestTheStartSettlesTheDeliveryRecordsBeforeTheLedgersReads (factory); TestTheLedgerReadsThePromptsDeliveryRecord,
+    TestASendTheRecordProvesIsDeliveredDespiteItsError, TestLettingAPromptGoSettlesItsRecord,
+    TestAPromptItsRecordSaysWasNeverTypedIsNoAtOnce, TestTheProofOfAMissSettlesTheRecordNo (factory runtime);
+    TestStatusCountsTheDeliveryRecordsOfTheLastDay, TestTheScreensReadNoDeliveryRecords,
+    TestStatusPrintsTheDeliveriesLine (cli). herdr's existing pipeline, agents and factory tests assert what they
+    asserted. The shim's Tell tests now write the transcript proof of the prompt before the note, since the hold
+    waits for it.
+  - Mutants: 53, all killed (agents 31, herdrshim 3, factory 7, engine 2, store 4, cli 6).
+  - Migration 0033 only; no new key, no new dependency, no new environment variable.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
