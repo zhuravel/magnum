@@ -1,16 +1,73 @@
 // Package textx holds the small text helpers several packages share:
 // clipping to a number of runes, the first line, a short commit SHA, plurals,
 // thousands separators, durations in words, a time as a reader at now reads
-// it (Clock) and login folding. It imports only the standard library.
+// it (Clock), login folding and a CLI's dotted version. It imports only the
+// standard library.
 package textx
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+// dotted is a dotted numeric version: digits, then a dot and digits at least
+// once.
+var dotted = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)+`)
+
+// Version is the first dotted numeric version in s, as a CLI's version line
+// says it ("2.1.336" of "2.1.336 (Claude Code)", "0.173.0" of "codex-cli
+// 0.173.0"); "" when s holds none. A number with no dot is no version.
+func Version(s string) string {
+	return dotted.FindString(s)
+}
+
+// CompareVersions compares the dotted numeric versions a and b part by part,
+// each part a number, a missing part counting as 0 ("1.0" is "1.0.0"): -1
+// when a is older, 0 when they are equal, 1 when a is newer. ok is false,
+// with 0, when either is not a dotted numeric version (digits between the
+// dots, none empty).
+func CompareVersions(a, b string) (int, bool) {
+	pa, oka := versionParts(a)
+	pb, okb := versionParts(b)
+	if !oka || !okb {
+		return 0, false
+	}
+	for i := range max(len(pa), len(pb)) {
+		x, y := 0, 0
+		if i < len(pa) {
+			x = pa[i]
+		}
+		if i < len(pb) {
+			y = pb[i]
+		}
+		if x != y {
+			if x < y {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	return 0, true
+}
+
+// versionParts are the numbers of the dotted version v, ok false when a part
+// is empty or not a decimal number.
+func versionParts(v string) ([]int, bool) {
+	fields := strings.Split(v, ".")
+	out := make([]int, 0, len(fields))
+	for _, f := range fields {
+		n, err := strconv.Atoi(f)
+		if err != nil || strings.Trim(f, "0123456789") != "" { // Atoi takes a sign
+			return nil, false
+		}
+		out = append(out, n)
+	}
+	return out, true
+}
 
 // Clip cuts s to at most n runes: a longer s becomes its first n-1 runes,
 // spaces at their end dropped, and an ellipsis. n <= 0 means no limit.

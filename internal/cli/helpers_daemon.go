@@ -23,6 +23,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/terminal/hcterm"
 )
 
 // defaultMisePath is used when `command -v mise` finds nothing.
@@ -81,6 +82,9 @@ type daemonGroupSys struct {
 	// Volumes names the volumes other than the boot volume that paths are
 	// on (stall.Detector.Volumes); nil means this machine's mount table.
 	Volumes func(paths []string) []string
+	// HCHello asks the herdr-core core on socket for its hello (panes_server.go);
+	// nil means hcterm's, over the socket, which never starts a core.
+	HCHello func(ctx context.Context, socket string) (hcterm.Hello, error)
 }
 
 // focusAgent focuses the pane of agent target in the herdr session on socket

@@ -55,6 +55,7 @@ type fakeCore struct {
 	dead       map[int]bool // pids whose process ended while the core still names them (die)
 	looks      []fakeLook   // the looks of the adapter's Sends at a foreground (look)
 	afterLook  func()       // runs after each look (onLook)
+	helloSays  helloAnswer  // the hello's methods and features (answerHello)
 }
 
 // fakeLook is one look of a Send at a terminal's foreground: the shell's
@@ -116,7 +117,7 @@ func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
 	dir := shortTempDir(t)
 	f := &fakeCore{t: t, path: filepath.Join(dir, "reviews.sock"), generation: 1, id: "a1d33657636bf2d43a9751c4270ab92a",
-		clock: 1796365295038, pid: 4100, fails: map[string]fakeAnswer{}, dead: map[int]bool{}}
+		clock: 1796365295038, pid: 4100, fails: map[string]fakeAnswer{}, dead: map[int]bool{}, helloSays: fullHello}
 	t.Cleanup(func() { // before the folder's removal: cleanups run last first
 		f.mu.Lock()
 		f.stopLocked()
@@ -381,9 +382,9 @@ func (f *fakeCore) hello(p map[string]any) (any, map[string]any) {
 		return nil, hcErr(-32000, "unsupported_generation", fmt.Sprintf("this core speaks generation %d", f.generation),
 			fmt.Sprintf("protocol generation %d not supported", int(g)))
 	}
-	return map[string]any{"core": map[string]any{"id": f.id, "name": "example"}, "features": []string{},
+	return map[string]any{"core": map[string]any{"id": f.id, "name": "example"}, "features": f.helloSays.features,
 		"framed": false, "generation": f.generation, "keeps_running_after_logout": nil, "logout_linger_user": nil,
-		"methods": []string{"hello", "terminal.run", "terminal.list", "terminal.get"}, "version": "0.1.23"}, nil
+		"methods": f.helloSays.methods, "version": "0.1.23"}, nil
 }
 
 // find is the terminal of an address, else the live one of that name: hc
@@ -794,4 +795,29 @@ func anyMap(m map[string]string) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// helloAnswer is what the fake's hello says it has: its methods and its
+// features.
+type helloAnswer struct {
+	methods, features []string
+}
+
+// fullHello is hc 0.1.23's hello (probed): its 9 features, and the first 32
+// of its 36 methods (the probe's record of the answer was cut there).
+var fullHello = helloAnswer{
+	methods: []string{"hello", "server.status", "server.stop", "server.restart", "terminal.run", "templates.list", "terminal.list",
+		"terminal.get", "terminal.kill", "terminal.rm", "terminal.keep", "terminal.label", "terminal.read", "terminal.attach",
+		"terminal.send", "terminal.wait", "terminal.keys", "terminal.interrupt", "terminal.put", "terminal.put_begin",
+		"terminal.put_chunk", "terminal.put_finish", "terminal.put_abort", "machine.exec", "file.read", "file.write", "file.edit",
+		"doc.get", "doc.set", "events.subscribe", "machine.add", "machine.list"},
+	features: []string{"framed", "attach", "events", "status", "shell", "resize_notifications", "automatic_input",
+		"restart_environment", "put_chunks"},
+}
+
+// answerHello makes the core's hello say it has a's methods and features.
+func (f *fakeCore) answerHello(a helloAnswer) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.helloSays = a
 }

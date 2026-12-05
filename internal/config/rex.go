@@ -15,7 +15,8 @@ import (
 // review panes and the factory's, bound by their full ids once a move
 // records them (a label is never an address).
 type Rex struct {
-	// Binary is the rex CLI: "" = rex on PATH.
+	// Binary is the rex CLI: "" = rex on PATH, else on macOS the CLI in Rex
+	// for Mac's server bundle (rexterm.FindCLI).
 	Binary string `toml:"binary"`
 	// Socket is the server's socket: "" = server.sock in StateDir.
 	Socket string `toml:"socket"`

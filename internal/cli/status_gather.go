@@ -77,6 +77,9 @@ func statusGather(ctx context.Context, d statusDeps, o statusOptions) (statusRep
 	}
 	statusGatherPins(ctx, d, &r)
 	statusGatherControls(ctx, d, &r) // status_daemons.go: each daemon's line, the review's from the daemon block
+	if d.Servers != nil {
+		r.Servers = d.Servers(ctx) // panes_status.go
+	}
 	if o.Ref != "" {
 		det, err := statusGatherDetail(ctx, d, r, o.Ref, now)
 		if err != nil {

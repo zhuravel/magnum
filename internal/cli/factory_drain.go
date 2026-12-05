@@ -200,10 +200,10 @@ func factoryCutShort(work []factory.WorkItem) string {
 
 // factoryCannotTell says that what the factory daemon pid runs cannot be
 // told (err: factoryInFlight's), and how to go on.
-func factoryCannotTell(c *Context, pid int, err error) {
+func factoryCannotTell(c *Context, h factoryHold, pid int, err error) {
 	const cut = "stopping it now may cut a local review round, a check, a claim of a copy, a talk or a QA run short"
 	if errors.Is(err, errNoFactoryRecord) {
-		fmt.Fprintf(c.Stderr, "magnum factory install: cannot tell what the factory daemon (pid %d) runs: it keeps no record of its work in %s "+
+		fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": cannot tell what the factory daemon (pid %d) runs: it keeps no record of its work in %s "+
 			"(a build before this one keeps none and takes no drain; one that could not write it removed it)\n%s\n"+
 			"fix: `magnum factory status` shows what each task waits on (a round of the local review, a precheck, a copy being prepared), "+
 			"then pass --now to restart it anyway\n", pid, inspTilde(c.Layout.FactoryWork()), cut)
@@ -213,18 +213,32 @@ func factoryCannotTell(c *Context, pid int, err error) {
 	if errors.Is(err, errFixLoopsUnread) {
 		path = c.Layout.FactoryDB()
 	}
-	fmt.Fprintf(c.Stderr, "magnum factory install: cannot tell what the factory daemon (pid %d) runs (reading %s: %v)\n%s\n"+
+	fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": cannot tell what the factory daemon (pid %d) runs (reading %s: %v)\n%s\n"+
 		"fix: retry in a moment, or pass --now to restart it anyway\n", pid, inspTilde(path), err, cut)
 }
 
-// guardFactoryRestart is what factory install does about the work in flight
-// before it reloads the job, which restarts a running factory daemon:
-// refuse while anything runs (default), go on (--now) or drain (--drain).
-// It returns ok false when the command stops, and lift, which lifts a drain
-// it started; the caller lifts it only when the install fails, since the
-// restarted daemon ends the drain it was waited for. Without a running
-// factory daemon there is nothing to cut.
-func guardFactoryRestart(ctx context.Context, c *Context, run execx.Runner, f restartFlags) (lift func(), ok bool) {
+// factoryHold is a command that holds the factory daemon's work back before
+// it restarts something under it: its name, for its messages, and whether
+// it restarts the factory daemon itself (factory install), which ends the
+// drain and cuts a repair of a broken copy, or leaves it running (panes
+// restart, which restarts the pane server and then lifts the drain).
+type factoryHold struct {
+	cmd      string
+	restarts bool
+}
+
+// factoryInstallHold is factory install's.
+var factoryInstallHold = factoryHold{cmd: "factory install", restarts: true}
+
+// guardFactoryRestart is what h (factory install) does about the work in
+// flight before it reloads the job, which restarts a running factory daemon
+// (or before panes restart restarts the pane server): refuse while anything
+// runs (default), go on (--now) or drain (--drain). It returns ok false when
+// the command stops, and lift, which lifts a drain it started; factory
+// install lifts it only when the install fails, since the restarted daemon
+// ends the drain it was waited for. Without a running factory daemon there
+// is nothing to cut.
+func guardFactoryRestart(ctx context.Context, c *Context, run execx.Runner, h factoryHold, f restartFlags) (lift func(), ok bool) {
 	noLift := func() {}
 	if f.now {
 		return noLift, true
@@ -232,14 +246,14 @@ func guardFactoryRestart(ctx context.Context, c *Context, run execx.Runner, f re
 	pid, err := factoryDaemonPID(ctx, c, run)
 	switch {
 	case err != nil:
-		fmt.Fprintf(c.Stderr, "magnum factory install: cannot tell whether the factory daemon runs (reading %s: %v)\n"+
+		fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": cannot tell whether the factory daemon runs (reading %s: %v)\n"+
 			"fix: retry in a moment, or pass --now to restart it anyway\n", inspTilde(c.Layout.FactoryPid()), err)
 		return noLift, false
 	case pid == 0:
 		return noLift, true
 	case f.drain:
-		lift, ok := drainFactory(ctx, c, run, pid, f.timeout)
-		if ok {
+		lift, ok := drainFactory(ctx, c, run, h, pid, f.timeout)
+		if ok && h.restarts {
 			cutRepairs(c)
 			drainWaiters(c)
 		}
@@ -248,13 +262,15 @@ func guardFactoryRestart(ctx context.Context, c *Context, run execx.Runner, f re
 	running, rec, err := factoryInFlight(c, pid)
 	switch {
 	case err != nil:
-		factoryCannotTell(c, pid, err)
+		factoryCannotTell(c, h, pid, err)
 		return noLift, false
 	case running.none():
-		cutRepairs(c)
+		if h.restarts {
+			cutRepairs(c)
+		}
 		return noLift, true
 	}
-	fmt.Fprintf(c.Stderr, "magnum factory install: %s in flight: %s\n%s\nfix: `magnum factory install --drain` starts nothing new and "+
+	fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": %s in flight: %s\n%s\nfix: `magnum "+h.cmd+" --drain` starts nothing new and "+
 		"waits for these, --now interrupts them\n", running.count(factoryRounds), running, factoryCutShort(rec.Work))
 	return noLift, false
 }
@@ -269,18 +285,18 @@ func guardFactoryRestart(ctx context.Context, c *Context, run execx.Runner, f re
 // that stopped has nothing left to cut. It returns the drain's lift, and
 // false when it gave up (timeout, interrupt, a record it cannot read), with
 // the drain already lifted.
-func drainFactory(ctx context.Context, c *Context, run execx.Runner, pid int, timeout time.Duration) (func(), bool) {
+func drainFactory(ctx context.Context, c *Context, run execx.Runner, h factoryHold, pid int, timeout time.Duration) (func(), bool) {
 	noLift := func() {}
 	running, _, err := factoryInFlight(c, pid)
 	if err != nil {
-		factoryCannotTell(c, pid, err)
+		factoryCannotTell(c, h, pid, err)
 		return noLift, false
 	}
 	// The start tells this command from a later process that gets its pid.
 	start, _ := execx.ProcessStart(ctx, run, os.Getpid())
 	value := factory.Drain{Since: time.Now(), PID: os.Getpid(), Start: start}.Value()
 	if err := factory.WriteDrain(c.Layout, value); err != nil {
-		fmt.Fprintf(c.Stderr, "magnum factory install: cannot start the drain (writing %s: %v)\nfix: retry, or pass --now to restart anyway\n",
+		fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": cannot start the drain (writing %s: %v)\nfix: retry, or pass --now to restart anyway\n",
 			inspTilde(c.Layout.FactoryDrain()), err)
 		return noLift, false
 	}
@@ -289,7 +305,7 @@ func drainFactory(ctx context.Context, c *Context, run execx.Runner, pid int, ti
 	kick()
 	lift := func() {
 		if err := factory.LiftDrain(c.Layout, value); err != nil {
-			fmt.Fprintf(c.Stderr, "magnum factory install: warning: could not lift the drain (%v); the factory daemon lifts it once this "+
+			fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": warning: could not lift the drain (%v); the factory daemon lifts it once this "+
 				"command is gone\n", err)
 		}
 		kick()
@@ -305,7 +321,7 @@ func drainFactory(ctx context.Context, c *Context, run execx.Runner, pid int, ti
 	var waited, sinceProgress time.Duration
 	interrupted := func() (func(), bool) {
 		lift()
-		fmt.Fprintf(c.Stderr, "magnum factory install: interrupted after %s; the drain is lifted and the factory daemon was not restarted\n", waited)
+		fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": interrupted after %s; the drain is lifted and the factory daemon was not restarted\n", waited)
 		return noLift, false
 	}
 	for {
@@ -318,7 +334,7 @@ func drainFactory(ctx context.Context, c *Context, run execx.Runner, pid int, ti
 			if !running.none() {
 				still = fmt.Sprintf("%s still in flight after %s: %s", running.count(factoryRounds), timeout, running)
 			}
-			fmt.Fprintf(c.Stderr, "magnum factory install: %s\nthe drain is lifted and the factory daemon was not restarted\n"+
+			fmt.Fprintf(c.Stderr, "magnum "+h.cmd+": %s\nthe drain is lifted and the factory daemon was not restarted\n"+
 				"fix: retry with a longer --timeout, or pass --now to restart anyway (what runs starts over)\n", still)
 			return noLift, false
 		}

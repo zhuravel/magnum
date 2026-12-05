@@ -91,7 +91,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
 | [rexterm](#rexterm) | Package rexterm is the terminal contract on Rex (Superlogical's terminal server, 1.0.1), through its CLI: an Endpoint is one Rex session on one server, a group is a window of that session, a pane is a block. |
 | [terminaltest](#terminaltest) | Package terminaltest holds a hermetic terminal.Backend (Fake) and the contract suite (Conformance) that the fake, the herdr adapter and every later adapter pass. |
-| [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
+| [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock), login folding and a CLI's dotted version. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
 | [usage](#usage) | Package usage reads how much of an agent CLI's subscription budget is used. |
 | [waits](#waits) | Package waits holds the closed sets of the desk's words and the fixed strings that say them: why a staging env is not current (EnvReason), the word its cell draws (EnvWord) and the card's line (EnvLine). |
@@ -8720,7 +8720,8 @@ func (r Repo) WTHooksEnabled() bool
     default true).
 
 type Rex struct {
-	// Binary is the rex CLI: "" = rex on PATH.
+	// Binary is the rex CLI: "" = rex on PATH, else on macOS the CLI in Rex
+	// for Mac's server bundle (rexterm.FindCLI).
 	Binary string `toml:"binary"`
 	// Socket is the server's socket: "" = server.sock in StateDir.
 	Socket string `toml:"socket"`
@@ -31451,6 +31452,25 @@ func Uninstall(ctx context.Context, run execx.Runner, uid int, label, path strin
 
 TYPES
 
+type Ensured struct {
+	// Wrote says the plist on disk was new or differed, and was written.
+	Wrote bool
+	// Loaded says the job was not loaded and Ensure loaded it now.
+	Loaded bool
+	// Stale says the job was loaded already, by a plist other than the one
+	// written now: it runs as it was until a reload (Install) of the new one.
+	Stale bool
+}
+    Ensured is what Ensure did.
+
+func Ensure(ctx context.Context, run execx.Runner, uid int, path string, plist []byte) (Ensured, error)
+    Ensure writes plist to path (0644, atomically) when the file differs, and
+    loads the job when launchd does not know it (enable, then bootstrap, with
+    Install's retries), but never unloads it: a job that runs is left running,
+    also when its plist changed (Ensured.Stale), so Ensure never restarts what
+    the job runs. A state launchd cannot report is an error, with the plist
+    written and nothing loaded. The label is read from the plist itself.
+
 type Info struct {
 	State State
 	// PID is the running process, 0 when none.
@@ -43951,6 +43971,30 @@ CONSTANTS
 const BackendName = terminal.BackendHerdrCore
     BackendName is herdr-core's name, as Endpoint.Backend says it.
 
+const MinVersion = "0.1.23"
+    MinVersion is the oldest hc whose answers the adapter's shapes are:
+    the version it was built and probed against.
+
+
+FUNCTIONS
+
+func EnvUnset(environ []string) []string
+    EnvUnset are the names, never the values, of the variables an hc run of
+    magnum's must not inherit from environ (os.Environ's form): every HC_* (the
+    session, the socket, a terminal's id: they retarget a call) and REX_* set
+    in it, and XDG_STATE_HOME and XDG_RUNTIME_DIR always. They are sorted and
+    unique, for an execx.Cmd's Unset.
+
+func Features() []string
+    Features are the hello's features the adapter needs: status, each terminal's
+    program status (state, status_ms, turn), which an agent's state is read
+    from.
+
+func Methods() []string
+    Methods are the core's methods the adapter calls, sorted: a core that lacks
+    one cannot run magnum's panes. A test reads the package's code and fails
+    when it calls a method this leaves out.
+
 
 TYPES
 
@@ -43979,6 +44023,14 @@ func (b *Backend) Endpoint() terminal.Endpoint
 
 func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
     Get is terminal.get.
+
+func (b *Backend) Hello(ctx context.Context) (Hello, error)
+    Hello is the handshake with the core at the endpoint's socket, on a
+    connection of its own, and nothing after it: it asks nothing of the core
+    and starts none. It is bounded as every call's hello is (helloWait, else
+    callTimeout, or ctx's deadline when sooner), and fails in the classes of the
+    other calls: no core is ErrUnavailable and ErrNoServer, a core of another
+    protocol generation ErrUnsupported. Its errors name it ("hc hello: ...").
 
 func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
     Keys is terminal.keys of keys, after terminal.get, once each is in the
@@ -44076,7 +44128,11 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
         (machine/t7), or whose program the look finds gone or changed,
         is ErrNotReady, nothing typed. This closes the core's half second:
         a program that ended between the look and the paste (a few milliseconds)
-        still gets the text, and its shell then reads it.
+        still gets the text, and its shell then reads it. With a person typing
+        in a viewer, that window includes hc's hold of the paste for their draft
+        (up to 60 s after their last key): the look comes before the hold,
+        and hc's own check after it reads the status of a program that just
+        ended as its last one for up to half a second.
       - A program that reports idle gets the text only while its status is still
         idle (if "idle", checked in the same step as the paste, after a person's
         draft is held): a program at rest at its prompt opens no dialog between
@@ -44085,11 +44141,16 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
       - A program that reports done (a turn it ended) has no if that hc takes:
         it is read again right after the look, and gets the text only when
         the second read still shows it done, of the same turn, with the same
-        foreground (anything else is ErrNotReady, nothing typed), and then with
-        no if: hc's own refusal of a blocked program stays, in the same step as
-        the paste. What is left: a turn that starts between that read and the
-        paste (a person's draft that hc held the paste for, or the program's
-        own), which gets the paste, and its Enter about 200 ms later.
+        foreground (anything else is ErrNotReady, nothing typed), and then
+        with no if: hc's own refusal of a blocked program stays, in the same
+        step as the paste. What is left: a turn that starts between that read
+        and the paste (a person's draft that hc held the paste for, or the
+        program's own), which gets the paste, and its Enter about 200 ms later:
+        a dialog that turn opens within those 200 ms gets the Enter, which is a
+        Yes on Claude Code and Codex. A model's answer takes longer than that,
+        and hc still refuses a program blocked at the moment of the paste,
+        so it is practically unreachable, but it is the one case SendsOnlyAtRest
+        exists to exclude.
       - Any other status, or none, is asked for idle, which hc refuses
         (status_mismatch): ErrNotReady with nothing typed. A program that
         reports working or error, or reports nothing, is never prompted here.
@@ -44105,6 +44166,37 @@ func (b *Backend) Traits() terminal.Traits
     (a planned restart, a crash, SIGTERM; not `hc server stop`, a lost holder
     or a reboot); and each terminal's record says when its program's status word
     last changed (status_ms) and its turn, both kept through a restart.
+
+type Hello struct {
+	// Generation is the protocol generation the core speaks: always the
+	// adapter's (1) in a Hello without an error.
+	Generation int
+	// Version is the core's hc version, "0.1.23".
+	Version string
+	// CoreID is the core's id: random, kept through a restart, new only when
+	// the session's state is wiped. CoreName is the machine's name.
+	CoreID, CoreName string
+	// Methods and Features are what the core says it has, in its order.
+	Methods, Features []string
+}
+    Hello is the core's answer to the handshake in the adapter's protocol
+    generation.
+
+type ServerStatus struct {
+	// CoreID and CoreName are the core's id and the machine's name, as Hello
+	// says them; Version its hc version.
+	CoreID, CoreName, Version string
+	// PID is the core's process; Live its live terminals.
+	PID, Live int
+}
+    ServerStatus is the core's record as `hc server start`, `restart` and
+    `status` print it with --json.
+
+func ParseServerStatus(out []byte) (ServerStatus, error)
+    ParseServerStatus reads the core's record from what `hc server
+    start|restart|status --json` printed (hc 0.1.23, probed): {"core":{"id",
+    "name"},"live":0,"pid":12478,"version":"0.1.23", ...}. Output that is not
+    one JSON object, or names no pid, is an error.
 
 ```
 
@@ -44292,6 +44384,12 @@ func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stoppe
         after stopWait, an esc that failed and the caller's context ending are
         agent_not_ready, each saying whether esc was pressed. Nothing is typed
         for any of them.
+      - What is left: esc is pressed with no look at the moment of the press
+        (herdr-core's keys take no if), so a dialog the agent opens between the
+        read that saw it working and the press (milliseconds; up to about 3 s
+        while a person types, as keys wait for quiet) gets esc, which is "No"
+        on Claude Code and Codex: a deny magnum did not record, never a Yes.
+        The wait then sees the agent blocked, or at rest, as above.
 
     Elsewhere (Rex, whose Send looks at the status again before its Enter;
     herdr's own client has no such call) it is AgentPrompt with no wait:
@@ -44501,14 +44599,65 @@ CONSTANTS
 const BackendRex = terminal.BackendRex
     BackendRex is Rex's name: Endpoint.Backend of every rexterm backend.
 
+const EnvAutostart = "REX_AUTOSTART"
+    EnvAutostart is the variable that lets a rex call start a server when none
+    runs. Every rex call of magnum's sets it to 0.
+
+const InitLua = "rex.set(\"resume.defaults\", false)\n"
+    InitLua is the config file of magnum's own server: no resume rules, so the
+    server never starts a program again by itself.
+
+const MacCLI = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+    MacCLI is where Rex for Mac keeps its server's CLI, under the user's home.
+    It is not on PATH, and its path has spaces.
+
+const MinAPI = 31
+    MinAPI is the oldest API revision the adapter speaks: Rex 1.0.1's.
+
+const SocketMax = 103
+    SocketMax is the longest unix socket path the server binds: sun_path's 104
+    bytes less the NUL.
+
 
 FUNCTIONS
+
+func EnvUnset(environ []string) []string
+    EnvUnset are the names, never the values, of the REX_* variables in environ,
+    in its order: what an execx.Cmd that runs rex unsets, as the adapter's own
+    runs drop them (REX_SERVER, REX_SESSION or REX_BLOCK would retarget a call,
+    REX_AUTOSTART start a server).
+
+func FindCLI(configured, home string) (string, error)
+    FindCLI is the rex CLI magnum runs: configured (a path, or a name on PATH)
+    when it is set, and then no other; else rex on PATH, and on macOS Rex
+    for Mac's server CLI (MacCLI under home) when PATH has none and it is an
+    executable file. The error names what was looked for.
 
 func LabelOnly(name string) bool
     LabelOnly reports whether -s reads name as a label alone: Rex finds a
     session by its position too, and by the end of its id (4 characters or more,
     probed for blocks), and a leading - is a flag. The config checks [rex]'s
     session names by it.
+
+func Methods() []string
+    Methods are the API methods the adapter calls, sorted: the server's that
+    it calls by name, and the terminal block's (screen.go's script calls size,
+    format and blob_read by their short names).
+
+func ParseAPIList(out []byte) []string
+    ParseAPIList reads the method names of `rex api list`, sorted and unique:
+    the first column of the server's table, and the second of the "Block
+    methods:" table (CREATOR, METHOD, DESCRIPTION); headers, blank lines and
+    indented lines are skipped. A list of one name per line (-q) reads too.
+
+func ParseResumeRules(out []byte) (int, error)
+    ParseResumeRules reads the number of resume rules `rex config check` says
+    the config file has ("resume rules: <n>"); no such line is an error.
+
+func ServerArgs(socket, stateDir, config string, maxWindows int) []string
+    ServerArgs are the rex args of magnum's own server: `server run` listening
+    on socket, its state in stateDir, config its config file (InitLua), and at
+    most maxWindows windows per session.
 
 
 TYPES
@@ -44661,6 +44810,22 @@ func (e *Error) Error() string
 
 func (e *Error) Unwrap() error
     Unwrap is why rex did not run: exec's error, or the context's.
+
+type Version struct {
+	Version string
+	API     int
+}
+    Version is a Rex's version and the API revision it speaks.
+
+func ParseServerVersion(out []byte) (Version, error)
+    ParseServerVersion reads the server's answer to `rex api call
+    server.version` (JSON: rex_version, api_revision, platform, commit…).
+    No version in it is an error.
+
+func ParseVersion(out []byte) (Version, error)
+    ParseVersion reads `rex version`, the CLI's own: its "rex <version>" line
+    and its "api: revision <n> (supports 0 to <n>)" line. Either missing is an
+    error.
 
 ```
 
@@ -44867,8 +45032,8 @@ package textx // import "github.com/zhuravel/magnum/internal/textx"
 
 Package textx holds the small text helpers several packages share: clipping
 to a number of runes, the first line, a short commit SHA, plurals, thousands
-separators, durations in words, a time as a reader at now reads it (Clock) and
-login folding. It imports only the standard library.
+separators, durations in words, a time as a reader at now reads it (Clock),
+login folding and a CLI's dotted version. It imports only the standard library.
 
 FUNCTIONS
 
@@ -44883,6 +45048,13 @@ func Clock(t, now time.Time) string
     a weekday alone, which reads as this week's. It is the one form of a down
     period's since (internal/services' lines, both daemons' status and screens),
     and of the CLI's times.
+
+func CompareVersions(a, b string) (int, bool)
+    CompareVersions compares the dotted numeric versions a and b part by part,
+    each part a number, a missing part counting as 0 ("1.0" is "1.0.0"): -1 when
+    a is older, 0 when they are equal, 1 when a is newer. ok is false, with 0,
+    when either is not a dotted numeric version (digits between the dots,
+    none empty).
 
 func Count(n int, one, many string) string
     Count is n and its noun: "1 file", "3 files".
@@ -44920,6 +45092,11 @@ func StripTerminal(s string) string
 
 func Thousands(n int) string
     Thousands writes n with a comma between each three digits: "4,412".
+
+func Version(s string) string
+    Version is the first dotted numeric version in s, as a CLI's version line
+    says it ("2.1.336" of "2.1.336 (Claude Code)", "0.173.0" of "codex-cli
+    0.173.0"); "" when s holds none. A number with no dot is no version.
 
 ```
 

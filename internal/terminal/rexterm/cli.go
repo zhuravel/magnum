@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -65,11 +64,11 @@ func execRunner(bin string) runner {
 func env(environ []string) []string {
 	out := make([]string, 0, len(environ)+1)
 	for _, kv := range environ {
-		if !strings.HasPrefix(kv, "REX_") {
+		if !rexVar(kv) {
 			out = append(out, kv)
 		}
 	}
-	return append(out, "REX_AUTOSTART=0")
+	return append(out, EnvAutostart+"=0")
 }
 
 // cli runs `rex -S <socket> args...` and returns its standard output, or the

@@ -140,6 +140,8 @@ func newStatusDeps(a *app.App, version string) statusDeps {
 	if a.Yours != nil {
 		d.Yours = a.Yours
 	}
+	home, _ := os.UserHomeDir()
+	d.Servers = statusServersOf(a.Config, a.Runner, os.Getuid(), home)
 	return d
 }
 
@@ -186,6 +188,10 @@ type statusDeps struct {
 	// on, which a stalled daemon's line names (stall.Detector.Volumes); nil
 	// names none.
 	Volumes func(paths []string) []string
+	// Servers reads magnum's own pane servers (panes_status.go) when the
+	// config runs panes on one ([panes] backend or factory other than herdr);
+	// nil shows none.
+	Servers func(ctx context.Context) []statusServer
 }
 
 type statusOptions struct {
@@ -210,6 +216,9 @@ type statusReport struct {
 	// Daemons are the review daemon's and the factory daemon's lines: pid,
 	// build, `magnum pause` and a drain (status_daemons.go).
 	Daemons []daemonControl `json:"daemons"`
+	// Servers are magnum's own pane servers, one line each, when [panes]
+	// runs on one (panes_status.go).
+	Servers []statusServer `json:"servers,omitempty"`
 	// AutoApproved counts the approvals magnum posted as the operator
 	// ([[watch]] auto_approve); nil when no watch auto-approves and none
 	// stands or was posted today.

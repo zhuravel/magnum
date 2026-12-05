@@ -65,7 +65,7 @@ func notReady(addr, why string) error {
 func psForeground(ctx context.Context, shell, fg int, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, psWait)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", psArgs(shell, fg)...).Output()
+	out, err := exec.CommandContext(ctx, "ps", psArgs(shell, fg)...).Output() //nolint:gosec // G204: ps of two pids, never input
 	if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
 		return fmt.Errorf("ps cannot say whether it runs: %w", err)
 	}

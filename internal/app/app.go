@@ -6,7 +6,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -591,11 +590,17 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 }
 
 // openAdapter is the terminal of a binding off herdr: Rex's session through
-// the rex CLI ([rex] binary, rex on PATH), herdr-core's space over its
-// core's socket.
+// the rex CLI ([rex] binary; when empty rex on PATH, else on macOS the CLI
+// in Rex for Mac's server bundle: rexterm.FindCLI, as `magnum panes up rex`
+// finds it), herdr-core's space over its core's socket.
 func openAdapter(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
 	if b.BackendName() == terminal.BackendRex {
-		return rexterm.New(cmp.Or(cfg.Rex.Binary, "rex"), b)
+		home, _ := os.UserHomeDir() // none: rex on PATH alone
+		cli, err := rexterm.FindCLI(cfg.Rex.Binary, home)
+		if err != nil {
+			return nil, err
+		}
+		return rexterm.New(cli, b)
 	}
 	return hcterm.New(b)
 }

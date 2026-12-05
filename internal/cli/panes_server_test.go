@@ -1,0 +1,534 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/hcterm"
+	"github.com/zhuravel/magnum/internal/terminal/rexterm"
+)
+
+// The recorded answers of rex 1.0.1's server.version and of hc 0.1.23's
+// `hc server start --json` (probed on 2026-12-05; the machine's name made
+// example).
+const (
+	rexServerVersionJSON = `{"rex_version":"1.0.1","platform":"darwin_arm64","commit":"abc","built_at":"2026-11-30T00:00:00Z","dirty":false,"api_revision":31}`
+	hcStartJSON          = `{"core":{"id":"c1e3f02ebe44f889e3427b1959685ef9","name":"example"},"finished":0,"holder":null,"holders":[],` +
+		`"installed_by":null,"keeps_running_after_logout":null,"live":0,"logout_linger_user":null,"pid":6300,"uptime_ms":6,"version":"0.1.23"}`
+	testRexSocket = "/tmp/magnum-test-rex.sock"
+	testHCSocket  = "/tmp/magnum-test-hc.sock"
+)
+
+// panesTest is the daemon group's harness with a rex and an hc CLI on disk
+// ([rex] binary, [herdr_core] binary), [rex]'s state in a temporary
+// directory and both sockets at short paths no test binds: the fakes
+// answer for the servers. rules come first; then launchd's (installRules:
+// a job that is loaded until a bootout) and rex's server.version.
+func panesTest(t *testing.T, rules ...execx.Rule) *daemonGroupTest {
+	t.Helper()
+	storetest.Serial(t) // newDaemonGroupTest swaps daemonSys
+	bin := t.TempDir()
+	rex, hc := filepath.Join(bin, "rex"), filepath.Join(bin, "hc")
+	for _, p := range []string{rex, hc} {
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rules = append(rules, daemonRuleOK([]string{rex, "-S", testRexSocket, "api", "call", "server.version"}, rexServerVersionJSON))
+	dt := newDaemonGroupTest(t, append(rules, installRules(herdrPluginListEmpty)...)...)
+	cfg := *dt.ctx.preset
+	cfg.Rex.Binary, cfg.Rex.StateDir, cfg.Rex.Socket = rex, filepath.Join(t.TempDir(), "rex"), testRexSocket
+	cfg.HerdrCore.Binary, cfg.HerdrCore.Socket = hc, testHCSocket
+	dt.ctx.preset = &cfg
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		return hcterm.Hello{}, errors.New("hc hello: no core")
+	}
+	return dt
+}
+
+// rexBin and hcBin are the harness's CLIs.
+func (dt *daemonGroupTest) rexBin() string { return dt.ctx.preset.Rex.Binary }
+func (dt *daemonGroupTest) hcBin() string  { return dt.ctx.preset.HerdrCore.Binary }
+
+// selectPanes makes the config run the review panes on backend and the
+// factory's on factory ("" = the same), as S11's switch will let it.
+func (dt *daemonGroupTest) selectPanes(backend, factory string) {
+	cfg := *dt.ctx.preset
+	cfg.Panes.Backend, cfg.Panes.Factory = backend, factory
+	dt.ctx.preset = &cfg
+}
+
+// notLoaded makes launchd not know the Rex job until a bootstrap.
+func notLoadedRules() []execx.Rule {
+	loaded := false
+	return []execx.Rule{
+		{Prefix: []string{"launchctl", "bootstrap"}, Fn: func(execx.Cmd) (execx.Result, error) {
+			loaded = true
+			return execx.Result{}, nil
+		}},
+		{Prefix: []string{"launchctl", "print"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+			if !loaded {
+				return execx.Result{Code: 113}, &execx.ExitError{Cmd: c, Code: 113, Stderr: "Could not find service"}
+			}
+			return execx.Result{Stdout: []byte(launchctlPrint("running", 4242))}, nil
+		}},
+	}
+}
+
+// argv is a call's argv.
+func argv(c execx.Cmd) []string { return append([]string{c.Name}, c.Args...) }
+
+// `magnum panes up rex` brings magnum's own Rex server up before any config
+// selects it (S7's trial): init.lua with the resume rules off, and the
+// LaunchAgent running `rex server run` on [rex]'s socket and state, loaded
+// because launchd does not know it; it waits for the server to answer and
+// prints what it wrote and started.
+func TestPanesUpRexWritesTheConfigAndTheJobAndLoadsIt(t *testing.T) {
+	dt := panesTest(t, notLoadedRules()...)
+	cfg := dt.ctx.preset
+	if code := dt.run("panes", "up", "rex"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if b, err := os.ReadFile(filepath.Join(cfg.Rex.StateDir, "init.lua")); err != nil || string(b) != rexterm.InitLua {
+		t.Fatalf("init.lua = %q (%v), want %q", b, err, rexterm.InitLua)
+	}
+	path := launchd.AgentPath(dt.userHome, rexLabel)
+	plist, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<string>" + rexLabel + "</string>",
+		"<string>" + dt.rexBin() + "</string>\n\t\t<string>server</string>\n\t\t<string>run</string>\n\t\t<string>--listen</string>\n" +
+			"\t\t<string>unix://" + testRexSocket + "</string>\n\t\t<string>--state-dir</string>\n\t\t<string>" + cfg.Rex.StateDir + "</string>\n" +
+			"\t\t<string>--config</string>\n\t\t<string>" + filepath.Join(cfg.Rex.StateDir, "init.lua") + "</string>\n" +
+			"\t\t<string>--max-windows</string>\n\t\t<string>256</string>",
+		"<key>KeepAlive</key>", "<string>Interactive</string>", filepath.Join(dt.ctx.Layout.Logs(), "rex-launchd.log"),
+	} {
+		if !strings.Contains(string(plist), want) {
+			t.Errorf("the plist lacks %q:\n%s", want, plist)
+		}
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout")); n != 0 {
+		t.Errorf("%d bootouts: a bring-up never unloads a job", n)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootstrap", "gui/501", path)); n != 1 {
+		t.Errorf("%d bootstraps of %s, want 1", n, path)
+	}
+	actContains(t, dt.stdout.String(), "rex: wrote "+inspTilde(filepath.Join(cfg.Rex.StateDir, "init.lua"))+" (resume rules off)",
+		"rex: wrote "+inspTilde(path), "rex: launchd loaded zhuravel.magnum.rex, running "+dt.rexBin()+" server run --listen unix://",
+		"rex: magnum's server answers on "+testRexSocket+": rex 1.0.1, API revision 31")
+}
+
+// A job launchd runs is never restarted by a bring-up, which would end
+// every program in magnum's Rex panes: a changed plist is written and left
+// for `magnum panes restart rex --drain`, which the output names.
+func TestPanesUpRexLeavesARunningServerRunning(t *testing.T) {
+	dt := panesTest(t)
+	path := launchd.AgentPath(dt.userHome, rexLabel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("an older plist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := dt.run("panes", "up", "rex"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	for _, verb := range []string{"bootout", "bootstrap", "kickstart"} {
+		if n := len(dt.fake.CallsWithPrefix("launchctl", verb)); n != 0 {
+			t.Errorf("launchctl %s ran %d times on a running job", verb, n)
+		}
+	}
+	actContains(t, dt.stdout.String(), "rex: zhuravel.magnum.rex runs, on what it was started with: `magnum panes restart rex --drain` "+
+		"restarts it on what was written now")
+}
+
+// --dry-run prints the files and the launchctl calls and changes nothing.
+func TestPanesUpRexDryRunChangesNothing(t *testing.T) {
+	dt := panesTest(t, notLoadedRules()...)
+	if code := dt.run("panes", "up", "rex", "--dry-run"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if _, err := os.Stat(dt.ctx.preset.Rex.StateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the dry run created the state: %v", err)
+	}
+	if _, err := os.Stat(launchd.AgentPath(dt.userHome, rexLabel)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the dry run wrote the plist: %v", err)
+	}
+	if len(dt.fake.Calls) != 0 {
+		t.Errorf("the dry run ran %v", dt.fake.Calls)
+	}
+	actContains(t, dt.stdout.String(), "dry-run: would write", rexterm.InitLua, "<string>"+rexLabel+"</string>", "dry-run: would load gui/501/"+rexLabel)
+}
+
+// A socket path a unix socket cannot hold is refused before anything is
+// written, with the key to change.
+func TestPanesUpRefusesASocketPathTooLongToBind(t *testing.T) {
+	for _, b := range []string{"rex", "herdr-core"} {
+		t.Run(b, func(t *testing.T) {
+			dt := panesTest(t)
+			cfg := *dt.ctx.preset
+			long := "/tmp/" + strings.Repeat("s", rexterm.SocketMax-len("/tmp/")+1)
+			cfg.Rex.Socket, cfg.HerdrCore.Socket = long, long
+			dt.ctx.preset = &cfg
+			if code := dt.run("panes", "up", b); code != 1 {
+				t.Fatalf("exit %d, want 1", code)
+			}
+			actContains(t, dt.stderr.String(), "is 104 bytes, and a unix socket's path holds at most 103")
+			if len(dt.fake.Calls) != 0 {
+				t.Errorf("ran %v", dt.fake.Calls)
+			}
+		})
+	}
+	dt := panesTest(t)
+	cfg := *dt.ctx.preset
+	cfg.Rex.Socket = "/tmp/" + strings.Repeat("s", rexterm.SocketMax-len("/tmp/"))
+	if err := socketTooLong("[rex] socket", cfg.Rex.Socket); err != nil {
+		t.Errorf("a socket of %d bytes refused: %v", len(cfg.Rex.Socket), err)
+	}
+}
+
+// `magnum panes up herdr-core` starts the core of [herdr_core] session when
+// none answers on its socket, through `env -i` with the pane servers'
+// environment and HC_SESSION alone: no HC_*, REX_*, XDG_* or CLAUDECODE of
+// the shell it runs in reaches the core and every agent in its terminals.
+func TestPanesUpHerdrCoreStartsTheCoreInAnEnvironmentOfItsOwn(t *testing.T) {
+	dt := panesTest(t)
+	started := false
+	dt.fake.Rules = append([]execx.Rule{{Prefix: []string{"/usr/bin/env", "-i"}, Fn: func(execx.Cmd) (execx.Result, error) {
+		started = true
+		return execx.Result{Stdout: []byte(hcStartJSON)}, nil
+	}}}, dt.fake.Rules...)
+	daemonSys.HCHello = func(_ context.Context, socket string) (hcterm.Hello, error) {
+		if !started || socket != testHCSocket {
+			return hcterm.Hello{}, errors.New("hc hello: no core")
+		}
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
+	shell := map[string]string{"SHELL": "/bin/zsh", "USER": "alice", "HC_SESSION": "default", "HC_SOCKET": "/tmp/x.sock",
+		"REX_SERVER": "/tmp/r.sock", "XDG_STATE_HOME": "/tmp/state", "CLAUDECODE": "1", "TMPDIR": "/var/folders/xx/T/"}
+	daemonSys.Getenv = func(k string) string { return shell[k] }
+
+	if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	calls := dt.fake.CallsWithPrefix("/usr/bin/env", "-i")
+	if len(calls) != 1 {
+		t.Fatalf("%d starts, want 1", len(calls))
+	}
+	got := argv(calls[0])
+	want := []string{"/usr/bin/env", "-i", "HC_SESSION=magnum", "HOME=" + dt.userHome, "PATH=" + launchdPATH(dt.userHome),
+		"SHELL=/bin/zsh", "TMPDIR=/var/folders/xx/T/", "USER=alice", dt.hcBin(), "server", "start", "--json"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the start ran\n%q\nwant\n%q", got, want)
+	}
+	if !calls[0].NoTTY {
+		t.Error("the start shares the terminal: the core must start in a session of its own")
+	}
+	actContains(t, dt.stdout.String(), "herdr-core: started the core of session magnum (pid 6300, hc 0.1.23)",
+		"herdr-core: the core answers on "+testHCSocket+" (core c1e3)")
+}
+
+// A core that answers is left as it is: the bring-up starts nothing.
+func TestPanesUpHerdrCoreLeavesACoreThatAnswers(t *testing.T) {
+	dt := panesTest(t)
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
+	if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if len(dt.fake.Calls) != 0 {
+		t.Errorf("ran %v", dt.fake.Calls)
+	}
+	actContains(t, dt.stdout.String(), "the core of session magnum answers on "+testHCSocket+" already (hc 0.1.23, core c1e3); left running")
+}
+
+// A core that starts but answers on another socket than [herdr_core]'s is
+// an error that names hc's own path for the session.
+func TestPanesUpHerdrCoreNamesTheSocketACoreDidNotAnswerOn(t *testing.T) {
+	dt := panesTest(t, daemonRuleOK([]string{"/usr/bin/env", "-i"}, hcStartJSON))
+	if code := dt.run("panes", "up", "herdr-core"); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	actContains(t, dt.stderr.String(), "no core answers on "+testHCSocket+" ([herdr_core] socket) within 20s",
+		"hc keeps session magnum's socket at ~/.local/state/herdr-core/magnum/magnum.sock")
+}
+
+// up needs one server named, and only magnum's.
+func TestPanesUpNeedsOneOfMagnumsServers(t *testing.T) {
+	dt := panesTest(t)
+	for _, args := range [][]string{{"panes", "up"}, {"panes", "up", "herdr"}, {"panes", "up", "rex", "herdr-core"}} {
+		dt.stderr.Reset()
+		if code := dt.run(args[0], args[1:]...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+	if len(dt.fake.Calls) != 0 {
+		t.Errorf("ran %v", dt.fake.Calls)
+	}
+}
+
+// panes restart needs --drain or --now, as daemon-restart does: a restart
+// of Rex ends every program in its panes.
+func TestPanesRestartNeedsDrainOrNow(t *testing.T) {
+	dt := panesTest(t)
+	dt.selectPanes("rex", "")
+	if code := dt.run("panes", "restart"); code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	actContains(t, dt.stderr.String(), "pass --drain", "or --now")
+	if len(dt.fake.Calls) != 0 {
+		t.Errorf("ran %v", dt.fake.Calls)
+	}
+}
+
+// On herdr magnum has no server of its own: herdr is the operator's, so a
+// restart restarts nothing, drains nothing, and says so.
+func TestPanesRestartOnHerdrSaysThereIsNothingOfMagnumsToRestart(t *testing.T) {
+	dt := panesTest(t)
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { t.Error("a daemon was looked at"); return 0, nil }
+	if code := dt.run("panes", "restart", "--drain"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	actContains(t, dt.stdout.String(), "nothing of magnum's to restart: its panes run in herdr")
+	if len(dt.fake.Calls) != 0 {
+		t.Errorf("ran %v", dt.fake.Calls)
+	}
+}
+
+// A server that was never brought up is refused before any drain starts:
+// a Rex job with no plist, a herdr-core session no core answers for (a
+// restart through hc would start one).
+func TestPanesRestartRefusesAServerThatIsNotSetUp(t *testing.T) {
+	for _, c := range []struct{ backend, why, fix string }{
+		{"rex", "magnum's Rex server is not set up", "`magnum panes up rex` brings it up"},
+		{"herdr-core", "no core of session magnum answers on " + testHCSocket, "`magnum panes up herdr-core` starts it"},
+	} {
+		t.Run(c.backend, func(t *testing.T) {
+			dt := panesTest(t)
+			dt.selectPanes(c.backend, "")
+			daemonSys.FactoryPID = func(paths.Layout) (int, error) { t.Error("the factory was drained"); return 0, nil }
+			if code := dt.run("panes", "restart", "--drain"); code != 1 {
+				t.Fatalf("exit %d, want 1", code)
+			}
+			actContains(t, dt.stderr.String(), c.why, c.fix)
+			if len(dt.fake.Calls) != 0 {
+				t.Errorf("ran %v", dt.fake.Calls)
+			}
+		})
+	}
+}
+
+// writeRexPlist puts a plist of magnum's Rex job where launchd keeps it.
+func (dt *daemonGroupTest) writeRexPlist(t *testing.T) string {
+	t.Helper()
+	path := launchd.AgentPath(dt.userHome, rexLabel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("an older plist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// panes restart --drain drains the factory daemon (and the review daemon,
+// as daemon-restart --drain does) before it reloads the Rex job, and lifts
+// the factory's drain after it: no restart of the factory daemon ends it
+// here, as one does after factory install.
+func TestPanesRestartDrainsTheFactoryReloadsRexAndLiftsTheDrain(t *testing.T) {
+	dt := panesTest(t, func() []execx.Rule {
+		comm, args := daemonRulePS("/opt/bin/magnum", "/opt/bin/magnum factory daemon")
+		start := daemonRuleOK([]string{"ps", "-p", strconv.Itoa(os.Getpid()), "-o", "lstart="}, "Sat Nov  7 15:04:05 2026\n")
+		return []execx.Rule{comm, args, start}
+	}()...)
+	dt.selectPanes("rex", "")
+	path := dt.writeRexPlist(t)
+	l := dt.ctx.Layout
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return 250, nil }
+	daemonSys.FactoryKick = func(paths.Layout) (int, error) { return 250, nil }
+	writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Work: []factory.WorkItem{factoryRound}})
+	sleeps := 0
+	daemonSys.Sleep = func(context.Context, time.Duration) error {
+		sleeps++
+		v, _ := factory.ReadDrain(l)
+		if v != "" { // the factory's tick takes the drain; the round ends
+			writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Drain: v, Work: []factory.WorkItem{factoryRepair}})
+		}
+		if v != "" && len(dt.fake.CallsWithPrefix("launchctl", "bootout")) != 0 {
+			t.Errorf("sleep %d: the Rex job was reloaded while the drain held", sleeps)
+		}
+		return nil
+	}
+	if code := dt.run("panes", "restart", "--drain"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout", "gui/501/"+rexLabel)); n != 1 {
+		t.Errorf("%d bootouts of the Rex job, want 1", n)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootstrap", "gui/501", path)); n != 1 {
+		t.Errorf("%d bootstraps of the Rex job, want 1", n)
+	}
+	if v, err := factory.ReadDrain(l); err != nil || v != "" {
+		t.Errorf("drain.json holds %q (%v) after the restart, want the drain lifted", v, err)
+	}
+	actContains(t, dt.stdout.String(), "nothing new starts in the factory", "rex: restarted zhuravel.magnum.rex",
+		"rex: magnum's server answers on "+testRexSocket+": rex 1.0.1")
+	if strings.Contains(dt.stdout.String(), "restarted factory daemon") || strings.Contains(dt.stdout.String(), "cuts the") {
+		t.Errorf("the restart speaks of a restarted factory daemon, or of a repair it cuts:\n%s", dt.stdout)
+	}
+}
+
+// panes restart --drain drains the review daemon as daemon-restart --drain
+// does: the Rex job is reloaded only once its rounds ended, and the drain
+// is lifted after.
+func TestPanesRestartDrainsTheReviewDaemonFirst(t *testing.T) {
+	dt := panesTest(t)
+	dt.selectPanes("rex", "")
+	dt.writeRexPlist(t)
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+	seedRoundInFlight(t, dt)
+	sleeps := 0
+	daemonSys.Sleep = func(context.Context, time.Duration) error {
+		sleeps++
+		if _, ok := draining(t, dt); ok && len(dt.fake.CallsWithPrefix("launchctl", "bootout")) != 0 {
+			t.Errorf("sleep %d: the Rex job was reloaded while the review drain held", sleeps)
+		}
+		if sleeps == 3 {
+			finishRound(t, dt)
+		}
+		return nil
+	}
+	if code := dt.run("panes", "restart", "rex", "--drain"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	actContains(t, dt.stdout.String(), "no new rounds start; waiting for 1 round(s) in flight", "drained after",
+		"rex: restarted zhuravel.magnum.rex")
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout", "gui/501/"+rexLabel)); n != 1 {
+		t.Errorf("%d bootouts of the Rex job, want 1", n)
+	}
+	if _, ok := draining(t, dt); ok {
+		t.Error("the review drain was kept after the restart")
+	}
+}
+
+// panes restart herdr-core is `hc server restart` of the session, in the
+// same clean environment, then the wait for the core to answer.
+func TestPanesRestartHerdrCoreRestartsTheCoreOfTheSession(t *testing.T) {
+	dt := panesTest(t, daemonRuleOK([]string{"/usr/bin/env", "-i"}, hcStartJSON))
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
+	if code := dt.run("panes", "restart", "herdr-core", "--now"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	calls := dt.fake.CallsWithPrefix("/usr/bin/env", "-i")
+	if len(calls) != 1 || !slices.Equal(argv(calls[0])[len(argv(calls[0]))-4:], []string{dt.hcBin(), "server", "restart", "--json"}) ||
+		!slices.Contains(argv(calls[0]), "HC_SESSION=magnum") {
+		t.Fatalf("ran %v, want one hc server restart of session magnum", calls)
+	}
+	actContains(t, dt.stdout.String(), "herdr-core: restarted the core of session magnum (pid 6300, hc 0.1.23)")
+}
+
+// magnum install brings up the server the config selects, and none while
+// the config runs magnum's panes in herdr: nothing starts live before S11.
+func TestInstallBringsUpOnlyTheServerTheConfigSelects(t *testing.T) {
+	dt := panesTest(t)
+	dt.writeBinary(t)
+	if code := dt.run("install"); code != 0 {
+		t.Fatalf("herdr: exit %d, stderr: %s", code, dt.stderr)
+	}
+	if _, err := os.Stat(launchd.AgentPath(dt.userHome, rexLabel)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("install on herdr wrote the Rex job: %v", err)
+	}
+	if strings.Contains(dt.stdout.String(), "rex:") || strings.Contains(dt.stdout.String(), "herdr-core:") {
+		t.Fatalf("install on herdr spoke of a pane server:\n%s", dt.stdout)
+	}
+
+	dt.selectPanes("herdr", "rex")
+	dt.stdout.Reset()
+	if code := dt.run("install"); code != 0 {
+		t.Fatalf("rex: exit %d, stderr: %s", code, dt.stderr)
+	}
+	if _, err := os.Stat(launchd.AgentPath(dt.userHome, rexLabel)); err != nil {
+		t.Fatalf("install with the factory on rex wrote no Rex job: %v", err)
+	}
+	actContains(t, dt.stdout.String(), "rex: wrote", "rex: magnum's server answers on")
+}
+
+// The pane servers' environment holds the basics and nothing else of the
+// shell's; for launchd, macOS's own ssh-agent socket stays out.
+func TestThePaneServersEnvironmentHoldsOnlyTheBasics(t *testing.T) {
+	shell := map[string]string{"SHELL": "/bin/bash", "LANG": "en_US.UTF-8", "SSH_AUTH_SOCK": "/private/tmp/com.apple.launchd.x/Listeners",
+		"REX_SESSION": "s", "HC_TERMINAL_ID": "t1", "MAGNUM_HOME": "/x", "HERDR_SOCKET_PATH": "/h", "CLAUDECODE": "1"}
+	get := func(k string) string { return shell[k] }
+	env := paneServerEnv("/Users/alice", get, false)
+	if want := []string{"HOME", "LANG", "PATH", "SHELL", "SSH_AUTH_SOCK"}; !slices.Equal(sortedKeys(env), want) {
+		t.Fatalf("environment %v, want the names %v", sortedKeys(env), want)
+	}
+	if env["SHELL"] != "/bin/bash" || env["HOME"] != "/Users/alice" {
+		t.Fatalf("environment %v", env)
+	}
+	if _, ok := paneServerEnv("/Users/alice", get, true)["SSH_AUTH_SOCK"]; ok {
+		t.Fatal("launchd's environment keeps macOS's own ssh-agent socket, which goes stale at the next login")
+	}
+	shell["SSH_AUTH_SOCK"] = "/Users/alice/.agent.sock"
+	if paneServerEnv("/Users/alice", get, true)["SSH_AUTH_SOCK"] != "/Users/alice/.agent.sock" {
+		t.Fatal("launchd's environment drops the shell's own ssh-agent socket")
+	}
+	if paneServerEnv("/Users/alice", func(string) string { return "" }, false)["SHELL"] != "/bin/zsh" {
+		t.Fatal("no SHELL is not zsh")
+	}
+}
+
+// sortedKeys are m's keys in order.
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// magnum status shows magnum's servers, one line each, only when the
+// config runs panes on one: on herdr there is none to show.
+func TestStatusShowsMagnumsServersOnlyWhenTheConfigSelectsOne(t *testing.T) {
+	dt := panesTest(t)
+	cfg := dt.ctx.preset
+	if f := statusServersOf(cfg, dt.fake, 501, dt.userHome); f != nil {
+		t.Fatal("status reads a pane server while the config runs every pane in herdr")
+	}
+	dt.selectPanes("rex", "herdr-core")
+	f := statusServersOf(dt.ctx.preset, dt.fake, 501, dt.userHome)
+	if f == nil {
+		t.Fatal("status reads no pane server with the panes on rex and herdr-core")
+	}
+	got := f(t.Context())
+	if len(got) != 2 || got[0].Backend != terminal.BackendRex || got[1].Backend != terminal.BackendHerdrCore {
+		t.Fatalf("servers %+v, want rex then herdr-core", got)
+	}
+	var w strings.Builder
+	statusRender(&w, statusReport{Servers: got})
+	actContains(t, w.String(),
+		"server:   rex (magnum's server) answers on "+testRexSocket+": rex 1.0.1, launchd running, pid 4242\n",
+		"server:   herdr-core (session magnum) does not answer on "+testHCSocket+" (hc hello: no core): `magnum panes up herdr-core` brings it up\n")
+	if n := len(dt.fake.CallsWithPrefix("/usr/bin/env")); n != 0 {
+		t.Fatalf("status ran hc %d times: a look never starts a core", n)
+	}
+}

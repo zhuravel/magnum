@@ -682,3 +682,64 @@ func TestReloadRetriesBootstrapOnEIOAndReportsOtherFailures(t *testing.T) {
 		t.Fatalf("err = %v after %d bootstraps, want the ExitError after one", err, boots)
 	}
 }
+
+// Ensure loads a job launchd does not know: the plist written, then enable
+// and bootstrap (with Install's retry of the transient EIO), never a
+// bootout.
+func TestEnsureLoadsAJobLaunchdDoesNotKnow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "LaunchAgents", testLabel+".plist")
+	var n int
+	f := &execx.Fake{Rules: okRules(eioThenOK(1, &n))}
+	did, err := ensure(context.Background(), f, 501, path, testPlist(), newClock().timing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if did != (Ensured{Wrote: true, Loaded: true}) {
+		t.Fatalf("Ensure did %+v, want the plist written and the job loaded", did)
+	}
+	want := []string{"launchctl print gui/501/zhuravel.magnum", "launchctl enable gui/501/zhuravel.magnum",
+		"launchctl bootstrap gui/501 " + path, "launchctl bootstrap gui/501 " + path}
+	if got := argvs(f); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls %q, want %q", got, want)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(testPlist()) {
+		t.Fatalf("plist on disk = %q, %v", got, err)
+	}
+}
+
+// Ensure never unloads a job that runs: with the same plist it does nothing
+// but look; with another it writes the file and leaves the job as it runs,
+// saying so (Stale), so what the job runs is never restarted.
+func TestEnsureNeverUnloadsAJobThatRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), testLabel+".plist")
+	running := execx.Rule{Prefix: []string{"launchctl", "print", "gui/501/" + testLabel}, Result: execx.Result{Stdout: []byte(statusRunning)}}
+	if err := os.WriteFile(path, testPlist(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := &execx.Fake{Rules: okRules(running)}
+	did, err := ensure(context.Background(), f, 501, path, testPlist(), newClock().timing())
+	if err != nil || did != (Ensured{}) || !reflect.DeepEqual(argvs(f), []string{"launchctl print gui/501/zhuravel.magnum"}) {
+		t.Fatalf("Ensure of a running job with its own plist = %+v, %v after %q; want nothing done but the look", did, err, argvs(f))
+	}
+	other := Plist(Options{Label: testLabel, ProgramArguments: []string{"/bin/echo", "new"}})
+	f = &execx.Fake{Rules: okRules(running)}
+	did, err = ensure(context.Background(), f, 501, path, other, newClock().timing())
+	if err != nil || did != (Ensured{Wrote: true, Stale: true}) || !reflect.DeepEqual(argvs(f), []string{"launchctl print gui/501/zhuravel.magnum"}) {
+		t.Fatalf("Ensure of a running job with a new plist = %+v, %v after %q; want the file written, the job left running", did, err, argvs(f))
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(other) {
+		t.Fatalf("plist on disk = %q, want the new one", got)
+	}
+}
+
+// A job whose state launchd cannot report is not loaded: Ensure returns the
+// error with the plist written and no bootstrap.
+func TestEnsureLoadsNothingWhenLaunchdCannotSay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), testLabel+".plist")
+	f := &execx.Fake{Rules: okRules(execx.Rule{Prefix: []string{"launchctl", "print", "gui/501/" + testLabel},
+		Result: execx.Result{Code: 1, Stderr: []byte("launchctl: something else")}})}
+	did, err := ensure(context.Background(), f, 501, path, testPlist(), newClock().timing())
+	if err == nil || did.Loaded || len(f.CallsWithPrefix("launchctl", "bootstrap")) != 0 {
+		t.Fatalf("Ensure = %+v, %v after %q; want an error and no bootstrap", did, err, argvs(f))
+	}
+}
