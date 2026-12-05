@@ -6245,6 +6245,111 @@ skill versions); people add theirs to the sections before it, at the end of the 
     that no registry names. `ErrRestartForPanes` still says "herdr session".
   - No migration, no new dependency, no new environment variable, no herdr call changed.
 
+- **herdr-core's musts: stop then tell, a look at the agent's process before each send, a done agent**
+  (2026-12-05, bridge musts D9 and D10).
+  - Why: on herdr-core the bridge types only into a program at rest (`Traits.SendsOnlyAtRest`), so Tell could
+    not reach an agent at work. The core samples a terminal's foreground only about every half second, so a Send
+    could reach a shell whose agent had just quit. And hc 0.1.23 takes no `if: "done"`, so every Send to an
+    agent that reported done failed. Probed on hc 0.1.23 in a session of the probe's own, with a fake agent in
+    Python:
+    - `terminal.send` with `if: "done"` is refused, `invalid_params` ("unknown variant `done`, expected `idle`
+      or `working`"), with nothing typed. With `if: "idle"`, a program that reports done is `status_mismatch`.
+    - esc to the fake agent at work: its idle came 77 to 83 ms later. `terminal.interrupt` presses esc for a
+      program that reports a status (ctrl+c for one that does not) and refuses nothing, not even a blocked one.
+    - After a quit, the agent's pid was gone 216 to 676 ms after the send began. The core still named it, with
+      its status, for up to 0.42 s more, and the shell's tpgid was already its own then. ps answers in under
+      10 ms, and its accounting name is the core's name (`Python`; a native Claude Code is named by its version,
+      `2.1.334`).
+  - D9, stop then tell. `herdrshim.Shim.AgentStopPrompt` sends a note an agent must read now. Where the backend
+    types only at rest (`StopsToTell`, herdr-core) and the agent reports working, it presses esc, looks at the
+    pane every poll for up to 30 s, and sends once the agent is at rest, by the one Send AgentPrompt makes.
+    Everything AgentPrompt refuses before its Send, it refuses with nothing pressed: a blocked agent
+    (agent_blocked), a shell alone, no agent, an unknown foreground, an error status or none. After esc, a
+    dialog or the shell back ends the wait at once. An agent still at work after 30 s, an esc that failed and a
+    context that ends are agent_not_ready, each saying whether esc was pressed and that nothing was typed. On
+    Rex (whose Send looks again before its Enter) and herdr it is AgentPrompt with no wait, and no key is
+    pressed.
+  - esc and not `terminal.interrupt`: no contract call is added, so herdr and Rex are untouched. It is the key the
+    core's interrupt presses for a program that reports a status, and the shim reads the rest itself anyway.
+  - `agents.Manager.Tell` uses it where the Herdr is a stop teller that StopsToTell. While it tells, the observe
+    pass holds the run's turn going (`telling`, beside background work and a Codex turn), so the rest that esc
+    brings never ends the run before the note is typed. The hold ends after the session's update (idle_ticks
+    0, last_prompt_at). A pressed esc is logged, with "typed nothing" when no note followed. Retell never stops
+    an agent: its run ended, and an agent at work again is refused, agent_not_ready, with nothing pressed or
+    typed. The factory's ledger reads agent_not_ready as never sent, so a nudge that pressed esc and typed
+    nothing is DeliveredNo.
+  - The callers of Tell, Retell and TellFixer, and the verdicts:
+    - `pipeline.round.timeUp` (reviewers.go:127): the reviewer's time ran out, and the text asks for its report
+      now. Stop then tell is right: the turn is over anyway.
+    - `pipeline.round.askStop` (reviewers.go:469, also through settle): after an interrupt at a round's end or
+      before a restart, the text asks the reviewer to stop its background work. The agent is mostly at rest
+      already, and stopping is what the text asks.
+    - `engine.fixWaitEnd` (fix.go:1774): the fixer's time ran out, and the text asks for its report. Right.
+    - `factory.watchTurn` through `runtime.TellFixer` (fix_session.go:650, fixer.go:764): the local fixer's
+      time-up text. Right.
+    - `runtime.nudge` (watchdog.go:404): the nudge of a turn that seems hung. Right: the turn makes no
+      progress, and the ledger stays truthful.
+    - `engine.repairFixReport` through Retell (fix.go:1749) and `factory.repairTurn` through
+      `runtime.RetellFixer` (fix_session.go:685, fixer.go:775): the run ended, and the text asks for a report
+      in the skill's format. These must not interrupt. They keep today's herdr-core behaviour (above).
+  - D10, the look at the agent's process. Before each Send (never Run), hcterm reads the terminal and looks at
+    the foreground it names on this machine (`checkForeground`): one `ps -o pid=,tpgid=,stat=,ucomm=` of the
+    shell and the program (the same columns on macOS and procps), within 2 s. The program must run, be no
+    zombie, lead its terminal's foreground group, have the core's name (or one cut at the system's 15 or 16
+    bytes), and the shell must have that group in its foreground. Anything else is ErrNotReady with nothing
+    typed, and so is a record with no foreground yet or with the shell alone. A terminal of another machine
+    (`machine/t7`) is refused the same way, with no look: its processes are not this machine's, and no look
+    here can prove them. The check is the Backend's `fgCheck` (tests give their own), and hcterm stays
+    stdlib-only. What is left: a program that ends in the few milliseconds between the look and the core's
+    paste leaves its shell the text. The live test hit the core's half second: "names Python (pid 16666) in
+    its foreground, but no process runs with that pid now; nothing was typed".
+  - A note and a quit no longer overlap. Before this slice, magnum could not send to a session it was quitting
+    only because of its structure: on the review side a PR's holds keep a round and a park apart, Park refuses
+    a run in flight, and the factory runs both on one loop. agents itself had no guard, and a Tell now waits up
+    to 30 s. So a session's turn at its pane (`turnAt`) is taken by Tell and Retell and by Quit, QuitHard, a
+    park's quit of one agent and the early park's (parkOne, through the session's retire). A Tell that comes
+    during a quit waits, then finds the session quit (ErrNoSession) with nothing typed. Submit takes no turn: its
+    callers' structure and the look keep it apart.
+  - A done agent. Send asks hc for `if: "idle"` for any status but done, as before. For done it reads the
+    terminal a second time right after the look, and sends with no `if` only while that read still shows done,
+    of the same turn, with the same foreground (else ErrNotReady, nothing typed). hc's refusal of a blocked
+    program stays, in the same step as the paste. What is left: a turn that starts between that read and the
+    paste (a person's draft that hc held the paste for, or the program's own turn) gets the paste, and its
+    Enter about 200 ms later. The look stays in front of it.
+  - The S4 leftovers. P3-1: TestAgentStartTakesNoReportOfTheKindFromABareShell pins the `!fg.shell` guard of
+    the start rule. P3-3: the herdrshim package doc, AgentPrompt's doc, hcterm's Send doc, the contract's Send
+    and `Traits.SendsOnlyAtRest` docs and the AGENTS.md rows now say "a shell the backend sees", and name the
+    window that is left.
+  - Tests, failing first. In hcterm: TestSendTypesOnlyAtTheRestItRead (done asked hc for `if: "done"`, which
+    hc refuses; the fake core now refuses it as hc does), TestSendToADoneProgramReadsItAgainAfterTheLook,
+    TestSendLooksAtTheForegroundOnThisMachineFirst, TestTheLookReadsPsRows and TestTheDefaultLookAsksTheSystem
+    (a real ps on a sleep of the test's own). In herdrshim: TestAgentStartTakesNoReportOfTheKindFromABareShell,
+    TestAgentStopPromptStopsAnAgentAtWorkOnlyWhereSendTypesAtRestAlone,
+    TestAgentStopPromptPressesNothingButForAnAgentAtWork,
+    TestAgentStopPromptTypesNothingWhenTheAgentDoesNotComeToRest and
+    TestAgentStopPromptLooksAgainAfterAFailedRead. In agents:
+    TestTellOverTheShimStopsAnAgentAtWorkOnlyWhereSendTypesAtRestAlone (it replaces
+    TestTellOverTheShimReachesAnAgentAtWorkOnlyWhereSendLooksAgain; two observe passes CompletionGap apart run
+    while Tell waits, and without the hold they end the run), TestTellTypesNothingIntoAnAgentTheInterruptDidNotStop,
+    TestTellPressesNothingIntoADialog, TestRetellNeverStopsAnAgentAtWork, TestANoteAndAQuitOfOneSessionTakeTurns
+    and TestParkQuitsNoAgentWhileANoteToItIsUnderWay. In the factory runtime:
+    TestANudgeThatStoppedTheAgentButTypedNothingWasNotDelivered. The live test (`MAGNUM_LIVE_HERDR_CORE`) now
+    drives a fake agent: a Send at work refused, esc, a Send at rest, a Send to done, and a Send right after
+    the agent quit, refused by the look.
+  - Mutants, all killed: in hcterm, the machine check, the shell-alone check, the look's error ignored, each of
+    the ps reading's six checks, a name prefix of any length or none, done without its second read, its turn,
+    its foreground or its status, done asking for `if: "done"`, no `if` at all, no look, and a look in Run. In
+    herdrshim, the start rule without `!fg.shell`, StopsToTell always true, a stop that ignores the traits, no
+    esc, a send while still at work, no final codes after esc, a longer wait, a gone pane read as not ready,
+    an uncertain esc read as not pressed, AgentStopPrompt without takes, a context's end read as not pressed,
+    and promptable without takes. In agents, the observe hold dropped, Retell stopping, a stop that ignores
+    StopsToTell, the hold never set or never let go, the log of a press dropped, and the turn dropped from Tell,
+    Quit, QuitHard, Park, parkOne or its context. In the factory runtime, agent_not_ready read as unknown.
+  - Herdr and Rex behave as before: herdr's client is no stop teller, and on Rex Tell goes through AgentPrompt
+    as it did. The turn changes nothing where a note and a quit never overlap.
+  - No migration, no new key, no new dependency, no new environment variable, no herdr call changed. The README
+    is unchanged: herdr-core is not selectable yet.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

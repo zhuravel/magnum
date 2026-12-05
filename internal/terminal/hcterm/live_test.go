@@ -225,6 +225,7 @@ func TestLiveHerdrCore(t *testing.T) {
 	}
 
 	sendWhole(t, c, reviews, root.ID)
+	sendToAnAgent(t, c, reviews, root.ID)
 	statusTimes(t, c, reviews, root.ID)
 	clearedRead(t, c, reviews, root.ID, mark)
 

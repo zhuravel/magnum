@@ -45,7 +45,8 @@ const (
 // Backend is a space of a herdr-core session as a terminal.Backend.
 type Backend struct {
 	ep        terminal.Endpoint
-	helloWait time.Duration // bounds each hello; 0 is callTimeout
+	helloWait time.Duration   // bounds each hello; 0 is callTimeout
+	fgCheck   foregroundCheck // Send's look at the foreground on this machine; nil is psForeground
 }
 
 var _ terminal.Backend = (*Backend)(nil)
@@ -305,19 +306,41 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 //     Enter when it reports a status and did not (at once when it reports
 //     none). The caller's context alone bounds it: one that ends after the
 //     request went out is ErrUncertain, with the text perhaps typed.
+//   - Its if takes idle or working alone (the enum IdleOrWorking): "done" is
+//     refused, invalid_params, with nothing typed.
+//   - It samples a terminal's foreground about twice a second, and clears a
+//     program's status once it finds the shell back there: a program that
+//     ended within the last half second still reads as its last status
+//     (probed: a fake agent's pid was gone about 0.2 s after the Enter that
+//     quit it, and hc named it with its status for up to 0.42 s more).
 //
-// So Send asks hc to type only into a program whose status is still the one
-// at rest that terminal.get just read: done when it read done (a turn the
-// program ended), else idle (if, checked in the same step as the paste, after
-// a person's draft is held). A program at rest at its prompt opens no dialog
-// between the paste and the Enter, and one that went working meanwhile (a
-// person sent their draft) is refused. Any other status, or none, is
-// ErrNotReady with nothing typed (status_mismatch): a program that reports
-// working or error, or reports nothing, is never prompted here. The same
-// check keeps a text out of a shell: hc clears a program's status once its
-// shell is back in the foreground (it samples the foreground every 500 ms,
-// so a program that ended within the last half second still reads as its
-// last status).
+// So Send types only into a program at rest, and never on the core's sample
+// alone:
+//   - The terminal is read (terminal.get), and the foreground it names is
+//     looked at on this machine right before the send (checkForeground: ps
+//     says the process runs, is no zombie, has the name the core gave and
+//     leads the foreground of the terminal's shell now). A record with no
+//     foreground, with the shell alone, of another machine's terminal
+//     (machine/t7), or whose program the look finds gone or changed, is
+//     ErrNotReady, nothing typed. This closes the core's half second: a
+//     program that ended between the look and the paste (a few
+//     milliseconds) still gets the text, and its shell then reads it.
+//   - A program that reports idle gets the text only while its status is
+//     still idle (if "idle", checked in the same step as the paste, after a
+//     person's draft is held): a program at rest at its prompt opens no
+//     dialog between the paste and the Enter, and one that went working
+//     meanwhile (a person sent their draft) is refused.
+//   - A program that reports done (a turn it ended) has no if that hc takes:
+//     it is read again right after the look, and gets the text only when the
+//     second read still shows it done, of the same turn, with the same
+//     foreground (anything else is ErrNotReady, nothing typed), and then with
+//     no if: hc's own refusal of a blocked program stays, in the same step as
+//     the paste. What is left: a turn that starts between that read and the
+//     paste (a person's draft that hc held the paste for, or the program's
+//     own), which gets the paste, and its Enter about 200 ms later.
+//   - Any other status, or none, is asked for idle, which hc refuses
+//     (status_mismatch): ErrNotReady with nothing typed. A program that
+//     reports working or error, or reports nothing, is never prompted here.
 func (b *Backend) Send(ctx context.Context, id, text string) error {
 	if err := terminal.CheckText(text); err != nil {
 		return err
@@ -326,11 +349,12 @@ func (b *Backend) Send(ctx context.Context, id, text string) error {
 }
 
 // send is terminal.send of text (a paste, then Enter), never forced, after
-// terminal.get of a live terminal of the space; atRest asks hc to type only
-// while the program's status is the word at rest it has (restWord). An
-// answer of a kind hc gives before it types (blocked, status_mismatch,
-// finished, not_found) proves nothing was typed; any other failure after the
-// request went out is ErrUncertain (call, kindClasses).
+// terminal.get of a live terminal of the space; atRest is Send's: the look at
+// the foreground on this machine (checkForeground) first, then the status
+// hc is asked to type at (restIf). An answer of a kind hc gives before it
+// types (blocked, status_mismatch, finished, not_found, invalid_params)
+// proves nothing was typed; any other failure after the request went out is
+// ErrUncertain (call, kindClasses).
 func (b *Backend) send(ctx context.Context, id, text string, atRest bool) error {
 	r, err := b.live(ctx, id)
 	if err != nil {
@@ -338,18 +362,39 @@ func (b *Backend) send(ctx context.Context, id, text string, atRest bool) error 
 	}
 	params := map[string]any{"terminal": r.Address, "text": text, "force": false}
 	if atRest {
-		params["if"] = restWord(r)
+		if err := b.checkForeground(ctx, r); err != nil {
+			return err
+		}
+		word, err := b.restIf(ctx, id, r)
+		if err != nil {
+			return err
+		}
+		if word != "" {
+			params["if"] = word
+		}
 	}
 	return b.call(ctx, "terminal.send", params, nil)
 }
 
-// restWord is the status a Send asks hc to type at: done when r's program
-// reports done, else idle, which hc refuses for any status but idle.
-func restWord(r record) string {
-	if r.Status != nil && r.Status.State == string(terminal.StatusDone) {
-		return string(terminal.StatusDone)
+// restIf is the status Send asks hc to type at, for r, the terminal as read
+// before the look at its foreground: idle for a program that reports
+// anything but done (hc refuses any status but idle then), and none for one
+// that reports done, once a second read shows it still done, of the same
+// turn and with the same foreground (hc takes no if of done); a second read
+// that shows anything else is ErrNotReady.
+func (b *Backend) restIf(ctx context.Context, id string, r record) (string, error) {
+	if r.Status == nil || r.Status.State != string(terminal.StatusDone) {
+		return string(terminal.StatusIdle), nil
 	}
-	return string(terminal.StatusIdle)
+	again, err := b.live(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if again.Status == nil || again.Status.State != string(terminal.StatusDone) || again.Turn != r.Turn ||
+		again.Foreground == nil || again.Foreground.PID != r.Foreground.PID {
+		return "", notReady(r.Address, "changed while magnum looked at its foreground (it reported done)")
+	}
+	return "", nil
 }
 
 // Keys is terminal.keys of keys, after terminal.get, once each is in the

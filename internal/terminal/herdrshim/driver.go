@@ -35,6 +35,10 @@ const (
 	// startWait bounds a start whose options give no timeout: herdr's own
 	// upper bound for agent.start.
 	startWait = 300 * time.Second
+	// stopWait bounds AgentStopPrompt's wait for an agent it pressed esc
+	// for to come to rest: Claude Code and Codex end a turn at esc within a
+	// second or two.
+	stopWait = 30 * time.Second
 
 	codeAgentPaneBusy         = "agent_pane_busy"
 	codeAgentStartInputFailed = "agent_start_input_failed"
@@ -366,8 +370,9 @@ func (s *Shim) resolve(ctx context.Context, target string) (string, error) {
 }
 
 // AgentPrompt sends text to the agent target names (its row's name, or a
-// pane id) as herdr's agent.prompt, never into a dialog and never into a
-// shell:
+// pane id) as herdr's agent.prompt, never into a dialog or a shell it or the
+// backend's Send sees (a shell that takes the foreground after the Send's
+// last look gets the text; see the backend's Send for how late it looks):
 //
 //   - A text Send may not paste is refused first (invalid_request).
 //   - The pane is read (Get, and its Process where the Get shows no
@@ -406,12 +411,8 @@ func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr
 	if err != nil {
 		return herdr.AgentInfo{}, err
 	}
-	switch err := s.b.Send(ctx, pane, text); {
-	case err == nil:
-	case errors.Is(err, terminal.ErrNotReady) && !errors.Is(err, terminal.ErrUncertain):
-		return herdr.AgentInfo{}, agentErr(mAgentPrompt, herdr.CodeAgentNotReady, "agent %s in pane %s took no text: %v", target, pane, err)
-	default:
-		return herdr.AgentInfo{}, herdrError(onAgent(mAgentPrompt), err)
+	if err := s.send(ctx, target, pane, text); err != nil {
+		return herdr.AgentInfo{}, err
 	}
 	if wait == nil {
 		return a, nil
@@ -419,10 +420,127 @@ func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr
 	return s.ack(ctx, target, p, a, wait)
 }
 
+// send is the one Send of a prompt to the agent target names in pane, its
+// error in herdr's shape (AgentPrompt).
+func (s *Shim) send(ctx context.Context, target, pane, text string) error {
+	switch err := s.b.Send(ctx, pane, text); {
+	case err == nil:
+		return nil
+	case errors.Is(err, terminal.ErrNotReady) && !errors.Is(err, terminal.ErrUncertain):
+		return agentErr(mAgentPrompt, herdr.CodeAgentNotReady, "agent %s in pane %s took no text: %v", target, pane, err)
+	default:
+		return herdrError(onAgent(mAgentPrompt), err)
+	}
+}
+
+// StopsToTell reports whether an agent at work must stop its turn before
+// it can be told anything (AgentStopPrompt): where the backend's Send types
+// only into a program at rest (Traits.SendsOnlyAtRest, herdr-core), whose
+// AgentPrompt refuses an agent at work.
+func (s *Shim) StopsToTell() bool { return s.b.Traits().SendsOnlyAtRest }
+
+// AgentStopPrompt sends text to the agent target names as AgentPrompt with
+// no wait does, a note the agent must read now, at work or not. Where an
+// agent at work must stop first (StopsToTell) and the agent reports
+// working, it presses esc (the interrupt Claude Code and Codex stop a turn
+// at, and the one herdr-core's terminal.interrupt presses for a program that
+// reports a status) and looks at the pane every Options.Poll, for up to
+// stopWait, until the agent is at rest; only then is the text sent, by the
+// one Send AgentPrompt makes. stopped says that esc was pressed, or may have
+// been (its error uncertain), also when an error follows:
+//
+//   - Whatever AgentPrompt refuses before its Send, this refuses with
+//     nothing pressed: a blocked agent (agent_blocked), a shell alone or no
+//     agent (agent_not_found), an unknown foreground, or an agent that
+//     reports an error or nothing (agent_not_ready).
+//   - After esc: a dialog the agent reports (agent_blocked) or the shell
+//     back alone (agent_not_found) ends the wait at once; an agent still at
+//     work after stopWait, an esc that failed and the caller's context
+//     ending are agent_not_ready, each saying whether esc was pressed.
+//     Nothing is typed for any of them.
+//
+// Elsewhere (Rex, whose Send looks at the status again before its Enter;
+// herdr's own client has no such call) it is AgentPrompt with no wait: an
+// agent at work gets the text, and no key is pressed.
+func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stopped bool, err error) {
+	if err := terminal.CheckText(text); err != nil {
+		return false, herdrError(onAgent(mAgentPrompt), err)
+	}
+	pane, err := s.resolve(ctx, target)
+	if err != nil {
+		return false, err
+	}
+	p, _, err := s.agentAt(ctx, target, pane)
+	switch {
+	case err != nil:
+		return false, err
+	case p.Status == terminal.StatusWorking && s.StopsToTell():
+		if stopped, err = s.stopTurn(ctx, target, pane); err != nil {
+			return stopped, err
+		}
+	case !s.takes(p.Status):
+		return false, notTaken(target, pane, p.Status)
+	}
+	return stopped, s.send(ctx, target, pane, text)
+}
+
+// stopTurn presses esc in pane, where the agent target names reports
+// working, and waits for it to come to rest (AgentStopPrompt). pressed says
+// the key reached the pane, or may have.
+func (s *Shim) stopTurn(ctx context.Context, target, pane string) (pressed bool, err error) {
+	if err := s.b.Keys(ctx, pane, terminal.KeyEsc); err != nil {
+		if errors.Is(err, terminal.ErrGone) {
+			return false, herdrError(onAgent(mAgentPrompt), err)
+		}
+		pressed = errors.Is(err, terminal.ErrUncertain)
+		return pressed, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
+			"agent %s in pane %s: its interrupt (esc) failed (pressed: %t), so nothing was typed: %v", target, pane, pressed, err)
+	}
+	start := s.o.Clock.Now()
+	for {
+		if err := s.o.Clock.Sleep(ctx, s.o.Poll); err != nil {
+			return true, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
+				"agent %s in pane %s: its interrupt (esc) was pressed, and the wait for it to come to rest ended (%v); nothing was typed",
+				target, pane, err)
+		}
+		p, _, err := s.agentAt(ctx, target, pane)
+		switch {
+		case err == nil && atRest(p.Status):
+			return true, nil
+		case herdr.IsCode(err, herdr.CodeAgentBlocked), herdr.IsCode(err, herdr.CodeAgentNotFound):
+			return true, err
+		}
+		if s.o.Clock.Now().Sub(start) >= stopWait {
+			return true, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
+				"agent %s in pane %s: its interrupt (esc) was pressed, and it did not come to rest within %s (it reports %q); nothing was typed",
+				target, pane, stopWait, statusOf(err, p))
+		}
+	}
+}
+
+// notTaken is the refusal of a prompt to the agent target names in pane,
+// which reports st, a status it may not take (takes).
+func notTaken(target, pane string, st terminal.Status) error {
+	return agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
+		"agent %s in pane %s reports %q: a prompt goes only to an agent at rest, idle or done, or at work where the backend "+
+			"looks at its status again before the Enter", target, pane, st)
+}
+
 // promptable reads pane, of the agent target names, and refuses a prompt to
 // it unless an agent that may take one runs there (AgentPrompt, takes); it
 // returns the pane as read, the base of the ack, and its agent.
 func (s *Shim) promptable(ctx context.Context, target, pane string) (terminal.Pane, herdr.AgentInfo, error) {
+	p, a, err := s.agentAt(ctx, target, pane)
+	if err == nil && !s.takes(p.Status) {
+		err = notTaken(target, pane, p.Status)
+	}
+	return p, a, err
+}
+
+// agentAt reads pane, of the agent target names, and refuses anything there
+// but an agent that reports no dialog (promptable's refusals but takes'); it
+// returns the pane as read and its agent.
+func (s *Shim) agentAt(ctx context.Context, target, pane string) (terminal.Pane, herdr.AgentInfo, error) {
 	p, fg, err := s.look(ctx, pane)
 	if err != nil {
 		return terminal.Pane{}, herdr.AgentInfo{}, herdrError(onAgent(mAgentPrompt), err)
@@ -442,10 +560,6 @@ func (s *Shim) promptable(ctx context.Context, target, pane string) (terminal.Pa
 		return p, a, agentErr(mAgentPrompt, herdr.CodeAgentNotFound, "agent %s: no agent runs in pane %s", target, pane)
 	case p.Status == terminal.StatusBlocked:
 		return p, a, agentErr(mAgentPrompt, herdr.CodeAgentBlocked, "agent %s in pane %s is blocked (%s)", target, pane, p.Kind)
-	case !s.takes(p.Status):
-		return p, a, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
-			"agent %s in pane %s reports %q: a prompt goes only to an agent at rest, idle or done, or at work where the backend "+
-				"looks at its status again before the Enter", target, pane, p.Status)
 	}
 	return p, a, nil
 }

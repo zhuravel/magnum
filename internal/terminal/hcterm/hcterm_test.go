@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -383,6 +384,7 @@ func TestTheCoresAnswerToInputSaysWhetherItMayHaveArrived(t *testing.T) {
 			if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 				t.Fatal(err)
 			}
+			f.setForeground("t1", agentProc) // Send's look finds a program, never the shell alone
 			f.fail("terminal.send", fakeAnswer{line: c.line})
 			f.fail("terminal.keys", fakeAnswer{line: c.line})
 			for m, err := range map[string]error{"Run": b.Run(t.Context(), "t1", "echo hello"), "Keys": b.Keys(t.Context(), "t1", "y"),
@@ -492,6 +494,7 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 			if _, _, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 				t.Fatal(err)
 			}
+			f.setForeground("t1", agentProc) // Send's look finds a program, never the shell alone
 			for _, m := range []string{"terminal.read", "terminal.send", "terminal.keys"} {
 				f.fail(m, c.answer)
 			}
@@ -1106,6 +1109,7 @@ func TestAHelloWithNoAnswerSentNothing(t *testing.T) {
 	if _, _, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
+	f.setForeground("t1", agentProc) // Send's look finds a program, never the shell alone
 	for _, c := range []struct {
 		name, method string
 		call         func(context.Context) error
@@ -1401,6 +1405,7 @@ func TestSendToABlockedProgramTypesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.setForeground(root.ID, agentProc)
 	for _, st := range []map[string]any{{"app": "claude", "state": "blocked", "kind": "permission"}, {"app": "codex", "state": "blocked"}} {
 		f.setStatus(root.ID, st)
 		err := b.Send(t.Context(), root.ID, "Review PR #12.\nThen post.")
@@ -1421,10 +1426,13 @@ func TestSendToABlockedProgramTypesNothing(t *testing.T) {
 }
 
 // Send asks hc to type only while the program's status is still the one at
-// rest that the terminal's read showed: done after a turn the program ended,
-// else idle. A program that reports working or error, or reports nothing (a
-// shell), gets nothing, ErrNotReady alone in hc's words, and hc is asked for
-// idle, which it refuses for them; Run asks for no status.
+// rest that the terminal's read showed: idle, which hc checks in the same
+// step as the paste. hc takes no if of done (invalid_params, probed on hc
+// 0.1.23), so a program that reports done is read a second time after the
+// look at its foreground, and the send asks for no status. A program that
+// reports working or error, or reports nothing, gets nothing, ErrNotReady
+// alone in hc's words, and hc is asked for idle, which it refuses for them;
+// Run asks for no status.
 func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
@@ -1434,9 +1442,11 @@ func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
 	}
 	f.setForeground(root.ID, agentProc)
 	for _, c := range []struct {
-		state, asked string
-		typed        bool
-	}{{"idle", "idle", true}, {"done", "done", true}, {"working", "idle", false}, {"error", "idle", false}, {"", "idle", false}} {
+		state string
+		asked any
+		gets  int
+		typed bool
+	}{{"idle", "idle", 1, true}, {"done", nil, 2, true}, {"working", "idle", 1, false}, {"error", "idle", 1, false}, {"", "idle", 1, false}} {
 		if c.state == "" {
 			f.setStatus(root.ID, nil)
 		} else {
@@ -1446,15 +1456,19 @@ func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
 		before := len(f.typed(root.ID))
 		err := b.Send(t.Context(), root.ID, "Review PR #12.\nThen post.")
 		var asked any
+		gets := 0
 		for _, r := range f.requests() {
-			if r.Method == "terminal.send" {
+			switch r.Method {
+			case "terminal.send":
 				asked = r.Params["if"]
+			case "terminal.get":
+				gets++
 			}
 		}
 		typed := len(f.typed(root.ID)) > before
 		switch {
-		case asked != c.asked:
-			t.Errorf("Send to a program that reports %q asked hc for %v, want %q", c.state, asked, c.asked)
+		case asked != c.asked || gets != c.gets:
+			t.Errorf("Send to a program that reports %q asked hc for %v after %d reads, want %v after %d", c.state, asked, gets, c.asked, c.gets)
 		case c.typed && (err != nil || !typed):
 			t.Errorf("Send to a program that reports %q = %v, typed %v; want the text", c.state, err, typed)
 		case !c.typed && (!slices.Equal(classesOf(err), []string{"ErrNotReady"}) || typed || !strings.Contains(err.Error(), "not idle")):
@@ -1470,5 +1484,166 @@ func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
 		if _, ok := r.Params["if"]; r.Method == "terminal.send" && ok {
 			t.Errorf("Run asked hc for a status: %v", r.Params)
 		}
+	}
+}
+
+// A program that reports done gets a Send only while a second read, right
+// after the look at its foreground, still shows it done, of the same turn,
+// with the same foreground: a turn it starts between the reads (a person's
+// draft, its own notification) or a status it clears gets nothing,
+// ErrNotReady alone, with no terminal.send at all.
+func TestSendToADoneProgramReadsItAgainAfterTheLook(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(f *fakeCore, addr string)
+	}{
+		{"it went working", func(f *fakeCore, addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "working"}) }},
+		{"a turn went by", func(f *fakeCore, addr string) {
+			f.setStatus(addr, map[string]any{"app": "claude", "state": "working"})
+			f.setStatus(addr, map[string]any{"app": "claude", "state": "done"})
+		}},
+		{"another program leads the foreground", func(f *fakeCore, addr string) {
+			f.setForeground(addr, terminal.Proc{PID: 4344, Name: "claude", Argv: []string{"claude"}})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeCore(t)
+			b := f.backend("reviews")
+			_, root, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.setForeground(root.ID, agentProc)
+			f.setStatus(root.ID, map[string]any{"app": "claude", "state": "done"})
+			f.onLook(func() { c.change(f, root.ID) })
+			f.clearRequests()
+			err = b.Send(t.Context(), root.ID, "Review PR #12.\nThen post.")
+			if got := classesOf(err); !slices.Equal(got, []string{"ErrNotReady"}) || !strings.Contains(err.Error(), "changed while magnum looked") {
+				t.Fatalf("Send = %v in %v, want ErrNotReady alone, saying the program changed", err, got)
+			}
+			if slices.ContainsFunc(f.requests(), func(r fakeReq) bool { return r.Method == "terminal.send" }) || len(f.typed(root.ID)) > 0 {
+				t.Fatalf("requests %v, typed %q: want no terminal.send", f.requests(), f.typed(root.ID))
+			}
+		})
+	}
+}
+
+// Right before a Send types, the program the terminal's record names in its
+// foreground is looked at on this machine (the core samples a foreground
+// about twice a second, so a program that has just ended still reads as
+// itself, with its status): the look gets the shell's pid, the program's and
+// its name, and a program that no longer runs gets nothing, ErrNotReady
+// alone, with no terminal.send. A record that shows the shell alone, or no
+// foreground yet, or names a terminal of another machine (machine/t7, whose
+// processes no look here sees) is ErrNotReady with no look at all. Run, a
+// line for a shell, makes no look.
+func TestSendLooksAtTheForegroundOnThisMachineFirst(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := f.term(root.ID).pid
+	f.setForeground(root.ID, agentProc)
+	f.setStatus(root.ID, map[string]any{"app": "claude", "state": "idle"})
+	if err := b.Send(ctx, root.ID, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.lookedAt(), []fakeLook{{shell, agentProc.PID, agentProc.Name}}; !slices.Equal(got, want) {
+		t.Fatalf("looks %+v, want %+v: the shell's pid, the program's and its name, as the core named them", got, want)
+	}
+
+	f.die(root.ID) // it ended; the core has not sampled the shell back yet, and still says idle
+	f.clearRequests()
+	before := len(f.typed(root.ID))
+	err = b.Send(ctx, root.ID, "second\nline")
+	if got := classesOf(err); !slices.Equal(got, []string{"ErrNotReady"}) || !strings.Contains(err.Error(), "no process runs") {
+		t.Fatalf("Send to a program that ended = %v in %v, want ErrNotReady alone, saying why", err, got)
+	}
+	if slices.ContainsFunc(f.requests(), func(r fakeReq) bool { return r.Method == "terminal.send" }) || len(f.typed(root.ID)) > before {
+		t.Fatalf("requests %v: want no terminal.send to a program that ended", f.requests())
+	}
+
+	n := len(f.lookedAt())
+	for _, c := range []struct{ name, id, fields, want string }{
+		{"the shell alone", "t1", `"pid":4101,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/"},"status":{"app":"claude","state":"idle"}`, "shell alone"},
+		{"no foreground yet", "t1", `"pid":4101,"foreground":null,"status":{"app":"claude","state":"idle"}`, "no foreground"},
+		{"another machine's terminal", "mac/t9", `"pid":4101,"foreground":{"pid":4343,"name":"claude","argv":["claude"],"cwd":"/"},"status":{"app":"claude","state":"idle"}`,
+			"another machine"},
+	} {
+		line := strings.Replace(canned(c.fields, false), `"address":"t1"`, `"address":"`+c.id+`"`, 1)
+		f.fail("terminal.get", fakeAnswer{line: line, once: true})
+		f.clearRequests()
+		err := b.Send(ctx, c.id, "third")
+		if got := classesOf(err); !slices.Equal(got, []string{"ErrNotReady"}) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: Send = %v in %v, want ErrNotReady alone, saying %q", c.name, err, got, c.want)
+		}
+		if slices.ContainsFunc(f.requests(), func(r fakeReq) bool { return r.Method == "terminal.send" }) {
+			t.Errorf("%s: requests %v, want no terminal.send", c.name, f.requests())
+		}
+	}
+	if got := f.lookedAt(); len(got) != n {
+		t.Fatalf("looks %+v after records that show no program, want none of them looked at", got[n:])
+	}
+	if err := b.Run(ctx, root.ID, "echo hello"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.lookedAt(); len(got) != n {
+		t.Fatalf("Run looked at the foreground: %+v", got[n:])
+	}
+}
+
+// The look reads ps's rows of the shell and the program: the program runs,
+// is no zombie, leads its terminal's foreground group and has the name the
+// core gave it (or one cut at the system's limit), and the shell runs with
+// that group in its terminal's foreground. The rows are as ps printed them on
+// macOS during the probe (pid, tpgid, stat, ucomm).
+func TestTheLookReadsPsRows(t *testing.T) {
+	const shell, fg = 88553, 88588
+	for _, c := range []struct {
+		name, out, core, want string
+	}{
+		{"a fake agent at work", "88553 88588 Ss   zsh\n88588 88588 S+   Python\n", "Python", ""},
+		{"a native Claude Code, named by its version", "88553 88588 Ss   zsh\n88588 88588 S+   2.1.334\n", "2.1.334", ""},
+		{"a name ps cut", "88553 88588 Ss   zsh\n88588 88588 S+   com.example.agen\n", "com.example.agent-helper", ""},
+		{"a name with spaces", "88553 88588 Ss   zsh\n88588 88588 S+   Code Helper\n", "Code Helper", ""},
+		{"the program ended, its shell back", "88553 88553 Ss+  zsh\n", "Python", "no process runs"},
+		{"the program a zombie", "88553 88588 Ss   zsh\n88588 88588 Z+   Python\n", "Python", "zombie"},
+		{"the program no longer leads the foreground", "88553 88553 Ss+  zsh\n88588 88553 S    Python\n", "Python", "no longer leads"},
+		{"another program under the pid", "88553 88588 Ss   zsh\n88588 88588 S+   sleep\n", "Python", `is "sleep" now`},
+		{"a short name that only starts the core's", "88553 88588 Ss   zsh\n88588 88588 S+   2.1.33\n", "2.1.334", `is "2.1.33" now`},
+		{"the shell ended", "88588 88588 S+   Python\n", "Python", "shell (pid 88553) no longer runs"},
+		{"another terminal's foreground", "88553 90000 Ss   zsh\n88588 88588 S+   Python\n", "Python", "foreground is process group 90000"},
+		{"nothing", "", "Python", "no process runs"},
+	} {
+		err := hcterm.ForegroundNow(c.out, shell, fg, c.core)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v, want the program found in the foreground", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: %v, want an error saying %q", c.name, err, c.want)
+		}
+	}
+}
+
+// The default look asks the system's own table of processes (ps), never the
+// core's sample: a program that runs but leads no terminal's foreground is
+// refused, and one that has ended is a pid where no process runs.
+func TestTheDefaultLookAsksTheSystem(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), "sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if err := hcterm.PsForeground(t.Context(), os.Getpid(), pid, "sleep"); err == nil || !strings.Contains(err.Error(), "no longer leads") {
+		t.Fatalf("look at a sleep in no terminal's foreground = %v, want it refused as no foreground's leader", err)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if err := hcterm.PsForeground(t.Context(), os.Getpid(), pid, "sleep"); err == nil || !strings.Contains(err.Error(), "no process runs") {
+		t.Fatalf("look at a sleep that ended = %v, want no process there", err)
 	}
 }

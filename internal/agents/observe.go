@@ -303,10 +303,12 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 	if sid == "" {
 		sid = m.recoverSessionID(ctx, s, now) // herdr's session hook gave none: the Codex rollout's
 	}
-	held := false // idle, but background work, or a Codex turn its rollout shows going on, keeps the turn going
+	// idle, but background work, a Codex turn its rollout shows going on, or
+	// a Tell that stopped the agent to type a note keeps the turn going
+	held := false
 	if idle && o.Run != nil && (o.Run.State == store.RunSubmitted || o.Run.State == store.RunWorking) {
 		o.Background, held = m.backgroundWait(ctx, s, sid, *o.Run)
-		held = held || m.codexTurnGoing(ctx, s, sid, *o.Run, a.AgentStatus, now)
+		held = held || m.codexTurnGoing(ctx, s, sid, *o.Run, a.AgentStatus, now) || m.isTelling(s.ID)
 	}
 	prev, prevAt := herdr.Status(store.Deref(s.AgentStatus)), s.AgentStatusAt // before this tick
 	err := m.d.Store.TransitionSession(ctx, s.ID, liveStates, store.SessionLive, func(u *store.SessionUpdate) {

@@ -2,7 +2,9 @@ package hcterm_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -50,6 +52,16 @@ type fakeCore struct {
 	reqs       []fakeReq // the requests but hellos
 	hellos     []fakeReq
 	fails      map[string]fakeAnswer
+	dead       map[int]bool // pids whose process ended while the core still names them (die)
+	looks      []fakeLook   // the looks of the adapter's Sends at a foreground (look)
+	afterLook  func()       // runs after each look (onLook)
+}
+
+// fakeLook is one look of a Send at a terminal's foreground: the shell's
+// pid, the foreground leader's and its name.
+type fakeLook struct {
+	shell, fg int
+	name      string
 }
 
 // fakeTerm is one terminal of the fake core.
@@ -104,7 +116,7 @@ func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
 	dir := shortTempDir(t)
 	f := &fakeCore{t: t, path: filepath.Join(dir, "reviews.sock"), generation: 1, id: "a1d33657636bf2d43a9751c4270ab92a",
-		clock: 1796365295038, pid: 4100, fails: map[string]fakeAnswer{}}
+		clock: 1796365295038, pid: 4100, fails: map[string]fakeAnswer{}, dead: map[int]bool{}}
 	t.Cleanup(func() { // before the folder's removal: cleanups run last first
 		f.mu.Lock()
 		f.stopLocked()
@@ -116,14 +128,74 @@ func newFakeCore(t *testing.T) *fakeCore {
 	return f
 }
 
-// backend is the adapter on space of the fake core.
+// backend is the adapter on space of the fake core, its Sends' looks at a
+// foreground made at the fake core (look) in place of ps.
 func (f *fakeCore) backend(space string) *hcterm.Backend {
 	f.t.Helper()
 	b, err := hcterm.New(terminal.Endpoint{Name: space, Socket: f.path})
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	hcterm.SetForegroundCheck(b, f.look)
 	return b
+}
+
+// look is the fake core's machine as ps would show it to a Send's look at a
+// terminal's foreground: fg runs, named name, as the foreground of the live
+// terminal whose shell is shell, unless its process ended (die).
+func (f *fakeCore) look(_ context.Context, shell, fg int, name string) error {
+	f.mu.Lock()
+	f.looks = append(f.looks, fakeLook{shell, fg, name})
+	err, after := f.lookLocked(shell, fg, name), f.afterLook
+	f.mu.Unlock()
+	if after != nil {
+		after()
+	}
+	return err
+}
+
+// lookLocked is look's answer. f.mu is held.
+func (f *fakeCore) lookLocked(shell, fg int, name string) error {
+	if f.dead[fg] {
+		return errors.New("no process runs with that pid now")
+	}
+	for _, t := range f.terms {
+		if t.state == "live" && t.pid == shell && len(t.fg) > 0 && t.fg[0].PID == fg {
+			if t.fg[0].Name != name {
+				return fmt.Errorf("the process with that pid is %q now", t.fg[0].Name)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("the terminal's foreground is not process group %d", fg)
+}
+
+// onLook has fn run after each look, before the Send goes on: what the
+// program does between the look and the send.
+func (f *fakeCore) onLook(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.afterLook = fn
+}
+
+// die has the program in the terminal's foreground end while the core has
+// not sampled the foreground again: the record still names it, with its
+// status, but its process no longer runs.
+func (f *fakeCore) die(addr string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.term(addr)
+	if len(t.fg) == 0 {
+		f.t.Fatalf("fake core: %s runs no program to end", addr)
+	}
+	f.dead[t.fg[0].PID] = true
+}
+
+// lookedAt are the looks at a foreground since the core started.
+func (f *fakeCore) lookedAt() []fakeLook {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.looks)
 }
 
 // harness is the adapter on space reviews as the contract suite drives it.
@@ -400,13 +472,18 @@ func (f *fakeCore) read(t *fakeTerm, p map[string]any) (any, map[string]any) {
 	return map[string]any{"complete": complete, "how": how, "text": strings.Join(t.lines[len(t.lines)-n:], "\n")}, nil
 }
 
-// send is hc 0.1.23's terminal.send (probed, and read in its source): a
-// blocked program refuses it with nothing typed unless force; with an "if",
-// a program whose status's word is another, or that reports none, refuses it
-// with nothing typed (status_mismatch); else it pastes the text
-// ("paste:<text>") and presses Enter ("key:enter", the byte terminal.keys'
-// enter types) without a second look at the status.
+// send is hc 0.1.23's terminal.send (probed, and read in its source): an
+// "if" other than idle or working is refused before anything else
+// (invalid_params: its enum is IdleOrWorking, and "done" is no variant of it,
+// probed 2026-12-05); a blocked program refuses it with nothing typed unless
+// force; with an "if", a program whose status's word is another, or that
+// reports none, refuses it with nothing typed (status_mismatch); else it
+// pastes the text ("paste:<text>") and presses Enter ("key:enter", the byte
+// terminal.keys' enter types) without a second look at the status.
 func (f *fakeCore) send(t *fakeTerm, p map[string]any) (any, map[string]any) {
+	if want, ok := p["if"]; ok && want != "idle" && want != "working" {
+		return nil, hcErr(-32602, "invalid_params", "see `hc schema`", fmt.Sprintf("unknown variant `%v`, expected `idle` or `working`", want))
+	}
 	if t.state != "live" {
 		return nil, finished(t)
 	}

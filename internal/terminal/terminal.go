@@ -161,9 +161,11 @@ type Traits struct {
 	// backend, and any other with ErrNotReady. herdr-core's: its
 	// terminal.send presses Enter about 200 ms after the paste without a
 	// second look at the status, so its adapter asks it to type only into a
-	// program whose status is still the idle or done it just read (if),
-	// which opens no dialog in between. Without it Send types into a program
-	// of any status but blocked.
+	// program whose status is still the idle it just read (if), which opens
+	// no dialog in between, and into one that reports done (which hc's if
+	// does not take) only while a second read still shows the same turn
+	// done (see hcterm's Send for what is left). Without it Send types into
+	// a program of any status but blocked.
 	SendsOnlyAtRest bool
 }
 
@@ -227,15 +229,18 @@ type Backend interface {
 	// its terminal.send presses Enter about 200 ms after the paste without a
 	// second look, so there Send types only into a program that reports
 	// itself at rest, idle or done, Traits.SendsOnlyAtRest, which opens no
-	// dialog in between; see hcterm's Send). Where the pane's shell alone runs (the program
-	// ended: the shell would run each line as a command), Send types nothing
-	// and fails with ErrNotReady; a backend checks that in the same step as
-	// it types too (herdr-core: its status of a program clears once the
-	// shell is back in the foreground, which it samples every half second,
-	// and a Send there then refuses; within that half second it does not
-	// see the shell). Each check holds where the backend sees what it checks:
-	// a dialog the program does not report, or a shell the backend has not
-	// sampled yet, gets the text. An error of ErrUncertain says the
+	// dialog in between; see hcterm's Send). Where the pane's shell alone
+	// runs (the program ended: the shell would run each line as a command),
+	// Send types nothing and fails with ErrNotReady; a backend checks that
+	// in the same step as it types too, or right before (herdr-core samples
+	// the foreground only every half second, so its adapter looks at the
+	// program the core names on this machine right before the paste, and
+	// refuses one that ended, and any terminal of another machine). Each
+	// check holds where the backend sees what it checks: a dialog the
+	// program does not report gets the text, and so does a shell that
+	// takes the foreground between herdr-core's look and its paste (a
+	// program that ends within those few milliseconds). An error of
+	// ErrUncertain says the
 	// paste may have arrived and the Enter may or may not have; any other
 	// error proves that nothing was typed. A backend without it (herdr,
 	// which keeps its own agent.prompt) fails with ErrUnsupported, after the

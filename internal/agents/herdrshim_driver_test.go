@@ -2,6 +2,7 @@ package agents
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
@@ -248,32 +250,304 @@ func TestAStartingSessionNamesItsPaneOnlyOnceItsKindRuns(t *testing.T) {
 	}
 }
 
+// hcEnvTraits are herdr-core's traits as the shim env needs them: a Send
+// only into a program at rest (Traits.SendsOnlyAtRest).
+var hcEnvTraits = terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true, SendsOnlyAtRest: true}
+
+// tellingAtWork is a shim env of traits tr whose review agent is at work on
+// a prompt magnum sent: it returns the env, the backend, the review's pane
+// and its run. onKey gets each key pressed in a pane.
+func tellingAtWork(t *testing.T, tr terminal.Traits, onKey func(pane, key string)) (*env, *shellBackend, string, store.Run) {
+	t.Helper()
+	e, b := newShimEnvWith(t, tr)
+	script(b, atRest, []terminal.Status{terminal.StatusWorking}, onKey)
+	ws := e.started()
+	id, err := e.m.Prompt(e.ctx, e.pr, RoleClaude, store.RunInitial, "/code-review https://x high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := e.run1(id)
+	if run.State != store.RunWorking {
+		t.Fatalf("run %+v, want working", run)
+	}
+	return e, b, ws.Panes[RoleClaude], run
+}
+
+// keyed is what was pressed or pasted into pane since its n-th input.
+func keyed(b *shellBackend, pane string, n int) []string { return b.Typed(pane)[n:] }
+
 // Tell's text (a reviewer's time-up call, the factory's nudge of a hung
-// turn) reaches an agent at work over the shim where the backend's Send
-// looks at the status again right before its Enter (Rex), as it does over
-// herdr. Where Send does not (Traits.SendsOnlyAtRest, herdr-core), nothing
-// is typed and Tell fails.
-func TestTellOverTheShimReachesAnAgentAtWorkOnlyWhereSendLooksAgain(t *testing.T) {
+// turn) reaches an agent at work over the shim. Where the backend's Send
+// looks at the status again right before its Enter (Rex), it goes as over
+// herdr, with no key pressed. Where Send types only at rest
+// (Traits.SendsOnlyAtRest, herdr-core), Tell presses esc first and types
+// the text once the agent is at rest, the log saying so; meanwhile the
+// observe pass holds the run's turn going, so the rest the interrupt brings
+// never ends the run before the text is typed.
+func TestTellOverTheShimStopsAnAgentAtWorkOnlyWhereSendTypesAtRestAlone(t *testing.T) {
 	for _, onlyAtRest := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sends only at rest %v", onlyAtRest), func(t *testing.T) {
-			e, b := newShimEnvWith(t, terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true, SendsOnlyAtRest: onlyAtRest})
-			script(b, atRest, []terminal.Status{terminal.StatusWorking}, nil)
-			e.started()
-			id, err := e.m.Prompt(e.ctx, e.pr, RoleClaude, store.RunInitial, "/code-review https://x high")
+			var (
+				e       *env
+				b       *shellBackend
+				obs     []Observation
+				holding []bool // whether the observe pass held the turn at each Enter
+			)
+			tr := hcEnvTraits
+			tr.SendsOnlyAtRest = onlyAtRest
+			e, b, pane, run := tellingAtWork(t, tr, func(pane, key string) {
+				if key == "enter" && e != nil { // e is nil during the Prompt that set the run to work
+					holding = append(holding, e.m.isTelling(e.session(RoleClaude).ID))
+				}
+				if key != "esc" {
+					return
+				}
+				// The interrupt ends the turn: passes CompletionGap apart see the agent at rest.
+				b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+				for range CompletionIdleTicks + 1 {
+					e.clock.Add(CompletionGap + time.Second)
+					obs = append(obs, e.observe()[RoleClaude])
+				}
+			})
+			n, before := sends(b), len(b.Typed(pane))
+			if err := e.m.Tell(e.ctx, run, "Your time is up: write your report now."); err != nil || sends(b) != n+1 {
+				t.Fatalf("Tell to an agent at work = %v after %d more sends, want it sent once", err, sends(b)-n)
+			}
+			want := []string{"paste:Your time is up: write your report now.", "key:enter"}
+			if onlyAtRest {
+				want = append([]string{"key:esc"}, want...)
+			}
+			if got := keyed(b, pane, before); !slices.Equal(got, want) {
+				t.Fatalf("typed %q, want %q", got, want)
+			}
+			if onlyAtRest && len(obs) == 0 {
+				t.Fatal("no observe pass ran while Tell waited: the test proves nothing")
+			}
+			if len(holding) == 0 || holding[len(holding)-1] != onlyAtRest {
+				t.Fatalf("the turn held at the text's Enter: %v, want %v (no hold where no interrupt is pressed)", holding, onlyAtRest)
+			}
+			for i, o := range obs {
+				if o.Kind == ObsCompleted || o.Session.IdleTicks != 0 {
+					t.Fatalf("observe pass %d while Tell waited = kind %q, idle_ticks %d: the interrupt's rest ended the run", i+1, o.Kind, o.Session.IdleTicks)
+				}
+			}
+			if r := e.run1(run.ID); r.State != store.RunWorking || e.m.isTelling(*run.SessionID) {
+				t.Fatalf("after Tell the run is %s, telling %v; want it at work on the text, the hold let go", r.State, e.m.isTelling(*run.SessionID))
+			}
+			if said := len(e.logs.records("pressed the interrupt (esc)")) > 0; said != onlyAtRest {
+				t.Fatalf("the log says the interrupt was pressed: %v, want %v", said, onlyAtRest)
+			}
+		})
+	}
+}
+
+// An agent that does not come to rest after the interrupt gets nothing
+// typed: Tell fails with agent_not_ready (the factory's ledger counts that
+// as never sent), the log says the interrupt was pressed and nothing was
+// typed, and the hold is let go, the run still at work.
+func TestTellTypesNothingIntoAnAgentTheInterruptDidNotStop(t *testing.T) {
+	e, b, pane, run := tellingAtWork(t, hcEnvTraits, nil)
+	n, before := sends(b), len(b.Typed(pane))
+	err := e.m.Tell(e.ctx, run, "Your time is up: write your report now.")
+	if !herdr.IsCode(err, herdr.CodeAgentNotReady) || sends(b) != n {
+		t.Fatalf("Tell to an agent that stays at work = %v after %d more sends, want agent_not_ready and no Send", err, sends(b)-n)
+	}
+	if got := keyed(b, pane, before); !slices.Equal(got, []string{"key:esc"}) {
+		t.Fatalf("typed %q, want esc alone", got)
+	}
+	if rs := e.logs.records("pressed the interrupt (esc)"); len(rs) != 1 || !strings.Contains(rs[0].line, "typed nothing") {
+		t.Fatalf("log %q, want one line that says the interrupt was pressed and nothing typed", e.logs.lines)
+	}
+	if r := e.run1(run.ID); r.State != store.RunWorking || e.m.isTelling(*run.SessionID) {
+		t.Fatalf("after Tell the run is %s, telling %v; want it at work, the hold let go", r.State, e.m.isTelling(*run.SessionID))
+	}
+}
+
+// A blocked agent, or a dialog on screen, gets no key and no text: Tell
+// fails with ErrBlocked, where it also stops an agent at work.
+func TestTellPressesNothingIntoADialog(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(b *shellBackend, pane string)
+	}{
+		{"the agent reports blocked", func(b *shellBackend, pane string) { b.SetBlocked(pane, KindClaude, "permission") }},
+		{"a dialog on screen", func(b *shellBackend, pane string) { show(b, pane, claudeRmPrompt) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, b, pane, run := tellingAtWork(t, hcEnvTraits, nil)
+			c.set(b, pane)
+			n, before := sends(b), len(b.Typed(pane))
+			if err := e.m.Tell(e.ctx, run, "Your time is up."); !errors.Is(err, ErrBlocked) || sends(b) != n {
+				t.Fatalf("Tell = %v after %d more sends, want %v and no Send", err, sends(b)-n, ErrBlocked)
+			}
+			if got := keyed(b, pane, before); len(got) > 0 {
+				t.Fatalf("typed %q into a dialog, want nothing", got)
+			}
+		})
+	}
+}
+
+// Retell, of a run whose turn ended, never presses an interrupt: an agent
+// at work again (its own turn, or a person's) where the backend types only
+// at rest is refused, agent_not_ready, with nothing pressed or typed, and
+// the run stays ended.
+func TestRetellNeverStopsAnAgentAtWork(t *testing.T) {
+	e, b, pane, run := tellingAtWork(t, hcEnvTraits, nil)
+	b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+	for range CompletionIdleTicks + 1 {
+		e.clock.Add(CompletionGap + time.Second)
+		e.observe()
+	}
+	if r := e.run1(run.ID); r.State != store.RunEnded {
+		t.Fatalf("run %s, want ended", r.State)
+	}
+	b.SetStatus(pane, KindClaude, terminal.StatusWorking)
+	n, before := sends(b), len(b.Typed(pane))
+	err := e.m.Retell(e.ctx, e.run1(run.ID), "Rewrite the report.")
+	if !herdr.IsCode(err, herdr.CodeAgentNotReady) || sends(b) != n {
+		t.Fatalf("Retell to an agent at work = %v after %d more sends, want agent_not_ready and no Send", err, sends(b)-n)
+	}
+	if got := keyed(b, pane, before); len(got) > 0 {
+		t.Fatalf("Retell typed %q, want nothing pressed", got)
+	}
+	if r := e.run1(run.ID); r.State != store.RunEnded {
+		t.Fatalf("run %s after a refused Retell, want still ended", r.State)
+	}
+}
+
+// inputs are the calls since the n-th that type, press or close: a read
+// is none.
+func inputs(b *shellBackend, n int) []string {
+	var out []string
+	for _, c := range b.Calls()[n:] {
+		if slices.Contains([]string{"Run", "Send", "Keys", "ClosePane", "CloseGroup", "End"}, c.Method) {
+			out = append(out, c.Method+" "+c.Target)
+		}
+	}
+	return out
+}
+
+// turnHolders is how many have session id's turn at its pane or wait for
+// it (turnAt).
+func (m *Manager) turnHolders(id int64) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t := m.turns[id]; t != nil {
+		return t.n
+	}
+	return 0
+}
+
+// holdTurn takes session id's turn as a note or a quit under way would; the
+// func it returns gives the turn back, once, and so does the test's end, so a
+// test that fails while it holds the turn leaves no one waiting for it.
+func holdTurn(t *testing.T, m *Manager, id int64) func() {
+	t.Helper()
+	release, err := m.turnAt(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	free := func() { once.Do(release) }
+	t.Cleanup(free)
+	return free
+}
+
+// waitTurns waits, up to 5 s, until n hold or wait for session id's turn.
+func waitTurns(t *testing.T, m *Manager, id int64, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for m.turnHolders(id) != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d hold or wait for session %d's turn, want %d", m.turnHolders(id), id, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A note and a quit of one session take turns: a Tell that comes while a
+// quit has the session's turn waits for it, then finds the session quit
+// (ErrNoSession) with nothing typed; one whose context ends while it waits
+// gives up with nothing typed. A quit (Quit, QuitHard, a park's quit of
+// one agent) that comes while a Tell has the turn waits too, pressing
+// nothing until the Tell is done.
+func TestANoteAndAQuitOfOneSessionTakeTurns(t *testing.T) {
+	e, b, pane, run := tellingAtWork(t, hcEnvTraits, nil)
+	sid := *run.SessionID
+	release := holdTurn(t, e.m, sid) // a quit under way
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel()
+	cut := make(chan error, 1)
+	go func() { cut <- e.m.Tell(ctx, run, "Your time is up.") }()
+	select {
+	case err := <-cut:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Tell whose context ended while it waited = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Tell whose context ended still waits for the session's turn")
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.m.Tell(e.ctx, run, "Your time is up.") }()
+	waitTurns(t, e.m, sid, 2)
+	calls := len(b.Calls())
+	if err := e.st.TransitionSession(e.ctx, sid, []string{store.SessionLive}, store.SessionParked, nil); err != nil {
+		t.Fatal(err)
+	}
+	release() // the quit parked the session
+	if err := <-done; !errors.Is(err, ErrNoSession) {
+		t.Fatalf("Tell after the quit = %v, want %v", err, ErrNoSession)
+	}
+	if got := inputs(b, calls); len(got) > 0 || slices.Contains(b.Typed(pane), "paste:Your time is up.") {
+		t.Fatalf("Tell after the quit made the calls %q, typed %q; want none", got, b.Typed(pane))
+	}
+
+	// The quits: the agent at rest, its run ended, its conversation named (an
+	// early park quits only a session it can resume).
+	if err := e.st.TransitionSession(e.ctx, sid, []string{store.SessionParked}, store.SessionLive, nil); err != nil {
+		t.Fatal(err)
+	}
+	b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+	for range CompletionIdleTicks + 1 {
+		e.clock.Add(CompletionGap + time.Second)
+		e.observe()
+	}
+	if err := e.st.UpdateSession(e.ctx, sid, func(u *store.SessionUpdate) { u.Set("session_id", "sid-quit") }); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		quit func(s store.Session) error
+	}{
+		{"Quit", func(s store.Session) error { return e.m.Quit(e.ctx, s) }},
+		{"QuitHard", func(s store.Session) error { return e.m.QuitHard(e.ctx, s) }},
+		{"ParkSessions", func(s store.Session) error {
+			_, err := e.m.ParkSessions(e.ctx, e.pr, []int64{s.ID})
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			from := []string{store.SessionParked, store.SessionClosed, store.SessionLost, store.SessionLive}
+			if err := e.st.TransitionSession(e.ctx, sid, from, store.SessionLive, nil); err != nil {
+				t.Fatal(err)
+			}
+			s, err := e.st.SessionByID(e.ctx, sid)
 			if err != nil {
 				t.Fatal(err)
 			}
-			run := e.run1(id)
-			if run.State != store.RunWorking {
-				t.Fatalf("run %+v, want working", run)
+			release := holdTurn(t, e.m, sid) // a Tell under way
+			calls := len(b.Calls())
+			done := make(chan error, 1)
+			go func() { done <- c.quit(s) }()
+			waitTurns(t, e.m, sid, 2)
+			if got := inputs(b, calls); len(got) > 0 {
+				t.Fatalf("%s made the calls %q while a Tell had the turn", c.name, got)
 			}
-			n := sends(b)
-			err = e.m.Tell(e.ctx, run, "Your time is up: write your report now.")
-			switch {
-			case !onlyAtRest && (err != nil || sends(b) != n+1):
-				t.Fatalf("Tell to an agent at work = %v after %d more sends, want it sent once", err, sends(b)-n)
-			case onlyAtRest && (err == nil || sends(b) != n):
-				t.Fatalf("Tell to an agent at work where Send types only at rest = %v after %d more sends, want an error and no Send", err, sends(b)-n)
+			waiting := len(b.Calls())
+			release()
+			<-done // its outcome is the quit's own (here a look that finds the screen not bare, ErrBusy)
+			if waitTurns(t, e.m, sid, 0); len(b.Calls()) == waiting {
+				t.Fatalf("%s went on with no call once it had the turn: the test proves nothing", c.name)
 			}
 		})
 	}

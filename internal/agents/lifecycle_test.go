@@ -196,6 +196,34 @@ func TestParkKeepsWorkspaceWithForeignPanes(t *testing.T) {
 	}
 }
 
+// A park that quits the PR's agents one by one (in a workspace it keeps:
+// the user split a pane there) takes each session's turn at its pane, as
+// Quit does: no key goes to an agent while a note to it is under way, and
+// the park goes on once it is done.
+func TestParkQuitsNoAgentWhileANoteToItIsUnderWay(t *testing.T) {
+	e := newEnv(t)
+	ws := e.started()
+	e.h.addPane(herdr.Pane{ID: ws.WorkspaceID + ":p99", WorkspaceID: ws.WorkspaceID}) // the user split a pane here
+	s := e.session(RoleClaude)
+	release := holdTurn(t, e.m, s.ID) // a Tell under way
+	done := make(chan error, 1)
+	go func() { done <- e.m.Park(e.ctx, e.pr) }()
+	waitTurns(t, e.m, s.ID, 2)
+	e.h.mu.Lock()
+	keyed := slices.ContainsFunc(e.h.keys, func(k keysCall) bool { return k.Target == ws.Panes[RoleClaude] })
+	e.h.mu.Unlock()
+	if keyed {
+		t.Fatal("the park pressed keys in the review's pane while a note to it was under way")
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(e.h.keys) != 4 {
+		t.Fatalf("keys = %+v, want two ctrl+c per agent (judge, claude)", e.h.keys)
+	}
+}
+
 func TestRecoverRebindsAndMarksLost(t *testing.T) {
 	e := newEnv(t)
 	ws := e.started()

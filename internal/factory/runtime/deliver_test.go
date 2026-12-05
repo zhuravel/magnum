@@ -487,6 +487,32 @@ func TestLetGoOfANudgeKeepsTheLiveRun(t *testing.T) {
 	}
 }
 
+// A nudge that stopped the hung agent first (Tell on herdr-core presses its
+// interrupt) but typed nothing, the agent not at rest in time, was never
+// delivered: agent_not_ready, so the ledger says no, never unknown.
+func TestANudgeThatStoppedTheAgentButTypedNothingWasNotDelivered(t *testing.T) {
+	g := newRig(t)
+	g.launch("fx-repro")
+	id := g.send("fx-repro", "reproduce the bug")
+	g.observe()
+	timeout := g.role("fx-repro").Timeout.Duration
+	g.clock.Add(timeout - NoProgressAfter)
+	g.watchdog()
+	g.h.promptErr = func(text string) error {
+		if strings.Contains(text, "stuck") {
+			return &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentNotReady,
+				Message: "agent fx-repro in pane t3: its interrupt (esc) was pressed, and it did not come to rest within 30s (it reports \"working\"); nothing was typed"}
+		}
+		return nil
+	}
+	g.clock.Add(NoProgressAfter)
+	g.watchdog() // step 1: the nudge
+	g.h.promptErr = nil
+	if es := g.ledger(); len(es) != 2 || es[1].RunID != id || es[1].Delivered != registry.DeliveredNo {
+		t.Fatalf("ledger %+v, want the nudge on run %s, not delivered", es, id)
+	}
+}
+
 // A run Submit left submitted (herdr timed out once the prompt was in) may
 // be the agent's live turn: letting its unknown prompt go keeps it watched.
 func TestLetGoKeepsARunHerdrMayHaveStarted(t *testing.T) {

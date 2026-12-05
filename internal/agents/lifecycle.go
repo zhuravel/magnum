@@ -36,8 +36,14 @@ const parkForcedCause = "no idle shell after ctrl+c and the exit keys; pane clos
 // session becomes parked when it is resumable (an agent session with a
 // session id whose kind reports ids), else closed. A pane or agent that is
 // already gone counts as quit. For a shell role's pane this interrupts the
-// running command.
+// running command. A note Tell types to the session goes first, whole, and
+// none goes during the quit (turnAt).
 func (m *Manager) Quit(ctx context.Context, s store.Session) error {
+	release, err := m.turnAt(ctx, s.ID)
+	if err != nil {
+		return fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+	}
+	defer release()
 	a, ok, err := m.exitKeysAgent(ctx, s)
 	switch {
 	case err != nil:
@@ -265,9 +271,20 @@ func (m *Manager) retireAs(ctx context.Context, s store.Session, to string) erro
 // PR's other sessions as they are, and neither a run in flight nor an agent
 // at work stops it: a turn that hangs is what it is for (the caller
 // abandons the hung run first). The session becomes parked when it is
-// resumable and quit before the close, else closed.
+// resumable and quit before the close, else closed. It takes the session's
+// turn as Quit does.
 func (m *Manager) QuitHard(ctx context.Context, s store.Session) error {
-	return m.quit(ctx, s, true)
+	return m.quitTurn(ctx, s, true)
+}
+
+// quitTurn is quit within the session's turn at its pane (turnAt).
+func (m *Manager) quitTurn(ctx context.Context, s store.Session, hard bool) error {
+	release, err := m.turnAt(ctx, s.ID)
+	if err != nil {
+		return fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+	}
+	defer release()
+	return m.quit(ctx, s, hard)
 }
 
 // ParkHard is Park for an agent that will not quit: the live agents it
@@ -373,7 +390,7 @@ func (m *Manager) park(ctx context.Context, pr store.PR, hard bool) error {
 		}
 		for _, s := range byWS[ws] {
 			if _, ok := findAgent(snap, s); ok && isLive(s) && m.isAgentSession(s) {
-				if err := m.quit(ctx, s, hard); err != nil {
+				if err := m.quitTurn(ctx, s, hard); err != nil {
 					// One agent that will not quit leaves the others' quits to go on:
 					// the failures come back joined, the sessions that quit parked.
 					quitErrs = append(quitErrs, err)
