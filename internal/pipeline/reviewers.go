@@ -82,15 +82,19 @@ func (rd *round) turn(ctx context.Context, role config.Role, run store.Run, path
 	}
 	t, anchor = rd.reviewerFallbacks(ctx, role, rd.submitAndWait(ctx, run, text, rd.timeout(role), "", nil), path, anchor)
 	if t.kind == waitTimeout {
-		t = rd.timeUp(ctx, role, t, path)
+		t, anchor = rd.timeUp(ctx, role, t, path, anchor)
 	}
 	return t, anchor, nil
 }
 
+// timeUpAnchor opens timeUpText: words short enough to stay on one line of
+// any pane, where the screen of a turn that ends after the time-up starts.
+const timeUpAnchor = "Time is up:"
+
 // timeUpText is the last call to a reviewer whose time ran out: its budget,
 // its report file and the marker its report starts with (timeUpMark, ""
 // when its prompt named none).
-const timeUpText = "Time is up: this review had %s. Stop every background task you started with TaskStop and start nothing new. " +
+const timeUpText = timeUpAnchor + " this review had %s. Stop every background task you started with TaskStop and start nothing new. " +
 	"Write the report to %s now with what you found so far%s, list the checks you stopped or did not run as pending, and end your turn."
 
 // timeUpMark names the report's first line in timeUpText.
@@ -115,9 +119,17 @@ const headMovedStopText = "The PR head moved, so stop here. Stop every backgroun
 // waited for TimeUpGrace more. A turn that then ends is read as any ended
 // turn (its report, else missing); one that does not is the timeout it
 // was. A time-up that cannot be sent leaves the timeout as it is.
-func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path string) turn {
+//
+// Once the note went out, the screen is read from it on (timeUpAnchor in
+// place of anchor): where the backend stops an agent at work before it
+// tells it anything (herdr-core), the interrupt magnum pressed shows above
+// the note ("Interrupted", "Conversation interrupted"), and a turn that
+// ends without its report reads missing there as on herdr, never stalled.
+// The report's path, the anchor before, wraps with the note in a narrow
+// pane and is then found nowhere after it.
+func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path, anchor string) (turn, string) {
 	if role.IsShell() || ctx.Err() != nil {
-		return t
+		return t, anchor
 	}
 	budget := durationWords(rd.timeout(role))
 	mark := ""
@@ -126,7 +138,7 @@ func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path stri
 	}
 	if err := rd.r.Agents.Tell(ctx, t.run, fmt.Sprintf(timeUpText, budget, path, mark)); err != nil {
 		rd.warn(ctx, "%s ran out of its %s and could not be asked for its report: %v", role.Name, budget, err)
-		return t
+		return t, anchor
 	}
 	rd.event(ctx, "warn", "round.time_up", fmt.Sprintf("%s ran out of its %s: asked it to write its report now, waiting %s more (run %s)",
 		role.Name, budget, durationWords(TimeUpGrace), t.run.ID), map[string]any{"run": t.run.ID, "role": role.Name, "grace": TimeUpGrace.String()})
@@ -134,7 +146,7 @@ func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path stri
 	if next.kind == waitTimeout {
 		next.err = fmt.Errorf("pipeline: %s run %s: no report after its %s and %s more", role.Name, t.run.ID, budget, durationWords(TimeUpGrace))
 	}
-	return next
+	return next, timeUpAnchor
 }
 
 // durationWords spells a duration for a prompt or a message: "40 minutes",

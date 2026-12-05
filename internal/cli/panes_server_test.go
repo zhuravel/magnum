@@ -269,6 +269,35 @@ func TestPanesUpHerdrCoreNamesTheSocketACoreDidNotAnswerOn(t *testing.T) {
 		"hc keeps session magnum's socket at ~/.local/state/herdr-core/magnum/magnum.sock")
 }
 
+// [herdr_core] session "default" is the Herdr app's own core session, the
+// operator's: panes up and panes restart refuse it before any call, also
+// in another case (macOS's file names ignore case, and hc keeps a
+// session's state in a folder of its name), so a restart of magnum's core
+// never restarts the one behind his Herdr window (the S6 review's P3-4).
+func TestPanesUpAndRestartRefuseTheHerdrAppsOwnSession(t *testing.T) {
+	for _, session := range []string{"default", "Default"} {
+		for _, args := range [][]string{{"panes", "up", "herdr-core"}, {"panes", "restart", "herdr-core", "--now"}} {
+			t.Run(session+"/"+args[1], func(t *testing.T) {
+				dt := panesTest(t, daemonRuleOK([]string{"/usr/bin/env", "-i"}, hcStartJSON))
+				cfg := *dt.ctx.preset
+				cfg.HerdrCore.Session = session
+				dt.ctx.preset = &cfg
+				daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+					t.Error("a core was looked at")
+					return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+				}
+				if code := dt.run(args[0], args[1:]...); code != 1 {
+					t.Fatalf("exit %d, want 1; stdout %s", code, dt.stdout)
+				}
+				actContains(t, dt.stderr.String(), `herdr_core.session "`+session+`" is the Herdr app's own session`)
+				if len(dt.fake.Calls) != 0 {
+					t.Errorf("ran %v", dt.fake.Calls)
+				}
+			})
+		}
+	}
+}
+
 // up needs one server named, and only magnum's.
 func TestPanesUpNeedsOneOfMagnumsServers(t *testing.T) {
 	dt := panesTest(t)
@@ -352,13 +381,10 @@ func (dt *daemonGroupTest) writeRexPlist(t *testing.T) string {
 // the factory's drain after it: no restart of the factory daemon ends it
 // here, as one does after factory install.
 func TestPanesRestartDrainsTheFactoryReloadsRexAndLiftsTheDrain(t *testing.T) {
-	dt := panesTest(t, func() []execx.Rule {
-		comm, args := daemonRulePS("/opt/bin/magnum", "/opt/bin/magnum factory daemon")
-		start := daemonRuleOK([]string{"ps", "-p", strconv.Itoa(os.Getpid()), "-o", "lstart="}, "Sat Nov  7 15:04:05 2026\n")
-		return []execx.Rule{comm, args, start}
-	}()...)
+	dt := panesTest(t, factoryPS()...)
 	dt.selectPanes("rex", "")
 	path := dt.writeRexPlist(t)
+	seedIdleRegistry(t, dt) // the review daemon runs (launchd says so), so it has a registry to drain
 	l := dt.ctx.Layout
 	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return 250, nil }
 	daemonSys.FactoryKick = func(paths.Layout) (int, error) { return 250, nil }
@@ -424,6 +450,162 @@ func TestPanesRestartDrainsTheReviewDaemonFirst(t *testing.T) {
 	}
 	if _, ok := draining(t, dt); ok {
 		t.Error("the review drain was kept after the restart")
+	}
+}
+
+// factoryPS answers the factory daemon's pid 250 as `magnum factory
+// daemon`, and this command's start (its drain's).
+func factoryPS() []execx.Rule {
+	comm, args := daemonRulePS("/opt/bin/magnum", "/opt/bin/magnum factory daemon")
+	start := daemonRuleOK([]string{"ps", "-p", strconv.Itoa(os.Getpid()), "-o", "lstart="}, "Sat Nov  7 15:04:05 2026\n")
+	return []execx.Rule{comm, args, start}
+}
+
+// atBootout is launchd's rules (installRules) with fn run at each bootout,
+// after the job is unloaded.
+func atBootout(fn func()) []execx.Rule {
+	rules := installRules(herdrPluginListEmpty)
+	for i, r := range rules {
+		if slices.Equal(r.Prefix, []string{"launchctl", "bootout"}) {
+			unload := r.Fn
+			rules[i].Fn = func(c execx.Cmd) (execx.Result, error) {
+				res, err := unload(c)
+				fn()
+				return res, err
+			}
+		}
+	}
+	return rules
+}
+
+// seedIdleRegistry writes the review daemon's registry with no round in
+// flight.
+func seedIdleRegistry(t *testing.T, dt *daemonGroupTest) {
+	t.Helper()
+	if err := dt.ctx.Layout.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Seed(t, dt.ctx.Layout.DB())
+}
+
+// panes restart --drain holds the review daemon's drain from its start to
+// its end, also when no round is in flight at its start: while it waits
+// for the factory's work, an idle review daemon would otherwise start a
+// round on the server the restart then stops (the S6 review's P3-1).
+func TestPanesRestartHoldsAnIdleReviewDaemonsDrainWhileItWaitsForTheFactory(t *testing.T) {
+	var dt *daemonGroupTest
+	drainedAtBootout := false
+	dt = panesTest(t, append(factoryPS(), atBootout(func() { _, drainedAtBootout = draining(t, dt) })...)...)
+	dt.selectPanes("rex", "")
+	dt.writeRexPlist(t)
+	seedIdleRegistry(t, dt)
+	l := dt.ctx.Layout
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return 250, nil }
+	daemonSys.FactoryKick = func(paths.Layout) (int, error) { return 250, nil }
+	writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Work: []factory.WorkItem{factoryRound}})
+	waits, held := 0, 0
+	daemonSys.Sleep = func(context.Context, time.Duration) error {
+		waits++
+		if _, ok := draining(t, dt); ok {
+			held++
+		}
+		if v, _ := factory.ReadDrain(l); v != "" && waits >= 3 { // the factory's round ends
+			writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Drain: v})
+		}
+		return nil
+	}
+	if code := dt.run("panes", "restart", "rex", "--drain"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if waits < 3 || held != waits {
+		t.Errorf("the factory was waited for %d times, of which the review daemon was drained in %d", waits, held)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout", "gui/501/"+rexLabel)); n != 1 || !drainedAtBootout {
+		t.Errorf("%d bootouts of the Rex job, the review daemon drained at it: %v; want 1, drained", n, drainedAtBootout)
+	}
+	if _, ok := draining(t, dt); ok {
+		t.Error("the review drain was kept after the restart")
+	}
+}
+
+// A factory guard that gives up after the review drain began lifts the
+// review drain too: no drain of panes restart outlives it (the S6 review's
+// P3-3).
+func TestPanesRestartLiftsTheReviewDrainWhenTheFactoryCannotBeDrained(t *testing.T) {
+	dt := panesTest(t, factoryPS()...)
+	dt.selectPanes("rex", "")
+	dt.writeRexPlist(t)
+	seedIdleRegistry(t, dt)
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+	reviewHeld := false
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) {
+		_, reviewHeld = draining(t, dt)
+		return 0, errors.New("factory.pid: permission denied")
+	}
+	if code := dt.run("panes", "restart", "rex", "--drain"); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr: %s", code, dt.stderr)
+	}
+	actContains(t, dt.stderr.String(), "cannot tell whether the factory daemon runs")
+	if !reviewHeld {
+		t.Fatal("the review daemon was not drained when the factory was looked at")
+	}
+	if _, ok := draining(t, dt); ok {
+		t.Error("the review drain was kept after the factory guard gave up")
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout")); n != 0 {
+		t.Errorf("%d bootouts after the factory guard gave up", n)
+	}
+}
+
+// startsNothingOnceDone is a runner that, as a real one does, starts no
+// command under a context that ended.
+type startsNothingOnceDone struct{ execx.Runner }
+
+func (r startsNothingOnceDone) Run(ctx context.Context, c execx.Cmd) (execx.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return execx.Result{}, err
+	}
+	return r.Runner.Run(ctx, c)
+}
+
+// An interrupt that arrives while the Rex job is reloaded does not cut the
+// reload: the job is loaded again after its bootout, so ctrl+c never
+// leaves magnum's server down (the S6 review's P3-3).
+func TestPanesRestartLoadsTheRexJobAgainAfterAnInterruptAtItsBootout(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dt := panesTest(t, atBootout(cancel)...) // ctrl+c, right after the stop
+	dt.selectPanes("rex", "")
+	path := dt.writeRexPlist(t)
+	daemonSys.Runner = startsNothingOnceDone{dt.fake}
+	daemonSys.Signals = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
+	if code := dt.run("panes", "restart", "rex", "--now"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the bootout never ran")
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootstrap", "gui/501", path)); n != 1 {
+		t.Errorf("%d bootstraps of the Rex job after an interrupt at its bootout, want 1", n)
+	}
+}
+
+// install --no-launchd leaves the Rex job alone, as it leaves the daemon's:
+// a config that selects Rex gets no plist and no launchctl call for it
+// (the S6 review's P3-3).
+func TestInstallWithoutLaunchdWritesNoRexJob(t *testing.T) {
+	dt := panesTest(t)
+	dt.writeBinary(t)
+	dt.selectPanes("rex", "")
+	if code := dt.run("install", "--no-launchd"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if _, err := os.Stat(launchd.AgentPath(dt.userHome, rexLabel)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("install --no-launchd wrote the Rex job: %v", err)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl")); n != 0 {
+		t.Fatalf("install --no-launchd ran launchctl %d times: %v", n, dt.fake.CallsWithPrefix("launchctl"))
 	}
 }
 

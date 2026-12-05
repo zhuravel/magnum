@@ -187,15 +187,17 @@ func (c *Context) writeRestartEvent(ctx context.Context, level, kind, msg string
 // (activeRounds), printing a progress line every drainProgressEvery, for at
 // most timeout. It returns a function that lifts the drain (the new daemon
 // also lifts it when it starts), and false when it gave up (timeout,
-// interrupt, unreadable registry), with the drain already lifted.
-func drainRounds(ctx context.Context, c *Context, cmd string, timeout time.Duration) (func(), bool) {
+// interrupt, unreadable registry), with the drain already lifted. With
+// nothing in flight it takes no drain, unless hold: then the drain holds
+// until the caller lifts it, for a command that waits for more after it.
+func drainRounds(ctx context.Context, c *Context, cmd string, timeout time.Duration, hold bool) (func(), bool) {
 	rounds, err := c.activeRounds(ctx)
 	switch {
 	case err != nil:
 		fmt.Fprintf(c.Stderr, "magnum %s: cannot tell whether review rounds are in flight (reading %s: %v)\n"+
 			"fix: retry in a moment, or pass --now to restart anyway\n", cmd, inspTilde(c.Layout.DB()), err)
 		return func() {}, false
-	case rounds.none():
+	case rounds.none() && !hold:
 		return func() {}, true
 	}
 	value, err := c.startDrain(ctx, cmd)
@@ -208,6 +210,10 @@ func drainRounds(ctx context.Context, c *Context, cmd string, timeout time.Durat
 		if err := c.endDrain(context.WithoutCancel(ctx), value, why); err != nil {
 			fmt.Fprintf(c.Stderr, "magnum %s: warning: could not lift the drain (%v); the daemon lifts it once this command is gone\n", cmd, err)
 		}
+	}
+	if rounds.none() {
+		fmt.Fprintf(c.Stdout, "draining (pid %d): no new rounds start; nothing in flight\n", os.Getpid())
+		return func() { lift(fmt.Sprintf("`magnum %s --drain` finished", cmd)) }, true
 	}
 	fmt.Fprintf(c.Stdout, "draining (pid %d): no new rounds start; waiting for %s in flight (at most %s): %s\n",
 		os.Getpid(), rounds.count("round(s)"), timeout, rounds)
@@ -310,11 +316,24 @@ func waitIdle(ctx context.Context, c *Context, cmd string, timeout time.Duration
 // registry still shows in flight are a crashed daemon's, which the next one
 // recovers.
 func (c *Context) guardRounds(ctx context.Context, run execx.Runner, cmd string, f restartFlags) (func(), bool) {
+	return c.guardRoundsFor(ctx, run, cmd, f, false)
+}
+
+// holdRounds is guardRounds for a command that waits for more after the
+// rounds and then stops what they run in (panes restart: the factory's
+// work, then the pane server): --drain holds the drain until the returned
+// function, also when nothing is in flight at the start, so the daemon
+// starts no round the restart would cut.
+func (c *Context) holdRounds(ctx context.Context, run execx.Runner, cmd string, f restartFlags) (func(), bool) {
+	return c.guardRoundsFor(ctx, run, cmd, f, true)
+}
+
+func (c *Context) guardRoundsFor(ctx context.Context, run execx.Runner, cmd string, f restartFlags, hold bool) (func(), bool) {
 	switch {
 	case (f.drain || f.whenIdle) && !daemonRunning(ctx, c, run):
 		return func() {}, true
 	case f.drain:
-		return drainRounds(ctx, c, cmd, f.timeout)
+		return drainRounds(ctx, c, cmd, f.timeout, hold)
 	case f.whenIdle:
 		return func() {}, waitIdle(ctx, c, cmd, f.timeout)
 	}

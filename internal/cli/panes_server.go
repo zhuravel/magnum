@@ -227,7 +227,7 @@ func newPanesCmd(c *Context) *cobra.Command {
 			"left running, also when its plist changed (`magnum panes restart rex --drain` restarts it on the new one). "+
 			"herdr-core: when no core answers on [herdr_core] socket, start one with `hc server start` for [herdr_core] "+
 			"session, in a clean environment (PATH, HOME, SHELL, USER, LOGNAME, LANG, TMPDIR, SSH_AUTH_SOCK); the core "+
-			"runs on by itself, until a reboot or `hc server stop`. Then it waits up to "+paneServerWait.String()+" for "+
+			"runs on by itself, until a reboot, a logout or `hc server stop`. Then it waits up to "+paneServerWait.String()+" for "+
 			"the server to answer. --dry-run prints what would be written and run, and changes nothing.",
 		func(pos []string) int { return runPanesUp(c, dry, pos) })
 	up.Flags().BoolVar(&dry, "dry-run", false, "print what would be written and run; change nothing")
@@ -397,8 +397,12 @@ func rexAwait(ctx context.Context, c *Context, run execx.Runner, cli string) err
 }
 
 // hcSetupOf reads [herdr_core] for a start or a restart: the hc CLI and the
-// user's home, refusing a socket too long to bind.
+// user's home, refusing the operator's own session and a socket too long
+// to bind.
 func hcSetupOf(c *Context) (hc, userHome string, err error) {
+	if err := config.CheckHerdrCoreSession(c.Config.HerdrCore.Session); err != nil {
+		return "", "", err
+	}
 	if err := socketTooLong("[herdr_core] socket", c.Config.HerdrCore.Socket); err != nil {
 		return "", "", err
 	}
@@ -492,7 +496,7 @@ func runPanesRestart(c *Context, f restartFlags, pos []string) int {
 			return 1
 		}
 	}
-	endReview, ok := c.guardRounds(ctx, run, "panes restart", f)
+	endReview, ok := c.holdRounds(ctx, run, "panes restart", f)
 	if !ok {
 		return 1
 	}

@@ -463,8 +463,8 @@ runs under the LaunchAgent `zhuravel.magnum.rex` (`rex server run --listen unix:
 rules off, so only magnum brings an agent back. Its environment holds `PATH`, `HOME`, `SHELL`, `USER`,
 `LOGNAME`, `LANG`, `TMPDIR` and `SSH_AUTH_SOCK` alone, never a `REX_*` or `HC_*` of your shell. The
 herdr-core core of `[herdr_core] session` starts with `hc server start` in the same environment. It then
-runs on by itself (its own process session, not a job of launchd's) until a reboot or `hc server stop`.
-Nothing starts either one while `[panes]` runs magnum's panes in herdr.
+runs on by itself (its own process session, not a job of launchd's) until a reboot, a logout or
+`hc server stop`. Nothing starts either one while `[panes]` runs magnum's panes in herdr.
 
 - `magnum panes` prints one line per server: whether it answers on its socket, its version, and the Rex
   job's state.
@@ -479,7 +479,6 @@ Nothing starts either one while `[panes]` runs magnum's panes in herdr.
   magnum's to restart.
 - `magnum status` adds one `server:` line per server when `[panes]` selects one.
 - `magnum doctor` checks the servers `[panes]` selects (`--panes rex|herdr-core` checks one before that).
-
 
 Each registry records where its panes' ids come from (kv `herdr.panes`: magnum's registry, and the
 factory's agents store), as the binding of a backend, a place and a socket. A herdr record keeps the form

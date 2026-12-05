@@ -180,27 +180,3 @@ func TestParseServerStatusReadsTheCoresRecord(t *testing.T) {
 		}
 	}
 }
-
-// EnvUnset names, and never shows the value of, every variable that would
-// send an hc call or the core it starts elsewhere: HC_* (the session, the
-// socket, a terminal's id) and REX_*, from the environment it is given, and
-// XDG_STATE_HOME and XDG_RUNTIME_DIR always (hc keeps the session's state
-// and socket under them).
-func TestEnvUnsetNamesWhatWouldMoveTheSession(t *testing.T) {
-	environ := []string{"PATH=/usr/bin:/bin", "HOME=/Users/alice", "HC_SESSION=alice-own", "HC_SOCKET=/tmp/alice.sock",
-		"REX_SERVER=unix:///tmp/rex.sock", "XDG_STATE_HOME=/tmp/alice-state", "XDG_CONFIG_HOME=/tmp/alice-config", "HCX=1",
-		"MY_HC_THING=1", "HC_SESSION=twice"}
-	got := hcterm.EnvUnset(environ)
-	want := []string{"HC_SESSION", "HC_SOCKET", "REX_SERVER", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"}
-	if !slices.Equal(got, want) {
-		t.Errorf("EnvUnset = %q, want %q", got, want)
-	}
-	for _, name := range got {
-		if strings.Contains(name, "=") || strings.Contains(name, "/") {
-			t.Errorf("EnvUnset gave %q, want names alone", name)
-		}
-	}
-	if got := hcterm.EnvUnset(nil); !slices.Equal(got, []string{"XDG_RUNTIME_DIR", "XDG_STATE_HOME"}) {
-		t.Errorf("EnvUnset(nil) = %q, want the XDG names alone", got)
-	}
-}

@@ -5749,6 +5749,10 @@ const FactoryStagingWalkerRole = "fx-qa-staging"
     PR's head on a staging environment (internal/factory's staging_qa.go).
     No stage names it.
 
+const HerdrCoreYours = "default"
+    HerdrCoreYours is the core session of the Herdr app's own window (hc's
+    session when HC_SESSION is unset): the operator's, never magnum's.
+
 const LearnRoleName = "retro"
     LearnRoleName is the name of the role the retro's classifying agent runs as
     (LearnRole).
@@ -5880,6 +5884,13 @@ FUNCTIONS
 func AutofixStarts(v string) bool
     AutofixStarts reports whether autofix value v starts fix loops by itself
     (AutofixOwn or AutofixOpen).
+
+func CheckHerdrCoreSession(name string) error
+    CheckHerdrCoreSession refuses a core session that is the operator's own
+    (HerdrCoreYours, in any case: hc keeps a session's state in a folder of
+    its name, and macOS's file names ignore case). magnum's panes run in a
+    core session of their own, so that `magnum panes restart herdr-core` never
+    restarts the core behind his Herdr window, nor ends its streams.
 
 func DefaultCriticModel(kind string) string
     DefaultCriticModel is the critic's model of a kind the config names without
@@ -43977,13 +43988,6 @@ const MinVersion = "0.1.23"
 
 
 FUNCTIONS
-
-func EnvUnset(environ []string) []string
-    EnvUnset are the names, never the values, of the variables an hc run of
-    magnum's must not inherit from environ (os.Environ's form): every HC_* (the
-    session, the socket, a terminal's id: they retarget a call) and REX_* set
-    in it, and XDG_STATE_HOME and XDG_RUNTIME_DIR always. They are sorted and
-    unique, for an execx.Cmd's Unset.
 
 func Features() []string
     Features are the hello's features the adapter needs: status, each terminal's

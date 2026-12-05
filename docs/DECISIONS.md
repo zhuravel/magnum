@@ -6387,6 +6387,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     is more than a pin.
   - Mutants, all killed: `recordPanes` without `Recorded()`; `sameName`'s bound at 16 or 14; ps asked about the
     program alone; the columns in one `-o`; `typedNothing` true for any error or without agent_not_ready.
+
 - **Bridge S6: magnum's own pane servers, brought up, restarted and checked** (2026-12-05, bridge S6; the
   operator's D5 and D6).
   - Why: S7 tries Rex and herdr-core before S11 lets `[panes]` select them. On each, magnum runs a server of its
@@ -6458,6 +6459,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
     switch).
   - Mutants, all killed in the end: launchd.Ensure (5), the panes commands, status and install (15), rexterm and
     textx (19), hcterm (10), doctor (41).
+
+- **The S6 review's fixes and a time-up after magnum's own interrupt** (2026-12-05, bridge S7's first commit; P3-1,
+  P3-3, P3-4 and P3-5 of the S6 review, P3-4 of the musts review).
+  - `magnum panes restart --drain` holds the review daemon's drain from its start to its end, also when no round
+    is in flight at its start (`holdRounds`: drainRounds with `hold`). Before, an idle review daemon got no drain
+    (right for daemon-restart, which restarts it at once), so while the command then waited for the factory's
+    work, up to `--timeout`, the review daemon could start a round on the server the restart stopped next. It
+    says `draining (pid N): no new rounds start; nothing in flight`. A running review daemon whose registry cannot
+    take the drain now fails the command (`cannot start the drain`), as a drain with rounds in flight did.
+    daemon-restart and install keep their drain as it was. Tests:
+    TestPanesRestartHoldsAnIdleReviewDaemonsDrainWhileItWaitsForTheFactory (failed first: drained in 0 of 3
+    waits), and the three lines no test pinned: TestPanesRestartLiftsTheReviewDrainWhenTheFactoryCannotBeDrained,
+    TestPanesRestartLoadsTheRexJobAgainAfterAnInterruptAtItsBootout (its runner starts nothing under an ended
+    context, as a real one), TestInstallWithoutLaunchdWritesNoRexJob.
+  - `[herdr_core] session = "default"` is refused, in any case (hc keeps a session's state in a folder of its name,
+    and macOS's file names ignore case): it is the Herdr app's own core session, the operator's, and `magnum panes
+    restart herdr-core` would restart the core behind his Herdr window. The config refuses it as it loads
+    (`config.CheckHerdrCoreSession`), and `panes up` and `panes restart` refuse it again before any call
+    (hcSetupOf), for a config that came by another way. A socket set to another session's socket is not checked.
+  - `hcterm.EnvUnset` is gone: nothing called it (hc runs through `/usr/bin/env -i`). The core runs on until a
+    reboot, a logout or `hc server stop`: a logout ends it too, which the S6 entry above leaves out.
+  - A reviewer's time-up turn that ends without its report reads missing on herdr-core as on herdr, never stalled.
+    There Tell stops an agent at work before it types the note (stop then tell), and Claude's "Interrupted · What
+    should Claude do instead?" (Codex's "Conversation interrupted") shows above the note, which `stalledRules`
+    match. After the note went out, the screen is read from its opening words on (`timeUpAnchor`, "Time is up:",
+    short enough to stay on one line), where before it was read from the report's path, which wraps with the note
+    in a narrow pane and is then found nowhere. A turn that stalls after the note still reads stalled. Tests:
+    TestATimeUpTurnAfterMagnumsOwnInterruptReadsMissingNotStalled (failed first: stalled, for Claude and Codex),
+    TestATimeUpTurnThatStallsAfterTheNoteReadsStalled.
+  - Mutants, all killed: the hold dropped, the hold ignored, the hold on every command, the review lift after the
+    factory guard, the restart step on the command's context, install --no-launchd writing the Rex job, the
+    session check dropped from the config and from the CLI, the check case-sensitive, the time-up's anchor kept.
+  - Left for S10 (the S6 review's P3-2): a Rex restart after `--drain` still ends a factory stage agent in its turn.
+  - No migration, no new key, no new dependency, no new environment variable.
 
 ## Screens and commands
 
