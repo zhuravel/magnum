@@ -7,6 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"log/slog"
 	"net"
 	"os"
@@ -217,6 +221,16 @@ func TestTheFactoryMovesItsPanesAcrossBackends(t *testing.T) {
 		if err := d.deps.ReviewHerdrUp(ctx); err != nil {
 			t.Fatalf("the local review's ping of magnum's review panes: %v", err)
 		}
+		bound := dest // the new destination with its server's ids, which the move binds and records
+		switch dest.BackendName() {
+		case terminal.BackendRex:
+			bound.Scope = "session:0123456789abcdef"
+		case terminal.BackendHerdrCore:
+			bound.Instance = "core-1"
+		}
+		if dest.BackendName() != terminal.BackendHerdr {
+			fakes.of(dest).SetBinding(bound.Scope, bound.Instance)
+		}
 		if err := mv.ToUp(ctx); err != nil {
 			t.Fatalf("%s: the new destination's answer %v", dest.Where(), err)
 		}
@@ -232,8 +246,8 @@ func TestTheFactoryMovesItsPanesAcrossBackends(t *testing.T) {
 		if ids, err := d.Agents.PRsWithHerdrIDs(ctx); err != nil || len(ids) != 0 {
 			t.Fatalf("%s: rows %v (%v) still hold ids of the old panes", from.Where(), ids, err)
 		}
-		if rec, ok, err := app.RecordedPanes(ctx, d.Agents); err != nil || !ok || !rec.Same(dest) {
-			t.Fatalf("the record %+v (%v, %v), want %+v", rec, ok, err, dest)
+		if rec, ok, err := app.RecordedPanes(ctx, d.Agents); err != nil || !ok || rec != bound.Recorded() {
+			t.Fatalf("the record %+v (%v, %v), want %+v", rec, ok, err, bound.Recorded())
 		}
 		if from.BackendName() != terminal.BackendHerdr {
 			if v, err := fakes.of(from).List(ctx); err != nil || len(v.Groups) != 0 {
@@ -242,16 +256,19 @@ func TestTheFactoryMovesItsPanesAcrossBackends(t *testing.T) {
 		}
 		if dest.BackendName() != terminal.BackendHerdr {
 			for _, call := range fakes.of(dest).Calls() {
-				if call.Method != "List" {
+				if call.Method != "Bind" {
 					t.Fatalf("the move called %s on %s, the new destination: an agent started before the restart", call.Method, dest.Where())
 				}
+			}
+			if binds(fakes.of(dest)) != 1 {
+				t.Fatalf("the move asked %s to bind %d times, want once", dest.Where(), binds(fakes.of(dest)))
 			}
 		}
 		_ = d.Close()
 
 		d = build()
-		if d.deps.PanesMove != nil || !d.deps.Panes.Same(dest) {
-			t.Fatalf("the start after the move to %s owes %+v on panes %+v", dest.Where(), d.deps.PanesMove, d.deps.Panes)
+		if d.deps.PanesMove != nil || d.deps.Panes.Recorded() != bound.Recorded() {
+			t.Fatalf("the start after the move to %s owes %+v on panes %+v, want %+v", dest.Where(), d.deps.PanesMove, d.deps.Panes, bound.Recorded())
 		}
 		_ = d.Close()
 	}
@@ -431,6 +448,37 @@ func TestTheFactoryDaemonExitsNonZeroOnceItsPanesMoved(t *testing.T) {
 		if got := factoryDaemonExit(c, log, tc.err); got != tc.want {
 			t.Errorf("%s: exit %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The factory daemon's command exits with factoryDaemonExit's status of what
+// its engine's run ended with (the S11 review's P3-7, C1b): a move of its
+// panes ends it non-zero, so launchd starts it again on the new place. Its
+// run needs a whole daemon, so the command's source is read: its last
+// statement returns factoryDaemonExit of the engine's RunLocked.
+func TestTheFactoryDaemonCommandExitsWithItsRunsStatus(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "factory_daemon.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body []ast.Stmt
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "runFactoryDaemonCmd" {
+			body = fn.Body.List
+		}
+	}
+	if len(body) == 0 {
+		t.Fatal("factory_daemon.go has no runFactoryDaemonCmd")
+	}
+	ret, ok := body[len(body)-1].(*ast.ReturnStmt)
+	var call *ast.CallExpr
+	if ok && len(ret.Results) == 1 {
+		call, _ = ret.Results[0].(*ast.CallExpr)
+	}
+	if call == nil || types.ExprString(call.Fun) != "factoryDaemonExit" || len(call.Args) != 3 ||
+		!strings.HasSuffix(types.ExprString(call.Args[2]), ".RunLocked(context.Background())") {
+		t.Fatalf("runFactoryDaemonCmd's last statement is not `return factoryDaemonExit(c, log, <engine>.RunLocked(ctx))`")
 	}
 }
 

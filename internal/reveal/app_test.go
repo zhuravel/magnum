@@ -64,6 +64,9 @@ func TestAppRunsIsLaunchServicesPidOfTheApp(t *testing.T) {
 			"    pid = 888 !cgsConnection !signalled type=[ NULL ]\n")}, true, false},
 		{"a bare pid of none", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout("[ NULL ]  [ NULL ]\n    bundleID=[ NULL ]\n" +
 			"    pid = [ NULL ]\n")}, false, false},
+		// A pid of 0 is no process: launchd's own number, never an app's.
+		{"a pid of 0", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout("    pid = 0 !cgsConnection\n")}, false, false},
+		{"a quoted pid of 0", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"pid"=0` + "\n")}, false, false},
 		{"a number of another key is no pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"ASN"=12` + "\n")}, false, false},
 		{"no answer: not running", okRule(lsappinfoBin), false, false},
 		{"no pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"pid"=[ NULL ]` + "\n")}, false, false},

@@ -608,8 +608,11 @@ const restartCutWord = "cut by the restart: "
 // cutByRestart ends the runs of role in attempt a of task t (owner row pr) in
 // flight, whose turn a restart of the pane server ended with their agent
 // (why says it), as a recovery hands runs over: abandoned with
-// RecoveryPrefix and restartCutWord, their prompts let go, the role due its
-// recovery. No agent works on them any more, so neither a drain for a
+// RecoveryPrefix and restartCutWord, their prompts let go (abandon lets go
+// of a run's prompts after it ends the run: a let-go before it would end a
+// run whose prompt was never submitted with LetGoWhy, which the stage reads
+// as your let-go, and it would wait on you), the role due its recovery. No
+// agent works on them any more, so neither a drain for a
 // reboot nor a move of the factory's panes, which wait for the turns in
 // flight (TurnsInFlight) and hold the recovery's prompt (MayPrompt), waits
 // for a turn that waits for it; the recovery resumes the conversation once
@@ -623,7 +626,6 @@ func (r *Runtime) cutByRestart(ctx context.Context, t registry.Task, a registry.
 	if err != nil {
 		return
 	}
-	r.letGoOf(ctx, t, old)
 	r.handOver(ctx, st, old, restartCutWord+why)
 	r.log.Info("a restart of the pane server cut a turn", "task", t.ID, "role", role, "runs", len(old))
 }

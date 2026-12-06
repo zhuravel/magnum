@@ -7362,6 +7362,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestOpenOfAFactoryPRDuringAHerdrMoveFocusesTheRecordedSession. All 36 mutants, each restored from its own
     copy, are killed.
 
+- **A core's new state ends a bound backend's agents at once, a rebind asks once more before it acts, and the
+  factory and the tagged Apps reach their places by id** (2026-12-06, bridge S13 commit 1).
+  - Why: the review of S11's fix round left P3-1 to P3-7 open, with a ruling on how the factory and the tagged
+    Apps address Rex and herdr-core.
+  - A core's new state (P3-1). A bound hcterm backend's List in a core of another id now answers an empty view
+    whose Instance is the new core's id, with no error. This reverses the fix round's "List fails the same way".
+    An error that the bound core itself answers stays List's error.
+    The bridge counts the new state (`WhyNewState`) at the next snapshot, so a judge at work ends within a tick,
+    and the engine asks the core at once. Every other call still fails as ErrGone and sends nothing. A
+    terminal.send or terminal.keys whose hello finds a new core is ErrGone, never ErrUncertain (P3-3).
+  - The rebind asks once more (P3-2). Before a due rebind forgets the ids, `movePanes` asks the bound place
+    again (`boundStill`). A place that answers present, with the bound core id on herdr-core, drops the rebind
+    and its wait record and writes `herdr.panes_back`. The daemon then goes on where it is. This covers P3-9
+    when Rex restored its sessions between the two asks.
+  - `checkGone` asks on `context.WithoutCancel` (P3-4). A push that cancels the round whose layout failed no
+    longer fails the ask and holds the next check off for 10 minutes.
+  - A round whose layout meets a gone place is not charged. When a layout fails and a rebind is due after
+    `checkGone`, `ensureWorkspace` and `ensurePane` mark the error (`errPlaceRebinding`). The round then uses
+    none of the PR's attempts and retries after a minute, as a busy agent does. A layout that fails in a place
+    that is still there is charged as before.
+  - The factory binds its place (the ruling). At its start, when no move is owed and the agents store records
+    no ids of the place, the factory binds it through `app.BindPanes`: Rex's session by its full id,
+    herdr-core's core by its id. The panes open on the bound place, and the record keeps Scope and Instance. A
+    bound record is used as it is. A refused bind (no server, two sessions of the label) leaves the place
+    unbound with a warning, as every build before, and the next start asks again. The factory's move binds its
+    destination in place of the List (`PanesMove.ToUp`) and records the bound place. A destination with no
+    server is recorded unbound, and the next start binds it.
+  - The tagged Apps (the ruling). An eval replay and the factory's local review open the review panes with the
+    ids that the install's review registry records, when that record is of the same place (`Same`). They read
+    the registry through a handle that writes nothing and refuses a migration, and never make a missing one.
+    With no record, another place, or a registry that cannot be read, they open the config's place unbound.
+    `magnum eval run --panes` keeps its own place, found by its label.
+  - A restart's cut of a turn whose prompt was never submitted. `cutByRestart` let go of the prompts before it
+    handed the runs over. So such a run ended as one whose prompt you let go (`LetGoWhy`), and the stage
+    waited on you instead of recovering the role. `cutByRestart` now hands the runs over alone, and `abandon`
+    lets go of their prompts after it ends them with the restart's reason.
+  - Smaller items (P3-4, P3-7). Rex's refusal of two sessions says that their labels match "in any case".
+    `EqualFold` also folds Unicode case, and it stays, by the review's ruling: at worst it refuses a pair that
+    Rex tells apart, and a rename ends that. lsappinfo's pid of 0, in both shapes of the line, counts as not
+    running. `herdrWindowNote` keeps its guard of an empty socket, and a test pins it.
+  - Left open: the copies' guard and the local review's ping still open the review panes by label
+    (`factoryReviewSession`). The watchdog's restarts (`restart`, the fresh start) still let go of prompts
+    before they quit, which can end a never-submitted run with `LetGoWhy`. A fix job's or a whiteboard's
+    layout that meets a gone place is still that job's failure.
+  - Tests that failed first: TestABoundBackendMakesNothingInACoresNewState,
+    TestARebindAsksOnceMoreAndAPlaceThatIsBackForgetsNothing, TestAGoneLayoutAsksAlsoWhenItsRoundWasCancelled,
+    TestARoundWhoseLayoutFindsTheBoundPlaceGoneIsNotCharged, TestTheUnprovenPromptOfATurnARestartCutIsLetGo,
+    TestTwoSessionsOfTheLabelAreRefused, TestATaggedAppReachesTheReviewPanesByTheReviewRegistrysIDs,
+    TestTheFactoryBindsItsPanesAtItsStartWhenTheRecordIsUnbound and the new checks of
+    TestTheFactoryMovesItsPanesAcrossBackends. Tests that pin code that was right, each with a mutant that it
+    kills: TestTheBridgeCountsABoundCoresNewStateAsARestart, TestABoundBackendsInputChecksTheCoreItself,
+    TestABoundBackendsListKeepsItsOwnCoresError,
+    TestACoresNewStateLosesTheSessionsAtOnceAndLaysOutNothing,
+    TestAJudgeAtWorkWhenTheBoundCoreGetsANewStateIsLostAtOnceAndResumesOnce,
+    TestARoundWhoseLayoutFailsWhileTheBoundPlaceIsThereIsCharged, TestADryRunResumesNothingARestartEnded,
+    TestTheFactoryDaemonCommandExitsWithItsRunsStatus, TestTheHerdrWindowNoteNeedsASocketAndAHome,
+    TestTheScreensOpenWhoseFocusFailsNamesTheRecordedHerdrSession and the pid-0 rows of
+    TestAppRunsIsLaunchServicesPidOfTheApp. One mutant survives as equivalent: `notePanesRestart` after the
+    observation, since both run before the loop that resumes a lost session. The read-only options of the
+    tagged Apps' read (`QueryOnly`, the refused migration) each stand in for the other, so neither alone has a
+    killing test.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

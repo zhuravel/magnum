@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -663,6 +664,113 @@ func TestATaggedAppOpensItsPanesWhereTheBackendPutsTheReviewPanes(t *testing.T) 
 	want := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: cfg.HerdrCore.Socket}
 	if asked != want || a.Panes.Binding != want || a.Herdr != nil {
 		t.Fatalf("a tagged App on herdr-core opened %+v (binding %+v, herdr %v); want %+v and no herdr client", asked, a.Panes.Binding, a.Herdr, want)
+	}
+}
+
+// A tagged App on a scratch registry of its own (an eval replay, the
+// factory's local review) reaches the review panes by the ids the review
+// registry records of them (S13 commit 1, the ruling of item 7): a record of
+// the place the config puts them in lends its Scope and Instance, so the
+// replay finds the review daemon's Rex session by its full id and its
+// herdr-core core by its id. A record of another place, none, or no review
+// registry at all leave the config's place unbound, as before, and a
+// destination of its own (`eval run --panes`) keeps its label. The review
+// registry is only read: it stays as it was, and a missing one is not made.
+func TestATaggedAppReachesTheReviewPanesByTheReviewRegistrysIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		backend string
+		rec     func(cfg *config.Config) *terminal.Endpoint // the review registry's record; nil for no registry
+		own     terminal.Endpoint
+		want    func(cfg *config.Config) terminal.Endpoint
+	}{
+		{"a bound herdr-core core", terminal.BackendHerdrCore,
+			func(cfg *config.Config) *terminal.Endpoint {
+				b := cfg.ReviewPanes()
+				b.Instance = "core-1"
+				return &b
+			}, terminal.Endpoint{},
+			func(cfg *config.Config) terminal.Endpoint { b := cfg.ReviewPanes(); b.Instance = "core-1"; return b }},
+		{"a bound Rex session", terminal.BackendRex,
+			func(cfg *config.Config) *terminal.Endpoint {
+				b := cfg.ReviewPanes()
+				b.Scope = "session:0123456789abcdef"
+				return &b
+			}, terminal.Endpoint{},
+			func(cfg *config.Config) terminal.Endpoint {
+				b := cfg.ReviewPanes()
+				b.Scope = "session:0123456789abcdef"
+				return b
+			}},
+		{"a record of another place", terminal.BackendRex,
+			func(cfg *config.Config) *terminal.Endpoint {
+				b := cfg.ReviewPanes()
+				b.Name, b.Scope = "other", "session:0123456789abcdef"
+				return &b
+			}, terminal.Endpoint{},
+			func(cfg *config.Config) terminal.Endpoint { return cfg.ReviewPanes() }},
+		{"no record", terminal.BackendRex,
+			func(*config.Config) *terminal.Endpoint { return &terminal.Endpoint{} }, terminal.Endpoint{},
+			func(cfg *config.Config) terminal.Endpoint { return cfg.ReviewPanes() }},
+		{"no review registry", terminal.BackendRex,
+			func(*config.Config) *terminal.Endpoint { return nil }, terminal.Endpoint{},
+			func(cfg *config.Config) terminal.Endpoint { return cfg.ReviewPanes() }},
+		{"a destination of its own", terminal.BackendRex,
+			func(cfg *config.Config) *terminal.Endpoint {
+				b := cfg.ReviewPanes()
+				b.Scope = "session:0123456789abcdef"
+				return &b
+			}, terminal.Endpoint{Backend: terminal.BackendRex, Name: "eval", Socket: "/tmp/magnum-test-rex.sock"},
+			func(*config.Config) terminal.Endpoint {
+				return terminal.Endpoint{Backend: terminal.BackendRex, Name: "eval", Socket: "/tmp/magnum-test-rex.sock"}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(testConfig), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			real := paths.Layout{Home: home}
+			cfg, err := config.Load(real, filepath.Join(home, "config.toml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Panes.Backend, cfg.Rex.Socket, cfg.HerdrCore.Socket = tc.backend, "/tmp/magnum-test-rex-reviews.sock", "/tmp/magnum-test-hc.sock"
+			rec := tc.rec(cfg)
+			switch {
+			case rec != nil && rec.Name != "":
+				recordBinding(*rec)(t, real)
+			case rec != nil:
+				storetest.Seed(t, real.DB())
+			}
+			var before []byte
+			if rec != nil {
+				before, _ = os.ReadFile(real.DB())
+			}
+			scratch := real
+			scratch.Scratch = t.TempDir()
+			storetest.Seed(t, scratch.DB())
+			var asked []terminal.Endpoint
+			a, err := New(cfg, scratch, Options{AgentTag: "eval-abcdef", Panes: tc.own, Runner: &execx.Fake{}, Logger: slog.New(slog.DiscardHandler),
+				Backends: func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+					asked = append(asked, b)
+					return terminaltest.NewFake(b, terminal.Traits{}), nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			if want := tc.want(cfg); len(asked) != 1 || asked[0] != want || a.Panes.Binding != want {
+				t.Fatalf("opened %+v (binding %+v), want %+v once", asked, a.Panes.Binding, want)
+			}
+			after, err := os.ReadFile(real.DB())
+			switch {
+			case rec == nil && err == nil:
+				t.Fatal("a tagged App made the review registry it read")
+			case rec != nil && !bytes.Equal(before, after):
+				t.Fatal("a tagged App changed the review registry it read")
+			}
+		})
 	}
 }
 

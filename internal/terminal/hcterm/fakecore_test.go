@@ -56,6 +56,21 @@ type fakeCore struct {
 	looks      []fakeLook   // the looks of the adapter's Sends at a foreground (look)
 	afterLook  func()       // runs after each look (onLook)
 	helloSays  helloAnswer  // the hello's methods and features (answerHello)
+	// afterAnswer runs, with mu held, after the core answered a request of
+	// its method (onAnswer): what happens at the core between two calls.
+	afterAnswer map[string]func()
+}
+
+// onAnswer has fn run, with f.mu held, right after the core answered each
+// request of method: what happens at the core between that call and the
+// next one of the adapter.
+func (f *fakeCore) onAnswer(method string, fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.afterAnswer == nil {
+		f.afterAnswer = map[string]func(){}
+	}
+	f.afterAnswer[method] = fn
 }
 
 // fakeLook is one look of a Send at a terminal's foreground: the shell's
@@ -318,6 +333,9 @@ func (f *fakeCore) serveConn(conn net.Conn) {
 		result, herr := f.handle(req.Method, req.Params)
 		if failing && fail.stopAfter {
 			f.stopLocked()
+		}
+		if fn := f.afterAnswer[req.Method]; fn != nil {
+			fn()
 		}
 		f.mu.Unlock()
 		answer := map[string]any{"jsonrpc": "2.0", "id": req.ID}

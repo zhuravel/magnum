@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
@@ -207,6 +208,46 @@ func TestAHerdrCoreRestartLosesNothing(t *testing.T) {
 	}
 	if r := e.run1(run.ID); r.State != store.RunWorking {
 		t.Fatalf("the review's run after a core restart is %s, want working", r.State)
+	}
+}
+
+// A herdr-core core whose state is wiped while the review is at work (the
+// S11 fix review's P3-1): the backend bound to the old core lists an empty
+// view of the new one and refuses every other call (hcterm), so the first
+// pass marks both sessions lost at once to the new state, and wakes the
+// turns' waits (Ended), the review's run's session lost, which ends the
+// round's wait for it (pipeline: a lost session ends a turn) within that
+// pass, not at the role's timeout. A layout in the new state makes nothing
+// and fails as a pane that is gone, which the daemon asks its server about
+// at once.
+func TestACoresNewStateLosesTheSessionsAtOnceAndLaysOutNothing(t *testing.T) {
+	e, b, _, run, _ := restartedEnv(t, terminal.BackendHerdrCore, hcCoreTraits)
+	ended := e.m.Ended()
+	had, err := b.Fake.List(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.wipe("core-2")
+	obs := e.observe()
+	for _, r := range []Role{RoleJudge, RoleClaude} {
+		if o := obs[r]; o.Kind != ObsLost || o.Restart == nil || o.Restart.Why != herdrshim.WhyNewState || o.Restart.Backend != terminal.BackendHerdrCore {
+			t.Fatalf("%s's observation in the core's new state = %+v (restart %+v), want lost at once to it", r, o, o.Restart)
+		}
+	}
+	select {
+	case <-ended:
+	default:
+		t.Fatal("the pass that lost the sessions woke no turn's wait")
+	}
+	if s, err := e.st.SessionByID(e.ctx, *run.SessionID); err != nil || s.State != store.SessionLost {
+		t.Fatalf("the review's session after the pass = %+v, %v; want lost, which ends its run's wait", s, err)
+	}
+	_, err = e.m.EnsureWorkspace(e.ctx, e.pr, "/Users/x/Projects/talkable.review1", nil, "talkable#11920", e.coreRoles())
+	if !herdr.IsCode(err, herdr.CodePaneNotFound) && !herdr.IsCode(err, herdr.CodeWorkspaceNotFound) {
+		t.Fatalf("a layout in the core's new state = %v, want a gone place's not-found", err)
+	}
+	if now, err := b.Fake.List(e.ctx); err != nil || len(now.Panes) != len(had.Panes) || len(now.Groups) != len(had.Groups) {
+		t.Fatalf("panes after a layout in the core's new state: %d (%v), want the %d of before: nothing made", len(now.Panes), err, len(had.Panes))
 	}
 }
 

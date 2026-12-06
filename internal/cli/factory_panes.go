@@ -28,13 +28,19 @@ var factoryBackends app.Backends
 
 // factoryPanes opens the factory daemon's stack of panes, through the one
 // constructor the review daemon's go through, where factoryPanesAt puts
-// them, and records their binding when it says so. to is the destination of
-// a move the daemon owes, nil for none. Panes that do not open record
-// nothing.
+// them, bound to their server's ids when no move is owed (factoryBind), and
+// records their binding when it says so or the bind changed it. to is the
+// destination of a move the daemon owes, nil for none. Panes that do not
+// open record nothing.
 func factoryPanes(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger) (p app.Panes, to *terminal.Endpoint, err error) {
 	b, to, record, err := factoryPanesAt(ctx, cfg, st, log)
 	if err != nil {
 		return app.Panes{}, nil, err
+	}
+	if to == nil {
+		if bound, ok := factoryBind(ctx, cfg, b, log); ok {
+			b, record = bound, true
+		}
 	}
 	p, err = app.OpenPanesWith(cfg, b, app.Printf{Logger: log, Level: slog.LevelDebug, Src: "herdr"}, factoryBackends)
 	if err != nil {
@@ -99,6 +105,27 @@ func factoryPanesAt(ctx context.Context, cfg *config.Config, st *store.Store, lo
 	return rec, &dest, false, nil
 }
 
+// factoryBind binds place b of the factory's panes to its server's own ids
+// (app.BindPanes: Rex's session by its full id, herdr-core's core by its
+// id) when b has none, as the review daemon's move binds its destination,
+// so that the factory never finds its panes by a label two sessions could
+// share once their binding is recorded. ok when the bind changed b. A place
+// on herdr and one bound already ask nothing. A bind that is refused (no
+// server, two sessions of the label) leaves b unbound, as every build
+// before, with a warning, and the next start asks again.
+func factoryBind(ctx context.Context, cfg *config.Config, b terminal.Endpoint, log *slog.Logger) (terminal.Endpoint, bool) {
+	if b.BackendName() == terminal.BackendHerdr || b.Scope != "" || b.Instance != "" {
+		return b, false
+	}
+	bound, err := app.BindPanes(ctx, cfg, b, factoryBackends)
+	if err != nil {
+		log.Warn("the factory's panes are not bound to their server's ids: they open where their label finds them, and the "+
+			"next start asks again", "place", b.Where(), "err", err)
+		return b, false
+	}
+	return bound, bound != b
+}
+
 // recordFactoryPanes records binding b as where the factory's panes are,
 // in its agents store (kv store.KVHerdrPanes; a herdr binding as every build
 // wrote it, terminal.Endpoint.Recorded).
@@ -116,12 +143,16 @@ func recordFactoryPanes(ctx context.Context, st *store.Store, b terminal.Endpoin
 // factoryPanesMove is the move of the factory's panes from where its agents
 // store st records them (from, where its runtime drives them) to where the
 // config puts them (to), for the engine (factory.PanesMove): launchd runs
-// the daemon when its job's label is in XPC_SERVICE_NAME; ToUp lists the
-// new destination's panes through its adapter (opened once, at its first
-// ask), which answers for a Rex session label two sessions share with a
-// refusal; Record writes to into st.
+// the daemon when its job's label is in XPC_SERVICE_NAME; ToUp asks the new
+// destination through its adapter (opened once, at its first ask): off
+// herdr it binds it to its server's ids (terminal.Binder: Rex's session by
+// its full id, herdr-core's core by its id), as the review daemon's move
+// does, which answers for a Rex session label two sessions share with a
+// refusal; on herdr it lists the panes. Record writes to into st, bound when
+// ToUp bound it; unbound (no server ran there) the next start binds it.
 func factoryPanesMove(cfg *config.Config, st *store.Store, from, to terminal.Endpoint, log *slog.Logger) *factory.PanesMove {
 	var dest terminal.Backend
+	bound := to
 	return &factory.PanesMove{From: from, To: to, Supervised: os.Getenv("XPC_SERVICE_NAME") == factory.LaunchLabel,
 		ToUp: func(ctx context.Context) error {
 			if dest == nil {
@@ -131,10 +162,17 @@ func factoryPanesMove(cfg *config.Config, st *store.Store, from, to terminal.End
 				}
 				dest = p.Terminal
 			}
+			if bd, ok := dest.(terminal.Binder); ok {
+				got, err := bd.Bind(ctx)
+				if err == nil {
+					bound = got
+				}
+				return err
+			}
 			_, err := dest.List(ctx)
 			return err
 		},
-		Record: func(ctx context.Context) error { return recordFactoryPanes(ctx, st, to) },
+		Record: func(ctx context.Context) error { return recordFactoryPanes(ctx, st, bound) },
 	}
 }
 

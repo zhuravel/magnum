@@ -1274,6 +1274,10 @@ func classifySetup(err error, pr store.PR, cfg *config.Config, now time.Time) *s
 		se.noCharge, se.retryAt = true, cfg.Daemon.CooldownUntil(cmp.Or(pr.HumanActiveAt, &now))
 	case errors.Is(err, agents.ErrBusy):
 		se.noCharge, se.retryAt = true, now.Add(busyRetry)
+	case errors.Is(err, errPlaceRebinding):
+		// The bound place is gone (pane_move.go): new rounds wait for the
+		// rebind, and the round goes on after the restart.
+		se.noCharge, se.retryAt = true, now.Add(busyRetry)
 	case errors.Is(err, store.ErrConflict):
 		se.noCharge, se.retryAt = true, now.Add(busyRetry)
 	default:

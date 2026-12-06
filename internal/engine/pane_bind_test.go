@@ -52,11 +52,14 @@ func withBinder(out **binder) func(*harness) {
 	}
 }
 
-func (b *binder) bind(_ context.Context, ep terminal.Endpoint) (terminal.Endpoint, error) {
+func (b *binder) bind(ctx context.Context, ep terminal.Endpoint) (terminal.Endpoint, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, ep)
 	b.ag.record("bind:" + ep.BackendName())
+	if err := ctx.Err(); err != nil { // as an adapter's call: a context that ended asks nothing
+		return terminal.Endpoint{}, err
+	}
 	if b.err != nil {
 		return terminal.Endpoint{}, b.err
 	}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -126,6 +127,206 @@ func TestARoundThatFindsTheBoundCoreInANewStateRebindsAtOnceAndResumesTheJudgeOn
 	judge := slices.DeleteFunc(startsSince(h, calls), func(c string) bool { return !strings.HasPrefix(c, "start:"+itoa(pr.ID)+":codex-judge:") })
 	if len(judge) != 1 || judge[0] != "start:"+itoa(pr.ID)+":codex-judge:conv-judge" {
 		t.Fatalf("the judge's starts %v, want its conversation resumed once", judge)
+	}
+}
+
+// A round whose layout fails because the bound place is gone is the
+// place's, not the PR's (the S11 fix review's item 6): the failure uses
+// none of the PR's attempts, toasts nothing and puts no backoff on the PR,
+// which waits for the rebind and goes on after the restart.
+func TestARoundWhoseLayoutFindsTheBoundPlaceGoneIsNotCharged(t *testing.T) {
+	var bd *binder
+	h := newHarness(t, withPanesInYours, withBinder(&bd), boundOn(boundCore), func(h *harness) {
+		h.cfg.Daemon.MinRereviewInterval.Duration = 0
+	})
+	pr := h.reviewedPR(2, "b1")
+	h.advance(boundCheckEvery)
+	h.tick()
+
+	bd.set(func(b *binder) { b.core = "core-2" })
+	h.ag.ensureErr = placeGone()
+	calls := len(h.ag.all())
+	h.push(2, "b2")
+	for i := 0; i < 8 && !slices.ContainsFunc(h.ag.all()[calls:], func(c string) bool { return strings.HasPrefix(c, "ensure_workspace:") }); i++ {
+		h.advance(time.Minute)
+		h.tick()
+	}
+	h.settle()
+	if h.e.rebindWhy() == "" {
+		t.Fatalf("no rebind after the layout found the place gone")
+	}
+	got := h.pr(2)
+	if got.Attempts != 0 {
+		t.Fatalf("attempts %d after a layout that found the bound place gone, want none: the place's failure, not the PR's", got.Attempts)
+	}
+	if got.NextAttemptAt != nil && got.NextAttemptAt.Sub(h.clock.Now()) > busyRetry {
+		t.Fatalf("next attempt %v from now, want at most %v: no backoff for the place's failure", got.NextAttemptAt.Sub(h.clock.Now()), busyRetry)
+	}
+	if got.ID != pr.ID || !slices.Contains(store.ClaimableStates, got.State) {
+		t.Fatalf("PR %d in %s, want it back in line for the round after the rebind", got.ID, got.State)
+	}
+}
+
+// A layout that finds a pane gone in a bound place that is still there is
+// the round's own failure, charged as before: only the place's going away
+// spares the PR's attempts.
+func TestARoundWhoseLayoutFailsWhileTheBoundPlaceIsThereIsCharged(t *testing.T) {
+	var bd *binder
+	h := newHarness(t, withPanesInYours, withBinder(&bd), boundOn(boundCore), func(h *harness) {
+		h.cfg.Daemon.MinRereviewInterval.Duration = 0
+	})
+	h.reviewedPR(2, "b1")
+	h.advance(boundCheckEvery)
+	h.tick()
+
+	h.ag.ensureErr = placeGone() // the core is still core-1: a pane gone, not the place
+	calls := len(h.ag.all())
+	h.push(2, "b2")
+	for i := 0; i < 8 && !slices.ContainsFunc(h.ag.all()[calls:], func(c string) bool { return strings.HasPrefix(c, "ensure_workspace:") }); i++ {
+		h.advance(time.Minute)
+		h.tick()
+	}
+	h.settle()
+	if why := h.e.rebindWhy(); why != "" {
+		t.Fatalf("rebind %q, want none: the place is there", why)
+	}
+	if got := h.pr(2); got.Attempts != 1 {
+		t.Fatalf("attempts %d after a layout that failed in a place that is there, want the round charged once", got.Attempts)
+	}
+}
+
+// A judge at work when the core of the bound herdr-core place gets a new
+// state (the S11 fix review's P3-1). The bound backend's List answers an
+// empty view of the new core (hcterm), so the tick's snapshot answers (no
+// herdr.down, no dispatch hold for an unreachable herdr) and the bridge
+// counts the new state: the same pass asks the core at once (the rebind,
+// which holds new work) before it marks the judge's session lost, which
+// ends the judge's wait (a lost session ends a turn: pipeline's wait), not
+// its timeout. The lost session resumes nothing in the new state, nothing is
+// laid out there, and once the daemon runs on the new binding the judge's
+// conversation starts once.
+func TestAJudgeAtWorkWhenTheBoundCoreGetsANewStateIsLostAtOnceAndResumesOnce(t *testing.T) {
+	var bd *binder
+	var rh *restartHerdr
+	h := newHarness(t, withPanesInYours, withBinder(&bd), boundOn(boundCore), withRestarts(&rh))
+	h.ag.resumeParked = true
+	pr := h.reviewedPR(2, "b1")
+	calls := len(h.ag.all())
+	asked := bd.count()
+
+	bd.set(func(b *binder) { b.core = "core-2" })
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewState)
+	restartLost(t, h, rh, 2, false, &agents.PaneRestart{Backend: terminal.BackendHerdrCore, N: 1, At: at, Why: herdrshim.WhyNewState})
+	h.tick()
+
+	if bd.count() == asked || !strings.Contains(h.e.rebindWhy(), "has a new state (core core-2") {
+		t.Fatalf("%d asks, rebind %q; want the core asked about in the pass that saw the new state", bd.count()-asked, h.e.rebindWhy())
+	}
+	if evs := h.events("herdr.down"); len(evs) != 0 {
+		t.Fatalf("herdr.down events %+v, want none: the snapshot answers in the new state", evs)
+	}
+	if evs := h.events(evResumeWaits); len(evs) == 0 || !strings.Contains(evs[0].Message, "bound again") {
+		t.Fatalf("%s events %+v, want the lost sessions to wait for the binding", evResumeWaits, evs)
+	}
+	if s := startsSince(h, calls); len(s) != 0 {
+		t.Fatalf("agents started in the new state: %v", s)
+	}
+	if slices.ContainsFunc(h.ag.all()[calls:], func(c string) bool { return strings.HasPrefix(c, "ensure_") }) {
+		t.Fatalf("laid out in the new state: %v", h.ag.all()[calls:])
+	}
+
+	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
+		t.Fatalf("the next idle tick = %v, want the rebind's restart", err)
+	}
+	if rec, _ := h.panesRecord(); rec.Instance != "core-2" {
+		t.Fatalf("record %+v, want the new core", rec)
+	}
+	h.restartThere()
+	open := h.enqueue(ReqOpen, OpenPayload{PRTarget: PRTarget{Ref: "2"}})
+	h.tick()
+	if r := h.request(open); r.State != store.RequestDone {
+		t.Fatalf("magnum open = %s %q", r.State, deref(r.Result))
+	}
+	h.advance(10 * time.Minute)
+	h.tick()
+	judge := slices.DeleteFunc(startsSince(h, calls), func(c string) bool { return !strings.HasPrefix(c, "start:"+itoa(pr.ID)+":codex-judge:") })
+	if len(judge) != 1 || judge[0] != "start:"+itoa(pr.ID)+":codex-judge:sid-codex-judge" {
+		t.Fatalf("the judge's starts %v, want its conversation resumed once", judge)
+	}
+}
+
+// A rebind asks the bound place once more before it acts (the S11 fix
+// review's P3-2): a Rex server that answers its first List after a restart
+// before it restored its sessions shows the bound session gone (every pane
+// gone, and the ask at once finds no session by its id), and once it
+// restored them the session is there again. The idle tick's rebind then
+// finds the session present: the rebind is dropped and the daemon goes on
+// where it is, nothing forgotten, nothing recorded, no restart and no
+// twin session bound by the label.
+func TestARebindAsksOnceMoreAndAPlaceThatIsBackForgetsNothing(t *testing.T) {
+	var bd *binder
+	var rh *restartHerdr
+	h := newHarness(t, withPanesInYours, withBinder(&bd), boundOn(boundRex), withRestarts(&rh))
+	pr := h.reviewedPR(2, "b1")
+	rec, _ := h.panesRecord()
+
+	bd.set(func(b *binder) { b.gone[rexID1] = true }) // restarted, its sessions not restored yet
+	rh.restarted(1, h.clock.Now(), herdrshim.WhyPanesGone)
+	h.tick()
+	if h.e.rebindWhy() == "" {
+		t.Fatal("no rebind after the empty List")
+	}
+	bd.set(func(b *binder) { b.ids["reviews"] = "" }) // a twin of the label meanwhile: the rebind waits
+	if err := h.moveTick(); err != nil {
+		t.Fatalf("the idle tick = %v, want the rebind to wait on the refused bind", err)
+	}
+	if _, waits := ReadPanesMove(h.ctx, h.st); !waits {
+		t.Fatal("no wait of the rebind recorded after its bind was refused")
+	}
+	bd.set(func(b *binder) { b.gone[rexID1], b.ids["reviews"] = false, rexID1 }) // restored
+	asked := bd.count()
+	if err := h.moveTick(); err != nil {
+		t.Fatalf("the idle tick = %v, want no restart: the place is there", err)
+	}
+	if bd.count() != asked+1 {
+		t.Fatalf("%d asks at the idle tick, want one more before the rebind acts", bd.count()-asked)
+	}
+	if why := h.e.rebindWhy(); why != "" {
+		t.Fatalf("rebind %q, want it dropped", why)
+	}
+	if ids := h.herdrIDPRs(); !slices.Contains(ids, pr.ID) {
+		t.Fatalf("PRs with herdr ids %v, want PR %d's kept", ids, pr.ID)
+	}
+	if now, _ := h.panesRecord(); now != rec {
+		t.Fatalf("record %+v, want %+v unchanged", now, rec)
+	}
+	if evs := h.events("herdr.panes_moved"); len(evs) != 0 {
+		t.Fatalf("herdr.panes_moved events %+v, want none", evs)
+	}
+	if _, waits := ReadPanesMove(h.ctx, h.st); waits {
+		t.Fatal("a move waits, want none")
+	}
+	if err := h.moveTick(); err != nil {
+		t.Fatalf("the next tick = %v, want none", err)
+	}
+}
+
+// A layout that finds the bound place gone asks about it even when its own
+// context ends meanwhile (the S11 fix review's P3-4): a push cancels the
+// round whose layout failed, and an ask on the round's context would fail
+// with it, set no rebind, and still hold the next check off for 10 minutes.
+// The ask runs on a context the round's end does not cancel.
+func TestAGoneLayoutAsksAlsoWhenItsRoundWasCancelled(t *testing.T) {
+	var bd *binder
+	h := newHarness(t, withPanesInYours, withBinder(&bd), boundOn(boundRex))
+	h.reviewedPR(2, "b1")
+	bd.set(func(b *binder) { b.gone[rexID1], b.ids["reviews"] = true, rexID2 })
+	ctx, cancel := context.WithCancel(h.ctx)
+	cancel()
+	h.e.checkGone(ctx, placeGone())
+	if why := h.e.rebindWhy(); !strings.Contains(why, "is gone") {
+		t.Fatalf("rebind %q after a cancelled round's layout found the place gone, want it bound again", why)
 	}
 }
 

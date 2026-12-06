@@ -258,7 +258,7 @@ func TestTwoSessionsOfTheLabelAreRefused(t *testing.T) {
 	f.reset()
 	_, err = f.backend("magnum-reviews").Bind(t.Context())
 	if !errors.Is(err, terminal.ErrUnavailable) || !strings.Contains(err.Error(), caps) || !strings.Contains(err.Error(), own) ||
-		len(f.sessions) != 2 || len(f.creates(t)) > 0 {
+		!strings.Contains(err.Error(), `labeled "magnum-reviews" in any case`) || len(f.sessions) != 2 || len(f.creates(t)) > 0 {
 		t.Fatalf("Bind beside a session of the label in capitals = %v, %d sessions; want both refused by their ids, nothing made", err, len(f.sessions))
 	}
 	f = newFakeRex(false)

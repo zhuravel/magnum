@@ -568,12 +568,16 @@ A bound place can go away under a running daemon: a person closes the Rex sessio
 starts with a new state and a new id. The daemon asks its server at its start and then every 10 minutes.
 It also asks at once when a layout of panes or a look at the panes finds the place gone, and when it counts
 a restart that can take the place with it (a new core state, or every pane gone). On herdr-core magnum makes
-nothing in a core whose id is not the bound one: every call fails as gone until the place is bound again.
-When the place is gone, it writes the event `herdr.panes_gone`, starts no new round, and at the next moment
-with nothing in flight binds the config's place again. Nothing is parked then: the panes went with the old
-place, and an old id can name another pane of a new core. Every id is forgotten, and the conversations
-resume as after a move. A session that a restart ended does not resume in its old pane while the place is
-to be bound again (`agent.resume_waits` says so): the PR's next round resumes it in the new place.
+nothing in a core whose id is not the bound one. A look at the panes there shows none, so the agents that ran
+in them end at once, and every other call fails as gone until the place is bound again. When the place is
+gone, it writes the event `herdr.panes_gone` and starts no new round. A round whose layout found the place
+gone uses none of the PR's attempts and tries again after a minute. At the next moment with nothing in flight
+the daemon asks the bound place once more. If the place answers (a Rex server that restored its sessions
+late), the daemon writes `herdr.panes_back` and goes on there. Otherwise it binds the config's place again.
+Nothing is parked then: the panes went with the old place, and an old id can name another pane of a new
+core. Every id is forgotten, and the conversations resume as after a move. A session that a restart ended
+does not resume in its old pane while the place is to be bound again (`agent.resume_waits` says so): the
+PR's next round resumes it in the new place.
 
 What you see during a switch:
 
@@ -586,8 +590,12 @@ What you see during a switch:
 - `magnum doctor` names the bound place in its `panes` row.
 
 The factory's local review follows the review panes once the factory daemon starts on the new config
-(`magnum factory install --drain`). The factory's own panes move by `[panes] factory` (or `backend`), as
-below. The factory records its Rex session by its label and does not bind it to an id yet.
+(`magnum factory install --drain`). It and `magnum eval` reach them by the ids that the review daemon
+records, when that record is of the place the config names, and by its label otherwise. The factory's own
+panes move by `[panes] factory` (or `backend`), as below. At its start the factory binds its own place the
+same way as the review daemon: Rex's session by its full id, herdr-core's core by its id. If that bind is
+refused (no server, two sessions of the label), the factory warns, uses the label, and asks again at its
+next start.
 
 The factory's panes follow a change of `[panes] factory` (or of `backend`, or of `[factory] herdr_socket`) at
 the factory daemon's next start, `magnum factory install --drain`. If no row of its agents store holds
@@ -597,9 +605,9 @@ drives its panes where the record says and moves them:
 1. Nothing new starts and no prompt goes. `magnum factory status` shows the hold (`held: panes: moving the
    factory's panes to Rex session factory since Dec 6 10:00: nothing new starts; …`), and the factory screen says
    `panes moving: new work waits`.
-2. Once nothing is in flight, the daemon asks the new place once, then parks every task's sessions and its
-   liaisons' where they are. The conversations are kept.
-3. It forgets their ids, records the new place and exits, and launchd starts it there. A daemon that you run by
+2. Once nothing is in flight, the daemon binds the new place to its server's ids once (on herdr it asks it),
+   then parks every task's sessions and its liaisons' where they are. The conversations are kept.
+3. It forgets their ids, records the bound new place and exits, and launchd starts it there. A daemon that you run by
    hand says to start it again. Each session resumes by its conversation in the new place.
 
 The move waits, and its hold says why, while a turn or a talk runs, while you are in one of its panes, while no

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -49,8 +50,8 @@ func factoryContext(t *testing.T, cfg *config.Config) *Context {
 // Off herdr the factory's runtime drives the terminal bridge, the copies'
 // guard reads its agents by the agents store's names and your herdr session
 // beside them, the toasts go to your herdr session, and what only herdr has
-// (sidebar tokens, the reveal) is not wired. The binding is recorded with
-// its backend.
+// (sidebar tokens, the reveal) is not wired. The place is bound to its
+// server's ids first, and the binding is recorded with its backend and ids.
 func TestTheFactoryDaemonOffHerdrDrivesTheBridge(t *testing.T) {
 	for _, tc := range []struct {
 		backend string
@@ -64,8 +65,11 @@ func TestTheFactoryDaemonOffHerdrDrivesTheBridge(t *testing.T) {
 			cfg.Herdr.Socket = "/run/herdr/yours.sock"
 			cfg.Panes.Factory = tc.backend
 			tc.set(cfg)
-			want := cfg.FactoryPanes()
-			fake := terminaltest.NewFake(want, terminal.Traits{Splits: true, StatusTimes: true})
+			place := cfg.FactoryPanes()
+			fake := terminaltest.NewFake(place, terminal.Traits{Splits: true, StatusTimes: true})
+			fake.SetBinding("session:0123456789abcdef", "core-1")
+			want := place
+			want.Scope, want.Instance = "session:0123456789abcdef", "core-1"
 			var asked []terminal.Endpoint
 			withFactoryBackends(t, func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
 				asked = append(asked, b)
@@ -77,8 +81,8 @@ func TestTheFactoryDaemonOffHerdrDrivesTheBridge(t *testing.T) {
 				t.Fatalf("the factory daemon does not build on %s: %v", tc.backend, err)
 			}
 			t.Cleanup(func() { _ = d.Close() })
-			if len(asked) != 1 || asked[0] != want {
-				t.Fatalf("the panes opened on %+v, want %+v once", asked, want)
+			if len(asked) != 2 || asked[0] != place || asked[1] != want {
+				t.Fatalf("the panes opened on %+v, want %+v to bind it, then the bound %+v", asked, place, want)
 			}
 			own := d.Runtime.Herdr()
 			if _, ok := own.(*herdrshim.Shim); !ok || d.Guard.Own != herdr.View(own) {
@@ -236,6 +240,106 @@ func TestTheFactoryRecordsWhereItsPanesAre(t *testing.T) {
 	}
 	if got := record(); got != `{"backend":"tmux","name":"x","socket":"/run/x.sock"}` {
 		t.Fatalf("the record %s changed under the refusal", got)
+	}
+}
+
+// binds is how many times fake was asked to bind its destination.
+func binds(fake *terminaltest.Fake) int {
+	n := 0
+	for _, c := range fake.Calls() {
+		if c.Method == "Bind" {
+			n++
+		}
+	}
+	return n
+}
+
+// The factory binds its panes' place to its server's own ids at its start
+// when its agents store records none of them (S13 commit 1, the ruling of
+// item 7), as the review daemon's move does: Rex's session by its full id,
+// herdr-core's core by its id. Its panes open on the bound place, and the
+// record keeps the ids. A bound record is used as it is, with no ask; an
+// unbound one of the same place is bound, also while rows hold ids of it (the
+// label found that session). A bind that is refused leaves the place unbound
+// as every build before, with a warning, and the next start asks again.
+func TestTheFactoryBindsItsPanesAtItsStartWhenTheRecordIsUnbound(t *testing.T) {
+	for _, tc := range []struct {
+		backend         string
+		set             func(*config.Config)
+		scope, instance string
+	}{
+		{terminal.BackendRex, func(c *config.Config) { c.Rex.Socket = "/run/rex/server.sock" }, "session:0123456789abcdef", ""},
+		{terminal.BackendHerdrCore, func(c *config.Config) { c.HerdrCore.Socket = "/run/hc/magnum/magnum.sock" }, "", "core-1"},
+	} {
+		t.Run(tc.backend, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Panes.Factory = tc.backend
+			tc.set(cfg)
+			place := cfg.FactoryPanes()
+			fake := terminaltest.NewFake(place, terminal.Traits{Splits: true})
+			fake.SetBinding(tc.scope, tc.instance)
+			var opened []terminal.Endpoint
+			withFactoryBackends(t, func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+				opened = append(opened, b)
+				return fake, nil
+			})
+			ctx := context.Background()
+			var logged bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&logged, nil))
+			st := storetest.OpenFile(t, filepath.Join(t.TempDir(), "agents.db"))
+			bound := place
+			bound.Scope, bound.Instance = tc.scope, tc.instance
+			start := func(want terminal.Endpoint, asks int) {
+				t.Helper()
+				before := binds(fake)
+				p, to, err := factoryPanes(ctx, cfg, st, log)
+				if err != nil || to != nil || p.Binding != want || opened[len(opened)-1] != want {
+					t.Fatalf("panes on %+v (opened %+v), move to %v, %v; want them on %+v", p.Binding, opened, to, err, want)
+				}
+				if got := binds(fake) - before; got != asks {
+					t.Fatalf("%d asks to bind, want %d", got, asks)
+				}
+				if rec, ok, err := app.RecordedPanes(ctx, st); err != nil || !ok || rec != want {
+					t.Fatalf("the agents store records %+v (%v, %v), want %+v", rec, ok, err, want)
+				}
+			}
+
+			start(bound, 1) // no record
+			start(bound, 0) // a bound record is used as it is
+
+			unbound, _ := json.Marshal(place)
+			if err := st.SetKV(ctx, store.KVHerdrPanes, string(unbound)); err != nil {
+				t.Fatal(err)
+			}
+			rowWithIDs(t, st)
+			start(bound, 1) // an unbound record of the same place, ids held
+
+			if err := st.SetKV(ctx, store.KVHerdrPanes, string(unbound)); err != nil {
+				t.Fatal(err)
+			}
+			fake.Fail("Bind", fmt.Errorf("%w: two sessions are labeled %q", terminal.ErrUnavailable, place.Name))
+			start(place, 1)
+			if !strings.Contains(logged.String(), "two sessions are labeled") {
+				t.Fatalf("a refused bind said nothing: %s", logged.String())
+			}
+			fake.Fail("Bind", nil)
+			start(bound, 1) // the next start asks again
+
+			// A move owed: the panes stay where the record says until the
+			// move, which binds its destination itself; the old place is
+			// asked nothing.
+			old := place
+			old.Name = "other"
+			raw, _ := json.Marshal(old)
+			if err := st.SetKV(ctx, store.KVHerdrPanes, string(raw)); err != nil {
+				t.Fatal(err)
+			}
+			before := binds(fake)
+			if p, to, err := factoryPanes(ctx, cfg, st, log); err != nil || to == nil || p.Binding != old || binds(fake) != before {
+				t.Fatalf("panes on %+v, move to %v, %v, %d asks to bind; want the recorded %+v as it is and a move", p.Binding, to, err,
+					binds(fake)-before, old)
+			}
+		})
 	}
 }
 

@@ -73,6 +73,12 @@ const (
 // panes there.
 var ErrRestartForPanes = errors.New("magnum's panes moved to another place and nothing is in flight; exiting for launchd to start the daemon there")
 
+// errPlaceRebinding marks a layout's error (ensureWorkspace, ensurePane)
+// after which the bound place is bound again (rebindWhy): the place's
+// failure, not the PR's, so the round that met it uses none of the PR's
+// attempts (classifySetup) and waits for the rebind.
+var errPlaceRebinding = errors.New("magnum's panes are bound again")
+
 // startByHand is what a daemon launchd does not run says once it moved
 // magnum's panes: nothing starts it again in the new session.
 const startByHand = "start it again by hand (`magnum daemon`)"
@@ -231,29 +237,42 @@ func (e *Engine) checkBound(ctx context.Context, now bool) {
 // hcterm's every call in a core's new state, its List too), which every
 // round and open would otherwise meet until the next check, up to
 // boundCheckEvery later. A pane gone in a place that is there costs one
-// ask; any other error asks nothing.
+// ask; any other error asks nothing. The ask runs on ctx without its
+// cancel (the adapters bound their own calls): a push that cancels the
+// round whose layout failed would otherwise fail the ask too, set no
+// rebind, and still hold the next check off for boundCheckEvery.
 func (e *Engine) checkGone(ctx context.Context, err error) {
 	if herdrGone(err) {
-		e.checkBound(ctx, true)
+		e.checkBound(context.WithoutCancel(ctx), true)
 	}
 }
 
 // ensureWorkspace is Agents.EnsureWorkspace, and a layout that finds what
-// it names gone asks whether the bound place is (checkGone).
+// it names gone asks whether the bound place is (layoutGone).
 func (e *Engine) ensureWorkspace(ctx context.Context, pr store.PR, slotPath string, env map[string]string, label string,
 	roles []config.Role) (agents.Workspace, error) {
 	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, slotPath, env, label, roles)
-	e.checkGone(ctx, err)
-	return ws, err
+	return ws, e.layoutGone(ctx, err)
 }
 
 // ensurePane is Agents.EnsurePane, and a layout that finds what it names
-// gone asks whether the bound place is (checkGone).
+// gone asks whether the bound place is (layoutGone).
 func (e *Engine) ensurePane(ctx context.Context, pr store.PR, ws agents.Workspace, slotPath string, env map[string]string,
 	role config.Role) (agents.Workspace, error) {
 	ws, err := e.d.Agents.EnsurePane(ctx, pr, ws, slotPath, env, role)
+	return ws, e.layoutGone(ctx, err)
+}
+
+// layoutGone asks whether the bound place is still there when a layout's
+// err says what it named is gone (checkGone), and marks err with
+// errPlaceRebinding once the place is bound again: the failure is the
+// place's.
+func (e *Engine) layoutGone(ctx context.Context, err error) error {
 	e.checkGone(ctx, err)
-	return ws, err
+	if err != nil && e.rebindWhy() != "" {
+		return fmt.Errorf("%w (%w)", errPlaceRebinding, err)
+	}
+	return err
 }
 
 // recordPanes writes, at startup, the binding the registry's ids belong to
@@ -302,6 +321,9 @@ func (e *Engine) recordPanes(ctx context.Context) {
 // state and reservation are checked again.
 func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool {
 	gone := e.rebindWhy()
+	if gone != "" && e.boundStill(ctx, gone) {
+		return false // the place is there: nothing to move
+	}
 	if _, waiting := ReadPanesMove(ctx, e.st); !waiting && !e.movingBegun {
 		msg := fmt.Sprintf("moving magnum's panes from %s: parking every PR's sessions in %s", terminal.Between(from, to), from.Name)
 		if gone != "" {
@@ -369,6 +391,37 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 			from.Where(), bound.WhereBound(), how, n, next),
 		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n, "scope": bound.Scope, "instance": bound.Instance})
 	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to "+to.Where(), body, time.Hour)
+	return true
+}
+
+// boundStill asks the bound place once more, right before a rebind acts
+// (movePanes; the S11 fix review's P3-2), whether it is there after all:
+// a Rex server that answered its first List after its restart before it
+// restored its sessions showed the bound session gone, which the ask at
+// once (checkBound) confirmed, and the rebind would forget every id, bind
+// the label (a twin of the session Rex restores) and restart the daemon.
+// A place that answers present (no error, and a herdr-core core of the
+// bound id) drops the rebind and its wait, says so once, and reports true:
+// the daemon goes on where it is. Gone again, another core, or no answer
+// leave the rebind to go on as before (false). why is the rebind's reason.
+func (e *Engine) boundStill(ctx context.Context, why string) bool {
+	b := e.d.Binding
+	if e.d.BindPanes == nil {
+		return false
+	}
+	e.boundMu.Lock()
+	defer e.boundMu.Unlock()
+	got, err := e.d.BindPanes(ctx, b)
+	if err != nil || b.Instance != "" && got.Instance != b.Instance {
+		return false
+	}
+	e.boundChecked = e.now()
+	e.rebind.Store(nil)
+	e.movingBegun = false
+	e.delKV(ctx, KVHerdrPanesMove)
+	e.event(ctx, "info", "", "herdr.panes_back", "magnum's panes are not bound again: "+b.WhereBound()+
+		" answered present when the daemon asked once more before it forgot their ids (it had read: "+why+"); nothing is "+
+		"forgotten, and new rounds go on there", map[string]any{"from": b.Name, "scope": b.Scope, "instance": b.Instance})
 	return true
 }
 
