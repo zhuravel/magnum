@@ -4122,6 +4122,14 @@ FUNCTIONS
 func HerdrSession(b terminal.Endpoint) herdr.Session
     HerdrSession is herdr's session of a herdr binding: its name and socket.
 
+func HerdrWindow(session, home string) string
+    HerdrWindow is the command that opens the Herdr app window whose
+    home is home (~ expanded) on herdr-core session session (`open
+    -n -a /Applications/Herdr.app --env HC_SESSION=<session> --env
+    HERDR_APP_HOME=<home>`, each quoted for a shell): the window magnum's panes
+    show in, which only you open. "" with no home or no session: the app would
+    open on its own home or core session, which are yours.
+
 func Interactive(f *os.File) bool
     Interactive reports whether f is a terminal (so logs are mirrored to it
     and prompts may be shown). It asks the terminal driver (the termios ioctl
@@ -4365,6 +4373,12 @@ type Panes struct {
 	Agents agents.Herdr
 	// Binding is where the panes are.
 	Binding terminal.Endpoint
+	// Window is the command that opens the window of the app that shows
+	// the panes, which Show gives when it cannot focus a pane: on
+	// herdr-core the Herdr app window on [herdr_core] app_home, on the
+	// binding's core session (HerdrWindow); "" for none (herdr, Rex, no
+	// app_home).
+	Window string
 }
     Panes is one daemon's stack of magnum's panes, as OpenPanes opens it on a
     binding: the review daemon's (App.Panes), the factory's, a tagged App's (an
@@ -4388,8 +4402,9 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 
 func (p Panes) Show(ctx context.Context, run execx.Runner, pane string, raise bool) (Shown, error)
     Show is ShowPane of pane on p's terminal and binding, the app raised through
-    run (reveal.RaiseApp: `open -a`) unless raise is false or run is nil.
-    Panes with no terminal show nothing: an error.
+    run (reveal.RaiseApp: `open -a`) once the pane is focused, unless raise
+    is false or run is nil, and p.Window given when it is not. Panes with no
+    terminal show nothing: an error.
 
 type Printf struct {
 	Logger *slog.Logger
@@ -4458,28 +4473,46 @@ func (r *RotatingFile) Close() error
 func (r *RotatingFile) Write(p []byte) (int, error)
     Write implements io.Writer.
 
+type ShowOptions struct {
+	Raise  func(ctx context.Context, app string) error
+	Window string
+}
+    ShowOptions are what ShowPane does besides the backend's focus: Raise brings
+    the app the backend's panes show in to the front (given reveal.AppOf's app;
+    nil raises none), and Window is the command that opens the app's window that
+    shows magnum's panes (Panes.Window), which Note gives when the pane is not
+    focused ("" gives none).
+
 type Shown struct {
 	Where   terminal.Location
 	Focused bool
 	Raised  string
 	Note    string
+	Hint    string
 }
-    Shown is what ShowPane did with one of magnum's panes off herdr: where the
-    pane is, in its backend's app's words (always: a pane that cannot be located
-    is ShowPane's error), whether the backend focused it, the app it brought
-    to the front ("" when none was) and, in Note, what a person needs to see it
-    there or why it was not focused or raised.
+    Shown is what ShowPane did with one of magnum's panes off herdr: where
+    the pane is, in its backend's app's words (always: a pane that cannot be
+    located is ShowPane's error), whether the backend focused it, the app it
+    brought to the front ("" when none was), in Note why it was not focused or
+    raised and what opens the window that shows it, and in Hint what a person
+    does once so that the backend's app shows magnum's panes at all (on Rex:
+    add magnum's server to Rex for Mac as a host), which a command says once,
+    not on every line.
 
-func ShowPane(ctx context.Context, t terminal.Backend, b terminal.Endpoint, pane string, raise func(ctx context.Context, app string) error) (Shown, error)
-    ShowPane shows pane of t, magnum's panes on binding b off herdr,
-    to a person: it finds where the pane is (terminal.Locate, with herdr-core's
-    core session from b's socket), focuses it when t is a terminal.Focuser,
-    then raises the app the backend's panes show in (raise, given reveal.AppOf's
-    app; nil raises none). A pane t does not list, and a List that fails,
-    are its errors, with nothing focused or raised. A backend with no Focuser,
-    a focus that fails and a raise that fails are no error: Note says them, and
-    the pane's place is still said. On Rex, Note says how magnum's own server
-    gets into Rex for Mac: as a host the operator adds once by its socket.
+func ShowPane(ctx context.Context, t terminal.Backend, b terminal.Endpoint, pane string, o ShowOptions) (Shown, error)
+    ShowPane shows pane of t, magnum's panes on binding b off herdr, to a
+    person: it finds where the pane is (terminal.Locate, with herdr-core's core
+    session from b's socket), focuses it when t is a terminal.Focuser, then,
+    only once the pane is focused, raises the app the backend's panes show in
+    (o.Raise). A pane that is not focused raises nothing: the app's window
+    in front would show something else (on herdr-core your own Herdr window,
+    whose home a focus never reaches), and with no window open `open -a` would
+    launch the app on your own core session; Note says so, with o.Window.
+    A pane t does not list, and a List that fails, are its errors, with nothing
+    focused or raised. A backend with no Focuser, a focus that fails and a raise
+    that fails are no error: Note says them, and the pane's place is still said.
+    On Rex, Hint says how magnum's own server gets into Rex for Mac: as a host
+    the operator adds once by its socket.
 
 ```
 
@@ -6023,9 +6056,13 @@ func AutofixStarts(v string) bool
 
 func CheckHerdrAppHome(home string) error
     CheckHerdrAppHome refuses the home of the Herdr app's own window
-    (HerdrAppYours, its case ignored as macOS's file names ignore it): a focus
+    (herdrAppHomesYours: HerdrAppYours, and $XDG_CONFIG_HOME/herdr-app when that
+    is set), by what the path is, not how it is spelled: both sides with their
+    links resolved (resolvedPath: a link to that home, or to a folder above it,
+    is that home), the case ignored as macOS's file names ignore it. A focus
     there would switch the space and the tab of your own window. "" (no window)
-    is magnum's to name.
+    is magnum's to name. D5's other half, magnum's core session as a machine of
+    your own window, would need this lifted.
 
 func CheckHerdrCoreSession(name string) error
     CheckHerdrCoreSession refuses a core session that is the operator's own
@@ -7777,7 +7814,8 @@ type HerdrCore struct {
 	// shows Session, which `magnum open`, the screens' o and
 	// reveal_on_attention show a pane in through the app's CLI (hcterm.App);
 	// "" shows none there: magnum prints where the pane is. Never the app's
-	// own home (HerdrAppYours), whose window shows your core session.
+	// own home (HerdrAppYours, $XDG_CONFIG_HOME/herdr-app, or a link to
+	// either: CheckHerdrAppHome), whose window shows your core session.
 	AppHome string `toml:"app_home"`
 }
     HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
@@ -44513,12 +44551,14 @@ func (b *Backend) Focus(ctx context.Context, id string) error
     endpoint's Name, its terminals' herdr.space), the tab (herdr.tab,
     the group's id) and the pane that shows its terminal, by three `herdr-app
     do` calls (space.select, tab.select, pane.focus), each with HERDR_APP_HOME
-    set to the App's home and never the caller's. It types nothing and does not
-    bring the window to the front of the screen. A pane that is no live terminal
-    of the space is ErrGone and a backend with no App ErrUnsupported, both
-    before any call; a CLI that is not there is ErrUnsupported, no window on the
-    home ErrUnavailable (the CLI's exit 2), and the window's refusal of a step
-    (exit 1, its {"error": ...}) stops Focus there with the window's own words.
+    set to the App's home and never the caller's. It types nothing and does
+    not bring the window to the front of the screen. A pane that is no live
+    terminal of the space is ErrGone and a backend with no App ErrUnsupported,
+    both before any call; a CLI that is not there is ErrUnsupported, no window
+    on the home ErrUnavailable (the CLI's exit 2), a call that ran out of time
+    ErrTimeout (the CLI killed at appTimeout or the caller's deadline, whatever
+    it exited with), and the window's refusal of a step (exit 1, its {"error":
+    ...}) stops Focus there with the window's own words.
 
 func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
     Get is terminal.get.

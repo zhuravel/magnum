@@ -448,8 +448,9 @@ out for another session is refused: `<name>/<name>.sock` or `herdr-core/<name>.s
 up`, `magnum panes restart` and `magnum eval run --panes` refuse these sockets before they write or start
 anything. `app_home` (`"~/.config/herdr-app-magnum"`) is the home (`HERDR_APP_HOME`) of the Herdr app
 window that you open on `session`, where magnum shows a pane (see below). `""` shows none there.
-`~/.config/herdr-app`, the home of your own Herdr window, is refused in any case, because that window shows
-your core session.
+`~/.config/herdr-app`, the home of your own Herdr window, is refused in any case and through a link to it or
+to a folder above it, and so is `$XDG_CONFIG_HOME/herdr-app` when that variable is set, because that window
+shows your core session.
 
 ```toml
 [rex]
@@ -501,19 +502,24 @@ always print where the pane is, in one line: `Rex session reviews, window talkab
 `herdr-core session magnum, space reviews, tab talkable#123, pane claude-judge`.
 
 - On Rex, magnum's Rex server makes the pane's window active and focuses its block (`session.focus_block`).
-  Then `open -a Rex` brings Rex for Mac to the front. Rex for Mac shows magnum's server only after you add
-  it once as a host by its socket, and the printed line says so.
+  Once the block is focused, `open -a Rex` brings Rex for Mac to the front. Rex for Mac shows magnum's server
+  only after you add it once as a host by its socket. A command says so once, on a line of its own under the
+  pane's line (`--json`: `hint`); the board and the factory screen say it once while they run.
 - On herdr-core, magnum asks the Herdr app window whose home is `[herdr_core] app_home` to show the pane:
   `herdr-app do space.select`, `tab.select` and `pane.focus`, with `HERDR_APP_HOME` set to that home.
   `herdr-app` is the app's own CLI (on PATH, else `~/.local/bin/herdr-app`). It asks a window that runs and
-  never opens one. Then `open -a Herdr` brings the app to the front. Open that window yourself, once, on
-  magnum's core session:
+  never opens one. Once that window shows the pane, `open -a Herdr` brings the app to the front. Open that
+  window yourself, once, on magnum's core session:
   `open -n -a Herdr --env HC_SESSION=magnum --env HERDR_APP_HOME="$HOME/.config/herdr-app-magnum"`.
   With two Herdr windows open, macOS picks the one that `open -a` brings to the front.
 - If the backend cannot focus the pane (no window on `app_home`, no `herdr-app`, an empty `app_home`), the
-  command still prints where the pane is, says why it did not focus it, and exits 0. `--no-reveal` focuses
-  and does not bring the app to the front. `reveal_on_attention` shows a pane at most once per attention,
-  as on herdr. A pane that the backend no longer lists counts as gone, as a gone herdr agent does.
+  command still prints where the pane is, says why it did not focus it, and exits 0. It brings no app to the
+  front then: the window in front could be your own Herdr window, and with no Herdr window open `open -a
+  Herdr` would launch the app on your own core session. On herdr-core the line gives the command that opens
+  magnum's window, from `[herdr_core]` (`open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env
+  HERDR_APP_HOME=...`), unless `app_home` is empty. `--no-reveal` focuses and does not bring the app to the
+  front. `reveal_on_attention` follows the same rules, and shows a pane at most once per attention, as on
+  herdr. A pane that the backend no longer lists counts as gone, as a gone herdr agent does.
 - On herdr nothing changed: herdr focuses the agent and reveals its client in `[terminal] app`.
 
 Before magnum types a text into an agent's pane (a prompt, a continuation, a note, `/exit` to park), it

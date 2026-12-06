@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -30,7 +31,8 @@ type HerdrCore struct {
 	// shows Session, which `magnum open`, the screens' o and
 	// reveal_on_attention show a pane in through the app's CLI (hcterm.App);
 	// "" shows none there: magnum prints where the pane is. Never the app's
-	// own home (HerdrAppYours), whose window shows your core session.
+	// own home (HerdrAppYours, $XDG_CONFIG_HOME/herdr-app, or a link to
+	// either: CheckHerdrAppHome), whose window shows your core session.
 	AppHome string `toml:"app_home"`
 }
 
@@ -46,16 +48,54 @@ func DefaultHerdrCore() HerdrCore {
 const HerdrAppYours = "~/.config/herdr-app"
 
 // CheckHerdrAppHome refuses the home of the Herdr app's own window
-// (HerdrAppYours, its case ignored as macOS's file names ignore it): a
-// focus there would switch the space and the tab of your own window. ""
-// (no window) is magnum's to name.
+// (herdrAppHomesYours: HerdrAppYours, and $XDG_CONFIG_HOME/herdr-app when
+// that is set), by what the path is, not how it is spelled: both sides
+// with their links resolved (resolvedPath: a link to that home, or to a
+// folder above it, is that home), the case ignored as macOS's file names
+// ignore it. A focus there would switch the space and the tab of your own
+// window. "" (no window) is magnum's to name. D5's other half, magnum's
+// core session as a machine of your own window, would need this lifted.
 func CheckHerdrAppHome(home string) error {
-	if home != "" && strings.EqualFold(filepath.Clean(paths.Expand(home)), filepath.Clean(paths.Expand(HerdrAppYours))) {
-		return fmt.Errorf("herdr_core.app_home %q is the home of the Herdr app's own window, which shows your core session: "+
-			"magnum would switch the space and the tab of your window (name the home of the window you open on "+
-			"herdr_core.session, or leave it empty)", home)
+	if home == "" {
+		return nil
+	}
+	got := resolvedPath(paths.Expand(home))
+	for _, yours := range herdrAppHomesYours() {
+		if strings.EqualFold(got, resolvedPath(yours)) {
+			return fmt.Errorf("herdr_core.app_home %q is the home of the Herdr app's own window, which shows your core session: "+
+				"magnum would switch the space and the tab of your window (name the home of the window you open on "+
+				"herdr_core.session, or leave it empty)", home)
+		}
 	}
 	return nil
+}
+
+// herdrAppHomesYours are the homes the Herdr app's own window may have:
+// HerdrAppYours, and $XDG_CONFIG_HOME/herdr-app when that variable is set,
+// which the app reads before ~/.config (its app_dir: HERDR_APP_HOME, else
+// $XDG_CONFIG_HOME/herdr-app, else ~/.config/herdr-app). Both are refused:
+// magnum's environment need not be the app's.
+func herdrAppHomesYours() []string {
+	homes := []string{paths.Expand(HerdrAppYours)}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		homes = append(homes, filepath.Join(xdg, "herdr-app"))
+	}
+	return homes
+}
+
+// resolvedPath is p cleaned, with its links resolved: the whole path's
+// when it exists, else its nearest existing folder's with the rest as
+// written (a home not made yet).
+func resolvedPath(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(resolvedPath(parent), filepath.Base(p))
 }
 
 // HerdrCoreYours is the core session of the Herdr app's own window (hc's

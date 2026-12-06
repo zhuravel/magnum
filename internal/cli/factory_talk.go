@@ -85,17 +85,18 @@ func runFactoryTalkCmd(c *Context, pos []string) int {
 // to the front (revealSession's call). A step that fails is said on stderr
 // and the next still runs: the liaison talks all the same, and you may find
 // it yourself. Off herdr (the factory's panes on Rex or herdr-core) the pane
-// is shown through their backend instead, and where it is printed.
+// is shown through their backend instead, and where it is printed, with the
+// backend's hint below it (the command's one show).
 func stepIntoLiaison(ctx context.Context, c *Context, id int64) {
 	if fb := c.Config.FactoryPanes(); offHerdr(fb) {
-		line, err := showLiaison(ctx, c, fb, id, func(ctx context.Context, pane string) (app.Shown, error) {
+		shown, err := showLiaison(ctx, c, fb, id, func(ctx context.Context, pane string) (app.Shown, error) {
 			return daemonSys.showPane(ctx, c.Config, fb, pane)
 		})
 		if err != nil {
 			fmt.Fprintf(c.Stderr, "magnum factory talk: %v\n", err)
 			return
 		}
-		fmt.Fprintln(c.Stdout, line)
+		fmt.Fprintln(c.Stdout, withHint(steppedInto("the liaison", shown), shown.Hint))
 		return
 	}
 	session := c.Config.FactoryHerdr()
@@ -117,25 +118,24 @@ func stepIntoLiaison(ctx context.Context, c *Context, id int64) {
 }
 
 // showLiaison is the step into task id's liaison off herdr, on the
-// factory's panes at fb: its pane (liaisonSession) shown by show, and the
-// line that says where it is ("you're in the pane of the liaison: <where>"
-// when the backend focused it). No pane recorded, and one show cannot find,
+// factory's panes at fb: its pane (liaisonSession) shown by show, which the
+// caller says (steppedInto). No pane recorded, and one show cannot find,
 // are the error.
 func showLiaison(ctx context.Context, c *Context, fb terminal.Endpoint, id int64,
-	show func(ctx context.Context, pane string) (app.Shown, error)) (string, error) {
+	show func(ctx context.Context, pane string) (app.Shown, error)) (app.Shown, error) {
 	s, err := liaisonSession(ctx, c, id)
 	if err != nil {
-		return "", fmt.Errorf("could not find the liaison's pane in %s: %w", fb.Where(), err)
+		return app.Shown{}, fmt.Errorf("could not find the liaison's pane in %s: %w", fb.Where(), err)
 	}
 	pane := store.Deref(s.HerdrPaneID)
 	if pane == "" {
-		return "", fmt.Errorf("could not find the liaison's pane in %s: its session records no pane", fb.Where())
+		return app.Shown{}, fmt.Errorf("could not find the liaison's pane in %s: its session records no pane", fb.Where())
 	}
 	shown, err := show(ctx, pane)
 	if err != nil {
-		return "", fmt.Errorf("could not find the liaison's pane in %s: %w", fb.Where(), err)
+		return app.Shown{}, fmt.Errorf("could not find the liaison's pane in %s: %w", fb.Where(), err)
 	}
-	return steppedInto("the liaison", shown), nil
+	return shown, nil
 }
 
 // steppedInto is the line of a step into who's pane off herdr: "you're in

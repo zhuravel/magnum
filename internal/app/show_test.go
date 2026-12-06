@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
@@ -45,12 +46,12 @@ func focusCalls(f *terminaltest.Fake) []string {
 
 // ShowPane off herdr focuses the pane in its backend, raises the app its
 // panes show in and says where the pane is in that app's words: Rex for
-// Mac's (with how magnum's server gets there), the Herdr app's (with the
-// core session).
+// Mac's (with, as its hint, how magnum's server gets there), the Herdr
+// app's (with the core session). A focused pane needs no window opened.
 func TestShowPaneFocusesRaisesAndSaysWhere(t *testing.T) {
 	for _, c := range []struct {
 		b                terminal.Endpoint
-		where, app, note string
+		where, app, hint string
 	}{
 		{terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/Users/zhuravel/.local/state/magnum/rex/server.sock"},
 			"Rex session reviews, window talkable#5, block claude-judge", "Rex",
@@ -59,12 +60,12 @@ func TestShowPaneFocusesRaisesAndSaysWhere(t *testing.T) {
 			"herdr-core session magnum, space reviews, tab talkable#5, pane claude-judge", "Herdr", ""},
 	} {
 		f, p, raised, raise := showFixture(t, c.b)
-		got, err := ShowPane(t.Context(), f, c.b, p.ID, raise)
+		got, err := ShowPane(t.Context(), f, c.b, p.ID, ShowOptions{Raise: raise, Window: magnumsWindow})
 		if err != nil {
 			t.Fatalf("%s: %v", c.b.Backend, err)
 		}
-		if got.Where.String() != c.where || !got.Focused || got.Raised != c.app || got.Note != c.note {
-			t.Errorf("%s: %+v (where %q); want focused at %q, %s raised, note %q", c.b.Backend, got, got.Where, c.where, c.app, c.note)
+		if got.Where.String() != c.where || !got.Focused || got.Raised != c.app || got.Note != "" || got.Hint != c.hint {
+			t.Errorf("%s: %+v (where %q); want focused at %q, %s raised, no note, hint %q", c.b.Backend, got, got.Where, c.where, c.app, c.hint)
 		}
 		if !reflect.DeepEqual(focusCalls(f), []string{p.ID}) || !slices.Equal(*raised, []string{c.app}) {
 			t.Errorf("%s: focused %q, raised %q", c.b.Backend, focusCalls(f), *raised)
@@ -75,48 +76,134 @@ func TestShowPaneFocusesRaisesAndSaysWhere(t *testing.T) {
 	}
 }
 
-// A backend with no Focuser, or one whose focus fails, still raises the app
-// and says where the pane is, with why it was not focused, and is no error;
-// a raise that fails is said too. A pane the backend does not list is the
-// one error: nothing is focused or raised.
+// magnumsWindow is the command that opens magnum's Herdr window in the
+// tests' Panes (Panes.Window).
+const magnumsWindow = "open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"
+
+// A backend with no Focuser, or one whose focus fails, says where the pane
+// is and why it was not focused, and is no error; it raises no app, since
+// the app's window in front could be one that does not show magnum's panes
+// (on herdr-core your own Herdr window), or a launch of the app with none
+// open, and says so: on herdr-core with the command that opens magnum's
+// Herdr window (ShowOptions.Window), on Rex with no such command. A raise
+// that fails after a focus is said too. A pane the backend does not list is
+// the one error: nothing is focused or raised.
 func TestShowPaneSaysWhereWhenItCannotFocus(t *testing.T) {
 	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/501/herdr-core/magnum.sock"}
 	where := "herdr-core session magnum, space reviews, tab talkable#5, pane claude-judge"
+	notRaised := "Herdr not raised: the pane is not focused; open magnum's Herdr window with: " + magnumsWindow
 
 	f, p, raised, raise := showFixture(t, hc)
-	got, err := ShowPane(t.Context(), struct{ terminal.Backend }{f}, hc, p.ID, raise)
-	if err != nil || got.Focused || got.Where.String() != where || got.Raised != "Herdr" ||
-		got.Note != "not focused: herdr-core focuses no pane in this build" {
+	got, err := ShowPane(t.Context(), struct{ terminal.Backend }{f}, hc, p.ID, ShowOptions{Raise: raise, Window: magnumsWindow})
+	if err != nil || got.Focused || got.Where.String() != where || got.Raised != "" ||
+		got.Note != "not focused: herdr-core focuses no pane in this build; "+notRaised {
 		t.Fatalf("no Focuser: %+v, %v", got, err)
 	}
-	if len(focusCalls(f)) != 0 || len(*raised) != 1 {
+	if len(focusCalls(f)) != 0 || len(*raised) != 0 {
 		t.Fatalf("no Focuser: focused %q, raised %q", focusCalls(f), *raised)
 	}
 
-	f, p, _, raise = showFixture(t, hc)
+	f, p, raised, raise = showFixture(t, hc)
 	f.Fail("Focus", fmt.Errorf("herdr-app do space.select: herdr-app: no Herdr window at /x/herdr-app.sock: %w", terminal.ErrUnavailable))
-	got, err = ShowPane(t.Context(), f, hc, p.ID, raise)
-	if err != nil || got.Focused || got.Raised != "Herdr" || !strings.HasPrefix(got.Note, "not focused: herdr-app do space.select: ") {
-		t.Fatalf("a failed focus: %+v, %v", got, err)
+	got, err = ShowPane(t.Context(), f, hc, p.ID, ShowOptions{Raise: raise, Window: magnumsWindow})
+	if err != nil || got.Focused || got.Raised != "" || !strings.HasPrefix(got.Note, "not focused: herdr-app do space.select: ") ||
+		!strings.HasSuffix(got.Note, "; "+notRaised) || len(*raised) != 0 {
+		t.Fatalf("a failed focus: %+v, %v, raised %q", got, err, *raised)
+	}
+
+	f, p, raised, raise = showFixture(t, hc)
+	f.Fail("Focus", errors.New("herdr-app do tab.select: the Herdr window refused: no tab"))
+	if got, err = ShowPane(t.Context(), f, hc, p.ID, ShowOptions{Window: magnumsWindow}); err != nil || got.Raised != "" ||
+		got.Note != "not focused: herdr-app do tab.select: the Herdr window refused: no tab; open magnum's Herdr window with: "+magnumsWindow {
+		t.Fatalf("a failed focus with no raise asked (--no-reveal): %+v, %v", got, err)
+	}
+	if got, err = ShowPane(t.Context(), f, hc, p.ID, ShowOptions{Raise: raise}); err != nil || got.Raised != "" || len(*raised) != 0 ||
+		got.Note != "not focused: herdr-app do tab.select: the Herdr window refused: no tab; Herdr not raised: the pane is not focused" {
+		t.Fatalf("a failed focus with no window to open (app_home empty): %+v, %v, raised %q", got, err, *raised)
+	}
+
+	rex := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/tmp/magnum-rex.sock"}
+	f, p, raised, raise = showFixture(t, rex)
+	f.Fail("Focus", errors.New("rex do: block not found"))
+	got, err = ShowPane(t.Context(), f, rex, p.ID, ShowOptions{Raise: raise})
+	if err != nil || got.Raised != "" || len(*raised) != 0 ||
+		got.Note != "not focused: rex do: block not found; Rex not raised: the pane is not focused" ||
+		got.Hint != "Rex for Mac shows magnum's Rex server once you add it as a host by its socket /tmp/magnum-rex.sock" {
+		t.Fatalf("Rex, a failed focus: %+v, %v, raised %q", got, err, *raised)
 	}
 
 	f, p, _, _ = showFixture(t, hc)
-	got, err = ShowPane(t.Context(), f, hc, p.ID, func(context.Context, string) error { return errors.New("open: no such app") })
+	got, err = ShowPane(t.Context(), f, hc, p.ID, ShowOptions{Raise: func(context.Context, string) error { return errors.New("open: no such app") },
+		Window: magnumsWindow})
 	if err != nil || !got.Focused || got.Raised != "" || got.Note != "Herdr not raised: open: no such app" {
 		t.Fatalf("a failed raise: %+v, %v", got, err)
 	}
 
 	f, p, _, _ = showFixture(t, hc)
-	if got, err = ShowPane(t.Context(), f, hc, p.ID, nil); err != nil || !got.Focused || got.Raised != "" {
+	if got, err = ShowPane(t.Context(), f, hc, p.ID, ShowOptions{}); err != nil || !got.Focused || got.Raised != "" || got.Note != "" {
 		t.Fatalf("no raise: %+v, %v", got, err)
 	}
 
 	f, _, raised, raise = showFixture(t, hc)
-	if _, err := ShowPane(t.Context(), f, hc, "p99", raise); !errors.Is(err, terminal.ErrGone) {
+	if _, err := ShowPane(t.Context(), f, hc, "p99", ShowOptions{Raise: raise, Window: magnumsWindow}); !errors.Is(err, terminal.ErrGone) {
 		t.Fatalf("a pane the backend does not list: %v", err)
 	}
 	if len(focusCalls(f)) != 0 || len(*raised) != 0 {
 		t.Fatalf("a gone pane: focused %q, raised %q", focusCalls(f), *raised)
+	}
+}
+
+// Panes.Show raises the app through the runner (`open -a`) only once the
+// pane is focused, and gives Panes.Window when it is not.
+func TestPanesShowRaisesTheAppOnlyOverAFocusedPane(t *testing.T) {
+	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/501/herdr-core/magnum.sock"}
+	f, p, _, _ := showFixture(t, hc)
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/usr/bin/open"}}}}
+	panes := Panes{Terminal: f, Binding: hc, Window: magnumsWindow}
+	if got, err := panes.Show(t.Context(), run, p.ID, true); err != nil || !got.Focused || got.Raised != "Herdr" {
+		t.Fatalf("focused: %+v, %v", got, err)
+	}
+	f.Fail("Focus", fmt.Errorf("no Herdr window: %w", terminal.ErrUnavailable))
+	got, err := panes.Show(t.Context(), run, p.ID, true)
+	if err != nil || got.Focused || got.Raised != "" || !strings.HasSuffix(got.Note, "open magnum's Herdr window with: "+magnumsWindow) {
+		t.Fatalf("not focused: %+v, %v", got, err)
+	}
+	if opens := run.CallsWithPrefix("/usr/bin/open"); len(opens) != 1 || strings.Join(opens[0].Args, " ") != "-a Herdr" {
+		t.Fatalf("opened %+v, want Herdr raised once, after the focus", opens)
+	}
+}
+
+// The command that opens magnum's Herdr window names the core session of
+// the binding's socket (else [herdr_core] session) and [herdr_core]
+// app_home, quoted for a shell; there is none off herdr-core, and none with
+// no app_home (HERDR_APP_HOME empty would open your own window).
+func TestPanesOnHerdrCoreNameTheCommandThatOpensMagnumsHerdrWindow(t *testing.T) {
+	fake := func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+		return terminaltest.NewFake(b, terminal.Traits{}), nil
+	}
+	for _, c := range []struct {
+		name, backend, socket, session, home, want string
+	}{
+		{"the defaults", terminal.BackendHerdrCore, "/Users/zhuravel/.local/state/herdr-core/magnum/magnum.sock", "magnum",
+			"/Users/zhuravel/.config/herdr-app-magnum", magnumsWindow},
+		{"the binding's session", terminal.BackendHerdrCore, "/Users/zhuravel/.local/state/herdr-core/mg2/mg2.sock", "magnum",
+			"/Users/zhuravel/.config/herdr-app-magnum",
+			"open -n -a /Applications/Herdr.app --env HC_SESSION=mg2 --env HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"},
+		{"a socket of another shape", terminal.BackendHerdrCore, "/tmp/magnum-hc.sock", "magnum",
+			"/Users/zhuravel/Library/Herdr Homes/magnum",
+			"open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env HERDR_APP_HOME='/Users/zhuravel/Library/Herdr Homes/magnum'"},
+		{"no app_home", terminal.BackendHerdrCore, "/Users/zhuravel/.local/state/herdr-core/magnum/magnum.sock", "magnum", "", ""},
+		{"Rex", terminal.BackendRex, "/tmp/magnum-rex.sock", "magnum", "/Users/zhuravel/.config/herdr-app-magnum", ""},
+	} {
+		cfg := config.Defaults()
+		cfg.HerdrCore.Session, cfg.HerdrCore.AppHome = c.session, c.home
+		p, err := OpenPanesWith(cfg, terminal.Endpoint{Backend: c.backend, Name: "reviews", Socket: c.socket}, nil, fake)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if p.Window != c.want {
+			t.Errorf("%s: Window %q, want %q", c.name, p.Window, c.want)
+		}
 	}
 }
 

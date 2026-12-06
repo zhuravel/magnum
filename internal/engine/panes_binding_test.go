@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +122,13 @@ func TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp(t *testing.T) {
 	e.revealAttention(ctx, 1, &store.Session{AgentName: new("mg-talkable-1-codex-judge")}, "", "attention:3")
 	if got := focused(); len(got) != 2 || len(opens()) != 2 {
 		t.Fatalf("a session with no pane recorded: focused %q, raised %q", got, opens())
+	}
+	// A focus that fails raises nothing: the app's window in front, or one
+	// `open -a` would launch, need not show magnum's panes.
+	fake.Fail("Focus", fmt.Errorf("rex do: no window: %w", terminal.ErrUnavailable))
+	e.revealAttention(ctx, 1, sess, "", "attention:4")
+	if got := focused(); len(got) != 3 || len(opens()) != 2 {
+		t.Fatalf("a failed focus: focused %q, raised %q; want no raise", got, opens())
 	}
 	if typed := fake.Typed(p.ID); len(typed) != 0 {
 		t.Fatalf("the reveal typed %q", typed)

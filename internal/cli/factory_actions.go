@@ -62,6 +62,10 @@ type factoryActions struct {
 	focusPane     func(ctx context.Context, target string) error
 	revealSession func(ctx context.Context) (string, error)
 	showPane      func(ctx context.Context, pane string) (app.Shown, error)
+	// hinted is set once Open or Talk said a backend's hint
+	// (app.Shown.Hint): the screen says it once while it runs (hintOnce;
+	// its action bar runs one action at a time).
+	hinted bool
 	// board runs f, F, K, P, c, E, o, r, R, z, M and U on a row with a PR:
 	// the PR board's actions, which route the fix actions by owner.
 	board *screenActions
@@ -290,7 +294,7 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 		if err != nil {
 			return tui.ActionResult{}, fmt.Errorf("find the pane of the agent %s in %s: %w", doing, fb.Where(), err)
 		}
-		return tui.ActionResult{Text: steppedInto("the agent "+doing, shown)}, nil
+		return tui.ActionResult{Text: withHint(steppedInto("the agent "+doing, shown), hintOnce(&a.hinted, shown))}, nil
 	}
 	if err := a.focusPane(ctx, target); err != nil {
 		return tui.ActionResult{}, fmt.Errorf("focus the pane of the agent %s in the %s herdr session: %w", doing,
@@ -338,11 +342,12 @@ func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResu
 			"and T on its row steps into it then; nothing to step into yet", q.ID, factoryTalkWait)
 	}
 	if fb, off := a.factoryOffHerdr(); off {
-		line, err := showLiaison(ctx, a.c, fb, taskID, a.showPane)
+		shown, err := showLiaison(ctx, a.c, fb, taskID, a.showPane)
 		if err != nil {
-			line = err.Error()
+			res.Text += "\n" + err.Error()
+			return res, nil
 		}
-		res.Text += "\n" + line
+		res.Text += "\n" + withHint(steppedInto("the liaison", shown), hintOnce(&a.hinted, shown))
 		return res, nil
 	}
 	target, err := liaisonTarget(ctx, a.c, taskID)

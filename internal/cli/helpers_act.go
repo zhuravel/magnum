@@ -102,11 +102,15 @@ type actDeps struct {
 	Cleanup cleanupPlanner
 	// Show shows a pane of magnum's panes on binding b off herdr, where
 	// herdr's focus and Reveal have nothing to reach (showPaneOn: focused in
-	// its backend where it can be, its app raised unless raise is false):
-	// open's and attention's focus on Binding, open's of a factory fixer on
-	// the factory's panes. nil (light mode) shows nothing, and the result
-	// names where the panes are.
+	// its backend where it can be, its app raised once it is unless raise
+	// is false): open's and attention's focus on Binding, open's of a
+	// factory fixer on the factory's panes. nil (light mode) shows nothing,
+	// and the result names where the panes are.
 	Show func(ctx context.Context, b terminal.Endpoint, pane string, raise bool) (app.Shown, error)
+	// hinted is set once show said a backend's hint (app.Shown.Hint): a
+	// command, and a screen that keeps its deps for every o (its actions
+	// run one at a time, under its lock), says it once.
+	hinted bool
 
 	Kick func() (int, error)                              // engine.KickDaemon
 	Lock func() (unlock func(), who opsHolder, err error) // acquireOps(layout)
@@ -818,6 +822,10 @@ type actFocusResult struct {
 	Where     string `json:"where,omitempty"`
 	Raised    string `json:"raised,omitempty"`
 	Unfocused bool   `json:"unfocused,omitempty"`
+	// Hint is what you do once so that the backend's app shows magnum's
+	// panes (app.Shown.Hint), the first time the command shows a pane
+	// alone: actFocusLine puts it on a line of its own.
+	Hint string `json:"hint,omitempty"`
 }
 
 // herdrErr turns a herdr failure into an error with the fix, naming where
@@ -877,8 +885,9 @@ func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Ses
 
 // show is focus off herdr, on magnum's panes at binding b: pane shown
 // through its backend (Show: focused there where it can be, the backend's
-// app raised unless noReveal), and the result always names where it is
-// (Where; Unfocused and Note when it was not focused or raised). Only a
+// app raised once it is, unless noReveal), and the result always names
+// where it is (Where; Unfocused and Note when it was not focused or
+// raised; Hint the first time these deps show a pane: hintOnce). Only a
 // pane that cannot be found is an error: one the backend does not list is
 // herdr's agent_not_found, so open and attention go on to another pane as
 // they do on herdr, and a backend that does not answer names where the
@@ -902,7 +911,7 @@ func (d *actDeps) show(ctx context.Context, res *actFocusResult, b terminal.Endp
 	case err != nil:
 		return fmt.Errorf("find pane %s in %s: %w", pane, b.Where(), err)
 	}
-	res.Where, res.Raised, res.Unfocused = s.Where.String(), s.Raised, !s.Focused
+	res.Where, res.Raised, res.Unfocused, res.Hint = s.Where.String(), s.Raised, !s.Focused, hintOnce(&d.hinted, s)
 	res.Note = actAddNote(res.Note, s.Note)
 	return nil
 }
@@ -919,7 +928,8 @@ func actAddNote(note, more string) string {
 }
 
 // actFocusLine is the one-line human summary of a focus: off herdr also
-// where the pane is and the app raised.
+// where the pane is and the app raised, and the backend's hint (Hint) on a
+// line of its own below it when the result holds one.
 func actFocusLine(r actFocusResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s", r.PR, actRoleName(r.Role))
@@ -947,7 +957,7 @@ func actFocusLine(r actFocusResult) string {
 	if r.Note != "" {
 		fmt.Fprintf(&b, " (%s)", r.Note)
 	}
-	return b.String()
+	return withHint(b.String(), r.Hint)
 }
 
 // --- interactive subprocesses ---

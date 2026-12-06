@@ -230,6 +230,65 @@ func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
 	}
 }
 
+// The Herdr app's own home is refused by what it is, not by how it is
+// spelled: a link to it or to a folder above it (both sides resolved, so a
+// ~/.config that is itself a link counts too), in any case, and
+// $XDG_CONFIG_HOME/herdr-app, the app's own home when that variable is set
+// (its app_dir). Another home beside it loads, linked or not, also before
+// it exists.
+func TestTheHerdrAppsOwnHomeIsRefusedThroughALinkAndXDG(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dotfiles := filepath.Join(home, "dotfiles", "config")
+	yours := filepath.Join(dotfiles, "herdr-app")
+	if err := os.MkdirAll(yours, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := func(target, at string) string {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(home, at)); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(home, at)
+	}
+	link(dotfiles, ".config") // ~/.config is a link: ~/.config/herdr-app is dotfiles/config/herdr-app
+	window := link(yours, "magnum-window")
+	cfgDir := link(filepath.Join(home, ".config"), "cfg")
+	for _, h := range []string{yours, window, filepath.Join(cfgDir, "herdr-app"), filepath.Join(cfgDir, "Herdr-App") + "/"} {
+		if err := CheckHerdrAppHome(h); err == nil || !strings.Contains(err.Error(), "is the home of the Herdr app's own window") {
+			t.Errorf("CheckHerdrAppHome(%q) = %v, want the refusal of your own window's home", h, err)
+		}
+	}
+	xdg := filepath.Join(home, "xdg")
+	for _, h := range []string{filepath.Join(xdg, "herdr-app"), filepath.Join(cfgDir, "herdr-app-magnum"), filepath.Join(home, ".config", "herdr-app-magnum")} {
+		if err := CheckHerdrAppHome(h); err != nil {
+			t.Errorf("XDG_CONFIG_HOME unset: CheckHerdrAppHome(%q) = %v, want none", h, err)
+		}
+	}
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	for _, h := range []string{filepath.Join(xdg, "herdr-app"), filepath.Join(xdg, "herdr-app") + "/", window} {
+		if err := CheckHerdrAppHome(h); err == nil || !strings.Contains(err.Error(), "is the home of the Herdr app's own window") {
+			t.Errorf("XDG_CONFIG_HOME set: CheckHerdrAppHome(%q) = %v, want the refusal", h, err)
+		}
+	}
+	if err := CheckHerdrAppHome(filepath.Join(xdg, "herdr-app-magnum")); err != nil {
+		t.Errorf("XDG_CONFIG_HOME set, another home: %v", err)
+	}
+	if _, _, err := loadUser(t, snapTOML+"\n[herdr_core]\napp_home = \"~/magnum-window\"\n"); err == nil ||
+		!strings.Contains(err.Error(), "is the home of the Herdr app's own window") {
+		t.Errorf("Load of a link to your window's home: %v", err)
+	}
+	// Before your window ever ran, its home is not there: the folders above
+	// it still resolve.
+	if err := os.Remove(yours); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckHerdrAppHome(filepath.Join(cfgDir, "herdr-app")); err == nil {
+		t.Error("a home not made yet, through a link to the folder above it: no refusal")
+	}
+}
+
 // A socket of the session's own, in either of hc's layouts, or of another
 // shape, loads; so does a Rex socket that is not Rex for Mac's.
 func TestTheSessionsOwnSocketsLoad(t *testing.T) {

@@ -1,12 +1,15 @@
 package hcterm_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
@@ -19,6 +22,7 @@ import (
 type appAnswer struct {
 	stdout, stderr string
 	code           int
+	hang           bool // never answers (a window that hangs): the call's time runs out
 }
 
 // The answers recorded from the app's CLI as src/control.rs prints them.
@@ -27,6 +31,7 @@ var (
 	appNoWindow = appAnswer{stderr: "herdr-app: no Herdr window at /Users/zhuravel/.config/herdr-app-magnum/herdr-app.sock: " +
 		"No such file or directory (os error 2)\n", code: 2}
 	appRefused = appAnswer{stdout: "{\n  \"error\": \"no space with id reviews\"\n}\n", code: 1}
+	appHung    = appAnswer{hang: true}
 )
 
 // fakeApp is a herdr-app CLI in a folder of its own: each call appends its
@@ -38,6 +43,10 @@ func fakeApp(t *testing.T, answers map[string]appAnswer) (bin, calls string) {
 	bin, calls = filepath.Join(dir, "herdr-app"), filepath.Join(dir, "calls")
 	var cases strings.Builder
 	for cmd, a := range answers {
+		if a.hang {
+			cases.WriteString(cmd + ") exec sleep 30;;\n") // exec: the kill reaches the process that holds the pipes
+			continue
+		}
 		cases.WriteString(cmd + ") printf %s " + shQuote(a.stdout) + "; printf %s " + shQuote(a.stderr) + " >&2; exit " +
 			string(rune('0'+a.code)) + ";;\n")
 	}
@@ -141,7 +150,9 @@ func TestFocusRefusesBeforeItAsksTheApp(t *testing.T) {
 
 // The app's answers keep their words and gain the contract's class: no
 // window on the home is unavailable, and the window's refusal stops Focus
-// there with the app's own words; a CLI that is not there is unsupported.
+// there with the app's own words; a CLI that is not there is unsupported,
+// and one that does not answer in time (killed at the call's deadline)
+// timed out, never an exit code of the kill.
 func TestFocusSaysWhatTheAppAnswered(t *testing.T) {
 	f := newFakeCore(t)
 	ctx := t.Context()
@@ -161,13 +172,23 @@ func TestFocusSaysWhatTheAppAnswered(t *testing.T) {
 		{"the space refused", map[string]appAnswer{"space.select": appRefused}, nil, "no space with id reviews", 1},
 		{"the tab refused", map[string]appAnswer{"tab.select": appRefused}, nil, "herdr-app do tab.select", 2},
 		{"the pane refused", map[string]appAnswer{"pane.focus": appRefused}, nil, "herdr-app do pane.focus", 3},
+		{"no answer in time", map[string]appAnswer{"tab.select": appHung}, terminal.ErrTimeout,
+			"herdr-app do tab.select: the Herdr window at " + home + " did not answer: context deadline exceeded", 2},
 	} {
 		bin, calls := fakeApp(t, c.answers)
+		ctx, cancel := context.WithCancel(ctx)
+		if c.class == terminal.ErrTimeout {
+			ctx, cancel = context.WithTimeout(ctx, 2*time.Second) // the hung window's deadline, short of appTimeout
+		}
 		err := f.backend("reviews").WithApp(hcterm.App{Bin: bin, Home: home}).Focus(ctx, root.ID)
+		cancel()
 		if err == nil || !strings.Contains(err.Error(), c.words) {
 			t.Errorf("%s: %v, want the words %q", c.name, err, c.words)
 		}
-		for _, cls := range []error{terminal.ErrUnavailable, terminal.ErrGone, terminal.ErrUnsupported} {
+		if strings.Contains(fmt.Sprint(err), "exit -1") {
+			t.Errorf("%s: %v, an exit code of the kill", c.name, err)
+		}
+		for _, cls := range []error{terminal.ErrUnavailable, terminal.ErrGone, terminal.ErrUnsupported, terminal.ErrTimeout} {
 			if errors.Is(err, cls) != errors.Is(c.class, cls) {
 				t.Errorf("%s: %v; in class %v: %v, want only %v", c.name, err, cls, errors.Is(err, cls), c.class)
 			}
@@ -183,7 +204,8 @@ func TestFocusSaysWhatTheAppAnswered(t *testing.T) {
 }
 
 // FindApp is the app's CLI on PATH, else the link the app puts in
-// ~/.local/bin; "" with neither.
+// ~/.local/bin; "" with neither, and "" for a file there that is no
+// program (not executable, or a folder).
 func TestFindAppIsTheCLIOnPathElseTheAppsLink(t *testing.T) {
 	home := t.TempDir()
 	onPath := t.TempDir()
@@ -192,10 +214,22 @@ func TestFindAppIsTheCLIOnPathElseTheAppsLink(t *testing.T) {
 		t.Fatalf("with no CLI: %q", got)
 	}
 	link := filepath.Join(home, ".local", "bin", "herdr-app")
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+	if err := os.MkdirAll(link, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(link, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if got := hcterm.FindApp(home); got != "" {
+		t.Fatalf("with a folder in the link's place: %q", got)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := hcterm.FindApp(home); got != "" {
+		t.Fatalf("with a link that is not executable: %q", got)
+	}
+	if err := os.Chmod(link, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := hcterm.FindApp(home); got != link {

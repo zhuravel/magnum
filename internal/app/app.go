@@ -6,6 +6,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -563,6 +564,12 @@ type Panes struct {
 	Agents agents.Herdr
 	// Binding is where the panes are.
 	Binding terminal.Endpoint
+	// Window is the command that opens the window of the app that shows
+	// the panes, which Show gives when it cannot focus a pane: on
+	// herdr-core the Herdr app window on [herdr_core] app_home, on the
+	// binding's core session (HerdrWindow); "" for none (herdr, Rex, no
+	// app_home).
+	Window string
 }
 
 // Backends opens the terminal of a binding off herdr (OpenPanesWith).
@@ -600,7 +607,28 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 	if err != nil {
 		return Panes{}, fmt.Errorf("open magnum's panes in %s %s: %w", b.BackendName(), b.Name, err)
 	}
-	return Panes{Terminal: t, Agents: herdrshim.New(t, herdrshim.Options{Programs: agentPrograms(cfg)}), Binding: b}, nil
+	p := Panes{Terminal: t, Agents: herdrshim.New(t, herdrshim.Options{Programs: agentPrograms(cfg)}), Binding: b}
+	if b.BackendName() == terminal.BackendHerdrCore {
+		p.Window = HerdrWindow(cmp.Or(coreSession(b.Socket), cfg.HerdrCore.Session), cfg.HerdrCore.AppHome)
+	}
+	return p, nil
+}
+
+// herdrAppBundle is the Herdr app's bundle, which HerdrWindow opens.
+const herdrAppBundle = "/Applications/Herdr.app"
+
+// HerdrWindow is the command that opens the Herdr app window whose home is
+// home (~ expanded) on herdr-core session session (`open -n -a
+// /Applications/Herdr.app --env HC_SESSION=<session> --env
+// HERDR_APP_HOME=<home>`, each quoted for a shell): the window magnum's
+// panes show in, which only you open. "" with no home or no session: the
+// app would open on its own home or core session, which are yours.
+func HerdrWindow(session, home string) string {
+	if session == "" || home == "" {
+		return ""
+	}
+	return "open -n -a " + execx.ShellQuote(herdrAppBundle) + " --env HC_SESSION=" + execx.ShellQuote(session) +
+		" --env HERDR_APP_HOME=" + execx.ShellQuote(paths.Expand(home))
 }
 
 // openAdapter is the terminal of a binding off herdr: Rex's session through

@@ -53,11 +53,11 @@ func factoryFake(t *testing.T, b terminal.Endpoint, tab, pane string) (*terminal
 func daemonShows(t *testing.T, tb terminal.Backend, b terminal.Endpoint, run *execx.Fake) {
 	t.Helper()
 	run.Rules = append([]execx.Rule{{Prefix: []string{"/usr/bin/open", "-a"}}}, run.Rules...)
-	daemonSys.ShowPane = func(ctx context.Context, _ *config.Config, on terminal.Endpoint, pane string) (app.Shown, error) {
+	daemonSys.ShowPane = func(ctx context.Context, cfg *config.Config, on terminal.Endpoint, pane string) (app.Shown, error) {
 		if on != b {
 			t.Errorf("shown on %+v, want the factory's panes %+v", on, b)
 		}
-		return app.Panes{Terminal: tb, Binding: on}.Show(ctx, run, pane, true)
+		return showOn(ctx, cfg, on, tb, run, pane, true)
 	}
 }
 
@@ -94,7 +94,7 @@ func TestOpenOfAFactoryPROffHerdrShowsTheFixerThroughItsBackend(t *testing.T) {
 		if on != fb {
 			t.Errorf("shown on %+v, want the factory's panes %+v", on, fb)
 		}
-		return app.Panes{Terminal: f, Binding: on}.Show(ctx, fo.run, pane, raise)
+		return showOn(ctx, fo.d.Cfg, on, f, fo.run, pane, raise)
 	}
 	if code := fo.cmd("open", shopRef); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, fo.out.String(), fo.errb.String())
@@ -119,7 +119,8 @@ func TestOpenOfAFactoryPROffHerdrShowsTheFixerThroughItsBackend(t *testing.T) {
 // `magnum factory talk` off herdr steps into the liaison's pane through the
 // factory's backend and prints where it is: no herdr focus, no terminal
 // brought forward. A backend that cannot focus the pane still prints where
-// it is, and the command exits 0.
+// it is, brings no app to the front and gives the command that opens
+// magnum's Herdr window, and the command exits 0.
 func TestFactoryTalkOffHerdrStepsIntoTheLiaisonThroughItsBackend(t *testing.T) {
 	storetest.Serial(t)
 	var got factory.TalkPayload
@@ -147,9 +148,65 @@ func TestFactoryTalkOffHerdrStepsIntoTheLiaisonThroughItsBackend(t *testing.T) {
 	if code := tt.run("factory", "talk", "PR-12345"); code != 0 {
 		t.Fatalf("no Focuser: exit %d, stderr %s", code, tt.stderr)
 	}
-	if want := "the liaison's pane is at herdr-core session magnum, space factory, tab PR-12345, pane fx-liaison; Herdr raised " +
-		"(not focused: herdr-core focuses no pane in this build)"; !strings.Contains(tt.stdout.String(), want) {
+	if want := "the liaison's pane is at herdr-core session magnum, space factory, tab PR-12345, pane fx-liaison " +
+		"(not focused: herdr-core focuses no pane in this build; Herdr not raised: the pane is not focused; " +
+		"open magnum's Herdr window with: open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env HERDR_APP_HOME=/"; !strings.Contains(tt.stdout.String(), want) {
 		t.Fatalf("no Focuser: stdout %q, want %q", tt.stdout.String(), want)
+	}
+	if !slices.Equal(raisedBy(tt.fake), []string{"Herdr"}) {
+		t.Fatalf("no Focuser: raised %q, want the first talk's raise alone", raisedBy(tt.fake))
+	}
+
+	tt.stdout.Reset()
+	cfg.Panes.Factory, cfg.Rex.Socket = terminal.BackendRex, "/tmp/magnum-rex.sock"
+	rb := cfg.FactoryPanes()
+	rf, rp := factoryFake(t, rb, "PR-12345", "fx-liaison")
+	if rp.ID != p.ID {
+		t.Fatalf("the Rex fake's pane %s, want the liaison's %s", rp.ID, p.ID)
+	}
+	daemonShows(t, rf, rb, tt.fake)
+	if code := tt.run("factory", "talk", "PR-12345"); code != 0 {
+		t.Fatalf("Rex: exit %d, stderr %s", code, tt.stderr)
+	}
+	if want := "you're in the pane of the liaison: Rex session factory, window PR-12345, block fx-liaison; Rex raised\n" +
+		"Rex for Mac shows magnum's Rex server once you add it as a host by its socket /tmp/magnum-rex.sock\n"; !strings.HasSuffix(tt.stdout.String(), want) {
+		t.Fatalf("Rex: stdout %q, want it to end %q", tt.stdout.String(), want)
+	}
+}
+
+// The factory screen off herdr says how magnum's server gets into Rex for
+// Mac once, on a line of its own under the first pane it shows, never
+// again while the screen runs; the factory talk command says it once.
+func TestTheFactorysRexHintIsSaidOnce(t *testing.T) {
+	storetest.Serial(t)
+	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
+		return registry.RequestDone, "the liaison of PR-12345 talks"
+	})
+	at.ctx.Config.Panes.Factory = terminal.BackendRex
+	at.ctx.Config.Rex.Socket = "/tmp/magnum-rex.sock"
+	fb := at.ctx.Config.FactoryPanes()
+	ctx := t.Context()
+	task, err := at.registry(t).CreateTask(ctx, registry.Task{JiraKey: "PR-12345", Kind: "bug", Repo: "talkable/talkable",
+		State: registry.TaskNeedsYou, Stage: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, p := factoryFake(t, fb, "PR-12345", "fx-liaison")
+	seedLiaison(t, at.ctx.Layout, task, "factory-liaison/liaison-1-fx-liaison", p.ID)
+	taskAgent(t, at.ctx.Layout.FactoryAgentsDB(), task, "fx-liaison", "factory-liaison", p.ID)
+	at.act = newFactoryActions(at.ctx, at.src, nil)
+	daemonShows(t, f, fb, at.fake)
+	hint := "\nRex for Mac shows magnum's Rex server once you add it as a host by its socket /tmp/magnum-rex.sock"
+
+	res, err := at.act.Talk(ctx, task.ID)
+	if err != nil || !strings.HasSuffix(res.Text, "; Rex raised"+hint) {
+		t.Fatalf("talk: %+v, %v; want the line, then the hint", res, err)
+	}
+	for range 2 {
+		res, err = at.act.Open(ctx, task.ID)
+		if err != nil || !strings.HasSuffix(res.Text, "; Rex raised") || strings.Contains(res.Text, "as a host") {
+			t.Fatalf("open after the hint: %+v, %v", res, err)
+		}
 	}
 }
 

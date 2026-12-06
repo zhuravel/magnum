@@ -55,8 +55,10 @@ var _ terminal.Focuser = (*Backend)(nil)
 // terminal of the space is ErrGone and a backend with no App
 // ErrUnsupported, both before any call; a CLI that is not there is
 // ErrUnsupported, no window on the home ErrUnavailable (the CLI's exit 2),
-// and the window's refusal of a step (exit 1, its {"error": ...}) stops
-// Focus there with the window's own words.
+// a call that ran out of time ErrTimeout (the CLI killed at appTimeout or
+// the caller's deadline, whatever it exited with), and the window's refusal
+// of a step (exit 1, its {"error": ...}) stops Focus there with the
+// window's own words.
 func (b *Backend) Focus(ctx context.Context, id string) error {
 	if b.app.Bin == "" || b.app.Home == "" {
 		return classed(fmt.Errorf("hcterm: no Herdr app window to focus %s in (herdr-app %q, home %q)", id, b.app.Bin, b.app.Home),
@@ -98,11 +100,15 @@ func (b *Backend) appDo(ctx context.Context, cmd string, args map[string]string)
 	switch {
 	case err == nil:
 		return nil
-	case !exited && ctx.Err() == nil:
+	case ctx.Err() != nil:
+		// The call's time ran out (appTimeout, or the caller's) or the
+		// caller canceled it: the CLI was killed, so its exit (-1, a
+		// signal) says nothing of the window. A deadline is ErrTimeout.
+		return classed(fmt.Errorf("herdr-app do %s: the Herdr window at %s did not answer: %w", cmd, b.app.Home, ctx.Err()),
+			ctxClasses(ctx.Err()))
+	case !exited:
 		// The CLI never ran: the app is not installed where it was found.
 		return classed(fmt.Errorf("herdr-app do %s: %w", cmd, err), []error{terminal.ErrUnsupported})
-	case !exited:
-		return classed(fmt.Errorf("herdr-app do %s: %w", cmd, ctx.Err()), []error{terminal.ErrUnavailable})
 	case ee.ExitCode() == 1:
 		return fmt.Errorf("herdr-app do %s: the Herdr window at %s refused: %s", cmd, b.app.Home, appError(stdout.Bytes()))
 	}
