@@ -515,6 +515,17 @@ acks alone; `--json` has every ack) and one line per record still open after a m
 (`talkable/talkable#123 codex-judge: a prompt typed at 12:04 is not proven yet; its next prompt waits`, the
 wait only off herdr). The screens do not show them.
 
+On Rex and herdr-core the pane's status is the agent program's own report, a hint. There magnum decides an
+agent's state from the source that proves each fact. A turn ends when the transcript (Claude's) or the rollout
+(Codex's) shows its end, and work that the file shows after the end, such as a background task's notification,
+keeps it going. Only when the file shows nothing of the turn does the pane's idle end it, if the pane reported it
+after the prompt. magnum then writes an `agent.transcript_missing` warning. A pane that says blocked, or a hook's
+permission request, only makes magnum read the screen: a dialog or a screen with no composer is a block, and the
+composer with no dialog is not, so that pane gets no key. A Claude start waits up to 30 s for its composer on
+screen and answers a trust dialog first. When magnum's state and the pane's differ for longer than one observe
+interval, an `agent.decided_differs` info event says so, once per pair. The screens still show the pane's own
+status. On herdr nothing of this changes.
+
 A command handed to the daemon waits up to 30 s for its answer (the daemon answers requests before its
 GitHub poll and between the poll's GitHub calls, so one waits for a single call); a request still pending says how to follow it (`magnum logs request:<id> -f`). A request
 that reaches a daemon newer than it fails with "this daemon predates <field>: restart it" instead of

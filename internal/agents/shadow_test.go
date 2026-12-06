@@ -1,9 +1,11 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,13 +16,38 @@ import (
 
 // hintFake is the herdr fake as a backend whose agents report their own
 // status through the pane (herdrshim on Rex and herdr-core): its status is
-// the pane's, a hint.
+// the pane's, a hint, stamped (StatusAt) by the env's clock at the first
+// snapshot that shows it.
 type hintFake struct {
 	*fakeHerdr
 	backend string
+	seen    *hintSeen
+}
+
+// hintSeen is each agent's status as a hintFake's snapshots last showed
+// it, and its stamp.
+type hintSeen struct {
+	mu     sync.Mutex
+	status map[string]herdr.Status
+	at     map[string]time.Time
 }
 
 func (h hintFake) HintBackend() string { return h.backend }
+
+func (h hintFake) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
+	snap, err := h.fakeHerdr.Snapshot(ctx)
+	now := h.clock.Now()
+	h.seen.mu.Lock()
+	defer h.seen.mu.Unlock()
+	for i := range snap.Agents {
+		a := &snap.Agents[i]
+		if st, ok := h.seen.status[a.Name]; !ok || st != a.AgentStatus {
+			h.seen.status[a.Name], h.seen.at[a.Name] = a.AgentStatus, now
+		}
+		a.StatusAt = h.seen.at[a.Name]
+	}
+	return snap, err
+}
 
 // newHintEnv is newEnv whose Manager drives the herdr fake as hint backend
 // backend.
@@ -28,7 +55,7 @@ func newHintEnv(t *testing.T, backend string) *env {
 	t.Helper()
 	e := newEnv(t)
 	d := e.m.d
-	d.Herdr = hintFake{fakeHerdr: e.h, backend: backend}
+	d.Herdr = hintFake{fakeHerdr: e.h, backend: backend, seen: &hintSeen{status: map[string]herdr.Status{}, at: map[string]time.Time{}}}
 	sleep := e.m.sleep
 	e.m = New(d)
 	e.m.sleep = sleep
@@ -139,25 +166,28 @@ func TestATurnEndOnAHintBackendCountsTheHooksAndThePaneAgainstTheTranscript(t *t
 			t.Fatalf("shadow = %+v, want %+v", got, want)
 		}
 	})
-	t.Run("the pane ends a turn the transcript goes on with", func(t *testing.T) {
+	t.Run("the pane's idle ends no turn the transcript goes on with", func(t *testing.T) {
 		e := newHintEnv(t, "herdr-core")
 		tr := e.claudeTranscript()
 		id := e.promptClaude()
 		prompted := e.clock.Now()
 		e.wake(e.hookEv(RoleClaude, agenthooks.NameUserPromptSubmit, claudeSID))
 		tr.add(userPrompt(prompted, "/code-review"), assistantSays(prompted.Add(5*time.Second), "Reading the diff."))
-		e.idleTicks(2) // the pane says idle twice: the pass ends the run
+		e.idleTicks(2) // the pane says idle twice: the transcript (S9's decider) says the turn goes on
+		if r := e.run1(id); r.State == store.RunEnded {
+			t.Fatalf("run %s, want the turn going on", r.State)
+		}
+		tr.add(turnEnded(e.clock.Now()))
+		e.idleTicks(2)
 		if r := e.run1(id); r.State != store.RunEnded {
-			t.Fatalf("run %s, want ended by the pane", r.State)
+			t.Fatalf("run %s, want ended at the transcript's turn end", r.State)
 		}
 		got := e.shadow()
-		want := []HookAgreement{
-			{Kind: KindClaude, Panes: "herdr-core", Pair: PairHooksPane, Differed: 2},
-			{Kind: KindClaude, Panes: "herdr-core", Pair: PairHooksTranscript, Agreed: 1},
-			{Kind: KindClaude, Panes: "herdr-core", Pair: PairPaneTranscript, Differed: 1},
+		if i := slices.IndexFunc(got, func(a HookAgreement) bool { return a.Pair == PairHooksPane }); i < 0 || got[i].Differed != 2 || got[i].Agreed != 2 {
+			t.Fatalf("shadow = %+v, want the hooks' working against the pane's idle twice, then both idle (the transcript moved the hooks)", got)
 		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("shadow = %+v, want %+v", got, want)
+		if i := slices.IndexFunc(got, func(a HookAgreement) bool { return a.Pair == PairPaneTranscript }); i < 0 || got[i].Agreed != 1 {
+			t.Fatalf("shadow = %+v, want the pane's end agreeing with the transcript's", got)
 		}
 	})
 	t.Run("the transcript moved the hooks, which never said the turn ended", func(t *testing.T) {

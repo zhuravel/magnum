@@ -391,6 +391,18 @@ const (
     Compaction timing.
 
 const (
+	EventDecidedDiffers    = "agent.decided_differs"
+	EventTranscriptMissing = "agent.transcript_missing"
+)
+    EventDecidedDiffers (info, the PR's subject) says that the decided state of
+    an agent on a hint backend and its pane's status differed for longer than
+    an observe interval, once per session and pair, when it ended (data: role,
+    session, kind, decided, pane, by, panes, seconds), for the check before the
+    switch (S11). EventTranscriptMissing (warn) says a run's turn ended by its
+    pane and its hooks alone, since its transcript or rollout showed no end of
+    it (data: role, session, kind, run, panes).
+
+const (
 	PairHooksPane       = "hooks/pane"
 	PairHooksTranscript = "hooks/transcript"
 	PairPaneTranscript  = "pane/transcript"
@@ -3401,7 +3413,7 @@ type Observation struct {
 	Kind    ObservationKind
 	Role    Role
 	PRID    int64
-	Status  herdr.Status  // agent status this tick ("" for shell panes and missing agents)
+	Status  herdr.Status  // agent status this tick ("" for shell panes and missing agents; the decided state on a hint backend)
 	Session store.Session // row after this tick's update
 	Run     *store.Run    // newest run in flight for the session (completed run for ObsCompleted)
 	// Background is the work an idle claude agent started in the background
@@ -3421,6 +3433,8 @@ type Observation struct {
 	// included. The review daemon's observe clock takes its next reading
 	// then.
 	SecondReadingAt time.Time
+
+	// Has unexported fields.
 }
     Observation is the result of one tick for one starting/live session.
 
@@ -30238,6 +30252,11 @@ type AgentInfo struct {
 	TerminalTitle          string            `json:"terminal_title"`
 	TerminalTitleStripped  string            `json:"terminal_title_stripped"`
 	Tokens                 map[string]string `json:"tokens,omitempty"`
+	// StatusAt is when the agent's program last reported a status that
+	// changed it, where its status is that report: the terminal shim's
+	// agents on a backend that stamps reports (terminal.Pane.StatusAt).
+	// herdr sends none: zero on herdr's agents.
+	StatusAt time.Time `json:"-"`
 }
     AgentInfo is a pane that carries an agent (agent.get/list, snapshot agents).
 

@@ -52,7 +52,7 @@ type Observation struct {
 	Kind    ObservationKind
 	Role    Role
 	PRID    int64
-	Status  herdr.Status  // agent status this tick ("" for shell panes and missing agents)
+	Status  herdr.Status  // agent status this tick ("" for shell panes and missing agents; the decided state on a hint backend)
 	Session store.Session // row after this tick's update
 	Run     *store.Run    // newest run in flight for the session (completed run for ObsCompleted)
 	// Background is the work an idle claude agent started in the background
@@ -72,6 +72,18 @@ type Observation struct {
 	// included. The review daemon's observe clock takes its next reading
 	// then.
 	SecondReadingAt time.Time
+	// pane is the pane's own status on a hint backend, where Status is the
+	// decided state (decided); "" on herdr, whose status Status is.
+	pane herdr.Status
+}
+
+// paneStatus is the status the pane showed at o: its own on a hint
+// backend, herdr's on herdr (the hooks' shadow compares with it).
+func (o Observation) paneStatus() herdr.Status {
+	if o.pane != "" {
+		return o.pane
+	}
+	return o.Status
 }
 
 // Ended returns a channel that is closed when an observe pass next ends a
@@ -215,6 +227,7 @@ func (m *Manager) observeAt(ctx context.Context, snap herdr.Snapshot, capturedAt
 	}
 	m.nextObserveTick(sessions)
 	m.forgetHooks(sessions)
+	m.forgetDecided(sessions)
 	active, err := m.d.Store.ActiveRuns(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("agents: observe: %w", err)
@@ -293,9 +306,6 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		return o, nil
 	}
 
-	o.Status = a.AgentStatus
-	idle := a.AgentStatus == herdr.StatusIdle || a.AgentStatus == herdr.StatusDone
-	busy := a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked
 	sid := store.Deref(s.SessionID) // the agent's own session id (a claude agent's transcript)
 	reported := reportedID(a.AgentSession)
 	if reported != "" {
@@ -307,12 +317,24 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 	if sid == "" {
 		sid = m.recoverSessionID(ctx, s, now) // herdr's session hook gave none: the Codex rollout's
 	}
+	// herdr's status decides on herdr; on a hint backend each fact comes
+	// from its decider (decided), and the pane's status stays in the row.
+	status, missing := a.AgentStatus, false
+	o.Status = status
+	if m.hintBackend() != "" {
+		var by string
+		status, by, missing = m.decided(ctx, s, a, o.Run, sid, now)
+		o.Status, o.pane = status, a.AgentStatus
+		m.compareDecided(ctx, s, status, by, a.AgentStatus, capturedAt)
+	}
+	idle := status == herdr.StatusIdle || status == herdr.StatusDone
+	busy := status == herdr.StatusWorking || status == herdr.StatusBlocked
 	// idle, but background work, a Codex turn its rollout shows going on, or
 	// a Tell that stopped the agent to type a note keeps the turn going
 	held := false
 	if idle && o.Run != nil && (o.Run.State == store.RunSubmitted || o.Run.State == store.RunWorking) {
 		o.Background, held = m.backgroundWait(ctx, s, sid, *o.Run)
-		held = held || m.codexTurnGoing(ctx, s, sid, *o.Run, a.AgentStatus, now) || m.isTelling(s.ID)
+		held = held || m.codexTurnGoing(ctx, s, sid, *o.Run, status, now) || m.isTelling(s.ID)
 	}
 	prev, prevAt := herdr.Status(store.Deref(s.AgentStatus)), s.AgentStatusAt // before this tick
 	err := m.d.Store.TransitionSession(ctx, s.ID, liveStates, store.SessionLive, func(u *store.SessionUpdate) {
@@ -354,7 +376,7 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		ref.pane = paneID
 	}
 	switch {
-	case a.AgentStatus == herdr.StatusWorking:
+	case status == herdr.StatusWorking:
 		switch pending, holds, cut := m.denyPending(s, sid, o.Run); {
 		case pending && cut && m.continueAfterDeny(ctx, s, *o.Run, ref):
 			o.Kind = ObsDenyContinued
@@ -391,9 +413,9 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 			}
 			o.Kind, o.CooldownUntil = ObsHumanActive, until
 		}
-	case a.AgentStatus == herdr.StatusBlocked && m.isSwitching(s.ID):
+	case status == herdr.StatusBlocked && m.isSwitching(s.ID):
 		// magnum's own model-switch confirmation (SwitchModel answers it)
-	case a.AgentStatus == herdr.StatusBlocked:
+	case status == herdr.StatusBlocked:
 		o.Kind = ObsBlocked
 		if o.Run != nil {
 			o.Kind = m.answerPermission(ctx, s, *o.Run, ref)
@@ -420,6 +442,9 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		}
 		if done != nil {
 			o.Kind, o.Run = ObsCompleted, done
+			if missing { // the pane and the hooks ended it: a Stop ends a turn only with the transcript's end
+				m.transcriptMissing(ctx, s, *done)
+			}
 		}
 	}
 	if due := first.Add(m.endGap(s.ID, o.Run)); o.Kind == "" && idle && !first.IsZero() && capturedAt.Before(due) &&

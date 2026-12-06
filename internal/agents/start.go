@@ -287,7 +287,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		// agent_not_ready: blocked during startup, e.g. at a trust dialog.
 		if ctx.Err() == nil && (herdr.IsCode(err, codeAgentNotReady) || herdr.IsCode(err, herdr.CodeAgentBlocked) || herdr.IsTimeout(err)) {
 			if a, ok := m.startAfterTrustDialog(ctx, pr.ID, r, kindName, ref, dir, gate); ok {
-				return started(withPane(a, paneID))
+				return started(m.composerGate(ctx, pr.ID, r, kindName, ref, dir, gate, withPane(a, paneID)))
 			}
 		}
 		return fmt.Errorf("agents: start %s in %s: %w", name, paneID, mapHerdr(err))
@@ -298,7 +298,48 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 			a = withPane(b, paneID)
 		}
 	}
-	return started(a)
+	return started(m.composerGate(ctx, pr.ID, r, kindName, ref, dir, gate, a))
+}
+
+// composerGate holds the start of a Claude agent on a hint backend, whose
+// pane's idle is no proof that Claude is ready, until its screen at ref
+// shows the composer and no dialog (composerShown, dialogShown), read every
+// codexReadyPoll for up to CodexReadyTimeout. A trust dialog found on the
+// way is answered by the trust fallback (startAfterTrustDialog with gate),
+// at most codexReadyAnswers times; after the bound the start goes into that
+// fallback once more, as a start herdr timed out does, and then on as
+// before (logged). It returns a, or the agent as an answered fallback left
+// it. Other kinds never wait here (Codex waits at its first prompt:
+// codexPromptReady), nor does herdr, whose start waits for the agent.
+func (m *Manager) composerGate(ctx context.Context, prID int64, role Role, kind string, ref paneRef, dir string, gate trustGate, a herdr.AgentInfo) herdr.AgentInfo {
+	if kind != KindClaude || m.hintBackend() == "" {
+		return a
+	}
+	fallback := func() {
+		if b, ok := m.startAfterTrustDialog(ctx, prID, role, kind, ref, dir, gate); ok {
+			a = withPane(b, ref.pane)
+		}
+	}
+	answers := 0
+	for range int(CodexReadyTimeout / codexReadyPoll) {
+		text, err := m.readVisible(ctx, ref)
+		_, trust := detectTrustDialog(text)
+		switch {
+		case err == nil && !dialogShown(text) && composerShown(text):
+			return a
+		case err == nil && trust && answers < codexReadyAnswers:
+			answers++
+			fallback()
+			continue // the answer waited for the agent: read again at once
+		}
+		if m.sleep(ctx, codexReadyPoll) != nil {
+			return a
+		}
+	}
+	m.logf("agents: start %s: its screen showed no composer with no dialog within %s: the trust fallback, then the start goes on",
+		ref, CodexReadyTimeout)
+	fallback()
+	return a
 }
 
 // parkedConversation reports whether running agent a carries a

@@ -41,6 +41,79 @@ type shellBackend struct {
 	onRead    func(pane string)
 	busyAt    map[string]int
 	processes map[string]int
+	// now is the env's clock, which stamps the panes' reports (stamp):
+	// stamps is each pane's last stamp, reported its last status and kind.
+	now      func() time.Time
+	stamps   map[string]time.Time
+	reported map[string]string
+}
+
+// SetStatus has the pane's program report st as the fake does, and stamps
+// the report (stamp).
+func (b *shellBackend) SetStatus(pane, program string, st terminal.Status) {
+	b.Fake.SetStatus(pane, program, st)
+	b.stamp(pane, string(st))
+}
+
+// SetBlocked has the pane's program report itself blocked as the fake
+// does, and stamps the report (stamp).
+func (b *shellBackend) SetBlocked(pane, program, kind string) {
+	b.Fake.SetBlocked(pane, program, kind)
+	b.stamp(pane, string(terminal.StatusBlocked)+"/"+kind)
+}
+
+// stamp gives a report that changed the pane's status (state, with its
+// kind) the env's time, a millisecond past the pane's last stamp at least,
+// as the fake stamps it by a clock of its own (which starts in another
+// year) under Traits.StatusTimes: List and Get give it as StatusAt, so a
+// report reads as from before or after a prompt as it was, and the shim's
+// driver still tells a newer report from an older one.
+func (b *shellBackend) stamp(pane, state string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.now == nil || !b.Traits().StatusTimes || b.reported[pane] == state {
+		return
+	}
+	if b.stamps == nil {
+		b.stamps, b.reported = map[string]time.Time{}, map[string]string{}
+	}
+	at := b.now()
+	if last := b.stamps[pane]; !at.After(last) {
+		at = last.Add(time.Millisecond)
+	}
+	b.stamps[pane], b.reported[pane] = at, state
+}
+
+// stamped is p with its report's stamp (stamp) as its StatusAt, where the
+// fake stamped one.
+func (b *shellBackend) stamped(p terminal.Pane) terminal.Pane {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if at, ok := b.stamps[p.ID]; ok && !p.StatusAt.IsZero() {
+		p.StatusAt = at
+	}
+	return p
+}
+
+func (b *shellBackend) List(ctx context.Context) (terminal.View, error) {
+	v, err := b.Fake.List(ctx)
+	for i := range v.Panes {
+		v.Panes[i] = b.stamped(v.Panes[i])
+	}
+	return v, err
+}
+
+func (b *shellBackend) Get(ctx context.Context, pane string) (terminal.Pane, error) {
+	p, err := b.Fake.Get(ctx, pane)
+	return b.stamped(p), err
+}
+
+// Restart restarts the fake server, whose panes then report nothing yet.
+func (b *shellBackend) Restart() {
+	b.Fake.Restart()
+	b.mu.Lock()
+	b.stamps, b.reported = nil, nil
+	b.mu.Unlock()
 }
 
 var (
@@ -131,7 +204,8 @@ func newShimEnv(t *testing.T) (*env, *shellBackend) {
 func newShimEnvWith(t *testing.T, tr terminal.Traits) (*env, *shellBackend) {
 	t.Helper()
 	e := newEnv(t)
-	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"}, tr)}
+	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"}, tr),
+		now: e.clock.Now}
 	d := e.m.d
 	d.Herdr = herdrshim.New(b, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},
 		Clock: shimClock{e.clock}})

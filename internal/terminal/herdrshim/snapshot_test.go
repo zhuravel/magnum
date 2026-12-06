@@ -148,6 +148,35 @@ func TestAnAgentsStatusIsItsPanesStatus(t *testing.T) {
 	}
 }
 
+// An agent carries the time of its pane's report (StatusAt), which the
+// agents' manager reads against a prompt on a hint backend: the report that
+// changed the status, a later one with it; zero on a backend that stamps
+// none, as on herdr.
+func TestAnAgentCarriesItsPanesReportTime(t *testing.T) {
+	r := newRigWith(t, terminal.Traits{Splits: true, StatusTimes: true})
+	_, p := r.open("talkable-1", 1)
+	r.runs(p[0], "claude", 6001, terminal.StatusWorking)
+	first, ok := agentIn(snapshot(t, r.ctx, r.shim), p[0])
+	if !ok || first.StatusAt.IsZero() {
+		t.Fatalf("agent %+v (%v), want its report's time", first, ok)
+	}
+	r.fake.SetStatus(p[0], "claude", terminal.StatusIdle)
+	pane, err := r.fake.Get(r.ctx, p[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := agentIn(snapshot(t, r.ctx, r.shim), p[0]); !a.StatusAt.Equal(pane.StatusAt) || !a.StatusAt.After(first.StatusAt) {
+		t.Fatalf("agent's report time %s after the idle, want its pane's %s, past %s", a.StatusAt, pane.StatusAt, first.StatusAt)
+	}
+
+	plain := newRig(t)
+	_, q := plain.open("talkable-2", 1)
+	plain.runs(q[0], "claude", 6002, terminal.StatusWorking)
+	if a, ok := agentIn(snapshot(t, plain.ctx, plain.shim), q[0]); !ok || !a.StatusAt.IsZero() {
+		t.Fatalf("agent %+v (%v) on a backend that stamps no report, want no time", a, ok)
+	}
+}
+
 // A snapshot of 30 panes in 3 groups is one backend call, its List, where
 // the List shows each pane's foreground (Rex, herdr-core); where it does not
 // (herdr), it is 31: the List and one Process per pane, since an agent needs

@@ -154,6 +154,11 @@ func (m *Manager) typeText(ctx context.Context, s store.Session, runID, what, te
 	if err != nil {
 		return err
 	}
+	if what != store.DeliverCommand {
+		m.mu.Lock()
+		m.typing[s.ID] = m.now()
+		m.mu.Unlock()
+	}
 	moved := false
 	err = send(func() {
 		moved = true

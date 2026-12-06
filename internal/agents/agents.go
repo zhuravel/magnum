@@ -423,6 +423,14 @@ type Manager struct {
 	// misses is when the proof of a miss of each open record first looked
 	// (missProven), until a look finds otherwise; under mu.
 	misses map[int64]time.Time
+	// decidedDiffs are the disagreements under way between the decided
+	// state of a session's agent and its pane's status on a hint backend
+	// (compareDecided); under mu.
+	decidedDiffs map[int64]*decidedShadow
+	// typing is when this Manager began typing each session's last text
+	// that is no command (typeText), which the pane's reports after it
+	// answer (typingSince); under mu.
+	typing map[int64]time.Time
 }
 
 // New returns a Manager.
@@ -445,7 +453,7 @@ func New(d Deps) *Manager {
 		hookIDs: map[int64]agenthooks.Event{}, looks: map[int64]*lookMark{}, failing: map[int64]*lookMark{}, failed: map[int64]failKey{},
 		relooks: map[int64]*relook{}, hooksAnswered: map[string]time.Time{}, launches: map[int64]time.Time{},
 		hookStates: map[int64]*hookShadow{}, hookTallies: map[hookTallyKey]HookAgreement{}, proofReads: map[int64]map[string]int64{},
-		misses: map[int64]time.Time{}}
+		misses: map[int64]time.Time{}, decidedDiffs: map[int64]*decidedShadow{}, typing: map[int64]time.Time{}}
 	m.started = m.now()
 	if n, ok := m.d.Herdr.(namedHerdr); ok {
 		m.d.Herdr = n.ForNames(m.agentNames)

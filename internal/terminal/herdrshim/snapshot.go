@@ -228,8 +228,9 @@ func (s *Shim) named(ctx context.Context) (map[string]Named, error) {
 	return out, nil
 }
 
-// agentIn is the agent pane p runs, false for none: none while its shell is
-// in its foreground (fg), whatever its program last reported; else the
+// agentIn is the agent pane p runs, false for none, its status and the
+// time of the report that set it (StatusAt) the pane's: none while its
+// shell is in its foreground (fg), whatever its program last reported; else the
 // agent names gives it, under that name and kind (a row still starting only
 // where its kind runs in a foreground the backend showed: a fresh pane whose
 // foreground is not known yet, or one that runs another program, is not the
@@ -240,7 +241,7 @@ func (s *Shim) agentIn(p terminal.Pane, fg foreground, names map[string]Named) (
 		return herdr.AgentInfo{}, false
 	}
 	a := herdr.AgentInfo{PaneID: p.ID, WorkspaceID: p.Group, TabID: p.Group, AgentStatus: agentStatus(p.Status),
-		Cwd: p.Cwd, ForegroundCwd: p.ForegroundCwd, TerminalTitleStripped: p.Title}
+		StatusAt: p.StatusAt, Cwd: p.Cwd, ForegroundCwd: p.ForegroundCwd, TerminalTitleStripped: p.Title}
 	if n, ok := names[p.ID]; ok && (!n.Starting || s.runs(fg, n.Kind)) {
 		a.Name, a.Agent = n.Name, n.Kind
 		return a, true

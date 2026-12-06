@@ -1,5 +1,7 @@
 package herdr
 
+import "time"
+
 // Status is an agent status as reported by herdr.
 type Status string
 
@@ -107,6 +109,11 @@ type AgentInfo struct {
 	TerminalTitle          string            `json:"terminal_title"`
 	TerminalTitleStripped  string            `json:"terminal_title_stripped"`
 	Tokens                 map[string]string `json:"tokens,omitempty"`
+	// StatusAt is when the agent's program last reported a status that
+	// changed it, where its status is that report: the terminal shim's
+	// agents on a backend that stamps reports (terminal.Pane.StatusAt).
+	// herdr sends none: zero on herdr's agents.
+	StatusAt time.Time `json:"-"`
 }
 
 // Snapshot is the whole live session (session.snapshot). Layouts are omitted.
