@@ -177,7 +177,7 @@ func TestFocusSaysWhatTheAppAnswered(t *testing.T) {
 	} {
 		bin, calls := fakeApp(t, c.answers)
 		ctx, cancel := context.WithCancel(ctx)
-		if c.class == terminal.ErrTimeout {
+		if errors.Is(c.class, terminal.ErrTimeout) {
 			ctx, cancel = context.WithTimeout(ctx, 2*time.Second) // the hung window's deadline, short of appTimeout
 		}
 		err := f.backend("reviews").WithApp(hcterm.App{Bin: bin, Home: home}).Focus(ctx, root.ID)

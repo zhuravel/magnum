@@ -342,12 +342,14 @@ func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResu
 			"and T on its row steps into it then; nothing to step into yet", q.ID, factoryTalkWait)
 	}
 	if fb, off := a.factoryOffHerdr(); off {
-		shown, err := showLiaison(ctx, a.c, fb, taskID, a.showPane)
-		if err != nil {
-			res.Text += "\n" + err.Error()
-			return res, nil
+		// A step that fails is said in the answer: the liaison talks all the same.
+		var line string
+		if shown, err := showLiaison(ctx, a.c, fb, taskID, a.showPane); err != nil {
+			line = err.Error()
+		} else {
+			line = withHint(steppedInto("the liaison", shown), hintOnce(&a.hinted, shown))
 		}
-		res.Text += "\n" + withHint(steppedInto("the liaison", shown), hintOnce(&a.hinted, shown))
+		res.Text += "\n" + line
 		return res, nil
 	}
 	target, err := liaisonTarget(ctx, a.c, taskID)
