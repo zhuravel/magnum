@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -74,9 +75,9 @@ func restartLost(t *testing.T, h *harness, rh *restartHerdr, n int, listed bool,
 		}
 		s.SessionID = &sid
 		if listed {
-			rh.mu.Lock()
+			rh.fakeHerdr.mu.Lock()
 			rh.panes = append(rh.panes, herdr.Pane{ID: *s.HerdrPaneID, WorkspaceID: deref(s.HerdrWorkspaceID)})
-			rh.mu.Unlock()
+			rh.fakeHerdr.mu.Unlock()
 		}
 		if err := h.st.TransitionSession(h.ctx, s.ID, []string{store.SessionLive}, store.SessionLost, nil); err != nil {
 			t.Fatal(err)
@@ -174,8 +175,94 @@ func TestASessionWhosePaneIsGoneWaitsForThePRsNextRound(t *testing.T) {
 	if evs := h.events(evResumeWaits); len(evs) != len(lost) || !strings.Contains(evs[0].Message, "next round") {
 		t.Fatalf("%s events = %+v, want one per lost session naming the next round", evResumeWaits, evs)
 	}
-	if evs := h.events(evPanesRestarted); len(evs) != 1 || !strings.Contains(evs[0].Message, "new panes") {
-		t.Fatalf("%s events = %+v, want one that says new panes come", evPanesRestarted, evs)
+	if evs := h.events(evPanesRestarted); len(evs) != 1 || !strings.Contains(evs[0].Message, "lost magnum's panes") ||
+		!strings.Contains(evs[0].Message, "a review's with its PR's next round") {
+		t.Fatalf("%s events = %+v, want one that says the panes are lost and a review's resume waits for its next round",
+			evPanesRestarted, evs)
+	}
+}
+
+// A session a restart ended that has no conversation of its own resumes
+// none: an older conversation of its role (a parked session's) is not
+// started in its pane, and the PR's next round starts the role.
+func TestASessionWithNoConversationOfItsOwnResumesNone(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	ss, err := h.st.SessionsByPR(h.ctx, pr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var judge store.Session
+	for _, s := range ss {
+		if s.State == store.SessionLive && deref(s.AgentName) != "" && s.Role == "codex-judge" {
+			judge = s
+		}
+	}
+	if judge.ID == 0 {
+		t.Fatalf("PR #2 has no live judge: %+v", ss)
+	}
+	old := "mg-old-judge"
+	if _, err := h.st.CreateSession(h.ctx, store.Session{PRID: pr.ID, Role: judge.Role, AgentName: &old, SessionID: new("sid-older"),
+		State: store.SessionParked}); err != nil {
+		t.Fatal(err)
+	}
+	rh.fakeHerdr.mu.Lock()
+	rh.panes = append(rh.panes, herdr.Pane{ID: *judge.HerdrPaneID, WorkspaceID: deref(judge.HerdrWorkspaceID)})
+	rh.fakeHerdr.mu.Unlock()
+	h.advance(time.Second)
+	// The judge's session, newer than the parked one, never told its id.
+	name := deref(judge.AgentName)
+	lost, err := h.st.CreateSession(h.ctx, store.Session{PRID: pr.ID, Role: judge.Role, AgentName: &name,
+		HerdrPaneID: judge.HerdrPaneID, HerdrWorkspaceID: judge.HerdrWorkspaceID, State: store.SessionLost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.TransitionSession(h.ctx, judge.ID, []string{store.SessionLive}, store.SessionClosed, nil); err != nil {
+		t.Fatal(err)
+	}
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	h.ag.queueObs(agents.Observation{Kind: agents.ObsLost, PRID: pr.ID, Role: agents.Role(judge.Role), Session: lost,
+		Restart: &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells}})
+
+	h.tick()
+
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts = %q, want none: the older conversation is not the lost session's", got)
+	}
+	if evs := h.events(evResumeWaits); len(evs) != 1 || !strings.Contains(evs[0].Message, "no conversation of its own") {
+		t.Fatalf("%s events = %+v, want one saying it has no conversation of its own", evResumeWaits, evs)
+	}
+}
+
+// A resume job whose look at the panes fails keeps the sessions it was to
+// resume: the reconcile after it resumes them.
+func TestAResumeWhoseLookFailedWaitsForTheReconcile(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+	for _, s := range lost {
+		h.e.resumeLostPanes(pr.ID, s.ID)
+	}
+	rh.fakeHerdr.mu.Lock()
+	rh.err = errors.New("rex: no answer")
+	rh.fakeHerdr.mu.Unlock()
+	h.e.drainHeavy(h.ctx)
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts while the panes did not answer = %q", got)
+	}
+	rh.fakeHerdr.mu.Lock()
+	rh.err = nil
+	rh.fakeHerdr.mu.Unlock()
+
+	h.e.closeLeftoverPanes(h.ctx)
+
+	if got := starts(h, pr.ID)[before:]; len(got) != len(lost) {
+		t.Fatalf("starts at the reconcile = %q, want each lost session resumed", got)
 	}
 }
 

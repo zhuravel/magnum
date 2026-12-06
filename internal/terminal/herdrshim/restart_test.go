@@ -2,6 +2,7 @@ package herdrshim_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -139,6 +140,69 @@ func TestWhatIsNoRestartCountsNone(t *testing.T) {
 	live.snapshot()
 	if got := live.shim.Restarts(); got != (herdrshim.Restart{}) {
 		t.Fatalf("a new shim over a running server counts %+v", got)
+	}
+}
+
+// shellFlip is a backend whose List reads the shell of each pane pids names
+// as its pid there (-1: not read), as a read of another process of the
+// pane than its shell would; the other panes as the server has them.
+type shellFlip struct {
+	*terminaltest.Fake
+	pids map[string]int
+}
+
+func (b *shellFlip) List(ctx context.Context) (terminal.View, error) {
+	v, err := b.Fake.List(ctx)
+	for i := range v.Panes {
+		if pid, ok := b.pids[v.Panes[i].ID]; ok {
+			v.Panes[i].Foreground.ShellPID = max(pid, 0)
+		}
+	}
+	return v, err
+}
+
+// One pane's shell read anew while another pane keeps its own is no
+// restart: a restart that ends the programs gives every pane a new shell.
+// A pane whose shell one List did not read keeps the shell it had for the
+// next.
+func TestOnePaneWithANewShellBesideOneThatKeepsItsOwnCountsNone(t *testing.T) {
+	r := newRestartRig(t, terminal.BackendRex, rexTraits)
+	flip := &shellFlip{Fake: r.fake, pids: map[string]int{}}
+	r.shim = herdrshim.New(flip, herdrshim.Options{Programs: programs, Clock: r.clock}).ForNames(func(context.Context) ([]herdrshim.Named, error) {
+		return r.named, nil
+	})
+	r.snapshot()
+	flip.pids[r.judge] = 99999
+	r.snapshot()
+	if got := r.shim.Restarts(); got != (herdrshim.Restart{}) {
+		t.Fatalf("one pane's new shell beside one that kept its own counts %+v", got)
+	}
+
+	flip.pids = map[string]int{r.judge: 99999, r.shell: -1} // the shell pane's shell not read
+	r.snapshot()
+	flip.pids = map[string]int{r.judge: 12345} // the shell pane reads its own shell again
+	r.snapshot()
+	if got := r.shim.Restarts(); got != (herdrshim.Restart{}) {
+		t.Fatalf("a new shell beside one a List did not read, then read the same, counts %+v", got)
+	}
+}
+
+// A close the shim made that the next List shows undone (the close failed)
+// excuses no later loss: the panes of that List are what a loss is told
+// against.
+func TestACloseTheNextListUndidExcusesNoLaterLoss(t *testing.T) {
+	r := newRestartRig(t, terminal.BackendHerdrCore, hcTraits)
+	r.snapshot()
+	r.fake.Fail("ClosePane", errors.New("hc: the core refused the close"))
+	if err := r.shim.PaneClose(r.ctx, r.judge); err == nil {
+		t.Fatal("the close went through")
+	}
+	r.fake.Fail("ClosePane", nil)
+	r.snapshot() // the judge's pane is still there
+	r.fake.Lose()
+	r.snapshot()
+	if got := r.shim.Restarts(); got.N != 1 || got.Why != herdrshim.WhyPanesGone {
+		t.Fatalf("after the holder's loss the shim counts %+v, want one restart by the panes gone", got)
 	}
 }
 

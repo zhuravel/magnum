@@ -27,8 +27,8 @@ type Restart struct {
 //     times has a new one, and there is one at least (Rex: every program
 //     ends with its server, and its panes come back as new shells under
 //     their ids; an agent's own exit leaves its pane the same shell);
-//   - WhyPanesGone: every pane of the last List is gone, the shim closed
-//     none of them, and one of them ran an agent the Names source names
+//   - WhyPanesGone: every pane of the last List the shim did not close is
+//     gone, and one of them ran an agent the Names source names
 //     (herdr-core's holder lost, which finishes every terminal of its
 //     session; the core's own restart keeps them all, and is none).
 const (
@@ -115,7 +115,7 @@ func (w *watch) restarted(v terminal.View) string {
 	if !w.seen {
 		return "" // nothing to compare with: the shim's first List, a daemon's start
 	}
-	if w.instance != "" && v.Instance != "" && v.Instance != w.instance {
+	if v.Instance != w.instance { // a backend has one in every View, or none in any (terminal.View)
 		return WhyNewState
 	}
 	now := make(map[string]int, len(v.Panes))

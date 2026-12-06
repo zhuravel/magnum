@@ -51,7 +51,7 @@ var _ restartWatch = (*herdrshim.Shim)(nil)
 // none (or a view that counts none: herdr).
 func (m *Manager) LastRestart() (PaneRestart, bool) {
 	w, ok := m.d.Herdr.(restartWatch)
-	if !ok || m.hintBackend() == "" {
+	if !ok {
 		return PaneRestart{}, false
 	}
 	r := w.Restarts()

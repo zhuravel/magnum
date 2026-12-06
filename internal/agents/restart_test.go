@@ -191,6 +191,24 @@ func TestOnlyTheSessionsARestartEndedAreLostToIt(t *testing.T) {
 	}
 }
 
+// A session the restart ended that no pass looks at within RestartWindow
+// of the restart's notice is lost as any session is, with no restart named:
+// a restart long past is not what ended an agent found gone now.
+func TestALossFoundPastTheRestartWindowNamesNoRestart(t *testing.T) {
+	e, b, _, _, _ := restartedEnv(t, terminal.BackendRex, rexEnvTraits)
+	b.Restart()
+	if _, err := e.m.Herdr().Snapshot(e.ctx); err != nil { // a look that notices it, before any observe pass
+		t.Fatal(err)
+	}
+	if r, ok := e.m.LastRestart(); !ok || r.Backend != terminal.BackendRex || r.Why != herdrshim.WhyNewShells {
+		t.Fatalf("the restart noticed = %+v (%v), want Rex's by its new shells", r, ok)
+	}
+	e.clock.Add(RestartWindow + time.Minute)
+	if o := e.observe()[RoleClaude]; o.Kind != ObsLost || o.Restart != nil {
+		t.Fatalf("a loss found past the window is %+v (restart %+v), want lost with no restart named", o, o.Restart)
+	}
+}
+
 // A daemon's restart over a live server is no restart of it: a Manager and
 // a shim made anew (hook state empty) find both agents where the rows say,
 // lose nothing, launch nothing (Recover adopts), and settle the earlier
