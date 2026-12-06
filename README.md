@@ -496,8 +496,8 @@ every build wrote. Two bindings are one where the ids are good on both: on herdr
 session's name; on Rex and herdr-core the socket and the session or space, since one server holds both.
 `status` names the place off herdr, and sidebar tokens and popups stay herdr's.
 
-The factory's panes follow a change of `[panes] factory` (or of `backend`, or of `[factory] herdr_session`'s
-socket) at the factory daemon's next start, `magnum factory install --drain`. If no row of its agents store holds
+The factory's panes follow a change of `[panes] factory` (or of `backend`, or of `[factory] herdr_socket`) at
+the factory daemon's next start, `magnum factory install --drain`. If no row of its agents store holds
 an id of the recorded place, the daemon records the new place and starts there, as before. Otherwise that start
 drives its panes where the record says and moves them:
 

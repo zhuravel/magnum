@@ -6,7 +6,9 @@ package factory
 // herdr.panes, compared as bindings: terminal.Endpoint.Same). A daemon
 // that starts with that record naming another destination than the
 // config's ([panes] factory, else [panes] backend; herdr's [factory]
-// herdr_session) drives its panes where the record says, and owes a move
+// herdr_session) while rows hold ids of it (with none, the config's is
+// recorded at once: cli's factoryPanesAt) drives its panes where the
+// record says, and owes a move
 // (Deps.PanesMove), which `magnum factory install --drain` brings: the
 // drain ended the work of the daemon before it. While the move waits
 // nothing new starts (drainsHeld: no launch, effect, round, check, claim or
