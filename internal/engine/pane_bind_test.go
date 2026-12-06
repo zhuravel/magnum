@@ -42,6 +42,9 @@ type binder struct {
 	gone  map[string]bool // Rex ids whose session is gone
 	err   error           // every bind's answer while set
 	calls []terminal.Endpoint
+	// onGone runs, when set, before each answer that a Rex id is gone (a
+	// slow ask: it may move the clock).
+	onGone func()
 }
 
 func withBinder(out **binder) func(*harness) {
@@ -67,6 +70,9 @@ func (b *binder) bind(ctx context.Context, ep terminal.Endpoint) (terminal.Endpo
 	case terminal.BackendRex:
 		if ep.Scope != "" {
 			if b.gone[ep.Scope] {
+				if b.onGone != nil {
+					b.onGone()
+				}
 				return terminal.Endpoint{}, fmt.Errorf("rexterm: the Rex session %s, bound for label %s, is gone: %w", ep.Scope, ep.Name, terminal.ErrGone)
 			}
 			return ep, nil
@@ -347,6 +353,7 @@ func TestABoundPlaceThatIsGoneIsBoundAgainWithoutParking(t *testing.T) {
 			h.hd.err = fmt.Errorf("the bound place lists nothing: %w", terminal.ErrGone)
 			h.hd.mu.Unlock()
 			calls := len(h.ag.all())
+			h.advance(goneAskAfter) // the second ask comes no sooner
 			if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
 				t.Fatalf("tick = %v, want ErrRestartForPanes", err)
 			}

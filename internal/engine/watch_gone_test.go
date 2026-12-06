@@ -41,6 +41,7 @@ type goneRig struct {
 	mu     sync.Mutex
 	gone   bool
 	silent bool
+	slow   time.Duration // how long an ask that answers gone takes, on the harness's clock
 	asks   []terminal.Endpoint
 }
 
@@ -67,6 +68,7 @@ func newGoneRig(t *testing.T) *goneRig {
 				return terminal.Endpoint{}, errors.New("rexterm: rex server.info: the server does not answer")
 			}
 			if r.gone {
+				r.clock.Add(r.slow)
 				return terminal.Endpoint{}, fmt.Errorf("rexterm: the Rex session %s is gone: %w", b.Scope, terminal.ErrGone)
 			}
 			return b, nil
@@ -114,7 +116,8 @@ func (r *goneRig) restarted(n int) {
 // its sessions (S11's P3-9 race): every pane is gone, and the ask at once
 // finds no session by its id, so the place is marked gone. That tick
 // forgets nothing and binds nothing: the mark acts no earlier than the
-// next tick, and only once the place, asked once more, is gone still.
+// next tick and 30 s after it (goneAskAfter), and only once the place,
+// asked once more, is gone still.
 // Restored by then, it answers present: the mark goes, nothing is
 // forgotten, the config's label is never bound (a twin of the session Rex
 // restored), the router opens nothing anew, the record stays, and the
@@ -142,6 +145,7 @@ func TestARoutedPlaceThatAnswersPresentWhenAskedOnceMoreForgetsNothing(t *testin
 
 	r.setGone(false) // Rex restored its sessions
 	before, _ := r.asked()
+	r.clock.Add(goneAskAfter) // the second ask comes no sooner
 	if err := r.moveTick(); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +193,7 @@ func TestARoutedPlaceMarkedGoneThatDoesNotAnswerTheSecondAskIsAskedAgain(t *test
 	r.setGone(false)
 	r.setSilent(true)
 	before, _ := r.asked()
+	r.clock.Add(goneAskAfter) // the second ask comes no sooner
 	if err := r.moveTick(); err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +279,7 @@ func TestAGonePlacesPRKeepsItsIDsWhileAnotherJobHoldsIt(t *testing.T) {
 		t.Fatal("no reservation")
 	}
 	r.ma.since()
+	r.clock.Add(goneAskAfter) // the second ask comes no sooner
 	if err := r.moveTick(); err != nil {
 		t.Fatal(err)
 	}
@@ -334,6 +340,7 @@ func TestTheOwnBindingsRebindLeavesARoutedWatchsPanesWhereTheyAre(t *testing.T) 
 		t.Fatal("no rebind")
 	}
 	ma.since()
+	h.advance(goneAskAfter) // the second ask comes no sooner
 	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
 		t.Fatalf("the idle tick = %v, want the own binding bound again", err)
 	}
@@ -424,7 +431,7 @@ func TestAPaneThatIsNotListedIsNeitherQuietNorGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.e.resumeInPanes(r.ctx, pr, []int64{ss[0].ID}, snap)
+	waiting := r.e.resumeInPanes(r.ctx, pr, []int64{ss[0].ID}, snap)
 	r.settle()
 	if got := starts(r.harness, r.sandbox.ID)[before:]; len(got) != 0 {
 		t.Fatalf("resumed %q in a pane that is not listed", got)
@@ -432,15 +439,15 @@ func TestAPaneThatIsNotListedIsNeitherQuietNorGone(t *testing.T) {
 	if evs := r.events(evResumeWaits); len(evs) != 0 {
 		t.Fatalf("%s events %+v, want none: its pane is not gone", evResumeWaits, evs)
 	}
-	if ids := r.e.takeRestartLost(r.sandbox.ID); !slices.Equal(ids, []int64{ss[0].ID}) {
-		t.Fatalf("the restart's sessions that wait %v, want the sandbox's kept for the reconcile", ids)
+	if !slices.Equal(waiting, []int64{ss[0].ID}) {
+		t.Fatalf("the restart's sessions that wait %v, want the sandbox's returned to wait for a later pass", waiting)
 	}
 }
 
 // A watch routed to herdr-core whose core comes back with a new state (its
 // ids are of the old state's) is marked gone at the restart its bridge
-// counted, and the next tick, asking once more and finding the new state
-// still, forgets its PRs' ids, binds the space in the new core and records
+// counted, and the next tick 30 s on, asking once more and finding the new
+// state still, forgets its PRs' ids, binds the space in the new core and records
 // it (the S13 review's P3-1: checkRouted's herdr-core branch).
 func TestAWatchOnHerdrCoreWhoseCoreHasANewStateIsBoundAgain(t *testing.T) {
 	var ma *moveAgents
@@ -474,6 +481,7 @@ func TestAWatchOnHerdrCoreWhoseCoreHasANewStateIsBoundAgain(t *testing.T) {
 	if ids := h.idsOf(sandbox.ID); len(ids) != 2 {
 		t.Fatalf("the tick of the mark forgot herdr-core's PR's ids (%v)", ids)
 	}
+	h.advance(goneAskAfter) // the second ask comes no sooner
 	if err := h.moveTick(); err != nil {
 		t.Fatal(err)
 	}

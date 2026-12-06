@@ -107,6 +107,7 @@ func TestARoundThatFindsTheBoundCoreInANewStateRebindsAtOnceAndResumesTheJudgeOn
 	}
 
 	h.ag.ensureErr = nil
+	h.advance(goneAskAfter) // the second ask comes no sooner
 	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
 		t.Fatalf("the next idle tick = %v, want the rebind's restart", err)
 	}
@@ -236,6 +237,7 @@ func TestAJudgeAtWorkWhenTheBoundCoreGetsANewStateIsLostAtOnceAndResumesOnce(t *
 		t.Fatalf("laid out in the new state: %v", h.ag.all()[calls:])
 	}
 
+	h.advance(goneAskAfter) // the second ask comes no sooner
 	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
 		t.Fatalf("the next idle tick = %v, want the rebind's restart", err)
 	}
@@ -278,6 +280,7 @@ func TestARebindAsksOnceMoreAndAPlaceThatIsBackForgetsNothing(t *testing.T) {
 		t.Fatal("no rebind after the empty List")
 	}
 	bd.set(func(b *binder) { b.ids["reviews"] = "" }) // a twin of the label meanwhile: the rebind waits
+	h.advance(goneAskAfter)                           // the second ask comes no sooner
 	if err := h.moveTick(); err != nil {
 		t.Fatalf("the idle tick = %v, want the rebind to wait on the refused bind", err)
 	}

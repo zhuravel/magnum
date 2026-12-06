@@ -15,10 +15,11 @@ package engine
 //     records it (store.KVRoutedPanes); a record of another place moves its
 //     PRs off it first, and a place that is gone (a restart that took it:
 //     checkRouted) forgets its PRs' ids without parks, as the daemon's own
-//     rebind does: no earlier than the tick after the mark, once the place,
-//     asked once more, is gone still, and once no round or job holds its
-//     PRs (goneStill, leaveGone); its sessions resume nothing in their
-//     panes meanwhile (resumeInPane);
+//     rebind does: no earlier than the tick after the mark and goneAskAfter
+//     after it, once the place, asked once more, is gone still, and once no
+//     round or job holds its PRs (goneStill, leaveGone); its sessions
+//     resume nothing in their panes meanwhile and wait to (goneMarkHolds),
+//     and resume there if the place answers present;
 //  2. each PR whose ids are of a destination its watch no longer selects is
 //     parked where it is (parkForMove: never in flight, never under another
 //     job's reservation; an old server that is down holds it) and forgets
@@ -159,13 +160,16 @@ func (r *routeState) holds(prID int64, backend string) (held, waits string) {
 	return r.held[prID], r.waits[backend]
 }
 
-// goneMark is a routed backend's bound place that a restart or a layout
-// found gone (checkRouted): why, the place it asked (at), and the tick
-// during or after which it asked (Engine.tickSeq).
+// goneMark is a bound place that an ask found gone: a routed backend's
+// that a restart or a layout found gone (checkRouted), or the daemon's own
+// (checkBound, Engine.rebind). It holds why, the place it asked (at), the
+// tick during or after which it asked (Engine.tickSeq) and when the ask
+// began (since): the act on it waits for both (markTooNew).
 type goneMark struct {
-	why  string
-	at   terminal.Endpoint
-	tick int64
+	why   string
+	at    terminal.Endpoint
+	tick  int64
+	since time.Time
 }
 
 func (r *routeState) goneWhy(backend string) string {
@@ -344,22 +348,24 @@ func (e *Engine) bindRouted(ctx context.Context, b string, byPR map[int64][]stri
 // layout marked gone (checkRouted) is gone still (gone, the mark's reason;
 // "" when no mark holds or the place is back), and why the watch waits to
 // know (wait). The mark acts as the daemon's own binding's does
-// (boundStill; the S13 review's P2-1): never in the tick of the mark, since
-// a Rex server that answers its first List after a restart before it
-// restored its sessions shows the bound session gone, and a bind of the
-// label then would make a twin of the session Rex restores; and at a later
-// tick only once the place, asked once more, is gone still (ErrGone, a
-// herdr-core core in a new state). A place that answers present drops the
-// mark and says so once; one that does not answer keeps it, and the next
-// tick asks again.
+// (movePanes, boundStill; the S13 review's P2-1): never in the tick of the
+// mark, nor sooner than goneAskAfter after it (markTooNew; the S13 fix
+// review's P3-1 and P3-2), since a Rex server that answers its first List
+// after a restart before it restored its sessions shows the bound session
+// gone, and a bind of the label then would make a twin of the session Rex
+// restores; and after that only once the place, asked once more, is gone
+// still (ErrGone, a herdr-core core in a new state). A place that answers
+// present drops the mark, says so once, and has the sessions a restart
+// ended that wait resume now (queueResumes); one that does not answer
+// keeps it, and the next tick asks again.
 func (e *Engine) goneStill(ctx context.Context, b string) (gone, wait string) {
 	m, ok := e.routes.goneOf(b)
 	switch {
 	case !ok:
 		return "", ""
-	case m.tick >= e.tickSeq.Load():
-		return "", m.at.WhereBound() + " answered gone (" + m.why + "): the daemon asks it once more at the next tick before " +
-			"its PRs forget their ids"
+	case e.markTooNew(m):
+		return "", fmt.Sprintf("%s answered gone (%s): the daemon asks it once more at a later tick, no sooner than %s after, "+
+			"before its PRs forget their ids", m.at.WhereBound(), m.why, goneAskAfter)
 	case e.d.BindPanes == nil:
 		return m.why, ""
 	}
@@ -375,6 +381,7 @@ func (e *Engine) goneStill(ctx context.Context, b string) (gone, wait string) {
 	e.event(ctx, "info", "", "herdr.watch_panes_back", "the review panes on "+b+" are not bound again: "+m.at.WhereBound()+
 		" answered present when the daemon asked once more before their PRs forgot their ids (it had read: "+m.why+"); nothing "+
 		"is forgotten, and their rounds go on there", map[string]any{"backend": b, "scope": m.at.Scope, "instance": m.at.Instance})
+	e.queueResumes() // panes_restart.go: the sessions its mark held resume in their panes now
 	return "", ""
 }
 
@@ -675,15 +682,17 @@ func (e *Engine) watchMoveWaits(ctx context.Context, name string, to terminal.En
 // checkRouted asks whether the bound place b of the routed destination of
 // backend is still there, after a restart that may have taken it
 // (notePanesRestart): Rex's session that is gone (ErrGone), or a
-// herdr-core core in a new state, is marked gone, and the try of the
-// watches' moves at a later tick asks it once more and, gone still, binds
-// it again, its PRs' ids forgotten without parks (bindRouted, goneStill). A
-// server that does not answer, or a place with no ids of its server's,
-// asks nothing.
+// herdr-core core in a new state, is marked gone with the tick and the
+// time of the mark, and the try of the watches' moves at a later tick, no
+// sooner than goneAskAfter after the mark, asks it once more and, gone
+// still, binds it again, its PRs' ids forgotten without parks (bindRouted,
+// goneStill, markTooNew). A server that does not answer, or a place with
+// no ids of its server's, asks nothing.
 func (e *Engine) checkRouted(ctx context.Context, backend string, b terminal.Endpoint) {
 	if e.d.BindPanes == nil || e.d.DryRun || e.once || b.Socket == "" || b.Scope == "" && b.Instance == "" || e.routes.goneWhy(backend) != "" {
 		return
 	}
+	asked := e.now()
 	got, err := e.d.BindPanes(ctx, b)
 	var why string
 	switch {
@@ -696,9 +705,10 @@ func (e *Engine) checkRouted(ctx context.Context, backend string, b terminal.End
 		return
 	}
 	why = execx.Redact(why)
-	e.routes.markGone(backend, goneMark{why: why, at: b, tick: e.tickSeq.Load()})
-	e.event(ctx, "warn", "", "herdr.panes_gone", "the review panes on "+backend+" are bound again: "+why+"; their PRs' ids are "+
-		"forgotten and their next rounds resume there", map[string]any{"backend": backend, "scope": b.Scope, "instance": b.Instance})
+	e.routes.markGone(backend, goneMark{why: why, at: b, tick: e.tickSeq.Load(), since: asked})
+	e.event(ctx, "warn", "", "herdr.panes_gone", "the review panes on "+backend+" are bound again: "+why+"; asked once more at a "+
+		"tick "+goneAskAfter.String()+" from now at the soonest and gone still, their PRs' ids are forgotten and their next "+
+		"rounds resume there", map[string]any{"backend": backend, "scope": b.Scope, "instance": b.Instance})
 }
 
 // routedGoneOf is the routed backend of pane and why its place is marked

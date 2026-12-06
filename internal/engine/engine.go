@@ -912,21 +912,22 @@ type Engine struct {
 	// movingBegun: this daemon announced the move of magnum's panes
 	// (pane_move.go; the tick's goroutine only).
 	movingBegun bool
-	// rebind is why the bound place the registry's ids belong to is gone,
-	// so they name no pane any more (nil while it is there: rebindWhy,
-	// read by panesMoving from any goroutine), and boundChecked when the
-	// daemon last asked (checkBound, which the tick, the round's and the
-	// jobs' layouts call: under boundMu, which also keeps one ask at a
-	// time).
-	rebind       atomic.Pointer[string]
+	// rebind is the mark that the bound place the registry's ids belong
+	// to is gone, so they name no pane any more: why, and when (nil while
+	// it is there: rebindWhy, read by panesMoving from any goroutine), and
+	// boundChecked when the daemon last asked (checkBound, which the tick,
+	// the round's and the jobs' layouts call: under boundMu, which also
+	// keeps one ask at a time).
+	rebind       atomic.Pointer[goneMark]
 	boundMu      sync.Mutex
 	boundChecked time.Time
 	// routes is the state of the watches' moves of their panes
 	// (watch_move.go): the PRs and destinations they hold, the routed
 	// places that are gone, and the routed restarts said.
 	routes routeState
-	// tickSeq counts the ticks begun: a routed place marked gone acts no
-	// earlier than a tick begun after its mark (watch_move.go).
+	// tickSeq counts the ticks begun: a place marked gone, the daemon's
+	// own or a watch's routed one, acts no earlier than a tick begun after
+	// its mark, and no sooner than goneAskAfter after it (markTooNew).
 	tickSeq atomic.Int64
 	// herdrOpened is when the daemon last opened the panes' herdr session
 	// (openHerdr; the tick's goroutine only).

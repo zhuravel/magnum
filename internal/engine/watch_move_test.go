@@ -409,7 +409,7 @@ func TestTheSidebarSkipsARoutedWorkspace(t *testing.T) {
 // destination): Rex's restart is a panes.restarted naming rex, once, and
 // the daemon's own binding, whose bridge counted none, says nothing. One
 // that may have taken Rex's place (its panes gone) asks at once whether
-// the bound place is there; gone, the next tick asks it once more and,
+// the bound place is there; gone, the next tick 30 s on asks it once more and,
 // gone still, forgets the ids of Rex's PRs alone, without parks, binds the
 // config's place again and the router reopens it there; the own binding's
 // PRs keep theirs.
@@ -464,6 +464,7 @@ func TestARestartOfOneDestinationIsItsAlone(t *testing.T) {
 		t.Fatalf("the tick of the restart forgot Rex's PR's ids (%v) or reopened Rex (%+v): it asks once more first", ids, routes.rebound())
 	}
 	asked := len(binds)
+	h.advance(goneAskAfter) // the second ask comes no sooner
 	if err := h.moveTick(); err != nil {
 		t.Fatal(err)
 	}
@@ -612,6 +613,7 @@ func TestARoutedLayoutThatFindsItsPlaceGoneAsksItsDestinationAtOnce(t *testing.T
 		t.Fatal(err)
 	}
 	ma.since()
+	h.advance(goneAskAfter) // the second ask comes no sooner
 	if err := h.moveTick(); err != nil {
 		t.Fatal(err)
 	}

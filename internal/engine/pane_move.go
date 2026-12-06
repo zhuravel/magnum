@@ -172,11 +172,30 @@ func (e *Engine) panesMoving() string {
 // (checkBound): one call of its server's.
 const boundCheckEvery = 10 * time.Minute
 
+// goneAskAfter is how long after a mark that a bound place is gone (the
+// daemon's own: checkBound; a watch's routed one: checkRouted) the daemon
+// asks the place once more, before it acts on the mark (boundStill,
+// goneStill): a Rex server that answers its first List after a restart
+// before it restored its sessions shows them gone, and its restore takes
+// time, not a number of ticks, while a kick starts the next tick at once
+// (the S13 fix review's P3-2).
+const goneAskAfter = 30 * time.Second
+
+// markTooNew reports whether the act on mark m, a bound place found gone,
+// waits for its second ask: that ask comes at a tick begun after the
+// mark's tick, never in it (the check every boundCheckEvery marks the
+// daemon's own place at the top of the tick whose idle restart acts on it:
+// the S13 fix review's P3-1), and no sooner than goneAskAfter after the
+// mark.
+func (e *Engine) markTooNew(m goneMark) bool {
+	return m.tick >= e.tickSeq.Load() || e.now().Sub(m.since) < goneAskAfter
+}
+
 // rebindWhy is why the bound place of the registry's ids is gone, so the
 // daemon binds its panes again (checkBound): "" while it is there.
 func (e *Engine) rebindWhy() string {
-	if p := e.rebind.Load(); p != nil {
-		return *p
+	if m := e.rebind.Load(); m != nil {
+		return m.why
 	}
 	return ""
 }
@@ -190,13 +209,15 @@ func (e *Engine) rebindWhy() string {
 // session that is gone (a person closed it: ErrGone), or a herdr-core core
 // whose state is a new one (another core id: its panes are gone and it
 // numbers new ones from t1 again, so an old id could name another pane),
-// holds new work and is bound again at the next idle tick, as a move
-// without the parks (rebindWhy, movePanes). A server that does not answer,
-// a place with no ids of its server's (herdr's, an old record) or a daemon
-// that owes no move (panesMoveDue's guards: a dry run, `magnum daemon
-// --once`, an engine with no agents or no herdr, whose hold would never
-// come) asks nothing. Any goroutine may call it: one ask at a time
-// (boundMu).
+// is marked gone with the tick and the time of the mark: it holds new work
+// and, at the first idle tick after the mark's tick and goneAskAfter after
+// the mark (markTooNew), is asked once more (boundStill) and, gone still,
+// bound again, as a move without the parks (rebindWhy, movePanes). A
+// server that does not answer, a place with no ids of its server's
+// (herdr's, an old record) or a daemon that owes no move (panesMoveDue's
+// guards: a dry run, `magnum daemon --once`, an engine with no agents or no
+// herdr, whose hold would never come) asks nothing. Any goroutine may call
+// it: one ask at a time (boundMu).
 func (e *Engine) checkBound(ctx context.Context, now bool) {
 	b := e.d.Binding
 	if e.d.BindPanes == nil || e.d.DryRun || e.once || e.d.Agents == nil || e.d.Herdr == nil || e.cfg == nil ||
@@ -208,11 +229,11 @@ func (e *Engine) checkBound(ctx context.Context, now bool) {
 	if e.rebindWhy() != "" {
 		return
 	}
-	at := e.now()
-	if !now && !e.boundChecked.IsZero() && at.Sub(e.boundChecked) < boundCheckEvery {
+	asked := e.now()
+	if !now && !e.boundChecked.IsZero() && asked.Sub(e.boundChecked) < boundCheckEvery {
 		return
 	}
-	e.boundChecked = at
+	e.boundChecked = asked
 	got, err := e.d.BindPanes(ctx, b)
 	var why string
 	switch {
@@ -226,9 +247,10 @@ func (e *Engine) checkBound(ctx context.Context, now bool) {
 		return
 	}
 	why = execx.Redact(why)
-	e.rebind.Store(&why)
-	e.event(ctx, "warn", "", "herdr.panes_gone", "magnum's panes are bound again: "+why+"; new rounds wait, and the next "+
-		"tick with nothing in flight forgets every id, binds the config's place and restarts the daemon",
+	e.rebind.Store(&goneMark{why: why, at: b, tick: e.tickSeq.Load(), since: asked})
+	e.event(ctx, "warn", "", "herdr.panes_gone", "magnum's panes are bound again: "+why+"; new rounds wait, and the first "+
+		"tick with nothing in flight, "+goneAskAfter.String()+" from now at the soonest, asks the place once more and, gone "+
+		"still, forgets its ids, binds the config's place and restarts the daemon",
 		map[string]any{"from": b.Name, "scope": b.Scope, "instance": b.Instance})
 }
 
@@ -348,11 +370,19 @@ func (e *Engine) recordPanes(ctx context.Context) {
 // move is done; when not, the try's wait is recorded (panesMoveWaits) and
 // the next idle tick tries again. A PR whose round is in flight is never
 // parked: restartBusy keeps the move off while any is, and the PR's own
-// state and reservation are checked again.
+// state and reservation are checked again. A rebind of a bound place that
+// is gone acts only once its mark is old enough (markTooNew) and the
+// place, asked once more, is gone still (boundStill).
 func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool {
-	gone := e.rebindWhy()
-	if gone != "" && e.boundStill(ctx, gone) {
-		return false // the place is there: nothing to move
+	var gone string
+	if m := e.rebind.Load(); m != nil {
+		if e.markTooNew(*m) {
+			return false // the next idle tick looks again; checkBound's event said when it asks
+		}
+		if e.boundStill(ctx, m.why) {
+			return false // the place is there: nothing to move
+		}
+		gone = m.why
 	}
 	if _, waiting := ReadPanesMove(ctx, e.st); !waiting && !e.movingBegun {
 		msg := fmt.Sprintf("moving magnum's panes from %s: parking every PR's sessions in %s", terminal.Between(from, to), from.Name)
@@ -453,8 +483,10 @@ func (e *Engine) forgetOwnIDs(ctx context.Context, gone string) (int64, error) {
 // (movePanes; the S11 fix review's P3-2), whether it is there after all:
 // a Rex server that answered its first List after its restart before it
 // restored its sessions showed the bound session gone, which the ask at
-// once (checkBound) confirmed, and the rebind would forget every id, bind
+// once (checkBound) confirmed, and the rebind would forget the ids, bind
 // the label (a twin of the session Rex restores) and restart the daemon.
+// The rebind calls it no earlier than a tick after the mark's and
+// goneAskAfter after the mark (markTooNew), so Rex has had time to restore.
 // A place that answers present (no error, and a herdr-core core of the
 // bound id) drops the rebind and its wait, says so once, and reports true:
 // the daemon goes on where it is. Gone again, another core, or no answer
