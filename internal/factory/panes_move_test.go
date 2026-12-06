@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/evalrun"
@@ -15,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // Off herdr the local review waits for magnum's review panes on the review
@@ -447,5 +449,42 @@ func TestTheHoldOfTheFactorysPanesOnHerdrIsHerdrs(t *testing.T) {
 				t.Fatalf("opened %d, events %q; want `herdr --session %s` opened once", opened, texts, tc.want)
 			}
 		})
+	}
+}
+
+// The move's hold is a drain's to the tasks it stops: a task with no wait
+// of its own shows the move as its wait, and a task whose local review
+// waits for magnum's review panes off herdr (who HoldPanes) is held by the
+// factory on the screen, a wait the next launch that goes through clears.
+func TestTheMovesHoldIsTheWaitOfATaskWithNoneAndAFactoryHold(t *testing.T) {
+	hs := []Hold{{Kind: HoldPanes, Reason: "moving the factory's panes to Rex session factory since Dec 6 10:00: nothing new starts"}}
+	task := registry.Task{ID: 1, State: registry.TaskActive}
+	if h, ok := StoppingHold(hs, task); !ok || h.Kind != HoldPanes {
+		t.Fatalf("the hold that stops a task with no wait = %+v, %v; want the move's", h, ok)
+	}
+	task.WaitsWho, task.WaitsWhat = HoldPanes, "magnum's review panes (Rex session reviews) do not answer; the local review waits for them"
+	if got := waitClass(task); got != waits.ClassFactoryHeld || !heldWait(task.WaitsWho) {
+		t.Fatalf("a wait for the review panes off herdr is %v (a held wait: %v), want the factory's hold", got, heldWait(task.WaitsWho))
+	}
+}
+
+// A daemon whose move is done ends its run with ErrPanesMoved, an exit
+// launchd answers by starting it again (KeepAlive on a failed exit), now on
+// the new destination: it never ticks on over panes whose ids it forgot.
+func TestTheDaemonEndsItsRunOnceItsPanesMoved(t *testing.T) {
+	m := newMoveHarness(t, hcFactory, rexFactory, true)
+	m.captureSignals()
+	done := make(chan error, 1)
+	go func() { done <- m.e.Run(m.ctx) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrPanesMoved) {
+			t.Fatalf("Run = %v, want ErrPanesMoved", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run went on after its move")
+	}
+	if rec := m.records(); len(rec) != 1 || rec[0] != rexFactory {
+		t.Fatalf("recorded %+v, want %+v once", rec, rexFactory)
 	}
 }
