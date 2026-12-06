@@ -167,8 +167,9 @@ binary = ""                       # the rex CLI: "" = rex on PATH, else (macOS) 
                                   # server's (~/Library/Application Support/rex/server.sock), which is refused
 # state_dir = ""                  # the server's state: "" = <state dir>/rex
 review_session = "reviews"        # the session of the review panes, a label Rex reads as one (never digits alone
-factory_session = "factory"       # or 4 hex characters or more); the factory's, apart from it. The review daemon's
-                                  # move binds its session by its full id: a label two sessions share is refused
+factory_session = "factory"       # or 4 hex characters or more); the factory's, apart from it in more than case
+                                  # (Rex reads a label in any case). The review daemon's move binds its session
+                                  # by its full id: a label two sessions share, in any case, is refused
 max_windows = 256                 # the server's windows per session (Rex's own default is 64)
 
 [herdr_core]                      # the herdr-core session (the Herdr app's core), for [panes] "herdr-core":

@@ -277,7 +277,7 @@ func TestAResumeWhoseLookFailedWaitsForTheReconcile(t *testing.T) {
 	rh.restarted(1, at, herdrshim.WhyNewShells)
 	lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
 	for _, s := range lost {
-		h.e.resumeLostPanes(pr.ID, s.ID)
+		h.e.resumeLostPanes(h.ctx, "", pr.ID, s.ID)
 	}
 	rh.fakeHerdr.mu.Lock()
 	rh.err = errors.New("rex: no answer")
@@ -425,7 +425,7 @@ func TestARestartsSessionsOfARepositoryNoLongerWatchedSayTheyDoNotResume(t *test
 	lost := restartLost(t, h, rh, 2, true, restartOf(at))
 	h.cfg.Watches[0].Include = []string{"wordpress"} // talkable/talkable is no longer watched
 	for _, s := range lost {
-		h.e.resumeLostPanes(pr.ID, s.ID)
+		h.e.resumeLostPanes(h.ctx, "", pr.ID, s.ID)
 	}
 
 	h.e.drainHeavy(h.ctx)
@@ -460,7 +460,7 @@ func TestARestartsSessionsTheRegistryCannotReadSayTheyWaitForTheNextRound(t *tes
 		t.Fatal(err)
 	}
 	for _, s := range lost {
-		h.e.resumeLostPanes(pr.ID, s.ID)
+		h.e.resumeLostPanes(h.ctx, "", pr.ID, s.ID)
 	}
 
 	h.e.drainHeavy(h.ctx)

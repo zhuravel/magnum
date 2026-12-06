@@ -231,9 +231,12 @@ func TestACreateThatMadeNothingIsNotTriedAgain(t *testing.T) {
 
 // Two sessions of the label are a refusal, never a guess: Bind names the
 // label, the socket and both ids, says to rename all but one, is
-// ErrUnavailable (never ErrNoServer nor ErrGone), and makes nothing. A
-// session whose label differs only in case is not the label's: the match
-// is exact.
+// ErrUnavailable (never ErrNoServer nor ErrGone), and makes nothing. The
+// label matches in any case, as Rex's -s finds a session by it: a session
+// whose label differs only in case is the label's (a second one beside it
+// would leave every lookup by the label ambiguous, Rex's exit 3), so with
+// one of each case Bind refuses the pair, and one alone in another case is
+// the one bound, with nothing made.
 func TestTwoSessionsOfTheLabelAreRefused(t *testing.T) {
 	f := newFakeRex(false)
 	a, b := f.addSession("magnum-reviews"), f.addSession("magnum-reviews")
@@ -251,15 +254,18 @@ func TestTwoSessionsOfTheLabelAreRefused(t *testing.T) {
 		t.Fatalf("Bind with two sessions of the label made one: %d sessions", len(f.sessions))
 	}
 	f = newFakeRex(false)
-	f.addSession("MAGNUM-REVIEWS")
-	own := f.addSession("magnum-reviews")
-	if ep := f.bind(t, "magnum-reviews"); ep.Scope != own {
-		t.Fatalf("Bind beside a session of the label in capitals = %+v, want %s", ep, own)
+	caps, own := f.addSession("MAGNUM-REVIEWS"), f.addSession("magnum-reviews")
+	f.reset()
+	_, err = f.backend("magnum-reviews").Bind(t.Context())
+	if !errors.Is(err, terminal.ErrUnavailable) || !strings.Contains(err.Error(), caps) || !strings.Contains(err.Error(), own) ||
+		len(f.sessions) != 2 || len(f.creates(t)) > 0 {
+		t.Fatalf("Bind beside a session of the label in capitals = %v, %d sessions; want both refused by their ids, nothing made", err, len(f.sessions))
 	}
 	f = newFakeRex(false)
 	other := f.addSession("Magnum-Reviews")
-	if ep := f.bind(t, "magnum-reviews"); ep.Scope == other || len(f.sessions) != 2 || f.sessionOf(ep.Scope).label != "magnum-reviews" {
-		t.Fatalf("Bind with a session of the label in other case alone = %+v, sessions %+v; want its own made", ep, f.sessions)
+	f.reset()
+	if ep := f.bind(t, "magnum-reviews"); ep.Scope != other || len(f.sessions) != 1 || len(f.creates(t)) > 0 {
+		t.Fatalf("Bind with a session of the label in other case alone = %+v, sessions %+v; want that one bound, nothing made", ep, f.sessions)
 	}
 }
 

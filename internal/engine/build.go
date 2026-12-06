@@ -204,7 +204,7 @@ func (e *Engine) noteBuild(ctx context.Context) {
 // the config's mark. One restart serves every reason: the next start marks
 // the version restarted and settles the config's mark either way.
 func (e *Engine) restartForBuild(ctx context.Context) error {
-	e.checkBound(ctx) // pane_move.go: a bound place that is gone is bound again, as a move
+	e.checkBound(ctx, false) // pane_move.go: a bound place that is gone is bound again, as a move
 	build := e.buildPending()
 	version, learn := e.learnRestartDue(ctx)
 	saved, raw, cfgDue := e.configRestartDue(ctx)

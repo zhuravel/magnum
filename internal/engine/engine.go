@@ -905,8 +905,11 @@ type Engine struct {
 	// rebind is why the bound place the registry's ids belong to is gone,
 	// so they name no pane any more (nil while it is there: rebindWhy,
 	// read by panesMoving from any goroutine), and boundChecked when the
-	// daemon last asked (checkBound; the tick's goroutine only).
+	// daemon last asked (checkBound, which the tick, the round's and the
+	// jobs' layouts call: under boundMu, which also keeps one ask at a
+	// time).
 	rebind       atomic.Pointer[string]
+	boundMu      sync.Mutex
 	boundChecked time.Time
 	// herdrOpened is when the daemon last opened the panes' herdr session
 	// (openHerdr; the tick's goroutine only).
@@ -1688,7 +1691,7 @@ func (e *Engine) startup(ctx context.Context) {
 	e.recordBuild(ctx)
 	e.recordConfig(ctx)       // config_restart.go: the user config this start runs; a saved config's restart is done
 	e.recordPanes(ctx)        // pane_move.go: the herdr session the registry's ids belong to
-	e.checkBound(ctx)         // pane_move.go: whether that place, bound to its server's ids, is still there
+	e.checkBound(ctx, false)  // pane_move.go: whether that place, bound to its server's ids, is still there
 	e.recordShellPATH(ctx)    // shell_path.go
 	e.checkCLIVersions(ctx)   // cli_version.go: on the PATH just recorded
 	e.loadBudgetOverrule(ctx) // budget.go: a resume the CLI recorded while no daemon ran

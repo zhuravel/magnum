@@ -515,13 +515,15 @@ func (b *Backend) forget(id string) {
 // from session.list, one batch in no session. An endpoint whose Scope names
 // a session comes back as it is while that session is on the server,
 // whatever its label is now (a person may rename it); when it is gone, Bind
-// is ErrGone, with nothing made. With no Scope, the one session labeled
-// exactly ep.Name is the endpoint's (Rex's -s also takes the label in any
-// case, but a binding is made once and by the name the config gives). Two
-// or more are refused, never guessed between: ErrUnavailable, naming the
-// label, the socket and the ids. None: Bind makes it (makeSession). The
-// backend itself stays as New made it: the caller opens panes on a backend
-// of the bound endpoint, which names the session by that id alone.
+// is ErrGone, with nothing made. With no Scope, the one session whose label
+// is ep.Name in any case is the endpoint's, as Rex's -s finds a session by
+// its label: a session "Reviews" is the label "reviews"'s, and a second one
+// made beside it would leave every lookup by the label (the factory's
+// record, a tagged App's, eval's) ambiguous, Rex's exit 3. Two or more are
+// refused, never guessed between: ErrUnavailable, naming the label, the
+// socket and the ids. None: Bind makes it (makeSession). The backend itself
+// stays as New made it: the caller opens panes on a backend of the bound
+// endpoint, which names the session by that id alone.
 func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error) {
 	b.open.Lock() // a session this backend's Open makes meanwhile is no second one
 	defer b.open.Unlock()
@@ -538,7 +540,7 @@ func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error) {
 	}
 	var ids []string
 	for _, s := range sessions {
-		if s.Label == ep.Name {
+		if strings.EqualFold(s.Label, ep.Name) {
 			ids = append(ids, s.SessionID)
 		}
 	}

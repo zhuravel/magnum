@@ -439,8 +439,8 @@ backend = "herdr"
 is rex on PATH, else on macOS the CLI inside Rex for Mac's server bundle, which is not on PATH), `state_dir` is the server's state (`""` is `rex` in magnum's state directory), and
 `socket` is its socket (`""` is `server.sock` in `state_dir`). The socket of Rex for Mac's own server
 (`~/Library/Application Support/rex/server.sock`, in any case) is refused. `review_session` (`"reviews"`) and
-`factory_session` (`"factory"`) are the two sessions, which must differ and be labels Rex reads as names
-(not digits alone, not 4 or more hex characters). `max_windows` (256) is the windows per session.
+`factory_session` (`"factory"`) are the two sessions, which must differ in more than case (Rex reads a
+label in any case) and be labels Rex reads as names (not digits alone, not 4 or more hex characters). `max_windows` (256) is the windows per session.
 `[herdr_core]` describes the herdr-core session (the Herdr app's core) for `"herdr-core"`: `binary` is the
 hc CLI, `session` (`"magnum"`) is the one core session that holds both daemons' panes, `socket` is its
 core's socket (`""` is `~/.local/state/herdr-core/<session>/<session>.sock`), and `review_space`
@@ -552,9 +552,10 @@ the other direction, and nothing of the Rex session or the herdr-core space is d
 
 The move runs at the first moment with nothing in flight, as the move between two herdr sessions above does.
 First it binds the new place to its server's own ids. On Rex it finds the session of `[rex] review_session`
-by its label, or makes it, and records the session's full id. From then on magnum addresses the session by
-that id, so a rename of the session in Rex changes nothing. Two sessions with that label are refused, never
-guessed: the move waits, and its reason says to rename all but one. On herdr-core the move records the
+by its label in any case, as Rex's `-s` does, or makes it, and records the session's full id. From then on
+magnum addresses the session by that id, so a rename of the session in Rex changes nothing. Two sessions with
+that label, in any case (`reviews` and `Reviews`), are refused, never guessed: the move waits, and its reason
+names their ids and says to rename all but one. On herdr-core the move records the
 space and the id of the core that answers. On herdr nothing is bound. Then the move parks every PR's sessions
 in the old place, forgets their ids, records the bound place and restarts the daemon there. Each
 conversation resumes in the new place when a round or `magnum open` needs it.
@@ -565,10 +566,14 @@ registry still holds ids of it. Each daemon's start brings that server up while 
 
 A bound place can go away under a running daemon: a person closes the Rex session, or the herdr-core core
 starts with a new state and a new id. The daemon asks its server at its start and then every 10 minutes.
+It also asks at once when a layout of panes or a look at the panes finds the place gone, and when it counts
+a restart that can take the place with it (a new core state, or every pane gone). On herdr-core magnum makes
+nothing in a core whose id is not the bound one: every call fails as gone until the place is bound again.
 When the place is gone, it writes the event `herdr.panes_gone`, starts no new round, and at the next moment
 with nothing in flight binds the config's place again. Nothing is parked then: the panes went with the old
 place, and an old id can name another pane of a new core. Every id is forgotten, and the conversations
-resume as after a move.
+resume as after a move. A session that a restart ended does not resume in its old pane while the place is
+to be bound again (`agent.resume_waits` says so): the PR's next round resumes it in the new place.
 
 What you see during a switch:
 

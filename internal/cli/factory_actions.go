@@ -82,7 +82,7 @@ var _ tui.FactoryActions = (*factoryActions)(nil)
 func newFactoryActions(c *Context, src *factoryScreenSource, board *screenActions) *factoryActions {
 	a := &factoryActions{c: c, src: src, pid: os.Getpid(), board: board}
 	a.focusPane = func(ctx context.Context, target string) error {
-		return (&herdr.Client{Socket: factoryHerdrNow(ctx, c.Config, c.Layout).Socket}).AgentFocus(ctx, target)
+		return daemonSys.focusAgent(ctx, factoryHerdrNow(ctx, c.Config, c.Layout).Socket, target)
 	}
 	a.revealSession = func(ctx context.Context) (string, error) {
 		out, err := reveal.Reveal(ctx, daemonSys.runner(false, nil), c.Config.Terminal, os.Getenv("HERDR_BIN_PATH"),

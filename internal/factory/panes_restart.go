@@ -11,6 +11,7 @@ package factory
 
 import (
 	"context"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -40,11 +41,23 @@ func (e *Engine) notePanesRestart(ctx context.Context) {
 		return
 	}
 	e.restartsSaid = r.N
-	text := r.String() + ": the agents in the factory's panes ended with it; each stage's role resumes its conversation " +
+	text := r.String() + restartEnded + "; each stage's role resumes its conversation " +
 		"in its pane, or in a new one where its pane is gone, once no drain holds it"
 	e.log.Warn(text)
 	e.event(ctx, 0, evPanesRestarted, registry.PhaseInfo, text)
 	if !e.factoryPanes().SameServer(e.cfg.ReviewPanes()) { // the review daemon's toast is of its own server: this one only the factory says
 		e.alert(ctx, 0, "factory: "+text)
 	}
+}
+
+// restartEnded is what the factory's words of a restart of its pane server
+// say after the restart's own (agents.PaneRestart.String).
+const restartEnded = ": the agents in the factory's panes ended with it"
+
+// panesRestartAlert reports whether an alert's text is the news of a
+// restart of a pane server the factory's panes alone are on
+// (notePanesRestart, the factory's own alert), which waits on nobody and
+// stands until it is shown, as serviceLiftAlert's news does.
+func panesRestartAlert(text string) bool {
+	return strings.Contains(text, restartEnded)
 }

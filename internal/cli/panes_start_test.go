@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
@@ -253,4 +255,53 @@ func TestTheFactoryDaemonsStartBringsUpTheServerItsPanesMoveFrom(t *testing.T) {
 	}
 	actContains(t, dt.stdout.String(), "magnum factory daemon: its panes move from "+from.Where()+", which the registry records: "+
 		"bringing its server up")
+}
+
+// The review daemon's start with a move owed from magnum's herdr-core core
+// (the registry records the review panes there, the config puts them on
+// herdr) brings that core up once it opened the App, so the move parks what
+// the core holds after a reboot; a dry run brings none up.
+func TestTheReviewDaemonsStartBringsUpTheServerItsPanesMoveFrom(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a start", true: "a dry run"}[dry], func(t *testing.T) {
+			dt := panesTest(t)
+			dt.selectPanes("herdr", "herdr")
+			starts := hcStarts(dt)
+			c := loaded(t, dt.ctx)
+			from := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: testHCSocket}
+			st := storetest.OpenFile(t, c.Layout.DB())
+			rec, err := json.Marshal(from.Recorded())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetKV(context.Background(), store.KVHerdrPanes, string(rec)); err != nil {
+				t.Fatal(err)
+			}
+			st.Close()
+			o := daemonOptions{Once: true, DryRun: dry}
+			aopts := daemonAppOptions(c, o)
+			aopts.Backends = func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+				return terminaltest.NewFake(b, terminal.Traits{}), nil
+			}
+
+			a, err := daemonApp(t.Context(), c, o, aopts)
+			if err != nil {
+				t.Fatalf("the daemon's App: %v", err)
+			}
+			bound := a.Panes.Binding
+			a.Close()
+
+			if !bound.Same(from) {
+				t.Fatalf("the App's panes are in %s, want the recorded %s", bound.Where(), from.Where())
+			}
+			want := map[bool]int{false: 1, true: 0}[dry]
+			if n := starts(); n != want {
+				t.Fatalf("%d starts of the core the move leaves, want %d", n, want)
+			}
+			if said := strings.Contains(dt.stdout.String(), "its panes move from "+from.Where()+", which the registry records: "+
+				"bringing its server up"); said == dry {
+				t.Fatalf("the start said %q", dt.stdout)
+			}
+		})
+	}
 }

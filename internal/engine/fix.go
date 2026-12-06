@@ -1512,12 +1512,12 @@ func (e *Engine) fixStart(ctx context.Context, job *fixJob) error {
 	// The round's roles stay parked, or get their panes from the next
 	// round's prepare, which reuses this workspace.
 	layout := []config.Role{job.role}
-	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, job.slot.Path, env, fmt.Sprintf("%s#%d", job.repo.Name, pr.Number), layout)
+	ws, err := e.ensureWorkspace(ctx, pr, job.slot.Path, env, fmt.Sprintf("%s#%d", job.repo.Name, pr.Number), layout)
 	if err != nil {
 		return fmt.Errorf("workspace: %w", err)
 	}
 	if ws.Panes[agents.Role(job.role.Name)] == "" {
-		if ws, err = e.d.Agents.EnsurePane(ctx, pr, ws, job.slot.Path, env, job.role); err != nil {
+		if ws, err = e.ensurePane(ctx, pr, ws, job.slot.Path, env, job.role); err != nil {
 			return fmt.Errorf("%s pane: %w", job.role.Name, err)
 		}
 	}

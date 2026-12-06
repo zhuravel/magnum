@@ -262,6 +262,8 @@ func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
 		{"[rex]\nreview_session = \"../x\"\n", `rex.review_session "../x"`},
 		{"[rex]\nfactory_session = \"\"\n", `rex.factory_session ""`},
 		{"[rex]\nfactory_session = \"reviews\"\n", "rex.review_session and rex.factory_session"},
+		// Rex finds a session by its label in any case: one label for both.
+		{"[rex]\nfactory_session = \"Reviews\"\n", "rex.review_session and rex.factory_session"},
 		{"[rex]\nmax_windows = 0\n", "rex.max_windows"},
 		{"[rex]\nsocket = \"rex.sock\"\n", "rex.socket"},
 		{"[rex]\nstate_dir = \"state\"\n", "rex.state_dir"},

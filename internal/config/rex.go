@@ -72,9 +72,11 @@ func CheckRexSocket(socket, home string) error {
 // validateRex checks [rex]: each session's name is one Rex reads as a label
 // alone (never digits alone, 4 hex characters or more, or a leading -; see
 // rexterm.LabelOnly) and a session name hc and herdr take too, the two
-// apart (one session would hold the review panes and the factory's
-// copies); a positive window cap; absolute paths (or empty, without a
-// layout); a socket that is not Rex for Mac's (CheckRexSocket).
+// apart in any case (Rex finds a session by its label in any case, so
+// "reviews" and "Reviews" are one session's: it would hold the review
+// panes and the factory's copies); a positive window cap; absolute paths
+// (or empty, without a layout); a socket that is not Rex for Mac's
+// (CheckRexSocket).
 func (c *Config) validateRex() []error {
 	r := c.Rex
 	var errs []error
@@ -84,9 +86,9 @@ func (c *Config) validateRex() []error {
 				"characters or more, which Rex reads as a session's place or id)", s.key, s.name))
 		}
 	}
-	if r.ReviewSession != "" && r.ReviewSession == r.FactorySession {
-		errs = append(errs, fmt.Errorf("rex.review_session and rex.factory_session are both %q: magnum's review panes would hold "+
-			"the factory's copies", r.ReviewSession))
+	if r.ReviewSession != "" && strings.EqualFold(r.ReviewSession, r.FactorySession) {
+		errs = append(errs, fmt.Errorf("rex.review_session and rex.factory_session name one session (%q, %q: Rex reads a label "+
+			"in any case): magnum's review panes would hold the factory's copies", r.ReviewSession, r.FactorySession))
 	}
 	if r.MaxWindows < 1 {
 		errs = append(errs, fmt.Errorf("rex.max_windows must be at least 1, got %d", r.MaxWindows))

@@ -37153,10 +37153,11 @@ func AppOf(backend string) string
     to the front of the terminal, and for any other.
 
 func AppRuns(ctx context.Context, run execx.Runner, app string) (bool, error)
-    AppRuns reports whether app runs now, by the pid LaunchServices has for the
-    running app of that name (`lsappinfo info -only pid <app>`: `"pid"=<pid>`
-    for one that runs, nothing for one that does not), a read that changes
-    nothing and launches nothing. An error when lsappinfo could not be asked.
+    AppRuns reports whether app runs now, by the pid LaunchServices has for
+    the running app of that name (`lsappinfo info -only pid <app>`: a pid line
+    for one that runs, nothing or a pid of `[ NULL ]` for one that does not),
+    a read that changes nothing and launches nothing. An error when lsappinfo
+    could not be asked.
 
 func RaiseApp(ctx context.Context, run execx.Runner, app string) error
     RaiseApp brings app to the front of the screen (`open -a <app>`, a step that
@@ -44818,11 +44819,13 @@ func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error)
     whatever Instance it had, as List's View.Instance reads it. A core keeps
     its id through a restart and gets a new one only when its state is wiped,
     which numbers its addresses from t1 again, so an endpoint bound to the old
-    id no longer matches (terminal.Endpoint.Same). The space needs no making:
-    it is a label on the terminals the adapter starts. Bind is the hello alone
-    (Hello): it asks nothing else of the core and starts none, and no core at
-    the socket is ErrNoServer (and ErrUnavailable). A core that names no id is
-    ErrUnsupported: an endpoint bound to no id would match any core.
+    id no longer matches (terminal.Endpoint.Same), and a backend of it makes and
+    reads nothing in the new state (newState: every call is ErrGone) while Bind
+    and Hello still read the new id. The space needs no making: it is a label
+    on the terminals the adapter starts. Bind is the hello alone (Hello): it
+    asks nothing else of the core and starts none, and no core at the socket is
+    ErrNoServer (and ErrUnavailable). A core that names no id is ErrUnsupported:
+    an endpoint bound to no id would match any core.
 
 func (b *Backend) CloseGroup(ctx context.Context, group string) error
     CloseGroup is terminal.kill and terminal.rm of every terminal of the space
@@ -44876,9 +44879,11 @@ func (b *Backend) List(ctx context.Context) (terminal.View, error)
     each terminal a pane, each tab among them a group, labeled as its first
     pane says. A terminal of the space with no tab keeps an empty group,
     and no group is made up for it; one whose program finished is left out.
-    Its Instance is the id of the core that answered (the hello's core.id on the
-    same connection), which a core keeps through a restart and gets anew only
-    when its state is wiped, its addresses then starting from t1 again.
+    Its Instance is the id of the core that answered (the hello's core.id on
+    the same connection), which a core keeps through a restart and gets anew
+    only when its state is wiped, its addresses then starting from t1 again. A
+    backend bound to a core (its endpoint's Instance) lists nothing of another:
+    ErrGone, as each of its calls (newState).
 
 func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
     Open is terminal.run of the core's shell in Cwd with Env, labeled for a new
@@ -45585,9 +45590,11 @@ func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error)
     from session.list, one batch in no session. An endpoint whose Scope names a
     session comes back as it is while that session is on the server, whatever
     its label is now (a person may rename it); when it is gone, Bind is ErrGone,
-    with nothing made. With no Scope, the one session labeled exactly ep.Name is
-    the endpoint's (Rex's -s also takes the label in any case, but a binding is
-    made once and by the name the config gives). Two or more are refused, never
+    with nothing made. With no Scope, the one session whose label is ep.Name
+    in any case is the endpoint's, as Rex's -s finds a session by its label:
+    a session "Reviews" is the label "reviews"'s, and a second one made beside
+    it would leave every lookup by the label (the factory's record, a tagged
+    App's, eval's) ambiguous, Rex's exit 3. Two or more are refused, never
     guessed between: ErrUnavailable, naming the label, the socket and the ids.
     None: Bind makes it (makeSession). The backend itself stays as New made it:
     the caller opens panes on a backend of the bound endpoint, which names the

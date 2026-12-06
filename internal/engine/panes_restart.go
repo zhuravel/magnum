@@ -47,8 +47,13 @@ type restartCounter interface {
 }
 
 // notePanesRestart says the last restart of the pane server the bridge
-// counted, once: a panes.restarted event and an urgent toast. Nothing on a
-// Herdr that counts none (herdr's client).
+// counted, once: a panes.restarted event and an urgent toast. A restart
+// that may have taken the bound place with it (a new state: herdr-core's
+// core wiped; every pane gone: herdr-core's holder lost, or a Rex session
+// closed) has the daemon ask at once whether the place is still there
+// (checkBound), before the tick's observation of the sessions it ended
+// resumes any of them (resumeLostPanes). Nothing on a Herdr that counts
+// none (herdr's client).
 func (e *Engine) notePanesRestart(ctx context.Context) {
 	rc, ok := e.d.Herdr.(restartCounter)
 	if !ok {
@@ -67,6 +72,9 @@ func (e *Engine) notePanesRestart(ctx context.Context) {
 	e.event(ctx, "warn", "", evPanesRestarted, text,
 		map[string]any{"backend": backend, "restart": r.N, "why": r.Why, "at": store.FormatTime(r.At)})
 	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "magnum: the "+backend+" server restarted", text, attentionWindow)
+	if r.Why == herdrshim.WhyNewState || r.Why == herdrshim.WhyPanesGone {
+		e.checkBound(ctx, true) // pane_move.go
+	}
 }
 
 // restartWords says a restart of backend's server that why showed.
@@ -80,9 +88,19 @@ func restartWords(backend, why string) string {
 }
 
 // resumeLostPanes queues resumePanesJob for PR prID's session sessionID,
-// which a restart of the pane server ended (onObservation).
-func (e *Engine) resumeLostPanes(prID, sessionID int64) {
+// which a restart of the pane server ended (onObservation; subject names
+// the PR in events). While the bound place is to be bound again
+// (rebindWhy) it resumes nothing: the pane is of a place the daemon leaves,
+// whose ids it forgets, and the PR's next round on the new binding resumes
+// the conversation (ResumeID); an event says so.
+func (e *Engine) resumeLostPanes(ctx context.Context, subject string, prID, sessionID int64) {
 	if e.d.DryRun || e.d.Agents == nil {
+		return
+	}
+	if why := e.rebindWhy(); why != "" {
+		e.event(ctx, "info", subject, evResumeWaits, "a session the pane server's restart ended does not resume in its pane: "+
+			"magnum's panes are bound again ("+why+"); the PR's next round resumes its conversation there",
+			map[string]any{"session": sessionID})
 		return
 	}
 	e.mu.Lock()

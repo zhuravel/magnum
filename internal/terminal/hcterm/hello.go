@@ -125,7 +125,9 @@ func ParseServerStatus(out []byte) (ServerStatus, error) {
 // whatever Instance it had, as List's View.Instance reads it. A core keeps its
 // id through a restart and gets a new one only when its state is wiped, which
 // numbers its addresses from t1 again, so an endpoint bound to the old id no
-// longer matches (terminal.Endpoint.Same). The space needs no making: it is a
+// longer matches (terminal.Endpoint.Same), and a backend of it makes and
+// reads nothing in the new state (newState: every call is ErrGone) while
+// Bind and Hello still read the new id. The space needs no making: it is a
 // label on the terminals the adapter starts. Bind is the hello alone (Hello):
 // it asks nothing else of the core and starts none, and no core at the
 // socket is ErrNoServer (and ErrUnavailable). A core that names no id is

@@ -7313,6 +7313,55 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestBindPanesAnswersTheAdaptersBindAndBindsNothingOnHerdr and the FromApp check), so each decision there is
     pinned by a mutant that the tests kill: 19 in the engine and 4 in the App.
 
+- **A bound place that is gone is seen at once, a core in a new state makes nothing, and labels match in any
+  case** (2026-12-06, bridge S11, fix round 1).
+  - Why: the review of S11 (P2-1) found a rebind on herdr-core that started a conversation twice. The core's
+    state was wiped while a round ran. The round laid out new panes in the new state, and after the rebind the
+    next round started the same conversation again. A closed Rex session was also seen only at the next check,
+    up to 10 minutes later (P3-4).
+  - hcterm. A backend bound to a core (`Endpoint.Instance`) compares the core id of each hello with it. When they
+    differ, the call sends nothing and fails as ErrGone, naming both ids, until the place is bound again. List
+    fails the same way, so the bridge counts no new state on a bound backend. An unbound backend (eval's scratch
+    place) and the bound core after its own restart, which keeps its id, work as before.
+  - The engine. With `now`, `checkBound` asks at once, past the 10-minute limit. It does so in three cases:
+    - the bridge counts a restart that can take the place with it (`WhyNewState`, `WhyPanesGone`)
+    - the tick's snapshot fails with a not-found code
+    - a layout fails with one (`ensureWorkspace` and `ensurePane`, the only callers of the agents' layout, as a
+      source test holds).
+  - Any goroutine can call `checkBound`, one ask at a time (`boundMu`). This reverses nothing of S11's
+    "Rejected: rebinding at the first failed call of a round". The failed call only asks the server, and the
+    server's answer decides. A not-found code of a single gone pane costs one ask. While a rebind is due,
+    `resumeLostPanes` resumes nothing, and `agent.resume_waits` says so. The pane is of a place the daemon
+    leaves, and the PR's next round resumes the conversation in the new place. `checkBound` also takes
+    `panesMoveDue`'s guards (`--once`, no agents, no herdr), so it announces no hold that never comes (P3-8).
+  - Labels in any case (P3-3). Rex's `-s` reads a label in any case. So Rex's Bind now counts the sessions whose
+    label matches in any case: it binds one, and it refuses two or more with their ids. This reverses S11's
+    "Rejected: a match of the label in any case". With an exact match, a session `Reviews` beside the config's
+    `reviews` made Bind create a second session. After that, every lookup by label failed as ambiguous. The
+    config refuses `[rex] review_session` and `factory_session` that differ only in case. The S11 builder's note
+    that "the next bind refuses the pair" was wrong. A bound endpoint's Bind never compares labels, and an
+    unbound one saw one exact match.
+  - Smaller fixes:
+    - `lsappinfo` output is read in both shapes of the pid line, `"pid"=N` and `pid = N …`. This Mac prints the
+      second. Now `reveal_on_attention` raises Rex for Mac or the Herdr app while it runs (P3-1).
+    - The factory's alert of a restart that only its own panes saw is news until it is shown, as a service's
+      lift is. So the toast that README promises is shown (P3-2).
+    - The factory screen's `o` and `T` focus through `daemonSys.focusAgent`, as `factory talk` does.
+    - The review daemon's start is `daemonApp`, so a test reaches its bring-up of the recorded server (P3-5).
+  - Left open: P3-7, small survivors in S11's commit 1. Also P3-9: a Rex server that answers `session.list`
+    before it restores its sessions after a restart reads the bound session as gone. The trial checks it. A
+    round whose layout fails because the place is gone is charged as a failed round once.
+  - Tests that failed first: TestABoundBackendMakesNothingInACoresNewState,
+    TestARoundThatFindsTheBoundCoreInANewStateRebindsAtOnceAndResumesTheJudgeOnce,
+    TestAGoneBoundPlaceIsSeenAtOnce, TestARestartsSessionsResumeNothingWhileARebindIsDue,
+    TestACheckThatHoldsNothingAsksNothing, the new rows of TestAppRunsIsLaunchServicesPidOfTheApp,
+    TestTwoSessionsOfTheLabelAreRefused and TestTheRexAndHerdrCoreKeysAreChecked,
+    TestTheAlertOfARestartOnlyTheFactorySawIsToasted and TestTheScreensTalkDuringAHerdrMoveStepsIntoTheRecordedSession.
+    Three tests pin code that was right: TestEveryLayoutOfTheEngineAsksWhetherTheBoundPlaceIsGone,
+    TestTheReviewDaemonsStartBringsUpTheServerItsPanesMoveFrom and
+    TestOpenOfAFactoryPRDuringAHerdrMoveFocusesTheRecordedSession. All 36 mutants, each restored from its own
+    copy, are killed.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

@@ -45,6 +45,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
@@ -171,27 +173,37 @@ func (e *Engine) rebindWhy() string {
 }
 
 // checkBound asks, at the daemon's start and then at most every
-// boundCheckEvery at a tick (restartForBuild), whether the bound place the registry's
-// ids belong to (Deps.Binding with its server's ids: Rex's session by its
-// full id, herdr-core's core by its id) is still there (Deps.BindPanes).
-// Rex's session that is gone (a person closed it: ErrGone), or a herdr-core
-// core whose state is a new one (another core id: its panes are gone and
-// it numbers new ones from t1 again, so an old id could name another
-// pane), holds new work and is bound again at the next idle tick, as a
-// move without the parks (rebindWhy, movePanes). A server that does not
-// answer, a place with no ids of its server's (herdr's, an old record) or
-// a dry run asks nothing.
-func (e *Engine) checkBound(ctx context.Context) {
+// boundCheckEvery at a tick (restartForBuild), and at once (now) when a
+// call or the bridge says the place may be gone (checkGone,
+// notePanesRestart), whether the bound place the registry's ids belong to
+// (Deps.Binding with its server's ids: Rex's session by its full id,
+// herdr-core's core by its id) is still there (Deps.BindPanes). Rex's
+// session that is gone (a person closed it: ErrGone), or a herdr-core core
+// whose state is a new one (another core id: its panes are gone and it
+// numbers new ones from t1 again, so an old id could name another pane),
+// holds new work and is bound again at the next idle tick, as a move
+// without the parks (rebindWhy, movePanes). A server that does not answer,
+// a place with no ids of its server's (herdr's, an old record) or a daemon
+// that owes no move (panesMoveDue's guards: a dry run, `magnum daemon
+// --once`, an engine with no agents or no herdr, whose hold would never
+// come) asks nothing. Any goroutine may call it: one ask at a time
+// (boundMu).
+func (e *Engine) checkBound(ctx context.Context, now bool) {
 	b := e.d.Binding
-	if e.d.BindPanes == nil || e.d.DryRun || e.cfg == nil || b.Socket == "" || b.Scope == "" && b.Instance == "" ||
-		e.rebindWhy() != "" {
+	if e.d.BindPanes == nil || e.d.DryRun || e.once || e.d.Agents == nil || e.d.Herdr == nil || e.cfg == nil ||
+		b.Socket == "" || b.Scope == "" && b.Instance == "" {
 		return
 	}
-	now := e.now()
-	if !e.boundChecked.IsZero() && now.Sub(e.boundChecked) < boundCheckEvery {
+	e.boundMu.Lock()
+	defer e.boundMu.Unlock()
+	if e.rebindWhy() != "" {
 		return
 	}
-	e.boundChecked = now
+	at := e.now()
+	if !now && !e.boundChecked.IsZero() && at.Sub(e.boundChecked) < boundCheckEvery {
+		return
+	}
+	e.boundChecked = at
 	got, err := e.d.BindPanes(ctx, b)
 	var why string
 	switch {
@@ -209,6 +221,39 @@ func (e *Engine) checkBound(ctx context.Context) {
 	e.event(ctx, "warn", "", "herdr.panes_gone", "magnum's panes are bound again: "+why+"; new rounds wait, and the next "+
 		"tick with nothing in flight forgets every id, binds the config's place and restarts the daemon",
 		map[string]any{"from": b.Name, "scope": b.Scope, "instance": b.Instance})
+}
+
+// checkGone asks at once whether the bound place is still there
+// (checkBound) when err, a layout's (ensureWorkspace, ensurePane) or the
+// tick's snapshot's, says that what it named is gone (herdrGone: the
+// bridge gives a backend's ErrGone as herdr's not-found code): a bound
+// place that is gone answers so (rexterm's Open in a closed session;
+// hcterm's every call in a core's new state, its List too), which every
+// round and open would otherwise meet until the next check, up to
+// boundCheckEvery later. A pane gone in a place that is there costs one
+// ask; any other error asks nothing.
+func (e *Engine) checkGone(ctx context.Context, err error) {
+	if herdrGone(err) {
+		e.checkBound(ctx, true)
+	}
+}
+
+// ensureWorkspace is Agents.EnsureWorkspace, and a layout that finds what
+// it names gone asks whether the bound place is (checkGone).
+func (e *Engine) ensureWorkspace(ctx context.Context, pr store.PR, slotPath string, env map[string]string, label string,
+	roles []config.Role) (agents.Workspace, error) {
+	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, slotPath, env, label, roles)
+	e.checkGone(ctx, err)
+	return ws, err
+}
+
+// ensurePane is Agents.EnsurePane, and a layout that finds what it names
+// gone asks whether the bound place is (checkGone).
+func (e *Engine) ensurePane(ctx context.Context, pr store.PR, ws agents.Workspace, slotPath string, env map[string]string,
+	role config.Role) (agents.Workspace, error) {
+	ws, err := e.d.Agents.EnsurePane(ctx, pr, ws, slotPath, env, role)
+	e.checkGone(ctx, err)
+	return ws, err
 }
 
 // recordPanes writes, at startup, the binding the registry's ids belong to

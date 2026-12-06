@@ -110,7 +110,9 @@ type record struct {
 // group is made up for it; one whose program finished is left out. Its
 // Instance is the id of the core that answered (the hello's core.id on the
 // same connection), which a core keeps through a restart and gets anew only
-// when its state is wiped, its addresses then starting from t1 again.
+// when its state is wiped, its addresses then starting from t1 again. A
+// backend bound to a core (its endpoint's Instance) lists nothing of
+// another: ErrGone, as each of its calls (newState).
 func (b *Backend) List(ctx context.Context) (terminal.View, error) {
 	var res struct {
 		Terminals []record `json:"terminals"`

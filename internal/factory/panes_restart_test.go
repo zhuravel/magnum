@@ -3,6 +3,7 @@ package factory
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -86,5 +87,35 @@ func TestARestartOfAServerOnlyTheFactoryUsesIsAnAlert(t *testing.T) {
 				t.Fatalf("alerts %q, want none: the review daemon's toast says it", alerts)
 			}
 		})
+	}
+}
+
+// The alert of a restart only the factory's panes saw is news until it is
+// shown: it waits on nobody, so the alerts' delivery neither drops it as
+// one that no longer waits on you nor writes a drop, and once its 2
+// minutes are up it is a toast that names the restart.
+func TestTheAlertOfARestartOnlyTheFactorySawIsToasted(t *testing.T) {
+	r := newAlertRig(t)
+	rr := &restartRuntime{fakeRuntime: r.rt}
+	r.e.d.Runtime = rr
+	r.cfg.Panes.Factory, r.cfg.Rex.Socket = terminal.BackendRex, "/run/rex/magnum.sock"
+	rr.r = agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: r.clock.Now(), Why: herdrshim.WhyNewShells}
+	r.e.observe(r.ctx) // the observe pass that sees it, then a tick's delivery
+	r.tick()
+	r.wantToasts("before the 2 minutes")
+	r.after(alertMerge)
+	got := r.toasts.shown()
+	if len(got) != 1 || !strings.Contains(got[0].Title+" "+got[0].Body, "the rex server restarted") {
+		t.Fatalf("toasts %q, want one naming the restart of the factory's pane server", got)
+	}
+	if drops := r.texts(0, alertDropped); len(drops) != 0 {
+		t.Fatalf("drop events %q, want none: the alert is news", drops)
+	}
+	if alerts := r.texts(0, "alert"); len(alerts) != 1 || !newsAlert(alerts[0]) {
+		t.Fatalf("alerts %q, want one, news", alerts)
+	}
+	r.after(10 * time.Minute)
+	if again := r.toasts.shown(); len(again) != 1 {
+		t.Fatalf("toasts %q 10 minutes later, want the one", again)
 	}
 }

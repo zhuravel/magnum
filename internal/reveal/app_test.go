@@ -57,6 +57,14 @@ func TestAppRunsIsLaunchServicesPidOfTheApp(t *testing.T) {
 		err  bool
 	}{
 		{"a pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"pid"=4242` + "\n")}, true, false},
+		// What lsappinfo prints on macOS 27 (Darwin 27.2, read of Finder in
+		// the S11 review): the record, its pid bare (`pid = <pid>`) with
+		// words after it on its line.
+		{"a bare pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout("[ NULL ]  [ NULL ]\n    bundleID=[ NULL ]\n" +
+			"    pid = 888 !cgsConnection !signalled type=[ NULL ]\n")}, true, false},
+		{"a bare pid of none", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout("[ NULL ]  [ NULL ]\n    bundleID=[ NULL ]\n" +
+			"    pid = [ NULL ]\n")}, false, false},
+		{"a number of another key is no pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"ASN"=12` + "\n")}, false, false},
 		{"no answer: not running", okRule(lsappinfoBin), false, false},
 		{"no pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"pid"=[ NULL ]` + "\n")}, false, false},
 		{"a failed read", errRule(errors.New("lsappinfo: no session"), lsappinfoBin), false, true},

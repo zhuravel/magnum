@@ -1160,6 +1160,7 @@ type fakeAgents struct {
 	parkGate     chan struct{} // when set, Park signals parkStarted and waits for a value (or ctx)
 	parkStarted  chan struct{}
 	ensureErr    error
+	paneErr      error // EnsurePane's error when set
 	wsMovedFrom  string
 	startedRoles []agents.Role
 	efforts      []string // StartAgent calls as "<role>:<effort>:<resume>"
@@ -1454,6 +1455,9 @@ func (f *fakeAgents) paneEnv(role string) map[string]string {
 
 func (f *fakeAgents) EnsurePane(_ context.Context, pr store.PR, ws agents.Workspace, _ string, env map[string]string, role config.Role) (agents.Workspace, error) {
 	f.record(fmt.Sprintf("pane:%d:%s", pr.ID, role.Name))
+	if f.paneErr != nil {
+		return agents.Workspace{}, f.paneErr
+	}
 	f.notePaneEnv(env, role)
 	out := ws
 	out.Panes = maps.Clone(ws.Panes)

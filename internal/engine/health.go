@@ -46,13 +46,16 @@ type tickState struct {
 // with the time it was taken (the completion signal rounds poll the store
 // for; a session started after the snapshot is not judged lost from it),
 // under the observe lock the observe clock's passes take too
-// (lockObserve).
+// (lockObserve). A snapshot that finds the bound place gone (herdr-core's
+// core in a new state) has the daemon ask at once whether it is
+// (checkGone).
 func (e *Engine) observe(ctx context.Context) tickState {
 	ts := tickState{busyPR: map[int64]bool{}}
 	if e.d.Herdr == nil {
 		return ts
 	}
 	snap, err := e.observePass(ctx)
+	e.checkGone(ctx, err) // pane_move.go
 	e.noteHerdr(ctx, err)
 	if err != nil {
 		return ts
@@ -206,7 +209,7 @@ func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
 		if o.Restart != nil { // panes_restart.go: its pane, a shell again, takes its conversation back
 			e.event(ctx, "warn", subject, "agent.lost", fmt.Sprintf("%s session lost: %s; it resumes its conversation", o.Role.Label(), o.Restart),
 				map[string]any{"restart": o.Restart.N, "why": o.Restart.Why})
-			e.resumeLostPanes(o.PRID, o.Session.ID)
+			e.resumeLostPanes(ctx, subject, o.PRID, o.Session.ID)
 			return
 		}
 		e.event(ctx, "warn", subject, "agent.lost", fmt.Sprintf("%s session lost (pane or agent gone)", o.Role.Label()), nil)

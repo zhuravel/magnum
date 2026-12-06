@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -430,4 +432,80 @@ func TestOpenOfAFactoryPRDuringAMoveLooksInTheRecordedPlace(t *testing.T) {
 	if len(fo.fake.focused) != 0 || len(fo.hd.focused) != 0 || len(fo.reveals) != 0 {
 		t.Fatalf("herdr reached while the agents run on herdr-core: focused %v and %v, reveals %+v", fo.fake.focused, fo.hd.focused, fo.reveals)
 	}
+}
+
+// While a move of the factory's panes from one herdr session to another
+// waits, the factory screen's T steps into the liaison in the session the
+// agents store records (old), not the config's: herdr's focus on that
+// session's socket and the terminal revealed on it; a focus that fails
+// names that session.
+func TestTheScreensTalkDuringAHerdrMoveStepsIntoTheRecordedSession(t *testing.T) {
+	storetest.Serial(t)
+	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
+		return registry.RequestDone, "the liaison of PR-12345 talks"
+	})
+	at.ctx.Config.Panes.Factory = terminal.BackendHerdr
+	at.ctx.Config.Terminal.App, at.ctx.Config.Terminal.Launcher, at.ctx.Config.Terminal.Session = "custom", "myterm -e {herdr} {args}", "default"
+	at.fake.Rules = append([]execx.Rule{{Prefix: []string{"/bin/sh"}}}, at.fake.Rules...)
+	old := config.HerdrPanes(herdr.Session{Name: "old", Socket: "/run/herdr/old.sock"})
+	if fs := at.ctx.Config.FactoryHerdr(); fs.Name == old.Name || fs.Socket == old.Socket {
+		t.Fatalf("the config's factory session %+v is the recorded one", fs)
+	}
+	ctx := t.Context()
+	task, err := at.registry(t).CreateTask(ctx, registry.Task{JiraKey: "PR-12345", Kind: "bug", Repo: "talkable/talkable",
+		State: registry.TaskNeedsYou, Stage: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLiaison(t, at.ctx.Layout, task, "factory-liaison/liaison-1-fx-liaison", "p1")
+	recordFactoryPanesIn(t, at.ctx.Layout.FactoryAgentsDB(), old)
+	var sockets, focused []string
+	var focusErr error
+	daemonSys.FocusAgent = func(_ context.Context, socket, target string) error {
+		sockets, focused = append(sockets, socket), append(focused, target)
+		return focusErr
+	}
+	at.act = newFactoryActions(at.ctx, at.src, nil)
+
+	if _, err := at.act.Talk(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sockets, []string{old.Socket}) || !slices.Equal(focused, []string{"factory-liaison/liaison-1-fx-liaison"}) {
+		t.Fatalf("herdr focused %q on %q, want the liaison on the recorded session's socket", focused, sockets)
+	}
+	if calls := at.fake.CallsWithPrefix("/bin/sh"); len(calls) != 1 || !strings.Contains(strings.Join(calls[0].Args, " "), "--session old") {
+		t.Fatalf("the terminal %+v, want it on the recorded herdr session old", calls)
+	}
+
+	focusErr = errors.New("no agent")
+	res, err := at.act.Talk(ctx, task.ID)
+	if err != nil || !strings.Contains(res.Text, "could not focus the liaison's pane in the old herdr session") {
+		t.Fatalf("talk with a focus that fails: %+v, %v; want the recorded session named", res, err)
+	}
+}
+
+// `magnum open` of a PR the factory fixes, while a move of the factory's
+// panes from one herdr session to another waits, focuses the fixer in the
+// session the agents store records and reveals that session, not the
+// config's.
+func TestOpenOfAFactoryPRDuringAHerdrMoveFocusesTheRecordedSession(t *testing.T) {
+	fo := newFactoryOpen(t, true)
+	old := herdr.Session{Name: "fx-old", Socket: filepath.Join(fo.home, "fx-old.sock")}
+	as := fixerStore(t, fo.c.Layout)
+	namedPane(t, as, fixerPane(t, as, fo.w, config.FactoryFixerRole, store.SessionLive, herdr.StatusIdle), "fx-fix-trial-5")
+	if err := recordFactoryPanes(context.Background(), as, config.HerdrPanes(old)); err != nil {
+		t.Fatal(err)
+	}
+	if code := fo.cmd("open", shopRef); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fo.out.String(), fo.errb.String())
+	}
+	if len(fo.sessions) != 1 || fo.sessions[0] != old {
+		t.Fatalf("the focus went through %+v, want the recorded session %+v", fo.sessions, old)
+	}
+	if !slices.Equal(fo.fake.focused, []string{"fx-fix-trial-5"}) || len(fo.hd.focused) != 0 || len(fo.reveals) != 1 ||
+		fo.reveals[0].Session != old.Name {
+		t.Fatalf("focused %v and %v, reveals %+v; want the fixer focused and the recorded session revealed", fo.fake.focused,
+			fo.hd.focused, fo.reveals)
+	}
+	actContains(t, fo.out.String(), "in the factory's herdr session fx-old")
 }

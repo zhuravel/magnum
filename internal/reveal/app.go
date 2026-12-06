@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
-	"strings"
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -74,9 +74,10 @@ func RaiseRunningApp(ctx context.Context, run execx.Runner, app string) error {
 }
 
 // AppRuns reports whether app runs now, by the pid LaunchServices has for
-// the running app of that name (`lsappinfo info -only pid <app>`: `"pid"=<pid>`
-// for one that runs, nothing for one that does not), a read that changes
-// nothing and launches nothing. An error when lsappinfo could not be asked.
+// the running app of that name (`lsappinfo info -only pid <app>`: a pid
+// line for one that runs, nothing or a pid of `[ NULL ]` for one that does
+// not), a read that changes nothing and launches nothing. An error when
+// lsappinfo could not be asked.
 func AppRuns(ctx context.Context, run execx.Runner, app string) (bool, error) {
 	res, err := run.Run(ctx, execx.Cmd{
 		Name: cmdLsappinfo, Args: []string{"info", "-only", "pid", app}, Timeout: focusTimeout,
@@ -88,15 +89,21 @@ func AppRuns(ctx context.Context, run execx.Runner, app string) (bool, error) {
 	return lsappinfoPID(string(res.Stdout)) > 0, nil
 }
 
-// lsappinfoPID is the first pid of lsappinfo's `"pid"=<pid>` lines, 0 for
-// none (nothing printed, or `"pid"=[ NULL ]`).
+// pidLine is a pid line of lsappinfo's, in either shape it prints: the
+// quoted `"pid"=4242`, and the bare `pid = 888` of macOS 27, whose line goes
+// on with other fields (`pid = 888 !cgsConnection !signalled type=...`).
+var pidLine = regexp.MustCompile(`(?m)^\s*"?pid"?\s*=\s*(\d+)`)
+
+// lsappinfoPID is the pid of lsappinfo's first pid line (pidLine), 0 for
+// none (nothing printed, a pid of `[ NULL ]`, or only other keys).
 func lsappinfoPID(out string) int {
-	for line := range strings.Lines(out) {
-		if _, v, ok := strings.Cut(line, "="); ok {
-			if pid, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && pid > 0 {
-				return pid
-			}
-		}
+	m := pidLine.FindStringSubmatch(out)
+	if m == nil {
+		return 0
 	}
-	return 0
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return pid
 }
