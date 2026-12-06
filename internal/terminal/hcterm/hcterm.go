@@ -50,7 +50,10 @@ type Backend struct {
 	app       App             // the Herdr app window Focus shows panes in (app.go); zero focuses nothing
 }
 
-var _ terminal.Backend = (*Backend)(nil)
+var (
+	_ terminal.Backend = (*Backend)(nil)
+	_ terminal.Binder  = (*Backend)(nil)
+)
 
 // New is the backend of the space ep.Name in the core whose socket is
 // ep.Socket; its Endpoint names herdr-core as its backend. A space and a

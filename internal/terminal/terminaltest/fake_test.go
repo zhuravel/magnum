@@ -3,7 +3,9 @@ package terminaltest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -247,5 +249,41 @@ func TestLoseEndsEveryPaneWhileTheServerRunsOn(t *testing.T) {
 	}
 	if err := f.CloseGroup(ctx, g.ID); err == nil {
 		t.Fatalf("the lost group %s closed", g.ID)
+	}
+}
+
+// The fake binds: Bind answers with its endpoint and the Scope and Instance
+// a test gave it (SetBinding; none: the endpoint as NewFake was given it),
+// records the call, fails as Fail("Bind", err) says, and is no server while
+// the server is stopped.
+func TestTheFakeBindsAsTheTestSays(t *testing.T) {
+	ctx := context.Background()
+	ep := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/tmp/rex.sock"}
+	f := terminaltest.NewFake(ep, terminal.Traits{})
+	var b terminal.Binder = f
+	if got, err := b.Bind(ctx); err != nil || got != ep {
+		t.Fatalf("Bind with no binding given = %+v, %v; want %+v", got, err, ep)
+	}
+	f.SetBinding("session:01a24a7c-2498-795e-87b1-bc883d259fa3", "core-7")
+	want := ep
+	want.Scope, want.Instance = "session:01a24a7c-2498-795e-87b1-bc883d259fa3", "core-7"
+	if got, err := b.Bind(ctx); err != nil || got != want {
+		t.Fatalf("Bind with a binding given = %+v, %v; want %+v", got, err, want)
+	}
+	if f.Endpoint() != ep {
+		t.Fatalf("Bind changed the fake's endpoint to %+v", f.Endpoint())
+	}
+	dup := fmt.Errorf("two sessions of the label: %w", terminal.ErrUnavailable)
+	f.Fail("Bind", dup)
+	if _, err := b.Bind(ctx); !errors.Is(err, dup) {
+		t.Fatalf("Bind told to fail = %v, want %v", err, dup)
+	}
+	f.Fail("Bind", nil)
+	f.Stop()
+	if _, err := b.Bind(ctx); !errors.Is(err, terminal.ErrNoServer) || !errors.Is(err, terminal.ErrUnavailable) {
+		t.Fatalf("Bind with the server stopped = %v, want ErrNoServer and ErrUnavailable", err)
+	}
+	if got := f.Calls(); len(got) != 4 || slices.ContainsFunc(got, func(c terminaltest.Call) bool { return c.Method != "Bind" }) {
+		t.Fatalf("calls %+v, want four Binds", got)
 	}
 }

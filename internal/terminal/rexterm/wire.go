@@ -41,6 +41,14 @@ type (
 		Label  string `json:"window_label,omitempty"`
 		Layout layout `json:"layout"`
 	}
+	// keyedSession is Bind's session.create payload: the label, no window
+	// (Rex makes a session with none, probed), and the call's idempotency
+	// key (128 bytes at most), with which Rex answers a repeated call with
+	// the earlier answer and makes nothing.
+	keyedSession struct {
+		Label string `json:"label"`
+		Key   string `json:"idempotency_key"`
+	}
 	newSplit struct {
 		Anchor    string `json:"anchor_id"`
 		Direction string `json:"direction"`
@@ -84,6 +92,18 @@ type (
 		BlockIDs luaList[string] `json:"block_ids"`
 	}
 )
+
+// sessionsResult is session.list's answer (probed, Rex 1.0.1): every
+// session's id and label, in the order they were made (session.move
+// changes it); {} when there is none.
+type sessionsResult struct {
+	Sessions luaList[listedSession] `json:"sessions"`
+}
+
+type listedSession struct {
+	SessionID string `json:"session_id"`
+	Label     string `json:"label"`
+}
 
 // blocksResult is session.list_blocks's answer.
 type blocksResult struct {

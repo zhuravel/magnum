@@ -154,6 +154,10 @@ func TestLiveHerdrCore(t *testing.T) {
 	if v.Instance == "" {
 		t.Fatalf("List's instance is empty, want the core's id")
 	}
+	bound, err := reviews.Bind(ctx)
+	if err != nil || bound.Instance != v.Instance || bound.Name != "reviews" || bound.Socket != c.socket {
+		t.Fatalf("Bind = %+v, %v; want the space bound to the core's id %q", bound, err, v.Instance)
+	}
 	for _, q := range v.Panes {
 		if q.ID == fr.ID {
 			t.Fatalf("reviews lists factory's pane %s", fr.ID)
@@ -276,6 +280,9 @@ func TestLiveHerdrCore(t *testing.T) {
 	}
 	if v2.Instance != v.Instance {
 		t.Fatalf("after a restart List's instance = %q, want the core's id %q kept", v2.Instance, v.Instance)
+	}
+	if again, err := reviews.Bind(ctx); err != nil || again != bound {
+		t.Fatalf("Bind after a restart = %+v, %v; want %+v: the core keeps its id", again, err, bound)
 	}
 	if again := process(t, reviews, p.ID); again.ForegroundGroup != busy.ForegroundGroup || again.ShellPID != busy.ShellPID {
 		t.Fatalf("after a restart the judge's process = %+v, want %+v", again, busy)

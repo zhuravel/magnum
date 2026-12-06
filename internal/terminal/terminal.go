@@ -12,7 +12,10 @@
 //   - Ids are opaque and good only on the Endpoint that gave them, and only
 //     while List's View.Instance is the one they came with. A label is for
 //     display alone: no method takes one as an address, since one backend
-//     takes two panes of one label and then finds neither by it.
+//     takes two panes of one label and then finds neither by it. A backend
+//     that finds its destination by a name (a Rex session's label) binds
+//     it to the backend's own id first (Binder), and a backend of the bound
+//     endpoint names it by that id alone.
 //   - Run, Send and Keys may block while the backend holds input (a person
 //     typing in a viewer); the caller's context bounds them. An error of
 //     ErrUncertain says input may have arrived; any other error of theirs
@@ -259,6 +262,24 @@ type Backend interface {
 	// Process is the pane's shell and what runs in its foreground, as much
 	// as the backend knows of it (see Process).
 	Process(ctx context.Context, pane string) (Process, error)
+}
+
+// Binder is a Backend that binds its endpoint to the backend's own ids of
+// it (optional): Bind returns the Endpoint as the server has it now, its
+// Backend, Name and Socket as given, Scope the destination's own id (Rex's
+// full session id) and Instance the id of the server's state (herdr-core's
+// core id), each "" where the backend has none. A caller records the bound
+// endpoint before it opens panes there, and opens them on a backend of the
+// bound endpoint, so a label is never an address once a binding is
+// recorded. A destination whose Scope the endpoint already names must still
+// be there, whatever its label is now (a person may rename it), else Bind
+// is ErrGone; with no Scope the backend finds its destination by Name, and
+// refuses to guess between two of one name (ErrUnavailable, never
+// ErrNoServer). With no server running Bind fails with ErrNoServer (and
+// ErrUnavailable), as every method does. herdr binds nothing: a herdr
+// session is its socket, so herdrterm has no Bind.
+type Binder interface {
+	Bind(ctx context.Context) (Endpoint, error)
 }
 
 // GroupSpec is what Open makes: a group labeled Label whose root shell starts

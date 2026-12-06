@@ -83,9 +83,9 @@ func sendCalls(id, text string) []call {
 // ErrGone with nothing typed, and a block whose shell alone runs before the
 // paste, ErrNotReady with nothing typed (sendCalls). CheckText takes the text and
 // id is a full block id before rex runs. What an error says of the input
-// follows the call that ended the batch (sendErr); a learned session id that
-// names no session any more is tried once more by the session's label, since
-// then nothing ran.
+// follows the call that ended the batch (sendErr); a learned session id of an
+// unbound backend that names no session any more is tried once more by the
+// session's label, since then nothing ran (a bound backend's is ErrGone).
 func (b *Backend) Send(ctx context.Context, id, text string) error {
 	if err := terminal.CheckText(text); err != nil {
 		return err

@@ -90,8 +90,9 @@ func (b *Backend) cli(ctx context.Context, op string, stdin []byte, args ...stri
 
 // blockCmd runs the block command cmd (send, send-key, capture) on block id
 // in the endpoint's session, with stdin and the arguments rest, once more by
-// the session's label when a learned id names no session any more: rex found
-// no session, so the command did nothing.
+// the session's label when a learned id of an unbound backend names no
+// session any more (retryByLabel): rex found no session, so the command did
+// nothing.
 func (b *Backend) blockCmd(ctx context.Context, cmd string, stdin []byte, id string, rest ...string) ([]byte, error) {
 	in := func(s string) ([]byte, error) {
 		return b.cli(ctx, cmd, stdin, append([]string{cmd, "-s", s, "-b", id}, rest...)...)
@@ -363,9 +364,9 @@ func (b *Backend) batch(ctx context.Context, calls ...call) (batchResult, error)
 }
 
 // batchLearned runs calls in the endpoint's session and returns each one's
-// answer, its calls' errors among them. A learned session id that names no
-// session any more is tried once more as the endpoint's label (the calls
-// never ran).
+// answer, its calls' errors among them. A learned session id of an unbound
+// backend that names no session any more is tried once more as the
+// endpoint's label (the calls never ran; retryByLabel).
 func (b *Backend) batchLearned(ctx context.Context, calls ...call) (batchResult, error) {
 	s := b.target()
 	res, err := b.batchIn(ctx, s, calls...)
@@ -376,9 +377,11 @@ func (b *Backend) batchLearned(ctx context.Context, calls ...call) (batchResult,
 }
 
 // retryByLabel reports whether a call to session s failed only because s, a
-// learned id, names no session any more.
+// learned id, names no session any more. A bound backend never tries its
+// label: its session is the one of its Scope, and a session that took the
+// label since is another one.
 func (b *Backend) retryByLabel(s string, err error) bool {
-	return s != b.ep.Name && errors.Is(err, errNoSession)
+	return b.ep.Scope == "" && s != b.ep.Name && errors.Is(err, errNoSession)
 }
 
 // doIn runs script in session s (none when s is ""), args as JSON on its
@@ -432,7 +435,8 @@ func (r batchResult) firstError() error {
 }
 
 // listed runs listScript in the endpoint's session, once more by its label
-// when a learned id names no session any more.
+// when a learned id of an unbound backend names no session any more
+// (retryByLabel).
 func (b *Backend) listed(ctx context.Context) (listResult, error) {
 	s := b.target()
 	res, err := b.listedIn(ctx, s)

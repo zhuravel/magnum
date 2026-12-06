@@ -138,7 +138,8 @@ func (t tailRead) rows(vt bool) []string {
 var errDropped = errors.New("rex dropped the rendered output before it was read")
 
 // tail is tailScript of spec, once more by the session's label when a learned
-// id names no session any more, and again when Rex dropped its result
+// id of an unbound backend names no session any more (retryByLabel), and
+// again when Rex dropped its result
 // (dropTries in all; then ErrUnavailable, a busy server, never ErrGone).
 func (b *Backend) tail(ctx context.Context, spec tailSpec) (tailRead, error) {
 	var err error

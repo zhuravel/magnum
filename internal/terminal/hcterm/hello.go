@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // Hello is the core's answer to the handshake in the adapter's protocol
@@ -116,4 +118,28 @@ func ParseServerStatus(out []byte) (ServerStatus, error) {
 		return ServerStatus{}, fmt.Errorf("hc server: %w", errNoCorePID)
 	}
 	return ServerStatus{CoreID: raw.Core.ID, CoreName: raw.Core.Name, Version: raw.Version, PID: *raw.PID, Live: raw.Live}, nil
+}
+
+// Bind binds the endpoint to the core that answers at its socket
+// (terminal.Binder): the endpoint as given, its Instance the hello's core.id,
+// whatever Instance it had, as List's View.Instance reads it. A core keeps its
+// id through a restart and gets a new one only when its state is wiped, which
+// numbers its addresses from t1 again, so an endpoint bound to the old id no
+// longer matches (terminal.Endpoint.Same). The space needs no making: it is a
+// label on the terminals the adapter starts. Bind is the hello alone (Hello):
+// it asks nothing else of the core and starts none, and no core at the
+// socket is ErrNoServer (and ErrUnavailable). A core that names no id is
+// ErrUnsupported: an endpoint bound to no id would match any core.
+func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error) {
+	h, err := b.Hello(ctx)
+	if err != nil {
+		return terminal.Endpoint{}, err
+	}
+	if h.CoreID == "" {
+		return terminal.Endpoint{}, fmt.Errorf("hc hello: %w: the core (hc %s) names no id to bind %s to",
+			terminal.ErrUnsupported, h.Version, b.ep.Where())
+	}
+	ep := b.ep
+	ep.Instance = h.CoreID
+	return ep, nil
 }

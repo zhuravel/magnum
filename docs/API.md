@@ -21523,6 +21523,12 @@ const MaxRecoveries = 3
     from the loss (or from the pass that found the recovery before it made no
     progress).
 
+const MaxRestartRecoveries = 5
+    MaxRestartRecoveries is how many recoveries the restarts of the pane
+    server may cause a role in one attempt (its stage): counted apart from its
+    MaxRecoveries, since no restart is the agent's doing; one more sends the
+    task to you as running out does (EventLost).
+
 const PausedPrefix = "paused: "
     PausedPrefix leads the error of a run its CLI's pause ended (a usage limit,
     a login, an overload): the run is abandoned with "paused: " and the pause's
@@ -22076,6 +22082,10 @@ func (r *Runtime) BeginDrain()
     BeginDrain stops the launches that wait for the stagger, and any that would:
     the daemon drains on SIGTERM, and launchd kills it ExitTimeOut after, so a
     tick must not sleep Stagger per role meanwhile. A second call does nothing.
+
+func (r *Runtime) Binding() terminal.Endpoint
+    Binding is where the panes the runtime drives are (Deps.Binding, else the
+    config's).
 
 func (r *Runtime) CompactFixer(ctx context.Context, work int64, role string) error
     CompactFixer compacts the conversation of the live fixer of PR work work
@@ -44126,8 +44136,11 @@ suite in internal/terminal/terminaltest holds every adapter to it.
 The rules every backend keeps:
   - Ids are opaque and good only on the Endpoint that gave them, and only while
     List's View.Instance is the one they came with. A label is for display
-    alone: no method takes one as an address, since one backend takes two panes
-    of one label and then finds neither by it.
+    alone: no method takes one as an address, since one backend takes two
+    panes of one label and then finds neither by it. A backend that finds its
+    destination by a name (a Rex session's label) binds it to the backend's own
+    id first (Binder), and a backend of the bound endpoint names it by that id
+    alone.
   - Run, Send and Keys may block while the backend holds input (a person typing
     in a viewer); the caller's context bounds them. An error of ErrUncertain
     says input may have arrived; any other error of theirs proves that nothing
@@ -44352,6 +44365,24 @@ type Backend interface {
     ErrUnavailable), but for the input that is refused first (Run, Send,
     Keys and Split: ErrInvalidInput).
 
+type Binder interface {
+	Bind(ctx context.Context) (Endpoint, error)
+}
+    Binder is a Backend that binds its endpoint to the backend's own ids of it
+    (optional): Bind returns the Endpoint as the server has it now, its Backend,
+    Name and Socket as given, Scope the destination's own id (Rex's full session
+    id) and Instance the id of the server's state (herdr-core's core id),
+    each "" where the backend has none. A caller records the bound endpoint
+    before it opens panes there, and opens them on a backend of the bound
+    endpoint, so a label is never an address once a binding is recorded.
+    A destination whose Scope the endpoint already names must still be there,
+    whatever its label is now (a person may rename it), else Bind is ErrGone;
+    with no Scope the backend finds its destination by Name, and refuses
+    to guess between two of one name (ErrUnavailable, never ErrNoServer).
+    With no server running Bind fails with ErrNoServer (and ErrUnavailable),
+    as every method does. herdr binds nothing: a herdr session is its socket,
+    so herdrterm has no Bind.
+
 type Endpoint struct {
 	Backend  string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
 	Name     string `json:"name"`
@@ -44385,6 +44416,11 @@ func (e Endpoint) Same(o Endpoint) bool
     socket, so there the name must match too, and the Scope and the Instance
     where both endpoints have one (an endpoint the config names has neither
     until it is bound). Endpoints of two backends are never one.
+
+func (e Endpoint) SameServer(o Endpoint) bool
+    SameServer reports whether e and o are on one server: one backend and one
+    socket, whatever their destinations on it (two Rex sessions, two herdr-core
+    spaces). A restart of that server ends both's programs.
 
 func (e Endpoint) Where() string
     Where names e in words: "herdr session reviews", "Rex session reviews",
@@ -44746,6 +44782,18 @@ func New(ep terminal.Endpoint) (*Backend, error)
 
 func (b *Backend) App() App
     App is the Herdr app window b's Focus shows panes in (WithApp).
+
+func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error)
+    Bind binds the endpoint to the core that answers at its socket
+    (terminal.Binder): the endpoint as given, its Instance the hello's core.id,
+    whatever Instance it had, as List's View.Instance reads it. A core keeps
+    its id through a restart and gets a new one only when its state is wiped,
+    which numbers its addresses from t1 again, so an endpoint bound to the old
+    id no longer matches (terminal.Endpoint.Same). The space needs no making:
+    it is a label on the terminals the adapter starts. Bind is the hello alone
+    (Hello): it asks nothing else of the core and starts none, and no core at
+    the socket is ErrNoServer (and ErrUnavailable). A core that names no id is
+    ErrUnsupported: an endpoint bound to no id would match any core.
 
 func (b *Backend) CloseGroup(ctx context.Context, group string) error
     CloseGroup is terminal.kill and terminal.rm of every terminal of the space
@@ -45406,6 +45454,13 @@ from `rex capture`, Run's and Keys' input from `rex send` and `rex send-key`.
 Rex's own error stays in the chain under the contract's class (errors.go).
 It logs nothing.
 
+The session. An unbound endpoint names its session by its label, which Rex
+lets two sessions share and a person change: the adapter follows the id a call
+learns and falls back to the label. Bind (terminal.Binder) finds the session
+of the label once, or makes it, and gives the endpoint its full id (Scope); a
+backend of that bound endpoint names the session by the id alone in every call,
+and never makes one.
+
 CONSTANTS
 
 const BackendRex = terminal.BackendRex
@@ -45484,12 +45539,30 @@ type Backend struct {
 	// Has unexported fields.
 }
     Backend is one Rex session as a terminal.Backend: its windows are the
-    groups, their blocks the panes.
+    groups, their blocks the panes. A bound backend (its endpoint's Scope set,
+    Bind's answer) names its session by that full id in every call, never by its
+    label; an unbound one by the id a call learned, else by the label.
 
 func New(bin string, ep terminal.Endpoint) (*Backend, error)
     New is the backend of the Rex session ep.Name on the server whose socket is
-    ep.Socket (a path, or unix:// and a path), run through the rex binary bin (a
-    path, or a name on PATH). The session need not exist: Open makes it.
+    ep.Socket (a path, or unix:// and a path), run through the rex binary bin
+    (a path, or a name on PATH). An unbound endpoint's session need not exist:
+    Open makes it. A bound one's (ep.Scope, Bind's answer: a full session id,
+    else ErrInvalidInput) must: every call names it by that id, and Open in a
+    session that is gone makes nothing.
+
+func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error)
+    Bind binds the endpoint to its Rex session's full id (terminal.Binder),
+    from session.list, one batch in no session. An endpoint whose Scope names a
+    session comes back as it is while that session is on the server, whatever
+    its label is now (a person may rename it); when it is gone, Bind is ErrGone,
+    with nothing made. With no Scope, the one session labeled exactly ep.Name is
+    the endpoint's (Rex's -s also takes the label in any case, but a binding is
+    made once and by the name the config gives). Two or more are refused, never
+    guessed between: ErrUnavailable, naming the label, the socket and the ids.
+    None: Bind makes it (makeSession). The backend itself stays as New made it:
+    the caller opens panes on a backend of the bound endpoint, which names the
+    session by that id alone.
 
 func (b *Backend) CloseGroup(ctx context.Context, group string) error
     CloseGroup is session.close_window. The session stays when its last window
@@ -45529,26 +45602,28 @@ func (b *Backend) Label(ctx context.Context, id, label string) error
 
 func (b *Backend) List(ctx context.Context) (terminal.View, error)
     List is one Lua script: session.view, then each block's program status,
-    process (the pane's Foreground too) and title. A session that does not
-    exist yet has no groups. The view's Instance is "": Rex's ids are UUIDs
-    that no other state reuses, and server.status's instance_id is new on every
-    run of the server (a restart that keeps the ids too), so it is no identity
-    of the state the ids belong to. A block whose shell exited is not listed:
-    Rex closes it, and its window with its last block (probed: within 50 ms).
-    One whose shell exited within about a quarter second of the block's start
-    Rex keeps, with no process in it, only its last exit (probed, exit status 0
-    too). That pane is ended all the same: List leaves it out (its window stays
-    listed), Get and Process answer ErrGone, and Send stops before its paste
-    with ErrGone, nothing typed. Run, Keys, Read, Label and Split on it answer
-    as Rex does (probed: rex send and send-key type into nothing and exit 0,
-    the screen reads), so on Rex the contract's ErrGone of every call on an
-    ended pane holds for such a block in List, Get, Process and Send alone.
+    process (the pane's Foreground too) and title. A session that does not exist
+    yet has no groups, and so has a bound one that is gone: nil and no groups
+    (Bind and Open tell that it is gone). The view's Instance is "": Rex's ids
+    are UUIDs that no other state reuses, and server.status's instance_id is
+    new on every run of the server (a restart that keeps the ids too), so it
+    is no identity of the state the ids belong to. A block whose shell exited
+    is not listed: Rex closes it, and its window with its last block (probed:
+    within 50 ms). One whose shell exited within about a quarter second of the
+    block's start Rex keeps, with no process in it, only its last exit (probed,
+    exit status 0 too). That pane is ended all the same: List leaves it out (its
+    window stays listed), Get and Process answer ErrGone, and Send stops before
+    its paste with ErrGone, nothing typed. Run, Keys, Read, Label and Split on
+    it answer as Rex does (probed: rex send and send-key type into nothing and
+    exit 0, the screen reads), so on Rex the contract's ErrGone of every call on
+    an ended pane holds for such a block in List, Get, Process and Send alone.
     The adapter never closes it.
 
 func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
     Open is session.new_window in the endpoint's session, its root block a shell
     in g.Cwd with g.Env; when the session does not exist, session.create makes
-    it with that window.
+    it with that window. A bound endpoint's session that does not exist is gone,
+    and Open makes nothing: ErrGone, which says so.
 
 func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error)
     Process is com.superlogical.terminal.process: the shell is the process
@@ -45594,9 +45669,9 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
     with nothing typed, and a block whose shell alone runs before the paste,
     ErrNotReady with nothing typed (sendCalls). CheckText takes the text and id
     is a full block id before rex runs. What an error says of the input follows
-    the call that ended the batch (sendErr); a learned session id that names
-    no session any more is tried once more by the session's label, since then
-    nothing ran.
+    the call that ended the batch (sendErr); a learned session id of an unbound
+    backend that names no session any more is tried once more by the session's
+    label, since then nothing ran (a bound backend's is ErrGone).
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is session.new_split of the anchor: Right beside it (Rex's
@@ -45703,6 +45778,13 @@ func NewFake(ep terminal.Endpoint, tr terminal.Traits) *Fake
     NewFake is a Fake of endpoint ep with traits tr, its server running and no
     pane open.
 
+func (f *Fake) Bind(ctx context.Context) (terminal.Endpoint, error)
+    Bind is the fake's endpoint with the Scope and Instance SetBinding gave
+    (terminal.Binder), and before any SetBinding the endpoint as NewFake was
+    given it. It fails as every call does: with ErrNoServer while the server is
+    stopped, and as Fail("Bind", err) says (a refusal of two destinations of one
+    name, a destination that is gone).
+
 func (f *Fake) Calls() []Call
     Calls is every call made so far, in order.
 
@@ -45797,6 +45879,12 @@ func (f *Fake) Send(ctx context.Context, pane, text string) error
     (SetForeground of none), and, with Traits.SendsOnlyAtRest, a program that
     does not report itself idle or done, with ErrNotReady. Either way nothing is
     typed.
+
+func (f *Fake) SetBinding(scope, instance string)
+    SetBinding has Bind answer with the fake's endpoint bound to scope (the
+    destination's own id, Rex's full session id) and instance (the server
+    state's id, herdr-core's core id). The fake's own Endpoint stays as NewFake
+    was given it.
 
 func (f *Fake) SetBlocked(pane, program, kind string)
     SetBlocked has the pane's program report itself blocked, of kind kind

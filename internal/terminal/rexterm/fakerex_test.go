@@ -46,9 +46,14 @@ const fakeSocket = "/tmp/magnum-test-rex/server.sock"
 // shell). The format method keeps a result for blob_read when the output does
 // not fit its max_bytes, four at most per block (probed), and blob_read from
 // inside a character gives U+FFFD for each of its bytes (probed). Each status
-// report's updated_at is a moment past the last one's. A restart keeps every
-// id and label and starts fresh shells (resume off); while stopped every run
-// fails as rex does with no server at the socket.
+// report's updated_at is a moment past the last one's. session.list lists
+// every session in the order they were made, and session.create makes a
+// session with no window when it is given none and answers a repeated
+// idempotency key with the earlier answer, making nothing (probed); a test
+// renames a session (setSessionLabel), destroys one (destroy) or adds one as
+// another client would (addSession). A restart keeps every id and label and
+// starts fresh shells (resume off); while stopped every run fails as rex does
+// with no server at the socket.
 type fakeRex struct {
 	mu       sync.Mutex
 	mac      bool
@@ -63,6 +68,14 @@ type fakeRex struct {
 	runs     []fakeRun
 	// afterPaste, when set, runs on the block a paste went to, right after it.
 	afterPaste func(b *frBlock)
+	// created is session.create's answer of each idempotency key: a call
+	// that repeats a key makes nothing and gets the earlier answer (Rex's,
+	// "a short time later"; the fake's, always).
+	created map[string]any
+	// refuseCreate, when set, is Rex's refusal of every session.create (its
+	// message, such as a conflict when the server has as many sessions as it
+	// allows).
+	refuseCreate string
 }
 
 type fakeRun struct {
@@ -532,6 +545,8 @@ func (f *fakeRex) call(s *frSession, method string, session bool, payload json.R
 	switch method {
 	case "session.create":
 		return f.create(payload)
+	case "session.list":
+		return f.listSessions(payload)
 	case "session.view":
 		return f.view(s), ""
 	case "session.list_blocks":
@@ -601,9 +616,15 @@ func (f *fakeRex) newWindowOf(label string, l frLayout) (*frWindow, string) {
 	return w, ""
 }
 
+// create is session.create (probed, Rex 1.0.1): a session of the label with
+// the initial windows, none when there are none (its view then names no
+// window, and its answer no initial_windows). A call that repeats the
+// idempotency_key of an earlier one makes nothing and gets the earlier
+// answer, whatever its label; a key past 128 bytes is refused.
 func (f *fakeRex) create(payload json.RawMessage) (any, string) {
 	var p struct {
 		Label   string `json:"label"`
+		Key     string `json:"idempotency_key"`
 		Windows []struct {
 			Label  string   `json:"window_label"`
 			Layout frLayout `json:"layout"`
@@ -611,6 +632,16 @@ func (f *fakeRex) create(payload json.RawMessage) (any, string) {
 	}
 	if err := strict(payload, &p); err != "" {
 		return nil, err
+	}
+	if len(p.Key) > 128 {
+		return nil, fmt.Sprintf("netapi: decoding args for \"session.create\": idempotency_key is %d bytes, and the limit is 128 (status=400 code=bad_request)",
+			len(p.Key))
+	}
+	if earlier, ok := f.created[p.Key]; ok && p.Key != "" {
+		return earlier, ""
+	}
+	if f.refuseCreate != "" {
+		return nil, f.refuseCreate
 	}
 	s := &frSession{id: f.id("session"), label: p.Label}
 	made := []any{}
@@ -623,7 +654,80 @@ func (f *fakeRex) create(payload json.RawMessage) (any, string) {
 		made = append(made, map[string]any{"window_id": w.id, "block_ids": []any{w.blocks[0].id}, "revision": f.bump()})
 	}
 	f.sessions = append(f.sessions, s)
-	return map[string]any{"session_id": s.id, "initial_windows": made}, ""
+	answer := map[string]any{"session_id": s.id}
+	if len(made) > 0 {
+		answer["initial_windows"] = made
+	}
+	if p.Key != "" {
+		if f.created == nil {
+			f.created = map[string]any{}
+		}
+		f.created[p.Key] = answer
+	}
+	return answer, ""
+}
+
+// listSessions is session.list (probed, Rex 1.0.1): every session's id and
+// label, in the order they were made.
+func (f *fakeRex) listSessions(payload json.RawMessage) (any, string) {
+	if len(payload) > 0 { // the script sends {} for none
+		if err := strict(payload, &struct{}{}); err != "" {
+			return nil, err
+		}
+	}
+	sessions := []any{}
+	for _, s := range f.sessions {
+		sessions = append(sessions, map[string]any{"session_id": s.id, "label": s.label})
+	}
+	return map[string]any{"sessions": sessions}, ""
+}
+
+// addSession makes a session labeled label with no window, as another
+// client's session.create does, and returns its id.
+func (f *fakeRex) addSession(label string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := &frSession{id: f.id("session"), label: label}
+	f.sessions = append(f.sessions, s)
+	return s.id
+}
+
+// setSessionLabel is session.set_label of the session of id, as a person's
+// rename does (probed: the label is trimmed).
+func (f *fakeRex) setSessionLabel(id, label string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sessions {
+		if s.id == id {
+			s.label = strings.TrimSpace(label)
+			return
+		}
+	}
+	panic("fakeRex: no session " + id)
+}
+
+// destroy is session.destroy of the session of id: it goes with every
+// window and block in it.
+func (f *fakeRex) destroy(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := len(f.sessions)
+	f.sessions = slices.DeleteFunc(f.sessions, func(s *frSession) bool { return s.id == id })
+	if len(f.sessions) == n {
+		panic("fakeRex: no session " + id)
+	}
+}
+
+// sessionOf is the session of id, nil when there is none.
+func (f *fakeRex) sessionOf(id string) *frSession {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sessions {
+		if s.id == id {
+			return s
+		}
+	}
+	return nil
 }
 
 func (f *fakeRex) bump() int {

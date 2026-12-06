@@ -553,7 +553,7 @@ func (l *live) process() {
 	if g.Cwd != dir || g.ForegroundCwd != dir {
 		t.Fatalf("Get's cwds = %q and %q, want %q", g.Cwd, g.ForegroundCwd, dir)
 	}
-	if busy := l.foreground(l.root.ID); busy != (terminal.Foreground{Known: true, Name: "sleep", Argv0: "sleep"}) {
+	if busy := l.foreground(l.root.ID); busy != (terminal.Foreground{Known: true, Name: "sleep", Argv0: "sleep", ShellPID: p.ShellPID}) {
 		t.Fatalf("the foreground of a pane running sleep = %+v, want sleep, no shell, known", busy)
 	}
 	t.Logf("Get and List's foreground: %+v at the prompt, sleep's while it runs", idle)
