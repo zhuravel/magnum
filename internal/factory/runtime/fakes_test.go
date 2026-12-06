@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/usage"
 )
 
@@ -608,6 +609,9 @@ type rig struct {
 	copyEnv map[string]string
 	// scratch is the runtime's scratch space (Deps.Scratch; nil: none).
 	scratch *scratch.Space
+	// binding is where the runtime's panes are (Deps.Binding; zero: the
+	// config's), which a test sets before restart.
+	binding terminal.Endpoint
 	task    registry.Task
 	attempt registry.Attempt
 }
@@ -669,7 +673,7 @@ func (g *rig) restart() {
 	}
 	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: panes, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,
-		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch}, seams{
+		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch, Binding: g.binding}, seams{
 		sleep: func(ctx context.Context, d time.Duration) error {
 			g.mu.Lock()
 			g.slept = append(g.slept, d)
