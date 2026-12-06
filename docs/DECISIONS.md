@@ -6797,6 +6797,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     code). Another kind's read of a rollout got the stronger mutant (`read = codexTurnPhase`) and a table case. The
     checks of a reading that cannot be compared in `compareDecided` repeated the pair check, so they were removed.
   - No migration, no new key, no new dependency, no new environment variable.
+- **The S9 review's fixes: a Claude turn with no `turn_duration`, a miss never proven of a text the agent took, a
+  prompt lost at an idle agent, whole-second time-up graces** (2026-12-06, bridge S10's first commit,
+  review-s9-03ab4da0 P3-1 to P3-6).
+  - P3-1. Claude Code writes no `turn_duration` for about 2% of its Stops. Such a turn ends with a main-thread
+    assistant entry that stopped on `end_turn`. That entry now ends the turn in T. A stop sequence and a refusal
+    do too (`claudeTurnMark` uses `tEntry.endsTurn`, as the teammate watch does).
+    - A later `<task-notification>` is still work after the end.
+    - If T shows an end with no work after it, a Stop on a hint backend ends the turn at once (`claudeStopEnds`,
+      `claudeTurnPhase`). Such a turn now ends at its Stop, with no `agent.transcript_missing`.
+    - On herdr `stopEndsTurn` is unchanged. It still needs the `turn_duration`, and herdr's two idle readings end
+      a turn without one. There herdr's status decides, and this fix is about the decider of the hint backends.
+  - P3-2. Before the proof of a miss settles a record `no`, nothing can show that the agent took the text
+    (`taken`). Each of these shows it:
+      - The record's run moved to working since the record (the ack, or a pass that saw the agent at work).
+      - The hooks took a prompt since, or say working (`hookShadow.workAt`, `hooksWorkedSince`).
+      - The pane reported working since (`notePaneWork`, `paneWorkedSince`), by the report's own stamp, else by
+        the time of the snapshot.
+    - A text that the agent possibly took settles `unknown`, and the end of its run abandons the record. The
+      factory then reads `TypedMaybe`, never `DeliveredNo`, and does not send the prompt again.
+    - The record's intent stands for `typingSince`, because `typeText` writes the record right before it types.
+    - After a daemon restart the memory of the hooks and the pane is empty. The run's `working_seen_at` is in the
+      registry and still counts.
+  - P3-3. An open command settles `no` only at an empty composer (`composerEmpty`), as the miss of a text does. A
+    composer that still holds `/exit` can still send it, and magnum then pastes the next text after it.
+  - P3-4. The proof of a miss also counts a look by the screen: the agent at rest at an empty composer, with T
+    showing nothing after the record (or no T).
+    - Two looks `MissAfter` apart, by the same proof, settle the record `no` by that proof. A look by the other
+      proof starts the count again.
+    - A missed prompt or continuation whose run is still submitted (its ack never came) ends its run
+      (`endUndelivered`). The run is abandoned with the reason, and Ended's channel closes. The round's wait reads
+      it at once, not at its time-up. The factory reads the record's `no` and sends the prompt once more, as
+      before. The run of a note goes on.
+    - Abandoned, not failed: the text never reached the agent, as with a refused prompt. The factory reads a failed
+      run as an ended turn to check.
+    - Only off herdr (`settledByLook`).
+  - P3-5. The time-up grace of a round counts in whole seconds and never goes below one second
+    (`pipeline.TimeUpGraceLeft`). A note that goes at once leaves "waiting 5 minutes more" on herdr again.
+    - The engine's fix loop counts the wait of its time-up line against the grace, as the round does
+      (`fixWaitEnd`).
+    - The factory's fix lane already did, because `t.TimeUp` is the time before `TellFixer`. Its `fix.time_up`
+      said the whole grace and now says the rest.
+    - The wait of the report repair (`repairFixReport`, `repairTurn`) does not change.
+  - P3-6. Rex stamps `StatusAt` again on every report, herdr-core only on a change (`Traits.StatusTimes`). On Rex a
+    repeated idle report after the typing is "newer than the prompt". So a Rex trial checks that Claude and Codex
+    never report idle again without a turn. The test fakes stamp only on a change.
+  - Also: hcterm's `greet` closed over its named result `conn`. Its failure return writes `conn` while the
+    `context.AfterFunc` watch can run on its own goroutine (a core that never answers the hello). That was a data
+    race, and a panic on a nil connection. The watch and `done` now hold a local of their own.
+  - Tests, failing first:
+    - P3-1: TestAStopWithNoTurnDurationEndsTheTurnAtOnceOverTheShim, a row of
+      TestDecidedTakesEachFactFromItsDecider, and a herdr row of TestAStopThatDoesNotProveTheTurnEndOnlyObserves.
+    - P3-2: TestAMissIsNeverProvenOfATextTheAgentTook, TestThePanesWorkCountsFromItsReportsStamp (agents),
+      TestAStalledPromptTheAgentWorkedOnIsNeverProvenMissed (factory runtime).
+    - P3-3: a row of TestAnOpenCommandRecordSettlesByTheProcessOverTheShim.
+    - P3-4: TestAPromptThatNeverReachedAnIdleAgentEndsItsRunOverTheShim and the new cases of
+      TestAPromptItsTranscriptNeverShowsSettlesNoAfterTwoLooks.
+    - P3-5: TestTheTimeUpsGraceIsCountedInWholeSeconds, TestTimeUpGraceLeft (pipeline),
+      TestAFixTimeUpLinesWaitCountsAgainstItsGrace (engine, factory).
+    - The race: TestAHelloWithNoAnswerSentNothing under `-race -count=30`.
+    - The fixture of the miss tests was a prompt acked by working, which P3-2 now settles unknown. Its `no` cases
+      now use a prompt whose ack stalled.
+  - No migration, no new key, no new dependency, no new environment variable.
 
 ## Screens and commands
 

@@ -611,8 +611,12 @@ func (m *Manager) failedAlready(id int64, key failKey) bool {
 // session id (sid, this reading's), no deny of the run awaits its
 // continuation (endGap), and the session's transcript (Claude) or rollout
 // (Codex), as magnum finds it (never the path the event names), ends a turn
-// after the run's prompt (promptAt). Another kind, and a file it cannot
-// find or read, say no: the passes end the turn.
+// after the run's prompt (promptAt). On herdr a Claude turn's end is the
+// transcript's turn_duration; on a hint backend it is the transcript's
+// end with no work after it (claudeTurnPhase), which also counts the
+// assistant entry that stopped on end_turn of a turn Claude Code wrote no
+// turn_duration for. Another kind, and a file it cannot find or read, say
+// no: the passes end the turn.
 func (m *Manager) stopEndsTurn(s store.Session, sid string, run store.Run, ev agenthooks.Event) bool {
 	kind := m.sessionKind(s)
 	if !creditable(ev) || ev.SessionID != sid || ev.Agent != kind || m.endGap(s.ID, &run) != CompletionGap {
@@ -625,7 +629,7 @@ func (m *Manager) stopEndsTurn(s store.Session, sid string, run store.Run, ev ag
 	case KindClaude:
 		var path string
 		if path, err = m.transcriptPath(s, sid); err == nil {
-			ended, err = claudeTurnEndedAfter(path, at)
+			ended, err = m.claudeStopEnds(path, at)
 		}
 	case KindCodex:
 		var path string
@@ -640,6 +644,18 @@ func (m *Manager) stopEndsTurn(s store.Session, sid string, run store.Run, ev ag
 		return false
 	}
 	return ended
+}
+
+// claudeStopEnds reports whether the Claude transcript at path shows the
+// turn a Stop reports ended after at: its turn_duration on herdr (whose
+// own idle readings end a turn that has none), the transcript's end with
+// no work after it on a hint backend (claudeTurnPhase).
+func (m *Manager) claudeStopEnds(path string, at time.Time) (bool, error) {
+	if m.hintBackend() == "" {
+		return claudeTurnEndedAfter(path, at)
+	}
+	phase, err := claudeTurnPhase(path, at)
+	return phase == turnDone, err
 }
 
 // promptAt is when magnum last prompted session s within run: the latest of

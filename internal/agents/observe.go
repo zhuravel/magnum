@@ -325,6 +325,7 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		var by string
 		status, by, missing = m.decided(ctx, s, a, o.Run, sid, now)
 		o.Status, o.pane = status, a.AgentStatus
+		m.notePaneWork(s.ID, a, capturedAt)
 		m.compareDecided(ctx, s, status, by, a.AgentStatus, capturedAt)
 	}
 	idle := status == herdr.StatusIdle || status == herdr.StatusDone

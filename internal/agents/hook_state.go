@@ -82,15 +82,18 @@ type hookDiff struct {
 }
 
 // hookShadow is what the hooks said of one session (under mu): its kind,
-// its state, when and by what the state was last moved, the disagreement
-// with herdr under way, and the pairs an event was written for.
+// its state, when and by what the state was last moved, when they last
+// said the agent took a prompt (workAt: a UserPromptSubmit of its own), the
+// disagreement with herdr under way, and the pairs an event was written
+// for.
 type hookShadow struct {
-	kind  string
-	state HookState
-	at    time.Time
-	by    string
-	diff  *hookDiff
-	told  map[hookPair]bool
+	kind   string
+	state  HookState
+	at     time.Time
+	by     string
+	workAt time.Time
+	diff   *hookDiff
+	told   map[hookPair]bool
 }
 
 // The pairs of sources a hint backend's tally compares (HookAgreement.Pair;
@@ -211,7 +214,19 @@ func (m *Manager) noteHookEvent(s store.Session, ev agenthooks.Event) {
 	h.kind = kind
 	if state, ok := hookStateAfter(h.state, ev); ok {
 		h.state, h.at, h.by = state, at, ev.Name
+		if state == HookWorking {
+			h.workAt = at
+		}
 	}
+}
+
+// hooksWorkedSince reports whether session id's hooks say its agent works,
+// or said it took a prompt at or after since (hookShadow.workAt).
+func (m *Manager) hooksWorkedSince(id int64, since time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h := m.hookStates[id]
+	return h != nil && (h.state == HookWorking || !h.workAt.IsZero() && !h.workAt.Before(since))
 }
 
 // ownEnd says whether the hooks themselves said the session's turn ended:

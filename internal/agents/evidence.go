@@ -25,8 +25,10 @@ import (
 //     answerPermission, which reads the screen again and answers only a
 //     dialog it knows.
 //   - The end of magnum's turn: the transcript or rollout (T) after the
-//     run's prompt (promptAt; turnPhaseOf). A turn end after it with no
-//     work after the end is idle, and the observe pass's holds still apply
+//     run's prompt (promptAt; turnPhaseOf). A turn end after it (Claude's
+//     turn_duration, or its assistant entry that stopped on end_turn when
+//     Claude Code wrote no turn_duration: claudeTurnMark) with no work
+//     after the end is idle, and the observe pass's holds still apply
 //     (background work, a Codex turn its rollout shows going on): a Stop
 //     hook ends the turn at once with it (stopEndsTurn), two readings
 //     CompletionGap apart without one. Work after the prompt, and after any
@@ -84,19 +86,22 @@ const (
 )
 
 // claudeTurnMark is what Claude transcript entry e (of subtype, a system
-// entry's) says of its thread's turn: end for a turn_duration, an API error
-// Claude Code wrote itself, or the line esc writes into the turn it ends;
-// work for any other assistant entry, and for a user entry that starts or
-// feeds a turn (a prompt, a task notification, a tool's result). The
-// entries Claude Code writes itself around a command (its record, its
-// output, the caveat), a skill's body, a compaction's summary and every
-// other type say neither.
+// entry's) says of its thread's turn: end for a turn_duration, an assistant
+// entry that stopped where Claude Code waits for its next prompt (end_turn,
+// a stop sequence, a refusal: Claude Code writes no turn_duration for some
+// turns), an API error Claude Code wrote itself, or the line esc writes into
+// the turn it ends; work for any other assistant entry, and for a user
+// entry that starts or feeds a turn (a prompt, a task notification, a
+// tool's result). The entries Claude Code writes itself around a command
+// (its record, its output, the caveat), a skill's body, a compaction's
+// summary and every other type say neither.
 func claudeTurnMark(e *tEntry, subtype string) (end, work bool) {
 	switch e.Type {
 	case "system":
 		return subtype == "turn_duration", false
 	case "assistant":
-		return e.IsAPIErrorMessage, !e.IsAPIErrorMessage
+		end := e.endsTurn()
+		return end, !end
 	case "user":
 		if e.IsMeta || e.IsCompactSummary {
 			return false, false
@@ -253,6 +258,32 @@ func (m *Manager) typingSince(id int64, run store.Run, at time.Time) time.Time {
 	return at
 }
 
+// notePaneWork keeps the stamp of agent a's pane report on session id when
+// it says the agent works (the snapshot's capture time at for a backend
+// that stamps none), for taken.
+func (m *Manager) notePaneWork(id int64, a herdr.AgentInfo, at time.Time) {
+	if a.AgentStatus != herdr.StatusWorking {
+		return
+	}
+	if !a.StatusAt.IsZero() {
+		at = a.StatusAt
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if at.After(m.paneWork[id]) {
+		m.paneWork[id] = at
+	}
+}
+
+// paneWorkedSince reports whether session id's pane reported its agent at
+// work at or after since, as the observe passes saw it (notePaneWork).
+func (m *Manager) paneWorkedSince(id int64, since time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at, ok := m.paneWork[id]
+	return ok && !at.Before(since)
+}
+
 // blockedLook reads the screen at ref when the pane or the hooks say its
 // agent is blocked on a hint backend: blocked by the screen when it shows a
 // dialog magnum knows (dialogShown; Claude's trust dialog has a cursor line
@@ -334,8 +365,8 @@ func (m *Manager) decidedDiffEnded(ctx context.Context, s store.Session, d decid
 			"pane": string(d.pane), "by": d.by, "panes": panes, "seconds": int(took.Seconds())})
 }
 
-// forgetDecided forgets the disagreements and the typing times of the
-// sessions not in live.
+// forgetDecided forgets the disagreements, the typing times and the pane
+// reports of work of the sessions not in live.
 func (m *Manager) forgetDecided(live []store.Session) {
 	keep := make(map[int64]bool, len(live))
 	for _, s := range live {
@@ -351,6 +382,11 @@ func (m *Manager) forgetDecided(live []store.Session) {
 	for id := range m.typing {
 		if !keep[id] {
 			delete(m.typing, id)
+		}
+	}
+	for id := range m.paneWork {
+		if !keep[id] {
+			delete(m.paneWork, id)
 		}
 	}
 }

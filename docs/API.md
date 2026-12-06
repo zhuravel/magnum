@@ -34679,6 +34679,12 @@ func RolesToRun(ctx context.Context, st *store.Store, cfg *config.Config, pr sto
     kept. The engine uses it to lay out panes and start agents, RunRound to pick
     the roles it runs, so both agree.
 
+func TimeUpGraceLeft(took time.Duration) time.Duration
+    TimeUpGraceLeft is the part of TimeUpGrace a time-up note that took took to
+    go leaves (the note's own wait counts against the grace), in whole seconds,
+    so a note that went at once leaves the whole grace, and never less than a
+    second, so the wait it bounds always ends.
+
 func WriteFactoryRound(dir string, fr FactoryRound) (string, error)
     WriteFactoryRound writes fr as FactoryRoundFile in dir (made when it is not
     there), its reports copied into FactoryRoundDir beside it (0600, a fresh

@@ -86,6 +86,9 @@ type fakeFixer struct {
 	retells   []string
 	retellErr error
 	onRetell  func(id string)
+	// onTell runs at each TellFixer call, after it recorded the text (with
+	// f.mu free): the time a time-up line takes to go.
+	onTell func()
 	// mayStart is the engine's holds as the runtime's ContinueFixer passes
 	// them (runtime.Deps.MayStart: a drain is a *runtime.WaitError of its
 	// who); nil holds nothing. onContinue runs at each ContinueFixer call
@@ -421,8 +424,12 @@ func (f *fakeRuntime) FixerRun(_ context.Context, id string) (runtime.FixerRunSt
 
 func (f *fakeRuntime) TellFixer(_ context.Context, id, text string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.fixer.tells = append(f.fixer.tells, id+": "+text)
+	hook := f.fixer.onTell
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return nil
 }
 

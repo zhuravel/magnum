@@ -420,9 +420,9 @@ type Manager struct {
 	// file (record id -> path -> past its last complete line read), so the
 	// next look reads only what the file gained (proofIn); under mu.
 	proofReads map[int64]map[string]int64
-	// misses is when the proof of a miss of each open record first looked
-	// (missProven), until a look finds otherwise; under mu.
-	misses map[int64]time.Time
+	// misses is when and how the proof of a miss of each open record first
+	// looked (missProven), until a look finds otherwise; under mu.
+	misses map[int64]missMark
 	// decidedDiffs are the disagreements under way between the decided
 	// state of a session's agent and its pane's status on a hint backend
 	// (compareDecided); under mu.
@@ -431,6 +431,11 @@ type Manager struct {
 	// that is no command (typeText), which the pane's reports after it
 	// answer (typingSince); under mu.
 	typing map[int64]time.Time
+	// paneWork is the stamp of the newest report of each session's pane
+	// that said its agent works, as the observe passes saw it on a hint
+	// backend (notePaneWork), which shows a text was taken (taken); under
+	// mu.
+	paneWork map[int64]time.Time
 }
 
 // New returns a Manager.
@@ -453,7 +458,7 @@ func New(d Deps) *Manager {
 		hookIDs: map[int64]agenthooks.Event{}, looks: map[int64]*lookMark{}, failing: map[int64]*lookMark{}, failed: map[int64]failKey{},
 		relooks: map[int64]*relook{}, hooksAnswered: map[string]time.Time{}, launches: map[int64]time.Time{},
 		hookStates: map[int64]*hookShadow{}, hookTallies: map[hookTallyKey]HookAgreement{}, proofReads: map[int64]map[string]int64{},
-		misses: map[int64]time.Time{}, decidedDiffs: map[int64]*decidedShadow{}, typing: map[int64]time.Time{}}
+		misses: map[int64]missMark{}, decidedDiffs: map[int64]*decidedShadow{}, typing: map[int64]time.Time{}, paneWork: map[int64]time.Time{}}
 	m.started = m.now()
 	if n, ok := m.d.Herdr.(namedHerdr); ok {
 		m.d.Herdr = n.ForNames(m.agentNames)
