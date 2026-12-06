@@ -16416,6 +16416,11 @@ const HandoffFile = "handoff.md"
     HandoffFile is the file of a task's directory a release writes: how the task
     left its copy, for whoever claims a copy for it next.
 
+const HoldPanes = "panes"
+    HoldPanes is a move of the factory's panes that waits (panes_move.go):
+    nothing new starts and no prompt goes until the daemon restarts on the new
+    destination.
+
 const LaunchLabel = "zhuravel.magnum.factory"
     LaunchLabel is the launchd label of the factory daemon's LaunchAgent,
     apart from the review daemon's (launchd.DefaultLabel), so either restarts
@@ -16542,6 +16547,11 @@ var ErrHeld = errors.New("held")
 var ErrNoWorkflowsToken = errors.New("mints no token that may write workflows")
     ErrNoWorkflowsToken is FixPushes.WorkflowsEnv's answer for an identity that
     mints no token of the daemon's own that may write workflows.
+
+var ErrPanesMoved = errors.New("the factory's panes moved and nothing is in flight; exiting for launchd to start the daemon there")
+    ErrPanesMoved is what Tick and RunLocked return once the daemon moved the
+    factory's panes: the exit is non-zero, so launchd starts the daemon again,
+    on the destination the agents store now records.
 
 var FixKinds = []string{ReqFix, ReqFixOff, ReqFixOn, ReqFixDone, ReqFixDecide, ReqFixCI, ReqMergeParent, ReqFixStop, ReqHandoff}
     FixKinds are the factory's PR request kinds.
@@ -17295,6 +17305,14 @@ type Deps struct {
 	MySQL   func(ctx context.Context) error
 	HerdrUp func(ctx context.Context) error
 	Reveal  func(ctx context.Context) error
+	// Panes is where the factory's panes are, the destination its agents
+	// store's ids belong to (app.Panes.Binding: the store's record, which
+	// differs from the config's while a move waits); its hold of the panes
+	// names it (checkHerdr). Zero is the config's (config.Config.FactoryPanes).
+	Panes terminal.Endpoint
+	// PanesMove is the move of the factory's panes this daemon owes from
+	// its start (panes_move.go); nil for none.
+	PanesMove *PanesMove
 	// Services checks the machine's services the copies need, the MySQL and
 	// the Redis (services.go, internal/services): a service that is down
 	// holds the work that needs it. nil checks none and holds nothing; only
@@ -17480,8 +17498,10 @@ func (e *Engine) MayLaunch() (who, what string, ok bool)
 
 func (e *Engine) MayPrompt() (who, what string, ok bool)
     MayPrompt is the runtime's hold of new prompts (runtime.Deps.MayPrompt):
-    a drain for a reboot holds them, as a reboot would cut their turns;
-    a restart's drain lets them go, since the turns outlive a restart.
+    a drain for a reboot holds them, as a reboot would cut their turns, and so
+    does a move of the factory's panes, whose park waits for every turn to end;
+    a restart's drain lets them go, since the turns outlive a restart. It reads
+    no state the loop changes, so the runtime may ask it off the loop.
 
 func (e *Engine) Overlap(ctx context.Context, t registry.Task, files []string) (string, error)
     Overlap is the advisory line of what else touches task t's work ("" for
@@ -18014,6 +18034,10 @@ type Hold struct {
 	Unchecked    bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
+	// Backend is the backend of the factory's panes a hold of them
+	// (HoldHerdr) waits for off herdr ("rex", "herdr-core"), whose words
+	// name no herdr (Label); "" on herdr.
+	Backend string `json:",omitempty"`
 }
     Hold is a stop of the machine's: its kind (HoldInfra, HoldHerdr, HoldDisk,
     HoldMemory), its reason without the kind ("SSH key refused"), the repository
@@ -18049,6 +18073,10 @@ func StoppingHold(hs []Hold, t registry.Task) (Hold, bool)
     stops the task's repository (stopsTask), then a drain (isDrain). false for
     a task with a wait, and for a task the loop leaves alone (it needs you,
     it is published, it ended).
+
+func (h Hold) Label() string
+    Label names hold h in words: its kind, but "panes" for a hold of the
+    factory's panes off herdr (Backend), whose kind stays herdr's.
 
 func (h Hold) ServiceLine(now time.Time) string
     ServiceLine is hold h's needs-you line at now when it is a service's that
@@ -18668,6 +18696,22 @@ type PRWorker interface {
     ReqMergeParent or ReqHandoff) would do on pr now: its words and what its
     y/N asks about; the factory checks a bound y against it. The others do their
     request and answer in words; an error is a refusal, its text your answer.
+
+type PanesMove struct {
+	From, To   terminal.Endpoint
+	Supervised bool
+	ToUp       func(ctx context.Context) error
+	Record     func(ctx context.Context) error
+}
+    PanesMove is the move of the factory's panes a daemon owes from its start:
+    the agents store records them in From, where its runtime drives them,
+    and the config puts them in To. Supervised says launchd runs the daemon and
+    starts it again when it exits. ToUp asks To whether it is one destination
+    magnum's panes may open in (nil asks nothing): an answer, or no server
+    running there (the next daemon's hold of its panes waits for one), lets the
+    move go on; any other refusal holds it (a Rex label that two sessions share:
+    nothing guesses which one is meant). Record writes To as the agents store's
+    record of the factory's panes, the move's last step.
 
 type Pause struct {
 	Generation int64     `json:"generation"`
@@ -21630,17 +21674,22 @@ type Copy struct {
     and its environment, the repository's env rendered for the copy (its name,
     its number, its Redis offset). Its panes run in Path with Env.
 
-type DeniedError struct{ Volume, App, Held string }
-    DeniedError is Send's answer while macOS blocks the factory's herdr
-    server from reading Volume after the heal, or while the factory may not
-    heal it (its herdr session is yours, its herdr has no server.stop),
-    or once Held (what lives in its session) held the stop for holdLimit: the
-    task needs you until your retry, with DeniedLine (App is the terminal app),
-    or with heldLine once something held it.
+type DeniedError struct {
+	Volume, App, Held string
+	Panes             terminal.Endpoint
+}
+    DeniedError is Send's answer while macOS blocks the factory's herdr server
+    from reading Volume after the heal, or while the factory may not heal it
+    (its herdr session is yours, its herdr has no server.stop, its panes are
+    off herdr), or once Held (what lives in its session) held the stop for
+    holdLimit: the task needs you until your retry, with DeniedLine (App is the
+    terminal app), or with heldLine once something held it. Panes is where the
+    factory's panes are (zero: herdr): off herdr the line names magnum's own
+    server instead (deniedOffHerdr).
 
 func (e *DeniedError) Error() string
     Error is the line the task waits on you for: heldLine when Held is set,
-    else DeniedLine.
+    else DeniedLine, or deniedOffHerdr off herdr.
 
 type Deps struct {
 	Config        *config.Config
@@ -21662,6 +21711,12 @@ type Deps struct {
 	// pane the runtime's agents manager makes gets its copy's and role's
 	// folder there as TMPDIR (agents.Deps.Scratch). nil = none.
 	Scratch *scratch.Space
+	// Binding is where the panes Herdr drives are (app.Panes.Binding: the
+	// agents store's record, which differs from the config's while a move
+	// of the factory's panes waits): the heal stops a server only on herdr,
+	// in the factory's own session, and names the place it is in. Zero is
+	// the config's ([panes] factory: Config.FactoryPanes).
+	Binding terminal.Endpoint
 }
     Deps are the runtime's collaborators. Config, Herdr, Store,
     Registry and Runner are required. Store is the factory's agents store
@@ -22044,6 +22099,13 @@ func (r *Runtime) FixerTyped(ctx context.Context, id string) bool
     transcript), for the settle's words; a run it cannot read, and any other
     kind, report false.
 
+func (r *Runtime) ForgetPanes(ctx context.Context) (int64, error)
+    ForgetPanes forgets every id the agents store records of the panes the
+    runtime drives (store.Store.ForgetHerdrIDs: a live session becomes lost and
+    resumes by its conversation; a parked one stays parked), once ParkForMove
+    parked them: the move's step before the new destination is recorded.
+    It returns how many sessions forgot theirs.
+
 func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) (fresh bool, err error)
     FreshFixer starts the fixer of PR work work fresh in its own pane,
     its conversation kept but no longer resumed (the engine's fixFresh:
@@ -22148,6 +22210,24 @@ func (r *Runtime) Park(ctx context.Context, t registry.Task) error
 func (r *Runtime) ParkFixer(ctx context.Context, id int64) error
     ParkFixer parks the fixer of PR work id (its live sessions: a stop of its
     loop); a fix work whose row was never made has none.
+
+func (r *Runtime) ParkForMove(ctx context.Context) (held string, err error)
+    ParkForMove parks, in the panes the runtime drives, the sessions of every
+    row of the agents store that records an id of them: a task's roles,
+    its liaison, a PR's fixer. Each row's sessions are first rebound to the
+    panes that hold their conversations (agents.Manager.Recover: a server that
+    started again since the daemon's start restored its panes under new ids),
+    then parked, and their retired panes closed. A row it may not park keeps
+    its sessions as they are, and held names the first one and why ("PR-12345's
+    liaison: you are in its pane"): you in one of its panes (operatorOn),
+    a talk at work on a liaison, an agent at work or a park that failed;
+    the rows it could park are parked all the same, so the next try finds less
+    to do. err is the panes not answering, asked before any row is touched (a
+    server that does not run is herdr.NoServer: herdr restores its agents when
+    it starts, and the move parks them then), a server that stopped meanwhile,
+    or a store that cannot be read. With no id recorded there is nothing to park
+    and the panes are not asked. It never stops a server, and closes only the
+    groups its rows record.
 
 func (r *Runtime) ParkForReboot(ctx context.Context, t registry.Task) error
     ParkForReboot is Park for a drain for a reboot (drain.go): a liaison at work

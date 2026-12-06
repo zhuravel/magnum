@@ -400,6 +400,8 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 			case h.Service.Valid(): // within its grace: its work waits, nothing needs you yet
 				_, what := factory.HoldWait(h, now)
 				fmt.Fprintf(c.Stdout, "held: %s\n", statusSafe(what, 0))
+			case h.Kind == factory.HoldPanes: // a move's reason names its start (factory/panes_move.go)
+				fmt.Fprintf(c.Stdout, "held: %s: %s\n", h.Label(), h.Reason)
 			case factoryHoldShown(h):
 				fmt.Fprintf(c.Stdout, "held: %s: %s (since %s)\n", h.Label(), h.Reason, inspClock(now, h.Since))
 			}

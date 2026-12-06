@@ -462,6 +462,10 @@ func TestTheMovesHoldIsTheWaitOfATaskWithNoneAndAFactoryHold(t *testing.T) {
 	if h, ok := StoppingHold(hs, task); !ok || h.Kind != HoldPanes {
 		t.Fatalf("the hold that stops a task with no wait = %+v, %v; want the move's", h, ok)
 	}
+	if short, long := blockingLines(hs, time.Now()); !slices.Equal(short, []string{"panes moving: new work waits"}) ||
+		long[0] != "panes moving: new work waits ("+hs[0].Reason+")" {
+		t.Fatalf("the screen says %q / %q, want the move", short, long)
+	}
 	task.WaitsWho, task.WaitsWhat = HoldPanes, "magnum's review panes (Rex session reviews) do not answer; the local review waits for them"
 	if got := waitClass(task); got != waits.ClassFactoryHeld || !heldWait(task.WaitsWho) {
 		t.Fatalf("a wait for the review panes off herdr is %v (a held wait: %v), want the factory's hold", got, heldWait(task.WaitsWho))

@@ -14,10 +14,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
@@ -197,7 +201,8 @@ func TestTheFactoryMovesItsPanesAcrossBackends(t *testing.T) {
 		dest := cfg.FactoryPanes()
 		d = build()
 		mv := d.deps.PanesMove
-		if mv == nil || !mv.From.Same(from) || mv.To != dest || !d.deps.Panes.Same(from) || mv.Supervised {
+		launchd := os.Getenv("XPC_SERVICE_NAME") == factory.LaunchLabel // a gate an agent of the factory runs
+		if mv == nil || !mv.From.Same(from) || mv.To != dest || !d.deps.Panes.Same(from) || mv.Supervised != launchd {
 			t.Fatalf("%s to %s: the start owes %+v on panes %+v, want the move from where the record says", from.Where(), dest.Where(),
 				mv, d.deps.Panes)
 		}
@@ -252,6 +257,56 @@ func TestTheFactoryMovesItsPanesAcrossBackends(t *testing.T) {
 	}
 	if m := sess.methods(); slices.Contains(m, "server.stop") {
 		t.Fatalf("the factory stopped its herdr session's server: %q", m)
+	}
+}
+
+// `magnum factory status` shows a move of the factory's panes once, its
+// reason naming its start (no second "since"), and a task with no wait of
+// its own waits on it; off herdr the hold of the factory's panes is
+// "panes", in no herdr words.
+func TestTheStatusShowsAMoveOfTheFactorysPanesAndTheirHoldOffHerdr(t *testing.T) {
+	dt, _ := factoryInstallTest(t)
+	holdStatusTasks(t, dt)
+	since := time.Now().Add(-5 * time.Minute)
+	move := "moving the factory's panes to Rex session factory since " + since.Local().Format("Jan 2 15:04") +
+		": nothing new starts; what is in flight ends first: fx-writer turn of PR-12341"
+	writeHolds(t, dt, factory.Hold{Kind: factory.HoldPanes, Reason: move, Since: since},
+		factory.Hold{Kind: factory.HoldHerdr, Backend: terminal.BackendHerdrCore, Since: since,
+			Reason: "no server runs in herdr-core space factory: `magnum panes up herdr-core` starts it"})
+	if code := dt.run("factory", "status"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	actContains(t, out, "held: panes: "+move+"\n")
+	actContains(t, out, "held: panes: no server runs in herdr-core space factory: `magnum panes up herdr-core` starts it (since ")
+	if strings.Contains(out, "held: herdr") {
+		t.Fatalf("the status speaks herdr off herdr:\n%s", out)
+	}
+}
+
+// `magnum resume` leaves a move of the factory's panes and says it still
+// holds, until the daemon restarts on the new place; the hold of the
+// factory's panes off herdr is "panes", in no herdr words.
+func TestResumeSaysAMoveOfTheFactorysPanesStillHolds(t *testing.T) {
+	l := paths.Layout{Home: t.TempDir()}
+	move := "moving the factory's panes to Rex session factory since Dec 6 10:00: nothing new starts; a park waits: " +
+		"PR-12345's liaison: you are in its pane"
+	down := "no server runs in herdr-core space factory: `magnum panes up herdr-core` starts it"
+	b, err := json.Marshal([]factory.Hold{{Kind: factory.HoldPanes, Reason: move, Since: time.Now()},
+		{Kind: factory.HoldHerdr, Backend: terminal.BackendHerdrCore, Reason: down, Since: time.Now()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(l.FactoryHolds()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := fsx.WriteFileAtomic(l.FactoryHolds(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := factoryStillHeld(l, 4242)
+	want := []string{move + ": the daemon restarts there once the move is done", "panes: " + down + ": the factory tries again by itself"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("still held %q, want %q", got, want)
 	}
 }
 
