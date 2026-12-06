@@ -496,6 +496,32 @@ every build wrote. Two bindings are one where the ids are good on both: on herdr
 session's name; on Rex and herdr-core the socket and the session or space, since one server holds both.
 `status` names the place off herdr, and sidebar tokens and popups stay herdr's.
 
+The factory's panes follow a change of `[panes] factory` (or of `backend`, or of `[factory] herdr_socket`) at
+the factory daemon's next start, `magnum factory install --drain`. If no row of its agents store holds
+an id of the recorded place, the daemon records the new place and starts there, as before. Otherwise that start
+drives its panes where the record says and moves them:
+
+1. Nothing new starts and no prompt goes. `magnum factory status` shows the hold (`held: panes: moving the
+   factory's panes to Rex session factory since Dec 6 10:00: nothing new starts; …`), and the factory screen says
+   `panes moving: new work waits`.
+2. Once nothing is in flight, the daemon asks the new place once, then parks every task's sessions and its
+   liaisons' where they are. The conversations are kept.
+3. It forgets their ids, records the new place and exits, and launchd starts it there. A daemon that you run by
+   hand says to start it again. Each session resumes by its conversation in the new place.
+
+The move waits, and its hold says why, while a turn or a talk runs, while you are in one of its panes, while no
+server runs at the old place (start it: `herdr --session factory`, `magnum panes up rex`), and while the new place
+refuses. A Rex session label that two sessions share is refused, never guessed: rename one. After 30 minutes the
+wait is a NEEDS YOU blocker.
+
+Off herdr, the hold of the factory's panes and the local review's wait for magnum's review panes name the place,
+never a herdr session: `no server runs in Rex session factory: magnum panes up rex starts it`. The factory opens
+no herdr client for them. The local review runs where `[panes] backend` puts the review panes, whatever the
+factory's own backend. The factory never stops or restarts a pane server off herdr: only `magnum panes restart`
+restarts magnum's Rex server or core. On herdr-core, one core session (`[herdr_core] session`) holds the spaces of
+both daemons. If its holder ends (a reboot, a logout, `hc server stop`), the programs in the panes of both
+daemons end at once.
+
 Off herdr, `magnum open`, `magnum attention`, the board's and the factory screen's `o`, `magnum factory
 talk`, the factory screen's `T` and `reveal_on_attention` show an agent's pane through its backend. They
 always print where the pane is, in one line: `Rex session reviews, window talkable#123, block judge`, or
@@ -7959,7 +7985,10 @@ Full Disk Access, if that toggle is absent), then retry` (the app is your `[term
 the role and starts the heal over. When the daemon cannot read the copy either, the copy or its volume is at fault,
 not herdr: nothing is stopped, the lost pane takes the steps above, and the copies' own handling applies (a copy
 whose setup fails twice is broken and repaired on a backoff; a repository whose every copy broke the same way
-holds).
+holds). Off herdr the factory stops no server, since only `magnum panes restart` restarts magnum's Rex server or
+herdr-core core. The task needs you at once, with a line that names that server, what to allow and the command:
+`macOS blocks magnum's Rex server (Rex session factory) from reading /Volumes/Work: allow Rex and magnum in …,
+restart it (magnum panes restart rex --drain), then retry`.
 
 A restart, a drain or a crash loses nothing. Before its first tick the daemon restores a copy a base run left
 detached, ends the servers the last daemon left (a recorded one only while its pid and its start match the

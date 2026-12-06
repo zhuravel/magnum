@@ -119,7 +119,7 @@ func TestTheFactoryDaemonRefusesABackendItDoesNotHave(t *testing.T) {
 		t.Fatalf("the build failed with %v, want the backend named", err)
 	}
 	st := storetest.OpenFile(t, filepath.Join(t.TempDir(), "agents.db"))
-	if _, err := factoryPanes(context.Background(), cfg, st, slog.New(slog.DiscardHandler)); err == nil {
+	if _, _, err := factoryPanes(context.Background(), cfg, st, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("panes on tmux opened")
 	}
 	if _, ok, _ := st.GetKV(context.Background(), store.KVHerdrPanes); ok {
@@ -127,11 +127,35 @@ func TestTheFactoryDaemonRefusesABackendItDoesNotHave(t *testing.T) {
 	}
 }
 
+// rowWithIDs gives agents store st a row whose session records ids of the
+// panes the factory drove.
+func rowWithIDs(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	repo, err := st.UpsertRepo(ctx, store.Repo{NodeID: "factory:example/shop", Owner: "factory", Name: "shop", Mode: store.RepoModePerPR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: "factory:task:1", Number: 1, URL: "factory://1",
+		HeadSHA: "a1", InitialState: store.PRClaiming, Identity: "factory"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateSession(ctx, store.Session{PRID: up.PR.ID, Role: "fx-writer", AgentName: new("mf-pr-1-claude-fx-writer"),
+		HerdrWorkspaceID: new("w1"), HerdrPaneID: new("w1:p1"), State: store.SessionLive}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The factory follows its config, as every build did, and records where it
 // opened its panes: on herdr as every build wrote a herdr record (no
 // backend); a record of the same destination lends its ids (Rex's session
 // id); one of another destination, or one this build cannot read, is
-// replaced.
+// replaced while no row holds an id of it. With ids held, a record of
+// another destination is a move the daemon owes (bridge S14): its panes
+// open where the record says, the record stays until the move records the
+// config's, and the move's destination is the config's; an unreadable
+// record makes the factory refuse to start.
 func TestTheFactoryRecordsWhereItsPanesAre(t *testing.T) {
 	withFactoryBackends(t, func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
 		return terminaltest.NewFake(b, terminal.Traits{Splits: true}), nil
@@ -156,9 +180,9 @@ func TestTheFactoryRecordsWhereItsPanesAre(t *testing.T) {
 
 	cfg := config.Defaults()
 	cfg.Factory.HerdrSession, cfg.Factory.HerdrSocket = "factory", "/run/herdr/factory.sock"
-	p, err := factoryPanes(ctx, cfg, st, log)
-	if err != nil || p.Herdr == nil || p.Herdr.Socket != "/run/herdr/factory.sock" {
-		t.Fatalf("herdr panes %+v, %v; want the factory's session's client", p, err)
+	p, to, err := factoryPanes(ctx, cfg, st, log)
+	if err != nil || to != nil || p.Herdr == nil || p.Herdr.Socket != "/run/herdr/factory.sock" {
+		t.Fatalf("herdr panes %+v, move to %v, %v; want the factory's session's client", p, to, err)
 	}
 	if got := record(); got != `{"name":"factory","socket":"/run/herdr/factory.sock"}` {
 		t.Fatalf("a herdr record %s, want the one every build wrote", got)
@@ -169,8 +193,8 @@ func TestTheFactoryRecordsWhereItsPanesAre(t *testing.T) {
 	bound.Scope = "session:3"
 	raw, _ := json.Marshal(bound)
 	set(string(raw))
-	if p, err = factoryPanes(ctx, cfg, st, log); err != nil || p.Binding != bound || p.Herdr != nil {
-		t.Fatalf("panes on %+v (herdr %v), %v; want the recorded session's id kept: %+v", p.Binding, p.Herdr, err, bound)
+	if p, to, err = factoryPanes(ctx, cfg, st, log); err != nil || to != nil || p.Binding != bound || p.Herdr != nil {
+		t.Fatalf("panes on %+v (herdr %v), move to %v, %v; want the recorded session's id kept: %+v", p.Binding, p.Herdr, to, err, bound)
 	}
 	if got := record(); got != string(raw) {
 		t.Fatalf("the record %s changed, want %s", got, raw)
@@ -180,19 +204,39 @@ func TestTheFactoryRecordsWhereItsPanesAre(t *testing.T) {
 	other.Name, other.Scope = "reviews", "session:1"
 	raw, _ = json.Marshal(other)
 	set(string(raw))
-	if p, err = factoryPanes(ctx, cfg, st, log); err != nil || p.Binding != cfg.FactoryPanes() {
-		t.Fatalf("panes on %+v, %v; want the config's %+v", p.Binding, err, cfg.FactoryPanes())
+	if p, to, err = factoryPanes(ctx, cfg, st, log); err != nil || to != nil || p.Binding != cfg.FactoryPanes() {
+		t.Fatalf("panes on %+v, move to %v, %v; want the config's %+v", p.Binding, to, err, cfg.FactoryPanes())
 	}
 	if rec, _ := app.ParsePanes(record()); rec != cfg.FactoryPanes() {
 		t.Fatalf("the record %+v, want the config's %+v", rec, cfg.FactoryPanes())
 	}
 
 	set(`{"backend":"tmux","name":"x","socket":"/run/x.sock"}`)
-	if p, err = factoryPanes(ctx, cfg, st, log); err != nil || p.Binding != cfg.FactoryPanes() {
-		t.Fatalf("panes on %+v, %v over an unreadable record; want the config's", p.Binding, err)
+	if p, to, err = factoryPanes(ctx, cfg, st, log); err != nil || to != nil || p.Binding != cfg.FactoryPanes() {
+		t.Fatalf("panes on %+v, move to %v, %v over an unreadable record and no id; want the config's", p.Binding, to, err)
 	}
 	if rec, err := app.ParsePanes(record()); err != nil || rec != cfg.FactoryPanes() {
 		t.Fatalf("the record %+v (%v), want the config's", rec, err)
+	}
+
+	// A row holds ids of the recorded destination: another session on the
+	// same server is another destination, a move the daemon owes.
+	rowWithIDs(t, st)
+	set(string(raw))
+	if p, to, err = factoryPanes(ctx, cfg, st, log); err != nil || p.Binding != other || to == nil || *to != cfg.FactoryPanes() {
+		t.Fatalf("panes on %+v, move to %v, %v; want the recorded %+v and a move to the config's %+v", p.Binding, to, err, other,
+			cfg.FactoryPanes())
+	}
+	if got := record(); got != string(raw) {
+		t.Fatalf("the record %s changed before the move, want %s", got, raw)
+	}
+
+	set(`{"backend":"tmux","name":"x","socket":"/run/x.sock"}`)
+	if _, _, err = factoryPanes(ctx, cfg, st, log); err == nil || !strings.Contains(err.Error(), "1 row holds ids of that place") {
+		t.Fatalf("factoryPanes over an unreadable record and a row with ids = %v, want a refusal", err)
+	}
+	if got := record(); got != `{"backend":"tmux","name":"x","socket":"/run/x.sock"}` {
+		t.Fatalf("the record %s changed under the refusal", got)
 	}
 }
 

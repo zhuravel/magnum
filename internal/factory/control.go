@@ -295,19 +295,25 @@ type controlState struct {
 }
 
 // drainsHeld reports whether nothing new may start at all: the daemon stops
-// (a stop's drain), holds the drain install asked for, or drains for a
-// reboot. Effects and talks wait on it alone, so a pause lets your push and
-// your talk through.
+// (a stop's drain), holds the drain install asked for, drains for a reboot
+// or owes a move of its panes (panes_move.go). Effects and talks wait on it
+// alone, so a pause lets your push and your talk through.
 func (e *Engine) drainsHeld() bool {
-	return e.draining.Load() || e.heldDrain() != "" || e.ctl.reboot.Load() != nil
+	return e.draining.Load() || e.heldDrain() != "" || e.ctl.reboot.Load() != nil || e.d.PanesMove != nil
 }
 
 // MayPrompt is the runtime's hold of new prompts (runtime.Deps.MayPrompt): a
-// drain for a reboot holds them, as a reboot would cut their turns; a
-// restart's drain lets them go, since the turns outlive a restart.
+// drain for a reboot holds them, as a reboot would cut their turns, and so
+// does a move of the factory's panes, whose park waits for every turn to
+// end; a restart's drain lets them go, since the turns outlive a restart.
+// It reads no state the loop changes, so the runtime may ask it off the
+// loop.
 func (e *Engine) MayPrompt() (who, what string, ok bool) {
 	if e.ctl.reboot.Load() != nil {
 		return holdRestart, rebootWhat, false
+	}
+	if what := e.panesMoveWhat(); what != "" {
+		return holdRestart, what, false
 	}
 	return "", "", true
 }
@@ -315,7 +321,12 @@ func (e *Engine) MayPrompt() (who, what string, ok bool) {
 // heldWhat is why nothing new starts under drainsHeld, in a held start's
 // words.
 func (e *Engine) heldWhat() string {
-	if !e.draining.Load() && e.heldDrain() == "" && e.ctl.reboot.Load() != nil {
+	switch {
+	case e.draining.Load() || e.heldDrain() != "":
+		return drainWhat
+	case e.d.PanesMove != nil:
+		return e.panesMoveWhat()
+	case e.ctl.reboot.Load() != nil:
 		return rebootWhat
 	}
 	return drainWhat

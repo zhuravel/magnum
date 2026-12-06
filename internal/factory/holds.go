@@ -31,6 +31,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -104,6 +105,19 @@ type Hold struct {
 	Unchecked    bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
+	// Backend is the backend of the factory's panes a hold of them
+	// (HoldHerdr) waits for off herdr ("rex", "herdr-core"), whose words
+	// name no herdr (Label); "" on herdr.
+	Backend string `json:",omitempty"`
+}
+
+// Label names hold h in words: its kind, but "panes" for a hold of the
+// factory's panes off herdr (Backend), whose kind stays herdr's.
+func (h Hold) Label() string {
+	if h.Kind == HoldHerdr && h.Backend != "" {
+		return "panes"
+	}
+	return h.Kind
 }
 
 // waitRepos are the repositories of a service's hold (Waits).
@@ -134,7 +148,7 @@ func (h heldError) Is(target error) bool { return target == ErrHeld }
 // (launch set it): a launch that goes through clears it.
 func heldWait(who string) bool {
 	switch who {
-	case HoldInfra, HoldHerdr, HoldDisk, HoldMemory, HoldPause, waitUsage, waitLogin, waitOverload:
+	case HoldInfra, HoldHerdr, HoldPanes, HoldDisk, HoldMemory, HoldPause, waitUsage, waitLogin, waitOverload:
 		return true
 	}
 	return false
@@ -298,7 +312,7 @@ func (e *Engine) lift(ctx context.Context, key string, now time.Time) {
 		attrs = append(attrs, "repo", h.Repo)
 	}
 	e.log.Info("hold lifted", attrs...)
-	e.event(ctx, 0, "hold", registry.PhaseOK, fmt.Sprintf("%s: lifted after %s (%s)", h.Kind,
+	e.event(ctx, 0, "hold", registry.PhaseOK, fmt.Sprintf("%s: lifted after %s (%s)", h.Label(),
 		textx.DurationWords(now.Sub(h.Since)), h.Reason))
 	e.clearBlocker(ctx, key)
 }
@@ -312,7 +326,7 @@ func (e *Engine) escalate(ctx context.Context, now time.Time) {
 		if h == nil || now.Sub(h.Since) < holdNeedsYou {
 			continue
 		}
-		e.raiseBlocker(ctx, key, fmt.Sprintf("%s: %s, held since %s", h.Kind, h.Reason, h.Since.Local().Format("15:04")))
+		e.raiseBlocker(ctx, key, fmt.Sprintf("%s: %s, held since %s", h.Label(), h.Reason, h.Since.Local().Format("15:04")))
 	}
 }
 
@@ -338,7 +352,7 @@ func (e *Engine) clearBlocker(ctx context.Context, key string) {
 
 // holdsOrder is the order the screen names the holds in: the ones that stop
 // every stage first.
-var holdsOrder = []string{HoldHerdr, HoldInfra, HoldDrain, HoldReboot, HoldPause, HoldDisk, HoldMemory}
+var holdsOrder = []string{HoldHerdr, HoldInfra, HoldDrain, HoldPanes, HoldReboot, HoldPause, HoldDisk, HoldMemory}
 
 // saveHolds writes the holds in force to holds.json (Layout.FactoryHolds),
 // in holdsOrder, the services' holds and then the repositories'
@@ -401,10 +415,14 @@ func (e *Engine) Blocking() []string {
 	return slices.Sorted(maps.Values(e.blockers))
 }
 
-// checkHerdr asks the factory's herdr session whether it answers. While it
-// does not, a herdr hold stops every stage, and Reveal opens `herdr
-// --session <herdr_session>` in a terminal, at most twice an hour
-// (herdrRevealGap apart). It reports whether herdr is up.
+// checkHerdr asks the factory's panes whether they answer (Deps.HerdrUp,
+// where Deps.Panes puts them). While they do not, a hold of them
+// (HoldHerdr) stops every stage, and on herdr Reveal opens `herdr --session
+// <herdr_session>` in a terminal, at most twice an hour (herdrRevealGap
+// apart). Off herdr the hold names their place and no herdr (Hold.Backend),
+// and a server that does not run is magnum's own, which `magnum panes up`
+// starts: the factory never starts or stops it. It reports whether the
+// panes are up.
 func (e *Engine) checkHerdr(ctx context.Context, now time.Time) bool {
 	if e.d.HerdrUp == nil {
 		return true
@@ -418,16 +436,29 @@ func (e *Engine) checkHerdr(ctx context.Context, now time.Time) bool {
 		e.lift(ctx, HoldHerdr, now)
 		return true
 	}
+	p := e.factoryPanes()
+	onHerdr := p.BackendName() == terminal.BackendHerdr
+	session := e.factoryHerdrSession()
 	if h == nil {
-		h = &Hold{Kind: HoldHerdr, Reason: fmt.Sprintf("the %s session does not answer", e.cfg.Factory.HerdrSession), Since: now}
+		h = &Hold{Kind: HoldHerdr, Reason: fmt.Sprintf("the %s session does not answer", session), Since: now}
+		if !onHerdr {
+			h.Backend, h.Reason = p.BackendName(), p.Where()+" does not answer"
+			if paneServerDown(err) {
+				h.Reason = "no server runs in " + p.Where() + ": `" + startCommand(p) + "` starts it"
+			}
+		}
 		e.holds[HoldHerdr] = h
-		e.log.Warn("herdr hold: every stage holds", "session", e.cfg.Factory.HerdrSession, "err", err)
-		e.event(ctx, 0, "hold", registry.PhaseBegin, "herdr: "+h.Reason+": "+err.Error())
+		if onHerdr {
+			e.log.Warn("herdr hold: every stage holds", "session", session, "err", err)
+		} else {
+			e.log.Warn("panes hold: every stage holds", "where", p.Where(), "err", err)
+		}
+		e.event(ctx, 0, "hold", registry.PhaseBegin, h.Label()+": "+h.Reason+": "+err.Error())
 	}
-	if e.d.Reveal != nil && (e.lastReveal.IsZero() || now.Sub(e.lastReveal) >= herdrRevealGap) {
+	if onHerdr && e.d.Reveal != nil && (e.lastReveal.IsZero() || now.Sub(e.lastReveal) >= herdrRevealGap) {
 		e.lastReveal = now
 		h.Tries++
-		phase, text := registry.PhaseInfo, "herdr: opened `herdr --session "+e.cfg.Factory.HerdrSession+"`"
+		phase, text := registry.PhaseInfo, "herdr: opened `herdr --session "+session+"`"
 		if rerr := e.d.Reveal(ctx); rerr != nil {
 			phase, text = registry.PhaseFail, text+": "+rerr.Error()
 		}
@@ -437,6 +468,26 @@ func (e *Engine) checkHerdr(ctx context.Context, now time.Time) bool {
 		h.Next = e.lastReveal.Add(herdrRevealGap)
 	}
 	return false
+}
+
+// factoryPanes is where the factory's panes are (Deps.Panes), the config's
+// when the daemon was given none.
+func (e *Engine) factoryPanes() terminal.Endpoint {
+	if e.d.Panes != (terminal.Endpoint{}) {
+		return e.d.Panes
+	}
+	return e.cfg.FactoryPanes()
+}
+
+// factoryHerdrSession is the herdr session the hold of the factory's panes
+// names and opens on herdr: [factory] herdr_session, as every build named
+// it, but the session the panes are in while a move from another herdr
+// session waits (Deps.Panes is not the config's herdr session).
+func (e *Engine) factoryHerdrSession() string {
+	if p := e.factoryPanes(); p.BackendName() == terminal.BackendHerdr && !p.Same(config.HerdrPanes(e.cfg.FactoryHerdr())) {
+		return p.Name
+	}
+	return e.cfg.Factory.HerdrSession
 }
 
 // pressure reads the disk and the memory. Under pressure a disk or memory

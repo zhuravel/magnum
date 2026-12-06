@@ -45,10 +45,11 @@ func (h Hold) StopsEveryStage() bool {
 // the service.
 func (h Hold) stopsTask(t registry.Task) bool { return !h.StopsEveryStage() && h.holdsRepo(t.Repo) }
 
-// isDrain reports whether hold h is a drain (HoldDrain, HoldReboot): nothing
-// new starts, and what it holds back records no wait of the task's.
+// isDrain reports whether hold h is a drain (HoldDrain, HoldReboot, and a
+// move of the factory's panes, HoldPanes): nothing new starts, and what it
+// holds back records no wait of the task's.
 func (h Hold) isDrain() bool {
-	return h.Kind == HoldDrain || h.Kind == HoldReboot
+	return h.Kind == HoldDrain || h.Kind == HoldReboot || h.Kind == HoldPanes
 }
 
 // StoppingHold is the hold in hs that stops the next step of task t: t is a

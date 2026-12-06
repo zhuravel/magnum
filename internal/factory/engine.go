@@ -47,6 +47,7 @@ import (
 	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -381,6 +382,14 @@ type Deps struct {
 	MySQL   func(ctx context.Context) error
 	HerdrUp func(ctx context.Context) error
 	Reveal  func(ctx context.Context) error
+	// Panes is where the factory's panes are, the destination its agents
+	// store's ids belong to (app.Panes.Binding: the store's record, which
+	// differs from the config's while a move waits); its hold of the panes
+	// names it (checkHerdr). Zero is the config's (config.Config.FactoryPanes).
+	Panes terminal.Endpoint
+	// PanesMove is the move of the factory's panes this daemon owes from
+	// its start (panes_move.go); nil for none.
+	PanesMove *PanesMove
 	// Services checks the machine's services the copies need, the MySQL and
 	// the Redis (services.go, internal/services): a service that is down
 	// holds the work that needs it. nil checks none and holds nothing; only
@@ -613,6 +622,9 @@ type Engine struct {
 	// session (reviewHerdrDown).
 	lastReveal     time.Time
 	reviewRevealed time.Time
+	// moveBegun is whether the move of the factory's panes said that it
+	// began (tendPanesMove).
+	moveBegun bool
 	// reviewPing is Deps.ReviewHerdrUp's answer in tick `tick`
 	// (reviewHerdrDown): one ping a tick, however many tasks ask.
 	reviewPing struct {
@@ -1272,6 +1284,10 @@ func (e *Engine) RunLocked(ctx context.Context) error {
 			continue
 		}
 		if err := e.Tick(ctx); err != nil && ctx.Err() == nil {
+			if errors.Is(err, ErrPanesMoved) { // panes_move.go: the next daemon starts on the new destination
+				e.log.Info("magnum factory daemon exits: its panes moved", "err", err)
+				return err
+			}
 			e.log.Warn("factory tick", "err", err)
 		}
 		if e.draining.Load() {
@@ -1572,6 +1588,11 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	e.hold(ctx, failures)
 	e.escalate(ctx, now)
+	// panes_move.go: after the passes took what ended; a move done is
+	// ErrPanesMoved, which ends the daemon.
+	if err := e.tendPanesMove(ctx, tasks); err != nil {
+		errs = append(errs, err)
+	}
 	if !e.draining.Load() { // a toast and the sidebar may take 25 s: alerts.json lets the next daemon deliver them
 		e.deliverAlerts(ctx, tasks) // after every step that may have alerted
 	}

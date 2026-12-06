@@ -6902,6 +6902,102 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - Mutants: 27, all killed, among them a raise regardless of the focus (against the app's, the cli's and the
       engine's tests each) and both of the review's survivors.
 
+- **The factory's panes move with their binding, and off herdr the factory stops no server and says no herdr**
+  (2026-12-06, bridge S14; plan D4 and D5).
+  - Why: S5 replaced a factory record of another destination with a warning and opened the config's. The agents
+    store still held the ids that the old server numbered, so the new server was asked for panes it never had: a
+    live agent in the old place read as lost, and its role could start a second time beside it. D4 says that the
+    factory follows `[panes] factory` at its restart. So a record of another destination is now a move.
+  - At the build (cli/factory_panes.go, `factoryPanesAt`). With no record, or one of the config's destination
+    (`Endpoint.Same`), nothing changed. A record of another destination while rows hold ids
+    (`PRsWithHerdrIDs`) opens the panes where the record says: the runtime (`runtime.Deps.Binding`), the guard,
+    the volume heal and the hold (`factory.Deps.Panes`) all drive that binding. The daemon gets
+    `Deps.PanesMove`, from the record to the config's destination. With no row holding an id there is nothing to
+    park, so the config's destination is recorded at once, as every build did. That keeps herdr's tests as they
+    were: a factory moved to your session's socket with no ids still reads your session once. A record this build
+    cannot read is replaced while no row holds an id, and with ids held the daemon refuses to start, because
+    nothing says whose server numbered them.
+  - In the engine (factory/panes_move.go). While a move is owed, `drainsHeld` holds every launch, effect, round,
+    check, claim and talk, and `MayPrompt` holds the prompts too (install's drain lets a turn's next prompt go, but
+    a prompt into an agent about to be parked is cut). At the end of each tick `tendPanesMove` tries the move in
+    this order, and the first step that cannot go on is the hold's reason:
+    1. The work and the turns in flight end (`rebootDrainWork`).
+    2. The new destination is asked once (`ToUp`: one List through its adapter, opened at the first ask). No
+       server there passes, since the next daemon's own hold waits for `magnum panes up`. Any other refusal waits,
+       and the move never guesses. Rex's answer for a label that two sessions share (exit 3, "is ambiguous") is
+       rexterm's ErrUnavailable, so it waits with Rex's words.
+    3. The runtime parks every row's sessions where they are (`runtime.ParkForMove`).
+    4. The ids are forgotten (`ForgetHerdrIDs`), and the config's destination is recorded.
+    5. The tick returns `ErrPanesMoved`. RunLocked returns it and the command exits 1, so launchd's KeepAlive
+       (SuccessfulExit false) starts the daemon on the new destination. A daemon run by hand says to start it
+       again.
+  - Why an exit and not a reopen in the same process: the runtime, its agents manager's names, the guard, the
+    notifier and the volume heal are built on the binding at the build. A restart is the one path that builds all
+    of them on the new one, as the review daemon's move between herdr sessions does (pane_move.go).
+  - `ParkForMove` asks no server when no row holds an id. It reads the old server first, and a server that does
+    not answer waits with every row untouched: the ids are never forgotten unchecked, and the blocker names the
+    command that starts the old server. Per row, a liaison's talk at work (its talk lock) waits, you in one of its
+    panes (`operatorOn`) waits, then Recover, Park (ErrBusy for an agent at work waits) and the close of its
+    retired panes run. Off herdr, Park closes only the factory's own groups, since List is scoped to its space or
+    session.
+  - The hold is `panes` (`HoldPanes`): a drain to the tasks it stops (`isDrain`), a held wait to the screen
+    (`heldWait`), saved in holds.json after the install drain. The screen says `panes moving: new work waits`,
+    `magnum factory status` says `held: panes: <reason>` with no second "since" (the reason names its start),
+    `magnum resume` says it still holds until the restart, and after `holdNeedsYou` (30 minutes) it is a NEEDS
+    YOU blocker.
+  - Off herdr, the hold of the factory's own panes (`checkHerdr`) keeps its kind (`HoldHerdr`, so every reader of
+    holds.json stops the stages as before) and gets `Hold.Backend`, and `Hold.Label` says `panes`. Its reason names
+    the place and the start command (`no server runs in Rex session factory: magnum panes up rex starts it`), and
+    no herdr client is opened. On herdr the words are the same, but a hold during a move from another herdr
+    session names and opens the session the panes are in (`factoryHerdrSession`).
+  - The local review already runs its rounds on the review side's backend (the tagged App on
+    `Config.ReviewPanes`), whatever the factory's binding, so nothing moved there. Its wait off herdr is
+    `HoldPanes` with words that name magnum's review panes and `magnum panes up`, and a round that did not finish
+    while they were down runs again with words that name their place.
+  - volume.go (the first commit). The heal of a volume that macOS denies decides by the binding that the runtime
+    drives: off herdr `ownSession` is false, so no server is stopped. The task needs you at once with a line that
+    names magnum's Rex server or herdr-core core, what to allow and `magnum panes restart <backend> --drain`
+    (`DeniedError.Panes`). The line for a copy that the daemon cannot read either names the place's server off
+    herdr.
+  - The guard. `factoryGuard` compares bindings, so magnum's review space on the factory's own socket (Rex's
+    session reviews, herdr-core's space reviews in core session magnum) is a destination of its own that the guard
+    reads, also while a move waits. A test now pins it.
+  - D5: one herdr-core core session holds the spaces of both daemons. If its holder ends (a reboot, a logout,
+    `hc server stop`, a crash of the core), the programs in the panes of both daemons end at once, and the ids in
+    both registries name terminals that are gone. Each daemon then recovers its own sessions by their
+    conversations, which is S10's recovery of the panes, built beside this slice. Nothing on the factory's restart
+    path stops or restarts that core: the adapters have no server stop, the bridge does not implement the
+    runtime's server stop (a test asserts it), volume.go stops a server only on a herdr binding, `factory install`
+    only reloads the launchd job, and a move's park closes only the factory's own groups. Only `magnum panes
+    restart herdr-core`, under the drains of both daemons, restarts the core, and `hc server restart` keeps the
+    programs running.
+  - Tests, failing first. In factory: TestADaemonThatOwesAMoveHoldsNewWorkThenParksForgetsAndRecords (herdr to
+    herdr-core, herdr-core to Rex, Rex to herdr), TestAMoveWaitsForALocalRoundInFlight,
+    TestAMoveWaitsForTheOldServerAParkAndANewDestinationItCannotTell, TestADaemonByHandSaysToStartItAgainOnceItMoved,
+    TestADaemonWithNoMoveHoldsNothingForOne, TestTheDaemonEndsItsRunOnceItsPanesMoved,
+    TestTheMovesHoldIsTheWaitOfATaskWithNoneAndAFactoryHold, TestTheHoldOfTheFactorysPanesOffHerdrSaysNoHerdr,
+    TestTheHoldOfTheFactorysPanesOnHerdrIsHerdrs and TestALocalReviewOffHerdrWaitsForTheReviewPanesInNoHerdrWords
+    (Rex and herdr-core). In the runtime: TestAMoveParksEveryRowAndTheNewPanesResumeEachConversationOnce (an
+    attempt, a liaison and a fixer, each resumed once in the new panes, nothing started in the old),
+    TestAMoveWaitsForYouInAPaneAndForAnAgentAtWork, TestAMoveParksNothingWhileTheOldServerIsDown,
+    TestAMoveOffHerdrClosesOnlyTheFactorysGroups, TestAHealOffHerdrStopsNoServerAndNamesItsServer,
+    TestADenialTheDaemonSharesOffHerdrNamesThePlace and TestTheHealKnowsTheSessionItDrivesWhileAMoveWaits. In cli:
+    TestTheFactoryMovesItsPanesAcrossBackends (herdr to herdr-core to Rex and back over fakes: parked, forgotten,
+    recorded, restarted with no move owed, the new destination only listed, the review space only listed, no
+    server stopped), TestAMoveToARexLabelTwoSessionsShareIsRefused (a fake rex binary),
+    TestTheGuardSeesTheReviewSpaceOnTheSameSocket (Rex and herdr-core),
+    TestTheStatusShowsAMoveOfTheFactorysPanesAndTheirHoldOffHerdr, TestResumeSaysAMoveOfTheFactorysPanesStillHolds,
+    and new cases of TestTheFactoryRecordsWhereItsPanesAre. herdr's existing tests assert what they asserted.
+  - Mutants: 44, all killed (factory 25, runtime 9, cli 10). Among them the S5 behaviour (a record of another
+    destination replaced), a move with no ids held, each step of the move skipped or out of its order, a supervised
+    daemon read the wrong way, the guard on raw sockets, the heal's own-session check without its backend, and
+    every off-herdr word.
+  - Left: `[panes] backend` and `[panes] factory` still refuse `rex` and `herdr-core` (S11 lifts it), so only a
+    record a test writes moves the factory off herdr today. The switch is then `factory install --drain` after
+    the config changes, and the old server must answer until the move parks. No migration (kv `herdr.panes` in the
+    agents store), no new key, no new dependency and no new environment variable of magnum's
+    (`XPC_SERVICE_NAME` is launchd's, read as the review daemon reads it).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

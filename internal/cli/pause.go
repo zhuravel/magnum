@@ -551,7 +551,9 @@ func factoryStillHeld(l paths.Layout, pid int) []string {
 	for _, h := range hs {
 		switch h.Kind {
 		case factory.HoldHerdr, factory.HoldInfra:
-			out = append(out, h.Kind+": "+h.Reason+": the factory tries again by itself")
+			out = append(out, h.Label()+": "+h.Reason+": the factory tries again by itself")
+		case factory.HoldPanes:
+			out = append(out, h.Reason+": the daemon restarts there once the move is done")
 		case factory.HoldDisk, factory.HoldMemory:
 			out = append(out, h.Kind+": "+h.Reason+": it lifts once the Mac has room")
 		}

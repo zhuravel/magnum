@@ -201,19 +201,45 @@ func volumeOf(dir string) string {
 	return dir
 }
 
+// deniedOffHerdr is DeniedLine for panes off herdr (p, where they are):
+// the server that cannot read volume is magnum's own (Rex's server,
+// herdr-core's core), which the factory never stops: whom to allow, where,
+// and the command that restarts it, then your retry.
+func deniedOffHerdr(p terminal.Endpoint, volume string) string {
+	backend := p.BackendName()
+	server, who := "magnum's "+backend+" server", backend
+	switch backend {
+	case terminal.BackendRex:
+		server, who = "magnum's Rex server", "Rex"
+	case terminal.BackendHerdrCore:
+		server, who = "magnum's herdr-core core", "hc"
+	}
+	return "macOS blocks " + server + " (" + p.Where() + ") from reading " + volume + ": allow " + who + " and magnum in " +
+		setting(volume) + " (or Full Disk Access, if that toggle is absent), restart it (`magnum panes restart " + backend +
+		" --drain`), then retry"
+}
+
 // DeniedError is Send's answer while macOS blocks the factory's herdr
 // server from reading Volume after the heal, or while the factory may not
-// heal it (its herdr session is yours, its herdr has no server.stop), or
-// once Held (what lives in its session) held the stop for holdLimit: the
-// task needs you until your retry, with DeniedLine (App is the [terminal]
-// app), or with heldLine once something held it.
-type DeniedError struct{ Volume, App, Held string }
+// heal it (its herdr session is yours, its herdr has no server.stop, its
+// panes are off herdr), or once Held (what lives in its session) held the
+// stop for holdLimit: the task needs you until your retry, with DeniedLine
+// (App is the [terminal] app), or with heldLine once something held it.
+// Panes is where the factory's panes are (zero: herdr): off herdr the line
+// names magnum's own server instead (deniedOffHerdr).
+type DeniedError struct {
+	Volume, App, Held string
+	Panes             terminal.Endpoint
+}
 
 // Error is the line the task waits on you for: heldLine when Held is set,
-// else DeniedLine.
+// else DeniedLine, or deniedOffHerdr off herdr.
 func (e *DeniedError) Error() string {
-	if e.Held != "" {
+	switch {
+	case e.Held != "":
 		return heldLine(e.Volume, e.Held)
+	case e.Panes.BackendName() != terminal.BackendHerdr:
+		return deniedOffHerdr(e.Panes, e.Volume)
 	}
 	return DeniedLine(e.Volume, e.App)
 }
@@ -470,10 +496,14 @@ func (r *Runtime) launchDenied(ctx context.Context, t registry.Task, a registry.
 	}
 	if !r.s.readable(dir) {
 		if r.first("unreadable:" + a.ID + ":" + dir) {
-			r.log.Warn("an agent's pane cannot read its copy, nor can the daemon: no herdr server is restarted", "task", t.ID,
+			server, logged := "its herdr server", "herdr server" // off herdr no heal restarts a server: in no herdr words
+			if b := r.binding(); b.BackendName() != terminal.BackendHerdr {
+				server, logged = "the server of "+b.Where(), "server"
+			}
+			r.log.Warn("an agent's pane cannot read its copy, nor can the daemon: no "+logged+" is restarted", "task", t.ID,
 				"role", st.role.Name, "copy", dir)
 			r.event(ctx, t.ID, registry.PhaseInfo, st.role.Name+"'s agent exited at its start ("+line+"), and the factory cannot read "+
-				dir+" either: the copy's or its volume's, so its herdr server is not restarted")
+				dir+" either: the copy's or its volume's, so "+server+" is not restarted")
 		}
 		return false, nil
 	}
@@ -558,7 +588,7 @@ func (r *Runtime) restartWait(h *heal) *WaitError {
 func (r *Runtime) deniedErr(h *heal) *DeniedError {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return &DeniedError{Volume: h.volume, App: r.d.Config.Terminal.App, Held: h.held}
+	return &DeniedError{Volume: h.volume, App: r.d.Config.Terminal.App, Held: h.held, Panes: r.binding()}
 }
 
 // tell sends heal h of task t (role st's refusal) to you now, held being
@@ -605,8 +635,8 @@ func (r *Runtime) stopFor(ctx context.Context, t registry.Task, a registry.Attem
 	volume, line, role, pane := h.volume, h.line, h.role, h.pane
 	r.mu.Unlock()
 	stopper, ok := r.d.Herdr.(serverStopper)
-	if !ok || !ownSession(r.d.Config) {
-		return r.tell(ctx, t, st, h, st.role.Name+"'s agent exited at its start ("+line+"); "+notOwnSession(r.d.Config), "")
+	if !ok || !ownSession(r.d.Config, r.binding()) {
+		return r.tell(ctx, t, st, h, st.role.Name+"'s agent exited at its start ("+line+"); "+notOwnSession(r.binding()), "")
 	}
 	if err := r.mayRestart(ctx, t, st); err != nil {
 		return err
@@ -765,14 +795,17 @@ func (r *Runtime) healStep(ctx context.Context, t registry.Task, a registry.Atte
 	return nil
 }
 
-// ownSession reports whether the factory's herdr session is its own: a
-// named session that is neither yours ([terminal] session, [herdr] socket)
-// nor magnum's review panes'. Only its server may a heal stop. The
-// comparisons are of bindings (terminal.Endpoint.Same: on herdr one
-// socket, one server); the factory's panes off herdr are in no herdr
-// session, so it stops no server there.
-func ownSession(c *config.Config) bool {
-	f, y, rv := c.FactoryPanes(), c.YourPanes(), c.ReviewPanes()
+// ownSession reports whether the herdr session the runtime drives (f, its
+// binding: Deps.Binding) is the factory's own: a named session that is
+// neither yours ([terminal] session, [herdr] socket) nor magnum's review
+// panes'. Only its server may a heal stop. The comparisons are of bindings
+// (terminal.Endpoint.Same: on herdr one socket, one server); panes off
+// herdr are in no herdr session, so it stops no server there: magnum's own
+// Rex server and herdr-core core restart only through `magnum panes
+// restart`. The binding decides, not the config: while a move of the
+// factory's panes waits, the runtime still drives the place they move from.
+func ownSession(c *config.Config, f terminal.Endpoint) bool {
+	y, rv := c.YourPanes(), c.ReviewPanes()
 	if f.BackendName() != terminal.BackendHerdr {
 		return false
 	}
@@ -785,9 +818,10 @@ func ownSession(c *config.Config) bool {
 }
 
 // notOwnSession says why a heal stops no server (ownSession false, or a
-// herdr with no stop): on herdr in the words every build used.
-func notOwnSession(c *config.Config) string {
-	if f := c.FactoryPanes(); f.BackendName() != terminal.BackendHerdr {
+// herdr with no stop), f the binding the runtime drives: on herdr in the
+// words every build used.
+func notOwnSession(f terminal.Endpoint) string {
+	if f.BackendName() != terminal.BackendHerdr {
 		return "the factory's panes are in " + f.Where() + ", whose server it never stops"
 	}
 	return "the factory's herdr session is not its own, so it never stops its server"

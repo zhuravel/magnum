@@ -40,6 +40,7 @@ import (
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -154,6 +155,12 @@ type Deps struct {
 	// pane the runtime's agents manager makes gets its copy's and role's
 	// folder there as TMPDIR (agents.Deps.Scratch). nil = none.
 	Scratch *scratch.Space
+	// Binding is where the panes Herdr drives are (app.Panes.Binding: the
+	// agents store's record, which differs from the config's while a move
+	// of the factory's panes waits): the heal stops a server only on herdr,
+	// in the factory's own session, and names the place it is in. Zero is
+	// the config's ([panes] factory: Config.FactoryPanes).
+	Binding terminal.Endpoint
 }
 
 // onlyIdentityToken is f, an identity's env (Deps.IdentityEnv), with every
@@ -406,6 +413,15 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 // and their snapshots read the factory's agents through it, by their names
 // off herdr too.
 func (r *Runtime) Herdr() agents.Herdr { return r.d.Herdr }
+
+// binding is where the panes the runtime drives are (Deps.Binding, else
+// the config's).
+func (r *Runtime) binding() terminal.Endpoint {
+	if r.d.Binding != (terminal.Endpoint{}) {
+		return r.d.Binding
+	}
+	return r.d.Config.FactoryPanes()
+}
 
 // ErrDraining is a launch the daemon's drain stopped while it waited for the
 // stagger (BeginDrain): no agent started.

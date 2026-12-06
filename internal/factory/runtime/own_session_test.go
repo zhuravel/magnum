@@ -52,7 +52,7 @@ func TestTheHealStopsOnlyTheFactorysOwnHerdrSession(t *testing.T) {
 		}(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ownSession(tc.c); got != tc.own {
+			if got := ownSession(tc.c, tc.c.FactoryPanes()); got != tc.own {
 				t.Errorf("ownSession = %v, want %v", got, tc.own)
 			}
 		})
@@ -64,11 +64,11 @@ func TestTheHealStopsOnlyTheFactorysOwnHerdrSession(t *testing.T) {
 func TestAHealThatStopsNoServerSaysWhereThePanesAre(t *testing.T) {
 	c := &config.Config{}
 	c.Factory.HerdrSession = "factory"
-	if got, want := notOwnSession(c), "the factory's herdr session is not its own, so it never stops its server"; got != want {
+	if got, want := notOwnSession(c.FactoryPanes()), "the factory's herdr session is not its own, so it never stops its server"; got != want {
 		t.Fatalf("on herdr: %q, want %q", got, want)
 	}
 	c.Panes.Factory, c.Rex = terminal.BackendRex, config.DefaultRex()
-	if got := notOwnSession(c); !strings.Contains(got, "Rex session factory") || strings.Contains(got, "herdr session") {
+	if got := notOwnSession(c.FactoryPanes()); !strings.Contains(got, "Rex session factory") || strings.Contains(got, "herdr session") {
 		t.Fatalf("on Rex: %q, want the Rex session named", got)
 	}
 }

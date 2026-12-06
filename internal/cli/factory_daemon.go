@@ -99,6 +99,11 @@ func runFactoryDaemonCmd(c *Context, level string, pos []string) int {
 	}
 	defer d.Close()
 	if err := d.Engine.RunLocked(context.Background()); err != nil {
+		if errors.Is(err, factory.ErrPanesMoved) { // factory/panes_move.go: no failure, and launchd starts it there
+			d.Log.Info("magnum factory daemon exits: its panes moved", "err", err)
+			fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)
+			return 1
+		}
 		d.Log.Error("magnum factory daemon stopped", "err", err)
 		fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)
 		return 1
@@ -356,10 +361,11 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	git := gitx.New(d.GitRun)
 	git.HTTPSFetch = true
 	memory := func(ctx context.Context) engine.MemorySample { return engine.ReadMemory(ctx, quiet, time.Now()) }
-	// The factory's panes open where [panes] factory says, through the one
-	// constructor the review daemon's open through, recorded in its agents
-	// store.
-	panes, err := factoryPanes(context.Background(), cfg, d.Agents, d.Log)
+	// The factory's panes open where its agents store records them, through
+	// the one constructor the review daemon's open through: where [panes]
+	// factory says, or, while a move to there waits, where their ids were
+	// numbered (moveTo is then the config's destination).
+	panes, moveTo, err := factoryPanes(context.Background(), cfg, d.Agents, d.Log)
 	if err != nil {
 		return nil, fmt.Errorf("factory: %w", err)
 	}
@@ -395,7 +401,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	}
 	if d.Runtime, err = runtime.New(runtime.Deps{Config: cfg, Layout: l, Herdr: panes.Agents, Store: d.Agents, Registry: d.Registry,
 		Runner: run, Memory: memory, MayStart: mayStart, MayPrompt: mayPrompt, IdentityEnv: ids.env, FixerEnv: identity.FixerEnv(cfg),
-		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp}); err != nil {
+		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Binding: panes.Binding}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
 	}
 	deps := factory.Deps{
@@ -405,6 +411,9 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		MemProcs: func(ctx context.Context) ([]factory.MemProc, error) { return factory.ReadMemProcs(ctx, quiet) },
 		Disk:     inspDiskFree,
 		HerdrUp:  d.Runtime.HerdrUp,
+		// Where the panes are, and the move to the config's destination
+		// this daemon owes (factory/panes_move.go).
+		Panes: panes.Binding,
 		// The controls (factory/control.go): the build work.json names, and
 		// the Mac's boot time, which ends a drain for a reboot.
 		Build: engine.CurrentBuild(c.Version, "").Label(),
@@ -412,6 +421,9 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// The scratch space its agents managers share: the engine counts
 		// each of its removals as work a restart would cut.
 		Scratch: sp,
+	}
+	if moveTo != nil {
+		deps.PanesMove = factoryPanesMove(cfg, d.Agents, panes.Binding, *moveTo, d.Log)
 	}
 	// The tickets of intake: the [jira] site's client, reading with curl
 	// (the token on stdin, never in a pane).
@@ -460,7 +472,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	deps.Notifier = d.Notifier
 	if panes.Herdr != nil {
 		d.Sidebar = &notify.Notifier{Herdr: panes.Herdr, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
-		deps.Sidebar, deps.Reveal = d.Sidebar.Sidebar, factoryReveal(cfg, run)
+		deps.Sidebar, deps.Reveal = d.Sidebar.Sidebar, factoryRevealSession(cfg, panes.Binding.Name, run)
 	}
 	// The loop's watchdog names the volumes the copies are on when it says
 	// a stall (factory/stall.go): read from the mount table, never opened.
@@ -839,8 +851,15 @@ var stagingNumbers = regexp.MustCompile(`[0-9]+(?:[.,][0-9]+)*`)
 // (`herdr --session <herdr_session>`) through internal/reveal, in the
 // configured terminal app, in a new window.
 func factoryReveal(cfg *config.Config, run execx.Runner) func(ctx context.Context) error {
+	return factoryRevealSession(cfg, cfg.FactoryHerdr().Name, run)
+}
+
+// factoryRevealSession is factoryReveal of herdr session session: the one
+// the factory's panes are in, [factory] herdr_session's but while a move
+// from another herdr session waits.
+func factoryRevealSession(cfg *config.Config, session string, run execx.Runner) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		_, err := reveal.Reveal(ctx, run, cfg.Terminal, "", reveal.Options{Session: cfg.FactoryHerdr().Name, NewWindow: true})
+		_, err := reveal.Reveal(ctx, run, cfg.Terminal, "", reveal.Options{Session: session, NewWindow: true})
 		return err
 	}
 }
