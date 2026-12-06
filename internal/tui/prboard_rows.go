@@ -167,10 +167,15 @@ type PRBoardRow struct {
 	// store.KVPRStar), so it leads its section, the open PRs or the
 	// recently closed ones, whatever the sort; StarredAt is when (zero when
 	// the record does not say). The title's first tag marks it.
-	Starred        bool
-	StarredAt      time.Time
-	Muted          bool
-	Notes          bool      // the repository has reviewer notes (magnum notes)
+	Starred   bool
+	StarredAt time.Time
+	Muted     bool
+	Notes     bool // the repository has reviewer notes (magnum notes)
+	// Panes is the backend of the destination its watch runs its review
+	// panes on when that is not the daemon's binding ([[watch]] panes:
+	// "rex", "herdr-core", "herdr"); "" on the daemon's binding. The title
+	// tags an open PR with it.
+	Panes          string
 	NextEligibleAt time.Time // earliest next automatic review; zero when not scheduled
 	// LastError is the one-line explanation of the PR's stored error (for a
 	// PR in needs_attention, why it needs you); ErrorFix the next step and
@@ -1008,7 +1013,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	r.Title, r.Author, r.URL = cleanText(r.Title), cleanText(r.Author), cleanText(r.URL)
 	r.Issue, r.IssueURL = cleanText(r.Issue), cleanText(r.IssueURL)
 	r.State, r.GHState, r.Slot, r.LastError = cleanText(r.State), cleanText(r.GHState), cleanText(r.Slot), cleanText(r.LastError)
-	r.HeadSHA, r.SlotHold = cleanText(r.HeadSHA), cleanText(r.SlotHold)
+	r.HeadSHA, r.SlotHold, r.Panes = cleanText(r.HeadSHA), cleanText(r.SlotHold), cleanText(r.Panes)
 	r.Wait, r.WaitDetail, r.SnoozedBy = cleanText(r.Wait), cleanText(r.WaitDetail), cleanText(r.SnoozedBy)
 	r.WaitNarrow, r.PinnedBy = cleanText(r.WaitNarrow), cleanText(r.PinnedBy)
 	r.CodexFlag, r.CodexFlagSentence, r.MuteReason = cleanText(r.CodexFlag), cleanText(r.CodexFlagSentence), cleanText(r.MuteReason)

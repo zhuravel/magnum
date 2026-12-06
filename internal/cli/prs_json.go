@@ -51,6 +51,7 @@ type prsJSONRow struct {
 	StarredAt        time.Time         `json:"starred_at,omitzero"` // when; left out while not starred
 	Muted            bool              `json:"muted"`
 	Notes            bool              `json:"notes"`
+	Panes            string            `json:"panes,omitempty"` // the backend its watch runs its review panes on off the daemon's binding ([[watch]] panes); left out on the binding
 	NextEligibleAt   time.Time         `json:"next_eligible_at,omitzero"`
 	LastError        string            `json:"last_error"`
 	ErrorFix         string            `json:"error_fix"`
@@ -446,7 +447,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		PendingReplies: r.Replies, StalemateThreads: listOf(r.Stalemate),
 		Findings: mapPtr(r.Findings, prsJSONFindingsOf), CI: mapPtr(r.CI, prsJSONCIOf),
 		Reviewers: mapList(r.Reviewers, prsJSONReviewerOf), SinceReview: mapPtr(r.SinceReview, prsJSONDeltaOf),
-		Slot: r.Slot, SlotHold: r.SlotHold, Pinned: r.Pinned, Starred: r.Starred, StarredAt: r.StarredAt, Muted: r.Muted, Notes: r.Notes, NextEligibleAt: r.NextEligibleAt,
+		Slot: r.Slot, SlotHold: r.SlotHold, Pinned: r.Pinned, Starred: r.Starred, StarredAt: r.StarredAt, Muted: r.Muted, Notes: r.Notes, Panes: r.Panes, NextEligibleAt: r.NextEligibleAt,
 		LastError: r.LastError, ErrorFix: r.ErrorFix, ErrorDetail: listOf(r.ErrorDetail), AttentionKind: r.AttentionKind, AttentionSum: r.AttentionSum, RoundsToday: r.RoundsToday,
 		LastRound: mapPtr(r.LastRound, prsJSONRoundOf), RoundWhy: mapPtr(r.RoundWhy, prsJSONRoundWhyOf),
 		Progress: mapPtr(r.Progress, prsJSONProgressOf), Spend: mapPtr(r.Spend, prsJSONSpendOf), Wait: r.Wait, WaitDetail: r.WaitDetail,

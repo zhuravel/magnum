@@ -589,8 +589,10 @@ func (p *prbPainter) numCell(r PRBoardRow) cell {
 
 // titleCell is the title after the row's tags: ✪ starred, 📌 pinned, !
 // failed or stalemated (a thread magnum stopped arguing in), the label
-// badges, draft, muted, fix off (switched out of autofix). The title is the
-// last run (the cursor row bolds it; titleFit cuts only it).
+// badges, draft, muted, fix off (switched out of autofix), the backend its
+// watch runs its review panes on off the daemon's binding (an open PR's
+// alone). The title is the last run (the cursor row bolds it; titleFit
+// cuts only it).
 func (p *prbPainter) titleCell(r PRBoardRow) cell {
 	var c cell
 	if r.Starred {
@@ -616,6 +618,9 @@ func (p *prbPainter) titleCell(r PRBoardRow) cell {
 	}
 	if tag, st, ok := p.openTag(r); ok {
 		c = append(c, seg{tag, st}, seg{" ", lipgloss.Style{}})
+	}
+	if r.Panes != "" && !mergedOnGitHub(r) && !closedUnmerged(r) {
+		c = append(c, seg{oneLine(r.Panes), p.pal.tag}, seg{" ", lipgloss.Style{}})
 	}
 	title := oneLine(r.Title)
 	if title == "" {

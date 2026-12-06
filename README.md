@@ -589,6 +589,64 @@ What you see during a switch:
   names a move of its panes that is due or waits.
 - `magnum doctor` names the bound place in its `panes` row.
 
+One watch can run its review panes on another backend than `[panes] backend`: `panes` in its `[[watch]]`
+takes `""` (the default: `[panes] backend`), `"herdr"`, `"rex"` or `"herdr-core"`, and `magnum config` refuses
+any other value as it refuses one in `[panes]`. The review daemon then drives that watch's panes at the review
+place of that backend (`[herdr] review_session`, `[rex] review_session` or `[herdr_core] review_space`), beside
+its own binding, and every other watch stays where `[panes] backend` puts it. The ids of a routed pane carry
+its destination's prefix in the registry (`rex:`, `hc:`, or `herdr:` while the daemon itself is not on herdr),
+and an id without a prefix is the daemon's own binding's, as every row from before. No migration runs.
+
+To run the `zhuravel` watch's panes on Rex:
+
+1. Run `magnum panes up rex`, unless magnum's Rex server already runs.
+2. Add `panes = "rex"` to that `[[watch]]`, and run `magnum config` to see any refusal.
+3. Let the daemon restart on the new config (its idle restart does it, or run `magnum daemon-restart --drain`).
+
+```toml
+[[watch]]
+owner = "zhuravel"
+panes = "rex"
+```
+
+At each tick, before it starts rounds, the daemon moves that watch's PRs alone. It binds the destination to its
+server's ids once (a Rex session by its full id, and a label that two sessions share is refused, never guessed),
+opens it and records it (kv `herdr.panes.rex`). Then each PR of the watch whose panes are still elsewhere is
+parked there once no round, open or fix holds it, and forgets its ids. Its next round resumes each conversation
+in the new place, and nothing is launched twice. To send the watch back, remove `panes` (or set it to `""`) and
+let the daemon restart: the same move parks its PRs on Rex and brings them back, and the record of a destination
+goes once no PR holds its ids and no watch selects it.
+
+A PR whose move is due or waits gets no new round, and the other watches go on. A move that cannot go on says
+why once (`herdr.watch_panes_move_waits`), is recorded under its watch (kv `herdr.panes_move.<owner>`) and
+toasts after 30 minutes. While a routed destination's server does not answer, its PRs keep their panes, and the
+daemon keeps that destination's last look, so it never reads those panes as gone. A routed place that went away
+(the Rex session closed, a new core state) is asked about at once when a layout finds it gone or its server
+restarts: its PRs forget their ids without parks once no round of theirs is in flight, and the daemon binds the
+config's place again. A restart of one destination's server is said for that destination alone.
+
+The review daemon's start brings up magnum's own server of every destination that a watch selects, and the one
+that a registry record still holds while a watch that you sent back moves its PRs. It never starts a server of
+yours.
+`magnum install`, `magnum panes restart`, the `server:` lines of `magnum status` and the server checks of
+`magnum doctor` take those servers too.
+
+What you see while a watch is routed:
+
+- `magnum status`: the review daemon's line names each routed watch's place, `watch zhuravel's panes in Rex
+  session reviews (id session:0193…)`. A move that waits is the watch's pause (`watch:zhuravel`), and a move
+  that is due is a warning that says how many of its PRs are still elsewhere.
+- `magnum doctor`: a `watch zhuravel panes` row, a PASS that names the place, or a WARN for a move that is due
+  or waits.
+- The board: each open PR of the watch carries a short tag before its title (`rex`), and its row stays one
+  line. A PR that waits for the move says `review · panes moving` in its state cell, and the titles of the
+  board and the dashboard say `zhuravel panes moving` while a move waits.
+- `o`, `magnum open`, `magnum attention` and `reveal_on_attention` show a routed pane on its destination, by its
+  prefix.
+
+The factory is not routed: its panes follow `[panes] factory`, its local review `[panes] backend`, your session
+stays herdr's, and `magnum eval run --panes` is unchanged.
+
 The factory's local review follows the review panes once the factory daemon starts on the new config
 (`magnum factory install --drain`). It and `magnum eval` reach them by the ids that the review daemon
 records, when that record is of the place the config names, and by its label otherwise. The factory's own
@@ -2201,6 +2259,7 @@ allow_bot_authors = ["helper[bot]"]
 skip_departed_authors = true       # default: a branch PR by someone (not a bot) no longer a member or collaborator is not reviewed
 roles = ["claude-review", "codex-review", "claude-simplify", "codex-judge"]
 stakes = "A SaaS on the public internet: merchants' money and shoppers' personal data."   # what its repositories put at risk
+# panes = "rex"                    # its review panes on another backend than [panes] backend ("" = that one; Configuration: [panes])
 
 [[repo]]                           # an internal tool of the same owner states its own
 repo = "talkable/example"

@@ -7424,6 +7424,78 @@ skill versions); people add theirs to the sections before it, at the end of the 
     tagged Apps' read (`QueryOnly`, the refused migration) each stand in for the other, so neither alone has a
     killing test.
 
+- **A watch runs its review panes on a destination of its own, and its move takes its PRs alone** (2026-12-06,
+  bridge S13).
+  - Why: the trial of Rex and herdr-core needs one watch (the sandbox) on a new backend while the other watches
+    stay on herdr. A switch of `[panes] backend` moves every PR at once.
+  - `[[watch]] panes` takes `""` (the default: `[panes] backend`), `"herdr"`, `"rex"` or `"herdr-core"`, refused
+    as `[panes]` refuses a value. If its backend is not `[panes] backend`, the watch is routed. Each routed
+    backend has one destination, at that backend's review place (`ReviewPanesOn`).
+  - The router (`app.Router`) is the review daemon's `agents.Herdr`: one stack per destination, the daemon's own
+    binding first. A new workspace goes to the destination of its PR's watch (`app.ForRepo` on the layout's
+    context). Every other call goes to the stack its id names. A snapshot merges the destinations' snapshots.
+  - Ids. An id without a prefix is the daemon's own binding's, so every row from before stays valid and no
+    migration runs. A routed id carries `rex:`, `hc:`, or `herdr:` (the last only while the own binding is not
+    herdr). `terminal.Route` is the one parser: herdr's `w1:p1` and Rex's `block:…` have no prefix, and an
+    unknown prefix (GuardView's `yours:` and `review:` too) is ErrRoute, never the own binding's.
+  - What differs per backend is asked per pane (`agents.PaneRouter`): the hint backend, whether the delivery
+    records decide, whether an agent at work stops before a note, and the server's restarts.
+  - A routed destination that cannot be listed while a row holds its ids serves its last snapshot of that
+    generation (`Down` says it). So its panes are never read as gone, and the other watches go on. With no
+    snapshot yet, the snapshot fails and names it. With no row, it adds nothing.
+  - The watch's move runs at each tick before dispatch, and the daemon's own move goes first. First it binds
+    each routed destination at the config's place, and a Rex label that two sessions share is refused. It
+    opens the destination there (`Rebind`, a new generation) and records it (kv `herdr.panes.<backend>`).
+    Then each PR whose ids are of another destination is parked there and forgets its ids
+    (`store.ForgetHerdrIDsOf`). A park never takes a PR in flight or under another job's reservation. The
+    PR's next round resumes the conversations in the watch's destination. A record that no row holds and no
+    watch selects goes.
+  - If a PR's move is due or waits, the PR gets no round and no open (`WaitPanes`, `review · panes moving` on
+    the board). A move that stops short is recorded under its watch (kv `herdr.panes_move.<owner>`), said
+    once per reason and toasted after 30 minutes.
+  - A routed place can go away: a person closes the Rex session, or the core gets a new state. The daemon
+    asks at once in two cases. In the first, a layout of one of its PRs finds it gone (`layoutGone`). In the
+    second, its server's restart can take it (`noteRoutedRestart`). Once no round of its PRs is in
+    flight, they forget their ids without parks, and the destination is bound again. The layout's failure
+    is the place's (`errPlaceRebinding`).
+  - S10 per destination. The review daemon's start brings up magnum's own server of each destination that a
+    watch selects. It also brings up the server of a destination that a record still holds (a watch sent
+    back). If the config does not describe that server (`ownPaneServer`), it starts nothing. `selectedPaneServers`
+    takes the routed backends, so install, `panes restart`, status's servers and doctor's server checks take
+    them too. A restart of one destination is said for it alone, once per restart of its stack's generation.
+  - `o`, `magnum open`, `magnum attention` and `reveal_on_attention` show a prefixed pane through its
+    destination's Show, by the id its server gave, whatever its backend. The sidebar tokens stay the own
+    binding's.
+  - What the operator sees:
+    - status: the review line names each routed watch's place. A move that waits is the watch's pause
+      (`watch:<owner>`), and a move that is due is a warning with how many PRs.
+    - doctor: a `watch <owner> panes` row.
+    - the board: each open PR of a routed watch has its backend as a tag before the title, and the row stays
+      one line (the mock is in the builder's report). The titles say `<owner> panes moving`.
+  - Not routed: the factory (its panes follow `[panes] factory`, its local review `[panes] backend`), so
+    factory talk's step-in is unchanged. `[yours]` stays herdr. `magnum eval run --panes` is unchanged.
+  - Rejected: a migration that writes the backend into each row. The prefix keeps old rows valid as they are.
+  - Rejected: a routed destination that is down fails the whole snapshot. Then the other watches stop too.
+  - Tests that failed first on an assertion: TestARoutedIDCarriesItsDestinationsPrefix,
+    TestAnIDWithoutAPrefixIsTheDaemonsOwnBindingsAndAnUnknownPrefixIsRefused,
+    TestAWatchsPanesRouteItsRepositoriesAlone, TestAWatchsPanesIsCheckedAsTheBackendIs,
+    TestHerdrIDsByPRNamesEachPRsIDs, TestForgetHerdrIDsOfForgetsThosePRsAlone,
+    TestARoutedDestinationsBindingHasAKeyOfItsOwn, TestAManagerOverARouterDecidesEachSessionByItsPanesBackend,
+    TestARouterSendsEachWatchsPanesToItsDestination, TestAnAppRoutesAWatchsPanesBesideItsOwnBinding,
+    TestAWatchsPanesMoveToItsDestinationAndBackAlone, TestARoutedLayoutThatFindsItsPlaceGoneAsksItsDestinationAtOnce
+    and TestEachDestinationNamesItsAgentsFromItsOwnRows. Tests that failed first because the code they call did
+    not exist yet: TestAWatchsMoveThatCannotBindWaitsAndTheOtherWatchGoesOn, TestARestartOfOneDestinationIsItsAlone,
+    TestTheReviewDaemonsStartBringsUpTheServersItsWatchesRunOn, TestOpenOfARoutedPaneShowsItOnItsDestination and
+    TestRevealOnAttentionShowsARoutedPaneOnItsDestination. Tests that pin code that was right, each with a mutant
+    that it kills: TestARoutedDestinationThatIsDownIsNeverReadAsGone, TestARoutedDestinationsRestartsAndRebindAreItsOwn,
+    TestARoutedPanesStopRuleIsItsStacks, TestWhetherATellStopsTheAgentFirstIsItsPanesStacks,
+    TestAWatchsMoveWaitsWhileTheDaemonsOwnMoveIsDue, TestTheSidebarSkipsARoutedWorkspace,
+    TestAWatchsDestinationMovesWhenTheConfigNamesAnotherPlace, TestPRBoardTagsAPRWhoseWatchRunsItsPanesElsewhere,
+    TestStatusSaysWhichWatchesRunWhereAndTheirMoves, TestDoctorSaysWhereEachWatchsPanesRunAndTheirMoves and
+    TestTheBoardSaysAWatchsMoveAndWhereItsPRsPanesRun. Of 58 mutants, 57 are killed. One survives as
+    equivalent: the early return of `readWatchPanes` when nothing is routed, recorded or waiting. It only skips
+    reads that find nothing then, because a routed id never outlives its destination's record.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
