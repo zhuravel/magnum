@@ -30,8 +30,12 @@ package engine
 // A PR whose move is due waits in dispatch and open (routeWait), and a move
 // that stops short is recorded under its watch's name (config.WatchName:
 // its owner and includes; KVWatchPanesMove) for status and doctor, said
-// once per reason and toasted once it has waited panesMoveToastAfter. The daemon's own move (pane_move.go) takes every PR
-// and goes first. No migration: the destination is in the ids.
+// once per reason and toasted once it has waited panesMoveToastAfter on
+// something you can act on: work in flight (a round, the fixer, another
+// job's reservation) ends by itself, never counts and resets that count, as
+// the factory's move of its panes does (the S13 review's P3-5). The
+// daemon's own move (pane_move.go) takes every PR and goes first. No
+// migration: the destination is in the ids.
 
 import (
 	"cmp"
@@ -43,6 +47,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -100,6 +105,46 @@ type routeState struct {
 	// said is the restarts of each routed destination said, by backend and
 	// generation (noteRoutedRestart).
 	said map[string]int
+	// needs is, by watch name, since when its move has waited on something
+	// you can act on, without work in flight between (watchMoveWaits).
+	needs map[string]time.Time
+}
+
+// needsSince is since when the move of the watch named name has waited on
+// something you can act on (actionable), now when that starts; the zero
+// time for a wait on work in flight, which resets it.
+func (r *routeState) needsSince(name string, actionable bool, now time.Time) time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !actionable {
+		delete(r.needs, name)
+		return time.Time{}
+	}
+	if r.needs == nil {
+		r.needs = map[string]time.Time{}
+	}
+	if _, ok := r.needs[name]; !ok {
+		r.needs[name] = now
+	}
+	return r.needs[name]
+}
+
+// moveHolds is why each key's move waits (why: a PR's by its id, a routed
+// destination's by its backend), and which of them only work in flight
+// holds (work: a round, the fixer, another job's reservation), which ends by
+// itself and never counts towards the move's toast (the S13 review's P3-5).
+type moveHolds[K comparable] struct {
+	why  map[K]string
+	work map[K]bool
+}
+
+func newMoveHolds[K comparable]() moveHolds[K] {
+	return moveHolds[K]{why: map[K]string{}, work: map[K]bool{}}
+}
+
+// hold holds k for why; work says that only work in flight holds it.
+func (h moveHolds[K]) hold(k K, why string, work bool) {
+	h.why[k], h.work[k] = why, work
 }
 
 func (r *routeState) set(held map[int64]string, waits map[string]string) {
@@ -215,15 +260,15 @@ func (e *Engine) moveWatches(ctx context.Context) {
 	if e.d.Routes == nil || e.d.DryRun || e.once || e.d.Agents == nil || e.cfg == nil || e.panesMoving() != "" {
 		return
 	}
-	held, waits := map[int64]string{}, map[string]string{}
+	held, waits := newMoveHolds[int64](), newMoveHolds[string]()
 	byPR, err := e.st.HerdrIDsByPR(ctx)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "read the panes' ids for the watches' moves")
 		return
 	}
 	for _, b := range e.cfg.RoutedBackends() {
-		if why := e.bindRouted(ctx, b, byPR, held); why != "" {
-			waits[b] = execx.Redact(why)
+		if why, work := e.bindRouted(ctx, b, byPR, held); why != "" {
+			waits.hold(b, execx.Redact(why), work)
 		}
 	}
 	if byPR, err = e.st.HerdrIDsByPR(ctx); err != nil {
@@ -239,7 +284,7 @@ func (e *Engine) moveWatches(ctx context.Context) {
 	if byPR, err = e.st.HerdrIDsByPR(ctx); err == nil { // what the moves left
 		e.dropRoutedRecords(ctx, byPR)
 	}
-	e.routes.set(held, waits)
+	e.routes.set(held.why, waits.why)
 	e.noteWatchMoves(ctx, held, waits)
 }
 
@@ -262,37 +307,37 @@ func prsOn(byPR map[int64][]string, backend string) []int64 {
 // old record) are parked there first, each refusal held in held; those on
 // a place that is gone (goneStill: asked once more, a tick after its mark)
 // forget their ids unparked, once no round or job of theirs holds them.
-func (e *Engine) bindRouted(ctx context.Context, b string, byPR map[int64][]string, held map[int64]string) string {
+func (e *Engine) bindRouted(ctx context.Context, b string, byPR map[int64][]string, held moveHolds[int64]) (why string, work bool) {
 	want := e.cfg.ReviewPanesOn(b)
 	rec, ok, err := app.RecordedRouted(ctx, e.st, b)
 	if err != nil {
-		return "its record cannot be read: " + err.Error()
+		return "its record cannot be read: " + err.Error(), false
 	}
 	gone, wait := e.goneStill(ctx, b)
 	if wait != "" {
-		return wait
+		return wait, false
 	}
 	if ok && rec.Same(want) && gone == "" {
-		return ""
+		return "", false
 	}
-	if why := e.leaveRouted(ctx, b, prsOn(byPR, b), want, gone, held); why != "" {
-		return why
+	if why, work := e.leaveRouted(ctx, b, prsOn(byPR, b), want, gone, held); why != "" {
+		return why, work
 	}
 	bound, err := e.bindPanes(ctx, want)
 	if err != nil {
-		return bindRefused(want, err)
+		return bindRefused(want, err), false
 	}
 	if err := e.d.Routes.Rebind(b, bound); err != nil {
-		return fmt.Sprintf("%s does not open: %v", bound.WhereBound(), err)
+		return fmt.Sprintf("%s does not open: %v", bound.WhereBound(), err), false
 	}
 	raw, _ := json.Marshal(bound.Recorded())
 	if err := e.st.SetKV(ctx, store.KVRoutedPanes(b), string(raw)); err != nil {
-		return "the registry cannot record its place: " + err.Error()
+		return "the registry cannot record its place: " + err.Error(), false
 	}
 	e.routes.clearGone(b)
 	e.event(ctx, "info", "", "herdr.watch_panes_bound", fmt.Sprintf("the review panes of %s are bound to %s",
 		strings.Join(e.watchesOn(b), " and "), bound.WhereBound()), map[string]any{"backend": b, "scope": bound.Scope, "instance": bound.Instance})
-	return ""
+	return "", false
 }
 
 // goneStill is whether the routed place of backend b that a restart or a
@@ -336,23 +381,25 @@ func (e *Engine) goneStill(ctx context.Context, b string) (gone, wait string) {
 // leaveRouted takes PRs prs off the routed destination of backend b before
 // it is bound at the config's place want: their ids forgotten without parks
 // when its place is gone (gone, a reason; leaveGone), else each parked
-// there first. It says why it waits ("" once none holds an id of it).
-func (e *Engine) leaveRouted(ctx context.Context, b string, prs []int64, want terminal.Endpoint, gone string, held map[int64]string) string {
+// there first. It says why it waits ("" once none holds an id of it), and
+// whether only work in flight holds it (work).
+func (e *Engine) leaveRouted(ctx context.Context, b string, prs []int64, want terminal.Endpoint, gone string,
+	held moveHolds[int64]) (why string, work bool) {
 	if len(prs) == 0 {
-		return ""
+		return "", false
 	}
 	if gone != "" {
 		release, why := e.leaveGone(ctx, prs, held)
 		defer release()
 		if why != "" {
-			return why
+			return why, true
 		}
-	} else if why := e.parkToLeave(ctx, prs, want, held); why != "" {
-		return why
+	} else if why, work := e.parkToLeave(ctx, prs, want, held); why != "" {
+		return why, work
 	}
 	n, err := e.st.ForgetHerdrIDsOf(ctx, prs)
 	if err != nil {
-		return "the registry cannot forget their ids: " + err.Error()
+		return "the registry cannot forget their ids: " + err.Error(), false
 	}
 	how := "parked there"
 	if gone != "" {
@@ -360,21 +407,26 @@ func (e *Engine) leaveRouted(ctx context.Context, b string, prs []int64, want te
 	}
 	e.event(ctx, "info", "", "herdr.watch_panes_moved", fmt.Sprintf("the review panes on %s move to %s (%s; %d sessions forgot their ids "+
 		"and resume by their conversations with their PRs' next rounds)", b, want.Where(), how, n), map[string]any{"backend": b, "prs": len(prs)})
-	return ""
+	return "", false
 }
 
 // parkToLeave parks each of PRs prs where it is before its ids are
 // forgotten (parkForMove), and says why they wait ("" once each is parked;
-// each refusal held in held).
-func (e *Engine) parkToLeave(ctx context.Context, prs []int64, want terminal.Endpoint, held map[int64]string) string {
-	var why string
+// each refusal held in held; the first you can act on, else the first),
+// and whether only work in flight holds them (work: parkForMove's refusal
+// with no error, a round in flight or another job's reservation).
+func (e *Engine) parkToLeave(ctx context.Context, prs []int64, want terminal.Endpoint, held moveHolds[int64]) (why string, work bool) {
+	work = true
 	for _, id := range prs {
-		if subject, reason, _ := e.parkForMove(ctx, id, want); reason != "" {
-			held[id] = reason
-			why = cmp.Or(why, fmt.Sprintf("%s's panes wait to leave: %s", strings.TrimPrefix(subject, "pr:"), reason))
+		if subject, reason, err := e.parkForMove(ctx, id, want); reason != "" {
+			held.hold(id, reason, err == nil)
+			if why == "" || work && err != nil {
+				why = fmt.Sprintf("%s's panes wait to leave: %s", strings.TrimPrefix(subject, "pr:"), reason)
+			}
+			work = work && err == nil
 		}
 	}
-	return why
+	return why, why != "" && work
 }
 
 // leaveGone reserves PRs prs, whose ids are of a place that is gone, for
@@ -384,7 +436,7 @@ func (e *Engine) parkToLeave(ctx context.Context, prs []int64, want terminal.End
 // another job's reservation (a resume after a restart, a fix, a
 // whiteboard, an open: parkForMove's rule), which may be acting in the
 // place right then.
-func (e *Engine) leaveGone(ctx context.Context, prs []int64, held map[int64]string) (release func(), why string) {
+func (e *Engine) leaveGone(ctx context.Context, prs []int64, held moveHolds[int64]) (release func(), why string) {
 	var taken []int64
 	release = func() {
 		for _, id := range taken {
@@ -407,7 +459,7 @@ func (e *Engine) leaveGone(ctx context.Context, prs []int64, held map[int64]stri
 			taken = append(taken, pr.ID)
 		}
 		if reason != "" {
-			held[id] = reason
+			held.hold(id, reason, true) // a round in flight or another job: work that ends by itself
 			why = cmp.Or(why, fmt.Sprintf("%s's panes wait to leave: %s", strings.TrimPrefix(subject, "pr:"), reason))
 		}
 	}
@@ -433,7 +485,7 @@ func (e *Engine) watchesOn(backend string) []string {
 // destination when they are another's: parked where it is, then its ids
 // forgotten. A refusal, or its destination's wait, is held in held. Ids no
 // destination knows are left as they are.
-func (e *Engine) moveRoutedPR(ctx context.Context, id int64, ids []string, waits map[string]string, held map[int64]string) {
+func (e *Engine) moveRoutedPR(ctx context.Context, id int64, ids []string, waits moveHolds[string], held moveHolds[int64]) {
 	have := map[string]bool{}
 	for _, x := range ids {
 		b, _, err := terminal.Route(x)
@@ -454,19 +506,19 @@ func (e *Engine) moveRoutedPR(ctx context.Context, id int64, ids []string, waits
 	if len(have) == 1 && have[want] {
 		return
 	}
-	if why := waits[want]; want != "" && why != "" {
-		held[id] = "its watch's destination waits: " + why
+	if why := waits.why[want]; want != "" && why != "" {
+		held.hold(id, "its watch's destination waits: "+why, waits.work[want])
 		return
 	}
 	to := e.destPlace(want)
-	subject, reason, _ := e.parkForMove(ctx, id, to)
+	subject, reason, err := e.parkForMove(ctx, id, to)
 	if reason != "" {
-		held[id] = reason
+		held.hold(id, reason, err == nil) // no error: a round in flight or another job's reservation
 		return
 	}
 	n, err := e.st.ForgetHerdrIDsOf(ctx, []int64{id})
 	if err != nil {
-		held[id] = "the registry cannot forget its ids: " + err.Error()
+		held.hold(id, "the registry cannot forget its ids: "+err.Error(), false)
 		return
 	}
 	from := slices.Sorted(maps.Keys(have))
@@ -517,17 +569,20 @@ func (e *Engine) dropRoutedRecords(ctx context.Context, byPR map[int64][]string)
 
 // noteWatchMoves records each watch's move that waits under the watch's
 // name (KVWatchPanesMove, config.WatchName), says it once per reason and
-// toasts it once it has waited panesMoveToastAfter; a watch whose move
-// waits no more has its record deleted, and so has a record a build before
-// the names wrote under an owner alone that no watch is named by now. A
-// held PR no watch covers is recorded under none.
-func (e *Engine) noteWatchMoves(ctx context.Context, held map[int64]string, waits map[string]string) {
+// toasts it once it has waited panesMoveToastAfter on something you can
+// act on (watchMoveWaits); a watch whose move waits no more has its record
+// deleted, and so has a record a build before the names wrote under an
+// owner alone that no watch is named by now. A held PR no watch covers is
+// recorded under none. Of a watch's PRs' waits the record says one you can
+// act on when there is one; its destination's wait wins over them.
+func (e *Engine) noteWatchMoves(ctx context.Context, held moveHolds[int64], waits moveHolds[string]) {
 	type wait struct {
 		to              terminal.Endpoint
 		subject, reason string
+		actionable      bool
 	}
 	byName := map[string]wait{}
-	for _, id := range slices.Sorted(maps.Keys(held)) {
+	for _, id := range slices.Sorted(maps.Keys(held.why)) {
 		pr, err := e.st.PRByID(ctx, id)
 		if err != nil {
 			continue
@@ -541,14 +596,18 @@ func (e *Engine) noteWatchMoves(ctx context.Context, held map[int64]string, wait
 			continue
 		}
 		name := e.cfg.WatchName(w)
-		if _, ok := byName[name]; !ok {
-			byName[name] = wait{to: e.destPlace(e.cfg.RepoPanesBackend(repo.FullName())), subject: e.prLabelSubject(ctx, pr), reason: held[id]}
+		if cur, ok := byName[name]; !ok || !cur.actionable && !held.work[id] {
+			byName[name] = wait{to: e.destPlace(e.cfg.RepoPanesBackend(repo.FullName())), subject: e.prLabelSubject(ctx, pr),
+				reason: held.why[id], actionable: !held.work[id]}
 		}
 	}
 	for i := range e.cfg.Watches {
 		w := &e.cfg.Watches[i]
-		if why := waits[e.cfg.WatchPanesBackend(w)]; e.cfg.WatchRouted(w) && why != "" {
-			byName[e.cfg.WatchName(w)] = wait{to: e.cfg.WatchPanes(w), reason: why}
+		// The destination's wait says it: work alone holds it only when
+		// work alone holds each of its PRs (leaveRouted), and its other PRs
+		// wait on it (moveRoutedPR).
+		if b := e.cfg.WatchPanesBackend(w); e.cfg.WatchRouted(w) && waits.why[b] != "" {
+			byName[e.cfg.WatchName(w)] = wait{to: e.cfg.WatchPanes(w), reason: waits.why[b], actionable: !waits.work[b]}
 		}
 	}
 	for _, name := range e.watchMoveKeys() {
@@ -557,9 +616,10 @@ func (e *Engine) noteWatchMoves(ctx context.Context, held map[int64]string, wait
 			if _, had := ReadWatchPanesMove(ctx, e.st, name); had {
 				e.delKV(ctx, KVWatchPanesMove(name))
 			}
+			e.routes.needsSince(name, false, time.Time{})
 			continue
 		}
-		e.watchMoveWaits(ctx, name, wt.to, wt.subject, wt.reason)
+		e.watchMoveWaits(ctx, name, wt.to, wt.subject, wt.reason, wt.actionable)
 	}
 }
 
@@ -582,8 +642,12 @@ func (e *Engine) watchMoveKeys() []string {
 }
 
 // watchMoveWaits records the move to to that waits of the watch named
-// name, on subject's PR ("" for its destination) for reason.
-func (e *Engine) watchMoveWaits(ctx context.Context, name string, to terminal.Endpoint, subject, reason string) {
+// name, on subject's PR ("" for its destination) for reason, and toasts it
+// once it has waited panesMoveToastAfter on something you can act on
+// (actionable) with no work in flight between: a round, the fixer or
+// another job's reservation ends by itself, and a judge's turn of more
+// than half an hour is ordinary (the S13 review's P3-5, as S14's P3-4).
+func (e *Engine) watchMoveWaits(ctx context.Context, name string, to terminal.Endpoint, subject, reason string, actionable bool) {
 	now := e.now()
 	mv := PanesMove{To: to.Recorded(), Since: now, Subject: subject, Reason: reason}
 	prev, had := ReadWatchPanesMove(ctx, e.st, name)
@@ -602,7 +666,7 @@ func (e *Engine) watchMoveWaits(ctx context.Context, name string, to terminal.En
 	if raw, err := json.Marshal(mv); err == nil {
 		e.setKV(ctx, KVWatchPanesMove(name), string(raw))
 	}
-	if now.Sub(mv.Since) >= panesMoveToastAfter {
+	if needs := e.routes.needsSince(name, actionable, now); actionable && now.Sub(needs) >= panesMoveToastAfter {
 		e.urgent("watch-panes-move-waits:"+name, "magnum: watch "+name+"'s panes wait to move to "+to.Where(),
 			fmt.Sprintf("Since %s: %s. Its PRs' rounds wait until they move.", mv.Since.Local().Format("15:04"), reason), panesMoveToastSpan)
 	}

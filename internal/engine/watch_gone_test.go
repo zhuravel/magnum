@@ -9,11 +9,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
@@ -488,5 +490,222 @@ func TestTwoWatchesOfOneOwnerKeepTheirMovesApart(t *testing.T) {
 	}
 	if ids := h.idsOf(sandbox.ID); len(ids) != 2 {
 		t.Fatalf("the sandbox's PR's ids %v, want them kept while its move waits", ids)
+	}
+}
+
+// A watch's move toasts only once it has waited half an hour on something
+// you can act on (a park that fails, a destination refused), never while
+// work in flight holds it (a round, the fixer, another job's reservation),
+// which ends by itself; work resets that count, as the factory's move of
+// its panes does (the S13 review's P3-5). Status records every wait.
+func TestAWatchsMoveToastsOnlyAfterHalfAnHourOfAWaitYouCanActOn(t *testing.T) {
+	var ma *moveAgents
+	var routes *fakeRoutes
+	var binds []terminal.Endpoint
+	h := newHarness(t, withPanesInYours, withMoveAgents(&ma), withRoutes(&routes, &binds, nil))
+	sandbox := h.sandboxPR(5, "w5", "w5:p1")
+	h.cfg.Watches[1].Panes = terminal.BackendRex
+	name := h.cfg.WatchName(&h.cfg.Watches[1])
+	toasts := func() []string {
+		t.Helper()
+		h.settle()
+		return h.nh.titles("panes wait to move")
+	}
+	tickAfter := func(d time.Duration) {
+		t.Helper()
+		h.clock.Add(d)
+		if err := h.moveTick(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reserve := func() {
+		t.Helper()
+		if !h.e.reserveSlotWork(sandbox.ID, "the fixer is at work") {
+			t.Fatal("no reservation")
+		}
+	}
+
+	reserve() // work in flight, for two hours
+	ma.since()
+	tickAfter(0)
+	for range 4 {
+		tickAfter(30 * time.Minute)
+	}
+	if got := toasts(); len(got) != 0 {
+		t.Fatalf("toasts %q while work in flight held the move, want none", got)
+	}
+	if mv, ok := ReadWatchPanesMove(h.ctx, h.st, name); !ok || !strings.Contains(mv.Reason, "the fixer is at work") {
+		t.Fatalf("the move's record %+v, %v; want the wait on work recorded for status", mv, ok)
+	}
+
+	h.e.endEviction(sandbox.ID)
+	ma.refuse(sandbox.ID, errors.New("herdr: pane w5:p1 answers no key")) // a wait you can act on: 20 minutes of it
+	tickAfter(time.Minute)
+	tickAfter(20 * time.Minute)
+	reserve() // then work again, which resets the count
+	tickAfter(20 * time.Minute)
+	h.e.endEviction(sandbox.ID)
+	tickAfter(time.Minute) // you can act on it again from here
+	tickAfter(29 * time.Minute)
+	if got := toasts(); len(got) != 0 {
+		t.Fatalf("toasts %q after 29 minutes you can act on (work between reset the count), want none", got)
+	}
+	tickAfter(2 * time.Minute)
+	if got := toasts(); len(got) != 1 || !strings.Contains(got[0], "watch "+name+"'s panes") {
+		t.Fatalf("toasts %q after 31 minutes you can act on, want one naming the watch", got)
+	}
+
+	ma.refuse(sandbox.ID, nil) // the park goes: the move is done, and its count with it
+	tickAfter(time.Minute)
+	if _, ok := ReadWatchPanesMove(h.ctx, h.st, name); ok {
+		t.Fatal("the move's record stays once it is done")
+	}
+	tickAfter(panesMoveToastSpan)          // past the toast's window, with nothing waiting
+	later := h.sandboxPR(7, "w7", "w7:p1") // a new move, and a wait you can act on, for 11 minutes
+	ma.refuse(later.ID, errors.New("herdr: pane w7:p1 answers no key"))
+	tickAfter(time.Minute)
+	tickAfter(10 * time.Minute)
+	if got := toasts(); len(got) != 1 {
+		t.Fatalf("toasts %q 11 minutes into a new wait, want the first alone: the count began anew", got)
+	}
+	tickAfter(20 * time.Minute)
+	if got := toasts(); len(got) != 2 {
+		t.Fatalf("toasts %q 31 minutes into the new wait, want a second", got)
+	}
+}
+
+// A watch's destination that waits to leave its old place only on work in
+// flight never toasts either: a gone place's PR that another job holds
+// (leaveGone), or an old place's PR whose round is in flight (parkToLeave),
+// for two hours. A park there that fails is a wait you can act on: it
+// toasts once it has waited half an hour (the S13 review's P3-5).
+func TestAWatchsDestinationThatWaitsOnWorkToLeaveItsPlaceNeverToasts(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []string{"gone place, another job", "old place, a round in flight"} {
+		t.Run(tc, func(t *testing.T) {
+			r := newGoneRig(t)
+			name := r.cfg.WatchName(&r.cfg.Watches[1])
+			toasts := func() []string {
+				t.Helper()
+				r.settle()
+				return r.nh.titles("panes wait to move")
+			}
+			tickAfter := func(d time.Duration) {
+				t.Helper()
+				r.clock.Add(d)
+				if err := r.moveTick(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// a PR of the watch on the daemon's binding waits for its
+			// destination: on work in flight, as its destination does
+			r.sandboxPR(6, "w6", "w6:p1")
+			if tc == "gone place, another job" {
+				r.setGone(true)
+				r.e.checkRouted(r.ctx, terminal.BackendRex, r.old)
+				if !r.e.reserveSlotWork(r.sandbox.ID, restartResumeHeld) {
+					t.Fatal("no reservation")
+				}
+			} else {
+				old := r.old
+				old.Name = "old-reviews"
+				raw, _ := json.Marshal(old.Recorded())
+				if err := r.st.SetKV(r.ctx, store.KVRoutedPanes(terminal.BackendRex), string(raw)); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.st.TransitionPR(r.ctx, r.sandbox.ID, nil, store.PRReviewing, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.ma.since()
+			tickAfter(0)
+			for range 4 {
+				tickAfter(30 * time.Minute)
+			}
+			if got := toasts(); len(got) != 0 {
+				t.Fatalf("toasts %q while work in flight held the destination's move, want none", got)
+			}
+			// the destination's wait, of no one PR, is the record's
+			if mv, ok := ReadWatchPanesMove(r.ctx, r.st, name); !ok || mv.Subject != "" || !strings.Contains(mv.Reason, "sandbox#5's panes wait to leave") {
+				t.Fatalf("the move's record %+v, %v; want the destination's wait", mv, ok)
+			}
+			if tc != "old place, a round in flight" {
+				return
+			}
+			if err := r.st.TransitionPR(r.ctx, r.sandbox.ID, nil, store.PRReviewed, nil); err != nil {
+				t.Fatal(err)
+			}
+			r.ma.refuse(r.sandbox.ID, errors.New("herdr: pane rex:p1 answers no key")) // a wait you can act on
+			tickAfter(time.Minute)
+			tickAfter(29 * time.Minute)
+			if got := toasts(); len(got) != 0 {
+				t.Fatalf("toasts %q after 29 minutes of a park that fails, want none", got)
+			}
+			tickAfter(2 * time.Minute)
+			if got := toasts(); len(got) != 1 {
+				t.Fatalf("toasts %q after 31 minutes of a park that fails, want one", got)
+			}
+		})
+	}
+}
+
+// Of a watch's PRs whose moves wait, the one you can act on is the record's
+// reason and counts towards the toast, whichever PR comes first: a PR held
+// by work in flight never hides another's park that fails.
+func TestAWatchsMoveSaysTheWaitYouCanActOn(t *testing.T) {
+	var ma *moveAgents
+	var routes *fakeRoutes
+	var binds []terminal.Endpoint
+	h := newHarness(t, withPanesInYours, withMoveAgents(&ma), withRoutes(&routes, &binds, nil))
+	first := h.sandboxPR(5, "w5", "w5:p1")
+	second := h.sandboxPR(6, "w6", "w6:p1")
+	h.cfg.Watches[1].Panes = terminal.BackendRex
+	name := h.cfg.WatchName(&h.cfg.Watches[1])
+	if !h.e.reserveSlotWork(first.ID, "the fixer is at work") {
+		t.Fatal("no reservation")
+	}
+	ma.refuse(second.ID, errors.New("herdr: pane w6:p1 answers no key"))
+	ma.since()
+	for _, d := range []time.Duration{0, 29 * time.Minute, 2 * time.Minute} {
+		h.clock.Add(d)
+		if err := h.moveTick(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mv, ok := ReadWatchPanesMove(h.ctx, h.st, name); !ok || !strings.Contains(mv.Reason, "answers no key") {
+		t.Fatalf("the move's record %+v, %v; want the park that fails as its reason", mv, ok)
+	}
+	h.settle()
+	if got := h.nh.titles("panes wait to move"); len(got) != 1 {
+		t.Fatalf("toasts %q after 31 minutes of a park that fails beside work in flight, want one", got)
+	}
+}
+
+// A watch's destination whose PRs wait to leave its old place says the
+// wait you can act on, whichever PR comes first: a round in flight of an
+// earlier PR never hides a later PR's park that fails (the S13 review's
+// P3-5).
+func TestAWatchsDestinationSaysThePRWaitYouCanActOn(t *testing.T) {
+	r := newGoneRig(t)
+	name := r.cfg.WatchName(&r.cfg.Watches[1])
+	old := r.old
+	old.Name = "old-reviews"
+	raw, _ := json.Marshal(old.Recorded())
+	if err := r.st.SetKV(r.ctx, store.KVRoutedPanes(terminal.BackendRex), string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.TransitionPR(r.ctx, r.sandbox.ID, nil, store.PRReviewing, nil); err != nil {
+		t.Fatal(err)
+	}
+	later := r.sandboxPR(6, "rex:g2", "rex:p2")
+	r.ma.refuse(later.ID, errors.New("herdr: pane rex:p2 answers no key"))
+	last := r.sandboxPR(7, "rex:g3", "rex:p3")
+	r.ma.refuse(last.ID, errors.New("herdr: pane rex:p3 is gone"))
+	r.ma.since()
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if mv, ok := ReadWatchPanesMove(r.ctx, r.st, name); !ok || !strings.Contains(mv.Reason, "sandbox#6's panes wait to leave: herdr: pane rex:p2 answers no key") {
+		t.Fatalf("the move's record %+v, %v; want the first park that fails as its reason", mv, ok)
 	}
 }
