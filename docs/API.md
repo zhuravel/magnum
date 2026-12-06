@@ -4736,11 +4736,11 @@ func (r *Router) RestartsOf(pane string) herdrshim.Restart
 
 func (r *Router) Snapshot(ctx context.Context) (herdr.Snapshot, error)
     Snapshot is the own binding's snapshot, its error as it is, with each routed
-    destination's added, its ids prefixed. A routed destination that cannot be
-    listed fails the snapshot, naming it, while a row of the registry holds an
-    id of it: a pane it could not list is never read as gone. One with no server
-    running (or a stack that could not open) adds nothing while no row does:
-    nothing of the daemon's is there.
+    destination's added, its ids prefixed. A routed destination that cannot
+    be listed never fails it: its prefix goes into the snapshot's Unlisted,
+    so a pane of it is neither there nor gone to the snapshot's readers
+    (herdr.Snapshot.Unknown), and the other destinations' watches go on
+    (routedSnapshot).
 
 func (r *Router) StopsToTell() bool
     StopsToTell is the own binding's: whether its agent at work stops before a
@@ -7273,6 +7273,17 @@ func (c *Config) Warnings() []string
 
 func (c *Config) WatchFor(fullName string) *Watch
     WatchFor returns the watch that covers owner/name, or nil.
+
+func (c *Config) WatchName(w *Watch) string
+    WatchName names watch w among the config's watches: its owner, then its
+    includes sorted in brackets ("talkable [app, sandbox]"), and " #n" for the
+    n-th watch of that name in the file, so two watches of one owner never
+    share one. A watch's move of its review panes is recorded and said under
+    it (engine.KVWatchPanesMove, status, doctor, the board's titles); a record
+    a build before the name wrote under the owner alone is read as the name of
+    a watch with no includes, the first of its owner's, which it is (the S13
+    review's P3-3). "" for nil; a watch of no config has the name of its owner
+    and includes.
 
 func (c *Config) WatchPanes(w *Watch) terminal.Endpoint
     WatchPanes is where the config puts watch w's review panes: the review
@@ -11573,11 +11584,12 @@ func KVStagingLast(repo string, number int, env string) string
     review daemon alone writes it, and drops it once the PR is no longer open.
     One per PR and env, so another PR's deploy to the env keeps it.
 
-func KVWatchPanesMove(owner string) string
-    KVWatchPanesMove is the key of watch owner's move of its review panes that
-    waits (a PanesMove as JSON): written by each tick whose try stopped short,
-    read by `magnum status` and doctor, deleted once the move is done or no
-    longer asked for.
+func KVWatchPanesMove(name string) string
+    KVWatchPanesMove is the key of the move of the review panes of the watch
+    named name (config.WatchName: its owner and includes, so two watches of one
+    owner never share it) that waits (a PanesMove as JSON): written by each tick
+    whose try stopped short, read by `magnum status` and doctor, deleted once
+    the move is done or no longer asked for.
 
 func KickDaemon(layout paths.Layout) (int, error)
     KickDaemon asks the running daemon for a tick now (SIGUSR1, `magnum kick`);
@@ -13986,9 +13998,9 @@ func ReadPanesMove(ctx context.Context, st *store.Store) (PanesMove, bool)
     ReadPanesMove reads KVHerdrPanesMove (false when no move waits, or the
     record cannot be read).
 
-func ReadWatchPanesMove(ctx context.Context, st *store.Store, owner string) (PanesMove, bool)
-    ReadWatchPanesMove reads watch owner's move that waits (false when none
-    does, or the record cannot be read).
+func ReadWatchPanesMove(ctx context.Context, st *store.Store, name string) (PanesMove, bool)
+    ReadWatchPanesMove reads the move that waits of the watch named name (false
+    when none does, or the record cannot be read).
 
 type PausePayload struct {
 	Reason string     `json:"reason,omitempty"`
@@ -31111,6 +31123,13 @@ type Snapshot struct {
 	FocusedWorkspaceID string      `json:"focused_workspace_id"`
 	FocusedTabID       string      `json:"focused_tab_id"`
 	FocusedPaneID      string      `json:"focused_pane_id"`
+	// Unlisted are the id prefixes of the destinations a router over more
+	// than one destination of magnum's panes could not list for this
+	// snapshot (the review daemon's app.Router: "rex:", "hc:", "herdr:"):
+	// a workspace, tab or pane whose id carries one is neither there nor
+	// gone in it (Unknown), whatever the snapshot shows of it. herdr sends
+	// none.
+	Unlisted []string `json:"-"`
 }
     Snapshot is the whole live session (session.snapshot). Layouts are omitted.
 
@@ -31120,6 +31139,10 @@ func (s Snapshot) AgentByName(name string) (AgentInfo, bool)
 func (s Snapshot) PaneBySession(value string) (Pane, bool)
     PaneBySession returns the pane whose agent_session.value equals value (used
     to rebind sessions herdr restored on its own).
+
+func (s Snapshot) Unknown(id string) bool
+    Unknown reports whether id is of a destination this snapshot could not list
+    (Unlisted): what it shows of id, or does not, says nothing.
 
 type SplitOptions struct {
 	Direction string // SplitRight or SplitDown
@@ -43644,6 +43667,14 @@ func (s *Store) ForgetHerdrIDs(ctx context.Context) (int64, error)
     so an id of the old one would name someone else's pane in the new one.
     A lost row keeps its conversation (session_id) and resumes by it; parked,
     closed and lost rows keep their state. A second call changes nothing.
+
+func (s *Store) ForgetHerdrIDsBut(ctx context.Context, keep []string) (int64, error)
+    ForgetHerdrIDsBut is ForgetHerdrIDs but for the rows whose workspace, tab
+    or pane id carries one of the prefixes keep, which keep their ids and their
+    state, in one write: the review daemon's own binding bound again forgets
+    its own ids alone, while a watch's routed destination (bridge S13: "rex:",
+    "hc:", "herdr:") keeps its rows. An empty prefix is refused: it would keep
+    every row.
 
 func (s *Store) ForgetHerdrIDsOf(ctx context.Context, prIDs []int64) (int64, error)
     ForgetHerdrIDsOf is ForgetHerdrIDs for the sessions of the PRs prIDs alone,

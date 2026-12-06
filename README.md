@@ -618,12 +618,28 @@ let the daemon restart: the same move parks its PRs on Rex and brings them back,
 goes once no PR holds its ids and no watch selects it.
 
 A PR whose move is due or waits gets no new round, and the other watches go on. A move that cannot go on says
-why once (`herdr.watch_panes_move_waits`), is recorded under its watch (kv `herdr.panes_move.<owner>`) and
-toasts after 30 minutes. While a routed destination's server does not answer, its PRs keep their panes, and the
-daemon keeps that destination's last look, so it never reads those panes as gone. A routed place that went away
-(the Rex session closed, a new core state) is asked about at once when a layout finds it gone or its server
-restarts: its PRs forget their ids without parks once no round of theirs is in flight, and the daemon binds the
-config's place again. A restart of one destination's server is said for that destination alone.
+why once (`herdr.watch_panes_move_waits`) and is recorded under its watch's name (kv `herdr.panes_move.<name>`).
+A watch's name is its owner, then its includes, sorted, in brackets (`talkable [app, sandbox]`). A watch with no
+includes has its owner as its name. A second watch of the same name gets ` #2`. A record that an older build
+wrote under the owner alone is deleted at the next tick, and the watch's next wait is recorded under its name.
+No migration runs. The move toasts once it has waited 30 minutes on something you can act on, for example a park
+that fails or a destination that does not open. A round in flight, the fixer and another job's reservation end
+by themselves: they never count toward the toast, and they start the count again.
+
+While a routed destination's server does not answer, its PRs keep their panes, and the daemon keeps that
+destination's last look, so it never reads those panes as gone. With no last look, the daemon marks that
+destination's panes as not listed: nothing parks, restores, starts, stops or closes them, and their slots stay
+held. Only that destination's PRs wait: their new rounds and `magnum open` say that its server does not answer,
+and the other watches go on.
+
+A routed place that went away (the Rex session closed, a new core state) is asked about at once when a layout
+finds it gone or its server restarts. The daemon acts no earlier than the next tick, and asks the place once
+more then. A place that answers present keeps everything (`herdr.watch_panes_back`). A place that does not answer
+keeps its mark, and the next tick asks again. A place that is gone still has its PRs forget their ids without
+parks, once no round and no other job of theirs holds them, and the daemon binds the config's place again. Its
+sessions resume nothing in their old panes meanwhile. The move of the daemon's own binding to a new place
+forgets only its own ids, never a routed destination's. A restart of one destination's server is said for that
+destination alone.
 
 The review daemon's start brings up magnum's own server of every destination that a watch selects, and the one
 that a registry record still holds while a watch that you sent back moves its PRs. It never starts a server of
@@ -635,14 +651,16 @@ What you see while a watch is routed:
 
 - `magnum status`: the review daemon's line names each routed watch's place, `watch zhuravel's panes in Rex
   session reviews (id session:0193…)`. A move that waits is the watch's pause (`watch:zhuravel`), and a move
-  that is due is a warning that says how many of its PRs are still elsewhere.
+  that is due is a warning that says how many of its PRs are still elsewhere. Each of these names the watch by
+  its name, so a watch with includes reads `watch talkable [sandbox]'s panes`.
 - `magnum doctor`: a `watch zhuravel panes` row, a PASS that names the place, or a WARN for a move that is due
   or waits.
-- The board: each open PR of the watch carries a short tag before its title (`rex`), and its row stays one
-  line. A PR that waits for the move says `review · panes moving` in its state cell, and the titles of the
-  board and the dashboard say `zhuravel panes moving` while a move waits.
+- The board: each open PR of the watch carries a short tag before its title (`rex`, or `hc` for herdr-core),
+  and its row stays one line. A PR that waits for the move says `review · panes moving` in its state cell, and
+  the titles of the board and the dashboard say `zhuravel panes moving` while a move waits.
 - `o`, `magnum open`, `magnum attention` and `reveal_on_attention` show a routed pane on its destination, by its
-  prefix.
+  prefix. `magnum watch` reads a routed pane through its destination, and refuses a pane whose destination does
+  not open.
 
 The factory is not routed: its panes follow `[panes] factory`, its local review `[panes] backend`, your session
 stays herdr's, and `magnum eval run --panes` is unchanged.

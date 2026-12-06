@@ -7496,6 +7496,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     equivalent: the early return of `readWatchPanes` when nothing is routed, recorded or waiting. It only skips
     reads that find nothing then, because a routed id never outlives its destination's record.
 
+- **A watch's routed destination acts one ask later, keeps its own ids, stalls its own watch alone, and says
+  its move by the watch's name** (2026-12-06, bridge S13 fix round 1).
+  - Why: the S13 review of 0edcad55 (NO-GO: 3 P2, 6 P3). This entry adds to the entry above and changes it
+    where it says so.
+  - A gone place acts one ask later (P2-1). A routed place that a restart or a layout marks gone acts as the
+    daemon's own binding does: never in the tick of the mark, and only when the place, asked once more at a
+    later tick, is gone still (`goneStill`: ErrGone, or a herdr-core core with a new state). A place that
+    answers present drops the mark, and nothing is forgotten (`herdr.watch_panes_back`). A place that does not
+    answer keeps the mark, and the next tick asks again. Its sessions resume nothing in their panes meanwhile.
+    Its PRs forget their ids only under their own reservations (`leaveGone`), so a resume, a fix, a whiteboard
+    or an open holds the forget.
+  - The own binding's rebind keeps the routed ids (P2-2). When the own bound place is gone and nothing is
+    parked, the rebind forgets only the ids without a prefix (`store.ForgetHerdrIDsBut`). It keeps the routed
+    records and the watches' moves.
+  - The act commands read a routed pane where it is (P2-3). `magnum watch` reads it through its destination's
+    terminal, by the id its server gave (`actDeps.readerOf`). With no router, or with a destination that does
+    not open, it refuses and reads nothing. On herdr with a router, `magnum attention` takes the router's
+    snapshot (`actRouted`).
+  - A destination that does not answer stalls its own watch alone (P3-2). This changes the entry above: with
+    no last snapshot, the router's snapshot no longer fails. It names the prefix of each destination it could
+    not list (`herdr.Snapshot.Unlisted`, read by `Unknown`). Nothing acts on a pane or a workspace there: the
+    observe pass leaves its sessions as they are, and park, recover, rebind, start, stop and close refuse with
+    `herdr.ErrUnavailable`. Dispatch and `magnum open` of its PRs wait and say why (`routeDown`). The slot guard
+    holds their slots, and the inventory reads the agent facts as unknown.
+  - A watch's move goes by the watch's name (P3-3). `config.WatchName` is the owner, then the includes, sorted,
+    in brackets (`talkable [app, sandbox]`), with ` #n` for the n-th watch of the same name. The kv is
+    `herdr.panes_move.<name>`. Status's pause is `watch:<name>`, doctor's row `watch <name> panes`, and the
+    titles say `<name> panes moving`. A watch with no includes has its owner as its name. No migration: a
+    record that an older build wrote under an owner that no watch is named by is deleted at the next tick, and
+    the watch's next wait is recorded under its name.
+  - The board's tag for herdr-core is `hc` (P3-4).
+  - The toast of a watch's move counts only a wait you can act on (P3-5, as S14's P3-4 for the factory). It
+    comes once the move has waited 30 minutes on a park that fails, a destination that does not open or does
+    not answer. Work in flight (a round, the fixer, another job's reservation) ends by itself: it never counts,
+    and it starts the count again. The record says the wait you can act on. The destination's wait wins over
+    its PRs' waits, and of the PRs that wait to leave its old place it names the first park that fails.
+  - P3-1: tests pin the review's four mutant survivors (`HoldsRouted`, the backend check of a routed record,
+    the herdr-core branch of `checkRouted`, a PR with an id that no destination knows).
+  - Open: P3-6, the AST test of `runFactoryDaemonCmd`, stays as it is.
+  - Rejected: a toast after 30 minutes of any wait. A judge's turn of more than 30 minutes is ordinary.
+  - Rejected: the owner alone as the key. Two watches of one owner then share one record and one row.
+  - Tests that failed first: TestARoutedPlaceThatAnswersPresentWhenAskedOnceMoreForgetsNothing,
+    TestASessionOnARoutedPlaceThatIsGoneResumesNothingInItsPane, TestAGonePlacesPRKeepsItsIDsWhileAnotherJobHoldsIt,
+    TestTheOwnBindingsRebindLeavesARoutedWatchsPanesWhereTheyAre, TestForgetHerdrIDsButKeepsTheRowsOfThePrefixesItIsGiven,
+    TestAttentionCollectsABlockedAgentOnARoutedDestination, TestWatchReadsARoutedPaneThroughItsDestination,
+    TestTheObservePassLeavesTheSessionsOfAnUnlistedDestinationAsTheyAre, TestAParkOfAPRWhosePanesAreNotListedIsRefused,
+    TestTheRetiredPanesOfAnUnlistedDestinationAreLeftAlone, TestEveryActOnAPRWhosePanesAreNotListedIsRefused,
+    TestNoRowIsPointedAtAPaneThatIsNotListed, TestADownDestinationStallsItsOwnWatchsPRsAlone,
+    TestAPaneThatIsNotListedIsNeitherQuietNorGone, TestGuardHoldsTheSlotOfAPRWhosePanesAreNotListed,
+    TestEachWatchHasANameOfItsOwnerAndItsIncludes, TestTwoWatchesOfOneOwnerKeepTheirMovesApart,
+    TestTwoWatchesOfOneOwnerAreSaidUnderTheirOwnNames, TestPRBoardTagsAPRWhosePanesAreOnHerdrCoreHC,
+    TestAWatchsMoveToastsOnlyAfterHalfAnHourOfAWaitYouCanActOn,
+    TestAWatchsDestinationThatWaitsOnWorkToLeaveItsPlaceNeverToasts, TestAWatchsMoveSaysTheWaitYouCanActOn and
+    TestAWatchsDestinationSaysThePRWaitYouCanActOn. Tests that pin code that was right, each with a mutant that
+    it kills: TestHoldsRoutedReadsTheRegistrysRowsOfItsOwnPrefix, TestRecordedRoutedRefusesARecordOfAnotherBackend,
+    TestAWatchOnHerdrCoreWhoseCoreHasANewStateIsBoundAgain, TestAWatchsMoveLeavesAPRWithAnIDNoDestinationKnows
+    and TestARoutedPlaceMarkedGoneThatDoesNotAnswerTheSecondAskIsAskedAgain.
+  - Mutants that survive as equivalent: the skip of a held PR that no watch covers in `noteWatchMoves` (the
+    name of no watch is never a key), and the work flag of a PR's hold in `leaveGone` and of a PR that waits on
+    its destination in `moveRoutedPR`. Such a PR's watch is the destination's, whose wait replaces its record,
+    or `moveRoutedPR` holds the PR again in the same pass.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
