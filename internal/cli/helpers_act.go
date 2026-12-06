@@ -257,16 +257,67 @@ type actRoutes interface {
 
 // actPanesHerdr is what the act commands read and focus magnum's panes
 // through: the App's herdr client on herdr; off herdr the terminal bridge
-// bound to the App's names (actBridge); nil with neither, never a nil client
-// in the interface.
+// bound to the App's names (actBridge), the App's router when a watch is
+// routed; nil with neither, never a nil client in the interface. On herdr
+// with a router (a watch's panes on a destination of their own, bridge
+// S13) the snapshots and reads are the router's (actRouted), so `magnum
+// attention` sees every destination's agents, and herdr's client keeps the
+// focus and the popups of the own binding's panes.
 func actPanesHerdr(a *app.App) actHerdr {
 	switch {
+	case a.Herdr != nil && a.Router != nil:
+		return actRouted{actHerdr: a.Herdr, view: a.Router}
 	case a.Herdr != nil:
 		return a.Herdr
 	case a.Panes.Agents != nil:
 		return actBridge{a.Panes.Agents}
 	}
 	return nil
+}
+
+// actRouted is the act commands' herdr on herdr with a router: snapshots
+// and reads through the router (every destination's, a routed one's ids
+// prefixed), herdr's agent focus and popups through herdr's client (focus
+// shows a routed pane through its destination before: showRouted).
+type actRouted struct {
+	actHerdr
+	view interface {
+		Snapshot(ctx context.Context) (herdr.Snapshot, error)
+		PaneRead(ctx context.Context, paneID string, o herdr.ReadOptions) (herdr.ReadResult, error)
+	}
+}
+
+// Snapshot is the router's, every destination's panes and agents.
+func (r actRouted) Snapshot(ctx context.Context) (herdr.Snapshot, error) { return r.view.Snapshot(ctx) }
+
+// PaneRead reads the pane where its id says it is.
+func (r actRouted) PaneRead(ctx context.Context, paneID string, o herdr.ReadOptions) (herdr.ReadResult, error) {
+	return r.view.PaneRead(ctx, paneID, o)
+}
+
+// readerOf is the terminal that reads pane, and its id there: the own
+// binding's (Terminal) for an id with no route prefix, else the routed
+// destination's its prefix names (Routes), by the id its server gave it.
+// An id whose prefix no destination of the App has is an error, never the
+// binding's.
+func (d *actDeps) readerOf(pane string) (terminal.Reader, string, error) {
+	b, _, err := terminal.Route(pane)
+	switch {
+	case err != nil:
+		return nil, "", fmt.Errorf("read pane %s: %w", pane, err)
+	case b == "":
+		return d.Terminal, pane, nil
+	case d.Routes == nil:
+		return nil, "", fmt.Errorf("pane %s is on a destination of magnum's panes that no watch routes to: %w", pane, terminal.ErrRoute)
+	}
+	dest, id, err := d.Routes.PanesOf(pane)
+	if err != nil {
+		return nil, "", fmt.Errorf("find pane %s: %w", pane, err)
+	}
+	if dest.Panes.Terminal == nil {
+		return nil, "", fmt.Errorf("pane %s: the panes in %s do not open: %w", pane, dest.Binding.Where(), terminal.ErrRoute)
+	}
+	return dest.Panes.Terminal, id, nil
 }
 
 // errHerdrOnly is a herdr feature asked of panes off herdr (actBridge):

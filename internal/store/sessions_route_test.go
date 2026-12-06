@@ -96,3 +96,57 @@ func TestARoutedDestinationsBindingHasAKeyOfItsOwn(t *testing.T) {
 		t.Fatalf("KVRoutedPanes(rex) = %q", got)
 	}
 }
+
+// ForgetHerdrIDsBut is ForgetHerdrIDs but for the rows whose ids carry one
+// of the prefixes keep (a watch's routed destination's, bridge S13): the
+// daemon's own binding bound again forgets its own ids alone, its starting
+// and live rows lost, while a routed destination's rows keep their ids and
+// their state.
+func TestForgetHerdrIDsButKeepsTheRowsOfThePrefixesItIsGiven(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	repo := mustRepo(t, st)
+	own := mustPR(t, st, repo.ID, 1, PRReviewed)
+	routed := mustPR(t, st, repo.ID, 2, PRReviewed)
+	var rows []Session
+	for _, s := range []Session{
+		{PRID: own.ID, Role: RoleJudge, SessionID: new("conv-1"), HerdrWorkspaceID: new("w1"), HerdrPaneID: new("w1:p1"), State: SessionLive},
+		{PRID: own.ID, Role: RoleClaude, SessionID: new("conv-2"), HerdrPaneID: new("block:01a2"), State: SessionParked},
+		{PRID: own.ID, Role: RoleSimplify, SessionID: new("conv-3"), State: SessionStarting}, // no ids, live: lost too
+		{PRID: routed.ID, Role: RoleJudge, SessionID: new("conv-4"), HerdrWorkspaceID: new("rex:window:x"), HerdrPaneID: new("rex:block:y"),
+			State: SessionLive},
+		{PRID: routed.ID, Role: RoleClaude, SessionID: new("conv-5"), HerdrTabID: new("hc:t3"), State: SessionLost},
+		{PRID: routed.ID, Role: RoleSimplify, SessionID: new("conv-6"), HerdrPaneID: new("rexx:block:z"), State: SessionLive}, // no prefix of keep's
+	} {
+		x, err := st.CreateSession(ctx, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, x)
+	}
+	keep := []string{"rex:", "hc:", "herdr:"}
+	n, err := st.ForgetHerdrIDsBut(ctx, keep)
+	if err != nil || n != 4 {
+		t.Fatalf("ForgetHerdrIDsBut = %d, %v; want 4 rows changed", n, err)
+	}
+	for i, want := range []struct {
+		state string
+		kept  bool
+	}{{SessionLost, false}, {SessionParked, false}, {SessionLost, false}, {SessionLive, true}, {SessionLost, true}, {SessionLost, false}} {
+		got, err := st.SessionByID(ctx, rows[i].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := got.HerdrWorkspaceID != nil || got.HerdrTabID != nil || got.HerdrPaneID != nil
+		if got.State != want.state || kept != want.kept || Deref(got.SessionID) != Deref(rows[i].SessionID) {
+			t.Errorf("row %d (%s): state %s, ids kept %v, conversation %q; want %s, %v, %q", i, got.Role, got.State, kept,
+				Deref(got.SessionID), want.state, want.kept, Deref(rows[i].SessionID))
+		}
+	}
+	if n, err := st.ForgetHerdrIDsBut(ctx, keep); err != nil || n != 0 {
+		t.Fatalf("a second ForgetHerdrIDsBut = %d, %v; want nothing changed", n, err)
+	}
+	if n, err := st.ForgetHerdrIDsBut(ctx, []string{""}); err == nil {
+		t.Fatalf("ForgetHerdrIDsBut of an empty prefix = %d, nil; want it refused (it would keep every row)", n)
+	}
+}

@@ -34,7 +34,10 @@ package engine
 // steps done already change nothing. A bound place that is gone (Rex's
 // session closed, a herdr-core core with a new state: checkBound) is bound
 // again the same way, at an idle tick, without the parks: its panes are
-// gone with it, and an old id could name another pane in a new state.
+// gone with it, and an old id could name another pane in a new state. Only
+// its own ids are forgotten then: a watch's routed destination
+// (watch_move.go) is not gone with it, and keeps its ids and its record
+// (forgetOwnIDs).
 
 import (
 	"context"
@@ -376,7 +379,10 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		return e.panesMoveWaits(ctx, from, to, "", bindRefused(to, err))
 	}
 	if gone != "" {
-		prs = nil // its panes are gone with it, and an old id could name another's pane: nothing to park
+		// Its panes are gone with it, and an old id could name another's
+		// pane: nothing to park. A routed destination's PRs keep their
+		// ids (forgetOwnIDs).
+		prs = nil
 	}
 	var held struct{ subject, reason string }
 	for _, id := range prs {
@@ -393,7 +399,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 	if held.reason != "" {
 		return e.panesMoveWaits(ctx, from, to, held.subject, held.reason)
 	}
-	n, err := e.st.ForgetHerdrIDs(ctx)
+	n, err := e.forgetOwnIDs(ctx, gone)
 	if err != nil {
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot forget the herdr ids: "+err.Error())
 	}
@@ -402,7 +408,9 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot record the new session: "+err.Error())
 	}
 	e.delKV(ctx, KVHerdrPanesMove)
-	e.dropRoutedAfterMove(ctx) // watch_move.go: every id is forgotten, the routed ones too
+	if gone == "" {
+		e.dropRoutedAfterMove(ctx) // watch_move.go: every id is forgotten, the routed ones too
+	}
 	how := textx.Count(len(prs), "PR's sessions", "PRs' sessions") + " parked in " + from.Name
 	if gone != "" {
 		how = "nothing parked: " + gone
@@ -420,6 +428,25 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n, "scope": bound.Scope, "instance": bound.Instance})
 	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to "+to.Where(), body, time.Hour)
 	return true
+}
+
+// forgetOwnIDs forgets the ids of the move of magnum's panes, once it
+// parked what it parks: every id when it parked every PR's sessions, the
+// routed destinations' too (their sessions parked through the router), and
+// only the daemon's own binding's when its bound place is gone (gone, the
+// rebind's reason) and it parked nothing: a watch's routed destination
+// (watch_move.go) is not gone with it, its agents run there, and its ids,
+// forgotten unparked, would have its PRs' next rounds resume each
+// conversation a second time (the S13 review's P2-2).
+func (e *Engine) forgetOwnIDs(ctx context.Context, gone string) (int64, error) {
+	if gone == "" {
+		return e.st.ForgetHerdrIDs(ctx)
+	}
+	var routed []string
+	for _, b := range []string{terminal.BackendHerdr, terminal.BackendRex, terminal.BackendHerdrCore} {
+		routed = append(routed, terminal.RoutePrefix(b))
+	}
+	return e.st.ForgetHerdrIDsBut(ctx, routed)
 }
 
 // boundStill asks the bound place once more, right before a rebind acts

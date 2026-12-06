@@ -15,7 +15,10 @@ package engine
 //     records it (store.KVRoutedPanes); a record of another place moves its
 //     PRs off it first, and a place that is gone (a restart that took it:
 //     checkRouted) forgets its PRs' ids without parks, as the daemon's own
-//     rebind does;
+//     rebind does: no earlier than the tick after the mark, once the place,
+//     asked once more, is gone still, and once no round or job holds its
+//     PRs (goneStill, leaveGone); its sessions resume nothing in their
+//     panes meanwhile (resumeInPane);
 //  2. each PR whose ids are of a destination its watch no longer selects is
 //     parked where it is (parkForMove: never in flight, never under another
 //     job's reservation; an old server that is down holds it) and forgets
@@ -88,11 +91,11 @@ func ReadWatchPanesMove(ctx context.Context, st *store.Store, owner string) (Pan
 type routeState struct {
 	mu sync.Mutex
 	// held is why each PR whose move is due waits, waits why the
-	// destination of a routed backend waits to be bound, and gone why a
-	// routed backend's bound place is gone.
+	// destination of a routed backend waits to be bound, and gone the
+	// mark of a routed backend's bound place that is gone (checkRouted).
 	held  map[int64]string
 	waits map[string]string
-	gone  map[string]string
+	gone  map[string]goneMark
 	// said is the restarts of each routed destination said, by backend and
 	// generation (noteRoutedRestart).
 	said map[string]int
@@ -110,19 +113,35 @@ func (r *routeState) holds(prID int64, backend string) (held, waits string) {
 	return r.held[prID], r.waits[backend]
 }
 
+// goneMark is a routed backend's bound place that a restart or a layout
+// found gone (checkRouted): why, the place it asked (at), and the tick
+// during or after which it asked (Engine.tickSeq).
+type goneMark struct {
+	why  string
+	at   terminal.Endpoint
+	tick int64
+}
+
 func (r *routeState) goneWhy(backend string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.gone[backend]
+	return r.gone[backend].why
 }
 
-func (r *routeState) markGone(backend, why string) {
+func (r *routeState) goneOf(backend string) (goneMark, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.gone[backend]
+	return m, ok
+}
+
+func (r *routeState) markGone(backend string, m goneMark) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.gone == nil {
-		r.gone = map[string]string{}
+		r.gone = map[string]goneMark{}
 	}
-	r.gone[backend] = why
+	r.gone[backend] = m
 }
 
 func (r *routeState) clearGone(backend string) {
@@ -148,7 +167,8 @@ func (r *routeState) newRestart(key string, n int) bool {
 
 // routeWait is why PR prID of repository fullName waits for its watch's
 // move ("" for none): the move of its own panes is due and stopped short,
-// or its watch's destination waits to be bound.
+// its watch's destination waits to be bound, or that destination's place
+// is marked gone (checkRouted) and is about to be bound again.
 func (e *Engine) routeWait(prID int64, fullName string) string {
 	if e.d.Routes == nil || e.cfg == nil {
 		return ""
@@ -160,6 +180,8 @@ func (e *Engine) routeWait(prID int64, fullName string) string {
 		return "its panes move with its watch's: " + held
 	case b != "" && waits != "":
 		return "its watch's panes wait to move to " + e.cfg.ReviewPanesOn(b).Where() + ": " + waits
+	case b != "" && e.routes.goneWhy(b) != "":
+		return "its watch's panes on " + b + " are bound again: " + e.routes.goneWhy(b)
 	}
 	return ""
 }
@@ -217,14 +239,18 @@ func prsOn(byPR map[int64][]string, backend string) []int64 {
 // place, and says why it waits ("" once it is): a record of that place
 // whose place is still there needs nothing. Its PRs on another place (an
 // old record) are parked there first, each refusal held in held; those on
-// a place that is gone forget their ids at once, unparked.
+// a place that is gone (goneStill: asked once more, a tick after its mark)
+// forget their ids unparked, once no round or job of theirs holds them.
 func (e *Engine) bindRouted(ctx context.Context, b string, byPR map[int64][]string, held map[int64]string) string {
 	want := e.cfg.ReviewPanesOn(b)
 	rec, ok, err := app.RecordedRouted(ctx, e.st, b)
 	if err != nil {
 		return "its record cannot be read: " + err.Error()
 	}
-	gone := e.routes.goneWhy(b)
+	gone, wait := e.goneStill(ctx, b)
+	if wait != "" {
+		return wait
+	}
 	if ok && rec.Same(want) && gone == "" {
 		return ""
 	}
@@ -248,29 +274,59 @@ func (e *Engine) bindRouted(ctx context.Context, b string, byPR map[int64][]stri
 	return ""
 }
 
+// goneStill is whether the routed place of backend b that a restart or a
+// layout marked gone (checkRouted) is gone still (gone, the mark's reason;
+// "" when no mark holds or the place is back), and why the watch waits to
+// know (wait). The mark acts as the daemon's own binding's does
+// (boundStill; the S13 review's P2-1): never in the tick of the mark, since
+// a Rex server that answers its first List after a restart before it
+// restored its sessions shows the bound session gone, and a bind of the
+// label then would make a twin of the session Rex restores; and at a later
+// tick only once the place, asked once more, is gone still (ErrGone, a
+// herdr-core core in a new state). A place that answers present drops the
+// mark and says so once; one that does not answer keeps it, and the next
+// tick asks again.
+func (e *Engine) goneStill(ctx context.Context, b string) (gone, wait string) {
+	m, ok := e.routes.goneOf(b)
+	switch {
+	case !ok:
+		return "", ""
+	case m.tick >= e.tickSeq.Load():
+		return "", m.at.WhereBound() + " answered gone (" + m.why + "): the daemon asks it once more at the next tick before " +
+			"its PRs forget their ids"
+	case e.d.BindPanes == nil:
+		return m.why, ""
+	}
+	got, err := e.d.BindPanes(ctx, m.at)
+	switch {
+	case err != nil && errors.Is(err, terminal.ErrGone), err == nil && m.at.Instance != "" && got.Instance != m.at.Instance:
+		return m.why, ""
+	case err != nil:
+		return "", execx.Redact(fmt.Sprintf("%s, marked gone (%s), does not answer the daemon's second ask (%s): it asks again at "+
+			"the next tick", m.at.WhereBound(), m.why, textx.FirstLine(err.Error())))
+	}
+	e.routes.clearGone(b)
+	e.event(ctx, "info", "", "herdr.watch_panes_back", "the review panes on "+b+" are not bound again: "+m.at.WhereBound()+
+		" answered present when the daemon asked once more before their PRs forgot their ids (it had read: "+m.why+"); nothing "+
+		"is forgotten, and their rounds go on there", map[string]any{"backend": b, "scope": m.at.Scope, "instance": m.at.Instance})
+	return "", ""
+}
+
 // leaveRouted takes PRs prs off the routed destination of backend b before
 // it is bound at the config's place want: their ids forgotten without parks
-// when its place is gone (gone, a reason) once no round of theirs is in
-// flight (leaveGone), else each parked there first. It says why it waits
-// ("" once none holds an id of it).
+// when its place is gone (gone, a reason; leaveGone), else each parked
+// there first. It says why it waits ("" once none holds an id of it).
 func (e *Engine) leaveRouted(ctx context.Context, b string, prs []int64, want terminal.Endpoint, gone string, held map[int64]string) string {
 	if len(prs) == 0 {
 		return ""
 	}
-	var why string
-	for _, id := range prs {
-		var subject, reason string
-		if gone != "" {
-			subject, reason = e.leaveGone(ctx, id)
-		} else {
-			subject, reason, _ = e.parkForMove(ctx, id, want)
+	if gone != "" {
+		release, why := e.leaveGone(ctx, prs, held)
+		defer release()
+		if why != "" {
+			return why
 		}
-		if reason != "" {
-			held[id] = reason
-			why = cmp.Or(why, fmt.Sprintf("%s's panes wait to leave: %s", strings.TrimPrefix(subject, "pr:"), reason))
-		}
-	}
-	if why != "" {
+	} else if why := e.parkToLeave(ctx, prs, want, held); why != "" {
 		return why
 	}
 	n, err := e.st.ForgetHerdrIDsOf(ctx, prs)
@@ -286,19 +342,58 @@ func (e *Engine) leaveRouted(ctx context.Context, b string, prs []int64, want te
 	return ""
 }
 
-// leaveGone is why PR id cannot forget its ids in a place that is gone
-// yet ("" when it can): its round in flight, which fails there by itself,
-// still holds them.
-func (e *Engine) leaveGone(ctx context.Context, id int64) (subject, reason string) {
-	pr, err := e.st.PRByID(ctx, id)
-	if err != nil {
-		return fmt.Sprintf("pr:%d", id), ""
+// parkToLeave parks each of PRs prs where it is before its ids are
+// forgotten (parkForMove), and says why they wait ("" once each is parked;
+// each refusal held in held).
+func (e *Engine) parkToLeave(ctx context.Context, prs []int64, want terminal.Endpoint, held map[int64]string) string {
+	var why string
+	for _, id := range prs {
+		if subject, reason, _ := e.parkForMove(ctx, id, want); reason != "" {
+			held[id] = reason
+			why = cmp.Or(why, fmt.Sprintf("%s's panes wait to leave: %s", strings.TrimPrefix(subject, "pr:"), reason))
+		}
 	}
-	subject = e.prLabelSubject(ctx, pr)
-	if slices.Contains(store.InFlightStates, pr.State) {
-		return subject, "its round is " + pr.State
+	return why
+}
+
+// leaveGone reserves PRs prs, whose ids are of a place that is gone, for
+// the forget of their ids (release lets them go), and says why they cannot
+// forget them yet ("" when they can; each refusal held in held, and then
+// none is reserved): a round in flight, which fails there by itself, or
+// another job's reservation (a resume after a restart, a fix, a
+// whiteboard, an open: parkForMove's rule), which may be acting in the
+// place right then.
+func (e *Engine) leaveGone(ctx context.Context, prs []int64, held map[int64]string) (release func(), why string) {
+	var taken []int64
+	release = func() {
+		for _, id := range taken {
+			e.endEviction(id)
+		}
+		taken = nil
 	}
-	return subject, ""
+	for _, id := range prs {
+		pr, err := e.st.PRByID(ctx, id)
+		if err != nil {
+			continue // a PR the registry no longer reads holds nothing
+		}
+		subject, reason := e.prLabelSubject(ctx, pr), ""
+		switch {
+		case slices.Contains(store.InFlightStates, pr.State):
+			reason = "its round is " + pr.State
+		case !e.reserveSlotWork(pr.ID, "its ids are forgotten: the place of its watch's panes is gone"):
+			reason = e.heldReason(pr.ID)
+		default:
+			taken = append(taken, pr.ID)
+		}
+		if reason != "" {
+			held[id] = reason
+			why = cmp.Or(why, fmt.Sprintf("%s's panes wait to leave: %s", strings.TrimPrefix(subject, "pr:"), reason))
+		}
+	}
+	if why != "" {
+		release()
+	}
+	return release, why
 }
 
 // watchesOn are the owners of the watches whose panes are on the routed
@@ -476,8 +571,9 @@ func (e *Engine) watchMoveWaits(ctx context.Context, owner string, to terminal.E
 // checkRouted asks whether the bound place b of the routed destination of
 // backend is still there, after a restart that may have taken it
 // (notePanesRestart): Rex's session that is gone (ErrGone), or a
-// herdr-core core in a new state, is bound again at the next try of the
-// watches' moves, its PRs' ids forgotten without parks (bindRouted). A
+// herdr-core core in a new state, is marked gone, and the try of the
+// watches' moves at a later tick asks it once more and, gone still, binds
+// it again, its PRs' ids forgotten without parks (bindRouted, goneStill). A
 // server that does not answer, or a place with no ids of its server's,
 // asks nothing.
 func (e *Engine) checkRouted(ctx context.Context, backend string, b terminal.Endpoint) {
@@ -496,9 +592,23 @@ func (e *Engine) checkRouted(ctx context.Context, backend string, b terminal.End
 		return
 	}
 	why = execx.Redact(why)
-	e.routes.markGone(backend, why)
+	e.routes.markGone(backend, goneMark{why: why, at: b, tick: e.tickSeq.Load()})
 	e.event(ctx, "warn", "", "herdr.panes_gone", "the review panes on "+backend+" are bound again: "+why+"; their PRs' ids are "+
 		"forgotten and their next rounds resume there", map[string]any{"backend": backend, "scope": b.Scope, "instance": b.Instance})
+}
+
+// routedGoneOf is the routed backend of pane and why its place is marked
+// gone (checkRouted); "" for a pane of the daemon's own binding, or of a
+// place no mark holds.
+func (e *Engine) routedGoneOf(pane string) (backend, why string) {
+	if e.d.Routes == nil {
+		return "", ""
+	}
+	b, _, err := terminal.Route(pane)
+	if err != nil || b == "" {
+		return "", ""
+	}
+	return b, e.routes.goneWhy(b)
 }
 
 // forRepo is ctx naming PR pr's repository for the router's layout

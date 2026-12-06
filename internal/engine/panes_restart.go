@@ -278,10 +278,19 @@ func (e *Engine) resumable(ctx context.Context, repo store.Repo, pr store.PR, id
 }
 
 // resumeInPane is resumeInPanes for session s of role; an error only when
-// ctx ended.
+// ctx ended. A pane of a watch's routed destination whose place is marked
+// gone (checkRouted) takes no resume, as the daemon's own binding's panes
+// take none while it is bound again (resumeLostPanes): the PR's ids are
+// forgotten once the place, asked once more, is gone still, and its next
+// round resumes the conversation in the new place (the S13 review's P2-1).
 func (e *Engine) resumeInPane(ctx context.Context, pr store.PR, role config.Role, s store.Session, snap herdr.Snapshot, subject string) error {
 	pane := deref(s.HerdrPaneID)
 	data := map[string]any{"role": role.Name, "pane": pane, "session": s.ID}
+	if b, why := e.routedGoneOf(pane); why != "" {
+		e.event(ctx, "info", subject, evResumeWaits, fmt.Sprintf("%s does not resume in its pane %s: the place of its watch's "+
+			"panes on %s is bound again (%s); the PR's next round resumes its conversation there", role.Name, pane, b, why), data)
+		return nil
+	}
 	if why := notShell(snap, pane); why != "" {
 		e.event(ctx, "info", subject, evResumeWaits, fmt.Sprintf("%s: its pane %s %s", role.Name, pane, why), data)
 		return nil

@@ -406,9 +406,10 @@ func TestTheSidebarSkipsARoutedWorkspace(t *testing.T) {
 // destination): Rex's restart is a panes.restarted naming rex, once, and
 // the daemon's own binding, whose bridge counted none, says nothing. One
 // that may have taken Rex's place (its panes gone) asks at once whether
-// the bound place is there; gone, the same tick forgets the ids of Rex's
-// PRs alone, without parks, binds the config's place again and the router
-// reopens it there; the own binding's PRs keep theirs.
+// the bound place is there; gone, the next tick asks it once more and,
+// gone still, forgets the ids of Rex's PRs alone, without parks, binds the
+// config's place again and the router reopens it there; the own binding's
+// PRs keep theirs.
 func TestARestartOfOneDestinationIsItsAlone(t *testing.T) {
 	var ma *moveAgents
 	var routes *fakeRoutes
@@ -455,6 +456,16 @@ func TestARestartOfOneDestinationIsItsAlone(t *testing.T) {
 	}
 	if !gone {
 		t.Fatalf("binds %+v: the bound place was never asked after its panes went", binds)
+	}
+	if ids := h.idsOf(sandbox.ID); len(ids) != 2 || len(routes.rebound()) != 0 {
+		t.Fatalf("the tick of the restart forgot Rex's PR's ids (%v) or reopened Rex (%+v): it asks once more first", ids, routes.rebound())
+	}
+	asked := len(binds)
+	if err := h.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if len(binds) < asked+1 || binds[asked].Scope != old.Scope {
+		t.Fatalf("binds %+v: the next tick did not ask the bound place once more first", binds[asked:])
 	}
 	if ids := h.idsOf(sandbox.ID); len(ids) != 0 {
 		t.Fatalf("Rex's PR keeps ids %v after its place went", ids)

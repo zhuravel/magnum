@@ -925,6 +925,9 @@ type Engine struct {
 	// (watch_move.go): the PRs and destinations they hold, the routed
 	// places that are gone, and the routed restarts said.
 	routes routeState
+	// tickSeq counts the ticks begun: a routed place marked gone acts no
+	// earlier than a tick begun after its mark (watch_move.go).
+	tickSeq atomic.Int64
 	// herdrOpened is when the daemon last opened the panes' herdr session
 	// (openHerdr; the tick's goroutine only).
 	herdrOpened time.Time
@@ -1613,6 +1616,7 @@ func (e *Engine) observeUntilIdle(ctx context.Context) {
 // move of magnum's panes to another herdr session (ErrRestartForPanes).
 func (e *Engine) Tick(ctx context.Context) error {
 	e.beat() // stall.go: the loop is alive
+	e.tickSeq.Add(1)
 	if changed, err := e.st.SchemaChanged(ctx); err != nil {
 		e.warnUnlessStopped(ctx, err, "read schema version")
 	} else if changed {

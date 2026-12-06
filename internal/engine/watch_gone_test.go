@@ -1,0 +1,288 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
+)
+
+// A routed destination's place that a restart may have taken (the S13
+// review's P2-1): the mark of a gone place acts only as the daemon's own
+// does, one ask later, and nothing resumes in a pane of a place the daemon
+// is about to leave, nor forgets the ids of a PR another job holds.
+
+// goneRig is a harness whose sandbox watch runs its review panes on Rex,
+// recorded and opened at old (a session by its full id), with
+// zhuravel/sandbox#5's live session there (rex:g1, rex:p1). Its bind
+// answers ErrGone for old while gone is set, and binds the config's label
+// to rexScope otherwise; each ask is logged.
+type goneRig struct {
+	*harness
+	ma      *moveAgents
+	routes  *fakeRoutes
+	old     terminal.Endpoint
+	sandbox store.PR
+
+	mu   sync.Mutex
+	gone bool
+	asks []terminal.Endpoint
+}
+
+func newGoneRig(t *testing.T) *goneRig {
+	t.Helper()
+	r := &goneRig{}
+	var binds []terminal.Endpoint
+	r.harness = newHarness(t, withPanesInYours, withMoveAgents(&r.ma), withRoutes(&r.routes, &binds, nil))
+	r.cfg.Watches[1].Panes = terminal.BackendRex
+	r.old = r.cfg.ReviewPanesOn(terminal.BackendRex)
+	r.old.Scope = "session:0000-old"
+	raw, _ := json.Marshal(r.old.Recorded())
+	if err := r.st.SetKV(r.ctx, store.KVRoutedPanes(terminal.BackendRex), string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	r.routes.dests[terminal.BackendRex] = app.Dest{Backend: terminal.BackendRex, Binding: r.old}
+	r.sandbox = r.sandboxPR(5, "rex:g1", "rex:p1")
+	r.e.d.BindPanes = func(_ context.Context, b terminal.Endpoint) (terminal.Endpoint, error) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.asks = append(r.asks, b)
+		if b.Scope == r.old.Scope {
+			if r.gone {
+				return terminal.Endpoint{}, fmt.Errorf("rexterm: the Rex session %s is gone: %w", b.Scope, terminal.ErrGone)
+			}
+			return b, nil
+		}
+		b.Scope = rexScope
+		return b, nil
+	}
+	return r
+}
+
+func (r *goneRig) setGone(gone bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gone = gone
+}
+
+// asked are the places the bind was asked, and labels those of them that
+// named no session (a bind of the config's label: a new session where the
+// old one is gone).
+func (r *goneRig) asked() (all, labels []terminal.Endpoint) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, b := range r.asks {
+		if b.Scope == "" {
+			labels = append(labels, b)
+		}
+	}
+	return slices.Clone(r.asks), labels
+}
+
+// restarted has Rex's bridge count restart n, which took every pane.
+func (r *goneRig) restarted(n int) {
+	r.routes.mu.Lock()
+	r.routes.restarts[terminal.BackendRex] = herdrshim.Restart{N: n, At: r.clock.Now(), Why: herdrshim.WhyPanesGone}
+	r.routes.mu.Unlock()
+}
+
+// A Rex server that restarted answers its first List before it restored
+// its sessions (S11's P3-9 race): every pane is gone, and the ask at once
+// finds no session by its id, so the place is marked gone. That tick
+// forgets nothing and binds nothing: the mark acts no earlier than the
+// next tick, and only once the place, asked once more, is gone still.
+// Restored by then, it answers present: the mark goes, nothing is
+// forgotten, the config's label is never bound (a twin of the session Rex
+// restored), the router opens nothing anew, the record stays, and the
+// watch's PRs wait no more.
+func TestARoutedPlaceThatAnswersPresentWhenAskedOnceMoreForgetsNothing(t *testing.T) {
+	r := newGoneRig(t)
+	r.setGone(true)
+	r.restarted(1)
+	r.ma.since()
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if ids := r.idsOf(r.sandbox.ID); len(ids) != 2 {
+		t.Fatalf("the tick of the mark forgot Rex's PR's ids (%v): it acts no earlier than the next tick", ids)
+	}
+	if _, labels := r.asked(); len(labels) != 0 || len(r.routes.rebound()) != 0 {
+		t.Fatalf("the tick of the mark bound the label (%+v) or opened Rex anew (%+v)", labels, r.routes.rebound())
+	}
+	if why := r.e.routes.goneWhy(terminal.BackendRex); why == "" {
+		t.Fatal("Rex's place is not marked gone after its panes went and the ask found its session gone")
+	}
+	if why := r.e.routeWait(r.sandbox.ID, "zhuravel/sandbox"); why == "" {
+		t.Fatal("the sandbox's PR does not wait while its watch's place is marked gone")
+	}
+
+	r.setGone(false) // Rex restored its sessions
+	before, _ := r.asked()
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	all, labels := r.asked()
+	if asks := all[len(before):]; len(asks) != 1 || asks[0].Scope != r.old.Scope {
+		t.Fatalf("the next tick asked %+v, want the bound place once more", asks)
+	}
+	if why := r.e.routes.goneWhy(terminal.BackendRex); why != "" {
+		t.Fatalf("Rex's place is still marked gone (%q) though it answered present", why)
+	}
+	if ids := r.idsOf(r.sandbox.ID); len(ids) != 2 {
+		t.Fatalf("Rex's PR's ids %v, want them kept: its place is there", ids)
+	}
+	if seen, _ := r.ma.parkedBefore(r.sandbox.ID); seen {
+		t.Fatal("Rex's PR was parked")
+	}
+	if len(labels) != 0 || len(r.routes.rebound()) != 0 {
+		t.Fatalf("the label was bound (%+v) or Rex opened anew (%+v): a twin of the restored session", labels, r.routes.rebound())
+	}
+	if rec, ok := r.routedRecord(terminal.BackendRex); !ok || rec != r.old.Recorded() {
+		t.Fatalf("Rex's record %+v, %v; want the old place kept", rec, ok)
+	}
+	if ev := r.events("herdr.watch_panes_back"); len(ev) != 1 || !strings.Contains(ev[0].Message, "answered present") {
+		t.Fatalf("back events %+v, want one saying the place answered present", ev)
+	}
+	if why := r.e.routeWait(r.sandbox.ID, "zhuravel/sandbox"); why != "" {
+		t.Fatalf("the sandbox's PR still waits (%q) once its place is back", why)
+	}
+	if _, ok := ReadWatchPanesMove(r.ctx, r.st, r.cfg.Watches[1].Owner); ok {
+		t.Fatal("a move of the watch is recorded once its place is back")
+	}
+}
+
+// A session on a routed destination whose place is marked gone resumes
+// nothing in its pane after the restart that ended it, as the daemon's own
+// binding's does not while it is bound again: its ids are forgotten once
+// the place, asked once more, is gone still, and the PR's next round
+// resumes its conversation in the new place, so a resume now would run it
+// twice. An event says why it waits.
+func TestASessionOnARoutedPlaceThatIsGoneResumesNothingInItsPane(t *testing.T) {
+	r := newGoneRig(t)
+	r.ag.resumeParked = true
+	ss, err := r.st.SessionsByPR(r.ctx, r.sandbox.ID)
+	if err != nil || len(ss) != 1 {
+		t.Fatalf("%v %v", ss, err)
+	}
+	if err := r.st.TransitionSession(r.ctx, ss[0].ID, []string{store.SessionLive}, store.SessionLost, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.hd.mu.Lock()
+	r.hd.panes = append(r.hd.panes, herdr.Pane{ID: "rex:p1", WorkspaceID: "rex:g1"}) // a shell again
+	r.hd.mu.Unlock()
+	r.setGone(true)
+	r.e.checkRouted(r.ctx, terminal.BackendRex, r.old)
+	if r.e.routes.goneWhy(terminal.BackendRex) == "" {
+		t.Fatal("Rex's place not marked gone")
+	}
+	before := len(starts(r.harness, r.sandbox.ID))
+	r.e.resumeLostPanes(r.ctx, "zhuravel/sandbox#5", r.sandbox.ID, ss[0].ID)
+	r.settle()
+	if got := starts(r.harness, r.sandbox.ID)[before:]; len(got) != 0 {
+		t.Fatalf("resumed %q in a pane of a place marked gone", got)
+	}
+	evs := r.events(evResumeWaits)
+	if len(evs) != 1 || !strings.Contains(evs[0].Message, "bound again") || !strings.Contains(evs[0].Message, "rex") {
+		t.Fatalf("%s events %+v, want one saying Rex's place is bound again", evResumeWaits, evs)
+	}
+}
+
+// A gone place's PR whose reservation another job holds (a resume after
+// the restart, a fix, a whiteboard, an open) keeps its ids until that job
+// ends, as a park waits for it: the job may be acting in the place right
+// then. Once it ends, the next try forgets them, unparked, and the
+// config's place is bound anew.
+func TestAGonePlacesPRKeepsItsIDsWhileAnotherJobHoldsIt(t *testing.T) {
+	r := newGoneRig(t)
+	r.setGone(true)
+	r.e.checkRouted(r.ctx, terminal.BackendRex, r.old)
+	if !r.e.reserveSlotWork(r.sandbox.ID, restartResumeHeld) {
+		t.Fatal("no reservation")
+	}
+	r.ma.since()
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if ids := r.idsOf(r.sandbox.ID); len(ids) != 2 {
+		t.Fatalf("Rex's PR forgot its ids (%v) while a job held it", ids)
+	}
+	if len(r.routes.rebound()) != 0 {
+		t.Fatalf("Rex opened anew (%+v) while a PR held its ids", r.routes.rebound())
+	}
+	mv, ok := ReadWatchPanesMove(r.ctx, r.st, r.cfg.Watches[1].Owner)
+	if !ok || !strings.Contains(mv.Reason, restartResumeHeld) {
+		t.Fatalf("the watch's move %+v, %v; want it waiting on the job's reservation", mv, ok)
+	}
+	r.e.endEviction(r.sandbox.ID)
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if ids := r.idsOf(r.sandbox.ID); len(ids) != 0 {
+		t.Fatalf("Rex's PR keeps ids %v once the job ended", ids)
+	}
+	if seen, _ := r.ma.parkedBefore(r.sandbox.ID); seen {
+		t.Fatal("Rex's PR was parked in a place that is gone")
+	}
+	if rb := r.routes.rebound(); len(rb) != 1 || rb[0].Scope != rexScope {
+		t.Fatalf("rebinds %+v, want the config's place bound anew", rb)
+	}
+}
+
+// The daemon's own binding gone for good (its Rex session closed: the ask
+// once more finds it gone still) is bound again without parks, and only
+// its own ids are forgotten: a watch routed to herdr, whose place is
+// there and whose agents run, keeps its PR's ids, unparked and unforgotten,
+// and its routed record, so its next rounds resume nothing a second time.
+func TestTheOwnBindingsRebindLeavesARoutedWatchsPanesWhereTheyAre(t *testing.T) {
+	var bd *binder
+	var ma *moveAgents
+	var routes *fakeRoutes
+	h := newHarness(t, withPanesInYours, withBinder(&bd), boundOn(boundRex), withMoveAgents(&ma), func(h *harness) {
+		routes = newFakeRoutes(boundRex)
+		h.d.Routes = routes
+	})
+	own := h.reviewedPR(2, "b1")
+	if ids := h.idsOf(own.ID); len(ids) == 0 {
+		t.Fatal("the own binding's PR has no ids")
+	}
+	h.cfg.Watches[1].Panes = terminal.BackendHerdr
+	routed := h.sandboxPR(5, "herdr:w5", "herdr:w5:p1")
+	raw, _ := json.Marshal(h.cfg.ReviewPanesOn(terminal.BackendHerdr).Recorded())
+	if err := h.st.SetKV(h.ctx, store.KVRoutedPanes(terminal.BackendHerdr), string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	bd.set(func(b *binder) { b.gone[rexID1] = true; b.ids["reviews"] = rexID2 }) // the own session gone for good
+	routes.mu.Lock()
+	routes.restarts[""] = herdrshim.Restart{N: 1, At: h.clock.Now(), Why: herdrshim.WhyPanesGone}
+	routes.mu.Unlock()
+	h.tick()
+	if h.e.rebindWhy() == "" {
+		t.Fatal("no rebind")
+	}
+	ma.since()
+	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
+		t.Fatalf("the idle tick = %v, want the own binding bound again", err)
+	}
+	if ids := h.idsOf(routed.ID); !slices.Equal(ids, []string{"herdr:w5", "herdr:w5:p1"}) {
+		t.Fatalf("the routed PR's ids %v, want them kept: its place is there", ids)
+	}
+	if seen, _ := ma.parkedBefore(routed.ID); seen {
+		t.Fatal("the routed PR was parked")
+	}
+	if ids := h.idsOf(own.ID); len(ids) != 0 {
+		t.Fatalf("the own binding's PR keeps ids %v of a place that is gone", ids)
+	}
+	if v, ok := kvValue(h, store.KVRoutedPanes(terminal.BackendHerdr)); !ok || v != string(raw) {
+		t.Fatalf("the routed record %q, %v; want it kept", v, ok)
+	}
+}

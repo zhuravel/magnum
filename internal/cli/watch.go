@@ -89,8 +89,12 @@ func watchMain(ctx context.Context, c *Context, d *actDeps, ref string, o watchO
 		lines = 5
 	}
 	read := terminal.ReadSpec{Source: terminal.RecentUnwrapped, Lines: lines, ANSI: o.ansi}
+	reader, at, err := d.readerOf(pane) // a watch's routed destination's pane where it is (bridge S13)
+	if err != nil {
+		return cmdFail(c, "watch", err)
+	}
 	if d.screen() {
-		return watchScreen(ctx, c, d, t.PR.ID, sess, role, label, read, o)
+		return watchScreen(ctx, c, d, t.PR.ID, sess, role, label, watchRead{reader, at, read}, o)
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -119,7 +123,7 @@ func watchMain(ctx context.Context, c *Context, d *actDeps, ref string, o watchO
 	drawn := false
 	status := ""
 	for {
-		res, err := d.Terminal.Read(ctx, pane, read)
+		res, err := reader.Read(ctx, at, read)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return 0
@@ -152,17 +156,26 @@ func (e watchPaneClosed) Error() string {
 	return fmt.Sprintf("the %s pane of %s (%s) closed", actRoleName(e.role), e.label, e.pane)
 }
 
+// watchRead is how a watch reads its pane: through reader (the own
+// binding's terminal, or a routed destination's: actDeps.readerOf), by the
+// id at there, as spec says.
+type watchRead struct {
+	reader terminal.Reader
+	at     string
+	spec   terminal.ReadSpec
+}
+
 // watchScreen mirrors the pane in the full-screen viewer. Each fetch reads
 // the pane as the plain loop does and the session row for the agent status;
 // a closed pane or a gone herdr ends the screen with that error.
-func watchScreen(ctx context.Context, c *Context, d *actDeps, prID int64, sess store.Session, role, label string, read terminal.ReadSpec, o watchOpts) int {
+func watchScreen(ctx context.Context, c *Context, d *actDeps, prID int64, sess store.Session, role, label string, read watchRead, o watchOpts) int {
 	pane, status := *sess.HerdrPaneID, store.Deref(sess.AgentStatus)
 	fetch := func(ctx context.Context) (tui.WatchFrame, error) {
 		f := tui.WatchFrame{Title: label, Role: actRoleName(role), Pane: pane, Status: status, ANSI: o.ansi}
 		if s, err := d.Store.LiveSessionByPRRole(ctx, prID, role); err == nil && store.Deref(s.HerdrPaneID) == pane {
 			f.Status = store.Deref(s.AgentStatus)
 		}
-		res, err := d.Terminal.Read(ctx, pane, read)
+		res, err := read.reader.Read(ctx, read.at, read.spec)
 		switch {
 		case err != nil && errors.Is(err, terminal.ErrGone):
 			return f, tui.StopWatch(watchPaneClosed{role: role, label: label, pane: pane})

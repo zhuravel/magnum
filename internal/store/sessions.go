@@ -271,6 +271,41 @@ func (s *Store) ForgetHerdrIDsOf(ctx context.Context, prIDs []int64) (int64, err
 	return n, nil
 }
 
+// ForgetHerdrIDsBut is ForgetHerdrIDs but for the rows whose workspace,
+// tab or pane id carries one of the prefixes keep, which keep their ids and
+// their state, in one write: the review daemon's own binding bound again
+// forgets its own ids alone, while a watch's routed destination (bridge
+// S13: "rex:", "hc:", "herdr:") keeps its rows. An empty prefix is
+// refused: it would keep every row.
+func (s *Store) ForgetHerdrIDsBut(ctx context.Context, keep []string) (int64, error) {
+	live := sqlStrings(liveSessionStates)
+	args := []any{SessionLost}
+	var kept []string
+	for _, p := range keep {
+		if p == "" {
+			return 0, errors.New("forget herdr ids but: an empty prefix keeps every row")
+		}
+		for _, col := range []string{"herdr_workspace_id", "herdr_tab_id", "herdr_pane_id"} {
+			kept = append(kept, "substr(COALESCE("+col+", ''), 1, ?) = ?")
+			args = append(args, len(p), p)
+		}
+	}
+	where := "(" + herdrIDsRecorded + " OR state IN (" + live + "))"
+	if len(kept) > 0 {
+		where += " AND NOT (" + strings.Join(kept, " OR ") + ")"
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE sessions SET herdr_workspace_id = NULL, herdr_tab_id = NULL, herdr_pane_id = NULL,"+
+		" state = CASE WHEN state IN ("+live+") THEN ? ELSE state END WHERE "+where, args...)
+	if err != nil {
+		return 0, fmt.Errorf("forget herdr ids but %v: %w", keep, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("forget herdr ids but %v: %w", keep, err)
+	}
+	return n, nil
+}
+
 // CreateRun inserts a run and returns it. Role is any non-empty name. An
 // empty ID is generated as "r-<UTC yyyymmddThhmmss>-<n>"; CreatedAt defaults
 // to now.
