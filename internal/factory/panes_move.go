@@ -105,7 +105,7 @@ func (e *Engine) panesMoveWhat() string {
 func (e *Engine) tendPanesMove(ctx context.Context, tasks []registry.Task) error {
 	mv := e.d.PanesMove
 	if mv == nil || e.draining.Load() || ctx.Err() != nil {
-		return nil
+		return nil //nolint:nilerr // no move, or the daemon stops: the next start moves them
 	}
 	if !e.moveBegun {
 		e.moveBegun = true
@@ -129,7 +129,7 @@ func (e *Engine) tendPanesMove(ctx context.Context, tasks []registry.Task) error
 	held, err := pm.ParkForMove(ctx)
 	switch {
 	case ctx.Err() != nil:
-		return nil // the daemon stops: the next start moves them
+		return nil //nolint:nilerr // the daemon stops: the next start moves them
 	case err != nil && paneServerDown(err):
 		return e.panesMoveWaits(ctx, fmt.Sprintf("no server runs in %s, whose ids the agents store records: start it (`%s`), "+
 			"and the move parks what it restores there", mv.From.Where(), startCommand(mv.From)))
@@ -168,7 +168,7 @@ func (e *Engine) tendPanesMove(ctx context.Context, tasks []registry.Task) error
 // a wait is no failure of the tick.
 func (e *Engine) panesMoveWaits(ctx context.Context, reason string) error {
 	if ctx.Err() != nil {
-		return nil
+		return nil //nolint:nilerr // the daemon stops: no wait to say
 	}
 	mv := e.d.PanesMove
 	now := e.now()

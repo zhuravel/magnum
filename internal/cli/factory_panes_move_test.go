@@ -148,6 +148,7 @@ func liveAgentOn(t *testing.T, st *store.Store, fake *terminaltest.Fake, node st
 // review follows), and Rex and herdr-core on sockets of no server, which
 // the test's fakes stand in for.
 func moveConfig(t *testing.T, fake *fakeHerdrSession) *config.Config {
+	t.Helper()
 	cfg := config.Defaults()
 	cfg.Herdr.Socket = filepath.Join(t.TempDir(), "yours.sock")
 	cfg.Factory.HerdrSession, cfg.Factory.HerdrSocket = "factory", fake.socket
