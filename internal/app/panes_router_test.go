@@ -161,9 +161,11 @@ func TestARouterSendsEachWatchsPanesToItsDestination(t *testing.T) {
 // merged snapshot while no row of the registry holds an id of it (a
 // watch's move that waits for it starts nothing there). While a row does,
 // it adds the last snapshot it gave, its panes neither gone nor new, and
-// says it is down, so the other watches go on; with no snapshot of it to
-// give, the snapshot fails, naming it: a pane it could not list is never
-// read as gone. The own binding's failure is the snapshot's, as before.
+// says it is down; with no snapshot of it to give (a cold start), it adds
+// nothing. Either way its prefix is unlisted, so the snapshot's readers
+// read none of its panes as gone or as news, and the snapshot never fails
+// for it: the other watches go on (the S13 review's P3-2). The own
+// binding's failure is the snapshot's, as before.
 func TestARoutedDestinationThatIsDownIsNeverReadAsGone(t *testing.T) {
 	g := newRouterRig(t)
 	ctx := context.Background()
@@ -181,10 +183,16 @@ func TestARoutedDestinationThatIsDownIsNeverReadAsGone(t *testing.T) {
 	if err != nil || len(snap.Panes) != 1 || snap.Panes[0].ID != "p1" {
 		t.Fatalf("Rex down, no row of its: %+v, %v; want the own binding's pane alone", snap.Panes, err)
 	}
+	if !slices.Equal(snap.Unlisted, []string{"rex:"}) {
+		t.Fatalf("Rex down, no row of its: unlisted %q, want Rex's prefix", snap.Unlisted)
+	}
 	g.holds[terminal.BackendRex] = true
 	snap, err = g.r.Snapshot(ctx)
 	if err != nil || len(snap.Panes) != 2 || snap.Panes[1].ID != "rex:p1" {
 		t.Fatalf("Rex down while rows hold its ids: %+v, %v; want its last panes beside the own binding's", snap.Panes, err)
+	}
+	if !snap.Unknown("rex:p1") || snap.Unknown("p1") {
+		t.Fatalf("Rex down: unlisted %q; want its panes neither there nor gone, the own binding's listed", snap.Unlisted)
 	}
 	if down := g.r.Down(); down[terminal.BackendRex] == nil || len(down) != 1 {
 		t.Fatalf("down %v, want Rex alone", down)
@@ -204,11 +212,18 @@ func TestARoutedDestinationThatIsDownIsNeverReadAsGone(t *testing.T) {
 	}
 
 	cold := newRouterRig(t)
+	if _, err := cold.r.WorkspaceCreate(ForRepo(ctx, "example/shop"), herdr.WorkspaceCreateOptions{Label: "PR #1"}); err != nil {
+		t.Fatal(err)
+	}
 	cold.rex.Stop()
 	cold.holds[terminal.BackendRex] = true
-	if _, err := cold.r.Snapshot(ctx); err == nil || !strings.Contains(err.Error(), "Rex session reviews") ||
-		!errors.Is(err, terminal.ErrNoServer) && !herdr.NoServer(err) {
-		t.Fatalf("Rex down from the start while rows hold its ids: %v, want an error naming it, of no server", err)
+	snap, err = cold.r.Snapshot(ctx)
+	if err != nil || len(snap.Panes) != 1 || snap.Panes[0].ID != "p1" || !snap.Unknown("rex:p1") {
+		t.Fatalf("Rex down from the start while rows hold its ids: %+v (unlisted %q), %v; want the own binding's panes, Rex's "+
+			"unlisted: the other watches go on", snap.Panes, snap.Unlisted, err)
+	}
+	if down := cold.r.Down()[terminal.BackendRex]; down == nil || !errors.Is(down, terminal.ErrNoServer) && !herdr.NoServer(down) {
+		t.Fatalf("Rex down from the start: down %v, want its error, of no server", down)
 	}
 	cold.rex.Restart()
 	cold.own.Stop()
@@ -274,12 +289,15 @@ func TestARoutedDestinationsRestartsAndRebindAreItsOwn(t *testing.T) {
 		t.Fatal("a rebind of a destination the router does not drive was taken")
 	}
 	// The stack the rebind opened has no snapshot of its own yet: down while
-	// rows hold its ids, it fails the snapshot, never giving the old place's
-	// panes as its own.
+	// rows hold its ids, it adds nothing, its prefix unlisted, never giving
+	// the old place's panes as its own.
 	g.rex.Stop()
 	g.holds[terminal.BackendRex] = true
-	if _, err := g.r.Snapshot(ctx); err == nil {
-		t.Fatal("Rex down after a rebind gave the last snapshot of the place before it")
+	snap, err := g.r.Snapshot(ctx)
+	if err != nil || slices.ContainsFunc(snap.Panes, func(p herdr.Pane) bool { return strings.HasPrefix(p.ID, "rex:") }) ||
+		!snap.Unknown("rex:p1") {
+		t.Fatalf("Rex down after a rebind: %+v (unlisted %q), %v; want none of the place before it, Rex unlisted",
+			snap.Panes, snap.Unlisted, err)
 	}
 	var _ agents.Herdr = g.r
 }

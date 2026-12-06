@@ -287,6 +287,12 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		o.Run = &r
 	}
 	paneID := store.Deref(s.HerdrPaneID)
+	if snap.Unknown(paneID) || snap.Unknown(store.Deref(s.HerdrWorkspaceID)) {
+		// Its destination did not answer this list (a router's,
+		// herdr.Snapshot.Unlisted): what the snapshot shows of it, or
+		// does not, is neither its agent's news nor its agent gone.
+		return o, nil
+	}
 	_, paneOK := panes[paneID]
 
 	lost := func() (Observation, error) {

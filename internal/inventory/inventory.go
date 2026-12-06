@@ -518,7 +518,12 @@ func (sc *scan) loadAgents(ctx context.Context) {
 		sc.warnf("herdr: %v", err)
 		return
 	}
-	sc.inv.AgentsListed = true
+	// A destination of the panes that did not answer (a router's,
+	// herdr.Snapshot.Unlisted) leaves the agent facts unknown, not empty.
+	sc.inv.AgentsListed = len(snap.Unlisted) == 0
+	if !sc.inv.AgentsListed {
+		sc.warnf("herdr: the panes on %s are not listed; agent facts incomplete", strings.Join(snap.Unlisted, ", "))
+	}
 	for _, a := range snap.Agents {
 		sc.agents = append(sc.agents, agentAt{info: a, cwd: fsx.Canon(a.Cwd), fgd: fsx.Canon(a.ForegroundCwd)})
 	}

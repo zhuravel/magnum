@@ -1031,6 +1031,9 @@ type fakeHerdr struct {
 	// lingering lists agents for that many more snapshots (-1: always),
 	// as herdr still lists an agent a moment after it quit.
 	lingering map[string]int
+	// unlisted is the snapshots' Unlisted: a router's destinations that
+	// did not answer.
+	unlisted []string
 }
 
 // linger lists an agent named name in the next n snapshots (-1: in every
@@ -1051,7 +1054,8 @@ func (h *fakeHerdr) Snapshot(context.Context) (herdr.Snapshot, error) {
 	if h.err != nil {
 		return herdr.Snapshot{}, h.err
 	}
-	snap := herdr.Snapshot{Agents: slices.Clone(h.agents), Workspaces: slices.Clone(h.workspaces), Panes: slices.Clone(h.panes)}
+	snap := herdr.Snapshot{Agents: slices.Clone(h.agents), Workspaces: slices.Clone(h.workspaces), Panes: slices.Clone(h.panes),
+		Unlisted: slices.Clone(h.unlisted)}
 	for _, name := range slices.Sorted(maps.Keys(h.lingering)) {
 		switch n := h.lingering[name]; {
 		case n == 0:

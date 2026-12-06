@@ -668,6 +668,9 @@ func (e *Engine) agentsQuiet(ctx context.Context, prID int64) bool {
 		if s.State != store.SessionLive && s.State != store.SessionStarting {
 			continue
 		}
+		if snap.Unknown(deref(s.HerdrPaneID)) {
+			return false // its destination did not answer: as unread as a snapshot that failed
+		}
 		if a, ok := sessionAgent(snap, s); ok && (a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked) {
 			return false
 		}

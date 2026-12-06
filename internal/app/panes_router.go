@@ -295,10 +295,10 @@ func addSnapshot(out *herdr.Snapshot, s herdr.Snapshot, at func(string) string) 
 
 // Snapshot is the own binding's snapshot, its error as it is, with each
 // routed destination's added, its ids prefixed. A routed destination that
-// cannot be listed fails the snapshot, naming it, while a row of the
-// registry holds an id of it: a pane it could not list is never read as
-// gone. One with no server running (or a stack that could not open) adds
-// nothing while no row does: nothing of the daemon's is there.
+// cannot be listed never fails it: its prefix goes into the snapshot's
+// Unlisted, so a pane of it is neither there nor gone to the snapshot's
+// readers (herdr.Snapshot.Unknown), and the other destinations' watches go
+// on (routedSnapshot).
 func (r *Router) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 	dests := r.Destinations()
 	out, err := r.agentsOf(dests[0]).Snapshot(ctx)
@@ -306,24 +306,25 @@ func (r *Router) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 		return herdr.Snapshot{}, err
 	}
 	for _, d := range dests[1:] {
-		s, err := r.routedSnapshot(ctx, d)
-		if err != nil {
-			return herdr.Snapshot{}, err
+		s, listed := r.routedSnapshot(ctx, d)
+		if !listed {
+			out.Unlisted = append(out.Unlisted, terminal.RoutePrefix(d.Backend))
 		}
 		addSnapshot(&out, s, prefixer(d))
 	}
 	return out, nil
 }
 
-// routedSnapshot is routed destination d's snapshot for Snapshot. One that
-// cannot be listed adds nothing while no row of the registry holds an id of
-// it: nothing of the daemon's is there. While a row does, it adds the last
-// snapshot it gave since it was opened, its panes neither gone nor new, so
-// the other watches go on while its own PRs' calls fail and wait (Down says
-// it); with none to give, the snapshot fails, naming it. A pane it could not
-// list is never read as gone: when it answers again its bridge sees what
-// changed (a restart: herdrshim.Shim.Restarts).
-func (r *Router) routedSnapshot(ctx context.Context, d Dest) (herdr.Snapshot, error) {
+// routedSnapshot is routed destination d's snapshot for Snapshot, and
+// whether it could be listed. One that cannot adds nothing while no row of
+// the registry holds an id of it: nothing of the daemon's is there. While a
+// row does, it adds the last snapshot it gave since it was opened, if any,
+// its panes neither gone nor new, for the counts and guards that read the
+// snapshot as it was; its own PRs' calls fail and wait (Down says it), and
+// the snapshot's readers leave its panes alone (Unlisted). A pane it could
+// not list is never read as gone: when it answers again its bridge sees
+// what changed (a restart: herdrshim.Shim.Restarts).
+func (r *Router) routedSnapshot(ctx context.Context, d Dest) (herdr.Snapshot, bool) {
 	err := d.Err
 	var s herdr.Snapshot
 	if err == nil {
@@ -331,7 +332,7 @@ func (r *Router) routedSnapshot(ctx context.Context, d Dest) (herdr.Snapshot, er
 	}
 	if err == nil {
 		r.rt.saw(d, s, nil)
-		return s, nil
+		return s, true
 	}
 	last, ok := r.rt.saw(d, s, err)
 	held := true
@@ -339,13 +340,10 @@ func (r *Router) routedSnapshot(ctx context.Context, d Dest) (herdr.Snapshot, er
 		h, herr := r.rt.o.Holds(ctx, d.Backend)
 		held = h || herr != nil
 	}
-	switch {
-	case !held:
-		return herdr.Snapshot{}, nil
-	case ok:
-		return last, nil
+	if !held || !ok {
+		return herdr.Snapshot{}, false
 	}
-	return herdr.Snapshot{}, fmt.Errorf("the panes in %s, whose ids the registry holds: %w", d.Binding.Where(), err)
+	return last, false
 }
 
 // lastSeen is a routed destination's last snapshot, of its generation gen.

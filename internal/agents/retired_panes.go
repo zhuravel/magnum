@@ -126,6 +126,9 @@ func (m *Manager) CloseRetiredPanesIn(ctx context.Context, pr store.PR, snap her
 	lastLines := map[string]string{}
 	var first error
 	for _, p := range panes {
+		if snap.Unknown(p) {
+			continue // its destination did not answer this list: left alone (herdr.Snapshot.Unlisted)
+		}
 		if slices.ContainsFunc(snap.Agents, func(a herdr.AgentInfo) bool {
 			return a.PaneID == p && (a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked)
 		}) {

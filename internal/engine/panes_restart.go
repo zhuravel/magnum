@@ -238,12 +238,21 @@ func (e *Engine) resumeInPanes(ctx context.Context, pr store.PR, ids []int64, sn
 		return
 	}
 	roles := e.rolesForPR(ctx, w, pr.ID)
+	var unlisted []int64
+	defer func() { e.keepRestartLost(pr.ID, unlisted) }()
 	for _, s := range sessions {
 		if !slices.Contains(ids, s.ID) || s.State != store.SessionLost || newerOfRole(sessions, s) {
 			continue
 		}
 		i := slices.IndexFunc(roles, func(r config.Role) bool { return r.Name == s.Role && r.IsAgent() })
 		if i < 0 {
+			continue
+		}
+		if snap.Unknown(deref(s.HerdrPaneID)) {
+			// Its destination did not answer this look (herdr.Snapshot.Unlisted):
+			// its pane is neither gone nor a shell to resume in, so it waits
+			// for the reconcile after it answers again.
+			unlisted = append(unlisted, s.ID)
 			continue
 		}
 		if err := e.resumeInPane(ctx, pr, roles[i], s, snap, subject); err != nil {

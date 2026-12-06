@@ -212,6 +212,9 @@ func (m *Manager) ClearDeadLaunch(ctx context.Context, s store.Session) (bool, e
 	if err != nil {
 		return false, fmt.Errorf("agents: clear the launch of session %d: %w", s.ID, err)
 	}
+	if on := unlistedOn(snap, store.Deref(s.HerdrPaneID), store.Deref(s.HerdrWorkspaceID)); len(on) > 0 {
+		return false, fmt.Errorf("agents: clear the launch of session %d: %w", s.ID, errUnlisted(on))
+	}
 	keep := m.replacement(store.Deref(s.HerdrPaneID))
 	closed, repl, err := m.clearDeadLaunch(ctx, pr, Role(s.Role), snap, name, keep)
 	if err != nil || closed == "" {

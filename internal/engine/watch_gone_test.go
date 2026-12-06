@@ -286,3 +286,89 @@ func TestTheOwnBindingsRebindLeavesARoutedWatchsPanesWhereTheyAre(t *testing.T) 
 		t.Fatalf("the routed record %q, %v; want it kept", v, ok)
 	}
 }
+
+// A routed destination whose server does not answer (Routes.Down, the S13
+// review's P3-2) stalls its own watch's PRs alone: one of them waits in
+// dispatch and `magnum open` refuses it, saying the destination does not
+// answer, while the other watch's PRs are dispatched and reviewed as ever.
+// Listed again, it waits no more.
+func TestADownDestinationStallsItsOwnWatchsPRsAlone(t *testing.T) {
+	r := newGoneRig(t)
+	r.routes.mu.Lock()
+	r.routes.down[terminal.BackendRex] = fmt.Errorf("rex: no server on its socket: %w", terminal.ErrNoServer)
+	r.routes.mu.Unlock()
+	r.reviewedPR(2, "b1") // the other watch's PR: dispatched and reviewed
+
+	repo, err := r.st.RepoByFullName(r.ctx, "zhuravel/sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := r.st.PRByID(r.ctx, r.sandbox.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := r.e.prGate(r.ctx, pr, repo, r.cfg.WatchFor("zhuravel/sandbox"), tickState{}, r.clock.Now())
+	if g.reason == "" || !strings.Contains(g.text, "does not answer") || !strings.Contains(g.text, "no server") {
+		t.Fatalf("the sandbox's gate %+v, want it held while its watch's destination does not answer", g)
+	}
+	open := r.enqueue(ReqOpen, OpenPayload{PRTarget: PRTarget{Ref: "zhuravel/sandbox#5"}})
+	r.tick()
+	if q := r.request(open); q.State != store.RequestFailed || !strings.Contains(deref(q.Result), "does not answer") {
+		t.Fatalf("magnum open of the sandbox's PR = %s %q, want it refused while its destination does not answer", q.State, deref(q.Result))
+	}
+
+	r.routes.mu.Lock()
+	delete(r.routes.down, terminal.BackendRex)
+	r.routes.mu.Unlock()
+	if g := r.e.prGate(r.ctx, pr, repo, r.cfg.WatchFor("zhuravel/sandbox"), tickState{}, r.clock.Now()); strings.Contains(g.text, "does not answer") {
+		t.Fatalf("the sandbox's gate %+v once its destination answers, want no such wait", g)
+	}
+}
+
+// The engine's own reads of a PR's panes read one on a destination the
+// router could not list (herdr.Snapshot.Unlisted, the S13 review's P3-2)
+// as unread, never as quiet or gone: a stop waits as on a snapshot that
+// failed, a judge's quit is never taken as done, and a session the pane
+// server's restart ended waits to resume in its pane until the reconcile
+// after its destination answers, with nothing started and nothing said as
+// gone meanwhile.
+func TestAPaneThatIsNotListedIsNeitherQuietNorGone(t *testing.T) {
+	r := newGoneRig(t)
+	r.hd.mu.Lock()
+	r.hd.unlisted = []string{"rex:"}
+	r.hd.mu.Unlock()
+	if r.e.agentsQuiet(r.ctx, r.sandbox.ID) {
+		t.Fatal("the sandbox's agents read as quiet while their destination is not listed")
+	}
+	ss, err := r.st.SessionsByPR(r.ctx, r.sandbox.ID)
+	if err != nil || len(ss) != 1 {
+		t.Fatalf("%v %v", ss, err)
+	}
+	if r.e.quitAgentGone(r.ctx, ss[0]) {
+		t.Fatal("a quit agent read as gone while its destination is not listed")
+	}
+
+	if err := r.st.TransitionSession(r.ctx, ss[0].ID, []string{store.SessionLive}, store.SessionLost, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := len(starts(r.harness, r.sandbox.ID))
+	pr, err := r.st.PRByID(r.ctx, r.sandbox.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := r.hd.Snapshot(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.resumeInPanes(r.ctx, pr, []int64{ss[0].ID}, snap)
+	r.settle()
+	if got := starts(r.harness, r.sandbox.ID)[before:]; len(got) != 0 {
+		t.Fatalf("resumed %q in a pane that is not listed", got)
+	}
+	if evs := r.events(evResumeWaits); len(evs) != 0 {
+		t.Fatalf("%s events %+v, want none: its pane is not gone", evResumeWaits, evs)
+	}
+	if ids := r.e.takeRestartLost(r.sandbox.ID); !slices.Equal(ids, []int64{ss[0].ID}) {
+		t.Fatalf("the restart's sessions that wait %v, want the sandbox's kept for the reconcile", ids)
+	}
+}

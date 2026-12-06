@@ -997,6 +997,13 @@ func TestAgentsListed(t *testing.T) {
 	if inv := f.scan(Options{}); !inv.AgentsListed {
 		t.Fatal("AgentsListed false after a snapshot")
 	}
+	// A destination of the panes the router could not list (the S13
+	// review's P3-2) leaves the agent facts unknown, not empty.
+	f.hd.snap = herdr.Snapshot{Unlisted: []string{"rex:"}}
+	if inv := f.scan(Options{}); inv.AgentsListed {
+		t.Fatal("AgentsListed with a destination of the panes not listed")
+	}
+	f.hd.snap = herdr.Snapshot{}
 	f.hd.err = herdr.ErrUnavailable
 	if inv := f.scan(Options{}); inv.AgentsListed {
 		t.Fatal("AgentsListed with a failed snapshot")

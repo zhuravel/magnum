@@ -114,6 +114,9 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	if err != nil {
 		return fmt.Errorf("agents: start %s: %w", name, err)
 	}
+	if on := unlistedOn(snap, paneID); len(on) > 0 {
+		return fmt.Errorf("agents: start %s: %w", name, errUnlisted(on))
+	}
 	switch closed, repl, err := m.clearDeadLaunch(ctx, pr, r, snap, name, paneID); {
 	case err != nil:
 		return fmt.Errorf("agents: start %s: %w", name, err)

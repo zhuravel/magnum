@@ -186,6 +186,26 @@ func (e *Engine) routeWait(prID int64, fullName string) string {
 	return ""
 }
 
+// routeDown is why the PRs of repository fullName wait while the routed
+// destination of its watch's panes does not answer ("" for none, or a
+// watch on the own binding): the router could not list it at its last
+// snapshot (Routes.Down), so nothing of its PRs starts or opens there; the
+// other watches go on (the S13 review's P3-2).
+func (e *Engine) routeDown(fullName string) string {
+	if e.d.Routes == nil || e.cfg == nil {
+		return ""
+	}
+	b := e.cfg.RepoPanesBackend(fullName)
+	if b == "" {
+		return ""
+	}
+	err := e.d.Routes.Down()[b]
+	if err == nil {
+		return ""
+	}
+	return "its watch's panes on " + e.cfg.ReviewPanesOn(b).Where() + " wait: the server does not answer: " + execx.Redact(err.Error())
+}
+
 // moveWatches is one try of the watches' moves of their panes, at a tick
 // before dispatch (see the file's comment). None while the daemon's own
 // move is due (it takes every PR), on a dry run, `magnum daemon --once`,

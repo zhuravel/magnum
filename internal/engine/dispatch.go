@@ -514,6 +514,9 @@ func (e *Engine) prGate(ctx context.Context, pr store.PR, repo store.Repo, w *co
 	if why := e.routeWait(pr.ID, repo.FullName()); why != "" {
 		return gate{reason: WaitPanes, text: why} // watch_move.go: a round would open panes where its watch's no longer are
 	}
+	if why := e.routeDown(repo.FullName()); why != "" {
+		return otherGate(why) // watch_move.go: its watch's destination does not answer; the other watches go on
+	}
 	if pr.DetailsAt == nil && !pr.Forced {
 		// Author, labels and fork status are unknown until a Details fetch
 		// succeeds: the watch's filters cannot be applied yet.

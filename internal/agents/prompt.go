@@ -497,7 +497,7 @@ func (m *Manager) rebindLost(ctx context.Context, prID int64, role string) (stor
 		return store.Session{}, false
 	}
 	a, found := findAgent(snap, s)
-	if !found {
+	if !found || len(unlistedOn(snap, a.PaneID, store.Deref(s.HerdrPaneID))) > 0 { // a stale view's agent is no news
 		return store.Session{}, false
 	}
 	now := m.now()

@@ -150,6 +150,9 @@ func (e *Engine) quitAgentGone(ctx context.Context, s store.Session) bool {
 	}
 	for i := 1; ; i++ {
 		if snap, err := e.d.Herdr.Snapshot(ctx); err == nil {
+			if snap.Unknown(deref(s.HerdrPaneID)) {
+				return false // its destination did not answer: herdr could not say
+			}
 			if _, listed := snap.AgentByName(name); !listed {
 				return true
 			}
