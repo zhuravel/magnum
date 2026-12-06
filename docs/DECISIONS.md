@@ -6963,6 +6963,72 @@ skill versions); people add theirs to the sections before it, at the end of the 
       of TestFindAppIsTheCLIOnPathElseTheAppsLink (hcterm).
     - Mutants: 27, all killed, among them a raise regardless of the focus (against the app's, the cli's and the
       engine's tests each) and both of the review's survivors.
+- **A restart of magnum's pane server: noticed once, its sessions lost at once and resumed** (2026-12-06, bridge
+  S10; plan §5 "restarts and recovery").
+  - The bridge notices a restart from one List to the next (herdrshim's `Restarts`, shared by every copy `ForNames`
+    makes): the View's Instance changed (a backend has one in every View or none in any), every pane whose shell
+    both Lists read has a new one and none kept its own, or every pane of the last List that the shim did not close
+    is gone and one of them ran a named agent. The contract's `Foreground.ShellPID` gives the shell (Rex's block
+    record, herdr-core's terminal pid). An agent's exit keeps its shell, one closed pane or the shim's own closes
+    are no restart, and a shim made over a running server has nothing to compare with. On herdr nothing is counted.
+  - What each backend shows. Rex (resume rules off): every program ends and every block comes back as a new shell
+    under its id, so the restart shows by the shells. herdr-core's core restart keeps every program, so it is no
+    restart: the daemons adopt as before. herdr-core's holder loss (its server stopped, a logout) finishes every
+    terminal, so it shows by the panes gone.
+  - A session whose agent the restart ended (live before the restart was noticed, found within `RestartWindow`, 5
+    minutes) is lost at once, without LostGrace, and its observation names the restart. The pass settles its
+    delivery records from the transcript, as every pass does, before anything resumes.
+  - Resume in place. The review daemon resumes such a session in its own pane, a shell again, under the PR's
+    slot-work reservation: still lost, the newest of its role, still a role of the PR, its own conversation by
+    `ResumeID`, a pane listed with no agent. One staggered start each, `agent.resumed`. A held PR waits for the
+    reconcile after the work lets go, and a round resumes the roles it runs. A session whose pane is gone, or
+    with no conversation of its own, waits for the PR's next round (`agent.resume_waits`). Laying out panes for
+    an idle PR needs the slot, the identity's env and the flags that a round's setup holds, so the next round
+    does it, as after any lost pane. The factory recovers each stage's role at once (its first recovery resumes
+    the conversation, in the session's pane through `EnsureWorkspace`, or in a new pane where it is gone), and
+    the recovery's event names the restart.
+  - Codex on Rex, where Rex's own resume rules cannot run (they are off, so only magnum brings an agent back):
+    magnum resumes both kinds itself. Claude starts with `--resume <id>` and magnum's flags. Codex starts as
+    magnum resumes it everywhere (`resume <id> -c tui.resume_cwd=current`), with the checkout's untrusted flags
+    worked out again at the start.
+  - A daemon's restart over a live server is no restart of it: the new shim has no List to compare with, Recover
+    adopts every agent, the daemon's start settles the earlier records from the transcripts, an open record holds
+    the next prompt, and nothing is launched twice (pinned by a test).
+  - S6 P3-2, `magnum panes restart --drain` with a stage mid-turn: the stages resume after the restart; the drain
+    does not wait for their turns. A stage's turn can run for hours, so a drain that waited for it would hold the
+    restart that long. The factory's recovery already resumes a lost role in its own conversation and tells it
+    to go on. Under the drain, a role lost to the restart is due at once and taken as one with no turn in flight:
+    the drain holds it, and the first watchdog pass after the lift resumes it, without the no-progress wait of
+    10 minutes. The command says so after the restart.
+  - Each daemon's start brings up the server `[panes]` runs its panes on (`backend` for the review daemon,
+    `factory` for the factory daemon), as `magnum panes up` does, and says so. After a reboot, this starts
+    herdr-core's core again in the pane servers' environment. Nothing starts on herdr or in a dry run, and a
+    failure is said while the daemon goes on.
+  - Said once: the review daemon writes `panes.restarted` and an urgent toast, and the factory writes
+    `panes.restarted` in its own events.
+  - Left for S11 and the trials. A restart costs a factory role one of its three recoveries. After a reboot the
+    daemons have no earlier List, so their sessions are lost after LostGrace with no restart named, and resume
+    as after any lost pane. A wiped herdr-core state that reused the old ids and core id would go unnoticed. When
+    only the factory runs on a hint backend, no toast says the restart. Rex stamps StatusAt again on every
+    report, so the Rex trial checks that Claude and Codex never report idle again without a turn.
+  - Tests, failing first: TestTheShimCountsARestartOnceByWhatShowsIt, TestWhatIsNoRestartCountsNone,
+    TestOnePaneWithANewShellBesideOneThatKeepsItsOwnCountsNone, TestACloseTheNextListUndidExcusesNoLaterLoss,
+    TestARestartBehindAStoppedServerCountsWhenItAnswersAgain, TestTheCopiesOfAShimShareItsRestarts,
+    TestTheShimOverHerdrCountsNoRestart (herdrshim); TestLoseEndsEveryPaneWhileTheServerRunsOn (terminaltest);
+    TestARexRestartLosesTheSessionsAtOnceAndEachResumesInItsPane, TestAHerdrCoreRestartLosesNothing,
+    TestAHolderLossLaysOutNewPanesAndResumesEach, TestOnlyTheSessionsARestartEndedAreLostToIt,
+    TestALossFoundPastTheRestartWindowNamesNoRestart, TestADaemonRestartOverALiveServerAdoptsAndSettlesBeforeAnyPrompt
+    (agents); TestAPanesRestartIsSaidOnceAndEachSessionItEndedResumesInItsPane,
+    TestASessionWhosePaneIsGoneWaitsForThePRsNextRound, TestARestartsLostSessionsOnAHeldPRResumeAtTheReconcile,
+    TestASessionWithNoConversationOfItsOwnResumesNone, TestAResumeWhoseLookFailedWaitsForTheReconcile,
+    TestALostSessionOnHerdrClosesItsPaneAsBefore (engine); TestTheFactorySaysARestartOfThePaneServerOnce (factory);
+    TestAStageARestartCutMidTurnResumesOnceTheDrainIsLifted, TestAStageARestartCutResumesAtOnce,
+    TestTheRuntimeReadsNoRestartOverHerdr (runtime);
+    TestPanesRestartDrainCutsAStageMidTurnAndSaysItResumes, TestTheReviewDaemonsStartBringsUpTheServerItsPanesRunOn,
+    TestTheFactoryDaemonsStartBringsUpTheServerItsPanesRunOn, TestADaemonsStartOnHerdrBringsNoServerUp (cli).
+  - Mutants: 52, all killed. The first survivors added tests (a shell flip in one pane, a shell not read, a close
+    undone, the window, an older conversation, a failed look, the holder-loss words) or showed two rules redundant
+    (the instance guard and LastRestart's backend check), which were dropped.
 
 ## Screens and commands
 

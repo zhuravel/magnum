@@ -476,6 +476,30 @@ herdr-core core of `[herdr_core] session` starts with `hc server start` in the s
 runs on by itself (its own process session, not a job of launchd's) until a reboot, a logout or
 `hc server stop`. Nothing starts either one while `[panes]` runs magnum's panes in herdr.
 
+When `[panes]` selects `"rex"` or `"herdr-core"`, each daemon's start brings up the server its own panes
+run on, as `magnum panes up` does, and says so in its log: `backend` for the review daemon, `factory` for
+the factory daemon. After a reboot this starts the herdr-core core again. launchd loads the Rex job by
+itself, and a job that runs is left as it is. A server that does not come up is reported, and the daemon
+starts anyway.
+
+When magnum's server restarts under a running daemon, the daemon notices it from one look at the panes to
+the next. Rex shows a restart as a new shell in every pane. herdr-core shows a restart as a new core state,
+or as every pane gone, which is the loss of the process that holds the core's terminals. The core's own
+restart keeps every program, so it is no restart for magnum. The daemon says each restart once: a
+`panes.restarted` event and a toast from the review daemon, and a `panes.restarted` event in the factory's
+own events. A session whose agent the restart ended is marked lost at once, without the usual 15-second
+wait. Its prompts are settled from its transcript first. Then it resumes its own conversation:
+
+- The review daemon resumes a session in its own pane, now a shell again, when no round, open, fix or
+  whiteboard holds the PR (`agent.resumed`). A held PR's sessions resume at the reconcile after the work
+  lets go, and a round resumes the roles it runs itself. A session whose pane is gone, or that has no
+  conversation of its own, waits for the PR's next round, which lays out new panes and resumes it
+  (`agent.resume_waits`).
+- The factory resumes each stage's role through its recovery, whose event names the restart. Under a drain
+  the recovery waits, and the first watchdog pass after the drain resumes the role and tells it to go on.
+
+On herdr nothing of this runs: herdr restores its agents, and magnum adopts them.
+
 - `magnum panes` prints one line per server: whether it answers on its socket, its version, and the Rex
   job's state.
 - `magnum panes up rex|herdr-core [--dry-run]` brings one up before any config selects it, and prints what
@@ -485,8 +509,10 @@ runs on by itself (its own process session, not a job of launchd's) until a rebo
 - `magnum panes restart [rex|herdr-core] --drain [--timeout D] | --now` is the only way either restarts.
   Like `daemon-restart`, it needs `--drain` or `--now`. `--drain` starts nothing new in both daemons, waits
   for their work in flight, restarts the server and lifts both drains. A Rex restart ends every program in
-  magnum's Rex panes. An `hc server restart` keeps them running. On herdr it says there is nothing of
-  magnum's to restart.
+  magnum's Rex panes, and each daemon then resumes its agents as described above. The drain does not wait
+  for a factory stage's turn, which can run for hours: a stage that the restart cuts in the middle of a
+  turn resumes its conversation after the drain. An `hc server restart` keeps every program running. On
+  herdr it says there is nothing of magnum's to restart.
 - `magnum status` adds one `server:` line per server when `[panes]` selects one.
 - `magnum doctor` checks the servers `[panes]` selects (`--panes rex|herdr-core` checks one before that).
 
@@ -1626,7 +1652,8 @@ three tries. The release of a Codex-flagged PR keeps the plain park and its back
 Once any park worked (the idle park, a fresh start's, a hard one, `magnum abort`, `magnum release`, the
 release of a Codex-flagged PR, an eviction), magnum closes the panes of the sessions it parked or closed, so
 the workspace keeps one pane per role of the round plus the panes magnum does not own. The pane of a session
-that was lost (its agent exited) is closed at the tick that sees it, unless a round holds the PR, and the
+that was lost (its agent exited) is closed at the tick that sees it, unless a round holds the PR or a restart
+of magnum's own pane server ended the agent (the session then resumes in that pane, see `[panes]`), and the
 reconcile closes what is left for every PR, at the daemon's start and every `reconcile_interval`. A pane is
 closed only when a parked, closed or lost session of the PR recorded it, it shows an idle shell and no
 starting or live session of the PR still uses it, so a shell you opened in the workspace, which no session
