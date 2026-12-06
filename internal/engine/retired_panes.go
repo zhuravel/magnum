@@ -96,7 +96,10 @@ func (e *Engine) closeLeftoverPanes(ctx context.Context) {
 // closeLeftoverPanesOf is closeLeftoverPanes for one PR. The sessions a
 // restart of the pane server ended that still wait (other work held the
 // PR: resumePanesJob) resume in their panes first (panes_restart.go), so
-// their panes are not closed as retired.
+// their panes are not closed as retired. One pass: a session that waits
+// still (its destination not listed, its place marked gone) is put back,
+// and while one does the PR's retired panes stay, since a lost session's
+// pane is one and it waits to resume there (the S13 fix review's P3-3).
 func (e *Engine) closeLeftoverPanesOf(ctx context.Context, prID int64, snap herdr.Snapshot) {
 	if !e.reserveSlotWork(prID, retiredPanesHeld) {
 		return
@@ -109,7 +112,11 @@ func (e *Engine) closeLeftoverPanesOf(ctx context.Context, prID int64, snap herd
 		e.warnUnlessStopped(ctx, err, "reconcile: retired panes", "pr", prID)
 		return
 	}
-	e.resumeInPanes(ctx, pr, ids, snap) // a pane a session resumed in is recorded live: no retired pane
+	waiting := e.resumeInPanes(ctx, pr, ids, snap) // a pane a session resumed in is recorded live: no retired pane
+	if len(waiting) > 0 {
+		e.keepRestartLost(prID, waiting)
+		return
+	}
 	if err := e.d.Agents.CloseRetiredPanesIn(ctx, pr, snap); err != nil {
 		e.warnUnlessStopped(ctx, err, "reconcile: close the panes of retired sessions", "pr", prID)
 	}

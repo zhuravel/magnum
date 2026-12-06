@@ -23,6 +23,7 @@ import (
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -153,6 +154,11 @@ type App struct {
 	// one the agents, the rounds' keys, the engine and the slot guard
 	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
 	Panes Panes
+	// Router drives the review panes of the watches whose [[watch]] panes
+	// routes them apart from the daemon's binding (bridge S13), beside it:
+	// Panes.Agents is then the Router, its ids of a routed destination
+	// prefixed. Nil when no watch routes its panes, and on a tagged App.
+	Router *Router
 	// backends is Options.Backends, which BindPanes opens a place with.
 	backends Backends
 	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
@@ -262,7 +268,7 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	}
 
 	// Clients.
-	binding, err := panesBinding(context.Background(), st, cfg, opts.AgentTag, opts.Panes)
+	binding, err := panesBinding(context.Background(), st, layout, cfg, opts.AgentTag, opts.Panes)
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)
 	}
@@ -277,6 +283,11 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	a.Herdr, a.Terminal = a.Panes.Herdr, a.Panes.Terminal
 	if a.Herdr != nil {
 		a.PaneSession = HerdrSession(binding)
+	}
+	if opts.AgentTag == "" {
+		if err := a.route(context.Background(), herdrLog); err != nil {
+			return nil, fmt.Errorf("app: %w", err)
+		}
 	}
 	if !binding.Same(cfg.YourPanes()) {
 		a.Yours = &herdr.Client{Socket: cfg.Herdr.Socket, Logger: herdrLog}
@@ -418,6 +429,9 @@ func (a *App) wire() {
 		Scratch:      a.Scratch, // the panes' TMPDIR on their checkout's volume
 	})
 	a.Panes.Agents = a.Agents.Herdr()
+	if r, ok := a.Panes.Agents.(*Router); ok {
+		a.Router = r // bound to the manager's names, so an agent is found by its name
+	}
 	a.Guard = herdr.GuardView{Own: a.Panes.Agents}
 	if a.Yours != nil {
 		a.Guard.Yours = a.Yours
@@ -487,19 +501,20 @@ func (a *App) wire() {
 // panesBinding is where the App opens magnum's panes. A tagged App (an
 // eval replay, the factory's local review) runs on a registry of its own
 // and opens them in the destination it is given (Options.Panes, own:
-// `magnum eval run --panes`'s scratch one), else where the config puts the
-// review panes (ReviewPanes). The untagged one, on the real registry (the
+// `magnum eval run --panes`'s scratch one, found by its label), else where
+// the config puts the review panes (reviewPanesBound: by the review
+// registry's ids of them). The untagged one, on the real registry (the
 // daemon, the CLI), opens them where the registry's ids came from
 // (RecordedPanes), your herdr session when it records none, as every build
 // before the record: each server numbers its own ids, and only the daemon's
 // move, which parks every session first, takes the panes where the config
 // says; it refuses a destination of its own.
-func panesBinding(ctx context.Context, st *store.Store, cfg *config.Config, tag string, own terminal.Endpoint) (terminal.Endpoint, error) {
+func panesBinding(ctx context.Context, st *store.Store, layout paths.Layout, cfg *config.Config, tag string, own terminal.Endpoint) (terminal.Endpoint, error) {
 	switch {
 	case tag != "" && own != (terminal.Endpoint{}):
 		return own, nil
 	case tag != "":
-		return cfg.ReviewPanes(), nil
+		return reviewPanesBound(ctx, layout, cfg), nil
 	case own != (terminal.Endpoint{}):
 		return terminal.Endpoint{}, fmt.Errorf("a destination of the panes (%s %s) is a tagged App's alone: an untagged one opens its "+
 			"panes where the registry's ids came from", own.BackendName(), own.Name)
@@ -509,6 +524,35 @@ func panesBinding(ctx context.Context, st *store.Store, cfg *config.Config, tag 
 		return cfg.YourPanes(), err
 	}
 	return b, nil
+}
+
+// reviewPanesBound is where the config puts the review panes (ReviewPanes)
+// with the review registry's ids of them: a record there of the same place
+// (Same) lends its Scope and Instance, so a tagged App reaches the review
+// daemon's Rex session by its full id and its herdr-core core by its id,
+// never by a label two sessions could share. The review registry is the
+// install's (layout without its Scratch: the App's own registry is a
+// scratch one), read through a handle that writes nothing (no migration
+// either), and never made when it is missing. A record of another place,
+// none, or a registry that cannot be read leave the place unbound, found
+// by its label as before.
+func reviewPanesBound(ctx context.Context, layout paths.Layout, cfg *config.Config) terminal.Endpoint {
+	b := cfg.ReviewPanes()
+	layout.Scratch = ""
+	if !fsx.Exists(layout.DB()) {
+		return b
+	}
+	review, err := store.OpenWith(layout.DB(), store.Options{QueryOnly: true, BeforeMigrate: func(from, to int) error {
+		return fmt.Errorf("the review registry is at schema %d, this build's is %d", from, to)
+	}})
+	if err != nil {
+		return b
+	}
+	defer review.Close()
+	if rec, ok, err := RecordedPanes(ctx, review); err == nil && ok && rec.Same(b) {
+		b.Scope, b.Instance = rec.Scope, rec.Instance
+	}
+	return b
 }
 
 // RecordedPanes is the binding a registry records (store.KVHerdrPanes),

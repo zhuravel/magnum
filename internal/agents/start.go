@@ -114,6 +114,9 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	if err != nil {
 		return fmt.Errorf("agents: start %s: %w", name, err)
 	}
+	if on := unlistedOn(snap, paneID); len(on) > 0 {
+		return fmt.Errorf("agents: start %s: %w", name, errUnlisted(on))
+	}
 	switch closed, repl, err := m.clearDeadLaunch(ctx, pr, r, snap, name, paneID); {
 	case err != nil:
 		return fmt.Errorf("agents: start %s: %w", name, err)
@@ -312,7 +315,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 // it. Other kinds never wait here (Codex waits at its first prompt:
 // codexPromptReady), nor does herdr, whose start waits for the agent.
 func (m *Manager) composerGate(ctx context.Context, prID int64, role Role, kind string, ref paneRef, dir string, gate trustGate, a herdr.AgentInfo) herdr.AgentInfo {
-	if kind != KindClaude || m.hintBackend() == "" {
+	if kind != KindClaude || m.hintAt(ref.pane) == "" {
 		return a
 	}
 	fallback := func() {

@@ -61,6 +61,14 @@ func (e *Engine) requestOpen(ctx context.Context, id int64, p OpenPayload) {
 		e.complete(ctx, id, fmt.Errorf("%s: the daemon is %s, then restarts; run `magnum open %s` again in a minute", label, why, label), "")
 		return
 	}
+	if why := e.routeWait(pr.ID, repoNameOf(ctx, e.st, pr)); why != "" { // watch_move.go
+		e.complete(ctx, id, fmt.Errorf("%s waits for its watch's move: %s; run `magnum open %s` again once it moved", label, why, label), "")
+		return
+	}
+	if why := e.routeDown(repoNameOf(ctx, e.st, pr)); why != "" { // watch_move.go
+		e.complete(ctx, id, fmt.Errorf("%s: %s; run `magnum open %s` again once it answers", label, why, label), "")
+		return
+	}
 	switch {
 	case e.d.DryRun:
 		e.rec.Record(ctx, subject, "open", fmt.Sprintf("restore the %s session in a slot and pin it", role))

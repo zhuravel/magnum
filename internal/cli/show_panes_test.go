@@ -299,6 +299,37 @@ func taskAgent(t *testing.T, db string, task registry.Task, role, name, pane str
 	}
 }
 
+// The factory screen's o whose herdr focus fails says so, naming the herdr
+// session its agents store records (a move's source, until the move is
+// done), not the config's, and brings no terminal to the front.
+func TestTheScreensOpenWhoseFocusFailsNamesTheRecordedHerdrSession(t *testing.T) {
+	storetest.Serial(t)
+	at := newScreenActionsTest(t, 250, nil)
+	at.ctx.Config.Factory.HerdrSession = "factory"
+	ctx := t.Context()
+	task, err := at.registry(t).CreateTask(ctx, registry.Task{JiraKey: "PR-12371", Kind: "bug", Repo: "talkable/talkable",
+		State: registry.TaskActive, Stage: "investigate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := at.ctx.Layout.FactoryAgentsDB()
+	storetest.Seed(t, db)
+	taskAgent(t, db, task, "fx-cause", "factory-cause", "w1:p1")
+	recordFactoryPanesIn(t, db, config.HerdrPanes(herdr.Session{Name: "factory-old", Socket: herdr.SessionSocket("factory-old")}))
+	at.act = newFactoryActions(at.ctx, at.src, nil)
+	at.act.focusPane = func(context.Context, string) error { return errors.New("pane factory-cause is not in the session") }
+	at.act.revealSession = func(context.Context) (string, error) {
+		t.Error("the terminal brought to the front after the focus failed")
+		return "", nil
+	}
+
+	res, err := at.act.Open(ctx, task.ID)
+	want := "focus the pane of the agent finding the cause in the factory-old herdr session: pane factory-cause is not in the session"
+	if err == nil || err.Error() != want || res.Text != "" {
+		t.Fatalf("open: %+v, %v; want the error %q", res, err, want)
+	}
+}
+
 // recordFactoryPanesIn records b in the factory's agents store at db
 // (seeded already) as where its panes are, as the factory daemon does.
 func recordFactoryPanesIn(t *testing.T, db string, b terminal.Endpoint) {

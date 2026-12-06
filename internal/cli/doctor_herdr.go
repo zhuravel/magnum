@@ -20,7 +20,8 @@ import (
 // panes are in another (a WARN: the toasts show with osascript, and the
 // slot guards read no agent of yours or hold every slot), a review session
 // that is your own (doctorReviewIsYours), a move of the panes that waits or
-// is due (doctorPanesMove), and the herdr CLI and server's version and
+// is due (doctorPanesMove), where each routed watch's panes are and its
+// move (doctorWatchPanes), and the herdr CLI and server's version and
 // methods. Panes off herdr have no herdr client (Herdr nil): a WARN says
 // that this build checks herdr's alone, and the move's check stays.
 func doctorHerdrChecks(ctx context.Context, d doctorDeps) []doctorCheck {
@@ -29,7 +30,8 @@ func doctorHerdrChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 		if d.Yours != nil { // the toasts and the slot guards read your session wherever the panes are
 			out = append(out, doctorYourHerdr(ctx, d))
 		}
-		return append(out, doctorPanesMove(ctx, d)...)
+		out = append(out, doctorPanesMove(ctx, d)...)
+		return append(out, doctorWatchPanes(ctx, d)...) // panes_watches.go
 	}
 	panes := app.HerdrSession(d.Binding)
 	if panes.Socket == "" {
@@ -64,6 +66,7 @@ func doctorHerdrChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 		out = append(out, c)
 	}
 	out = append(out, doctorPanesMove(ctx, d)...)
+	out = append(out, doctorWatchPanes(ctx, d)...) // panes_watches.go
 	cliOut, cerr := doctorExec(ctx, d, 5*time.Second, "", nil, "herdr", "--version")
 	cliVersion := strings.TrimSpace(strings.TrimPrefix(cliOut, "herdr"))
 	switch {

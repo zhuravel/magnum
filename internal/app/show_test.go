@@ -242,6 +242,25 @@ func TestHerdrWindowNeedsASessionAndAHome(t *testing.T) {
 	}
 }
 
+// The note of how to open magnum's Herdr window needs a core's socket and
+// a home (the S11 review's P3-7): with either missing it says nothing,
+// never a command or a core at an empty path; at a session's own socket it
+// is HerdrWindow's command, at any other the core and the home.
+func TestTheHerdrWindowNoteNeedsASocketAndAHome(t *testing.T) {
+	home := "/Users/zhuravel/.config/herdr-app-magnum"
+	own := config.HerdrCoreSocket("magnum")
+	for _, c := range []struct{ socket, home, want string }{
+		{"", home, ""},
+		{own, "", ""},
+		{own, home, magnumsWindow},
+		{"/tmp/magnum-test-hc.sock", home, "open a Herdr app window on the core at /tmp/magnum-test-hc.sock with HERDR_APP_HOME=" + home},
+	} {
+		if got := herdrWindowNote(c.socket, c.home); got != c.want {
+			t.Errorf("herdrWindowNote(%q, %q) = %q, want %q", c.socket, c.home, got, c.want)
+		}
+	}
+}
+
 // The core session a herdr-core binding names is its socket's, as hc lays
 // it out (<session>/<session>.sock, or <session>.sock); "" for another
 // shape.

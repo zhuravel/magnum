@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -46,6 +47,8 @@ type shellBackend struct {
 	now      func() time.Time
 	stamps   map[string]time.Time
 	reported map[string]string
+	// newCore is the core a wiped state started (wipe): "" until then.
+	newCore string
 }
 
 // SetStatus has the pane's program report st as the fake does, and stamps
@@ -95,7 +98,27 @@ func (b *shellBackend) stamped(p terminal.Pane) terminal.Pane {
 	return p
 }
 
+// wipe has the fake answer as hcterm's backend bound to a core answers once
+// the core's state is wiped and a core of id core started at the socket:
+// its List an empty view of the new core, every other call ErrGone with
+// nothing done.
+func (b *shellBackend) wipe(core string) {
+	b.mu.Lock()
+	b.newCore = core
+	b.mu.Unlock()
+	gone := fmt.Errorf("hc: herdr-core space reviews is bound to core core-1, and the core at the socket is core %s: %w", core, terminal.ErrGone)
+	for _, m := range []string{"Get", "Open", "Split", "Label", "Run", "Send", "Keys", "Read", "Process", "ClosePane", "CloseGroup"} {
+		b.Fail(m, gone)
+	}
+}
+
 func (b *shellBackend) List(ctx context.Context) (terminal.View, error) {
+	b.mu.Lock()
+	core := b.newCore
+	b.mu.Unlock()
+	if core != "" {
+		return terminal.View{Instance: core}, nil
+	}
 	v, err := b.Fake.List(ctx)
 	for i := range v.Panes {
 		v.Panes[i] = b.stamped(v.Panes[i])

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -207,6 +208,100 @@ func (s *Store) ForgetHerdrIDs(ctx context.Context) (int64, error) {
 	n, err := res.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("forget herdr ids: %w", err)
+	}
+	return n, nil
+}
+
+// HerdrIDsByPR returns, for each PR a session of which, in any state,
+// records a herdr workspace, tab or pane, every such id its sessions record,
+// once each and sorted: the review daemon reads which destination a PR's
+// ids are of by their prefixes (terminal.Route), for a watch's move
+// (bridge S13).
+func (s *Store) HerdrIDsByPR(ctx context.Context) (map[int64][]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT pr_id, herdr_workspace_id, herdr_tab_id, herdr_pane_id FROM sessions WHERE "+
+		herdrIDsRecorded+" ORDER BY pr_id")
+	if err != nil {
+		return nil, fmt.Errorf("herdr ids by pr: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var pr int64
+		var ws, tab, pane sql.NullString
+		if err := rows.Scan(&pr, &ws, &tab, &pane); err != nil {
+			return nil, fmt.Errorf("herdr ids by pr: %w", err)
+		}
+		for _, id := range []sql.NullString{ws, tab, pane} {
+			if id.Valid && id.String != "" && !slices.Contains(out[pr], id.String) {
+				out[pr] = append(out[pr], id.String)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("herdr ids by pr: %w", err)
+	}
+	for _, ids := range out {
+		slices.Sort(ids)
+	}
+	return out, nil
+}
+
+// ForgetHerdrIDsOf is ForgetHerdrIDs for the sessions of the PRs prIDs
+// alone, in one write: a watch's move of its PRs' panes (bridge S13), which
+// leaves every other PR's rows as they are. None for no PRs.
+func (s *Store) ForgetHerdrIDsOf(ctx context.Context, prIDs []int64) (int64, error) {
+	if len(prIDs) == 0 {
+		return 0, nil
+	}
+	live := sqlStrings(liveSessionStates)
+	args := []any{SessionLost}
+	for _, id := range prIDs {
+		args = append(args, id)
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE sessions SET herdr_workspace_id = NULL, herdr_tab_id = NULL, herdr_pane_id = NULL,"+
+		" state = CASE WHEN state IN ("+live+") THEN ? ELSE state END"+
+		" WHERE pr_id IN ("+placeholders(len(prIDs))+") AND ("+herdrIDsRecorded+" OR state IN ("+live+"))", args...)
+	if err != nil {
+		return 0, fmt.Errorf("forget herdr ids of prs %v: %w", prIDs, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("forget herdr ids of prs %v: %w", prIDs, err)
+	}
+	return n, nil
+}
+
+// ForgetHerdrIDsBut is ForgetHerdrIDs but for the rows whose workspace,
+// tab or pane id carries one of the prefixes keep, which keep their ids and
+// their state, in one write: the review daemon's own binding bound again
+// forgets its own ids alone, while a watch's routed destination (bridge
+// S13: "rex:", "hc:", "herdr:") keeps its rows. An empty prefix is
+// refused: it would keep every row.
+func (s *Store) ForgetHerdrIDsBut(ctx context.Context, keep []string) (int64, error) {
+	live := sqlStrings(liveSessionStates)
+	args := []any{SessionLost}
+	var kept []string
+	for _, p := range keep {
+		if p == "" {
+			return 0, errors.New("forget herdr ids but: an empty prefix keeps every row")
+		}
+		for _, col := range []string{"herdr_workspace_id", "herdr_tab_id", "herdr_pane_id"} {
+			kept = append(kept, "substr(COALESCE("+col+", ''), 1, ?) = ?")
+			args = append(args, len(p), p)
+		}
+	}
+	where := "(" + herdrIDsRecorded + " OR state IN (" + live + "))"
+	if len(kept) > 0 {
+		where += " AND NOT (" + strings.Join(kept, " OR ") + ")"
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE sessions SET herdr_workspace_id = NULL, herdr_tab_id = NULL, herdr_pane_id = NULL,"+
+		" state = CASE WHEN state IN ("+live+") THEN ? ELSE state END WHERE "+where, args...)
+	if err != nil {
+		return 0, fmt.Errorf("forget herdr ids but %v: %w", keep, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("forget herdr ids but %v: %w", keep, err)
 	}
 	return n, nil
 }

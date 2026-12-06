@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -433,7 +434,7 @@ func (e *Engine) forgetSend(ctx context.Context, key string) {
 // do nothing. Off herdr (no Focus) it shows the session's pane by its id
 // through the backend instead (showAttention), under the same rule.
 func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Session, kind, key string) {
-	if !e.cfg.Terminal.RevealOnAttention || e.d.DryRun || e.d.Focus == nil && e.d.Show == nil {
+	if !e.cfg.Terminal.RevealOnAttention || e.d.DryRun || e.d.Focus == nil && e.d.Show == nil && e.d.ShowRouted == nil {
 		return
 	}
 	if sess == nil {
@@ -442,6 +443,18 @@ func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Se
 			return
 		}
 		sess = &s
+	}
+	if pane := deref(sess.HerdrPaneID); routedWorkspace(pane) { // watch_move.go: a watch's routed destination's pane
+		if e.d.ShowRouted == nil {
+			return
+		}
+		if ok, err := e.st.ShouldSend(ctx, "reveal:"+key, attentionWindow); err == nil && ok {
+			e.showAttentionWith(ctx, e.d.ShowRouted, prID, pane)
+		}
+		return
+	}
+	if e.d.Focus == nil && e.d.Show == nil {
+		return
 	}
 	target := cmp.Or(deref(sess.AgentName), deref(sess.HerdrPaneID))
 	if e.d.Focus == nil {
@@ -476,7 +489,13 @@ func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Se
 // be done is in the note, and a pane that was not focused was not
 // revealed: the log says where it is and why.
 func (e *Engine) showAttention(ctx context.Context, prID int64, pane string) {
-	s, err := e.d.Show(ctx, pane)
+	e.showAttentionWith(ctx, e.d.Show, prID, pane)
+}
+
+// showAttentionWith is showAttention through show (Deps.Show, or
+// Deps.ShowRouted for a routed destination's pane).
+func (e *Engine) showAttentionWith(ctx context.Context, show func(context.Context, string) (app.Shown, error), prID int64, pane string) {
+	s, err := show(ctx, pane)
 	if err != nil {
 		e.log.Warn("reveal on attention: find the pane", "pane", pane, "err", err)
 		return

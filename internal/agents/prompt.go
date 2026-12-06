@@ -328,7 +328,7 @@ func (m *Manager) ackBlocked(ctx context.Context, sess store.Session, info herdr
 	switch {
 	case info.AgentStatus != herdr.StatusBlocked:
 		return false
-	case m.hintBackend() == "":
+	case m.hintOf(sess) == "":
 		return true
 	}
 	ref := paneRef{name: store.Deref(sess.AgentName), pane: cmp.Or(info.PaneID, store.Deref(sess.HerdrPaneID))}
@@ -497,7 +497,7 @@ func (m *Manager) rebindLost(ctx context.Context, prID int64, role string) (stor
 		return store.Session{}, false
 	}
 	a, found := findAgent(snap, s)
-	if !found {
+	if !found || len(unlistedOn(snap, a.PaneID, store.Deref(s.HerdrPaneID))) > 0 { // a stale view's agent is no news
 		return store.Session{}, false
 	}
 	now := m.now()

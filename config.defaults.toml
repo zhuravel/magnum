@@ -158,6 +158,9 @@ backend = "herdr"                 # the program that runs magnum's own panes, th
                                   # (README: [panes]). On herdr, [herdr] and [factory] name the sessions
 # factory = ""                    # the factory's panes on another backend: "" = backend above (the same values);
                                   # the factory's local review follows backend, not this
+                                  # A [[watch]]'s panes = "rex" (or "herdr", "herdr-core"; "" = backend) runs that
+                                  # watch's review panes there alone, beside backend's; the daemon moves its PRs
+                                  # (README: [panes])
 
 [rex]                             # magnum's own Rex server, for [panes] "rex": the LaunchAgent
                                   # zhuravel.magnum.rex runs it, resume rules off; `magnum panes up rex` brings it up,

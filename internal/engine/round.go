@@ -1274,6 +1274,10 @@ func classifySetup(err error, pr store.PR, cfg *config.Config, now time.Time) *s
 		se.noCharge, se.retryAt = true, cfg.Daemon.CooldownUntil(cmp.Or(pr.HumanActiveAt, &now))
 	case errors.Is(err, agents.ErrBusy):
 		se.noCharge, se.retryAt = true, now.Add(busyRetry)
+	case errors.Is(err, errPlaceRebinding):
+		// The bound place is gone (pane_move.go): new rounds wait for the
+		// rebind, and the round goes on after the restart.
+		se.noCharge, se.retryAt = true, now.Add(busyRetry)
 	case errors.Is(err, store.ErrConflict):
 		se.noCharge, se.retryAt = true, now.Add(busyRetry)
 	default:
@@ -1319,7 +1323,7 @@ func (e *Engine) dryRunRound(ctx context.Context, pr store.PR) (bool, error) {
 // sidebar publishes display-only workspace tokens (best effort), in the
 // herdr session of magnum's panes (Deps.Sidebar).
 func (e *Engine) sidebar(ctx context.Context, workspaceID string, tokens map[string]string) {
-	if e.d.DryRun || e.d.Sidebar == nil || workspaceID == "" {
+	if e.d.DryRun || e.d.Sidebar == nil || workspaceID == "" || routedWorkspace(workspaceID) { // watch_move.go
 		return
 	}
 	if err := e.d.Sidebar(ctx, workspaceID, tokens); err != nil {

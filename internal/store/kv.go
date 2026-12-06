@@ -42,6 +42,8 @@ const (
 	// writes it; the App opens its panes there. Absent: they are in your
 	// session ([herdr] socket), where every build before the key opened them.
 	KVHerdrPanes = "herdr.panes"
+	// kvRoutedPanes prefixes KVRoutedPanes.
+	kvRoutedPanes = "herdr.panes."
 	// KVHookAgreement is how often the agents' own hooks' state agreed with
 	// herdr's status at the observe passes, per agent kind and hour, kept
 	// 25 hours: a JSON list of {"hour", "kind", "agreed", "differed"} that
@@ -88,6 +90,14 @@ func KVIdentityTickError(name string) string { return "identity." + name + ".tic
 // KVIdentityTokenExpiry holds when an App identity's token expires
 // (store.FormatTime).
 func KVIdentityTokenExpiry(name string) string { return "identity." + name + ".token_expiry" }
+
+// KVRoutedPanes is the binding of the review daemon's routed destination on
+// backend (bridge S13: a [[watch]] panes apart from [panes] backend), as
+// KVHerdrPanes is of its own: a terminal.Endpoint as JSON, Rex's session by
+// its full id, herdr-core's space with its core's id, whose ids the
+// registry's rows of that destination carry with its prefix
+// (terminal.Route). The review daemon writes it at a watch's move.
+func KVRoutedPanes(backend string) string { return kvRoutedPanes + backend }
 
 // KVWatchPaused holds the reason a watch owner's automation was paused
 // (identity leak); magnum resume --watch clears it.

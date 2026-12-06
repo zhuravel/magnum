@@ -72,7 +72,9 @@ func (b *Backend) call(ctx context.Context, method string, params, out any) erro
 // contract's classes (dial, sent, decode), with the context's error in its
 // chain when the context ended the call. A bound backend (its endpoint's
 // Instance, terminal.Binder) whose hello names another core sends nothing
-// after it: newState.
+// after it: newState, whose error comes with that other core's id (the
+// core's own error of the request comes with the id of the core that
+// answered, the bound one).
 func (b *Backend) callCore(ctx context.Context, method string, params, out any) (string, error) {
 	input := method == "terminal.send" || method == "terminal.keys"
 	id := reqSeq.Add(1)
@@ -91,7 +93,7 @@ func (b *Backend) callCore(ctx context.Context, method string, params, out any) 
 	}
 	defer done()
 	if err := b.newState(method, h.Core.ID); err != nil {
-		return "", err
+		return h.Core.ID, err
 	}
 	if err := ready(ctx, conn, method); err != nil {
 		return "", err

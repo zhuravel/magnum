@@ -212,11 +212,15 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 // it holds there. A dry run (o.DryRun) brings none up.
 func daemonApp(ctx context.Context, c *Context, o daemonOptions, aopts app.Options) (*app.App, error) {
 	paneServerAtStart(ctx, c, "daemon", c.Config.PanesBackend(), o.DryRun)
+	watchServersAtStart(ctx, c, o.DryRun) // panes_server.go: bridge S13
 	a, err := app.New(c.Config, c.Layout, aopts)
 	if err != nil {
 		return nil, err
 	}
 	recordedServerAtStart(ctx, c, "daemon", a.Panes.Binding, c.Config.ReviewPanes(), o.DryRun)
+	if a.Router != nil {
+		routedServersAtStart(ctx, c, a.Router.Destinations(), o.DryRun)
+	}
 	return a, nil
 }
 

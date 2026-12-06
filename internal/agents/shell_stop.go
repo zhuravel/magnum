@@ -448,6 +448,9 @@ func (m *Manager) tokenlessPane(ctx context.Context, pr store.PR, sess store.Ses
 	if err != nil {
 		return fmt.Errorf("read herdr before a key to pane %s: %w", pane, err)
 	}
+	if on := unlistedOn(snap, pane); len(on) > 0 {
+		return fmt.Errorf("read herdr before a key to pane %s: %w", pane, errUnlisted(on))
+	}
 	p, ok := paneIndex(snap)[pane]
 	if !ok {
 		return notOwn(false, "herdr no longer shows pane %s", pane)
@@ -1141,6 +1144,15 @@ func (m *Manager) ClearShellPanes(ctx context.Context, pr store.PR, checkout str
 	snap, err := m.d.Herdr.Snapshot(ctx)
 	if err != nil {
 		return unread(err)
+	}
+	var herePanes []string
+	for _, s := range sessions {
+		if here(s) {
+			herePanes = append(herePanes, store.Deref(s.HerdrPaneID))
+		}
+	}
+	if on := unlistedOn(snap, herePanes...); len(on) > 0 {
+		return unread(errUnlisted(on)) // a shell there is neither gone nor idle to a view that could not list it
 	}
 	// The herdr id checks of the retired rows (inHerdr), except that a
 	// shell pane herdr cannot place keeps its row's ids.

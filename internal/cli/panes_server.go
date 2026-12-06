@@ -25,6 +25,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -65,11 +66,11 @@ func rexLaunchdLog(l paths.Layout) string { return filepath.Join(l.Logs(), "rex-
 func rexInitPath(cfg *config.Config) string { return filepath.Join(cfg.Rex.StateDir, "init.lua") }
 
 // selectedPaneServers are the backends of magnum's own servers that the
-// config runs panes on: [panes] backend and factory, without herdr, each
-// once.
+// config runs panes on: [panes] backend and factory, then each watch's
+// routed destination ([[watch]] panes), without herdr, each once.
 func selectedPaneServers(cfg *config.Config) []string {
 	var out []string
-	for _, b := range []string{cfg.PanesBackend(), cfg.PanesFactory()} {
+	for _, b := range append([]string{cfg.PanesBackend(), cfg.PanesFactory()}, cfg.RoutedBackends()...) {
 		if slices.Contains(paneServerBackends, b) && !slices.Contains(out, b) {
 			out = append(out, b)
 		}
@@ -324,6 +325,39 @@ func recordedServerAtStart(ctx context.Context, c *Context, who string, rec, wan
 		return
 	}
 	paneServerAtStartAs(ctx, c, who, rec.BackendName(), "its panes move from "+rec.Where()+", which the registry records", dry)
+}
+
+// watchServersAtStart brings up, at the review daemon's start, magnum's own
+// server of each backend a watch routes its review panes to ([[watch]]
+// panes, bridge S13: config RoutedBackends), as paneServerAtStart does for
+// [panes] backend's, saying which watches want it. Nothing on herdr or in
+// a dry run.
+func watchServersAtStart(ctx context.Context, c *Context, dry bool) {
+	cfg := c.Config
+	for _, b := range cfg.RoutedBackends() {
+		var owners []string
+		for i := range cfg.Watches {
+			if w := &cfg.Watches[i]; cfg.WatchRouted(w) && cfg.WatchPanesBackend(w) == b {
+				owners = append(owners, "watch "+w.Owner)
+			}
+		}
+		paneServerAtStartAs(ctx, c, "daemon", b, strings.Join(owners, " and ")+" runs its review panes on "+b, dry)
+	}
+}
+
+// routedServersAtStart brings up, at the review daemon's start, magnum's
+// own server of each routed destination of dests (app.Router's) that no
+// watch selects any more but the registry still records: a watch sent
+// back, whose move parks its PRs there. Only a server the config describes
+// (ownPaneServer), never another; nothing on herdr or in a dry run.
+func routedServersAtStart(ctx context.Context, c *Context, dests []app.Dest, dry bool) {
+	selected := c.Config.RoutedBackends()
+	for _, d := range dests {
+		if !d.Routed() || slices.Contains(selected, d.Backend) || !ownPaneServer(c.Config, d.Binding) {
+			continue
+		}
+		paneServerAtStartAs(ctx, c, "daemon", d.Backend, "the review panes on "+d.Binding.Where()+", which the registry records, move back", dry)
+	}
 }
 
 // ownPaneServer reports whether b is on the server of magnum's own that

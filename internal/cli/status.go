@@ -268,6 +268,9 @@ type statusReport struct {
 	// fixes, read once per `magnum status` (fixOwnersOf), for the marks
 	// above and the card's fix line.
 	fixOwners fixOwners
+	// watchPanes are the watches whose review panes are routed or move
+	// (panes_watches.go), for the review daemon's line.
+	watchPanes []watchPanes
 
 	// pinnedPRs are the registry's pinned PRs and repoNames the repositories'
 	// full names by id, for the pins line (statusGatherPins; not printed).

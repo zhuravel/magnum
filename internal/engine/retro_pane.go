@@ -439,9 +439,10 @@ func (c *paneAgent) ensureAgent(ctx context.Context) (*pipeline.Pause, error) {
 // a registry, here the job's scratch one. On herdr the view is the client
 // itself, so nothing changes there.
 func (c *paneAgent) bindNames() {
-	if _, named := c.d.Herdr.(interface {
+	_, named := c.d.Herdr.(interface {
 		ForNames(n herdrshim.Names) *herdrshim.Shim
-	}); !named {
+	})
+	if _, routed := c.d.Herdr.(agents.NamedRouter); !named && !routed { // the router names its bridges' agents too
 		return
 	}
 	v, ok := c.mgr.(interface{ Herdr() agents.Herdr })

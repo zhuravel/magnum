@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
@@ -111,6 +112,34 @@ func TestAStageARestartCutUnderAHoldOfPromptsIsNoTurnInFlightAndResumesOnceItIsL
 				t.Fatalf("recover events naming the restart = %q, want one, counted apart", evs)
 			}
 		})
+	}
+}
+
+// The prompt of a turn a restart of the pane server cut, whose delivery no
+// proof settled yet, is let go with its run (the S11 review's P3-7): the
+// agent that would have proven it ended with the restart, and an entry left
+// unknown would hold the recovery's prompt to the role (a prompt of unknown
+// delivery is never sent again) where nothing will ever settle it. The run
+// says the restart cut it, also when its prompt was never submitted: a run
+// ended as one whose prompt you let go (LetGoWhy) would leave the stage
+// waiting on you instead of recovering the role.
+func TestTheUnprovenPromptOfATurnARestartCutIsLetGo(t *testing.T) {
+	g := newRig(t)
+	g.launch("fx-repro")
+	g.h.setSession(g.agent("fx-repro"), "sid-1")
+	e := g.pendingPrompt("fx-repro", "reproduce the bug", true)
+
+	g.loseToRestart("fx-repro")
+
+	run, err := g.st.RunByID(g.ctx, e.RunID)
+	if err != nil || run.State != store.RunAbandoned || !strings.HasPrefix(store.Deref(run.Error), RecoveryPrefix+restartCutWord) {
+		t.Fatalf("the unproven prompt's run after the restart = %s %q, %v; want it abandoned as cut by the restart", run.State,
+			store.Deref(run.Error), err)
+	}
+	for _, got := range g.ledger() {
+		if got.ID == e.ID && got.Delivered != registry.DeliveredAbandoned {
+			t.Fatalf("the cut turn's prompt is %s, want it let go (%s)", got.Delivered, registry.DeliveredAbandoned)
+		}
 	}
 }
 

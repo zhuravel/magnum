@@ -457,6 +457,12 @@ type Deps struct {
 	// in place of Focus and Reveal; FromApp sets it off herdr alone, and
 	// Focus wins where both are set. nil skips it.
 	Show func(ctx context.Context, pane string) (app.Shown, error)
+	// ShowRouted is Show for a pane whose id carries a watch's routed
+	// destination's prefix (bridge S13): shown through that destination's
+	// stack by the id its server gave (app.Router.PanesOf, then its
+	// Panes.ShowRunning), whatever the binding's backend. FromApp sets it
+	// with a router; nil skips such a pane.
+	ShowRouted func(ctx context.Context, pane string) (app.Shown, error)
 	// Stall is the loop watchdog's clock, its wait between looks and the
 	// volumes the slots are on (stall.go); its zero value is the real clock
 	// and timer, with no volume named.
@@ -490,6 +496,10 @@ type Deps struct {
 	// still there (checkBound). FromApp sets it (App.BindPanes); nil
 	// records the config's place as it is and asks nothing.
 	BindPanes func(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error)
+	// Routes is the router of the watches whose [[watch]] panes routes
+	// their review panes apart from the daemon's binding (app.Router,
+	// bridge S13; watch_move.go): nil when no watch does. FromApp sets it.
+	Routes Routes
 	// OpenHerdr opens a client of the panes' herdr session (`herdr
 	// --session <name>`, which starts its server) in a new terminal window,
 	// which the daemon does while that session does not answer (openHerdr).
@@ -902,15 +912,23 @@ type Engine struct {
 	// movingBegun: this daemon announced the move of magnum's panes
 	// (pane_move.go; the tick's goroutine only).
 	movingBegun bool
-	// rebind is why the bound place the registry's ids belong to is gone,
-	// so they name no pane any more (nil while it is there: rebindWhy,
-	// read by panesMoving from any goroutine), and boundChecked when the
-	// daemon last asked (checkBound, which the tick, the round's and the
-	// jobs' layouts call: under boundMu, which also keeps one ask at a
-	// time).
-	rebind       atomic.Pointer[string]
+	// rebind is the mark that the bound place the registry's ids belong
+	// to is gone, so they name no pane any more: why, and when (nil while
+	// it is there: rebindWhy, read by panesMoving from any goroutine), and
+	// boundChecked when the daemon last asked (checkBound, which the tick,
+	// the round's and the jobs' layouts call: under boundMu, which also
+	// keeps one ask at a time).
+	rebind       atomic.Pointer[goneMark]
 	boundMu      sync.Mutex
 	boundChecked time.Time
+	// routes is the state of the watches' moves of their panes
+	// (watch_move.go): the PRs and destinations they hold, the routed
+	// places that are gone, and the routed restarts said.
+	routes routeState
+	// tickSeq counts the ticks begun: a place marked gone, the daemon's
+	// own or a watch's routed one, acts no earlier than a tick begun after
+	// its mark, and no sooner than goneAskAfter after it (markTooNew).
+	tickSeq atomic.Int64
 	// herdrOpened is when the daemon last opened the panes' herdr session
 	// (openHerdr; the tick's goroutine only).
 	herdrOpened time.Time
@@ -1167,6 +1185,31 @@ func appHerdr(a *app.App) Herdr {
 	return nil
 }
 
+// untaggedDeps wires what only the daemon's own engine (an untagged App's)
+// uses: your panes, the binding the registry's ids belong to and its
+// move, the watches' routed destinations (watch_move.go), and the volumes
+// the slots are on, which a stall names (stall.go).
+func untaggedDeps(d *Deps, a *app.App) {
+	if a.Yours != nil {
+		d.Yours = a.Yours
+	}
+	d.Binding = a.Panes.Binding
+	d.BindPanes = a.BindPanes // asked only with a config (panesMoveDue, checkBound)
+	if r, run := a.Router, a.Runner; r != nil {
+		d.Routes = r
+		d.ShowRouted = func(ctx context.Context, pane string) (app.Shown, error) {
+			dest, id, err := r.PanesOf(pane)
+			if err != nil {
+				return app.Shown{}, err
+			}
+			return dest.Panes.ShowRunning(ctx, run, id)
+		}
+	}
+	if cfg := a.Config; cfg != nil {
+		d.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.ReviewWorkPaths()) }
+	}
+}
+
 // FromApp wires an engine to the App's real components; mods then change
 // its Deps (the daemon's wiring sets the gate's eval seams there).
 func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
@@ -1210,15 +1253,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		// A tagged engine (a replay, the factory's local review) never
 		// dispatches: nothing reads its Codex count. Its registry is a
 		// scratch one, in the configured session: nothing to record or move.
-		if a.Yours != nil {
-			d.Yours = a.Yours
-		}
-		d.Binding = a.Panes.Binding
-		d.BindPanes = a.BindPanes // asked only with a config (panesMoveDue, checkBound)
-		// stall.go: the volumes the slots are on, which a stall names.
-		if cfg := a.Config; cfg != nil {
-			d.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.ReviewWorkPaths()) }
-		}
+		untaggedDeps(&d, a)
 	}
 	if a.Sidebar != nil {
 		d.Sidebar = a.Sidebar.Sidebar
@@ -1582,6 +1617,7 @@ func (e *Engine) observeUntilIdle(ctx context.Context) {
 // move of magnum's panes to another herdr session (ErrRestartForPanes).
 func (e *Engine) Tick(ctx context.Context) error {
 	e.beat() // stall.go: the loop is alive
+	e.tickSeq.Add(1)
 	if changed, err := e.st.SchemaChanged(ctx); err != nil {
 		e.warnUnlessStopped(ctx, err, "read schema version")
 	} else if changed {
@@ -1628,6 +1664,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	_ = e.autofixOpen(ctx)     // fix_open.go: a loop it starts reserves its PR before dispatch can claim it
 	e.restartSessions(ctx, ts) // session_restart.go: a PR whose marked sessions park now waits in dispatch
 	e.checkServices(ctx)       // services.go: the machine's services the pools need, said once; their probes run off the tick
+	e.moveWatches(ctx)         // watch_move.go: a watch's move of its panes holds its PRs in this dispatch
 	e.dispatch(ctx, ts)
 	e.noteWaits(ctx, ts)
 	e.noteStatusComments(ctx) // status_comment.go: after the waits it names

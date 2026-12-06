@@ -549,7 +549,7 @@ func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop boo
 	if run.SessionID == nil {
 		return fmt.Errorf("agents: tell %s: %w", run.ID, ErrNoSession)
 	}
-	if m.holdsDeliveries() {
+	if _, routed := m.d.Herdr.(PaneRouter); routed || m.holdsDeliveries() { // awaitDelivery asks the session's pane (routes.go)
 		if s, err := m.d.Store.SessionByID(ctx, *run.SessionID); err == nil && s.State == store.SessionLive {
 			if err := m.awaitDelivery(ctx, s); err != nil {
 				return fmt.Errorf("agents: tell %s: %w", run.ID, err) // nothing typed, the turn never taken
@@ -582,7 +582,7 @@ func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop boo
 		}
 	}
 	st, stops := m.d.Herdr.(stopTeller)
-	if stops = stops && stop && st.StopsToTell(); stops {
+	if stops = stops && stop && m.stopsToTell(s, st); stops {
 		m.setTelling(s.ID, true)
 		defer m.setTelling(s.ID, false) // after the session's update below
 	}

@@ -130,6 +130,9 @@ func (m *Manager) EnsureWorkspace(ctx context.Context, pr store.PR, slotPath str
 	if err != nil {
 		return Workspace{}, fmt.Errorf("agents: workspace pr %d: %w", pr.Number, err)
 	}
+	if on := unlistedOf(snap, sessions); len(on) > 0 {
+		return Workspace{}, fmt.Errorf("agents: workspace pr %d: %w", pr.Number, errUnlisted(on))
+	}
 	// A lost row whose pane herdr shows as no longer its own drops its ids
 	// here, so Pass 2 never takes that pane.
 	sessions, view := m.inHerdr(ctx, pr, snap, sessions)
@@ -264,6 +267,9 @@ func (m *Manager) EnsurePane(ctx context.Context, pr store.PR, ws Workspace, slo
 		return ws, fmt.Errorf("agents: %s pane pr %d: %w", r, pr.Number, err)
 	}
 	live, err := m.d.Store.LiveSessionByPRRole(ctx, pr.ID, role.Name)
+	if on := unlistedOn(snap, ws.WorkspaceID, store.Deref(live.HerdrPaneID)); len(on) > 0 {
+		return ws, fmt.Errorf("agents: %s pane pr %d: %w", r, pr.Number, errUnlisted(on))
+	}
 	switch {
 	case err == nil:
 		if p, ok := paneIndex(snap)[store.Deref(live.HerdrPaneID)]; ok && p.WorkspaceID == ws.WorkspaceID {

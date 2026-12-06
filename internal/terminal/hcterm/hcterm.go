@@ -111,13 +111,21 @@ type record struct {
 // Instance is the id of the core that answered (the hello's core.id on the
 // same connection), which a core keeps through a restart and gets anew only
 // when its state is wiped, its addresses then starting from t1 again. A
-// backend bound to a core (its endpoint's Instance) lists nothing of
-// another: ErrGone, as each of its calls (newState).
+// backend bound to a core (its endpoint's Instance) that reaches another
+// core lists nothing of it, with nothing sent but the hello (newState): an
+// empty view whose Instance is the other core's, as Rex's List of a session
+// that is gone is empty, so the bridge counts the new state
+// (herdrshim.WhyNewState) and the daemon marks the sessions of the bound
+// place lost at once and asks whether the place is still there; every other
+// call of the bound backend there is ErrGone.
 func (b *Backend) List(ctx context.Context) (terminal.View, error) {
 	var res struct {
 		Terminals []record `json:"terminals"`
 	}
 	core, err := b.callCore(ctx, "terminal.list", map[string]any{"labels": map[string]string{labelSpace: b.ep.Name}}, &res)
+	if err != nil && b.ep.Instance != "" && core != "" && core != b.ep.Instance {
+		return terminal.View{Instance: core}, nil // a new state of the core (newState): nothing of the bound place is there
+	}
 	if err != nil {
 		return terminal.View{}, err
 	}

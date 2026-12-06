@@ -3,6 +3,8 @@ package config
 import (
 	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -43,10 +45,14 @@ func (c *Config) PanesFactory() string { return cmp.Or(c.Panes.Factory, c.PanesB
 func (c *Config) validatePanes() []error {
 	var errs []error
 	selected := map[string]bool{}
-	for _, k := range []struct{ key, value, empty string }{
+	keys := []struct{ key, value, empty string }{
 		{"panes.backend", c.PanesBackend(), `"" means herdr`},
 		{"panes.factory", c.Panes.Factory, `"" follows panes.backend`},
-	} {
+	}
+	for _, w := range c.Watches { // bridge S13: a watch's own panes, checked as the backend is
+		keys = append(keys, struct{ key, value, empty string }{"watch " + w.Owner + ": panes", w.Panes, `"" follows panes.backend`})
+	}
+	for _, k := range keys {
 		switch k.value {
 		case "", terminal.BackendHerdr:
 		case terminal.BackendRex, terminal.BackendHerdrCore:
@@ -84,15 +90,98 @@ func checkPaneSocket(key, socket string) []error {
 // session. It is a destination the config names, never bound (no Scope, no
 // Instance): the App opens the panes where the registry's ids came from,
 // and the daemon moves them here.
-func (c *Config) ReviewPanes() terminal.Endpoint {
-	return c.panesOn(c.PanesBackend(), c.ReviewHerdr(), c.Rex.ReviewSession, c.HerdrCore.ReviewSpace)
-}
+func (c *Config) ReviewPanes() terminal.Endpoint { return c.ReviewPanesOn(c.PanesBackend()) }
 
 // FactoryPanes is where the config puts the factory's panes, on [panes]
 // factory (PanesFactory): herdr's factory session (FactoryHerdr), the [rex]
 // factory_session, or the [herdr_core] factory_space.
 func (c *Config) FactoryPanes() terminal.Endpoint {
 	return c.panesOn(c.PanesFactory(), c.FactoryHerdr(), c.Rex.FactorySession, c.HerdrCore.FactorySpace)
+}
+
+// WatchPanesBackend is the backend of watch w's review panes: its [[watch]]
+// panes, [panes] backend's when it is empty (PanesBackend).
+func (c *Config) WatchPanesBackend(w *Watch) string { return cmp.Or(w.Panes, c.PanesBackend()) }
+
+// WatchRouted reports whether watch w's review panes are routed apart from
+// the daemon's own (bridge S13): its panes names another backend than
+// [panes] backend. A watch that names the backend's own, or none, follows
+// the daemon's binding and its move.
+func (c *Config) WatchRouted(w *Watch) bool { return c.WatchPanesBackend(w) != c.PanesBackend() }
+
+// WatchName names watch w among the config's watches: its owner, then its
+// includes sorted in brackets ("talkable [app, sandbox]"), and " #n" for
+// the n-th watch of that name in the file, so two watches of one owner
+// never share one. A watch's move of its review panes is recorded and said
+// under it (engine.KVWatchPanesMove, status, doctor, the board's titles);
+// a record a build before the name wrote under the owner alone is read as
+// the name of a watch with no includes, the first of its owner's, which it
+// is (the S13 review's P3-3). "" for nil; a watch of no config has the name
+// of its owner and includes.
+func (c *Config) WatchName(w *Watch) string {
+	if w == nil {
+		return ""
+	}
+	name := watchBaseName(w)
+	n := 1
+	for i := range c.Watches {
+		if &c.Watches[i] == w {
+			if n > 1 {
+				return fmt.Sprintf("%s #%d", name, n)
+			}
+			return name
+		}
+		if watchBaseName(&c.Watches[i]) == name {
+			n++
+		}
+	}
+	return name
+}
+
+// watchBaseName is watch w's owner and its includes, sorted, in brackets.
+func watchBaseName(w *Watch) string {
+	if len(w.Include) == 0 {
+		return w.Owner
+	}
+	return w.Owner + " [" + strings.Join(slices.Sorted(slices.Values(w.Include)), ", ") + "]"
+}
+
+// WatchPanes is where the config puts watch w's review panes: the review
+// place on its backend (WatchPanesBackend), as ReviewPanes is on [panes]
+// backend: the [herdr] review session, [rex] review_session, or
+// [herdr_core] review_space. Never bound.
+func (c *Config) WatchPanes(w *Watch) terminal.Endpoint {
+	return c.ReviewPanesOn(c.WatchPanesBackend(w))
+}
+
+// ReviewPanesOn is the review place on backend: the [herdr] review session,
+// [rex] review_session, or [herdr_core] review_space. Never bound.
+func (c *Config) ReviewPanesOn(backend string) terminal.Endpoint {
+	return c.panesOn(backend, c.ReviewHerdr(), c.Rex.ReviewSession, c.HerdrCore.ReviewSpace)
+}
+
+// RoutedBackends are the backends some watch routes its review panes to
+// apart from [panes] backend (WatchRouted), each once, in watch order: the
+// destinations the review daemon's router drives beside its own binding.
+func (c *Config) RoutedBackends() []string {
+	var out []string
+	for i := range c.Watches {
+		if b := c.WatchPanesBackend(&c.Watches[i]); c.WatchRouted(&c.Watches[i]) && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// RepoPanesBackend is the backend whose routed destination holds the review
+// panes of repository fullName's PRs: its watch's when that watch is routed
+// (WatchRouted), "" for the daemon's own binding (no watch, or one that is
+// not routed). The router lays a PR's new workspace out there.
+func (c *Config) RepoPanesBackend(fullName string) string {
+	if w := c.WatchFor(fullName); w != nil && c.WatchRouted(w) {
+		return c.WatchPanesBackend(w)
+	}
+	return ""
 }
 
 // YourPanes is your herdr session (YourHerdr) as an endpoint: yours stays

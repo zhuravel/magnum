@@ -7362,6 +7362,258 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestOpenOfAFactoryPRDuringAHerdrMoveFocusesTheRecordedSession. All 36 mutants, each restored from its own
     copy, are killed.
 
+- **A core's new state ends a bound backend's agents at once, a rebind asks once more before it acts, and the
+  factory and the tagged Apps reach their places by id** (2026-12-06, bridge S13 commit 1).
+  - Why: the review of S11's fix round left P3-1 to P3-7 open, with a ruling on how the factory and the tagged
+    Apps address Rex and herdr-core.
+  - A core's new state (P3-1). A bound hcterm backend's List in a core of another id now answers an empty view
+    whose Instance is the new core's id, with no error. This reverses the fix round's "List fails the same way".
+    An error that the bound core itself answers stays List's error.
+    The bridge counts the new state (`WhyNewState`) at the next snapshot, so a judge at work ends within a tick,
+    and the engine asks the core at once. Every other call still fails as ErrGone and sends nothing. A
+    terminal.send or terminal.keys whose hello finds a new core is ErrGone, never ErrUncertain (P3-3).
+  - The rebind asks once more (P3-2). Before a due rebind forgets the ids, `movePanes` asks the bound place
+    again (`boundStill`). A place that answers present, with the bound core id on herdr-core, drops the rebind
+    and its wait record and writes `herdr.panes_back`. The daemon then goes on where it is. This covers P3-9
+    when Rex restored its sessions between the two asks.
+  - `checkGone` asks on `context.WithoutCancel` (P3-4). A push that cancels the round whose layout failed no
+    longer fails the ask and holds the next check off for 10 minutes.
+  - A round whose layout meets a gone place is not charged. When a layout fails and a rebind is due after
+    `checkGone`, `ensureWorkspace` and `ensurePane` mark the error (`errPlaceRebinding`). The round then uses
+    none of the PR's attempts and retries after a minute, as a busy agent does. A layout that fails in a place
+    that is still there is charged as before.
+  - The factory binds its place (the ruling). At its start, when no move is owed and the agents store records
+    no ids of the place, the factory binds it through `app.BindPanes`: Rex's session by its full id,
+    herdr-core's core by its id. The panes open on the bound place, and the record keeps Scope and Instance. A
+    bound record is used as it is. A refused bind (no server, two sessions of the label) leaves the place
+    unbound with a warning, as every build before, and the next start asks again. The factory's move binds its
+    destination in place of the List (`PanesMove.ToUp`) and records the bound place. A destination with no
+    server is recorded unbound, and the next start binds it.
+  - The tagged Apps (the ruling). An eval replay and the factory's local review open the review panes with the
+    ids that the install's review registry records, when that record is of the same place (`Same`). They read
+    the registry through a handle that writes nothing and refuses a migration, and never make a missing one.
+    With no record, another place, or a registry that cannot be read, they open the config's place unbound.
+    `magnum eval run --panes` keeps its own place, found by its label.
+  - A restart's cut of a turn whose prompt was never submitted. `cutByRestart` let go of the prompts before it
+    handed the runs over. So such a run ended as one whose prompt you let go (`LetGoWhy`), and the stage
+    waited on you instead of recovering the role. `cutByRestart` now hands the runs over alone, and `abandon`
+    lets go of their prompts after it ends them with the restart's reason.
+  - Smaller items (P3-4, P3-7). Rex's refusal of two sessions says that their labels match "in any case".
+    `EqualFold` also folds Unicode case, and it stays, by the review's ruling: at worst it refuses a pair that
+    Rex tells apart, and a rename ends that. lsappinfo's pid of 0, in both shapes of the line, counts as not
+    running. `herdrWindowNote` keeps its guard of an empty socket, and a test pins it.
+  - Left open: the copies' guard and the local review's ping still open the review panes by label
+    (`factoryReviewSession`). The watchdog's restarts (`restart`, the fresh start) still let go of prompts
+    before they quit, which can end a never-submitted run with `LetGoWhy`. A fix job's or a whiteboard's
+    layout that meets a gone place is still that job's failure.
+  - Tests that failed first: TestABoundBackendMakesNothingInACoresNewState,
+    TestARebindAsksOnceMoreAndAPlaceThatIsBackForgetsNothing, TestAGoneLayoutAsksAlsoWhenItsRoundWasCancelled,
+    TestARoundWhoseLayoutFindsTheBoundPlaceGoneIsNotCharged, TestTheUnprovenPromptOfATurnARestartCutIsLetGo,
+    TestTwoSessionsOfTheLabelAreRefused, TestATaggedAppReachesTheReviewPanesByTheReviewRegistrysIDs,
+    TestTheFactoryBindsItsPanesAtItsStartWhenTheRecordIsUnbound and the new checks of
+    TestTheFactoryMovesItsPanesAcrossBackends. Tests that pin code that was right, each with a mutant that it
+    kills: TestTheBridgeCountsABoundCoresNewStateAsARestart, TestABoundBackendsInputChecksTheCoreItself,
+    TestABoundBackendsListKeepsItsOwnCoresError,
+    TestACoresNewStateLosesTheSessionsAtOnceAndLaysOutNothing,
+    TestAJudgeAtWorkWhenTheBoundCoreGetsANewStateIsLostAtOnceAndResumesOnce,
+    TestARoundWhoseLayoutFailsWhileTheBoundPlaceIsThereIsCharged, TestADryRunResumesNothingARestartEnded,
+    TestTheFactoryDaemonCommandExitsWithItsRunsStatus, TestTheHerdrWindowNoteNeedsASocketAndAHome,
+    TestTheScreensOpenWhoseFocusFailsNamesTheRecordedHerdrSession and the pid-0 rows of
+    TestAppRunsIsLaunchServicesPidOfTheApp. One mutant survives as equivalent: `notePanesRestart` after the
+    observation, since both run before the loop that resumes a lost session. The read-only options of the
+    tagged Apps' read (`QueryOnly`, the refused migration) each stand in for the other, so neither alone has a
+    killing test.
+
+- **A watch runs its review panes on a destination of its own, and its move takes its PRs alone** (2026-12-06,
+  bridge S13).
+  - Why: the trial of Rex and herdr-core needs one watch (the sandbox) on a new backend while the other watches
+    stay on herdr. A switch of `[panes] backend` moves every PR at once.
+  - `[[watch]] panes` takes `""` (the default: `[panes] backend`), `"herdr"`, `"rex"` or `"herdr-core"`, refused
+    as `[panes]` refuses a value. If its backend is not `[panes] backend`, the watch is routed. Each routed
+    backend has one destination, at that backend's review place (`ReviewPanesOn`).
+  - The router (`app.Router`) is the review daemon's `agents.Herdr`: one stack per destination, the daemon's own
+    binding first. A new workspace goes to the destination of its PR's watch (`app.ForRepo` on the layout's
+    context). Every other call goes to the stack its id names. A snapshot merges the destinations' snapshots.
+  - Ids. An id without a prefix is the daemon's own binding's, so every row from before stays valid and no
+    migration runs. A routed id carries `rex:`, `hc:`, or `herdr:` (the last only while the own binding is not
+    herdr). `terminal.Route` is the one parser: herdr's `w1:p1` and Rex's `block:…` have no prefix, and an
+    unknown prefix (GuardView's `yours:` and `review:` too) is ErrRoute, never the own binding's.
+  - What differs per backend is asked per pane (`agents.PaneRouter`): the hint backend, whether the delivery
+    records decide, whether an agent at work stops before a note, and the server's restarts.
+  - A routed destination that cannot be listed while a row holds its ids serves its last snapshot of that
+    generation (`Down` says it). So its panes are never read as gone, and the other watches go on. With no
+    snapshot yet, the snapshot fails and names it. With no row, it adds nothing.
+  - The watch's move runs at each tick before dispatch, and the daemon's own move goes first. First it binds
+    each routed destination at the config's place, and a Rex label that two sessions share is refused. It
+    opens the destination there (`Rebind`, a new generation) and records it (kv `herdr.panes.<backend>`).
+    Then each PR whose ids are of another destination is parked there and forgets its ids
+    (`store.ForgetHerdrIDsOf`). A park never takes a PR in flight or under another job's reservation. The
+    PR's next round resumes the conversations in the watch's destination. A record that no row holds and no
+    watch selects goes.
+  - If a PR's move is due or waits, the PR gets no round and no open (`WaitPanes`, `review · panes moving` on
+    the board). A move that stops short is recorded under its watch (kv `herdr.panes_move.<owner>`), said
+    once per reason and toasted after 30 minutes.
+  - A routed place can go away: a person closes the Rex session, or the core gets a new state. The daemon
+    asks at once in two cases. In the first, a layout of one of its PRs finds it gone (`layoutGone`). In the
+    second, its server's restart can take it (`noteRoutedRestart`). Once no round of its PRs is in
+    flight, they forget their ids without parks, and the destination is bound again. The layout's failure
+    is the place's (`errPlaceRebinding`).
+  - S10 per destination. The review daemon's start brings up magnum's own server of each destination that a
+    watch selects. It also brings up the server of a destination that a record still holds (a watch sent
+    back). If the config does not describe that server (`ownPaneServer`), it starts nothing. `selectedPaneServers`
+    takes the routed backends, so install, `panes restart`, status's servers and doctor's server checks take
+    them too. A restart of one destination is said for it alone, once per restart of its stack's generation.
+  - `o`, `magnum open`, `magnum attention` and `reveal_on_attention` show a prefixed pane through its
+    destination's Show, by the id its server gave, whatever its backend. The sidebar tokens stay the own
+    binding's.
+  - What the operator sees:
+    - status: the review line names each routed watch's place. A move that waits is the watch's pause
+      (`watch:<owner>`), and a move that is due is a warning with how many PRs.
+    - doctor: a `watch <owner> panes` row.
+    - the board: each open PR of a routed watch has its backend as a tag before the title, and the row stays
+      one line (the mock is in the builder's report). The titles say `<owner> panes moving`.
+  - Not routed: the factory (its panes follow `[panes] factory`, its local review `[panes] backend`), so
+    factory talk's step-in is unchanged. `[yours]` stays herdr. `magnum eval run --panes` is unchanged.
+  - Rejected: a migration that writes the backend into each row. The prefix keeps old rows valid as they are.
+  - Rejected: a routed destination that is down fails the whole snapshot. Then the other watches stop too.
+  - Tests that failed first on an assertion: TestARoutedIDCarriesItsDestinationsPrefix,
+    TestAnIDWithoutAPrefixIsTheDaemonsOwnBindingsAndAnUnknownPrefixIsRefused,
+    TestAWatchsPanesRouteItsRepositoriesAlone, TestAWatchsPanesIsCheckedAsTheBackendIs,
+    TestHerdrIDsByPRNamesEachPRsIDs, TestForgetHerdrIDsOfForgetsThosePRsAlone,
+    TestARoutedDestinationsBindingHasAKeyOfItsOwn, TestAManagerOverARouterDecidesEachSessionByItsPanesBackend,
+    TestARouterSendsEachWatchsPanesToItsDestination, TestAnAppRoutesAWatchsPanesBesideItsOwnBinding,
+    TestAWatchsPanesMoveToItsDestinationAndBackAlone, TestARoutedLayoutThatFindsItsPlaceGoneAsksItsDestinationAtOnce
+    and TestEachDestinationNamesItsAgentsFromItsOwnRows. Tests that failed first because the code they call did
+    not exist yet: TestAWatchsMoveThatCannotBindWaitsAndTheOtherWatchGoesOn, TestARestartOfOneDestinationIsItsAlone,
+    TestTheReviewDaemonsStartBringsUpTheServersItsWatchesRunOn, TestOpenOfARoutedPaneShowsItOnItsDestination and
+    TestRevealOnAttentionShowsARoutedPaneOnItsDestination. Tests that pin code that was right, each with a mutant
+    that it kills: TestARoutedDestinationThatIsDownIsNeverReadAsGone, TestARoutedDestinationsRestartsAndRebindAreItsOwn,
+    TestARoutedPanesStopRuleIsItsStacks, TestWhetherATellStopsTheAgentFirstIsItsPanesStacks,
+    TestAWatchsMoveWaitsWhileTheDaemonsOwnMoveIsDue, TestTheSidebarSkipsARoutedWorkspace,
+    TestAWatchsDestinationMovesWhenTheConfigNamesAnotherPlace, TestPRBoardTagsAPRWhoseWatchRunsItsPanesElsewhere,
+    TestStatusSaysWhichWatchesRunWhereAndTheirMoves, TestDoctorSaysWhereEachWatchsPanesRunAndTheirMoves and
+    TestTheBoardSaysAWatchsMoveAndWhereItsPRsPanesRun. Of 58 mutants, 57 are killed. One survives as
+    equivalent: the early return of `readWatchPanes` when nothing is routed, recorded or waiting. It only skips
+    reads that find nothing then, because a routed id never outlives its destination's record.
+
+- **A watch's routed destination acts one ask later, keeps its own ids, stalls its own watch alone, and says
+  its move by the watch's name** (2026-12-06, bridge S13 fix round 1).
+  - Why: the S13 review of 0edcad55 (NO-GO: 3 P2, 6 P3). This entry adds to the entry above and changes it
+    where it says so.
+  - A gone place acts one ask later (P2-1). A routed place that a restart or a layout marks gone acts as the
+    daemon's own binding does: never in the tick of the mark, and only when the place, asked once more at a
+    later tick, is gone still (`goneStill`: ErrGone, or a herdr-core core with a new state). A place that
+    answers present drops the mark, and nothing is forgotten (`herdr.watch_panes_back`). A place that does not
+    answer keeps the mark, and the next tick asks again. Its sessions resume nothing in their panes meanwhile.
+    Its PRs forget their ids only under their own reservations (`leaveGone`), so a resume, a fix, a whiteboard
+    or an open holds the forget.
+  - The own binding's rebind keeps the routed ids (P2-2). When the own bound place is gone and nothing is
+    parked, the rebind forgets only the ids without a prefix (`store.ForgetHerdrIDsBut`). It keeps the routed
+    records and the watches' moves.
+  - The act commands read a routed pane where it is (P2-3). `magnum watch` reads it through its destination's
+    terminal, by the id its server gave (`actDeps.readerOf`). With no router, or with a destination that does
+    not open, it refuses and reads nothing. On herdr with a router, `magnum attention` takes the router's
+    snapshot (`actRouted`).
+  - A destination that does not answer stalls its own watch alone (P3-2). This changes the entry above: with
+    no last snapshot, the router's snapshot no longer fails. It names the prefix of each destination it could
+    not list (`herdr.Snapshot.Unlisted`, read by `Unknown`). Nothing acts on a pane or a workspace there: the
+    observe pass leaves its sessions as they are, and park, recover, rebind, start, stop and close refuse with
+    `herdr.ErrUnavailable`. Dispatch and `magnum open` of its PRs wait and say why (`routeDown`). The slot guard
+    holds their slots, and the inventory reads the agent facts as unknown.
+  - A watch's move goes by the watch's name (P3-3). `config.WatchName` is the owner, then the includes, sorted,
+    in brackets (`talkable [app, sandbox]`), with ` #n` for the n-th watch of the same name. The kv is
+    `herdr.panes_move.<name>`. Status's pause is `watch:<name>`, doctor's row `watch <name> panes`, and the
+    titles say `<name> panes moving`. A watch with no includes has its owner as its name. No migration: a
+    record that an older build wrote under an owner that no watch is named by is deleted at the next tick, and
+    the watch's next wait is recorded under its name.
+  - The board's tag for herdr-core is `hc` (P3-4).
+  - The toast of a watch's move counts only a wait you can act on (P3-5, as S14's P3-4 for the factory). It
+    comes once the move has waited 30 minutes on a park that fails, a destination that does not open or does
+    not answer. Work in flight (a round, the fixer, another job's reservation) ends by itself: it never counts,
+    and it starts the count again. The record says the wait you can act on. The destination's wait wins over
+    its PRs' waits, and of the PRs that wait to leave its old place it names the first park that fails.
+  - P3-1: tests pin the review's four mutant survivors (`HoldsRouted`, the backend check of a routed record,
+    the herdr-core branch of `checkRouted`, a PR with an id that no destination knows).
+  - Open: P3-6, the AST test of `runFactoryDaemonCmd`, stays as it is.
+  - Rejected: a toast after 30 minutes of any wait. A judge's turn of more than 30 minutes is ordinary.
+  - Rejected: the owner alone as the key. Two watches of one owner then share one record and one row.
+  - Tests that failed first: TestARoutedPlaceThatAnswersPresentWhenAskedOnceMoreForgetsNothing,
+    TestASessionOnARoutedPlaceThatIsGoneResumesNothingInItsPane, TestAGonePlacesPRKeepsItsIDsWhileAnotherJobHoldsIt,
+    TestTheOwnBindingsRebindLeavesARoutedWatchsPanesWhereTheyAre, TestForgetHerdrIDsButKeepsTheRowsOfThePrefixesItIsGiven,
+    TestAttentionCollectsABlockedAgentOnARoutedDestination, TestWatchReadsARoutedPaneThroughItsDestination,
+    TestTheObservePassLeavesTheSessionsOfAnUnlistedDestinationAsTheyAre, TestAParkOfAPRWhosePanesAreNotListedIsRefused,
+    TestTheRetiredPanesOfAnUnlistedDestinationAreLeftAlone, TestEveryActOnAPRWhosePanesAreNotListedIsRefused,
+    TestNoRowIsPointedAtAPaneThatIsNotListed, TestADownDestinationStallsItsOwnWatchsPRsAlone,
+    TestAPaneThatIsNotListedIsNeitherQuietNorGone, TestGuardHoldsTheSlotOfAPRWhosePanesAreNotListed,
+    TestEachWatchHasANameOfItsOwnerAndItsIncludes, TestTwoWatchesOfOneOwnerKeepTheirMovesApart,
+    TestTwoWatchesOfOneOwnerAreSaidUnderTheirOwnNames, TestPRBoardTagsAPRWhosePanesAreOnHerdrCoreHC,
+    TestAWatchsMoveToastsOnlyAfterHalfAnHourOfAWaitYouCanActOn,
+    TestAWatchsDestinationThatWaitsOnWorkToLeaveItsPlaceNeverToasts, TestAWatchsMoveSaysTheWaitYouCanActOn and
+    TestAWatchsDestinationSaysThePRWaitYouCanActOn. Tests that pin code that was right, each with a mutant that
+    it kills: TestHoldsRoutedReadsTheRegistrysRowsOfItsOwnPrefix, TestRecordedRoutedRefusesARecordOfAnotherBackend,
+    TestAWatchOnHerdrCoreWhoseCoreHasANewStateIsBoundAgain, TestAWatchsMoveLeavesAPRWithAnIDNoDestinationKnows
+    and TestARoutedPlaceMarkedGoneThatDoesNotAnswerTheSecondAskIsAskedAgain.
+  - Mutants that survive as equivalent: the skip of a held PR that no watch covers in `noteWatchMoves` (the
+    name of no watch is never a key), and the work flag of a PR's hold in `leaveGone` and of a PR that waits on
+    its destination in `moveRoutedPR`. Such a PR's watch is the destination's, whose wait replaces its record,
+    or `moveRoutedPR` holds the PR again in the same pass.
+
+- **The resume job tries each session once, a session that a gone mark holds waits to resume in its pane, and
+  a gone mark acts at a later tick and 30 seconds on** (2026-12-06, bridge S13 fix round 2).
+  - Why: the S13 fix review of 318c218b (NO-GO: 1 P2, 6 P3). This entry adds to the two entries above and
+    changes them where it says so.
+  - The resume job tries each session once (P2-1). `resumeInPanes` returns the sessions that still wait: one
+    whose destination the look did not list (`herdr.Snapshot.Unlisted`), and one whose routed place is marked
+    gone. `resumePanesJob` collects them and puts them back (`keepRestartLost`) only when it ends, never into
+    its own loop; a PR or a look it cannot read puts back what it took the same way. The reconcile
+    (`closeLeftoverPanesOf`) makes one pass and puts them back after it. Before, the job took an unlisted
+    session back at once and looked again: while the destination did not answer it never ended, held the
+    daemon's one heavy worker, and with it every heavy job and every idle restart. A later job of the PR, the
+    reconcile, or the end of a gone mark tries such a session again, once each.
+  - A session that a gone mark holds waits (P3-3). This changes the entry above: such a session no longer
+    drops out of the resume list. When the place, asked once more, answers present, `goneStill` queues a
+    resume pass for each PR whose sessions wait (`queueResumes`), and the session resumes in its own pane. A
+    place gone still has its PRs' ids forgotten, and the next pass finds the pane gone and leaves the session
+    to the PR's next round. While a session of a PR waits, the reconcile closes none of that PR's retired panes:
+    the lost session's pane is one, and the session waits to resume there.
+  - A gone mark acts at a later tick and 30 seconds on (P3-1, P3-2). A mark records the tick and the time its
+    ask began (`goneMark.since`; the daemon's own mark is a `goneMark` too now). The act on it, the own
+    binding's rebind (`movePanes`, then `boundStill`) and a watch's routed one (`goneStill`) alike, comes no
+    earlier than a tick begun after the mark's tick and `goneAskAfter` (30 s) after the mark (`markTooNew`).
+    The check every 10 minutes marks the own place at the top of a tick and no longer acts in that tick, and a
+    tick that a kick starts at once (`magnum review`, a pause, a drain) no longer brings the second ask
+    sooner: Rex's restore takes time, not a number of ticks. While the own mark is that new, the idle tick does
+    nothing and records no wait; `herdr.panes_gone` says when the daemon asks again. The routed wait says it
+    in the watch's record.
+  - P3-4: tests kill the review's m28 (a mark that a layout sets after the tick's moves holds the watch's PRs
+    in dispatch, `routeWait`) and m35 (the own rebind keeps a routed watch's `rex:` and `hc:` ids).
+  - P3-6: the README says the watch's name in the titles, and that only the rebind of a gone own place keeps
+    the routed ids, while a configured move still parks and forgets every id.
+  - Rejected: the job takes again only the sessions it has not tried (the review's equal fix). It ends the
+    same way, with a set of tried ids to keep; returning what waits is simpler, and the reconcile shares it.
+  - Rejected: a wait of the own rebind recorded while its mark is new. The move's begin event would then
+    never be said (`movePanes` says it only with no wait recorded), and the wait ends by itself within a tick
+    or two.
+  - Rejected: the mark's time read after its ask. A slow ask would then push the second ask further, and the
+    tick rule could not be told apart from the time rule.
+  - Open: the S13 fix review's P3-5 (a destination that cannot be listed is Unlisted with no rows), as
+    ruled; the S13 review's P3-6 (the AST test of `runFactoryDaemonCmd`); the review's m10 and m38 (nearly
+    equivalent). A session that a restart of the daemon's own server ended while the own mark holds still
+    drops out (`resumeLostPanes`), as before this slice: if the place answers present, the PR's next round
+    resumes it, not its pane.
+  - Tests that failed first: TestAResumeJobWhoseDestinationIsNotListedEndsAfterOnePass (46029 looks in 5 s),
+    TestASessionAGoneMarkHeldResumesInItsPaneOnceThePlaceAnswersPresent,
+    TestATickAKickStartsRightAfterARoutedPlacesGoneMarkDoesNotAct and
+    TestTheOwnPlaceThePeriodicCheckFindsGoneIsNotActedOnInItsOwnTick. Tests that pin code that was right, each
+    with a mutant that it kills: TestAGoneMarkALayoutSetsAfterTheWatchesMovesHoldsTheWatchsPRs (m28),
+    TestTheOwnRebindKeepsTheIDsOfAWatchOnAnyOtherBackend (m35, and the same for `hc:`), and
+    TestAMarkWhoseAskTookLongerThanThirtySecondsIsNotActedOnInItsOwnTick (a mark that records no tick).
+  - Eleven existing tests move the clock past the 30 seconds before the second ask, and
+    TestAPaneThatIsNotListedIsNeitherQuietNorGone reads the sessions that wait from `resumeInPanes`' result.
+    None asserts less than before.
+  - A mutant that survives: a PR the registry cannot read in `resumeTaken` drops the sessions it took. The
+    same keep was untested at 318c218b: the fakes cannot fail one read of the registry.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

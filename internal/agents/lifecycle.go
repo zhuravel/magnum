@@ -249,7 +249,7 @@ func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string
 		m.abandonDelivery(ctx, id)
 		return true, nil, nil
 	case herdr.IsTimeout(err):
-		if id != 0 && m.holdsDeliveries() {
+		if id != 0 && m.holdsDeliveriesOf(s) {
 			m.commandLook(ctx, s, id) // the quit gives up: an agent still at rest did not take it
 		}
 		return true, err, nil
@@ -367,6 +367,9 @@ func (m *Manager) park(ctx context.Context, pr store.PR, hard bool) error {
 	if err != nil {
 		return fmt.Errorf("agents: park pr %d: %w", pr.Number, err)
 	}
+	if on := unlistedOf(snap, sessions); len(on) > 0 {
+		return fmt.Errorf("agents: park pr %d: %w", pr.Number, errUnlisted(on))
+	}
 	sessions, view := m.inHerdr(ctx, pr, snap, sessions)
 	var live, lost []store.Session
 	ours := map[string]bool{} // never a pane another PR's starting or live session records
@@ -438,6 +441,41 @@ func (m *Manager) park(ctx context.Context, pr store.PR, hard bool) error {
 		}
 	}
 	return nil
+}
+
+// unlistedOf are the prefixes of the destinations snap could not list
+// (herdr.Snapshot.Unlisted) that a live or lost session of sessions has its
+// pane or workspace on, once each: what an act on the PR would quit, close,
+// mark lost or lay out there it cannot see.
+func unlistedOf(snap herdr.Snapshot, sessions []store.Session) []string {
+	var ids []string
+	for _, s := range sessions {
+		if isLive(s) || s.State == store.SessionLost {
+			ids = append(ids, store.Deref(s.HerdrPaneID), store.Deref(s.HerdrWorkspaceID))
+		}
+	}
+	return unlistedOn(snap, ids...)
+}
+
+// unlistedOn are the prefixes of snap's Unlisted that ids carry, once each.
+func unlistedOn(snap herdr.Snapshot, ids ...string) []string {
+	var out []string
+	for _, id := range ids {
+		for _, p := range snap.Unlisted {
+			if id != "" && strings.HasPrefix(id, p) && !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// errUnlisted refuses an act on panes of the destinations on, which the
+// snapshot could not list: as a herdr that does not answer refuses it
+// (herdr.ErrUnavailable), for those panes alone.
+func errUnlisted(on []string) error {
+	return fmt.Errorf("the panes on %s are not listed (their server does not answer), so nothing acts on a view of them: %w",
+		strings.Join(on, " and "), herdr.ErrUnavailable)
 }
 
 // parkCheckRuns refuses (ErrBusy) while a run of the PR is pending,
@@ -605,6 +643,9 @@ func (m *Manager) Recover(ctx context.Context, pr store.PR) ([]Recovered, error)
 	if err != nil {
 		return nil, fmt.Errorf("agents: recover pr %d: %w", pr.Number, err)
 	}
+	if on := unlistedOf(snap, sessions); len(on) > 0 {
+		return nil, fmt.Errorf("agents: recover pr %d: %w", pr.Number, errUnlisted(on))
+	}
 	panes := paneIndex(snap)
 	var out []Recovered
 	covered := map[Role]bool{}
@@ -685,6 +726,9 @@ func (m *Manager) Recover(ctx context.Context, pr store.PR) ([]Recovered, error)
 // rebind points session s (state in from) at pane p and makes it live,
 // renaming the pane's agent to the role's agent name when needed.
 func (m *Manager) rebind(ctx context.Context, pr store.PR, s store.Session, p herdr.Pane, snap herdr.Snapshot, from []string) error {
+	if on := unlistedOn(snap, p.ID); len(on) > 0 { // a stale view's pane is no place to point a row at
+		return fmt.Errorf("agents: rebind session %d to %s: %w", s.ID, p.ID, errUnlisted(on))
+	}
 	name := store.Deref(s.AgentName)
 	if name == "" {
 		n, err := m.agentName(ctx, pr, Role(s.Role))

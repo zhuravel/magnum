@@ -211,6 +211,55 @@ func TestOpenOffHerdrFocusesThePaneThroughItsBackend(t *testing.T) {
 // not found to open, which focuses another live pane of the PR as on herdr;
 // panes nothing can show (no Show) are named where they are, never an
 // error, and herdr's client is never called.
+// routesOf is the App's router as the act commands ask it (actDeps.Routes):
+// a routed destination per prefix.
+type routesOf map[string]app.Dest
+
+func (r routesOf) PanesOf(id string) (app.Dest, string, error) {
+	b, rest, err := terminal.Route(id)
+	if err != nil {
+		return app.Dest{}, "", err
+	}
+	d, ok := r[b]
+	if !ok {
+		return app.Dest{}, "", fmt.Errorf("%w: no %q destination", terminal.ErrRoute, b)
+	}
+	return d, rest, nil
+}
+
+// `magnum open` (and the board's o) of a PR whose watch's panes are routed
+// to Rex while the daemon's own binding is herdr (bridge S13) finds the pane
+// through its prefix: shown through Rex's backend at the routed place, by
+// the id Rex gave it, its app raised, and where it is printed; herdr's
+// focus and reveal are never called. An id whose prefix no destination has
+// is an error, never herdr's.
+func TestOpenOfARoutedPaneShowsItOnItsDestination(t *testing.T) {
+	h := newActHarness(t)
+	rex := rexPanes(h)
+	rex.Scope = "session:01a2488a-22db-7e57-b58d-58eabe301c6d"
+	f, g, p := showFake(t, h, rex, true)
+	h.d.Routes = routesOf{"": {Binding: h.d.Binding}, terminal.BackendRex: {Backend: terminal.BackendRex, Binding: rex}}
+	pr := h.seedPR("zhuravel/sandbox", 5, store.PRReviewed)
+	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-sandbox-5-judge", terminal.Routed(terminal.BackendRex, p.ID),
+		terminal.Routed(terminal.BackendRex, g.ID))
+	if code := h.cmd("open", "zhuravel/sandbox#5"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errb.String())
+	}
+	if len(h.hd.focused) != 0 || len(h.reveals) != 0 {
+		t.Fatalf("herdr's focus or reveal ran for a pane on Rex: focused %v, revealed %+v", h.hd.focused, h.reveals)
+	}
+	if !slices.Equal(fakeFocused(f), []string{p.ID}) || !slices.Equal(raisedApps(h), []string{"Rex"}) {
+		t.Fatalf("focused %q, raised %q; want the judge's pane by Rex's id and Rex for Mac", fakeFocused(f), raisedApps(h))
+	}
+	actContains(t, h.out.String(), "sandbox#5 codex-judge: focused mg-sandbox-5-judge at Rex session reviews")
+
+	h.out.Reset()
+	h.d.Routes = routesOf{"": {Binding: h.d.Binding}}
+	if code := h.cmd("open", "zhuravel/sandbox#5", "--no-reveal"); code == 0 || len(h.hd.focused) != 0 {
+		t.Fatalf("a pane of no open destination: exit %d, herdr focused %v; want an error and no focus", code, h.hd.focused)
+	}
+}
+
 func TestOpenOffHerdrFallsBackFromAGonePane(t *testing.T) {
 	h := newActHarness(t)
 	h.d.Binding = terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/501/herdr-core/magnum.sock"}

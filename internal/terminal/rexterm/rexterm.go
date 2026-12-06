@@ -552,7 +552,7 @@ func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error) {
 	case 1:
 		ep.Scope = ids[0]
 	default:
-		return terminal.Endpoint{}, classed(fmt.Errorf("rexterm: bind: %d Rex sessions on %s are labeled %q (%s): rename all but one of them, and magnum binds to the one left",
+		return terminal.Endpoint{}, classed(fmt.Errorf("rexterm: bind: %d Rex sessions on %s are labeled %q in any case (%s): rename all but one of them, and magnum binds to the one left",
 			len(ids), ep.Socket, ep.Name, strings.Join(ids, ", ")), []error{terminal.ErrUnavailable})
 	}
 	if !fullSessionID(ep.Scope) {

@@ -287,6 +287,12 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		o.Run = &r
 	}
 	paneID := store.Deref(s.HerdrPaneID)
+	if snap.Unknown(paneID) || snap.Unknown(store.Deref(s.HerdrWorkspaceID)) {
+		// Its destination did not answer this list (a router's,
+		// herdr.Snapshot.Unlisted): what the snapshot shows of it, or
+		// does not, is neither its agent's news nor its agent gone.
+		return o, nil
+	}
 	_, paneOK := panes[paneID]
 
 	lost := func() (Observation, error) {
@@ -332,7 +338,7 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 	// from its decider (decided), and the pane's status stays in the row.
 	status, missing := a.AgentStatus, false
 	o.Status = status
-	if m.hintBackend() != "" {
+	if m.hintOf(s) != "" {
 		var by string
 		status, by, missing = m.decided(ctx, s, a, o.Run, sid, now)
 		o.Status, o.pane = status, a.AgentStatus

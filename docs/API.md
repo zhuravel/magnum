@@ -3373,6 +3373,14 @@ func ModelLimits(ctx context.Context, st *store.Store, cfg *config.Config, kind 
     stays empty). It is for display: a limit whose row cannot be read is left
     out.
 
+type NamedRouter interface {
+	ForAgentNames(n herdrshim.Names) Herdr
+}
+    NamedRouter is a Herdr over more than one destination whose bridges take
+    their agents' names from a registry, as a namedHerdr does (app.Router):
+    New hands it the Manager's (agentNames), and it gives each destination the
+    rows of its own panes.
+
 type NoDaemonDeaths struct {
 	// Has unexported fields.
 }
@@ -3506,6 +3514,17 @@ type PaneRestart struct {
 func (r PaneRestart) String() string
     String says the restart in words: "the rex server restarted (every pane came
     back as a new shell)".
+
+type PaneRouter interface {
+	HintBackendOf(pane string) string
+	RestartsOf(pane string) herdrshim.Restart
+	StopsToTellAt(pane string) bool
+}
+    PaneRouter is a Herdr whose panes are on destinations of more than one
+    backend (app.Router): it says, by a pane's id, its backend's hint ("" for
+    herdr: herdrshim.Shim.HintBackend) and the last restart of its server its
+    bridge counted (herdrshim.Shim.Restarts; none on herdr), and whether an
+    agent at work there stops its turn before it is told (stopTeller).
 
 type PreviousReview struct {
 	ID          int64
@@ -4191,6 +4210,12 @@ func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, ope
     records the place it gives (engine's Deps.BindPanes), so its ids are good
     only there.
 
+func ForRepo(ctx context.Context, fullName string) context.Context
+    ForRepo is ctx naming repository fullName (owner/name) as the one whose PR
+    a layout opens a workspace for: the Router opens it in that repository's
+    watch's destination. A context that names none opens it on the daemon's own
+    binding (a retro's, a curation's workspace).
+
 func HerdrSession(b terminal.Endpoint) herdr.Session
     HerdrSession is herdr's session of a herdr binding: its name and socket.
 
@@ -4203,6 +4228,10 @@ func HerdrWindow(session, home string) string
     so the command reaches a core at no other socket. "" with no home or no
     session: the app would open on its own home or core session, which are
     yours.
+
+func HoldsRouted(ctx context.Context, st *store.Store, backend string) (bool, error)
+    HoldsRouted reports whether a row of the registry holds an id of the routed
+    destination of backend: one that carries its prefix (terminal.Route).
 
 func Interactive(f *os.File) bool
     Interactive reports whether f is a terminal (so logs are mirrored to it
@@ -4239,6 +4268,15 @@ func RecordedPanes(ctx context.Context, st *store.Store) (terminal.Endpoint, boo
     (no name, a socket that is not absolute) or a backend this build does not
     have is an error: the ids could be any server's.
 
+func RecordedRouted(ctx context.Context, st *store.Store, backend string) (terminal.Endpoint, bool, error)
+    RecordedRouted is the bound place the registry records for the routed
+    destination of backend (store.KVRoutedPanes): where its prefixed ids came
+    from. False when it records none; a record that names no destination,
+    or one of another backend, is an error: the ids could be any server's.
+
+func RepoOf(ctx context.Context) string
+    RepoOf is the repository ForRepo put on ctx, "" for none.
+
 
 TYPES
 
@@ -4273,6 +4311,11 @@ type App struct {
 	// one the agents, the rounds' keys, the engine and the slot guard
 	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
 	Panes Panes
+	// Router drives the review panes of the watches whose [[watch]] panes
+	// routes them apart from the daemon's binding (bridge S13), beside it:
+	// Panes.Agents is then the Router, its ids of a routed destination
+	// prefixed. Nil when no watch routes its panes, and on a tagged App.
+	Router *Router
 
 	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
 	// herdr, where the herdr-only features (focus, the reveal, sidebar
@@ -4348,6 +4391,34 @@ func (a *App) SendHookFailure(s store.Session, f agents.StopFailure, h agents.He
 
 type Backends func(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error)
     Backends opens the terminal of a binding off herdr (OpenPanesWith).
+
+type Dest struct {
+	Backend string
+	Binding terminal.Endpoint
+	Gen     int
+	Panes   Panes
+	Err     error
+}
+    Dest is one destination of magnum's panes a Router drives: its backend (""
+    for the daemon's own binding, whose ids carry no prefix), where it is,
+    its generation (one more at each Rebind) and its stack; Err when the stack
+    could not be opened, every call on it then failing with it.
+
+func (d Dest) BackendName() string
+    BackendName is the name of destination d's backend.
+
+func (d Dest) Routed() bool
+    Routed reports whether d is a routed destination, not the own binding.
+
+type DestRestart struct {
+	Backend string
+	Binding terminal.Endpoint
+	Gen     int
+	Restart herdrshim.Restart
+}
+    DestRestart is the last restart of a destination's server its bridge counted
+    (herdrshim.Shim.Restarts; none on herdr), for the engine's notice per
+    destination.
 
 type HookFailure struct {
 	Session store.Session
@@ -4558,6 +4629,150 @@ func (r *RotatingFile) Close() error
 
 func (r *RotatingFile) Write(p []byte) (int, error)
     Write implements io.Writer.
+
+type Router struct {
+	// Has unexported fields.
+}
+    Router is the review daemon's agents.Herdr and herdr.View over more than
+    one destination of magnum's panes. Copies made by ForAgentNames share its
+    destinations.
+
+func NewRouter(own Panes, routed map[string]terminal.Endpoint, o RouterOptions) *Router
+    NewRouter is the Router over own, the daemon's binding, and the routed
+    destination of each backend in routed at its place, which o.Open opens:
+    one that cannot be opened is a Dest whose Err every call on it fails with,
+    and the others go on.
+
+func (r *Router) AgentPrompt(ctx context.Context, target, text string, wait *herdr.PromptWait) (herdr.AgentInfo, error)
+    AgentPrompt prompts the agent target names (its pane or its name) in its
+    stack.
+
+func (r *Router) AgentPromptPhased(ctx context.Context, target, text string, wait *herdr.PromptWait, sent func()) (herdr.AgentInfo, error)
+    AgentPromptPhased is AgentPrompt that says when the text is sent, on a stack
+    that does; on one that does not (herdr) the plain prompt, whose success the
+    Manager takes as sent.
+
+func (r *Router) AgentRead(ctx context.Context, target string, o herdr.ReadOptions) (herdr.ReadResult, error)
+    AgentRead reads the agent target names in its stack.
+
+func (r *Router) AgentRename(ctx context.Context, target, name string) error
+    AgentRename names the agent target names in its stack.
+
+func (r *Router) AgentSendKeys(ctx context.Context, target string, keys ...string) error
+    AgentSendKeys presses keys in the agent target names in its stack.
+
+func (r *Router) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr.AgentStarted, error)
+    AgentStart starts the agent in the pane in the stack its id names.
+
+func (r *Router) AgentStopPrompt(ctx context.Context, target, text string) (bool, error)
+    AgentStopPrompt is the stack's stop and note where its agent stops before
+    one, else its plain prompt (nothing stopped).
+
+func (r *Router) AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (bool, error)
+    AgentStopPromptPhased is AgentStopPrompt that says when the note is sent,
+    on a stack that does.
+
+func (r *Router) DestinationRestarts() []DestRestart
+    DestinationRestarts is the last restart each destination's bridge counted,
+    the own binding's first: the engine says each once.
+
+func (r *Router) Destinations() []Dest
+    Destinations are the destinations r drives, the own binding first, then the
+    routed ones by backend.
+
+func (r *Router) Down() map[string]error
+    Down is why each routed destination that could not be listed at the last
+    snapshot is down, by backend: status and doctor say it.
+
+func (r *Router) ForAgentNames(n herdrshim.Names) agents.Herdr
+    ForAgentNames is a copy of r whose stacks take their agents' names from n
+    (agents.NamedRouter): each stack that names its agents from a registry (the
+    bridge) gets the rows of its own panes, their ids as its server gives them.
+
+func (r *Router) HintBackendOf(pane string) string
+    HintBackendOf is the hint backend of the stack pane is in ("" on herdr and
+    for an id no destination has: agents.PaneRouter).
+
+func (r *Router) PaneClose(ctx context.Context, paneID string) error
+    PaneClose closes the pane in the stack its id names.
+
+func (r *Router) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error)
+    PaneGet is the pane in the stack its id names.
+
+func (r *Router) PaneProcessInfo(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
+    PaneProcessInfo is the processes of the pane in the stack its id names
+    (herdr.View).
+
+func (r *Router) PaneRead(ctx context.Context, paneID string, o herdr.ReadOptions) (herdr.ReadResult, error)
+    PaneRead reads the pane in the stack its id names.
+
+func (r *Router) PaneRename(ctx context.Context, paneID, label string) error
+    PaneRename labels the pane in the stack its id names.
+
+func (r *Router) PaneRun(ctx context.Context, paneID, command string) error
+    PaneRun types a line in the pane in the stack its id names.
+
+func (r *Router) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
+    PaneSendKeys presses keys in the pane in the stack its id names.
+
+func (r *Router) PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
+    PaneSplit splits the pane in the stack its id names.
+
+func (r *Router) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOutputOptions) (herdr.OutputMatch, error)
+    PaneWaitOutput waits for output of the pane in the stack its id names.
+
+func (r *Router) PanesOf(id string) (Dest, string, error)
+    PanesOf is the destination whose stack id names and the id as its server
+    gives it (o, open, a reveal: their stack's Focuser and Locate).
+
+func (r *Router) Rebind(backend string, b terminal.Endpoint) error
+    Rebind opens the routed destination of backend anew at b (its stack's
+    generation the next): a watch's move binds it before the registry records
+    it, and a bound place that is gone is bound again.
+
+func (r *Router) RestartsOf(pane string) herdrshim.Restart
+    RestartsOf is the last restart of the server of the stack pane is in that
+    its bridge counted (agents.PaneRouter): none on herdr.
+
+func (r *Router) Snapshot(ctx context.Context) (herdr.Snapshot, error)
+    Snapshot is the own binding's snapshot, its error as it is, with each routed
+    destination's added, its ids prefixed. A routed destination that cannot
+    be listed never fails it: its prefix goes into the snapshot's Unlisted,
+    so a pane of it is neither there nor gone to the snapshot's readers
+    (herdr.Snapshot.Unknown), and the other destinations' watches go on
+    (routedSnapshot).
+
+func (r *Router) StopsToTell() bool
+    StopsToTell is the own binding's: whether its agent at work stops before a
+    note. The Manager asks each session's (StopsToTellAt).
+
+func (r *Router) StopsToTellAt(pane string) bool
+    StopsToTellAt reports whether an agent at work in pane stops its turn before
+    a note on its stack (agents.PaneRouter).
+
+func (r *Router) WaitIdleShell(ctx context.Context, paneID string, timeout time.Duration) (herdr.ProcessInfo, error)
+    WaitIdleShell waits for the shell of the pane in the stack its id names.
+
+func (r *Router) WorkspaceClose(ctx context.Context, workspaceID string) error
+    WorkspaceClose closes the workspace in the stack its id names.
+
+func (r *Router) WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptions) (herdr.WorkspaceCreated, error)
+    WorkspaceCreate opens the workspace in the destination of the watch of the
+    repository ctx names (ForRepo), the own binding's when it names none or its
+    watch is not routed.
+
+type RouterOptions struct {
+	// Repo is the backend of a repository's watch when it is routed (the
+	// config's RepoPanesBackend), "" for the own binding.
+	Repo func(fullName string) string
+	// Holds reports whether a row of the registry holds an id of the routed
+	// destination of backend: a destination down that holds none adds
+	// nothing to the snapshot, so the other watches go on.
+	Holds func(ctx context.Context, backend string) (bool, error)
+	// Open opens a routed destination's stack at a binding (Rebind).
+	Open func(b terminal.Endpoint) (Panes, error)
+}
+    RouterOptions are a Router's settings.
 
 type ShowOptions struct {
 	Raise  func(ctx context.Context, app string) error
@@ -6837,6 +7052,12 @@ func (c *Config) RelatedFor(w *Watch) Related
 func (c *Config) RepoFor(fullName string) *Repo
     RepoFor returns the [[repo]] block for owner/name, or nil.
 
+func (c *Config) RepoPanesBackend(fullName string) string
+    RepoPanesBackend is the backend whose routed destination holds the review
+    panes of repository fullName's PRs: its watch's when that watch is routed
+    (WatchRouted), "" for the daemon's own binding (no watch, or one that is not
+    routed). The router lays a PR's new workspace out there.
+
 func (c *Config) RequiredChecks(fullName string) []string
     RequiredChecks returns the [[repo]] block's required_checks for repository
     fullName (nil when none): check-name globs and "workflow:<glob>" entries
@@ -6868,6 +7089,10 @@ func (c *Config) ReviewPanes() terminal.Endpoint
     session. It is a destination the config names, never bound (no Scope,
     no Instance): the App opens the panes where the registry's ids came from,
     and the daemon moves them here.
+
+func (c *Config) ReviewPanesOn(backend string) terminal.Endpoint
+    ReviewPanesOn is the review place on backend: the herdr review session,
+    [rex] review_session, or [herdr_core] review_space. Never bound.
 
 func (c *Config) ReviewWorkPaths() []string
     ReviewWorkPaths are the paths the review daemon's work opens: each
@@ -6907,6 +7132,11 @@ func (c *Config) RolesFor(w *Watch) []Role
     aliases). A fix or whiteboard role is never one of them (FixRoleFor and
     WhiteboardRoleFor find them), and when w names no roles only the first judge
     is, the others standing in reserve.
+
+func (c *Config) RoutedBackends() []string
+    RoutedBackends are the backends some watch routes its review panes to
+    apart from [panes] backend (WatchRouted), each once, in watch order:
+    the destinations the review daemon's router drives beside its own binding.
 
 func (c *Config) SandboxFor(fullName string) bool
     SandboxFor reports whether the watch that covers repository fullName
@@ -7043,6 +7273,33 @@ func (c *Config) Warnings() []string
 
 func (c *Config) WatchFor(fullName string) *Watch
     WatchFor returns the watch that covers owner/name, or nil.
+
+func (c *Config) WatchName(w *Watch) string
+    WatchName names watch w among the config's watches: its owner, then its
+    includes sorted in brackets ("talkable [app, sandbox]"), and " #n" for the
+    n-th watch of that name in the file, so two watches of one owner never
+    share one. A watch's move of its review panes is recorded and said under
+    it (engine.KVWatchPanesMove, status, doctor, the board's titles); a record
+    a build before the name wrote under the owner alone is read as the name of
+    a watch with no includes, the first of its owner's, which it is (the S13
+    review's P3-3). "" for nil; a watch of no config has the name of its owner
+    and includes.
+
+func (c *Config) WatchPanes(w *Watch) terminal.Endpoint
+    WatchPanes is where the config puts watch w's review panes: the review
+    place on its backend (WatchPanesBackend), as ReviewPanes is on [panes]
+    backend: the herdr review session, [rex] review_session, or [herdr_core]
+    review_space. Never bound.
+
+func (c *Config) WatchPanesBackend(w *Watch) string
+    WatchPanesBackend is the backend of watch w's review panes: its [[watch]]
+    panes, [panes] backend's when it is empty (PanesBackend).
+
+func (c *Config) WatchRouted(w *Watch) bool
+    WatchRouted reports whether watch w's review panes are routed apart from
+    the daemon's own (bridge S13): its panes names another backend than [panes]
+    backend. A watch that names the backend's own, or none, follows the daemon's
+    binding and its move.
 
 func (c *Config) WhiteboardFor(w *Watch) bool
     WhiteboardFor reports whether the whiteboard job is on for watch w:
@@ -9494,6 +9751,16 @@ type Watch struct {
 	// Roles names the [[role]]s (names or aliases) this watch runs; empty
 	// = every role. Exactly one of them must be a judge.
 	Roles []string `toml:"roles"`
+	// Panes is the backend of this watch's review panes (bridge S13, D3):
+	// "" follows [panes] backend (the default), and so does its own name;
+	// another of "herdr", "rex" or "herdr-core" routes the watch's PRs to
+	// that backend's review place ([herdr] review_session, [rex]
+	// review_session, [herdr_core] review_space) beside the daemon's own,
+	// their ids prefixed (terminal.Route). A change while the watch's PRs
+	// hold ids of another place is that watch's move (engine
+	// watch_move.go). The factory, its local review and your session never
+	// follow it.
+	Panes string `toml:"panes"`
 	// BurstQuietPeriod, BurstPushes and BurstWindow override the [daemon]
 	// keys of the same names for this watch's PRs: a zero duration or an
 	// unset burst_pushes keeps the daemon's, burst_pushes = 0 turns the rule
@@ -10579,6 +10846,7 @@ const (
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
 	WaitWhiteboard    = "whiteboard"     // the whiteboard job writes the PR's whiteboard (whiteboard.go): the round comes after
+	WaitPanes         = "panes"          // its watch's review panes move to another destination (watch_move.go): the round comes after
 	WaitOther         = "other"          // any other dispatch gate (details, a human, a paused watch, ...)
 	WaitNext          = "next"           // nothing holds it: the next dispatch starts it
 )
@@ -11315,6 +11583,13 @@ func KVStagingLast(repo string, number int, env string) string
     the commit an env holds, and how a deploy of the head ended there. The
     review daemon alone writes it, and drops it once the PR is no longer open.
     One per PR and env, so another PR's deploy to the env keeps it.
+
+func KVWatchPanesMove(name string) string
+    KVWatchPanesMove is the key of the move of the review panes of the watch
+    named name (config.WatchName: its owner and includes, so two watches of one
+    owner never share it) that waits (a PanesMove as JSON): written by each tick
+    whose try stopped short, read by `magnum status` and doctor, deleted once
+    the move is done or no longer asked for.
 
 func KickDaemon(layout paths.Layout) (int, error)
     KickDaemon asks the running daemon for a tick now (SIGUSR1, `magnum kick`);
@@ -12465,6 +12740,12 @@ type Deps struct {
 	// in place of Focus and Reveal; FromApp sets it off herdr alone, and
 	// Focus wins where both are set. nil skips it.
 	Show func(ctx context.Context, pane string) (app.Shown, error)
+	// ShowRouted is Show for a pane whose id carries a watch's routed
+	// destination's prefix (bridge S13): shown through that destination's
+	// stack by the id its server gave (app.Router.PanesOf, then its
+	// Panes.ShowRunning), whatever the binding's backend. FromApp sets it
+	// with a router; nil skips such a pane.
+	ShowRouted func(ctx context.Context, pane string) (app.Shown, error)
 	// Stall is the loop watchdog's clock, its wait between looks and the
 	// volumes the slots are on (stall.go); its zero value is the real clock
 	// and timer, with no volume named.
@@ -12498,6 +12779,10 @@ type Deps struct {
 	// still there (checkBound). FromApp sets it (App.BindPanes); nil
 	// records the config's place as it is and asks nothing.
 	BindPanes func(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error)
+	// Routes is the router of the watches whose [[watch]] panes routes
+	// their review panes apart from the daemon's binding (app.Router,
+	// bridge S13; watch_move.go): nil when no watch does. FromApp sets it.
+	Routes Routes
 	// OpenHerdr opens a client of the panes' herdr session (`herdr
 	// --session <name>`, which starts its server) in a new terminal window,
 	// which the daemon does while that session does not answer (openHerdr).
@@ -13713,6 +13998,10 @@ func ReadPanesMove(ctx context.Context, st *store.Store) (PanesMove, bool)
     ReadPanesMove reads KVHerdrPanesMove (false when no move waits, or the
     record cannot be read).
 
+func ReadWatchPanesMove(ctx context.Context, st *store.Store, name string) (PanesMove, bool)
+    ReadWatchPanesMove reads the move that waits of the watch named name (false
+    when none does, or the record cannot be read).
+
 type PausePayload struct {
 	Reason string     `json:"reason,omitempty"`
 	Until  *time.Time `json:"until,omitempty"`
@@ -13976,6 +14265,17 @@ type Rounds interface {
 }
     Rounds runs one review round (*pipeline.Runner, one per identity) and edits
     the reviews its identity posted.
+
+type Routes interface {
+	Destinations() []app.Dest
+	Rebind(backend string, b terminal.Endpoint) error
+	DestinationRestarts() []app.DestRestart
+	Down() map[string]error
+}
+    Routes is the router of the watches' review panes (app.Router): its
+    destinations, the own binding first; the rebind of a routed one at a bound
+    place; each one's last restart its bridge counted; and the routed ones that
+    could not be listed.
 
 type ServiceRecord struct {
 	Service services.Service `json:"service"`
@@ -30823,6 +31123,13 @@ type Snapshot struct {
 	FocusedWorkspaceID string      `json:"focused_workspace_id"`
 	FocusedTabID       string      `json:"focused_tab_id"`
 	FocusedPaneID      string      `json:"focused_pane_id"`
+	// Unlisted are the id prefixes of the destinations a router over more
+	// than one destination of magnum's panes could not list for this
+	// snapshot (the review daemon's app.Router: "rex:", "hc:", "herdr:"):
+	// a workspace, tab or pane whose id carries one is neither there nor
+	// gone in it (Unknown), whatever the snapshot shows of it. herdr sends
+	// none.
+	Unlisted []string `json:"-"`
 }
     Snapshot is the whole live session (session.snapshot). Layouts are omitted.
 
@@ -30832,6 +31139,10 @@ func (s Snapshot) AgentByName(name string) (AgentInfo, bool)
 func (s Snapshot) PaneBySession(value string) (Pane, bool)
     PaneBySession returns the pane whose agent_session.value equals value (used
     to rebind sessions herdr restored on its own).
+
+func (s Snapshot) Unknown(id string) bool
+    Unknown reports whether id is of a destination this snapshot could not list
+    (Unlisted): what it shows of id, or does not, says nothing.
 
 type SplitOptions struct {
 	Direction string // SplitRight or SplitDown
@@ -40738,6 +41049,7 @@ const (
 	// writes it; the App opens its panes there. Absent: they are in your
 	// session ([herdr] socket), where every build before the key opened them.
 	KVHerdrPanes = "herdr.panes"
+
 	// KVHookAgreement is how often the agents' own hooks' state agreed with
 	// herdr's status at the observe passes, per agent kind and hour, kept
 	// 25 hours: a JSON list of {"hour", "kind", "agreed", "differed"} that
@@ -41285,6 +41597,14 @@ func KVPRStar(prID int64) string
 func KVRepoRequiredChecks(fullName string) string
     KVRepoRequiredChecks holds a repository's GitHubRequiredChecks (JSON),
     written by the poller.
+
+func KVRoutedPanes(backend string) string
+    KVRoutedPanes is the binding of the review daemon's routed destination
+    on backend (bridge S13: a [[watch]] panes apart from [panes] backend),
+    as KVHerdrPanes is of its own: a terminal.Endpoint as JSON, Rex's session by
+    its full id, herdr-core's space with its core's id, whose ids the registry's
+    rows of that destination carry with its prefix (terminal.Route). The review
+    daemon writes it at a watch's move.
 
 func KVScreenWidths(screen string) string
     KVScreenWidths holds the column widths dragged with the mouse on a screen
@@ -43348,6 +43668,19 @@ func (s *Store) ForgetHerdrIDs(ctx context.Context) (int64, error)
     A lost row keeps its conversation (session_id) and resumes by it; parked,
     closed and lost rows keep their state. A second call changes nothing.
 
+func (s *Store) ForgetHerdrIDsBut(ctx context.Context, keep []string) (int64, error)
+    ForgetHerdrIDsBut is ForgetHerdrIDs but for the rows whose workspace, tab
+    or pane id carries one of the prefixes keep, which keep their ids and their
+    state, in one write: the review daemon's own binding bound again forgets
+    its own ids alone, while a watch's routed destination (bridge S13: "rex:",
+    "hc:", "herdr:") keeps its rows. An empty prefix is refused: it would keep
+    every row.
+
+func (s *Store) ForgetHerdrIDsOf(ctx context.Context, prIDs []int64) (int64, error)
+    ForgetHerdrIDsOf is ForgetHerdrIDs for the sessions of the PRs prIDs alone,
+    in one write: a watch's move of its PRs' panes (bridge S13), which leaves
+    every other PR's rows as they are. None for no PRs.
+
 func (s *Store) ForgetSend(ctx context.Context, key string) error
     ForgetSend drops key's dedup record so the next ShouldSend for it sends at
     once (the condition the notification was about has cleared). Forgetting an
@@ -43383,6 +43716,12 @@ func (s *Store) HeadChecksByPR(ctx context.Context) (map[int64]HeadChecks, error
 func (s *Store) HeadChecksOf(ctx context.Context, prID int64) (HeadChecks, error)
     HeadChecksOf is the record of PR prID's reads outside the rollup
     (KVPRHeadChecks); zero when there is none, or it does not parse.
+
+func (s *Store) HerdrIDsByPR(ctx context.Context) (map[int64][]string, error)
+    HerdrIDsByPR returns, for each PR a session of which, in any state,
+    records a herdr workspace, tab or pane, every such id its sessions record,
+    once each and sorted: the review daemon reads which destination a PR's ids
+    are of by their prefixes (terminal.Route), for a watch's move (bridge S13).
 
 func (s *Store) InsertAutoApproval(ctx context.Context, a AutoApproval) (AutoApproval, error)
     InsertAutoApproval records a post about to be tried (state posting,
@@ -44255,6 +44594,10 @@ var (
     the backend's own error stays in the chain for its callers, a caller asks
     errors.Is of the class, and what a caller prints is the backend's words.
 
+var ErrRoute = errors.New("terminal id names no known destination")
+    ErrRoute is the error of an id that names no destination the router knows:
+    its prefix is none of RoutePrefix's, or it names nothing after its prefix.
+
 
 FUNCTIONS
 
@@ -44304,6 +44647,24 @@ func IdleShell(p Process) bool
     IdleShell reports whether nothing but the pane's shell is in its foreground,
     so a program may be started in it. A pid the backend does not know is never
     an idle shell.
+
+func Route(id string) (backend, rest string, err error)
+    Route splits id into the backend of the routed destination its prefix names
+    and the id that backend gave: "" and id itself for an id with no prefix,
+    the daemon's own binding's (no colon, a herdr workspace's id before it,
+    or a full Rex id's kind). An id whose head before its first colon is neither
+    a route prefix nor such a kind, or that names nothing after its prefix,
+    is ErrRoute.
+
+func RoutePrefix(backend string) string
+    RoutePrefix is the prefix of the ids of the destination on backend that a
+    router drives beside the daemon's own binding: "rex:", "hc:" or "herdr:";
+    "" for a backend no build has.
+
+func Routed(backend, id string) string
+    Routed is id of backend's destination as the router gives it: its prefix and
+    id. An empty backend is the daemon's own binding, whose ids carry no prefix;
+    an empty id stays empty.
 
 func ValidKey(k Key) bool
     ValidKey reports whether k is in the vocabulary: a named key, ctrl+<a-z>,
@@ -44882,8 +45243,13 @@ func (b *Backend) List(ctx context.Context) (terminal.View, error)
     Its Instance is the id of the core that answered (the hello's core.id on
     the same connection), which a core keeps through a restart and gets anew
     only when its state is wiped, its addresses then starting from t1 again. A
-    backend bound to a core (its endpoint's Instance) lists nothing of another:
-    ErrGone, as each of its calls (newState).
+    backend bound to a core (its endpoint's Instance) that reaches another core
+    lists nothing of it, with nothing sent but the hello (newState): an empty
+    view whose Instance is the other core's, as Rex's List of a session that is
+    gone is empty, so the bridge counts the new state (herdrshim.WhyNewState)
+    and the daemon marks the sessions of the bound place lost at once and asks
+    whether the place is still there; every other call of the bound backend
+    there is ErrGone.
 
 func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
     Open is terminal.run of the core's shell in Cwd with Env, labeled for a new
@@ -47755,10 +48121,15 @@ type PRBoardRow struct {
 	// store.KVPRStar), so it leads its section, the open PRs or the
 	// recently closed ones, whatever the sort; StarredAt is when (zero when
 	// the record does not say). The title's first tag marks it.
-	Starred        bool
-	StarredAt      time.Time
-	Muted          bool
-	Notes          bool      // the repository has reviewer notes (magnum notes)
+	Starred   bool
+	StarredAt time.Time
+	Muted     bool
+	Notes     bool // the repository has reviewer notes (magnum notes)
+	// Panes is the backend of the destination its watch runs its review
+	// panes on when that is not the daemon's binding ([[watch]] panes:
+	// "rex", "herdr-core", "herdr"); "" on the daemon's binding. The title
+	// tags an open PR with it.
+	Panes          string
 	NextEligibleAt time.Time // earliest next automatic review; zero when not scheduled
 	// LastError is the one-line explanation of the PR's stored error (for a
 	// PR in needs_attention, why it needs you); ErrorFix the next step and

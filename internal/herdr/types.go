@@ -1,6 +1,10 @@
 package herdr
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 // Status is an agent status as reported by herdr.
 type Status string
@@ -127,6 +131,19 @@ type Snapshot struct {
 	FocusedWorkspaceID string      `json:"focused_workspace_id"`
 	FocusedTabID       string      `json:"focused_tab_id"`
 	FocusedPaneID      string      `json:"focused_pane_id"`
+	// Unlisted are the id prefixes of the destinations a router over more
+	// than one destination of magnum's panes could not list for this
+	// snapshot (the review daemon's app.Router: "rex:", "hc:", "herdr:"):
+	// a workspace, tab or pane whose id carries one is neither there nor
+	// gone in it (Unknown), whatever the snapshot shows of it. herdr sends
+	// none.
+	Unlisted []string `json:"-"`
+}
+
+// Unknown reports whether id is of a destination this snapshot could not
+// list (Unlisted): what it shows of id, or does not, says nothing.
+func (s Snapshot) Unknown(id string) bool {
+	return id != "" && slices.ContainsFunc(s.Unlisted, func(p string) bool { return strings.HasPrefix(id, p) })
 }
 
 // PaneBySession returns the pane whose agent_session.value equals value

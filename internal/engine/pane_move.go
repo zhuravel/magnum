@@ -34,7 +34,10 @@ package engine
 // steps done already change nothing. A bound place that is gone (Rex's
 // session closed, a herdr-core core with a new state: checkBound) is bound
 // again the same way, at an idle tick, without the parks: its panes are
-// gone with it, and an old id could name another pane in a new state.
+// gone with it, and an old id could name another pane in a new state. Only
+// its own ids are forgotten then: a watch's routed destination
+// (watch_move.go) is not gone with it, and keeps its ids and its record
+// (forgetOwnIDs).
 
 import (
 	"context"
@@ -72,6 +75,12 @@ const (
 // non-zero, so launchd starts it again, and the new daemon's App opens its
 // panes there.
 var ErrRestartForPanes = errors.New("magnum's panes moved to another place and nothing is in flight; exiting for launchd to start the daemon there")
+
+// errPlaceRebinding marks a layout's error (ensureWorkspace, ensurePane)
+// after which the bound place is bound again (rebindWhy): the place's
+// failure, not the PR's, so the round that met it uses none of the PR's
+// attempts (classifySetup) and waits for the rebind.
+var errPlaceRebinding = errors.New("magnum's panes are bound again")
 
 // startByHand is what a daemon launchd does not run says once it moved
 // magnum's panes: nothing starts it again in the new session.
@@ -163,11 +172,30 @@ func (e *Engine) panesMoving() string {
 // (checkBound): one call of its server's.
 const boundCheckEvery = 10 * time.Minute
 
+// goneAskAfter is how long after a mark that a bound place is gone (the
+// daemon's own: checkBound; a watch's routed one: checkRouted) the daemon
+// asks the place once more, before it acts on the mark (boundStill,
+// goneStill): a Rex server that answers its first List after a restart
+// before it restored its sessions shows them gone, and its restore takes
+// time, not a number of ticks, while a kick starts the next tick at once
+// (the S13 fix review's P3-2).
+const goneAskAfter = 30 * time.Second
+
+// markTooNew reports whether the act on mark m, a bound place found gone,
+// waits for its second ask: that ask comes at a tick begun after the
+// mark's tick, never in it (the check every boundCheckEvery marks the
+// daemon's own place at the top of the tick whose idle restart acts on it:
+// the S13 fix review's P3-1), and no sooner than goneAskAfter after the
+// mark.
+func (e *Engine) markTooNew(m goneMark) bool {
+	return m.tick >= e.tickSeq.Load() || e.now().Sub(m.since) < goneAskAfter
+}
+
 // rebindWhy is why the bound place of the registry's ids is gone, so the
 // daemon binds its panes again (checkBound): "" while it is there.
 func (e *Engine) rebindWhy() string {
-	if p := e.rebind.Load(); p != nil {
-		return *p
+	if m := e.rebind.Load(); m != nil {
+		return m.why
 	}
 	return ""
 }
@@ -181,13 +209,15 @@ func (e *Engine) rebindWhy() string {
 // session that is gone (a person closed it: ErrGone), or a herdr-core core
 // whose state is a new one (another core id: its panes are gone and it
 // numbers new ones from t1 again, so an old id could name another pane),
-// holds new work and is bound again at the next idle tick, as a move
-// without the parks (rebindWhy, movePanes). A server that does not answer,
-// a place with no ids of its server's (herdr's, an old record) or a daemon
-// that owes no move (panesMoveDue's guards: a dry run, `magnum daemon
-// --once`, an engine with no agents or no herdr, whose hold would never
-// come) asks nothing. Any goroutine may call it: one ask at a time
-// (boundMu).
+// is marked gone with the tick and the time of the mark: it holds new work
+// and, at the first idle tick after the mark's tick and goneAskAfter after
+// the mark (markTooNew), is asked once more (boundStill) and, gone still,
+// bound again, as a move without the parks (rebindWhy, movePanes). A
+// server that does not answer, a place with no ids of its server's
+// (herdr's, an old record) or a daemon that owes no move (panesMoveDue's
+// guards: a dry run, `magnum daemon --once`, an engine with no agents or no
+// herdr, whose hold would never come) asks nothing. Any goroutine may call
+// it: one ask at a time (boundMu).
 func (e *Engine) checkBound(ctx context.Context, now bool) {
 	b := e.d.Binding
 	if e.d.BindPanes == nil || e.d.DryRun || e.once || e.d.Agents == nil || e.d.Herdr == nil || e.cfg == nil ||
@@ -199,11 +229,11 @@ func (e *Engine) checkBound(ctx context.Context, now bool) {
 	if e.rebindWhy() != "" {
 		return
 	}
-	at := e.now()
-	if !now && !e.boundChecked.IsZero() && at.Sub(e.boundChecked) < boundCheckEvery {
+	asked := e.now()
+	if !now && !e.boundChecked.IsZero() && asked.Sub(e.boundChecked) < boundCheckEvery {
 		return
 	}
-	e.boundChecked = at
+	e.boundChecked = asked
 	got, err := e.d.BindPanes(ctx, b)
 	var why string
 	switch {
@@ -217,9 +247,10 @@ func (e *Engine) checkBound(ctx context.Context, now bool) {
 		return
 	}
 	why = execx.Redact(why)
-	e.rebind.Store(&why)
-	e.event(ctx, "warn", "", "herdr.panes_gone", "magnum's panes are bound again: "+why+"; new rounds wait, and the next "+
-		"tick with nothing in flight forgets every id, binds the config's place and restarts the daemon",
+	e.rebind.Store(&goneMark{why: why, at: b, tick: e.tickSeq.Load(), since: asked})
+	e.event(ctx, "warn", "", "herdr.panes_gone", "magnum's panes are bound again: "+why+"; new rounds wait, and the first "+
+		"tick with nothing in flight, "+goneAskAfter.String()+" from now at the soonest, asks the place once more and, gone "+
+		"still, forgets its ids, binds the config's place and restarts the daemon",
 		map[string]any{"from": b.Name, "scope": b.Scope, "instance": b.Instance})
 }
 
@@ -231,29 +262,69 @@ func (e *Engine) checkBound(ctx context.Context, now bool) {
 // hcterm's every call in a core's new state, its List too), which every
 // round and open would otherwise meet until the next check, up to
 // boundCheckEvery later. A pane gone in a place that is there costs one
-// ask; any other error asks nothing.
+// ask; any other error asks nothing. The ask runs on ctx without its
+// cancel (the adapters bound their own calls): a push that cancels the
+// round whose layout failed would otherwise fail the ask too, set no
+// rebind, and still hold the next check off for boundCheckEvery.
 func (e *Engine) checkGone(ctx context.Context, err error) {
 	if herdrGone(err) {
-		e.checkBound(ctx, true)
+		e.checkBound(context.WithoutCancel(ctx), true)
 	}
 }
 
 // ensureWorkspace is Agents.EnsureWorkspace, and a layout that finds what
-// it names gone asks whether the bound place is (checkGone).
+// it names gone asks whether the bound place is (layoutGone): its watch's
+// destination's, where the router lays it out (watch_move.go).
 func (e *Engine) ensureWorkspace(ctx context.Context, pr store.PR, slotPath string, env map[string]string, label string,
 	roles []config.Role) (agents.Workspace, error) {
-	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, slotPath, env, label, roles)
-	e.checkGone(ctx, err)
-	return ws, err
+	ws, err := e.d.Agents.EnsureWorkspace(e.forRepo(ctx, pr), pr, slotPath, env, label, roles)
+	return ws, e.layoutGone(ctx, e.layoutBackend(ctx, pr, ""), err)
 }
 
 // ensurePane is Agents.EnsurePane, and a layout that finds what it names
-// gone asks whether the bound place is (checkGone).
+// gone asks whether the bound place is (layoutGone): the destination of
+// the workspace's id.
 func (e *Engine) ensurePane(ctx context.Context, pr store.PR, ws agents.Workspace, slotPath string, env map[string]string,
 	role config.Role) (agents.Workspace, error) {
+	at := ws.WorkspaceID
 	ws, err := e.d.Agents.EnsurePane(ctx, pr, ws, slotPath, env, role)
+	return ws, e.layoutGone(ctx, e.layoutBackend(ctx, pr, at), err)
+}
+
+// layoutBackend is the routed backend a layout of PR pr ran on ("" for the
+// daemon's binding): workspace id's prefix when it has one, else the PR's
+// watch's destination. Without a router, always "".
+func (e *Engine) layoutBackend(ctx context.Context, pr store.PR, workspace string) string {
+	if e.d.Routes == nil || e.cfg == nil {
+		return ""
+	}
+	if workspace != "" {
+		b, _, _ := terminal.Route(workspace)
+		return b
+	}
+	return e.cfg.RepoPanesBackend(repoNameOf(ctx, e.st, pr))
+}
+
+// layoutGone asks whether the bound place is still there when a layout's
+// err says what it named is gone, and marks err with errPlaceRebinding
+// once the place is bound again: the failure is the place's. The place is
+// the daemon's binding's (checkGone) for backend "", else the routed
+// destination's of backend (checkRouted), which a watch's move binds again.
+func (e *Engine) layoutGone(ctx context.Context, backend string, err error) error {
+	if backend != "" {
+		if herdrGone(err) {
+			e.checkRouted(context.WithoutCancel(ctx), backend, e.destPlace(backend))
+		}
+		if err != nil && e.routes.goneWhy(backend) != "" {
+			return fmt.Errorf("%w (%w)", errPlaceRebinding, err)
+		}
+		return err
+	}
 	e.checkGone(ctx, err)
-	return ws, err
+	if err != nil && e.rebindWhy() != "" {
+		return fmt.Errorf("%w (%w)", errPlaceRebinding, err)
+	}
+	return err
 }
 
 // recordPanes writes, at startup, the binding the registry's ids belong to
@@ -299,9 +370,20 @@ func (e *Engine) recordPanes(ctx context.Context) {
 // move is done; when not, the try's wait is recorded (panesMoveWaits) and
 // the next idle tick tries again. A PR whose round is in flight is never
 // parked: restartBusy keeps the move off while any is, and the PR's own
-// state and reservation are checked again.
+// state and reservation are checked again. A rebind of a bound place that
+// is gone acts only once its mark is old enough (markTooNew) and the
+// place, asked once more, is gone still (boundStill).
 func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool {
-	gone := e.rebindWhy()
+	var gone string
+	if m := e.rebind.Load(); m != nil {
+		if e.markTooNew(*m) {
+			return false // the next idle tick looks again; checkBound's event said when it asks
+		}
+		if e.boundStill(ctx, m.why) {
+			return false // the place is there: nothing to move
+		}
+		gone = m.why
+	}
 	if _, waiting := ReadPanesMove(ctx, e.st); !waiting && !e.movingBegun {
 		msg := fmt.Sprintf("moving magnum's panes from %s: parking every PR's sessions in %s", terminal.Between(from, to), from.Name)
 		if gone != "" {
@@ -327,7 +409,10 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		return e.panesMoveWaits(ctx, from, to, "", bindRefused(to, err))
 	}
 	if gone != "" {
-		prs = nil // its panes are gone with it, and an old id could name another's pane: nothing to park
+		// Its panes are gone with it, and an old id could name another's
+		// pane: nothing to park. A routed destination's PRs keep their
+		// ids (forgetOwnIDs).
+		prs = nil
 	}
 	var held struct{ subject, reason string }
 	for _, id := range prs {
@@ -344,7 +429,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 	if held.reason != "" {
 		return e.panesMoveWaits(ctx, from, to, held.subject, held.reason)
 	}
-	n, err := e.st.ForgetHerdrIDs(ctx)
+	n, err := e.forgetOwnIDs(ctx, gone)
 	if err != nil {
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot forget the herdr ids: "+err.Error())
 	}
@@ -353,6 +438,9 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot record the new session: "+err.Error())
 	}
 	e.delKV(ctx, KVHerdrPanesMove)
+	if gone == "" {
+		e.dropRoutedAfterMove(ctx) // watch_move.go: every id is forgotten, the routed ones too
+	}
 	how := textx.Count(len(prs), "PR's sessions", "PRs' sessions") + " parked in " + from.Name
 	if gone != "" {
 		how = "nothing parked: " + gone
@@ -369,6 +457,58 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 			from.Where(), bound.WhereBound(), how, n, next),
 		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n, "scope": bound.Scope, "instance": bound.Instance})
 	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to "+to.Where(), body, time.Hour)
+	return true
+}
+
+// forgetOwnIDs forgets the ids of the move of magnum's panes, once it
+// parked what it parks: every id when it parked every PR's sessions, the
+// routed destinations' too (their sessions parked through the router), and
+// only the daemon's own binding's when its bound place is gone (gone, the
+// rebind's reason) and it parked nothing: a watch's routed destination
+// (watch_move.go) is not gone with it, its agents run there, and its ids,
+// forgotten unparked, would have its PRs' next rounds resume each
+// conversation a second time (the S13 review's P2-2).
+func (e *Engine) forgetOwnIDs(ctx context.Context, gone string) (int64, error) {
+	if gone == "" {
+		return e.st.ForgetHerdrIDs(ctx)
+	}
+	var routed []string
+	for _, b := range []string{terminal.BackendHerdr, terminal.BackendRex, terminal.BackendHerdrCore} {
+		routed = append(routed, terminal.RoutePrefix(b))
+	}
+	return e.st.ForgetHerdrIDsBut(ctx, routed)
+}
+
+// boundStill asks the bound place once more, right before a rebind acts
+// (movePanes; the S11 fix review's P3-2), whether it is there after all:
+// a Rex server that answered its first List after its restart before it
+// restored its sessions showed the bound session gone, which the ask at
+// once (checkBound) confirmed, and the rebind would forget the ids, bind
+// the label (a twin of the session Rex restores) and restart the daemon.
+// The rebind calls it no earlier than a tick after the mark's and
+// goneAskAfter after the mark (markTooNew), so Rex has had time to restore.
+// A place that answers present (no error, and a herdr-core core of the
+// bound id) drops the rebind and its wait, says so once, and reports true:
+// the daemon goes on where it is. Gone again, another core, or no answer
+// leave the rebind to go on as before (false). why is the rebind's reason.
+func (e *Engine) boundStill(ctx context.Context, why string) bool {
+	b := e.d.Binding
+	if e.d.BindPanes == nil {
+		return false
+	}
+	e.boundMu.Lock()
+	defer e.boundMu.Unlock()
+	got, err := e.d.BindPanes(ctx, b)
+	if err != nil || b.Instance != "" && got.Instance != b.Instance {
+		return false
+	}
+	e.boundChecked = e.now()
+	e.rebind.Store(nil)
+	e.movingBegun = false
+	e.delKV(ctx, KVHerdrPanesMove)
+	e.event(ctx, "info", "", "herdr.panes_back", "magnum's panes are not bound again: "+b.WhereBound()+
+		" answered present when the daemon asked once more before it forgot their ids (it had read: "+why+"); nothing is "+
+		"forgotten, and new rounds go on there", map[string]any{"from": b.Name, "scope": b.Scope, "instance": b.Instance})
 	return true
 }
 

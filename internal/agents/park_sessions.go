@@ -73,6 +73,9 @@ func (m *Manager) ParkSessions(ctx context.Context, pr store.PR, ids []int64) (p
 	if err != nil {
 		return nil, fmt.Errorf("agents: park sessions of pr %d: %w", pr.Number, err)
 	}
+	if on := unlistedOf(snap, selected); len(on) > 0 {
+		return nil, fmt.Errorf("agents: park sessions of pr %d: %w", pr.Number, errUnlisted(on))
+	}
 	if err := m.parkCheckLive(ctx, pr, snap, selected); err != nil {
 		return nil, err
 	}

@@ -427,6 +427,16 @@ type Watch struct {
 	// Roles names the [[role]]s (names or aliases) this watch runs; empty
 	// = every role. Exactly one of them must be a judge.
 	Roles []string `toml:"roles"`
+	// Panes is the backend of this watch's review panes (bridge S13, D3):
+	// "" follows [panes] backend (the default), and so does its own name;
+	// another of "herdr", "rex" or "herdr-core" routes the watch's PRs to
+	// that backend's review place ([herdr] review_session, [rex]
+	// review_session, [herdr_core] review_space) beside the daemon's own,
+	// their ids prefixed (terminal.Route). A change while the watch's PRs
+	// hold ids of another place is that watch's move (engine
+	// watch_move.go). The factory, its local review and your session never
+	// follow it.
+	Panes string `toml:"panes"`
 	// BurstQuietPeriod, BurstPushes and BurstWindow override the [daemon]
 	// keys of the same names for this watch's PRs: a zero duration or an
 	// unset burst_pushes keeps the daemon's, burst_pushes = 0 turns the rule

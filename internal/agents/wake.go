@@ -629,7 +629,7 @@ func (m *Manager) stopEndsTurn(s store.Session, sid string, run store.Run, ev ag
 	case KindClaude:
 		var path string
 		if path, err = m.transcriptPath(s, sid); err == nil {
-			ended, err = m.claudeStopEnds(path, at)
+			ended, err = m.claudeStopEnds(s, path, at)
 		}
 	case KindCodex:
 		var path string
@@ -651,8 +651,8 @@ func (m *Manager) stopEndsTurn(s store.Session, sid string, run store.Run, ev ag
 // own idle readings end a turn that has none), the transcript's end with
 // no work after it on a hint backend (claudeTurnPhase). The hooks' shadow
 // reads a turn's end by the same rule (turnEndShown).
-func (m *Manager) claudeStopEnds(path string, at time.Time) (bool, error) {
-	if m.hintBackend() == "" {
+func (m *Manager) claudeStopEnds(s store.Session, path string, at time.Time) (bool, error) {
+	if m.hintOf(s) == "" {
 		return claudeTurnEndedAfter(path, at)
 	}
 	phase, err := claudeTurnPhase(path, at)

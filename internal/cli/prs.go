@@ -464,6 +464,9 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 				notes[full] = has
 			}
 			row.Notes = has
+			if cfg != nil {
+				row.Panes = cfg.RepoPanesBackend(full) // [[watch]] panes: the destination off the daemon's binding
+			}
 			if r.State == store.PRQueued || r.State == store.PRRereviewPending {
 				if v, ok, err := st.GetKV(ctx, engine.KVPRWait(r.PRID)); err == nil && ok {
 					if w, ok := engine.ParseWait(v); ok {

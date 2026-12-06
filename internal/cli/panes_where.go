@@ -10,6 +10,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/engine"
@@ -80,12 +81,14 @@ func factoryMove(l paths.Layout) (to, why string) {
 
 // statusPanesOfDaemons fills the daemons' lines with where their panes are
 // (reviewPanesText, factoryPanesText): r.Daemons[0] is the review daemon,
-// a second the factory daemon.
+// with the watches whose panes are routed (watchesPanesText), a second the
+// factory daemon.
 func statusPanesOfDaemons(ctx context.Context, d statusDeps, r *statusReport) {
 	if len(r.Daemons) == 0 {
 		return
 	}
-	r.Daemons[0].Panes = reviewPanesText(storeKV(ctx, d.Store)(store.KVHerdrPanes))
+	own := reviewPanesText(storeKV(ctx, d.Store)(store.KVHerdrPanes))
+	r.Daemons[0].Panes = strings.Join(slices.DeleteFunc([]string{own, watchesPanesText(r.watchPanes)}, func(s string) bool { return s == "" }), "; ")
 	if len(r.Daemons) < 2 || d.Config == nil {
 		return
 	}

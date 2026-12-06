@@ -203,6 +203,14 @@ func (m *Manager) guardLive(ctx context.Context, sl store.Slot, prID int64) erro
 			ownedWorkspaces[ws] = true
 			prWorkspaces[ws] = prWorkspaces[ws] || (prID != 0 && s.PRID == prID)
 		}
+		if prID != 0 && s.PRID == prID && (snap.Unknown(store.Deref(s.HerdrPaneID)) || snap.Unknown(store.Deref(s.HerdrWorkspaceID))) {
+			// A destination of the panes that did not answer (a router's,
+			// herdr.Snapshot.Unlisted): an agent of yours in the PR's
+			// workspace there could not be seen, so the slot holds, as on a
+			// herdr that does not answer.
+			return fmt.Errorf("slots: guard %s: the panes of its PR are on a destination that is not listed (%s): %w",
+				sl.Name, strings.Join(snap.Unlisted, ", "), herdr.ErrUnavailable)
+		}
 	}
 	root := fsx.Canon(sl.Path)
 	inSlot := func(cwd, fgCwd string) bool { return under(cwd, root) || under(fgCwd, root) }

@@ -635,3 +635,37 @@ func TestRemoveGuardSkipsTheRenderedMiseFile(t *testing.T) {
 		t.Fatalf("hold = %+v", hold)
 	}
 }
+
+// The slot of a PR whose panes are on a destination the router could not
+// list (herdr.Snapshot.Unlisted, the S13 review's P3-2) holds, as on a
+// herdr that does not answer: an agent of yours in the PR's workspace there
+// could not be seen. The slot of a PR whose panes are elsewhere goes on,
+// another PR's panes there notwithstanding.
+func TestGuardHoldsTheSlotOfAPRWhosePanesAreNotListed(t *testing.T) {
+	h := newHarness(t)
+	sl, pr := h.claimedCheckout(8, h.shaPR8)
+	other := h.pr(h.repo().ID, 7, h.shaPR7, store.PRQueued)
+	for _, s := range []store.Session{
+		{PRID: pr.ID, Role: store.RoleCodexReview, HerdrWorkspaceID: new("wPR8"), HerdrPaneID: new("wPR8:p1"), State: store.SessionLive},
+		{PRID: other.ID, Role: store.RoleCodexReview, HerdrWorkspaceID: new("rex:g7"), HerdrPaneID: new("rex:p7"), State: store.SessionLive},
+	} {
+		if _, err := h.st.CreateSession(h.ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.snap = herdr.Snapshot{Unlisted: []string{"rex:"}}
+	if err := h.m.Guard(h.ctx, sl); err != nil {
+		t.Fatalf("Guard of a slot whose PR's panes are listed, another PR's on Rex not: %v, want it to go on", err)
+	}
+	if _, err := h.st.CreateSession(h.ctx, store.Session{PRID: pr.ID, Role: store.RoleClaude, HerdrWorkspaceID: new("rex:g8"),
+		HerdrPaneID: new("rex:p8"), State: store.SessionLive}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.Guard(h.ctx, sl); !errors.Is(err, herdr.ErrUnavailable) || !strings.Contains(err.Error(), "rex:") {
+		t.Fatalf("Guard of the slot of a PR on Rex while Rex is not listed = %v, want it held as unread, naming Rex", err)
+	}
+	h.snap = herdr.Snapshot{}
+	if err := h.m.Guard(h.ctx, sl); err != nil {
+		t.Fatalf("Guard once Rex is listed again: %v", err)
+	}
+}

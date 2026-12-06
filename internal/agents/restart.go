@@ -66,9 +66,9 @@ func (m *Manager) LastRestart() (PaneRestart, bool) {
 // last restart was noticed or after, or the snapshot was taken more than
 // RestartWindow after it.
 func (m *Manager) lostToRestart(s store.Session, capturedAt time.Time) *PaneRestart {
-	r, ok := m.LastRestart()
-	if !ok || !m.liveSince(s).Before(r.At) || capturedAt.Sub(r.At) > RestartWindow {
+	r, ok := m.restartsAt(store.Deref(s.HerdrPaneID)) // routes.go: the restart of its own pane's server
+	if !ok || r.N == 0 || !m.liveSince(s).Before(r.At) || capturedAt.Sub(r.At) > RestartWindow {
 		return nil
 	}
-	return &r
+	return &PaneRestart{Backend: m.hintOf(s), N: r.N, At: r.At, Why: r.Why}
 }

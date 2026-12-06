@@ -272,9 +272,11 @@ func (v herdrView) workspaceReason(ws string) string {
 // stale says why session s, retired, records a pane or a workspace that
 // herdr shows as no longer its own ("" when it does not): its pane, when
 // herdr shows it (paneReason), else its workspace, when herdr shows that
-// (workspaceReason).
+// (workspaceReason). One on a destination the snapshot could not list
+// (herdr.Snapshot.Unknown) is never stale: what a stale or empty view
+// shows there says nothing.
 func (v herdrView) stale(s store.Session) string {
-	if !retired(s) {
+	if !retired(s) || v.snap.Unknown(store.Deref(s.HerdrPaneID)) || v.snap.Unknown(store.Deref(s.HerdrWorkspaceID)) {
 		return ""
 	}
 	if p, ok := v.panes[store.Deref(s.HerdrPaneID)]; ok {
@@ -301,6 +303,9 @@ func (m *Manager) beforeKeys(ctx context.Context, s store.Session, pane string) 
 	snap, err := m.d.Herdr.Snapshot(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read herdr before a key to pane %s: %w", pane, err)
+	}
+	if on := unlistedOn(snap, pane, store.Deref(s.HerdrWorkspaceID)); len(on) > 0 {
+		return false, fmt.Errorf("read herdr before a key to pane %s: %w", pane, errUnlisted(on))
 	}
 	p, ok := paneIndex(snap)[pane]
 	if !ok {

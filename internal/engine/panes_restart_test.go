@@ -157,6 +157,28 @@ func TestAPanesRestartIsSaidOnceAndEachSessionItEndedResumesInItsPane(t *testing
 	}
 }
 
+// A dry run resumes nothing a restart ended (the S11 review's P3-7, E10):
+// resumeLostPanes, asked directly, queues no job and keeps no session to
+// resume, so nothing starts an agent.
+func TestADryRunResumesNothingARestartEnded(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+	h.e.d.DryRun = true
+	for _, s := range lost {
+		h.e.resumeLostPanes(h.ctx, "talkable/talkable#2", pr.ID, s.ID)
+	}
+	h.settle()
+	h.e.mu.Lock()
+	waiting := len(h.e.restartLost[pr.ID])
+	h.e.mu.Unlock()
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 || waiting != 0 {
+		t.Fatalf("a dry run started %q and keeps %d sessions to resume, want nothing", got, waiting)
+	}
+}
+
 // A session a restart ended whose pane is gone (herdr-core's holder lost
 // every pane) is not started anywhere by the restart: the PR's next round
 // lays out new panes and resumes it (ResumeID), and the event says so.

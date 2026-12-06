@@ -590,6 +590,7 @@ func statusGatherPauses(d statusDeps, kv statusKV, r *statusReport) {
 		r.Pauses = append(r.Pauses, statusDrainPause(d, r.Daemon, r.GeneratedAt, *since))
 	}
 	statusGatherPanesMove(d, kv, r)
+	statusGatherWatchPanes(kv.ctx, d, r)          // panes_watches.go: a watch's move of its panes that waits or is due
 	if raw, ok := kv.get(engine.KVServices); ok { // engine/services.go: a service of the machine the pools need is down
 		for _, rec := range engine.ParseServiceRecords(raw) {
 			switch {
