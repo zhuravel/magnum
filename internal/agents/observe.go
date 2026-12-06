@@ -332,7 +332,7 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 	// from its decider (decided), and the pane's status stays in the row.
 	status, missing := a.AgentStatus, false
 	o.Status = status
-	if m.hintBackend() != "" {
+	if m.hintOf(s) != "" {
 		var by string
 		status, by, missing = m.decided(ctx, s, a, o.Run, sid, now)
 		o.Status, o.pane = status, a.AgentStatus

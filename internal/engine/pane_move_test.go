@@ -128,6 +128,7 @@ type moveAgents struct {
 	mu      sync.Mutex
 	refused map[int64]error
 	before  map[int64]bool
+	repos   []string // the repositories the layouts' contexts named (watch_move_test.go)
 }
 
 func withMoveAgents(out **moveAgents) func(*harness) {
@@ -392,9 +393,22 @@ func TestAMoveParksEveryPRsSessionsThenRestarts(t *testing.T) {
 	slotCalls, calls := len(h.sl.all()), len(h.ag.all())
 	ma.since()
 	h.moveToReviews()
+	// A watch's routed destination and its move's wait (bridge S13): the
+	// move forgets every id, so both records go with it.
+	for k, v := range map[string]string{store.KVRoutedPanes(terminal.BackendRex): `{"backend":"rex","name":"reviews","socket":"/r.sock"}`,
+		KVWatchPanesMove("talkable"): `{"since":"2026-12-06T10:00:00Z","reason":"x"}`} {
+		if err := h.st.SetKV(h.ctx, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
 		t.Fatalf("tick = %v, want ErrRestartForPanes", err)
+	}
+	for _, k := range []string{store.KVRoutedPanes(terminal.BackendRex), KVWatchPanesMove("talkable")} {
+		if v, ok := kvValue(h, k); ok {
+			t.Errorf("kv %s = %q after the move forgot every id, want it gone", k, v)
+		}
 	}
 	for _, pr := range []store.PR{live, old} {
 		if seen, before := ma.parkedBefore(pr.ID); !seen || !before {

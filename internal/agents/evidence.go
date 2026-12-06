@@ -357,7 +357,7 @@ func (m *Manager) compareDecided(ctx context.Context, s store.Session, st herdr.
 // decidedDiffEnded writes EventDecidedDiffers for disagreement d of
 // session s.
 func (m *Manager) decidedDiffEnded(ctx context.Context, s store.Session, d decidedDiff) {
-	took, panes := d.seen.Sub(d.since).Round(time.Second), m.hintBackend()
+	took, panes := d.seen.Sub(d.since).Round(time.Second), m.hintOf(s)
 	m.event(ctx, m.prSubject(ctx, s.PRID), "info", EventDecidedDiffers,
 		fmt.Sprintf("%s (session %d): magnum decided %s (by the %s) while its pane (%s) said %s, for %s",
 			s.Role, s.ID, d.decided, d.by, panes, d.pane, took),
@@ -394,7 +394,7 @@ func (m *Manager) forgetDecided(live []store.Session) {
 // transcriptMissing writes EventTranscriptMissing for run, whose turn on
 // session s ended by its pane and its hooks alone.
 func (m *Manager) transcriptMissing(ctx context.Context, s store.Session, run store.Run) {
-	panes := m.hintBackend()
+	panes := m.hintOf(s)
 	m.event(ctx, m.prSubject(ctx, s.PRID), "warn", EventTranscriptMissing,
 		fmt.Sprintf("%s (session %d): run %s ended by its pane (%s) and its hooks: its transcript or rollout showed no end of the turn",
 			s.Role, s.ID, run.ID, panes),

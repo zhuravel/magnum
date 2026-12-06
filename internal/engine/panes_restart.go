@@ -20,6 +20,7 @@ import (
 	"slices"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
@@ -55,11 +56,26 @@ type restartCounter interface {
 // resumes any of them (resumeLostPanes). Nothing on a Herdr that counts
 // none (herdr's client).
 func (e *Engine) notePanesRestart(ctx context.Context) {
+	if e.d.Routes != nil { // watch_move.go: each destination's own restarts
+		for _, d := range e.d.Routes.DestinationRestarts() {
+			if d.Backend == "" {
+				e.noteOwnRestart(ctx, d.Restart)
+			} else {
+				e.noteRoutedRestart(ctx, d)
+			}
+		}
+		return
+	}
 	rc, ok := e.d.Herdr.(restartCounter)
 	if !ok {
 		return
 	}
-	r := rc.Restarts()
+	e.noteOwnRestart(ctx, rc.Restarts())
+}
+
+// noteOwnRestart is notePanesRestart for restart r of the daemon's own
+// binding's server.
+func (e *Engine) noteOwnRestart(ctx context.Context, r herdrshim.Restart) {
 	e.mu.Lock()
 	said := r.N <= e.restartsSaid
 	e.restartsSaid = max(e.restartsSaid, r.N)
@@ -74,6 +90,27 @@ func (e *Engine) notePanesRestart(ctx context.Context) {
 	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "magnum: the "+backend+" server restarted", text, attentionWindow)
 	if r.Why == herdrshim.WhyNewState || r.Why == herdrshim.WhyPanesGone {
 		e.checkBound(ctx, true) // pane_move.go
+	}
+}
+
+// noteRoutedRestart is notePanesRestart for the last restart of routed
+// destination d's server (bridge S13): said once per restart of its stack's
+// generation, naming its backend, and one that may have taken its place
+// asks at once whether it is still there (checkRouted). The sessions it
+// ended are lost at once by their panes (agents.PaneRouter) and resume in
+// them as the own binding's do (resumeLostPanes).
+func (e *Engine) noteRoutedRestart(ctx context.Context, d app.DestRestart) {
+	r := d.Restart
+	if r.N == 0 || !e.routes.newRestart(fmt.Sprintf("%s#%d", d.Backend, d.Gen), r.N) {
+		return
+	}
+	backend := d.Binding.BackendName()
+	text := restartWords(backend, r.Why)
+	e.event(ctx, "warn", "", evPanesRestarted, text, map[string]any{"backend": backend, "routed": true, "restart": r.N, "why": r.Why,
+		"at": store.FormatTime(r.At)})
+	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "magnum: the "+backend+" server restarted", text, attentionWindow)
+	if r.Why == herdrshim.WhyNewState || r.Why == herdrshim.WhyPanesGone {
+		e.checkRouted(ctx, d.Backend, d.Binding)
 	}
 }
 

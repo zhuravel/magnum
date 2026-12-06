@@ -107,6 +107,11 @@ type actDeps struct {
 	// factory fixer on the factory's panes. nil (light mode) shows nothing,
 	// and the result names where the panes are.
 	Show func(ctx context.Context, b terminal.Endpoint, pane string, raise bool) (app.Shown, error)
+	// Routes finds the destination of a pane whose id carries a routed
+	// destination's prefix (app.Router.PanesOf, bridge S13): a watch whose
+	// [[watch]] panes routes its review panes apart from Binding. nil when
+	// no watch does, and in light mode.
+	Routes actRoutes
 	// hinted is set once show said a backend's hint (app.Shown.Hint): a
 	// command, and a screen that keeps its deps for every o (its actions
 	// run one at a time, under its lock), says it once.
@@ -239,7 +244,15 @@ var actNewDeps = func(c *Context, mode actMode) (*actDeps, error) {
 	d.Show = func(ctx context.Context, b terminal.Endpoint, pane string, raise bool) (app.Shown, error) {
 		return showPaneOn(ctx, cfg, b, a.Runner, pane, raise)
 	}
+	if a.Router != nil {
+		d.Routes = a.Router
+	}
 	return d, nil
+}
+
+// actRoutes finds the destination of a routed pane's id (app.Router).
+type actRoutes interface {
+	PanesOf(id string) (app.Dest, string, error)
 }
 
 // actPanesHerdr is what the act commands read and focus magnum's panes
@@ -863,6 +876,9 @@ func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Ses
 		return fmt.Errorf("the %s session of %s has no herdr pane recorded", actRoleName(sess.Role), res.PR)
 	}
 	res.Agent, res.PaneID, res.WorkspaceID = store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID), store.Deref(sess.HerdrWorkspaceID)
+	if b, _, err := terminal.Route(res.PaneID); err != nil || b != "" {
+		return d.showRouted(ctx, res, noReveal) // a watch's routed destination (bridge S13)
+	}
 	if offHerdr(d.Binding) {
 		return d.show(ctx, res, d.Binding, res.PaneID, noReveal)
 	}
@@ -881,6 +897,21 @@ func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Ses
 	}
 	res.Reveal = &out
 	return nil
+}
+
+// showRouted is focus of a pane whose id carries a routed destination's
+// prefix: shown through that destination's backend at its place, by the id
+// its server gave it (show), whatever the backend, herdr's too. An id whose
+// prefix no destination of the App has is an error, never the binding's.
+func (d *actDeps) showRouted(ctx context.Context, res *actFocusResult, noReveal bool) error {
+	if d.Routes == nil {
+		return fmt.Errorf("pane %s of %s is on a destination of magnum's panes that no watch routes to: %w", res.PaneID, res.PR, terminal.ErrRoute)
+	}
+	dest, pane, err := d.Routes.PanesOf(res.PaneID)
+	if err != nil {
+		return fmt.Errorf("find pane %s of %s: %w", res.PaneID, res.PR, err)
+	}
+	return d.show(ctx, res, dest.Binding, pane, noReveal)
 }
 
 // show is focus off herdr, on magnum's panes at binding b: pane shown

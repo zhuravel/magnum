@@ -154,6 +154,11 @@ type App struct {
 	// one the agents, the rounds' keys, the engine and the slot guard
 	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
 	Panes Panes
+	// Router drives the review panes of the watches whose [[watch]] panes
+	// routes them apart from the daemon's binding (bridge S13), beside it:
+	// Panes.Agents is then the Router, its ids of a routed destination
+	// prefixed. Nil when no watch routes its panes, and on a tagged App.
+	Router *Router
 	// backends is Options.Backends, which BindPanes opens a place with.
 	backends Backends
 	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
@@ -278,6 +283,11 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	a.Herdr, a.Terminal = a.Panes.Herdr, a.Panes.Terminal
 	if a.Herdr != nil {
 		a.PaneSession = HerdrSession(binding)
+	}
+	if opts.AgentTag == "" {
+		if err := a.route(context.Background(), herdrLog); err != nil {
+			return nil, fmt.Errorf("app: %w", err)
+		}
 	}
 	if !binding.Same(cfg.YourPanes()) {
 		a.Yours = &herdr.Client{Socket: cfg.Herdr.Socket, Logger: herdrLog}
@@ -419,6 +429,9 @@ func (a *App) wire() {
 		Scratch:      a.Scratch, // the panes' TMPDIR on their checkout's volume
 	})
 	a.Panes.Agents = a.Agents.Herdr()
+	if r, ok := a.Panes.Agents.(*Router); ok {
+		a.Router = r // bound to the manager's names, so an agent is found by its name
+	}
 	a.Guard = herdr.GuardView{Own: a.Panes.Agents}
 	if a.Yours != nil {
 		a.Guard.Yours = a.Yours

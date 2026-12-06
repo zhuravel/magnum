@@ -730,8 +730,8 @@ func TestATaggedAppReachesTheReviewPanesByTheReviewRegistrysIDs(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(testConfig), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			real := paths.Layout{Home: home}
-			cfg, err := config.Load(real, filepath.Join(home, "config.toml"))
+			live := paths.Layout{Home: home}
+			cfg, err := config.Load(live, filepath.Join(home, "config.toml"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -739,15 +739,15 @@ func TestATaggedAppReachesTheReviewPanesByTheReviewRegistrysIDs(t *testing.T) {
 			rec := tc.rec(cfg)
 			switch {
 			case rec != nil && rec.Name != "":
-				recordBinding(*rec)(t, real)
+				recordBinding(*rec)(t, live)
 			case rec != nil:
-				storetest.Seed(t, real.DB())
+				storetest.Seed(t, live.DB())
 			}
 			var before []byte
 			if rec != nil {
-				before, _ = os.ReadFile(real.DB())
+				before, _ = os.ReadFile(live.DB())
 			}
-			scratch := real
+			scratch := live
 			scratch.Scratch = t.TempDir()
 			storetest.Seed(t, scratch.DB())
 			var asked []terminal.Endpoint
@@ -763,7 +763,7 @@ func TestATaggedAppReachesTheReviewPanesByTheReviewRegistrysIDs(t *testing.T) {
 			if want := tc.want(cfg); len(asked) != 1 || asked[0] != want || a.Panes.Binding != want {
 				t.Fatalf("opened %+v (binding %+v), want %+v once", asked, a.Panes.Binding, want)
 			}
-			after, err := os.ReadFile(real.DB())
+			after, err := os.ReadFile(live.DB())
 			switch {
 			case rec == nil && err == nil:
 				t.Fatal("a tagged App made the review registry it read")

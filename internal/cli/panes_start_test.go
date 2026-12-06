@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -301,6 +302,70 @@ func TestTheReviewDaemonsStartBringsUpTheServerItsPanesMoveFrom(t *testing.T) {
 			if said := strings.Contains(dt.stdout.String(), "its panes move from "+from.Where()+", which the registry records: "+
 				"bringing its server up"); said == dry {
 				t.Fatalf("the start said %q", dt.stdout)
+			}
+		})
+	}
+}
+
+// A watch whose review panes run on magnum's herdr-core core ([[watch]]
+// panes, bridge S13) has the review daemon's start bring that core up, as
+// [panes] backend's, and say which watch wants it; a routed place the
+// registry still records that no watch selects any more (a watch sent back,
+// whose move parks its PRs there) is brought up too. Only magnum's own
+// server: a recorded core at another socket is never started. A dry run
+// brings none up.
+func TestTheReviewDaemonsStartBringsUpTheServersItsWatchesRunOn(t *testing.T) {
+	hcPlace := func(socket string) terminal.Endpoint {
+		return terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: socket, Instance: "c1e3"}
+	}
+	for _, tc := range []struct {
+		name   string
+		watch  string
+		rec    terminal.Endpoint
+		dry    bool
+		starts int
+		said   string
+	}{
+		{"a watch selects it", terminal.BackendHerdrCore, terminal.Endpoint{}, false, 1, "runs its review panes on herdr-core: bringing its server up"},
+		{"a dry run", terminal.BackendHerdrCore, terminal.Endpoint{}, true, 0, ""},
+		{"the registry records it", "", hcPlace(testHCSocket), false, 1,
+			"the review panes on herdr-core space reviews, which the registry records, move back: bringing its server up"},
+		{"a core not magnum's", "", hcPlace("/run/user/501/herdr-core/yours.sock"), false, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dt := panesTest(t)
+			dt.selectPanes("herdr", "herdr")
+			cfg := *dt.ctx.preset
+			cfg.Watches = append(slices.Clone(cfg.Watches), config.Watch{Owner: "example", Include: []string{"*"}, Panes: tc.watch})
+			dt.ctx.preset = &cfg
+			starts := hcStarts(dt)
+			c := loaded(t, dt.ctx)
+			if tc.rec != (terminal.Endpoint{}) {
+				st := storetest.OpenFile(t, c.Layout.DB())
+				raw, err := json.Marshal(tc.rec.Recorded())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SetKV(context.Background(), store.KVRoutedPanes(terminal.BackendHerdrCore), string(raw)); err != nil {
+					t.Fatal(err)
+				}
+				st.Close()
+			}
+			o := daemonOptions{Once: true, DryRun: tc.dry}
+			aopts := daemonAppOptions(c, o)
+			aopts.Backends = func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+				return terminaltest.NewFake(b, terminal.Traits{}), nil
+			}
+			a, err := daemonApp(t.Context(), c, o, aopts)
+			if err != nil {
+				t.Fatalf("the daemon's App: %v", err)
+			}
+			a.Close()
+			if n := starts(); n != tc.starts {
+				t.Fatalf("%d starts of the core, want %d: %s", n, tc.starts, dt.stdout)
+			}
+			if tc.said == "" && dt.stdout.Len() != 0 || tc.said != "" && !strings.Contains(dt.stdout.String(), tc.said) {
+				t.Fatalf("the start said %q, want %q", dt.stdout, tc.said)
 			}
 		})
 	}

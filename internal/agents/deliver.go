@@ -122,10 +122,10 @@ func findPrompt(kind, path string, from int64, since time.Time, digest string, t
 // from its own record (TranscriptPath), which proves a delivery.
 func keepsTranscript(kind string) bool { return kind == KindClaude || kind == KindCodex }
 
-// backendName is the backend a record names: the hint backend (rex,
-// herdr-core), else herdr.
-func (m *Manager) backendName() string {
-	if b := m.hintBackend(); b != "" {
+// backendNameOf is the backend a record of session s names: its pane's
+// hint backend (rex, herdr-core: hintOf), else herdr.
+func (m *Manager) backendNameOf(s store.Session) string {
+	if b := m.hintOf(s); b != "" {
 		return b
 	}
 	return "herdr"
@@ -216,8 +216,8 @@ func (m *Manager) openDelivery(ctx context.Context, s store.Session, runID, what
 	if m.d.Store == nil {
 		return 0, nil
 	}
-	hold := m.holdsDeliveries()
-	d := store.Delivery{SessionID: s.ID, Generation: s.Generation, What: what, Backend: m.backendName(),
+	hold := m.holdsDeliveriesOf(s)
+	d := store.Delivery{SessionID: s.ID, Generation: s.Generation, What: what, Backend: m.backendNameOf(s),
 		Pane: store.Deref(s.HerdrPaneID), Digest: PromptDigest(text), Bytes: len(text)}
 	if runID != "" {
 		d.RunID = &runID
@@ -297,7 +297,7 @@ func (m *Manager) settleTyped(ctx context.Context, s store.Session, id int64, wh
 		return
 	}
 	switch {
-	case err == nil && what != store.DeliverCommand && m.holdsDeliveries() && keepsTranscript(m.sessionKind(s)):
+	case err == nil && what != store.DeliverCommand && m.holdsDeliveriesOf(s) && keepsTranscript(m.sessionKind(s)):
 		return
 	case err == nil:
 		m.settleDelivery(ctx, id, store.DeliveryYes, store.ProofAck, "")
@@ -363,7 +363,7 @@ func (m *Manager) abandonDeliveries(ctx context.Context, s store.Session) {
 // On herdr it returns at once (openDelivery abandons the open record). A
 // registry it cannot read refuses too.
 func (m *Manager) awaitDelivery(ctx context.Context, s store.Session) error {
-	if m.d.Store == nil || !m.holdsDeliveries() {
+	if m.d.Store == nil || !m.holdsDeliveriesOf(s) {
 		return nil
 	}
 	for poll := 0; ; poll++ {
@@ -390,7 +390,7 @@ func (m *Manager) awaitDelivery(ctx context.Context, s store.Session) error {
 // records decide, when the session has no open record, or its open record
 // settles at this look.
 func (m *Manager) mayType(ctx context.Context, s store.Session) bool {
-	if m.d.Store == nil || !m.holdsDeliveries() {
+	if m.d.Store == nil || !m.holdsDeliveriesOf(s) {
 		return true
 	}
 	d, err := m.d.Store.OpenDeliveryOf(ctx, s.ID)
@@ -463,7 +463,7 @@ func (m *Manager) reconcileDelivery(ctx context.Context, d store.Delivery) bool 
 	if (d.State == store.DeliveryIntent || d.State == store.DeliverySent) && d.CreatedAt.Before(m.started) {
 		m.settleDelivery(ctx, d.ID, store.DeliveryUnknown, "", "")
 	}
-	return m.holdsDeliveries() && m.settledByLook(ctx, s, d)
+	return m.holdsDeliveriesOf(s) && m.settledByLook(ctx, s, d)
 }
 
 // settledByLook settles open record d of session s where the records

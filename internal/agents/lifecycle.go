@@ -249,7 +249,7 @@ func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string
 		m.abandonDelivery(ctx, id)
 		return true, nil, nil
 	case herdr.IsTimeout(err):
-		if id != 0 && m.holdsDeliveries() {
+		if id != 0 && m.holdsDeliveriesOf(s) {
 			m.commandLook(ctx, s, id) // the quit gives up: an agent still at rest did not take it
 		}
 		return true, err, nil

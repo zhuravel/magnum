@@ -462,6 +462,8 @@ func New(d Deps) *Manager {
 	m.started = m.now()
 	if n, ok := m.d.Herdr.(namedHerdr); ok {
 		m.d.Herdr = n.ForNames(m.agentNames)
+	} else if r, ok := m.d.Herdr.(NamedRouter); ok { // routes.go: the review daemon's router
+		m.d.Herdr = r.ForAgentNames(m.agentNames)
 	}
 	return m
 }

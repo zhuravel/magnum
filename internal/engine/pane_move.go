@@ -248,26 +248,53 @@ func (e *Engine) checkGone(ctx context.Context, err error) {
 }
 
 // ensureWorkspace is Agents.EnsureWorkspace, and a layout that finds what
-// it names gone asks whether the bound place is (layoutGone).
+// it names gone asks whether the bound place is (layoutGone): its watch's
+// destination's, where the router lays it out (watch_move.go).
 func (e *Engine) ensureWorkspace(ctx context.Context, pr store.PR, slotPath string, env map[string]string, label string,
 	roles []config.Role) (agents.Workspace, error) {
-	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, slotPath, env, label, roles)
-	return ws, e.layoutGone(ctx, err)
+	ws, err := e.d.Agents.EnsureWorkspace(e.forRepo(ctx, pr), pr, slotPath, env, label, roles)
+	return ws, e.layoutGone(ctx, e.layoutBackend(ctx, pr, ""), err)
 }
 
 // ensurePane is Agents.EnsurePane, and a layout that finds what it names
-// gone asks whether the bound place is (layoutGone).
+// gone asks whether the bound place is (layoutGone): the destination of
+// the workspace's id.
 func (e *Engine) ensurePane(ctx context.Context, pr store.PR, ws agents.Workspace, slotPath string, env map[string]string,
 	role config.Role) (agents.Workspace, error) {
+	at := ws.WorkspaceID
 	ws, err := e.d.Agents.EnsurePane(ctx, pr, ws, slotPath, env, role)
-	return ws, e.layoutGone(ctx, err)
+	return ws, e.layoutGone(ctx, e.layoutBackend(ctx, pr, at), err)
+}
+
+// layoutBackend is the routed backend a layout of PR pr ran on ("" for the
+// daemon's binding): workspace id's prefix when it has one, else the PR's
+// watch's destination. Without a router, always "".
+func (e *Engine) layoutBackend(ctx context.Context, pr store.PR, workspace string) string {
+	if e.d.Routes == nil || e.cfg == nil {
+		return ""
+	}
+	if workspace != "" {
+		b, _, _ := terminal.Route(workspace)
+		return b
+	}
+	return e.cfg.RepoPanesBackend(repoNameOf(ctx, e.st, pr))
 }
 
 // layoutGone asks whether the bound place is still there when a layout's
-// err says what it named is gone (checkGone), and marks err with
-// errPlaceRebinding once the place is bound again: the failure is the
-// place's.
-func (e *Engine) layoutGone(ctx context.Context, err error) error {
+// err says what it named is gone, and marks err with errPlaceRebinding
+// once the place is bound again: the failure is the place's. The place is
+// the daemon's binding's (checkGone) for backend "", else the routed
+// destination's of backend (checkRouted), which a watch's move binds again.
+func (e *Engine) layoutGone(ctx context.Context, backend string, err error) error {
+	if backend != "" {
+		if herdrGone(err) {
+			e.checkRouted(context.WithoutCancel(ctx), backend, e.destPlace(backend))
+		}
+		if err != nil && e.routes.goneWhy(backend) != "" {
+			return fmt.Errorf("%w (%w)", errPlaceRebinding, err)
+		}
+		return err
+	}
 	e.checkGone(ctx, err)
 	if err != nil && e.rebindWhy() != "" {
 		return fmt.Errorf("%w (%w)", errPlaceRebinding, err)
@@ -375,6 +402,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot record the new session: "+err.Error())
 	}
 	e.delKV(ctx, KVHerdrPanesMove)
+	e.dropRoutedAfterMove(ctx) // watch_move.go: every id is forgotten, the routed ones too
 	how := textx.Count(len(prs), "PR's sessions", "PRs' sessions") + " parked in " + from.Name
 	if gone != "" {
 		how = "nothing parked: " + gone

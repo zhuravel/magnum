@@ -30,6 +30,7 @@ import (
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -1489,8 +1490,12 @@ func (f *fakeAgents) StartAgent(ctx context.Context, pr store.PR, role config.Ro
 		return errors.New("resume failed")
 	}
 	name := fmt.Sprintf("mg-t-%d-%s", pr.Number, role.Name)
+	ws := "w1"
+	if b, _, err := terminal.Route(paneID); err == nil && b != "" {
+		ws = terminal.Routed(b, ws) // a routed destination's pane, its workspace with it (watch_move_test.go)
+	}
 	_, err := f.st.CreateSession(ctx, store.Session{PRID: pr.ID, Role: role.Name, AgentName: &name,
-		AgentKind: new(role.AgentKind()), HerdrPaneID: &paneID, HerdrWorkspaceID: new("w1"), State: store.SessionLive,
+		AgentKind: new(role.AgentKind()), HerdrPaneID: &paneID, HerdrWorkspaceID: &ws, State: store.SessionLive,
 		Env: f.paneEnv(role.Name)}) // the env its pane got, as agents stores it
 	if err != nil && !errors.Is(err, store.ErrConflict) {
 		return err

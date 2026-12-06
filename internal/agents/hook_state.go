@@ -299,7 +299,7 @@ func (m *Manager) shadowHookState(ctx context.Context, o Observation, at time.Ti
 			m.mu.Unlock()
 		}
 	}
-	panes, pair := m.hintBackend(), ""
+	panes, pair := m.hintOf(o.Session), ""
 	if panes != "" {
 		pair = PairHooksPane
 	}
@@ -322,7 +322,7 @@ func (m *Manager) shadowHookState(ctx context.Context, o Observation, at time.Ti
 // run's prompt (promptAt)? A turn whose file cannot be found or read
 // counts for nothing. Under the observe lock; on herdr it counts nothing.
 func (m *Manager) shadowTurnEnd(o Observation, at time.Time) {
-	panes := m.hintBackend()
+	panes := m.hintOf(o.Session)
 	if panes == "" || o.Kind != ObsCompleted || o.Run == nil {
 		return
 	}
@@ -386,7 +386,7 @@ func (m *Manager) hookDiffEnded(ctx context.Context, s store.Session, kind strin
 		"by": d.by, "seconds": int(took.Seconds())}
 	msg := fmt.Sprintf("%s (session %d): its hooks said %s while herdr said %s, for %s (herdr's status stays the truth)",
 		s.Role, s.ID, d.pair.hook, d.pair.herdr, took)
-	if panes := m.hintBackend(); panes != "" {
+	if panes := m.hintOf(s); panes != "" {
 		data["panes"] = panes
 		msg = fmt.Sprintf("%s (session %d): its hooks said %s while its pane (%s) said %s, for %s",
 			s.Role, s.ID, d.pair.hook, panes, d.pair.herdr, took)
@@ -428,7 +428,7 @@ func (m *Manager) turnEndShown(s store.Session, since time.Time) (by string, end
 	case KindClaude:
 		var path string
 		if path, err = m.transcriptPath(s, sid); err == nil {
-			ended, err = m.claudeStopEnds(path, since)
+			ended, err = m.claudeStopEnds(s, path, since)
 		}
 		return byTranscript, ended, err == nil
 	case KindCodex:

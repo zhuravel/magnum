@@ -328,7 +328,7 @@ func (m *Manager) ackBlocked(ctx context.Context, sess store.Session, info herdr
 	switch {
 	case info.AgentStatus != herdr.StatusBlocked:
 		return false
-	case m.hintBackend() == "":
+	case m.hintOf(sess) == "":
 		return true
 	}
 	ref := paneRef{name: store.Deref(sess.AgentName), pane: cmp.Or(info.PaneID, store.Deref(sess.HerdrPaneID))}

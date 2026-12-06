@@ -64,6 +64,7 @@ const (
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
 	WaitWhiteboard    = "whiteboard"     // the whiteboard job writes the PR's whiteboard (whiteboard.go): the round comes after
+	WaitPanes         = "panes"          // its watch's review panes move to another destination (watch_move.go): the round comes after
 	WaitOther         = "other"          // any other dispatch gate (details, a human, a paused watch, ...)
 	WaitNext          = "next"           // nothing holds it: the next dispatch starts it
 )
@@ -242,6 +243,8 @@ func (w Wait) short(now time.Time, cause bool) string {
 		what = w.fixingWhat()
 	case WaitWhiteboard:
 		what = strings.TrimSuffix("whiteboard in progress · "+w.Subject, " · ")
+	case WaitPanes:
+		what = "panes moving"
 	case WaitNext:
 		what = "next tick"
 	default:
@@ -496,7 +499,7 @@ func (e *Engine) throttleWait(ctx context.Context, pr store.PR, w config.Watch, 
 // (gateWait): Detail is its sentence, not a phrase after "waits for".
 func (w Wait) fromGate() bool {
 	switch w.Reason {
-	case WaitKind, WaitBudget, WaitGitHub, WaitIdentity, WaitSlot, WaitService, WaitPinned, WaitCapacity, WaitOther:
+	case WaitKind, WaitBudget, WaitGitHub, WaitIdentity, WaitSlot, WaitService, WaitPinned, WaitCapacity, WaitPanes, WaitOther:
 		return true
 	}
 	return false
@@ -505,7 +508,7 @@ func (w Wait) fromGate() bool {
 // gate is why the dispatcher skips a PR (prGate, startRound and the capacity
 // check return it, noteGate records it): the sentence `magnum status` shows
 // (store.KVPRGate), the Wait reason it becomes (WaitIdentity, WaitBudget,
-// WaitGitHub, WaitCapacity, WaitSlot, WaitPinned, WaitKind or WaitOther),
+// WaitGitHub, WaitCapacity, WaitSlot, WaitPinned, WaitKind, WaitPanes or WaitOther),
 // for WaitKind the paused agent kind, for WaitPinned who pinned the slot
 // ("" when unknown) and for WaitGitHub the identity whose budget is low and
 // when it resets. The zero gate lets the round start.
@@ -551,7 +554,7 @@ func (e *Engine) gateWait(ctx context.Context, prID int64, text string) Wait {
 		return w
 	}
 	switch c.Reason {
-	case WaitIdentity, WaitBudget, WaitCapacity, WaitSlot:
+	case WaitIdentity, WaitBudget, WaitCapacity, WaitSlot, WaitPanes:
 		w.Reason = c.Reason
 	case WaitService: // services.go: the service's kind, "MySQL", down or its answer unknown
 		w.Reason, w.Subject, w.Unchecked = c.Reason, c.Kind, c.Unchecked
