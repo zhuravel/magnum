@@ -372,3 +372,80 @@ func TestAPaneThatIsNotListedIsNeitherQuietNorGone(t *testing.T) {
 		t.Fatalf("the restart's sessions that wait %v, want the sandbox's kept for the reconcile", ids)
 	}
 }
+
+// A watch routed to herdr-core whose core comes back with a new state (its
+// ids are of the old state's) is marked gone at the restart its bridge
+// counted, and the next tick, asking once more and finding the new state
+// still, forgets its PRs' ids, binds the space in the new core and records
+// it (the S13 review's P3-1: checkRouted's herdr-core branch).
+func TestAWatchOnHerdrCoreWhoseCoreHasANewStateIsBoundAgain(t *testing.T) {
+	var ma *moveAgents
+	var routes *fakeRoutes
+	var binds []terminal.Endpoint
+	h := newHarness(t, withPanesInYours, withMoveAgents(&ma), withRoutes(&routes, &binds, nil))
+	h.cfg.HerdrCore.Socket, h.cfg.HerdrCore.ReviewSpace = coreSock, "reviews"
+	h.cfg.Watches[1].Panes = terminal.BackendHerdrCore
+	old := h.cfg.ReviewPanesOn(terminal.BackendHerdrCore)
+	old.Instance = "core-1"
+	raw, _ := json.Marshal(old.Recorded())
+	if err := h.st.SetKV(h.ctx, store.KVRoutedPanes(terminal.BackendHerdrCore), string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	routes.dests[terminal.BackendHerdrCore] = app.Dest{Backend: terminal.BackendHerdrCore, Binding: old}
+	sandbox := h.sandboxPR(5, "hc:space:1", "hc:t1")
+	h.e.d.BindPanes = func(_ context.Context, b terminal.Endpoint) (terminal.Endpoint, error) {
+		b.Instance = "core-2"
+		return b, nil
+	}
+	routes.mu.Lock()
+	routes.restarts[terminal.BackendHerdrCore] = herdrshim.Restart{N: 1, At: h.clock.Now(), Why: herdrshim.WhyNewState}
+	routes.mu.Unlock()
+	ma.since()
+	if err := h.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if why := h.e.routes.goneWhy(terminal.BackendHerdrCore); !strings.Contains(why, "new state") || !strings.Contains(why, "core-2") {
+		t.Fatalf("herdr-core's mark %q, want its core's new state", why)
+	}
+	if ids := h.idsOf(sandbox.ID); len(ids) != 2 {
+		t.Fatalf("the tick of the mark forgot herdr-core's PR's ids (%v)", ids)
+	}
+	if err := h.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if ids := h.idsOf(sandbox.ID); len(ids) != 0 {
+		t.Fatalf("herdr-core's PR's ids %v after the new state was asked once more, want them forgotten", ids)
+	}
+	if seen, _ := ma.parkedBefore(sandbox.ID); seen {
+		t.Fatal("herdr-core's PR was parked in a core whose state is gone")
+	}
+	if rb := routes.rebound(); len(rb) != 1 || rb[0].Instance != "core-2" {
+		t.Fatalf("rebinds %+v, want the space in the new core", rb)
+	}
+	if rec, ok := h.routedRecord(terminal.BackendHerdrCore); !ok || rec.Instance != "core-2" {
+		t.Fatalf("herdr-core's record %+v, %v; want the new core", rec, ok)
+	}
+}
+
+// A PR one of whose ids no destination knows (a prefix of no backend: a
+// row a later build may read) is left as it is by its watch's move: never
+// parked, its ids kept, whatever its other ids say (the S13 review's P3-1:
+// moveRoutedPR's unknown ids).
+func TestAWatchsMoveLeavesAPRWithAnIDNoDestinationKnows(t *testing.T) {
+	var ma *moveAgents
+	var routes *fakeRoutes
+	var binds []terminal.Endpoint
+	h := newHarness(t, withPanesInYours, withMoveAgents(&ma), withRoutes(&routes, &binds, nil))
+	h.cfg.Watches[1].Panes = terminal.BackendRex
+	sandbox := h.sandboxPR(5, "w5", "tmux:p1")
+	ma.since()
+	if err := h.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if seen, _ := ma.parkedBefore(sandbox.ID); seen {
+		t.Fatal("a PR with an id no destination knows was parked")
+	}
+	if ids := h.idsOf(sandbox.ID); !slices.Equal(ids, []string{"tmux:p1", "w5"}) {
+		t.Fatalf("its ids %v, want them as they were", ids)
+	}
+}
