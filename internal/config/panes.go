@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -107,6 +108,43 @@ func (c *Config) WatchPanesBackend(w *Watch) string { return cmp.Or(w.Panes, c.P
 // [panes] backend. A watch that names the backend's own, or none, follows
 // the daemon's binding and its move.
 func (c *Config) WatchRouted(w *Watch) bool { return c.WatchPanesBackend(w) != c.PanesBackend() }
+
+// WatchName names watch w among the config's watches: its owner, then its
+// includes sorted in brackets ("talkable [app, sandbox]"), and " #n" for
+// the n-th watch of that name in the file, so two watches of one owner
+// never share one. A watch's move of its review panes is recorded and said
+// under it (engine.KVWatchPanesMove, status, doctor, the board's titles);
+// a record a build before the name wrote under the owner alone is read as
+// the name of a watch with no includes, the first of its owner's, which it
+// is (the S13 review's P3-3). "" for nil; a watch of no config has the name
+// of its owner and includes.
+func (c *Config) WatchName(w *Watch) string {
+	if w == nil {
+		return ""
+	}
+	name := watchBaseName(w)
+	n := 1
+	for i := range c.Watches {
+		if &c.Watches[i] == w {
+			if n > 1 {
+				return fmt.Sprintf("%s #%d", name, n)
+			}
+			return name
+		}
+		if watchBaseName(&c.Watches[i]) == name {
+			n++
+		}
+	}
+	return name
+}
+
+// watchBaseName is watch w's owner and its includes, sorted, in brackets.
+func watchBaseName(w *Watch) string {
+	if len(w.Include) == 0 {
+		return w.Owner
+	}
+	return w.Owner + " [" + strings.Join(slices.Sorted(slices.Values(w.Include)), ", ") + "]"
+}
 
 // WatchPanes is where the config puts watch w's review panes: the review
 // place on its backend (WatchPanesBackend), as ReviewPanes is on [panes]

@@ -28,9 +28,9 @@ package engine
 //     goes.
 //
 // A PR whose move is due waits in dispatch and open (routeWait), and a move
-// that stops short is recorded under its watch (KVWatchPanesMove) for
-// status and doctor, said once per reason and toasted once it has waited
-// panesMoveToastAfter. The daemon's own move (pane_move.go) takes every PR
+// that stops short is recorded under its watch's name (config.WatchName:
+// its owner and includes; KVWatchPanesMove) for status and doctor, said
+// once per reason and toasted once it has waited panesMoveToastAfter. The daemon's own move (pane_move.go) takes every PR
 // and goes first. No migration: the destination is in the ids.
 
 import (
@@ -63,19 +63,20 @@ type Routes interface {
 }
 
 // kvWatchPanesMove prefixes a watch's move of its panes that waits, by the
-// watch's owner (KVWatchPanesMove).
+// watch's name (KVWatchPanesMove).
 const kvWatchPanesMove = "herdr.panes_move."
 
-// KVWatchPanesMove is the key of watch owner's move of its review panes
-// that waits (a PanesMove as JSON): written by each tick whose try stopped
-// short, read by `magnum status` and doctor, deleted once the move is done
-// or no longer asked for.
-func KVWatchPanesMove(owner string) string { return kvWatchPanesMove + owner }
+// KVWatchPanesMove is the key of the move of the review panes of the watch
+// named name (config.WatchName: its owner and includes, so two watches of
+// one owner never share it) that waits (a PanesMove as JSON): written by
+// each tick whose try stopped short, read by `magnum status` and doctor,
+// deleted once the move is done or no longer asked for.
+func KVWatchPanesMove(name string) string { return kvWatchPanesMove + name }
 
-// ReadWatchPanesMove reads watch owner's move that waits (false when none
-// does, or the record cannot be read).
-func ReadWatchPanesMove(ctx context.Context, st *store.Store, owner string) (PanesMove, bool) {
-	v, ok, err := st.GetKV(ctx, KVWatchPanesMove(owner))
+// ReadWatchPanesMove reads the move that waits of the watch named name
+// (false when none does, or the record cannot be read).
+func ReadWatchPanesMove(ctx context.Context, st *store.Store, name string) (PanesMove, bool) {
+	v, ok, err := st.GetKV(ctx, KVWatchPanesMove(name))
 	if err != nil || !ok || v == "" {
 		return PanesMove{}, false
 	}
@@ -416,13 +417,13 @@ func (e *Engine) leaveGone(ctx context.Context, prs []int64, held map[int64]stri
 	return release, why
 }
 
-// watchesOn are the owners of the watches whose panes are on the routed
-// destination of backend.
+// watchesOn are the watches whose panes are on the routed destination of
+// backend, by name ("watch talkable [sandbox]").
 func (e *Engine) watchesOn(backend string) []string {
 	var out []string
 	for i := range e.cfg.Watches {
 		if w := &e.cfg.Watches[i]; e.cfg.WatchRouted(w) && e.cfg.WatchPanesBackend(w) == backend {
-			out = append(out, "watch "+w.Owner)
+			out = append(out, "watch "+e.cfg.WatchName(w))
 		}
 	}
 	return out
@@ -473,12 +474,12 @@ func (e *Engine) moveRoutedPR(ctx context.Context, id int64, ids []string, waits
 	for _, b := range from {
 		where = append(where, e.destPlace(b).Where())
 	}
-	owner := repo.WatchOwner
+	name := repo.WatchOwner // no watch covers it: its owner's
 	if w := e.cfg.WatchFor(repo.FullName()); w != nil {
-		owner = w.Owner
+		name = e.cfg.WatchName(w)
 	}
 	e.event(ctx, "info", subject, "herdr.watch_panes_moved", fmt.Sprintf("watch %s: the PR's panes move from %s to %s (parked there; "+
-		"%d sessions forgot their ids and resume by their conversations with its next round)", owner, strings.Join(where, " and "),
+		"%d sessions forgot their ids and resume by their conversations with its next round)", name, strings.Join(where, " and "),
 		to.Where(), n), map[string]any{"from": from, "to": want, "sessions": n})
 }
 
@@ -514,16 +515,18 @@ func (e *Engine) dropRoutedRecords(ctx context.Context, byPR map[int64][]string)
 	}
 }
 
-// noteWatchMoves records each watch's move that waits (KVWatchPanesMove),
-// says it once per reason and toasts it once it has waited
-// panesMoveToastAfter; a watch whose move waits no more has its record
-// deleted.
+// noteWatchMoves records each watch's move that waits under the watch's
+// name (KVWatchPanesMove, config.WatchName), says it once per reason and
+// toasts it once it has waited panesMoveToastAfter; a watch whose move
+// waits no more has its record deleted, and so has a record a build before
+// the names wrote under an owner alone that no watch is named by now. A
+// held PR no watch covers is recorded under none.
 func (e *Engine) noteWatchMoves(ctx context.Context, held map[int64]string, waits map[string]string) {
 	type wait struct {
 		to              terminal.Endpoint
 		subject, reason string
 	}
-	byOwner := map[string]wait{}
+	byName := map[string]wait{}
 	for _, id := range slices.Sorted(maps.Keys(held)) {
 		pr, err := e.st.PRByID(ctx, id)
 		if err != nil {
@@ -534,39 +537,56 @@ func (e *Engine) noteWatchMoves(ctx context.Context, held map[int64]string, wait
 			continue
 		}
 		w := e.cfg.WatchFor(repo.FullName())
-		owner := repo.WatchOwner
-		if w != nil {
-			owner = w.Owner
+		if w == nil {
+			continue
 		}
-		if _, ok := byOwner[owner]; !ok {
-			byOwner[owner] = wait{to: e.destPlace(e.cfg.RepoPanesBackend(repo.FullName())), subject: e.prLabelSubject(ctx, pr), reason: held[id]}
+		name := e.cfg.WatchName(w)
+		if _, ok := byName[name]; !ok {
+			byName[name] = wait{to: e.destPlace(e.cfg.RepoPanesBackend(repo.FullName())), subject: e.prLabelSubject(ctx, pr), reason: held[id]}
 		}
 	}
 	for i := range e.cfg.Watches {
 		w := &e.cfg.Watches[i]
 		if why := waits[e.cfg.WatchPanesBackend(w)]; e.cfg.WatchRouted(w) && why != "" {
-			byOwner[w.Owner] = wait{to: e.cfg.WatchPanes(w), reason: why}
+			byName[e.cfg.WatchName(w)] = wait{to: e.cfg.WatchPanes(w), reason: why}
 		}
 	}
-	for i := range e.cfg.Watches {
-		owner := e.cfg.Watches[i].Owner
-		wt, waiting := byOwner[owner]
+	for _, name := range e.watchMoveKeys() {
+		wt, waiting := byName[name]
 		if !waiting {
-			if _, had := ReadWatchPanesMove(ctx, e.st, owner); had {
-				e.delKV(ctx, KVWatchPanesMove(owner))
+			if _, had := ReadWatchPanesMove(ctx, e.st, name); had {
+				e.delKV(ctx, KVWatchPanesMove(name))
 			}
 			continue
 		}
-		e.watchMoveWaits(ctx, owner, wt.to, wt.subject, wt.reason)
+		e.watchMoveWaits(ctx, name, wt.to, wt.subject, wt.reason)
 	}
 }
 
-// watchMoveWaits records watch owner's move to to that waits, on subject's
-// PR ("" for its destination) for reason.
-func (e *Engine) watchMoveWaits(ctx context.Context, owner string, to terminal.Endpoint, subject, reason string) {
+// watchMoveKeys are the names a watch's move may be recorded under: each
+// watch's (config.WatchName), then each owner of a watch that no watch is
+// named by, the key a build before the names wrote (no migration: such a
+// record is deleted here, and its watch's next wait is recorded under its
+// name).
+func (e *Engine) watchMoveKeys() []string {
+	var out []string
+	for i := range e.cfg.Watches {
+		out = append(out, e.cfg.WatchName(&e.cfg.Watches[i]))
+	}
+	for i := range e.cfg.Watches {
+		if o := e.cfg.Watches[i].Owner; !slices.Contains(out, o) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// watchMoveWaits records the move to to that waits of the watch named
+// name, on subject's PR ("" for its destination) for reason.
+func (e *Engine) watchMoveWaits(ctx context.Context, name string, to terminal.Endpoint, subject, reason string) {
 	now := e.now()
 	mv := PanesMove{To: to.Recorded(), Since: now, Subject: subject, Reason: reason}
-	prev, had := ReadWatchPanesMove(ctx, e.st, owner)
+	prev, had := ReadWatchPanesMove(ctx, e.st, name)
 	if had && prev.To.Recorded() == mv.To {
 		mv.Since = prev.Since
 	}
@@ -576,14 +596,14 @@ func (e *Engine) watchMoveWaits(ctx context.Context, owner string, to terminal.E
 			on = " on " + strings.TrimPrefix(subject, "pr:")
 		}
 		e.event(ctx, "warn", subject, "herdr.watch_panes_move_waits", fmt.Sprintf("the move of watch %s's review panes to %s waits%s: %s; "+
-			"its PRs' new rounds wait too, the other watches go on, and the next tick tries again", owner, to.Where(), on, reason),
-			map[string]any{"watch": owner, "to": to.BackendName()})
+			"its PRs' new rounds wait too, the other watches go on, and the next tick tries again", name, to.Where(), on, reason),
+			map[string]any{"watch": name, "to": to.BackendName()})
 	}
 	if raw, err := json.Marshal(mv); err == nil {
-		e.setKV(ctx, KVWatchPanesMove(owner), string(raw))
+		e.setKV(ctx, KVWatchPanesMove(name), string(raw))
 	}
 	if now.Sub(mv.Since) >= panesMoveToastAfter {
-		e.urgent("watch-panes-move-waits:"+owner, "magnum: watch "+owner+"'s panes wait to move to "+to.Where(),
+		e.urgent("watch-panes-move-waits:"+name, "magnum: watch "+name+"'s panes wait to move to "+to.Where(),
 			fmt.Sprintf("Since %s: %s. Its PRs' rounds wait until they move.", mv.Since.Local().Format("15:04"), reason), panesMoveToastSpan)
 	}
 }
@@ -666,8 +686,8 @@ func (e *Engine) dropRoutedAfterMove(ctx context.Context) {
 	if e.cfg == nil {
 		return
 	}
-	for i := range e.cfg.Watches {
-		e.delKV(ctx, KVWatchPanesMove(e.cfg.Watches[i].Owner))
+	for _, name := range e.watchMoveKeys() {
+		e.delKV(ctx, KVWatchPanesMove(name))
 	}
 }
 

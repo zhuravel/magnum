@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -156,7 +157,7 @@ func TestARoutedPlaceThatAnswersPresentWhenAskedOnceMoreForgetsNothing(t *testin
 	if why := r.e.routeWait(r.sandbox.ID, "zhuravel/sandbox"); why != "" {
 		t.Fatalf("the sandbox's PR still waits (%q) once its place is back", why)
 	}
-	if _, ok := ReadWatchPanesMove(r.ctx, r.st, r.cfg.Watches[1].Owner); ok {
+	if _, ok := ReadWatchPanesMove(r.ctx, r.st, r.cfg.WatchName(&r.cfg.Watches[1])); ok {
 		t.Fatal("a move of the watch is recorded once its place is back")
 	}
 }
@@ -219,7 +220,7 @@ func TestAGonePlacesPRKeepsItsIDsWhileAnotherJobHoldsIt(t *testing.T) {
 	if len(r.routes.rebound()) != 0 {
 		t.Fatalf("Rex opened anew (%+v) while a PR held its ids", r.routes.rebound())
 	}
-	mv, ok := ReadWatchPanesMove(r.ctx, r.st, r.cfg.Watches[1].Owner)
+	mv, ok := ReadWatchPanesMove(r.ctx, r.st, r.cfg.WatchName(&r.cfg.Watches[1]))
 	if !ok || !strings.Contains(mv.Reason, restartResumeHeld) {
 		t.Fatalf("the watch's move %+v, %v; want it waiting on the job's reservation", mv, ok)
 	}
@@ -447,5 +448,45 @@ func TestAWatchsMoveLeavesAPRWithAnIDNoDestinationKnows(t *testing.T) {
 	}
 	if ids := h.idsOf(sandbox.ID); !slices.Equal(ids, []string{"tmux:p1", "w5"}) {
 		t.Fatalf("its ids %v, want them as they were", ids)
+	}
+}
+
+// Two watches of one owner, a routed one that includes one repository
+// beside the owner's main one, keep their moves apart: the routed watch's
+// move that waits is recorded and said under its own name (its owner and
+// includes), never under the owner alone nor on the main watch (the S13
+// review's P3-3).
+func TestTwoWatchesOfOneOwnerKeepTheirMovesApart(t *testing.T) {
+	var ma *moveAgents
+	var routes *fakeRoutes
+	var binds []terminal.Endpoint
+	refused := fmt.Errorf("two Rex sessions are labelled reviews (in any case): %w", errors.New("label shared"))
+	h := newHarness(t, withPanesInYours, withMoveAgents(&ma), withRoutes(&routes, &binds, &refused))
+	h.cfg.Watches = slices.Insert(h.cfg.Watches, 1, config.Watch{Owner: "zhuravel", Include: []string{"sandbox"},
+		Identity: "zhuravel", PollIdentity: "zhuravel", Panes: terminal.BackendRex})
+	sandbox := h.sandboxPR(5, "w5", "w5:p1")
+	// a record a build before the names wrote under the owner alone: no
+	// watch is named by it, so the next tick deletes it
+	if err := h.st.SetKV(h.ctx, KVWatchPanesMove("zhuravel"), `{"since":"2026-12-06T10:00:00Z","reason":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	ma.since()
+	if err := h.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if mv, ok := ReadWatchPanesMove(h.ctx, h.st, "zhuravel [sandbox]"); !ok || !strings.Contains(mv.Reason, "labelled reviews") {
+		t.Fatalf("the routed watch's move %+v, %v; want it recorded under its name", mv, ok)
+	}
+	for _, other := range []string{"zhuravel", "zhuravel [*]"} {
+		if mv, ok := ReadWatchPanesMove(h.ctx, h.st, other); ok {
+			t.Fatalf("a move %+v is recorded under %q: the main watch moves nothing", mv, other)
+		}
+	}
+	ev := h.events("herdr.watch_panes_move_waits")
+	if len(ev) != 1 || !strings.Contains(ev[0].Message, "watch zhuravel [sandbox]'s review panes") {
+		t.Fatalf("wait events %+v, want one naming the routed watch", ev)
+	}
+	if ids := h.idsOf(sandbox.ID); len(ids) != 2 {
+		t.Fatalf("the sandbox's PR's ids %v, want them kept while its move waits", ids)
 	}
 }

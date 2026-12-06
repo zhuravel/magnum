@@ -228,9 +228,12 @@ func TestAWatchsPanesMoveToItsDestinationAndBackAlone(t *testing.T) {
 	if ids := h.idsOf(other.ID); !slices.Equal(ids, []string{"w5", "w5:p1"}) {
 		t.Fatalf("the other watch's PR has ids %v, want its own", ids)
 	}
-	if ev := h.events("herdr.watch_panes_moved"); len(ev) != 1 || !strings.Contains(ev[0].Message, "talkable") ||
+	if ev := h.events("herdr.watch_panes_moved"); len(ev) != 1 || !strings.Contains(ev[0].Message, "watch talkable [talkable]:") ||
 		!strings.Contains(ev[0].Message, "Rex") {
-		t.Fatalf("moved events %+v, want one naming the watch and Rex", ev)
+		t.Fatalf("moved events %+v, want one naming the watch by its name and Rex", ev)
+	}
+	if ev := h.events("herdr.watch_panes_bound"); len(ev) != 1 || !strings.Contains(ev[0].Message, "watch talkable [talkable] ") {
+		t.Fatalf("bound events %+v, want one naming the watch by its name", ev)
 	}
 
 	h.ag.mu.Lock()
@@ -328,11 +331,11 @@ func TestAWatchsMoveThatCannotBindWaitsAndTheOtherWatchGoesOn(t *testing.T) {
 	if ids := h.idsOf(sandbox.ID); !slices.Equal(ids, []string{"w5", "w5:p1"}) {
 		t.Fatalf("the sandbox's PR has ids %v, want its own", ids)
 	}
-	mv, ok := ReadWatchPanesMove(h.ctx, h.st, "zhuravel")
+	mv, ok := ReadWatchPanesMove(h.ctx, h.st, h.cfg.WatchName(&h.cfg.Watches[1]))
 	if !ok || !strings.Contains(mv.Reason, "labelled reviews") || mv.To.BackendName() != terminal.BackendRex {
 		t.Fatalf("the watch's move record %+v, %v; want its wait naming the shared label", mv, ok)
 	}
-	if _, ok := ReadWatchPanesMove(h.ctx, h.st, "talkable"); ok {
+	if _, ok := ReadWatchPanesMove(h.ctx, h.st, h.cfg.WatchName(&h.cfg.Watches[0])); ok {
 		t.Fatal("the other watch has a move recorded")
 	}
 	if len(routes.rebound()) != 0 {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -32,14 +33,15 @@ func recordRoutedPlace(t *testing.T, st *store.Store, b terminal.Endpoint) {
 	}
 }
 
-// waitWatchMove writes watch owner's move that waits (engine.KVWatchPanesMove).
-func waitWatchMove(t *testing.T, st *store.Store, owner string, mv engine.PanesMove) {
+// waitWatchMove writes the move that waits of the watch named name
+// (engine.KVWatchPanesMove, config.WatchName).
+func waitWatchMove(t *testing.T, st *store.Store, name string, mv engine.PanesMove) {
 	t.Helper()
 	raw, err := json.Marshal(mv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetKV(context.Background(), engine.KVWatchPanesMove(owner), string(raw)); err != nil {
+	if err := st.SetKV(context.Background(), engine.KVWatchPanesMove(name), string(raw)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -100,17 +102,17 @@ func TestStatusSaysWhichWatchesRunWhereAndTheirMoves(t *testing.T) {
 	d.Config.Watches[0].Panes = terminal.BackendRex
 	place := d.Config.ReviewPanesOn(terminal.BackendRex)
 	r := gather()
-	if want := "watch talkable's panes in " + place.Where(); r.Daemons[0].Panes != want {
+	if want := "watch talkable [talkable]'s panes in " + place.Where(); r.Daemons[0].Panes != want {
 		t.Fatalf("panes %q, want %q", r.Daemons[0].Panes, want)
 	}
-	if w := watchWarnings(r); len(w) != 1 || !strings.Contains(w[0], "watch talkable's review panes go to "+place.Where()) ||
+	if w := watchWarnings(r); len(w) != 1 || !strings.Contains(w[0], "watch talkable [talkable]'s review panes go to "+place.Where()) ||
 		!strings.Contains(w[0], "1 of its PRs") || !strings.Contains(w[0], "the daemon's binding") {
 		t.Fatalf("warnings %q, want the move due of 1 PR off the daemon's binding", w)
 	}
 	old := place
 	old.Name, old.Scope = "old-reviews", "session:0000-old"
 	recordRoutedPlace(t, st, old)
-	if r := gather(); r.Daemons[0].Panes != "watch talkable's panes in "+place.Where() {
+	if r := gather(); r.Daemons[0].Panes != "watch talkable [talkable]'s panes in "+place.Where() {
 		t.Fatalf("a record of another place: panes %q, want the config's place", r.Daemons[0].Panes)
 	}
 
@@ -119,7 +121,7 @@ func TestStatusSaysWhichWatchesRunWhereAndTheirMoves(t *testing.T) {
 	bound.Scope = testRexID
 	recordRoutedPlace(t, st, bound)
 	r = gather()
-	if want := "watch talkable's panes in " + bound.WhereBound(); r.Daemons[0].Panes != want {
+	if want := "watch talkable [talkable]'s panes in " + bound.WhereBound(); r.Daemons[0].Panes != want {
 		t.Fatalf("moved: panes %q, want %q", r.Daemons[0].Panes, want)
 	}
 	if w := watchWarnings(r); len(w) != 0 {
@@ -127,10 +129,10 @@ func TestStatusSaysWhichWatchesRunWhereAndTheirMoves(t *testing.T) {
 	}
 
 	since := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)
-	waitWatchMove(t, st, "talkable", engine.PanesMove{To: place.Recorded(), Since: since, Subject: "pr:talkable/talkable#11930",
+	waitWatchMove(t, st, "talkable [talkable]", engine.PanesMove{To: place.Recorded(), Since: since, Subject: "pr:talkable/talkable#11930",
 		Reason: "its round is reviewing"})
 	p := watchPauses(gather())
-	if len(p) != 1 || p[0].Scope != "watch:talkable" || p[0].Reason != "moving watch talkable's review panes to "+place.Where() ||
+	if len(p) != 1 || p[0].Scope != "watch:talkable [talkable]" || p[0].Reason != "moving watch talkable [talkable]'s review panes to "+place.Where() ||
 		!strings.Contains(p[0].Detail, "its round is reviewing") || !strings.Contains(p[0].Detail, "the other watches go on") ||
 		p[0].Since == nil || !p[0].Since.Equal(since) {
 		t.Fatalf("pauses %+v, want the watch's move that waits", p)
@@ -170,7 +172,7 @@ func TestDoctorSaysWhereEachWatchsPanesRunAndTheirMoves(t *testing.T) {
 		AgentName: new("mg-talkable-11961-judge"), HerdrPaneID: new("w1:p3")}); err != nil {
 		t.Fatal(err)
 	}
-	if c := rows()["watch talkable panes"]; c.Status != doctorWarn || !strings.Contains(c.Detail, "1 of its PRs") ||
+	if c := rows()["watch talkable [talkable] panes"]; c.Status != doctorWarn || !strings.Contains(c.Detail, "1 of its PRs") ||
 		!strings.Contains(c.Detail, place.Where()) {
 		t.Fatalf("due: row %+v, want a WARN of the move due", c)
 	}
@@ -178,24 +180,24 @@ func TestDoctorSaysWhereEachWatchsPanesRunAndTheirMoves(t *testing.T) {
 	bound := place
 	bound.Scope = testRexID
 	recordRoutedPlace(t, d.Store, bound)
-	if c := rows()["watch talkable panes"]; c.Status != doctorPass || !strings.Contains(c.Detail, bound.WhereBound()) {
+	if c := rows()["watch talkable [talkable] panes"]; c.Status != doctorPass || !strings.Contains(c.Detail, bound.WhereBound()) {
 		t.Fatalf("moved: row %+v, want a PASS naming %s", c, bound.WhereBound())
 	}
-	if c := doctorByName(doctorHerdrChecks(ctx, d))["watch talkable panes"]; c.Status != doctorPass {
+	if c := doctorByName(doctorHerdrChecks(ctx, d))["watch talkable [talkable] panes"]; c.Status != doctorPass {
 		t.Fatalf("doctor's herdr checks: row %+v, want the watch's row", c)
 	}
 	offHerdr := d
 	offHerdr.Herdr = nil
-	if c := doctorByName(doctorHerdrChecks(ctx, offHerdr))["watch talkable panes"]; c.Status != doctorPass {
+	if c := doctorByName(doctorHerdrChecks(ctx, offHerdr))["watch talkable [talkable] panes"]; c.Status != doctorPass {
 		t.Fatalf("doctor's checks off herdr: row %+v, want the watch's row", c)
 	}
-	waitWatchMove(t, d.Store, "talkable", engine.PanesMove{To: place.Recorded(), Since: time.Now().Add(-time.Hour),
+	waitWatchMove(t, d.Store, "talkable [talkable]", engine.PanesMove{To: place.Recorded(), Since: time.Now().Add(-time.Hour),
 		Reason: "two Rex sessions are labelled reviews"})
-	if c := rows()["watch talkable panes"]; c.Status != doctorWarn || !strings.Contains(c.Detail, "labelled reviews") ||
+	if c := rows()["watch talkable [talkable] panes"]; c.Status != doctorWarn || !strings.Contains(c.Detail, "labelled reviews") ||
 		!strings.Contains(c.Detail, "the other watches go on") {
 		t.Fatalf("waits: row %+v, want a WARN saying why", c)
 	}
-	if _, ok := rows()["watch zhuravel panes"]; ok {
+	if _, ok := rows()["watch zhuravel [*] panes"]; ok {
 		t.Fatal("a watch on the daemon's binding with nothing to move has a row")
 	}
 }
@@ -212,9 +214,9 @@ func TestTheBoardSaysAWatchsMoveAndWhereItsPRsPanesRun(t *testing.T) {
 	if f := screenFacts(ctx, d); len(f.Controls) != 0 {
 		t.Fatalf("controls %+v with no move that waits", f.Controls)
 	}
-	waitWatchMove(t, st, "talkable", engine.PanesMove{To: place.Recorded(), Since: time.Now(), Reason: "two Rex sessions are labelled reviews"})
-	want := tui.ControlFact{Full: "watch talkable's panes moving to " + place.Where() + " waits: two Rex sessions are labelled reviews",
-		Short: "talkable panes moving"}
+	waitWatchMove(t, st, "talkable [talkable]", engine.PanesMove{To: place.Recorded(), Since: time.Now(), Reason: "two Rex sessions are labelled reviews"})
+	want := tui.ControlFact{Full: "watch talkable [talkable]'s panes moving to " + place.Where() + " waits: two Rex sessions are labelled reviews",
+		Short: "talkable [talkable] panes moving"}
 	if f := screenFacts(ctx, d); len(f.Controls) != 1 || f.Controls[0] != want {
 		t.Fatalf("controls %+v\nwant %+v", f.Controls, want)
 	}
@@ -230,5 +232,48 @@ func TestTheBoardSaysAWatchsMoveAndWhereItsPRsPanesRun(t *testing.T) {
 	}
 	if panes["talkable/talkable#11920"] != terminal.BackendRex || panes["zhuravel/app#7"] != "" {
 		t.Fatalf("rows' panes %v, want rex on the routed watch's PRs alone", panes)
+	}
+}
+
+// Two watches of one owner, a routed one that includes one repository
+// beside the owner's main one, have a row each under their own names (the
+// owner and its includes): doctor's row, status's pause and the titles'
+// fact of the routed watch's move name it alone, never the main watch (the
+// S13 review's P3-3).
+func TestTwoWatchesOfOneOwnerAreSaidUnderTheirOwnNames(t *testing.T) {
+	st, _, d := panesStatusFixture(t)
+	ctx := context.Background()
+	cfg := *d.Config
+	cfg.Watches = slices.Insert(slices.Clone(cfg.Watches), 0, config.Watch{Owner: "talkable", Include: []string{"sandbox"},
+		Identity: "talkable-app", PollIdentity: "zhuravel", Panes: terminal.BackendRex})
+	d.Config = &cfg
+	place := cfg.ReviewPanesOn(terminal.BackendRex)
+	since := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)
+	waitWatchMove(t, st, "talkable [sandbox]", engine.PanesMove{To: place.Recorded(), Since: since,
+		Reason: "two Rex sessions are labelled reviews"})
+
+	r, err := statusGather(ctx, d, statusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := watchPauses(r); len(p) != 1 || p[0].Scope != "watch:talkable [sandbox]" ||
+		p[0].Reason != "moving watch talkable [sandbox]'s review panes to "+place.Where() {
+		t.Fatalf("pauses %+v, want the routed watch's alone, under its name", p)
+	}
+	if want := "watch talkable [sandbox]'s panes in " + place.Where(); r.Daemons[0].Panes != want {
+		t.Fatalf("panes %q, want %q", r.Daemons[0].Panes, want)
+	}
+	dd := doctorDeps{Store: st, Config: &cfg}
+	rows := map[string]doctorCheck{}
+	for _, c := range doctorWatchPanes(ctx, dd) {
+		rows[c.Name] = c
+	}
+	if c, ok := rows["watch talkable [sandbox] panes"]; !ok || c.Status != doctorWarn || len(rows) != 1 {
+		t.Fatalf("doctor's rows %+v, want the routed watch's WARN alone, under its name", rows)
+	}
+	want := tui.ControlFact{Full: "watch talkable [sandbox]'s panes moving to " + place.Where() + " waits: two Rex sessions are labelled reviews",
+		Short: "talkable [sandbox] panes moving"}
+	if f := screenFacts(ctx, d); len(f.Controls) != 1 || f.Controls[0] != want {
+		t.Fatalf("controls %+v\nwant %+v", f.Controls, want)
 	}
 }

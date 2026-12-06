@@ -112,3 +112,30 @@ func TestAWatchsPanesIsCheckedAsTheBackendIs(t *testing.T) {
 		}
 	}
 }
+
+// Each watch has a name of its owner and its includes (sorted, in
+// brackets), and " #n" for the n-th watch of a name: two watches of one
+// owner, such as a routed one that includes one repository beside the
+// owner's main one, never share the record of their panes' move or a row
+// of status and doctor (the S13 review's P3-3).
+func TestEachWatchHasANameOfItsOwnerAndItsIncludes(t *testing.T) {
+	c := &Config{Watches: []Watch{
+		{Owner: "talkable"},
+		{Owner: "talkable", Include: []string{"sandbox", "app"}},
+		{Owner: "zhuravel"},
+		{Owner: "talkable", Include: []string{"app", "sandbox"}},
+		{Owner: "talkable", Exclude: []string{"shop"}},
+	}}
+	want := []string{"talkable", "talkable [app, sandbox]", "zhuravel", "talkable [app, sandbox] #2", "talkable #2"}
+	for i := range c.Watches {
+		if got := c.WatchName(&c.Watches[i]); got != want[i] {
+			t.Errorf("watch %d: name %q, want %q", i+1, got, want[i])
+		}
+	}
+	if got := c.WatchName(&Watch{Owner: "example", Include: []string{"shop"}}); got != "example [shop]" {
+		t.Errorf("a watch of no config: name %q, want its owner and includes", got)
+	}
+	if got := c.WatchName(nil); got != "" {
+		t.Errorf("no watch: name %q, want none", got)
+	}
+}

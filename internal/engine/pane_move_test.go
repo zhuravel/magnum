@@ -393,10 +393,12 @@ func TestAMoveParksEveryPRsSessionsThenRestarts(t *testing.T) {
 	slotCalls, calls := len(h.sl.all()), len(h.ag.all())
 	ma.since()
 	h.moveToReviews()
-	// A watch's routed destination and its move's wait (bridge S13): the
-	// move forgets every id, so both records go with it.
+	// A watch's routed destination and its move's wait (bridge S13), under
+	// the watch's name and under its owner alone (a build before the
+	// names): the move forgets every id, so the records go with it.
 	for k, v := range map[string]string{store.KVRoutedPanes(terminal.BackendRex): `{"backend":"rex","name":"reviews","socket":"/r.sock"}`,
-		KVWatchPanesMove("talkable"): `{"since":"2026-12-06T10:00:00Z","reason":"x"}`} {
+		KVWatchPanesMove("talkable [talkable]"): `{"since":"2026-12-06T10:00:00Z","reason":"x"}`,
+		KVWatchPanesMove("talkable"):            `{"since":"2026-12-06T10:00:00Z","reason":"x"}`} {
 		if err := h.st.SetKV(h.ctx, k, v); err != nil {
 			t.Fatal(err)
 		}
@@ -405,7 +407,7 @@ func TestAMoveParksEveryPRsSessionsThenRestarts(t *testing.T) {
 	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
 		t.Fatalf("tick = %v, want ErrRestartForPanes", err)
 	}
-	for _, k := range []string{store.KVRoutedPanes(terminal.BackendRex), KVWatchPanesMove("talkable")} {
+	for _, k := range []string{store.KVRoutedPanes(terminal.BackendRex), KVWatchPanesMove("talkable [talkable]"), KVWatchPanesMove("talkable")} {
 		if v, ok := kvValue(h, k); ok {
 			t.Errorf("kv %s = %q after the move forgot every id, want it gone", k, v)
 		}

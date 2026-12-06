@@ -30,7 +30,9 @@ var routableBackends = []string{terminal.BackendHerdr, terminal.BackendRex, term
 
 // watchPanes is one watch's review panes as status and doctor say them.
 type watchPanes struct {
-	Owner string
+	// Name is the watch's name (config.WatchName: its owner and includes),
+	// which every line and row says and its move is recorded under.
+	Name string
 	// Routed: the config puts its panes on a destination of their own
 	// (config.WatchRouted), To; else they are on the daemon's binding.
 	Routed bool
@@ -69,8 +71,9 @@ func readWatchPanes(ctx context.Context, st *store.Store, cfg *config.Config) []
 	}
 	moves := map[string]engine.PanesMove{}
 	for i := range cfg.Watches {
-		if mv, ok := engine.ReadWatchPanesMove(ctx, st, cfg.Watches[i].Owner); ok {
-			moves[cfg.Watches[i].Owner] = mv
+		name := cfg.WatchName(&cfg.Watches[i])
+		if mv, ok := engine.ReadWatchPanesMove(ctx, st, name); ok {
+			moves[name] = mv
 		}
 	}
 	if len(cfg.RoutedBackends()) == 0 && len(recs) == 0 && len(moves) == 0 {
@@ -89,7 +92,7 @@ func readWatchPanes(ctx context.Context, st *store.Store, cfg *config.Config) []
 	var out []watchPanes
 	for i := range cfg.Watches {
 		w := &cfg.Watches[i]
-		wp := watchPanes{Owner: w.Owner, Routed: cfg.WatchRouted(w)}
+		wp := watchPanes{Name: cfg.WatchName(w), Routed: cfg.WatchRouted(w)}
 		if wp.Routed {
 			b := cfg.WatchPanesBackend(w)
 			wp.To = cfg.WatchPanes(w)
@@ -97,13 +100,13 @@ func readWatchPanes(ctx context.Context, st *store.Store, cfg *config.Config) []
 				wp.To = rec
 			}
 		}
-		if d, ok := due[w.Owner]; ok {
+		if d, ok := due[wp.Name]; ok {
 			wp.Due = d.n
 			for _, b := range slices.Sorted(maps.Keys(d.from)) {
 				wp.From = append(wp.From, place(b))
 			}
 		}
-		if mv, ok := moves[w.Owner]; ok {
+		if mv, ok := moves[wp.Name]; ok {
 			wp.Move = &mv
 		}
 		if wp.Routed || wp.Due > 0 || wp.Move != nil {
@@ -120,7 +123,7 @@ type dueOf struct {
 	from map[string]bool
 }
 
-// watchPanesDue counts, by watch owner, the PRs whose sessions hold ids of
+// watchPanesDue counts, by watch name, the PRs whose sessions hold ids of
 // another destination than the one the config puts their watch's panes on
 // (config.RepoPanesBackend), as the daemon's next try of the watches' moves
 // would move them. Ids no destination knows are left out, as the move
@@ -164,20 +167,21 @@ func watchPanesDue(ctx context.Context, st *store.Store, cfg *config.Config) map
 		if !known || len(from) == 0 {
 			continue
 		}
-		d := out[w.Owner]
+		watch := cfg.WatchName(w)
+		d := out[watch]
 		if d.from == nil {
 			d.from = map[string]bool{}
 		}
 		d.n++
 		maps.Copy(d.from, from)
-		out[w.Owner] = d
+		out[watch] = d
 	}
 	return out
 }
 
 // watchMoveDue is the sentence of watch w's move that is due.
 func watchMoveDue(w watchPanes) string {
-	return fmt.Sprintf("watch %s's review panes go to %s, and %d of its PRs' panes are on %s", w.Owner, w.where(), w.Due,
+	return fmt.Sprintf("watch %s's review panes go to %s, and %d of its PRs' panes are on %s", w.Name, w.where(), w.Due,
 		strings.Join(w.From, " and "))
 }
 
@@ -194,8 +198,8 @@ func statusGatherWatchPanes(ctx context.Context, d statusDeps, r *statusReport) 
 		switch {
 		case w.Move != nil:
 			mv := *w.Move
-			r.Pauses = append(r.Pauses, statusPause{Scope: "watch:" + w.Owner, Since: &mv.Since,
-				Reason: fmt.Sprintf("moving watch %s's review panes to %s", w.Owner, mv.To.Where()),
+			r.Pauses = append(r.Pauses, statusPause{Scope: "watch:" + w.Name, Since: &mv.Since,
+				Reason: fmt.Sprintf("moving watch %s's review panes to %s", w.Name, mv.To.Where()),
 				Detail: panesMoveWait(mv) + "; its PRs' new rounds wait, the other watches go on",
 				Fix:    watchMoveFix})
 		case w.Due > 0:
@@ -206,13 +210,13 @@ func statusGatherWatchPanes(ctx context.Context, d statusDeps, r *statusReport) 
 }
 
 // watchesPanesText is where the routed watches' panes are, for the review
-// daemon's line: "watch talkable's panes in Rex session reviews (id
-// session:…)"; "" for none.
+// daemon's line: "watch talkable [sandbox]'s panes in Rex session reviews
+// (id session:…)"; "" for none.
 func watchesPanesText(ws []watchPanes) string {
 	var out []string
 	for _, w := range ws {
 		if w.Routed {
-			out = append(out, fmt.Sprintf("watch %s's panes in %s", w.Owner, w.where()))
+			out = append(out, fmt.Sprintf("watch %s's panes in %s", w.Name, w.where()))
 		}
 	}
 	return strings.Join(out, "; ")
@@ -223,18 +227,18 @@ func watchesPanesText(ws []watchPanes) string {
 func doctorWatchPanes(ctx context.Context, d doctorDeps) []doctorCheck {
 	var out []doctorCheck
 	for _, w := range readWatchPanes(ctx, d.Store, d.Config) {
-		name := "watch " + w.Owner + " panes"
+		name := "watch " + w.Name + " panes"
 		switch {
 		case w.Move != nil:
 			mv := *w.Move
 			out = append(out, doctorWarned(name, fmt.Sprintf("the move of watch %s's review panes to %s %s (since %s); its PRs' "+
-				"new rounds wait, the other watches go on", w.Owner, mv.To.Where(), panesMoveWait(mv), inspClock(time.Now(), mv.Since)),
+				"new rounds wait, the other watches go on", w.Name, mv.To.Where(), panesMoveWait(mv), inspClock(time.Now(), mv.Since)),
 				watchMoveFix))
 		case w.Due > 0:
 			out = append(out, doctorWarned(name, watchMoveDue(w)+": the daemon that runs this config parks and moves them at its next tick",
 				"a daemon started before the change: `magnum daemon-restart --drain`"))
 		default:
-			out = append(out, doctorOK(name, fmt.Sprintf("watch %s's review panes are in %s", w.Owner, w.where())))
+			out = append(out, doctorOK(name, fmt.Sprintf("watch %s's review panes are in %s", w.Name, w.where())))
 		}
 	}
 	return out
@@ -248,10 +252,10 @@ func screenWatchFacts(ctx context.Context, st *store.Store, cfg *config.Config) 
 	}
 	var out []tui.ControlFact
 	for i := range cfg.Watches {
-		owner := cfg.Watches[i].Owner
-		if mv, ok := engine.ReadWatchPanesMove(ctx, st, owner); ok {
-			out = append(out, tui.ControlFact{Full: fmt.Sprintf("watch %s's panes moving to %s %s", owner, mv.To.Where(), panesMoveWait(mv)),
-				Short: owner + " panes moving"})
+		name := cfg.WatchName(&cfg.Watches[i])
+		if mv, ok := engine.ReadWatchPanesMove(ctx, st, name); ok {
+			out = append(out, tui.ControlFact{Full: fmt.Sprintf("watch %s's panes moving to %s %s", name, mv.To.Where(), panesMoveWait(mv)),
+				Short: name + " panes moving"})
 		}
 	}
 	return out
