@@ -581,8 +581,9 @@ func (r *Runtime) lostPane(ctx context.Context, o agents.Observation) []Event {
 	why := "its pane was lost"
 	if o.Restart != nil { // agents.Observation.Restart: the agent ended with its server's restart, its turn too
 		why += " (" + o.Restart.String() + ")"
+		r.cutByRestart(ctx, t, a, pr, role.Name, why)
 	}
-	err = r.recoverRole(ctx, t, a, role, why, false)
+	err = r.recoverRole(ctx, t, a, role, why, false, o.Restart != nil)
 	if spent, ok := errors.AsType[errRecoveriesSpent](err); ok {
 		return []Event{r.lostEvent(t, a, role, spent)}
 	}
@@ -597,6 +598,34 @@ func (r *Runtime) lostPane(ctx context.Context, o agents.Observation) []Event {
 		r.log.Warn("recover a lost pane", "task", t.ID, "role", role.Name, "err", err)
 	}
 	return nil
+}
+
+// restartCutWord leads (after RecoveryPrefix) the error of a run whose turn
+// a restart of the pane server cut (cutByRestart), which a stage rebuilt
+// after a daemon restart reads (restartCut).
+const restartCutWord = "cut by the restart: "
+
+// cutByRestart ends the runs of role in attempt a of task t (owner row pr) in
+// flight, whose turn a restart of the pane server ended with their agent
+// (why says it), as a recovery hands runs over: abandoned with
+// RecoveryPrefix and restartCutWord, their prompts let go, the role due its
+// recovery. No agent works on them any more, so neither a drain for a
+// reboot nor a move of the factory's panes, which wait for the turns in
+// flight (TurnsInFlight) and hold the recovery's prompt (MayPrompt), waits
+// for a turn that waits for it; the recovery resumes the conversation once
+// they are lifted, or at once when nothing holds it.
+func (r *Runtime) cutByRestart(ctx context.Context, t registry.Task, a registry.Attempt, pr store.PR, role, why string) {
+	old := r.runsInFlight(ctx, pr, role)
+	if len(old) == 0 {
+		return
+	}
+	st, err := r.stateFor(ctx, a.ID, role)
+	if err != nil {
+		return
+	}
+	r.letGoOf(ctx, t, old)
+	r.handOver(ctx, st, old, restartCutWord+why)
+	r.log.Info("a restart of the pane server cut a turn", "task", t.ID, "role", role, "runs", len(old))
 }
 
 // dueAfterRestart makes the recovery that waits for role of attempt, whose

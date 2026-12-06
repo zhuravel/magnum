@@ -253,10 +253,10 @@ func openFactoryFixer(ctx context.Context, c *Context, d *actDeps, t actTarget, 
 	}
 	target := cmp.Or(store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID))
 	res.Agent, res.PaneID, res.WorkspaceID = store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID), store.Deref(sess.HerdrWorkspaceID)
-	if fb := d.Cfg.FactoryPanes(); offHerdr(fb) {
+	if fb := factoryPanesNow(ctx, d.Cfg, d.Layout); offHerdr(fb) { // where the agents run: the recorded place while a move waits
 		return openFactoryFixerShown(ctx, c, d, label, o, res, fb, back)
 	}
-	fs := d.Cfg.FactoryHerdr()
+	fs := factoryHerdrNow(ctx, d.Cfg, d.Layout)
 	res.Note = "in the factory's herdr session " + fs.Name
 	if err := d.factoryHerdrOf(fs).AgentFocus(ctx, target); err != nil {
 		if herdr.IsCode(err, herdr.CodeAgentNotFound) {

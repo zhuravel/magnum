@@ -269,6 +269,56 @@ func TestATurnEndOnAHintBackendCountsTheHooksAndThePaneAgainstTheTranscript(t *t
 	})
 }
 
+// Claude Code writes no turn_duration for some of its Stops. On a hint
+// backend the turn-end tally reads the transcript as the decider does (the
+// main thread's assistant entry that stopped on end_turn, no work after
+// it, ends the turn), so a pane idle and the hooks' own Stop at such an end
+// count as agreeing with it, never as a disagreement. On herdr the
+// transcript ends a turn by its turn_duration alone, as before: an end_turn
+// with none moves no hooks' state.
+func TestAClaudeTurnEndWithNoTurnDurationCountsAsEndedInTheShadowTally(t *testing.T) {
+	endTurn := func(at time.Time) tline { return stopped(assistantSays(at, "Report written."), "end_turn") }
+	t.Run("on a hint backend", func(t *testing.T) {
+		e := newHintEnv(t, "rex")
+		tr := e.claudeTranscript()
+		id := e.promptClaude()
+		prompted := e.clock.Now()
+		e.clock.Add(30 * time.Second)
+		if o := e.observe()[RoleClaude]; o.Status != herdr.StatusWorking {
+			t.Fatalf("working reading = %+v", o)
+		}
+		tr.add(userPrompt(prompted, "/code-review"), endTurn(prompted.Add(20*time.Second)))
+		e.clock.Add(5 * time.Second)
+		e.h.setAgentStatus(claudeAgent, herdr.StatusIdle)
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID)) // the look ends the run
+		if r := e.run1(id); r.State != store.RunEnded {
+			t.Fatalf("run %s, want ended by the Stop", r.State)
+		}
+		want := []HookAgreement{
+			{Kind: KindClaude, Panes: "rex", Pair: PairHooksTranscript, Agreed: 1},
+			{Kind: KindClaude, Panes: "rex", Pair: PairPaneTranscript, Agreed: 1},
+		}
+		if got := e.shadow(); !slices.Equal(got, want) {
+			t.Fatalf("shadow = %+v, want %+v: the transcript's end_turn ended the turn", got, want)
+		}
+	})
+	t.Run("on herdr", func(t *testing.T) {
+		e := newEnv(t)
+		tr := e.claudeTranscript()
+		e.promptClaude()
+		s := e.session(RoleClaude)
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameUserPromptSubmit, claudeSID))
+		said := e.clock.Now()
+		tr.add(userPrompt(said, "/code-review"), endTurn(said.Add(20*time.Second)))
+		e.h.setAgentStatus(claudeAgent, herdr.StatusIdle)
+		e.clock.Add(30 * time.Second)
+		e.observe()
+		if got := e.m.hookStateOf(s.ID); got != HookWorking {
+			t.Fatalf("hooks' state after an end_turn with no turn_duration on herdr: %q, want still working", got)
+		}
+	})
+}
+
 // On a hint backend a disagreement's event names the pane's status as what
 // the hooks differed from, and the backend.
 func TestOnAHintBackendADisagreementNamesThePane(t *testing.T) {

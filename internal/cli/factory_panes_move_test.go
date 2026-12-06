@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -18,10 +20,12 @@ import (
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
@@ -405,5 +409,71 @@ func TestTheGuardSeesTheReviewSpaceOnTheSameSocket(t *testing.T) {
 				t.Fatal("the guard does not read magnum's review panes while a move waits")
 			}
 		})
+	}
+}
+
+// A move of the factory's panes ends the daemon with a non-zero status, as
+// a failure does: launchd's KeepAlive starts it again on a failed exit
+// alone, and the next daemon opens the panes where they moved. A stop is 0.
+func TestTheFactoryDaemonExitsNonZeroOnceItsPanesMoved(t *testing.T) {
+	c := &Context{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	log := slog.New(slog.DiscardHandler)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"a stop", nil, 0},
+		{"a move under launchd", factory.ErrPanesMoved, 1},
+		{"a move by hand", fmt.Errorf("start it again by hand: %w", factory.ErrPanesMoved), 1},
+		{"a failure", errors.New("the registry is gone"), 1},
+	} {
+		if got := factoryDaemonExit(c, log, tc.err); got != tc.want {
+			t.Errorf("%s: exit %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// While a move from one herdr session to another waits, the factory's
+// runtime drives the panes where the agents store records them (its
+// binding is the move's From: the volume heal judges that place), and the
+// herdr hold's reveal opens that session, never the config's new one.
+func TestAFactoryMovingBetweenHerdrSessionsDrivesAndRevealsTheRecordedOne(t *testing.T) {
+	sess := newFakeHerdrSession(t)
+	withFactoryBackends(t, (&movingFakes{fakes: map[terminal.Endpoint]*terminaltest.Fake{}}).open)
+	var revealed []string
+	prev := factoryRevealer
+	factoryRevealer = func(_ context.Context, _ execx.Runner, _ config.Terminal, _ string, o reveal.Options) (reveal.Outcome, error) {
+		revealed = append(revealed, o.Session)
+		return reveal.Outcome{Session: o.Session}, nil
+	}
+	t.Cleanup(func() { factoryRevealer = prev })
+	cfg := moveConfig(t, sess)
+	c := factoryContext(t, cfg)
+	d, err := buildFactoryDaemon(c, slog.LevelInfo) // records herdr session factory on sess's socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := d.deps.Panes
+	_ = d.Close()
+	rowWithIDs(t, c.agentsStore(t))
+	cfg.Factory.HerdrSession, cfg.Factory.HerdrSocket = "next", filepath.Join(t.TempDir(), "next.sock")
+
+	d, err = buildFactoryDaemon(c, slog.LevelInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if d.deps.PanesMove == nil || !d.Runtime.Binding().Same(from) || d.Runtime.Binding().Name != "factory" {
+		t.Fatalf("the runtime drives %+v (move %+v), want the recorded %+v", d.Runtime.Binding(), d.deps.PanesMove, from)
+	}
+	if d.deps.Reveal == nil {
+		t.Fatal("no reveal of the factory's herdr session")
+	}
+	if err := d.deps.Reveal(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(revealed, []string{"factory"}) {
+		t.Fatalf("the reveal opened %q, want the recorded session factory", revealed)
 	}
 }

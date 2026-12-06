@@ -86,9 +86,11 @@ func runFactoryTalkCmd(c *Context, pos []string) int {
 // and the next still runs: the liaison talks all the same, and you may find
 // it yourself. Off herdr (the factory's panes on Rex or herdr-core) the pane
 // is shown through their backend instead, and where it is printed, with the
-// backend's hint below it (the command's one show).
+// backend's hint above it (the command's one show). It looks where the
+// factory's agents run (factoryPanesNow): the recorded place while a move
+// of them waits.
 func stepIntoLiaison(ctx context.Context, c *Context, id int64) {
-	if fb := c.Config.FactoryPanes(); offHerdr(fb) {
+	if fb := factoryPanesNow(ctx, c.Config, c.Layout); offHerdr(fb) {
 		shown, err := showLiaison(ctx, c, fb, id, func(ctx context.Context, pane string) (app.Shown, error) {
 			return daemonSys.showPane(ctx, c.Config, fb, pane)
 		})
@@ -99,7 +101,7 @@ func stepIntoLiaison(ctx context.Context, c *Context, id int64) {
 		fmt.Fprintln(c.Stdout, withHint(steppedInto("the liaison", shown), shown.Hint))
 		return
 	}
-	session := c.Config.FactoryHerdr()
+	session := factoryHerdrNow(ctx, c.Config, c.Layout)
 	target, err := liaisonTarget(ctx, c, id)
 	if err == nil {
 		err = daemonSys.focusAgent(ctx, session.Socket, target)

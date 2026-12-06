@@ -89,14 +89,15 @@ func TestALocalReviewOffHerdrWaitsForTheReviewPanesInNoHerdrWords(t *testing.T) 
 
 // moveRuntime is the fake runtime with the runtime's part of a move of the
 // factory's panes (panesMover): held is what its park answers held on,
-// parkErr its error; steps are the move's calls in order ("park",
-// "forget").
+// parkErr its error, forgetErr its forget's; steps are the move's calls in
+// order ("park", "forget", and the harness's "record").
 type moveRuntime struct {
 	*fakeRuntime
-	mu      sync.Mutex
-	held    string
-	parkErr error
-	steps   []string
+	mu        sync.Mutex
+	held      string
+	parkErr   error
+	forgetErr error
+	steps     []string
 }
 
 func (m *moveRuntime) ParkForMove(context.Context) (string, error) {
@@ -110,7 +111,22 @@ func (m *moveRuntime) ForgetPanes(context.Context) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.steps = append(m.steps, "forget")
+	if m.forgetErr != nil {
+		return 0, m.forgetErr
+	}
 	return 3, nil
+}
+
+func (m *moveRuntime) step(s string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.steps = append(m.steps, s)
+}
+
+func (m *moveRuntime) setForget(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.forgetErr = err
 }
 
 func (m *moveRuntime) set(held string, err error) {
@@ -148,6 +164,7 @@ func newMoveHarness(t *testing.T, from, to terminal.Endpoint, supervised bool) *
 				return m.toErr
 			},
 			Record: func(context.Context) error {
+				m.mr.step("record") // the one list of the move's steps, in their order
 				m.mu.Lock()
 				defer m.mu.Unlock()
 				m.recorded = append(m.recorded, to)
@@ -224,8 +241,8 @@ func TestADaemonThatOwesAMoveHoldsNewWorkThenParksForgetsAndRecords(t *testing.T
 			if !errors.Is(err, ErrPanesMoved) {
 				t.Fatalf("the tick after the turn ended = %v, want the move done", err)
 			}
-			if steps := m.mr.calls(); !slices.Equal(steps, []string{"park", "forget"}) {
-				t.Fatalf("the move's steps %q, want one park then one forget", steps)
+			if steps := m.mr.calls(); !slices.Equal(steps, []string{"park", "forget", "record"}) {
+				t.Fatalf("the move's steps %q, want one park, one forget, then the record", steps)
 			}
 			if rec := m.records(); len(rec) != 1 || rec[0] != tc.to {
 				t.Fatalf("recorded %+v, want %+v once", rec, tc.to)
@@ -330,6 +347,103 @@ func TestAMoveWaitsForTheOldServerAParkAndANewDestinationItCannotTell(t *testing
 	}
 	if len(m.e.Blocking()) != 0 {
 		t.Fatalf("blockers %q after the move, want none", m.e.Blocking())
+	}
+}
+
+// A park that fails other than for a server that is down (a read that
+// times out) and a forget that fails stop the move where they are: what
+// follows them never runs, nothing is recorded, the daemon goes on (no
+// ErrPanesMoved), and the wait names the failure. A record of the new
+// place while rows keep the old server's ids, or while live agents were
+// never parked, is S5's bug: the next daemon would drive the new place with
+// the old ids and start a second of a live role beside it.
+func TestAMoveStopsWhereItsParkOrForgetFails(t *testing.T) {
+	m := newMoveHarness(t, hcFactory, rexFactory, true)
+	m.stage(config.FactoryStageAgents, idleStage)
+
+	m.mr.set("", fmt.Errorf("herdr-core: read the panes: %w", terminal.ErrTimeout))
+	if err := m.e.Tick(m.ctx); err != nil {
+		t.Fatalf("the tick = %v under a park that timed out, want a wait", err)
+	}
+	if steps := m.mr.calls(); !slices.Equal(steps, []string{"park"}) || len(m.records()) != 0 {
+		t.Fatalf("a park that timed out went on: steps %q, records %+v", steps, m.records())
+	}
+	if why := m.moveReason(); !strings.Contains(why, hcFactory.Where()+" does not answer") || !strings.Contains(why, "read the panes") {
+		t.Fatalf("the move's wait %q, want the old place that does not answer", why)
+	}
+
+	m.mr.set("", nil)
+	m.mr.setForget(errors.New("the agents store is busy"))
+	if err := m.e.Tick(m.ctx); err != nil {
+		t.Fatalf("the tick = %v under a forget that failed, want a wait", err)
+	}
+	if steps := m.mr.calls(); !slices.Equal(steps, []string{"park", "park", "forget"}) || len(m.records()) != 0 {
+		t.Fatalf("a forget that failed went on: steps %q, records %+v", steps, m.records())
+	}
+	if why := m.moveReason(); !strings.Contains(why, "the agents store is busy") {
+		t.Fatalf("the move's wait %q, want the forget's failure", why)
+	}
+
+	m.mr.setForget(nil)
+	if err := m.e.Tick(m.ctx); !errors.Is(err, ErrPanesMoved) {
+		t.Fatalf("the tick = %v once the forget works, want the move done", err)
+	}
+	if steps := m.mr.calls(); !slices.Equal(steps[len(steps)-3:], []string{"park", "forget", "record"}) {
+		t.Fatalf("the move's steps %q, want it done in its order at last", steps)
+	}
+}
+
+// The move's NEEDS YOU counts only the time it waits on something you can
+// act on (the old server down, you in a pane, a destination refused), never
+// turns in flight, which end by themselves (a writer's turn of more than
+// half an hour is ordinary at a switch); and its line follows the current
+// reason: a new reason clears the blocker, which comes again naming it.
+func TestTheMovesNeedsYouCountsOnlyWaitsYouCanActOnAndNamesTheCurrentOne(t *testing.T) {
+	m := newMoveHarness(t, hcFactory, rexFactory, true)
+	writer := m.task("PR-12503", registry.TaskActive, "coding")
+	m.stage(config.FactoryStageAgents, idleStage)
+	m.sendTo(writer, "coding", "fx-writer")
+
+	m.tickAndWait()
+	m.clock.Add(holdNeedsYou + time.Minute)
+	m.tickAndWait()
+	if why := m.moveReason(); !strings.Contains(why, "what is in flight ends first") {
+		t.Fatalf("the move's wait %q, want the turn in flight", why)
+	}
+	if b := m.e.Blocking(); len(b) != 0 {
+		t.Fatalf("blockers %q while a turn is in flight, want none: nothing of yours helps", b)
+	}
+
+	m.rt.endRuns("fx-writer")
+	m.mr.set("", fmt.Errorf("herdr-core: %w", terminal.ErrNoServer))
+	m.tickAndWait()
+	if b := m.e.Blocking(); len(b) != 0 {
+		t.Fatalf("blockers %q as the old server's wait begins, want none before half an hour of it", b)
+	}
+	m.clock.Add(holdNeedsYou)
+	m.tickAndWait()
+	if b := m.e.Blocking(); len(b) != 1 || !strings.Contains(b[0], "no server runs in herdr-core space factory") {
+		t.Fatalf("blockers %q, want the old server's after half an hour of it", b)
+	}
+
+	m.mr.set("PR-12503's liaison: you are in its pane", nil)
+	m.tickAndWait()
+	if b := m.e.Blocking(); len(b) != 1 || !strings.Contains(b[0], "you are in its pane") || strings.Contains(b[0], "no server") {
+		t.Fatalf("blockers %q, want the line of the current reason", b)
+	}
+
+	m.sendTo(writer, "coding", "fx-writer") // work in flight again: nothing of yours helps
+	m.mr.set("", nil)
+	m.tickAndWait()
+	if b := m.e.Blocking(); len(b) != 0 {
+		t.Fatalf("blockers %q while a turn is in flight again, want none", b)
+	}
+
+	m.rt.endRuns("fx-writer") // the turn ended: the count of a wait of yours starts over
+	m.mr.set("", fmt.Errorf("herdr-core: %w", terminal.ErrNoServer))
+	m.tickAndWait()
+	if b := m.e.Blocking(); len(b) != 0 {
+		t.Fatalf("blockers %q as a wait of yours begins again, want its half hour counted anew", b)
 	}
 }
 

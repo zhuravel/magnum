@@ -329,6 +329,29 @@ func TestSameComparesBindingsNotSockets(t *testing.T) {
 	}
 }
 
+// Two destinations are on one server when their backend and socket are
+// one, whatever their names: a restart of that server ends both's programs.
+func TestSameServerIsOneBackendAndOneSocket(t *testing.T) {
+	const sock = "/tmp/magnum/one.sock"
+	rex := func(name, socket string) terminal.Endpoint {
+		return terminal.Endpoint{Backend: terminal.BackendRex, Name: name, Socket: socket}
+	}
+	for _, c := range []struct {
+		name string
+		a, b terminal.Endpoint
+		want bool
+	}{
+		{"two Rex sessions on one socket", rex("reviews", sock), rex("factory", "/tmp/magnum//one.sock"), true},
+		{"one Rex session name on two sockets", rex("reviews", sock), rex("reviews", "/tmp/magnum/two.sock"), false},
+		{"two backends on one socket", rex("reviews", sock), terminal.Endpoint{Name: "reviews", Socket: sock}, false},
+		{"herdr with no backend named", terminal.Endpoint{Name: "a", Socket: sock}, terminal.Endpoint{Backend: "herdr", Name: "b", Socket: sock}, true},
+	} {
+		if got := c.a.SameServer(c.b); got != c.want {
+			t.Errorf("%s: SameServer = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A binding is named by its backend's word for its place, and a move between
 // two herdr sessions in the words every build used ("herdr session default
 // to reviews"); a move that leaves herdr names both places.

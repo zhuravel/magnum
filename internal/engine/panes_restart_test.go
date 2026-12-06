@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -355,5 +356,180 @@ func TestALostSessionOnHerdrClosesItsPaneAsBefore(t *testing.T) {
 	}
 	if evs := h.events(evPanesRestarted); len(evs) != 0 {
 		t.Fatalf("%s events on herdr = %+v", evPanesRestarted, evs)
+	}
+}
+
+// restartOf is the restart a test's lost observations name: rex's first,
+// noticed at at, by its new shells.
+func restartOf(at time.Time) *agents.PaneRestart {
+	return &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells}
+}
+
+// lostObs is the observation of session s of PR prID lost to restart r.
+func lostObs(prID int64, s store.Session, r *agents.PaneRestart) agents.Observation {
+	return agents.Observation{Kind: agents.ObsLost, PRID: prID, Role: agents.Role(s.Role), Session: s, Restart: r}
+}
+
+// resumedRoles are the starts lost's sessions resume as, "<role>:sid-<role>".
+func resumedRoles(lost []store.Session) []string {
+	var out []string
+	for _, s := range lost {
+		out = append(out, s.Role+":sid-"+s.Role)
+	}
+	return out
+}
+
+// A restart that ends the reviewer and the judge of one PR resumes both in
+// the job the first one's observation queued, though the second's arrives
+// while that job runs and its own job is refused (the key runs): the job
+// takes the sessions that wait again until none does, so none waits for
+// the reconcile.
+func TestASecondSessionARestartEndedResumesInTheJobThatRuns(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, restartOf(at))
+	if len(lost) < 2 {
+		t.Fatalf("lost %+v, want the reviewer and the judge", lost)
+	}
+	h.ag.mu.Lock()
+	h.ag.obs = nil // they arrive one by one below
+	var second sync.Once
+	h.ag.onStart = func(config.Role, string) {
+		second.Do(func() { h.e.onObservation(h.ctx, lostObs(pr.ID, lost[1], restartOf(at))) })
+	}
+	h.ag.mu.Unlock()
+
+	h.e.onObservation(h.ctx, lostObs(pr.ID, lost[0], restartOf(at)))
+	h.e.drainHeavy(h.ctx)
+
+	if got := starts(h, pr.ID)[before:]; !sameSet(got, resumedRoles(lost[:2])) {
+		t.Fatalf("starts = %q, want both lost sessions resumed in the one job, with no reconcile: %q", got, resumedRoles(lost[:2]))
+	}
+	if evs := h.events(evResumed); len(evs) != 2 {
+		t.Fatalf("%s events = %+v, want two", evResumed, evs)
+	}
+}
+
+// The sessions a restart ended on a PR whose repository is no longer
+// watched do not resume, and an event says so (agent.resume_waits), as
+// every other refusal does: none is dropped in silence.
+func TestARestartsSessionsOfARepositoryNoLongerWatchedSayTheyDoNotResume(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, restartOf(at))
+	h.cfg.Watches[0].Include = []string{"wordpress"} // talkable/talkable is no longer watched
+	for _, s := range lost {
+		h.e.resumeLostPanes(pr.ID, s.ID)
+	}
+
+	h.e.drainHeavy(h.ctx)
+
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts = %q, want none: the repository is no longer watched", got)
+	}
+	evs := h.events(evResumeWaits)
+	if len(evs) != 1 || !strings.Contains(evs[0].Message, "no longer watched") ||
+		!strings.Contains(evs[0].Message, fmt.Sprintf("%d sessions", len(lost))) {
+		t.Fatalf("%s events = %+v, want one that names the %d sessions and the repository no longer watched",
+			evResumeWaits, evs, len(lost))
+	}
+}
+
+// The sessions a restart ended on a PR whose sessions the registry cannot
+// read do not resume, and an event says why and that the PR's next round
+// starts them: none is dropped in silence.
+func TestARestartsSessionsTheRegistryCannotReadSayTheyWaitForTheNextRound(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, restartOf(at))
+	// A row of the PR's sessions the registry cannot read back.
+	bad, err := h.st.CreateSession(h.ctx, store.Session{PRID: pr.ID, Role: "probe", State: store.SessionClosed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB().ExecContext(h.ctx, "UPDATE sessions SET started_at = 'not a time' WHERE id = ?", bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range lost {
+		h.e.resumeLostPanes(pr.ID, s.ID)
+	}
+
+	h.e.drainHeavy(h.ctx)
+
+	if _, err := h.st.DB().ExecContext(h.ctx, "DELETE FROM sessions WHERE id = ?", bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts = %q, want none: the PR's sessions could not be read", got)
+	}
+	evs := h.events(evResumeWaits)
+	if len(evs) != 1 || evs[0].Level != "warn" || !strings.Contains(evs[0].Message, "could not read the PR's sessions") ||
+		!strings.Contains(evs[0].Message, fmt.Sprintf("%d sessions", len(lost))) || !strings.Contains(evs[0].Message, "next round") {
+		t.Fatalf("%s events = %+v, want one warning that names the %d sessions, the failed read and the PR's next round",
+			evResumeWaits, evs, len(lost))
+	}
+}
+
+// A session a restart ended that is no longer lost when its resume runs (a
+// park retired it meanwhile) is not resumed, though it is still the newest
+// of its role and its conversation is its own: only the lost ones resume.
+func TestASessionARestartEndedThatIsNoLongerLostIsNotResumed(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, restartOf(at))
+	parked := lost[0]
+	if err := h.st.TransitionSession(h.ctx, parked.ID, []string{store.SessionLost}, store.SessionParked, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	h.tick()
+
+	if got := starts(h, pr.ID)[before:]; !sameSet(got, resumedRoles(lost[1:])) {
+		t.Fatalf("starts = %q, want only the sessions still lost resumed %q: %s was parked",
+			got, resumedRoles(lost[1:]), parked.Role)
+	}
+}
+
+// A session a restart ended whose pane runs an agent again is not resumed
+// into it: only a pane listed as a shell takes a resume, and an event says
+// why the session waits for the PR's next round.
+func TestASessionARestartEndedIsNotResumedIntoAPaneThatRunsAnAgent(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, restartOf(at))
+	busy := lost[0]
+	rh.fakeHerdr.mu.Lock()
+	for i := range rh.panes {
+		if rh.panes[i].ID == deref(busy.HerdrPaneID) {
+			rh.panes[i].Agent = "claude"
+		}
+	}
+	rh.fakeHerdr.mu.Unlock()
+
+	h.tick()
+
+	if got := starts(h, pr.ID)[before:]; !sameSet(got, resumedRoles(lost[1:])) {
+		t.Fatalf("starts = %q, want %q: %s's pane runs an agent", got, resumedRoles(lost[1:]), busy.Role)
+	}
+	evs := h.events(evResumeWaits)
+	if len(evs) != 1 || !strings.Contains(evs[0].Message, busy.Role) || !strings.Contains(evs[0].Message, "runs an agent") ||
+		!strings.Contains(evs[0].Message, "next round") {
+		t.Fatalf("%s events = %+v, want one that says %s's pane runs an agent and the PR's next round starts it",
+			evResumeWaits, evs, busy.Role)
 	}
 }

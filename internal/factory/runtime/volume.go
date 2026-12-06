@@ -497,7 +497,7 @@ func (r *Runtime) launchDenied(ctx context.Context, t registry.Task, a registry.
 	if !r.s.readable(dir) {
 		if r.first("unreadable:" + a.ID + ":" + dir) {
 			server, logged := "its herdr server", "herdr server" // off herdr no heal restarts a server: in no herdr words
-			if b := r.binding(); b.BackendName() != terminal.BackendHerdr {
+			if b := r.Binding(); b.BackendName() != terminal.BackendHerdr {
 				server, logged = "the server of "+b.Where(), "server"
 			}
 			r.log.Warn("an agent's pane cannot read its copy, nor can the daemon: no "+logged+" is restarted", "task", t.ID,
@@ -588,7 +588,7 @@ func (r *Runtime) restartWait(h *heal) *WaitError {
 func (r *Runtime) deniedErr(h *heal) *DeniedError {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return &DeniedError{Volume: h.volume, App: r.d.Config.Terminal.App, Held: h.held, Panes: r.binding()}
+	return &DeniedError{Volume: h.volume, App: r.d.Config.Terminal.App, Held: h.held, Panes: r.Binding()}
 }
 
 // tell sends heal h of task t (role st's refusal) to you now, held being
@@ -635,8 +635,8 @@ func (r *Runtime) stopFor(ctx context.Context, t registry.Task, a registry.Attem
 	volume, line, role, pane := h.volume, h.line, h.role, h.pane
 	r.mu.Unlock()
 	stopper, ok := r.d.Herdr.(serverStopper)
-	if !ok || !ownSession(r.d.Config, r.binding()) {
-		return r.tell(ctx, t, st, h, st.role.Name+"'s agent exited at its start ("+line+"); "+notOwnSession(r.binding()), "")
+	if !ok || !ownSession(r.d.Config, r.Binding()) {
+		return r.tell(ctx, t, st, h, st.role.Name+"'s agent exited at its start ("+line+"); "+notOwnSession(r.Binding()), "")
 	}
 	if err := r.mayRestart(ctx, t, st); err != nil {
 		return err

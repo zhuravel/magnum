@@ -203,6 +203,46 @@ func TestFocusSaysWhatTheAppAnswered(t *testing.T) {
 	}
 }
 
+// A caller that cancels its Focus while the window does not answer gets the
+// call's words and the cancel in no class (a cancel is no timeout, as the
+// socket calls' ctxClasses say), never an exit code of the kill.
+func TestACanceledFocusSaysTheWindowDidNotAnswerInNoClass(t *testing.T) {
+	f := newFakeCore(t)
+	_, root, err := f.backend("reviews").Open(t.Context(), terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := "/Users/zhuravel/.config/herdr-app-magnum"
+	bin, calls := fakeApp(t, map[string]appAnswer{"tab.select": appHung})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { // the caller cancels once the hung call runs
+		for ctx.Err() == nil {
+			if b, _ := os.ReadFile(calls); strings.Contains(string(b), "tab.select") {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	err = f.backend("reviews").WithApp(hcterm.App{Bin: bin, Home: home}).Focus(ctx, root.ID)
+	if want := "herdr-app do tab.select: the Herdr window at " + home + " did not answer: context canceled"; err == nil ||
+		!strings.Contains(err.Error(), want) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a canceled Focus: %v, want the words %q and the cancel", err, want)
+	}
+	if strings.Contains(err.Error(), "exit -1") {
+		t.Errorf("a canceled Focus: %v, an exit code of the kill", err)
+	}
+	for _, cls := range []error{terminal.ErrUnavailable, terminal.ErrGone, terminal.ErrUnsupported, terminal.ErrTimeout} {
+		if errors.Is(err, cls) {
+			t.Errorf("a canceled Focus: %v, in class %v; want none", err, cls)
+		}
+	}
+	if got := appCalls(t, calls); len(got) != 2 {
+		t.Errorf("a canceled Focus: %d app calls %q, want 2", len(got), got)
+	}
+}
+
 // FindApp is the app's CLI on PATH, else the link the app puts in
 // ~/.local/bin; "" with neither, and "" for a file there that is no
 // program (not executable, or a folder).

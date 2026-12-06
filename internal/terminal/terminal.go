@@ -96,6 +96,13 @@ func (e Endpoint) Same(o Endpoint) bool {
 	return e.Name == o.Name && known(e.Scope, o.Scope) && known(e.Instance, o.Instance)
 }
 
+// SameServer reports whether e and o are on one server: one backend and
+// one socket, whatever their destinations on it (two Rex sessions, two
+// herdr-core spaces). A restart of that server ends both's programs.
+func (e Endpoint) SameServer(o Endpoint) bool {
+	return e.BackendName() == o.BackendName() && filepath.Clean(e.Socket) == filepath.Clean(o.Socket)
+}
+
 // Recorded is e as the registry's kv herdr.panes records it: a herdr
 // endpoint names no backend, so its record stays the one every build wrote
 // and every build reads; any other names its own.

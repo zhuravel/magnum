@@ -191,7 +191,7 @@ func (r *Runtime) bringBack(ctx context.Context, t registry.Task, a registry.Att
 	r.voidDue(st)
 	r.mu.Unlock()
 	r.log.Warn("a role with no session is started again before its prompt", "task", t.ID, "role", st.role.Name, "step", step)
-	r.noteRecovery(ctx, t, a, st.role.Name, n, step, "it had no session when its prompt was due")
+	r.noteRecovery(ctx, t, a, st.role.Name, n, step, "it had no session when its prompt was due", false)
 	switch step {
 	case "resume":
 		return "", false, r.startIn(ctx, t, a, st, pr, resume, stagger)

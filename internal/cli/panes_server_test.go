@@ -847,9 +847,10 @@ func TestStatusShowsMagnumsServersOnlyWhenTheConfigSelectsOne(t *testing.T) {
 // run for hours (the drain's work record never names one): the Rex job is
 // reloaded while the stage is mid-turn, which ends its agent, and the
 // command says that each daemon resumes its agents' conversations in their
-// panes after it, a stage cut mid-turn included (the factory's recovery,
-// due at its first pass after the drain is lifted: runtime's
-// TestAStageARestartCutMidTurnResumesOnceTheDrainIsLifted).
+// panes after it, a stage cut mid-turn included: the restart ends the cut
+// run, and the factory's recovery resumes the stage as soon as it sees the
+// restart, while this drain still holds new starts (runtime's
+// TestUnderThePanesRestartDrainAStageARestartCutResumesOnceTheFactorySeesIt).
 func TestPanesRestartDrainCutsAStageMidTurnAndSaysItResumes(t *testing.T) {
 	dt := panesTest(t, factoryPS()...)
 	dt.selectPanes("rex", "")

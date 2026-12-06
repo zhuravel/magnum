@@ -29,9 +29,9 @@ type Shown struct {
 
 // ShowOptions are what ShowPane does besides the backend's focus: Raise
 // brings the app the backend's panes show in to the front (given
-// reveal.AppOf's app; nil raises none), and Window is the command that
-// opens the app's window that shows magnum's panes (Panes.Window), which
-// Note gives when the pane is not focused ("" gives none).
+// reveal.AppOf's app; nil raises none), and Window is how you open the
+// app's window that shows magnum's panes (Panes.Window), which Note gives
+// as it is when the pane is not focused ("" gives none).
 type ShowOptions struct {
 	Raise  func(ctx context.Context, app string) error
 	Window string
@@ -77,8 +77,8 @@ func ShowPane(ctx context.Context, t terminal.Backend, b terminal.Endpoint, pane
 
 // raiseShown raises app over s's pane once it is focused (o.Raise; s.Raised
 // says it was), and is the notes of what it did not do: a raise that
-// failed, or, over a pane not focused, no raise and the command that opens
-// the window that shows magnum's panes (o.Window).
+// failed, or, over a pane not focused, no raise and how you open the window
+// that shows magnum's panes (o.Window).
 func raiseShown(ctx context.Context, s *Shown, app string, o ShowOptions) []string {
 	var notes []string
 	switch {
@@ -92,24 +92,44 @@ func raiseShown(ctx context.Context, s *Shown, app string, o ShowOptions) []stri
 		s.Raised = app
 	}
 	if !s.Focused && o.Window != "" {
-		notes = append(notes, "open magnum's "+app+" window with: "+o.Window)
+		notes = append(notes, o.Window)
 	}
 	return notes
 }
 
 // Show is ShowPane of pane on p's terminal and binding, the app raised
-// through run (reveal.RaiseApp: `open -a`) once the pane is focused, unless
-// raise is false or run is nil, and p.Window given when it is not. Panes
-// with no terminal show nothing: an error.
+// through run (reveal.RaiseApp: `open -a`, which launches an app that does
+// not run) once the pane is focused, unless raise is false or run is nil,
+// and p.Window given when it is not: a show you asked for (magnum open,
+// the screens' o and T). Panes with no terminal show nothing: an error.
 func (p Panes) Show(ctx context.Context, run execx.Runner, pane string, raise bool) (Shown, error) {
-	if p.Terminal == nil {
-		return Shown{}, fmt.Errorf("no terminal of magnum's panes in %s is open to show pane %s", p.Binding.Where(), pane)
-	}
 	var r func(context.Context, string) error
 	if raise && run != nil {
 		r = func(ctx context.Context, app string) error { return reveal.RaiseApp(ctx, run, app) }
 	}
-	return ShowPane(ctx, p.Terminal, p.Binding, pane, ShowOptions{Raise: r, Window: p.Window})
+	return p.show(ctx, pane, r)
+}
+
+// ShowRunning is Show for a daemon, which no one asked to show anything
+// (reveal_on_attention): the app is raised through run only when it
+// already runs (reveal.RaiseRunningApp), never launched, since Rex for Mac
+// launched on its own server shows nothing of magnum's until you add
+// magnum's as a host; Note says why it was not raised. nil run raises none.
+func (p Panes) ShowRunning(ctx context.Context, run execx.Runner, pane string) (Shown, error) {
+	var r func(context.Context, string) error
+	if run != nil {
+		r = func(ctx context.Context, app string) error { return reveal.RaiseRunningApp(ctx, run, app) }
+	}
+	return p.show(ctx, pane, r)
+}
+
+// show is ShowPane of pane on p's terminal and binding with raise, and
+// p.Window; an error with no terminal.
+func (p Panes) show(ctx context.Context, pane string, raise func(context.Context, string) error) (Shown, error) {
+	if p.Terminal == nil {
+		return Shown{}, fmt.Errorf("no terminal of magnum's panes in %s is open to show pane %s", p.Binding.Where(), pane)
+	}
+	return ShowPane(ctx, p.Terminal, p.Binding, pane, ShowOptions{Raise: raise, Window: p.Window})
 }
 
 // coreSession is the herdr-core session whose core's socket is sock, as hc

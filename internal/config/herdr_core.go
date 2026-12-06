@@ -51,10 +51,11 @@ const HerdrAppYours = "~/.config/herdr-app"
 // (herdrAppHomesYours: HerdrAppYours, and $XDG_CONFIG_HOME/herdr-app when
 // that is set), by what the path is, not how it is spelled: both sides
 // with their links resolved (resolvedPath: a link to that home, or to a
-// folder above it, is that home), the case ignored as macOS's file names
-// ignore it. A focus there would switch the space and the tab of your own
-// window. "" (no window) is magnum's to name. D5's other half, magnum's
-// core session as a machine of your own window, would need this lifted.
+// folder above it, is that home, also before the home is made), the case
+// ignored as macOS's file names ignore it. A focus there would switch the
+// space and the tab of your own window. "" (no window) is magnum's to
+// name. D5's other half, magnum's core session as a machine of your own
+// window, would need this lifted.
 func CheckHerdrAppHome(home string) error {
 	if home == "" {
 		return nil
@@ -85,17 +86,39 @@ func herdrAppHomesYours() []string {
 
 // resolvedPath is p cleaned, with its links resolved: the whole path's
 // when it exists, else its nearest existing folder's with the rest as
-// written (a home not made yet).
+// written (a home not made yet); a link whose target is not there (a link
+// to a home not made yet) is its target, resolved the same way.
 func resolvedPath(p string) string {
+	hops := 0
+	return resolvedHops(p, &hops)
+}
+
+// maxLinkHops bounds the dangling links resolvedPath follows by hand, as
+// the kernel bounds a path's links (MAXSYMLINKS): a loop of links would
+// never end.
+const maxLinkHops = 32
+
+// resolvedHops is resolvedPath with *hops dangling links followed so far,
+// which it counts.
+func resolvedHops(p string, hops *int) string {
 	p = filepath.Clean(p)
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		return r
 	}
 	parent := filepath.Dir(p)
+	if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 && *hops < maxLinkHops {
+		if target, err := os.Readlink(p); err == nil {
+			*hops++
+			if !filepath.IsAbs(target) { // relative to the link's folder
+				target = filepath.Join(resolvedHops(parent, hops), target)
+			}
+			return resolvedHops(target, hops)
+		}
+	}
 	if parent == p {
 		return p
 	}
-	return filepath.Join(resolvedPath(parent), filepath.Base(p))
+	return filepath.Join(resolvedHops(parent, hops), filepath.Base(p))
 }
 
 // HerdrCoreYours is the core session of the Herdr app's own window (hc's

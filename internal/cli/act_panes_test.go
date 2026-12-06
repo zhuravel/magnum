@@ -114,9 +114,35 @@ func raisedApps(h *actHarness) []string {
 	return out
 }
 
+// The board draws the last line of an action's text in its footer
+// (lastLine): its first o on Rex ends with where the pane is, the hint on a
+// line above it, and the next o says where alone.
+func TestTheBoardsFirstOpenOnRexEndsWithWhereThePaneIs(t *testing.T) {
+	h := newActHarness(t)
+	h.d.Binding = rexPanes(h)
+	_, g, p := showFake(t, h, h.d.Binding, true)
+	pr := h.seedPR("talkable/talkable", 5, store.PRReviewed)
+	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", p.ID, g.ID)
+	acts := newScreenActions(h.c)
+	defer acts.Close()
+	where := "talkable#5 codex-judge: focused mg-talkable-5-judge at Rex session reviews, window talkable#5, block judge; Rex raised"
+	hint := "Rex for Mac shows magnum's Rex server once you add it as a host by its socket " + h.d.Binding.Socket
+
+	res, err := acts.Open(h.ctx, "talkable#5")
+	if err != nil || lastLine(res.Text) != where || !strings.Contains(res.Text, hint+"\n") {
+		t.Fatalf("the first o: %q, %v; want the hint, then where the pane is on the last line %q", res.Text, err, where)
+	}
+	res, err = acts.Open(h.ctx, "talkable#5")
+	if err != nil || res.Text != where {
+		t.Fatalf("the next o: %q, %v; want %q alone", res.Text, err, where)
+	}
+}
+
 // `magnum open` off herdr focuses the pane through its backend, brings the
-// backend's app to the front (not with --no-reveal) and always prints where
-// the pane is; herdr's focus and reveal are never called. On Rex how
+// backend's app to the front (not with --no-reveal; you asked for it, so
+// it is raised whether it runs or not, unlike the daemon's
+// reveal_on_attention) and always prints where the pane is; herdr's focus
+// and reveal are never called. On Rex how
 // magnum's server gets into Rex for Mac is said once, on a line of its own:
 // not again on the same deps (the board keeps them for every o). A backend
 // with no Focuser still prints where the pane is and exits 0, and brings no
@@ -136,8 +162,11 @@ func TestOpenOffHerdrFocusesThePaneThroughItsBackend(t *testing.T) {
 	if !slices.Equal(fakeFocused(f), []string{p.ID}) || !slices.Equal(raisedApps(h), []string{"Rex"}) {
 		t.Fatalf("focused %q, raised %q; want the judge's pane and Rex for Mac", fakeFocused(f), raisedApps(h))
 	}
-	if want := "talkable#5 codex-judge: focused mg-talkable-5-judge at Rex session reviews, window talkable#5, block judge; Rex raised\n" +
-		"Rex for Mac shows magnum's Rex server once you add it as a host by its socket " + h.d.Binding.Socket + "\n"; h.out.String() != want {
+	if reads := h.run.CallsWithPrefix("/usr/bin/lsappinfo"); len(reads) != 0 {
+		t.Fatalf("open asked whether Rex for Mac runs (%+v): you asked for it, so it raises it, launched or not", reads)
+	}
+	if want := "Rex for Mac shows magnum's Rex server once you add it as a host by its socket " + h.d.Binding.Socket + "\n" +
+		"talkable#5 codex-judge: focused mg-talkable-5-judge at Rex session reviews, window talkable#5, block judge; Rex raised\n"; h.out.String() != want {
 		t.Fatalf("stdout %q, want %q", h.out.String(), want)
 	}
 

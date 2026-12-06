@@ -185,6 +185,9 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 		return daemonDryRunReport{}, err
 	}
 	defer a.Close() // before anything else can return: the registry, the log and the clients
+	// A move owed from where the registry records the panes waits for that
+	// server: after a reboot nothing else brings herdr-core's core up.
+	recordedServerAtStart(ctx, c, "daemon", a.Panes.Binding, c.Config.ReviewPanes(), o.DryRun)
 	locale.log(a.Logger)
 	// An installed binary's herdr plugin copy follows the binary: an upgrade
 	// brings new actions to a plugin `magnum install --plugin` wrote.

@@ -56,6 +56,15 @@ func projectEnvOutsideGit(t *testing.T, files map[string]string) (*env, string, 
 func projectEnvIn(t *testing.T, files map[string]string, changed, untracked []string, checkout bool) (*env, string, Workspace) {
 	t.Helper()
 	e := newEnv(t)
+	dir, ws := e.projectWorkspace(files, changed, untracked, checkout)
+	return e, dir, ws
+}
+
+// projectWorkspace lays out e's PR's workspace in a checkout made of files,
+// with git answering for it as projectEnv says, and returns the checkout.
+func (e *env) projectWorkspace(files map[string]string, changed, untracked []string, checkout bool) (string, Workspace) {
+	t := e.t
+	t.Helper()
 	dir := t.TempDir()
 	writeFiles(t, dir, files)
 	if checkout {
@@ -79,7 +88,7 @@ func projectEnvIn(t *testing.T, files map[string]string, changed, untracked []st
 	if err != nil {
 		t.Fatalf("EnsureWorkspace: %v", err)
 	}
-	return e, dir, ws
+	return dir, ws
 }
 
 func projectEvents(t *testing.T, e *env) []store.Event {

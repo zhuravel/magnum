@@ -290,23 +290,64 @@ func runPanesUp(c *Context, dry bool, pos []string) int {
 // server that answers is left running, herdr-core's core starts in the pane
 // servers' environment), and says so on the daemon's output. After a
 // reboot nothing else starts herdr-core's core; launchd loads Rex's job by
-// itself, and one it knows is left as it is. Nothing on herdr or in a dry
-// run. A failure is said, and the daemon goes on: its panes then wait as
-// for a server that is down.
+// itself, and one it knows is left as it is. A daemon's start never
+// rewrites Rex's LaunchAgent: it writes one only where none is, and
+// otherwise loads the job as `magnum panes up` wrote it (the one writer),
+// so the server never runs on a daemon's environment. Nothing on herdr or
+// in a dry run. A failure is said, and the daemon goes on: its panes then
+// wait as for a server that is down.
 func paneServerAtStart(ctx context.Context, c *Context, who, backend string, dry bool) {
+	paneServerAtStartAs(ctx, c, who, backend, "[panes] runs magnum's panes on "+backend, dry)
+}
+
+// paneServerAtStartAs is paneServerAtStart saying why the server is wanted.
+func paneServerAtStartAs(ctx context.Context, c *Context, who, backend, why string, dry bool) {
 	if dry || !slices.Contains(paneServerBackends, backend) {
 		return
 	}
-	fmt.Fprintf(c.Stdout, "magnum %s: [panes] runs magnum's panes on %s: bringing its server up\n", who, backend)
-	if err := paneServerUp(ctx, c, daemonSys.runner(false, c.Stdout), backend, false); err != nil {
+	fmt.Fprintf(c.Stdout, "magnum %s: %s: bringing its server up\n", who, why)
+	if err := paneServerUpAs(ctx, c, daemonSys.runner(false, c.Stdout), backend, false, true); err != nil {
 		fmt.Fprintf(c.Stderr, "magnum %s: magnum's %s server is not up (%v); its panes wait for it\n", who, backend, err)
 	}
 }
 
+// recordedServerAtStart brings up, at a daemon's start, magnum's own server
+// of the binding its registry records (rec) while a move from it to the
+// config's destination (want) is owed and rec is on another of magnum's
+// servers than paneServerAtStart brought up: after a reboot nothing else
+// starts herdr-core's core, and the move waits for the old server to park
+// what it holds there. Only a server the config describes ([rex] socket,
+// [herdr_core] socket): magnum's own, never another; nothing on herdr, in a
+// dry run, or with no move owed.
+func recordedServerAtStart(ctx context.Context, c *Context, who string, rec, want terminal.Endpoint, dry bool) {
+	if rec.Socket == "" || rec.SameServer(want) || !ownPaneServer(c.Config, rec) { // SameServer: no move owed, or one paneServerAtStart's server holds
+		return
+	}
+	paneServerAtStartAs(ctx, c, who, rec.BackendName(), "its panes move from "+rec.Where()+", which the registry records", dry)
+}
+
+// ownPaneServer reports whether b is on the server of magnum's own that
+// the config describes for b's backend: [rex] socket, [herdr_core] socket.
+func ownPaneServer(cfg *config.Config, b terminal.Endpoint) bool {
+	switch b.BackendName() {
+	case terminal.BackendRex:
+		return b.SameServer(terminal.Endpoint{Backend: terminal.BackendRex, Socket: cfg.Rex.Socket})
+	case terminal.BackendHerdrCore:
+		return b.SameServer(terminal.Endpoint{Backend: terminal.BackendHerdrCore, Socket: cfg.HerdrCore.Socket})
+	}
+	return false
+}
+
 // paneServerUp brings backend's server up (rexUp, hcUp).
 func paneServerUp(ctx context.Context, c *Context, run execx.Runner, backend string, dry bool) error {
+	return paneServerUpAs(ctx, c, run, backend, dry, false)
+}
+
+// paneServerUpAs is paneServerUp; atStart: a daemon's start, which keeps
+// an existing Rex LaunchAgent as it is (rexUp).
+func paneServerUpAs(ctx context.Context, c *Context, run execx.Runner, backend string, dry, atStart bool) error {
 	if backend == terminal.BackendRex {
-		return rexUp(ctx, c, run, dry)
+		return rexUp(ctx, c, run, dry, atStart)
 	}
 	return hcUp(ctx, c, run, dry)
 }
@@ -362,11 +403,19 @@ func writeRexInit(cfg *config.Config) (bool, error) {
 
 // rexUp writes init.lua and the LaunchAgent and loads the job unless
 // launchd knows it (launchd.Ensure: a job that runs is never restarted
-// here), then waits for the server to answer.
-func rexUp(ctx context.Context, c *Context, run execx.Runner, dry bool) error {
+// here), then waits for the server to answer. keep (a daemon's start)
+// writes the LaunchAgent only where none is: one there, which `magnum panes
+// up` wrote from your terminal's environment, is loaded as it is, never
+// rewritten from the daemon's.
+func rexUp(ctx context.Context, c *Context, run execx.Runner, dry, keep bool) error {
 	s, err := rexSetupOf(c)
 	if err != nil {
 		return err
+	}
+	if keep {
+		if cur, err := os.ReadFile(s.path); err == nil {
+			s.plist = cur
+		}
 	}
 	out := c.Stdout
 	if dry {

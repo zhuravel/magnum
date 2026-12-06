@@ -451,8 +451,9 @@ type Deps struct {
 	Focus  func(ctx context.Context, target string) error
 	Reveal func(ctx context.Context) error
 	// Show shows a pane of magnum's off herdr to a person by its id
-	// (app.Panes.Show: focused in its backend where it can be, the app its
-	// panes show in brought to the front), which reveal_on_attention runs
+	// (app.Panes.ShowRunning: focused in its backend where it can be, the
+	// app its panes show in brought to the front when it already runs,
+	// never launched), which reveal_on_attention runs
 	// in place of Focus and Reveal; FromApp sets it off herdr alone, and
 	// Focus wins where both are set. nil skips it.
 	Show func(ctx context.Context, pane string) (app.Shown, error)
@@ -1184,8 +1185,9 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		d.Focus = a.Herdr.AgentFocus
 	} else if p, run := a.Panes, a.Runner; p.Terminal != nil && run != nil {
 		// Off herdr: the pane focused through its backend and its app
-		// raised (health.go's showAttention).
-		d.Show = func(ctx context.Context, pane string) (app.Shown, error) { return p.Show(ctx, run, pane, true) }
+		// raised (health.go's showAttention), only an app that already
+		// runs: the daemon launches none.
+		d.Show = func(ctx context.Context, pane string) (app.Shown, error) { return p.ShowRunning(ctx, run, pane) }
 	}
 	if a.AgentTag == "" {
 		// A tagged engine (a replay, the factory's local review) never

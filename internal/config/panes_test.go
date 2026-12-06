@@ -289,6 +289,49 @@ func TestTheHerdrAppsOwnHomeIsRefusedThroughALinkAndXDG(t *testing.T) {
 	}
 }
 
+// A link to the Herdr app's own home before that home is made (a dangling
+// link, absolute or relative, or a link to such a link) is that home all
+// the same: once your window makes it, magnum's focus would switch your
+// window. A loop of links is no home of yours, and the check ends.
+func TestADanglingLinkToTheHerdrAppsOwnHomeIsRefused(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if err := os.MkdirAll(filepath.Join(home, ".config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := func(target, at string) string {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(home, at)); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(home, at)
+	}
+	yours := filepath.Join(home, ".config", "herdr-app") // not made: your window never ran
+	// A relative link reads from the folder it is in, not from the link
+	// that led there: deep/er/w is ../../.config/herdr-app, reached as sub/w.
+	if err := os.MkdirAll(filepath.Join(home, "deep", "er"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link(filepath.Join("..", "..", ".config", "herdr-app"), filepath.Join("deep", "er", "w"))
+	viaLink := filepath.Join(link(filepath.Join(home, "deep", "er"), "sub"), "w")
+	for _, h := range []string{link(yours, "window"), link(".config/herdr-app", "relative-window"), link(filepath.Join(home, "window"), "window-of-a-link"), viaLink} {
+		if err := CheckHerdrAppHome(h); err == nil || !strings.Contains(err.Error(), "is the home of the Herdr app's own window") {
+			t.Errorf("CheckHerdrAppHome(%q), a dangling link to your window's home = %v, want the refusal", h, err)
+		}
+	}
+	if _, _, err := loadUser(t, snapTOML+"\n[herdr_core]\napp_home = \"~/window\"\n"); err == nil ||
+		!strings.Contains(err.Error(), "is the home of the Herdr app's own window") {
+		t.Errorf("Load of a dangling link to your window's home: %v", err)
+	}
+	for _, h := range []string{link(filepath.Join(home, ".config", "herdr-app-magnum"), "magnum-window"), link(filepath.Join(home, "loop-b"), "loop-a"),
+		link(filepath.Join(home, "loop-a"), "loop-b")} {
+		if err := CheckHerdrAppHome(h); err != nil {
+			t.Errorf("CheckHerdrAppHome(%q) = %v, want none", h, err)
+		}
+	}
+}
+
 // A socket of the session's own, in either of hc's layouts, or of another
 // shape, loads; so does a Rex socket that is not Rex for Mac's.
 func TestTheSessionsOwnSocketsLoad(t *testing.T) {

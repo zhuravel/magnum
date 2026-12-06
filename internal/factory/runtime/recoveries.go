@@ -13,7 +13,11 @@ package runtime
 // a restart counts the ones taken (recoveriesUsed): it neither takes one
 // twice nor loses one. Your retry starts the count over, and so does a
 // fresh start your answer asks for (SendFresh, a "starts over" event);
-// neither spends a recovery.
+// neither spends a recovery. A recovery a restart of the pane server caused
+// (its observation names the restart, or the run it cut says so: a
+// "restart recovery" event) is counted apart, MaxRestartRecoveries of them
+// in the attempt, each at once and resuming the conversation while there is
+// one: no restart is the agent's doing, so none spends one of its three.
 
 import (
 	"context"
@@ -32,6 +36,12 @@ import (
 // made no progress).
 const MaxRecoveries = 3
 
+// MaxRestartRecoveries is how many recoveries the restarts of the pane
+// server may cause a role in one attempt (its stage): counted apart from
+// its MaxRecoveries, since no restart is the agent's doing; one more sends
+// the task to you as running out does (EventLost).
+const MaxRestartRecoveries = 5
+
 // RecoveryWaits are the waits before the first, the second and the third
 // recovery of a lost pane: the first runs at once, as a lost pane's always
 // did, and the next give a cause of the moment (a herdr restart, the Mac's
@@ -45,12 +55,15 @@ const recoverKind = "recover"
 // the count starting over, and the recoveries running out (after which
 // your retry starts the count over).
 const (
-	recoveryWord  = "recovery "
-	startOverWord = "starts over"
-	ranOutWord    = "ran out"
-	dueWord       = "due " // a recovery that waits: "due 2 at <time>", or "due void" once it is void (voidDue)
-	dueQuietWord  = " on no progress"
-	dueVoidWord   = "due void"
+	recoveryWord = "recovery "
+	// restartRecoveryWord leads a recovery a restart of the pane server
+	// caused, counted apart (MaxRestartRecoveries).
+	restartRecoveryWord = "restart recovery "
+	startOverWord       = "starts over"
+	ranOutWord          = "ran out"
+	dueWord             = "due " // a recovery that waits: "due 2 at <time>", or "due void" once it is void (voidDue)
+	dueQuietWord        = " on no progress"
+	dueVoidWord         = "due void"
 )
 
 // noProgressLead starts the why of a recovery the watchdog takes for a
@@ -91,10 +104,18 @@ func (r *Runtime) recoveriesUsed(ctx context.Context, st *roleState) int {
 // starts nothing over. A registry that cannot be read counts none: the
 // recoveries then take the steps they took before.
 func (r *Runtime) countRecoveries(ctx context.Context, id int64, attempt, role string) int {
+	n, _ := r.recoveryCounts(ctx, id, attempt, role)
+	return n
+}
+
+// recoveryCounts is countRecoveries for both counts: the role's own
+// recoveries and, apart, those the restarts of the pane server caused,
+// which start over with them.
+func (r *Runtime) recoveryCounts(ctx context.Context, id int64, attempt, role string) (n, restarts int) {
 	evs, err := r.reg.TaskEvents(ctx, id, recoverKind, 0)
 	if err != nil {
 		r.log.Warn("read a role's recoveries", "task", id, "role", role, "err", err)
-		return 0
+		return 0, 0
 	}
 	var retries []time.Time
 	if ins, err := r.reg.Inputs(ctx, id); err == nil {
@@ -105,7 +126,7 @@ func (r *Runtime) countRecoveries(ctx context.Context, id int64, attempt, role s
 		}
 	}
 	lead := recoverLead(role, attempt)
-	n, ranOut, next := 0, false, 0
+	ranOut, next := false, 0
 	for _, ev := range evs {
 		rest, ok := strings.CutPrefix(ev.Text, lead)
 		if !ok {
@@ -113,22 +134,24 @@ func (r *Runtime) countRecoveries(ctx context.Context, id int64, attempt, role s
 		}
 		for ; next < len(retries) && retries[next].Before(ev.At); next++ {
 			if ranOut { // your retry after they ran out: they start over
-				n, ranOut = 0, false
+				n, restarts, ranOut = 0, 0, false
 			}
 		}
 		switch {
 		case strings.HasPrefix(rest, startOverWord):
-			n, ranOut = 0, false
+			n, restarts, ranOut = 0, 0, false
 		case strings.HasPrefix(rest, ranOutWord):
 			ranOut = true
 		case strings.HasPrefix(rest, recoveryWord):
 			n++
+		case strings.HasPrefix(rest, restartRecoveryWord):
+			restarts++
 		}
 	}
 	if ranOut && next < len(retries) {
-		n = 0
+		n, restarts = 0, 0
 	}
-	return n
+	return n, restarts
 }
 
 // recoveryAlertLead and recoveryAlertWords frame the alert of a recovery
@@ -147,12 +170,19 @@ func RecoveryAlert(what string) bool {
 
 // noteRecovery records recovery n of role in attempt a of task t, the step
 // it takes and why, as a recover event (the count a restart reads) and as
-// an alert, so the screen shows what the factory did by itself.
-func (r *Runtime) noteRecovery(ctx context.Context, t registry.Task, a registry.Attempt, role string, n int, step, why string) {
-	text := fmt.Sprintf("%s%s%d of %d (%s): %s", recoverLead(role, a.ID), recoveryWord, n, MaxRecoveries, step, why)
+// an alert, so the screen shows what the factory did by itself; byRestart:
+// one a restart of the pane server caused, counted apart
+// (restartRecoveryWord, of MaxRestartRecoveries).
+func (r *Runtime) noteRecovery(ctx context.Context, t registry.Task, a registry.Attempt, role string, n int, step, why string,
+	byRestart bool) {
+	word, of := recoveryWord, MaxRecoveries
+	if byRestart {
+		word, of = restartRecoveryWord, MaxRestartRecoveries
+	}
+	text := fmt.Sprintf("%s%s%d of %d (%s): %s", recoverLead(role, a.ID), word, n, of, step, why)
 	r.appendEvent(ctx, t.ID, recoverKind, text)
-	r.appendEvent(ctx, t.ID, "alert", fmt.Sprintf("%s: %s%s%srecovery %d of %d (%s)", taskKey(t), recoveryAlertLead, role,
-		recoveryAlertWords, n, MaxRecoveries, step))
+	r.appendEvent(ctx, t.ID, "alert", fmt.Sprintf("%s: %s%s%s%s%d of %d (%s)", taskKey(t), recoveryAlertLead, role,
+		recoveryAlertWords, word, n, of, step))
 }
 
 // noteStartOver records that the recoveries of role in attempt a of task t

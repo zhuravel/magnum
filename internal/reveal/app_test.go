@@ -44,3 +44,57 @@ func TestRaiseAppOpensTheAppByName(t *testing.T) {
 		t.Fatalf("a failed open: %v", err)
 	}
 }
+
+// AppRuns asks LaunchServices for the pid of the running app by its name
+// (`lsappinfo info -only pid <app>`), a read that changes nothing: a pid
+// says it runs; no answer or no pid says it does not, and a read that
+// failed is an error.
+func TestAppRunsIsLaunchServicesPidOfTheApp(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		rule execx.Rule
+		runs bool
+		err  bool
+	}{
+		{"a pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"pid"=4242` + "\n")}, true, false},
+		{"no answer: not running", okRule(lsappinfoBin), false, false},
+		{"no pid", execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"pid"=[ NULL ]` + "\n")}, false, false},
+		{"a failed read", errRule(errors.New("lsappinfo: no session"), lsappinfoBin), false, true},
+	} {
+		f := &execx.Fake{Rules: []execx.Rule{c.rule}}
+		runs, err := AppRuns(ctx(), f, "Rex")
+		if runs != c.runs || (err != nil) != c.err {
+			t.Errorf("%s: AppRuns = %t, %v; want %t, error %t", c.name, runs, err, c.runs, c.err)
+		}
+		if got := names(f); !reflect.DeepEqual(got, []string{lsappinfoBin + " info -only pid Rex"}) || f.Calls[0].Mutates {
+			t.Errorf("%s: calls %q (a change: %t), want one read of Rex's pid", c.name, got, f.Calls[0].Mutates)
+		}
+	}
+}
+
+// RaiseRunningApp raises an app that runs and never launches one that does
+// not, nor one it cannot tell runs: `open -a` would launch it.
+func TestRaiseRunningAppNeverLaunchesTheApp(t *testing.T) {
+	running := execx.Rule{Prefix: []string{lsappinfoBin}, Result: stdout(`"pid"=4242` + "\n")}
+	f := &execx.Fake{Rules: []execx.Rule{running, okRule(openBin)}}
+	if err := RaiseRunningApp(ctx(), f, "Rex"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(f); !reflect.DeepEqual(got, []string{lsappinfoBin + " info -only pid Rex", openBin + " -a Rex"}) {
+		t.Fatalf("a running app: calls %q", got)
+	}
+	for name, rule := range map[string]execx.Rule{"not running": okRule(lsappinfoBin), "cannot tell": errRule(errors.New("boom"), lsappinfoBin)} {
+		f = &execx.Fake{Rules: []execx.Rule{rule, okRule(openBin)}}
+		err := RaiseRunningApp(ctx(), f, "Rex")
+		if err == nil || len(f.CallsWithPrefix(openBin)) != 0 {
+			t.Errorf("%s: %v, calls %q; want an error and no open", name, err, names(f))
+		}
+		if name == "not running" && !errors.Is(err, ErrNotRunning) {
+			t.Errorf("not running: %v, want ErrNotRunning", err)
+		}
+	}
+	f = &execx.Fake{}
+	if err := RaiseRunningApp(ctx(), f, ""); err != nil || len(f.Calls) != 0 {
+		t.Fatalf("no app: %v, calls %q", err, names(f))
+	}
+}

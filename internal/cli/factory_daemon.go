@@ -98,17 +98,26 @@ func runFactoryDaemonCmd(c *Context, level string, pos []string) int {
 		return 1
 	}
 	defer d.Close()
-	if err := d.Engine.RunLocked(context.Background()); err != nil {
-		if errors.Is(err, factory.ErrPanesMoved) { // factory/panes_move.go: no failure, and launchd starts it there
-			d.Log.Info("magnum factory daemon exits: its panes moved", "err", err)
-			fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)
-			return 1
-		}
-		d.Log.Error("magnum factory daemon stopped", "err", err)
-		fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)
-		return 1
+	return factoryDaemonExit(c, d.Log, d.Engine.RunLocked(context.Background()))
+}
+
+// factoryDaemonExit is the factory daemon's exit status once its engine
+// returned err, said on stderr and in its log: 0 for a stop, 1 for a
+// failure and for a move of its panes (factory.ErrPanesMoved, also by
+// hand), which is no failure but must exit non-zero: launchd's KeepAlive
+// starts the daemon again on a failed exit alone, and the next daemon opens
+// the panes where they moved.
+func factoryDaemonExit(c *Context, log *slog.Logger, err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, factory.ErrPanesMoved): // factory/panes_move.go: no failure, and launchd starts it there
+		log.Info("magnum factory daemon exits: its panes moved", "err", err)
+	default:
+		log.Error("magnum factory daemon stopped", "err", err)
 	}
-	return 0
+	fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)
+	return 1
 }
 
 // startFactoryDaemon readies the daemon's environment as the review daemon
@@ -130,6 +139,9 @@ func startFactoryDaemon(ctx context.Context, c *Context, lvl slog.Level) (*facto
 	paneServerAtStart(ctx, c, "factory daemon", c.Config.PanesFactory(), false) // panes_server.go: after a reboot
 	d, err := buildFactoryDaemon(c, lvl)
 	if err == nil {
+		if mv := d.deps.PanesMove; mv != nil { // the move waits for the old server: after a reboot nothing else brings it up
+			recordedServerAtStart(ctx, c, "factory daemon", mv.From, mv.To, false)
+		}
 		d.shell = shell
 		locale.log(d.Log)
 		if rerr := recordFactoryDaemonPATH(ctx, d.Agents, os.Getpid(), daemonSys.Getenv("PATH"), s); rerr != nil {
@@ -848,6 +860,10 @@ func (s *stagingIdentities) warnLocked(repo, what string, err error) {
 // try to the next (a timeout's seconds, a temporary file's name).
 var stagingNumbers = regexp.MustCompile(`[0-9]+(?:[.,][0-9]+)*`)
 
+// factoryRevealer opens the terminal of factoryRevealSession (reveal.Reveal):
+// tests see the session it is given and open nothing.
+var factoryRevealer = reveal.Reveal
+
 // factoryReveal opens a terminal on the factory's herdr session
 // (`herdr --session <herdr_session>`) through internal/reveal, in the
 // configured terminal app, in a new window.
@@ -860,7 +876,7 @@ func factoryReveal(cfg *config.Config, run execx.Runner) func(ctx context.Contex
 // from another herdr session waits.
 func factoryRevealSession(cfg *config.Config, session string, run execx.Runner) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		_, err := reveal.Reveal(ctx, run, cfg.Terminal, "", reveal.Options{Session: session, NewWindow: true})
+		_, err := factoryRevealer(ctx, run, cfg.Terminal, "", reveal.Options{Session: session, NewWindow: true})
 		return err
 	}
 }

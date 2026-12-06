@@ -649,7 +649,8 @@ func (m *Manager) stopEndsTurn(s store.Session, sid string, run store.Run, ev ag
 // claudeStopEnds reports whether the Claude transcript at path shows the
 // turn a Stop reports ended after at: its turn_duration on herdr (whose
 // own idle readings end a turn that has none), the transcript's end with
-// no work after it on a hint backend (claudeTurnPhase).
+// no work after it on a hint backend (claudeTurnPhase). The hooks' shadow
+// reads a turn's end by the same rule (turnEndShown).
 func (m *Manager) claudeStopEnds(path string, at time.Time) (bool, error) {
 	if m.hintBackend() == "" {
 		return claudeTurnEndedAfter(path, at)

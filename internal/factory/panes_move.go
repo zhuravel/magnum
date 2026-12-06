@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -114,7 +115,7 @@ func (e *Engine) tendPanesMove(ctx context.Context, tasks []registry.Task) error
 			"and the daemon restarts there", terminal.Between(mv.From, mv.To), mv.From.Where(), mv.To.Where()))
 	}
 	if work := e.rebootDrainWork(ctx, tasks); len(work) > 0 {
-		return e.panesMoveWaits(ctx, "what is in flight ends first: "+strings.Join(work, "; "))
+		return e.panesMoveWaitsFor(ctx, false, "what is in flight ends first: "+strings.Join(work, "; "))
 	}
 	if mv.ToUp != nil {
 		if err := mv.ToUp(ctx); err != nil && !paneServerDown(err) {
@@ -162,11 +163,22 @@ func (e *Engine) tendPanesMove(ctx context.Context, tasks []registry.Task) error
 	return panesMovedByHand{}
 }
 
-// panesMoveWaits records why the move's try stopped short as its hold's
-// reason (HoldPanes), says it in an event when it changes, and makes it a
-// NEEDS YOU blocker once the move has waited holdNeedsYou. It returns nil:
-// a wait is no failure of the tick.
+// panesMoveWaits is panesMoveWaitsFor of a wait on something you can act
+// on: the old server down, you in a pane, a destination refused, a store
+// that fails.
 func (e *Engine) panesMoveWaits(ctx context.Context, reason string) error {
+	return e.panesMoveWaitsFor(ctx, true, reason)
+}
+
+// panesMoveWaitsFor records why the move's try stopped short as its hold's
+// reason (HoldPanes), says it in an event when it changes, and makes it a
+// NEEDS YOU blocker once the move has waited holdNeedsYou on things you can
+// act on (yours). Work in flight is not one: a turn ends by itself, and a
+// writer's turn of more than half an hour is ordinary at a switch, so it
+// resets that count. A new reason clears a blocker raised, which comes
+// again naming the current one, as an infrastructure hold's new cause does
+// (copyHolds). It returns nil: a wait is no failure of the tick.
+func (e *Engine) panesMoveWaitsFor(ctx context.Context, yours bool, reason string) error {
 	if ctx.Err() != nil {
 		return nil //nolint:nilerr // the daemon stops: no wait to say
 	}
@@ -184,8 +196,16 @@ func (e *Engine) panesMoveWaits(ctx context.Context, reason string) error {
 		e.log.Info("the move of the factory's panes waits", "from", mv.From.Where(), "to", mv.To.Where(), "why", reason)
 		e.event(ctx, 0, "panes", registry.PhaseInfo, "the move of the factory's panes from "+terminal.Between(mv.From, mv.To)+
 			" waits: "+reason)
+		e.clearBlocker(ctx, HoldPanes)
 	}
-	if now.Sub(h.Since) >= holdNeedsYou {
+	switch {
+	case !yours:
+		e.moveNeedsSince = time.Time{}
+		return nil
+	case e.moveNeedsSince.IsZero():
+		e.moveNeedsSince = now
+	}
+	if now.Sub(e.moveNeedsSince) >= holdNeedsYou {
 		e.raiseBlocker(ctx, HoldPanes, "the factory's panes wait to move to "+mv.To.Where()+" since "+h.Since.Local().Format("15:04")+
 			": "+reason)
 	}

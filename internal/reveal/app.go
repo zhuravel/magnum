@@ -2,10 +2,22 @@ package reveal
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
+
+// cmdLsappinfo is LaunchServices' CLI, which AppRuns reads a running app's
+// pid with.
+const cmdLsappinfo = "/usr/bin/lsappinfo"
+
+// ErrNotRunning is RaiseRunningApp's answer for an app that does not run:
+// nothing was launched.
+var ErrNotRunning = errors.New("it is not running, and a daemon launches no app")
 
 // The apps magnum's panes show in off herdr, by the names `open -a` takes.
 const (
@@ -39,4 +51,52 @@ func RaiseApp(ctx context.Context, run execx.Runner, app string) error {
 		Label: "activate " + app,
 	})
 	return err
+}
+
+// RaiseRunningApp is RaiseApp of an app that already runs (AppRuns), for a
+// daemon that no one asked to show anything: `open -a` would launch an app
+// that does not run (Rex for Mac on its own server, which shows nothing of
+// magnum's until you add magnum's as a host). One that does not run is
+// ErrNotRunning, and one it cannot tell runs an error, both with nothing
+// launched; "" raises nothing.
+func RaiseRunningApp(ctx context.Context, run execx.Runner, app string) error {
+	if app == "" {
+		return nil
+	}
+	runs, err := AppRuns(ctx, run, app)
+	switch {
+	case err != nil:
+		return fmt.Errorf("cannot tell whether it runs: %w", err)
+	case !runs:
+		return ErrNotRunning
+	}
+	return RaiseApp(ctx, run, app)
+}
+
+// AppRuns reports whether app runs now, by the pid LaunchServices has for
+// the running app of that name (`lsappinfo info -only pid <app>`: `"pid"=<pid>`
+// for one that runs, nothing for one that does not), a read that changes
+// nothing and launches nothing. An error when lsappinfo could not be asked.
+func AppRuns(ctx context.Context, run execx.Runner, app string) (bool, error) {
+	res, err := run.Run(ctx, execx.Cmd{
+		Name: cmdLsappinfo, Args: []string{"info", "-only", "pid", app}, Timeout: focusTimeout,
+		Label: "is " + app + " running",
+	})
+	if err != nil {
+		return false, err
+	}
+	return lsappinfoPID(string(res.Stdout)) > 0, nil
+}
+
+// lsappinfoPID is the first pid of lsappinfo's `"pid"=<pid>` lines, 0 for
+// none (nothing printed, or `"pid"=[ NULL ]`).
+func lsappinfoPID(out string) int {
+	for line := range strings.Lines(out) {
+		if _, v, ok := strings.Cut(line, "="); ok {
+			if pid, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && pid > 0 {
+				return pid
+			}
+		}
+	}
+	return 0
 }

@@ -247,6 +247,40 @@ func TestAPromptItsTranscriptNeverShowsSettlesNoAfterTwoLooks(t *testing.T) {
 	})
 }
 
+// A tell the agent never took (two looks MissAfter apart find it at rest at
+// an empty composer, nothing shows it took the note) settles its record no
+// and ends nothing: the run it was told within goes on, though its ack
+// never came. Only a missed prompt or continuation of a run ends that run
+// as not delivered.
+func TestATellsMissNeverEndsItsRun(t *testing.T) {
+	e, _, pane, run, _ := missedPrompt(t, true, false)
+	prompt := e.deliveries(run.ID)[0]
+	if err := e.st.SettleDelivery(e.ctx, prompt.ID, store.DeliveryYes, store.ProofTranscript, claudeSID); err != nil {
+		t.Fatal(err)
+	}
+	s := e.session(RoleClaude)
+	note := "Write the report now."
+	tell, err := e.st.OpenDelivery(e.ctx, store.Delivery{SessionID: s.ID, Generation: s.Generation, RunID: &run.ID, What: store.DeliverTell,
+		Backend: "rex", Pane: pane, Digest: PromptDigest(note), Bytes: len(note), Cursor: store.DeliveryCursor{At: e.clock.Now()}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.DeliverySent(e.ctx, tell.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	e.look()
+	e.clock.Add(MissAfter)
+	e.look()
+
+	if d := e.deliveryOf(tell.ID); d.State != store.DeliveryNo {
+		t.Fatalf("the tell's record %s %s, want no", d.State, proofOf(d))
+	}
+	if r := e.run1(run.ID); r.State != store.RunSubmitted || r.EndedAt != nil {
+		t.Fatalf("run %s (%q), want still submitted: a tell's miss ends no run", r.State, store.Deref(r.Error))
+	}
+}
+
 // A miss is never proven of a text something shows the agent took since
 // its record: its run moved to working (the prompt's ack, or a pass that
 // saw the agent at work on it), its hooks said it took a prompt, or its

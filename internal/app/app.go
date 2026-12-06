@@ -6,7 +6,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -564,11 +563,12 @@ type Panes struct {
 	Agents agents.Herdr
 	// Binding is where the panes are.
 	Binding terminal.Endpoint
-	// Window is the command that opens the window of the app that shows
-	// the panes, which Show gives when it cannot focus a pane: on
-	// herdr-core the Herdr app window on [herdr_core] app_home, on the
-	// binding's core session (HerdrWindow); "" for none (herdr, Rex, no
-	// app_home).
+	// Window is how you open the window of the app that shows the panes,
+	// in the words Show's note gives when it cannot focus a pane: on
+	// herdr-core the Herdr app window on [herdr_core] app_home, by its
+	// command (HerdrWindow) at the binding's core session's own socket,
+	// else the core and the home to open one on (herdrWindowNote); "" for
+	// none (herdr, Rex, no app_home).
 	Window string
 }
 
@@ -609,26 +609,48 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 	}
 	p := Panes{Terminal: t, Agents: herdrshim.New(t, herdrshim.Options{Programs: agentPrograms(cfg)}), Binding: b}
 	if b.BackendName() == terminal.BackendHerdrCore {
-		p.Window = HerdrWindow(cmp.Or(coreSession(b.Socket), cfg.HerdrCore.Session), cfg.HerdrCore.AppHome)
+		p.Window = herdrWindowNote(b.Socket, cfg.HerdrCore.AppHome)
 	}
 	return p, nil
 }
 
-// herdrAppBundle is the Herdr app's bundle, which HerdrWindow opens.
-const herdrAppBundle = "/Applications/Herdr.app"
+// herdrApp is the Herdr app by the name `open -a` takes, which
+// LaunchServices finds wherever the app is (/Applications, ~/Applications).
+const herdrApp = "Herdr"
 
 // HerdrWindow is the command that opens the Herdr app window whose home is
-// home (~ expanded) on herdr-core session session (`open -n -a
-// /Applications/Herdr.app --env HC_SESSION=<session> --env
-// HERDR_APP_HOME=<home>`, each quoted for a shell): the window magnum's
-// panes show in, which only you open. "" with no home or no session: the
-// app would open on its own home or core session, which are yours.
+// home (~ expanded) on herdr-core session session (`open -n -a Herdr --env
+// HC_SESSION=<session> --env HERDR_APP_HOME=<home>`, each quoted for a
+// shell): the window magnum's panes show in, which only you open. The app
+// follows HC_SESSION alone, to the session's own socket
+// (config.HerdrCoreSocket), so the command reaches a core at no other
+// socket. "" with no home or no session: the app would open on its own home
+// or core session, which are yours.
 func HerdrWindow(session, home string) string {
 	if session == "" || home == "" {
 		return ""
 	}
-	return "open -n -a " + execx.ShellQuote(herdrAppBundle) + " --env HC_SESSION=" + execx.ShellQuote(session) +
+	return "open -n -a " + herdrApp + " --env HC_SESSION=" + execx.ShellQuote(session) +
 		" --env HERDR_APP_HOME=" + execx.ShellQuote(paths.Expand(home))
+}
+
+// herdrWindowNote is how you open the Herdr app window, its home home,
+// that shows magnum's panes on the core at socket, in the words a show
+// says when it cannot focus a pane (Panes.Window): HerdrWindow's command
+// when socket is its core session's own (config.HerdrCoreSocket of the
+// session coreSession reads from it), the only core the app reaches by
+// HC_SESSION; at any other socket (another shape, hc's runtime layout, a
+// session's under another state folder) that command would open a window
+// on another core, or start one, so it names the core and the home
+// instead. "" with no home or no socket.
+func herdrWindowNote(socket, home string) string {
+	if socket == "" || home == "" {
+		return ""
+	}
+	if s := coreSession(socket); s != "" && filepath.Clean(socket) == config.HerdrCoreSocket(s) {
+		return "open magnum's Herdr window with: " + HerdrWindow(s, home)
+	}
+	return "open a Herdr app window on the core at " + socket + " with HERDR_APP_HOME=" + execx.ShellQuote(paths.Expand(home))
 }
 
 // openAdapter is the terminal of a binding off herdr: Rex's session through

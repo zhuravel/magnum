@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -442,8 +444,11 @@ func TestDoctorChecksYourHerdrWhileThePanesAreOffHerdr(t *testing.T) {
 }
 
 // The factory's agents store records where its panes are; one that names
-// another place than the config warns, since the factory's next start opens
-// them where the config says and leaves its agents behind.
+// another place than the config warns with S14's rule: the factory's next
+// start moves them there (parks their sessions where they are, forgets
+// their ids, records the config's place and restarts there), which
+// `magnum factory install --drain` starts; a move that waits says why
+// (holds.json). It never says the agents are left behind.
 func TestDoctorWarnsWhenTheFactorysPanesAreRecordedElsewhere(t *testing.T) {
 	d, _ := doctorPanesFixture(t)
 	if _, ok := paneRows(d)["factory panes"]; ok {
@@ -459,8 +464,24 @@ func TestDoctorWarnsWhenTheFactorysPanesAreRecordedElsewhere(t *testing.T) {
 	}
 	d.Config.Panes.Backend = terminal.BackendRex
 	c := paneRows(d)["factory panes"]
-	if c.Status != doctorWarn || !strings.Contains(c.Detail, "herdr session factory") || !strings.Contains(c.Detail, "Rex session factory") {
-		t.Fatalf("factory panes = %+v, want a warning naming both places", c)
+	if c.Status != doctorWarn || !strings.Contains(c.Detail, "herdr session factory") || !strings.Contains(c.Detail, "Rex session factory") ||
+		!strings.Contains(c.Detail, "its next start moves them") || strings.Contains(c.Detail, "behind") ||
+		!strings.Contains(c.Fix, "magnum factory install --drain") {
+		t.Fatalf("factory panes = %+v, want a warning naming both places and the move", c)
+	}
+	hold, err := json.Marshal([]factory.Hold{{Kind: factory.HoldPanes, Since: time.Now(),
+		Reason: "moving the factory's panes to Rex session factory since Dec 6 10:00: nothing new starts; a park waits: PR-1: you are in its pane"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(d.Layout.FactoryHolds()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.Layout.FactoryHolds(), hold, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c := paneRows(d)["factory panes"]; c.Status != doctorWarn || !strings.Contains(c.Detail, "the move waits: a park waits: PR-1: you are in its pane") {
+		t.Fatalf("factory panes with a move that waits = %+v, want why it waits", c)
 	}
 	d.Config.Panes.Backend = terminal.BackendHerdr
 	d.Config.Factory.HerdrSession = "factory"

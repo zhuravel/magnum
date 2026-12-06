@@ -4185,12 +4185,14 @@ func HerdrSession(b terminal.Endpoint) herdr.Session
     HerdrSession is herdr's session of a herdr binding: its name and socket.
 
 func HerdrWindow(session, home string) string
-    HerdrWindow is the command that opens the Herdr app window whose
-    home is home (~ expanded) on herdr-core session session (`open
-    -n -a /Applications/Herdr.app --env HC_SESSION=<session> --env
-    HERDR_APP_HOME=<home>`, each quoted for a shell): the window magnum's panes
-    show in, which only you open. "" with no home or no session: the app would
-    open on its own home or core session, which are yours.
+    HerdrWindow is the command that opens the Herdr app window whose home is
+    home (~ expanded) on herdr-core session session (`open -n -a Herdr --env
+    HC_SESSION=<session> --env HERDR_APP_HOME=<home>`, each quoted for a shell):
+    the window magnum's panes show in, which only you open. The app follows
+    HC_SESSION alone, to the session's own socket (config.HerdrCoreSocket),
+    so the command reaches a core at no other socket. "" with no home or no
+    session: the app would open on its own home or core session, which are
+    yours.
 
 func Interactive(f *os.File) bool
     Interactive reports whether f is a terminal (so logs are mirrored to it
@@ -4435,11 +4437,12 @@ type Panes struct {
 	Agents agents.Herdr
 	// Binding is where the panes are.
 	Binding terminal.Endpoint
-	// Window is the command that opens the window of the app that shows
-	// the panes, which Show gives when it cannot focus a pane: on
-	// herdr-core the Herdr app window on [herdr_core] app_home, on the
-	// binding's core session (HerdrWindow); "" for none (herdr, Rex, no
-	// app_home).
+	// Window is how you open the window of the app that shows the panes,
+	// in the words Show's note gives when it cannot focus a pane: on
+	// herdr-core the Herdr app window on [herdr_core] app_home, by its
+	// command (HerdrWindow) at the binding's core session's own socket,
+	// else the core and the home to open one on (herdrWindowNote); "" for
+	// none (herdr, Rex, no app_home).
 	Window string
 }
     Panes is one daemon's stack of magnum's panes, as OpenPanes opens it on a
@@ -4464,9 +4467,17 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 
 func (p Panes) Show(ctx context.Context, run execx.Runner, pane string, raise bool) (Shown, error)
     Show is ShowPane of pane on p's terminal and binding, the app raised through
-    run (reveal.RaiseApp: `open -a`) once the pane is focused, unless raise
-    is false or run is nil, and p.Window given when it is not. Panes with no
-    terminal show nothing: an error.
+    run (reveal.RaiseApp: `open -a`, which launches an app that does not run)
+    once the pane is focused, unless raise is false or run is nil, and p.Window
+    given when it is not: a show you asked for (magnum open, the screens' o and
+    T). Panes with no terminal show nothing: an error.
+
+func (p Panes) ShowRunning(ctx context.Context, run execx.Runner, pane string) (Shown, error)
+    ShowRunning is Show for a daemon, which no one asked to show anything
+    (reveal_on_attention): the app is raised through run only when it already
+    runs (reveal.RaiseRunningApp), never launched, since Rex for Mac launched on
+    its own server shows nothing of magnum's until you add magnum's as a host;
+    Note says why it was not raised. nil run raises none.
 
 type Printf struct {
 	Logger *slog.Logger
@@ -4541,9 +4552,9 @@ type ShowOptions struct {
 }
     ShowOptions are what ShowPane does besides the backend's focus: Raise brings
     the app the backend's panes show in to the front (given reveal.AppOf's app;
-    nil raises none), and Window is the command that opens the app's window that
-    shows magnum's panes (Panes.Window), which Note gives when the pane is not
-    focused ("" gives none).
+    nil raises none), and Window is how you open the app's window that shows
+    magnum's panes (Panes.Window), which Note gives as it is when the pane is
+    not focused ("" gives none).
 
 type Shown struct {
 	Where   terminal.Location
@@ -6121,10 +6132,11 @@ func CheckHerdrAppHome(home string) error
     (herdrAppHomesYours: HerdrAppYours, and $XDG_CONFIG_HOME/herdr-app when that
     is set), by what the path is, not how it is spelled: both sides with their
     links resolved (resolvedPath: a link to that home, or to a folder above it,
-    is that home), the case ignored as macOS's file names ignore it. A focus
-    there would switch the space and the tab of your own window. "" (no window)
-    is magnum's to name. D5's other half, magnum's core session as a machine of
-    your own window, would need this lifted.
+    is that home, also before the home is made), the case ignored as macOS's
+    file names ignore it. A focus there would switch the space and the tab
+    of your own window. "" (no window) is magnum's to name. D5's other half,
+    magnum's core session as a machine of your own window, would need this
+    lifted.
 
 func CheckHerdrCoreSession(name string) error
     CheckHerdrCoreSession refuses a core session that is the operator's own
@@ -12432,8 +12444,9 @@ type Deps struct {
 	Focus  func(ctx context.Context, target string) error
 	Reveal func(ctx context.Context) error
 	// Show shows a pane of magnum's off herdr to a person by its id
-	// (app.Panes.Show: focused in its backend where it can be, the app its
-	// panes show in brought to the front), which reveal_on_attention runs
+	// (app.Panes.ShowRunning: focused in its backend where it can be, the
+	// app its panes show in brought to the front when it already runs,
+	// never launched), which reveal_on_attention runs
 	// in place of Focus and Reveal; FromApp sets it off herdr alone, and
 	// Focus wins where both are set. nil skips it.
 	Show func(ctx context.Context, pane string) (app.Shown, error)
@@ -37092,6 +37105,13 @@ const (
     The apps magnum's panes show in off herdr, by the names `open -a` takes.
 
 
+VARIABLES
+
+var ErrNotRunning = errors.New("it is not running, and a daemon launches no app")
+    ErrNotRunning is RaiseRunningApp's answer for an app that does not run:
+    nothing was launched.
+
+
 FUNCTIONS
 
 func AppOf(backend string) string
@@ -37099,11 +37119,25 @@ func AppOf(backend string) string
     Rex, the Herdr app for herdr-core; "" for herdr, whose client Reveal brings
     to the front of the terminal, and for any other.
 
+func AppRuns(ctx context.Context, run execx.Runner, app string) (bool, error)
+    AppRuns reports whether app runs now, by the pid LaunchServices has for the
+    running app of that name (`lsappinfo info -only pid <app>`: `"pid"=<pid>`
+    for one that runs, nothing for one that does not), a read that changes
+    nothing and launches nothing. An error when lsappinfo could not be asked.
+
 func RaiseApp(ctx context.Context, run execx.Runner, app string) error
     RaiseApp brings app to the front of the screen (`open -a <app>`, a step that
     changes the screen: a dry run prints it); "" raises nothing. With several
     windows of the app open (a second Herdr app window started with `open -n`),
     macOS picks the one it raises.
+
+func RaiseRunningApp(ctx context.Context, run execx.Runner, app string) error
+    RaiseRunningApp is RaiseApp of an app that already runs (AppRuns),
+    for a daemon that no one asked to show anything: `open -a` would launch an
+    app that does not run (Rex for Mac on its own server, which shows nothing
+    of magnum's until you add magnum's as a host). One that does not run is
+    ErrNotRunning, and one it cannot tell runs an error, both with nothing
+    launched; "" raises nothing.
 
 
 TYPES

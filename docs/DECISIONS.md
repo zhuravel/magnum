@@ -7129,6 +7129,125 @@ skill versions); people add theirs to the sections before it, at the end of the 
     agents store), no new key, no new dependency and no new environment variable of magnum's
     (`XPC_SERVICE_NAME` is launchd's, read as the review daemon reads it).
 
+- **The open P3s of S10, S14 and the S12 fix: a restart's cut ends its run, a restart's recoveries are counted
+  apart, and a move's waits and lookups follow the recorded place** (2026-12-06, bridge S11 commit 1). This entry
+  corrects two claims of the entries above, which stay as they were written.
+  - S10 P3-1, a turn that a restart cut kept `magnum drain` and a move waiting. A restart of the pane server ends
+    the agent mid-turn, but its run stayed in flight, so `TurnsInFlight` named it. The drain for a reboot and
+    S14's move wait for turns in flight. They also hold the prompt of the recovery that ends that turn, so each
+    waited for the other. When its observation names a restart, `lostPane` now ends the cut runs
+    (`cutByRestart`). They are abandoned with `recovery: cut by the restart: <why>`, their prompts are let go, and
+    the role is due its recovery, as a recovery hands runs over. The other fix (TurnsInFlight skips a lost
+    session's run) was not taken. A run on a lost session that no restart cut is still a turn that a recovery
+    must end. With that fix, the store keeps a run in flight that nobody counts.
+  - S10 P3-2, which corrects the S10 entry. `magnum panes restart --drain` holds only new starts (`MayStart`),
+    never a recovery. The factory resumes a cut stage as soon as it sees the restart, while that drain still
+    holds. Only a hold of prompts makes the recovery wait: `magnum drain`, the drain for a reboot, or a move that
+    waits. The first watchdog pass after the lift takes it. The README, the cli test's comment and the runtime
+    tests say so. TestUnderThePanesRestartDrainAStageARestartCutResumesOnceTheFactorySeesIt pins the restart
+    drain. TestAStageARestartCutMidTurnResumesOnceTheDrainIsLifted became
+    TestAStageARestartCutUnderAHoldOfPromptsIsNoTurnInFlightAndResumesOnceItIsLifted, for the drain for a reboot
+    and for a move.
+  - S10 P3-3, the orchestrator's ruling. A recovery that a restart caused is counted apart from the role's
+    three. Its event is `restart recovery n of 5`, with `MaxRestartRecoveries` = 5 per stage (attempt). Each runs
+    at once and resumes the conversation while the role has one. No restart is the agent's doing, so none spends
+    one of its three. The sixth sends the task to you as running out does (EventLost, "its pane server restarted
+    under it 6 times in this stage"). A start over starts both counts over: your answer's fresh start, or your
+    retry once they ran out. A stage rebuilt after a daemon restart reads the cut run's prefix (`restartCut`).
+    Its recovery then counts as the restart's too. When a hold lifts, it is due at once. When the restart's
+    recovery is taken, or its wait is void, the role forgets the restart, so its next recovery is its own.
+  - S10 notes. When only the factory's panes are on the restarted server, the factory's own alert says the
+    restart (`!factoryPanes().SameServer(ReviewPanes())`). The review daemon's toast says only its own server's.
+    A daemon's start never rewrites the Rex LaunchAgent that `magnum panes up` wrote (the ruling). With `keep`,
+    `rexUp` loads the plist that is there, byte for byte. It writes one only where none is, so the server keeps
+    the environment of your terminal. `panes up` stays the one writer.
+  - S10 P3-4, P3-6 and P3-7, in the review daemon and the agents.
+    - A restart's resume job takes the sessions that wait again, with a fresh look at the panes each time,
+      until none waits, while it holds its heavy key. So a second session of a PR, whose loss arrives while
+      the job runs, resumes in that job. Its own job is refused while the key runs, so before this fix it
+      waited for the reconcile, up to `reconcile_interval` later. Rejected: a new job when ids remain (refused
+      while the key is held), and a key per loss (one job per session, most of them doing nothing). One window
+      remains: a loss seen between the job's last look and the release of its key waits for the reconcile.
+    - The hooks' shadow reads a Claude turn's end by the Stop's rule (`claudeStopEnds`). On herdr that is
+      `turn_duration`, unchanged. On a hint backend it is the decider's end with no work after it. So an
+      `end_turn` with no `turn_duration` is no disagreement in the tally that S11's switch check reads.
+    - Every refusal of a resume now says why. A repository no longer watched, and a registry that cannot read
+      the PR's sessions, write `agent.resume_waits` with the session ids, as a gone pane, an unread
+      conversation or a failed start already did. A pane that runs an agent says so instead of "is gone".
+    - The dry-run guard in `resumeLostPanes` stays as defence in depth. A dry run never observes, so no test
+      reaches it, and its mutant is equivalent.
+    - Tests that failed first: TestASecondSessionARestartEndedResumesInTheJobThatRuns, the hint case of
+      TestAClaudeTurnEndWithNoTurnDurationCountsAsEndedInTheShadowTally,
+      TestASessionARestartEndedIsNotResumedIntoAPaneThatRunsAnAgent and
+      TestARestartsSessionsOfARepositoryNoLongerWatchedSayTheyDoNotResume.
+      TestARestartsSessionsTheRegistryCannotReadSayTheyWaitForTheNextRound fails on the old code. These pin
+      code that was already right: TestAResumedCodexSessionOfAPRChangingAgentsMDKeepsItOut,
+      TestASessionARestartEndedResumesWithTheCheckoutsScope (each resume keeps the project servers off,
+      `project_docs_off` and `--setting-sources user`), TestASecondRestartCountsAsTheSecond,
+      TestATellsMissNeverEndsItsRun and TestASessionARestartEndedThatIsNoLongerLostIsNotResumed.
+  - S10 P3-5 needs no code. The operator's probe (s10-probes) showed that herdr-core's core survives a launchd
+    bootout of magnum's job. The restart counting needs no case for it.
+  - S14 P3-6, the merge of S10 and S14 (the orchestrator's ruling). Each daemon's start also brings up the
+    server of the binding its registry records (`recordedServerAtStart`). It does so only while a move from it is
+    owed. It does so only for magnum's own Rex server or core, on another server than the config's. After a reboot
+    nothing else starts the core, and the move waits for the old server to park what it holds. It never starts a
+    server that the config does not describe, never herdr, and never in a dry run.
+  - S14 P3-4. The move's NEEDS YOU counted the wait for turns in flight, and a writer's turn of more than half an
+    hour is ordinary at a switch. Now it counts only waits that you can act on: the old server down, you in a
+    pane, a refusal, a store that fails. A wait on work in flight resets the count (`moveNeedsSince`). A new
+    reason clears the blocker, which comes again naming it, as an infrastructure hold's new cause does.
+  - S14 P3-5. Doctor's factory-panes WARN said S5's rule ("leaves the agents behind"). It now says that the next
+    start moves them, names `magnum factory install --drain`, and adds why a move waits (holds.json). Four
+    lookups now read the place that the agents store records (`factoryPanesNow`) while a move waits: `magnum
+    open` of a factory fixer, `factory talk`'s step-in, and the factory screen's `o` and `T`.
+  - S14 P3-1 to P3-3, which correct the S14 entry's mutant claim. Not every mutant of "each step of the move
+    skipped or out of its order" was killed. In factory, these survived: Record before ForgetPanes, a ForgetPanes
+    error ignored, and a park error other than NoServer that goes on. In the runtime: ParkForMove without Recover
+    or CloseRetiredPanes, and a server gone mid-park read as a held row. The cli wiring survived too: exit 0 after a move, the runtime not
+    given Deps.Binding, and the reveal of the config's session. The code was right, and tests now kill each. The
+    exit is `factoryDaemonExit`, and the cli tests swap the reveal through `factoryRevealer`.
+  - The S12 fix review's P3-1 to P3-6.
+    - The screens draw the last line of an action's text. So a backend's hint goes on its own line above the
+      pane's line, in the screens and in the commands alike, and the footer still says where the pane is.
+    - magnum gives the Herdr window command (`open -n -a Herdr --env HC_SESSION=<s> --env HERDR_APP_HOME=<h>`)
+      only for a binding at its core session's own socket (`config.HerdrCoreSocket`). The command names the
+      app, never the bundle path. The app follows `HC_SESSION` alone, to that socket. At any other socket, the
+      note names the core and the home to open a window on.
+    - The daemon's `reveal_on_attention` raises an app only when LaunchServices lists it as running
+      (`lsappinfo info -only pid <app>` through the App's runner, never `pgrep`, never a launch). An app that it
+      cannot read counts as not running. Rex's `focus_block` succeeds on magnum's server whether Rex for Mac
+      runs or not, and Rex for Mac that `open -a` launches starts on its own server and shows nothing of
+      magnum's.
+    - A show that you ask for (`magnum open`, the screens' `o` and `T`, `factory talk`) still raises with `open
+      -a`, and that launches the app when it does not run.
+    - The refusal of the Herdr app's own home follows a dangling link to its target, at most 32 links. A
+      relative target is read from the link's folder, resolved. So a link made before your window first ran
+      is refused too.
+    - `showAttention` logs "revealed" only for a pane that it focused.
+    - Tests that failed first: TestTheBoardsFirstOpenOnRexEndsWithWhereThePaneIs, TestTheFactorysRexHintIsSaidOnce,
+      the new rows of TestPanesOnHerdrCoreNameTheCommandThatOpensMagnumsHerdrWindow,
+      TestRevealOnAttentionRaisesRexForMacOnlyWhenItRuns, TestAppRunsIsLaunchServicesPidOfTheApp,
+      TestRaiseRunningAppNeverLaunchesTheApp, TestADanglingLinkToTheHerdrAppsOwnHomeIsRefused and the failed focus
+      of TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp. TestACanceledFocusSaysTheWindowDidNotAnswerInNoClass
+      and TestHerdrWindowNeedsASessionAndAHome pin code that was already right.
+  - Tests that failed first, where the behaviour changed. In the runtime:
+    TestAStageARestartCutUnderAHoldOfPromptsIsNoTurnInFlightAndResumesOnceItIsLifted,
+    TestARestartsRecoveriesAreCountedApartFromTheRolesOwn, TestARebuiltStageCountsTheRecoveryOfARestartsCutApart,
+    TestARebuiltStageUnderAHoldResumesTheRestartsCutOnceItIsLifted, TestAStartOverStartsTheRestartsRecoveriesOverToo,
+    TestARecoveryOfARestartTakenForgetsTheRestart, TestARelaunchOfARestartTakenForgetsTheRestart and
+    TestAVoidWaitForgetsTheRestart. In factory: TestARestartOfAServerOnlyTheFactoryUsesIsAnAlert and
+    TestTheMovesNeedsYouCountsOnlyWaitsYouCanActOnAndNamesTheCurrentOne. In cli:
+    TestADaemonsStartKeepsTheRexJobPanesUpWrote, TestADaemonsStartBringsUpOnlyMagnumsServerOfTheRecordedPlace,
+    TestTheFactoryDaemonsStartBringsUpTheServerItsPanesMoveFrom, TestFactoryTalkDuringAMoveStepsIntoTheRecordedPlace,
+    TestTheScreensOpenAndTalkDuringAMoveLookInTheRecordedPlace, TestOpenOfAFactoryPRDuringAMoveLooksInTheRecordedPlace
+    and the new cases of TestDoctorWarnsWhenTheFactorysPanesAreRecordedElsewhere.
+  - Tests that pin code that was already right, each killed by its mutant. In factory:
+    TestAMoveStopsWhereItsParkOrForgetFails and the step order of
+    TestADaemonThatOwesAMoveHoldsNewWorkThenParksForgetsAndRecords. In the runtime:
+    TestAMoveParksAnAgentTheOldServerRestoredUnnamedAndClosesItsRetiredPane and the server gone mid-park in
+    TestAMoveParksNothingWhileTheOldServerIsDown. In cli: TestTheFactoryDaemonExitsNonZeroOnceItsPanesMoved,
+    TestAFactoryMovingBetweenHerdrSessionsDrivesAndRevealsTheRecordedOne and TestADryRunDaemonBringsNoServerUp.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

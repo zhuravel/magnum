@@ -470,15 +470,19 @@ func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Se
 // showAttention is revealAttention off herdr: pane shown through the
 // backend (Deps.Show), and where it is logged with what was done. A pane
 // that could not be found is a warning; a focus or a raise that could not
-// be done is in the note.
+// be done is in the note, and a pane that was not focused was not
+// revealed: the log says where it is and why.
 func (e *Engine) showAttention(ctx context.Context, prID int64, pane string) {
 	s, err := e.d.Show(ctx, pane)
 	if err != nil {
 		e.log.Warn("reveal on attention: find the pane", "pane", pane, "err", err)
 		return
 	}
-	e.log.Info("revealed a PR that needs attention", "pr", prID, "where", s.Where.String(), "focused", s.Focused,
-		"raised", s.Raised, "note", s.Note)
+	if !s.Focused {
+		e.log.Info("reveal on attention: shown where it is, not focused", "pr", prID, "where", s.Where.String(), "note", s.Note)
+		return
+	}
+	e.log.Info("revealed a PR that needs attention", "pr", prID, "where", s.Where.String(), "raised", s.Raised, "note", s.Note)
 }
 
 // attentionRole is the role whose pane shows why the PR needs the operator,
