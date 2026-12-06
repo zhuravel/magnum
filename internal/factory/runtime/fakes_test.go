@@ -568,6 +568,7 @@ type rig struct {
 	ctx   context.Context
 	clock *storetest.Clock
 	h     *fakeHerdr
+	hint  bool // the runtime reads h as a hint backend's (onHint)
 	st    *store.Store
 	reg   *registry.Registry
 	cfg   *config.Config
@@ -662,7 +663,11 @@ func newRig(t *testing.T) *rig {
 func (g *rig) restart() {
 	t := g.t
 	t.Helper()
-	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: g.h, Store: g.st, Registry: g.reg, Runner: g.run,
+	var panes agents.Herdr = g.h
+	if g.hint {
+		panes = hintHerdr{g.h}
+	}
+	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: panes, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,
 		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch}, seams{
 		sleep: func(ctx context.Context, d time.Duration) error {

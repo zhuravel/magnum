@@ -15,6 +15,30 @@ type PruneResult struct {
 	Deliveries int64
 }
 
+// pruneDeliveries deletes the settled delivery records (yes, no,
+// abandoned) created before a cutoff.
+const pruneDeliveries = "DELETE FROM deliveries WHERE state IN (?, ?, ?) AND created_at < ?"
+
+// PruneDeliveries deletes the settled delivery records created more than
+// keep ago (by the store's clock), as Prune does with keepEvents, and
+// nothing else; a keep of zero or less prunes nothing. It is for a registry
+// whose events are kept for good (the factory's agents store), and returns
+// how many records it deleted.
+func (s *Store) PruneDeliveries(ctx context.Context, keep time.Duration) (int64, error) {
+	if keep <= 0 {
+		return 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, pruneDeliveries, DeliveryYes, DeliveryNo, DeliveryAbandoned, FormatTime(s.now().Add(-keep)))
+	if err != nil {
+		return 0, fmt.Errorf("prune deliveries: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune deliveries: %w", err)
+	}
+	return n, nil
+}
+
 // Prune deletes events older than keepEvents and handled requests (state
 // done or failed, never pending) created more than keepRequests ago, both
 // measured from the store's clock, in one transaction. A keep of zero or less
@@ -55,8 +79,7 @@ WHERE at < ?
 			if out.Events, err = res.RowsAffected(); err != nil {
 				return fmt.Errorf("events: %w", err)
 			}
-			res, err = tx.ExecContext(ctx, "DELETE FROM deliveries WHERE state IN (?, ?, ?) AND created_at < ?",
-				DeliveryYes, DeliveryNo, DeliveryAbandoned, FormatTime(cutoff))
+			res, err = tx.ExecContext(ctx, pruneDeliveries, DeliveryYes, DeliveryNo, DeliveryAbandoned, FormatTime(cutoff))
 			if err != nil {
 				return fmt.Errorf("deliveries: %w", err)
 			}

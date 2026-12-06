@@ -3,11 +3,38 @@ package factory
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/slots"
 )
+
+// The factory daemon prunes the settled delivery records of its agents
+// store as magnum's daemon prunes its registry's: by [daemon] keep_events
+// from their creation, at most once per pruneEvery.
+func TestTheFactoryPrunesItsAgentsDeliveryRecords(t *testing.T) {
+	h := newHarness(t)
+	prunes := func() []time.Duration {
+		h.rt.mu.Lock()
+		defer h.rt.mu.Unlock()
+		return slices.Clone(h.rt.deliveryPrunes)
+	}
+	h.tick()
+	if got := prunes(); len(got) != 1 || got[0] != h.cfg.Daemon.KeepEvents.Duration {
+		t.Fatalf("prunes %v, want one by keep_events (%s)", got, h.cfg.Daemon.KeepEvents.Duration)
+	}
+	h.clock.Add(time.Minute)
+	h.tick()
+	if got := prunes(); len(got) != 1 {
+		t.Fatalf("prunes %v a minute later, want at most one per %s", got, pruneEvery)
+	}
+	h.clock.Add(pruneEvery)
+	h.tick()
+	if got := prunes(); len(got) != 2 {
+		t.Fatalf("prunes %v after %s, want a second", got, pruneEvery)
+	}
+}
 
 // The factory daemon prunes the saves of its tasks' copies and of its fix
 // checkouts past 14 days (slots.SaveKeep), at most once per pruneEvery, so

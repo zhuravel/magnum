@@ -910,6 +910,10 @@ var ErrUnsafeHeadRef = errors.New("head branch name has characters magnum does n
     a branch name gitx.ShellSafeRef passes: the prompt puts it, unquoted,
     into the push the fixer runs. The error never quotes it.
 
+var MissAfter = 2 * time.Minute
+    MissAfter is how far apart the two looks of the proof of a miss are
+    (missProven): the factory's RedeliverAfter. A variable for tests.
+
 
 FUNCTIONS
 
@@ -2856,6 +2860,12 @@ func (m *Manager) RecordSessionID(ctx context.Context, s store.Session) (string,
     session_id when herdr reports one (after the first prompt) and it differs.
     It returns the id now known ("" before the first prompt).
 
+func (m *Manager) RecordsDecide() bool
+    RecordsDecide reports whether the Manager's delivery records decide (Rex,
+    herdr-core), so a record that says a text was never typed proves it;
+    on herdr they are shadow, and only a record's proof that a text arrived
+    counts (the factory's ledger reads them so).
+
 func (m *Manager) Recover(ctx context.Context, pr store.PR) ([]Recovered, error)
     Recover reconciles a PR's sessions with herdr after a daemon or herdr
     restart, before anything is started (herdr may restore Codex itself): live
@@ -3166,7 +3176,13 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error
 
     A note and a quit of one session take turns (turnAt): Tell waits for a
     quit under way (Quit, QuitHard, a park's), and then finds the session quit
-    (ErrNoSession) with nothing typed.
+    (ErrNoSession) with nothing typed. Where the records decide, a text typed
+    before and not proven yet holds the note up to DeliveryWait (awaitDelivery)
+    before Tell takes the turn, so a quit never waits behind that hold;
+    a record opened while it waited for the turn refuses the note (openDelivery:
+    ErrDeliveryOpen), nothing typed. The whole wait of a note is at most
+    DeliveryWait and then the stop's 30 s (2 m 30 s), which the time-up's grace
+    counts (the pipeline's TimeUpGrace, 5 minutes).
 
 func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error
     TidyScratch tidies the scratch folders of pr's sessions at the end of
@@ -22072,6 +22088,12 @@ func (r *Runtime) Proving(id int64) bool
     so its task is told to you rather than held for good; a read that settles it
     or finds no proof ends it. It is the runtime's own: a fresh runtime after a
     restart starts every proof again.
+
+func (r *Runtime) PruneDeliveries(ctx context.Context, keep time.Duration) (int64, error)
+    PruneDeliveries deletes the settled delivery records of the factory's
+    agents store created more than keep ago (store.PruneDeliveries): the
+    engine's maintenance, by [daemon] keep_events, as magnum's daemon prunes its
+    registry's. The store's events stay.
 
 func (r *Runtime) QuitCodex(ctx context.Context, t registry.Task) error
     QuitCodex quits the live Codex sessions of task t, once Codex never works
@@ -41477,6 +41499,10 @@ type Delivery struct {
 type DeliveryCounts struct {
 	// Proven counts the records settled yes, by proof (Proof*; "" for none).
 	Proven map[string]int `json:"proven,omitempty"`
+	// HerdrAcks counts those of Proven[ProofAck] whose backend is herdr
+	// (its ack, in shadow); the rest are acks of a command or of a kind
+	// with no transcript where the records decide.
+	HerdrAcks int `json:"herdr_acks"`
 	// No counts the records settled no, Abandoned those given up.
 	No        int `json:"no"`
 	Abandoned int `json:"abandoned"`
@@ -43316,6 +43342,13 @@ func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duratio
     as the events are of what was done. An open one (intent, sent, unknown) is
     never pruned, however old: it still holds its session's next prompt where
     the backend waits for its proof.
+
+func (s *Store) PruneDeliveries(ctx context.Context, keep time.Duration) (int64, error)
+    PruneDeliveries deletes the settled delivery records created more than keep
+    ago (by the store's clock), as Prune does with keepEvents, and nothing else;
+    a keep of zero or less prunes nothing. It is for a registry whose events are
+    kept for good (the factory's agents store), and returns how many records it
+    deleted.
 
 func (s *Store) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error)
     RecentRequests returns every pending request (up to RecentPendingMax) and

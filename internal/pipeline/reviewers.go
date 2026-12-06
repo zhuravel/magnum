@@ -116,9 +116,12 @@ const headMovedStopText = "The PR head moved, so stop here. Stop every backgroun
 // call (the live case: a spec run in the background, the report not
 // written): Agents.Tell asks its agent, within the same run, to stop its
 // background tasks (TaskStop) and write its report now, and the run is
-// waited for TimeUpGrace more. A turn that then ends is read as any ended
-// turn (its report, else missing); one that does not is the timeout it
-// was. A time-up that cannot be sent leaves the timeout as it is.
+// waited for until TimeUpGrace after the ask: the note's own wait (a text
+// typed before and not proven yet, then the stop of an agent at work where
+// the backend types only at rest: at most 2 m 30 s) counts against the
+// grace. A turn that then ends is read as any ended turn (its report, else
+// missing); one that does not is the timeout it was. A time-up that cannot
+// be sent leaves the timeout as it is.
 //
 // Once the note went out, the screen is read from it on (timeUpAnchor in
 // place of anchor): where the backend stops an agent at work before it
@@ -136,13 +139,15 @@ func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path, anc
 	if id := rd.markOf(role); id != "" {
 		mark = fmt.Sprintf(timeUpMark, agents.ReportMarker(id))
 	}
+	asked := rd.r.now()
 	if err := rd.r.Agents.Tell(ctx, t.run, fmt.Sprintf(timeUpText, budget, path, mark)); err != nil {
 		rd.warn(ctx, "%s ran out of its %s and could not be asked for its report: %v", role.Name, budget, err)
 		return t, anchor
 	}
+	grace := max(TimeUpGrace-rd.r.now().Sub(asked), 0)
 	rd.event(ctx, "warn", "round.time_up", fmt.Sprintf("%s ran out of its %s: asked it to write its report now, waiting %s more (run %s)",
-		role.Name, budget, durationWords(TimeUpGrace), t.run.ID), map[string]any{"run": t.run.ID, "role": role.Name, "grace": TimeUpGrace.String()})
-	next := rd.wait(ctx, t.run.ID, TimeUpGrace, "", nil)
+		role.Name, budget, durationWords(grace), t.run.ID), map[string]any{"run": t.run.ID, "role": role.Name, "grace": grace.String()})
+	next := rd.wait(ctx, t.run.ID, grace, "", nil)
 	if next.kind == waitTimeout {
 		next.err = fmt.Errorf("pipeline: %s run %s: no report after its %s and %s more", role.Name, t.run.ID, budget, durationWords(TimeUpGrace))
 	}

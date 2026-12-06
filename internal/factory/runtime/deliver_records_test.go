@@ -36,25 +36,40 @@ func (g *rig) recordOf(e registry.LedgerEntry, role, text, state string) store.D
 }
 
 // The records' verdict on a prompt whose send said nothing certain: never
-// typed (no) is DeliveredNo, proven (yes) DeliveredYes, typed and not
-// proven (intent, sent, unknown, abandoned) DeliveredUnknown, and no record
-// on herdr (shadow) DeliveredUnknown; a record of another text says nothing.
+// typed (no, or no record of the text: every text gets one before its
+// first byte) is DeliveredNo where the records decide (Rex, herdr-core),
+// proven (yes) DeliveredYes, typed and not proven (intent, sent, unknown,
+// abandoned) DeliveredUnknown. On herdr, whose records are shadow, only a
+// proof counts: no record says nothing, and a no may speak for a resend
+// whose own record was not written (herdr types a text whose record
+// fails), so both are unknown, as before the records.
 func TestTheLedgerReadsThePromptsDeliveryRecord(t *testing.T) {
 	const text = "reproduce the bug"
 	for _, c := range []struct {
 		state, text, want string
+		herdr             bool
 	}{
-		{store.DeliveryNo, text, registry.DeliveredNo},
-		{store.DeliveryYes, text, registry.DeliveredYes},
-		{store.DeliveryUnknown, text, registry.DeliveredUnknown},
-		{store.DeliveryAbandoned, text, registry.DeliveredUnknown},
-		{store.DeliveryIntent, text, registry.DeliveredUnknown},
-		{store.DeliverySent, text, registry.DeliveredUnknown},
-		{store.DeliveryNo, "another text", registry.DeliveredUnknown},
-		{"", text, registry.DeliveredUnknown},
+		{store.DeliveryNo, text, registry.DeliveredNo, false},
+		{store.DeliveryNo, text, registry.DeliveredUnknown, true},
+		{store.DeliveryYes, text, registry.DeliveredYes, false},
+		{store.DeliveryYes, text, registry.DeliveredYes, true},
+		{store.DeliveryUnknown, text, registry.DeliveredUnknown, false},
+		{store.DeliveryAbandoned, text, registry.DeliveredUnknown, false},
+		{store.DeliveryIntent, text, registry.DeliveredUnknown, false},
+		{store.DeliverySent, text, registry.DeliveredUnknown, true},
+		{store.DeliveryNo, "another text", registry.DeliveredUnknown, true},
+		{"", text, registry.DeliveredNo, false}, // every text gets a record before its first byte
+		{"", text, registry.DeliveredUnknown, true},
 	} {
-		t.Run(c.state+" "+c.text, func(t *testing.T) {
+		where := "rex"
+		if c.herdr {
+			where = "herdr"
+		}
+		t.Run(where+" "+c.state+" "+c.text, func(t *testing.T) {
 			g := newRig(t)
+			if !c.herdr {
+				g.onHint()
+			}
 			g.launch("fx-repro")
 			e := g.pendingPrompt("fx-repro", text, false)
 			if c.state != "" {
@@ -85,6 +100,42 @@ func TestASendTheRecordProvesIsDeliveredDespiteItsError(t *testing.T) {
 	}
 }
 
+// A send whose record proves the prompt arrived while the run's own update
+// to working failed has its run submitted, as the transcript's proof does
+// (reconcile): left pending, the run's turn would never be observed, and
+// the watchdog would nudge a role that is at work.
+func TestASendTheRecordProvesHasItsRunSubmitted(t *testing.T) {
+	g := newRig(t)
+	g.launch("fx-repro")
+	if _, err := g.st.DB().ExecContext(g.ctx, "CREATE TRIGGER no_working BEFORE UPDATE ON runs WHEN NEW.state = 'working' "+
+		"BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := g.r.Send(g.ctx, g.task, g.attempt, g.role("fx-repro"), "reproduce the bug")
+	if err == nil || id == "" {
+		t.Fatalf("Send = %q, %v; want the run and its record error", id, err)
+	}
+	if got := g.ledger()[0].Delivered; got != registry.DeliveredYes {
+		t.Fatalf("the entry is %s, want yes", got)
+	}
+	if r := g.storeRun(id); r.State != store.RunSubmitted || r.SubmittedAt == nil || r.SessionID == nil {
+		t.Fatalf("run %s (submitted at %v, session %v), want submitted to its session", r.State, r.SubmittedAt, r.SessionID)
+	}
+}
+
+// hintHerdr is the rig's herdr as a backend whose delivery records decide
+// (Rex, herdr-core: agents.Manager reads HintBackend).
+type hintHerdr struct{ *fakeHerdr }
+
+func (hintHerdr) HintBackend() string { return "rex" }
+
+// onHint has the rig's runtime read its panes as a hint backend's.
+func (g *rig) onHint() {
+	g.t.Helper()
+	g.hint = true
+	g.restart()
+}
+
 // Letting a prompt of unknown delivery go settles its open record too,
 // abandoned by you: where the records decide, the role's next prompt would
 // wait for it otherwise.
@@ -105,18 +156,31 @@ func TestLettingAPromptGoSettlesItsRecord(t *testing.T) {
 
 // A prompt of unknown delivery whose record says it was never typed is no
 // at the first read, with no second read RedeliverAfter later, and its run
-// is abandoned: it may go again.
+// is abandoned: it may go again. That holds where the records decide; on
+// herdr, whose records are shadow, the record's no proves nothing, and the
+// prompt stays unknown for the transcript's two reads.
 func TestAPromptItsRecordSaysWasNeverTypedIsNoAtOnce(t *testing.T) {
-	g := newRig(t)
-	g.launch("fx-repro")
-	text := "reproduce the bug"
-	e := g.pendingPrompt("fx-repro", text, false)
-	g.recordOf(e, "fx-repro", text, store.DeliveryNo)
-	if got, err := g.r.Reconcile(g.ctx, e); err != nil || got != registry.DeliveredNo {
-		t.Fatalf("Reconcile = %s, %v; want no at the first read", got, err)
-	}
-	if r := g.storeRun(e.RunID); r.State != store.RunAbandoned {
-		t.Fatalf("run %s, want abandoned", r.State)
+	for _, onHerdr := range []bool{false, true} {
+		g := newRig(t)
+		if !onHerdr {
+			g.onHint()
+		}
+		g.launch("fx-repro")
+		text := "reproduce the bug"
+		e := g.pendingPrompt("fx-repro", text, false)
+		g.recordOf(e, "fx-repro", text, store.DeliveryNo)
+		got, err := g.r.Reconcile(g.ctx, e)
+		switch {
+		case onHerdr && (err != nil || got != registry.DeliveredUnknown):
+			t.Fatalf("Reconcile on herdr = %s, %v; want unknown: a shadow record's no proves nothing", got, err)
+		case onHerdr:
+			continue
+		case err != nil || got != registry.DeliveredNo:
+			t.Fatalf("Reconcile = %s, %v; want no at the first read", got, err)
+		}
+		if r := g.storeRun(e.RunID); r.State != store.RunAbandoned {
+			t.Fatalf("run %s, want abandoned", r.State)
+		}
 	}
 }
 
@@ -143,5 +207,27 @@ func TestTheProofOfAMissSettlesTheRecordNo(t *testing.T) {
 	got, err := g.st.DeliveryByID(g.ctx, d.ID)
 	if err != nil || got.State != store.DeliveryNo || store.Deref(got.Proof) != store.ProofTranscript {
 		t.Fatalf("record %+v (%v), want no by the transcript", got, err)
+	}
+}
+
+// The runtime prunes its agents store's settled delivery records past the
+// keep it is given, and keeps an open one.
+func TestTheRuntimePrunesItsSettledDeliveryRecords(t *testing.T) {
+	const text = "reproduce the bug"
+	g := newRig(t)
+	g.launch("fx-repro")
+	e := g.pendingPrompt("fx-repro", text, false)
+	settled := g.recordOf(e, "fx-repro", text, store.DeliveryYes)
+	g.clock.Add(48 * time.Hour)
+	open := g.recordOf(e, "fx-repro", "another text", store.DeliverySent)
+	g.clock.Add(time.Hour)
+	if n, err := g.r.PruneDeliveries(g.ctx, 24*time.Hour); err != nil || n != 1 {
+		t.Fatalf("PruneDeliveries = %d, %v; want the settled record", n, err)
+	}
+	if _, err := g.st.DeliveryByID(g.ctx, settled.ID); err == nil {
+		t.Fatal("the settled record is kept, want pruned")
+	}
+	if _, err := g.st.DeliveryByID(g.ctx, open.ID); err != nil {
+		t.Fatalf("the open record: %v, want kept", err)
 	}
 }

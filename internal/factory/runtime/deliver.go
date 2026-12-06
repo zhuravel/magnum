@@ -251,8 +251,14 @@ func (r *Runtime) send(ctx context.Context, t registry.Task, a registry.Attempt,
 		verdict = registry.DeliveredYes // acked: working, or blocked once it was in
 	default:
 		// The delivery records tell a prompt never typed from one typed and
-		// not proven (recorded).
-		verdict = r.recorded(ctx, run.ID, e.Hash)
+		// not proven (recorded). One they prove arrived has its run
+		// submitted, as the transcript's proof does (reconcile): its own
+		// update failed after the agent took the prompt.
+		if verdict = r.recorded(ctx, run.ID, e.Hash); verdict == registry.DeliveredYes && rerr == nil {
+			if s, ok := r.sessionOf(ctx, cur); ok {
+				r.submitted(context.WithoutCancel(ctx), cur, s, r.now())
+			}
+		}
 	}
 	// Any other error may have come after herdr typed the prompt (the
 	// connection closed while herdr waited for the agent to work, Submit's
@@ -601,20 +607,31 @@ func (r *Runtime) findPrompt(reads turnReads, kind, path string, since time.Time
 	return at, false, last, err
 }
 
+// PruneDeliveries deletes the settled delivery records of the factory's
+// agents store created more than keep ago (store.PruneDeliveries): the
+// engine's maintenance, by [daemon] keep_events, as magnum's daemon
+// prunes its registry's. The store's events stay.
+func (r *Runtime) PruneDeliveries(ctx context.Context, keep time.Duration) (int64, error) {
+	return r.st.PruneDeliveries(ctx, keep)
+}
+
 // recorded is the verdict the agents' delivery records give a prompt of
-// hash typed within run runID whose send said nothing certain: DeliveredNo
-// when they prove it was never typed, DeliveredYes when they prove it
-// arrived, else DeliveredUnknown (typed and not proven, or no record on
-// herdr, whose records are shadow).
+// hash typed within run runID whose send said nothing certain: DeliveredYes
+// when they prove it arrived, DeliveredNo when they prove it was never
+// typed where they decide (Rex, herdr-core: agents.Manager.RecordsDecide),
+// else DeliveredUnknown. On herdr, whose records are shadow, only a proof
+// counts: a record that says never typed may speak for a resend whose own
+// record was not written (herdr types a text whose record fails), so it
+// is unknown, as before the records.
 func (r *Runtime) recorded(ctx context.Context, runID, hash string) string {
 	t, err := r.mgr.Typed(ctx, runID, hash)
 	switch {
 	case err != nil:
 		r.log.Warn("read a prompt's delivery records", "run", runID, "err", err)
-	case t == agents.TypedNever:
-		return registry.DeliveredNo
 	case t == agents.TypedProven:
 		return registry.DeliveredYes
+	case t == agents.TypedNever && r.mgr.RecordsDecide():
+		return registry.DeliveredNo
 	}
 	return registry.DeliveredUnknown
 }

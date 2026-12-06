@@ -12,11 +12,14 @@ package agents
 // agent on herdr sees nothing new.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,6 +47,10 @@ var (
 	DeliveryWait = 2 * time.Minute
 	deliveryPoll = 5 * time.Second
 )
+
+// MissAfter is how far apart the two looks of the proof of a miss are
+// (missProven): the factory's RedeliverAfter. A variable for tests.
+var MissAfter = 2 * time.Minute
 
 // deliverySlack is how much earlier than its record a transcript may stamp
 // a text (the CLI's clock and the daemon's are one machine's).
@@ -130,6 +137,12 @@ func (m *Manager) backendName() string {
 // shadow.
 func (m *Manager) holdsDeliveries() bool { return m.hintBackend() != "" }
 
+// RecordsDecide reports whether the Manager's delivery records decide (Rex,
+// herdr-core), so a record that says a text was never typed proves it; on
+// herdr they are shadow, and only a record's proof that a text arrived
+// counts (the factory's ledger reads them so).
+func (m *Manager) RecordsDecide() bool { return m.holdsDeliveries() }
+
 // typeText types text, as what (store.Deliver*), into the agent of session
 // s within run runID ("" for none) under a delivery record: the record is
 // written first (openDelivery: its refusal types nothing), send types the
@@ -149,8 +162,20 @@ func (m *Manager) typeText(ctx context.Context, s store.Session, runID, what, te
 	if err == nil && !moved {
 		m.deliverySent(ctx, id)
 	}
-	m.settleTyped(ctx, s, id, err)
+	m.settleTyped(ctx, s, id, what, err)
 	return err
+}
+
+// typeCommand types cmd, a command of magnum's (/model, /compact, a
+// rename), into session s's pane (Herdr.PaneRun) under a delivery record
+// (typeText, what = command), which the backend's ack settles: no
+// transcript proves a command. The caller waits for the session's open
+// record first where the records decide (awaitDelivery, or mayType where
+// it must not wait).
+func (m *Manager) typeCommand(ctx context.Context, s store.Session, pane, cmd string) error {
+	return m.typeText(ctx, s, "", store.DeliverCommand, cmd, func(func()) error {
+		return m.d.Herdr.PaneRun(ctx, pane, cmd)
+	})
 }
 
 // agentPrompt is Herdr.AgentPrompt of text to session s's agent, as what
@@ -253,21 +278,21 @@ func (m *Manager) deliverySent(ctx context.Context, id int64) {
 	}
 }
 
-// settleTyped settles record id of a text typed into session s's agent
-// from the typing's error err. No error: on herdr its ack (yes, ack), and
-// where the records decide, the backend's word only for a kind whose turns
-// magnum cannot read (yes, ack); a Claude or Codex agent's stays sent for its
-// transcript to prove (ReconcileDeliveries). An error that proves nothing was
+// settleTyped settles record id of a text typed as what into session s's
+// agent from the typing's error err. No error: on herdr its ack (yes, ack),
+// and where the records decide, the backend's word only for a command or a
+// kind whose turns magnum cannot read (yes, ack); a Claude or Codex agent's
+// other texts stay sent for its transcript to prove (ReconcileDeliveries). An error that proves nothing was
 // typed (typedNothing: not ready, blocked or gone before the paste; herdr
 // unreachable) is no, ack. Any other error may have left the text in the
 // agent: unknown, open until the transcript, its run or its session settles
 // it.
-func (m *Manager) settleTyped(ctx context.Context, s store.Session, id int64, err error) {
+func (m *Manager) settleTyped(ctx context.Context, s store.Session, id int64, what string, err error) {
 	if id == 0 {
 		return
 	}
 	switch {
-	case err == nil && m.holdsDeliveries() && keepsTranscript(m.sessionKind(s)):
+	case err == nil && what != store.DeliverCommand && m.holdsDeliveries() && keepsTranscript(m.sessionKind(s)):
 		return
 	case err == nil:
 		m.settleDelivery(ctx, id, store.DeliveryYes, store.ProofAck, "")
@@ -384,6 +409,11 @@ func (m *Manager) ReconcileDeliveries(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("agents: delivery records: %w", err)
 	}
+	ids := make(map[int64]bool, len(open))
+	for _, d := range open {
+		ids[d.ID] = true
+	}
+	m.forgetLooks(ids, 0) // records settled elsewhere (a later text, the factory's proof)
 	for _, d := range open {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -416,17 +446,156 @@ func (m *Manager) reconcileDelivery(ctx context.Context, d store.Delivery) bool 
 	if err == nil {
 		if conv, ok := m.provenByTranscript(s, d); ok {
 			m.settleDelivery(ctx, d.ID, store.DeliveryYes, store.ProofTranscript, conv)
+			m.forgetLooks(nil, d.ID)
 			return true
 		}
 	}
 	if err != nil || m.deliveryOver(ctx, s, d) {
 		m.settleDelivery(ctx, d.ID, store.DeliveryAbandoned, "", "")
+		m.forgetLooks(nil, d.ID)
 		return true
 	}
 	if (d.State == store.DeliveryIntent || d.State == store.DeliverySent) && d.CreatedAt.Before(m.started) {
 		m.settleDelivery(ctx, d.ID, store.DeliveryUnknown, "", "")
 	}
+	return m.holdsDeliveries() && m.settledByLook(ctx, s, d)
+}
+
+// settledByLook settles open record d of session s where the records
+// decide by a look at its agent, so that no record holds the session's
+// next text for good:
+//   - a command, which no transcript proves, once its quit's wait is over
+//     (QuitIdleTimeout after the record): by the process (commandLook);
+//   - a text of a kind magnum reads the turns of: by the proof of a miss
+//     (missProven).
+//
+// A record neither settles stays open until its run or its session ends
+// (deliveryOver), and holds the session's next text until then.
+func (m *Manager) settledByLook(ctx context.Context, s store.Session, d store.Delivery) bool {
+	switch {
+	case d.What == store.DeliverCommand:
+		return !m.now().Before(d.CreatedAt.Add(QuitIdleTimeout)) && m.commandLook(ctx, s, d.ID)
+	case keepsTranscript(m.sessionKind(s)):
+		return m.missProven(ctx, s, d)
+	}
 	return false
+}
+
+// commandLook settles record id of a command typed into session s's pane
+// by what the pane runs now, and reports whether it did: the pane gone,
+// abandoned; an idle shell, yes by the screen (the agent quit); the agent
+// at rest (atRest) with its composer on screen, no by the screen (the
+// command did not take, as far as the screen shows). An agent at work, a
+// dialog, or a pane it cannot read leaves the record open.
+func (m *Manager) commandLook(ctx context.Context, s store.Session, id int64) bool {
+	pane := store.Deref(s.HerdrPaneID)
+	if pane == "" {
+		return false
+	}
+	pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
+	switch {
+	case isGone(err):
+		m.abandonDelivery(ctx, id)
+		return true
+	case err != nil:
+		return false
+	case herdr.IdleShell(pi):
+		m.settleExit(ctx, id)
+		return true
+	}
+	if text, ok := m.atRest(ctx, pane); ok {
+		if at, _ := composerLineOf(screenLines(text)); at >= 0 {
+			m.settleDelivery(ctx, id, store.DeliveryNo, store.ProofScreen, "")
+			return true
+		}
+	}
+	return false
+}
+
+// atRest reports whether the agent in pane is at rest: its status idle or
+// done, its visible screen (text) showing no dialog magnum knows.
+func (m *Manager) atRest(ctx context.Context, pane string) (text string, ok bool) {
+	p, err := m.d.Herdr.PaneGet(ctx, pane)
+	if err != nil || !idleStatus(p.AgentStatus) {
+		return "", false
+	}
+	text, err = m.readVisible(ctx, paneRef{pane: pane})
+	if err != nil || dialogShown(text) {
+		return "", false
+	}
+	return text, true
+}
+
+// missProven is the factory's proof of a miss, for any record of a text
+// to an agent whose turns magnum reads: record d of a text typed into
+// session s's agent settles no, by the transcript, once two looks at least
+// MissAfter apart each found it missed (missLook), no look between them
+// finding otherwise; it reports whether it settled. The transcript's own
+// look (provenByTranscript, just before each) found no user turn with the
+// text after the record's cursor.
+func (m *Manager) missProven(ctx context.Context, s store.Session, d store.Delivery) bool {
+	now := m.now()
+	missed := m.missLook(ctx, s, d)
+	m.mu.Lock()
+	first, seen := m.misses[d.ID]
+	switch {
+	case !missed:
+		delete(m.misses, d.ID)
+	case !seen:
+		m.misses[d.ID] = now
+	}
+	m.mu.Unlock()
+	if !missed || !seen || now.Sub(first) < MissAfter {
+		return false
+	}
+	m.settleDelivery(ctx, d.ID, store.DeliveryNo, store.ProofTranscript, "")
+	m.forgetLooks(nil, d.ID)
+	return true
+}
+
+// missLook is one look of the proof of a miss of record d of session s:
+// the agent's transcript or rollout (the file the session's id names now,
+// else the record's cursor's) holds a line stamped after the record (the
+// agent wrote past the text), and the agent is at rest (atRest) at an
+// empty composer (composerEmpty: no text waits there to be sent).
+func (m *Manager) missLook(ctx context.Context, s store.Session, d store.Delivery) bool {
+	path := d.Cursor.Path
+	if sid := store.Deref(s.SessionID); sid != "" {
+		if p, err := m.conversationPath(s, sid); err == nil {
+			path = p
+		}
+	}
+	if path == "" || !writtenAfter(path, d.CreatedAt) {
+		return false
+	}
+	text, ok := m.atRest(ctx, store.Deref(s.HerdrPaneID))
+	return ok && composerEmpty(text)
+}
+
+// writtenAfter reports whether the last line of the transcript or rollout
+// at path that carries a stamp was stamped after at.
+func writtenAfter(path string, at time.Time) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	var last time.Time
+	_, _, ok, err := lastLine(f, fi.Size(), func(line []byte) bool {
+		var l struct {
+			Timestamp time.Time `json:"timestamp"`
+		}
+		if json.Unmarshal(line, &l) != nil || l.Timestamp.IsZero() {
+			return false
+		}
+		last = l.Timestamp
+		return true
+	})
+	return err == nil && ok && last.After(at)
 }
 
 // deliveryOver reports whether record d of session s is given up with its
@@ -457,50 +626,132 @@ func (m *Manager) deliveryOver(ctx context.Context, s store.Session, d store.Del
 // provenByTranscript looks for record d's text in the transcript or rollout
 // of session s: from the record's cursor in the file it names, then in the
 // file the session's id names now (a conversation whose id was not known at
-// the intent), and, for a Claude session whose conversation had no file yet,
-// in its project folder: the one transcript there, changed since the intent,
-// that holds the text (two such files prove nothing). conv is the agent's
-// session id the proof found.
+// the intent), and, for a Claude session whose conversation had no file yet
+// and whose id names none still, in its project folder: the one transcript
+// there, changed since the intent, that holds the text (two such files
+// prove nothing). Each file is read from where the record's last look at it
+// stopped (proofFrom), so an observe pass reads only what it gained since,
+// and from its start when it shrank. conv is the agent's session id the
+// proof found.
 func (m *Manager) provenByTranscript(s store.Session, d store.Delivery) (conv string, ok bool) {
 	kind := m.sessionKind(s)
 	if !keepsTranscript(kind) {
 		return "", false
 	}
 	since := d.CreatedAt.Add(-deliverySlack)
-	if p := d.Cursor.Path; p != "" {
-		from := d.Cursor.Size
-		if fi, err := os.Stat(p); err == nil && fi.Size() < from {
-			from = 0 // a file written anew: read it whole
-		}
-		if _, found, err := findPrompt(kind, p, from, since, d.Digest, nil); err == nil && found {
-			return store.Deref(d.Conversation), true
-		}
+	if p := d.Cursor.Path; p != "" && m.proofIn(kind, d, p, d.Cursor.Size, since) {
+		return store.Deref(d.Conversation), true
 	}
+	named := false // the session's id names its file: the folder is no longer read
 	if sid := store.Deref(s.SessionID); sid != "" {
-		var path string
-		var err error
-		if kind == KindClaude {
-			path, err = m.transcriptPath(s, sid)
-		} else {
-			path, err = m.rolloutPath(s, sid)
-		}
-		if err == nil && path != d.Cursor.Path {
-			if _, found, err := findPrompt(kind, path, 0, since, d.Digest, nil); err == nil && found {
-				return sid, true
-			}
+		path, err := m.conversationPath(s, sid)
+		named = err == nil
+		if named && path != d.Cursor.Path && m.proofIn(kind, d, path, 0, since) {
+			return sid, true
 		}
 	}
-	if kind == KindClaude && d.Cursor.Dir != "" {
-		return provenInFolder(d.Cursor.Dir, since, d.Digest)
+	if kind == KindClaude && d.Cursor.Dir != "" && !named {
+		return m.provenInFolder(d, since)
 	}
 	return "", false
 }
 
-// provenInFolder looks for a text of digest in the Claude transcripts of a
-// project folder changed at or after since: the session id of the one that
-// holds it, ok false when none or more than one does.
-func provenInFolder(dir string, since time.Time, digest string) (conv string, ok bool) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+// conversationPath is the file where session s's agent keeps conversation
+// sid: a Claude transcript, else a Codex rollout.
+func (m *Manager) conversationPath(s store.Session, sid string) (string, error) {
+	if m.sessionKind(s) == KindClaude {
+		return m.transcriptPath(s, sid)
+	}
+	return m.rolloutPath(s, sid)
+}
+
+// proofIn reports whether the file at path of an agent of kind holds a user
+// turn with record d's text stamped at or after since, read from where d's
+// last look at it stopped (start at the first look; the file's start when
+// it shrank below that), and notes how far this look read when it did not.
+func (m *Manager) proofIn(kind string, d store.Delivery, path string, start int64, since time.Time) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	size := fi.Size()
+	m.mu.Lock()
+	if at, seen := m.proofReads[d.ID][path]; seen {
+		start = at
+	}
+	m.mu.Unlock()
+	if size < start {
+		start = 0 // a file written anew: read it whole
+	}
+	if start == size {
+		return false // nothing new
+	}
+	if _, found, err := findPrompt(kind, path, start, since, d.Digest, nil); err != nil || found {
+		return found
+	}
+	end := completeLines(path, start, size)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.proofReads[d.ID] == nil {
+		m.proofReads[d.ID] = map[string]int64{}
+	}
+	m.proofReads[d.ID][path] = end
+	return false
+}
+
+// completeLines is where the complete lines of the file at path between
+// from and size end: past the last line end in it, from when it holds none
+// (one line still being written, read again next time).
+func completeLines(path string, from, size int64) int64 {
+	f, err := os.Open(path)
+	if err != nil {
+		return from
+	}
+	defer f.Close()
+	buf := make([]byte, min(int64(transcriptChunk), size-from))
+	for end := size; end > from; {
+		n := min(int64(len(buf)), end-from)
+		at := end - n
+		if _, err := f.ReadAt(buf[:n], at); err != nil && !errors.Is(err, io.EOF) {
+			return from
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			return at + int64(i) + 1
+		}
+		end = at
+	}
+	return from
+}
+
+// forgetLooks forgets the looks at records that are no longer open: how
+// far their proofs read each file, and when a miss was first seen (open:
+// the ids still open; nil forgets id alone).
+func (m *Manager) forgetLooks(open map[int64]bool, id int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if open == nil {
+		delete(m.proofReads, id)
+		delete(m.misses, id)
+		return
+	}
+	for k := range m.proofReads {
+		if !open[k] {
+			delete(m.proofReads, k)
+		}
+	}
+	for k := range m.misses {
+		if !open[k] {
+			delete(m.misses, k)
+		}
+	}
+}
+
+// provenInFolder looks for record d's text in the Claude transcripts of its
+// project folder (d.Cursor.Dir) changed at or after since, each read from
+// where the record's last look at it stopped (proofIn): the session id of
+// the one that holds it, ok false when none or more than one does.
+func (m *Manager) provenInFolder(d store.Delivery, since time.Time) (conv string, ok bool) {
+	paths, err := filepath.Glob(filepath.Join(d.Cursor.Dir, "*.jsonl"))
 	if err != nil {
 		return "", false
 	}
@@ -508,7 +759,7 @@ func provenInFolder(dir string, since time.Time, digest string) (conv string, ok
 		if fi, err := os.Stat(p); err != nil || fi.ModTime().Before(since) {
 			continue
 		}
-		if _, found, err := findPrompt(KindClaude, p, 0, since, digest, nil); err != nil || !found {
+		if !m.proofIn(KindClaude, d, p, 0, since) {
 			continue
 		}
 		if ok {

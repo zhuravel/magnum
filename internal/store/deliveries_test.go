@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/sqlitetest"
 )
 
 // deliveryFixture is a registry with a PR, a live judge session and a run
@@ -209,8 +211,48 @@ func TestThePruneDeletesOldSettledDeliveriesAndKeepsOpenOnes(t *testing.T) {
 	}
 }
 
+// PruneDeliveries prunes the settled delivery records alone, as Prune
+// does with the events' window (the factory's agents store): an old event
+// stays, and a keep of zero prunes nothing.
+func TestPruneDeliveriesPrunesTheSettledRecordsAlone(t *testing.T) {
+	st, c, s, run := deliveryFixture(t)
+	ctx := context.Background()
+	old, err := st.OpenDelivery(ctx, newDelivery(s, &run, DeliverPrompt), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SettleDelivery(ctx, old.ID, DeliveryYes, ProofTranscript, ""); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := st.AppendEvent(ctx, Event{Subject: new("pr:1"), Kind: "agent.test", Level: "info", Message: "an old event"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := st.OpenDelivery(ctx, newDelivery(s, &run, DeliverPrompt), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Add(10 * 24 * time.Hour)
+	if n, err := st.PruneDeliveries(ctx, 0); err != nil || n != 0 {
+		t.Fatalf("a prune with no window = %d, %v; want nothing pruned", n, err)
+	}
+	if n, err := st.PruneDeliveries(ctx, 5*24*time.Hour); err != nil || n != 1 {
+		t.Fatalf("PruneDeliveries = %d, %v; want the old settled record", n, err)
+	}
+	if _, err := st.DeliveryByID(ctx, old.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the old settled record: %v, want pruned", err)
+	}
+	if _, err := st.DeliveryByID(ctx, open.ID); err != nil {
+		t.Fatalf("the open record: %v, want kept", err)
+	}
+	var n int
+	if err := st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM events WHERE id = ?", ev).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("the old event: %d rows (%v), want kept", n, err)
+	}
+}
+
 // CountDeliveries counts the records of a window by how they settled: the
-// proven ones by proof, the rest by state.
+// proven ones by proof, herdr's acks apart, the rest by state.
 func TestCountDeliveriesCountsTheWindowByProof(t *testing.T) {
 	st, c, s, run := deliveryFixture(t)
 	ctx := context.Background()
@@ -247,8 +289,20 @@ func TestCountDeliveriesCountsTheWindowByProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Proven[ProofTranscript] != 2 || got.Proven[ProofAck] != 1 || len(got.Proven) != 2 || got.No != 1 ||
-		got.Abandoned != 1 || got.Unknown != 1 || got.Pending != 1 {
+		got.Abandoned != 1 || got.Unknown != 1 || got.Pending != 1 || got.HerdrAcks != 0 {
 		t.Fatalf("CountDeliveries = %+v", got)
+	}
+	herdrAck := newDelivery(s, &run, DeliverPrompt)
+	herdrAck.Backend = "herdr"
+	d, err := st.OpenDelivery(ctx, herdrAck, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SettleDelivery(ctx, d.ID, DeliveryYes, ProofAck, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = st.CountDeliveries(ctx, since); err != nil || got.Proven[ProofAck] != 2 || got.HerdrAcks != 1 {
+		t.Fatalf("CountDeliveries = %+v, %v; want herdr's ack counted apart", got, err)
 	}
 }
 
@@ -269,7 +323,7 @@ func TestTheDeliveryQueriesUseTheirIndexes(t *testing.T) {
 func TestMigrationV32ToV33AddsTheDeliveries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "magnum.db")
 	ctx := context.Background()
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", path+"?"+sqlitetest.FastFile)
 	if err != nil {
 		t.Fatal(err)
 	}
