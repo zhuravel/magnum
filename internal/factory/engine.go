@@ -176,6 +176,7 @@ type Runtime interface {
 var (
 	_ Runtime          = (*runtime.Runtime)(nil)
 	_ recordReconciler = (*runtime.Runtime)(nil)
+	_ deliveryPruner   = (*runtime.Runtime)(nil)
 )
 
 // Copy is a task's copy of a repository: its name and path, its number
@@ -604,8 +605,9 @@ type Engine struct {
 	holdsSaved   bool
 	// pruned is when the screen's own requests were last pruned
 	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves),
-	// keptPruned the fixers' kept commits (pruneKept).
-	pruned, savesPruned, keptPruned time.Time
+	// keptPruned the fixers' kept commits (pruneKept), deliveriesPruned the
+	// agents store's delivery records (pruneDeliveries).
+	pruned, savesPruned, keptPruned, deliveriesPruned time.Time
 	// lastReveal is when a herdr hold last opened herdr's session;
 	// reviewRevealed when the local review last opened magnum's review
 	// session (reviewHerdrDown).
@@ -1487,8 +1489,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests
 	}
 	e.pruneScreenRequests(ctx, now)
-	e.pruneSaves(now)     // saves_prune.go
-	e.pruneKept(ctx, now) // fix_kept.go
+	e.pruneSaves(now)           // saves_prune.go
+	e.pruneKept(ctx, now)       // fix_kept.go
+	e.pruneDeliveries(ctx, now) // saves_prune.go
 	e.admit(ctx)
 	var refs map[int64]PRRef // the published tasks' PRs, read once for the passes that follow them
 	if e.d.Magnum != nil || e.d.Staging != nil {

@@ -6677,6 +6677,126 @@ skill versions); people add theirs to the sections before it, at the end of the 
     waits for it.
   - Mutants: 53, all killed (agents 31, herdrshim 3, factory 7, engine 2, store 4, cli 6).
   - Migration 0033 only; no new key, no new dependency, no new environment variable.
+- **No open delivery record holds a session for good** (2026-12-06, bridge S9's first commit: the S8 review's seven
+  P3s, the two that touch herdr first).
+  - The factory (P3-1). When a send's error is uncertain and the record proves the prompt arrived, the run is
+    marked submitted as the transcript's proof marks it (`reconcile`), so the observe pass follows it. On herdr the
+    ledger takes only a record's proof (`TypedProven`), never its `no`: herdr types a text whose record failed, so a
+    `no` may speak for a resend with no record (`Manager.RecordsDecide`). Why: the ledger's own update can fail after
+    the agent took the prompt, and herdr's records are shadow.
+  - Reads (P3-6). The proof keeps, per open record and file, the offset past the last complete line it read, and the
+    next look reads only what the file gained (a shrunk file from its start). A Claude project folder is no longer
+    read once the session's id names a transcript. Why: the observe pass read whole transcripts again on every pass
+    for an unproven record.
+  - A bounded settle off herdr (P3-2). A `command` is proven by no transcript (Claude records a slash command as a
+    `<command-name>` entry). Once its quit's wait is over (`QuitIdleTimeout`, 10 s after the record), the pane
+    settles it: an idle shell `yes` by the screen, a gone pane `abandoned`, the agent at rest (idle or done, no
+    dialog) with its composer on screen `no` by the screen. The exit's own wait looks once when it gives up. A text
+    to Claude or Codex settles `no` by the transcript after the factory's proof of a miss, generalised: two looks
+    `MissAfter` (2 minutes, the factory's `RedeliverAfter`) apart, each with the agent at rest at an empty composer and
+    the transcript or rollout (the file the session's id names, else the cursor's) stamped after the record, while
+    its proof finds no user turn of the digest. A look that finds otherwise starts the count again. A composer that
+    holds text proves nothing, since the text may still be sent. Any other open record ends with its run or its
+    session (`deliveryOver`). herdr gets no look: its next text replaces an open record. Why: an exit that did not
+    quit left a record that held every later text of the session, and a prompt the transcript never showed held
+    every note of its run.
+  - Commands (P3-3). `/model`, `/compact` and a rename are `command` records (`typeCommand`), settled `yes` by the
+    backend's ack. `/model` and `/compact` wait for an open record (`awaitDelivery`, `/model` before it holds the CLI's
+    default model). A rename never waits: on an observe pass or a Submit it is skipped, its attempt not spent
+    (`mayType`). Why: they type into an agent, and off herdr they typed over an unproven prompt.
+  - Notes (P3-4). Tell waits for an open record before it takes the session's pane turn, so a quit never waits behind
+    the hold; a record opened while it waited for the turn refuses it (openDelivery). The time-up's grace
+    (`TimeUpGrace`, 5 minutes) counts from when the note was asked for. The bound: the note's wait is at most
+    `DeliveryWait` and then the stop's 30 s (2 m 30 s), so the report still gets 2 m 30 s at least. On herdr the note
+    is typed at once, so the grace is what it was, less the typing's milliseconds.
+  - Pins (P3-5): the 5 s slack, a command that displaces off herdr, herdr unreachable as `no`, the reset for a shrunk
+    file, an unreadable registry that refuses the text, and the ack of a kind with no transcript.
+  - Status (P3-7). `by ack (herdr)` counts herdr's records alone (`DeliveryCounts.HerdrAcks`, `herdr_acks` in
+    `--json`); the acks of commands and of kinds with no transcript off herdr are in `proven.ack`.
+  - Retention. The factory daemon prunes its agents store's settled records (`yes`, `no`, `abandoned`) created more
+    than `[daemon] keep_events` ago (30 days by default), at most once an hour (`pruneEvery`), beside its other
+    prunes (`Runtime.PruneDeliveries`, `store.PruneDeliveries`). An open record stays, and so do the store's events,
+    which the factory never pruned. This changes the S8 entry's "the factory's agents.db prunes nothing". Why: the
+    records grow with every text, and the factory reads them only while a prompt's delivery is unknown.
+  - The engine's flake: TestAHoldThatBeginsWhileMagnumsPlanRunsStopsItsJob waits for the plan to begin before the
+    hold. With one CPU the job's goroutine could read the hold before it started, and the test failed 20 of 20 runs
+    with `-cpu=1`; it passes 20 of 20 now.
+  - Tests, failing first: TestASendTheRecordProvesHasItsRunSubmitted, TestTheLedgerReadsThePromptsDeliveryRecord
+    (herdr rows), TestAPromptItsRecordSaysWasNeverTypedIsNoAtOnce, TestTheRuntimePrunesItsSettledDeliveryRecords
+    (factory runtime); TestAnExitTheAgentDidNotTakeSettlesNoOverTheShim,
+    TestAnOpenCommandRecordSettlesByTheProcessOverTheShim, TestAPromptItsTranscriptNeverShowsSettlesNoAfterTwoLooks,
+    TestAHeldPromptGoesOnceTheMissIsProven, TestMagnumsCommandsAreRecordedAndSettledByTheirAck,
+    TestMagnumsCommandsWaitForAnOpenRecordOverTheShim, TestANoteWaitsForAnOpenRecordWithoutThePanesTurn,
+    TestARecordOpenedWhileANoteWaitsForTheTurnRefusesIt (agents); TestTheTimeUpNotesWaitCountsAgainstItsGrace
+    (pipeline); TestCountDeliveriesCountsTheWindowByProof, TestPruneDeliveriesPrunesTheSettledRecordsAlone (store);
+    TestStatusCountsTheDeliveryRecordsOfTheLastDay (cli); TestTheFactoryPrunesItsAgentsDeliveryRecords (factory).
+    The P3-6 tests (TestASecondLookAtARecordReadsOnlyWhatItsTranscriptGained,
+    TestALineStillBeingWrittenIsReadAgainWhole, TestAFolderIsNoLongerReadOnceTheSessionsIDNamesItsFile) and the
+    P3-5 pins (TestATranscriptMayStampATextUpTo5sBeforeItsRecord, TestACommandDisplacesAnOpenRecordOverTheShim,
+    TestATypingSettlesItsRecordByItsError, TestAFileWrittenAnewIsReadFromItsStart,
+    TestAnUnreadableRegistryTypesNothingOverTheShim) were written after the code; mutants prove them.
+  - Mutants: 39, all killed (P3-1 2, P3-6 3, P3-2 13, P3-3 6, P3-4 2, the reviewer's P3-5 six, the prune 4, the
+    flake 1, with `-cpu=1 -count=20`). One P3-4 mutant survived first: a second look for an open record once Tell
+    has the turn. openDelivery already refuses that text, so the look was removed.
+  - No migration, no new key, no new dependency, no new environment variable.
+- **On Rex and herdr-core, each fact of an agent's state comes from its decider** (2026-12-06, bridge S9; plan §2,
+  D2 option C).
+  - On a hint backend (Rex, herdr-core: `HintBackend()` is not empty), the pane's status (P) is the program's own
+    report, a hint. The observe pass and Submit there use the decided state (`decided`, evidence.go), and the other
+    sources only start a look:
+    - A dialog: the screen (S). P blocked or the hooks' PermissionRequest (H) start a read of the screen
+      (`blockedLook`). A dialog magnum knows, or a screen with no composer, is blocked. The composer with no dialog
+      is not, and a P blocked then counts as unknown. A screen magnum cannot read keeps P's word. Submit's ack looks
+      the same way (`ackBlocked`), so a pane that says blocked over its composer gets no key.
+    - The end of magnum's turn: the transcript (Claude's) or the rollout (Codex's) (T) after the run's prompt
+      (`turnPhaseOf`). An end with no work after it is idle. Work after the prompt, also after an end, is working
+      while the file grew within `RolloutGrowth` (90 s). Claude's ends are `turn_duration`, an API error and esc's
+      interruption line. Its work is assistant entries, user prompts, notifications and tool results. Meta entries,
+      compact summaries, slash-command records, command output and sidechain entries are neither.
+    - With T silent (no session id, no file, nothing after the prompt, or work that stopped growing): H working is
+      working, and P working or idle by a report newer than the prompt is P. A turn that ends by P writes
+      `agent.transcript_missing` (warn). A report older than the prompt decides nothing (`unknown`), so an agent
+      that stopped reporting ends no turn: the turn waits for T or for its time-up.
+    - With no turn of magnum's in flight (no run, or a run neither submitted nor working): H working, else P.
+  - "Newer than the prompt" uses P's report time. `herdr.AgentInfo.StatusAt` carries `terminal.Pane.StatusAt` (the
+    shim's agents, zero on herdr). It is compared with when this Manager began typing the run's prompt
+    (`typingSince`), not with `submitted_at`, because the working report that acks the prompt comes before the ack
+    is taken. A text this Manager did not type (a daemon that started since) uses the prompt's time.
+  - The turn end keeps the observe pass's holds. A Stop hook with T's end ends the turn at once (`stopEndsTurn`), as
+    before. Without it, two idle readings `CompletionGap` apart do. A Stop that more work follows with no new prompt
+    ends nothing: T going after the end is working, and `backgroundWait` holds while background work runs. Why: in
+    7 days, 267 of 283 hook and herdr disagreements were Claude's main turn ending (Stop, `turn_duration`) while
+    forked skills, subagents or background shells still worked, for a median 329 s. In 248 of them a
+    `<task-notification>` user entry began the next work.
+  - A Claude start on a hint backend waits for its composer with no dialog on screen (`composerGate`), read every
+    second for up to 30 s (`CodexReadyTimeout`). It answers a trust dialog (at most `codexReadyAnswers`, 3 times) and
+    reads the screen again at once. When no composer shows, the trust fallback runs once more and the start goes on,
+    with a log line. Why: P idle is no proof that Claude is ready, and Claude's trust screen has a cursor line
+    (`❯ No, exit`) that reads as a composer, so the gate needs `dialogShown` too. A Codex start keeps its wait at its
+    first prompt.
+  - `agent.decided_differs` (info) says that the decided state and P differed for longer than one observe interval,
+    once per session and pair, when the difference ended (`compareDecided`). It is the evidence for the switch
+    (S11). On herdr nothing writes it.
+  - What stays: the row's `agent_status` keeps P, which the screens show. The hook shadow tally and
+    `agent.hook_state_differs` still compare the hooks with P (`Observation.paneStatus`). The lifecycle's park
+    checks, `/compact` and `/model` still read P (S10, S11). A CLI too old to report through the pane leaves P
+    unknown, and each fact falls back to its decider. On herdr none of this runs: herdr's status decides, as
+    before.
+  - Tests, failing first: TestAnOldPaneIdleEndsNoTurnOverTheShim,
+    TestAStopWithTheTranscriptsTurnEndEndsTheTurnAtOnceOverTheShim, TestAStopFollowedByMoreWorkEndsNoTurnOverTheShim,
+    TestAPaneBlockedWithNoDialogOnScreenSendsNoKeyOverTheShim, TestWithThePaneSilentTheTranscriptEndsTheTurnOverTheShim,
+    TestADisagreementWithThePaneIsWrittenOverTheShim, TestAClaudeStartOverTheShimWaitsForItsComposer,
+    TestABlockedAckWithNoDialogOnScreenIsNoBlockOverTheShim, TestDecidedTakesEachFactFromItsDecider,
+    TestThePanesAckIsAReportSinceThePrompt, TestTheTurnPhaseOfATranscriptOrARollout,
+    TestADisagreementIsWrittenOncePerPair (agents); TestAnAgentCarriesItsPanesReportTime (herdrshim).
+    TestOnHerdrTheDecidedStateIsNeverRead is a guard and passed before. The shadow tally's test now ends the turn
+    by T, and TestSubmitOverTheShimAcksBlocked shows its dialog on screen.
+  - Mutants: 62, all killed. Five survived first. Three got a pin: a run neither submitted nor working that read T
+    (the case `no turn: a run not typed yet`), a command's typing time (TestThePanesAckIsAReportSinceThePrompt), and
+    herdr reading the screen of a blocked ack (TestOnHerdrABlockedAckIsABlockWhateverTheScreen, written after the
+    code). Another kind's read of a rollout got the stronger mutant (`read = codexTurnPhase`) and a table case. The
+    checks of a reading that cannot be compared in `compareDecided` repeated the pair check, so they were removed.
+  - No migration, no new key, no new dependency, no new environment variable.
 
 ## Screens and commands
 

@@ -613,3 +613,34 @@ func TestDurationWords(t *testing.T) {
 		}
 	}
 }
+
+// The time-up note's own wait counts against its grace: where a text typed
+// before holds the note, or the backend stops the agent before it tells it
+// (up to 2 minutes, then esc and up to 30 s), the round still interrupts a
+// reviewer that ignores it TimeUpGrace after it asked, never later.
+func TestTheTimeUpNotesWaitCountsAgainstItsGrace(t *testing.T) {
+	e := newEnv(t)
+	e.ag.behaviors[agents.RoleClaude] = []behavior{hang()}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(602, "COMMENTED", "COMMENT").behavior(t)}
+	var asked time.Time
+	e.ag.onTell = func(*fakeAgents, store.Run, string) error {
+		if asked.IsZero() {
+			asked = e.clock.Now()
+			e.clock.Add(2*time.Minute + 30*time.Second) // the hold, esc and the wait for rest
+		}
+		return nil
+	}
+	if _, err := e.r.RunRound(e.ctx, e.input(KindInitial)); err != nil {
+		t.Fatalf("RunRound: %v", err)
+	}
+	if asked.IsZero() || len(e.keys.at) == 0 {
+		t.Fatalf("time-up asked at %v, interrupts at %v; want both", asked, e.keys.at)
+	}
+	if waited := e.keys.at[0].Sub(asked); waited > TimeUpGrace+time.Minute/2 {
+		t.Fatalf("interrupted %s after the note was asked for, want within its grace, %s", waited, TimeUpGrace)
+	}
+	ups := e.eventsOf("round.time_up")
+	if len(ups) != 1 || !strings.Contains(ups[0].Message, "waiting 2m30s more") {
+		t.Fatalf("round.time_up events: %+v, want the grace's rest", ups)
+	}
+}

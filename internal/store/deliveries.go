@@ -271,6 +271,10 @@ func (s *Store) DeliveriesOfRun(ctx context.Context, runID string) ([]Delivery, 
 type DeliveryCounts struct {
 	// Proven counts the records settled yes, by proof (Proof*; "" for none).
 	Proven map[string]int `json:"proven,omitempty"`
+	// HerdrAcks counts those of Proven[ProofAck] whose backend is herdr
+	// (its ack, in shadow); the rest are acks of a command or of a kind
+	// with no transcript where the records decide.
+	HerdrAcks int `json:"herdr_acks"`
 	// No counts the records settled no, Abandoned those given up.
 	No        int `json:"no"`
 	Abandoned int `json:"abandoned"`
@@ -282,7 +286,7 @@ type DeliveryCounts struct {
 
 // CountDeliveries counts the records created at or after since.
 func (s *Store) CountDeliveries(ctx context.Context, since time.Time) (DeliveryCounts, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT state, COALESCE(proof, ''), COUNT(*) FROM deliveries WHERE created_at >= ? GROUP BY 1, 2",
+	rows, err := s.db.QueryContext(ctx, "SELECT state, COALESCE(proof, ''), backend = 'herdr', COUNT(*) FROM deliveries WHERE created_at >= ? GROUP BY 1, 2, 3",
 		FormatTime(since))
 	if err != nil {
 		return DeliveryCounts{}, fmt.Errorf("count deliveries: %w", err)
@@ -291,8 +295,9 @@ func (s *Store) CountDeliveries(ctx context.Context, since time.Time) (DeliveryC
 	var out DeliveryCounts
 	for rows.Next() {
 		var state, proof string
+		var herdr bool
 		var n int
-		if err := rows.Scan(&state, &proof, &n); err != nil {
+		if err := rows.Scan(&state, &proof, &herdr, &n); err != nil {
 			return DeliveryCounts{}, fmt.Errorf("count deliveries: %w", err)
 		}
 		switch state {
@@ -301,6 +306,9 @@ func (s *Store) CountDeliveries(ctx context.Context, since time.Time) (DeliveryC
 				out.Proven = map[string]int{}
 			}
 			out.Proven[proof] += n
+			if herdr && proof == ProofAck {
+				out.HerdrAcks += n
+			}
 		case DeliveryNo:
 			out.No += n
 		case DeliveryAbandoned:

@@ -85,7 +85,8 @@ func statusDeliveryLines(t *testing.T, d statusDeps, o statusOptions) (statusRep
 }
 
 // `magnum status` says how the delivery records of the last 24 hours
-// settled (proven by the transcript, by herdr's ack, unknown) and names each
+// settled (proven by the transcript, by herdr's ack, unknown; an ack of
+// another backend is in --json alone) and names each
 // record still open a minute after it was written, with the wait it holds
 // where the backend holds the session's next text (every backend but
 // herdr); a record older than the window and a younger open one say
@@ -108,6 +109,7 @@ func TestStatusCountsTheDeliveryRecordsOfTheLastDay(t *testing.T) {
 	statusDeliveryRecord(t, st, judge, "rex", store.DeliverPrompt, now.Add(-2*time.Hour), store.DeliveryYes, store.ProofTranscript)
 	statusDeliveryRecord(t, st, judge, "rex", store.DeliverPrompt, now.Add(-time.Hour), store.DeliveryYes, store.ProofTranscript)
 	statusDeliveryRecord(t, st, fixer, "rex", store.DeliverCommand, now.Add(-90*time.Minute), store.DeliveryNo, store.ProofScreen)
+	statusDeliveryRecord(t, st, fixer, "rex", store.DeliverCommand, now.Add(-80*time.Minute), store.DeliveryYes, store.ProofAck)
 	statusDeliveryRecord(t, st, judge, "rex", store.DeliverContinue, now.Add(-5*time.Minute), store.DeliverySent, "")
 	statusDeliveryRecord(t, st, young, "rex", store.DeliverPrompt, now.Add(-30*time.Second), store.DeliveryIntent, "")
 
@@ -127,7 +129,7 @@ func TestStatusCountsTheDeliveryRecordsOfTheLastDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, part := range []string{
-		`"deliveries":{"counts":{"proven":{"ack":1,"transcript":2},"no":1,"abandoned":0,"unknown":1,"pending":2}`,
+		`"deliveries":{"counts":{"proven":{"ack":2,"transcript":2},"herdr_acks":1,"no":1,"abandoned":0,"unknown":1,"pending":2}`,
 		`{"pr":"talkable/talkable#11940","role":"codex-judge","what":"continue","state":"sent","backend":"rex",`,
 		`"holds":true}`,
 	} {

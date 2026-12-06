@@ -236,7 +236,7 @@ func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string
 			m.abandonDelivery(ctx, id)
 			return true, nil, nil
 		}
-		m.settleTyped(ctx, s, id, err)
+		m.settleTyped(ctx, s, id, store.DeliverCommand, err)
 		return false, nil, err
 	}
 	m.deliverySent(ctx, id)
@@ -249,6 +249,9 @@ func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string
 		m.abandonDelivery(ctx, id)
 		return true, nil, nil
 	case herdr.IsTimeout(err):
+		if id != 0 && m.holdsDeliveries() {
+			m.commandLook(ctx, s, id) // the quit gives up: an agent still at rest did not take it
+		}
 		return true, err, nil
 	}
 	return true, nil, err

@@ -274,7 +274,7 @@ func (m *Manager) shadowHookState(ctx context.Context, o Observation, at time.Ti
 	if h == nil {
 		return
 	}
-	herdrState := herdrHookState(o.Status)
+	herdrState := herdrHookState(o.paneStatus())
 	if state == HookWorking && herdrState == HookIdle {
 		if by := m.hookTurnEnded(s, since); by != "" {
 			m.mu.Lock()
@@ -319,7 +319,7 @@ func (m *Manager) shadowTurnEnd(o Observation, at time.Time) {
 	kind := m.sessionKind(s)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.count(kind, panes, PairPaneTranscript, at, ended == (herdrHookState(o.Status) == HookIdle))
+	m.count(kind, panes, PairPaneTranscript, at, ended == (herdrHookState(o.paneStatus()) == HookIdle))
 	if h := m.hookStates[s.ID]; h != nil && h.state != "" {
 		m.count(kind, panes, PairHooksTranscript, at, ended == h.ownEnd())
 	}
@@ -344,7 +344,7 @@ func (m *Manager) compareHookState(h *hookShadow, o Observation, herdrState Hook
 		end()
 		return ended
 	}
-	pair := hookPair{hook: h.state, herdr: o.Status}
+	pair := hookPair{hook: h.state, herdr: o.paneStatus()}
 	if h.diff != nil && h.diff.pair != pair {
 		end()
 	}

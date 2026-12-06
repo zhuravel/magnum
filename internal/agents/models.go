@@ -521,6 +521,11 @@ func (m *Manager) SwitchModel(ctx context.Context, s store.Session, model, reaso
 	if pane == "" {
 		return fmt.Errorf("agents: switch %s to %s: no pane: %w", s.Role, model, ErrNoSession)
 	}
+	// A text typed before and not proven yet holds the command (where the
+	// records decide), before the default model is held for it.
+	if err := m.awaitDelivery(ctx, s); err != nil {
+		return fmt.Errorf("agents: switch %s to %s: %w", s.Role, model, err)
+	}
 	// The command may also save the model as the CLI's default for new
 	// sessions; put that back once the switch ended, whatever its outcome.
 	// Taken before the idle check: it may wait for another session's switch.
@@ -542,7 +547,7 @@ func (m *Manager) SwitchModel(ctx context.Context, s store.Session, model, reaso
 	ref := paneRef{name: store.Deref(s.AgentName), pane: pane}
 	m.setSwitching(s.ID, true) // the observer leaves magnum's own dialog alone
 	defer m.setSwitching(s.ID, false)
-	if err := m.d.Herdr.PaneRun(ctx, pane, cmd); err != nil {
+	if err := m.typeCommand(ctx, s, pane, cmd); err != nil {
 		return fmt.Errorf("agents: switch %s to %s: %w", s.Role, model, mapHerdr(err))
 	}
 	// A switch cut short must not leave magnum's own dialog open: the

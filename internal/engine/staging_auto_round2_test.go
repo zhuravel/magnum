@@ -101,6 +101,10 @@ func TestAHoldThatBeginsWhileMagnumsPlanRunsStopsItsJob(t *testing.T) {
 					h.gh.mu.Unlock()
 				}
 				h.tick() // the plan waits on its gate, off the tick
+				// The hold begins while the plan runs: once the job's goroutine
+				// is in Plan, never before it reads the hold (with one CPU it
+				// may not have started yet when the tick returns).
+				eventually(t, "the plan begins", func() bool { return f.planCount() == 1 })
 				c.hold(h)
 				h.advance(time.Minute)
 				h.tick()

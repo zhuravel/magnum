@@ -617,10 +617,17 @@ func TestSubmitOverTheShimAcksWorking(t *testing.T) {
 	}
 }
 
-// An agent that reports blocked after the prompt reached it acked it: the
-// run is submitted (never sent again) and Prompt says ErrBlocked.
+// An agent that reports blocked after the prompt reached it, a dialog on
+// its screen, acked it: the run is submitted (never sent again) and Prompt
+// says ErrBlocked.
 func TestSubmitOverTheShimAcksBlocked(t *testing.T) {
-	_, b, _, run, err := promptedOverShim(t, []terminal.Status{terminal.StatusBlocked}, nil)
+	_, b, _, run, err := promptedOverShim(t, []terminal.Status{terminal.StatusBlocked}, func(_ *env, b *shellBackend, pane string) {
+		b.onRead = func(p string) {
+			if p == pane && slices.ContainsFunc(b.Typed(p), func(in string) bool { return strings.HasPrefix(in, "paste:") }) {
+				show(b, p, claudeRmPrompt)
+			}
+		}
+	})
 	if !errors.Is(err, ErrBlocked) || run.State != store.RunSubmitted || sends(b) != 1 {
 		t.Fatalf("Prompt = %v, run %+v after %d sends; want ErrBlocked, submitted, one send", err, run, sends(b))
 	}

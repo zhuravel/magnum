@@ -150,8 +150,8 @@ func (m *Manager) nameAgent(ctx context.Context, s store.Session, paneID, curren
 		st.title, st.command = title, command
 		m.mu.Unlock()
 	}
-	if strings.Contains(current, title) {
-		return
+	if strings.Contains(current, title) || !m.mayType(ctx, s) {
+		return // a text not proven yet holds it, with no attempt spent (where the records decide)
 	}
 	m.mu.Lock()
 	if m.titleSpent(st, now) {
@@ -162,7 +162,7 @@ func (m *Manager) nameAgent(ctx context.Context, s store.Session, paneID, curren
 	st.tick, st.at = m.tick, now
 	n := st.attempts
 	m.mu.Unlock()
-	if err := m.d.Herdr.PaneRun(ctx, paneID, command); err != nil {
+	if err := m.typeCommand(ctx, s, paneID, command); err != nil {
 		m.logErr(ctx, err, "agents: rename %s pane %s to %q (attempt %d/%d): %v", s.Role, paneID, title, n, TitleAttempts, err)
 	}
 }

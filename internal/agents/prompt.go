@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -312,10 +313,27 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 		}
 		m.nameAgent(ctx, sess, pane, terminalTitle(info, herdr.Pane{}))
 	}
-	if info.AgentStatus == herdr.StatusBlocked {
+	if m.ackBlocked(ctx, sess, info) {
 		return fmt.Errorf("agents: prompt %s: acked as blocked: %w", target(sess), ErrBlocked)
 	}
 	return nil
+}
+
+// ackBlocked reports whether an agent whose prompt was acked (info) waits
+// at a dialog: never when the ack says another status; on herdr by herdr's
+// word, on a hint backend only when the screen shows one (blockedLook);
+// there the composer with no dialog is no block, and the observe pass
+// follows the run.
+func (m *Manager) ackBlocked(ctx context.Context, sess store.Session, info herdr.AgentInfo) bool {
+	switch {
+	case info.AgentStatus != herdr.StatusBlocked:
+		return false
+	case m.hintBackend() == "":
+		return true
+	}
+	ref := paneRef{name: store.Deref(sess.AgentName), pane: cmp.Or(info.PaneID, store.Deref(sess.HerdrPaneID))}
+	blocked, _ := m.blockedLook(ctx, ref, true)
+	return blocked
 }
 
 // deliverWhat is what a delivery record calls run's prompt: a continuation

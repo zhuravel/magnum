@@ -95,7 +95,8 @@ var deliveryWords = map[string]string{store.DeliverPrompt: "prompt", store.Deliv
 	store.DeliverTell: "note", store.DeliverCommand: "command"}
 
 // statusDeliveriesRender writes the deliveries line ("deliveries (24 h):
-// 212 proven by transcript, 14 by ack (herdr), 0 unknown") and one line per
+// 212 proven by transcript, 14 by ack (herdr), 0 unknown": herdr's acks
+// alone; the others are in --json) and one line per
 // open record past a minute ("talkable/talkable#123 codex-judge: a prompt
 // typed at 12:04 is not proven yet; its next prompt waits", the wait said
 // only where the backend holds it).
@@ -104,7 +105,7 @@ func statusDeliveriesRender(w io.Writer, d *statusDeliveries) {
 		return
 	}
 	fmt.Fprintf(w, "deliveries (24 h): %d proven by transcript, %d by ack (herdr), %d unknown\n",
-		d.Counts.Proven[store.ProofTranscript], d.Counts.Proven[store.ProofAck], d.Counts.Unknown)
+		d.Counts.Proven[store.ProofTranscript], d.Counts.HerdrAcks, d.Counts.Unknown)
 	for _, o := range d.Open {
 		line := fmt.Sprintf("  %s %s: a %s typed at %s is not proven yet", statusSafe(o.PR, 0), statusSafe(o.Role, 0),
 			deliveryWords[o.What], o.At.Local().Format("15:04"))

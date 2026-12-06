@@ -65,6 +65,8 @@ type fakeRuntime struct {
 	swept        [][]string
 	sweepGate    chan struct{}
 	sweepStarted chan struct{}
+	// deliveryPrunes are the keeps of the PruneDeliveries calls.
+	deliveryPrunes []time.Duration
 
 	// The agents stage's side: cfg and reg are the harness's (RunsAs reads
 	// the Codex fallbacks, Send writes the ledger as the runtime does);
@@ -335,6 +337,14 @@ func (f *fakeRuntime) setFailRecover(id int64, err error) {
 		f.failRecover = map[int64]error{}
 	}
 	f.failRecover[id] = err
+}
+
+// PruneDeliveries records the keep of each call in deliveryPrunes.
+func (f *fakeRuntime) PruneDeliveries(_ context.Context, keep time.Duration) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deliveryPrunes = append(f.deliveryPrunes, keep)
+	return 0, nil
 }
 
 // ReconcileRecords counts the call in records and keeps in recordsAt how

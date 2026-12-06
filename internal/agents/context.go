@@ -119,6 +119,9 @@ func (m *Manager) Compact(ctx context.Context, s store.Session) error {
 	if pane == "" {
 		return fmt.Errorf("agents: compact %s: no pane: %w", s.Role, ErrNoSession)
 	}
+	if err := m.awaitDelivery(ctx, s); err != nil {
+		return fmt.Errorf("agents: compact %s: %w", s.Role, err)
+	}
 	p, err := m.d.Herdr.PaneGet(ctx, pane)
 	if err != nil {
 		return fmt.Errorf("agents: compact %s: %w", s.Role, mapHerdr(err))
@@ -128,7 +131,7 @@ func (m *Manager) Compact(ctx context.Context, s store.Session) error {
 	}
 	m.setCompacting(s.ID, true)
 	defer m.setCompacting(s.ID, false)
-	if err := m.d.Herdr.PaneRun(ctx, pane, CompactCommand); err != nil {
+	if err := m.typeCommand(ctx, s, pane, CompactCommand); err != nil {
 		return fmt.Errorf("agents: compact %s: %w", s.Role, mapHerdr(err))
 	}
 	now := m.now()

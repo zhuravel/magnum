@@ -1,7 +1,9 @@
 package agents
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -666,6 +668,142 @@ func TestRetiringASessionAbandonsItsOpenRecord(t *testing.T) {
 // The digest is the one the factory's ledger keeps: the text with CRLF as
 // LF and its ends trimmed, as a transcript records it; FindPrompt finds a
 // turn by it, queued prompts of Claude's included.
+// padded is line as JSON with a pad field that makes it n bytes long, its
+// newline included.
+func padded(t *testing.T, line tline, n int) []byte {
+	t.Helper()
+	l := maps.Clone(line)
+	l["pad"] = ""
+	b, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b)+1 > n {
+		t.Fatalf("a line of %d bytes does not fit %d", len(b)+1, n)
+	}
+	l["pad"] = strings.Repeat("x", n-len(b)-1)
+	if b, err = json.Marshal(l); err != nil {
+		t.Fatal(err)
+	}
+	return append(b, '\n')
+}
+
+// An open record's proof reads each file only past where its last look
+// stopped: a second pass reads only the bytes the transcript gained, never
+// again what the first read (here rewritten in place to hold the text,
+// which a whole read would take for the proof).
+func TestASecondLookAtARecordReadsOnlyWhatItsTranscriptGained(t *testing.T) {
+	const text = "Review the PR."
+	e := newEnv(t)
+	tx := e.claudeTranscript()
+	s := e.liveSession(RoleClaude, KindClaude, claudeSID)
+	tx.add(assistantSays(e.clock.Now().Add(-time.Minute), "Ready."))
+	d := e.record(s, text, tx.path, "", true)
+	fi, err := os.Stat(tx.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 400
+	f, err := os.OpenFile(tx.path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(padded(t, tline{"type": "system", "subtype": "pad", "timestamp": stamp(e.clock.Now())}, n)); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.deliveryOf(d.ID); got.State != store.DeliverySent {
+		t.Fatalf("record %s after the first look, want sent", got.State)
+	}
+	f, err = os.OpenFile(tx.path, os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(padded(t, humanPrompt(e.clock.Now(), text), n), fi.Size()); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	tx.add(assistantSays(e.clock.Now(), "Working on it."))
+	if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.deliveryOf(d.ID); got.State != store.DeliverySent {
+		t.Fatalf("record %s after the second look, want sent: it read bytes the first look had read", got.State)
+	}
+	tx.add(humanPrompt(e.clock.Now(), text))
+	if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.deliveryOf(d.ID); got.State != store.DeliveryYes {
+		t.Fatalf("record %s once the transcript gained the turn, want yes", got.State)
+	}
+}
+
+// A line the agent was still writing at a look (no line end yet) is read
+// again whole at the next: the look's offset stops before it.
+func TestALineStillBeingWrittenIsReadAgainWhole(t *testing.T) {
+	const text = "Review the PR."
+	e := newEnv(t)
+	tx := e.claudeTranscript()
+	s := e.liveSession(RoleClaude, KindClaude, claudeSID)
+	tx.add(assistantSays(e.clock.Now().Add(-time.Minute), "Ready."))
+	d := e.record(s, text, tx.path, "", true)
+	line := padded(t, humanPrompt(e.clock.Now(), text), 400)
+	appendBytes := func(b []byte) {
+		t.Helper()
+		f, err := os.OpenFile(tx.path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.Write(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendBytes(line[:150])
+	if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.deliveryOf(d.ID); got.State != store.DeliverySent {
+		t.Fatalf("record %s with half a line, want sent", got.State)
+	}
+	appendBytes(line[150:])
+	if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.deliveryOf(d.ID); got.State != store.DeliveryYes {
+		t.Fatalf("record %s once the line was whole, want yes", got.State)
+	}
+}
+
+// A fresh Claude conversation's record looks in its project folder only
+// while the session's id names no file: once it does, the session's own
+// transcript decides, and another conversation's transcript there that
+// holds the same text proves nothing.
+func TestAFolderIsNoLongerReadOnceTheSessionsIDNamesItsFile(t *testing.T) {
+	const text = "Review the PR."
+	e := newEnv(t)
+	tx := e.claudeTranscript()
+	s := e.liveSession(RoleClaude, KindClaude, "")
+	dir := filepath.Join(e.m.d.ClaudeDir, "projects", claudeProject)
+	d := e.record(s, text, "", dir, true)
+	tx.add(assistantSays(e.clock.Now(), "Ready."))
+	if err := e.st.UpdateSession(e.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", claudeSID) }); err != nil {
+		t.Fatal(err)
+	}
+	other := &transcript{t: t, path: filepath.Join(dir, "0a1b2c3d-0000-4000-8000-00000000c1a1.jsonl")}
+	other.add(humanPrompt(e.clock.Now(), text))
+	if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.deliveryOf(d.ID); got.State != store.DeliverySent {
+		t.Fatalf("record %+v, want sent: another conversation's transcript proves nothing once the session's own is named", got)
+	}
+}
+
 func TestFindPromptMatchesATurnByItsDigest(t *testing.T) {
 	if PromptDigest("  Review.\r\nPost.\n") != PromptDigest("Review.\nPost.") {
 		t.Fatal("the digest of a text with CRLF and spaces differs from its plain form")

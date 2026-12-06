@@ -416,6 +416,21 @@ type Manager struct {
 	// intent or sent from before it was cut short by an earlier daemon's
 	// end (reconcileDelivery).
 	started time.Time
+	// proofReads is how far each open delivery record's proof read each
+	// file (record id -> path -> past its last complete line read), so the
+	// next look reads only what the file gained (proofIn); under mu.
+	proofReads map[int64]map[string]int64
+	// misses is when the proof of a miss of each open record first looked
+	// (missProven), until a look finds otherwise; under mu.
+	misses map[int64]time.Time
+	// decidedDiffs are the disagreements under way between the decided
+	// state of a session's agent and its pane's status on a hint backend
+	// (compareDecided); under mu.
+	decidedDiffs map[int64]*decidedShadow
+	// typing is when this Manager began typing each session's last text
+	// that is no command (typeText), which the pane's reports after it
+	// answer (typingSince); under mu.
+	typing map[int64]time.Time
 }
 
 // New returns a Manager.
@@ -437,7 +452,8 @@ func New(d Deps) *Manager {
 		jobs: map[string]ownedShell{}, lookedAt: map[int64]time.Time{}, woken: map[int64]*woken{},
 		hookIDs: map[int64]agenthooks.Event{}, looks: map[int64]*lookMark{}, failing: map[int64]*lookMark{}, failed: map[int64]failKey{},
 		relooks: map[int64]*relook{}, hooksAnswered: map[string]time.Time{}, launches: map[int64]time.Time{},
-		hookStates: map[int64]*hookShadow{}, hookTallies: map[hookTallyKey]HookAgreement{}}
+		hookStates: map[int64]*hookShadow{}, hookTallies: map[hookTallyKey]HookAgreement{}, proofReads: map[int64]map[string]int64{},
+		misses: map[int64]time.Time{}, decidedDiffs: map[int64]*decidedShadow{}, typing: map[int64]time.Time{}}
 	m.started = m.now()
 	if n, ok := m.d.Herdr.(namedHerdr); ok {
 		m.d.Herdr = n.ForNames(m.agentNames)

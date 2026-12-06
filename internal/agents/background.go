@@ -523,7 +523,13 @@ func (m *Manager) TypedDuringRun(ctx context.Context, run store.Run) bool {
 //
 // A note and a quit of one session take turns (turnAt): Tell waits for a
 // quit under way (Quit, QuitHard, a park's), and then finds the session
-// quit (ErrNoSession) with nothing typed.
+// quit (ErrNoSession) with nothing typed. Where the records decide, a text
+// typed before and not proven yet holds the note up to DeliveryWait
+// (awaitDelivery) before Tell takes the turn, so a quit never waits behind
+// that hold; a record opened while it waited for the turn refuses the note
+// (openDelivery: ErrDeliveryOpen), nothing typed. The whole wait of a note is at most
+// DeliveryWait and then the stop's 30 s (2 m 30 s), which the time-up's
+// grace counts (the pipeline's TimeUpGrace, 5 minutes).
 func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error {
 	return m.tell(ctx, run, text, true)
 }
@@ -542,6 +548,13 @@ type stopTeller interface {
 func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop bool) error {
 	if run.SessionID == nil {
 		return fmt.Errorf("agents: tell %s: %w", run.ID, ErrNoSession)
+	}
+	if m.holdsDeliveries() {
+		if s, err := m.d.Store.SessionByID(ctx, *run.SessionID); err == nil && s.State == store.SessionLive {
+			if err := m.awaitDelivery(ctx, s); err != nil {
+				return fmt.Errorf("agents: tell %s: %w", run.ID, err) // nothing typed, the turn never taken
+			}
+		}
 	}
 	release, err := m.turnAt(ctx, *run.SessionID)
 	if err != nil {
@@ -567,9 +580,6 @@ func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop boo
 		if trust || prompt {
 			return fmt.Errorf("agents: tell %s: a dialog is on screen: %w", run.ID, ErrBlocked)
 		}
-	}
-	if err := m.awaitDelivery(ctx, s); err != nil {
-		return fmt.Errorf("agents: tell %s: %w", run.ID, err) // nothing typed
 	}
 	st, stops := m.d.Herdr.(stopTeller)
 	if stops = stops && stop && st.StopsToTell(); stops {
