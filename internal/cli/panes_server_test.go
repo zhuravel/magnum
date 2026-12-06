@@ -842,3 +842,36 @@ func TestStatusShowsMagnumsServersOnlyWhenTheConfigSelectsOne(t *testing.T) {
 		t.Fatalf("status ran hc %d times: a look never starts a core", n)
 	}
 }
+
+// panes restart --drain does not wait for a factory stage's turn, which can
+// run for hours (the drain's work record never names one): the Rex job is
+// reloaded while the stage is mid-turn, which ends its agent, and the
+// command says that each daemon resumes its agents' conversations in their
+// panes after it, a stage cut mid-turn included (the factory's recovery,
+// due at its first pass after the drain is lifted: runtime's
+// TestAStageARestartCutMidTurnResumesOnceTheDrainIsLifted).
+func TestPanesRestartDrainCutsAStageMidTurnAndSaysItResumes(t *testing.T) {
+	dt := panesTest(t, factoryPS()...)
+	dt.selectPanes("rex", "")
+	dt.writeRexPlist(t)
+	seedIdleRegistry(t, dt)
+	l := dt.ctx.Layout
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return 250, nil }
+	daemonSys.FactoryKick = func(paths.Layout) (int, error) { return 250, nil }
+	writeFactoryWork(t, l, factory.WorkRecord{PID: 250}) // a stage's turn runs: no drain work
+	daemonSys.Sleep = func(context.Context, time.Duration) error {
+		if v, _ := factory.ReadDrain(l); v != "" {
+			writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Drain: v})
+		}
+		return nil
+	}
+	if code := dt.run("panes", "restart", "rex", "--drain"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout", "gui/501/"+rexLabel)); n != 1 {
+		t.Errorf("%d bootouts of the Rex job, want 1", n)
+	}
+	actContains(t, dt.stdout.String(), "rex: restarted zhuravel.magnum.rex (every program in magnum's Rex panes ended with it)",
+		"rex: each daemon resumes its agents' conversations in their panes once it sees the restart, a factory stage cut "+
+			"mid-turn included: the drain waits for no stage's turn, which can run for hours")
+}

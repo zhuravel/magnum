@@ -122,6 +122,7 @@ func runFactoryDaemonCmd(c *Context, level string, pos []string) int {
 func startFactoryDaemon(ctx context.Context, c *Context, lvl slog.Level) (*factoryDaemon, error) {
 	locale, shell := daemonEnv(ctx, c.Config)
 	s := shell.state()
+	paneServerAtStart(ctx, c, "factory daemon", c.Config.PanesFactory(), false) // panes_server.go: after a reboot
 	d, err := buildFactoryDaemon(c, lvl)
 	if err == nil {
 		d.shell = shell

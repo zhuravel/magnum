@@ -617,6 +617,11 @@ type Engine struct {
 	mu       sync.Mutex
 	rounds   map[int64]*roundHandle // PRs reserved by a round or an open (reserve)
 	evicting map[int64]string       // PRs under slot work (an eviction, a park) and why (reserveSlotWork)
+	// restartLost are the sessions a restart of the pane server ended that
+	// wait to resume in their panes, by PR, and restartsSaid the restarts
+	// said so far (panes_restart.go).
+	restartLost  map[int64][]int64
+	restartsSaid int
 	// workEndedAt is when each PR's last round, fix job or whiteboard job
 	// ended in this daemon (workEnded, kvPRWorkEnded's copy): a park planned
 	// before it never takes the PR (reserveParkWork, park.go).
@@ -1064,6 +1069,7 @@ func New(d Deps) *Engine {
 		d: d, cfg: d.Config, st: d.Store, log: d.Logger,
 		rounds:            map[int64]*roundHandle{},
 		evicting:          map[int64]string{},
+		restartLost:       map[int64][]int64{},
 		workEndedAt:       map[int64]time.Time{},
 		autofixNoRole:     map[int64]bool{},
 		openLoops:         map[int64]bool{},

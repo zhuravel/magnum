@@ -1,0 +1,242 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
+)
+
+// restartHerdr is the engine's fake herdr with the count of restarts the
+// terminal bridge keeps (herdrshim.Shim.Restarts).
+type restartHerdr struct {
+	*fakeHerdr
+	mu sync.Mutex
+	r  herdrshim.Restart
+}
+
+func (h *restartHerdr) Restarts() herdrshim.Restart {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.r
+}
+
+// restarted has the bridge count restart n, noticed at at for why.
+func (h *restartHerdr) restarted(n int, at time.Time, why string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.r = herdrshim.Restart{N: n, At: at, Why: why}
+}
+
+// newRestartHarness is a harness whose panes are on a Rex binding, read
+// through rh.
+func newRestartHarness(t *testing.T) (*harness, *restartHerdr) {
+	t.Helper()
+	rh := &restartHerdr{fakeHerdr: &fakeHerdr{}}
+	h := newHarness(t, func(hs *harness) {
+		hs.hd, hs.d.Herdr = rh.fakeHerdr, rh
+		hs.cfg.Panes.Backend = terminal.BackendRex // set past Validate, which refuses it until S11
+		hs.d.Binding = hs.cfg.ReviewPanes()
+	})
+	h.ag.resumeParked = true // ResumeID reads the registry, as agents.Manager's does
+	return h, rh
+}
+
+// restartLost gives reviewed PR #n's live agent sessions a conversation
+// each ("sid-<role>"), lists their panes as shells when listed, marks them
+// lost as the agents manager does after a restart, and queues their lost
+// observations naming restart r (nil: a loss of another cause). It returns
+// the sessions, as they were before.
+func restartLost(t *testing.T, h *harness, rh *restartHerdr, n int, listed bool, r *agents.PaneRestart) []store.Session {
+	t.Helper()
+	pr := h.pr(n)
+	ss, err := h.st.SessionsByPR(h.ctx, pr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lost []store.Session
+	var obs []agents.Observation
+	for _, s := range ss {
+		if s.State != store.SessionLive || deref(s.AgentName) == "" || deref(s.HerdrPaneID) == "" {
+			continue
+		}
+		sid := "sid-" + s.Role
+		if err := h.st.UpdateSession(h.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", sid) }); err != nil {
+			t.Fatal(err)
+		}
+		s.SessionID = &sid
+		if listed {
+			rh.mu.Lock()
+			rh.panes = append(rh.panes, herdr.Pane{ID: *s.HerdrPaneID, WorkspaceID: deref(s.HerdrWorkspaceID)})
+			rh.mu.Unlock()
+		}
+		if err := h.st.TransitionSession(h.ctx, s.ID, []string{store.SessionLive}, store.SessionLost, nil); err != nil {
+			t.Fatal(err)
+		}
+		lost = append(lost, s)
+		obs = append(obs, agents.Observation{Kind: agents.ObsLost, PRID: pr.ID, Role: agents.Role(s.Role), Session: s, Restart: r})
+	}
+	if len(lost) == 0 {
+		t.Fatalf("PR #%d has no live agent session to lose", n)
+	}
+	h.ag.queueObs(obs...)
+	return lost
+}
+
+// starts are the fake's StartAgent calls as "<role>:<resume>", for PR id.
+func starts(h *harness, prID int64) []string {
+	var out []string
+	prefix := fmt.Sprintf("start:%d:", prID)
+	for _, c := range h.ag.all() {
+		if rest, ok := strings.CutPrefix(c, prefix); ok {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+// A restart of magnum's Rex server is said once (panes.restarted, a
+// toast), and every session it ended on a PR no round holds resumes its own
+// conversation in its own pane, a shell again: one start each, and its pane
+// is not closed. The next ticks say nothing again and start nothing.
+func TestAPanesRestartIsSaidOnceAndEachSessionItEndedResumesInItsPane(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+
+	h.tick()
+	h.tick()
+
+	if evs := h.events(evPanesRestarted); len(evs) != 1 || !strings.Contains(evs[0].Message, "rex") ||
+		!strings.Contains(evs[0].Message, herdrshim.WhyNewShells) {
+		t.Fatalf("%s events = %+v, want one naming rex and the new shells", evPanesRestarted, evs)
+	}
+	if got := h.nh.titles("restarted"); len(got) != 1 {
+		t.Fatalf("toasts %q, want one", got)
+	}
+	var want []string
+	for _, s := range lost {
+		want = append(want, s.Role+":sid-"+s.Role)
+	}
+	if got := starts(h, pr.ID)[before:]; !sameSet(got, want) {
+		t.Fatalf("starts after the restart = %q, want each lost session resumed once %q", got, want)
+	}
+	for _, s := range lost {
+		live := h.liveSessionOf(pr.ID, s.Role)
+		if deref(live.HerdrPaneID) != deref(s.HerdrPaneID) {
+			t.Fatalf("%s resumed in %s, want its own pane %s", s.Role, deref(live.HerdrPaneID), deref(s.HerdrPaneID))
+		}
+	}
+	if slices.Contains(h.ag.all(), fmt.Sprintf("close_panes:%d", pr.ID)) {
+		t.Fatalf("calls %q: the panes the sessions resume in were closed", h.ag.all())
+	}
+	if evs := h.events(evResumed); len(evs) != len(lost) {
+		t.Fatalf("%s events = %+v, want one per resumed session", evResumed, evs)
+	}
+
+	// A second restart is said again, once.
+	h.advance(time.Minute)
+	rh.restarted(2, h.clock.Now(), herdrshim.WhyNewShells)
+	h.tick()
+	h.tick()
+	if evs := h.events(evPanesRestarted); len(evs) != 2 {
+		t.Fatalf("%s events after a second restart = %+v, want two", evPanesRestarted, evs)
+	}
+}
+
+// A session a restart ended whose pane is gone (herdr-core's holder lost
+// every pane) is not started anywhere by the restart: the PR's next round
+// lays out new panes and resumes it (ResumeID), and the event says so.
+func TestASessionWhosePaneIsGoneWaitsForThePRsNextRound(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyPanesGone)
+	lost := restartLost(t, h, rh, 2, false, &agents.PaneRestart{Backend: terminal.BackendHerdrCore, N: 1, At: at, Why: herdrshim.WhyPanesGone})
+
+	h.tick()
+
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts = %q, want none while the panes are gone", got)
+	}
+	if evs := h.events(evResumeWaits); len(evs) != len(lost) || !strings.Contains(evs[0].Message, "next round") {
+		t.Fatalf("%s events = %+v, want one per lost session naming the next round", evResumeWaits, evs)
+	}
+	if evs := h.events(evPanesRestarted); len(evs) != 1 || !strings.Contains(evs[0].Message, "new panes") {
+		t.Fatalf("%s events = %+v, want one that says new panes come", evPanesRestarted, evs)
+	}
+}
+
+// A restart's lost sessions on a PR that other slot work holds wait for it
+// to let go: the reconcile that comes after resumes them in their panes,
+// once, and a role a newer session took meanwhile (a round's own resume) is
+// left alone.
+func TestARestartsLostSessionsOnAHeldPRResumeAtTheReconcile(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+	if !h.e.reserveSlotWork(pr.ID, "a test's slot work") {
+		t.Fatal("the PR is held")
+	}
+	h.tick()
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts while the PR is held = %q, want none", got)
+	}
+	// The first lost role is started meanwhile by what held the PR.
+	taken := lost[0]
+	name := "mg-held-" + taken.Role
+	if _, err := h.st.CreateSession(h.ctx, store.Session{PRID: pr.ID, Role: taken.Role, AgentName: &name,
+		HerdrPaneID: taken.HerdrPaneID, HerdrWorkspaceID: taken.HerdrWorkspaceID, State: store.SessionLive}); err != nil {
+		t.Fatal(err)
+	}
+	h.e.endEviction(pr.ID)
+
+	h.e.closeLeftoverPanes(h.ctx)
+	h.e.closeLeftoverPanes(h.ctx)
+
+	var want []string
+	for _, s := range lost[1:] {
+		want = append(want, s.Role+":sid-"+s.Role)
+	}
+	if got := starts(h, pr.ID)[before:]; !sameSet(got, want) {
+		t.Fatalf("starts at the reconcile = %q, want the lost sessions no newer one took, once: %q", got, want)
+	}
+}
+
+// On herdr nothing changed: a lost session's observation names no restart,
+// so its pane closes as before (close-panes), nothing resumes, and no
+// restart is said.
+func TestALostSessionOnHerdrClosesItsPaneAsBefore(t *testing.T) {
+	h := newHarness(t)
+	h.ag.resumeParked = true
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	restartLost(t, h, &restartHerdr{fakeHerdr: h.hd}, 2, true, nil)
+
+	h.tick()
+
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts = %q, want none", got)
+	}
+	if !slices.Contains(h.ag.all(), fmt.Sprintf("close_panes:%d", pr.ID)) {
+		t.Fatalf("calls %q, want the lost session's pane closed", h.ag.all())
+	}
+	if evs := h.events(evPanesRestarted); len(evs) != 0 {
+		t.Fatalf("%s events on herdr = %+v", evPanesRestarted, evs)
+	}
+}

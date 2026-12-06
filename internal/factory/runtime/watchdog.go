@@ -17,6 +17,7 @@ package runtime
 // server holds (volume.go) takes none of these steps.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -248,7 +249,7 @@ func (r *Runtime) watch(ctx context.Context, st *roleState, run store.Run, now t
 // its step, which cuts that turn, as watch's recovery does.
 func (r *Runtime) recoverDue(ctx context.Context, st *roleState, inFlight bool) (Event, bool) {
 	r.mu.Lock()
-	still, quiet := st.recovering && !st.dueAt.IsZero(), st.dueQuiet
+	still, quiet, lostTo := st.recovering && !st.dueAt.IsZero(), st.dueQuiet, st.lostTo
 	r.mu.Unlock()
 	if !still { // the role moved since the wait began (its turn ended, a new run went): no recovery is due
 		return Event{}, false
@@ -278,12 +279,20 @@ func (r *Runtime) recoverDue(ctx context.Context, st *roleState, inFlight bool) 
 	if t.State != registry.TaskActive && t.State != registry.TaskWaiting {
 		return Event{}, false // a task that waits on you: the recovery stays due, for when it is at work again
 	}
-	err = r.recoverRole(ctx, t, a, st.role, "its pane was lost", inFlight)
+	// A restart of the pane server ended the role's turn with its agent
+	// (lostTo): a drain holds its recovery as one with no turn in flight.
+	err = r.recoverRole(ctx, t, a, st.role, cmp.Or(lostTo, "its pane was lost"), inFlight && lostTo == "")
 	if spent, ok := errors.AsType[errRecoveriesSpent](err); ok {
 		return r.lostEvent(t, a, st.role, spent), true
 	}
-	if _, wait := errors.AsType[*WaitError](err); !wait && err != nil && !errors.Is(err, errRefusedRole) { // a drain's wait: still due
+	_, wait := errors.AsType[*WaitError](err)
+	if !wait && err != nil && !errors.Is(err, errRefusedRole) { // a drain's wait: still due
 		r.log.Warn("a role's recovery after its wait", "attempt", a.ID, "role", st.role.Name, "err", err)
+	}
+	if !wait {
+		r.mu.Lock()
+		st.lostTo = ""
+		r.mu.Unlock()
 	}
 	return Event{}, false
 }

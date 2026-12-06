@@ -177,6 +177,9 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 		return daemonDryRunReport{}, err
 	}
 	defer claim.Release()
+	// After a reboot the server [panes] runs its panes on (herdr-core's
+	// core) may be down: bring it up before the App opens the panes.
+	paneServerAtStart(ctx, c, "daemon", c.Config.PanesBackend(), o.DryRun)
 	a, err := app.New(c.Config, c.Layout, aopts)
 	if err != nil {
 		return daemonDryRunReport{}, err

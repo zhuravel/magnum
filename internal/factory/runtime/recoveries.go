@@ -264,7 +264,7 @@ func (r *Runtime) dueOf(ctx context.Context, id int64, attempt, role string) (du
 // is queued for flushVoids, so a restart reads no due recovery back. r.mu is
 // held.
 func (r *Runtime) voidDue(st *roleState) {
-	st.dueAt, st.dueQuiet = time.Time{}, false
+	st.dueAt, st.dueQuiet, st.lostTo = time.Time{}, false, ""
 	if st.dueSaid {
 		st.dueSaid = false
 		r.voids = append(r.voids, st)

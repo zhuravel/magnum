@@ -307,6 +307,10 @@ type roleState struct {
 	// recover event says the wait (dueOf reads it back, and voidDue's "due
 	// void" ends it).
 	dueQuiet, dueSaid bool
+	// lostTo says the restart of the pane server that ended the role's
+	// agent while its recovery waits (dueAfterRestart): the recovery names
+	// it and takes no turn as in flight ("" for any other wait).
+	lostTo string
 	// pending: a recovery quit the role's session (or found it gone) and
 	// abandoned its runs, and no new run of it was sent yet (handOver): the
 	// watchdog keeps the role due its next step.

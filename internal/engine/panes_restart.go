@@ -1,0 +1,223 @@
+package engine
+
+// A restart of the pane server under a hint backend (Rex, herdr-core;
+// bridge S10): the terminal bridge counts it from one List to the next
+// (herdrshim.Shim.Restarts), the observe pass says it once (panes.restarted
+// and a toast), and the agents manager marks each session whose agent it
+// ended lost at once, naming it (agents.Observation.Restart). Each such
+// session of a PR no other work holds resumes its own conversation in its
+// own pane, a shell again (resumePanesJob); a held PR's wait for the
+// reconcile after it lets go (closeLeftoverPanesOf), and a round resumes
+// the roles it runs itself (ensureAgent, restartJudge). A session whose
+// pane is gone (herdr-core's holder lost every pane) waits for the PR's
+// next round, which lays out new panes and resumes it (ResumeID), as after
+// any lost pane. On herdr no restart is ever counted: herdr restores its
+// agents, and magnum adopts them.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
+)
+
+const (
+	// evPanesRestarted says a restart of the pane server, once per restart.
+	evPanesRestarted = "panes.restarted"
+	// evResumed is a session a restart ended, resumed in its pane.
+	evResumed = "agent.resumed"
+	// evResumeWaits is a session a restart ended that does not resume now.
+	evResumeWaits = "agent.resume_waits"
+)
+
+// restartResumeHeld is what dispatch shows (heldReason) while a PR's
+// sessions resume after a restart of the pane server.
+const restartResumeHeld = "its agents resume after the pane server's restart"
+
+// restartCounter is a Herdr that counts the restarts of its server
+// (herdrshim.Shim).
+type restartCounter interface {
+	Restarts() herdrshim.Restart
+}
+
+// notePanesRestart says the last restart of the pane server the bridge
+// counted, once: a panes.restarted event and an urgent toast. Nothing on a
+// Herdr that counts none (herdr's client).
+func (e *Engine) notePanesRestart(ctx context.Context) {
+	rc, ok := e.d.Herdr.(restartCounter)
+	if !ok {
+		return
+	}
+	r := rc.Restarts()
+	e.mu.Lock()
+	said := r.N <= e.restartsSaid
+	e.restartsSaid = max(e.restartsSaid, r.N)
+	e.mu.Unlock()
+	if said {
+		return
+	}
+	backend := e.d.Binding.BackendName()
+	text := restartWords(backend, r.Why)
+	e.event(ctx, "warn", "", evPanesRestarted, text,
+		map[string]any{"backend": backend, "restart": r.N, "why": r.Why, "at": store.FormatTime(r.At)})
+	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "magnum: the "+backend+" server restarted", text, attentionWindow)
+}
+
+// restartWords says a restart of backend's server that why showed.
+func restartWords(backend, why string) string {
+	if why == herdrshim.WhyPanesGone {
+		return fmt.Sprintf("the %s server lost magnum's panes (%s): the agents in them ended; each resumes its conversation in "+
+			"new panes, the factory's at once and a review's with its PR's next round", backend, why)
+	}
+	return fmt.Sprintf("the %s server restarted (%s): the agents in magnum's panes ended; each resumes its conversation in its "+
+		"own pane, or in new panes where its pane is gone", backend, why)
+}
+
+// resumeLostPanes queues resumePanesJob for PR prID's session sessionID,
+// which a restart of the pane server ended (onObservation).
+func (e *Engine) resumeLostPanes(prID, sessionID int64) {
+	if e.d.DryRun || e.d.Agents == nil {
+		return
+	}
+	e.mu.Lock()
+	e.restartLost[prID] = append(e.restartLost[prID], sessionID)
+	e.mu.Unlock()
+	e.enqueueHeavy(fmt.Sprintf("resume-panes:%d", prID), e.resumePanesJob(prID))
+}
+
+// takeRestartLost takes the sessions of PR prID a restart ended that wait to
+// resume.
+func (e *Engine) takeRestartLost(prID int64) []int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ids := e.restartLost[prID]
+	delete(e.restartLost, prID)
+	return ids
+}
+
+// keepRestartLost puts back ids, which still wait to resume.
+func (e *Engine) keepRestartLost(prID int64, ids []int64) {
+	if len(ids) == 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.restartLost[prID] = append(e.restartLost[prID], ids...)
+}
+
+// resumePanesJob resumes the sessions of PR prID a restart ended, under the
+// PR's slot-work reservation (resumeInPanes). A round, an open, a fix or a
+// whiteboard job holding the PR leaves them waiting: its setup resumes the
+// roles it runs, and the reconcile after it the rest.
+func (e *Engine) resumePanesJob(prID int64) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		if !e.reserveSlotWork(prID, restartResumeHeld) {
+			return nil
+		}
+		defer e.endEviction(prID)
+		ids := e.takeRestartLost(prID)
+		pr, err := e.st.PRByID(ctx, prID)
+		if err != nil {
+			e.keepRestartLost(prID, ids)
+			return err
+		}
+		snap, err := e.d.Herdr.Snapshot(ctx)
+		if err != nil {
+			e.keepRestartLost(prID, ids)
+			return err
+		}
+		e.resumeInPanes(ctx, pr, ids, snap)
+		return nil
+	}
+}
+
+// resumeInPanes resumes, each in its own pane, the sessions ids of PR pr a
+// restart of the pane server ended, the caller holding the PR's slot work.
+// A session resumes when it is still lost and the newest of its role (a
+// newer one took its place: a round's own resume), its role is still one of
+// the PR's (rolesForPR: a flag may have dropped it), its conversation is
+// the one ResumeID gives, and its pane is listed with no agent in it; it
+// starts once, staggered as every start is (waitStart). One whose pane is
+// gone waits for the PR's next round (evResumeWaits); a start that fails is
+// said and left for that round too.
+func (e *Engine) resumeInPanes(ctx context.Context, pr store.PR, ids []int64, snap herdr.Snapshot) {
+	if len(ids) == 0 {
+		return
+	}
+	repo, err := e.st.RepoByID(ctx, pr.RepoID)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "resume after the pane server's restart", "pr", pr.ID)
+		return
+	}
+	w := e.cfg.WatchFor(repo.FullName())
+	sessions, err := e.st.SessionsByPR(ctx, pr.ID)
+	if err != nil || w == nil {
+		return
+	}
+	roles := e.rolesForPR(ctx, w, pr.ID)
+	subject := prSubject(repo, pr.Number)
+	for _, s := range sessions {
+		if !slices.Contains(ids, s.ID) || s.State != store.SessionLost || newerOfRole(sessions, s) {
+			continue
+		}
+		i := slices.IndexFunc(roles, func(r config.Role) bool { return r.Name == s.Role && r.IsAgent() })
+		if i < 0 {
+			continue
+		}
+		if err := e.resumeInPane(ctx, pr, roles[i], s, snap, subject); err != nil {
+			return // the daemon stops
+		}
+	}
+}
+
+// resumeInPane is resumeInPanes for session s of role; an error only when
+// ctx ended.
+func (e *Engine) resumeInPane(ctx context.Context, pr store.PR, role config.Role, s store.Session, snap herdr.Snapshot, subject string) error {
+	pane := deref(s.HerdrPaneID)
+	data := map[string]any{"role": role.Name, "pane": pane, "session": s.ID}
+	if !shellPane(snap, pane) {
+		e.event(ctx, "info", subject, evResumeWaits,
+			fmt.Sprintf("%s: its pane %s is gone after the pane server's restart; it resumes in a new pane with the PR's next round",
+				role.Name, pane), data)
+		return nil
+	}
+	resume, err := e.d.Agents.ResumeID(ctx, pr.ID, agents.Role(role.Name))
+	if err != nil || resume == "" || resume != deref(s.SessionID) {
+		e.event(ctx, "info", subject, evResumeWaits,
+			fmt.Sprintf("%s: no conversation of its own to resume in pane %s; the PR's next round starts it", role.Name, pane), data)
+		return nil
+	}
+	release, err := e.waitStart(ctx, role.AgentKind() == agents.KindCodex)
+	if err != nil {
+		return err
+	}
+	err = e.d.Agents.StartAgent(ctx, pr, role, pane, resume)
+	release()
+	if err != nil {
+		e.event(ctx, "warn", subject, evResumeWaits,
+			fmt.Sprintf("%s: could not resume in pane %s after the pane server's restart (%v); the PR's next round starts it",
+				role.Name, pane, err), data)
+		return nil
+	}
+	e.event(ctx, "info", subject, evResumed, fmt.Sprintf("%s resumed its conversation in pane %s after the pane server's restart",
+		role.Name, pane), data)
+	return nil
+}
+
+// newerOfRole reports whether a session of s's role newer than s exists.
+func newerOfRole(sessions []store.Session, s store.Session) bool {
+	return slices.ContainsFunc(sessions, func(o store.Session) bool { return o.Role == s.Role && o.ID > s.ID })
+}
+
+// shellPane reports whether snap lists pane id with no agent in it.
+func shellPane(snap herdr.Snapshot, id string) bool {
+	if id == "" {
+		return false
+	}
+	return slices.ContainsFunc(snap.Panes, func(p herdr.Pane) bool { return p.ID == id && p.Agent == "" })
+}
