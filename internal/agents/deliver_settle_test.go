@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agenthooks"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -83,6 +84,9 @@ func TestAnOpenCommandRecordSettlesByTheProcessOverTheShim(t *testing.T) {
 		}, store.DeliverySent},
 		{"a dialog", time.Minute, func(_ *env, b *shellBackend, pane string) { show(b, pane, claudeTrustScreen) }, store.DeliverySent},
 		{"no composer", time.Minute, func(_ *env, b *shellBackend, pane string) { show(b, pane, "Compacting conversation…\n") }, store.DeliverySent},
+		{"the command still in the composer", QuitIdleTimeout, func(_ *env, b *shellBackend, pane string) {
+			show(b, pane, "╭────────────╮\n│ > /exit    │\n╰────────────╯\n")
+		}, store.DeliverySent},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -131,13 +135,21 @@ func trimJoin(state, proof string) string {
 	return state + " " + proof
 }
 
-// missedPrompt is a Claude prompt over the shim acked by the agent's
-// working whose transcript (the file the session's id names) never shows
-// it: the agent then wrote past it (written) and is at rest at an empty
-// composer.
-func missedPrompt(t *testing.T, written bool) (*env, *shellBackend, string, store.Run, *transcript) {
+// missedPrompt is a Claude prompt over the shim whose transcript (the file
+// the session's id names) never shows it: acked by the agent's working
+// (acked), or never acked (its run submitted); the agent then wrote past it
+// (written) and is at rest at an empty composer.
+func missedPrompt(t *testing.T, written, acked bool) (*env, *shellBackend, string, store.Run, *transcript) {
 	t.Helper()
-	e, b, pane, run, tx := promptedWithTranscript(t, []terminal.Status{terminal.StatusWorking})
+	var onPaste []terminal.Status
+	if acked {
+		onPaste = []terminal.Status{terminal.StatusWorking}
+	}
+	var tx *transcript
+	e, b, pane, run, _ := promptedOverShim(t, onPaste, func(e *env, _ *shellBackend, _ string) { tx = e.claudeTranscript() })
+	if want := map[bool]string{true: store.RunWorking, false: store.RunSubmitted}[acked]; run.State != want {
+		t.Fatalf("run %s after the prompt, want %s", run.State, want)
+	}
 	if err := e.st.UpdateSession(e.ctx, e.session(RoleClaude).ID, func(u *store.SessionUpdate) { u.Set("session_id", claudeSID) }); err != nil {
 		t.Fatal(err)
 	}
@@ -149,68 +161,242 @@ func missedPrompt(t *testing.T, written bool) (*env, *shellBackend, string, stor
 	return e, b, pane, run, tx
 }
 
-// Where the records decide, a prompt its transcript never shows settles no
-// by the transcript after two looks MissAfter apart, each finding the agent
-// at rest at an empty composer and its transcript written past the record
-// (the factory's proof of a miss). A look that finds the agent at work
-// starts the count again; a transcript not written since, or a composer
-// that holds text, proves nothing.
-func TestAPromptItsTranscriptNeverShowsSettlesNoAfterTwoLooks(t *testing.T) {
-	look := func(e *env) {
-		e.t.Helper()
-		if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
-			e.t.Fatal(err)
-		}
+// look settles the open delivery records it can, as an observe pass's end
+// does.
+func (e *env) look() {
+	e.t.Helper()
+	if err := e.m.ReconcileDeliveries(e.ctx); err != nil {
+		e.t.Fatal(err)
 	}
+}
+
+// Where the records decide, a prompt its transcript never shows, which
+// nothing shows the agent took, settles no by the transcript after two
+// looks MissAfter apart, each finding the agent at rest at an empty
+// composer and its transcript written past the record (the factory's proof
+// of a miss), and its run, never acked, ends as not delivered. A look that
+// finds the agent at work starts the count again; a composer that holds
+// text proves nothing.
+func TestAPromptItsTranscriptNeverShowsSettlesNoAfterTwoLooks(t *testing.T) {
 	t.Run("two looks at rest", func(t *testing.T) {
-		e, _, _, run, _ := missedPrompt(t, true)
-		look(e)
+		e, _, _, run, _ := missedPrompt(t, true, false)
+		ended := e.m.Ended()
+		e.look()
 		e.clock.Add(MissAfter - time.Second)
-		look(e)
-		if d := e.deliveries(run.ID)[0]; d.State != store.DeliverySent {
-			t.Fatalf("record %s within MissAfter, want sent", d.State)
+		e.look()
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryUnknown {
+			t.Fatalf("record %s within MissAfter, want still open (unknown: its ack never came)", d.State)
 		}
 		e.clock.Add(time.Second)
-		look(e)
+		e.look()
 		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryNo || proofOf(d) != store.ProofTranscript {
 			t.Fatalf("record %s %s after two looks, want no by the transcript", d.State, proofOf(d))
 		}
+		if r := e.run1(run.ID); r.State != store.RunAbandoned || !strings.Contains(store.Deref(r.Error), "never reached") {
+			t.Fatalf("run %s (%q), want abandoned as not delivered", r.State, store.Deref(r.Error))
+		}
+		if !closed(ended) {
+			t.Fatal("the run ended and Ended's channel is still open")
+		}
 	})
 	t.Run("at work between them", func(t *testing.T) {
-		e, b, pane, run, _ := missedPrompt(t, true)
-		look(e)
+		e, b, pane, run, _ := missedPrompt(t, true, false)
+		e.look()
 		e.clock.Add(MissAfter / 2)
 		b.SetStatus(pane, KindClaude, terminal.StatusWorking)
-		look(e)
+		e.look()
 		b.SetStatus(pane, KindClaude, terminal.StatusIdle)
 		e.clock.Add(MissAfter / 2)
-		look(e)
-		if d := e.deliveries(run.ID)[0]; d.State != store.DeliverySent {
-			t.Fatalf("record %s, want sent: the count starts again after the agent worked", d.State)
+		e.look()
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryUnknown {
+			t.Fatalf("record %s, want still open (unknown: its ack never came): the count starts again after the agent worked", d.State)
 		}
 		e.clock.Add(MissAfter)
-		look(e)
+		e.look()
 		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryNo {
 			t.Fatalf("record %s, want no", d.State)
 		}
 	})
-	t.Run("a transcript not written since", func(t *testing.T) {
-		e, _, _, run, _ := missedPrompt(t, false)
-		look(e)
-		e.clock.Add(2 * MissAfter)
-		look(e)
-		if d := e.deliveries(run.ID)[0]; d.State != store.DeliverySent {
-			t.Fatalf("record %s, want sent", d.State)
+	t.Run("the transcript written between them", func(t *testing.T) {
+		e, _, _, run, tx := missedPrompt(t, false, false)
+		e.look() // the transcript shows nothing after the record: a look by the screen
+		e.clock.Add(MissAfter)
+		tx.add(assistantSays(e.clock.Now(), "Done with something else."))
+		e.look() // written past the record now: another proof, the count starts again
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryUnknown {
+			t.Fatalf("record %s, want still open: the two looks found different proofs", d.State)
+		}
+		e.clock.Add(MissAfter)
+		e.look()
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryNo || proofOf(d) != store.ProofTranscript {
+			t.Fatalf("record %s %s, want no by the transcript", d.State, proofOf(d))
 		}
 	})
 	t.Run("text in the composer", func(t *testing.T) {
-		e, b, pane, run, _ := missedPrompt(t, true)
+		e, b, pane, run, _ := missedPrompt(t, true, false)
 		show(b, pane, "╭────────────╮\n│ > Look aga │\n╰────────────╯\n")
-		look(e)
+		e.look()
 		e.clock.Add(2 * MissAfter)
-		look(e)
-		if d := e.deliveries(run.ID)[0]; d.State != store.DeliverySent {
-			t.Fatalf("record %s, want sent", d.State)
+		e.look()
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryUnknown {
+			t.Fatalf("record %s, want still open (unknown: its ack never came)", d.State)
+		}
+		if r := e.run1(run.ID); r.State != store.RunSubmitted {
+			t.Fatalf("run %s, want still submitted", r.State)
+		}
+	})
+}
+
+// A miss is never proven of a text something shows the agent took since
+// its record: its run moved to working (the prompt's ack, or a pass that
+// saw the agent at work on it), its hooks said it took a prompt, or its
+// pane reported it at work since the typing. Two looks MissAfter apart
+// settle such a record unknown, never no, and its run goes on; the record
+// holds the session's next text until the run ends, which abandons it.
+func TestAMissIsNeverProvenOfATextTheAgentTook(t *testing.T) {
+	cases := []struct {
+		name  string
+		acked bool
+		took  func(e *env, b *shellBackend, pane string, tx *transcript)
+		want  string
+	}{
+		{name: "nothing shows it", want: store.DeliveryNo},
+		{name: "the prompt acked by working", acked: true, want: store.DeliveryUnknown},
+		{name: "the hooks working from before the typing", want: store.DeliveryUnknown,
+			took: func(e *env, _ *shellBackend, _ string, _ *transcript) {
+				s := e.session(RoleClaude)
+				e.m.mu.Lock()
+				e.m.hookStates[s.ID] = &hookShadow{kind: KindClaude, state: HookWorking, at: e.clock.Now().Add(-time.Hour),
+					workAt: e.clock.Now().Add(-time.Hour), told: map[hookPair]bool{}}
+				e.m.mu.Unlock()
+			}},
+		{name: "the hooks took a prompt since", want: store.DeliveryUnknown,
+			took: func(e *env, _ *shellBackend, _ string, _ *transcript) {
+				e.wake(e.hookEv(RoleClaude, agenthooks.NameUserPromptSubmit, claudeSID))
+				s := e.session(RoleClaude)
+				e.m.mu.Lock()
+				e.m.hookStates[s.ID].state = HookIdle // its Stop came since, its look aside
+				e.m.mu.Unlock()
+			}},
+		{name: "the pane reported working since", want: store.DeliveryUnknown,
+			took: func(e *env, b *shellBackend, pane string, tx *transcript) {
+				// A turn the transcript shows ended (its end decides: the
+				// run stays submitted) while the pane reports work.
+				tx.add(turnEnded(e.clock.Now().Add(2 * time.Second)))
+				e.clock.Add(3 * time.Second)
+				b.SetStatus(pane, KindClaude, terminal.StatusWorking)
+				if o := e.passes(1, time.Second)[0]; o.Status != herdr.StatusIdle {
+					e.t.Fatalf("observation %+v, want idle by the transcript", o)
+				}
+				b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, b, pane, run, tx := missedPrompt(t, true, c.acked)
+			if c.took != nil {
+				c.took(e, b, pane, tx)
+			}
+			if r := e.run1(run.ID); !c.acked && r.State != store.RunSubmitted {
+				t.Fatalf("run %s before the looks, want submitted", r.State)
+			}
+			e.look()
+			e.clock.Add(MissAfter)
+			e.look()
+			d := e.deliveries(run.ID)[0]
+			if d.State != c.want {
+				t.Fatalf("record %s %s, want %s", d.State, proofOf(d), c.want)
+			}
+			if c.want == store.DeliveryNo {
+				return
+			}
+			if r := e.run1(run.ID); r.State == store.RunAbandoned {
+				t.Fatalf("run %s, want it to go on", r.State)
+			}
+			e.clock.Add(2 * MissAfter)
+			e.look()
+			e.clock.Add(MissAfter)
+			e.look()
+			if d := e.deliveryOf(d.ID); d.State != store.DeliveryUnknown {
+				t.Fatalf("record %s later, want still unknown", d.State)
+			}
+			if err := e.st.TransitionRun(e.ctx, run.ID, []string{store.RunSubmitted, store.RunWorking}, store.RunEnded, func(u *store.RunUpdate) {
+				u.Set("ended_at", e.clock.Now())
+			}); err != nil {
+				t.Fatal(err)
+			}
+			e.look()
+			if d := e.deliveryOf(d.ID); d.State != store.DeliveryAbandoned {
+				t.Fatalf("record %s after its run ended, want abandoned", d.State)
+			}
+		})
+	}
+}
+
+// Where the records decide, a prompt that never reached an agent at rest
+// (the paste or its Enter lost: its ack never came, its transcript shows
+// nothing after it, its hooks and its pane said nothing since) is proven
+// missed by the screen: two looks MissAfter apart, each finding the agent at
+// rest at an empty composer, settle its record no by the screen, end its
+// run as not delivered, and let the next text go at once. A composer that
+// holds text, or a pane that reported work since, proves nothing. With no
+// transcript to show the turn, no event says it showed no end.
+func TestAPromptThatNeverReachedAnIdleAgentEndsItsRunOverTheShim(t *testing.T) {
+	t.Run("missed", func(t *testing.T) {
+		e, b, pane, run, _ := hintPrompted(t, nil)
+		show(b, pane, claudeIdleScreen)
+		ended := e.m.Ended()
+		e.passes(1, 10*time.Second)
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryUnknown {
+			t.Fatalf("record %s at the first look, want still open (unknown: its ack never came)", d.State)
+		}
+		e.passes(1, MissAfter)
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryNo || proofOf(d) != store.ProofScreen {
+			t.Fatalf("record %s %s, want no by the screen", d.State, proofOf(d))
+		}
+		if r := e.run1(run.ID); r.State != store.RunAbandoned || r.EndedAt == nil || !strings.Contains(store.Deref(r.Error), "never reached") {
+			t.Fatalf("run %s (%q), want abandoned as not delivered", r.State, store.Deref(r.Error))
+		}
+		if !closed(ended) {
+			t.Fatal("the run ended and Ended's channel is still open")
+		}
+		if evs := e.eventsOf("agent.transcript_missing"); len(evs) != 0 {
+			t.Fatalf("events %+v, want none", evs)
+		}
+		next, err := e.m.NewRun(e.ctx, e.pr, RoleClaude, store.RunRereview, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slept := len(e.slept)
+		if err := e.m.Submit(e.ctx, next, "Look again."); errors.Is(err, ErrDeliveryOpen) {
+			t.Fatalf("Submit = %v, want the next prompt typed", err)
+		}
+		if slices.Contains(e.slept[slept:], deliveryPoll) {
+			t.Fatalf("the next prompt waited %v for the missed one's record", e.slept[slept:])
+		}
+	})
+	t.Run("text in the composer", func(t *testing.T) {
+		e, b, pane, run, _ := hintPrompted(t, nil)
+		show(b, pane, "╭────────────╮\n│ > /code-re │\n╰────────────╯\n")
+		e.passes(1, 10*time.Second)
+		e.passes(2, MissAfter)
+		if d := e.deliveries(run.ID)[0]; d.State != store.DeliveryUnknown {
+			t.Fatalf("record %s, want still open (unknown: its ack never came)", d.State)
+		}
+		if r := e.run1(run.ID); r.State != store.RunSubmitted {
+			t.Fatalf("run %s, want still submitted", r.State)
+		}
+	})
+	t.Run("the pane worked since", func(t *testing.T) {
+		e, b, pane, run, _ := hintPrompted(t, nil)
+		show(b, pane, claudeIdleScreen)
+		b.SetStatus(pane, KindClaude, terminal.StatusWorking)
+		e.passes(1, 10*time.Second)
+		b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+		e.passes(1, 10*time.Second)
+		e.passes(2, MissAfter)
+		if d := e.deliveries(run.ID)[0]; d.State == store.DeliveryNo {
+			t.Fatalf("record %s %s, want no miss: the pane worked since the typing", d.State, proofOf(d))
 		}
 	})
 }
@@ -219,8 +405,13 @@ func TestAPromptItsTranscriptNeverShowsSettlesNoAfterTwoLooks(t *testing.T) {
 // the miss is proven within the hold: the earlier record settles no, and
 // the held prompt is typed.
 func TestAHeldPromptGoesOnceTheMissIsProven(t *testing.T) {
-	e, b, pane, first, _ := missedPrompt(t, true)
+	e, b, pane, first, _ := missedPrompt(t, true, false)
 	e.sleepMoves = true
+	b.OnInput(func(pane string, typed []string) { // the held prompt is acked
+		if slices.ContainsFunc(typed, func(in string) bool { return strings.HasPrefix(in, "paste:") }) {
+			b.SetStatus(pane, KindClaude, terminal.StatusWorking)
+		}
+	})
 	before := len(b.Typed(pane))
 	id, err := e.m.Prompt(e.ctx, e.pr, RoleClaude, store.RunRereview, "Look again.")
 	if err != nil {

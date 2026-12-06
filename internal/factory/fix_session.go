@@ -651,12 +651,12 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 			e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and could not be asked for its report: %v", words, err))
 			return
 		}
-		t.TimeUp = now
+		t.TimeUp = now // the ask: the line's own wait counts against the grace, as a round's does
 		if err := e.writeTurn(w, t); err != nil {
 			e.log.Warn("fix lane: record a fixer's time-up", "work", w.ID, "err", err)
 		}
 		e.event(ctx, w.TaskID, "fix.time_up", registry.PhaseInfo, fmt.Sprintf("%s: the fixer ran out of its %s: asked it to write its "+
-			"report now, waiting %s more (run %s)", workKey(w), words, textx.DurationWords(pipeline.TimeUpGrace), t.Run))
+			"report now, waiting %s more (run %s)", workKey(w), words, textx.DurationWords(pipeline.TimeUpGraceLeft(e.now().Sub(now))), t.Run))
 	case !t.TimeUp.IsZero() && !now.Before(t.TimeUp.Add(pipeline.TimeUpGrace)):
 		e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and wrote no report in %s more", textx.DurationWords(t.Timeout),
 			textx.DurationWords(pipeline.TimeUpGrace)))

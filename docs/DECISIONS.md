@@ -6797,6 +6797,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     code). Another kind's read of a rollout got the stronger mutant (`read = codexTurnPhase`) and a table case. The
     checks of a reading that cannot be compared in `compareDecided` repeated the pair check, so they were removed.
   - No migration, no new key, no new dependency, no new environment variable.
+- **The S9 review's fixes: a Claude turn with no `turn_duration`, a miss never proven of a text the agent took, a
+  prompt lost at an idle agent, whole-second time-up graces** (2026-12-06, bridge S10's first commit,
+  review-s9-03ab4da0 P3-1 to P3-6).
+  - P3-1. Claude Code writes no `turn_duration` for about 2% of its Stops. Such a turn ends with a main-thread
+    assistant entry that stopped on `end_turn`. That entry now ends the turn in T. A stop sequence and a refusal
+    do too (`claudeTurnMark` uses `tEntry.endsTurn`, as the teammate watch does).
+    - A later `<task-notification>` is still work after the end.
+    - If T shows an end with no work after it, a Stop on a hint backend ends the turn at once (`claudeStopEnds`,
+      `claudeTurnPhase`). Such a turn now ends at its Stop, with no `agent.transcript_missing`.
+    - On herdr `stopEndsTurn` is unchanged. It still needs the `turn_duration`, and herdr's two idle readings end
+      a turn without one. There herdr's status decides, and this fix is about the decider of the hint backends.
+  - P3-2. Before the proof of a miss settles a record `no`, nothing can show that the agent took the text
+    (`taken`). Each of these shows it:
+      - The record's run moved to working since the record (the ack, or a pass that saw the agent at work).
+      - The hooks took a prompt since, or say working (`hookShadow.workAt`, `hooksWorkedSince`).
+      - The pane reported working since (`notePaneWork`, `paneWorkedSince`), by the report's own stamp, else by
+        the time of the snapshot.
+    - A text that the agent possibly took settles `unknown`, and the end of its run abandons the record. The
+      factory then reads `TypedMaybe`, never `DeliveredNo`, and does not send the prompt again.
+    - The record's intent stands for `typingSince`, because `typeText` writes the record right before it types.
+    - After a daemon restart the memory of the hooks and the pane is empty. The run's `working_seen_at` is in the
+      registry and still counts.
+  - P3-3. An open command settles `no` only at an empty composer (`composerEmpty`), as the miss of a text does. A
+    composer that still holds `/exit` can still send it, and magnum then pastes the next text after it.
+  - P3-4. The proof of a miss also counts a look by the screen: the agent at rest at an empty composer, with T
+    showing nothing after the record (or no T).
+    - Two looks `MissAfter` apart, by the same proof, settle the record `no` by that proof. A look by the other
+      proof starts the count again.
+    - A missed prompt or continuation whose run is still submitted (its ack never came) ends its run
+      (`endUndelivered`). The run is abandoned with the reason, and Ended's channel closes. The round's wait reads
+      it at once, not at its time-up. The factory reads the record's `no` and sends the prompt once more, as
+      before. The run of a note goes on.
+    - Abandoned, not failed: the text never reached the agent, as with a refused prompt. The factory reads a failed
+      run as an ended turn to check.
+    - Only off herdr (`settledByLook`).
+  - P3-5. The time-up grace of a round counts in whole seconds and never goes below one second
+    (`pipeline.TimeUpGraceLeft`). A note that goes at once leaves "waiting 5 minutes more" on herdr again.
+    - The engine's fix loop counts the wait of its time-up line against the grace, as the round does
+      (`fixWaitEnd`).
+    - The factory's fix lane already did, because `t.TimeUp` is the time before `TellFixer`. Its `fix.time_up`
+      said the whole grace and now says the rest.
+    - The wait of the report repair (`repairFixReport`, `repairTurn`) does not change.
+  - P3-6. Rex stamps `StatusAt` again on every report, herdr-core only on a change (`Traits.StatusTimes`). On Rex a
+    repeated idle report after the typing is "newer than the prompt". So a Rex trial checks that Claude and Codex
+    never report idle again without a turn. The test fakes stamp only on a change.
+  - Also: hcterm's `greet` closed over its named result `conn`. Its failure return writes `conn` while the
+    `context.AfterFunc` watch can run on its own goroutine (a core that never answers the hello). That was a data
+    race, and a panic on a nil connection. The watch and `done` now hold a local of their own.
+  - Tests, failing first:
+    - P3-1: TestAStopWithNoTurnDurationEndsTheTurnAtOnceOverTheShim, a row of
+      TestDecidedTakesEachFactFromItsDecider, and a herdr row of TestAStopThatDoesNotProveTheTurnEndOnlyObserves.
+    - P3-2: TestAMissIsNeverProvenOfATextTheAgentTook, TestThePanesWorkCountsFromItsReportsStamp (agents),
+      TestAStalledPromptTheAgentWorkedOnIsNeverProvenMissed (factory runtime).
+    - P3-3: a row of TestAnOpenCommandRecordSettlesByTheProcessOverTheShim.
+    - P3-4: TestAPromptThatNeverReachedAnIdleAgentEndsItsRunOverTheShim and the new cases of
+      TestAPromptItsTranscriptNeverShowsSettlesNoAfterTwoLooks.
+    - P3-5: TestTheTimeUpsGraceIsCountedInWholeSeconds, TestTimeUpGraceLeft (pipeline),
+      TestAFixTimeUpLinesWaitCountsAgainstItsGrace (engine, factory).
+    - The race: TestAHelloWithNoAnswerSentNothing under `-race -count=30`.
+    - The fixture of the miss tests was a prompt acked by working, which P3-2 now settles unknown. Its `no` cases
+      now use a prompt whose ack stalled.
+  - No migration, no new key, no new dependency, no new environment variable.
 
 - **Open, reveal and attention off herdr** (2026-12-06, bridge S12; plan §4 "an optional Focuser per backend").
   - The contract gets an optional `terminal.Focuser` (`Focus(ctx, pane)`), as the other optional interfaces are: it
@@ -6901,6 +6963,75 @@ skill versions); people add theirs to the sections before it, at the end of the 
       of TestFindAppIsTheCLIOnPathElseTheAppsLink (hcterm).
     - Mutants: 27, all killed, among them a raise regardless of the focus (against the app's, the cli's and the
       engine's tests each) and both of the review's survivors.
+- **A restart of magnum's pane server: noticed once, its sessions lost at once and resumed** (2026-12-06, bridge
+  S10; plan §5 "restarts and recovery").
+  - The bridge notices a restart from one List to the next (herdrshim's `Restarts`, shared by every copy `ForNames`
+    makes): the View's Instance changed (a backend has one in every View or none in any), every pane whose shell
+    both Lists read has a new one and none kept its own, or every pane of the last List that the shim did not close
+    is gone and one of them ran a named agent. The contract's `Foreground.ShellPID` gives the shell (Rex's block
+    record, herdr-core's terminal pid). An agent's exit keeps its shell, one closed pane or the shim's own closes
+    are no restart, and a shim made over a running server has nothing to compare with. On herdr nothing is counted.
+  - What each backend shows. Rex (resume rules off): every program ends and every block comes back as a new shell
+    under its id, so the restart shows by the shells. herdr-core's core restart keeps every program, so it is no
+    restart: the daemons adopt as before. herdr-core's holder loss (its server stopped, a logout) finishes every
+    terminal, so it shows by the panes gone.
+  - A session whose agent the restart ended (live before the restart was noticed, found within `RestartWindow`, 5
+    minutes) is lost at once, without LostGrace, and its observation names the restart. The pass settles its
+    delivery records from the transcript, as every pass does, before anything resumes.
+  - Resume in place. The review daemon resumes such a session in its own pane, a shell again, under the PR's
+    slot-work reservation: still lost, the newest of its role, still a role of the PR, its own conversation by
+    `ResumeID`, a pane listed with no agent. One staggered start each, `agent.resumed`. A held PR waits for the
+    reconcile after the work lets go, and a round resumes the roles it runs. A session whose pane is gone, with
+    no conversation of its own, or whose conversation magnum could not read (the event names the error) waits
+    for the PR's next round (`agent.resume_waits`). Laying out panes for
+    an idle PR needs the slot, the identity's env and the flags that a round's setup holds, so the next round
+    does it, as after any lost pane. The factory recovers each stage's role at once (its first recovery resumes
+    the conversation, in the session's pane through `EnsureWorkspace`, or in a new pane where it is gone), and
+    the recovery's event names the restart.
+  - Codex on Rex, where Rex's own resume rules cannot run (they are off, so only magnum brings an agent back):
+    magnum resumes both kinds itself. Claude starts with `--resume <id>` and magnum's flags. Codex starts as
+    magnum resumes it everywhere (`resume <id> -c tui.resume_cwd=current`), with the checkout's untrusted flags
+    worked out again at the start.
+  - A daemon's restart over a live server is no restart of it: the new shim has no List to compare with, Recover
+    adopts every agent, the daemon's start settles the earlier records from the transcripts, an open record holds
+    the next prompt, and nothing is launched twice (pinned by a test).
+  - S6 P3-2, `magnum panes restart --drain` with a stage mid-turn: the stages resume after the restart; the drain
+    does not wait for their turns. A stage's turn can run for hours, so a drain that waited for it would hold the
+    restart that long. The factory's recovery already resumes a lost role in its own conversation and tells it
+    to go on. Under the drain, a role lost to the restart is due at once and taken as one with no turn in flight:
+    the drain holds it, and the first watchdog pass after the lift resumes it, without the no-progress wait of
+    10 minutes. The command says so after the restart.
+  - Each daemon's start brings up the server `[panes]` runs its panes on (`backend` for the review daemon,
+    `factory` for the factory daemon), as `magnum panes up` does, and says so. After a reboot, this starts
+    herdr-core's core again in the pane servers' environment. Nothing starts on herdr or in a dry run, and a
+    failure is said while the daemon goes on.
+  - Said once: the review daemon writes `panes.restarted` and an urgent toast, and the factory writes
+    `panes.restarted` in its own events.
+  - Left for S11 and the trials. A restart costs a factory role one of its three recoveries. After a reboot the
+    daemons have no earlier List, so their sessions are lost after LostGrace with no restart named, and resume
+    as after any lost pane. A wiped herdr-core state that reused the old ids and core id would go unnoticed. When
+    only the factory runs on a hint backend, no toast says the restart. Rex stamps StatusAt again on every
+    report, so the Rex trial checks that Claude and Codex never report idle again without a turn.
+  - Tests, failing first: TestTheShimCountsARestartOnceByWhatShowsIt, TestWhatIsNoRestartCountsNone,
+    TestOnePaneWithANewShellBesideOneThatKeepsItsOwnCountsNone, TestACloseTheNextListUndidExcusesNoLaterLoss,
+    TestARestartBehindAStoppedServerCountsWhenItAnswersAgain, TestTheCopiesOfAShimShareItsRestarts,
+    TestTheShimOverHerdrCountsNoRestart (herdrshim); TestLoseEndsEveryPaneWhileTheServerRunsOn (terminaltest);
+    TestARexRestartLosesTheSessionsAtOnceAndEachResumesInItsPane, TestAHerdrCoreRestartLosesNothing,
+    TestAHolderLossLaysOutNewPanesAndResumesEach, TestOnlyTheSessionsARestartEndedAreLostToIt,
+    TestALossFoundPastTheRestartWindowNamesNoRestart, TestADaemonRestartOverALiveServerAdoptsAndSettlesBeforeAnyPrompt
+    (agents); TestAPanesRestartIsSaidOnceAndEachSessionItEndedResumesInItsPane,
+    TestASessionWhosePaneIsGoneWaitsForThePRsNextRound, TestARestartsLostSessionsOnAHeldPRResumeAtTheReconcile,
+    TestASessionWithNoConversationOfItsOwnResumesNone, TestAResumeWhoseConversationCouldNotBeReadSaysWhyAndWaits,
+    TestAResumeWhoseLookFailedWaitsForTheReconcile,
+    TestALostSessionOnHerdrClosesItsPaneAsBefore (engine); TestTheFactorySaysARestartOfThePaneServerOnce (factory);
+    TestAStageARestartCutMidTurnResumesOnceTheDrainIsLifted, TestAStageARestartCutResumesAtOnce,
+    TestTheRuntimeReadsNoRestartOverHerdr (runtime);
+    TestPanesRestartDrainCutsAStageMidTurnAndSaysItResumes, TestTheReviewDaemonsStartBringsUpTheServerItsPanesRunOn,
+    TestTheFactoryDaemonsStartBringsUpTheServerItsPanesRunOn, TestADaemonsStartOnHerdrBringsNoServerUp (cli).
+  - Mutants: 53, all killed. The first survivors added tests (a shell flip in one pane, a shell not read, a close
+    undone, the window, an older conversation, a failed look, the holder-loss words) or showed two rules redundant
+    (the instance guard and LastRestart's backend check), which were dropped. The lint's nilerr on the resume's
+    read of the conversation gave that error its own event, with a test first and its own mutant.
 
 - **The factory's panes move with their binding, and off herdr the factory stops no server and says no herdr**
   (2026-12-06, bridge S14; plan D4 and D5).

@@ -1154,6 +1154,7 @@ type fakeAgents struct {
 	// session id of the role's newest parked or lost session, as
 	// agents.Manager.ResumeID does.
 	resumeParked bool
+	resumeIDErr  error // ResumeID's error when set
 	failResume   bool
 	parkErr      error
 	parkGate     chan struct{} // when set, Park signals parkStarted and waits for a value (or ctx)
@@ -1499,8 +1500,11 @@ func (f *fakeAgents) StartAgent(ctx context.Context, pr store.PR, role config.Ro
 
 func (f *fakeAgents) ResumeID(ctx context.Context, prID int64, role agents.Role) (string, error) {
 	f.mu.Lock()
-	id, fromStore := f.resumeIDs[role], f.resumeParked
+	id, fromStore, err := f.resumeIDs[role], f.resumeParked, f.resumeIDErr
 	f.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
 	if id != "" || !fromStore {
 		return id, nil
 	}

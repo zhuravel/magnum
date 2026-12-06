@@ -101,6 +101,49 @@ func TestAStopWithTheTranscriptsTurnEndEndsTheTurnAtOnceOverTheShim(t *testing.T
 	}
 }
 
+// Claude Code writes no turn_duration for some of its Stops: the main
+// thread's assistant entry that stopped on end_turn ends the turn all the
+// same, so its Stop ends the turn at once, with no event that says the
+// transcript showed no end; a task notification after that entry is work
+// after the end, which the Stop does not end.
+func TestAStopWithNoTurnDurationEndsTheTurnAtOnceOverTheShim(t *testing.T) {
+	stopSummary := func(at time.Time) tline {
+		return tline{"type": "system", "subtype": "stop_hook_summary", "timestamp": stamp(at), "sessionId": claudeSID}
+	}
+	t.Run("end_turn", func(t *testing.T) {
+		e, b, pane, run, tx := hintPrompted(t, []terminal.Status{terminal.StatusWorking})
+		at := e.clock.Now()
+		tx.add(humanPrompt(at, "/code-review https://x high"),
+			stopped(assistantSays(at.Add(2*time.Second), "Report written."), "end_turn"), stopSummary(at.Add(3*time.Second)))
+		e.clock.Add(5 * time.Second)
+		b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID))
+		if r := e.run1(run.ID); r.State != store.RunEnded {
+			t.Fatalf("run %s after the Stop, want ended at once", r.State)
+		}
+		e.passes(3, 10*time.Second)
+		if evs := e.eventsOf("agent.transcript_missing"); len(evs) != 0 {
+			t.Fatalf("events %+v, want none: the transcript ended the turn", evs)
+		}
+	})
+	t.Run("a task notification after it", func(t *testing.T) {
+		e, b, pane, run, tx := hintPrompted(t, []terminal.Status{terminal.StatusWorking})
+		at := e.clock.Now()
+		tx.add(humanPrompt(at, "/code-review https://x high"),
+			stopped(assistantSays(at.Add(2*time.Second), "Checking."), "end_turn"), stopSummary(at.Add(3*time.Second)))
+		tx.addAll(noticed(at.Add(4*time.Second), notificationText("toolu_x", "bgx", "completed")))
+		e.clock.Add(5 * time.Second)
+		b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+		e.wake(e.hookEv(RoleClaude, agenthooks.NameStop, claudeSID))
+		if o := e.passes(1, time.Second)[0]; o.Kind == ObsCompleted || o.Status != herdr.StatusWorking {
+			t.Fatalf("observation %+v, want working by the transcript", o)
+		}
+		if r := e.run1(run.ID); r.State == store.RunEnded {
+			t.Fatalf("run %s, want still in flight", r.State)
+		}
+	})
+}
+
 // Claude ends its main turn (its Stop hook, the transcript's turn_duration)
 // while background work it started runs, and works again with no new
 // prompt (no UserPromptSubmit) once that work notifies it: neither the Stop

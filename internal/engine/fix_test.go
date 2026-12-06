@@ -1650,6 +1650,37 @@ func TestAFixThatTimesOutIsAskedForItsReportThenFails(t *testing.T) {
 	}
 }
 
+// The time-up line's own wait counts against its grace, as a round's does:
+// where a text typed before holds the line, or the backend stops the agent
+// before it tells it (up to 2 m 30 s), the fix still fails TimeUpGrace after
+// the ask, never later, and fix.time_up says how much of the grace is left.
+func TestAFixTimeUpLinesWaitCountsAgainstItsGrace(t *testing.T) {
+	h, _ := fixHarness(t)
+	fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+	h.e.d.Sleep = func(ctx context.Context, d time.Duration) error { h.clock.Add(d); return ctx.Err() }
+	var asked time.Time
+	h.ag.mu.Lock()
+	h.ag.onTell = func(store.Run, string) {
+		if asked.IsZero() {
+			asked = h.clock.Now()
+			h.clock.Add(2*time.Minute + 30*time.Second) // the hold, esc and the wait for rest
+		}
+	}
+	h.ag.mu.Unlock()
+	h.fix(FixPayload{})
+	h.tick()
+	h.wantState(2, store.PRNeedsAttention)
+	if asked.IsZero() {
+		t.Fatal("no time-up line")
+	}
+	if waited := h.clock.Now().Sub(asked); waited > pipeline.TimeUpGrace+fixPoll {
+		t.Fatalf("the fix failed %s after its time-up line was asked for, want within its grace, %s", waited, pipeline.TimeUpGrace)
+	}
+	if evs := h.events("fix.time_up"); len(evs) != 1 || !strings.Contains(evs[0].Message, "waiting 2m30s more") {
+		t.Fatalf("fix.time_up events %+v, want the grace's rest", evs)
+	}
+}
+
 // After a restart no fixer run survives: a loop whose fixer was at work ends
 // as needs attention and its run fails; a loop waiting for its re-review
 // stays (the round's own recovery re-reviews).

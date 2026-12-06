@@ -578,18 +578,38 @@ func (r *Runtime) lostPane(ctx context.Context, o agents.Observation) []Event {
 	if r.healing(ctx, t.ID, a.ID, role.Name) != nil {
 		return nil // the heal relaunches it on the fresh server, or told you
 	}
-	err = r.recoverRole(ctx, t, a, role, "its pane was lost", false)
+	why := "its pane was lost"
+	if o.Restart != nil { // agents.Observation.Restart: the agent ended with its server's restart, its turn too
+		why += " (" + o.Restart.String() + ")"
+	}
+	err = r.recoverRole(ctx, t, a, role, why, false)
 	if spent, ok := errors.AsType[errRecoveriesSpent](err); ok {
 		return []Event{r.lostEvent(t, a, role, spent)}
 	}
 	if _, wait := errors.AsType[*WaitError](err); wait || errors.Is(err, ErrOperatorInPane) {
 		r.waitToRecover(a.ID, role.Name) // the watchdog recovers it once the pause ends or you leave
+		if o.Restart != nil {
+			r.dueAfterRestart(a.ID, role.Name, why)
+		}
 		return nil
 	}
 	if err != nil && !errors.Is(err, errRefusedRole) {
 		r.log.Warn("recover a lost pane", "task", t.ID, "role", role.Name, "err", err)
 	}
 	return nil
+}
+
+// dueAfterRestart makes the recovery that waits for role of attempt, whose
+// agent a restart of the pane server ended (why says it), due at once: the
+// watchdog's first pass that may take it does (recoverDue), without the
+// no-progress wait a lost pane's waited recovery has, and as a role with
+// no turn in flight, which a drain holds (the restart ended the turn).
+func (r *Runtime) dueAfterRestart(attempt, role, why string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st := r.roles[roleKey{attempt, role}]; st != nil && st.recovering && st.dueAt.IsZero() {
+		st.dueAt, st.lostTo = r.now(), why
+	}
 }
 
 // waitToRecover marks role of attempt as due a recovery that waits (on a

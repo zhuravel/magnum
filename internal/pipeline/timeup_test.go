@@ -644,3 +644,41 @@ func TestTheTimeUpNotesWaitCountsAgainstItsGrace(t *testing.T) {
 		t.Fatalf("round.time_up events: %+v, want the grace's rest", ups)
 	}
 }
+
+// The time-up's grace is counted in whole seconds: a note that took a few
+// milliseconds to go (herdr's answer) leaves the round.time_up event reading
+// the whole grace, "5 minutes", and its data "5m0s", as before the note's
+// wait counted.
+func TestTheTimeUpsGraceIsCountedInWholeSeconds(t *testing.T) {
+	e := newEnv(t)
+	e.ag.behaviors[agents.RoleClaude] = []behavior{hang()}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(603, "COMMENTED", "COMMENT").behavior(t)}
+	e.ag.onTell = func(*fakeAgents, store.Run, string) error {
+		e.clock.Add(40 * time.Millisecond)
+		return nil
+	}
+	if _, err := e.r.RunRound(e.ctx, e.input(KindInitial)); err != nil {
+		t.Fatalf("RunRound: %v", err)
+	}
+	ups := e.eventsOf("round.time_up")
+	if len(ups) != 1 || !strings.Contains(ups[0].Message, "waiting 5 minutes more") || !strings.Contains(string(ups[0].Data), `"grace":"5m0s"`) {
+		t.Fatalf("round.time_up events: %+v, want the whole grace", ups)
+	}
+}
+
+// TimeUpGraceLeft is the grace a time-up note's wait leaves, in whole
+// seconds, never less than a second (a wait of 0 would have no bound).
+func TestTimeUpGraceLeft(t *testing.T) {
+	for took, want := range map[time.Duration]time.Duration{
+		0:                                  TimeUpGrace,
+		40 * time.Millisecond:              TimeUpGrace,
+		2*time.Minute + 30*time.Second:     2*time.Minute + 30*time.Second,
+		TimeUpGrace - 300*time.Millisecond: time.Second,
+		TimeUpGrace:                        time.Second,
+		10 * time.Minute:                   time.Second,
+	} {
+		if got := TimeUpGraceLeft(took); got != want {
+			t.Errorf("TimeUpGraceLeft(%s) = %s, want %s", took, got, want)
+		}
+	}
+}

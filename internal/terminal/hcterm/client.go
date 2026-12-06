@@ -112,15 +112,20 @@ func (b *Backend) greet(ctx context.Context, method, name string) (conn net.Conn
 		_ = conn.Close()
 		return nil, nil, h, nil, classed(fmt.Errorf("hc %s: %w", method, derr), []error{terminal.ErrUnavailable})
 	}
+	// The watch and done hold the connection of their own: the failure return
+	// below writes conn (a named result) while the watch may still run on
+	// its goroutine (a core that never answers the hello, its deadline and
+	// ctx's timer firing together).
+	c := conn
 	stop := context.AfterFunc(ctx, func() {
-		_ = conn.SetDeadline(time.Unix(1, 0)) // unblocks the read; a closed connection's error is no news
+		_ = c.SetDeadline(time.Unix(1, 0)) // unblocks the read; a closed connection's error is no news
 	})
 	done = func() {
 		stop()
-		_ = conn.Close()
+		_ = c.Close()
 	}
-	r = bufio.NewReader(conn)
-	if h, err = hello(ctx, conn, r, name); err != nil {
+	r = bufio.NewReader(c)
+	if h, err = hello(ctx, c, r, name); err != nil {
 		done()
 		return nil, nil, h, nil, err
 	}

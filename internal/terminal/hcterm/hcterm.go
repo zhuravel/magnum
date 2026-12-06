@@ -595,7 +595,8 @@ func pane(r record) terminal.Pane {
 // to about half a second after a program starts (the live test's sleep) it
 // may still read as the shell, as Process does.
 func foreground(r record) terminal.Foreground {
-	fg := terminal.Foreground{Known: true, Shell: terminal.IdleShell(process(r))}
+	pi := process(r)
+	fg := terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi), ShellPID: pi.ShellPID}
 	if r.Foreground != nil {
 		fg.Name = r.Foreground.Name
 		if len(r.Foreground.Argv) > 0 {

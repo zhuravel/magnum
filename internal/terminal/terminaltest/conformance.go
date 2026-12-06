@@ -359,6 +359,9 @@ func listedForeground(t *testing.T, h Harness, pane string, shell bool, name, ar
 	if got.Shell != shell || !shell && (got.Name != name || got.Argv0 != argv0) {
 		t.Fatalf("List and Get say the foreground of %s is %+v; its Process says shell %v, leader %q started as %q", pane, got, shell, name, argv0)
 	}
+	if pi := process(t, h, pane); got.ShellPID != pi.ShellPID {
+		t.Fatalf("List and Get say the shell of %s is pid %d, its Process %d: one reading", pane, got.ShellPID, pi.ShellPID)
+	}
 }
 
 func (s suite) typedCase(t *testing.T) {
@@ -626,6 +629,7 @@ func (s suite) restartCase(t *testing.T) {
 			t.Fatalf("ids survive a restart, yet after one the group %s is %+v (%v) and its panes %s and %s are %+v",
 				g.ID, lg, okGroup, root.ID, p.ID, panesOf(v, g.ID))
 		}
+		restartedShells(t, before, v, tr.ProgramsSurviveRestart)
 	}
 	if !tr.ProgramsSurviveRestart {
 		return // a hint of false is not held: a backend may bring a program back (Rex's resume rules)
@@ -647,6 +651,28 @@ func (s suite) restartCase(t *testing.T) {
 	}
 	if pi := process(t, h, judge.ID); !slices.ContainsFunc(pi.Foreground, func(q terminal.Proc) bool { return q.PID == 5151 }) {
 		t.Fatalf("programs survive a restart, yet after one the judge's process is %+v, without codex (5151)", pi)
+	}
+}
+
+// restartedShells holds the shells a restart that keeps the ids leaves in
+// the panes, where List reads them both times (Foreground.ShellPID): the
+// same shell where the programs survive it (kept), a new one in every pane
+// where they end with it, which is how a reader of two Lists tells such a
+// restart from an agent's own exit (which leaves the same shell).
+func restartedShells(t *testing.T, before, after terminal.View, kept bool) {
+	t.Helper()
+	for _, b := range before.Panes {
+		a, ok := findPane(after, b.ID)
+		if !ok || !b.Foreground.Known || !a.Foreground.Known || b.Foreground.ShellPID <= 0 || a.Foreground.ShellPID <= 0 {
+			continue
+		}
+		switch same := a.Foreground.ShellPID == b.Foreground.ShellPID; {
+		case kept && !same:
+			t.Fatalf("programs survive a restart, yet the shell of %s went from pid %d to %d", b.ID, b.Foreground.ShellPID, a.Foreground.ShellPID)
+		case !kept && same:
+			t.Fatalf("programs end with a restart, yet the shell of %s is pid %d before and after it: a restart would read as no restart",
+				b.ID, a.Foreground.ShellPID)
+		}
 	}
 }
 

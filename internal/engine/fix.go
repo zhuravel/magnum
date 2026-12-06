@@ -1762,7 +1762,10 @@ func (e *Engine) repairFixReport(ctx context.Context, job *fixJob) error {
 }
 
 // fixWaitEnd waits for the fixer's run to end (fixWait), with the time-up
-// line past the role's timeout.
+// line past the role's timeout. The line's own wait (a text typed before
+// and not proven yet, then the stop of an agent at work where the backend
+// types only at rest) counts against pipeline.TimeUpGrace, in whole
+// seconds, as a round's time-up does.
 func (e *Engine) fixWaitEnd(ctx context.Context, job *fixJob) error {
 	timeout := job.role.Timeout.Duration
 	err := e.waitFixRun(ctx, job.run.ID, timeout)
@@ -1771,12 +1774,14 @@ func (e *Engine) fixWaitEnd(ctx context.Context, job *fixJob) error {
 	}
 	budget := humanDuration(timeout)
 	report := deref(job.run.ReportPath)
+	asked := e.now()
 	if terr := e.d.Agents.Tell(ctx, job.run, fmt.Sprintf(fixTimeUpText, budget, report, agents.ReportMarker(job.run.ID))); terr != nil {
 		return fmt.Errorf("%s ran out of its %s and could not be asked for its report: %w", job.role.Name, budget, terr)
 	}
+	grace := pipeline.TimeUpGraceLeft(e.now().Sub(asked))
 	e.event(ctx, "warn", job.subject(), "fix.time_up", fmt.Sprintf("%s ran out of its %s: asked it to write its report now, waiting %s more (run %s)",
-		job.role.Name, budget, humanDuration(pipeline.TimeUpGrace), job.run.ID), map[string]any{"run": job.run.ID, "report": report})
-	if err := e.waitFixRun(ctx, job.run.ID, pipeline.TimeUpGrace); !errors.Is(err, errFixTimeout) {
+		job.role.Name, budget, humanDuration(grace), job.run.ID), map[string]any{"run": job.run.ID, "report": report})
+	if err := e.waitFixRun(ctx, job.run.ID, grace); !errors.Is(err, errFixTimeout) {
 		return err
 	}
 	return fmt.Errorf("%s ran out of its %s and wrote no report in %s more", job.role.Name, budget, humanDuration(pipeline.TimeUpGrace))

@@ -93,17 +93,23 @@ func (e *Engine) closeLeftoverPanes(ctx context.Context) {
 	}
 }
 
-// closeLeftoverPanesOf is closeLeftoverPanes for one PR.
+// closeLeftoverPanesOf is closeLeftoverPanes for one PR. The sessions a
+// restart of the pane server ended that still wait (other work held the
+// PR: resumePanesJob) resume in their panes first (panes_restart.go), so
+// their panes are not closed as retired.
 func (e *Engine) closeLeftoverPanesOf(ctx context.Context, prID int64, snap herdr.Snapshot) {
 	if !e.reserveSlotWork(prID, retiredPanesHeld) {
 		return
 	}
 	defer e.endEviction(prID)
+	ids := e.takeRestartLost(prID)
 	pr, err := e.st.PRByID(ctx, prID)
 	if err != nil {
+		e.keepRestartLost(prID, ids)
 		e.warnUnlessStopped(ctx, err, "reconcile: retired panes", "pr", prID)
 		return
 	}
+	e.resumeInPanes(ctx, pr, ids, snap) // a pane a session resumed in is recorded live: no retired pane
 	if err := e.d.Agents.CloseRetiredPanesIn(ctx, pr, snap); err != nil {
 		e.warnUnlessStopped(ctx, err, "reconcile: close the panes of retired sessions", "pr", prID)
 	}

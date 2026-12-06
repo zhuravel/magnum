@@ -119,7 +119,8 @@ const headMovedStopText = "The PR head moved, so stop here. Stop every backgroun
 // waited for until TimeUpGrace after the ask: the note's own wait (a text
 // typed before and not proven yet, then the stop of an agent at work where
 // the backend types only at rest: at most 2 m 30 s) counts against the
-// grace. A turn that then ends is read as any ended turn (its report, else
+// grace, in whole seconds (a note that went at once leaves the whole
+// grace, as the event says). A turn that then ends is read as any ended turn (its report, else
 // missing); one that does not is the timeout it was. A time-up that cannot
 // be sent leaves the timeout as it is.
 //
@@ -144,7 +145,7 @@ func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path, anc
 		rd.warn(ctx, "%s ran out of its %s and could not be asked for its report: %v", role.Name, budget, err)
 		return t, anchor
 	}
-	grace := max(TimeUpGrace-rd.r.now().Sub(asked), 0)
+	grace := TimeUpGraceLeft(rd.r.now().Sub(asked))
 	rd.event(ctx, "warn", "round.time_up", fmt.Sprintf("%s ran out of its %s: asked it to write its report now, waiting %s more (run %s)",
 		role.Name, budget, durationWords(grace), t.run.ID), map[string]any{"run": t.run.ID, "role": role.Name, "grace": grace.String()})
 	next := rd.wait(ctx, t.run.ID, grace, "", nil)
@@ -152,6 +153,14 @@ func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path, anc
 		next.err = fmt.Errorf("pipeline: %s run %s: no report after its %s and %s more", role.Name, t.run.ID, budget, durationWords(TimeUpGrace))
 	}
 	return next, timeUpAnchor
+}
+
+// TimeUpGraceLeft is the part of TimeUpGrace a time-up note that took took
+// to go leaves (the note's own wait counts against the grace), in whole
+// seconds, so a note that went at once leaves the whole grace, and never
+// less than a second, so the wait it bounds always ends.
+func TimeUpGraceLeft(took time.Duration) time.Duration {
+	return max((TimeUpGrace - took).Round(time.Second), time.Second)
 }
 
 // durationWords spells a duration for a prompt or a message: "40 minutes",

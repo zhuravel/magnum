@@ -237,7 +237,9 @@ func newPanesCmd(c *Context) *cobra.Command {
 			"way either restarts. Like `magnum daemon-restart`, it needs --drain or --now: --drain starts nothing new in "+
 			"the review daemon and in the factory daemon and waits for the rounds and the work in flight in each (at most "+
 			"--timeout), --now restarts at once. Then rex: reload the job ("+rexLabel+", launchctl bootout and bootstrap of "+
-			"the plist written now), which ends every program in magnum's Rex panes (resume is off); herdr-core: `hc "+
+			"the plist written now), which ends every program in magnum's Rex panes (resume is off): each daemon resumes "+
+			"its agents' conversations in their panes once it sees the restart, a factory stage whose turn it cut too (the "+
+			"drain waits for no stage's turn, which can run for hours); herdr-core: `hc "+
 			"server restart` of the session, whose programs keep running. It waits for the server to answer and lifts the "+
 			"drains. On herdr there is nothing of magnum's to restart.",
 		func(pos []string) int { return runPanesRestart(c, rf, pos) })
@@ -280,6 +282,25 @@ func runPanesUp(c *Context, dry bool, pos []string) int {
 		return 1
 	}
 	return 0
+}
+
+// paneServerAtStart brings up, at a daemon's start (who: "daemon",
+// "factory daemon"), magnum's own server of backend, the one the config
+// runs that daemon's panes on, as `magnum panes up` does (paneServerUp: a
+// server that answers is left running, herdr-core's core starts in the pane
+// servers' environment), and says so on the daemon's output. After a
+// reboot nothing else starts herdr-core's core; launchd loads Rex's job by
+// itself, and one it knows is left as it is. Nothing on herdr or in a dry
+// run. A failure is said, and the daemon goes on: its panes then wait as
+// for a server that is down.
+func paneServerAtStart(ctx context.Context, c *Context, who, backend string, dry bool) {
+	if dry || !slices.Contains(paneServerBackends, backend) {
+		return
+	}
+	fmt.Fprintf(c.Stdout, "magnum %s: [panes] runs magnum's panes on %s: bringing its server up\n", who, backend)
+	if err := paneServerUp(ctx, c, daemonSys.runner(false, c.Stdout), backend, false); err != nil {
+		fmt.Fprintf(c.Stderr, "magnum %s: magnum's %s server is not up (%v); its panes wait for it\n", who, backend, err)
+	}
 }
 
 // paneServerUp brings backend's server up (rexUp, hcUp).
@@ -578,7 +599,9 @@ func rexRestart(ctx context.Context, c *Context, run execx.Runner) error {
 		return fmt.Errorf("%w\nfix: check `launchctl print gui/%d/%s` and %s, then `magnum panes up rex`", err, s.uid, rexLabel,
 			rexLaunchdLog(c.Layout))
 	}
-	fmt.Fprintf(c.Stdout, "rex: restarted %s (every program in magnum's Rex panes ended with it)\n", rexLabel)
+	fmt.Fprintf(c.Stdout, "rex: restarted %s (every program in magnum's Rex panes ended with it)\n"+
+		"rex: each daemon resumes its agents' conversations in their panes once it sees the restart, a factory stage cut "+
+		"mid-turn included: the drain waits for no stage's turn, which can run for hours\n", rexLabel)
 	return rexAwait(ctx, c, run, s.cli)
 }
 

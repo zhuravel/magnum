@@ -69,3 +69,8 @@ func (r *Runtime) ObserveSoon() <-chan struct{} { return r.soon }
 // the loop takes a turn's end that a later look of Wake's found at once
 // (each pass takes a fresh one).
 func (r *Runtime) Ended() <-chan struct{} { return r.mgr.Ended() }
+
+// PaneRestart is the last restart of the pane server the agents manager's
+// view counted (agents.Manager.LastRestart), ok false for none: the factory
+// says it once (factory's notePanesRestart).
+func (r *Runtime) PaneRestart() (agents.PaneRestart, bool) { return r.mgr.LastRestart() }

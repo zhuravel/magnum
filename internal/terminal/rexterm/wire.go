@@ -189,7 +189,7 @@ func (d blockDetails) pane(id, window, label string) terminal.Pane {
 		p.Cwd = sh.Cwd
 	}
 	pi := d.Process.process()
-	p.Foreground = terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi)}
+	p.Foreground = terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi), ShellPID: pi.ShellPID}
 	if fg := d.Process.Foreground; fg != nil {
 		p.ForegroundCwd = fg.Cwd
 		p.Foreground.Name, p.Foreground.Argv0 = fg.Name, fg.Argv0

@@ -625,6 +625,9 @@ type Engine struct {
 	// moveBegun is whether the move of the factory's panes said that it
 	// began (tendPanesMove).
 	moveBegun bool
+	// restartsSaid counts the restarts of the pane server said so far
+	// (notePanesRestart).
+	restartsSaid int
 	// reviewPing is Deps.ReviewHerdrUp's answer in tick `tick`
 	// (reviewHerdrDown): one ping a tick, however many tasks ask.
 	reviewPing struct {
@@ -1778,6 +1781,7 @@ func (e *Engine) observe(ctx context.Context) {
 	if err := e.contained("observe", func() (err error) { evs, err = e.d.Runtime.Observe(ctx); return err }); err != nil {
 		e.readFails = append(e.readFails, fmt.Errorf("observe: %w", err))
 	}
+	e.notePanesRestart(ctx) // panes_restart.go
 	if err := e.contained("watchdog", func() (err error) { wd, err = e.d.Runtime.Watchdog(ctx, now); return err }); err != nil {
 		e.readFails = append(e.readFails, fmt.Errorf("watchdog: %w", err))
 	}

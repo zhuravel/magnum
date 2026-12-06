@@ -90,6 +90,7 @@ type Shim struct {
 	b     terminal.Backend
 	o     Options
 	names Names
+	w     *watch // shared with every copy ForNames makes (Restarts)
 }
 
 var (
@@ -104,11 +105,12 @@ func New(b terminal.Backend, o Options) *Shim {
 	if o.Clock == nil {
 		o.Clock = wallClock{}
 	}
-	return &Shim{b: b, o: o}
+	return &Shim{b: b, o: o, w: newWatch()}
 }
 
 // ForNames is a copy of s whose agents' names come from n (one Manager's
-// registry); s itself is unchanged.
+// registry); s itself is unchanged. The copy counts the same restarts
+// (Restarts) as s and every other copy of it.
 func (s *Shim) ForNames(n Names) *Shim {
 	c := *s
 	c.names = n
@@ -162,8 +164,10 @@ func (s *Shim) WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptio
 	}, nil
 }
 
-// WorkspaceClose closes a group and its panes (CloseGroup).
+// WorkspaceClose closes a group and its panes (CloseGroup): their going is
+// no restart (Restarts).
 func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error {
+	s.closing(workspaceID)
 	return herdrError(onWorkspace(mCloseGroup), s.b.CloseGroup(ctx, workspaceID))
 }
 
@@ -246,8 +250,10 @@ func (s *Shim) PaneSendKeys(ctx context.Context, paneID string, keys ...string) 
 	return herdrError(onKeys(mKeys), s.b.Keys(ctx, paneID, ks...))
 }
 
-// PaneClose closes one pane (ClosePane).
+// PaneClose closes one pane (ClosePane): its going is no restart
+// (Restarts).
 func (s *Shim) PaneClose(ctx context.Context, paneID string) error {
+	s.closing(paneID)
 	return herdrError(onPane(mClosePane), s.b.ClosePane(ctx, paneID))
 }
 

@@ -71,8 +71,9 @@ func (e *Engine) observe(ctx context.Context) tickState {
 }
 
 // observePass is the tick's observe pass: the snapshot, and, unless the
-// run is dry, the agents' observation of it and its observations handled,
-// all under the observe lock.
+// run is dry, a restart of the pane server said (notePanesRestart), the
+// agents' observation of it and its observations handled, all under the
+// observe lock.
 func (e *Engine) observePass(ctx context.Context) (herdr.Snapshot, error) {
 	defer e.lockObserve("the tick")()
 	capturedAt := e.now()
@@ -80,6 +81,7 @@ func (e *Engine) observePass(ctx context.Context) (herdr.Snapshot, error) {
 	if err != nil || e.d.DryRun || e.d.Agents == nil {
 		return snap, err
 	}
+	e.notePanesRestart(ctx) // panes_restart.go
 	obs, err := e.d.Agents.ObserveSnapshotAt(ctx, snap, capturedAt)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "observe agents")
@@ -201,6 +203,12 @@ func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
 		sess := o.Session
 		e.revealAttention(ctx, o.PRID, &sess, "", key)
 	case agents.ObsLost:
+		if o.Restart != nil { // panes_restart.go: its pane, a shell again, takes its conversation back
+			e.event(ctx, "warn", subject, "agent.lost", fmt.Sprintf("%s session lost: %s; it resumes its conversation", o.Role.Label(), o.Restart),
+				map[string]any{"restart": o.Restart.N, "why": o.Restart.Why})
+			e.resumeLostPanes(o.PRID, o.Session.ID)
+			return
+		}
 		e.event(ctx, "warn", subject, "agent.lost", fmt.Sprintf("%s session lost (pane or agent gone)", o.Role.Label()), nil)
 		e.closeLostPanes(o.PRID) // retired_panes.go: its pane, a shell now, closes unless a round holds the PR
 	case agents.ObsHumanActive:

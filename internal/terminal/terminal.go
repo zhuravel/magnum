@@ -337,13 +337,18 @@ type Pane struct {
 // foreground's leader as the system has it ("codex", "node", "zsh"; a native
 // Claude Code's is its version, "2.1.336"; "" when none is known), and Argv0
 // the first argument the leader was started with, as its Process gives it
-// ("claude", or a path to it; "" when none is known). A backend that does
-// not read it (herdr) leaves it zero, and a caller asks Process.
+// ("claude", or a path to it; "" when none is known), and ShellPID the
+// pid of the pane's shell, its Process's ShellPID (0 when the backend does
+// not know it). A server restart that ends the programs gives each pane it
+// keeps a new shell (Rex), so a pane whose ShellPID changed under the same
+// id was restarted: an agent's own exit leaves the same shell. A backend
+// that does not read it (herdr) leaves it zero, and a caller asks Process.
 type Foreground struct {
-	Known bool
-	Shell bool
-	Name  string
-	Argv0 string
+	Known    bool
+	Shell    bool
+	Name     string
+	Argv0    string
+	ShellPID int
 }
 
 // Status is the state a pane's program reports of itself: "" when it

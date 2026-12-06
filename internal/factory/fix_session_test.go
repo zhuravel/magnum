@@ -345,6 +345,34 @@ func TestAFixThatTimesOutIsAskedForItsReportThenFails(t *testing.T) {
 	}
 }
 
+// The time-up line's own wait counts against its grace, as a round's does:
+// a line that took 2 m 30 s to go (a text typed before held it, then the
+// stop of an agent at work) leaves the rest of the grace, which
+// fix.time_up says, and the turn fails TimeUpGrace after the ask.
+func TestAFixTimeUpLinesWaitCountsAgainstItsGrace(t *testing.T) {
+	h, fixes := fixHarness(t)
+	w, _ := h.fixerAtWork(fixes, shopPR)
+	h.rt.mu.Lock()
+	h.rt.fixer.onTell = func() { h.clock.Add(2*time.Minute + 30*time.Second) }
+	h.rt.mu.Unlock()
+	h.clock.Add(time.Hour)
+	asked := h.clock.Now()
+	h.tick()
+	if evs := h.eventsWith("fix.time_up", "waiting 2 minutes more"); len(evs) != 1 {
+		t.Fatalf("fix.time_up %+v, want the grace's rest", h.events(0, "fix.time_up"))
+	}
+	h.clock.Set(asked.Add(pipeline.TimeUpGrace - time.Second))
+	h.tick()
+	if got := h.work(w.ID).Phase; got == registry.PRWorkHeld {
+		t.Fatal("the turn failed within its grace")
+	}
+	h.clock.Set(asked.Add(pipeline.TimeUpGrace))
+	h.tick()
+	if got := h.work(w.ID).Phase; got != registry.PRWorkHeld {
+		t.Fatalf("the loop is %s TimeUpGrace after the ask, want held for you", got)
+	}
+}
+
 // A fixer's run that fails, or whose session is lost, ends the turn as
 // failed: held for you, with why, never retried by itself. A run its kind's
 // pause cut short goes on instead

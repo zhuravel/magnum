@@ -154,7 +154,7 @@ func (f *Fake) newPane(group, cwd string) *fakePane {
 }
 
 func (p *fakePane) view() terminal.Pane {
-	fg := terminal.Foreground{Known: true, Shell: len(p.fg) == 0, Name: "zsh"}
+	fg := terminal.Foreground{Known: true, Shell: len(p.fg) == 0, Name: "zsh", ShellPID: p.shell}
 	if !fg.Shell {
 		fg.Name = p.fg[0].Name
 		if len(p.fg[0].Argv) > 0 {
@@ -547,6 +547,16 @@ func (f *Fake) Restart() {
 			p.shell, p.fg, p.program, p.status, p.statusAt, p.turn, p.kind = f.pid, nil, "", "", time.Time{}, 0, ""
 		}
 	}
+}
+
+// Lose ends every pane and every group while the server runs on, as the
+// loss of herdr-core's holder (a stop of its server, a reboot) finishes
+// every terminal of its session: the panes are gone, and their ids name
+// none. The instance stays.
+func (f *Fake) Lose() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.groups, f.panes = nil, nil
 }
 
 // renumber gives every group and pane a new id, from 1 in the reverse

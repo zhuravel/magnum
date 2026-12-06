@@ -41,6 +41,10 @@ func TestDecidedTakesEachFactFromItsDecider(t *testing.T) {
 	}{
 		{name: "the transcript's end over the pane at work", pane: pane{herdr.StatusWorking, true},
 			lines: ended, want: herdr.StatusIdle, by: decidedByTranscript},
+		{name: "an end_turn with no turn_duration over the pane at work", pane: pane{herdr.StatusWorking, true},
+			lines: func(at time.Time) []tline {
+				return []tline{humanPrompt(at, "/code-review"), stopped(assistantSays(at.Add(2*time.Second), "Report written."), "end_turn")}
+			}, want: herdr.StatusIdle, by: decidedByTranscript},
 		{name: "the transcript going on over the pane and the hooks idle", pane: pane{herdr.StatusIdle, true}, hooks: HookIdle,
 			lines: going, want: herdr.StatusWorking, by: decidedByTranscript},
 		{name: "work after the turn end", pane: pane{herdr.StatusIdle, true}, hooks: HookIdle,
@@ -304,5 +308,32 @@ func TestADisagreementIsWrittenOncePerPair(t *testing.T) {
 	e.m.forgetDecided([]store.Session{{ID: 8}})
 	if len(e.m.decidedDiffs) != 0 {
 		t.Fatalf("disagreements %v of sessions no longer live, want none", e.m.decidedDiffs)
+	}
+}
+
+// A pane's report that its agent works counts as work since a time by its
+// own stamp, not by when a pass saw it: a working report from before the
+// typing, still shown, is no work since; one with no stamp (a backend that
+// stamps none) counts from the snapshot that showed it. An idle report is no
+// work at all.
+func TestThePanesWorkCountsFromItsReportsStamp(t *testing.T) {
+	e, _ := newShimEnv(t)
+	typed := e.clock.Now()
+	seen := typed.Add(time.Minute)
+	for i, c := range []struct {
+		name string
+		a    herdr.AgentInfo
+		want bool
+	}{
+		{"a working report from before the typing", herdr.AgentInfo{AgentStatus: herdr.StatusWorking, StatusAt: typed.Add(-time.Second)}, false},
+		{"a working report since", herdr.AgentInfo{AgentStatus: herdr.StatusWorking, StatusAt: typed.Add(time.Second)}, true},
+		{"a working report with no stamp", herdr.AgentInfo{AgentStatus: herdr.StatusWorking}, true},
+		{"an idle report since", herdr.AgentInfo{AgentStatus: herdr.StatusIdle, StatusAt: typed.Add(time.Second)}, false},
+	} {
+		id := int64(i + 1)
+		e.m.notePaneWork(id, c.a, seen)
+		if got := e.m.paneWorkedSince(id, typed); got != c.want {
+			t.Errorf("%s: worked since the typing = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

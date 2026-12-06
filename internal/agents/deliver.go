@@ -489,9 +489,11 @@ func (m *Manager) settledByLook(ctx context.Context, s store.Session, d store.De
 // commandLook settles record id of a command typed into session s's pane
 // by what the pane runs now, and reports whether it did: the pane gone,
 // abandoned; an idle shell, yes by the screen (the agent quit); the agent
-// at rest (atRest) with its composer on screen, no by the screen (the
-// command did not take, as far as the screen shows). An agent at work, a
-// dialog, or a pane it cannot read leaves the record open.
+// at rest (atRest) at an empty composer (composerEmpty), no by the screen
+// (the command did not take, as far as the screen shows). An agent at
+// work, a dialog, a composer that still holds text (the command may yet be
+// sent, and a next text would be pasted after it), or a pane it cannot
+// read leaves the record open.
 func (m *Manager) commandLook(ctx context.Context, s store.Session, id int64) bool {
 	pane := store.Deref(s.HerdrPaneID)
 	if pane == "" {
@@ -508,11 +510,9 @@ func (m *Manager) commandLook(ctx context.Context, s store.Session, id int64) bo
 		m.settleExit(ctx, id)
 		return true
 	}
-	if text, ok := m.atRest(ctx, pane); ok {
-		if at, _ := composerLineOf(screenLines(text)); at >= 0 {
-			m.settleDelivery(ctx, id, store.DeliveryNo, store.ProofScreen, "")
-			return true
-		}
+	if text, ok := m.atRest(ctx, pane); ok && composerEmpty(text) {
+		m.settleDelivery(ctx, id, store.DeliveryNo, store.ProofScreen, "")
+		return true
 	}
 	return false
 }
@@ -531,50 +531,129 @@ func (m *Manager) atRest(ctx context.Context, pane string) (text string, ok bool
 	return text, true
 }
 
-// missProven is the factory's proof of a miss, for any record of a text
-// to an agent whose turns magnum reads: record d of a text typed into
-// session s's agent settles no, by the transcript, once two looks at least
-// MissAfter apart each found it missed (missLook), no look between them
-// finding otherwise; it reports whether it settled. The transcript's own
-// look (provenByTranscript, just before each) found no user turn with the
-// text after the record's cursor.
+// missMark is the first look of a proof of a miss under way: when it
+// looked, and how it found the text missed (missLook's proof).
+type missMark struct {
+	at time.Time
+	by string
+}
+
+// missProven is the proof of a miss, for any record of a text to an agent
+// whose turns magnum reads: record d of a text typed into session s's agent
+// is missed once two looks at least MissAfter apart each found it missed
+// the same way (missLook), no look between them finding otherwise. The
+// transcript's own look (provenByTranscript, just before each) found no
+// user turn with the text after the record's cursor. A miss settles the
+// record no by what found it (the transcript written past the record, or
+// the screen with the transcript showing nothing after it) only when
+// nothing shows that the agent took the text (taken): one it may have
+// taken settles unknown instead, and its run's end abandons the record
+// (deliveryOver). A missed prompt of a run never acked ends its run as not
+// delivered (endUndelivered). It reports whether the record closed.
 func (m *Manager) missProven(ctx context.Context, s store.Session, d store.Delivery) bool {
 	now := m.now()
-	missed := m.missLook(ctx, s, d)
+	by := m.missLook(ctx, s, d)
 	m.mu.Lock()
 	first, seen := m.misses[d.ID]
 	switch {
-	case !missed:
+	case by == "":
 		delete(m.misses, d.ID)
-	case !seen:
-		m.misses[d.ID] = now
+	case !seen || first.by != by:
+		m.misses[d.ID] = missMark{at: now, by: by}
+		seen = false
 	}
 	m.mu.Unlock()
-	if !missed || !seen || now.Sub(first) < MissAfter {
+	if by == "" || !seen || now.Sub(first.at) < MissAfter {
 		return false
 	}
-	m.settleDelivery(ctx, d.ID, store.DeliveryNo, store.ProofTranscript, "")
+	took, err := m.taken(ctx, s, d)
+	switch {
+	case err != nil:
+		m.logErr(ctx, err, "agents: delivery record %d: %v", d.ID, err)
+		return false
+	case took:
+		if d.State != store.DeliveryUnknown {
+			m.settleDelivery(ctx, d.ID, store.DeliveryUnknown, "", "")
+		}
+		m.forgetLooks(nil, d.ID)
+		return false
+	}
+	m.settleDelivery(ctx, d.ID, store.DeliveryNo, by, "")
 	m.forgetLooks(nil, d.ID)
+	m.endUndelivered(ctx, s, d, by)
 	return true
 }
 
 // missLook is one look of the proof of a miss of record d of session s:
-// the agent's transcript or rollout (the file the session's id names now,
-// else the record's cursor's) holds a line stamped after the record (the
-// agent wrote past the text), and the agent is at rest (atRest) at an
-// empty composer (composerEmpty: no text waits there to be sent).
-func (m *Manager) missLook(ctx context.Context, s store.Session, d store.Delivery) bool {
+// with the agent at rest (atRest) at an empty composer (composerEmpty: no
+// text waits there to be sent), the proof it found: store.ProofTranscript
+// when the agent's transcript or rollout (the file the session's id names
+// now, else the record's cursor's) holds a line stamped after the record
+// (the agent wrote past the text), else store.ProofScreen (the file shows
+// nothing after the record, or there is none: the screen alone says the
+// text is not there). "" when the agent is not so at rest.
+func (m *Manager) missLook(ctx context.Context, s store.Session, d store.Delivery) string {
+	text, ok := m.atRest(ctx, store.Deref(s.HerdrPaneID))
+	if !ok || !composerEmpty(text) {
+		return ""
+	}
 	path := d.Cursor.Path
 	if sid := store.Deref(s.SessionID); sid != "" {
 		if p, err := m.conversationPath(s, sid); err == nil {
 			path = p
 		}
 	}
-	if path == "" || !writtenAfter(path, d.CreatedAt) {
-		return false
+	if path != "" && writtenAfter(path, d.CreatedAt) {
+		return store.ProofTranscript
 	}
-	text, ok := m.atRest(ctx, store.Deref(s.HerdrPaneID))
-	return ok && composerEmpty(text)
+	return store.ProofScreen
+}
+
+// taken reports whether anything shows that the agent of session s took
+// the text of record d since its typing began (the record's intent, which
+// typeText writes right before it types): the record's run moved to
+// working since (the prompt's ack, or an observe pass that saw the agent
+// at work on it), the session's hooks took a prompt since or say the agent
+// works (hooksWorkedSince), or its pane reported the agent at work since
+// (paneWorkedSince). A run it cannot read is an error.
+func (m *Manager) taken(ctx context.Context, s store.Session, d store.Delivery) (bool, error) {
+	since := d.CreatedAt
+	if d.RunID != nil {
+		run, err := m.d.Store.RunByID(ctx, *d.RunID)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			return false, err
+		case run.WorkingSeenAt != nil && !run.WorkingSeenAt.Before(since):
+			return true, nil
+		}
+	}
+	return m.hooksWorkedSince(s.ID, since) || m.paneWorkedSince(s.ID, since), nil
+}
+
+// endUndelivered ends the run of missed record d of session s, by (the
+// proof), as not delivered: the record of a run's own prompt or
+// continuation whose run is still submitted (its ack never came) has the
+// run abandoned with why, so its round or stage goes on now, not at its
+// time-up, and Ended's channel closes. Any other record ends nothing (a
+// note's run goes on).
+func (m *Manager) endUndelivered(ctx context.Context, s store.Session, d store.Delivery, by string) {
+	if d.RunID == nil || (d.What != store.DeliverPrompt && d.What != store.DeliverContinue) {
+		return
+	}
+	why := fmt.Sprintf("agents: %s (session %d): the %s never reached the agent: it rests at an empty composer, "+
+		"and nothing showed it took the text (its delivery record settled no by the %s)", s.Role, s.ID, d.What, by)
+	err := m.d.Store.TransitionRun(context.WithoutCancel(ctx), *d.RunID, []string{store.RunSubmitted}, store.RunAbandoned, func(u *store.RunUpdate) {
+		u.Set("error", why)
+		u.Set("ended_at", m.now())
+	})
+	switch {
+	case err == nil:
+		m.logf("%s; run %s ends", why, *d.RunID)
+		m.wakeEnded()
+	case !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrNotFound):
+		m.logErr(ctx, err, "agents: run %s: end as not delivered: %v", *d.RunID, err)
+	}
 }
 
 // writtenAfter reports whether the last line of the transcript or rollout

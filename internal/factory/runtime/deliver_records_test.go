@@ -4,7 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -207,6 +209,65 @@ func TestTheProofOfAMissSettlesTheRecordNo(t *testing.T) {
 	got, err := g.st.DeliveryByID(g.ctx, d.ID)
 	if err != nil || got.State != store.DeliveryNo || store.Deref(got.Proof) != store.ProofTranscript {
 		t.Fatalf("record %+v (%v), want no by the transcript", got, err)
+	}
+}
+
+// Where the records decide, a prompt whose ack stalled (its entry unknown,
+// its run submitted) and that the agent then worked on in a way its
+// transcript's digest does not show is never proven missed: the agents'
+// proof of a miss, two looks at the agent at rest at an empty composer with
+// its transcript written past the record, finds its run moved to working
+// since and settles the record unknown, so the ledger never reads no and
+// the prompt never goes again.
+func TestAStalledPromptTheAgentWorkedOnIsNeverProvenMissed(t *testing.T) {
+	g := newRig(t)
+	g.onHint()
+	g.launch("fx-repro")
+	g.h.setSession(g.agent("fx-repro"), "sid-1")
+	g.observe()
+	const text = "reproduce the bug"
+	g.h.promptErr = func(string) error {
+		return &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentPromptStalled, Message: "no working within 5s"}
+	}
+	id, err := g.r.Send(g.ctx, g.task, g.attempt, g.role("fx-repro"), text)
+	if id == "" || err == nil {
+		t.Fatalf("Send = %q, %v; want the run and the stalled ack", id, err)
+	}
+	g.h.promptErr = nil
+	e := g.ledger()[0]
+	if e.Delivered != registry.DeliveredUnknown || g.storeRun(id).State != store.RunSubmitted {
+		t.Fatalf("entry %s, run %s; want unknown and submitted", e.Delivered, g.storeRun(id).State)
+	}
+	// The agent works, on something its transcript does not show as the
+	// prompt, then rests at an empty composer.
+	g.writeTranscript("sid-1", assistantLine(e.Sent.Add(5*time.Second), "Looking at the failing spec."))
+	g.h.setStatus(g.agent("fx-repro"), herdr.StatusWorking)
+	g.observe()
+	if r := g.storeRun(id); r.State != store.RunWorking {
+		t.Fatalf("run %s after a pass saw the agent at work, want working", r.State)
+	}
+	g.h.setStatus(g.agent("fx-repro"), herdr.StatusIdle)
+	g.h.screen(g.agent("fx-repro"), "╭────────────╮\n│ >          │\n╰────────────╯\n")
+	for range 4 {
+		g.clock.Add(agents.MissAfter)
+		g.observe()
+		got, err := g.r.Reconcile(g.ctx, g.ledger()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == registry.DeliveredNo {
+			t.Fatal("Reconcile = no: the proof of a miss settled a prompt the agent may have taken")
+		}
+	}
+	ds, err := g.st.DeliveriesOfRun(g.ctx, id)
+	if err != nil || len(ds) != 1 || ds[0].State != store.DeliveryUnknown {
+		t.Fatalf("records %+v (%v), want the prompt's unknown", ds, err)
+	}
+	if got := g.ledger()[0].Delivered; got != registry.DeliveredUnknown {
+		t.Fatalf("the entry is %s, want unknown", got)
+	}
+	if prompts := g.h.promptTexts(); len(prompts) != 1 {
+		t.Fatalf("prompts %q, want the one send", prompts)
 	}
 }
 

@@ -182,14 +182,19 @@ func TestACodexStopEndsTheRunByItsRolloutsTaskComplete(t *testing.T) {
 // A Stop that does not prove the run's turn ended only causes a look: a
 // late Stop of an earlier turn, a subagent's, one with background tasks
 // running, another session's, a Codex helper's, another agent's in the
-// pane. Its looks are readings like a pass's, so the gap rule still holds.
+// pane, and on herdr one whose turn the transcript ends with an assistant
+// entry that stopped on end_turn and no turn_duration (herdr's idle
+// readings end it). Its looks are readings like a pass's, so the gap rule
+// still holds.
 func TestAStopThatDoesNotProveTheTurnEndOnlyObserves(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		edit  func(ev *agenthooks.Event)
-		older bool // the transcript's last turn end is before the prompt
+		name       string
+		edit       func(ev *agenthooks.Event)
+		older      bool // the transcript's last turn end is before the prompt
+		noDuration bool // the transcript ends the turn on end_turn alone
 	}{
 		{name: "a Stop of an earlier turn", older: true},
+		{name: "an end_turn with no turn_duration, on herdr", noDuration: true},
 		{name: "a subagent's", edit: func(ev *agenthooks.Event) { ev.AgentID = "a1f00d" }},
 		{name: "with background tasks", edit: func(ev *agenthooks.Event) { ev.Background = 1 }},
 		{name: "another session's id", edit: func(ev *agenthooks.Event) { ev.SessionID = "ffffffff-0000-4000-8000-000000000000" }},
@@ -202,12 +207,19 @@ func TestAStopThatDoesNotProveTheTurnEndOnlyObserves(t *testing.T) {
 			e.sleepMoves = true // the later looks come a second apart
 			tr := e.claudeTranscript()
 			var id string
-			if tc.older {
+			switch {
+			case tc.older:
 				id = e.promptClaude()
 				tr.add(turnEnded(e.clock.Now().Add(-time.Minute)))
 				e.clock.Add(30 * time.Second)
 				e.h.setAgentStatus(claudeAgent, herdr.StatusIdle)
-			} else {
+			case tc.noDuration:
+				id = e.promptClaude()
+				prompted := e.clock.Now()
+				e.clock.Add(30 * time.Second)
+				tr.add(userPrompt(prompted, "/code-review"), stopped(assistantSays(prompted.Add(20*time.Second), "Report written."), "end_turn"))
+				e.h.setAgentStatus(claudeAgent, herdr.StatusIdle)
+			default:
 				id = e.claudeTurnDone(tr)
 			}
 			ended := e.m.Ended()

@@ -803,6 +803,11 @@ const PostReviewFile = "review.json"
     `magnum post-review`, in the report directory next to its result file
     (JudgeData.ReviewFile).
 
+const RestartWindow = 5 * time.Minute
+    RestartWindow is how long after a restart was noticed a pass still names
+    it for a session it finds lost (the next full pass after an observe clock's
+    comes within a tick).
+
 const RolloutGrowth = 90 * time.Second
     RolloutGrowth is how recently a Codex session's rollout must have been
     written for a turn without a task_complete since its prompt to count as
@@ -2599,6 +2604,10 @@ func (m *Manager) InterruptShell(ctx context.Context, run store.Run) error
     token where the typed line carried it, and a pane that is not the role's get
     nothing: ErrNotOwn, or the error that kept herdr from saying.
 
+func (m *Manager) LastRestart() (PaneRestart, bool)
+    LastRestart is the last restart the Manager's view noticed, ok false for
+    none (or a view that counts none: herdr).
+
 func (m *Manager) LatestRound(ctx context.Context, prID int64) (int, error)
     LatestRound is the highest run round of a PR (0 when it has no runs).
 
@@ -3433,6 +3442,13 @@ type Observation struct {
 	// included. The review daemon's observe clock takes its next reading
 	// then.
 	SecondReadingAt time.Time
+	// Restart is, for an ObsLost, the restart of the pane server that ended
+	// the session's agent (a hint backend's, which the terminal bridge
+	// noticed: restart.go); nil for any other loss, and always on herdr.
+	// Such a session is lost at the first pass that misses it, LostGrace or
+	// not, and its conversation resumes in its own pane where the pane is
+	// still there.
+	Restart *PaneRestart
 
 	// Has unexported fields.
 }
@@ -3464,7 +3480,9 @@ const (
 	// continueAfterDeny); the run goes on.
 	ObsDenyContinued ObservationKind = "deny_continued"
 	// ObsLost: the pane or the agent is gone; the session is now lost (its
-	// session_id kept for ResumeID). Run carries the run that was in flight.
+	// session_id kept for ResumeID). Run carries the run that was in flight,
+	// and Restart the restart of the pane server that ended the agent, when
+	// one did (restart.go).
 	ObsLost ObservationKind = "lost"
 )
     Observation kinds; "" means nothing to act on.
@@ -3474,6 +3492,20 @@ type OwnCodexHook struct{ Place, Definition string }
     ("stop:0:0"): Definition is what Codex hashes of it as magnum reads it (the
     CLI's form of its group's matcher and its type, command, timeout, async and
     extra keys), so two hooks with one Definition hash the same.
+
+type PaneRestart struct {
+	Backend string
+	N       int
+	At      time.Time
+	Why     string
+}
+    PaneRestart is the restart of the pane server that ended a session's agent:
+    its backend, the restart's count since the Manager's view was made
+    (herdrshim.Restart.N), when it was noticed and what showed it.
+
+func (r PaneRestart) String() string
+    String says the restart in words: "the rex server restarted (every pane came
+    back as a new shell)".
 
 type PreviousReview struct {
 	ID          int64
@@ -22201,6 +22233,11 @@ func (r *Runtime) Owner(ctx context.Context, t registry.Task) (store.PR, error)
 func (r *Runtime) PaneFocus() PaneFocus
     PaneFocus is what the observe passes saw of you in the factory's panes.
 
+func (r *Runtime) PaneRestart() (agents.PaneRestart, bool)
+    PaneRestart is the last restart of the pane server the agents manager's view
+    counted (agents.Manager.LastRestart), ok false for none: the factory says it
+    once (factory's notePanesRestart).
+
 func (r *Runtime) Park(ctx context.Context, t registry.Task) error
     Park parks the agents of task t (agents.Manager.Park), then its liaison
     (parkLiaison): their conversations stay resumable, their panes are released.
@@ -34848,6 +34885,12 @@ func RolesToRun(ctx context.Context, st *store.Store, cfg *config.Config, pr sto
     kept. The engine uses it to lay out panes and start agents, RunRound to pick
     the roles it runs, so both agree.
 
+func TimeUpGraceLeft(took time.Duration) time.Duration
+    TimeUpGraceLeft is the part of TimeUpGrace a time-up note that took took to
+    go leaves (the note's own wait counts against the grace), in whole seconds,
+    so a note that went at once leaves the whole grace, and never less than a
+    second, so the wait it bounds always ends.
+
 func WriteFactoryRound(dir string, fr FactoryRound) (string, error)
     WriteFactoryRound writes fr as FactoryRoundFile in dir (made when it is not
     there), its reports copied into FactoryRoundDir beside it (0600, a fresh
@@ -44328,10 +44371,11 @@ type Focuser interface {
     focus in (herdr-core with no Herdr window named) ErrUnsupported.
 
 type Foreground struct {
-	Known bool
-	Shell bool
-	Name  string
-	Argv0 string
+	Known    bool
+	Shell    bool
+	Name     string
+	Argv0    string
+	ShellPID int
 }
     Foreground is what List and Get say of a pane's foreground, so a listing of
     every pane and what runs in it is one call. Known says the backend reads it
@@ -44339,10 +44383,14 @@ type Foreground struct {
     at that moment (nothing but its shell runs: a foreground the backend does
     not know yet is no shell), Name is the name of the foreground's leader as
     the system has it ("codex", "node", "zsh"; a native Claude Code's is its
-    version, "2.1.336"; "" when none is known), and Argv0 the first argument the
-    leader was started with, as its Process gives it ("claude", or a path to it;
-    "" when none is known). A backend that does not read it (herdr) leaves it
-    zero, and a caller asks Process.
+    version, "2.1.336"; "" when none is known), and Argv0 the first argument
+    the leader was started with, as its Process gives it ("claude", or a path
+    to it; "" when none is known), and ShellPID the pid of the pane's shell,
+    its Process's ShellPID (0 when the backend does not know it). A server
+    restart that ends the programs gives each pane it keeps a new shell (Rex),
+    so a pane whose ShellPID changed under the same id was restarted: an agent's
+    own exit leaves the same shell. A backend that does not read it (herdr)
+    leaves it zero, and a caller asks Process.
 
 type Group struct {
 	ID    string
@@ -44915,6 +44963,23 @@ hook or transcript, and logs nothing of its own.
 
 CONSTANTS
 
+const (
+	WhyNewState  = "its state is a new one"
+	WhyNewShells = "every pane came back as a new shell"
+	WhyPanesGone = "every pane is gone"
+)
+    What shows a restart, from one List to the next that answered:
+      - WhyNewState: the View's Instance changed (herdr-core's core id, which a
+        wiped state gets anew, its ids then numbered again);
+      - WhyNewShells: every pane listed both times whose shell is known both
+        times has a new one, and there is one at least (Rex: every program ends
+        with its server, and its panes come back as new shells under their ids;
+        an agent's own exit leaves its pane the same shell);
+      - WhyPanesGone: every pane of the last List the shim did not close is
+        gone, and one of them ran an agent the Names source names (herdr-core's
+        holder lost, which finishes every terminal of its session; the core's
+        own restart keeps them all, and is none).
+
 const DefaultPoll = 250 * time.Millisecond
     DefaultPoll paces WaitIdleShell and PaneWaitOutput when Options.Poll is
     zero: herdr's client polls its idle shell this often.
@@ -44952,6 +45017,17 @@ type Options struct {
 	Clock Clock
 }
     Options are a Shim's settings.
+
+type Restart struct {
+	N   int
+	At  time.Time
+	Why string
+}
+    Restart is what the shim noticed of its backend's server starting again
+    under it: N counts the restarts since the shim was made (0: none), At is
+    when the last one was noticed (the time of the Snapshot that showed it,
+    by the shim's clock), and Why is what showed it (WhyNewState, WhyNewShells,
+    WhyPanesGone).
 
 type Shim struct {
 	// Has unexported fields.
@@ -45084,7 +45160,8 @@ func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, s
 
 func (s *Shim) ForNames(n Names) *Shim
     ForNames is a copy of s whose agents' names come from n (one Manager's
-    registry); s itself is unchanged.
+    registry); s itself is unchanged. The copy counts the same restarts
+    (Restarts) as s and every other copy of it.
 
 func (s *Shim) HintBackend() string
     HintBackend names the backend (its Endpoint's) whose programs report their
@@ -45094,7 +45171,7 @@ func (s *Shim) HintBackend() string
     Over herdr it is "": the status is herdr's.
 
 func (s *Shim) PaneClose(ctx context.Context, paneID string) error
-    PaneClose closes one pane (ClosePane).
+    PaneClose closes one pane (ClosePane): its going is no restart (Restarts).
 
 func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error)
     PaneGet is the pane (Get) and the agent it runs, from its foreground (the
@@ -45135,6 +45212,12 @@ func (s *Shim) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOu
     running out of it is herdr's own timeout code. MatchedLine is the whole line
     the match starts on.
 
+func (s *Shim) Restarts() Restart
+    Restarts is every restart of the backend's server the shim and its copies
+    noticed so far (see Restart). Over herdr it is always the zero Restart:
+    herdr renumbers its ids at a restart and restores its agents, which magnum
+    adopts.
+
 func (s *Shim) Saved() (herdr.Snapshot, error)
     Saved is what a slot guard reads of the shim while its backend runs no
     server (herdr.Saver): an error, so the guard holds off. The shim keeps no
@@ -45167,7 +45250,8 @@ func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Du
     seen.
 
 func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error
-    WorkspaceClose closes a group and its panes (CloseGroup).
+    WorkspaceClose closes a group and its panes (CloseGroup): their going is no
+    restart (Restarts).
 
 func (s *Shim) WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptions) (herdr.WorkspaceCreated, error)
     WorkspaceCreate opens a group, its root pane a fresh shell (Open). The group
@@ -45627,6 +45711,12 @@ func (f *Fake) Label(ctx context.Context, pane, label string) error
 
 func (f *Fake) List(ctx context.Context) (terminal.View, error)
     List is every group and every pane, in the order they were made.
+
+func (f *Fake) Lose()
+    Lose ends every pane and every group while the server runs on, as the loss
+    of herdr-core's holder (a stop of its server, a reboot) finishes every
+    terminal of its session: the panes are gone, and their ids name none.
+    The instance stays.
 
 func (f *Fake) OnInput(fn func(pane string, typed []string))
     OnInput has fn run after each Run, Send and Keys that typed into a pane,

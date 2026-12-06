@@ -61,6 +61,7 @@ func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 			snap.Agents = append(snap.Agents, a)
 		}
 	}
+	s.see(v, namedPanes(snap.Agents), s.o.Clock.Now()) // restart.go: a restart this List shows counts
 	return snap, nil
 }
 
