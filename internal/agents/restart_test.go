@@ -50,7 +50,8 @@ func restartedEnv(t *testing.T, backend string, tr terminal.Traits) (*env, *shel
 	}
 	tx.add(humanPrompt(e.clock.Now(), "/code-review https://x high"))
 	e.clock.Add(5 * time.Second)
-	return e, b, ws, e.run1(id), tx
+	run := e.run1(id)
+	return e, b, ws, run, tx
 }
 
 // lostRows are the PR's lost sessions by role.

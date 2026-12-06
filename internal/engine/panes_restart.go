@@ -187,7 +187,13 @@ func (e *Engine) resumeInPane(ctx context.Context, pr store.PR, role config.Role
 		return nil
 	}
 	resume, err := e.d.Agents.ResumeID(ctx, pr.ID, agents.Role(role.Name))
-	if err != nil || resume == "" || resume != deref(s.SessionID) {
+	if err != nil {
+		e.event(ctx, "warn", subject, evResumeWaits,
+			fmt.Sprintf("%s: could not read its conversation to resume in pane %s (%v); the PR's next round starts it",
+				role.Name, pane, err), data)
+		return nil
+	}
+	if resume == "" || resume != deref(s.SessionID) {
 		e.event(ctx, "info", subject, evResumeWaits,
 			fmt.Sprintf("%s: no conversation of its own to resume in pane %s; the PR's next round starts it", role.Name, pane), data)
 		return nil

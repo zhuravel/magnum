@@ -182,6 +182,36 @@ func TestASessionWhosePaneIsGoneWaitsForThePRsNextRound(t *testing.T) {
 	}
 }
 
+// A session a restart ended whose conversation magnum could not read is not
+// started in its pane: the event says the error, and the PR's next round
+// starts the role.
+func TestAResumeWhoseConversationCouldNotBeReadSaysWhyAndWaits(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	h.ag.mu.Lock()
+	h.ag.resumeIDErr = errors.New("registry busy")
+	h.ag.mu.Unlock()
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+
+	h.tick()
+
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts = %q, want none while the conversation cannot be read", got)
+	}
+	evs := h.events(evResumeWaits)
+	if len(evs) != len(lost) {
+		t.Fatalf("%s events = %+v, want one per lost session", evResumeWaits, evs)
+	}
+	for _, ev := range evs {
+		if !strings.Contains(ev.Message, "registry busy") || !strings.Contains(ev.Message, "next round") {
+			t.Fatalf("%s event %q, want the error and the next round", evResumeWaits, ev.Message)
+		}
+	}
+}
+
 // A session a restart ended that has no conversation of its own resumes
 // none: an older conversation of its role (a parked session's) is not
 // started in its pane, and the PR's next round starts the role.

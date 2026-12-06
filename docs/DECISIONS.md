@@ -6981,8 +6981,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Resume in place. The review daemon resumes such a session in its own pane, a shell again, under the PR's
     slot-work reservation: still lost, the newest of its role, still a role of the PR, its own conversation by
     `ResumeID`, a pane listed with no agent. One staggered start each, `agent.resumed`. A held PR waits for the
-    reconcile after the work lets go, and a round resumes the roles it runs. A session whose pane is gone, or
-    with no conversation of its own, waits for the PR's next round (`agent.resume_waits`). Laying out panes for
+    reconcile after the work lets go, and a round resumes the roles it runs. A session whose pane is gone, with
+    no conversation of its own, or whose conversation magnum could not read (the event names the error) waits
+    for the PR's next round (`agent.resume_waits`). Laying out panes for
     an idle PR needs the slot, the identity's env and the flags that a round's setup holds, so the next round
     does it, as after any lost pane. The factory recovers each stage's role at once (its first recovery resumes
     the conversation, in the session's pane through `EnsureWorkspace`, or in a new pane where it is gone), and
@@ -7020,15 +7021,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestALossFoundPastTheRestartWindowNamesNoRestart, TestADaemonRestartOverALiveServerAdoptsAndSettlesBeforeAnyPrompt
     (agents); TestAPanesRestartIsSaidOnceAndEachSessionItEndedResumesInItsPane,
     TestASessionWhosePaneIsGoneWaitsForThePRsNextRound, TestARestartsLostSessionsOnAHeldPRResumeAtTheReconcile,
-    TestASessionWithNoConversationOfItsOwnResumesNone, TestAResumeWhoseLookFailedWaitsForTheReconcile,
+    TestASessionWithNoConversationOfItsOwnResumesNone, TestAResumeWhoseConversationCouldNotBeReadSaysWhyAndWaits,
+    TestAResumeWhoseLookFailedWaitsForTheReconcile,
     TestALostSessionOnHerdrClosesItsPaneAsBefore (engine); TestTheFactorySaysARestartOfThePaneServerOnce (factory);
     TestAStageARestartCutMidTurnResumesOnceTheDrainIsLifted, TestAStageARestartCutResumesAtOnce,
     TestTheRuntimeReadsNoRestartOverHerdr (runtime);
     TestPanesRestartDrainCutsAStageMidTurnAndSaysItResumes, TestTheReviewDaemonsStartBringsUpTheServerItsPanesRunOn,
     TestTheFactoryDaemonsStartBringsUpTheServerItsPanesRunOn, TestADaemonsStartOnHerdrBringsNoServerUp (cli).
-  - Mutants: 52, all killed. The first survivors added tests (a shell flip in one pane, a shell not read, a close
+  - Mutants: 53, all killed. The first survivors added tests (a shell flip in one pane, a shell not read, a close
     undone, the window, an older conversation, a failed look, the holder-loss words) or showed two rules redundant
-    (the instance guard and LastRestart's backend check), which were dropped.
+    (the instance guard and LastRestart's backend check), which were dropped. The lint's nilerr on the resume's
+    read of the conversation gave that error its own event, with a test first and its own mutant.
 
 ## Screens and commands
 
