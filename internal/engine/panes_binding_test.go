@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/agents"
@@ -52,6 +53,9 @@ func TestAnEngineOnARexBindingDrivesTheBridgeAndSkipsHerdrsOwnFeatures(t *testin
 		t.Fatalf("herdr's own features off herdr: focus %t, reveal %t, open %t, sidebar %t",
 			e.d.Focus != nil, e.d.Reveal != nil, e.d.OpenHerdr != nil, e.d.Sidebar != nil)
 	}
+	if e.d.Show == nil {
+		t.Fatal("off herdr reveal_on_attention has no way to show a pane (Deps.Show)")
+	}
 	if e.d.Classifier == nil || e.d.Curator == nil || e.d.Critic == nil || e.d.Editor == nil || e.d.stagingAgents == nil {
 		t.Fatal("the pane jobs are not wired over the bridge")
 	}
@@ -65,6 +69,64 @@ func TestAnEngineOnARexBindingDrivesTheBridgeAndSkipsHerdrsOwnFeatures(t *testin
 	}
 }
 
+// reveal_on_attention off herdr shows the attention's pane through the
+// App's backend, by its pane id: focused there (Rex's focus) and Rex for Mac
+// raised with `open -a`, once per attention as on herdr; a new attention
+// shows it again, and a session with no pane recorded shows nothing.
+func TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp(t *testing.T) {
+	rec := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/nonexistent/rex/server.sock", Scope: "session:1"}
+	fake := terminaltest.NewFake(rec, terminal.Traits{Splits: true})
+	ctx := context.Background()
+	_, p, err := fake.Open(ctx, terminal.GroupSpec{Label: "talkable#1", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/usr/bin/open"}}}}
+	e, _, _ := appEngineRecorded(t, raw, app.Options{Runner: run, Backends: func(*config.Config, terminal.Endpoint) (terminal.Backend, error) {
+		return fake, nil
+	}}, func(cfg *config.Config) { cfg.Terminal.RevealOnAttention = true })
+	focused := func() []string {
+		var out []string
+		for _, c := range fake.Calls() {
+			if c.Method == "Focus" {
+				out = append(out, c.Target)
+			}
+		}
+		return out
+	}
+	opens := func() []string {
+		var out []string
+		for _, c := range run.CallsWithPrefix("/usr/bin/open") {
+			out = append(out, c.Name+" "+strings.Join(c.Args, " "))
+		}
+		return out
+	}
+	sess := &store.Session{AgentName: new("mg-talkable-1-codex-judge"), HerdrPaneID: new(p.ID)}
+	e.revealAttention(ctx, 1, sess, "", "attention:1")
+	e.revealAttention(ctx, 1, sess, "", "attention:1") // the same attention: no second steal
+	if got := focused(); !slices.Equal(got, []string{p.ID}) {
+		t.Fatalf("focused %q, want the pane once", got)
+	}
+	if got := opens(); !slices.Equal(got, []string{"/usr/bin/open -a Rex"}) {
+		t.Fatalf("raised %q, want Rex for Mac once", got)
+	}
+	e.revealAttention(ctx, 1, sess, "", "attention:2")
+	if got := focused(); len(got) != 2 {
+		t.Fatalf("a new attention focused %q, want the pane again", got)
+	}
+	e.revealAttention(ctx, 1, &store.Session{AgentName: new("mg-talkable-1-codex-judge")}, "", "attention:3")
+	if got := focused(); len(got) != 2 || len(opens()) != 2 {
+		t.Fatalf("a session with no pane recorded: focused %q, raised %q", got, opens())
+	}
+	if typed := fake.Typed(p.ID); len(typed) != 0 {
+		t.Fatalf("the reveal typed %q", typed)
+	}
+}
+
 // On herdr nothing moved: the engine reads the App's client, and focus,
 // reveal and sidebar tokens are wired as before.
 func TestAnEngineOnHerdrKeepsHerdrsOwnFeatures(t *testing.T) {
@@ -75,6 +137,9 @@ func TestAnEngineOnHerdrKeepsHerdrsOwnFeatures(t *testing.T) {
 	if e.d.Focus == nil || e.d.Reveal == nil || e.d.OpenHerdr == nil || e.d.Sidebar == nil {
 		t.Fatalf("herdr's own features on herdr: focus %t, reveal %t, open %t, sidebar %t",
 			e.d.Focus != nil, e.d.Reveal != nil, e.d.OpenHerdr != nil, e.d.Sidebar != nil)
+	}
+	if e.d.Show != nil {
+		t.Fatal("on herdr reveal_on_attention shows a pane through the backend seam, not herdr's focus and reveal")
 	}
 	want := terminal.Endpoint{Name: "reviews", Socket: "/nonexistent/reviews/herdr.sock"}
 	if !e.d.Binding.Same(want) || e.d.Binding.Name != want.Name {

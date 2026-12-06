@@ -47,6 +47,7 @@ type Backend struct {
 	ep        terminal.Endpoint
 	helloWait time.Duration   // bounds each hello; 0 is callTimeout
 	fgCheck   foregroundCheck // Send's look at the foreground on this machine; nil is psForeground
+	app       App             // the Herdr app window Focus shows panes in (app.go); zero focuses nothing
 }
 
 var _ terminal.Backend = (*Backend)(nil)

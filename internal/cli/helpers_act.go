@@ -100,6 +100,13 @@ type actDeps struct {
 	TTY     execx.Runner
 	Reveal  func(ctx context.Context, opts reveal.Options) (reveal.Outcome, error)
 	Cleanup cleanupPlanner
+	// Show shows a pane of magnum's panes on binding b off herdr, where
+	// herdr's focus and Reveal have nothing to reach (showPaneOn: focused in
+	// its backend where it can be, its app raised unless raise is false):
+	// open's and attention's focus on Binding, open's of a factory fixer on
+	// the factory's panes. nil (light mode) shows nothing, and the result
+	// names where the panes are.
+	Show func(ctx context.Context, b terminal.Endpoint, pane string, raise bool) (app.Shown, error)
 
 	Kick func() (int, error)                              // engine.KickDaemon
 	Lock func() (unlock func(), who opsHolder, err error) // acquireOps(layout)
@@ -225,6 +232,9 @@ var actNewDeps = func(c *Context, mode actMode) (*actDeps, error) {
 	d.Reveal = func(ctx context.Context, opts reveal.Options) (reveal.Outcome, error) {
 		return reveal.Reveal(ctx, a.Runner, cfg.Terminal, herdrBin, opts)
 	}
+	d.Show = func(ctx context.Context, b terminal.Endpoint, pane string, raise bool) (app.Shown, error) {
+		return showPaneOn(ctx, cfg, b, a.Runner, pane, raise)
+	}
 	return d, nil
 }
 
@@ -243,13 +253,15 @@ func actPanesHerdr(a *app.App) actHerdr {
 }
 
 // errHerdrOnly is a herdr feature asked of panes off herdr (actBridge):
-// this build focuses and opens popups in herdr alone.
-var errHerdrOnly = errors.New("magnum's panes are not in herdr: this build focuses panes and opens popups in herdr alone")
+// herdr's agent focus and its popups; a pane is shown there through its
+// backend (actDeps.show).
+var errHerdrOnly = errors.New("magnum's panes are not in herdr: herdr's agent focus and popups have no counterpart there " +
+	"(a pane is shown through its backend)")
 
 // actBridge is the act commands' herdr off herdr: the terminal bridge the
 // App bound to its agents manager's names reads the snapshots and screens;
-// herdr's focus and popups have no counterpart there yet, so they refuse
-// (focus skips them first).
+// herdr's agent focus and popups have no counterpart there, so they refuse
+// (focus shows the pane through its backend first: show).
 type actBridge struct{ agents.Herdr }
 
 // AgentFocus refuses: there is no herdr client to focus in.
@@ -799,9 +811,13 @@ type actFocusResult struct {
 	Reason      string          `json:"reason,omitempty"`
 	Note        string          `json:"note,omitempty"`
 	Reveal      *reveal.Outcome `json:"reveal,omitempty"`
-	// Unfocused: magnum's panes are off herdr, where this build focuses and
-	// reveals nothing (focus): the pane was found, not focused.
-	Unfocused bool `json:"unfocused,omitempty"`
+	// Off herdr (focus's show): Where is where the pane is, in its
+	// backend's app's words, Raised the app brought to the front ("" for
+	// none), and Unfocused says the backend did not focus the pane (no
+	// Focuser, or its focus failed: Note says why).
+	Where     string `json:"where,omitempty"`
+	Raised    string `json:"raised,omitempty"`
+	Unfocused bool   `json:"unfocused,omitempty"`
 }
 
 // herdrErr turns a herdr failure into an error with the fix, naming where
@@ -828,9 +844,8 @@ func (d *actDeps) herdrErr(err error) error {
 
 // focus focuses the session's agent (or pane) in herdr, then reveals a
 // client of the herdr session it is in (Binding; "" names [terminal]
-// session) in the configured terminal unless noReveal. Off herdr it
-// focuses and reveals nothing: the result names the pane, says why
-// (Unfocused, Note), and no error stops the command.
+// session) in the configured terminal unless noReveal. Off herdr it shows
+// the pane through its backend instead (show).
 func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Session, noReveal, newWindow bool) error {
 	target := store.Deref(sess.AgentName)
 	if target == "" {
@@ -840,11 +855,8 @@ func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Ses
 		return fmt.Errorf("the %s session of %s has no herdr pane recorded", actRoleName(sess.Role), res.PR)
 	}
 	res.Agent, res.PaneID, res.WorkspaceID = store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID), store.Deref(sess.HerdrWorkspaceID)
-	if d.Binding.BackendName() != terminal.BackendHerdr {
-		res.Unfocused = true
-		res.Note = strings.TrimPrefix(res.Note+"; magnum's panes are in "+d.Binding.Where()+", and this build focuses and "+
-			"reveals herdr's alone", "; ")
-		return nil
+	if offHerdr(d.Binding) {
+		return d.show(ctx, res, d.Binding, res.PaneID, noReveal)
 	}
 	if err := d.Herdr.AgentFocus(ctx, target); err != nil {
 		return fmt.Errorf("focus %s in herdr: %w", target, d.herdrErr(err))
@@ -863,7 +875,51 @@ func (d *actDeps) focus(ctx context.Context, res *actFocusResult, sess store.Ses
 	return nil
 }
 
-// actFocusLine is the one-line human summary of a focus.
+// show is focus off herdr, on magnum's panes at binding b: pane shown
+// through its backend (Show: focused there where it can be, the backend's
+// app raised unless noReveal), and the result always names where it is
+// (Where; Unfocused and Note when it was not focused or raised). Only a
+// pane that cannot be found is an error: one the backend does not list is
+// herdr's agent_not_found, so open and attention go on to another pane as
+// they do on herdr, and a backend that does not answer names where the
+// panes are. With no Show, or no pane recorded, the result names where the
+// panes are and nothing is focused.
+func (d *actDeps) show(ctx context.Context, res *actFocusResult, b terminal.Endpoint, pane string, noReveal bool) error {
+	if d.Show == nil || pane == "" {
+		why := "this command shows no pane there"
+		if pane == "" {
+			why = "the session records no pane there"
+		}
+		res.Unfocused, res.Note = true, actAddNote(res.Note, "magnum's panes are in "+b.Where()+"; "+why)
+		return nil
+	}
+	s, err := d.Show(ctx, b, pane, !noReveal)
+	switch {
+	case errors.Is(err, terminal.ErrGone):
+		return errors.Join(&herdr.Error{Method: "show", Code: herdr.CodeAgentNotFound, Message: "pane " + pane + " is gone from " + b.Where()}, err)
+	case errors.Is(err, terminal.ErrUnavailable):
+		return fmt.Errorf("%s is not running (socket %s): start it, then retry: %w", b.Where(), b.Socket, err)
+	case err != nil:
+		return fmt.Errorf("find pane %s in %s: %w", pane, b.Where(), err)
+	}
+	res.Where, res.Raised, res.Unfocused = s.Where.String(), s.Raised, !s.Focused
+	res.Note = actAddNote(res.Note, s.Note)
+	return nil
+}
+
+// actAddNote is note with more after it, "; " between.
+func actAddNote(note, more string) string {
+	switch {
+	case note == "":
+		return more
+	case more == "":
+		return note
+	}
+	return note + "; " + more
+}
+
+// actFocusLine is the one-line human summary of a focus: off herdr also
+// where the pane is and the app raised.
 func actFocusLine(r actFocusResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s", r.PR, actRoleName(r.Role))
@@ -879,6 +935,12 @@ func actFocusLine(r actFocusResult) string {
 		verb = "found"
 	}
 	fmt.Fprintf(&b, ": %s %s", verb, who)
+	if r.Where != "" {
+		fmt.Fprintf(&b, " at %s", r.Where)
+	}
+	if r.Raised != "" {
+		fmt.Fprintf(&b, "; %s raised", r.Raised)
+	}
 	if r.Reveal != nil {
 		fmt.Fprintf(&b, "; %s", r.Reveal.String())
 	}

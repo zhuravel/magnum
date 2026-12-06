@@ -49,7 +49,10 @@ type Backend struct {
 	open sync.Mutex
 }
 
-var _ terminal.Backend = (*Backend)(nil)
+var (
+	_ terminal.Backend = (*Backend)(nil)
+	_ terminal.Focuser = (*Backend)(nil)
+)
 
 // New is the backend of the Rex session ep.Name on the server whose socket
 // is ep.Socket (a path, or unix:// and a path), run through the rex binary
@@ -290,6 +293,21 @@ func (b *Backend) Label(ctx context.Context, id, label string) error {
 	}
 	_, err := b.batch(ctx, call{Method: "session.set_block_label", Session: true,
 		Payload: map[string]string{"block_id": id, "label": label}})
+	return err
+}
+
+// Focus is session.focus_block of the block in the endpoint's session
+// (terminal.Focuser): Rex makes the block's window the session's active
+// window and the block its focused one, which every client of the session
+// shows (probed, Rex 1.0.1: session.view's active_window_id and the
+// window's focused_block_id), and nothing else changes. A block the session
+// does not hold is ErrGone (Rex's not_found). It does not bring Rex for Mac
+// to the front, nor make it show the session: the caller raises the app.
+func (b *Backend) Focus(ctx context.Context, id string) error {
+	if err := fullID("block", id); err != nil {
+		return err
+	}
+	_, err := b.batch(ctx, call{Method: "session.focus_block", Session: true, Payload: map[string]string{"block_id": id}})
 	return err
 }
 

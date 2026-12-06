@@ -548,9 +548,9 @@ func HerdrSession(b terminal.Endpoint) herdr.Session {
 // App's (an eval replay, the factory's local review).
 type Panes struct {
 	// Herdr is herdr's client of the binding's session; nil off herdr,
-	// where the herdr-only features (focus, the reveal and the window a
-	// daemon opens on its session, sidebar tokens, popups, the server's
-	// stop) skip.
+	// where the herdr-only features (the window a daemon opens on its
+	// session, sidebar tokens, popups, the server's stop) skip, and a pane
+	// is focused and its app raised through Terminal instead (Show).
 	Herdr *herdr.Client
 	// Terminal is the binding through the terminal seam: herdrterm over
 	// Herdr on herdr, rexterm or hcterm off it.
@@ -606,17 +606,23 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 // openAdapter is the terminal of a binding off herdr: Rex's session through
 // the rex CLI ([rex] binary; when empty rex on PATH, else on macOS the CLI
 // in Rex for Mac's server bundle: rexterm.FindCLI, as `magnum panes up rex`
-// finds it), herdr-core's space over its core's socket.
+// finds it), herdr-core's space over its core's socket, which focuses its
+// panes in the Herdr app window [herdr_core] app_home names, through the
+// app's CLI it finds (hcterm.FindApp).
 func openAdapter(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+	home, _ := os.UserHomeDir() // none: the CLIs on PATH alone
 	if b.BackendName() == terminal.BackendRex {
-		home, _ := os.UserHomeDir() // none: rex on PATH alone
 		cli, err := rexterm.FindCLI(cfg.Rex.Binary, home)
 		if err != nil {
 			return nil, err
 		}
 		return rexterm.New(cli, b)
 	}
-	return hcterm.New(b)
+	hc, err := hcterm.New(b)
+	if err != nil {
+		return nil, err
+	}
+	return hc.WithApp(hcterm.App{Bin: hcterm.FindApp(home), Home: cfg.HerdrCore.AppHome}), nil
 }
 
 // agentPrograms maps each agent kind the config declares, as a pane names

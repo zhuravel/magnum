@@ -190,3 +190,36 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// The fake is a Focuser: Focus of a live pane is recorded and types
+// nothing; a pane it does not have is ErrGone, a stopped server
+// ErrNoServer, and a failure Fail sets is Focus's own.
+func TestTheFakeFocusesAPaneAndTypesNothing(t *testing.T) {
+	ctx := context.Background()
+	f := terminaltest.NewFake(terminal.Endpoint{Name: "reviews"}, terminal.Traits{Splits: true})
+	var fc terminal.Focuser = f
+	_, root, err := f.Open(ctx, terminal.GroupSpec{Label: "talkable-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(t, fc.Focus(ctx, root.ID))
+	if got := f.Calls(); got[len(got)-1].Method != "Focus" || got[len(got)-1].Target != root.ID {
+		t.Fatalf("calls %+v, want the focus of %s last", got, root.ID)
+	}
+	if got := f.Typed(root.ID); got != nil {
+		t.Fatalf("a focus typed %q", got)
+	}
+	if err := fc.Focus(ctx, "p99"); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Focus of no pane = %v, want ErrGone", err)
+	}
+	boom := errors.New("boom")
+	f.Fail("Focus", boom)
+	if err := fc.Focus(ctx, root.ID); !errors.Is(err, boom) {
+		t.Fatalf("Focus told to fail = %v", err)
+	}
+	f.Fail("Focus", nil)
+	f.Stop()
+	if err := fc.Focus(ctx, root.ID); !errors.Is(err, terminal.ErrNoServer) {
+		t.Fatalf("Focus with the server stopped = %v, want ErrNoServer", err)
+	}
+}

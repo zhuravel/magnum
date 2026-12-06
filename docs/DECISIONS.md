@@ -6678,6 +6678,64 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Mutants: 53, all killed (agents 31, herdrshim 3, factory 7, engine 2, store 4, cli 6).
   - Migration 0033 only; no new key, no new dependency, no new environment variable.
 
+- **Open, reveal and attention off herdr** (2026-12-06, bridge S12; plan §4 "an optional Focuser per backend").
+  - The contract gets an optional `terminal.Focuser` (`Focus(ctx, pane)`), as the other optional interfaces are: it
+    shows a pane in the app a person watches the backend in, and types nothing. `terminal.Locate` says where a pane is
+    in one List, in its backend's words (`Location.String`): "Rex session reviews, window talkable#5, block judge",
+    "herdr-core session magnum, space reviews, tab talkable#5, pane claude-judge". The terminaltest fake focuses too.
+  - Rex: `Focus` is one `rex do` of `session.focus_block`, probed live against Rex 1.0.1 (rexterm's live test): the
+    block's window becomes the session's active window and the block its focused block. A block of another session or
+    a closed one is ErrGone. Then `open -a Rex` raises Rex for Mac. Rex for Mac shows magnum's server only as a host
+    the operator adds once by its socket (D6), so the printed line always says so. The doctor's `rex api list` check
+    now asks for the method too.
+  - herdr-core: hc has no focus method, but the Herdr app has a documented control from outside: `herdr-app do
+    <command> <json>` (the app's docs/commands.md and defaults/AGENTS.md; `HERDR_APP_HOME` picks the window asked). It
+    asks a window that runs and never opens one (src/control.rs: one JSON line over `$HERDR_APP_HOME/herdr-app.sock`,
+    exit 2 with no window), and it needs no change to the app's settings. So hcterm's `Focus` runs `space.select
+    {"id": <space>}`, `tab.select {"id": <group>}` and `pane.focus {"terminal": <address>}`, with `HERDR_APP_HOME`
+    set to the new key `[herdr_core] app_home` (default `~/.config/herdr-app-magnum`, the home the trial's second
+    window uses) and never the caller's. No window there is ErrUnavailable, no CLI or no home ErrUnsupported, and the
+    window's refusal stops at that step with its words. The home of the operator's own window (`~/.config/herdr-app`,
+    any case) is refused at load, since a focus there would switch his own space and tab. The CLI is found on PATH,
+    else as the link the app puts in `~/.local/bin`. Then `open -a Herdr` raises the app. Not probed: nothing may run
+    against the real app; the tests run a fake `herdr-app` that answers as control.rs prints.
+  - `app.ShowPane` (and `Panes.Show`) is the one place that shows a pane off herdr: Locate, then Focus when the
+    backend is a Focuser, then the backend's app raised (`reveal.AppOf`, `reveal.RaiseApp`). Only a pane the backend
+    does not list, or a List that fails, is an error. No Focuser, a failed focus and a failed raise are in the note,
+    and the location is still said. Why: the brief's rule that no command fails for a missing Focuser, and the
+    operator always learns where the agent is.
+  - The commands. `magnum open`, `magnum attention`, the board's `o` (actDeps.focus), `open` of a factory fixer
+    (open_factory.go), `magnum factory talk` (stepIntoLiaison) and the factory screen's `o` and `T` (factory_actions.go)
+    go through it off herdr, on the binding of their panes (magnum's, or `Config.FactoryPanes`), and never build a
+    herdr client there. They print the location (`at <where>`, `--json`'s `where` and `raised`). `--no-reveal`
+    focuses and raises nothing. A pane the backend no longer lists reads as herdr's `agent_not_found`, so open and
+    attention go on to another live pane of the PR as on herdr. The S5 refusal note ("this build focuses and reveals
+    herdr's alone") is gone.
+  - `reveal_on_attention`: off herdr `FromApp` sets `Deps.Show` (never on herdr, where Focus and Reveal stay), and
+    `revealAttention` shows the session's pane by its pane id under the same `reveal:<key>` rule, once per attention
+    window. Toasts and sidebar tokens stay as S5 left them.
+  - Caveats for the trial. With two Herdr windows open (`open -n`), macOS picks the one `open -a Herdr` raises. It is
+    not proven that Rex for Mac follows the server's focus, nor what host label it shows for magnum's server (the
+    server reports a uuid alone), so the line names the socket. A terminal of a remote machine (`machine/t7`) is not
+    shown. `[yours]` stays herdr (D7).
+  - Tests, failing first: TestALocationReadsInItsBackendsWords, TestLocateNamesThePanesGroupAndLabelInOneList
+    (terminal); TestTheFakeFocusesAPaneAndTypesNothing (terminaltest); TestFocusMakesTheBlocksWindowActiveAndTypesNothing
+    and the Focus rows of TestEachMethodRunsTheRexCommandsItSays, TestEachBatchMakesTheAPICallsItSays and
+    TestAPaneIsNamedByItsFullIDAlone (rexterm, and its live test's focus step);
+    TestFocusShowsThePanesSpaceTabAndPaneInTheHerdrAppWindow, TestFocusRefusesBeforeItAsksTheApp,
+    TestFocusSaysWhatTheAppAnswered, TestFindAppIsTheCLIOnPathElseTheAppsLink (hcterm);
+    TestTheAppOfABackendIsTheAppItsPanesShowIn, TestRaiseAppOpensTheAppByName (reveal);
+    TestShowPaneFocusesRaisesAndSaysWhere, TestShowPaneSaysWhereWhenItCannotFocus, TestTheCoreSessionIsTheSocketsName,
+    TestTheHerdrCoreAdapterFocusesInTheConfiguredWindow (app); the app_home rows of the config tests;
+    TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp, TestRevealOnAttentionOffHerdrShowsTheJudgesPaneOnce
+    (engine); TestOpenOffHerdrFocusesThePaneThroughItsBackend, TestOpenOffHerdrFallsBackFromAGonePane,
+    TestOpenOfAFactoryPROffHerdrShowsTheFixerThroughItsBackend, TestFactoryTalkOffHerdrStepsIntoTheLiaisonThroughItsBackend,
+    TestTheScreensOpenAndTalkOffHerdrShowThePaneThroughItsBackend (cli). herdr's open, attention, factory and reveal
+    tests assert what they asserted.
+  - Mutants: 47, all killed (terminal 5, terminaltest 1, rexterm 2, hcterm 9, config 5, reveal 3, app 7, engine 4,
+    cli 11).
+  - One new key (`[herdr_core] app_home`); no migration, no new dependency, no new environment variable of magnum's.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

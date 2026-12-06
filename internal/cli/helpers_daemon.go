@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -23,6 +24,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
 )
 
@@ -65,8 +67,12 @@ type daemonGroupSys struct {
 	// nil means runDaemonEngine, which reads daemonSys itself.
 	RunEngine func(ctx context.Context, c *Context, o daemonOptions) (daemonDryRunReport, error)
 	// FocusAgent focuses an agent's pane inside the herdr session on socket
-	// (herdr.Client.AgentFocus); nil means the real herdr.
+	// (herdr.Client.AgentFocus); nil means the real herdr. It runs on herdr
+	// alone: off herdr a pane is shown through its backend (ShowPane).
 	FocusAgent func(ctx context.Context, socket, target string) error
+	// ShowPane shows a pane of magnum's panes on binding b off herdr, its
+	// backend's app raised (showPaneOn on Runner); nil means showPaneOn.
+	ShowPane func(ctx context.Context, cfg *config.Config, b terminal.Endpoint, pane string) (app.Shown, error)
 	// RestartEvent records an event of daemon-restart's reload, best effort;
 	// nil means Context.writeRestartEvent, the registry's write (which may
 	// wait for a busy registry).
@@ -94,6 +100,15 @@ func (s daemonGroupSys) focusAgent(ctx context.Context, socket, target string) e
 		return s.FocusAgent(ctx, socket, target)
 	}
 	return (&herdr.Client{Socket: socket}).AgentFocus(ctx, target)
+}
+
+// showPane shows pane of magnum's panes on binding b off herdr (ShowPane,
+// else showPaneOn with the app raised through the commands' runner).
+func (s daemonGroupSys) showPane(ctx context.Context, cfg *config.Config, b terminal.Endpoint, pane string) (app.Shown, error) {
+	if s.ShowPane != nil {
+		return s.ShowPane(ctx, cfg, b, pane)
+	}
+	return showPaneOn(ctx, cfg, b, s.runner(false, nil), pane, true)
 }
 
 // restartEvent records an event of daemon-restart's reload (RestartEvent,

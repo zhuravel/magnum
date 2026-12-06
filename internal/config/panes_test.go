@@ -152,13 +152,14 @@ func TestTheRexAndHerdrCoreTablesHaveTheirDefaults(t *testing.T) {
 		t.Errorf("[rex] = %+v, want %+v", cfg.Rex, wantRex)
 	}
 	wantHC := HerdrCore{Binary: "", Session: "magnum", Socket: paths.Expand("~/.local/state/herdr-core/magnum/magnum.sock"),
-		ReviewSpace: "reviews", FactorySpace: "factory"}
+		ReviewSpace: "reviews", FactorySpace: "factory", AppHome: paths.Expand("~/.config/herdr-app-magnum")}
 	if cfg.HerdrCore != wantHC {
 		t.Errorf("[herdr_core] = %+v, want %+v", cfg.HerdrCore, wantHC)
 	}
 	d := Defaults()
 	if d.Rex.ReviewSession != "reviews" || d.Rex.FactorySession != "factory" || d.Rex.MaxWindows != 256 ||
-		d.HerdrCore.Session != "magnum" || d.HerdrCore.ReviewSpace != "reviews" || d.HerdrCore.FactorySpace != "factory" {
+		d.HerdrCore.Session != "magnum" || d.HerdrCore.ReviewSpace != "reviews" || d.HerdrCore.FactorySpace != "factory" ||
+		d.HerdrCore.AppHome != "~/.config/herdr-app-magnum" {
 		t.Errorf("Defaults(): [rex] %+v, [herdr_core] %+v", d.Rex, d.HerdrCore)
 	}
 }
@@ -168,7 +169,7 @@ func TestTheRexAndHerdrCoreTablesHaveTheirDefaults(t *testing.T) {
 // and a core socket that follows the session it names.
 func TestTheUserLayerSetsRexAndHerdrCoreKeyByKey(t *testing.T) {
 	cfg, _, err := loadUser(t, snapTOML+"\n[rex]\nstate_dir = \"~/rex-state\"\nreview_session = \"magnum-reviews\"\n"+
-		"\n[herdr_core]\nsession = \"mg\"\nfactory_space = \"tasks\"\nbinary = \"/opt/hc/bin/hc\"\n")
+		"\n[herdr_core]\nsession = \"mg\"\nfactory_space = \"tasks\"\nbinary = \"/opt/hc/bin/hc\"\napp_home = \"~/herdr-app-mg\"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +180,8 @@ func TestTheUserLayerSetsRexAndHerdrCoreKeyByKey(t *testing.T) {
 		t.Errorf("[rex] sessions %q, %q", cfg.Rex.ReviewSession, cfg.Rex.FactorySession)
 	}
 	if cfg.HerdrCore.Session != "mg" || cfg.HerdrCore.Socket != paths.Expand("~/.local/state/herdr-core/mg/mg.sock") ||
-		cfg.HerdrCore.ReviewSpace != "reviews" || cfg.HerdrCore.FactorySpace != "tasks" || cfg.HerdrCore.Binary != "/opt/hc/bin/hc" {
+		cfg.HerdrCore.ReviewSpace != "reviews" || cfg.HerdrCore.FactorySpace != "tasks" || cfg.HerdrCore.Binary != "/opt/hc/bin/hc" ||
+		cfg.HerdrCore.AppHome != paths.Expand("~/herdr-app-mg") {
 		t.Errorf("[herdr_core] = %+v", cfg.HerdrCore)
 	}
 }
@@ -211,6 +213,12 @@ func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
 		{"[herdr_core]\nsocket = \"/tmp/default/hc.sock\"\n", `is the socket of the Herdr app's own core session`},
 		{"[herdr_core]\nsocket = \"~/.local/state/herdr-core/reviews/reviews.sock\"\n", `is the socket of core session "reviews", not of herdr_core.session "magnum"`},
 		{"[herdr_core]\nsocket = \"/run/user/501/herdr-core/factory.sock\"\n", `is the socket of core session "factory", not of herdr_core.session "magnum"`},
+		// The Herdr app's own home: its window shows your core session, not magnum's.
+		{"[herdr_core]\napp_home = \"~/.config/herdr-app\"\n", `herdr_core.app_home "` + paths.Expand("~/.config/herdr-app") + `" is the home of the Herdr app's own window`},
+		{"[herdr_core]\napp_home = \"~/.config/herdr-app/\"\n", `is the home of the Herdr app's own window`},
+		{"[herdr_core]\napp_home = \"" + paths.Expand("~/.config/herdr-app") + "/\"\n", `is the home of the Herdr app's own window`},
+		{"[herdr_core]\napp_home = \"~/.config/Herdr-App\"\n", `is the home of the Herdr app's own window`},
+		{"[herdr_core]\napp_home = \"herdr-app-magnum\"\n", "herdr_core.app_home must be absolute"},
 		{"[rex]\nsocket = \"~/Library/Application Support/rex/server.sock\"\n", `is the socket of Rex for Mac's own server`},
 		{"[rex]\nsocket = \"~/library/application support/Rex/Server.sock\"\n", `is the socket of Rex for Mac's own server`},
 		{"[rex]\nstate_dir = \"~/Library/Application Support/rex\"\n", `is the socket of Rex for Mac's own server`},
@@ -231,6 +239,8 @@ func TestTheSessionsOwnSocketsLoad(t *testing.T) {
 		"[herdr_core]\nsession = \"mg\"\nsocket = \"/tmp/magnum-test-hc.sock\"\n",
 		"[rex]\nsocket = \"~/Library/Application Support/magnum-rex/server.sock\"\n",
 		"[rex]\nstate_dir = \"~/rex-state\"\n",
+		"[herdr_core]\napp_home = \"\"\n", // no window: magnum focuses nothing in the app
+		"[herdr_core]\napp_home = \"~/.config/herdr-app-work\"\n",
 	} {
 		if _, _, err := loadUser(t, snapTOML+"\n"+body); err != nil {
 			t.Errorf("%q: %v", body, err)
