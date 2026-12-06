@@ -495,11 +495,14 @@ wait. Its prompts are settled from its transcript first. Then it resumes its own
 
 - The review daemon resumes a session in its own pane, now a shell again, when no round, open, fix or
   whiteboard holds the PR (`agent.resumed`). The sessions of one PR resume in one job, also those whose
-  loss it sees while the job runs. A held PR's sessions resume at the reconcile after the work lets go,
-  and a round resumes the roles it runs itself. A session whose pane is gone, or that has no conversation
-  of its own, waits for the PR's next round, which lays out new panes and resumes it
-  (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot read,
-  waits for that round too. The sessions of a repository no longer watched do not resume, and
+  loss it sees while the job runs. The job tries each session once: one whose watch's destination does
+  not answer, or whose watch's place may be bound again, waits, and the reconcile, a later job of the
+  PR or that place's answer that it is there tries it again. A held PR's sessions resume at the
+  reconcile after the work lets go, and a round resumes the roles it runs itself. While a session
+  waits, the reconcile closes none of its PR's leftover panes. A session whose pane is gone, or that
+  has no conversation of its own, waits for the PR's next round, which lays out new panes and resumes
+  it (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot
+  read, waits for that round too. The sessions of a repository no longer watched do not resume, and
   `agent.resume_waits` says so as well.
 - The factory resumes each stage's role through its recovery, whose event names the restart. The restart
   ends the cut turn's run ("cut by the restart"), so no drain and no move waits for that turn. Under
@@ -571,11 +574,13 @@ a restart that can take the place with it (a new core state, or every pane gone)
 nothing in a core whose id is not the bound one. A look at the panes there shows none, so the agents that ran
 in them end at once, and every other call fails as gone until the place is bound again. When the place is
 gone, it writes the event `herdr.panes_gone` and starts no new round. A round whose layout found the place
-gone uses none of the PR's attempts and tries again after a minute. At the next moment with nothing in flight
-the daemon asks the bound place once more. If the place answers (a Rex server that restored its sessions
-late), the daemon writes `herdr.panes_back` and goes on there. Otherwise it binds the config's place again.
-Nothing is parked then: the panes went with the old place, and an old id can name another pane of a new
-core. Every id is forgotten, and the conversations resume as after a move. A session that a restart ended
+gone uses none of the PR's attempts and tries again after a minute. At the first moment with nothing in
+flight, at a later tick and no sooner than 30 seconds after it found the place gone, the daemon asks the
+bound place once more. A tick that `magnum review`, a pause or a drain starts at once does not bring that
+ask sooner. If the place answers (a Rex server that restored its sessions late), the daemon writes
+`herdr.panes_back` and goes on there. Otherwise it binds the config's place again. Nothing is parked then:
+the panes went with the old place, and an old id can name another pane of a new core. Every id of that
+place is forgotten, and the conversations resume as after a move. A session that a restart ended
 does not resume in its old pane while the place is to be bound again (`agent.resume_waits` says so): the
 PR's next round resumes it in the new place.
 
@@ -630,16 +635,21 @@ While a routed destination's server does not answer, its PRs keep their panes, a
 destination's last look, so it never reads those panes as gone. With no last look, the daemon marks that
 destination's panes as not listed: nothing parks, restores, starts, stops or closes them, and their slots stay
 held. Only that destination's PRs wait: their new rounds and `magnum open` say that its server does not answer,
-and the other watches go on.
+and the other watches go on. A session that a restart ended there waits to resume in its pane, and the resume
+job looks at it once and ends, so it never holds the daemon's other work. The reconcile, or a later job of the
+PR, tries it again.
 
 A routed place that went away (the Rex session closed, a new core state) is asked about at once when a layout
-finds it gone or its server restarts. The daemon acts no earlier than the next tick, and asks the place once
-more then. A place that answers present keeps everything (`herdr.watch_panes_back`). A place that does not answer
-keeps its mark, and the next tick asks again. A place that is gone still has its PRs forget their ids without
-parks, once no round and no other job of theirs holds them, and the daemon binds the config's place again. Its
-sessions resume nothing in their old panes meanwhile. The move of the daemon's own binding to a new place
-forgets only its own ids, never a routed destination's. A restart of one destination's server is said for that
-destination alone.
+finds it gone or its server restarts. The daemon acts no earlier than the next tick and 30 seconds after that
+ask, and asks the place once more then. A tick that `magnum review`, a pause or a drain starts at once does not
+bring that ask sooner. A place that answers present keeps everything (`herdr.watch_panes_back`), and the
+sessions that a restart ended there resume in their panes then. A place that does not answer keeps its mark, and
+the next tick asks again. A place that is gone still has its PRs forget their ids without parks, once no round
+and no other job of theirs holds them, and the daemon binds the config's place again. Its sessions resume
+nothing in their old panes meanwhile: they wait, and their PRs' next rounds resume them in the new place. The
+rebind of the daemon's own place that is gone forgets only its own ids, never a routed destination's. A move of
+the daemon's own binding that the config asks for still parks every PR, the routed ones too, and forgets every
+id. A restart of one destination's server is said for that destination alone.
 
 The review daemon's start brings up magnum's own server of every destination that a watch selects, and the one
 that a registry record still holds while a watch that you sent back moves its PRs. It never starts a server of
@@ -657,7 +667,8 @@ What you see while a watch is routed:
   or waits.
 - The board: each open PR of the watch carries a short tag before its title (`rex`, or `hc` for herdr-core),
   and its row stays one line. A PR that waits for the move says `review · panes moving` in its state cell, and
-  the titles of the board and the dashboard say `zhuravel panes moving` while a move waits.
+  the titles of the board and the dashboard say the watch's name while a move waits, for example
+  `zhuravel [sandbox] panes moving`.
 - `o`, `magnum open`, `magnum attention` and `reveal_on_attention` show a routed pane on its destination, by its
   prefix. `magnum watch` reads a routed pane through its destination, and refuses a pane whose destination does
   not open.

@@ -7558,6 +7558,62 @@ skill versions); people add theirs to the sections before it, at the end of the 
     its destination in `moveRoutedPR`. Such a PR's watch is the destination's, whose wait replaces its record,
     or `moveRoutedPR` holds the PR again in the same pass.
 
+- **The resume job tries each session once, a session that a gone mark holds waits to resume in its pane, and
+  a gone mark acts at a later tick and 30 seconds on** (2026-12-06, bridge S13 fix round 2).
+  - Why: the S13 fix review of 318c218b (NO-GO: 1 P2, 6 P3). This entry adds to the two entries above and
+    changes them where it says so.
+  - The resume job tries each session once (P2-1). `resumeInPanes` returns the sessions that still wait: one
+    whose destination the look did not list (`herdr.Snapshot.Unlisted`), and one whose routed place is marked
+    gone. `resumePanesJob` collects them and puts them back (`keepRestartLost`) only when it ends, never into
+    its own loop; a PR or a look it cannot read puts back what it took the same way. The reconcile
+    (`closeLeftoverPanesOf`) makes one pass and puts them back after it. Before, the job took an unlisted
+    session back at once and looked again: while the destination did not answer it never ended, held the
+    daemon's one heavy worker, and with it every heavy job and every idle restart. A later job of the PR, the
+    reconcile, or the end of a gone mark tries such a session again, once each.
+  - A session that a gone mark holds waits (P3-3). This changes the entry above: such a session no longer
+    drops out of the resume list. When the place, asked once more, answers present, `goneStill` queues a
+    resume pass for each PR whose sessions wait (`queueResumes`), and the session resumes in its own pane. A
+    place gone still has its PRs' ids forgotten, and the next pass finds the pane gone and leaves the session
+    to the PR's next round. While a session of a PR waits, the reconcile closes none of that PR's retired panes:
+    the lost session's pane is one, and the session waits to resume there.
+  - A gone mark acts at a later tick and 30 seconds on (P3-1, P3-2). A mark records the tick and the time its
+    ask began (`goneMark.since`; the daemon's own mark is a `goneMark` too now). The act on it, the own
+    binding's rebind (`movePanes`, then `boundStill`) and a watch's routed one (`goneStill`) alike, comes no
+    earlier than a tick begun after the mark's tick and `goneAskAfter` (30 s) after the mark (`markTooNew`).
+    The check every 10 minutes marks the own place at the top of a tick and no longer acts in that tick, and a
+    tick that a kick starts at once (`magnum review`, a pause, a drain) no longer brings the second ask
+    sooner: Rex's restore takes time, not a number of ticks. While the own mark is that new, the idle tick does
+    nothing and records no wait; `herdr.panes_gone` says when the daemon asks again. The routed wait says it
+    in the watch's record.
+  - P3-4: tests kill the review's m28 (a mark that a layout sets after the tick's moves holds the watch's PRs
+    in dispatch, `routeWait`) and m35 (the own rebind keeps a routed watch's `rex:` and `hc:` ids).
+  - P3-6: the README says the watch's name in the titles, and that only the rebind of a gone own place keeps
+    the routed ids, while a configured move still parks and forgets every id.
+  - Rejected: the job takes again only the sessions it has not tried (the review's equal fix). It ends the
+    same way, with a set of tried ids to keep; returning what waits is simpler, and the reconcile shares it.
+  - Rejected: a wait of the own rebind recorded while its mark is new. The move's begin event would then
+    never be said (`movePanes` says it only with no wait recorded), and the wait ends by itself within a tick
+    or two.
+  - Rejected: the mark's time read after its ask. A slow ask would then push the second ask further, and the
+    tick rule could not be told apart from the time rule.
+  - Open: the S13 fix review's P3-5 (a destination that cannot be listed is Unlisted with no rows), as
+    ruled; the S13 review's P3-6 (the AST test of `runFactoryDaemonCmd`); the review's m10 and m38 (nearly
+    equivalent). A session that a restart of the daemon's own server ended while the own mark holds still
+    drops out (`resumeLostPanes`), as before this slice: if the place answers present, the PR's next round
+    resumes it, not its pane.
+  - Tests that failed first: TestAResumeJobWhoseDestinationIsNotListedEndsAfterOnePass (46029 looks in 5 s),
+    TestASessionAGoneMarkHeldResumesInItsPaneOnceThePlaceAnswersPresent,
+    TestATickAKickStartsRightAfterARoutedPlacesGoneMarkDoesNotAct and
+    TestTheOwnPlaceThePeriodicCheckFindsGoneIsNotActedOnInItsOwnTick. Tests that pin code that was right, each
+    with a mutant that it kills: TestAGoneMarkALayoutSetsAfterTheWatchesMovesHoldsTheWatchsPRs (m28),
+    TestTheOwnRebindKeepsTheIDsOfAWatchOnAnyOtherBackend (m35, and the same for `hc:`), and
+    TestAMarkWhoseAskTookLongerThanThirtySecondsIsNotActedOnInItsOwnTick (a mark that records no tick).
+  - Eleven existing tests move the clock past the 30 seconds before the second ask, and
+    TestAPaneThatIsNotListedIsNeitherQuietNorGone reads the sessions that wait from `resumeInPanes`' result.
+    None asserts less than before.
+  - A mutant that survives: a PR the registry cannot read in `resumeTaken` drops the sessions it took. The
+    same keep was untested at 318c218b: the fakes cannot fail one read of the registry.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
