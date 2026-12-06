@@ -181,6 +181,7 @@ func TestLiveRexAdapter(t *testing.T) {
 	l := &live{t: t, b: b, srv: srv}
 	l.openAndList()
 	l.labels()
+	l.focus()
 	l.scripts()
 	l.reads()
 	l.bounded()
@@ -320,6 +321,51 @@ func (l *live) labels() {
 	}
 	p, _ := l.b.Get(ctx, l.below.ID)
 	t.Logf("Label(%q) reads back %q", "  padded  ", p.Label)
+}
+
+// focus makes a block's window the session's active window and the block
+// its focused one, as session.view shows them, in either window.
+func (l *live) focus() {
+	t, ctx := l.t, l.ctx()
+	v, err := l.b.List(ctx)
+	l.must("List", err)
+	var other string
+	for _, p := range v.Panes {
+		if p.Group == l.g2.ID {
+			other = p.ID
+		}
+	}
+	for _, c := range []struct{ group, pane string }{{l.g1.ID, l.below.ID}, {l.g2.ID, other}, {l.g1.ID, l.rgt.ID}} {
+		l.timed("Focus", func() { l.must("Focus", l.b.Focus(ctx, c.pane)) })
+		if w, b := l.focused(); w != c.group || b != c.pane {
+			t.Fatalf("after Focus(%s): active window %s, focused block %s; want %s, %s", c.pane, w, b, c.group, c.pane)
+		}
+	}
+	t.Logf("Focus: the active window and its focused block follow the focus")
+}
+
+// focused is the session's active window and that window's focused block,
+// as session.view shows them, read by a rex of the test's own.
+func (l *live) focused() (window, block string) {
+	cmd := exec.Command(l.srv.bin, "-S", l.srv.socket(), "do", "-s", "magnum-live-rexterm", "--json", "-e",
+		`return rex.call("session.view", {session_id = rex.session_id})`)
+	cmd.Env = l.srv.env()
+	out, err := cmd.Output()
+	l.must("session.view", err)
+	var v struct {
+		Active  string `json:"active_window_id"`
+		Windows []struct {
+			ID      string `json:"window_id"`
+			Focused string `json:"focused_block_id"`
+		} `json:"windows"`
+	}
+	l.must("reading session.view", json.Unmarshal(out, &v))
+	for _, w := range v.Windows {
+		if w.ID == v.Active {
+			return w.ID, w.Focused
+		}
+	}
+	return v.Active, ""
 }
 
 // scripts runs the adapter's two Lua scripts as Rex runs them: the batch
@@ -507,7 +553,7 @@ func (l *live) process() {
 	if g.Cwd != dir || g.ForegroundCwd != dir {
 		t.Fatalf("Get's cwds = %q and %q, want %q", g.Cwd, g.ForegroundCwd, dir)
 	}
-	if busy := l.foreground(l.root.ID); busy != (terminal.Foreground{Known: true, Name: "sleep"}) {
+	if busy := l.foreground(l.root.ID); busy != (terminal.Foreground{Known: true, Name: "sleep", Argv0: "sleep"}) {
 		t.Fatalf("the foreground of a pane running sleep = %+v, want sleep, no shell, known", busy)
 	}
 	t.Logf("Get and List's foreground: %+v at the prompt, sleep's while it runs", idle)
@@ -849,7 +895,8 @@ func (l *live) closed() {
 	_, errSplit := l.b.Split(ctx, l.below.ID, terminal.PaneSpec{})
 	errs := map[string]error{"Get": errGet, "Read": errRead, "Process": errProcess, "Split": errSplit,
 		"Label": l.b.Label(ctx, l.below.ID, "x"), "ClosePane": l.b.ClosePane(ctx, l.below.ID),
-		"Run": l.b.Run(ctx, l.below.ID, "echo hello"), "Keys": l.b.Keys(ctx, l.below.ID, terminal.KeyEnter, "y")}
+		"Run": l.b.Run(ctx, l.below.ID, "echo hello"), "Keys": l.b.Keys(ctx, l.below.ID, terminal.KeyEnter, "y"),
+		"Focus": l.b.Focus(ctx, l.below.ID)}
 	for _, m := range slices.Sorted(func(yield func(string) bool) {
 		for m := range errs {
 			if !yield(m) {

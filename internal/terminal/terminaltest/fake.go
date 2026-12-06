@@ -72,7 +72,10 @@ type fakePane struct {
 	typed                 []string
 }
 
-var _ terminal.Backend = (*Fake)(nil)
+var (
+	_ terminal.Backend = (*Fake)(nil)
+	_ terminal.Focuser = (*Fake)(nil)
+)
 
 // NewFake is a Fake of endpoint ep with traits tr, its server running and
 // no pane open.
@@ -233,6 +236,19 @@ func (f *Fake) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (t
 		return terminal.Pane{}, err
 	}
 	return f.newPane(a.group, s.Cwd).view(), nil
+}
+
+// Focus shows a pane in the fake's app (terminal.Focuser): it records the
+// call and changes nothing else. A test that needs a backend with no
+// Focuser hides it behind a struct that embeds the Backend alone.
+func (f *Fake) Focus(ctx context.Context, pane string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Focus", pane); err != nil {
+		return err
+	}
+	_, err := f.pane("Focus", pane)
+	return err
 }
 
 // Label sets a pane's label.

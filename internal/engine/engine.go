@@ -450,6 +450,12 @@ type Deps struct {
 	// PR needs attention or an agent is blocked; nil skips them.
 	Focus  func(ctx context.Context, target string) error
 	Reveal func(ctx context.Context) error
+	// Show shows a pane of magnum's off herdr to a person by its id
+	// (app.Panes.Show: focused in its backend where it can be, the app its
+	// panes show in brought to the front), which reveal_on_attention runs
+	// in place of Focus and Reveal; FromApp sets it off herdr alone, and
+	// Focus wins where both are set. nil skips it.
+	Show func(ctx context.Context, pane string) (app.Shown, error)
 	// Stall is the loop watchdog's clock, its wait between looks and the
 	// volumes the slots are on (stall.go); its zero value is the real clock
 	// and timer, with no volume named.
@@ -1170,6 +1176,10 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	}
 	if a.Herdr != nil {
 		d.Focus = a.Herdr.AgentFocus
+	} else if p, run := a.Panes, a.Runner; p.Terminal != nil && run != nil {
+		// Off herdr: the pane focused through its backend and its app
+		// raised (health.go's showAttention).
+		d.Show = func(ctx context.Context, pane string) (app.Shown, error) { return p.Show(ctx, run, pane, true) }
 	}
 	if a.AgentTag == "" {
 		// A tagged engine (a replay, the factory's local review) never
@@ -1254,8 +1264,8 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	d.Merges, d.mergesOwned = mergesFromApp(a, d.Staging, bound) // base_merge_git.go
 	if a.Runner != nil && a.Config != nil && a.Herdr != nil {
 		// The session revealed is the panes': it shows the PR's agents.
-		// Off herdr there is no herdr client to reveal (S12 reveals the
-		// other backends).
+		// Off herdr there is no herdr client to reveal: Show raises the
+		// backend's app.
 		term, herdrBin, session := a.Config.Terminal, os.Getenv("HERDR_BIN_PATH"), a.PaneSession.Name
 		d.Reveal = func(ctx context.Context) error {
 			_, err := reveal.Reveal(ctx, a.Runner, term, herdrBin, reveal.Options{Session: session})

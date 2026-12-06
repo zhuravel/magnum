@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -36,6 +37,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -50,13 +52,20 @@ const factoryFocusWait = 2 * time.Second
 // factoryActions are the factory screen's actions over the screen's source
 // (its registries, the ready cards of its last frame). focusPane and
 // revealSession are herdr's agent focus on the factory's session and the
-// terminal on that session brought to the front; tests replace them.
+// terminal on that session brought to the front; off herdr showPane shows a
+// pane of the factory's through their backend (daemonSys.showPane on
+// Config.FactoryPanes) in their place. Tests replace them.
 type factoryActions struct {
 	c             *Context
 	src           *factoryScreenSource
 	pid           int
 	focusPane     func(ctx context.Context, target string) error
 	revealSession func(ctx context.Context) (string, error)
+	showPane      func(ctx context.Context, pane string) (app.Shown, error)
+	// hinted is set once Open or Talk said a backend's hint
+	// (app.Shown.Hint): the screen says it once while it runs (hintOnce;
+	// its action bar runs one action at a time).
+	hinted bool
 	// board runs f, F, K, P, c, E, o, r, R, z, M and U on a row with a PR:
 	// the PR board's actions, which route the fix actions by owner.
 	board *screenActions
@@ -78,7 +87,18 @@ func newFactoryActions(c *Context, src *factoryScreenSource, board *screenAction
 			reveal.Options{Session: c.Config.FactoryHerdr().Name})
 		return out.String(), err
 	}
+	a.showPane = func(ctx context.Context, pane string) (app.Shown, error) {
+		return daemonSys.showPane(ctx, c.Config, c.Config.FactoryPanes(), pane)
+	}
 	return a
+}
+
+// factoryOffHerdr is where the factory's panes are when that is not
+// herdr (Config.FactoryPanes), for Open and Talk to show a pane through
+// their backend; ok is false on herdr.
+func (a *factoryActions) factoryOffHerdr() (terminal.Endpoint, bool) {
+	fb := a.c.Config.FactoryPanes()
+	return fb, offHerdr(fb)
 }
 
 // Start starts a task from the new task's text in repo (StartPayload).
@@ -245,7 +265,8 @@ func (a *factoryActions) Rate(ctx context.Context, taskID int64, value int, reas
 // Open steps into the task's pane: herdr focuses its agent on the
 // factory's session (the one that waits on you, else the one at work, else
 // the newest live one), and the terminal on that session comes to the
-// front.
+// front. Off herdr the pane is shown through the factory's backend
+// (showPane), and the result says where it is.
 func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResult, error) {
 	st, err := a.src.agentsStore()
 	switch {
@@ -264,6 +285,17 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 		return tui.ActionResult{}, errors.New("the task has no pane open")
 	}
 	doing := a.doing(s.Role)
+	if fb, off := a.factoryOffHerdr(); off {
+		pane := store.Deref(s.HerdrPaneID)
+		if pane == "" {
+			return tui.ActionResult{}, fmt.Errorf("the pane of the agent %s is not recorded (the factory's panes are in %s)", doing, fb.Where())
+		}
+		shown, err := a.showPane(ctx, pane)
+		if err != nil {
+			return tui.ActionResult{}, fmt.Errorf("find the pane of the agent %s in %s: %w", doing, fb.Where(), err)
+		}
+		return tui.ActionResult{Text: withHint(steppedInto("the agent "+doing, shown), hintOnce(&a.hinted, shown))}, nil
+	}
 	if err := a.focusPane(ctx, target); err != nil {
 		return tui.ActionResult{}, fmt.Errorf("focus the pane of the agent %s in the %s herdr session: %w", doing,
 			a.c.Config.FactoryHerdr().Name, err)
@@ -290,7 +322,9 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 // with no factory daemon running, step into nothing and fail saying so,
 // never a done line (no refusal: the row says failed). A step that fails
 // after an answer is said in the answer, which is no failure: the liaison
-// talks all the same, as the command exits 0 then.
+// talks all the same, as the command exits 0 then. Off herdr the step is
+// the liaison's pane shown through the factory's backend (showLiaison), and
+// the answer says where it is.
 func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResult, error) {
 	q, running, err := a.request(ctx, factory.ReqTalk, factory.TalkPayload{TaskID: taskID, Surface: screenSurface}, factoryTalkWait)
 	if err != nil {
@@ -306,6 +340,17 @@ func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResu
 	case q.State != registry.RequestDone: // the daemon is still starting it: no pane to step into yet
 		return tui.ActionResult{}, fmt.Errorf("the factory daemon has not answered request %d within %s: the liaison may still start, "+
 			"and T on its row steps into it then; nothing to step into yet", q.ID, factoryTalkWait)
+	}
+	if fb, off := a.factoryOffHerdr(); off {
+		// A step that fails is said in the answer: the liaison talks all the same.
+		var line string
+		if shown, err := showLiaison(ctx, a.c, fb, taskID, a.showPane); err != nil {
+			line = err.Error()
+		} else {
+			line = withHint(steppedInto("the liaison", shown), hintOnce(&a.hinted, shown))
+		}
+		res.Text += "\n" + line
+		return res, nil
 	}
 	target, err := liaisonTarget(ctx, a.c, taskID)
 	if err == nil {

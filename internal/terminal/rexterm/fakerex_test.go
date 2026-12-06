@@ -84,11 +84,17 @@ type frResult struct {
 type frSession struct {
 	id, label string
 	windows   []*frWindow
+	// active is the active window's id once a focus set it, "" for the
+	// first window.
+	active string
 }
 
 type frWindow struct {
 	id, label string
 	blocks    []*frBlock
+	// focused is the focused block's id once a focus set it, "" for the
+	// first block.
+	focused string
 }
 
 type frBlock struct {
@@ -542,6 +548,8 @@ func (f *fakeRex) call(s *frSession, method string, session bool, payload json.R
 		return f.closeWindow(s, payload)
 	case "block.event":
 		return f.event(s, payload)
+	case "session.focus_block":
+		return f.focusBlock(s, payload)
 	}
 	if strings.HasPrefix(method, "com.superlogical.terminal.") {
 		return f.blockMethod(s, method, payload)
@@ -635,13 +643,74 @@ func (f *fakeRex) view(s *frSession) any {
 			blocks = append(blocks, map[string]any{"block_id": b.id, "label": b.label, "creator_name": "com.superlogical.terminal",
 				"flavor": "com.superlogical.terminal.shell", "host_id": "315579f8-8cc6-41f6-bcf2-290e93042873"})
 		}
-		windows = append(windows, map[string]any{"window_id": w.id, "label": w.label, "focused_block_id": w.blocks[0].id,
+		windows = append(windows, map[string]any{"window_id": w.id, "label": w.label, "focused_block_id": focusedIn(w),
 			"layers": []any{map[string]any{"layer_id": "layer:" + w.id[len("window:"):], "kind": "tiled", "bounds": []any{0, 0, 1, 1},
 				"layout": layoutOf(w.blocks), "blocks": blocks}}})
 	}
-	v["active_window_id"] = s.windows[0].id
+	v["active_window_id"] = activeIn(s)
 	v["windows"] = windows
 	return v
+}
+
+// focusBlock is session.focus_block (probed, Rex 1.0.1): the block's window
+// becomes the session's active window and the block its focused one; the
+// revision moves only when the view changed; a block in no window of the
+// session is not_found.
+func (f *fakeRex) focusBlock(s *frSession, payload json.RawMessage) (any, string) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		BlockID   string `json:"block_id"`
+	}
+	if err := strict(payload, &p); err != "" {
+		return nil, err
+	}
+	w, _ := find(s, p.BlockID)
+	if w == nil {
+		return nil, fmt.Sprintf("block %s not found in any window (status=404 code=not_found)", p.BlockID)
+	}
+	if activeIn(s) == w.id && focusedIn(w) == p.BlockID {
+		return map[string]any{"revision": f.revision}, ""
+	}
+	s.active, w.focused = w.id, p.BlockID
+	return map[string]any{"revision": f.bump()}, ""
+}
+
+// focusOf is the active window of the session labeled session and that
+// window's focused block, as session.view shows them.
+func (f *fakeRex) focusOf(session string) (window, block string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sessions {
+		if s.label != session || len(s.windows) == 0 {
+			continue
+		}
+		w := s.windows[0]
+		for _, x := range s.windows {
+			if x.id == activeIn(s) {
+				w = x
+			}
+		}
+		return w.id, focusedIn(w)
+	}
+	return "", ""
+}
+
+// activeIn is session s's active window: the one a focus made active while
+// it is open, else its first.
+func activeIn(s *frSession) string {
+	if slices.ContainsFunc(s.windows, func(w *frWindow) bool { return w.id == s.active }) {
+		return s.active
+	}
+	return s.windows[0].id
+}
+
+// focusedIn is window w's focused block: the one a focus chose while it is
+// open, else its first.
+func focusedIn(w *frWindow) string {
+	if slices.ContainsFunc(w.blocks, func(b *frBlock) bool { return b.id == w.focused }) {
+		return w.focused
+	}
+	return w.blocks[0].id
 }
 
 func layoutOf(blocks []*frBlock) any {
