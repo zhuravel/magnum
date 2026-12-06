@@ -94,6 +94,7 @@ func TestEachMethodRunsTheRexCommandsItSays(t *testing.T) {
 		{"Read visible", func() error { _, err := b.Read(ctx, root.ID, terminal.ReadSpec{Source: terminal.Visible}); return err },
 			[]string{tail}},
 		{"Process", func() error { _, err := b.Process(ctx, root.ID); return err }, []string{do}},
+		{"Focus", func() error { return b.Focus(ctx, p.ID) }, []string{do}},
 		{"ClosePane", func() error { return b.ClosePane(ctx, p.ID) }, []string{do}},
 		{"CloseGroup", func() error { return b.CloseGroup(ctx, g.ID) }, []string{do}},
 	} {
@@ -155,6 +156,7 @@ func TestEachBatchMakesTheAPICallsItSays(t *testing.T) {
 				`sleep 0.2 | ` +
 				`com.superlogical.terminal.program_status {"args":{},"block_id":"` + root.ID + `"} unless blocked | ` +
 				`com.superlogical.terminal.write {"args":{"data":"\r"},"block_id":"` + root.ID + `"}`},
+		{"Focus", func() error { return b.Focus(ctx, p.ID) }, `session.focus_block {"block_id":"` + p.ID + `"}`},
 		{"ClosePane", func() error { return b.ClosePane(ctx, p.ID) }, `block.close {"block_id":"` + p.ID + `"}`},
 		{"CloseGroup", func() error { return b.CloseGroup(ctx, g.ID) }, `session.close_window {"window_id":"` + g.ID + `"}`},
 	} {
@@ -511,6 +513,8 @@ func TestAPaneIsNamedByItsFullIDAlone(t *testing.T) {
 		"Get of a window's id":         get(g.ID),
 		`Label("judge")`:               b.Label(ctx, "judge", "x"),
 		`ClosePane("judge")`:           b.ClosePane(ctx, "judge"),
+		`Focus("judge")`:               b.Focus(ctx, "judge"),
+		"Focus of a window's id":       b.Focus(ctx, g.ID),
 		"CloseGroup of a block's id":   b.CloseGroup(ctx, root.ID),
 		`CloseGroup("talkable-5")`:     b.CloseGroup(ctx, "talkable-5"),
 		"CloseGroup of an id's 4 last": b.CloseGroup(ctx, g.ID[len(g.ID)-4:]),
@@ -992,5 +996,55 @@ func TestTheTraitsAreRexs(t *testing.T) {
 	_, b, _, _, _ := opened(t)
 	if got, want := b.Traits(), (terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true}); got != want {
 		t.Fatalf("Traits = %+v, want %+v", got, want)
+	}
+}
+
+// Focus is one session.focus_block: Rex makes the block's window the
+// session's active window and the block its focused one, in the session of
+// the endpoint alone, and types nothing. A block that closed is ErrGone, as
+// is a block of another session; a server that is not running is
+// ErrNoServer.
+func TestFocusMakesTheBlocksWindowActiveAndTypesNothing(t *testing.T) {
+	f, b, g, root, p := opened(t)
+	ctx := t.Context()
+	g2, other, err := b.Open(ctx, terminal.GroupSpec{Label: "talkable-6"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fc terminal.Focuser = b
+	if err := fc.Focus(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w, bl := f.focusOf("magnum-reviews"); w != g.ID || bl != p.ID {
+		t.Fatalf("after Focus(%s): window %s, block %s; want %s, %s", p.ID, w, bl, g.ID, p.ID)
+	}
+	if err := fc.Focus(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w, bl := f.focusOf("magnum-reviews"); w != g2.ID || bl != other.ID {
+		t.Fatalf("after Focus(%s): window %s, block %s; want %s, %s", other.ID, w, bl, g2.ID, other.ID)
+	}
+	if typed := slices.Concat(f.typedInto(root.ID), f.typedInto(p.ID), f.typedInto(other.ID)); len(typed) > 0 {
+		t.Fatalf("a focus typed %q", typed)
+	}
+	if err := b.ClosePane(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.Focus(ctx, p.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Focus of a closed block = %v, want ErrGone", err)
+	}
+	elsewhere := f.backend("magnum-factory")
+	if _, _, err := elsewhere.Open(ctx, terminal.GroupSpec{Label: "task-7"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := elsewhere.Focus(ctx, root.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Focus of another session's block = %v, want ErrGone", err)
+	}
+	if w, bl := f.focusOf("magnum-reviews"); w != g2.ID || bl != other.ID {
+		t.Fatalf("a refused focus moved the focus: window %s, block %s", w, bl)
+	}
+	f.stop()
+	if err := fc.Focus(ctx, root.ID); !errors.Is(err, terminal.ErrNoServer) {
+		t.Fatalf("Focus with no server = %v, want ErrNoServer", err)
 	}
 }

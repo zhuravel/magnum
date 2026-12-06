@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -21,8 +23,8 @@ import (
 
 // The act commands with magnum's panes off herdr (S5: a binding only a
 // registry's record or a test gives): they read the panes through the
-// bridge the App bound to its names, and focus, reveal and popups, which
-// are herdr's, skip.
+// bridge the App bound to its names, focus and reveal show a pane through
+// its backend (S12), and popups, which are herdr's, refuse.
 
 // rexPanes is a Rex binding of the act harness's.
 func rexPanes(h *actHarness) terminal.Endpoint {
@@ -54,23 +56,116 @@ func TestTheActCommandsReadThePanesWhereTheAppOpenedThem(t *testing.T) {
 	}
 }
 
-// `magnum open` off herdr names the pane it found and why it did not focus
-// it, reveals nothing, and exits 0; on herdr it focuses as before.
-func TestOpenOffHerdrFindsThePaneAndFocusesNothing(t *testing.T) {
+// showFake is a fake backend on binding b with the tab of talkable#5 and
+// its judge's pane, and the act harness showing panes through it (the
+// App's Panes.Show over it, with the harness's runner): the default Show
+// of actNewDeps over a fake. focuser false hides the fake's Focus.
+func showFake(t *testing.T, h *actHarness, b terminal.Endpoint, focuser bool) (*terminaltest.Fake, terminal.Group, terminal.Pane) {
+	t.Helper()
+	f := terminaltest.NewFake(b, terminal.Traits{Splits: true})
+	g, p, err := f.Open(context.Background(), terminal.GroupSpec{Label: "talkable#5", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Label(context.Background(), p.ID, "judge"); err != nil {
+		t.Fatal(err)
+	}
+	var tb terminal.Backend = f
+	if !focuser {
+		tb = struct{ terminal.Backend }{f}
+	}
+	h.run.Rules = append(h.run.Rules, execx.Rule{Prefix: []string{"/usr/bin/open", "-a"}})
+	h.d.Show = func(ctx context.Context, on terminal.Endpoint, pane string, raise bool) (app.Shown, error) {
+		if on != b {
+			t.Errorf("shown on %+v, want %+v", on, b)
+		}
+		return showOn(ctx, h.d.Cfg, on, tb, h.run, pane, raise)
+	}
+	return f, g, p
+}
+
+// showOn is showPaneOn over backend tb: the Panes OpenPanesWith opens on b
+// from cfg (Window included), shown with run's raise.
+func showOn(ctx context.Context, cfg *config.Config, b terminal.Endpoint, tb terminal.Backend, run execx.Runner, pane string, raise bool) (app.Shown, error) {
+	p, err := app.OpenPanesWith(cfg, b, nil, func(*config.Config, terminal.Endpoint) (terminal.Backend, error) { return tb, nil })
+	if err != nil {
+		return app.Shown{}, err
+	}
+	return p.Show(ctx, run, pane, raise)
+}
+
+// fakeFocused are the panes the fake backend focused.
+func fakeFocused(f *terminaltest.Fake) []string {
+	var out []string
+	for _, c := range f.Calls() {
+		if c.Method == "Focus" {
+			out = append(out, c.Target)
+		}
+	}
+	return out
+}
+
+// raisedApps are the apps the harness's runner brought to the front.
+func raisedApps(h *actHarness) []string {
+	var out []string
+	for _, c := range h.run.CallsWithPrefix("/usr/bin/open", "-a") {
+		out = append(out, c.Args[1])
+	}
+	return out
+}
+
+// `magnum open` off herdr focuses the pane through its backend, brings the
+// backend's app to the front (not with --no-reveal) and always prints where
+// the pane is; herdr's focus and reveal are never called. On Rex how
+// magnum's server gets into Rex for Mac is said once, on a line of its own:
+// not again on the same deps (the board keeps them for every o). A backend
+// with no Focuser still prints where the pane is and exits 0, and brings no
+// app to the front. On herdr it focuses as before.
+func TestOpenOffHerdrFocusesThePaneThroughItsBackend(t *testing.T) {
 	h := newActHarness(t)
 	h.d.Binding = rexPanes(h)
+	f, g, p := showFake(t, h, h.d.Binding, true)
 	pr := h.seedPR("talkable/talkable", 5, store.PRReviewed)
-	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", "p_1", "w_1")
+	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", p.ID, g.ID)
 	if code := h.cmd("open", "5"); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.errb.String())
 	}
 	if len(h.hd.focused) != 0 || len(h.reveals) != 0 {
-		t.Fatalf("off herdr: focused %v, revealed %+v", h.hd.focused, h.reveals)
+		t.Fatalf("off herdr herdr's focus or reveal ran: focused %v, revealed %+v", h.hd.focused, h.reveals)
 	}
-	actContains(t, h.out.String(), "found mg-talkable-5-judge", "Rex session reviews", "herdr's alone")
-	if strings.Contains(h.out.String(), "focused") {
-		t.Fatalf("says it focused off herdr: %s", h.out.String())
+	if !slices.Equal(fakeFocused(f), []string{p.ID}) || !slices.Equal(raisedApps(h), []string{"Rex"}) {
+		t.Fatalf("focused %q, raised %q; want the judge's pane and Rex for Mac", fakeFocused(f), raisedApps(h))
 	}
+	if want := "talkable#5 codex-judge: focused mg-talkable-5-judge at Rex session reviews, window talkable#5, block judge; Rex raised\n" +
+		"Rex for Mac shows magnum's Rex server once you add it as a host by its socket " + h.d.Binding.Socket + "\n"; h.out.String() != want {
+		t.Fatalf("stdout %q, want %q", h.out.String(), want)
+	}
+
+	h.out.Reset()
+	if code := h.cmd("open", "5", "--no-reveal", "--json"); code != 0 || len(raisedApps(h)) != 1 || len(fakeFocused(f)) != 2 {
+		t.Fatalf("--no-reveal: exit %d, raised %q, focused %q: %s", code, raisedApps(h), fakeFocused(f), h.errb.String())
+	}
+	actContains(t, h.out.String(), `"where": "Rex session reviews, window talkable#5, block judge"`)
+	if strings.Contains(h.out.String(), `"raised"`) || strings.Contains(h.out.String(), `"unfocused"`) || strings.Contains(h.out.String(), "as a host") {
+		t.Fatalf("--no-reveal --json, the hint said already: %s", h.out.String())
+	}
+
+	h.out.Reset()
+	showFake(t, h, h.d.Binding, false)
+	if code := h.cmd("open", "5"); code != 0 || len(raisedApps(h)) != 1 {
+		t.Fatalf("no Focuser: exit %d, raised %q: %s", code, raisedApps(h), h.errb.String())
+	}
+	if want := "talkable#5 codex-judge: found mg-talkable-5-judge at Rex session reviews, window talkable#5, block judge " +
+		"(not focused: rex focuses no pane in this build; Rex not raised: the pane is not focused)\n"; h.out.String() != want {
+		t.Fatalf("no Focuser: stdout %q, want %q", h.out.String(), want)
+	}
+
+	h.out.Reset()
+	h.d.hinted = false // a command of its own: new deps
+	if code := h.cmd("open", "5", "--json"); code != 0 {
+		t.Fatalf("--json: exit %d: %s", code, h.errb.String())
+	}
+	actContains(t, h.out.String(), `"hint": "Rex for Mac shows magnum's Rex server once you add it as a host by its socket `+h.d.Binding.Socket+`"`)
 
 	h.out.Reset()
 	h.d.Binding = terminal.Endpoint{}
@@ -78,6 +173,56 @@ func TestOpenOffHerdrFindsThePaneAndFocusesNothing(t *testing.T) {
 		t.Fatalf("on herdr: exit %d, focused %v: %s", code, h.hd.focused, h.errb.String())
 	}
 	actContains(t, h.out.String(), "focused mg-talkable-5-judge")
+	if strings.Contains(h.out.String(), " at ") {
+		t.Fatalf("on herdr the line changed: %s", h.out.String())
+	}
+}
+
+// Off herdr a judge whose pane is gone from the backend is herdr's agent
+// not found to open, which focuses another live pane of the PR as on herdr;
+// panes nothing can show (no Show) are named where they are, never an
+// error, and herdr's client is never called.
+func TestOpenOffHerdrFallsBackFromAGonePane(t *testing.T) {
+	h := newActHarness(t)
+	h.d.Binding = terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/501/herdr-core/magnum.sock"}
+	f, g, p := showFake(t, h, h.d.Binding, true)
+	pr := h.seedPR("talkable/talkable", 5, store.PRReviewed)
+	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", "p99", g.ID)
+	h.session(pr.ID, "claude-review", store.SessionLive, "mg-talkable-5-claude", p.ID, g.ID)
+	if code := h.cmd("open", "5"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errb.String())
+	}
+	if !slices.Equal(fakeFocused(f), []string{p.ID}) || len(h.hd.focused) != 0 {
+		t.Fatalf("focused %q in the backend, %q in herdr; want the live pane", fakeFocused(f), h.hd.focused)
+	}
+	actContains(t, h.out.String(), "the codex-judge pane is gone; focused", "at herdr-core session magnum, space reviews, tab talkable#5, pane judge; Herdr raised")
+
+	h.out.Reset()
+	h.d.Show = nil
+	if code := h.cmd("open", "5", "--role", "claude"); code != 0 {
+		t.Fatalf("no Show: exit %d: %s", code, h.errb.String())
+	}
+	actContains(t, h.out.String(), "found mg-talkable-5-claude", "magnum's panes are in herdr-core space reviews")
+}
+
+// Off herdr a session that names its agent but records no pane shows
+// nothing through the backend, which finds a pane by its id alone: the line
+// names the agent and where the panes are, nothing is focused or raised, and
+// the command exits 0.
+func TestOpenOffHerdrOfASessionWithNoPaneShowsNothing(t *testing.T) {
+	h := newActHarness(t)
+	h.d.Binding = terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/501/herdr-core/magnum.sock"}
+	f, g, _ := showFake(t, h, h.d.Binding, true)
+	pr := h.seedPR("talkable/talkable", 5, store.PRReviewed)
+	h.session(pr.ID, store.RoleJudge, store.SessionLive, "mg-talkable-5-judge", "", g.ID)
+	if code := h.cmd("open", "5"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, h.out.String(), h.errb.String())
+	}
+	if len(fakeFocused(f)) != 0 || len(raisedApps(h)) != 0 || len(h.hd.focused) != 0 {
+		t.Fatalf("focused %q in the backend, %q in herdr, raised %q", fakeFocused(f), h.hd.focused, raisedApps(h))
+	}
+	actContains(t, h.out.String(), "talkable#5 codex-judge: found mg-talkable-5-judge (",
+		"magnum's panes are in herdr-core space reviews; the session records no pane there")
 }
 
 // Off herdr a server that does not answer is named where the panes are,

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -418,9 +419,10 @@ func (e *Engine) forgetSend(ctx context.Context, key string) {
 // attentionRole) in herdr and reveals the herdr client in the terminal, at
 // most once per key and attentionWindow (the daemon must not keep stealing
 // focus). Dry runs, a missing herdr client and a PR without a live session
-// do nothing.
+// do nothing. Off herdr (no Focus) it shows the session's pane by its id
+// through the backend instead (showAttention), under the same rule.
 func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Session, kind, key string) {
-	if !e.cfg.Terminal.RevealOnAttention || e.d.DryRun || e.d.Focus == nil {
+	if !e.cfg.Terminal.RevealOnAttention || e.d.DryRun || e.d.Focus == nil && e.d.Show == nil {
 		return
 	}
 	if sess == nil {
@@ -430,14 +432,18 @@ func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Se
 		}
 		sess = &s
 	}
-	target := deref(sess.AgentName)
-	if target == "" {
-		target = deref(sess.HerdrPaneID)
+	target := cmp.Or(deref(sess.AgentName), deref(sess.HerdrPaneID))
+	if e.d.Focus == nil {
+		target = deref(sess.HerdrPaneID) // off herdr a pane is found by its id alone
 	}
 	if target == "" {
 		return
 	}
 	if ok, err := e.st.ShouldSend(ctx, "reveal:"+key, attentionWindow); err != nil || !ok {
+		return
+	}
+	if e.d.Focus == nil {
+		e.showAttention(ctx, prID, target)
 		return
 	}
 	if err := e.d.Focus(ctx, target); err != nil {
@@ -451,6 +457,20 @@ func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Se
 		}
 	}
 	e.log.Info("revealed a PR that needs attention", "pr", prID, "target", target)
+}
+
+// showAttention is revealAttention off herdr: pane shown through the
+// backend (Deps.Show), and where it is logged with what was done. A pane
+// that could not be found is a warning; a focus or a raise that could not
+// be done is in the note.
+func (e *Engine) showAttention(ctx context.Context, prID int64, pane string) {
+	s, err := e.d.Show(ctx, pane)
+	if err != nil {
+		e.log.Warn("reveal on attention: find the pane", "pane", pane, "err", err)
+		return
+	}
+	e.log.Info("revealed a PR that needs attention", "pr", prID, "where", s.Where.String(), "focused", s.Focused,
+		"raised", s.Raised, "note", s.Note)
 }
 
 // attentionRole is the role whose pane shows why the PR needs the operator,

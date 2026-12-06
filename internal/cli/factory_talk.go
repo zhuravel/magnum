@@ -16,12 +16,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 const factoryTalkUsage = "talk <task>"
@@ -82,8 +84,21 @@ func runFactoryTalkCmd(c *Context, pos []string) int {
 // agent on the factory's session, then the terminal on that session comes
 // to the front (revealSession's call). A step that fails is said on stderr
 // and the next still runs: the liaison talks all the same, and you may find
-// it yourself.
+// it yourself. Off herdr (the factory's panes on Rex or herdr-core) the pane
+// is shown through their backend instead, and where it is printed, with the
+// backend's hint below it (the command's one show).
 func stepIntoLiaison(ctx context.Context, c *Context, id int64) {
+	if fb := c.Config.FactoryPanes(); offHerdr(fb) {
+		shown, err := showLiaison(ctx, c, fb, id, func(ctx context.Context, pane string) (app.Shown, error) {
+			return daemonSys.showPane(ctx, c.Config, fb, pane)
+		})
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "magnum factory talk: %v\n", err)
+			return
+		}
+		fmt.Fprintln(c.Stdout, withHint(steppedInto("the liaison", shown), shown.Hint))
+		return
+	}
 	session := c.Config.FactoryHerdr()
 	target, err := liaisonTarget(ctx, c, id)
 	if err == nil {
@@ -102,22 +117,42 @@ func stepIntoLiaison(ctx context.Context, c *Context, id int64) {
 	}
 }
 
+// showLiaison is the step into task id's liaison off herdr, on the
+// factory's panes at fb: its pane (liaisonSession) shown by show, which the
+// caller says (steppedInto). No pane recorded, and one show cannot find,
+// are the error.
+func showLiaison(ctx context.Context, c *Context, fb terminal.Endpoint, id int64,
+	show func(ctx context.Context, pane string) (app.Shown, error)) (app.Shown, error) {
+	s, err := liaisonSession(ctx, c, id)
+	if err != nil {
+		return app.Shown{}, fmt.Errorf("could not find the liaison's pane in %s: %w", fb.Where(), err)
+	}
+	pane := store.Deref(s.HerdrPaneID)
+	if pane == "" {
+		return app.Shown{}, fmt.Errorf("could not find the liaison's pane in %s: its session records no pane", fb.Where())
+	}
+	shown, err := show(ctx, pane)
+	if err != nil {
+		return app.Shown{}, fmt.Errorf("could not find the liaison's pane in %s: %w", fb.Where(), err)
+	}
+	return shown, nil
+}
+
+// steppedInto is the line of a step into who's pane off herdr: "you're in
+// the pane of <who>: <where>" when the backend focused it, else "<who>'s
+// pane is at <where>", with the app raised and the note (shownLine).
+func steppedInto(who string, s app.Shown) string {
+	if s.Focused {
+		return "you're in the pane of " + who + ": " + shownLine(s)
+	}
+	return who + "'s pane is at " + shownLine(s)
+}
+
 // liaisonTarget is the agent to focus for task id's liaison: its live
 // session in the factory's agents store (its name, else its pane). No
 // session, or no store yet, is an error that says so.
 func liaisonTarget(ctx context.Context, c *Context, id int64) (string, error) {
-	if !fsx.Exists(c.Layout.FactoryAgentsDB()) {
-		return "", errors.New("no agent of the factory ran yet")
-	}
-	st, err := openFactoryAgentsStore(c.Layout)
-	if err != nil {
-		return "", fmt.Errorf("the factory's agents cannot be read: %w", err)
-	}
-	defer st.Close()
-	s, err := runtime.LiaisonSession(ctx, st, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return "", errors.New("the task has no liaison live in the agents store")
-	}
+	s, err := liaisonSession(ctx, c, id)
 	if err != nil {
 		return "", err
 	}
@@ -126,4 +161,22 @@ func liaisonTarget(ctx context.Context, c *Context, id int64) (string, error) {
 		return "", errors.New("the liaison's session names no agent and no pane")
 	}
 	return target, nil
+}
+
+// liaisonSession is task id's liaison's live session in the factory's
+// agents store. No session, or no store yet, is an error that says so.
+func liaisonSession(ctx context.Context, c *Context, id int64) (store.Session, error) {
+	if !fsx.Exists(c.Layout.FactoryAgentsDB()) {
+		return store.Session{}, errors.New("no agent of the factory ran yet")
+	}
+	st, err := openFactoryAgentsStore(c.Layout)
+	if err != nil {
+		return store.Session{}, fmt.Errorf("the factory's agents cannot be read: %w", err)
+	}
+	defer st.Close()
+	s, err := runtime.LiaisonSession(ctx, st, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Session{}, errors.New("the task has no liaison live in the agents store")
+	}
+	return s, err
 }

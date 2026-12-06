@@ -181,6 +181,12 @@ session = "magnum"                # the one core session that holds both daemons
                                   # another session's (default's in any case) is refused
 review_space = "reviews"          # the review panes' space in the Herdr app
 factory_space = "factory"         # the factory's, apart from it
+app_home = "~/.config/herdr-app-magnum"   # the home (HERDR_APP_HOME) of the Herdr app window you open on session
+                                  # (`open -n -a Herdr --env HC_SESSION=magnum --env HERDR_APP_HOME=<this>`):
+                                  # magnum open, o and reveal_on_attention select the pane's space, tab and pane
+                                  # there with `herdr-app do`, which never opens a window, and raise the app only
+                                  # once it did; "" = print where it is alone; never ~/.config/herdr-app or
+                                  # $XDG_CONFIG_HOME/herdr-app, your own window's home, nor a link to it (refused)
 
 [board]
 # badges = { "Flagged" = "🚩" }     # GitHub label → what the PR board shows before the title (case and leading

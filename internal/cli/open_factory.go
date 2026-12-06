@@ -18,7 +18,10 @@ package cli
 // push, its fixer rests, and open with no --role opens the pane of magnum's
 // review instead (openFactoryReview). --role naming one of magnum's review
 // roles keeps open's rule for magnum's panes, the restore aside; magnum's
-// fix role does not fix the PR, and is refused.
+// fix role does not fix the PR, and is refused. Off herdr (the factory's
+// panes on Rex or herdr-core, Config.FactoryPanes) the fixer's pane is
+// shown through their backend instead, and where it is printed
+// (openFactoryFixerShown).
 
 import (
 	"cmp"
@@ -35,6 +38,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -249,6 +253,9 @@ func openFactoryFixer(ctx context.Context, c *Context, d *actDeps, t actTarget, 
 	}
 	target := cmp.Or(store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID))
 	res.Agent, res.PaneID, res.WorkspaceID = store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID), store.Deref(sess.HerdrWorkspaceID)
+	if fb := d.Cfg.FactoryPanes(); offHerdr(fb) {
+		return openFactoryFixerShown(ctx, c, d, label, o, res, fb, back)
+	}
 	fs := d.Cfg.FactoryHerdr()
 	res.Note = "in the factory's herdr session " + fs.Name
 	if err := d.factoryHerdrOf(fs).AgentFocus(ctx, target); err != nil {
@@ -275,6 +282,23 @@ func openFactoryFixer(ctx context.Context, c *Context, d *actDeps, t actTarget, 
 	}
 	fmt.Fprintln(c.Stdout, actFocusLine(res))
 	return 0
+}
+
+// openFactoryFixerShown is openFactoryFixer's step into the fixer's pane
+// off herdr, on the factory's panes at fb: shown through their backend
+// (actDeps.show), never through a client of the factory's herdr session,
+// and where it is printed. A pane the backend does not list says how the
+// fixer comes back (back), as a pane herdr no longer has does.
+func openFactoryFixerShown(ctx context.Context, c *Context, d *actDeps, label string, o openOpts, res actFocusResult, fb terminal.Endpoint,
+	back string) int {
+	res.Note = "in the factory's panes"
+	if err := d.show(ctx, &res, fb, res.PaneID, o.noReveal); err != nil {
+		if herdr.IsCode(err, herdr.CodeAgentNotFound) {
+			return openFail(c, o, res, fmt.Errorf("%s: the factory's fixer pane is gone (%s lists no pane %s); %s", label, fb.Where(), res.PaneID, back))
+		}
+		return openFail(c, o, res, err)
+	}
+	return openShown(c, o, res, nil)
 }
 
 // factoryFixerSession is the open session of role (starting or live, with

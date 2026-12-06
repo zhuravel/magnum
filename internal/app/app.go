@@ -6,6 +6,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -548,9 +549,9 @@ func HerdrSession(b terminal.Endpoint) herdr.Session {
 // App's (an eval replay, the factory's local review).
 type Panes struct {
 	// Herdr is herdr's client of the binding's session; nil off herdr,
-	// where the herdr-only features (focus, the reveal and the window a
-	// daemon opens on its session, sidebar tokens, popups, the server's
-	// stop) skip.
+	// where the herdr-only features (the window a daemon opens on its
+	// session, sidebar tokens, popups, the server's stop) skip, and a pane
+	// is focused and its app raised through Terminal instead (Show).
 	Herdr *herdr.Client
 	// Terminal is the binding through the terminal seam: herdrterm over
 	// Herdr on herdr, rexterm or hcterm off it.
@@ -563,6 +564,12 @@ type Panes struct {
 	Agents agents.Herdr
 	// Binding is where the panes are.
 	Binding terminal.Endpoint
+	// Window is the command that opens the window of the app that shows
+	// the panes, which Show gives when it cannot focus a pane: on
+	// herdr-core the Herdr app window on [herdr_core] app_home, on the
+	// binding's core session (HerdrWindow); "" for none (herdr, Rex, no
+	// app_home).
+	Window string
 }
 
 // Backends opens the terminal of a binding off herdr (OpenPanesWith).
@@ -600,23 +607,50 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 	if err != nil {
 		return Panes{}, fmt.Errorf("open magnum's panes in %s %s: %w", b.BackendName(), b.Name, err)
 	}
-	return Panes{Terminal: t, Agents: herdrshim.New(t, herdrshim.Options{Programs: agentPrograms(cfg)}), Binding: b}, nil
+	p := Panes{Terminal: t, Agents: herdrshim.New(t, herdrshim.Options{Programs: agentPrograms(cfg)}), Binding: b}
+	if b.BackendName() == terminal.BackendHerdrCore {
+		p.Window = HerdrWindow(cmp.Or(coreSession(b.Socket), cfg.HerdrCore.Session), cfg.HerdrCore.AppHome)
+	}
+	return p, nil
+}
+
+// herdrAppBundle is the Herdr app's bundle, which HerdrWindow opens.
+const herdrAppBundle = "/Applications/Herdr.app"
+
+// HerdrWindow is the command that opens the Herdr app window whose home is
+// home (~ expanded) on herdr-core session session (`open -n -a
+// /Applications/Herdr.app --env HC_SESSION=<session> --env
+// HERDR_APP_HOME=<home>`, each quoted for a shell): the window magnum's
+// panes show in, which only you open. "" with no home or no session: the
+// app would open on its own home or core session, which are yours.
+func HerdrWindow(session, home string) string {
+	if session == "" || home == "" {
+		return ""
+	}
+	return "open -n -a " + execx.ShellQuote(herdrAppBundle) + " --env HC_SESSION=" + execx.ShellQuote(session) +
+		" --env HERDR_APP_HOME=" + execx.ShellQuote(paths.Expand(home))
 }
 
 // openAdapter is the terminal of a binding off herdr: Rex's session through
 // the rex CLI ([rex] binary; when empty rex on PATH, else on macOS the CLI
 // in Rex for Mac's server bundle: rexterm.FindCLI, as `magnum panes up rex`
-// finds it), herdr-core's space over its core's socket.
+// finds it), herdr-core's space over its core's socket, which focuses its
+// panes in the Herdr app window [herdr_core] app_home names, through the
+// app's CLI it finds (hcterm.FindApp).
 func openAdapter(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+	home, _ := os.UserHomeDir() // none: the CLIs on PATH alone
 	if b.BackendName() == terminal.BackendRex {
-		home, _ := os.UserHomeDir() // none: rex on PATH alone
 		cli, err := rexterm.FindCLI(cfg.Rex.Binary, home)
 		if err != nil {
 			return nil, err
 		}
 		return rexterm.New(cli, b)
 	}
-	return hcterm.New(b)
+	hc, err := hcterm.New(b)
+	if err != nil {
+		return nil, err
+	}
+	return hc.WithApp(hcterm.App{Bin: hcterm.FindApp(home), Home: cfg.HerdrCore.AppHome}), nil
 }
 
 // agentPrograms maps each agent kind the config declares, as a pane names

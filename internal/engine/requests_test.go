@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -391,6 +392,44 @@ func TestRevealOnAttention(t *testing.T) {
 	defer mu.Unlock()
 	if len(focused) != 1 {
 		t.Fatalf("revealed again inside the window: %v", focused)
+	}
+}
+
+// Off herdr a PR that needs attention shows its judge's pane, by its pane
+// id, through the backend (Show) once per attention, as on herdr.
+func TestRevealOnAttentionOffHerdrShowsTheJudgesPaneOnce(t *testing.T) {
+	var mu sync.Mutex
+	var shown []string
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Terminal.RevealOnAttention = true
+		h.d.Focus, h.d.Reveal = nil, nil
+		h.d.Show = func(_ context.Context, pane string) (app.Shown, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			shown = append(shown, pane)
+			return app.Shown{Focused: true, Raised: "Rex"}, nil
+		}
+	})
+	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
+		return pipeline.RoundResult{Outcome: pipeline.OutcomeBlocked, Error: "judge needs a decision"}, nil
+	}
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick()
+	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1"})
+	h.tick()
+	h.advance(5 * time.Minute)
+	h.tick()
+	pr := h.wantState(2, store.PRNeedsAttention)
+	judge, err := h.st.LiveSessionByPRRole(h.ctx, pr.ID, "codex-judge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.revealAttention(h.ctx, pr.ID, nil, pipeline.OutcomeBlocked, h.e.attentionKey(pr.ID, pipeline.OutcomeBlocked))
+	mu.Lock()
+	defer mu.Unlock()
+	if want := deref(judge.HerdrPaneID); want == "" || !slices.Equal(shown, []string{want}) {
+		t.Fatalf("shown %v, want the judge's pane %q once", shown, want)
 	}
 }
 
