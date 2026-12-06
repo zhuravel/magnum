@@ -203,8 +203,14 @@ func newShimEnv(t *testing.T) (*env, *shellBackend) {
 // newShimEnvWith is newShimEnv over a fake of traits tr.
 func newShimEnvWith(t *testing.T, tr terminal.Traits) (*env, *shellBackend) {
 	t.Helper()
+	return newShimEnvOn(t, terminal.BackendRex, tr)
+}
+
+// newShimEnvOn is newShimEnv over a fake of backend and traits tr.
+func newShimEnvOn(t *testing.T, backend string, tr terminal.Traits) (*env, *shellBackend) {
+	t.Helper()
 	e := newEnv(t)
-	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: "rex", Name: "reviews", Socket: "/tmp/rex-test.sock"}, tr),
+	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: backend, Name: "reviews", Socket: "/tmp/" + backend + "-test.sock"}, tr),
 		now: e.clock.Now}
 	d := e.m.d
 	d.Herdr = herdrshim.New(b, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},

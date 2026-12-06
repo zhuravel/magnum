@@ -815,7 +815,7 @@ func TestTheStatusIsTheProgramsOwnRecord(t *testing.T) {
 
 // List and Get read each pane's foreground with it, from the process call
 // they make anyway: known, the shell alone exactly when Process says an idle
-// shell, and the foreground's name.
+// shell, the foreground's name, and the shell's pid.
 func TestListAndGetReadTheForegroundProcessDoes(t *testing.T) {
 	for _, mac := range []bool{false, true} {
 		f := newFakeRex(mac)
@@ -833,7 +833,7 @@ func TestListAndGetReadTheForegroundProcessDoes(t *testing.T) {
 				t.Fatal(err)
 			}
 			lead := pi.Foreground[0]
-			want := terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi), Name: lead.Name, Argv0: lead.Argv[0]}
+			want := terminal.Foreground{Known: true, Shell: terminal.IdleShell(pi), Name: lead.Name, Argv0: lead.Argv[0], ShellPID: pi.ShellPID}
 			p, err := b.Get(t.Context(), root.ID)
 			if err != nil {
 				t.Fatal(err)

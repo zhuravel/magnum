@@ -1269,6 +1269,7 @@ func TestStatusAtAndTurnAreTheCoresOwn(t *testing.T) {
 // Process's IdleShell says), else the leader's name; a foreground the core
 // has not sampled yet (none for about a quarter of a second after a start),
 // or a terminal whose pid it does not know, is no shell and has no name yet.
+// The terminal's pid is its shell's (ShellPID), 0 when it is not known.
 func TestListAndGetReadTheForeground(t *testing.T) {
 	f := newFakeCore(t)
 	b := f.backend("reviews")
@@ -1277,15 +1278,15 @@ func TestListAndGetReadTheForeground(t *testing.T) {
 		want         terminal.Foreground
 	}{
 		{"its shell", `"pid":4101,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Shell: true, Name: "zsh", Argv0: "-zsh"}},
+			terminal.Foreground{Known: true, Shell: true, Name: "zsh", Argv0: "-zsh", ShellPID: 4101}},
 		{"a program", `"pid":4101,"foreground":{"pid":4242,"name":"claude","argv":["claude"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Name: "claude", Argv0: "claude"}},
+			terminal.Foreground{Known: true, Name: "claude", Argv0: "claude", ShellPID: 4101}},
 		{"a program named by its version", `"pid":4101,"foreground":{"pid":4243,"name":"2.1.336","argv":["claude","--name","PR #5"],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Name: "2.1.336", Argv0: "claude"}},
+			terminal.Foreground{Known: true, Name: "2.1.336", Argv0: "claude", ShellPID: 4101}},
 		{"a program with no argv", `"pid":4101,"foreground":{"pid":4244,"name":"codex","argv":[],"cwd":"/tmp"}`,
-			terminal.Foreground{Known: true, Name: "codex"}},
-		{"not sampled yet", `"pid":4101`, terminal.Foreground{Known: true}},
-		{"not sampled yet, null", `"pid":4101,"foreground":null`, terminal.Foreground{Known: true}},
+			terminal.Foreground{Known: true, Name: "codex", ShellPID: 4101}},
+		{"not sampled yet", `"pid":4101`, terminal.Foreground{Known: true, ShellPID: 4101}},
+		{"not sampled yet, null", `"pid":4101,"foreground":null`, terminal.Foreground{Known: true, ShellPID: 4101}},
 		{"no pid known", `"pid":null,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/tmp"}`,
 			terminal.Foreground{Known: true, Name: "zsh", Argv0: "-zsh"}},
 	} {

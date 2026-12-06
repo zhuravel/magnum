@@ -39,7 +39,9 @@ const (
 	// continueAfterDeny); the run goes on.
 	ObsDenyContinued ObservationKind = "deny_continued"
 	// ObsLost: the pane or the agent is gone; the session is now lost (its
-	// session_id kept for ResumeID). Run carries the run that was in flight.
+	// session_id kept for ResumeID). Run carries the run that was in flight,
+	// and Restart the restart of the pane server that ended the agent, when
+	// one did (restart.go).
 	ObsLost ObservationKind = "lost"
 )
 
@@ -72,6 +74,13 @@ type Observation struct {
 	// included. The review daemon's observe clock takes its next reading
 	// then.
 	SecondReadingAt time.Time
+	// Restart is, for an ObsLost, the restart of the pane server that ended
+	// the session's agent (a hint backend's, which the terminal bridge
+	// noticed: restart.go); nil for any other loss, and always on herdr.
+	// Such a session is lost at the first pass that misses it, LostGrace or
+	// not, and its conversation resumes in its own pane where the pane is
+	// still there.
+	Restart *PaneRestart
 	// pane is the pane's own status on a hint backend, where Status is the
 	// decided state (decided); "" on herdr, whose status Status is.
 	pane herdr.Status
@@ -281,7 +290,8 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 	_, paneOK := panes[paneID]
 
 	lost := func() (Observation, error) {
-		if m.liveSince(s).After(capturedAt.Add(-LostGrace)) {
+		restart := m.lostToRestart(s, capturedAt) // restart.go: the server's restart ended it, so no wait
+		if restart == nil && m.liveSince(s).After(capturedAt.Add(-LostGrace)) {
 			return o, nil // the snapshot may predate the agent: judge it next tick
 		}
 		if err := m.markLost(ctx, s); err != nil {
@@ -289,6 +299,7 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		}
 		o.Kind = ObsLost
 		o.Session.State = store.SessionLost
+		o.Restart = restart
 		return o, nil
 	}
 

@@ -223,3 +223,29 @@ func TestTheFakeFocusesAPaneAndTypesNothing(t *testing.T) {
 		t.Fatalf("Focus with the server stopped = %v, want ErrNoServer", err)
 	}
 }
+
+// Lose ends every pane and group as herdr-core's holder loss does: the
+// server answers, lists none, finds no old id, and keeps its instance.
+func TestLoseEndsEveryPaneWhileTheServerRunsOn(t *testing.T) {
+	ctx := context.Background()
+	f := terminaltest.NewFake(terminal.Endpoint{Name: "reviews"}, terminal.Traits{IDsSurviveRestart: true, ProgramsSurviveRestart: true})
+	g, root, err := f.Open(ctx, terminal.GroupSpec{Label: "talkable-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := f.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Lose()
+	v, err := f.List(ctx)
+	if err != nil || len(v.Groups) != 0 || len(v.Panes) != 0 || v.Instance != before.Instance {
+		t.Fatalf("after Lose the List is %+v (%v), want none, instance %q", v, err, before.Instance)
+	}
+	if _, err := f.Get(ctx, root.ID); !errors.Is(err, terminal.ErrGone) {
+		t.Fatalf("Get of the lost pane %s = %v, want ErrGone", root.ID, err)
+	}
+	if err := f.CloseGroup(ctx, g.ID); err == nil {
+		t.Fatalf("the lost group %s closed", g.ID)
+	}
+}
