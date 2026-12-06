@@ -72,10 +72,17 @@ func backgroundNudge(n int) string {
 }
 
 // errRecoveriesSpent is a recovery asked for once the recoveries of a
-// role's attempt ran out.
-type errRecoveriesSpent struct{ n int }
+// role's attempt ran out: its own (MaxRecoveries), or those the restarts
+// of its pane server caused (restarts: MaxRestartRecoveries).
+type errRecoveriesSpent struct {
+	n        int
+	restarts bool
+}
 
 func (e errRecoveriesSpent) Error() string {
+	if e.restarts {
+		return fmt.Sprintf("its pane server restarted under it %d times in this stage", e.n)
+	}
 	return fmt.Sprintf("no progress after %d recoveries", e.n)
 }
 
@@ -211,7 +218,7 @@ func (r *Runtime) watch(ctx context.Context, st *roleState, run store.Run, now t
 		return Event{}, false // a pause, a refusal or you in the pane: no step now
 	}
 	if recovering || (run.ID == "" && !climbing) {
-		err := r.recoverRole(ctx, t, a, st.role, noProgressLead+NoProgressAfter.String(), run.ID != "")
+		err := r.recoverRole(ctx, t, a, st.role, noProgressLead+NoProgressAfter.String(), run.ID != "", false)
 		if spent, ok := errors.AsType[errRecoveriesSpent](err); ok {
 			return r.lostEvent(t, a, st.role, spent), true
 		}
@@ -280,8 +287,9 @@ func (r *Runtime) recoverDue(ctx context.Context, st *roleState, inFlight bool) 
 		return Event{}, false // a task that waits on you: the recovery stays due, for when it is at work again
 	}
 	// A restart of the pane server ended the role's turn with its agent
-	// (lostTo): a drain holds its recovery as one with no turn in flight.
-	err = r.recoverRole(ctx, t, a, st.role, cmp.Or(lostTo, "its pane was lost"), inFlight && lostTo == "")
+	// (lostTo): a drain holds its recovery as one with no turn in flight,
+	// and it is counted apart, as the restart's.
+	err = r.recoverRole(ctx, t, a, st.role, cmp.Or(lostTo, "its pane was lost"), inFlight && lostTo == "", lostTo != "")
 	if spent, ok := errors.AsType[errRecoveriesSpent](err); ok {
 		return r.lostEvent(t, a, st.role, spent), true
 	}
@@ -467,14 +475,45 @@ func (r *Runtime) RecoverLost(ctx context.Context, t registry.Task, a registry.A
 	case owned:
 		return nil
 	}
-	err = r.recoverRole(ctx, t, a, role, "its pane was lost or its recovery left no turn", false)
+	why, byRestart := r.restartCut(ctx, t, role.Name)
+	err = r.recoverRole(ctx, t, a, role, cmp.Or(why, "its pane was lost or its recovery left no turn"), false, byRestart)
 	switch spent, ok := errors.AsType[errRecoveriesSpent](err); {
 	case ok:
 		r.emit("", r.lostEvent(t, a, role, spent))
 	case err != nil && !errors.Is(err, errRefusedRole):
 		r.waitToRecover(a.ID, role.Name)
+		if byRestart {
+			r.dueAfterRestart(a.ID, role.Name, why)
+		}
 	}
 	return err
+}
+
+// restartCut is why a restart of the pane server cut the last turn of role
+// of task t, whose run cutByRestart abandoned with no turn in its place
+// since (the role's newest run): a stage rebuilt after a daemon restart
+// recovers it as the restart's (byRestart), counted apart. "" and false for
+// any other last run, or a store that cannot tell.
+func (r *Runtime) restartCut(ctx context.Context, t registry.Task, role string) (string, bool) {
+	pr, err := r.ownerRow(ctx, t.ID)
+	if err != nil {
+		return "", false
+	}
+	runs, err := r.st.RunsByPR(ctx, pr.ID)
+	if err != nil {
+		return "", false
+	}
+	var last *store.Run
+	for i := range runs {
+		if runs[i].Role == role && (last == nil || !runs[i].CreatedAt.Before(last.CreatedAt)) {
+			last = &runs[i]
+		}
+	}
+	if last == nil || last.State != store.RunAbandoned {
+		return "", false
+	}
+	why, ok := strings.CutPrefix(store.Deref(last.Error), RecoveryPrefix+restartCutWord)
+	return why, ok && why != ""
 }
 
 // turnAtWork reports whether a run of role of task t is in flight in a live
@@ -535,8 +574,12 @@ func (r *Runtime) lostEvent(t registry.Task, a registry.Attempt, role config.Rol
 // watchdog recovers it once the drain is lifted. One whose recovery turn
 // hangs in flight (inFlight) takes its next step all the same, as the climb
 // of a turn in flight does: the drain waits for that turn, and only this
-// step cuts it.
-func (r *Runtime) recoverRole(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role, why string, inFlight bool) error {
+// step cuts it. A recovery a restart of the pane server caused (byRestart)
+// is counted apart (recoveryCounts' restarts, of MaxRestartRecoveries) and
+// spends none of the role's own: it runs at once, as the role's first
+// does, a resume while the role has a conversation.
+func (r *Runtime) recoverRole(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role, why string,
+	inFlight, byRestart bool) error {
 	st, err := r.stateFor(ctx, a.ID, role.Name)
 	if err != nil {
 		return err
@@ -558,7 +601,7 @@ func (r *Runtime) recoverRole(ctx context.Context, t registry.Task, a registry.A
 		return err
 	}
 	unprompted := !r.hadPrompt(ctx, t.ID, a.ID, role.Name)
-	used := r.recoveriesUsed(ctx, st)
+	used, restarts := r.recoveryCounts(ctx, st.taskID, st.key.attempt, st.role.Name)
 	now := r.now()
 	r.mu.Lock()
 	if st.lost || used >= MaxRecoveries {
@@ -567,8 +610,17 @@ func (r *Runtime) recoverRole(ctx context.Context, t registry.Task, a registry.A
 		r.mu.Unlock()
 		return errRecoveriesSpent{n: used}
 	}
+	if byRestart && restarts >= MaxRestartRecoveries {
+		st.recovering = false
+		r.voidDue(st)
+		r.mu.Unlock()
+		return errRecoveriesSpent{n: restarts, restarts: true}
+	}
 	n := used + 1
-	if st.dueAt.IsZero() {
+	switch {
+	case byRestart: // at once, the restart's own count
+		n, st.dueAt = restarts+1, now
+	case st.dueAt.IsZero():
 		st.dueAt = now.Add(RecoveryWaits[n-1])
 	}
 	if now.Before(st.dueAt) {
@@ -589,10 +641,13 @@ func (r *Runtime) recoverRole(ctx context.Context, t registry.Task, a registry.A
 		return nil
 	}
 	step := recoveryStep(n, resume, unprompted)
+	if byRestart {
+		step = recoveryStep(1, resume, unprompted) // the conversation goes on while there is one
+	}
 	st.dueAt, st.recovering, st.dueQuiet, st.dueSaid = time.Time{}, true, false, false
 	r.mu.Unlock()
-	r.log.Warn("a role is recovered", "task", t.ID, "role", role.Name, "why", why, "step", step, "recovery", n)
-	r.noteRecovery(ctx, t, a, role.Name, n, step, why)
+	r.log.Warn("a role is recovered", "task", t.ID, "role", role.Name, "why", why, "step", step, "recovery", n, "restart", byRestart)
+	r.noteRecovery(ctx, t, a, role.Name, n, step, why, byRestart)
 	switch step {
 	case "resume":
 		err = r.restart(ctx, t, a, st, true, why)

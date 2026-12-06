@@ -1,19 +1,24 @@
 package engine
 
-// The move of magnum's panes to another herdr session. Each herdr server
-// numbers its workspaces, tabs and panes from w1, so the registry's herdr
-// ids are good only on the server that gave them: store.KVHerdrPanes names
-// it, and the App opens its panes there (Deps.Binding), never where the
-// config says. When [herdr] review_session names another session
-// (config.Config.ReviewHerdr; ReviewPanes on [panes] backend, compared as
-// bindings, terminal.Endpoint.Same), the daemon moves them. Until then it holds
+// The move of magnum's panes to another place: another herdr session, or
+// (bridge S11) a Rex session or a herdr-core space, and back. Each server
+// numbers its own ids (herdr its workspaces, tabs and panes from w1), so
+// the registry's ids are good only where they came from:
+// store.KVHerdrPanes records that binding, and the App opens its panes
+// there (Deps.Binding), never where the config says. When the config puts
+// the review panes elsewhere (config.Config.ReviewPanes: [panes] backend,
+// [herdr] review_session on herdr; compared as whole bindings,
+// terminal.Endpoint.Same), the daemon moves them. Until then it holds
 // whatever would open panes in the old session, as a drain does
 // (panesMoving: rounds, retros, curations, the gate, fixes, whiteboards,
 // opens). At the first tick with nothing in flight (restartForBuild) it
 // rebinds the sessions of every PR that records a herdr id to the panes that
 // hold their conversations (Agents.Recover), parks them and closes their
-// retired panes, in the old session; forgets every id (store.ForgetHerdrIDs: the live rows
-// become lost and resume by their conversations); records the new session;
+// retired panes, in the old session; binds the new place to its server's
+// ids (Deps.BindPanes: Rex's session by its full id, found by its label or
+// made, a label two sessions share refused, never guessed; herdr-core's
+// core by its id); forgets every id (store.ForgetHerdrIDs: the live rows
+// become lost and resume by their conversations); records the bound place;
 // toasts once in your session; and exits (ErrRestartForPanes) for launchd to
 // start the daemon there (a daemon launchd does not run exits too, and says
 // to start it again by hand: panesMovedByHand). A park that is refused, an old server that does
@@ -23,9 +28,13 @@ package engine
 // panesMoveToastAfter: herdr restores a session's workspaces when its
 // server starts again, and resumes their agents in their conversations, so
 // the move waits for that server to park them there (a named old session
-// the daemon opens itself, never yours). The record of the old session
-// changes last, so a move cut short starts again at the next start, where
-// the steps done already change nothing.
+// the daemon opens itself, never yours; off herdr `magnum panes up`, which
+// each daemon's start runs too). The record of the old session changes
+// last, so a move cut short starts again at the next start, where the
+// steps done already change nothing. A bound place that is gone (Rex's
+// session closed, a herdr-core core with a new state: checkBound) is bound
+// again the same way, at an idle tick, without the parks: its panes are
+// gone with it, and an old id could name another pane in a new state.
 
 import (
 	"context"
@@ -36,6 +45,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
@@ -60,7 +71,7 @@ const (
 // magnum's panes to the herdr session the config names: the exit is
 // non-zero, so launchd starts it again, and the new daemon's App opens its
 // panes there.
-var ErrRestartForPanes = errors.New("magnum's panes moved to another herdr session and nothing is in flight; exiting for launchd to start the daemon there")
+var ErrRestartForPanes = errors.New("magnum's panes moved to another place and nothing is in flight; exiting for launchd to start the daemon there")
 
 // startByHand is what a daemon launchd does not run says once it moved
 // magnum's panes: nothing starts it again in the new session.
@@ -72,8 +83,8 @@ const startByHand = "start it again by hand (`magnum daemon`)"
 type panesMovedByHand struct{}
 
 func (panesMovedByHand) Error() string {
-	return "magnum's panes moved to another herdr session and nothing is in flight; launchd does not run this daemon, so " +
-		"nothing starts it in the new session: " + startByHand
+	return "magnum's panes moved to another place and nothing is in flight; launchd does not run this daemon, so " +
+		"nothing starts it in the new place: " + startByHand
 }
 
 func (panesMovedByHand) Is(target error) bool { return target == ErrRestartForPanes }
@@ -121,26 +132,128 @@ func ReadPanesMove(ctx context.Context, st *store.Store) (PanesMove, bool) {
 // review panes (config.Config.ReviewPanes), when they are two destinations
 // (terminal.Endpoint.Same: on herdr two servers, as before; on Rex and
 // herdr-core, whose destinations share their server's socket, two sessions
-// or spaces). None for a daemon that knows no binding (a replay's engine),
-// a dry run, `magnum daemon --once` (no launchd starts it again) or one
-// with no agents to park.
+// or spaces), or when the bound place is gone and must be bound again
+// (rebindWhy). None for a daemon that knows no binding (a replay's
+// engine), a dry run, `magnum daemon --once` (no launchd starts it again)
+// or one with no agents to park.
 func (e *Engine) panesMoveDue() (from, to terminal.Endpoint, ok bool) {
 	from = e.d.Binding
 	if e.d.DryRun || e.once || e.d.Agents == nil || e.d.Herdr == nil || from.Socket == "" || e.cfg == nil {
 		return terminal.Endpoint{}, terminal.Endpoint{}, false
 	}
 	to = e.cfg.ReviewPanes()
-	return from, to, !from.Same(to)
+	return from, to, !from.Same(to) || e.rebindWhy() != ""
 }
 
 // panesMoving is why the daemon holds new work for a move of magnum's
 // panes ("" = none is due): stopping and draining count it.
 func (e *Engine) panesMoving() string {
 	from, to, ok := e.panesMoveDue()
-	if !ok {
+	switch {
+	case !ok:
 		return ""
+	case from.Same(to):
+		return "binding magnum's panes again in " + to.Where() + ": " + e.rebindWhy()
 	}
 	return "moving magnum's panes from " + terminal.Between(from, to)
+}
+
+// boundCheckEvery is how often, past the daemon's start, a tick asks
+// whether the place the registry's ids belong to is still there
+// (checkBound): one call of its server's.
+const boundCheckEvery = 10 * time.Minute
+
+// rebindWhy is why the bound place of the registry's ids is gone, so the
+// daemon binds its panes again (checkBound): "" while it is there.
+func (e *Engine) rebindWhy() string {
+	if p := e.rebind.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+// checkBound asks, at the daemon's start and then at most every
+// boundCheckEvery at a tick (restartForBuild), and at once (now) when a
+// call or the bridge says the place may be gone (checkGone,
+// notePanesRestart), whether the bound place the registry's ids belong to
+// (Deps.Binding with its server's ids: Rex's session by its full id,
+// herdr-core's core by its id) is still there (Deps.BindPanes). Rex's
+// session that is gone (a person closed it: ErrGone), or a herdr-core core
+// whose state is a new one (another core id: its panes are gone and it
+// numbers new ones from t1 again, so an old id could name another pane),
+// holds new work and is bound again at the next idle tick, as a move
+// without the parks (rebindWhy, movePanes). A server that does not answer,
+// a place with no ids of its server's (herdr's, an old record) or a daemon
+// that owes no move (panesMoveDue's guards: a dry run, `magnum daemon
+// --once`, an engine with no agents or no herdr, whose hold would never
+// come) asks nothing. Any goroutine may call it: one ask at a time
+// (boundMu).
+func (e *Engine) checkBound(ctx context.Context, now bool) {
+	b := e.d.Binding
+	if e.d.BindPanes == nil || e.d.DryRun || e.once || e.d.Agents == nil || e.d.Herdr == nil || e.cfg == nil ||
+		b.Socket == "" || b.Scope == "" && b.Instance == "" {
+		return
+	}
+	e.boundMu.Lock()
+	defer e.boundMu.Unlock()
+	if e.rebindWhy() != "" {
+		return
+	}
+	at := e.now()
+	if !now && !e.boundChecked.IsZero() && at.Sub(e.boundChecked) < boundCheckEvery {
+		return
+	}
+	e.boundChecked = at
+	got, err := e.d.BindPanes(ctx, b)
+	var why string
+	switch {
+	case err != nil && errors.Is(err, terminal.ErrGone):
+		why = b.WhereBound() + ", whose ids the registry holds, is gone (" + textx.FirstLine(err.Error()) + ")"
+	case err == nil && b.Instance != "" && got.Instance != b.Instance:
+		why = fmt.Sprintf("the core of %s has a new state (core %s; the registry's ids are of core %s, and a new state "+
+			"numbers its panes again)", b.Where(), got.Instance, b.Instance)
+	}
+	if why == "" {
+		return
+	}
+	why = execx.Redact(why)
+	e.rebind.Store(&why)
+	e.event(ctx, "warn", "", "herdr.panes_gone", "magnum's panes are bound again: "+why+"; new rounds wait, and the next "+
+		"tick with nothing in flight forgets every id, binds the config's place and restarts the daemon",
+		map[string]any{"from": b.Name, "scope": b.Scope, "instance": b.Instance})
+}
+
+// checkGone asks at once whether the bound place is still there
+// (checkBound) when err, a layout's (ensureWorkspace, ensurePane) or the
+// tick's snapshot's, says that what it named is gone (herdrGone: the
+// bridge gives a backend's ErrGone as herdr's not-found code): a bound
+// place that is gone answers so (rexterm's Open in a closed session;
+// hcterm's every call in a core's new state, its List too), which every
+// round and open would otherwise meet until the next check, up to
+// boundCheckEvery later. A pane gone in a place that is there costs one
+// ask; any other error asks nothing.
+func (e *Engine) checkGone(ctx context.Context, err error) {
+	if herdrGone(err) {
+		e.checkBound(ctx, true)
+	}
+}
+
+// ensureWorkspace is Agents.EnsureWorkspace, and a layout that finds what
+// it names gone asks whether the bound place is (checkGone).
+func (e *Engine) ensureWorkspace(ctx context.Context, pr store.PR, slotPath string, env map[string]string, label string,
+	roles []config.Role) (agents.Workspace, error) {
+	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, slotPath, env, label, roles)
+	e.checkGone(ctx, err)
+	return ws, err
+}
+
+// ensurePane is Agents.EnsurePane, and a layout that finds what it names
+// gone asks whether the bound place is (checkGone).
+func (e *Engine) ensurePane(ctx context.Context, pr store.PR, ws agents.Workspace, slotPath string, env map[string]string,
+	role config.Role) (agents.Workspace, error) {
+	ws, err := e.d.Agents.EnsurePane(ctx, pr, ws, slotPath, env, role)
+	e.checkGone(ctx, err)
+	return ws, err
 }
 
 // recordPanes writes, at startup, the binding the registry's ids belong to
@@ -188,23 +301,33 @@ func (e *Engine) recordPanes(ctx context.Context) {
 // parked: restartBusy keeps the move off while any is, and the PR's own
 // state and reservation are checked again.
 func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool {
+	gone := e.rebindWhy()
 	if _, waiting := ReadPanesMove(ctx, e.st); !waiting && !e.movingBegun {
-		e.event(ctx, "info", "", "herdr.panes_move_begin",
-			fmt.Sprintf("moving magnum's panes from %s: parking every PR's sessions in %s", terminal.Between(from, to), from.Name),
-			map[string]any{"from": from.Name, "to": to.Name})
+		msg := fmt.Sprintf("moving magnum's panes from %s: parking every PR's sessions in %s", terminal.Between(from, to), from.Name)
+		if gone != "" {
+			msg = fmt.Sprintf("moving magnum's panes from %s: %s; nothing is parked there, every id is forgotten", terminal.Between(from, to), gone)
+		}
+		e.event(ctx, "info", "", "herdr.panes_move_begin", msg, map[string]any{"from": from.Name, "to": to.Name})
 	}
 	e.movingBegun = true
 	prs, err := e.st.PRsWithHerdrIDs(ctx)
 	if err != nil {
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot be read: "+err.Error())
 	}
-	if len(prs) > 0 {
+	if len(prs) > 0 && gone == "" {
 		if _, err := e.d.Herdr.Snapshot(ctx); err != nil {
-			if herdr.NoServer(err) {
+			if paneServerDown(err) {
 				return e.moveNoServer(ctx, from, to, err)
 			}
 			return e.panesMoveWaits(ctx, from, to, "", fmt.Sprintf("%s does not answer: %v", from.Where(), err))
 		}
+	}
+	bound, err := e.bindPanes(ctx, to)
+	if err != nil {
+		return e.panesMoveWaits(ctx, from, to, "", bindRefused(to, err))
+	}
+	if gone != "" {
+		prs = nil // its panes are gone with it, and an old id could name another's pane: nothing to park
 	}
 	var held struct{ subject, reason string }
 	for _, id := range prs {
@@ -212,7 +335,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		switch {
 		case ctx.Err() != nil:
 			return false // the daemon stops: the next start moves them
-		case herdr.NoServer(err):
+		case paneServerDown(err):
 			return e.moveNoServer(ctx, from, to, err) // the old server went away meanwhile
 		case reason != "" && held.reason == "":
 			held.subject, held.reason = subject, reason
@@ -225,25 +348,67 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 	if err != nil {
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot forget the herdr ids: "+err.Error())
 	}
-	raw, _ := json.Marshal(to.Recorded())
+	raw, _ := json.Marshal(bound.Recorded())
 	if err := e.st.SetKV(ctx, store.KVHerdrPanes, string(raw)); err != nil {
 		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot record the new session: "+err.Error())
 	}
 	e.delKV(ctx, KVHerdrPanesMove)
 	how := textx.Count(len(prs), "PR's sessions", "PRs' sessions") + " parked in " + from.Name
+	if gone != "" {
+		how = "nothing parked: " + gone
+	}
 	next, body := "the daemon restarts there",
 		"New rounds open there; `magnum open` reveals it. The conversations resume when the PRs' rounds or opens need them."
 	if !e.supervised {
 		next = "launchd does not run the daemon: " + startByHand
-		body = "launchd does not run the daemon, so nothing starts it in the new session: " + startByHand +
+		body = "launchd does not run the daemon, so nothing starts it in the new place: " + startByHand +
 			". The conversations resume when the PRs' rounds or opens need them."
 	}
 	e.event(ctx, "info", "", "herdr.panes_moved",
 		fmt.Sprintf("magnum's panes moved from %s to %s (%s; %d sessions forgot their herdr ids and resume by their conversations); %s",
-			from.Where(), to.Where(), how, n, next),
-		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n})
+			from.Where(), bound.WhereBound(), how, n, next),
+		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n, "scope": bound.Scope, "instance": bound.Instance})
 	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to "+to.Where(), body, time.Hour)
 	return true
+}
+
+// bindPanes binds the move's destination to before the move records it
+// (Deps.BindPanes); to as it is when nothing binds.
+func (e *Engine) bindPanes(ctx context.Context, to terminal.Endpoint) (terminal.Endpoint, error) {
+	if e.d.BindPanes == nil {
+		return to, nil
+	}
+	return e.d.BindPanes(ctx, to)
+}
+
+// bindRefused is why the move waits on the bind of its destination to:
+// no server runs there (the command that starts it), or the place cannot
+// be bound as it is (a Rex label two sessions share: the move never
+// guesses).
+func bindRefused(to terminal.Endpoint, err error) string {
+	if paneServerDown(err) {
+		return fmt.Sprintf("no server runs at %s (socket %s) to bind it: start it (`%s`), and the move binds it then",
+			to.Where(), to.Socket, paneServerStart(to))
+	}
+	return fmt.Sprintf("%s cannot be bound to its server's ids (%s): fix it, the move never guesses", to.Where(),
+		textx.FirstLine(err.Error()))
+}
+
+// paneServerDown reports whether err says that no server runs where the
+// panes are: herdr's shape (herdr.NoServer, the bridge's errors too) or
+// the contract's class.
+func paneServerDown(err error) bool {
+	return herdr.NoServer(err) || errors.Is(err, terminal.ErrNoServer)
+}
+
+// paneServerStart is the command that starts the server of the panes at
+// p: herdr's client of its session, which starts its server, or magnum's
+// own server of the backend.
+func paneServerStart(p terminal.Endpoint) string {
+	if p.BackendName() != terminal.BackendHerdr {
+		return "magnum panes up " + p.BackendName()
+	}
+	return herdrCommand(p.Name)
 }
 
 // parkForMove parks PR id's sessions and closes its retired panes in the
@@ -297,6 +462,14 @@ func (e *Engine) parkForMove(ctx context.Context, id int64, to terminal.Endpoint
 // names the command that starts it. Once the server answers, the next idle
 // tick parks what it restored.
 func (e *Engine) moveNoServer(ctx context.Context, from, to terminal.Endpoint, cause error) bool {
+	if from.BackendName() != terminal.BackendHerdr {
+		// Magnum's own server: no program of it survives the stop, but
+		// its ids stay until a server answers to park and close them;
+		// each daemon's start brings it up while the move from it is owed.
+		return e.panesMoveWaits(ctx, from, to, "", fmt.Sprintf(
+			"no server runs at %s (socket %s), whose ids the registry holds: start it (`%s`, or `magnum daemon-restart`), "+
+				"and the move parks its sessions there", from.Where(), from.Socket, paneServerStart(from)))
+	}
 	how := "start it (`" + herdrCommand(from.Name) + "`)"
 	if e.d.OpenHerdr != nil {
 		how = "the daemon opens `" + herdrCommand(from.Name) + "` to start it"

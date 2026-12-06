@@ -10,12 +10,13 @@ import (
 )
 
 const (
-	testHerdr   = "/opt/homebrew/bin/herdr"
-	testWezTerm = "/Applications/WezTerm.app/Contents/MacOS/wezterm"
-	testMarker  = "herdr-magnum-test"
-	osascript   = "/usr/bin/osascript"
-	openBin     = "/usr/bin/open"
-	psBin       = "/bin/ps"
+	testHerdr    = "/opt/homebrew/bin/herdr"
+	testWezTerm  = "/Applications/WezTerm.app/Contents/MacOS/wezterm"
+	testMarker   = "herdr-magnum-test"
+	osascript    = "/usr/bin/osascript"
+	openBin      = "/usr/bin/open"
+	psBin        = "/bin/ps"
+	lsappinfoBin = "/usr/bin/lsappinfo"
 )
 
 func terminalCfg(app, session string) config.Terminal {

@@ -6,15 +6,18 @@ import (
 
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/rexterm"
 )
 
 // Panes is [panes]: where magnum's own panes run, for both daemons (the
 // review panes of [herdr] and the factory's of [factory] alike).
 type Panes struct {
-	// Backend is the program that runs them: "herdr" ("" too), the one the
-	// daemons take. Rex ("rex", [rex]) and herdr-core ("herdr-core",
-	// [herdr_core]) are built but not selectable yet; any other value is
-	// refused.
+	// Backend is the program that runs them: "herdr" ("" too), Rex ("rex",
+	// magnum's own server of [rex]) or herdr-core ("herdr-core", the core of
+	// [herdr_core]); any other value is refused. A daemon moves its panes
+	// when this names another place than the one its registry records
+	// (bridge S11: the review daemon's engine/pane_move.go, the factory's
+	// factory/panes_move.go).
 	Backend string `toml:"backend"`
 	// Factory is the backend of the factory's panes: "" follows Backend
 	// (the default), any other value takes the same values and wins over
@@ -31,11 +34,15 @@ func (c *Config) PanesBackend() string { return cmp.Or(c.Panes.Backend, terminal
 // review panes' (PanesBackend) when it is empty.
 func (c *Config) PanesFactory() string { return cmp.Or(c.Panes.Factory, c.PanesBackend()) }
 
-// validatePanes refuses a backend the daemons do not take: Rex and
-// herdr-core as not selectable yet, any other name as unknown; and checks
-// [rex] and [herdr_core], which no daemon takes yet either.
+// validatePanes refuses a backend no build has, and the socket of a
+// selected backend's server that no unix socket can be (checkPaneSocket),
+// once however many sides select it; [rex] and [herdr_core] are checked
+// whether a side selects them or not (validateRex, validateHerdrCore: your
+// own servers, your core session and your Herdr window's home refused), as
+// `magnum panes up` runs them for a trial.
 func (c *Config) validatePanes() []error {
 	var errs []error
+	selected := map[string]bool{}
 	for _, k := range []struct{ key, value, empty string }{
 		{"panes.backend", c.PanesBackend(), `"" means herdr`},
 		{"panes.factory", c.Panes.Factory, `"" follows panes.backend`},
@@ -43,15 +50,32 @@ func (c *Config) validatePanes() []error {
 		switch k.value {
 		case "", terminal.BackendHerdr:
 		case terminal.BackendRex, terminal.BackendHerdrCore:
-			errs = append(errs, fmt.Errorf(`%s %q: Rex and herdr-core are built but not selectable yet: this build runs magnum's panes in %q alone (%s)`,
-				k.key, k.value, terminal.BackendHerdr, k.empty))
+			selected[k.value] = true
 		default:
-			errs = append(errs, fmt.Errorf(`%s %q: only %q is built (%s; Rex and herdr-core are built but not selectable yet)`,
-				k.key, k.value, terminal.BackendHerdr, k.empty))
+			errs = append(errs, fmt.Errorf(`%s %q: magnum's panes run in %q, %q or %q (%s)`,
+				k.key, k.value, terminal.BackendHerdr, terminal.BackendRex, terminal.BackendHerdrCore, k.empty))
 		}
+	}
+	if selected[terminal.BackendRex] {
+		errs = append(errs, checkPaneSocket("rex.socket", c.Rex.Socket)...)
+	}
+	if selected[terminal.BackendHerdrCore] {
+		errs = append(errs, checkPaneSocket("herdr_core.socket", c.HerdrCore.Socket)...)
 	}
 	errs = append(errs, c.validateRex()...)
 	return append(errs, c.validateHerdrCore()...)
+}
+
+// checkPaneSocket refuses the socket of a selected backend's server (key)
+// that is longer than a unix socket's path holds (rexterm.SocketMax:
+// sun_path's 104 bytes less the NUL): the server could never listen there,
+// and no daemon could reach its panes.
+func checkPaneSocket(key, socket string) []error {
+	if len(socket) <= rexterm.SocketMax {
+		return nil
+	}
+	return []error{fmt.Errorf("%s %q is %d bytes, and a unix socket's path holds at most %d: set it to a shorter path",
+		key, socket, len(socket), rexterm.SocketMax)}
 }
 
 // ReviewPanes is where the config puts magnum's review panes, on [panes]

@@ -451,8 +451,9 @@ type Deps struct {
 	Focus  func(ctx context.Context, target string) error
 	Reveal func(ctx context.Context) error
 	// Show shows a pane of magnum's off herdr to a person by its id
-	// (app.Panes.Show: focused in its backend where it can be, the app its
-	// panes show in brought to the front), which reveal_on_attention runs
+	// (app.Panes.ShowRunning: focused in its backend where it can be, the
+	// app its panes show in brought to the front when it already runs,
+	// never launched), which reveal_on_attention runs
 	// in place of Focus and Reveal; FromApp sets it off herdr alone, and
 	// Focus wins where both are set. nil skips it.
 	Show func(ctx context.Context, pane string) (app.Shown, error)
@@ -481,6 +482,14 @@ type Deps struct {
 	// as bindings (terminal.Endpoint.Same); zero = nothing is recorded or
 	// moved.
 	Binding terminal.Endpoint
+	// BindPanes binds a place of magnum's panes to its server's own ids of
+	// it (app.BindPanes: Rex's session by its full id, found by its label
+	// or made, refused when two sessions share the label; herdr-core's core
+	// by its id; herdr's as it is): the move records the place it binds, and
+	// the daemon asks whether the place the registry's ids belong to is
+	// still there (checkBound). FromApp sets it (App.BindPanes); nil
+	// records the config's place as it is and asks nothing.
+	BindPanes func(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error)
 	// OpenHerdr opens a client of the panes' herdr session (`herdr
 	// --session <name>`, which starts its server) in a new terminal window,
 	// which the daemon does while that session does not answer (openHerdr).
@@ -893,6 +902,15 @@ type Engine struct {
 	// movingBegun: this daemon announced the move of magnum's panes
 	// (pane_move.go; the tick's goroutine only).
 	movingBegun bool
+	// rebind is why the bound place the registry's ids belong to is gone,
+	// so they name no pane any more (nil while it is there: rebindWhy,
+	// read by panesMoving from any goroutine), and boundChecked when the
+	// daemon last asked (checkBound, which the tick, the round's and the
+	// jobs' layouts call: under boundMu, which also keeps one ask at a
+	// time).
+	rebind       atomic.Pointer[string]
+	boundMu      sync.Mutex
+	boundChecked time.Time
 	// herdrOpened is when the daemon last opened the panes' herdr session
 	// (openHerdr; the tick's goroutine only).
 	herdrOpened time.Time
@@ -1184,8 +1202,9 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		d.Focus = a.Herdr.AgentFocus
 	} else if p, run := a.Panes, a.Runner; p.Terminal != nil && run != nil {
 		// Off herdr: the pane focused through its backend and its app
-		// raised (health.go's showAttention).
-		d.Show = func(ctx context.Context, pane string) (app.Shown, error) { return p.Show(ctx, run, pane, true) }
+		// raised (health.go's showAttention), only an app that already
+		// runs: the daemon launches none.
+		d.Show = func(ctx context.Context, pane string) (app.Shown, error) { return p.ShowRunning(ctx, run, pane) }
 	}
 	if a.AgentTag == "" {
 		// A tagged engine (a replay, the factory's local review) never
@@ -1195,6 +1214,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 			d.Yours = a.Yours
 		}
 		d.Binding = a.Panes.Binding
+		d.BindPanes = a.BindPanes // asked only with a config (panesMoveDue, checkBound)
 		// stall.go: the volumes the slots are on, which a stall names.
 		if cfg := a.Config; cfg != nil {
 			d.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.ReviewWorkPaths()) }
@@ -1671,6 +1691,7 @@ func (e *Engine) startup(ctx context.Context) {
 	e.recordBuild(ctx)
 	e.recordConfig(ctx)       // config_restart.go: the user config this start runs; a saved config's restart is done
 	e.recordPanes(ctx)        // pane_move.go: the herdr session the registry's ids belong to
+	e.checkBound(ctx, false)  // pane_move.go: whether that place, bound to its server's ids, is still there
 	e.recordShellPATH(ctx)    // shell_path.go
 	e.checkCLIVersions(ctx)   // cli_version.go: on the PATH just recorded
 	e.loadBudgetOverrule(ctx) // budget.go: a resume the CLI recorded while no daemon ran

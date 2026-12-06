@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -21,8 +23,8 @@ import (
 	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
 )
 
-// Magnum's panes off herdr (S5: a binding only a registry's record or a
-// test gives, [panes] backend still takes herdr alone): the engine drives
+// Magnum's panes off herdr (S5; [panes] backend selects Rex or herdr-core
+// since S11, and the App opens the binding its registry records): the engine drives
 // the terminal bridge the App bound to its agents manager, and what only
 // herdr has skips.
 
@@ -73,7 +75,8 @@ func TestAnEngineOnARexBindingDrivesTheBridgeAndSkipsHerdrsOwnFeatures(t *testin
 // reveal_on_attention off herdr shows the attention's pane through the
 // App's backend, by its pane id: focused there (Rex's focus) and Rex for Mac
 // raised with `open -a`, once per attention as on herdr; a new attention
-// shows it again, and a session with no pane recorded shows nothing.
+// shows it again, and a session with no pane recorded shows nothing. Only
+// a pane it focused is logged as revealed.
 func TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp(t *testing.T) {
 	rec := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/nonexistent/rex/server.sock", Scope: "session:1"}
 	fake := terminaltest.NewFake(rec, terminal.Traits{Splits: true})
@@ -86,10 +89,12 @@ func TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/usr/bin/open"}}}}
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/usr/bin/open"}}, rexForMacRuns(func() bool { return true })}}
 	e, _, _ := appEngineRecorded(t, raw, app.Options{Runner: run, Backends: func(*config.Config, terminal.Endpoint) (terminal.Backend, error) {
 		return fake, nil
 	}}, func(cfg *config.Config) { cfg.Terminal.RevealOnAttention = true })
+	var logs bytes.Buffer
+	e.log = slog.New(slog.NewTextHandler(&logs, nil))
 	focused := func() []string {
 		var out []string
 		for _, c := range fake.Calls() {
@@ -123,15 +128,75 @@ func TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp(t *testing.T) {
 	if got := focused(); len(got) != 2 || len(opens()) != 2 {
 		t.Fatalf("a session with no pane recorded: focused %q, raised %q", got, opens())
 	}
+	if n := strings.Count(logs.String(), "revealed a PR that needs attention"); n != 2 {
+		t.Fatalf("%d reveals logged, want the 2 focused:\n%s", n, logs.String())
+	}
 	// A focus that fails raises nothing: the app's window in front, or one
-	// `open -a` would launch, need not show magnum's panes.
+	// `open -a` would launch, need not show magnum's panes. Nothing was
+	// revealed, and the log says so.
+	logs.Reset()
 	fake.Fail("Focus", fmt.Errorf("rex do: no window: %w", terminal.ErrUnavailable))
 	e.revealAttention(ctx, 1, sess, "", "attention:4")
 	if got := focused(); len(got) != 3 || len(opens()) != 2 {
 		t.Fatalf("a failed focus: focused %q, raised %q; want no raise", got, opens())
 	}
+	if strings.Contains(logs.String(), "revealed") || !strings.Contains(logs.String(), "reveal on attention: shown where it is, not focused") ||
+		!strings.Contains(logs.String(), "rex do: no window") {
+		t.Fatalf("a failed focus logged:\n%s", logs.String())
+	}
 	if typed := fake.Typed(p.ID); len(typed) != 0 {
 		t.Fatalf("the reveal typed %q", typed)
+	}
+}
+
+// rexForMacRuns is the runner's answer to lsappinfo's read of Rex for Mac's
+// pid: a pid while runs says it runs, nothing otherwise.
+func rexForMacRuns(runs func() bool) execx.Rule {
+	return execx.Rule{Prefix: []string{"/usr/bin/lsappinfo", "info", "-only", "pid", "Rex"}, Fn: func(execx.Cmd) (execx.Result, error) {
+		if runs() {
+			return execx.Result{Stdout: []byte(`"pid"=4242` + "\n")}, nil
+		}
+		return execx.Result{}, nil
+	}}
+}
+
+// The daemon's reveal_on_attention, which no one asked to show anything,
+// raises Rex for Mac only when it already runs (lsappinfo, through the
+// App's runner), never launches it: `open -a Rex` would start Rex for Mac
+// on its own server, which shows nothing of magnum's until you add
+// magnum's as a host. The pane is focused all the same.
+func TestRevealOnAttentionRaisesRexForMacOnlyWhenItRuns(t *testing.T) {
+	rec := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/nonexistent/rex/server.sock", Scope: "session:1"}
+	fake := terminaltest.NewFake(rec, terminal.Traits{Splits: true})
+	ctx := context.Background()
+	_, p, err := fake.Open(ctx, terminal.GroupSpec{Label: "talkable#1", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := false
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/usr/bin/open"}}, rexForMacRuns(func() bool { return runs })}}
+	e, _, _ := appEngineRecorded(t, raw, app.Options{Runner: run, Backends: func(*config.Config, terminal.Endpoint) (terminal.Backend, error) {
+		return fake, nil
+	}}, func(cfg *config.Config) { cfg.Terminal.RevealOnAttention = true })
+	var logs bytes.Buffer
+	e.log = slog.New(slog.NewTextHandler(&logs, nil))
+	sess := &store.Session{AgentName: new("mg-talkable-1-codex-judge"), HerdrPaneID: new(p.ID)}
+
+	e.revealAttention(ctx, 1, sess, "", "attention:1")
+	if opens := run.CallsWithPrefix("/usr/bin/open"); len(opens) != 0 || len(run.CallsWithPrefix("/usr/bin/lsappinfo")) != 1 {
+		t.Fatalf("Rex for Mac not running: opened %+v after %d reads of its pid; want none after one", opens, len(run.CallsWithPrefix("/usr/bin/lsappinfo")))
+	}
+	if n := len(fake.Calls()); n == 0 || !strings.Contains(logs.String(), "Rex not raised: ") {
+		t.Fatalf("Rex for Mac not running: %d backend calls, logged:\n%s", n, logs.String())
+	}
+	runs = true
+	e.revealAttention(ctx, 1, sess, "", "attention:2")
+	if opens := run.CallsWithPrefix("/usr/bin/open"); len(opens) != 1 || strings.Join(opens[0].Args, " ") != "-a Rex" {
+		t.Fatalf("Rex for Mac running: opened %+v, want it raised once", opens)
 	}
 }
 

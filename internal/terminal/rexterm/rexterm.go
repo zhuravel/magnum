@@ -10,16 +10,25 @@
 // of the output (screen.go), the whole of it from `rex capture`, Run's and
 // Keys' input from `rex send` and `rex send-key`. Rex's own error stays in
 // the chain under the contract's class (errors.go). It logs nothing.
+//
+// The session. An unbound endpoint names its session by its label, which
+// Rex lets two sessions share and a person change: the adapter follows the
+// id a call learns and falls back to the label. Bind (terminal.Binder)
+// finds the session of the label once, or makes it, and gives the endpoint
+// its full id (Scope); a backend of that bound endpoint names the session by
+// the id alone in every call, and never makes one.
 package rexterm
 
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -34,29 +43,35 @@ const BackendRex = terminal.BackendRex
 const shellFlavor = "com.superlogical.terminal.shell"
 
 // Backend is one Rex session as a terminal.Backend: its windows are the
-// groups, their blocks the panes.
+// groups, their blocks the panes. A bound backend (its endpoint's Scope set,
+// Bind's answer) names its session by that full id in every call, never by
+// its label; an unbound one by the id a call learned, else by the label.
 type Backend struct {
 	run runner
 	ep  terminal.Endpoint
 
 	mu sync.Mutex
-	// session is the session's id once a call learned it, "" before: the
-	// endpoint names the session by its label, which Rex lets two sessions
-	// share and lets a person change, while the id stays.
+	// session is the session's id once a call learned it, "" before: an
+	// unbound endpoint names the session by its label, which Rex lets two
+	// sessions share and lets a person change, while the id stays.
 	session string
-	// open serializes Open, so this backend never makes two sessions of
-	// the endpoint's label.
+	// open serializes Open and Bind, so this backend never makes two
+	// sessions of the endpoint's label.
 	open sync.Mutex
 }
 
 var (
 	_ terminal.Backend = (*Backend)(nil)
 	_ terminal.Focuser = (*Backend)(nil)
+	_ terminal.Binder  = (*Backend)(nil)
 )
 
 // New is the backend of the Rex session ep.Name on the server whose socket
 // is ep.Socket (a path, or unix:// and a path), run through the rex binary
-// bin (a path, or a name on PATH). The session need not exist: Open makes it.
+// bin (a path, or a name on PATH). An unbound endpoint's session need not
+// exist: Open makes it. A bound one's (ep.Scope, Bind's answer: a full
+// session id, else ErrInvalidInput) must: every call names it by that id,
+// and Open in a session that is gone makes nothing.
 func New(bin string, ep terminal.Endpoint) (*Backend, error) {
 	if err := checkEndpoint(ep); err != nil {
 		return nil, err
@@ -71,9 +86,9 @@ func New(bin string, ep terminal.Endpoint) (*Backend, error) {
 
 // checkEndpoint refuses, as ErrInvalidInput, an endpoint that is not one
 // session of a local Rex server by its label: another backend's, no
-// session, a name Rex would read as more than a label, or a socket that is
-// not an absolute path (rex -S also takes a host's label, which may be
-// remote).
+// session, a name Rex would read as more than a label, a scope that is no
+// full session id, or a socket that is not an absolute path (rex -S also
+// takes a host's label, which may be remote).
 func checkEndpoint(ep terminal.Endpoint) error {
 	if ep.Backend != "" && ep.Backend != BackendRex {
 		return fmt.Errorf("%w: rexterm: the endpoint is of backend %q, not %s", terminal.ErrInvalidInput, ep.Backend, BackendRex)
@@ -84,6 +99,9 @@ func checkEndpoint(ep terminal.Endpoint) error {
 	if !LabelOnly(ep.Name) {
 		return fmt.Errorf("%w: rexterm: Rex would read the session name %q as more than a label (digits alone, 4 hex characters or more, or a leading -)",
 			terminal.ErrInvalidInput, ep.Name)
+	}
+	if ep.Scope != "" && !fullSessionID(ep.Scope) {
+		return fmt.Errorf("%w: rexterm: the endpoint's scope %.80q is no full Rex session id (session: and a UUID)", terminal.ErrInvalidInput, ep.Scope)
 	}
 	if !filepath.IsAbs(strings.TrimPrefix(ep.Socket, "unix://")) {
 		return fmt.Errorf("%w: rexterm: the socket %q is not an absolute path", terminal.ErrInvalidInput, ep.Socket)
@@ -103,7 +121,7 @@ var (
 	digitsRe = regexp.MustCompile(`^[0-9]+$`)
 	hexRe    = regexp.MustCompile(`^[0-9a-fA-F]{4,}$`)
 	// idRe is a full Rex id as Rex prints it: its kind and a UUID.
-	idRe = regexp.MustCompile(`^(block|window):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	idRe = regexp.MustCompile(`^(block|window|session):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 // fullID is nil when id is a full Rex id of kind (block, window), else
@@ -131,10 +149,12 @@ func (b *Backend) Traits() terminal.Traits {
 
 // List is one Lua script: session.view, then each block's program status,
 // process (the pane's Foreground too) and title. A session that does not
-// exist yet has no groups. The view's Instance is "": Rex's ids are UUIDs
-// that no other state reuses, and server.status's instance_id is new on every
-// run of the server (a restart that keeps the ids too), so it is no identity
-// of the state the ids belong to. A block whose shell exited is not listed:
+// exist yet has no groups, and so has a bound one that is gone: nil and no
+// groups (Bind and Open tell that it is gone). The view's Instance is "":
+// Rex's ids are UUIDs that no other state reuses, and server.status's
+// instance_id is new on every run of the server (a restart that keeps the
+// ids too), so it is no identity of the state the ids belong to. A block
+// whose shell exited is not listed:
 // Rex closes it, and its window with its last block (probed: within 50 ms).
 // One whose shell exited within about a quarter second of the block's start
 // Rex keeps, with no process in it, only its last exit (probed, exit status 0
@@ -188,12 +208,16 @@ func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error) {
 
 // Open is session.new_window in the endpoint's session, its root block a
 // shell in g.Cwd with g.Env; when the session does not exist, session.create
-// makes it with that window.
+// makes it with that window. A bound endpoint's session that does not exist
+// is gone, and Open makes nothing: ErrGone, which says so.
 func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
 	b.open.Lock()
 	defer b.open.Unlock()
 	spec := newWindow{Label: g.Label, Focus: g.Focus, Layout: shellLayout(g.Cwd, g.Env)}
 	res, err := b.batch(ctx, call{Method: "session.new_window", Session: true, Payload: spec}, listBlocks())
+	if errors.Is(err, errNoSession) && b.ep.Scope != "" {
+		return terminal.Group{}, terminal.Pane{}, fmt.Errorf("rexterm: open: %w; nothing was made: %w", goneSession(b.ep), redactEnv(err, g.Env))
+	}
 	if errors.Is(err, errNoSession) {
 		return b.create(ctx, g)
 	}
@@ -455,8 +479,12 @@ func goneBlock(id string) error {
 		Code: "not_found"}, []error{terminal.ErrGone})
 }
 
-// target is what -s names: the session's id once learned, else its label.
+// target is what -s names: a bound endpoint's Scope, else the session's id
+// once learned, else its label.
 func (b *Backend) target() string {
+	if b.ep.Scope != "" {
+		return b.ep.Scope
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return cmp.Or(b.session, b.ep.Name)
@@ -473,11 +501,143 @@ func (b *Backend) learn(id string) {
 }
 
 // forget drops the learned id when -s named it and Rex found no such
-// session: the next call names the session by its label again.
+// session: the next call of an unbound backend names the session by its
+// label again. A bound backend's Scope is no learned id: nothing forgets it.
 func (b *Backend) forget(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.session == id {
 		b.session = ""
 	}
+}
+
+// Bind binds the endpoint to its Rex session's full id (terminal.Binder),
+// from session.list, one batch in no session. An endpoint whose Scope names
+// a session comes back as it is while that session is on the server,
+// whatever its label is now (a person may rename it); when it is gone, Bind
+// is ErrGone, with nothing made. With no Scope, the one session whose label
+// is ep.Name in any case is the endpoint's, as Rex's -s finds a session by
+// its label: a session "Reviews" is the label "reviews"'s, and a second one
+// made beside it would leave every lookup by the label (the factory's
+// record, a tagged App's, eval's) ambiguous, Rex's exit 3. Two or more are
+// refused, never guessed between: ErrUnavailable, naming the label, the
+// socket and the ids. None: Bind makes it (makeSession). The backend itself
+// stays as New made it: the caller opens panes on a backend of the bound
+// endpoint, which names the session by that id alone.
+func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error) {
+	b.open.Lock() // a session this backend's Open makes meanwhile is no second one
+	defer b.open.Unlock()
+	sessions, err := b.sessions(ctx)
+	if err != nil {
+		return terminal.Endpoint{}, fmt.Errorf("rexterm: bind: %w", err)
+	}
+	ep := b.ep
+	if ep.Scope != "" {
+		if !slices.ContainsFunc(sessions, func(s listedSession) bool { return s.SessionID == ep.Scope }) {
+			return terminal.Endpoint{}, fmt.Errorf("rexterm: bind: %w", goneSession(ep))
+		}
+		return ep, nil
+	}
+	var ids []string
+	for _, s := range sessions {
+		if strings.EqualFold(s.Label, ep.Name) {
+			ids = append(ids, s.SessionID)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		if ep.Scope, err = b.makeSession(ctx); err != nil {
+			return terminal.Endpoint{}, err
+		}
+	case 1:
+		ep.Scope = ids[0]
+	default:
+		return terminal.Endpoint{}, classed(fmt.Errorf("rexterm: bind: %d Rex sessions on %s are labeled %q (%s): rename all but one of them, and magnum binds to the one left",
+			len(ids), ep.Socket, ep.Name, strings.Join(ids, ", ")), []error{terminal.ErrUnavailable})
+	}
+	if !fullSessionID(ep.Scope) {
+		return terminal.Endpoint{}, fmt.Errorf("rexterm: bind: Rex named the session of %q %.80q, no full session id", ep.Name, ep.Scope)
+	}
+	return ep, nil
+}
+
+// sessions is session.list: every session on the server, its id and its
+// label, in the order they were made.
+func (b *Backend) sessions(ctx context.Context) ([]listedSession, error) {
+	res, err := b.batchIn(ctx, "", call{Method: "session.list"})
+	if err == nil {
+		err = res.firstError()
+	}
+	if err != nil {
+		return nil, err
+	}
+	var list sessionsResult
+	if err := res.decode(0, &list); err != nil {
+		return nil, err
+	}
+	return list.Sessions, nil
+}
+
+// makeSession is session.create of a session labeled ep.Name with no window
+// (Rex makes a session with none when it is given none, and Open's
+// session.new_window makes its first; probed, Rex 1.0.1), and returns its
+// id. The call carries an idempotency key of its own, new for each Bind:
+// Rex answers a call that repeats the key of an earlier one, a short time
+// later, with the earlier answer and makes nothing. So a create whose
+// outcome is uncertain (mayHaveMade: rex was killed or timed out, or its
+// answer could not be read) is tried once more with the same key, and the
+// session it may have made is the one bound, never a second one.
+func (b *Backend) makeSession(ctx context.Context) (string, error) {
+	key := "magnum-bind-" + rand.Text()
+	id, err := b.createKeyed(ctx, key)
+	if err != nil && mayHaveMade(err) {
+		id, err = b.createKeyed(ctx, key)
+	}
+	if err != nil {
+		return "", fmt.Errorf("rexterm: bind: session.create of the label %q: %w", b.ep.Name, err)
+	}
+	return id, nil
+}
+
+// createKeyed is one session.create of the endpoint's label with key, one
+// batch in no session.
+func (b *Backend) createKeyed(ctx context.Context, key string) (string, error) {
+	res, err := b.batchIn(ctx, "", call{Method: "session.create", Payload: keyedSession{Label: b.ep.Name, Key: key}})
+	if err == nil {
+		err = res.firstError()
+	}
+	if err != nil {
+		return "", err
+	}
+	var made sessionMade
+	if err := res.decode(0, &made); err != nil {
+		return "", err
+	}
+	return made.SessionID, nil
+}
+
+// mayHaveMade reports whether a session.create that failed with err may
+// have made the session: unless rex never started, refused its command line
+// (exit 2), found no target (3) or reached no server (4), or the server
+// refused the call (a 4xx answer: it checks a call before it acts), as for
+// input (mayHaveArrived). An answer that could not be read came from a
+// script that ran.
+func mayHaveMade(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return !ok || mayHaveArrived(e)
+}
+
+// goneSession is the error of a bound endpoint whose session is not on the
+// server: ErrGone, named by its id and the label it was bound for.
+func goneSession(ep terminal.Endpoint) error {
+	return classed(fmt.Errorf("the Rex session %s, bound for label %s, is gone", ep.Scope, ep.Name), []error{terminal.ErrGone})
+}
+
+// fullSessionID reports whether id is a full Rex session id, "session:" and
+// a UUID as Rex prints it, and not the zero one a script without -s runs
+// in: what an endpoint's Scope must be, since -s also finds a session by its
+// label, its position and the end of its id.
+func fullSessionID(id string) bool {
+	m := idRe.FindStringSubmatch(id)
+	return m != nil && m[1] == "session" && id != zeroSession
 }

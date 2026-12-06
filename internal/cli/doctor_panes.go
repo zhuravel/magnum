@@ -22,6 +22,8 @@ import (
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
@@ -300,9 +302,11 @@ func doctorLacks(has, want []string) []string {
 
 // doctorFactoryPanes compares where the factory's agents store records its
 // panes (kv store.KVHerdrPanes, app.ParsePanes) with where the config puts
-// them (config.Config.FactoryPanes): elsewhere warns, since the factory's
-// next start opens them where the config says, records that, and leaves
-// the agents of the recorded place behind. No record, no row.
+// them (config.Config.FactoryPanes): elsewhere warns with S14's rule, since
+// the factory's next start moves them (parks every session where they
+// are, forgets their ids, records the config's place and restarts there),
+// and says why a move that the running daemon holds waits (holds.json's
+// HoldPanes). No record, no row.
 func doctorFactoryPanes(ctx context.Context, d doctorDeps) []doctorCheck {
 	rec, ok := readFactoryPanes(ctx, d.Layout.FactoryAgentsDB())
 	if !ok {
@@ -312,10 +316,30 @@ func doctorFactoryPanes(ctx context.Context, d doctorDeps) []doctorCheck {
 	if rec.Same(want) {
 		return []doctorCheck{doctorOK("factory panes", "the factory's panes are recorded in "+rec.Where()+", where the config puts them")}
 	}
-	return []doctorCheck{doctorWarned("factory panes", fmt.Sprintf("the factory's agents store records its panes in %s, and the config "+
-		"puts them in %s: its next start opens them there and leaves the agents in %s behind", rec.Where(), want.Where(), rec.Where()),
-		"let the factory's agents there end (`magnum factory status`) before the factory restarts on this config, or set [panes] "+
-			"back to where they are")}
+	detail := fmt.Sprintf("the factory's agents store records its panes in %s, and the config puts them in %s: its next start moves "+
+		"them there (it parks every session in %s, forgets their ids, records %s and restarts there; each conversation resumes there)",
+		rec.Where(), want.Where(), rec.Where(), want.Where())
+	if why := factoryMoveWaits(d.Layout); why != "" {
+		detail += "; the move waits: " + why
+	}
+	return []doctorCheck{doctorWarned("factory panes", detail,
+		"`magnum factory install --drain` starts the move once the work in flight ends; to stay, set [panes] back to "+rec.Where())}
+}
+
+// factoryMoveWaits is why the running factory daemon's move of its panes
+// waits (holds.json's HoldPanes, the part after "nothing new starts; "),
+// "" when it holds none.
+func factoryMoveWaits(l paths.Layout) string {
+	hs, _ := factory.ReadHolds(l) // unread: no move known to wait
+	for _, h := range hs {
+		if h.Kind == factory.HoldPanes {
+			if _, why, ok := strings.Cut(h.Reason, "nothing new starts; "); ok {
+				return why
+			}
+			return h.Reason
+		}
+	}
+	return ""
 }
 
 // readFactoryPanes reads the factory's record of its panes from its agents

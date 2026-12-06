@@ -85,7 +85,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
-| [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr; Rex and herdr-core are built, not yet selectable): what any such backend must do, in magnum's own types. |
+| [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr, Rex or herdr-core, as [panes] selects): what any such backend must do, in magnum's own types. |
 | [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
 | [herdrshim](#herdrshim) | Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr) and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge that lets the code written against herdr run its panes on another backend, unchanged. |
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
@@ -4181,16 +4181,28 @@ const (
 
 FUNCTIONS
 
+func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, open Backends) (terminal.Endpoint, error)
+    BindPanes binds place b of magnum's panes to its server's own ids of it
+    (terminal.Binder), through its adapter, which open opens (nil: the adapters,
+    openAdapter): Rex's session by its full id (Scope), found by its label or
+    made, a label two sessions share refused, and a session the binding names
+    that is gone ErrGone; herdr-core's core by its id (Instance). A place on
+    herdr binds nothing, and nothing is opened for it. The review daemon's move
+    records the place it gives (engine's Deps.BindPanes), so its ids are good
+    only there.
+
 func HerdrSession(b terminal.Endpoint) herdr.Session
     HerdrSession is herdr's session of a herdr binding: its name and socket.
 
 func HerdrWindow(session, home string) string
-    HerdrWindow is the command that opens the Herdr app window whose
-    home is home (~ expanded) on herdr-core session session (`open
-    -n -a /Applications/Herdr.app --env HC_SESSION=<session> --env
-    HERDR_APP_HOME=<home>`, each quoted for a shell): the window magnum's panes
-    show in, which only you open. "" with no home or no session: the app would
-    open on its own home or core session, which are yours.
+    HerdrWindow is the command that opens the Herdr app window whose home is
+    home (~ expanded) on herdr-core session session (`open -n -a Herdr --env
+    HC_SESSION=<session> --env HERDR_APP_HOME=<home>`, each quoted for a shell):
+    the window magnum's panes show in, which only you open. The app follows
+    HC_SESSION alone, to the session's own socket (config.HerdrCoreSocket),
+    so the command reaches a core at no other socket. "" with no home or no
+    session: the app would open on its own home or core session, which are
+    yours.
 
 func Interactive(f *os.File) bool
     Interactive reports whether f is a terminal (so logs are mirrored to it
@@ -4261,6 +4273,7 @@ type App struct {
 	// one the agents, the rounds' keys, the engine and the slot guard
 	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
 	Panes Panes
+
 	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
 	// herdr, where the herdr-only features (focus, the reveal, sidebar
 	// tokens, popups) skip. PaneSession is that session, the binding as
@@ -4311,6 +4324,10 @@ type App struct {
 func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error)
     New builds the App: it creates the state tree, opens the store (a private
     copy under DryRun), builds every client from cfg and wires the layers.
+
+func (a *App) BindPanes(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error)
+    BindPanes is the package's BindPanes on the App's config, opening the place
+    as the App opens its panes (Options.Backends).
 
 func (a *App) Close() error
     Close releases everything New opened (store, MySQL, log file, the dry-run
@@ -4435,11 +4452,12 @@ type Panes struct {
 	Agents agents.Herdr
 	// Binding is where the panes are.
 	Binding terminal.Endpoint
-	// Window is the command that opens the window of the app that shows
-	// the panes, which Show gives when it cannot focus a pane: on
-	// herdr-core the Herdr app window on [herdr_core] app_home, on the
-	// binding's core session (HerdrWindow); "" for none (herdr, Rex, no
-	// app_home).
+	// Window is how you open the window of the app that shows the panes,
+	// in the words Show's note gives when it cannot focus a pane: on
+	// herdr-core the Herdr app window on [herdr_core] app_home, by its
+	// command (HerdrWindow) at the binding's core session's own socket,
+	// else the core and the home to open one on (herdrWindowNote); "" for
+	// none (herdr, Rex, no app_home).
 	Window string
 }
     Panes is one daemon's stack of magnum's panes, as OpenPanes opens it on a
@@ -4453,9 +4471,7 @@ func OpenPanes(cfg *config.Config, b terminal.Endpoint, log execx.Logger) (Panes
     layers drive as every build did, and the same client through the terminal
     seam; on Rex or herdr-core their adapter (rexterm through [rex] binary,
     hcterm) and the terminal bridge over it. log gets herdr's client's calls.
-    A binding of a backend this build does not have opens nothing. [panes] does
-    not take Rex or herdr-core yet (Validate), so only a binding a registry
-    records, or a test, opens one.
+    A binding of a backend this build does not have opens nothing.
 
 func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, open Backends) (Panes, error)
     OpenPanesWith is OpenPanes with the terminal off herdr opened by open (nil:
@@ -4464,9 +4480,17 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 
 func (p Panes) Show(ctx context.Context, run execx.Runner, pane string, raise bool) (Shown, error)
     Show is ShowPane of pane on p's terminal and binding, the app raised through
-    run (reveal.RaiseApp: `open -a`) once the pane is focused, unless raise
-    is false or run is nil, and p.Window given when it is not. Panes with no
-    terminal show nothing: an error.
+    run (reveal.RaiseApp: `open -a`, which launches an app that does not run)
+    once the pane is focused, unless raise is false or run is nil, and p.Window
+    given when it is not: a show you asked for (magnum open, the screens' o and
+    T). Panes with no terminal show nothing: an error.
+
+func (p Panes) ShowRunning(ctx context.Context, run execx.Runner, pane string) (Shown, error)
+    ShowRunning is Show for a daemon, which no one asked to show anything
+    (reveal_on_attention): the app is raised through run only when it already
+    runs (reveal.RaiseRunningApp), never launched, since Rex for Mac launched on
+    its own server shows nothing of magnum's until you add magnum's as a host;
+    Note says why it was not raised. nil run raises none.
 
 type Printf struct {
 	Logger *slog.Logger
@@ -4541,9 +4565,9 @@ type ShowOptions struct {
 }
     ShowOptions are what ShowPane does besides the backend's focus: Raise brings
     the app the backend's panes show in to the front (given reveal.AppOf's app;
-    nil raises none), and Window is the command that opens the app's window that
-    shows magnum's panes (Panes.Window), which Note gives when the pane is not
-    focused ("" gives none).
+    nil raises none), and Window is how you open the app's window that shows
+    magnum's panes (Panes.Window), which Note gives as it is when the pane is
+    not focused ("" gives none).
 
 type Shown struct {
 	Where   terminal.Location
@@ -6121,10 +6145,11 @@ func CheckHerdrAppHome(home string) error
     (herdrAppHomesYours: HerdrAppYours, and $XDG_CONFIG_HOME/herdr-app when that
     is set), by what the path is, not how it is spelled: both sides with their
     links resolved (resolvedPath: a link to that home, or to a folder above it,
-    is that home), the case ignored as macOS's file names ignore it. A focus
-    there would switch the space and the tab of your own window. "" (no window)
-    is magnum's to name. D5's other half, magnum's core session as a machine of
-    your own window, would need this lifted.
+    is that home, also before the home is made), the case ignored as macOS's
+    file names ignore it. A focus there would switch the space and the tab
+    of your own window. "" (no window) is magnum's to name. D5's other half,
+    magnum's core session as a machine of your own window, would need this
+    lifted.
 
 func CheckHerdrCoreSession(name string) error
     CheckHerdrCoreSession refuses a core session that is the operator's own
@@ -7881,9 +7906,9 @@ type HerdrCore struct {
 	AppHome string `toml:"app_home"`
 }
     HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
-    app) where magnum's panes run on [panes] backend (or factory) "herdr-core",
-    which no daemon takes yet: one core session holds both daemons' panes,
-    each in a space of its own, which the Herdr app's sidebar shows.
+    app) where magnum's panes run on [panes] backend (or factory) "herdr-core":
+    one core session holds both daemons' panes, each in a space of its own,
+    which the Herdr app's sidebar shows.
 
 func DefaultHerdrCore() HerdrCore
     DefaultHerdrCore is [herdr_core] before any layer: session magnum with the
@@ -8474,10 +8499,12 @@ func DefaultNotes() Notes
     DefaultNotes returns the built-in [notes] values.
 
 type Panes struct {
-	// Backend is the program that runs them: "herdr" ("" too), the one the
-	// daemons take. Rex ("rex", [rex]) and herdr-core ("herdr-core",
-	// [herdr_core]) are built but not selectable yet; any other value is
-	// refused.
+	// Backend is the program that runs them: "herdr" ("" too), Rex ("rex",
+	// magnum's own server of [rex]) or herdr-core ("herdr-core", the core of
+	// [herdr_core]); any other value is refused. A daemon moves its panes
+	// when this names another place than the one its registry records
+	// (bridge S11: the review daemon's engine/pane_move.go, the factory's
+	// factory/panes_move.go).
 	Backend string `toml:"backend"`
 	// Factory is the backend of the factory's panes: "" follows Backend
 	// (the default), any other value takes the same values and wins over
@@ -9015,11 +9042,11 @@ type Rex struct {
 	MaxWindows int `toml:"max_windows"`
 }
     Rex is [rex]: magnum's own Rex server, where its panes run on [panes]
-    backend (or factory) "rex", which no daemon takes yet. The server is
-    magnum's alone, never the Rex app's (its resume rules off, so magnum is the
-    only one that brings an agent back), and its two sessions hold the review
-    panes and the factory's, bound by their full ids once a move records them (a
-    label is never an address).
+    backend (or factory) "rex". The server is magnum's alone, never the Rex
+    app's (its resume rules off, so magnum is the only one that brings an
+    agent back), and its two sessions hold the review panes and the factory's;
+    the review daemon's move binds its session by its full id (a label is never
+    an address once recorded).
 
 func DefaultRex() Rex
     DefaultRex is [rex] before any layer: the sessions reviews and factory,
@@ -10916,7 +10943,7 @@ var ErrRestartForLearn = errors.New("a skill version landed and nothing is in fl
     non-zero, so launchd starts it again, and the new daemon reads the landed
     prompts and skill.
 
-var ErrRestartForPanes = errors.New("magnum's panes moved to another herdr session and nothing is in flight; exiting for launchd to start the daemon there")
+var ErrRestartForPanes = errors.New("magnum's panes moved to another place and nothing is in flight; exiting for launchd to start the daemon there")
     ErrRestartForPanes is what Tick and Run return once the daemon moved
     magnum's panes to the herdr session the config names: the exit is non-zero,
     so launchd starts it again, and the new daemon's App opens its panes there.
@@ -12432,8 +12459,9 @@ type Deps struct {
 	Focus  func(ctx context.Context, target string) error
 	Reveal func(ctx context.Context) error
 	// Show shows a pane of magnum's off herdr to a person by its id
-	// (app.Panes.Show: focused in its backend where it can be, the app its
-	// panes show in brought to the front), which reveal_on_attention runs
+	// (app.Panes.ShowRunning: focused in its backend where it can be, the
+	// app its panes show in brought to the front when it already runs,
+	// never launched), which reveal_on_attention runs
 	// in place of Focus and Reveal; FromApp sets it off herdr alone, and
 	// Focus wins where both are set. nil skips it.
 	Show func(ctx context.Context, pane string) (app.Shown, error)
@@ -12462,6 +12490,14 @@ type Deps struct {
 	// as bindings (terminal.Endpoint.Same); zero = nothing is recorded or
 	// moved.
 	Binding terminal.Endpoint
+	// BindPanes binds a place of magnum's panes to its server's own ids of
+	// it (app.BindPanes: Rex's session by its full id, found by its label
+	// or made, refused when two sessions share the label; herdr-core's core
+	// by its id; herdr's as it is): the move records the place it binds, and
+	// the daemon asks whether the place the registry's ids belong to is
+	// still there (checkBound). FromApp sets it (App.BindPanes); nil
+	// records the config's place as it is and asks nothing.
+	BindPanes func(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error)
 	// OpenHerdr opens a client of the panes' herdr session (`herdr
 	// --session <name>`, which starts its server) in a new terminal window,
 	// which the daemon does while that session does not answer (openHerdr).
@@ -21510,6 +21546,12 @@ const MaxRecoveries = 3
     from the loss (or from the pass that found the recovery before it made no
     progress).
 
+const MaxRestartRecoveries = 5
+    MaxRestartRecoveries is how many recoveries the restarts of the pane
+    server may cause a role in one attempt (its stage): counted apart from its
+    MaxRecoveries, since no restart is the agent's doing; one more sends the
+    task to you as running out does (EventLost).
+
 const PausedPrefix = "paused: "
     PausedPrefix leads the error of a run its CLI's pause ended (a usage limit,
     a login, an overload): the run is abandoned with "paused: " and the pause's
@@ -22063,6 +22105,10 @@ func (r *Runtime) BeginDrain()
     BeginDrain stops the launches that wait for the stagger, and any that would:
     the daemon drains on SIGTERM, and launchd kills it ExitTimeOut after, so a
     tick must not sleep Stagger per role meanwhile. A second call does nothing.
+
+func (r *Runtime) Binding() terminal.Endpoint
+    Binding is where the panes the runtime drives are (Deps.Binding, else the
+    config's).
 
 func (r *Runtime) CompactFixer(ctx context.Context, work int64, role string) error
     CompactFixer compacts the conversation of the live fixer of PR work work
@@ -37092,6 +37138,13 @@ const (
     The apps magnum's panes show in off herdr, by the names `open -a` takes.
 
 
+VARIABLES
+
+var ErrNotRunning = errors.New("it is not running, and a daemon launches no app")
+    ErrNotRunning is RaiseRunningApp's answer for an app that does not run:
+    nothing was launched.
+
+
 FUNCTIONS
 
 func AppOf(backend string) string
@@ -37099,11 +37152,26 @@ func AppOf(backend string) string
     Rex, the Herdr app for herdr-core; "" for herdr, whose client Reveal brings
     to the front of the terminal, and for any other.
 
+func AppRuns(ctx context.Context, run execx.Runner, app string) (bool, error)
+    AppRuns reports whether app runs now, by the pid LaunchServices has for
+    the running app of that name (`lsappinfo info -only pid <app>`: a pid line
+    for one that runs, nothing or a pid of `[ NULL ]` for one that does not),
+    a read that changes nothing and launches nothing. An error when lsappinfo
+    could not be asked.
+
 func RaiseApp(ctx context.Context, run execx.Runner, app string) error
     RaiseApp brings app to the front of the screen (`open -a <app>`, a step that
     changes the screen: a dry run prints it); "" raises nothing. With several
     windows of the app open (a second Herdr app window started with `open -n`),
     macOS picks the one it raises.
+
+func RaiseRunningApp(ctx context.Context, run execx.Runner, app string) error
+    RaiseRunningApp is RaiseApp of an app that already runs (AppRuns),
+    for a daemon that no one asked to show anything: `open -a` would launch an
+    app that does not run (Rex for Mac on its own server, which shows nothing
+    of magnum's until you add magnum's as a host). One that does not run is
+    ErrNotRunning, and one it cannot tell runs an error, both with nothing
+    launched; "" raises nothing.
 
 
 TYPES
@@ -44080,20 +44148,23 @@ func (c *Clock) Set(t time.Time)
 ```text
 package terminal // import "github.com/zhuravel/magnum/internal/terminal"
 
-Package terminal is the contract between magnum and the program that runs
-its panes (herdr; Rex and herdr-core are built, not yet selectable):
-what any such backend must do, in magnum's own types. It holds endpoints,
-groups and panes addressed by opaque ids, a one-call listing, layout,
-shell input, pasted text and keys, screen reads, process info, the error classes
-and the key vocabulary. It imports the standard library alone; an adapter
-(internal/terminal/herdrterm, rexterm, hcterm) implements it, and the contract
-suite in internal/terminal/terminaltest holds every adapter to it.
+Package terminal is the contract between magnum and the program that runs its
+panes (herdr, Rex or herdr-core, as [panes] selects): what any such backend
+must do, in magnum's own types. It holds endpoints, groups and panes addressed
+by opaque ids, a one-call listing, layout, shell input, pasted text and keys,
+screen reads, process info, the error classes and the key vocabulary. It imports
+the standard library alone; an adapter (internal/terminal/herdrterm, rexterm,
+hcterm) implements it, and the contract suite in internal/terminal/terminaltest
+holds every adapter to it.
 
 The rules every backend keeps:
   - Ids are opaque and good only on the Endpoint that gave them, and only while
     List's View.Instance is the one they came with. A label is for display
-    alone: no method takes one as an address, since one backend takes two panes
-    of one label and then finds neither by it.
+    alone: no method takes one as an address, since one backend takes two
+    panes of one label and then finds neither by it. A backend that finds its
+    destination by a name (a Rex session's label) binds it to the backend's own
+    id first (Binder), and a backend of the bound endpoint names it by that id
+    alone.
   - Run, Send and Keys may block while the backend holds input (a person typing
     in a viewer); the caller's context bounds them. An error of ErrUncertain
     says input may have arrived; any other error of theirs proves that nothing
@@ -44127,9 +44198,8 @@ const (
 	BackendHerdrCore = "herdr-core"
 )
     The backends' names: Endpoint.Backend, and the values of [panes] backend
-    and factory. herdr is the one the daemons run on; Rex's (rexterm) and
-    herdr-core's (hcterm) adapters are built, and a daemon's panes can be opened
-    on them (app.OpenPanes), but [panes] does not take them yet.
+    and factory: herdr by default, Rex (rexterm) and herdr-core (hcterm) when
+    [panes] selects them; app.OpenPanes opens a daemon's panes on any.
 
 
 VARIABLES
@@ -44189,10 +44259,12 @@ var (
 FUNCTIONS
 
 func Between(from, to Endpoint) string
-    Between names a move of magnum's panes from from to to in words: herdr's own
-    between two herdr sessions ("herdr session default to reviews"), as every
-    build said, and both places otherwise ("herdr session default to Rex session
-    reviews").
+    Between names a move of magnum's panes from from to to in words: herdr's
+    own between two herdr sessions ("herdr session default to reviews"),
+    as every build said, both places otherwise ("herdr session default to Rex
+    session reviews"), and a place bound again (its bound session gone, its
+    core's state a new one) with the ids it was bound to ("Rex session reviews
+    (id session:...) to Rex session reviews, bound again").
 
 func CheckKeys(keys ...Key) error
     CheckKeys is nil when keys are one or more keys of the vocabulary, else an
@@ -44318,6 +44390,24 @@ type Backend interface {
     ErrUnavailable), but for the input that is refused first (Run, Send,
     Keys and Split: ErrInvalidInput).
 
+type Binder interface {
+	Bind(ctx context.Context) (Endpoint, error)
+}
+    Binder is a Backend that binds its endpoint to the backend's own ids of it
+    (optional): Bind returns the Endpoint as the server has it now, its Backend,
+    Name and Socket as given, Scope the destination's own id (Rex's full session
+    id) and Instance the id of the server's state (herdr-core's core id),
+    each "" where the backend has none. A caller records the bound endpoint
+    before it opens panes there, and opens them on a backend of the bound
+    endpoint, so a label is never an address once a binding is recorded.
+    A destination whose Scope the endpoint already names must still be there,
+    whatever its label is now (a person may rename it), else Bind is ErrGone;
+    with no Scope the backend finds its destination by Name, and refuses
+    to guess between two of one name (ErrUnavailable, never ErrNoServer).
+    With no server running Bind fails with ErrNoServer (and ErrUnavailable),
+    as every method does. herdr binds nothing: a herdr session is its socket,
+    so herdrterm has no Bind.
+
 type Endpoint struct {
 	Backend  string `json:"backend,omitempty"` // "" reads as herdr: kv herdr.panes as every build wrote it
 	Name     string `json:"name"`
@@ -44352,9 +44442,19 @@ func (e Endpoint) Same(o Endpoint) bool
     where both endpoints have one (an endpoint the config names has neither
     until it is bound). Endpoints of two backends are never one.
 
+func (e Endpoint) SameServer(o Endpoint) bool
+    SameServer reports whether e and o are on one server: one backend and one
+    socket, whatever their destinations on it (two Rex sessions, two herdr-core
+    spaces). A restart of that server ends both's programs.
+
 func (e Endpoint) Where() string
     Where names e in words: "herdr session reviews", "Rex session reviews",
     "herdr-core space reviews".
+
+func (e Endpoint) WhereBound() string
+    WhereBound is Where with the ids of its server's that e is bound to, when it
+    has them: "Rex session reviews (id session:…)", "herdr-core space reviews
+    (core 7f3a…)"; Where alone before the bind, and on herdr.
 
 type Focuser interface {
 	Focus(ctx context.Context, pane string) error
@@ -44713,6 +44813,20 @@ func New(ep terminal.Endpoint) (*Backend, error)
 func (b *Backend) App() App
     App is the Herdr app window b's Focus shows panes in (WithApp).
 
+func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error)
+    Bind binds the endpoint to the core that answers at its socket
+    (terminal.Binder): the endpoint as given, its Instance the hello's core.id,
+    whatever Instance it had, as List's View.Instance reads it. A core keeps
+    its id through a restart and gets a new one only when its state is wiped,
+    which numbers its addresses from t1 again, so an endpoint bound to the old
+    id no longer matches (terminal.Endpoint.Same), and a backend of it makes and
+    reads nothing in the new state (newState: every call is ErrGone) while Bind
+    and Hello still read the new id. The space needs no making: it is a label
+    on the terminals the adapter starts. Bind is the hello alone (Hello): it
+    asks nothing else of the core and starts none, and no core at the socket is
+    ErrNoServer (and ErrUnavailable). A core that names no id is ErrUnsupported:
+    an endpoint bound to no id would match any core.
+
 func (b *Backend) CloseGroup(ctx context.Context, group string) error
     CloseGroup is terminal.kill and terminal.rm of every terminal of the space
     labeled with the group's tab, after terminal.list of them (finished ones
@@ -44765,9 +44879,11 @@ func (b *Backend) List(ctx context.Context) (terminal.View, error)
     each terminal a pane, each tab among them a group, labeled as its first
     pane says. A terminal of the space with no tab keeps an empty group,
     and no group is made up for it; one whose program finished is left out.
-    Its Instance is the id of the core that answered (the hello's core.id on the
-    same connection), which a core keeps through a restart and gets anew only
-    when its state is wiped, its addresses then starting from t1 again.
+    Its Instance is the id of the core that answered (the hello's core.id on
+    the same connection), which a core keeps through a restart and gets anew
+    only when its state is wiped, its addresses then starting from t1 again. A
+    backend bound to a core (its endpoint's Instance) lists nothing of another:
+    ErrGone, as each of its calls (newState).
 
 func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
     Open is terminal.run of the core's shell in Cwd with Env, labeled for a new
@@ -45372,6 +45488,13 @@ from `rex capture`, Run's and Keys' input from `rex send` and `rex send-key`.
 Rex's own error stays in the chain under the contract's class (errors.go).
 It logs nothing.
 
+The session. An unbound endpoint names its session by its label, which Rex
+lets two sessions share and a person change: the adapter follows the id a call
+learns and falls back to the label. Bind (terminal.Binder) finds the session
+of the label once, or makes it, and gives the endpoint its full id (Scope); a
+backend of that bound endpoint names the session by the id alone in every call,
+and never makes one.
+
 CONSTANTS
 
 const BackendRex = terminal.BackendRex
@@ -45450,12 +45573,32 @@ type Backend struct {
 	// Has unexported fields.
 }
     Backend is one Rex session as a terminal.Backend: its windows are the
-    groups, their blocks the panes.
+    groups, their blocks the panes. A bound backend (its endpoint's Scope set,
+    Bind's answer) names its session by that full id in every call, never by its
+    label; an unbound one by the id a call learned, else by the label.
 
 func New(bin string, ep terminal.Endpoint) (*Backend, error)
     New is the backend of the Rex session ep.Name on the server whose socket is
-    ep.Socket (a path, or unix:// and a path), run through the rex binary bin (a
-    path, or a name on PATH). The session need not exist: Open makes it.
+    ep.Socket (a path, or unix:// and a path), run through the rex binary bin
+    (a path, or a name on PATH). An unbound endpoint's session need not exist:
+    Open makes it. A bound one's (ep.Scope, Bind's answer: a full session id,
+    else ErrInvalidInput) must: every call names it by that id, and Open in a
+    session that is gone makes nothing.
+
+func (b *Backend) Bind(ctx context.Context) (terminal.Endpoint, error)
+    Bind binds the endpoint to its Rex session's full id (terminal.Binder),
+    from session.list, one batch in no session. An endpoint whose Scope names a
+    session comes back as it is while that session is on the server, whatever
+    its label is now (a person may rename it); when it is gone, Bind is ErrGone,
+    with nothing made. With no Scope, the one session whose label is ep.Name
+    in any case is the endpoint's, as Rex's -s finds a session by its label:
+    a session "Reviews" is the label "reviews"'s, and a second one made beside
+    it would leave every lookup by the label (the factory's record, a tagged
+    App's, eval's) ambiguous, Rex's exit 3. Two or more are refused, never
+    guessed between: ErrUnavailable, naming the label, the socket and the ids.
+    None: Bind makes it (makeSession). The backend itself stays as New made it:
+    the caller opens panes on a backend of the bound endpoint, which names the
+    session by that id alone.
 
 func (b *Backend) CloseGroup(ctx context.Context, group string) error
     CloseGroup is session.close_window. The session stays when its last window
@@ -45495,26 +45638,28 @@ func (b *Backend) Label(ctx context.Context, id, label string) error
 
 func (b *Backend) List(ctx context.Context) (terminal.View, error)
     List is one Lua script: session.view, then each block's program status,
-    process (the pane's Foreground too) and title. A session that does not
-    exist yet has no groups. The view's Instance is "": Rex's ids are UUIDs
-    that no other state reuses, and server.status's instance_id is new on every
-    run of the server (a restart that keeps the ids too), so it is no identity
-    of the state the ids belong to. A block whose shell exited is not listed:
-    Rex closes it, and its window with its last block (probed: within 50 ms).
-    One whose shell exited within about a quarter second of the block's start
-    Rex keeps, with no process in it, only its last exit (probed, exit status 0
-    too). That pane is ended all the same: List leaves it out (its window stays
-    listed), Get and Process answer ErrGone, and Send stops before its paste
-    with ErrGone, nothing typed. Run, Keys, Read, Label and Split on it answer
-    as Rex does (probed: rex send and send-key type into nothing and exit 0,
-    the screen reads), so on Rex the contract's ErrGone of every call on an
-    ended pane holds for such a block in List, Get, Process and Send alone.
+    process (the pane's Foreground too) and title. A session that does not exist
+    yet has no groups, and so has a bound one that is gone: nil and no groups
+    (Bind and Open tell that it is gone). The view's Instance is "": Rex's ids
+    are UUIDs that no other state reuses, and server.status's instance_id is
+    new on every run of the server (a restart that keeps the ids too), so it
+    is no identity of the state the ids belong to. A block whose shell exited
+    is not listed: Rex closes it, and its window with its last block (probed:
+    within 50 ms). One whose shell exited within about a quarter second of the
+    block's start Rex keeps, with no process in it, only its last exit (probed,
+    exit status 0 too). That pane is ended all the same: List leaves it out (its
+    window stays listed), Get and Process answer ErrGone, and Send stops before
+    its paste with ErrGone, nothing typed. Run, Keys, Read, Label and Split on
+    it answer as Rex does (probed: rex send and send-key type into nothing and
+    exit 0, the screen reads), so on Rex the contract's ErrGone of every call on
+    an ended pane holds for such a block in List, Get, Process and Send alone.
     The adapter never closes it.
 
 func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error)
     Open is session.new_window in the endpoint's session, its root block a shell
     in g.Cwd with g.Env; when the session does not exist, session.create makes
-    it with that window.
+    it with that window. A bound endpoint's session that does not exist is gone,
+    and Open makes nothing: ErrGone, which says so.
 
 func (b *Backend) Process(ctx context.Context, id string) (terminal.Process, error)
     Process is com.superlogical.terminal.process: the shell is the process
@@ -45560,9 +45705,9 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
     with nothing typed, and a block whose shell alone runs before the paste,
     ErrNotReady with nothing typed (sendCalls). CheckText takes the text and id
     is a full block id before rex runs. What an error says of the input follows
-    the call that ended the batch (sendErr); a learned session id that names
-    no session any more is tried once more by the session's label, since then
-    nothing ran.
+    the call that ended the batch (sendErr); a learned session id of an unbound
+    backend that names no session any more is tried once more by the session's
+    label, since then nothing ran (a bound backend's is ErrGone).
 
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is session.new_split of the anchor: Right beside it (Rex's
@@ -45669,6 +45814,13 @@ func NewFake(ep terminal.Endpoint, tr terminal.Traits) *Fake
     NewFake is a Fake of endpoint ep with traits tr, its server running and no
     pane open.
 
+func (f *Fake) Bind(ctx context.Context) (terminal.Endpoint, error)
+    Bind is the fake's endpoint with the Scope and Instance SetBinding gave
+    (terminal.Binder), and before any SetBinding the endpoint as NewFake was
+    given it. It fails as every call does: with ErrNoServer while the server is
+    stopped, and as Fail("Bind", err) says (a refusal of two destinations of one
+    name, a destination that is gone).
+
 func (f *Fake) Calls() []Call
     Calls is every call made so far, in order.
 
@@ -45763,6 +45915,12 @@ func (f *Fake) Send(ctx context.Context, pane, text string) error
     (SetForeground of none), and, with Traits.SendsOnlyAtRest, a program that
     does not report itself idle or done, with ErrNotReady. Either way nothing is
     typed.
+
+func (f *Fake) SetBinding(scope, instance string)
+    SetBinding has Bind answer with the fake's endpoint bound to scope (the
+    destination's own id, Rex's full session id) and instance (the server
+    state's id, herdr-core's core id). The fake's own Endpoint stays as NewFake
+    was given it.
 
 func (f *Fake) SetBlocked(pane, program, kind string)
     SetBlocked has the pane's program report itself blocked, of kind kind

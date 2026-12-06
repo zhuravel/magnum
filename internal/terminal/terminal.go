@@ -1,5 +1,5 @@
 // Package terminal is the contract between magnum and the program that runs
-// its panes (herdr; Rex and herdr-core are built, not yet selectable): what any such
+// its panes (herdr, Rex or herdr-core, as [panes] selects): what any such
 // backend must do, in magnum's own types. It holds endpoints, groups and
 // panes addressed by opaque ids, a one-call listing, layout, shell input,
 // pasted text and keys, screen reads, process info, the error classes and
@@ -12,7 +12,10 @@
 //   - Ids are opaque and good only on the Endpoint that gave them, and only
 //     while List's View.Instance is the one they came with. A label is for
 //     display alone: no method takes one as an address, since one backend
-//     takes two panes of one label and then finds neither by it.
+//     takes two panes of one label and then finds neither by it. A backend
+//     that finds its destination by a name (a Rex session's label) binds
+//     it to the backend's own id first (Binder), and a backend of the bound
+//     endpoint names it by that id alone.
 //   - Run, Send and Keys may block while the backend holds input (a person
 //     typing in a viewer); the caller's context bounds them. An error of
 //     ErrUncertain says input may have arrived; any other error of theirs
@@ -44,13 +47,13 @@ import (
 	"cmp"
 	"context"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 // The backends' names: Endpoint.Backend, and the values of [panes] backend
-// and factory. herdr is the one the daemons run on; Rex's (rexterm) and
-// herdr-core's (hcterm) adapters are built, and a daemon's panes can be
-// opened on them (app.OpenPanes), but [panes] does not take them yet.
+// and factory: herdr by default, Rex (rexterm) and herdr-core (hcterm)
+// when [panes] selects them; app.OpenPanes opens a daemon's panes on any.
 const (
 	BackendHerdr     = "herdr"
 	BackendRex       = "rex"
@@ -96,6 +99,13 @@ func (e Endpoint) Same(o Endpoint) bool {
 	return e.Name == o.Name && known(e.Scope, o.Scope) && known(e.Instance, o.Instance)
 }
 
+// SameServer reports whether e and o are on one server: one backend and
+// one socket, whatever their destinations on it (two Rex sessions, two
+// herdr-core spaces). A restart of that server ends both's programs.
+func (e Endpoint) SameServer(o Endpoint) bool {
+	return e.BackendName() == o.BackendName() && filepath.Clean(e.Socket) == filepath.Clean(o.Socket)
+}
+
 // Recorded is e as the registry's kv herdr.panes records it: a herdr
 // endpoint names no backend, so its record stays the one every build wrote
 // and every build reads; any other names its own.
@@ -118,13 +128,35 @@ func (e Endpoint) Where() string {
 	return e.BackendName() + " session " + e.Name
 }
 
+// WhereBound is Where with the ids of its server's that e is bound to, when
+// it has them: "Rex session reviews (id session:…)", "herdr-core space
+// reviews (core 7f3a…)"; Where alone before the bind, and on herdr.
+func (e Endpoint) WhereBound() string {
+	var ids []string
+	if e.Scope != "" {
+		ids = append(ids, "id "+e.Scope)
+	}
+	if e.Instance != "" {
+		ids = append(ids, "core "+e.Instance)
+	}
+	if len(ids) == 0 {
+		return e.Where()
+	}
+	return e.Where() + " (" + strings.Join(ids, ", ") + ")"
+}
+
 // Between names a move of magnum's panes from from to to in words: herdr's
 // own between two herdr sessions ("herdr session default to reviews"), as
-// every build said, and both places otherwise ("herdr session default to
-// Rex session reviews").
+// every build said, both places otherwise ("herdr session default to
+// Rex session reviews"), and a place bound again (its bound session gone,
+// its core's state a new one) with the ids it was bound to ("Rex session
+// reviews (id session:...) to Rex session reviews, bound again").
 func Between(from, to Endpoint) string {
-	if from.BackendName() == BackendHerdr && to.BackendName() == BackendHerdr {
+	switch {
+	case from.BackendName() == BackendHerdr && to.BackendName() == BackendHerdr:
 		return from.Where() + " to " + to.Name
+	case from.Where() == to.Where():
+		return from.WhereBound() + " to " + to.Where() + ", bound again"
 	}
 	return from.Where() + " to " + to.Where()
 }
@@ -252,6 +284,24 @@ type Backend interface {
 	// Process is the pane's shell and what runs in its foreground, as much
 	// as the backend knows of it (see Process).
 	Process(ctx context.Context, pane string) (Process, error)
+}
+
+// Binder is a Backend that binds its endpoint to the backend's own ids of
+// it (optional): Bind returns the Endpoint as the server has it now, its
+// Backend, Name and Socket as given, Scope the destination's own id (Rex's
+// full session id) and Instance the id of the server's state (herdr-core's
+// core id), each "" where the backend has none. A caller records the bound
+// endpoint before it opens panes there, and opens them on a backend of the
+// bound endpoint, so a label is never an address once a binding is
+// recorded. A destination whose Scope the endpoint already names must still
+// be there, whatever its label is now (a person may rename it), else Bind
+// is ErrGone; with no Scope the backend finds its destination by Name, and
+// refuses to guess between two of one name (ErrUnavailable, never
+// ErrNoServer). With no server running Bind fails with ErrNoServer (and
+// ErrUnavailable), as every method does. herdr binds nothing: a herdr
+// session is its socket, so herdrterm has no Bind.
+type Binder interface {
+	Bind(ctx context.Context) (Endpoint, error)
 }
 
 // GroupSpec is what Open makes: a group labeled Label whose root shell starts

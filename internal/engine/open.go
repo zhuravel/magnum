@@ -205,12 +205,12 @@ func (e *Engine) openPR(ctx context.Context, repo store.Repo, w config.Watch, pr
 	if err != nil {
 		return "", err
 	}
-	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, slot.Path, env, fmt.Sprintf("%s#%d", repo.Name, pr.Number), layout)
+	ws, err := e.ensureWorkspace(ctx, pr, slot.Path, env, fmt.Sprintf("%s#%d", repo.Name, pr.Number), layout)
 	if err != nil {
 		return "", fmt.Errorf("workspace: %w", err)
 	}
 	if ws.Panes[agents.Role(role.Name)] == "" { // an on-demand role
-		if ws, err = e.d.Agents.EnsurePane(ctx, pr, ws, slot.Path, env, role); err != nil {
+		if ws, err = e.ensurePane(ctx, pr, ws, slot.Path, env, role); err != nil {
 			return "", fmt.Errorf("%s pane: %w", role.Name, err)
 		}
 	}

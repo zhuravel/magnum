@@ -46,13 +46,16 @@ type tickState struct {
 // with the time it was taken (the completion signal rounds poll the store
 // for; a session started after the snapshot is not judged lost from it),
 // under the observe lock the observe clock's passes take too
-// (lockObserve).
+// (lockObserve). A snapshot that finds the bound place gone (herdr-core's
+// core in a new state) has the daemon ask at once whether it is
+// (checkGone).
 func (e *Engine) observe(ctx context.Context) tickState {
 	ts := tickState{busyPR: map[int64]bool{}}
 	if e.d.Herdr == nil {
 		return ts
 	}
 	snap, err := e.observePass(ctx)
+	e.checkGone(ctx, err) // pane_move.go
 	e.noteHerdr(ctx, err)
 	if err != nil {
 		return ts
@@ -206,7 +209,7 @@ func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
 		if o.Restart != nil { // panes_restart.go: its pane, a shell again, takes its conversation back
 			e.event(ctx, "warn", subject, "agent.lost", fmt.Sprintf("%s session lost: %s; it resumes its conversation", o.Role.Label(), o.Restart),
 				map[string]any{"restart": o.Restart.N, "why": o.Restart.Why})
-			e.resumeLostPanes(o.PRID, o.Session.ID)
+			e.resumeLostPanes(ctx, subject, o.PRID, o.Session.ID)
 			return
 		}
 		e.event(ctx, "warn", subject, "agent.lost", fmt.Sprintf("%s session lost (pane or agent gone)", o.Role.Label()), nil)
@@ -470,15 +473,19 @@ func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Se
 // showAttention is revealAttention off herdr: pane shown through the
 // backend (Deps.Show), and where it is logged with what was done. A pane
 // that could not be found is a warning; a focus or a raise that could not
-// be done is in the note.
+// be done is in the note, and a pane that was not focused was not
+// revealed: the log says where it is and why.
 func (e *Engine) showAttention(ctx context.Context, prID int64, pane string) {
 	s, err := e.d.Show(ctx, pane)
 	if err != nil {
 		e.log.Warn("reveal on attention: find the pane", "pane", pane, "err", err)
 		return
 	}
-	e.log.Info("revealed a PR that needs attention", "pr", prID, "where", s.Where.String(), "focused", s.Focused,
-		"raised", s.Raised, "note", s.Note)
+	if !s.Focused {
+		e.log.Info("reveal on attention: shown where it is, not focused", "pr", prID, "where", s.Where.String(), "note", s.Note)
+		return
+	}
+	e.log.Info("revealed a PR that needs attention", "pr", prID, "where", s.Where.String(), "raised", s.Raised, "note", s.Note)
 }
 
 // attentionRole is the role whose pane shows why the PR needs the operator,

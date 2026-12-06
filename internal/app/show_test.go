@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -76,9 +77,9 @@ func TestShowPaneFocusesRaisesAndSaysWhere(t *testing.T) {
 	}
 }
 
-// magnumsWindow is the command that opens magnum's Herdr window in the
-// tests' Panes (Panes.Window).
-const magnumsWindow = "open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"
+// magnumsWindow is how magnum's Herdr window is opened in the tests' Panes
+// (Panes.Window), on magnum's core session at its own socket.
+const magnumsWindow = "open magnum's Herdr window with: open -n -a Herdr --env HC_SESSION=magnum --env HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"
 
 // A backend with no Focuser, or one whose focus fails, says where the pane
 // is and why it was not focused, and is no error; it raises no app, since
@@ -91,7 +92,7 @@ const magnumsWindow = "open -n -a /Applications/Herdr.app --env HC_SESSION=magnu
 func TestShowPaneSaysWhereWhenItCannotFocus(t *testing.T) {
 	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/501/herdr-core/magnum.sock"}
 	where := "herdr-core session magnum, space reviews, tab talkable#5, pane claude-judge"
-	notRaised := "Herdr not raised: the pane is not focused; open magnum's Herdr window with: " + magnumsWindow
+	notRaised := "Herdr not raised: the pane is not focused; " + magnumsWindow
 
 	f, p, raised, raise := showFixture(t, hc)
 	got, err := ShowPane(t.Context(), struct{ terminal.Backend }{f}, hc, p.ID, ShowOptions{Raise: raise, Window: magnumsWindow})
@@ -114,7 +115,7 @@ func TestShowPaneSaysWhereWhenItCannotFocus(t *testing.T) {
 	f, p, raised, raise = showFixture(t, hc)
 	f.Fail("Focus", errors.New("herdr-app do tab.select: the Herdr window refused: no tab"))
 	if got, err = ShowPane(t.Context(), f, hc, p.ID, ShowOptions{Window: magnumsWindow}); err != nil || got.Raised != "" ||
-		got.Note != "not focused: herdr-app do tab.select: the Herdr window refused: no tab; open magnum's Herdr window with: "+magnumsWindow {
+		got.Note != "not focused: herdr-app do tab.select: the Herdr window refused: no tab; "+magnumsWindow {
 		t.Fatalf("a failed focus with no raise asked (--no-reveal): %+v, %v", got, err)
 	}
 	if got, err = ShowPane(t.Context(), f, hc, p.ID, ShowOptions{Raise: raise}); err != nil || got.Raised != "" || len(*raised) != 0 ||
@@ -165,7 +166,7 @@ func TestPanesShowRaisesTheAppOnlyOverAFocusedPane(t *testing.T) {
 	}
 	f.Fail("Focus", fmt.Errorf("no Herdr window: %w", terminal.ErrUnavailable))
 	got, err := panes.Show(t.Context(), run, p.ID, true)
-	if err != nil || got.Focused || got.Raised != "" || !strings.HasSuffix(got.Note, "open magnum's Herdr window with: "+magnumsWindow) {
+	if err != nil || got.Focused || got.Raised != "" || !strings.HasSuffix(got.Note, "; "+magnumsWindow) {
 		t.Fatalf("not focused: %+v, %v", got, err)
 	}
 	if opens := run.CallsWithPrefix("/usr/bin/open"); len(opens) != 1 || strings.Join(opens[0].Args, " ") != "-a Herdr" {
@@ -173,26 +174,44 @@ func TestPanesShowRaisesTheAppOnlyOverAFocusedPane(t *testing.T) {
 	}
 }
 
-// The command that opens magnum's Herdr window names the core session of
-// the binding's socket (else [herdr_core] session) and [herdr_core]
-// app_home, quoted for a shell; there is none off herdr-core, and none with
-// no app_home (HERDR_APP_HOME empty would open your own window).
+// The command that opens magnum's Herdr window (`open -a Herdr` by name,
+// which LaunchServices finds wherever the app is) names the core session
+// of the binding's socket and [herdr_core] app_home, quoted for a shell,
+// only at that session's own socket (config.HerdrCoreSocket): the app
+// follows HC_SESSION alone, to that socket. At any other socket, another
+// shape, hc's runtime layout or the session's under another state folder,
+// that command would open a window on another core (or start one), so it
+// names the core and the home instead. There is none off herdr-core, and
+// none with no app_home (HERDR_APP_HOME empty would open your own window).
 func TestPanesOnHerdrCoreNameTheCommandThatOpensMagnumsHerdrWindow(t *testing.T) {
 	fake := func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
 		return terminaltest.NewFake(b, terminal.Traits{}), nil
 	}
+	elsewhere := filepath.Join(t.TempDir(), "herdr-core", "magnum", "magnum.sock")
 	for _, c := range []struct {
 		name, backend, socket, session, home, want string
 	}{
-		{"the defaults", terminal.BackendHerdrCore, "/Users/zhuravel/.local/state/herdr-core/magnum/magnum.sock", "magnum",
+		{"the defaults", terminal.BackendHerdrCore, config.HerdrCoreSocket("magnum"), "magnum",
 			"/Users/zhuravel/.config/herdr-app-magnum", magnumsWindow},
-		{"the binding's session", terminal.BackendHerdrCore, "/Users/zhuravel/.local/state/herdr-core/mg2/mg2.sock", "magnum",
+		{"the binding's session", terminal.BackendHerdrCore, config.HerdrCoreSocket("mg2"), "magnum",
 			"/Users/zhuravel/.config/herdr-app-magnum",
-			"open -n -a /Applications/Herdr.app --env HC_SESSION=mg2 --env HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"},
+			"open magnum's Herdr window with: open -n -a Herdr --env HC_SESSION=mg2 --env HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"},
+		{"a home with a space", terminal.BackendHerdrCore, config.HerdrCoreSocket("magnum"), "magnum",
+			"/Users/zhuravel/Library/Herdr Homes/magnum",
+			"open magnum's Herdr window with: open -n -a Herdr --env HC_SESSION=magnum --env HERDR_APP_HOME='/Users/zhuravel/Library/Herdr Homes/magnum'"},
 		{"a socket of another shape", terminal.BackendHerdrCore, "/tmp/magnum-hc.sock", "magnum",
 			"/Users/zhuravel/Library/Herdr Homes/magnum",
-			"open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env HERDR_APP_HOME='/Users/zhuravel/Library/Herdr Homes/magnum'"},
-		{"no app_home", terminal.BackendHerdrCore, "/Users/zhuravel/.local/state/herdr-core/magnum/magnum.sock", "magnum", "", ""},
+			"open a Herdr app window on the core at /tmp/magnum-hc.sock with HERDR_APP_HOME='/Users/zhuravel/Library/Herdr Homes/magnum'"},
+		{"hc's runtime layout", terminal.BackendHerdrCore, "/run/user/501/herdr-core/magnum.sock", "magnum",
+			"/Users/zhuravel/.config/herdr-app-magnum",
+			"open a Herdr app window on the core at /run/user/501/herdr-core/magnum.sock with HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"},
+		{"the session's layout in another state folder", terminal.BackendHerdrCore, elsewhere, "magnum",
+			"/Users/zhuravel/.config/herdr-app-magnum",
+			"open a Herdr app window on the core at " + elsewhere + " with HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"},
+		{"no session's name in the socket", terminal.BackendHerdrCore, config.HerdrCoreSocket(""), "magnum",
+			"/Users/zhuravel/.config/herdr-app-magnum",
+			"open a Herdr app window on the core at " + config.HerdrCoreSocket("") + " with HERDR_APP_HOME=/Users/zhuravel/.config/herdr-app-magnum"},
+		{"no app_home", terminal.BackendHerdrCore, config.HerdrCoreSocket("magnum"), "magnum", "", ""},
 		{"Rex", terminal.BackendRex, "/tmp/magnum-rex.sock", "magnum", "/Users/zhuravel/.config/herdr-app-magnum", ""},
 	} {
 		cfg := config.Defaults()
@@ -204,6 +223,22 @@ func TestPanesOnHerdrCoreNameTheCommandThatOpensMagnumsHerdrWindow(t *testing.T)
 		if p.Window != c.want {
 			t.Errorf("%s: Window %q, want %q", c.name, p.Window, c.want)
 		}
+	}
+}
+
+// HerdrWindow gives no command without a session or a home: an empty
+// HC_SESSION would open your own core session, an empty HERDR_APP_HOME your
+// own window.
+func TestHerdrWindowNeedsASessionAndAHome(t *testing.T) {
+	home := "/Users/zhuravel/.config/herdr-app-magnum"
+	if got := HerdrWindow("", home); got != "" {
+		t.Errorf("HerdrWindow with no session = %q, want none", got)
+	}
+	if got := HerdrWindow("magnum", ""); got != "" {
+		t.Errorf("HerdrWindow with no home = %q, want none", got)
+	}
+	if got, want := HerdrWindow("magnum", home), "open -n -a Herdr --env HC_SESSION=magnum --env HERDR_APP_HOME="+home; got != want {
+		t.Errorf("HerdrWindow = %q, want %q", got, want)
 	}
 }
 

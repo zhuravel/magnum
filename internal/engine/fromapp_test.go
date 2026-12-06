@@ -78,6 +78,9 @@ func TestFromAppDryRunOnce(t *testing.T) {
 	if e.d.CodexHome == nil {
 		t.Fatal("FromApp does not hand the agents' Codex home to the engine: the daemon would never watch herdr's Codex session hook")
 	}
+	if e.d.BindPanes == nil {
+		t.Fatal("FromApp does not hand the App's binder of panes to the engine: a move to Rex or herdr-core would record its place unbound")
+	}
 	if err := e.Run(context.Background(), Options{Once: true, NoSignals: true}); err != nil {
 		t.Fatal(err)
 	}

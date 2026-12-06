@@ -74,6 +74,7 @@ func Conformance(t *testing.T, open func(t *testing.T) Harness) {
 	t.Run("a stopped server is no server to every call", s.stoppedCase)
 	t.Run("input is refused before the server is asked, a stopped one too", s.refusalBeforeServerCase)
 	t.Run("a backend that cannot report a kind leaves it empty", s.kindCase)
+	t.Run("a bind keeps the endpoint, binds again to the same ids, and needs a server", s.bindCase)
 }
 
 // suite is the contract suite over open's backends: each case is a subtest
@@ -757,6 +758,36 @@ func (s suite) kindCase(t *testing.T) {
 			t.Fatalf("a blocked program that reports no kind = status %q, kind %q; want blocked and no kind", q.Status, q.Kind)
 		}
 	}
+}
+
+// bindCase holds a Binder to the contract's Bind: the bound endpoint keeps
+// the backend's Backend, Name and Socket, a second Bind gives the same Scope
+// and Instance (the first made what it needed, the second finds it), and
+// with the server stopped Bind is ErrNoServer and ErrUnavailable. A backend
+// that binds nothing (herdr) skips it.
+func (s suite) bindCase(t *testing.T) {
+	h := s.open(t)
+	b, ok := h.Backend.(terminal.Binder)
+	if !ok {
+		t.Skip("the backend binds nothing")
+	}
+	ctx := t.Context()
+	ep := h.Backend.Endpoint()
+	first, err := b.Bind(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Backend != ep.Backend || first.Name != ep.Name || first.Socket != ep.Socket {
+		t.Fatalf("Bind = %+v, want the backend's endpoint %+v with its ids", first, ep)
+	}
+	if again, err := b.Bind(ctx); err != nil || again != first {
+		t.Fatalf("a second Bind = %+v, %v; want %+v", again, err, first)
+	}
+	h.Stop()
+	if _, err := b.Bind(ctx); !errors.Is(err, terminal.ErrNoServer) || !errors.Is(err, terminal.ErrUnavailable) {
+		t.Fatalf("Bind with the server stopped = %v, want ErrNoServer and ErrUnavailable", err)
+	}
+	h.Restart()
 }
 
 // openGroup opens a group labeled label with its root shell.

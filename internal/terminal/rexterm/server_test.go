@@ -149,8 +149,8 @@ func TestMethodsAreEveryAPIMethodTheAdapterCalls(t *testing.T) {
 			t.Errorf("Methods() lists %s, which the adapter never calls", m)
 		}
 	}
-	if len(got) != 18 {
-		t.Errorf("Methods() has %d methods, want the 18 the adapter calls: %q", len(got), got)
+	if len(got) != 19 {
+		t.Errorf("Methods() has %d methods, want the 19 the adapter calls: %q", len(got), got)
 	}
 }
 

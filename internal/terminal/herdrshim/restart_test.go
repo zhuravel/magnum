@@ -222,6 +222,30 @@ func TestARestartBehindAStoppedServerCountsWhenItAnswersAgain(t *testing.T) {
 	}
 }
 
+// A second restart counts as the second: N goes to 2, with the time of the
+// Snapshot that showed it and what showed it, so a reader that says each
+// restart once (the engine's panes.restarted, the factory's event) says it
+// too, as it said the first.
+func TestASecondRestartCountsAsTheSecond(t *testing.T) {
+	r := newRestartRig(t, terminal.BackendRex, rexTraits)
+	r.snapshot()
+	r.fake.Restart()
+	r.snapshot()
+	first := r.clock.Now()
+	if got, want := r.shim.Restarts(), (herdrshim.Restart{N: 1, At: first, Why: herdrshim.WhyNewShells}); got != want {
+		t.Fatalf("after the first restart the shim counts %+v, want %+v", got, want)
+	}
+	r.runs(r.judge, "claude", 4243, terminal.StatusWorking) // the judge resumed in its pane
+	r.snapshot()
+	r.fake.Restart()
+	r.snapshot()
+	at := r.clock.Now()
+	r.snapshot()
+	if got, want := r.shim.Restarts(), (herdrshim.Restart{N: 2, At: at, Why: herdrshim.WhyNewShells}); got != want {
+		t.Fatalf("after a second restart the shim counts %+v, want %+v", got, want)
+	}
+}
+
 // Every copy of a shim (ForNames: the daemon's view, each Manager's) counts
 // the same restarts, so a restart one copy's Snapshot showed is not counted
 // again by another's.

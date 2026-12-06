@@ -153,13 +153,13 @@ icons = "unicode"                 # unicode | nerd (Nerd Font icons in their sta
 
 [panes]
 backend = "herdr"                 # the program that runs magnum's own panes, the review daemon's and the factory's:
-                                  # "herdr" ("" too) is the one the daemons take; "rex" ([rex]) and "herdr-core"
-                                  # ([herdr_core]) are built but not selectable yet, and any other value is refused.
-                                  # On herdr, [herdr] and [factory] name the sessions
+                                  # "herdr" ("" too), "rex" (magnum's Rex server, [rex]) or "herdr-core" (the core
+                                  # session of [herdr_core]); any other value is refused. A change moves the panes
+                                  # (README: [panes]). On herdr, [herdr] and [factory] name the sessions
 # factory = ""                    # the factory's panes on another backend: "" = backend above (the same values);
                                   # the factory's local review follows backend, not this
 
-[rex]                             # magnum's own Rex server, for [panes] "rex" (not selectable yet): the LaunchAgent
+[rex]                             # magnum's own Rex server, for [panes] "rex": the LaunchAgent
                                   # zhuravel.magnum.rex runs it, resume rules off; `magnum panes up rex` brings it up,
                                   # `magnum panes restart rex --drain` restarts it
 binary = ""                       # the rex CLI: "" = rex on PATH, else (macOS) the CLI in Rex for Mac's server bundle
@@ -167,13 +167,14 @@ binary = ""                       # the rex CLI: "" = rex on PATH, else (macOS) 
                                   # server's (~/Library/Application Support/rex/server.sock), which is refused
 # state_dir = ""                  # the server's state: "" = <state dir>/rex
 review_session = "reviews"        # the session of the review panes, a label Rex reads as one (never digits alone
-factory_session = "factory"       # or 4 hex characters or more); the factory's, apart from it. A move binds each
-                                  # by its full id
+factory_session = "factory"       # or 4 hex characters or more); the factory's, apart from it in more than case
+                                  # (Rex reads a label in any case). The review daemon's move binds its session
+                                  # by its full id: a label two sessions share, in any case, is refused
 max_windows = 256                 # the server's windows per session (Rex's own default is 64)
 
-[herdr_core]                      # the herdr-core session (the Herdr app's core), for [panes] "herdr-core" (not
-                                  # selectable yet): `magnum panes up herdr-core` starts its core, which runs on by
-                                  # itself; `magnum panes restart herdr-core --drain` restarts it
+[herdr_core]                      # the herdr-core session (the Herdr app's core), for [panes] "herdr-core":
+                                  # `magnum panes up herdr-core` starts its core, which runs on by itself;
+                                  # `magnum panes restart herdr-core --drain` restarts it
 binary = ""                       # the hc CLI: "" = hc on PATH
 session = "magnum"                # the one core session that holds both daemons' panes (never "default", the
                                   # Herdr app's own: a restart of magnum's core would restart yours)

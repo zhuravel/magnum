@@ -625,6 +625,9 @@ type Engine struct {
 	// moveBegun is whether the move of the factory's panes said that it
 	// began (tendPanesMove).
 	moveBegun bool
+	// moveNeedsSince is when the move began to wait on something you can act
+	// on, zero while it waits on work in flight (panesMoveWaitsFor).
+	moveNeedsSince time.Time
 	// restartsSaid counts the restarts of the pane server said so far
 	// (notePanesRestart).
 	restartsSaid int

@@ -532,7 +532,7 @@ func (e *Engine) startSessions(ctx context.Context, job *roundJob, rs *roundSetu
 	if job.evalHead != "" {
 		label = evalWorkspaceLabel(job.repo.Name, pr.Number)
 	}
-	if ws, err = e.d.Agents.EnsureWorkspace(ctx, pr, job.slot.Path, env, label, rs.toRun); err != nil {
+	if ws, err = e.ensureWorkspace(ctx, pr, job.slot.Path, env, label, rs.toRun); err != nil {
 		return fail(fmt.Errorf("workspace: %w", err))
 	}
 	e.setKV(ctx, store.KVPRSessionsIdentity(pr.ID), pr.Identity)
@@ -1005,7 +1005,7 @@ func (e *Engine) startRoles(ctx context.Context, pr store.PR, ws agents.Workspac
 	for _, role := range judgeFirst(roles) {
 		if ws.Panes[agents.Role(role.Name)] == "" {
 			var err error
-			if ws, err = e.d.Agents.EnsurePane(ctx, pr, ws, slotPath, env, role); err != nil {
+			if ws, err = e.ensurePane(ctx, pr, ws, slotPath, env, role); err != nil {
 				return ws, false, fmt.Errorf("%s pane: %w", role.Name, err)
 			}
 		}

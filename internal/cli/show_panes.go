@@ -40,12 +40,14 @@ func hintOnce(said *bool, s app.Shown) string {
 	return s.Hint
 }
 
-// withHint is line with hint on a line of its own below it ("" adds none).
+// withHint is line with hint on a line of its own above it ("" adds none):
+// the screens draw the last line of an action's text (lastLine), which must
+// say where the pane is, and a command prints the two in the same order.
 func withHint(line, hint string) string {
 	if hint == "" {
 		return line
 	}
-	return line + "\n" + hint
+	return hint + "\n" + line
 }
 
 // shownLine is a shown pane in one line: where it is, the app raised and

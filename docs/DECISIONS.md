@@ -7129,6 +7129,239 @@ skill versions); people add theirs to the sections before it, at the end of the 
     agents store), no new key, no new dependency and no new environment variable of magnum's
     (`XPC_SERVICE_NAME` is launchd's, read as the review daemon reads it).
 
+- **The open P3s of S10, S14 and the S12 fix: a restart's cut ends its run, a restart's recoveries are counted
+  apart, and a move's waits and lookups follow the recorded place** (2026-12-06, bridge S11 commit 1). This entry
+  corrects two claims of the entries above, which stay as they were written.
+  - S10 P3-1, a turn that a restart cut kept `magnum drain` and a move waiting. A restart of the pane server ends
+    the agent mid-turn, but its run stayed in flight, so `TurnsInFlight` named it. The drain for a reboot and
+    S14's move wait for turns in flight. They also hold the prompt of the recovery that ends that turn, so each
+    waited for the other. When its observation names a restart, `lostPane` now ends the cut runs
+    (`cutByRestart`). They are abandoned with `recovery: cut by the restart: <why>`, their prompts are let go, and
+    the role is due its recovery, as a recovery hands runs over. The other fix (TurnsInFlight skips a lost
+    session's run) was not taken. A run on a lost session that no restart cut is still a turn that a recovery
+    must end. With that fix, the store keeps a run in flight that nobody counts.
+  - S10 P3-2, which corrects the S10 entry. `magnum panes restart --drain` holds only new starts (`MayStart`),
+    never a recovery. The factory resumes a cut stage as soon as it sees the restart, while that drain still
+    holds. Only a hold of prompts makes the recovery wait: `magnum drain`, the drain for a reboot, or a move that
+    waits. The first watchdog pass after the lift takes it. The README, the cli test's comment and the runtime
+    tests say so. TestUnderThePanesRestartDrainAStageARestartCutResumesOnceTheFactorySeesIt pins the restart
+    drain. TestAStageARestartCutMidTurnResumesOnceTheDrainIsLifted became
+    TestAStageARestartCutUnderAHoldOfPromptsIsNoTurnInFlightAndResumesOnceItIsLifted, for the drain for a reboot
+    and for a move.
+  - S10 P3-3, the orchestrator's ruling. A recovery that a restart caused is counted apart from the role's
+    three. Its event is `restart recovery n of 5`, with `MaxRestartRecoveries` = 5 per stage (attempt). Each runs
+    at once and resumes the conversation while the role has one. No restart is the agent's doing, so none spends
+    one of its three. The sixth sends the task to you as running out does (EventLost, "its pane server restarted
+    under it 6 times in this stage"). A start over starts both counts over: your answer's fresh start, or your
+    retry once they ran out. A stage rebuilt after a daemon restart reads the cut run's prefix (`restartCut`).
+    Its recovery then counts as the restart's too. When a hold lifts, it is due at once. When the restart's
+    recovery is taken, or its wait is void, the role forgets the restart, so its next recovery is its own.
+  - S10 notes. When only the factory's panes are on the restarted server, the factory's own alert says the
+    restart (`!factoryPanes().SameServer(ReviewPanes())`). The review daemon's toast says only its own server's.
+    A daemon's start never rewrites the Rex LaunchAgent that `magnum panes up` wrote (the ruling). With `keep`,
+    `rexUp` loads the plist that is there, byte for byte. It writes one only where none is, so the server keeps
+    the environment of your terminal. `panes up` stays the one writer.
+  - S10 P3-4, P3-6 and P3-7, in the review daemon and the agents.
+    - A restart's resume job takes the sessions that wait again, with a fresh look at the panes each time,
+      until none waits, while it holds its heavy key. So a second session of a PR, whose loss arrives while
+      the job runs, resumes in that job. Its own job is refused while the key runs, so before this fix it
+      waited for the reconcile, up to `reconcile_interval` later. Rejected: a new job when ids remain (refused
+      while the key is held), and a key per loss (one job per session, most of them doing nothing). One window
+      remains: a loss seen between the job's last look and the release of its key waits for the reconcile.
+    - The hooks' shadow reads a Claude turn's end by the Stop's rule (`claudeStopEnds`). On herdr that is
+      `turn_duration`, unchanged. On a hint backend it is the decider's end with no work after it. So an
+      `end_turn` with no `turn_duration` is no disagreement in the tally that S11's switch check reads.
+    - Every refusal of a resume now says why. A repository no longer watched, and a registry that cannot read
+      the PR's sessions, write `agent.resume_waits` with the session ids, as a gone pane, an unread
+      conversation or a failed start already did. A pane that runs an agent says so instead of "is gone".
+    - The dry-run guard in `resumeLostPanes` stays as defence in depth. A dry run never observes, so no test
+      reaches it, and its mutant is equivalent.
+    - Tests that failed first: TestASecondSessionARestartEndedResumesInTheJobThatRuns, the hint case of
+      TestAClaudeTurnEndWithNoTurnDurationCountsAsEndedInTheShadowTally,
+      TestASessionARestartEndedIsNotResumedIntoAPaneThatRunsAnAgent and
+      TestARestartsSessionsOfARepositoryNoLongerWatchedSayTheyDoNotResume.
+      TestARestartsSessionsTheRegistryCannotReadSayTheyWaitForTheNextRound fails on the old code. These pin
+      code that was already right: TestAResumedCodexSessionOfAPRChangingAgentsMDKeepsItOut,
+      TestASessionARestartEndedResumesWithTheCheckoutsScope (each resume keeps the project servers off,
+      `project_docs_off` and `--setting-sources user`), TestASecondRestartCountsAsTheSecond,
+      TestATellsMissNeverEndsItsRun and TestASessionARestartEndedThatIsNoLongerLostIsNotResumed.
+  - S10 P3-5 needs no code. The operator's probe (s10-probes) showed that herdr-core's core survives a launchd
+    bootout of magnum's job. The restart counting needs no case for it.
+  - S14 P3-6, the merge of S10 and S14 (the orchestrator's ruling). Each daemon's start also brings up the
+    server of the binding its registry records (`recordedServerAtStart`). It does so only while a move from it is
+    owed. It does so only for magnum's own Rex server or core, on another server than the config's. After a reboot
+    nothing else starts the core, and the move waits for the old server to park what it holds. It never starts a
+    server that the config does not describe, never herdr, and never in a dry run.
+  - S14 P3-4. The move's NEEDS YOU counted the wait for turns in flight, and a writer's turn of more than half an
+    hour is ordinary at a switch. Now it counts only waits that you can act on: the old server down, you in a
+    pane, a refusal, a store that fails. A wait on work in flight resets the count (`moveNeedsSince`). A new
+    reason clears the blocker, which comes again naming it, as an infrastructure hold's new cause does.
+  - S14 P3-5. Doctor's factory-panes WARN said S5's rule ("leaves the agents behind"). It now says that the next
+    start moves them, names `magnum factory install --drain`, and adds why a move waits (holds.json). Four
+    lookups now read the place that the agents store records (`factoryPanesNow`) while a move waits: `magnum
+    open` of a factory fixer, `factory talk`'s step-in, and the factory screen's `o` and `T`.
+  - S14 P3-1 to P3-3, which correct the S14 entry's mutant claim. Not every mutant of "each step of the move
+    skipped or out of its order" was killed. In factory, these survived: Record before ForgetPanes, a ForgetPanes
+    error ignored, and a park error other than NoServer that goes on. In the runtime: ParkForMove without Recover
+    or CloseRetiredPanes, and a server gone mid-park read as a held row. The cli wiring survived too: exit 0 after a move, the runtime not
+    given Deps.Binding, and the reveal of the config's session. The code was right, and tests now kill each. The
+    exit is `factoryDaemonExit`, and the cli tests swap the reveal through `factoryRevealer`.
+  - The S12 fix review's P3-1 to P3-6.
+    - The screens draw the last line of an action's text. So a backend's hint goes on its own line above the
+      pane's line, in the screens and in the commands alike, and the footer still says where the pane is.
+    - magnum gives the Herdr window command (`open -n -a Herdr --env HC_SESSION=<s> --env HERDR_APP_HOME=<h>`)
+      only for a binding at its core session's own socket (`config.HerdrCoreSocket`). The command names the
+      app, never the bundle path. The app follows `HC_SESSION` alone, to that socket. At any other socket, the
+      note names the core and the home to open a window on.
+    - The daemon's `reveal_on_attention` raises an app only when LaunchServices lists it as running
+      (`lsappinfo info -only pid <app>` through the App's runner, never `pgrep`, never a launch). An app that it
+      cannot read counts as not running. Rex's `focus_block` succeeds on magnum's server whether Rex for Mac
+      runs or not, and Rex for Mac that `open -a` launches starts on its own server and shows nothing of
+      magnum's.
+    - A show that you ask for (`magnum open`, the screens' `o` and `T`, `factory talk`) still raises with `open
+      -a`, and that launches the app when it does not run.
+    - The refusal of the Herdr app's own home follows a dangling link to its target, at most 32 links. A
+      relative target is read from the link's folder, resolved. So a link made before your window first ran
+      is refused too.
+    - `showAttention` logs "revealed" only for a pane that it focused.
+    - Tests that failed first: TestTheBoardsFirstOpenOnRexEndsWithWhereThePaneIs, TestTheFactorysRexHintIsSaidOnce,
+      the new rows of TestPanesOnHerdrCoreNameTheCommandThatOpensMagnumsHerdrWindow,
+      TestRevealOnAttentionRaisesRexForMacOnlyWhenItRuns, TestAppRunsIsLaunchServicesPidOfTheApp,
+      TestRaiseRunningAppNeverLaunchesTheApp, TestADanglingLinkToTheHerdrAppsOwnHomeIsRefused and the failed focus
+      of TestRevealOnAttentionOffHerdrFocusesThePaneAndRaisesTheApp. TestACanceledFocusSaysTheWindowDidNotAnswerInNoClass
+      and TestHerdrWindowNeedsASessionAndAHome pin code that was already right.
+  - Tests that failed first, where the behaviour changed. In the runtime:
+    TestAStageARestartCutUnderAHoldOfPromptsIsNoTurnInFlightAndResumesOnceItIsLifted,
+    TestARestartsRecoveriesAreCountedApartFromTheRolesOwn, TestARebuiltStageCountsTheRecoveryOfARestartsCutApart,
+    TestARebuiltStageUnderAHoldResumesTheRestartsCutOnceItIsLifted, TestAStartOverStartsTheRestartsRecoveriesOverToo,
+    TestARecoveryOfARestartTakenForgetsTheRestart, TestARelaunchOfARestartTakenForgetsTheRestart and
+    TestAVoidWaitForgetsTheRestart. In factory: TestARestartOfAServerOnlyTheFactoryUsesIsAnAlert and
+    TestTheMovesNeedsYouCountsOnlyWaitsYouCanActOnAndNamesTheCurrentOne. In cli:
+    TestADaemonsStartKeepsTheRexJobPanesUpWrote, TestADaemonsStartBringsUpOnlyMagnumsServerOfTheRecordedPlace,
+    TestTheFactoryDaemonsStartBringsUpTheServerItsPanesMoveFrom, TestFactoryTalkDuringAMoveStepsIntoTheRecordedPlace,
+    TestTheScreensOpenAndTalkDuringAMoveLookInTheRecordedPlace, TestOpenOfAFactoryPRDuringAMoveLooksInTheRecordedPlace
+    and the new cases of TestDoctorWarnsWhenTheFactorysPanesAreRecordedElsewhere.
+  - Tests that pin code that was already right, each killed by its mutant. In factory:
+    TestAMoveStopsWhereItsParkOrForgetFails and the step order of
+    TestADaemonThatOwesAMoveHoldsNewWorkThenParksForgetsAndRecords. In the runtime:
+    TestAMoveParksAnAgentTheOldServerRestoredUnnamedAndClosesItsRetiredPane and the server gone mid-park in
+    TestAMoveParksNothingWhileTheOldServerIsDown. In cli: TestTheFactoryDaemonExitsNonZeroOnceItsPanesMoved,
+    TestAFactoryMovingBetweenHerdrSessionsDrivesAndRevealsTheRecordedOne and TestADryRunDaemonBringsNoServerUp.
+
+- **`[panes]` selects Rex and herdr-core, and the review daemon's move binds its destination to its server's own
+  ids before it records it** (2026-12-06, bridge S11).
+  - Why: S5 to S10 built the adapters, the bridge, the servers, the factory's move and the restarts, but
+    `[panes]` still refused `"rex"` and `"herdr-core"`. A switch needs two more things. The review daemon must move
+    between whole bindings, as the factory does since S14. And a Rex session must be known by its id, because Rex
+    lets two sessions share a label and lets a person rename one. A label is never an address once a binding is
+    recorded.
+  - Validation (config/panes.go). `backend` and `factory` take `"herdr"`, `"rex"` and `"herdr-core"`, and any other
+    value is refused with the three names. A selected backend's socket longer than 103 bytes is refused once,
+    however many sides select it, because no server can listen there (`rexterm.SocketMax`). The checks of
+    `[rex]` and `[herdr_core]` (S6 and S7: Rex for Mac's own server, the Herdr app's own core session, its socket
+    and its window's home) run whether a side selects them or not, as before.
+  - The contract (terminal.Binder, built by a helper in its own worktree, reviewed and taken as its own commit).
+    Bind returns the endpoint as the server has it now: Scope the destination's own id, Instance the id of the
+    server's state. Rex's Bind reads `session.list`. A bound endpoint comes back as it is while its session is
+    there, whatever its label is now, and is ErrGone once it is gone. An unbound one takes the one session labeled
+    exactly its name. Two or more are refused with the label, the socket and the ids, never guessed, because a guess
+    could hand magnum's panes to a session a person uses. With none, Bind makes the session with no window and an
+    idempotency key of its own, and tries the create once more with the same key when its outcome is uncertain.
+    Rex answers a repeated key with the earlier answer, so the retry never makes a second session (probed on Rex
+    1.0.1, with the no-window session and Open's first window in it). A bound Rex backend names its session by
+    the full id in every call and never falls back to the label. Open in a bound session that is gone makes
+    nothing, and List of it shows no groups. herdr-core's Bind is the hello alone and sets Instance to the core's
+    id. herdr binds nothing, because a herdr session is its socket. Rejected: a match of the label in any case,
+    as Rex's `-s` reads it, because a binding is made once, from the name the config gives.
+  - The move (engine/pane_move.go). `panesMoveDue` already compared whole bindings (S5). Now `movePanes` binds
+    the destination first (`Deps.BindPanes`, `app.BindPanes` through the App's backends), before it parks
+    anything. A bind that is refused waits like any other step, with nothing parked: a label two sessions share
+    (its words say to rename all but one), or no server at the new place (its words name `magnum panes up rex`).
+    Then the parks, the forget and the record of the bound place, with its Scope or Instance, and the restart. The
+    App opens the recorded binding, so the next daemon addresses the Rex session by its id. Going back to herdr is
+    the same move: herdr binds nothing, and its record keeps the form every build wrote. Off herdr, an old place
+    with no server waits with `magnum panes up <backend>` (each daemon's start brings that server up while the
+    move is owed, S10), and the contract's ErrNoServer counts as no server beside herdr's own shape.
+  - The rebind (`checkBound`). A bound place can go away under a running daemon: a person closes the Rex session,
+    or the core starts with a wiped state and a new id, which numbers its addresses from t1 again. The daemon asks
+    at its start and then at most every 10 minutes at a tick (one `session.list`, or one hello). A gone place
+    holds new work (`binding magnum's panes again in …`), writes `herdr.panes_gone` once, and at the next moment
+    with nothing in flight the move runs without its parks: no snapshot of the old place, no park, no close, since
+    the panes went with it and an old id could name another pane of a new core. Every id is forgotten, the
+    config's place is bound again and recorded, and the daemon restarts. A server that does not answer, a place
+    with no ids of its server's, herdr's and a dry run ask nothing. Rejected: rebinding at the first failed call
+    of a round, because the call cannot tell a gone session from a busy server.
+  - What the operator sees. Off herdr each daemon's line in `magnum status` names where its panes are with the
+    server's ids (`panes in Rex session reviews (id session:…)`), and the factory's line also names a move of its
+    panes that is due or waits, which no other line of status shows. A move of the review panes keeps its pause
+    or warning. The titles of the board and the dashboard name a move of either daemon's panes that waits, whole
+    and short (`review panes moving`). doctor's `panes` row names the bound place. `terminal.Between` names a
+    rebind with the old ids (`Rex session reviews (id …) to Rex session reviews, bound again`). On herdr with no
+    move, nothing of this shows.
+  - Left for later. The factory records its Rex session unbound (`factoryPanesAt`), and its move still asks the
+    new place with one List (S14): binding it the same way is S13's or the switch's. A tagged App (a replay, the
+    factory's local review) opens the config's review place unbound and finds the session by its label, so a
+    second session of that label stops it until one is renamed.
+  - Tests that failed first: TestEachPanesBackendIsSelectableWithItsSection,
+    TestASelectedBackendsSocketMustFitAUnixSocket, the new rows of TestABindingIsNamedByItsBackendsPlace,
+    TestStatusSaysWhereEachDaemonsPanesAreOffHerdr, TestStatusSaysTheFactorysMoveOfItsPanes,
+    TestScreenFactsSayAMoveOfThePanesThatWaits, TestDoctorNamesTheBoundPlaceOfThePanes, and the helper's
+    bind tests in rexterm, hcterm and terminaltest. The engine's and the App's code came before their tests
+    (TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes, TestAMoveWaitsWhileItsDestinationCannotBeBound,
+    TestAMoveFromMagnumsOwnServerThatIsDownWaitsForIt, TestABoundPlaceThatIsGoneIsBoundAgainWithoutParking,
+    TestAGoneBoundPlaceIsSaidOnceWhileItsRebindWaits, TestOnlyAGoneBoundPlaceIsBoundAgainAndItIsAskedEveryTenMinutes,
+    TestBindPanesAnswersTheAdaptersBindAndBindsNothingOnHerdr and the FromApp check), so each decision there is
+    pinned by a mutant that the tests kill: 19 in the engine and 4 in the App.
+
+- **A bound place that is gone is seen at once, a core in a new state makes nothing, and labels match in any
+  case** (2026-12-06, bridge S11, fix round 1).
+  - Why: the review of S11 (P2-1) found a rebind on herdr-core that started a conversation twice. The core's
+    state was wiped while a round ran. The round laid out new panes in the new state, and after the rebind the
+    next round started the same conversation again. A closed Rex session was also seen only at the next check,
+    up to 10 minutes later (P3-4).
+  - hcterm. A backend bound to a core (`Endpoint.Instance`) compares the core id of each hello with it. When they
+    differ, the call sends nothing and fails as ErrGone, naming both ids, until the place is bound again. List
+    fails the same way, so the bridge counts no new state on a bound backend. An unbound backend (eval's scratch
+    place) and the bound core after its own restart, which keeps its id, work as before.
+  - The engine. With `now`, `checkBound` asks at once, past the 10-minute limit. It does so in three cases:
+    - the bridge counts a restart that can take the place with it (`WhyNewState`, `WhyPanesGone`)
+    - the tick's snapshot fails with a not-found code
+    - a layout fails with one (`ensureWorkspace` and `ensurePane`, the only callers of the agents' layout, as a
+      source test holds).
+  - Any goroutine can call `checkBound`, one ask at a time (`boundMu`). This reverses nothing of S11's
+    "Rejected: rebinding at the first failed call of a round". The failed call only asks the server, and the
+    server's answer decides. A not-found code of a single gone pane costs one ask. While a rebind is due,
+    `resumeLostPanes` resumes nothing, and `agent.resume_waits` says so. The pane is of a place the daemon
+    leaves, and the PR's next round resumes the conversation in the new place. `checkBound` also takes
+    `panesMoveDue`'s guards (`--once`, no agents, no herdr), so it announces no hold that never comes (P3-8).
+  - Labels in any case (P3-3). Rex's `-s` reads a label in any case. So Rex's Bind now counts the sessions whose
+    label matches in any case: it binds one, and it refuses two or more with their ids. This reverses S11's
+    "Rejected: a match of the label in any case". With an exact match, a session `Reviews` beside the config's
+    `reviews` made Bind create a second session. After that, every lookup by label failed as ambiguous. The
+    config refuses `[rex] review_session` and `factory_session` that differ only in case. The S11 builder's note
+    that "the next bind refuses the pair" was wrong. A bound endpoint's Bind never compares labels, and an
+    unbound one saw one exact match.
+  - Smaller fixes:
+    - `lsappinfo` output is read in both shapes of the pid line, `"pid"=N` and `pid = N …`. This Mac prints the
+      second. Now `reveal_on_attention` raises Rex for Mac or the Herdr app while it runs (P3-1).
+    - The factory's alert of a restart that only its own panes saw is news until it is shown, as a service's
+      lift is. So the toast that README promises is shown (P3-2).
+    - The factory screen's `o` and `T` focus through `daemonSys.focusAgent`, as `factory talk` does.
+    - The review daemon's start is `daemonApp`, so a test reaches its bring-up of the recorded server (P3-5).
+  - Left open: P3-7, small survivors in S11's commit 1. Also P3-9: a Rex server that answers `session.list`
+    before it restores its sessions after a restart reads the bound session as gone. The trial checks it. A
+    round whose layout fails because the place is gone is charged as a failed round once.
+  - Tests that failed first: TestABoundBackendMakesNothingInACoresNewState,
+    TestARoundThatFindsTheBoundCoreInANewStateRebindsAtOnceAndResumesTheJudgeOnce,
+    TestAGoneBoundPlaceIsSeenAtOnce, TestARestartsSessionsResumeNothingWhileARebindIsDue,
+    TestACheckThatHoldsNothingAsksNothing, the new rows of TestAppRunsIsLaunchServicesPidOfTheApp,
+    TestTwoSessionsOfTheLabelAreRefused and TestTheRexAndHerdrCoreKeysAreChecked,
+    TestTheAlertOfARestartOnlyTheFactorySawIsToasted and TestTheScreensTalkDuringAHerdrMoveStepsIntoTheRecordedSession.
+    Three tests pin code that was right: TestEveryLayoutOfTheEngineAsksWhetherTheBoundPlaceIsGone,
+    TestTheReviewDaemonsStartBringsUpTheServerItsPanesMoveFrom and
+    TestOpenOfAFactoryPRDuringAHerdrMoveFocusesTheRecordedSession. All 36 mutants, each restored from its own
+    copy, are killed.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

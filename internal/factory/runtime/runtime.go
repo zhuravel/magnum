@@ -418,9 +418,9 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 // off herdr too.
 func (r *Runtime) Herdr() agents.Herdr { return r.d.Herdr }
 
-// binding is where the panes the runtime drives are (Deps.Binding, else
+// Binding is where the panes the runtime drives are (Deps.Binding, else
 // the config's).
-func (r *Runtime) binding() terminal.Endpoint {
+func (r *Runtime) Binding() terminal.Endpoint {
 	if r.d.Binding != (terminal.Endpoint{}) {
 		return r.d.Binding
 	}

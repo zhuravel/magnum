@@ -53,7 +53,11 @@ type Fake struct {
 	calls    []Call
 	fails    map[string]error
 	onInput  func(pane string, typed []string)
+	binding  *fakeBinding
 }
+
+// fakeBinding is the Scope and Instance Bind answers with (SetBinding).
+type fakeBinding struct{ scope, instance string }
 
 type fakeGroup struct{ id, label string }
 
@@ -75,6 +79,7 @@ type fakePane struct {
 var (
 	_ terminal.Backend = (*Fake)(nil)
 	_ terminal.Focuser = (*Fake)(nil)
+	_ terminal.Binder  = (*Fake)(nil)
 )
 
 // NewFake is a Fake of endpoint ep with traits tr, its server running and
@@ -572,4 +577,32 @@ func (f *Fake) renumber() {
 		f.npane++
 		p.id, p.group = "p"+strconv.Itoa(f.npane), ids[p.group]
 	}
+}
+
+// Bind is the fake's endpoint with the Scope and Instance SetBinding gave
+// (terminal.Binder), and before any SetBinding the endpoint as NewFake was
+// given it. It fails as every call does: with ErrNoServer while the server
+// is stopped, and as Fail("Bind", err) says (a refusal of two destinations
+// of one name, a destination that is gone).
+func (f *Fake) Bind(ctx context.Context) (terminal.Endpoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(ctx, "Bind", ""); err != nil {
+		return terminal.Endpoint{}, err
+	}
+	ep := f.ep
+	if f.binding != nil {
+		ep.Scope, ep.Instance = f.binding.scope, f.binding.instance
+	}
+	return ep, nil
+}
+
+// SetBinding has Bind answer with the fake's endpoint bound to scope (the
+// destination's own id, Rex's full session id) and instance (the server
+// state's id, herdr-core's core id). The fake's own Endpoint stays as NewFake
+// was given it.
+func (f *Fake) SetBinding(scope, instance string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.binding = &fakeBinding{scope: scope, instance: instance}
 }

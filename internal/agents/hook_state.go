@@ -411,11 +411,13 @@ func (m *Manager) hookTurnEnded(s store.Session, since time.Time) string {
 }
 
 // turnEndShown reads whether session s's own file shows its turn ended
-// after since: the transcript (by "transcript") for a Claude turn_duration
-// of the main thread stamped after since, the rollout ("rollout") for a
-// Codex task_complete or turn_aborted stamped at or after it. ok is false
-// when it cannot tell: no session id yet, another kind, a file it cannot
-// find or read.
+// after since: the transcript (by "transcript") for a Claude turn end by
+// the rule a Stop's is read by (claudeStopEnds: on herdr a turn_duration of
+// the main thread stamped after since, on a hint backend the decider's end,
+// one with no work after it, which an end_turn with no turn_duration makes
+// too), the rollout ("rollout") for a Codex task_complete or turn_aborted
+// stamped at or after it. ok is false when it cannot tell: no session id
+// yet, another kind, a file it cannot find or read.
 func (m *Manager) turnEndShown(s store.Session, since time.Time) (by string, ended, ok bool) {
 	sid := store.Deref(s.SessionID)
 	if sid == "" {
@@ -426,7 +428,7 @@ func (m *Manager) turnEndShown(s store.Session, since time.Time) (by string, end
 	case KindClaude:
 		var path string
 		if path, err = m.transcriptPath(s, sid); err == nil {
-			ended, err = claudeTurnEndedAfter(path, since)
+			ended, err = m.claudeStopEnds(path, since)
 		}
 		return byTranscript, ended, err == nil
 	case KindCodex:

@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -135,6 +136,28 @@ func factoryPanesMove(cfg *config.Config, st *store.Store, from, to terminal.End
 		},
 		Record: func(ctx context.Context) error { return recordFactoryPanes(ctx, st, to) },
 	}
+}
+
+// factoryPanesNow is where the factory's agents run now: the place its
+// agents store records (readFactoryPanes, read-only), which differs from
+// the config's while a move of them waits (S14's move parks them there
+// before it records the config's), else the config's (FactoryPanes). The
+// CLI's lookups of a factory pane (`magnum open` of a fixer, `factory
+// talk`'s step-in, the factory screen's o and T) look there.
+func factoryPanesNow(ctx context.Context, cfg *config.Config, l paths.Layout) terminal.Endpoint {
+	if rec, ok := readFactoryPanes(ctx, l.FactoryAgentsDB()); ok {
+		return rec
+	}
+	return cfg.FactoryPanes()
+}
+
+// factoryHerdrNow is the herdr session of factoryPanesNow when that is on
+// herdr, else the config's ([factory] herdr_session).
+func factoryHerdrNow(ctx context.Context, cfg *config.Config, l paths.Layout) herdr.Session {
+	if b := factoryPanesNow(ctx, cfg, l); !offHerdr(b) && b.Name != "" {
+		return herdr.Session{Name: b.Name, Socket: cmp.Or(b.Socket, herdr.SessionSocket(b.Name))}
+	}
+	return cfg.FactoryHerdr()
 }
 
 // factoryYourPanes is your herdr session as the factory daemon reads it:

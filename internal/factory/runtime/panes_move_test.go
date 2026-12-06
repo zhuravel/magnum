@@ -207,6 +207,17 @@ func TestAMoveParksNothingWhileTheOldServerIsDown(t *testing.T) {
 	if s := g.session("fx-repro"); s.State != store.SessionLive {
 		t.Fatalf("the repro's session is %s, want it untouched", s.State)
 	}
+
+	// The server stops while the move parks: its NoServer, which says to
+	// start it, never a row held as if you were in its pane.
+	g.h.mu.Lock()
+	g.h.snapErr = nil
+	g.h.closeErr = fmt.Errorf("herdr workspace.close: %w: %w", herdr.ErrUnavailable, syscall.ENOENT)
+	g.h.mu.Unlock()
+	held, err = g.r.ParkForMove(g.ctx)
+	if !herdr.NoServer(err) || held != "" {
+		t.Fatalf("ParkForMove with the server gone mid-park = %q, %v; want its NoServer, never a held row", held, err)
+	}
 }
 
 // Off herdr the move parks through the bridge in the factory's own
@@ -281,5 +292,82 @@ func TestAMoveOffHerdrClosesOnlyTheFactorysGroups(t *testing.T) {
 	}
 	if ids, err := st.PRsWithHerdrIDs(ctx); err != nil || len(ids) != 0 {
 		t.Fatalf("rows %v (%v) still record ids of the old space", ids, err)
+	}
+}
+
+// restoreUnnamed is a server that started again and restored the agent
+// named name with its conversation in a new pane of a new workspace, under
+// new ids and without magnum's name (as herdr restores one): it returns
+// the new pane.
+func (f *fakeHerdr) restoreUnnamed(name string) string {
+	pane := f.moveAgent(name)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if i, ok := f.agentLocked(pane); ok {
+		f.agents[i].Name = f.agents[i].Agent
+	}
+	return pane
+}
+
+// splitYours opens a pane of yours beside pane, in its workspace, running
+// cmd, and returns its id.
+func (f *fakeHerdr) splitYours(pane, cmd string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ws := ""
+	for _, p := range f.panes {
+		if p.ID == pane {
+			ws = p.WorkspaceID
+		}
+	}
+	p := f.newPaneLocked(ws, "/tmp")
+	if f.procs == nil {
+		f.procs = map[string]herdr.ProcessInfo{}
+	}
+	f.procs[p.ID] = herdr.ProcessInfo{PaneID: p.ID, ShellPID: 10, ForegroundPGID: 20,
+		Foreground: []herdr.Process{{PID: 20, Name: strings.Fields(cmd)[0], Argv: strings.Fields(cmd), Cmdline: cmd}}}
+	return p.ID
+}
+
+// A move's park first binds each row's sessions again to the panes that
+// hold their conversations (Recover): a server that started again since
+// restored the agent in a new pane, under new ids and without magnum's
+// name, and a park by the recorded ids alone would leave it running in the
+// old place while the new one resumes its conversation, one conversation in
+// two panes. It then closes the row's retired panes: the restored pane, an
+// idle shell once parked, in a workspace a pane of yours keeps open; your
+// pane stays.
+func TestAMoveParksAnAgentTheOldServerRestoredUnnamedAndClosesItsRetiredPane(t *testing.T) {
+	g := newRig(t)
+	g.idleAfterATurn("fx-repro", "sid-repro")
+	pane := g.h.restoreUnnamed(g.agent("fx-repro"))
+	yours := g.h.splitYours(pane, "vim notes.txt")
+
+	held, err := g.r.ParkForMove(g.ctx)
+	if err != nil || held != "" {
+		t.Fatalf("ParkForMove = %q, %v; want the row parked", held, err)
+	}
+	g.h.mu.Lock()
+	running := slices.ContainsFunc(g.h.agents, func(a herdr.AgentInfo) bool {
+		return a.AgentSession != nil && a.AgentSession.Value == "sid-repro"
+	})
+	open := slices.ContainsFunc(g.h.panes, func(p herdr.Pane) bool { return p.ID == pane })
+	kept := slices.ContainsFunc(g.h.panes, func(p herdr.Pane) bool { return p.ID == yours })
+	g.h.mu.Unlock()
+	if running {
+		t.Fatal("the agent the old server restored unnamed still runs after the move's park")
+	}
+	ss, err := g.st.SessionsByPR(g.ctx, g.owner().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(ss, func(s store.Session) bool { return s.Role == "fx-repro" }); i < 0 || ss[i].State != store.SessionParked {
+		t.Fatalf("the repro's sessions %+v after the move's park, want it parked", ss)
+	}
+	if open {
+		t.Fatalf("the parked session's pane %s stays open in the old place", pane)
+	}
+	if !kept {
+		t.Fatalf("the move closed your pane %s", yours)
 	}
 }

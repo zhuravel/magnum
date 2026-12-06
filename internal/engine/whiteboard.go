@@ -687,12 +687,12 @@ func (e *Engine) whiteboardStart(ctx context.Context, job *whiteboardJob) error 
 	}
 	// Only the writer's pane, as for the fixer: a pane laid out for a round
 	// role nobody starts leaves a "starting" session row behind.
-	ws, err := e.d.Agents.EnsureWorkspace(ctx, pr, job.slot.Path, env, fmt.Sprintf("%s#%d", job.repo.Name, pr.Number), []config.Role{job.role})
+	ws, err := e.ensureWorkspace(ctx, pr, job.slot.Path, env, fmt.Sprintf("%s#%d", job.repo.Name, pr.Number), []config.Role{job.role})
 	if err != nil {
 		return fmt.Errorf("workspace: %w", err)
 	}
 	if ws.Panes[agents.Role(job.role.Name)] == "" {
-		if ws, err = e.d.Agents.EnsurePane(ctx, pr, ws, job.slot.Path, env, job.role); err != nil {
+		if ws, err = e.ensurePane(ctx, pr, ws, job.slot.Path, env, job.role); err != nil {
 			return fmt.Errorf("%s pane: %w", job.role.Name, err)
 		}
 	}

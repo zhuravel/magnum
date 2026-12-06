@@ -2,17 +2,24 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
+	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
 )
 
 // hcStarts has the harness's hc start a core, which then answers on
@@ -108,5 +115,193 @@ func TestADaemonsStartOnHerdrBringsNoServerUp(t *testing.T) {
 	}
 	if dt.stdout.Len() != 0 || dt.stderr.Len() != 0 {
 		t.Fatalf("the start spoke of a server: %s%s", dt.stdout, dt.stderr)
+	}
+}
+
+// A dry run of the review daemon brings no server up, even where [panes]
+// selects one: it changes nothing on the machine.
+func TestADryRunDaemonBringsNoServerUp(t *testing.T) {
+	dt := panesTest(t)
+	dt.selectPanes("herdr-core", "herdr")
+	starts := hcStarts(dt)
+	c := loaded(t, dt.ctx)
+	c.Config.Daemon.ShellPath = false
+	daemonSys.Setenv = func(string, string) error { return nil }
+	if err := c.Layout.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.Layout.DB(), []byte("not a registry"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runDaemonEngine(t.Context(), c, daemonOptions{Once: true, DryRun: true}); err == nil {
+		t.Fatal("the dry run started on a registry it cannot open")
+	}
+	if n := starts(); n != 0 {
+		t.Fatalf("%d starts of the core in a dry run, want none", n)
+	}
+	if strings.Contains(dt.stdout.String(), "bringing its server up") {
+		t.Fatalf("the dry run spoke of a bring-up: %s", dt.stdout)
+	}
+}
+
+// A daemon's start never rewrites the Rex LaunchAgent `magnum panes up`
+// wrote (from your terminal's environment, the one writer): it loads the
+// job as it is, byte for byte. Where none is, it writes one.
+func TestADaemonsStartKeepsTheRexJobPanesUpWrote(t *testing.T) {
+	dt := panesTest(t, notLoadedRules()...)
+	dt.selectPanes("herdr", "rex")
+	c := loaded(t, dt.ctx)
+	path := launchd.AgentPath(dt.userHome, rexLabel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mine := []byte("<?xml version=\"1.0\"?>\n<plist><dict><key>Label</key><string>" + rexLabel + "</string>" +
+		"<!-- panes up wrote this from your terminal's environment --></dict></plist>\n")
+	if err := os.WriteFile(path, mine, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	paneServerAtStart(t.Context(), c, "factory daemon", c.Config.PanesFactory(), false)
+
+	if b, err := os.ReadFile(path); err != nil || string(b) != string(mine) {
+		t.Fatalf("the daemon's start rewrote the job panes up wrote (%v):\n%s", err, b)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootstrap", "gui/501", path)); n != 1 {
+		t.Fatalf("%d bootstraps of %s, want the job loaded as it is", n, path)
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	dt.fake.Rules = append(notLoadedRules(), dt.fake.Rules...)
+	paneServerAtStart(t.Context(), c, "factory daemon", c.Config.PanesFactory(), false)
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "<string>server</string>") {
+		t.Fatalf("with no job the daemon's start wrote %q (%v), want the server's job", b, err)
+	}
+}
+
+// While a move from magnum's own herdr-core core is owed, a daemon's start
+// brings that core up too (after a reboot nothing else starts it, and the
+// move parks what it restores there): only magnum's own server the config
+// describes, never one on another socket, never herdr, never the server
+// the config's own destination is on (paneServerAtStart's), and never in
+// a dry run or with no move owed.
+func TestADaemonsStartBringsUpOnlyMagnumsServerOfTheRecordedPlace(t *testing.T) {
+	dt := panesTest(t)
+	starts := hcStarts(dt)
+	c := loaded(t, dt.ctx)
+	hc := func(name, socket string) terminal.Endpoint {
+		return terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: name, Socket: socket}
+	}
+	herdrOld := config.HerdrPanes(herdr.Session{Name: "reviews", Socket: "/run/herdr/reviews.sock"})
+	for _, tc := range []struct {
+		name      string
+		rec, want terminal.Endpoint
+		dry       bool
+	}{
+		{"no move owed", hc("reviews", testHCSocket), hc("reviews", testHCSocket), false},
+		{"a move within magnum's core", hc("reviews", testHCSocket), hc("next", testHCSocket), false},
+		{"a core not magnum's", hc("reviews", "/run/user/501/herdr-core/yours.sock"), herdrOld, false},
+		{"from herdr", herdrOld, hc("reviews", testHCSocket), false},
+		{"a dry run", hc("reviews", testHCSocket), herdrOld, true},
+	} {
+		recordedServerAtStart(t.Context(), c, "daemon", tc.rec, tc.want, tc.dry)
+		if n := starts(); n != 0 {
+			t.Fatalf("%s: %d starts of the core, want none", tc.name, n)
+		}
+	}
+	if dt.stdout.Len() != 0 {
+		t.Fatalf("the start spoke of a server: %s", dt.stdout)
+	}
+
+	recordedServerAtStart(t.Context(), c, "daemon", hc("reviews", testHCSocket), herdrOld, false)
+	if n := starts(); n != 1 {
+		t.Fatalf("%d starts of magnum's core the record names, want 1", n)
+	}
+	actContains(t, dt.stdout.String(), "magnum daemon: its panes move from herdr-core space reviews, which the registry records: "+
+		"bringing its server up", "herdr-core: the core answers on "+testHCSocket)
+}
+
+// The factory daemon's start with a move owed from magnum's herdr-core
+// core (the agents store records it, rows hold its ids, the config moves
+// the factory's panes to herdr) brings that core up, so the move goes on
+// after a reboot.
+func TestTheFactoryDaemonsStartBringsUpTheServerItsPanesMoveFrom(t *testing.T) {
+	dt := panesTest(t)
+	dt.selectPanes("herdr", "herdr")
+	starts := hcStarts(dt)
+	withFactoryBackends(t, (&movingFakes{fakes: map[terminal.Endpoint]*terminaltest.Fake{}}).open)
+	c := loaded(t, dt.ctx)
+	c.Config.Daemon.ShellPath = false
+	daemonSys.Setenv = func(string, string) error { return nil }
+	storetest.Seed(t, c.Layout.FactoryAgentsDB())
+	registrytest.Seed(t, c.Layout.FactoryDB())
+	from := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: c.Config.HerdrCore.FactorySpace, Socket: testHCSocket}
+	recordFactoryPanesIn(t, c.Layout.FactoryAgentsDB(), from)
+	rowWithIDs(t, c.agentsStore(t))
+
+	d, err := startFactoryDaemon(t.Context(), c, slog.LevelInfo)
+	if err != nil {
+		t.Fatalf("the factory daemon does not start: %v", err)
+	}
+	mv := d.deps.PanesMove
+	d.Close()
+	if mv == nil || !mv.From.Same(from) {
+		t.Fatalf("the start owes %+v, want the move from %s", mv, from.Where())
+	}
+	if n := starts(); n != 1 {
+		t.Fatalf("%d starts of the core the move leaves, want 1", n)
+	}
+	actContains(t, dt.stdout.String(), "magnum factory daemon: its panes move from "+from.Where()+", which the registry records: "+
+		"bringing its server up")
+}
+
+// The review daemon's start with a move owed from magnum's herdr-core core
+// (the registry records the review panes there, the config puts them on
+// herdr) brings that core up once it opened the App, so the move parks what
+// the core holds after a reboot; a dry run brings none up.
+func TestTheReviewDaemonsStartBringsUpTheServerItsPanesMoveFrom(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a start", true: "a dry run"}[dry], func(t *testing.T) {
+			dt := panesTest(t)
+			dt.selectPanes("herdr", "herdr")
+			starts := hcStarts(dt)
+			c := loaded(t, dt.ctx)
+			from := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: testHCSocket}
+			st := storetest.OpenFile(t, c.Layout.DB())
+			rec, err := json.Marshal(from.Recorded())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetKV(context.Background(), store.KVHerdrPanes, string(rec)); err != nil {
+				t.Fatal(err)
+			}
+			st.Close()
+			o := daemonOptions{Once: true, DryRun: dry}
+			aopts := daemonAppOptions(c, o)
+			aopts.Backends = func(_ *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
+				return terminaltest.NewFake(b, terminal.Traits{}), nil
+			}
+
+			a, err := daemonApp(t.Context(), c, o, aopts)
+			if err != nil {
+				t.Fatalf("the daemon's App: %v", err)
+			}
+			bound := a.Panes.Binding
+			a.Close()
+
+			if !bound.Same(from) {
+				t.Fatalf("the App's panes are in %s, want the recorded %s", bound.Where(), from.Where())
+			}
+			want := map[bool]int{false: 1, true: 0}[dry]
+			if n := starts(); n != want {
+				t.Fatalf("%d starts of the core the move leaves, want %d", n, want)
+			}
+			if said := strings.Contains(dt.stdout.String(), "its panes move from "+from.Where()+", which the registry records: "+
+				"bringing its server up"); said == dry {
+				t.Fatalf("the start said %q", dt.stdout)
+			}
+		})
 	}
 }

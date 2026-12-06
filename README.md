@@ -419,10 +419,13 @@ point them back at your session and set `review_session` to that session, and no
 too (`[factory] herdr_session = "default"`).
 
 `[panes] backend` is the program that runs magnum's own panes, for both daemons (the review panes and the
-factory's). `"herdr"`, the default, is the one the daemons take, and `""` means herdr too. `"rex"` and
-`"herdr-core"` are built but not selectable yet: `magnum config` refuses them, and any other value, and names
-the value. `[panes] factory` puts the factory's panes on another backend than `backend` (`""`, the default,
-follows `backend`; the same values are refused the same way); the factory's local review opens its rounds
+factory's). `"herdr"` is the default, and `""` means herdr too. `"rex"` puts them on magnum's own Rex server
+(`[rex]`), and `"herdr-core"` in the core session of `[herdr_core]`. `magnum config` refuses any other value
+and names it. It also refuses a selected backend whose socket path is longer than 103 bytes, the most a unix
+socket path holds, and the refusals of `[rex]` and `[herdr_core]` below hold whatever `[panes]` selects. A
+change of the backend moves the panes, as described below. `[panes] factory` puts the
+factory's panes on another backend than `backend` (`""`, the default, follows `backend`; the same values
+are refused the same way); the factory's local review opens its rounds
 where `backend` puts the review panes. On herdr, `[herdr]` and `[factory]` still name the sessions and their
 sockets. `magnum config` prints a `panes:` line that says where the review panes and the factory's go.
 
@@ -436,8 +439,8 @@ backend = "herdr"
 is rex on PATH, else on macOS the CLI inside Rex for Mac's server bundle, which is not on PATH), `state_dir` is the server's state (`""` is `rex` in magnum's state directory), and
 `socket` is its socket (`""` is `server.sock` in `state_dir`). The socket of Rex for Mac's own server
 (`~/Library/Application Support/rex/server.sock`, in any case) is refused. `review_session` (`"reviews"`) and
-`factory_session` (`"factory"`) are the two sessions, which must differ and be labels Rex reads as names
-(not digits alone, not 4 or more hex characters). `max_windows` (256) is the windows per session.
+`factory_session` (`"factory"`) are the two sessions, which must differ in more than case (Rex reads a
+label in any case) and be labels Rex reads as names (not digits alone, not 4 or more hex characters). `max_windows` (256) is the windows per session.
 `[herdr_core]` describes the herdr-core session (the Herdr app's core) for `"herdr-core"`: `binary` is the
 hc CLI, `session` (`"magnum"`) is the one core session that holds both daemons' panes, `socket` is its
 core's socket (`""` is `~/.local/state/herdr-core/<session>/<session>.sock`), and `review_space`
@@ -449,8 +452,8 @@ up`, `magnum panes restart` and `magnum eval run --panes` refuse these sockets b
 anything. `app_home` (`"~/.config/herdr-app-magnum"`) is the home (`HERDR_APP_HOME`) of the Herdr app
 window that you open on `session`, where magnum shows a pane (see below). `""` shows none there.
 `~/.config/herdr-app`, the home of your own Herdr window, is refused in any case and through a link to it or
-to a folder above it, and so is `$XDG_CONFIG_HOME/herdr-app` when that variable is set, because that window
-shows your core session.
+to a folder above it, also before your window has made it, and so is `$XDG_CONFIG_HOME/herdr-app` when that
+variable is set, because that window shows your core session.
 
 ```toml
 [rex]
@@ -491,12 +494,20 @@ own events. A session whose agent the restart ended is marked lost at once, with
 wait. Its prompts are settled from its transcript first. Then it resumes its own conversation:
 
 - The review daemon resumes a session in its own pane, now a shell again, when no round, open, fix or
-  whiteboard holds the PR (`agent.resumed`). A held PR's sessions resume at the reconcile after the work
-  lets go, and a round resumes the roles it runs itself. A session whose pane is gone, or that has no
-  conversation of its own, waits for the PR's next round, which lays out new panes and resumes it
-  (`agent.resume_waits`).
-- The factory resumes each stage's role through its recovery, whose event names the restart. Under a drain
-  the recovery waits, and the first watchdog pass after the drain resumes the role and tells it to go on.
+  whiteboard holds the PR (`agent.resumed`). The sessions of one PR resume in one job, also those whose
+  loss it sees while the job runs. A held PR's sessions resume at the reconcile after the work lets go,
+  and a round resumes the roles it runs itself. A session whose pane is gone, or that has no conversation
+  of its own, waits for the PR's next round, which lays out new panes and resumes it
+  (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot read,
+  waits for that round too. The sessions of a repository no longer watched do not resume, and
+  `agent.resume_waits` says so as well.
+- The factory resumes each stage's role through its recovery, whose event names the restart. The restart
+  ends the cut turn's run ("cut by the restart"), so no drain and no move waits for that turn. Under
+  `magnum panes restart --drain`, which holds only new starts, the role resumes as soon as the factory sees
+  the restart. Under a hold of prompts (`magnum drain`, the drain for a reboot, a move of the factory's
+  panes), the recovery waits, and the first watchdog pass after the hold resumes the role and tells it to go
+  on. A recovery that a restart caused is counted apart (`restart recovery 1 of 5`): it resumes the
+  conversation and spends none of the role's three. A sixth restart in one stage sends the task to you.
 
 On herdr nothing of this runs: herdr restores its agents, and magnum adopts them.
 
@@ -511,8 +522,14 @@ On herdr nothing of this runs: herdr restores its agents, and magnum adopts them
   for their work in flight, restarts the server and lifts both drains. A Rex restart ends every program in
   magnum's Rex panes, and each daemon then resumes its agents as described above. The drain does not wait
   for a factory stage's turn, which can run for hours: a stage that the restart cuts in the middle of a
-  turn resumes its conversation after the drain. An `hc server restart` keeps every program running. On
-  herdr it says there is nothing of magnum's to restart.
+  turn resumes its conversation as soon as the factory sees the restart, while the drain still holds new
+  starts. An `hc server restart` keeps every program running. On herdr it says there is nothing of
+  magnum's to restart.
+- A daemon's start brings up magnum's own server that `[panes]` selects for it. It writes the Rex plist
+  only when there is none: `magnum panes up` is the one writer, so the server keeps the environment of your
+  terminal. While a move of a daemon's panes from magnum's other server is owed, that start brings that
+  server up too, so the move goes on after a reboot.
+- When only the factory's panes are on a server and it restarts, the factory says so in a toast too.
 - `magnum status` adds one `server:` line per server when `[panes]` selects one.
 - `magnum doctor` checks the servers `[panes]` selects (`--panes rex|herdr-core` checks one before that).
 
@@ -521,6 +538,56 @@ factory's agents store), as the binding of a backend, a place and a socket. A he
 every build wrote. Two bindings are one where the ids are good on both: on herdr one socket, whatever the
 session's name; on Rex and herdr-core the socket and the session or space, since one server holds both.
 `status` names the place off herdr, and sidebar tokens and popups stay herdr's.
+
+The review panes move when the config puts them in another place: another herdr session, a Rex session or
+a herdr-core space. To switch them to Rex:
+
+1. Run `magnum panes up rex`. It brings magnum's Rex server up before any config selects it.
+2. Set `[panes] backend = "rex"`, and run `magnum config` to see the `panes:` line and any refusal.
+3. Run `magnum daemon-restart --drain`. The daemon starts on the new config and moves the panes.
+
+For herdr-core, run `magnum panes up herdr-core` and set `backend = "herdr-core"`. To go back, set
+`backend = "herdr"` (or remove the key) and restart the daemon the same way. Going back is the same move in
+the other direction, and nothing of the Rex session or the herdr-core space is deleted.
+
+The move runs at the first moment with nothing in flight, as the move between two herdr sessions above does.
+First it binds the new place to its server's own ids. On Rex it finds the session of `[rex] review_session`
+by its label in any case, as Rex's `-s` does, or makes it, and records the session's full id. From then on
+magnum addresses the session by that id, so a rename of the session in Rex changes nothing. Two sessions with
+that label, in any case (`reviews` and `Reviews`), are refused, never guessed: the move waits, and its reason
+names their ids and says to rename all but one. On herdr-core the move records the
+space and the id of the core that answers. On herdr nothing is bound. Then the move parks every PR's sessions
+in the old place, forgets their ids, records the bound place and restarts the daemon there. Each
+conversation resumes in the new place when a round or `magnum open` needs it.
+
+The move waits while no server runs at the new place, and its reason names the command that starts it
+(`magnum panes up rex`). It also waits while magnum's own server at the old place does not run, since the
+registry still holds ids of it. Each daemon's start brings that server up while the move is owed.
+
+A bound place can go away under a running daemon: a person closes the Rex session, or the herdr-core core
+starts with a new state and a new id. The daemon asks its server at its start and then every 10 minutes.
+It also asks at once when a layout of panes or a look at the panes finds the place gone, and when it counts
+a restart that can take the place with it (a new core state, or every pane gone). On herdr-core magnum makes
+nothing in a core whose id is not the bound one: every call fails as gone until the place is bound again.
+When the place is gone, it writes the event `herdr.panes_gone`, starts no new round, and at the next moment
+with nothing in flight binds the config's place again. Nothing is parked then: the panes went with the old
+place, and an old id can name another pane of a new core. Every id is forgotten, and the conversations
+resume as after a move. A session that a restart ended does not resume in its old pane while the place is
+to be bound again (`agent.resume_waits` says so): the PR's next round resumes it in the new place.
+
+What you see during a switch:
+
+- `magnum status` and `magnum doctor` show a move that the config asks for or that waits, with its reason
+  (`magnum logs` shows `herdr.panes_move_waits`). The titles of the board and the dashboard show a move
+  that waits, for example `review panes moving`.
+- Off herdr, each daemon's line in `magnum status` names where its panes are, with the server's ids:
+  `review   running · pid 4242 · panes in Rex session reviews (id session:0193…)`. The factory's line also
+  names a move of its panes that is due or waits.
+- `magnum doctor` names the bound place in its `panes` row.
+
+The factory's local review follows the review panes once the factory daemon starts on the new config
+(`magnum factory install --drain`). The factory's own panes move by `[panes] factory` (or `backend`), as
+below. The factory records its Rex session by its label and does not bind it to an id yet.
 
 The factory's panes follow a change of `[panes] factory` (or of `backend`, or of `[factory] herdr_socket`) at
 the factory daemon's next start, `magnum factory install --drain`. If no row of its agents store holds
@@ -537,8 +604,14 @@ drives its panes where the record says and moves them:
 
 The move waits, and its hold says why, while a turn or a talk runs, while you are in one of its panes, while no
 server runs at the old place (start it: `herdr --session factory`, `magnum panes up rex`), and while the new place
-refuses. A Rex session label that two sessions share is refused, never guessed: rename one. After 30 minutes the
-wait is a NEEDS YOU blocker.
+refuses. A Rex session label that two sessions share is refused, never guessed: rename one. After 30 minutes of a
+wait that you can act on, the wait is a NEEDS YOU blocker. A turn or a talk in flight ends by itself, so it never
+counts toward those 30 minutes. The blocker names the current reason: when the reason changes, it is cleared and
+comes again with the new one.
+
+While the move waits, the agents run in the recorded place. `magnum open` of a factory fixer, `magnum factory
+talk` and the factory screen's `o` and `T` look there, and `magnum doctor` says that the next start moves the
+panes and why the move waits.
 
 Off herdr, the hold of the factory's panes and the local review's wait for magnum's review panes name the place,
 never a herdr session: `no server runs in Rex session factory: magnum panes up rex starts it`. The factory opens
@@ -555,8 +628,12 @@ always print where the pane is, in one line: `Rex session reviews, window talkab
 
 - On Rex, magnum's Rex server makes the pane's window active and focuses its block (`session.focus_block`).
   Once the block is focused, `open -a Rex` brings Rex for Mac to the front. Rex for Mac shows magnum's server
-  only after you add it once as a host by its socket. A command says so once, on a line of its own under the
-  pane's line (`--json`: `hint`); the board and the factory screen say it once while they run.
+  only after you add it once as a host by its socket. A command says so once, on a line of its own above the
+  pane's line (`--json`: `hint`); the board and the factory screen say it once while they run, and their
+  footer, which shows an action's last line, still says where the pane is. `reveal_on_attention` brings Rex
+  for Mac to the front only when it already runs (`lsappinfo`), and never launches it: launched by `open -a`,
+  it would start on its own server and show nothing of magnum's. The commands and the screens' keys, which
+  you run, launch it.
 - On herdr-core, magnum asks the Herdr app window whose home is `[herdr_core] app_home` to show the pane:
   `herdr-app do space.select`, `tab.select` and `pane.focus`, with `HERDR_APP_HOME` set to that home.
   `herdr-app` is the app's own CLI (on PATH, else `~/.local/bin/herdr-app`). It asks a window that runs and
@@ -568,10 +645,14 @@ always print where the pane is, in one line: `Rex session reviews, window talkab
   command still prints where the pane is, says why it did not focus it, and exits 0. It brings no app to the
   front then: the window in front could be your own Herdr window, and with no Herdr window open `open -a
   Herdr` would launch the app on your own core session. On herdr-core the line gives the command that opens
-  magnum's window, from `[herdr_core]` (`open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env
-  HERDR_APP_HOME=...`), unless `app_home` is empty. `--no-reveal` focuses and does not bring the app to the
-  front. `reveal_on_attention` follows the same rules, and shows a pane at most once per attention, as on
-  herdr. A pane that the backend no longer lists counts as gone, as a gone herdr agent does.
+  magnum's window, from `[herdr_core]` (`open -n -a Herdr --env HC_SESSION=magnum --env HERDR_APP_HOME=...`),
+  unless `app_home` is empty. The command is given only when the core's socket is its session's own
+  (`~/.local/state/herdr-core/<session>/<session>.sock`): the app follows `HC_SESSION` alone, to that socket.
+  For a core at another socket (`[herdr_core] socket`, or under another `XDG_STATE_HOME`) the line says to
+  open a Herdr app window on the core at that socket, with that home. `--no-reveal` focuses and does not
+  bring the app to the front. `reveal_on_attention` follows the same rules, and shows a pane at most once per
+  attention, as on herdr; its log says "revealed" only for a pane it focused. A pane that the backend no
+  longer lists counts as gone, as a gone herdr agent does.
 - On herdr nothing changed: herdr focuses the agent and reveals its client in `[terminal] app`.
 
 Before magnum types a text into an agent's pane (a prompt, a continuation, a note, or a command: `/exit` to
@@ -8766,7 +8847,7 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum fix --handover all\|<pr>\|back <pr\|all> [--dry-run] [--json] [--yes]`, `magnum fix --drained [--json]`, `magnum fix --drop-push <pr> [--dry-run] [--json] [--yes]` | Hand PRs' fixes to the factory, or one back (Handing PRs to the factory, under Fixing your own PRs). `--handover <pr>` flips an own PR to the factory at once when none of Magnum's fix work is in flight on it, else once that ends (no new loop meanwhile; a loop in flight ends at its cycle boundary); `all` does so for every own PR, now and later; both are refused while `[factory] fix` is not `"on"` (their dry run answers, and says so), and one asked while it was waits for it. `back <pr>` returns a PR only while the factory has not worked it since it took it, and calls off a handover that waits; `back all` lifts `all` and returns every PR it may. Each asks y/N on a terminal and needs a running daemon. `--drained` prints the morning list: every PR whose fix work keeps it from handing over, each record with your action; a held fix holds no PR back (it goes with the PR, for the factory to import) and is counted apart. `--drop-push` drops the record of a fixer's push kept for its late settle, once the PR's head moved past it (asks y/N). |
 | `magnum merge-parent <url\|owner/repo#N\|repo#N\|N> [--drop \| --wait] [--timeout 2h] [--dry-run] [--json] [--yes]` | Merge the PR's parent, its base branch as GitHub names it, into your own PR now, as the fixer App's bot, with or without a Magnum review (see Merging the parent first, under Fixing your own PRs). A clean merge is the daemon's (merge-tree, commit-tree, a push with a lease); a conflict goes to the fix role, and one that needs a product decision is listed for you; never a rebase or a force. A terminal asks y/N with the daemon's plan, from a dry run that fetches the base first (who merges which tip of which base into which branch, as which login), and `y` sends the merge bound to it: the daemon refuses it, saying what moved and "nothing was merged", when the PR's head, its base, the base's tip or the merge's conflicts changed since, or when the question is 10 minutes old. `--yes` skips the question and binds nothing; without a terminal the command needs `--yes`, and `--json` on a terminal needs it. `--dry-run --json` gives the plan as `plan` (`ref`, `asked`: the head, base, tip, conflicts and when; `text`), and `request.result` is its words. A daemon that predates the plan is refused ("this daemon predates the merge's plan: restart it"). The daemon refuses a PR that is not yours or lives in a fork, a fix role that is no fixer App, an unknown base, a PR whose branch is master, main, the default branch or its base, a round or loop in flight, a pin, a snooze, a person typing and a paused kind, and answers "nothing to merge" for a head that has the base's tip. A merge that brings the base's workflow files needs Workflows on the App ("needs Workflows on the App" until you grant it; the PR then needs you). While magnum holds a merge the fixer resolved for your y (it keeps your PR's own workflow changes), the plan is its push with the Workflows token, naming the merge, the workflow files and `held-merge.diff`, and `y` starts the push off the daemon's loop, bound to the merge's SHA too (`plan.asked.merge`); `--yes` never pushes it. `--drop` drops such a held merge instead, after a y/N, and pushes nothing (the morning list of `magnum fix --drained` names it). `--wait` follows it: exit 0 for "merged …". Board, dashboard and factory key `P`. |
 | `magnum whiteboard <url\|owner/repo#N\|repo#N\|N> [--open] [--wait] [--timeout <duration>] [--json] [--yes]` | Write the PR's whiteboard now (see Whiteboards of reviewed PRs): the whiteboard role (`claude-whiteboard` by default) writes a dev.fast Whiteboard of the head Magnum reviewed, in the PR's slot, with Magnum's review as its last section. It runs whatever `[pipeline] whiteboard` says, as long as a whiteboard role is set. A terminal asks y/N first (`--yes` skips the question, and `--json` on a terminal needs it). The daemon refuses, with the reason as its answer, a watch without a whiteboard role, a PR Magnum has not reviewed at its current head, a round or a fix loop that holds the PR, a Whiteboard that is not running, a slot not at the head, a pinned PR (`magnum open`, `magnum pin`), a head that has its whiteboard, and a whiteboard role of the kind a PR's Codex flag names (its own, or the factory's stack links', read now; the built-in role is Claude's). The command refuses inside a review agent's pane too. `--wait` follows the job and says how it ended: exit 0 when the whiteboard was written (`whiteboard.done`), exit 1 when the run failed or a push, a close or `magnum abort` stopped it (`whiteboard.failed`, `whiteboard.stopped`). `--timeout` (default `2h`, `0` = no limit) stops following after that long while the job goes on. `--open` asks the daemon nothing: it opens the recorded whiteboard in Whiteboard Desktop (`whiteboard app pick --session <id> --focus`) and refuses a PR without one. `magnum abort` ends a job. Board key `w`. |
-| `magnum open <ref> [--role <role>] [--yes] [--json]` | Focus the PR's pane in herdr (its judge's; the fixer's while a fix loop's fixer works; any role's with `--role`; a live agent pane of the PR, the judge's first, when that role's pane is gone with its lost or closed session). When that role's session is parked, the daemon restores the PR first: it claims a slot, checks out the reviewed head and resumes the sessions, and holds the PR and its slot for you as a pin does (no round, park, release or cleanup touches them) until the later of `[daemon] open_hold` (default `30m`) after the open and `human_cooldown` after your last input in its panes; then the hold ends by itself (`pr.open_hold_ended`) and a paused or queued round goes on. `magnum pin` makes the hold a lasting pin and `magnum unpin` ends it now; `open_hold = "0"` pins for good, as before. Without `--role`, when the judge's session is gone (lost or closed) and no session of the PR is up, the newest parked session of a role the watch runs (by `started_at`; never the fixer's, the whiteboard writer's or a judge in reserve, which the daemon does not restore) takes its place and restores the PR, as `--role <that role>` would (the board's `o` says the same); `--role` names its role and is never replaced, and a live pane is focused first. A terminal asks first ("Restore talkable#12048 in a slot to read it? It holds the PR until 30 minutes after your last input. [y/N]"; "until you unpin it" with `open_hold = "0"`); `--yes` skips the question, and `--json` and a script (the herdr plugin) restore without it. A focus of a live pane asks nothing and holds nothing. Then it reveals the herdr client of the review panes' session (`[herdr] review_session`; while that is `""`, yours, `[terminal] session`, default `default`) in `[terminal] app` (Terminal, iTerm2, Ghostty, WezTerm, `custom` with a `launcher` template, or any other app name, which is only brought to the front with `open -a`): focus the tab that runs it, or open a new one. When macOS refuses its AppleScript (the Automation permission, error -1743) it says so and where to allow it. With `[terminal] reveal_on_attention = true` the daemon does the same by itself for a PR that needs you (an agent waiting on a dialog, a round that needs attention), at most once in 30 minutes for the same agent or cause. `--no-reveal` only focuses inside herdr and leaves the terminal where it is, and `--new-window` opens a new terminal window instead of a tab when no herdr client is found. On a PR Codex-flagged (its own flag, or the factory's stack links', read at the open and again once the PR holds its checkout) the restore starts and resumes no Codex role: the fallback judge (`claude-judge` by default) takes the judge's place, and the command waits for its session and focuses its pane, an always-run Codex agent stays off, `--role` of a Codex role is refused in the flag's words, and while the flag or the links cannot be read a Codex role is refused naming what cannot be read; a Claude role opens as before. The command reads the flag as the daemon does, the links too, and writes none; once the daemon answers, a live session of the watch's fallback judge also ends its wait for a Codex judge, as the daemon starts that judge in the judge's place while it cannot read the flag or the links. It prints no `resume by hand` command for a session of the flagged kind, also with no daemon running and while the flag or the links cannot be read. Off herdr (magnum's panes on Rex or herdr-core) it focuses the pane through its backend, brings Rex for Mac or the Herdr app to the front (not with `--no-reveal`) and prints where the pane is ("focused mg-talkable-5-judge at herdr-core session magnum, space reviews, tab talkable#5, pane judge; Herdr raised"; `where` and `raised` in `--json`), as `reveal_on_attention` does; a backend that cannot focus it still prints where it is (see `[herdr_core] app_home`). |
+| `magnum open <ref> [--role <role>] [--yes] [--json]` | Focus the PR's pane in herdr (its judge's; the fixer's while a fix loop's fixer works; any role's with `--role`; a live agent pane of the PR, the judge's first, when that role's pane is gone with its lost or closed session). When that role's session is parked, the daemon restores the PR first: it claims a slot, checks out the reviewed head and resumes the sessions, and holds the PR and its slot for you as a pin does (no round, park, release or cleanup touches them) until the later of `[daemon] open_hold` (default `30m`) after the open and `human_cooldown` after your last input in its panes; then the hold ends by itself (`pr.open_hold_ended`) and a paused or queued round goes on. `magnum pin` makes the hold a lasting pin and `magnum unpin` ends it now; `open_hold = "0"` pins for good, as before. Without `--role`, when the judge's session is gone (lost or closed) and no session of the PR is up, the newest parked session of a role the watch runs (by `started_at`; never the fixer's, the whiteboard writer's or a judge in reserve, which the daemon does not restore) takes its place and restores the PR, as `--role <that role>` would (the board's `o` says the same); `--role` names its role and is never replaced, and a live pane is focused first. A terminal asks first ("Restore talkable#12048 in a slot to read it? It holds the PR until 30 minutes after your last input. [y/N]"; "until you unpin it" with `open_hold = "0"`); `--yes` skips the question, and `--json` and a script (the herdr plugin) restore without it. A focus of a live pane asks nothing and holds nothing. Then it reveals the herdr client of the review panes' session (`[herdr] review_session`; while that is `""`, yours, `[terminal] session`, default `default`) in `[terminal] app` (Terminal, iTerm2, Ghostty, WezTerm, `custom` with a `launcher` template, or any other app name, which is only brought to the front with `open -a`): focus the tab that runs it, or open a new one. When macOS refuses its AppleScript (the Automation permission, error -1743) it says so and where to allow it. With `[terminal] reveal_on_attention = true` the daemon does the same by itself for a PR that needs you (an agent waiting on a dialog, a round that needs attention), at most once in 30 minutes for the same agent or cause. `--no-reveal` only focuses inside herdr and leaves the terminal where it is, and `--new-window` opens a new terminal window instead of a tab when no herdr client is found. On a PR Codex-flagged (its own flag, or the factory's stack links', read at the open and again once the PR holds its checkout) the restore starts and resumes no Codex role: the fallback judge (`claude-judge` by default) takes the judge's place, and the command waits for its session and focuses its pane, an always-run Codex agent stays off, `--role` of a Codex role is refused in the flag's words, and while the flag or the links cannot be read a Codex role is refused naming what cannot be read; a Claude role opens as before. The command reads the flag as the daemon does, the links too, and writes none; once the daemon answers, a live session of the watch's fallback judge also ends its wait for a Codex judge, as the daemon starts that judge in the judge's place while it cannot read the flag or the links. It prints no `resume by hand` command for a session of the flagged kind, also with no daemon running and while the flag or the links cannot be read. Off herdr (magnum's panes on Rex or herdr-core) it focuses the pane through its backend, brings Rex for Mac or the Herdr app to the front (not with `--no-reveal`) and prints where the pane is ("focused mg-talkable-5-judge at herdr-core session magnum, space reviews, tab talkable#5, pane judge; Herdr raised"; `where` and `raised` in `--json`), as `reveal_on_attention` does (which brings an app to the front only when it already runs, and never launches it); a backend that cannot focus it still prints where it is (see `[herdr_core] app_home`). |
 | `magnum watch <ref> [--role <role>] [--ansi]` | Read-only live mirror of a pane in any terminal. `--ansi` keeps the pane's colors and text styles only: links, clipboard writes, cursor moves and screen erases are dropped, and both modes show a control character as a space. `--interval` sets the redraw interval (default `2s`) and `--lines` the lines shown (default: the terminal's height). |
 | `magnum roles [--repo owner/name] [--kinds] [--factory] [--json]` | The effective roles per watch (kind, runs, model, effort, the rounds one session serves (`max_session_rounds`), capture, output, prompt file and whether it is yours or built in, after, judge, aliases), under a first line that names `prompts_dir` and the `[pipeline] spend` profile, followed by each kind whose own `spend` differs (`spend: high (codex: low)`); each watch's roles end with its fallback judge as it resolves (`fallback judge: claude-judge`, or `none`; `judge_fallback` in the JSON). The factory's roles follow the watches at the same spend levels (name, kind, model, effort, prompt, what the agent does); `--repo` leaves them out and `--factory` prints them alone (with `--json`, as a list keyed like config.toml; plain `--json` prints the watch groups only, without the factory's roles). `--kinds` shows how each agent CLI is started and resumed, and which models it switches to when one hits its own limit, instead. |
 | `magnum attention [--list]` | Jump to whatever needs you: a blocked agent, a failed round, an unseen result. A PR in needs_attention is explained in one line (the stage, how many attempts on which head, the line of the output that names the cause) with the next step; `magnum status <ref>` adds the failing step and the end of its output, and the dashboard, the PR board's card and `magnum review --wait` say the same. `--json` omits `since` for an item that has no time. It takes `--no-reveal` and `--new-window` as `magnum open` does. |
@@ -10440,7 +10521,7 @@ A trial of another pane backend runs before any daemon moves to it: `magnum eval
 destination. On herdr-core it is the space `eval` of the core session `[herdr_core] session`, one tab
 `eval <repo>#<N>` per case. On Rex it is the session `eval` on `[rex] socket`, one window of that name per case.
 A trial never uses the review or factory panes, your own sessions or herdr, and `[panes] backend` does not
-change, so the daemons and every other replay stay on herdr. Before anything starts, the run refuses when that
+change, so the daemons and every other replay stay where `[panes]` puts them. Before anything starts, the run refuses when that
 server does not answer, with the command that brings it up (`magnum panes up herdr-core`, `magnum panes up rex`).
 It also refuses a config that names the review or factory space (the session on Rex) `eval`, a socket that is
 not magnum's own server's (see `[rex]` and `[herdr_core]` above), and any other value of `--panes`. Each

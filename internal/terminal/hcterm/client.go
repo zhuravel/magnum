@@ -70,7 +70,9 @@ func (b *Backend) call(ctx context.Context, method string, params, out any) erro
 // connection's deadline goes back to ctx's before the request; it sends
 // nothing, so its failures are never uncertain. The error is in the
 // contract's classes (dial, sent, decode), with the context's error in its
-// chain when the context ended the call.
+// chain when the context ended the call. A bound backend (its endpoint's
+// Instance, terminal.Binder) whose hello names another core sends nothing
+// after it: newState.
 func (b *Backend) callCore(ctx context.Context, method string, params, out any) (string, error) {
 	input := method == "terminal.send" || method == "terminal.keys"
 	id := reqSeq.Add(1)
@@ -88,6 +90,9 @@ func (b *Backend) callCore(ctx context.Context, method string, params, out any) 
 		return "", err
 	}
 	defer done()
+	if err := b.newState(method, h.Core.ID); err != nil {
+		return "", err
+	}
 	if err := ready(ctx, conn, method); err != nil {
 		return "", err
 	}
@@ -96,6 +101,23 @@ func (b *Backend) callCore(ctx context.Context, method string, params, out any) 
 		return "", sent(ctx, method, input, err)
 	}
 	return h.Core.ID, decode(method, input, id, line, out)
+}
+
+// newState is the error of a call of method by a backend bound to a core
+// (its endpoint's Instance, terminal.Binder) whose hello named core, another
+// one: the session's state was wiped and a core started again at the
+// socket, its addresses numbered from t1 again, so an address the caller
+// holds may name another terminal there, and a terminal it makes there is
+// one no registry of the bound place knows. Nothing is sent: ErrGone, as a
+// bound Rex backend's call in a session that is gone, until the place is
+// bound again (Bind reads the new id). nil for an unbound backend (eval's
+// scratch place) and for the bound core, which a restart of its own keeps.
+func (b *Backend) newState(method, core string) error {
+	if b.ep.Instance == "" || core == b.ep.Instance {
+		return nil
+	}
+	return gone(method, b.ep.Where(), fmt.Sprintf("is bound to core %s, and the core at %s is core %s: its state is a new one, "+
+		"so nothing of the place is there and nothing is made there until it is bound again", b.ep.Instance, b.ep.Socket, core))
 }
 
 // greet dials the core for a call of method and says hello on the

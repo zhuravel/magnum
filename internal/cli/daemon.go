@@ -177,10 +177,7 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 		return daemonDryRunReport{}, err
 	}
 	defer claim.Release()
-	// After a reboot the server [panes] runs its panes on (herdr-core's
-	// core) may be down: bring it up before the App opens the panes.
-	paneServerAtStart(ctx, c, "daemon", c.Config.PanesBackend(), o.DryRun)
-	a, err := app.New(c.Config, c.Layout, aopts)
+	a, err := daemonApp(ctx, c, o, aopts)
 	if err != nil {
 		return daemonDryRunReport{}, err
 	}
@@ -205,6 +202,22 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 		}
 	}
 	return rep, err
+}
+
+// daemonApp is the review daemon's App (options aopts) with magnum's own
+// servers its panes need brought up: after a reboot nothing else starts
+// herdr-core's core. First the server [panes] runs the panes on, before
+// the App opens them; then the server of the place the registry records
+// while a move from it is owed, which waits for that server to park what
+// it holds there. A dry run (o.DryRun) brings none up.
+func daemonApp(ctx context.Context, c *Context, o daemonOptions, aopts app.Options) (*app.App, error) {
+	paneServerAtStart(ctx, c, "daemon", c.Config.PanesBackend(), o.DryRun)
+	a, err := app.New(c.Config, c.Layout, aopts)
+	if err != nil {
+		return nil, err
+	}
+	recordedServerAtStart(ctx, c, "daemon", a.Panes.Binding, c.Config.ReviewPanes(), o.DryRun)
+	return a, nil
 }
 
 // daemonEngineEnv readies the review daemon's environment (daemonEnv) and

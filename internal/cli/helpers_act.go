@@ -929,7 +929,8 @@ func actAddNote(note, more string) string {
 
 // actFocusLine is the one-line human summary of a focus: off herdr also
 // where the pane is and the app raised, and the backend's hint (Hint) on a
-// line of its own below it when the result holds one.
+// line of its own above it when the result holds one (withHint: a screen
+// draws the last line).
 func actFocusLine(r actFocusResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s", r.PR, actRoleName(r.Role))

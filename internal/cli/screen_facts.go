@@ -46,6 +46,8 @@ func screenFacts(ctx context.Context, d statusDeps) tui.DaemonFacts {
 	}
 	d.Factory = screenFactoryControl(d.Layout)      // its pidfile and a signal 0: no ps with every refresh
 	f.Controls = screenControlFacts(ctx, d, r, now) // status_daemons.go: a drain for a reboot, the factory's pause
+	// panes_where.go: a move of either daemon's panes that waits.
+	f.Controls = append(f.Controls, screenPanesFacts(kv, d.Layout)...)
 	f.PollsFailing = screenPollsFailing(r.Daemon.PollsFailing)
 	if raw, ok := kv.get(engine.KVServices); ok { // engine/services.go: a service of the machine that is down
 		for _, rec := range engine.ParseServiceRecords(raw) {

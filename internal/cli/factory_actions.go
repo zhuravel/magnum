@@ -77,27 +77,29 @@ var _ tui.FactoryActions = (*factoryActions)(nil)
 // herdr is the factory's own session ([factory] herdr_session, its socket),
 // and the reveal brings the configured terminal on that session to the
 // front; board, the PR board's actions, runs the keys on your own PRs.
+// Each looks where the factory's agents run at that moment
+// (factoryPanesNow): the recorded place while a move of them waits.
 func newFactoryActions(c *Context, src *factoryScreenSource, board *screenActions) *factoryActions {
 	a := &factoryActions{c: c, src: src, pid: os.Getpid(), board: board}
 	a.focusPane = func(ctx context.Context, target string) error {
-		return (&herdr.Client{Socket: c.Config.FactoryHerdr().Socket}).AgentFocus(ctx, target)
+		return daemonSys.focusAgent(ctx, factoryHerdrNow(ctx, c.Config, c.Layout).Socket, target)
 	}
 	a.revealSession = func(ctx context.Context) (string, error) {
 		out, err := reveal.Reveal(ctx, daemonSys.runner(false, nil), c.Config.Terminal, os.Getenv("HERDR_BIN_PATH"),
-			reveal.Options{Session: c.Config.FactoryHerdr().Name})
+			reveal.Options{Session: factoryHerdrNow(ctx, c.Config, c.Layout).Name})
 		return out.String(), err
 	}
 	a.showPane = func(ctx context.Context, pane string) (app.Shown, error) {
-		return daemonSys.showPane(ctx, c.Config, c.Config.FactoryPanes(), pane)
+		return daemonSys.showPane(ctx, c.Config, factoryPanesNow(ctx, c.Config, c.Layout), pane)
 	}
 	return a
 }
 
-// factoryOffHerdr is where the factory's panes are when that is not
-// herdr (Config.FactoryPanes), for Open and Talk to show a pane through
-// their backend; ok is false on herdr.
-func (a *factoryActions) factoryOffHerdr() (terminal.Endpoint, bool) {
-	fb := a.c.Config.FactoryPanes()
+// factoryOffHerdr is where the factory's agents run when that is not herdr
+// (factoryPanesNow), for Open and Talk to show a pane through their
+// backend; ok is false on herdr.
+func (a *factoryActions) factoryOffHerdr(ctx context.Context) (terminal.Endpoint, bool) {
+	fb := factoryPanesNow(ctx, a.c.Config, a.c.Layout)
 	return fb, offHerdr(fb)
 }
 
@@ -285,7 +287,7 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 		return tui.ActionResult{}, errors.New("the task has no pane open")
 	}
 	doing := a.doing(s.Role)
-	if fb, off := a.factoryOffHerdr(); off {
+	if fb, off := a.factoryOffHerdr(ctx); off {
 		pane := store.Deref(s.HerdrPaneID)
 		if pane == "" {
 			return tui.ActionResult{}, fmt.Errorf("the pane of the agent %s is not recorded (the factory's panes are in %s)", doing, fb.Where())
@@ -298,7 +300,7 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 	}
 	if err := a.focusPane(ctx, target); err != nil {
 		return tui.ActionResult{}, fmt.Errorf("focus the pane of the agent %s in the %s herdr session: %w", doing,
-			a.c.Config.FactoryHerdr().Name, err)
+			factoryHerdrNow(ctx, a.c.Config, a.c.Layout).Name, err)
 	}
 	text := "you're in the pane of the agent " + doing
 	out, err := a.revealSession(ctx)
@@ -341,7 +343,7 @@ func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResu
 		return tui.ActionResult{}, fmt.Errorf("the factory daemon has not answered request %d within %s: the liaison may still start, "+
 			"and T on its row steps into it then; nothing to step into yet", q.ID, factoryTalkWait)
 	}
-	if fb, off := a.factoryOffHerdr(); off {
+	if fb, off := a.factoryOffHerdr(ctx); off {
 		// A step that fails is said in the answer: the liaison talks all the same.
 		var line string
 		if shown, err := showLiaison(ctx, a.c, fb, taskID, a.showPane); err != nil {
@@ -357,7 +359,7 @@ func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResu
 		err = a.focusPane(ctx, target)
 	}
 	if err != nil {
-		res.Text += fmt.Sprintf("\ncould not focus the liaison's pane in the %s herdr session: %v", a.c.Config.FactoryHerdr().Name, err)
+		res.Text += fmt.Sprintf("\ncould not focus the liaison's pane in the %s herdr session: %v", factoryHerdrNow(ctx, a.c.Config, a.c.Layout).Name, err)
 	}
 	out, rerr := a.revealSession(ctx)
 	switch {

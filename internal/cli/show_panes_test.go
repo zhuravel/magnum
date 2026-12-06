@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -119,8 +121,9 @@ func TestOpenOfAFactoryPROffHerdrShowsTheFixerThroughItsBackend(t *testing.T) {
 // `magnum factory talk` off herdr steps into the liaison's pane through the
 // factory's backend and prints where it is: no herdr focus, no terminal
 // brought forward. A backend that cannot focus the pane still prints where
-// it is, brings no app to the front and gives the command that opens
-// magnum's Herdr window, and the command exits 0.
+// it is, brings no app to the front and says how to open magnum's Herdr
+// window (here, on a core at a socket no `open` of the app reaches: the
+// core and the home), and the command exits 0.
 func TestFactoryTalkOffHerdrStepsIntoTheLiaisonThroughItsBackend(t *testing.T) {
 	storetest.Serial(t)
 	var got factory.TalkPayload
@@ -150,7 +153,7 @@ func TestFactoryTalkOffHerdrStepsIntoTheLiaisonThroughItsBackend(t *testing.T) {
 	}
 	if want := "the liaison's pane is at herdr-core session magnum, space factory, tab PR-12345, pane fx-liaison " +
 		"(not focused: herdr-core focuses no pane in this build; Herdr not raised: the pane is not focused; " +
-		"open magnum's Herdr window with: open -n -a /Applications/Herdr.app --env HC_SESSION=magnum --env HERDR_APP_HOME=/"; !strings.Contains(tt.stdout.String(), want) {
+		"open a Herdr app window on the core at /run/user/501/herdr-core/magnum.sock with HERDR_APP_HOME=/"; !strings.Contains(tt.stdout.String(), want) {
 		t.Fatalf("no Focuser: stdout %q, want %q", tt.stdout.String(), want)
 	}
 	if !slices.Equal(raisedBy(tt.fake), []string{"Herdr"}) {
@@ -168,15 +171,17 @@ func TestFactoryTalkOffHerdrStepsIntoTheLiaisonThroughItsBackend(t *testing.T) {
 	if code := tt.run("factory", "talk", "PR-12345"); code != 0 {
 		t.Fatalf("Rex: exit %d, stderr %s", code, tt.stderr)
 	}
-	if want := "you're in the pane of the liaison: Rex session factory, window PR-12345, block fx-liaison; Rex raised\n" +
-		"Rex for Mac shows magnum's Rex server once you add it as a host by its socket /tmp/magnum-rex.sock\n"; !strings.HasSuffix(tt.stdout.String(), want) {
+	if want := "Rex for Mac shows magnum's Rex server once you add it as a host by its socket /tmp/magnum-rex.sock\n" +
+		"you're in the pane of the liaison: Rex session factory, window PR-12345, block fx-liaison; Rex raised\n"; !strings.HasSuffix(tt.stdout.String(), want) {
 		t.Fatalf("Rex: stdout %q, want it to end %q", tt.stdout.String(), want)
 	}
 }
 
 // The factory screen off herdr says how magnum's server gets into Rex for
-// Mac once, on a line of its own under the first pane it shows, never
-// again while the screen runs; the factory talk command says it once.
+// Mac once, on a line of its own above the first pane it shows (the screen
+// draws the last line of an action's text, lastLine, which says where the
+// pane is), never again while the screen runs; the factory talk command
+// says it once.
 func TestTheFactorysRexHintIsSaidOnce(t *testing.T) {
 	storetest.Serial(t)
 	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
@@ -196,17 +201,24 @@ func TestTheFactorysRexHintIsSaidOnce(t *testing.T) {
 	taskAgent(t, at.ctx.Layout.FactoryAgentsDB(), task, "fx-liaison", "factory-liaison", p.ID)
 	at.act = newFactoryActions(at.ctx, at.src, nil)
 	daemonShows(t, f, fb, at.fake)
-	hint := "\nRex for Mac shows magnum's Rex server once you add it as a host by its socket /tmp/magnum-rex.sock"
+	hint := "\nRex for Mac shows magnum's Rex server once you add it as a host by its socket /tmp/magnum-rex.sock\n"
+	stepped := "you're in the pane of the liaison: Rex session factory, window PR-12345, block fx-liaison; Rex raised"
 
 	res, err := at.act.Talk(ctx, task.ID)
-	if err != nil || !strings.HasSuffix(res.Text, "; Rex raised"+hint) {
-		t.Fatalf("talk: %+v, %v; want the line, then the hint", res, err)
+	if err != nil || lastLine(res.Text) != stepped || !strings.HasSuffix(res.Text, hint+stepped) {
+		t.Fatalf("talk: %+v, %v; want the hint, then the step on the last line %q", res, err, stepped)
 	}
 	for range 2 {
 		res, err = at.act.Open(ctx, task.ID)
 		if err != nil || !strings.HasSuffix(res.Text, "; Rex raised") || strings.Contains(res.Text, "as a host") {
 			t.Fatalf("open after the hint: %+v, %v", res, err)
 		}
+	}
+	at.act.hinted = false // a screen of its own, whose first action is o
+	res, err = at.act.Open(ctx, task.ID)
+	if line := lastLine(res.Text); err != nil || !strings.HasPrefix(line, "you're in the pane of the agent ") || !strings.HasSuffix(line, "; Rex raised") ||
+		!strings.HasPrefix(res.Text, strings.TrimPrefix(hint, "\n")) {
+		t.Fatalf("the first o: %+v, %v; want the hint, then the step on the last line", res, err)
 	}
 }
 
@@ -285,4 +297,215 @@ func taskAgent(t *testing.T, db string, task registry.Task, role, name, pane str
 		AgentName: &name, HerdrPaneID: &pane}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// recordFactoryPanesIn records b in the factory's agents store at db
+// (seeded already) as where its panes are, as the factory daemon does.
+func recordFactoryPanesIn(t *testing.T, db string, b terminal.Endpoint) {
+	t.Helper()
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := recordFactoryPanes(context.Background(), st, b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// While a move of the factory's panes waits, its agents run where its
+// agents store records them, not where the config moves them to (S14's move
+// parks them there first): `magnum factory talk` steps into the liaison in
+// the recorded place, off herdr through its backend, and on herdr in the
+// recorded herdr session.
+func TestFactoryTalkDuringAMoveStepsIntoTheRecordedPlace(t *testing.T) {
+	storetest.Serial(t)
+	var got factory.TalkPayload
+	tt := newFactoryTalkTest(t, talked(t, &got, "p1"))
+	cfg := *tt.ctx.preset
+	hc := factoryOffHerdr(&cfg)
+	cfg.Panes.Factory = terminal.BackendHerdr // the config moves them back to herdr
+	tt.ctx.preset = &cfg
+	task := tt.task(t, "PR-12345", registry.TaskNeedsYou)
+	f, p := factoryFake(t, hc, "PR-12345", "fx-liaison")
+	tt.liaison(t, task, "factory-liaison/liaison-1-fx-liaison", p.ID)
+	recordFactoryPanesIn(t, tt.ctx.Layout.FactoryAgentsDB(), hc)
+	daemonShows(t, f, hc, tt.fake)
+
+	if code := tt.run("factory", "talk", "PR-12345"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, tt.stderr)
+	}
+	if want := "you're in the pane of the liaison: herdr-core session magnum, space factory, tab PR-12345, pane fx-liaison"; !strings.Contains(tt.stdout.String(), want) {
+		t.Fatalf("stdout %q, want the recorded place %q", tt.stdout.String(), want)
+	}
+	if len(tt.focused) != 0 {
+		t.Fatalf("herdr focused %q while the agents run on herdr-core", tt.focused)
+	}
+
+	// The other way: recorded in herdr session old, moving to herdr-core.
+	tt.stdout.Reset()
+	cfg.Panes.Factory = terminal.BackendHerdrCore
+	old := config.HerdrPanes(herdr.Session{Name: "old", Socket: "/run/herdr/old.sock"})
+	recordFactoryPanesIn(t, tt.ctx.Layout.FactoryAgentsDB(), old)
+	daemonSys.ShowPane = func(context.Context, *config.Config, terminal.Endpoint, string) (app.Shown, error) {
+		t.Error("shown through herdr-core while the agents run in herdr session old")
+		return app.Shown{}, nil
+	}
+	if code := tt.run("factory", "talk", "PR-12345"); code != 0 {
+		t.Fatalf("herdr: exit %d, stderr %s", code, tt.stderr)
+	}
+	if !slices.Equal(tt.sockets, []string{"/run/herdr/old.sock"}) || !slices.Equal(tt.focused, []string{"factory-liaison/liaison-1-fx-liaison"}) {
+		t.Fatalf("herdr focused %q on %q, want the liaison on the recorded session's socket", tt.focused, tt.sockets)
+	}
+	if calls := tt.fake.CallsWithPrefix("/bin/sh"); len(calls) != 1 || !strings.Contains(strings.Join(calls[0].Args, " "), "--session old") {
+		t.Fatalf("the terminal %+v, want it on the recorded herdr session old", calls)
+	}
+}
+
+// The factory screen's o and T, while a move waits, show the panes where
+// the agents store records them: here herdr-core, while the config moves
+// them to herdr; herdr's focus and the terminal's reveal never run.
+func TestTheScreensOpenAndTalkDuringAMoveLookInTheRecordedPlace(t *testing.T) {
+	storetest.Serial(t)
+	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
+		return registry.RequestDone, "the liaison of PR-12345 talks"
+	})
+	hc := factoryOffHerdr(at.ctx.Config)
+	at.ctx.Config.Panes.Factory = terminal.BackendHerdr
+	ctx := t.Context()
+	task, err := at.registry(t).CreateTask(ctx, registry.Task{JiraKey: "PR-12345", Kind: "bug", Repo: "talkable/talkable",
+		State: registry.TaskNeedsYou, Stage: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, p := factoryFake(t, hc, "PR-12345", "fx-liaison")
+	seedLiaison(t, at.ctx.Layout, task, "factory-liaison/liaison-1-fx-liaison", p.ID)
+	recordFactoryPanesIn(t, at.ctx.Layout.FactoryAgentsDB(), hc)
+	at.act = newFactoryActions(at.ctx, at.src, nil)
+	daemonShows(t, f, hc, at.fake)
+	at.act.focusPane = func(context.Context, string) error {
+		t.Error("herdr's focus while the agents run on herdr-core")
+		return nil
+	}
+	at.act.revealSession = func(context.Context) (string, error) {
+		t.Error("herdr's reveal while the agents run on herdr-core")
+		return "", nil
+	}
+
+	res, err := at.act.Talk(ctx, task.ID)
+	want := "\nyou're in the pane of the liaison: herdr-core session magnum, space factory, tab PR-12345, pane fx-liaison; Herdr raised"
+	if err != nil || !strings.HasSuffix(res.Text, want) {
+		t.Fatalf("talk: %+v, %v; want the text to end %q", res, err, want)
+	}
+}
+
+// `magnum open` of a PR the factory fixes, while a move waits, shows the
+// fixer where the agents store records the factory's panes.
+func TestOpenOfAFactoryPRDuringAMoveLooksInTheRecordedPlace(t *testing.T) {
+	fo := newFactoryOpen(t, true)
+	hc := factoryOffHerdr(fo.d.Cfg)
+	fo.d.Cfg.Panes.Factory = terminal.BackendHerdr // the config moves them to herdr
+	f, p := factoryFake(t, hc, "trial#5", "fx-fixer")
+	as := fixerStore(t, fo.c.Layout)
+	s := fixerPane(t, as, fo.w, config.FactoryFixerRole, store.SessionLive, herdr.StatusIdle)
+	if err := as.UpdateSession(context.Background(), s.ID, func(u *store.SessionUpdate) {
+		u.Set("agent_name", "fx-fix-trial-5")
+		u.Set("herdr_pane_id", p.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordFactoryPanes(context.Background(), as, hc); err != nil {
+		t.Fatal(err)
+	}
+	fo.run.Rules = append(fo.run.Rules, execx.Rule{Prefix: []string{"/usr/bin/open", "-a"}})
+	fo.d.Show = func(ctx context.Context, on terminal.Endpoint, pane string, raise bool) (app.Shown, error) {
+		if on != hc {
+			t.Errorf("shown on %+v, want the recorded %+v", on, hc)
+		}
+		return showOn(ctx, fo.d.Cfg, on, f, fo.run, pane, raise)
+	}
+	if code := fo.cmd("open", shopRef); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fo.out.String(), fo.errb.String())
+	}
+	actContains(t, fo.out.String(), "zhuravel/trial#5 fx-fixer: focused fx-fix-trial-5 at herdr-core session magnum, space factory, tab trial#5, "+
+		"pane fx-fixer")
+	if len(fo.fake.focused) != 0 || len(fo.hd.focused) != 0 || len(fo.reveals) != 0 {
+		t.Fatalf("herdr reached while the agents run on herdr-core: focused %v and %v, reveals %+v", fo.fake.focused, fo.hd.focused, fo.reveals)
+	}
+}
+
+// While a move of the factory's panes from one herdr session to another
+// waits, the factory screen's T steps into the liaison in the session the
+// agents store records (old), not the config's: herdr's focus on that
+// session's socket and the terminal revealed on it; a focus that fails
+// names that session.
+func TestTheScreensTalkDuringAHerdrMoveStepsIntoTheRecordedSession(t *testing.T) {
+	storetest.Serial(t)
+	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
+		return registry.RequestDone, "the liaison of PR-12345 talks"
+	})
+	at.ctx.Config.Panes.Factory = terminal.BackendHerdr
+	at.ctx.Config.Terminal.App, at.ctx.Config.Terminal.Launcher, at.ctx.Config.Terminal.Session = "custom", "myterm -e {herdr} {args}", "default"
+	at.fake.Rules = append([]execx.Rule{{Prefix: []string{"/bin/sh"}}}, at.fake.Rules...)
+	old := config.HerdrPanes(herdr.Session{Name: "old", Socket: "/run/herdr/old.sock"})
+	if fs := at.ctx.Config.FactoryHerdr(); fs.Name == old.Name || fs.Socket == old.Socket {
+		t.Fatalf("the config's factory session %+v is the recorded one", fs)
+	}
+	ctx := t.Context()
+	task, err := at.registry(t).CreateTask(ctx, registry.Task{JiraKey: "PR-12345", Kind: "bug", Repo: "talkable/talkable",
+		State: registry.TaskNeedsYou, Stage: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLiaison(t, at.ctx.Layout, task, "factory-liaison/liaison-1-fx-liaison", "p1")
+	recordFactoryPanesIn(t, at.ctx.Layout.FactoryAgentsDB(), old)
+	var sockets, focused []string
+	var focusErr error
+	daemonSys.FocusAgent = func(_ context.Context, socket, target string) error {
+		sockets, focused = append(sockets, socket), append(focused, target)
+		return focusErr
+	}
+	at.act = newFactoryActions(at.ctx, at.src, nil)
+
+	if _, err := at.act.Talk(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sockets, []string{old.Socket}) || !slices.Equal(focused, []string{"factory-liaison/liaison-1-fx-liaison"}) {
+		t.Fatalf("herdr focused %q on %q, want the liaison on the recorded session's socket", focused, sockets)
+	}
+	if calls := at.fake.CallsWithPrefix("/bin/sh"); len(calls) != 1 || !strings.Contains(strings.Join(calls[0].Args, " "), "--session old") {
+		t.Fatalf("the terminal %+v, want it on the recorded herdr session old", calls)
+	}
+
+	focusErr = errors.New("no agent")
+	res, err := at.act.Talk(ctx, task.ID)
+	if err != nil || !strings.Contains(res.Text, "could not focus the liaison's pane in the old herdr session") {
+		t.Fatalf("talk with a focus that fails: %+v, %v; want the recorded session named", res, err)
+	}
+}
+
+// `magnum open` of a PR the factory fixes, while a move of the factory's
+// panes from one herdr session to another waits, focuses the fixer in the
+// session the agents store records and reveals that session, not the
+// config's.
+func TestOpenOfAFactoryPRDuringAHerdrMoveFocusesTheRecordedSession(t *testing.T) {
+	fo := newFactoryOpen(t, true)
+	old := herdr.Session{Name: "fx-old", Socket: filepath.Join(fo.home, "fx-old.sock")}
+	as := fixerStore(t, fo.c.Layout)
+	namedPane(t, as, fixerPane(t, as, fo.w, config.FactoryFixerRole, store.SessionLive, herdr.StatusIdle), "fx-fix-trial-5")
+	if err := recordFactoryPanes(context.Background(), as, config.HerdrPanes(old)); err != nil {
+		t.Fatal(err)
+	}
+	if code := fo.cmd("open", shopRef); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fo.out.String(), fo.errb.String())
+	}
+	if len(fo.sessions) != 1 || fo.sessions[0] != old {
+		t.Fatalf("the focus went through %+v, want the recorded session %+v", fo.sessions, old)
+	}
+	if !slices.Equal(fo.fake.focused, []string{"fx-fix-trial-5"}) || len(fo.hd.focused) != 0 || len(fo.reveals) != 1 ||
+		fo.reveals[0].Session != old.Name {
+		t.Fatalf("focused %v and %v, reveals %+v; want the fixer focused and the recorded session revealed", fo.fake.focused,
+			fo.hd.focused, fo.reveals)
+	}
+	actContains(t, fo.out.String(), "in the factory's herdr session fx-old")
 }
