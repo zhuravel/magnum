@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // factoryBackends opens the factory's panes, and the review panes its
@@ -22,41 +25,116 @@ import (
 // server is reached.
 var factoryBackends app.Backends
 
-// factoryPanes opens the factory daemon's stack of panes where the config
-// puts them (config.Config.FactoryPanes: [panes] factory, else [panes]
-// backend; herdr's [factory] herdr_session), through the one constructor the
-// review daemon's go through, and records that binding in its agents store
-// (kv store.KVHerdrPanes), whose ids its server numbers. The config wins, as
-// it did in every build: a record of the same destination lends the binding
-// the ids the backend gave it (Scope, Instance), and one of another, or one
-// this build cannot read, is replaced with a warning. Panes that do not
-// open record nothing.
-func factoryPanes(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger) (app.Panes, error) {
-	b := cfg.FactoryPanes()
-	rec, ok, err := app.RecordedPanes(ctx, st)
-	switch {
-	case err != nil:
-		log.Warn("the factory's agents store records a destination of its panes this build cannot read; it records the config's",
-			"err", err)
-	case ok && rec.Same(b):
-		b.Scope, b.Instance = rec.Scope, rec.Instance
-	case ok:
-		log.Warn("the factory's panes are no longer where its agents store recorded them", "from", rec.Where(), "to", b.Where())
-	}
-	p, err := app.OpenPanesWith(cfg, b, app.Printf{Logger: log, Level: slog.LevelDebug, Src: "herdr"}, factoryBackends)
+// factoryPanes opens the factory daemon's stack of panes, through the one
+// constructor the review daemon's go through, where factoryPanesAt puts
+// them, and records their binding when it says so. to is the destination of
+// a move the daemon owes, nil for none. Panes that do not open record
+// nothing.
+func factoryPanes(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger) (p app.Panes, to *terminal.Endpoint, err error) {
+	b, to, record, err := factoryPanesAt(ctx, cfg, st, log)
 	if err != nil {
-		return app.Panes{}, err
+		return app.Panes{}, nil, err
 	}
-	if !ok || rec.Recorded() != b.Recorded() {
-		raw, err := json.Marshal(b.Recorded())
-		if err != nil {
-			return app.Panes{}, err
-		}
-		if err := st.SetKV(ctx, store.KVHerdrPanes, string(raw)); err != nil {
-			return app.Panes{}, fmt.Errorf("record the factory's panes: %w", err)
+	p, err = app.OpenPanesWith(cfg, b, app.Printf{Logger: log, Level: slog.LevelDebug, Src: "herdr"}, factoryBackends)
+	if err != nil {
+		return app.Panes{}, nil, err
+	}
+	if record {
+		if err := recordFactoryPanes(ctx, st, b); err != nil {
+			return app.Panes{}, nil, err
 		}
 	}
-	return p, nil
+	return p, to, nil
+}
+
+// factoryPanesAt is where the factory's panes open (b), whether that
+// binding is to be recorded, and the destination of a move the daemon owes
+// (to). The agents store records where they are (kv store.KVHerdrPanes),
+// whose ids their server numbers. With no record, or one of the destination
+// the config puts them in (config.Config.FactoryPanes: [panes] factory,
+// else [panes] backend; herdr's [factory] herdr_session; compared as
+// bindings, terminal.Endpoint.Same), they open where the config says, the
+// record lending the binding the ids the backend gave it (Scope, Instance).
+// A record of another destination while rows hold ids of it is a move the
+// daemon owes (to, the config's destination): the panes open where the
+// record says, and the move (factory/panes_move.go, factoryPanesMove) parks
+// their sessions there and forgets their ids before it records the
+// config's. With no row holding an id, nothing is there to park: the
+// config's destination is recorded at once, as every build did. A record
+// this build cannot read is replaced the same way, with a warning, while no
+// row holds an id; with ids held the daemon refuses to start, since nothing
+// says whose server they are of.
+func factoryPanesAt(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger) (b terminal.Endpoint, to *terminal.Endpoint, record bool, err error) {
+	b = cfg.FactoryPanes()
+	rec, ok, rerr := app.RecordedPanes(ctx, st)
+	switch {
+	case rerr == nil && !ok:
+		return b, nil, true, nil
+	case rerr == nil && rec.Same(b):
+		b.Scope, b.Instance = rec.Scope, rec.Instance
+		return b, nil, rec.Recorded() != b.Recorded(), nil
+	}
+	ids, err := st.PRsWithHerdrIDs(ctx)
+	if err != nil {
+		return b, nil, false, fmt.Errorf("the factory's agents store: %w", err)
+	}
+	switch {
+	case rerr != nil && len(ids) > 0:
+		return b, nil, false, fmt.Errorf("the factory's agents store records where its panes are in a way this build cannot "+
+			"read (%v), and %s ids of that place: it does not start until the build that wrote it moves them",
+			rerr, textx.Count(len(ids), "row holds", "rows hold"))
+	case rerr != nil:
+		log.Warn("the factory's agents store records a destination of its panes this build cannot read; no row holds an id of it, "+
+			"so it records the config's", "err", rerr)
+		return b, nil, true, nil
+	case len(ids) == 0:
+		log.Info("the factory's panes move where the config puts them; no row holds an id of where its agents store records them, "+
+			"so it records the config's", "from", rec.Where(), "to", b.Where())
+		return b, nil, true, nil
+	}
+	log.Info("the factory's panes move: its agents store records them elsewhere than the config puts them", "from", rec.Where(),
+		"to", b.Where(), "rows", len(ids))
+	dest := b
+	return rec, &dest, false, nil
+}
+
+// recordFactoryPanes records binding b as where the factory's panes are,
+// in its agents store (kv store.KVHerdrPanes; a herdr binding as every build
+// wrote it, terminal.Endpoint.Recorded).
+func recordFactoryPanes(ctx context.Context, st *store.Store, b terminal.Endpoint) error {
+	raw, err := json.Marshal(b.Recorded())
+	if err != nil {
+		return err
+	}
+	if err := st.SetKV(ctx, store.KVHerdrPanes, string(raw)); err != nil {
+		return fmt.Errorf("record the factory's panes: %w", err)
+	}
+	return nil
+}
+
+// factoryPanesMove is the move of the factory's panes from where its agents
+// store st records them (from, where its runtime drives them) to where the
+// config puts them (to), for the engine (factory.PanesMove): launchd runs
+// the daemon when its job's label is in XPC_SERVICE_NAME; ToUp lists the
+// new destination's panes through its adapter (opened once, at its first
+// ask), which answers for a Rex session label two sessions share with a
+// refusal; Record writes to into st.
+func factoryPanesMove(cfg *config.Config, st *store.Store, from, to terminal.Endpoint, log *slog.Logger) *factory.PanesMove {
+	var dest terminal.Backend
+	return &factory.PanesMove{From: from, To: to, Supervised: os.Getenv("XPC_SERVICE_NAME") == factory.LaunchLabel,
+		ToUp: func(ctx context.Context) error {
+			if dest == nil {
+				p, err := app.OpenPanesWith(cfg, to, app.Printf{Logger: log, Level: slog.LevelDebug, Src: "herdr"}, factoryBackends)
+				if err != nil {
+					return err
+				}
+				dest = p.Terminal
+			}
+			_, err := dest.List(ctx)
+			return err
+		},
+		Record: func(ctx context.Context) error { return recordFactoryPanes(ctx, st, to) },
+	}
 }
 
 // factoryYourPanes is your herdr session as the factory daemon reads it:

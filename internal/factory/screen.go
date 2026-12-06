@@ -102,6 +102,7 @@ var holdWords = map[string]string{
 	HoldInfra:  "infra down: every stage waits",
 	HoldDisk:   "disk full: new tasks wait",
 	HoldMemory: "memory full: new tasks wait",
+	HoldPanes:  "panes moving: new work waits",
 }
 
 // flashKinds are the requests whose answer is news for the status rule:
@@ -1832,6 +1833,9 @@ func blockingLines(hs []Hold, now time.Time) (short, long []string) {
 			continue
 		}
 		line := cmp.Or(holdWords[h.Kind], h.Kind+": stages wait")
+		if h.Label() != h.Kind { // the factory's panes off herdr: no herdr word
+			line = h.Label() + " down: every stage waits"
+		}
 		if h.Repo != "" { // a repository's copies: its tasks wait for one, the others go on
 			line = h.Kind + " down: " + h.Repo + "'s tasks wait for a copy"
 		}

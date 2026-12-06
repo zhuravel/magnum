@@ -401,7 +401,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 				_, what := factory.HoldWait(h, now)
 				fmt.Fprintf(c.Stdout, "held: %s\n", statusSafe(what, 0))
 			case factoryHoldShown(h):
-				fmt.Fprintf(c.Stdout, "held: %s: %s (since %s)\n", h.Kind, h.Reason, inspClock(now, h.Since))
+				fmt.Fprintf(c.Stdout, "held: %s: %s (since %s)\n", h.Label(), h.Reason, inspClock(now, h.Since))
 			}
 		}
 		for _, w := range work {

@@ -53,6 +53,7 @@ import (
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -766,22 +767,28 @@ func (e *Engine) reviewWait(ctx context.Context, t registry.Task, roles []string
 		return waitReview, "the local review's round waits: " + why, nil
 	}
 	if what := e.reviewHerdrDown(ctx); what != "" {
+		if e.cfg.ReviewPanes().BackendName() != terminal.BackendHerdr {
+			return HoldPanes, what, nil // magnum's review panes off herdr: no herdr word
+		}
 		return HoldHerdr, what, nil
 	}
 	return "", "", nil
 }
 
-// reviewHerdrDown says that the herdr session of magnum's review panes,
-// where a local round opens its panes (Deps.ReviewHerdrUp), does not answer
-// ("" when it does, or nothing asks): the round waits for it, the last of
-// its waits, and a round that ended while it was down runs again
-// (decideRound), never ending its cycle unavailable for it. While no
-// herdr server runs there (herdr.NoServer), ReviewReveal opens it, at most
-// every herdrRevealGap, as the factory opens its own session; one that runs
-// but does not answer keeps its client, which an open would only bring to
-// the front. Your own session the factory never opens: it says the command.
-// The session is pinged once a tick (reviewPing), as checkHerdr pings the
-// factory's: the tasks that wait on it, and their rounds' ends, read that
+// reviewHerdrDown says that magnum's review panes, where a local round
+// opens its panes (Deps.ReviewHerdrUp: config.Config.ReviewPanes, the
+// review side's backend), do not answer ("" when they do, or nothing asks):
+// the round waits for them, the last of its waits, and a round that ended
+// while they were down runs again (decideRound), never ending its cycle
+// unavailable for it. On herdr, while no herdr server runs in their session
+// (herdr.NoServer), ReviewReveal opens it, at most every herdrRevealGap, as
+// the factory opens its own session; one that runs but does not answer
+// keeps its client, which an open would only bring to the front. Your own
+// session the factory never opens: it says the command. Off herdr the words
+// name their place and no herdr, and a server that does not run is
+// magnum's own, which `magnum panes up` starts: the factory starts none.
+// The panes are pinged once a tick (reviewPing), as checkHerdr pings the
+// factory's: the tasks that wait on them, and their rounds' ends, read that
 // answer, so a server that hangs costs the loop one ping's timeout a tick.
 func (e *Engine) reviewHerdrDown(ctx context.Context) string {
 	if e.d.ReviewHerdrUp == nil {
@@ -793,6 +800,13 @@ func (e *Engine) reviewHerdrDown(ctx context.Context) string {
 	err := e.reviewPing.err
 	if err == nil {
 		return ""
+	}
+	if rp := e.cfg.ReviewPanes(); rp.BackendName() != terminal.BackendHerdr {
+		if !paneServerDown(err) {
+			return fmt.Sprintf("magnum's review panes (%s) do not answer; the local review waits for them", rp.Where())
+		}
+		return fmt.Sprintf("no server runs in magnum's review panes (%s); the local review waits for them: start it (`%s`)",
+			rp.Where(), startCommand(rp))
 	}
 	name := e.cfg.ReviewHerdr().Name
 	start := "herdr"
@@ -1464,6 +1478,9 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 		// magnum's review session went away under the round: it runs
 		// again once the session answers (reviewWait), never unavailable
 		// for that.
+		if rp := e.cfg.ReviewPanes(); rp.BackendName() != terminal.BackendHerdr {
+			return again("herdr", "did not finish while magnum's review panes ("+rp.Where()+") did not answer")
+		}
 		return again("herdr", "did not finish while magnum's review session did not answer")
 	case unavailable && roundTries(dir, cy.N, "retry") == 0 && (res.Outcome == pipeline.OutcomeError || res.Outcome == pipeline.OutcomeTimeout):
 		return again("retry", "ended "+res.Outcome)
