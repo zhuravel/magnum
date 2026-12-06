@@ -210,7 +210,9 @@ func TestEveryActOnAPRWhosePanesAreNotListedIsRefused(t *testing.T) {
 			_, err := e.m.ParkSessions(e.ctx, e.pr, []int64{e.session(RoleJudge).ID})
 			return err
 		}},
-		{"start", func(e *env, ws Workspace) error { return e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), ws.Panes[RoleJudge], "") }},
+		{"start", func(e *env, ws Workspace) error {
+			return e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), ws.Panes[RoleJudge], "")
+		}},
 		{"workspace", func(e *env, _ Workspace) error {
 			_, err := e.m.EnsureWorkspace(e.ctx, e.pr, shellCheckout, penv, "talkable#11920", e.coreRoles())
 			return err
@@ -219,7 +221,10 @@ func TestEveryActOnAPRWhosePanesAreNotListedIsRefused(t *testing.T) {
 			_, err := e.m.EnsurePane(e.ctx, e.pr, ws, shellCheckout, penv, e.spec(RoleClaude))
 			return err
 		}},
-		{"a dead launch", func(e *env, _ Workspace) error { _, err := e.m.ClearDeadLaunch(e.ctx, e.session(RoleJudge)); return err }},
+		{"a dead launch", func(e *env, _ Workspace) error {
+			_, err := e.m.ClearDeadLaunch(e.ctx, e.session(RoleJudge))
+			return err
+		}},
 		{"the shell panes", func(e *env, _ Workspace) error { return e.m.ClearShellPanes(e.ctx, e.pr, shellCheckout) }},
 		{"a shell pane's look", func(e *env, ws Workspace) error {
 			s := e.session(RoleCodexReview)
