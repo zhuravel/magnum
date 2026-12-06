@@ -64,3 +64,22 @@ func TestPRBoardTagsAPRWhoseWatchRunsItsPanesElsewhere(t *testing.T) {
 		t.Fatalf("%d lines hold the two tagged rows, want one each", lines)
 	}
 }
+
+// herdr-core's tag is "hc", the short mark of its name, never the ten
+// cells of the backend's name (the S13 review's P3-4); Rex's and herdr's
+// are their names.
+func TestPRBoardTagsAPRWhosePanesAreOnHerdrCoreHC(t *testing.T) {
+	m, _, _ := newBoard(t, 160, 24, PRBoardOptions{})
+	rows := boardRows()
+	for i := range rows {
+		if rows[i].Number == 11931 {
+			rows[i].Panes = "herdr-core"
+		}
+	}
+	next, _ := m.Update(prbDataMsg{rows: rows})
+	m = next.(prBoardModel)
+	line := ansi.Strip(rowLineOf(t, viewOf(m), "#11931"))
+	if !strings.Contains(line, "hc Bump rails") || strings.Contains(line, "herdr-core") {
+		t.Fatalf("row #11931 on herdr-core = %q, want the tag hc", line)
+	}
+}

@@ -620,7 +620,7 @@ func (p *prbPainter) titleCell(r PRBoardRow) cell {
 		c = append(c, seg{tag, st}, seg{" ", lipgloss.Style{}})
 	}
 	if r.Panes != "" && !mergedOnGitHub(r) && !closedUnmerged(r) {
-		c = append(c, seg{oneLine(r.Panes), p.pal.tag}, seg{" ", lipgloss.Style{}})
+		c = append(c, seg{panesTag(r.Panes), p.pal.tag}, seg{" ", lipgloss.Style{}})
 	}
 	title := oneLine(r.Title)
 	if title == "" {
@@ -630,6 +630,16 @@ func (p *prbPainter) titleCell(r PRBoardRow) cell {
 		return append(c, seg{title, lipgloss.NewStyle().Strikethrough(true)}) // greyed by the muted overlay
 	}
 	return append(c, seg{title, lipgloss.Style{}})
+}
+
+// panesTag is the board's short mark of the backend a PR's review panes
+// run on (PRBoardRow.Panes): herdr-core's is "hc", its CLI's name, the
+// others' their names (the S13 review's P3-4).
+func panesTag(backend string) string {
+	if backend == "herdr-core" {
+		return "hc"
+	}
+	return oneLine(backend)
 }
 
 // openTag is the tag that marks your own PR with its autofix = "open"
