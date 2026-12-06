@@ -1,5 +1,5 @@
 // Package terminal is the contract between magnum and the program that runs
-// its panes (herdr; Rex and herdr-core are built, not yet selectable): what any such
+// its panes (herdr, Rex or herdr-core, as [panes] selects): what any such
 // backend must do, in magnum's own types. It holds endpoints, groups and
 // panes addressed by opaque ids, a one-call listing, layout, shell input,
 // pasted text and keys, screen reads, process info, the error classes and
@@ -47,13 +47,13 @@ import (
 	"cmp"
 	"context"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 // The backends' names: Endpoint.Backend, and the values of [panes] backend
-// and factory. herdr is the one the daemons run on; Rex's (rexterm) and
-// herdr-core's (hcterm) adapters are built, and a daemon's panes can be
-// opened on them (app.OpenPanes), but [panes] does not take them yet.
+// and factory: herdr by default, Rex (rexterm) and herdr-core (hcterm)
+// when [panes] selects them; app.OpenPanes opens a daemon's panes on any.
 const (
 	BackendHerdr     = "herdr"
 	BackendRex       = "rex"
@@ -128,13 +128,35 @@ func (e Endpoint) Where() string {
 	return e.BackendName() + " session " + e.Name
 }
 
+// WhereBound is Where with the ids of its server's that e is bound to, when
+// it has them: "Rex session reviews (id session:…)", "herdr-core space
+// reviews (core 7f3a…)"; Where alone before the bind, and on herdr.
+func (e Endpoint) WhereBound() string {
+	var ids []string
+	if e.Scope != "" {
+		ids = append(ids, "id "+e.Scope)
+	}
+	if e.Instance != "" {
+		ids = append(ids, "core "+e.Instance)
+	}
+	if len(ids) == 0 {
+		return e.Where()
+	}
+	return e.Where() + " (" + strings.Join(ids, ", ") + ")"
+}
+
 // Between names a move of magnum's panes from from to to in words: herdr's
 // own between two herdr sessions ("herdr session default to reviews"), as
-// every build said, and both places otherwise ("herdr session default to
-// Rex session reviews").
+// every build said, both places otherwise ("herdr session default to
+// Rex session reviews"), and a place bound again (its bound session gone,
+// its core's state a new one) with the ids it was bound to ("Rex session
+// reviews (id session:...) to Rex session reviews, bound again").
 func Between(from, to Endpoint) string {
-	if from.BackendName() == BackendHerdr && to.BackendName() == BackendHerdr {
+	switch {
+	case from.BackendName() == BackendHerdr && to.BackendName() == BackendHerdr:
 		return from.Where() + " to " + to.Name
+	case from.Where() == to.Where():
+		return from.WhereBound() + " to " + to.Where() + ", bound again"
 	}
 	return from.Where() + " to " + to.Where()
 }

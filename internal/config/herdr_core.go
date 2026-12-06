@@ -11,7 +11,7 @@ import (
 
 // HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
 // app) where magnum's panes run on [panes] backend (or factory)
-// "herdr-core", which no daemon takes yet: one core session holds both
+// "herdr-core": one core session holds both
 // daemons' panes, each in a space of its own, which the Herdr app's
 // sidebar shows.
 type HerdrCore struct {

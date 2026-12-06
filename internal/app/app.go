@@ -153,6 +153,8 @@ type App struct {
 	// one the agents, the rounds' keys, the engine and the slot guard
 	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
 	Panes Panes
+	// backends is Options.Backends, which BindPanes opens a place with.
+	backends Backends
 	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
 	// herdr, where the herdr-only features (focus, the reveal, sidebar
 	// tokens, popups) skip. PaneSession is that session, the binding as
@@ -268,6 +270,7 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 		binding.Socket = opts.HerdrSocket
 	}
 	herdrLog := Printf{Logger: a.Logger, Level: slog.LevelDebug, Src: "herdr"}
+	a.backends = opts.Backends
 	if a.Panes, err = OpenPanesWith(cfg, binding, herdrLog, opts.Backends); err != nil {
 		return nil, fmt.Errorf("app: %w", err)
 	}
@@ -582,8 +585,7 @@ type Backends func(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, e
 // through the terminal seam; on Rex or herdr-core their adapter (rexterm
 // through [rex] binary, hcterm) and the terminal bridge over it. log gets
 // herdr's client's calls. A binding of a backend this build does not have
-// opens nothing. [panes] does not take Rex or herdr-core yet (Validate), so
-// only a binding a registry records, or a test, opens one.
+// opens nothing.
 func OpenPanes(cfg *config.Config, b terminal.Endpoint, log execx.Logger) (Panes, error) {
 	return OpenPanesWith(cfg, b, log, nil)
 }
@@ -612,6 +614,38 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
 		p.Window = herdrWindowNote(b.Socket, cfg.HerdrCore.AppHome)
 	}
 	return p, nil
+}
+
+// BindPanes binds place b of magnum's panes to its server's own ids of it
+// (terminal.Binder), through its adapter, which open opens (nil: the
+// adapters, openAdapter): Rex's session by its full id (Scope), found by
+// its label or made, a label two sessions share refused, and a session the
+// binding names that is gone ErrGone; herdr-core's core by its id
+// (Instance). A place on herdr binds nothing, and nothing is opened for it.
+// The review daemon's move records the place it gives (engine's
+// Deps.BindPanes), so its ids are good only there.
+func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, open Backends) (terminal.Endpoint, error) {
+	if b.BackendName() == terminal.BackendHerdr {
+		return b, nil
+	}
+	if open == nil {
+		open = openAdapter
+	}
+	t, err := open(cfg, b)
+	if err != nil {
+		return terminal.Endpoint{}, fmt.Errorf("open %s to bind it: %w", b.Where(), err)
+	}
+	bd, ok := t.(terminal.Binder)
+	if !ok {
+		return terminal.Endpoint{}, fmt.Errorf("the %s adapter cannot bind %s to its server's ids", b.BackendName(), b.Where())
+	}
+	return bd.Bind(ctx)
+}
+
+// BindPanes is the package's BindPanes on the App's config, opening the
+// place as the App opens its panes (Options.Backends).
+func (a *App) BindPanes(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error) {
+	return BindPanes(ctx, a.Config, b, a.backends)
 }
 
 // herdrApp is the Herdr app by the name `open -a` takes, which

@@ -216,6 +216,9 @@ type daemonControl struct {
 	// Stall is a running daemon's loop that has not ticked for longer than
 	// its threshold (status_stall.go); nil for none.
 	Stall *controlStall `json:"stall,omitempty"`
+	// Panes is where the daemon's panes are and a move of them, as
+	// `magnum status` says it (panes_where.go): "" on herdr with no move.
+	Panes string `json:"panes,omitempty"`
 }
 
 // The values of daemonControl.Controls.
@@ -452,6 +455,9 @@ func (dc daemonControl) line(now time.Time) string {
 	}
 	if s := dc.Stall; s != nil && dc.Running {
 		parts = append(parts, s.text(dc.Name, now))
+	}
+	if dc.Panes != "" {
+		parts = append(parts, dc.Panes)
 	}
 	return fmt.Sprintf("%-8s %s", dc.Name, strings.Join(parts, " · "))
 }

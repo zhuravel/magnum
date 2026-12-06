@@ -7248,6 +7248,71 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAMoveParksNothingWhileTheOldServerIsDown. In cli: TestTheFactoryDaemonExitsNonZeroOnceItsPanesMoved,
     TestAFactoryMovingBetweenHerdrSessionsDrivesAndRevealsTheRecordedOne and TestADryRunDaemonBringsNoServerUp.
 
+- **`[panes]` selects Rex and herdr-core, and the review daemon's move binds its destination to its server's own
+  ids before it records it** (2026-12-06, bridge S11).
+  - Why: S5 to S10 built the adapters, the bridge, the servers, the factory's move and the restarts, but
+    `[panes]` still refused `"rex"` and `"herdr-core"`. A switch needs two more things. The review daemon must move
+    between whole bindings, as the factory does since S14. And a Rex session must be known by its id, because Rex
+    lets two sessions share a label and lets a person rename one. A label is never an address once a binding is
+    recorded.
+  - Validation (config/panes.go). `backend` and `factory` take `"herdr"`, `"rex"` and `"herdr-core"`, and any other
+    value is refused with the three names. A selected backend's socket longer than 103 bytes is refused once,
+    however many sides select it, because no server can listen there (`rexterm.SocketMax`). The checks of
+    `[rex]` and `[herdr_core]` (S6 and S7: Rex for Mac's own server, the Herdr app's own core session, its socket
+    and its window's home) run whether a side selects them or not, as before.
+  - The contract (terminal.Binder, built by a helper in its own worktree, reviewed and taken as its own commit).
+    Bind returns the endpoint as the server has it now: Scope the destination's own id, Instance the id of the
+    server's state. Rex's Bind reads `session.list`. A bound endpoint comes back as it is while its session is
+    there, whatever its label is now, and is ErrGone once it is gone. An unbound one takes the one session labeled
+    exactly its name. Two or more are refused with the label, the socket and the ids, never guessed, because a guess
+    could hand magnum's panes to a session a person uses. With none, Bind makes the session with no window and an
+    idempotency key of its own, and tries the create once more with the same key when its outcome is uncertain.
+    Rex answers a repeated key with the earlier answer, so the retry never makes a second session (probed on Rex
+    1.0.1, with the no-window session and Open's first window in it). A bound Rex backend names its session by
+    the full id in every call and never falls back to the label. Open in a bound session that is gone makes
+    nothing, and List of it shows no groups. herdr-core's Bind is the hello alone and sets Instance to the core's
+    id. herdr binds nothing, because a herdr session is its socket. Rejected: a match of the label in any case,
+    as Rex's `-s` reads it, because a binding is made once, from the name the config gives.
+  - The move (engine/pane_move.go). `panesMoveDue` already compared whole bindings (S5). Now `movePanes` binds
+    the destination first (`Deps.BindPanes`, `app.BindPanes` through the App's backends), before it parks
+    anything. A bind that is refused waits like any other step, with nothing parked: a label two sessions share
+    (its words say to rename all but one), or no server at the new place (its words name `magnum panes up rex`).
+    Then the parks, the forget and the record of the bound place, with its Scope or Instance, and the restart. The
+    App opens the recorded binding, so the next daemon addresses the Rex session by its id. Going back to herdr is
+    the same move: herdr binds nothing, and its record keeps the form every build wrote. Off herdr, an old place
+    with no server waits with `magnum panes up <backend>` (each daemon's start brings that server up while the
+    move is owed, S10), and the contract's ErrNoServer counts as no server beside herdr's own shape.
+  - The rebind (`checkBound`). A bound place can go away under a running daemon: a person closes the Rex session,
+    or the core starts with a wiped state and a new id, which numbers its addresses from t1 again. The daemon asks
+    at its start and then at most every 10 minutes at a tick (one `session.list`, or one hello). A gone place
+    holds new work (`binding magnum's panes again in …`), writes `herdr.panes_gone` once, and at the next moment
+    with nothing in flight the move runs without its parks: no snapshot of the old place, no park, no close, since
+    the panes went with it and an old id could name another pane of a new core. Every id is forgotten, the
+    config's place is bound again and recorded, and the daemon restarts. A server that does not answer, a place
+    with no ids of its server's, herdr's and a dry run ask nothing. Rejected: rebinding at the first failed call
+    of a round, because the call cannot tell a gone session from a busy server.
+  - What the operator sees. Off herdr each daemon's line in `magnum status` names where its panes are with the
+    server's ids (`panes in Rex session reviews (id session:…)`), and the factory's line also names a move of its
+    panes that is due or waits, which no other line of status shows. A move of the review panes keeps its pause
+    or warning. The titles of the board and the dashboard name a move of either daemon's panes that waits, whole
+    and short (`review panes moving`). doctor's `panes` row names the bound place. `terminal.Between` names a
+    rebind with the old ids (`Rex session reviews (id …) to Rex session reviews, bound again`). On herdr with no
+    move, nothing of this shows.
+  - Left for later. The factory records its Rex session unbound (`factoryPanesAt`), and its move still asks the
+    new place with one List (S14): binding it the same way is S13's or the switch's. A tagged App (a replay, the
+    factory's local review) opens the config's review place unbound and finds the session by its label, so a
+    second session of that label stops it until one is renamed.
+  - Tests that failed first: TestEachPanesBackendIsSelectableWithItsSection,
+    TestASelectedBackendsSocketMustFitAUnixSocket, the new rows of TestABindingIsNamedByItsBackendsPlace,
+    TestStatusSaysWhereEachDaemonsPanesAreOffHerdr, TestStatusSaysTheFactorysMoveOfItsPanes,
+    TestScreenFactsSayAMoveOfThePanesThatWaits, TestDoctorNamesTheBoundPlaceOfThePanes, and the helper's
+    bind tests in rexterm, hcterm and terminaltest. The engine's and the App's code came before their tests
+    (TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes, TestAMoveWaitsWhileItsDestinationCannotBeBound,
+    TestAMoveFromMagnumsOwnServerThatIsDownWaitsForIt, TestABoundPlaceThatIsGoneIsBoundAgainWithoutParking,
+    TestAGoneBoundPlaceIsSaidOnceWhileItsRebindWaits, TestOnlyAGoneBoundPlaceIsBoundAgainAndItIsAskedEveryTenMinutes,
+    TestBindPanesAnswersTheAdaptersBindAndBindsNothingOnHerdr and the FromApp check), so each decision there is
+    pinned by a mutant that the tests kill: 19 in the engine and 4 in the App.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

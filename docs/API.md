@@ -85,7 +85,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
-| [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr; Rex and herdr-core are built, not yet selectable): what any such backend must do, in magnum's own types. |
+| [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr, Rex or herdr-core, as [panes] selects): what any such backend must do, in magnum's own types. |
 | [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
 | [herdrshim](#herdrshim) | Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr) and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge that lets the code written against herdr run its panes on another backend, unchanged. |
 | [herdrterm](#herdrterm) | Package herdrterm is the terminal contract on herdr, by delegation: each method makes the one *herdr.Client call magnum makes today for it, with the same arguments, and keeps herdr's own error in the chain under the contract's class (errors.go). |
@@ -4181,6 +4181,16 @@ const (
 
 FUNCTIONS
 
+func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, open Backends) (terminal.Endpoint, error)
+    BindPanes binds place b of magnum's panes to its server's own ids of it
+    (terminal.Binder), through its adapter, which open opens (nil: the adapters,
+    openAdapter): Rex's session by its full id (Scope), found by its label or
+    made, a label two sessions share refused, and a session the binding names
+    that is gone ErrGone; herdr-core's core by its id (Instance). A place on
+    herdr binds nothing, and nothing is opened for it. The review daemon's move
+    records the place it gives (engine's Deps.BindPanes), so its ids are good
+    only there.
+
 func HerdrSession(b terminal.Endpoint) herdr.Session
     HerdrSession is herdr's session of a herdr binding: its name and socket.
 
@@ -4263,6 +4273,7 @@ type App struct {
 	// one the agents, the rounds' keys, the engine and the slot guard
 	// drive, bound to the App's agents manager's names (agents.Manager.Herdr).
 	Panes Panes
+
 	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
 	// herdr, where the herdr-only features (focus, the reveal, sidebar
 	// tokens, popups) skip. PaneSession is that session, the binding as
@@ -4313,6 +4324,10 @@ type App struct {
 func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error)
     New builds the App: it creates the state tree, opens the store (a private
     copy under DryRun), builds every client from cfg and wires the layers.
+
+func (a *App) BindPanes(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error)
+    BindPanes is the package's BindPanes on the App's config, opening the place
+    as the App opens its panes (Options.Backends).
 
 func (a *App) Close() error
     Close releases everything New opened (store, MySQL, log file, the dry-run
@@ -4456,9 +4471,7 @@ func OpenPanes(cfg *config.Config, b terminal.Endpoint, log execx.Logger) (Panes
     layers drive as every build did, and the same client through the terminal
     seam; on Rex or herdr-core their adapter (rexterm through [rex] binary,
     hcterm) and the terminal bridge over it. log gets herdr's client's calls.
-    A binding of a backend this build does not have opens nothing. [panes] does
-    not take Rex or herdr-core yet (Validate), so only a binding a registry
-    records, or a test, opens one.
+    A binding of a backend this build does not have opens nothing.
 
 func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, open Backends) (Panes, error)
     OpenPanesWith is OpenPanes with the terminal off herdr opened by open (nil:
@@ -7893,9 +7906,9 @@ type HerdrCore struct {
 	AppHome string `toml:"app_home"`
 }
     HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
-    app) where magnum's panes run on [panes] backend (or factory) "herdr-core",
-    which no daemon takes yet: one core session holds both daemons' panes,
-    each in a space of its own, which the Herdr app's sidebar shows.
+    app) where magnum's panes run on [panes] backend (or factory) "herdr-core":
+    one core session holds both daemons' panes, each in a space of its own,
+    which the Herdr app's sidebar shows.
 
 func DefaultHerdrCore() HerdrCore
     DefaultHerdrCore is [herdr_core] before any layer: session magnum with the
@@ -8486,10 +8499,12 @@ func DefaultNotes() Notes
     DefaultNotes returns the built-in [notes] values.
 
 type Panes struct {
-	// Backend is the program that runs them: "herdr" ("" too), the one the
-	// daemons take. Rex ("rex", [rex]) and herdr-core ("herdr-core",
-	// [herdr_core]) are built but not selectable yet; any other value is
-	// refused.
+	// Backend is the program that runs them: "herdr" ("" too), Rex ("rex",
+	// magnum's own server of [rex]) or herdr-core ("herdr-core", the core of
+	// [herdr_core]); any other value is refused. A daemon moves its panes
+	// when this names another place than the one its registry records
+	// (bridge S11: the review daemon's engine/pane_move.go, the factory's
+	// factory/panes_move.go).
 	Backend string `toml:"backend"`
 	// Factory is the backend of the factory's panes: "" follows Backend
 	// (the default), any other value takes the same values and wins over
@@ -9027,11 +9042,11 @@ type Rex struct {
 	MaxWindows int `toml:"max_windows"`
 }
     Rex is [rex]: magnum's own Rex server, where its panes run on [panes]
-    backend (or factory) "rex", which no daemon takes yet. The server is
-    magnum's alone, never the Rex app's (its resume rules off, so magnum is the
-    only one that brings an agent back), and its two sessions hold the review
-    panes and the factory's, bound by their full ids once a move records them (a
-    label is never an address).
+    backend (or factory) "rex". The server is magnum's alone, never the Rex
+    app's (its resume rules off, so magnum is the only one that brings an
+    agent back), and its two sessions hold the review panes and the factory's;
+    the review daemon's move binds its session by its full id (a label is never
+    an address once recorded).
 
 func DefaultRex() Rex
     DefaultRex is [rex] before any layer: the sessions reviews and factory,
@@ -10928,7 +10943,7 @@ var ErrRestartForLearn = errors.New("a skill version landed and nothing is in fl
     non-zero, so launchd starts it again, and the new daemon reads the landed
     prompts and skill.
 
-var ErrRestartForPanes = errors.New("magnum's panes moved to another herdr session and nothing is in flight; exiting for launchd to start the daemon there")
+var ErrRestartForPanes = errors.New("magnum's panes moved to another place and nothing is in flight; exiting for launchd to start the daemon there")
     ErrRestartForPanes is what Tick and Run return once the daemon moved
     magnum's panes to the herdr session the config names: the exit is non-zero,
     so launchd starts it again, and the new daemon's App opens its panes there.
@@ -12475,6 +12490,14 @@ type Deps struct {
 	// as bindings (terminal.Endpoint.Same); zero = nothing is recorded or
 	// moved.
 	Binding terminal.Endpoint
+	// BindPanes binds a place of magnum's panes to its server's own ids of
+	// it (app.BindPanes: Rex's session by its full id, found by its label
+	// or made, refused when two sessions share the label; herdr-core's core
+	// by its id; herdr's as it is): the move records the place it binds, and
+	// the daemon asks whether the place the registry's ids belong to is
+	// still there (checkBound). FromApp sets it (App.BindPanes); nil
+	// records the config's place as it is and asks nothing.
+	BindPanes func(ctx context.Context, b terminal.Endpoint) (terminal.Endpoint, error)
 	// OpenHerdr opens a client of the panes' herdr session (`herdr
 	// --session <name>`, which starts its server) in a new terminal window,
 	// which the daemon does while that session does not answer (openHerdr).
@@ -44124,14 +44147,14 @@ func (c *Clock) Set(t time.Time)
 ```text
 package terminal // import "github.com/zhuravel/magnum/internal/terminal"
 
-Package terminal is the contract between magnum and the program that runs
-its panes (herdr; Rex and herdr-core are built, not yet selectable):
-what any such backend must do, in magnum's own types. It holds endpoints,
-groups and panes addressed by opaque ids, a one-call listing, layout,
-shell input, pasted text and keys, screen reads, process info, the error classes
-and the key vocabulary. It imports the standard library alone; an adapter
-(internal/terminal/herdrterm, rexterm, hcterm) implements it, and the contract
-suite in internal/terminal/terminaltest holds every adapter to it.
+Package terminal is the contract between magnum and the program that runs its
+panes (herdr, Rex or herdr-core, as [panes] selects): what any such backend
+must do, in magnum's own types. It holds endpoints, groups and panes addressed
+by opaque ids, a one-call listing, layout, shell input, pasted text and keys,
+screen reads, process info, the error classes and the key vocabulary. It imports
+the standard library alone; an adapter (internal/terminal/herdrterm, rexterm,
+hcterm) implements it, and the contract suite in internal/terminal/terminaltest
+holds every adapter to it.
 
 The rules every backend keeps:
   - Ids are opaque and good only on the Endpoint that gave them, and only while
@@ -44174,9 +44197,8 @@ const (
 	BackendHerdrCore = "herdr-core"
 )
     The backends' names: Endpoint.Backend, and the values of [panes] backend
-    and factory. herdr is the one the daemons run on; Rex's (rexterm) and
-    herdr-core's (hcterm) adapters are built, and a daemon's panes can be opened
-    on them (app.OpenPanes), but [panes] does not take them yet.
+    and factory: herdr by default, Rex (rexterm) and herdr-core (hcterm) when
+    [panes] selects them; app.OpenPanes opens a daemon's panes on any.
 
 
 VARIABLES
@@ -44236,10 +44258,12 @@ var (
 FUNCTIONS
 
 func Between(from, to Endpoint) string
-    Between names a move of magnum's panes from from to to in words: herdr's own
-    between two herdr sessions ("herdr session default to reviews"), as every
-    build said, and both places otherwise ("herdr session default to Rex session
-    reviews").
+    Between names a move of magnum's panes from from to to in words: herdr's
+    own between two herdr sessions ("herdr session default to reviews"),
+    as every build said, both places otherwise ("herdr session default to Rex
+    session reviews"), and a place bound again (its bound session gone, its
+    core's state a new one) with the ids it was bound to ("Rex session reviews
+    (id session:...) to Rex session reviews, bound again").
 
 func CheckKeys(keys ...Key) error
     CheckKeys is nil when keys are one or more keys of the vocabulary, else an
@@ -44425,6 +44449,11 @@ func (e Endpoint) SameServer(o Endpoint) bool
 func (e Endpoint) Where() string
     Where names e in words: "herdr session reviews", "Rex session reviews",
     "herdr-core space reviews".
+
+func (e Endpoint) WhereBound() string
+    WhereBound is Where with the ids of its server's that e is bound to, when it
+    has them: "Rex session reviews (id session:…)", "herdr-core space reviews
+    (core 7f3a…)"; Where alone before the bind, and on herdr.
 
 type Focuser interface {
 	Focus(ctx context.Context, pane string) error

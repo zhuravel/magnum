@@ -23,8 +23,8 @@ import (
 	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
 )
 
-// Magnum's panes off herdr (S5: a binding only a registry's record or a
-// test gives, [panes] backend still takes herdr alone): the engine drives
+// Magnum's panes off herdr (S5; [panes] backend selects Rex or herdr-core
+// since S11, and the App opens the binding its registry records): the engine drives
 // the terminal bridge the App bound to its agents manager, and what only
 // herdr has skips.
 

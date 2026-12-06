@@ -11,11 +11,11 @@ import (
 )
 
 // Rex is [rex]: magnum's own Rex server, where its panes run on [panes]
-// backend (or factory) "rex", which no daemon takes yet. The server is
+// backend (or factory) "rex". The server is
 // magnum's alone, never the Rex app's (its resume rules off, so magnum is
 // the only one that brings an agent back), and its two sessions hold the
-// review panes and the factory's, bound by their full ids once a move
-// records them (a label is never an address).
+// review panes and the factory's; the review daemon's move binds its
+// session by its full id (a label is never an address once recorded).
 type Rex struct {
 	// Binary is the rex CLI: "" = rex on PATH, else on macOS the CLI in Rex
 	// for Mac's server bundle (rexterm.FindCLI).

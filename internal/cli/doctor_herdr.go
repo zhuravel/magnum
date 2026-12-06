@@ -117,7 +117,7 @@ func doctorHerdrChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 // checks that server (d.PaneServers: the rex or herdr-core rows), and
 // warns, naming the flag that checks it, when it does not.
 func doctorPanesElsewhere(d doctorDeps) doctorCheck {
-	where := "magnum's review panes are in " + d.Binding.Where() + " (socket " + inspTilde(d.Binding.Socket) + ")"
+	where := "magnum's review panes are in " + d.Binding.WhereBound() + " (socket " + inspTilde(d.Binding.Socket) + ")"
 	backend := d.Binding.BackendName()
 	if slices.Contains(d.PaneServers, backend) {
 		return doctorOK("panes", where+": the "+backend+" rows check its server")

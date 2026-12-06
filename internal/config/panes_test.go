@@ -76,32 +76,99 @@ func baseWithoutPanes(t *testing.T) string {
 	return head + "\n[" + tail
 }
 
-// Only herdr runs magnum's panes: Rex and herdr-core are built but refused
-// as not selectable yet, and any other name, herdr's own spelled otherwise
-// too, is refused as unknown; in backend and in factory alike, in the user
-// layer and on a config built in code, with the key and the value named.
-func TestOnlyTheHerdrBackendIsSelectable(t *testing.T) {
+// [panes] backend and factory take herdr, Rex and herdr-core (bridge S11),
+// each with its section: the user layer and a config built in code load,
+// and each side's destination is that backend's ([rex]'s session on its
+// socket, [herdr_core]'s space on its core's). Any other name, herdr's own
+// spelled otherwise too, is refused as unknown, with the key and the value
+// named.
+func TestEachPanesBackendIsSelectableWithItsSection(t *testing.T) {
 	for _, key := range []string{"backend", "factory"} {
-		for _, c := range []struct{ v, want string }{
-			{"rex", "not selectable yet"},
-			{"herdr-core", "not selectable yet"},
-			{"Herdr", `only "herdr"`},
-			{"tmux", `only "herdr"`},
-		} {
-			_, _, err := loadUser(t, snapTOML+"\n[panes]\n"+key+" = \""+c.v+"\"\n")
-			for _, want := range []string{`panes.` + key + ` "` + c.v + `"`, c.want} {
+		name := map[string]string{"backend": "reviews", "factory": "factory"}[key]
+		for _, b := range []string{terminal.BackendHerdr, terminal.BackendRex, terminal.BackendHerdrCore} {
+			// The test's state dir is too deep for a unix socket: a short one.
+			cfg, _, err := loadUser(t, snapTOML+"\n[panes]\n"+key+" = \""+b+"\"\n\n[rex]\nsocket = \"/tmp/magnum-test-rex.sock\"\n")
+			if err != nil {
+				t.Errorf("%s %q in the user layer: %v", key, b, err)
+				continue
+			}
+			side, got := cfg.ReviewPanes(), cfg.PanesBackend()
+			if key == "factory" {
+				side, got = cfg.FactoryPanes(), cfg.PanesFactory()
+			}
+			want := map[string]terminal.Endpoint{
+				terminal.BackendHerdr:     side, // herdr's sessions as every build named them
+				terminal.BackendRex:       {Backend: terminal.BackendRex, Name: name, Socket: cfg.Rex.Socket},
+				terminal.BackendHerdrCore: {Backend: terminal.BackendHerdrCore, Name: name, Socket: cfg.HerdrCore.Socket},
+			}[b]
+			if got != b || side != want || side.BackendName() != b {
+				t.Errorf("%s %q: the backend reads %q, the side's destination %+v; want %+v", key, b, got, side, want)
+			}
+			c := validPipelineConfig()
+			if key == "backend" {
+				c.Panes.Backend = b
+			} else {
+				c.Panes.Factory = b
+			}
+			if err := c.Validate(); err != nil {
+				t.Errorf("%s %q built in code: Validate() = %v", key, b, err)
+			}
+		}
+		for _, v := range []string{"Herdr", "tmux", "Rex"} {
+			_, _, err := loadUser(t, snapTOML+"\n[panes]\n"+key+" = \""+v+"\"\n")
+			for _, want := range []string{`panes.` + key + ` "` + v + `"`, `"herdr", "rex" or "herdr-core"`} {
 				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("%s %q in the user layer: err = %v, want one containing %s", key, c.v, err, want)
+					t.Errorf("%s %q in the user layer: err = %v, want one containing %s", key, v, err, want)
 				}
 			}
-			cfg := validPipelineConfig()
-			if key == "backend" {
-				cfg.Panes.Backend = c.v
-			} else {
-				cfg.Panes.Factory = c.v
+		}
+	}
+}
+
+// A selected backend's socket must fit a unix socket's path (sun_path: 103
+// bytes and the NUL), or its server could never listen there: refused for
+// the backend [panes] selects, for either side, and said once; the same
+// path where nothing selects the backend loads, as `magnum panes up`
+// checks it for a trial.
+func TestASelectedBackendsSocketMustFitAUnixSocket(t *testing.T) {
+	long := "/tmp/" + strings.Repeat("s", 100) + ".sock"
+	for _, c := range []struct{ backend, section, key string }{
+		{terminal.BackendRex, "[rex]\nsocket", "rex.socket"},
+		{terminal.BackendHerdrCore, "[herdr_core]\nsocket", "herdr_core.socket"},
+	} {
+		body := snapTOML + "\n" + c.section + " = \"" + long + "\"\n"
+		if _, _, err := loadUser(t, body); err != nil {
+			t.Errorf("%s not selected: a long %s refused: %v", c.backend, c.key, err)
+		}
+		for _, sel := range []string{"backend = \"" + c.backend + "\"", "factory = \"" + c.backend + "\"",
+			"backend = \"" + c.backend + "\"\nfactory = \"" + c.backend + "\""} {
+			_, _, err := loadUser(t, body+"\n[panes]\n"+sel+"\n")
+			if err == nil || !strings.Contains(err.Error(), c.key) || !strings.Contains(err.Error(), "at most 103") ||
+				strings.Count(err.Error(), "at most 103") != 1 {
+				t.Errorf("%s with a long %s: err = %v, want the socket refused once, named, with its limit", sel, c.key, err)
 			}
-			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), `panes.`+key+` "`+c.v+`"`) || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("%s %q: Validate() = %v, want it named and %s", key, c.v, err, c.want)
+		}
+	}
+	fits := "/tmp/" + strings.Repeat("s", 93) + ".sock" // 103 bytes
+	if _, _, err := loadUser(t, snapTOML+"\n[rex]\nsocket = \""+fits+"\"\n[panes]\nbackend = \"rex\"\n"); err != nil {
+		t.Errorf("a socket of %d bytes: %v", len(fits), err)
+	}
+}
+
+// The refusals of S6 and S7 hold with the backend selected, as before:
+// Rex for Mac's own server, the Herdr app's own core session and its
+// socket, and the Herdr app's own home.
+func TestTheRefusalsOfYourOwnServersHoldWithTheBackendSelected(t *testing.T) {
+	for _, c := range []struct{ backend, body, want string }{
+		{"rex", "[rex]\nsocket = \"~/Library/Application Support/rex/server.sock\"\n", `is the socket of Rex for Mac's own server`},
+		{"herdr-core", "[herdr_core]\nsession = \"default\"\n", `is the Herdr app's own session`},
+		{"herdr-core", "[herdr_core]\nsocket = \"~/.local/state/herdr-core/default/default.sock\"\n", `is the socket of the Herdr app's own core session`},
+		{"herdr-core", "[herdr_core]\napp_home = \"~/.config/herdr-app\"\n", `is the home of the Herdr app's own window`},
+	} {
+		for _, key := range []string{"backend", "factory"} {
+			_, _, err := loadUser(t, snapTOML+"\n[panes]\n"+key+" = \""+c.backend+"\"\n\n"+c.body)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s = %q with %q: err = %v, want one containing %s", key, c.backend, c.body, err, c.want)
 			}
 		}
 	}
@@ -121,8 +188,7 @@ func TestThePanesFactoryFollowsTheBackendUnlessSet(t *testing.T) {
 	if cfg.Panes.Factory != "herdr" || cfg.PanesFactory() != "herdr" {
 		t.Fatalf("factory = \"herdr\": %q, PanesFactory() %q", cfg.Panes.Factory, cfg.PanesFactory())
 	}
-	// Built in code (Validate refuses both for now): "" follows the backend,
-	// a value of its own does not.
+	// Built in code: "" follows the backend, a value of its own does not.
 	c := Defaults()
 	c.Panes.Backend = terminal.BackendHerdrCore
 	if got := c.PanesFactory(); got != terminal.BackendHerdrCore {

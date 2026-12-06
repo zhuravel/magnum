@@ -360,6 +360,8 @@ func TestABindingIsNamedByItsBackendsPlace(t *testing.T) {
 	herdrReviews := terminal.Endpoint{Backend: terminal.BackendHerdr, Name: "reviews", Socket: "/run/herdr/reviews.sock"}
 	rex := terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: "/run/rex.sock"}
 	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "factory", Socket: "/run/hc.sock"}
+	boundRex, boundHC := rex, hc
+	boundRex.Scope, boundHC.Instance = "session:01a2488a-22db-7e57-b58d-58eabe301c6d", "core-7"
 	for _, c := range []struct{ got, want string }{
 		{herdrDefault.Where(), "herdr session default"},
 		{rex.Where(), "Rex session reviews"},
@@ -367,6 +369,15 @@ func TestABindingIsNamedByItsBackendsPlace(t *testing.T) {
 		{terminal.Between(herdrDefault, herdrReviews), "herdr session default to reviews"},
 		{terminal.Between(herdrDefault, rex), "herdr session default to Rex session reviews"},
 		{terminal.Between(hc, herdrReviews), "herdr-core space factory to herdr session reviews"},
+		// Bridge S11: a place bound to its server's ids names them, and a
+		// rebind of one place (its bound session gone, or its core's new
+		// state) names the old ids.
+		{boundRex.WhereBound(), "Rex session reviews (id session:01a2488a-22db-7e57-b58d-58eabe301c6d)"},
+		{boundHC.WhereBound(), "herdr-core space factory (core core-7)"},
+		{rex.WhereBound(), "Rex session reviews"},
+		{terminal.Between(boundRex, rex), "Rex session reviews (id session:01a2488a-22db-7e57-b58d-58eabe301c6d) to Rex session reviews, bound again"},
+		{terminal.Between(boundHC, hc), "herdr-core space factory (core core-7) to herdr-core space factory, bound again"},
+		{terminal.Between(boundRex, hc), "Rex session reviews to herdr-core space factory"},
 	} {
 		if c.got != c.want {
 			t.Errorf("%q, want %q", c.got, c.want)

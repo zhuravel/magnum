@@ -419,10 +419,13 @@ point them back at your session and set `review_session` to that session, and no
 too (`[factory] herdr_session = "default"`).
 
 `[panes] backend` is the program that runs magnum's own panes, for both daemons (the review panes and the
-factory's). `"herdr"`, the default, is the one the daemons take, and `""` means herdr too. `"rex"` and
-`"herdr-core"` are built but not selectable yet: `magnum config` refuses them, and any other value, and names
-the value. `[panes] factory` puts the factory's panes on another backend than `backend` (`""`, the default,
-follows `backend`; the same values are refused the same way); the factory's local review opens its rounds
+factory's). `"herdr"` is the default, and `""` means herdr too. `"rex"` puts them on magnum's own Rex server
+(`[rex]`), and `"herdr-core"` in the core session of `[herdr_core]`. `magnum config` refuses any other value
+and names it. It also refuses a selected backend whose socket path is longer than 103 bytes, the most a unix
+socket path holds, and the refusals of `[rex]` and `[herdr_core]` below hold whatever `[panes]` selects. A
+change of the backend moves the panes, as described below. `[panes] factory` puts the
+factory's panes on another backend than `backend` (`""`, the default, follows `backend`; the same values
+are refused the same way); the factory's local review opens its rounds
 where `backend` puts the review panes. On herdr, `[herdr]` and `[factory]` still name the sessions and their
 sockets. `magnum config` prints a `panes:` line that says where the review panes and the factory's go.
 
@@ -535,6 +538,51 @@ factory's agents store), as the binding of a backend, a place and a socket. A he
 every build wrote. Two bindings are one where the ids are good on both: on herdr one socket, whatever the
 session's name; on Rex and herdr-core the socket and the session or space, since one server holds both.
 `status` names the place off herdr, and sidebar tokens and popups stay herdr's.
+
+The review panes move when the config puts them in another place: another herdr session, a Rex session or
+a herdr-core space. To switch them to Rex:
+
+1. Run `magnum panes up rex`. It brings magnum's Rex server up before any config selects it.
+2. Set `[panes] backend = "rex"`, and run `magnum config` to see the `panes:` line and any refusal.
+3. Run `magnum daemon-restart --drain`. The daemon starts on the new config and moves the panes.
+
+For herdr-core, run `magnum panes up herdr-core` and set `backend = "herdr-core"`. To go back, set
+`backend = "herdr"` (or remove the key) and restart the daemon the same way. Going back is the same move in
+the other direction, and nothing of the Rex session or the herdr-core space is deleted.
+
+The move runs at the first moment with nothing in flight, as the move between two herdr sessions above does.
+First it binds the new place to its server's own ids. On Rex it finds the session of `[rex] review_session`
+by its label, or makes it, and records the session's full id. From then on magnum addresses the session by
+that id, so a rename of the session in Rex changes nothing. Two sessions with that label are refused, never
+guessed: the move waits, and its reason says to rename all but one. On herdr-core the move records the
+space and the id of the core that answers. On herdr nothing is bound. Then the move parks every PR's sessions
+in the old place, forgets their ids, records the bound place and restarts the daemon there. Each
+conversation resumes in the new place when a round or `magnum open` needs it.
+
+The move waits while no server runs at the new place, and its reason names the command that starts it
+(`magnum panes up rex`). It also waits while magnum's own server at the old place does not run, since the
+registry still holds ids of it. Each daemon's start brings that server up while the move is owed.
+
+A bound place can go away under a running daemon: a person closes the Rex session, or the herdr-core core
+starts with a new state and a new id. The daemon asks its server at its start and then every 10 minutes.
+When the place is gone, it writes the event `herdr.panes_gone`, starts no new round, and at the next moment
+with nothing in flight binds the config's place again. Nothing is parked then: the panes went with the old
+place, and an old id can name another pane of a new core. Every id is forgotten, and the conversations
+resume as after a move.
+
+What you see during a switch:
+
+- `magnum status` and `magnum doctor` show a move that the config asks for or that waits, with its reason
+  (`magnum logs` shows `herdr.panes_move_waits`). The titles of the board and the dashboard show a move
+  that waits, for example `review panes moving`.
+- Off herdr, each daemon's line in `magnum status` names where its panes are, with the server's ids:
+  `review   running · pid 4242 · panes in Rex session reviews (id session:0193…)`. The factory's line also
+  names a move of its panes that is due or waits.
+- `magnum doctor` names the bound place in its `panes` row.
+
+The factory's local review follows the review panes once the factory daemon starts on the new config
+(`magnum factory install --drain`). The factory's own panes move by `[panes] factory` (or `backend`), as
+below. The factory records its Rex session by its label and does not bind it to an id yet.
 
 The factory's panes follow a change of `[panes] factory` (or of `backend`, or of `[factory] herdr_socket`) at
 the factory daemon's next start, `magnum factory install --drain`. If no row of its agents store holds
@@ -10468,7 +10516,7 @@ A trial of another pane backend runs before any daemon moves to it: `magnum eval
 destination. On herdr-core it is the space `eval` of the core session `[herdr_core] session`, one tab
 `eval <repo>#<N>` per case. On Rex it is the session `eval` on `[rex] socket`, one window of that name per case.
 A trial never uses the review or factory panes, your own sessions or herdr, and `[panes] backend` does not
-change, so the daemons and every other replay stay on herdr. Before anything starts, the run refuses when that
+change, so the daemons and every other replay stay where `[panes]` puts them. Before anything starts, the run refuses when that
 server does not answer, with the command that brings it up (`magnum panes up herdr-core`, `magnum panes up rex`).
 It also refuses a config that names the review or factory space (the session on Rex) `eval`, a socket that is
 not magnum's own server's (see `[rex]` and `[herdr_core]` above), and any other value of `--panes`. Each

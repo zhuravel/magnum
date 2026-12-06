@@ -24,9 +24,8 @@ import (
 
 // The factory daemon's panes open through the constructor the review
 // daemon's open through (app.OpenPanesWith), where [panes] factory puts
-// them, and their binding is recorded in its agents store. S5: [panes]
-// takes herdr alone, so only a test sets Rex or herdr-core, after the
-// config was validated, and a fake stands in for the server.
+// them, and their binding is recorded in its agents store. A fake stands
+// in for the Rex or herdr-core server.
 
 // withFactoryBackends makes the factory's panes off herdr open through open
 // for the test (factoryBackends), as one at a time.
