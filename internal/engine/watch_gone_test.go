@@ -28,8 +28,9 @@ import (
 // goneRig is a harness whose sandbox watch runs its review panes on Rex,
 // recorded and opened at old (a session by its full id), with
 // zhuravel/sandbox#5's live session there (rex:g1, rex:p1). Its bind
-// answers ErrGone for old while gone is set, and binds the config's label
-// to rexScope otherwise; each ask is logged.
+// answers ErrGone for old while gone is set, an error of a server that
+// does not answer while silent is, and binds the config's label to
+// rexScope otherwise; each ask is logged.
 type goneRig struct {
 	*harness
 	ma      *moveAgents
@@ -37,9 +38,10 @@ type goneRig struct {
 	old     terminal.Endpoint
 	sandbox store.PR
 
-	mu   sync.Mutex
-	gone bool
-	asks []terminal.Endpoint
+	mu     sync.Mutex
+	gone   bool
+	silent bool
+	asks   []terminal.Endpoint
 }
 
 func newGoneRig(t *testing.T) *goneRig {
@@ -61,6 +63,9 @@ func newGoneRig(t *testing.T) *goneRig {
 		defer r.mu.Unlock()
 		r.asks = append(r.asks, b)
 		if b.Scope == r.old.Scope {
+			if r.silent {
+				return terminal.Endpoint{}, errors.New("rexterm: rex server.info: the server does not answer")
+			}
 			if r.gone {
 				return terminal.Endpoint{}, fmt.Errorf("rexterm: the Rex session %s is gone: %w", b.Scope, terminal.ErrGone)
 			}
@@ -76,6 +81,12 @@ func (r *goneRig) setGone(gone bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.gone = gone
+}
+
+func (r *goneRig) setSilent(silent bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.silent = silent
 }
 
 // asked are the places the bind was asked, and labels those of them that
@@ -161,6 +172,56 @@ func TestARoutedPlaceThatAnswersPresentWhenAskedOnceMoreForgetsNothing(t *testin
 	}
 	if _, ok := ReadWatchPanesMove(r.ctx, r.st, r.cfg.WatchName(&r.cfg.Watches[1])); ok {
 		t.Fatal("a move of the watch is recorded once its place is back")
+	}
+}
+
+// A routed place marked gone whose server does not answer the second ask
+// keeps its mark: nothing is forgotten, bound or opened, the watch's PRs
+// wait, and the next tick asks again (the S13 review's P2-1). Present by
+// then, the mark goes and nothing is forgotten.
+func TestARoutedPlaceMarkedGoneThatDoesNotAnswerTheSecondAskIsAskedAgain(t *testing.T) {
+	r := newGoneRig(t)
+	r.setGone(true)
+	r.restarted(1)
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	r.setGone(false)
+	r.setSilent(true)
+	before, _ := r.asked()
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := r.asked(); len(all) != len(before)+1 {
+		t.Fatalf("the tick after the mark asked %+v, want the bound place once more", all[len(before):])
+	}
+	if why := r.e.routes.goneWhy(terminal.BackendRex); why == "" {
+		t.Fatal("the mark went though the place did not answer")
+	}
+	if ids := r.idsOf(r.sandbox.ID); len(ids) != 2 {
+		t.Fatalf("Rex's PR's ids %v, want them kept while its place does not answer", ids)
+	}
+	if _, labels := r.asked(); len(labels) != 0 || len(r.routes.rebound()) != 0 {
+		t.Fatalf("the label was bound (%+v) or Rex opened anew (%+v) while its place did not answer", labels, r.routes.rebound())
+	}
+	if ev := r.events("herdr.watch_panes_back"); len(ev) != 0 {
+		t.Fatalf("back events %+v while the place did not answer, want none", ev)
+	}
+	if why := r.e.routeWait(r.sandbox.ID, "zhuravel/sandbox"); why == "" {
+		t.Fatal("the sandbox's PR does not wait while its place does not answer")
+	}
+
+	r.setSilent(false)
+	before, _ = r.asked()
+	if err := r.moveTick(); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := r.asked(); len(all) != len(before)+1 || r.e.routes.goneWhy(terminal.BackendRex) != "" {
+		t.Fatalf("the next tick asked %+v, and the mark is %q; want one more ask, and the mark gone", all[len(before):],
+			r.e.routes.goneWhy(terminal.BackendRex))
+	}
+	if ids := r.idsOf(r.sandbox.ID); len(ids) != 2 {
+		t.Fatalf("Rex's PR's ids %v, want them kept: its place is there", ids)
 	}
 }
 

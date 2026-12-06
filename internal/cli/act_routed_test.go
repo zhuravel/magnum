@@ -100,6 +100,25 @@ func TestWatchReadsARoutedPaneThroughItsDestination(t *testing.T) {
 	if reads := readsOf(own); reads != 0 {
 		t.Fatalf("%d reads through the own binding's terminal of a pane of no open destination", reads)
 	}
+
+	for _, tc := range []struct {
+		name   string
+		routes actRoutes
+		want   string
+	}{
+		{"no router", nil, "no watch routes to"},
+		{"a destination that does not open", routesOf{"": {Binding: h.d.Binding}, terminal.BackendRex: {Backend: terminal.BackendRex,
+			Binding: rex}}, "do not open"},
+	} {
+		h.errb.Reset()
+		h.d.Routes = tc.routes
+		if code := h.cmd("watch", "zhuravel/sandbox#5", "--lines", "5"); code == 0 || !strings.Contains(h.errb.String(), tc.want) {
+			t.Fatalf("%s: exit %d, %q; want an error saying %q", tc.name, code, h.errb.String(), tc.want)
+		}
+		if reads := readsOf(own); reads != 0 {
+			t.Fatalf("%s: %d reads through the own binding's terminal", tc.name, reads)
+		}
+	}
 }
 
 // readsOf counts the fake's Read calls.
