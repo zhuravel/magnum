@@ -36,11 +36,11 @@ func ancestors(start int, parent func(pid int) (int, error)) []int {
 // hold spaces and parentheses of its own (so the line is read from its
 // last closing parenthesis).
 func statParent(stat []byte) (int, error) {
-	i := bytes.LastIndexByte(stat, ')')
-	if i < 0 {
+	_, rest, ok := bytes.CutLast(stat, []byte(")"))
+	if !ok {
 		return 0, errors.New("a stat line with no process name")
 	}
-	f := bytes.Fields(stat[i+1:])
+	f := bytes.Fields(rest)
 	if len(f) < 2 {
 		return 0, errors.New("a stat line with no parent")
 	}
