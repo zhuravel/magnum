@@ -1879,11 +1879,14 @@ started (`mise exec -- claude`) fits: the wrapper leads the foreground and is an
 `/clear` or a `/resume` typed in the pane makes the new conversation the session's (its row's id too: a
 park records it and a resume reopens it, as on herdr) when its SessionStart, its source `clear` or
 `resume`, comes from the very agent the record proved: the same shell and process group, and the pane's
-leader at the same place among the hook's ancestors. A startup, a compaction, a fork, and an agent the
-pane's agent started through its tool (a nested `claude -p`, whose hooks sit deeper) move nothing. Claude
-Code also sends the SessionEnd of the conversation it leaves, its reason `clear` or `resume`: from that
-agent it leaves the record ended (no key) until the SessionStart, which comes before or after it, moves
-the session; any other SessionEnd of the recorded conversation removes the record. magnum hooks no
+leader at the same place among the hook's ancestors. A startup, a compaction and a fork move nothing. An
+agent the pane's agent started through its tool (a nested `claude -p`, whose hooks sit deeper below the
+pane's leader) neither moves the session nor replaces the record, so a park while it runs still finds the
+agent's own conversation. Claude Code also sends the SessionEnd of the conversation it leaves, its reason
+`clear` or `resume`: from that agent it leaves the record ended (no key) until the SessionStart, which comes
+before or after it, moves the session. A `/resume` of the conversation the agent already runs ends the mark
+by its SessionStart from the agent; a late hook of the conversation it left keeps it. Any other SessionEnd
+of the recorded conversation removes the record. magnum hooks no
 SessionEnd of Codex's: its `/resume` and `/clear` move the session by their SessionStart, its `/new`
 (source `startup`) does not. The pane must still name that conversation and show that shell and that
 process group: a pane with no such hook yet, whose last hook named another conversation or left it,
@@ -1891,8 +1894,9 @@ whose foreground is another process (an agent someone started later in the pane)
 with another shell gets no key. Each key also goes only while that process still leads the pane's
 foreground right before it: herdr-core's adapter looks at it on this machine with `ps`, as it does before
 a prompt's text, since the core samples the foreground about twice a second, and Rex's process is read
-again. An idle agent sends no hook until its next prompt, so the record is kept in the registry over a
-restart of the daemon and goes once its session is no longer live. Otherwise nothing
+again. A key refused there while the pane shows its shell alone means the agent has quit: no key goes into
+the shell, and the park goes on. An idle agent sends no hook until its next prompt, so the record is kept
+in the registry over a restart of the daemon and goes once its session is no longer live. Otherwise nothing
 more is sent (a screen that is not bare at the start gets no key at all), the park fails busy and the
 session waits for the PR's park. A kind without `exit_keys` gets two ctrl+c. It ends as the PR's park
 does: once the pane is an idle shell, the pane is closed and only then is the session parked, a pane that
@@ -1927,9 +1931,14 @@ try parks in the hard mode. Magnum sends the kind's `exit_keys` (Claude: `/exit`
 closes that pane alone, never the workspace, whose other panes may be yours. The session is closed, not
 parked, and a `pr.park_forced` event names the role and the pane. A read of the screen right before the
 exit keys comes first: a dialog there (their Enter would answer it) or a screen that cannot be read gets
-no exit keys and no close, and the park waits as a busy one does. Off herdr the exit keys also go only
-while the process that led the pane at that look still leads it right before them (on Rex and herdr-core,
-as the early park's keys); a pane that shows its shell by then counts as quit. A park that waits for a
+no exit keys and no close, and the park waits as a busy one does: a dialog may be yours to answer (a role
+with `on_permission_prompt = "wait"`), and a close would throw it away. Off herdr, while the record of the
+agent's own hooks (see the early park above) names the pane and its shell and is not ended, the two ctrl+c
+and the exit keys each go only while that agent still leads the pane right before them (on Rex and
+herdr-core, as the early park's keys): another program in the pane gets no key and no close, and the park
+waits as a busy one does. Without such a record the ctrl+c go as before, and the exit keys go only while
+the process that led the pane at that look still leads it. A pane that shows its shell by then counts as
+quit. A park that waits for a
 run of the PR (a fixer or another round at work) is never forced, and `magnum abort` parks the same hard
 way on its last of three tries. The release of a Codex-flagged PR keeps the plain park and its backoff.
 Once any park worked (the idle park, a fresh start's, a hard one, `magnum abort`, `magnum release`, the
@@ -10288,10 +10297,11 @@ within a second or two instead of on the next observe pass. The pieces:
 - **`magnum hook-event`.** It runs before the CLI proper and reads no config and no registry. It keeps the
   session id, the transcript path, the turn, the source, a SessionEnd's reason, the error, the tool, the
   subagent and the number of background tasks, never the agent's last message, a prompt or a tool's input. It
-  names the pane by `MAGNUM_AGENT` and by herdr's `HERDR_PANE_ID`; a pane with neither sends nothing. It adds its own ancestors'
-  pids, its parent first, up to 16 and never pid 1 (one sysctl a level on macOS, a read of `/proc` on Linux):
-  Claude Code starts each hook in a session and process group of its own, so only the ancestors tie the event
-  to the agent that ran it. It sends one datagram, prints nothing and always exits 0 within 300 ms.
+  names the pane by `MAGNUM_AGENT` and by herdr's `HERDR_PANE_ID`; a pane with neither sends nothing. It adds
+  its own ancestors' pids, its parent first, up to 16 and never pid 1 (one sysctl a level on macOS, a read of
+  `/proc` on Linux): Claude Code starts each hook in a session and process group of its own, so only the
+  ancestors tie the event to the agent that ran it. It sends one datagram, prints nothing and always exits 0
+  within 300 ms.
 - **The daemon.** Each event is only a hint to look at that pane now (and again a second and two seconds
   later when herdr has not caught up): the daemon reads herdr, the screen and the agent's transcript or
   rollout again before it ends a run, denies a permission prompt (as `on_permission_prompt` says), pauses a

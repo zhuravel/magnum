@@ -8129,8 +8129,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `ps` must show it running with that name, no zombie, as the leader of the shell's terminal's foreground.
   - The bridge's `PaneSendKeysToLeader` uses the backend's own look where it has one. A backend without one
     (Rex, which reads a process when asked) gets a read of the pane's process right before the keys, and the
-    bridge compares its foreground group. A refusal is herdr's `agent_not_ready`. The review daemon's router sends it to the stack the pane's id
-    names. A stack that cannot check a leader (herdr's own client) gets no key.
+    bridge compares its foreground group. A refusal is herdr's `agent_not_ready`. The review daemon's router
+    sends it to the stack the pane's id names. A stack that cannot check a leader (herdr's own client) gets no
+    key.
   - `idlePrompt` now gives the process it proved (the pane's foreground group, the record's) off herdr, and
     `earlyQuit` passes it to the ctrl+c (`ctrlC`) and to the exit keys (`sendExitKeys`). A refusal fails the
     park or the quit busy. The error says "no longer shows claude-review's agent (pid N) leading its
@@ -8236,10 +8237,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Otherwise the keys go through `leaderKeys` with the pane's foreground leader.
   - A refusal of the leader check also fails the quit busy, with no close. The close is for an agent that does
     not quit, not for a program that took the pane.
-  - This is wider than the ruling. For the leader check, the ruling asked for a record that proves the leader.
-    The look uses the leader that it reads in every case off herdr. With a record that proves the pane, that
-    leader is the proven agent. Without such a record, it is still the process that the look saw. The only key
-    lost is one into a pane whose foreground changed after the look.
+  - The look uses the leader that it reads off herdr, with a record or without one. That is stricter than the
+    ruling without a record, and weaker with one: a record that proves the session's agent does not keep the
+    keys from another program that leads the pane at the look (the fix round's review, P3-1, its probe B). The
+    entry of bridge T8 below gives every key of the hard quit the record's agent as its leader.
   - P3-3, the test gaps: the fixtures' lineage now holds the pane's real shell pid (`e.lineage`). So the idle-shell
     clause decides a hook while the pane shows its shell (R1). A second case sends a SessionStart then.
   - More new cases: a wrapper that leads above the agent (`mise`, R4), and a SessionStart of another conversation
@@ -8280,6 +8281,90 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - Equivalent, kept: the depth counted from 0, because every depth moves by one and the compare stays the
       same. Also the fit's last cut that keeps the reason: today's bounds never reach that cut, as for the source.
   - What stays open: P3-1 items 2 to 4, P3-2 and P3-6.
+  - No migration, no new configuration key, no new dependency.
+- **The hard quit's keys go only to the record's agent, a nested agent's hooks leave the record, and a `/resume` of
+  the same conversation ends its mark** (2026-12-07, bridge T8, the T7 fix round's review, P3-1 to P3-7).
+  - Why, P3-1: the fix round's hard quit looked before its exit keys, and then sent them to the leader that look
+    read. The look never read the record. The review's probe B: the record proves the session's agent (pid A), and
+    at the hard quit's second ctrl+c another Claude (pid B) takes the pane. `/exit` and Enter went into B, and the
+    pane was closed. The two ctrl+c had no leader at all. The fix round's entry called its choice "wider than the
+    ruling". It was stricter without a record and weaker with one.
+  - Now `hardLeader` reads the record before the ctrl+c, off herdr. A record counts only with three things: it
+    names the pane, it is not ended, and the pane runs the shell it names (or one the backend does not name). Both
+    ctrl+c then go through `leaderKeys` with the record's group, and so do the exit keys (`exitKeysLook`,
+    `paneConversation.leaderIn`). Another program that leads the pane right before a key gets none, whatever its
+    name: the quit fails busy, and the pane is not closed. A process that cannot be read before the ctrl+c, where
+    such a record names the pane, gets no key either.
+  - Without such a record (none, an ended one, one of another pane or another shell), the ctrl+c go as before,
+    with no read, and the exit keys need the leader the look saw, as the fix round made them. An ended record
+    stays out: it proves nothing until the agent's next SessionStart.
+  - A key that the leader check refuses while the pane shows its shell alone counts as quit (`ctrlC`,
+    `shellAlone`). The agent quit at the first of the two ctrl+c, or before the quit, and no key goes into the
+    shell. Before, the second ctrl+c went into the shell, which did no harm. The early park's ctrl+c gets the same
+    rule: an agent that quit right after its look parks, its pane closed, where the park failed busy until its next
+    try before.
+  - Why, P3-2: a nested agent's placed events replaced the record, its depth too. The review's probe C: a nested
+    `claude --resume <the row's id>` wrote the record at its own depth, and a second nested resume at that depth
+    then moved the row's id. Now some events leave the record as it is (`nestedBelow`, a debug line). Such an
+    event comes from the record's shell and group, deeper below the pane's leader than the record's known depth.
+    A record of an older build (depth 0) is still replaced. So is the agent's record by a deeper event of another
+    process that leads the pane, or by one in another shell. A record that a nested agent wrote first (the agent
+    had sent no hook yet) gives way to the agent's next hook, which sits shallower.
+  - So a park while a nested agent runs is no longer refused for it (the fix round left that open). A nested
+    agent's SessionEnd of the recorded conversation still removes the record, which only takes proof away.
+  - Why, P3-3: a `/resume` that picks the conversation the agent already runs sends SessionEnd(X, resume), which
+    leaves the record ended, and then SessionStart(X, resume). The late-hook guard swallowed that SessionStart, so
+    the record stayed ended until the next `/clear` or the PR's park (the review's probe A). Now the agent's own
+    SessionStart of the ended conversation ends the mark: its source clear or resume, from the record's shell,
+    group and depth (`agentsOwnStart`, the move's own gate). A late Stop, UserPromptSubmit or compaction's
+    SessionStart of it keeps the record ended, and so does a SessionStart of it from another process.
+  - The other arrival order (that SessionStart before its SessionEnd) still leaves the record ended. Nothing tells
+    it from a real leave whose next SessionStart is still on its way, so it fails closed until the next `/clear`
+    or the PR's park.
+  - P3-4: the reviewer's surviving mutants now die. K4 dies by a late UserPromptSubmit and a compaction's
+    SessionStart after the agent's `/clear`. K5 dies by a fork's SessionStart after it, which moves nothing.
+  - P3-5: the hard quit under a dialog, or under a screen it cannot read, still closes no pane. While a role's
+    `on_permission_prompt = "wait"` holds a dialog (the factory's fx-liaison asks you its questions that way), an
+    answer or a close is yours: a close throws the question away with the pane. A pane whose screen magnum did
+    not read is not one it knows to close. The callers retry: a fresh start's second try, an abort's last, the
+    factory's QuitHard. So a dialog that outlives two ctrl+c holds the hard quit until someone answers it.
+  - P3-6: a comment at `codexHookEvents` says why magnum hooks no Codex SessionEnd. Codex's has no reason. If
+    magnum hooked it, each one removes the record (`noteConversationEnd`), and the SessionStart after it moves
+    nothing. That reader must first tell a Codex `/clear` or `/resume` from a quit.
+  - P3-7: three lines over the width are wrapped: one in T7's leader entry above, one of the README's `magnum
+    hook-event` paragraph, and `fit`'s comment.
+  - The docs follow. The `exit_keys` comment in config.defaults.toml and `Kind.ExitKeys` name the agent that its
+    own hooks recorded as the leader, for the two ctrl+c too. The README's park proof and hard mode say what this
+    entry says.
+  - Tests that failed first, all on 4be442c6:
+    - TestOffHerdrTheHardQuitsKeysGoOnlyWhileTheRecordsAgentLeadsThePane (the fix round's
+      TestOffHerdrTheHardQuitsExitKeysGoOnlyWhileTheProvenAgentLeadsThePane, renamed and widened), on fake Rex
+      and fake herdr-core: another agent at the second ctrl+c (probe B), after the first one, before the quit,
+      and while the backend names no shell. Also the agent that quit at the first ctrl+c, the agent gone before
+      the quit, and a process that cannot be read before the ctrl+c.
+    - TestANestedAgentsHooksLeaveTheAgentsRecord: probe C, and a park while a nested agent runs.
+    - TestAResumeOfTheConversationTheAgentRunsKeepsItsProof (probe A).
+  - Passing on 4be442c6, written for the mutants:
+    - The hard quit's other cases: the record's agent leading, another agent after the look, a pane gone, and no
+      record. Also no record with a process that cannot be read, an ended record, and a record of another pane
+      or shell.
+    - TestOffHerdrAnAgentThatQuitRightAfterTheLookIsParkedWithNoKey and TestOnHerdrTheHardQuitReadsNoRecord.
+    - The nested test's other four cases.
+    - The K4, K5 and P3-3 cases of TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation and
+      TestOnlyTheAgentsOwnClearOrResumeMovesTheSession.
+  - Mutants, 24, all killed:
+    - The hard quit: the ctrl+c with no leader, and the exit keys with the look's leader. The record's pane, its
+      end or its shell not compared. A shell the backend does not name taken as another. An unreadable process
+      or a gone pane before the ctrl+c, a read without a record, and a read on herdr. A refused key into a shell
+      that is no quit, and any refusal taken as a quit.
+    - The nested agent: no check, any group, any shell, an older record kept too, any other depth, and the same
+      depth.
+    - The ended mark: no way out, any SessionStart, any sender, the reviewer's K4 (a Stop alone keeps it) and K5
+      (an ended record moves at any source).
+  - What stays open:
+    - The shared workspace's park with two ctrl+c, and Codex's ctrl+c quit with no look.
+    - A quit before the row has an id, Rex's check and keys in two calls, and a reused pid.
+    - The window between a `/clear` and its hooks, and the other arrival order of P3-3.
   - No migration, no new configuration key, no new dependency.
 
 ## Screens and commands
