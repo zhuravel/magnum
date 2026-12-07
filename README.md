@@ -6791,7 +6791,8 @@ permission prompt, a `/model` or `/compact`), and a refusal there types nothing:
 is quit, and the role goes to its Claude fallback. Before the factory starts a Codex role of a task or of a PR's
 work, or resumes or restarts one, it reads the refusals of the work's other Codex sessions, parked and quit ones
 too, and a refusal there sends the role to its fallback. Each observe pass also reads every live idle Codex session
-that had a prompt. A read takes only what the session's rollouts gained since the last one. Claude Code's composer is found by its rules, however many of its agents are
+that had a prompt. A read takes only what the session's rollouts gained since the last one. Claude Code's composer
+is found by its rules, however many of its agents are
 listed under it. On other screens, the line marked as input near the bottom is the composer only if no output of a
 turn follows it: a line at the left edge, or one that begins with "⎿" or "└", makes it a prompt the agent took,
 the turn's own where no composer shows. So a draft in the composer (a paste placeholder or the prompt's own first

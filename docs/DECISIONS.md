@@ -42554,9 +42554,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Open. A review round's fresh Codex session does not read the PR's earlier Codex sessions first. This is a fresh
     start, a renewed judge, or a resume that failed. A resumed session is stopped at the round's first prompt, with
     nothing typed. The engine's other senders get the error and type nothing, but they do not flag the PR. These
-    are the whiteboard, the retro, the staging resolve agent and the engine's fix loop. The read finds a second rollout file of one
-    helper thread only once the first is gone. The first read of a long session runs on the loop. A missing
-    rollout is looked for again on every read.
+    are the whiteboard, the retro, the staging resolve agent and the engine's fix loop. The read finds a second
+    rollout file of one helper thread only once the first is gone. The first read of a long session runs on the
+    loop. A missing rollout is looked for again on every read.
   - Tests that failed first. In agents, on a stub of the old read: TestARefusalOfAHelpersOwnHelperRefusesTheSession
     and TestTheRefusalReadTakesOnlyWhatTheRolloutsGained. In agents, on herdr, Rex and herdr-core:
     TestATextIntoACodexSessionThatRefusedTypesNothing. In the runtime:
