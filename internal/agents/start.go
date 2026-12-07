@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
 
 // StartAgent launches (or adopts) the agent of an agent role in paneID and
@@ -267,7 +268,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		}
 		return nil
 	}
-	res, err := m.d.Herdr.AgentStart(ctx, opts)
+	res, err := m.agentStart(ctx, opts)
 	// agent_pane_busy or agent_start_input_failed right after the idle-shell
 	// check is a race with the shell's startup (rc files, mise hooks): wait
 	// and try the same start again rather than letting the caller fall back
@@ -285,7 +286,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		if _, werr := m.d.Herdr.WaitIdleShell(ctx, paneID, IdleShellTimeout); werr != nil {
 			break
 		}
-		res, err = m.d.Herdr.AgentStart(ctx, opts)
+		res, err = m.agentStart(ctx, opts)
 	}
 	if err != nil {
 		if noDaemon { // the CLI's own error line, never herdr's message, which may echo the launch line
@@ -308,6 +309,17 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	return started(m.composerGate(ctx, pr.ID, r, kindName, ref, dir, gate, a))
 }
 
+// agentStart is the backend's AgentStart of opts. A failure after the
+// pane's shell answered the shim's probe (herdrshim.ShellAnswered, a long
+// launch line) records the shell's proof (noteAnswered), on every attempt.
+func (m *Manager) agentStart(ctx context.Context, opts herdr.AgentStartOptions) (herdr.AgentStarted, error) {
+	res, err := m.d.Herdr.AgentStart(ctx, opts)
+	if herdrshim.ShellAnswered(err) {
+		m.noteAnswered(ctx, opts.PaneID)
+	}
+	return res, err
+}
+
 // volumeHint is err, of a launch's wait on pane's fresh shell, with its
 // likely cause and fix when the wait timed out on a hint backend (Rex,
 // herdr-core) in a pane whose folder dir is on a volume other than the boot
@@ -317,17 +329,19 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 // grant, as the app it is. Any other err is returned as it is, and so is
 // one whose ctx ended (the round's own deadline, not the shell's wait), and
 // one in a pane whose shell answered (noteAnswered: the bypass wrapper's
-// echo, an agent launched there): that shell is past its startup files,
-// so its waits after it (the wrapper's own, the agent's start) and a later
-// launch in the pane time out for another reason, which stays first in the
-// attention line (the T1 review's P3-1). An idle shell's process alone is
-// no answer: in the trial the first wait passed while the shell hung.
+// echo, the shim's probe before a long launch line, an agent launched
+// there): that shell is past its startup files, so its waits after it (the
+// wrapper's own, the agent's start) and a later launch in the pane time out
+// for another reason, which stays first in the attention line (the T1
+// review's P3-1). An idle shell's process alone is no answer: in the trial
+// the first wait passed while the shell hung. herdr's panes are never
+// looked at.
 func (m *Manager) volumeHint(ctx context.Context, err error, pane, dir string) error {
-	if err == nil || ctx.Err() != nil || !herdr.IsTimeout(err) || m.d.HeldVolume == nil || dir == "" || m.shellAnswered(pane) {
+	if err == nil || ctx.Err() != nil || !herdr.IsTimeout(err) || m.d.HeldVolume == nil || dir == "" {
 		return err
 	}
 	backend := m.hintAt(pane)
-	if backend == "" {
+	if backend == "" || m.shellAnswered(ctx, pane) {
 		return err
 	}
 	volume, program, ok := m.d.HeldVolume(backend, dir)
@@ -338,21 +352,63 @@ func (m *Manager) volumeHint(ctx context.Context, err error, pane, dir string) e
 		err, dir, volume, program, stall.Grant(program))
 }
 
-// noteAnswered records that pane's shell answered magnum (answered).
-func (m *Manager) noteAnswered(pane string) {
-	if pane == "" {
+// shellProof is a pane's shell's answer to magnum (noteAnswered): the last
+// restart of the pane's server its view had counted then (restartsAt), and
+// the pid of the pane's shell where its process read one (0 where not).
+type shellProof struct {
+	restart herdrshim.Restart
+	shell   int
+}
+
+// noteAnswered records that pane's shell answered magnum (answered), on a
+// hint backend: herdr's panes never get the grant's hint the proof keeps
+// away.
+func (m *Manager) noteAnswered(ctx context.Context, pane string) {
+	if pane == "" || m.hintAt(pane) == "" {
 		return
 	}
+	p := shellProof{shell: m.shellPID(ctx, pane)}
+	p.restart, _ = m.restartsAt(pane)
 	m.mu.Lock()
-	m.answered[pane] = true
+	m.answered[pane] = p
 	m.mu.Unlock()
 }
 
-// shellAnswered reports whether pane's shell answered magnum (answered).
-func (m *Manager) shellAnswered(pane string) bool {
+// shellAnswered reports whether pane's shell answered magnum (answered):
+// the proof is of the shell that answered, so it is gone once the pane's
+// server counted a restart since (herdr-core's new core state, whose
+// terminals take the old ids from t1 again; Rex's new shells), or once the
+// pane's process shows another shell's pid (the T2 review's P3-1). A
+// process that cannot be read now leaves the proof to the restarts alone.
+func (m *Manager) shellAnswered(ctx context.Context, pane string) bool {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.answered[pane]
+	p, ok := m.answered[pane]
+	m.mu.Unlock()
+	if !ok {
+		return false
+	}
+	r, _ := m.restartsAt(pane)
+	same := r.N == p.restart.N && r.At.Equal(p.restart.At)
+	if pid := m.shellPID(ctx, pane); same && p.shell > 0 && pid > 0 && pid != p.shell {
+		same = false
+	}
+	if !same {
+		m.mu.Lock()
+		if m.answered[pane] == p { // not a newer proof noted meanwhile
+			delete(m.answered, pane)
+		}
+		m.mu.Unlock()
+	}
+	return same
+}
+
+// shellPID is the pid of pane's shell, 0 when its process cannot be read.
+func (m *Manager) shellPID(ctx context.Context, pane string) int {
+	pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
+	if err != nil {
+		return 0
+	}
+	return pi.ShellPID
 }
 
 // forgetGoneAnswers forgets the shells' answers of the panes snap does not
@@ -367,7 +423,7 @@ func (m *Manager) forgetGoneAnswers(snap herdr.Snapshot) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	maps.DeleteFunc(m.answered, func(pane string, _ bool) bool { return !listed[pane] })
+	maps.DeleteFunc(m.answered, func(pane string, _ shellProof) bool { return !listed[pane] })
 }
 
 // composerGate holds the start of a Claude agent on a hint backend, whose
@@ -531,7 +587,7 @@ func withPane(a herdr.AgentInfo, paneID string) herdr.AgentInfo {
 // pane's shell ran the launch line (noteAnswered).
 func (m *Manager) markStarted(ctx context.Context, sess store.Session, a herdr.AgentInfo, name, kind, resume string, launched time.Time) error {
 	if !launched.IsZero() {
-		m.noteAnswered(a.PaneID)
+		m.noteAnswered(ctx, a.PaneID)
 	}
 	now := m.now()
 	sid := resume
@@ -666,7 +722,7 @@ func (m *Manager) bypassWrapper(ctx context.Context, kind, paneID string) error 
 		}
 		_, err := m.d.Herdr.PaneWaitOutput(ctx, paneID, wait)
 		if err == nil {
-			m.noteAnswered(paneID)
+			m.noteAnswered(ctx, paneID)
 			break
 		}
 		if ctx.Err() != nil || !herdr.IsTimeout(err) || attempt >= bypassAttempts {

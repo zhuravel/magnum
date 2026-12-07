@@ -637,8 +637,9 @@ type Engine struct {
 	rounds   map[int64]*roundHandle // PRs reserved by a round or an open (reserve)
 	evicting map[int64]string       // PRs under slot work (an eviction, a park) and why (reserveSlotWork)
 	// restartLost are the sessions a restart of the pane server ended that
-	// wait to resume in their panes, by PR, and restartsSaid the restarts
-	// said so far (panes_restart.go).
+	// wait to resume in their panes, by PR, until they resume or a park of
+	// the PR leaves them to its next round (dropRestartLost), and
+	// restartsSaid the restarts said so far (panes_restart.go).
 	restartLost  map[int64][]int64
 	restartsSaid int
 	// workEndedAt is when each PR's last round, fix job or whiteboard job

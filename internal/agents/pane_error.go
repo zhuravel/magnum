@@ -41,7 +41,7 @@ func (m *Manager) paneError(ctx context.Context, paneID string) string {
 		return ""
 	}
 	var last string
-	for line := range strings.SplitSeq(r.Text, "\n") {
+	for line := range strings.SplitSeq(screenText(r.Text), "\n") {
 		if paneErrorRe.MatchString(line) {
 			last = strings.TrimSpace(line)
 		}

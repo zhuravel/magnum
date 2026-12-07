@@ -683,7 +683,7 @@ const switchStatusLines = 3
 // "Set model to …" line does.
 func modelShown(text, cmd string, names []string) bool {
 	var lines []string
-	for l := range strings.SplitSeq(strings.ReplaceAll(text, "\r", ""), "\n") {
+	for _, l := range screenLines(text) {
 		if t := strings.TrimSpace(l); t != "" && !strings.Contains(l, cmd) {
 			lines = append(lines, t)
 		}
@@ -738,7 +738,7 @@ func detectSwitchDialog(text string) (onYes, ok bool) {
 	if _, ok := detectPermissionPrompt(text); ok {
 		return false, false
 	}
-	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	lines := screenLines(text)
 	title := -1
 	for i := len(lines) - 1; i >= 0 && title < 0; i-- {
 		if switchTitle.MatchString(stripBox(lines[i])) {

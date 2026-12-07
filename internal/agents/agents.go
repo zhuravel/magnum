@@ -367,13 +367,16 @@ type Manager struct {
 	// replaced maps a pane magnum closed to clear a launch that never came
 	// up to the pane that took its place (see replacement).
 	replaced map[string]string
-	// answered marks the panes whose shell answered magnum (noteAnswered):
-	// the bypass wrapper's echo came back there, or an agent this Manager
-	// launched there came up. Such a shell is past its startup files, and
-	// its server reads its folder, so a later wait there that times out
-	// names no volume grant (volumeHint). StartAgent forgets the panes its
-	// look no longer lists (forgetGoneAnswers).
-	answered map[string]bool
+	// answered holds the proofs of the panes whose shell answered magnum
+	// (noteAnswered), on a hint backend: the bypass wrapper's echo came back
+	// there, the shim's probe before a long launch line did, or an agent this
+	// Manager launched there came up. Such a shell is past its startup files,
+	// and its server reads its folder, so a later wait there that times out
+	// names no volume grant (volumeHint). A proof is of the shell that
+	// answered: a restart of the pane's server counted since or another
+	// shell's pid drops it (shellAnswered), and StartAgent forgets the panes
+	// its look no longer lists (forgetGoneAnswers).
+	answered map[string]shellProof
 	// launched marks the shell runs whose line RunShell typed, or tried to
 	// (ShellLaunched), until their command ended or its stop was proven:
 	// only their commands are keyed or stopped. Its value says whether the
@@ -468,7 +471,7 @@ func New(d Deps) *Manager {
 		titles: map[int64]*titleState{}, denies: map[int64]*denyState{}, liveAt: map[int64]time.Time{}, idleFrom: map[int64]time.Time{},
 		switching: map[int64]bool{}, telling: map[int64]bool{}, turns: map[int64]*paneTurn{}, compacting: map[int64]bool{}, sidMissing: map[string]bool{}, rolloutWarned: map[int64]bool{},
 		recovered: map[int64]string{}, recoverLogged: map[int64]bool{}, rolloutHeld: map[string]bool{},
-		bg: map[int64]*bgWatch{}, settingsLock: make(chan struct{}, 1), replaced: map[string]string{}, answered: map[string]bool{}, launched: map[string]bool{},
+		bg: map[int64]*bgWatch{}, settingsLock: make(chan struct{}, 1), replaced: map[string]string{}, answered: map[string]shellProof{}, launched: map[string]bool{},
 		jobs: map[string]ownedShell{}, lookedAt: map[int64]time.Time{}, woken: map[int64]*woken{},
 		hookIDs: map[int64]agenthooks.Event{}, looks: map[int64]*lookMark{}, failing: map[int64]*lookMark{}, failed: map[int64]failKey{},
 		relooks: map[int64]*relook{}, hooksAnswered: map[string]time.Time{}, launches: map[int64]time.Time{},

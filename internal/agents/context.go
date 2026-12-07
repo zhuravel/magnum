@@ -69,10 +69,11 @@ func (m *Manager) ContextUsed(ctx context.Context, s store.Session) (percent int
 	return contextFigure(re, lastLines(text, contextStatusLines))
 }
 
-// lastLines is text's last n non-empty lines, trimmed, oldest first.
+// lastLines is text's last n non-empty lines (screenLines), trimmed,
+// oldest first.
 func lastLines(text string, n int) []string {
 	var out []string
-	for l := range strings.SplitSeq(strings.ReplaceAll(text, "\r", ""), "\n") {
+	for _, l := range screenLines(text) {
 		if t := strings.TrimSpace(l); t != "" {
 			out = append(out, t)
 		}

@@ -97,11 +97,6 @@ func codexComposer(text string) bool {
 	return at >= 0
 }
 
-// screenLines are the lines of a pane's visible text.
-func screenLines(text string) []string {
-	return strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
-}
-
 // composerLineOf finds an agent's input line in a screen's lines: the last
 // line marked like one (composerLine) among the last composerScan non-blank
 // lines, unless it is a dialog's option line (a dialog's cursor carries the

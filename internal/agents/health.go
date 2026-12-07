@@ -168,6 +168,7 @@ func ClassifyWith(rx config.HealthRegexps, text string, now time.Time) Health {
 }
 
 func classify(rules []healthRule, text string, now time.Time) Health {
+	text = screenText(text) // every rule reads a Unicode space as a space
 	bestLine, bestRule := -1, -1
 	var bestLoc []int
 	for i, r := range rules {

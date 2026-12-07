@@ -498,9 +498,12 @@ on Rex or herdr-core times out in a pane whose folder is on such a volume, the s
 name the likely cause and the fix: `macOS may hold Rex Server from reading /Volumes/Work, where the pane's
 shell starts: the launch timed out`, then `allow Rex Server under System Settings > Privacy & Security > Files
 and Folders > Removable Volumes (a prompt may be waiting there), then magnum review <PR>`. Only while the pane's
-shell has not answered magnum: once the bypass wrapper's echo comes back, or an agent magnum launched comes up in
-the pane, that shell is past its startup files, so a later timeout in the pane (the agent's start, a launch in the
-reused pane) names no grant and its own error stays in the attention line. On Linux there is no such grant.
+shell has not answered magnum: once the bypass wrapper's echo comes back, the probe line typed before a long
+launch line comes back, or an agent magnum launched comes up in the pane, that shell is past its startup files, so a
+later timeout in the pane (the agent's start, a launch in the reused pane) names no grant and its own error stays in
+the attention line. That answer is of the shell that gave it: once the pane's server restarts (a new herdr-core state
+numbers its terminals from `t1` again) or the pane shows another shell's process, the grant can be named again. On
+Linux there is no such grant.
 
 `magnum doctor` and `magnum panes up` ask the server before a launch does. The server opens a scratch place of
 its own (a Rex session or a herdr-core space named `magnum-volume-probe-<nonce>`), and a shell in it starts in
@@ -538,9 +541,10 @@ wait. Its prompts are settled from its transcript first. Then it resumes its own
   not answer, or whose watch's place may be bound again, waits, and the reconcile, a later job of the
   PR or that place's answer that it is there tries it again. A held PR's sessions resume at the
   reconcile after the work lets go, and a round resumes the roles it runs itself. While a session
-  waits, magnum closes none of its PR's leftover panes: not the reconcile, not the close after a lost
-  session and not the close after a park. A session whose pane is gone, or that
-  has no conversation of its own, waits for the PR's next round, which lays out new panes and resumes
+  waits, neither the reconcile nor the close after a lost session closes its PR's leftover panes. A park
+  of the PR (an idle park, an eviction) ends the wait: the PR's next round resumes the session, as after
+  any park, and the park closes the leftover panes (`agent.resume_waits`). A session whose pane is gone,
+  or that has no conversation of its own, waits for the PR's next round, which lays out new panes and resumes
   it (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot
   read, waits for that round too. The sessions of a repository no longer watched do not resume, and
   `agent.resume_waits` says so as well.
@@ -824,7 +828,9 @@ keeps it going. Only when the file shows nothing of the turn does the pane's idl
 after the prompt. magnum then writes an `agent.transcript_missing` warning. A pane that says blocked, or a hook's
 permission request, only makes magnum read the screen: a dialog or a screen with no composer is a block, and the
 composer with no dialog is not, so that pane gets no key. A Claude start waits up to 30 s for its composer on
-screen and answers a trust dialog first. When magnum's state and the pane's differ for longer than one observe
+screen and answers a trust dialog first. A raw screen keeps the no-break space Claude Code draws after its
+composer's `❯`, where herdr gives a plain space: magnum reads every Unicode space on a screen as a space, so
+the composer and the dialogs read the same on every backend. When magnum's state and the pane's differ for longer than one observe
 interval, an `agent.decided_differs` info event says so, once per pair. The screens still show the pane's own
 status. On herdr nothing of this changes.
 

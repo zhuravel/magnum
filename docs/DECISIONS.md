@@ -7902,6 +7902,77 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Mutants, all killed: no extra pass; an extra pass while the mark still holds (the job spins and the test
     times out); marks not reset for the extra pass (it spins); the sessions that waited kept after the extra
     pass; the mark's backend not recorded.
+- **Every parser reads a screen's Unicode spaces as spaces** (2026-12-07, bridge T3, the hc-1 trial).
+  - Why: Claude Code draws its composer as `❯` and a no-break space (U+00A0). herdr's read gives that as a plain
+    space, but a raw screen (Rex, herdr-core) keeps it. Go's `\s`, the parsers' `[ \t]` and `boxChars` take only
+    ASCII, so `composerLine` never saw the composer there. Every Claude start on Rex and herdr-core waited the
+    composer gate's 30 s and went into the trust fallback (three trial rounds, never on herdr), `blockedLook` read
+    a pane that said blocked as blocked by the screen, and a dialog whose cursor a no-break space followed was no
+    dialog.
+  - Now the text is made plain once, where the parsers split it, not by widening one regexp: `screenText` makes
+    every space separator of category Zs other than ASCII's a space and keeps every other byte, and `screenLines`
+    splits that text. Every parser of a pane's text in `internal/agents` reads through it: the permission, trust,
+    hooks and model-switch dialogs, `modelShown`, the composer's (`composerLineOf` through `composerShown`,
+    `composerEmpty`, `codexComposer`, `screenTail`), `lastLines` (the context figure) by `screenLines`; `classify`
+    and `detectTrustDialog`'s blocked rules on the text whole, `bareComposer` (which keeps a lone CR) and
+    `paneError` with their own splits, by `screenText`. herdrshim parses no agent's screen: its probe compares a
+    line trimmed by Unicode's spaces with its own sum, and `PaneWaitOutput` matches the callers' patterns, which
+    look for magnum's own shell output. herdr's text carries plain spaces and reads as it did.
+  - Tests that failed first: TestClaudesComposerAfterANoBreakSpaceIsItsComposer (the real screen read from
+    herdr-core, kept as testdata, and a composer holding text after each of eight Zs spaces),
+    TestAClaudeStartWhoseScreenShowsTheComposerAfterANoBreakSpaceGoesAtOnce (no sleep, no fallback),
+    TestAScreenWithTheComposerAfterANoBreakSpaceIsNotBlocked, TestADialogWhoseCursorANoBreakSpaceFollowsReadsAsWithASpace
+    (each permission prompt's result the same, its key pinned as before; the trust dialogs, the hooks review and
+    the model switch) and TestTheHealthAndContextParsersReadANoBreakSpaceAsASpace. Written with the fix, for the
+    mutants: TestScreenTextMakesEachUnicodeSpaceASpace and TestTheOtherScreenParsersReadANoBreakSpaceAsASpace
+    (an approval question over a trust dialog, `bareComposer`, `modelShown`, `paneError`). Mutants, all killed:
+    no normalising, U+00A0 alone, an invalid byte made U+FFFD, `screenLines` on the raw text, and each parser on
+    the raw text (permission, trust rules, trust lines, hooks, switch, `modelShown`, `bareComposer`,
+    `lastLines`, `paneError`, `classify`).
+- **A shell's proof is of the shell that gave it, and the shim's probe is one** (2026-12-07, bridge T3, the T2
+  review's P3-1 and P3-2).
+  - Why, P3-1: T2 dropped a pane's proof only when a launch's look no longer listed the pane. herdr-core numbers a
+    wiped state's terminals from `t1` again, so a new core whose `t3` came back between two launches kept the old
+    `t3`'s proof, and its first timeout named no grant while the new shell hung in its startup files.
+  - Why, P3-2: before a launch line over 1000 bytes (every review pane's first Codex launch), herdrshim types a probe
+    line and waits for its sum and a new prompt. That answer proves the shell is past its startup files as well as
+    the bypass wrapper's echo does, but a launch that then failed (an agent that never came up) still named the
+    grant, in that start and in the pane's next one.
+  - Now a proof (`shellProof`) holds the last restart of the pane's server that the Manager's view counted
+    (`restartsAt`: herdr-core's new core id, Rex's new shells) and the pid of the pane's shell
+    (`PaneProcessInfo`). `shellAnswered` drops it when the server counted a restart since, or when the pane shows
+    another shell's pid. A process that cannot be read now leaves the decision to the restarts. Proofs are kept
+    only on a hint backend, so herdr's panes get no extra read. `forgetGoneAnswers` stays.
+  - herdrshim's AgentStart wraps an error met after the probe's answer (`ShellAnswered`), and the error keeps its
+    class (`Unwrap`). The Manager's `agentStart` records the proof on each attempt that returns one.
+  - Tests that failed first: TestAShellsProofIsOfTheShellThatAnswered (a counted restart, another shell's pid; the
+    same shell keeps its proof) and TestTheShimsProbeIsTheShellsAnswer (a long line's start that times out after
+    the probe names no grant, nor does the pane's next start; a short line's still does). Written with the fix, for
+    the mutants: the subtests of an unread process (with and without an earlier drop) and
+    TestALaunchThatFailsAfterTheProbesAnswerSaysTheShellAnswered (herdrshim). Mutants, killed: no restart check, no
+    pid check, an unread pid read as another shell, a stale proof kept, proofs on herdr's panes, no proof from the
+    probe, no wrap, a wrap of a short line's error, a wrap of the probe's own failure, a wrap without `Unwrap`.
+    Equivalent, so it survives: `volumeHint` reading the proof before the backend (no proof exists on herdr).
+- **A park ends the wait of the sessions a restart ended** (2026-12-07, bridge T3, the T2 review's P3-3).
+  - Why: T2 made every close of a PR's retired panes skip while a session waited in `restartLost`, the park's
+    close too (the S13 fix review's P3-4). Before that, a park's close took the waiting session's pane, so the
+    session waited for the PR's next round, as the park's own event says. With the skip, a park that left the
+    workspace (a pane that is not the PR's keeps it) also left the pane, and the next reconcile resumed the
+    session in it. After an eviction, that is an agent of a PR that holds no slot.
+  - Now `closeRetiredPanes`, which every park that worked calls, first takes the PR's `restartLost`
+    (`dropRestartLost`) and says so (`agent.resume_waits`: the PR was parked, and its next round resumes those
+    conversations through `ResumeID`), and then closes the retired panes (`closePanes`), theirs among them. The
+    skip stays only in `closePanesJob`, the close after a lost session, and the reconcile still leaves a waiting
+    session's pane as T2 built. A resume job queued before the park finds nothing to take when it runs.
+  - Tests: TestARestartsLostSessionsOfAPRParkedSinceWaitForItsNextRound failed first. A held PR's restart-lost
+    sessions wait, the PR is evicted (`evictJob`), and two reconciles start nothing. Nothing waits after it, the
+    panes closed, and the event says the next round. Before the fix, the reconcile resumed all three roles in
+    their old panes. TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn (T2) changes with the
+    decision: the close after a lost session still closes nothing while a session waits and keeps it, and a park
+    takes it and closes once.
+  - Mutants, killed: a park that keeps the sessions that wait, a close after a lost session with no skip, a park
+    that ends the wait with no event, a park that ends the wait and keeps the panes. Equivalent, so it survives:
+    `closePanesJob` through `closeRetiredPanes` (its skip already returned while a session waits).
 
 ## Screens and commands
 

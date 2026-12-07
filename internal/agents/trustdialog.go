@@ -108,12 +108,13 @@ func (d trustDialog) answerable() bool { return d.acceptSelected != d.rejectSele
 // that merely quotes it, and nothing when the screen also shows an approval
 // dialog (blockedRules).
 func detectTrustDialog(text string) (trustDialog, bool) {
+	text = screenText(text)
 	for _, r := range blockedRules {
 		if r.re.MatchString(text) {
 			return trustDialog{}, false
 		}
 	}
-	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	lines := screenLines(text)
 	for _, sp := range trustSpecs {
 		if d, ok := sp.match(lines); ok {
 			return d, true

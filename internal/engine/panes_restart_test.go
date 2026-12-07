@@ -358,6 +358,61 @@ func TestARestartsLostSessionsOnAHeldPRResumeAtTheReconcile(t *testing.T) {
 	}
 }
 
+// A restart's lost sessions on a held PR that is evicted before the reconcile
+// wait no more to resume in their panes (the T2 review's P3-3): the eviction
+// parked the PR and released its slot, so the reconcile after it starts no
+// agent in their old panes (one of a PR that holds no slot). The park says
+// that they wait for the PR's next round, which resumes their conversations
+// (ResumeID), and closes the PR's retired panes, theirs among them.
+func TestARestartsLostSessionsOfAPRParkedSinceWaitForItsNextRound(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, restartOf(at))
+	if !h.e.reserveSlotWork(pr.ID, "a test's slot work") {
+		t.Fatal("the PR is held")
+	}
+	h.tick() // the resume job finds the PR held: its sessions wait
+	h.e.endEviction(pr.ID)
+	if !h.e.restartWaits(pr.ID) {
+		t.Fatal("no session waits to resume")
+	}
+	closes := func() int {
+		return len(slices.DeleteFunc(h.ag.all(), func(c string) bool { return c != fmt.Sprintf("close_panes:%d", pr.ID) }))
+	}
+	closed := closes()
+
+	if err := h.e.evictJob(h.cfg.Pools[0], h.slot("review1").ID)(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(h.ag.all(), "park:"+itoa(pr.ID)) || !slices.Contains(h.sl.all(), "release:review1:evicted") {
+		t.Fatalf("no eviction: agents %v slots %v", h.ag.all(), h.sl.all())
+	}
+	h.e.closeLeftoverPanes(h.ctx)
+	h.e.closeLeftoverPanes(h.ctx)
+
+	if got := starts(h, pr.ID)[before:]; len(got) != 0 {
+		t.Fatalf("starts after the eviction = %q, want none: the PR's next round resumes them", got)
+	}
+	if h.e.restartWaits(pr.ID) {
+		t.Fatal("the lost sessions still wait to resume in their panes")
+	}
+	if n := closes() - closed; n < 1 {
+		t.Fatalf("closed the PR's retired panes %d times after the park, want them closed", n)
+	}
+	var said bool
+	for _, ev := range h.events(evResumeWaits) {
+		if strings.Contains(ev.Message, "parked") && strings.Contains(ev.Message, "next round") {
+			said = true
+		}
+	}
+	if !said {
+		t.Fatalf("%s events = %+v, want one that says the park leaves the %d sessions to the PR's next round", evResumeWaits, h.events(evResumeWaits), len(lost))
+	}
+}
+
 // On herdr nothing changed: a lost session's observation names no restart,
 // so its pane closes as before (close-panes), nothing resumes, and no
 // restart is said.

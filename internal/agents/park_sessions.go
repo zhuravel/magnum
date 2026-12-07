@@ -302,19 +302,19 @@ const (
 
 // bareComposer is the early park's strict test of an empty composer before
 // its keys, stricter than composerEmpty and read from the screen's
-// structure alone, its lines split at LF with only their trailing
-// whitespace trimmed (a CRLF's CR goes with it, any other CR stays): the
-// bottom rule is the last unlabelled composer rule (plainRuleLine), under
-// which at most composerStatusMax non-blank status lines are skipped, none
-// of them starting with a prompt mark; the top rule is the composer rule
-// (composerRuleLine) next above it; and the region between them must hold
-// exactly one line, a prompt mark alone (barePrompt), as a session magnum
-// prompted shows after its turn. A placeholder (which a screen read cannot
-// tell from typed text), a draft, a pasted block, a continuation line of
-// any kind, a typed box or rule character, an empty region or no two rules
-// is not bare.
+// structure alone, its lines (screenText) split at LF with only their
+// trailing whitespace trimmed (a CRLF's CR goes with it, any other CR
+// stays): the bottom rule is the last unlabelled composer rule
+// (plainRuleLine), under which at most composerStatusMax non-blank status
+// lines are skipped, none of them starting with a prompt mark; the top rule
+// is the composer rule (composerRuleLine) next above it; and the region
+// between them must hold exactly one line, a prompt mark alone
+// (barePrompt), as a session magnum prompted shows after its turn. A
+// placeholder (which a screen read cannot tell from typed text), a draft, a
+// pasted block, a continuation line of any kind, a typed box or rule
+// character, an empty region or no two rules is not bare.
 func bareComposer(text string) bool {
-	lines := strings.Split(text, "\n")
+	lines := strings.Split(screenText(text), "\n")
 	for i, l := range lines {
 		lines[i] = strings.TrimRightFunc(l, unicode.IsSpace)
 	}

@@ -76,7 +76,7 @@ func detectHooksDialog(text string) (hooksDialog, bool) {
 	if _, ok := detectPermissionPrompt(text); ok {
 		return hooksDialog{}, false
 	}
-	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	lines := screenLines(text)
 	title := -1
 	for i, l := range lines {
 		if strings.TrimSpace(l) == hooksTitle {

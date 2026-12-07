@@ -45585,6 +45585,16 @@ const DefaultPoll = 250 * time.Millisecond
     zero: herdr's client polls its idle shell this often.
 
 
+FUNCTIONS
+
+func ShellAnswered(err error) bool
+    ShellAnswered reports whether err, of AgentStart, came after the pane's
+    shell answered the probe that precedes a launch line over longLine:
+    the shell then ran a line magnum typed, so it was past its startup files,
+    whatever failed after it (the T2 review's P3-2). The Manager takes that as
+    the shell's proof, as it takes the bypass wrapper's echo.
+
+
 TYPES
 
 type Clock interface {
@@ -45706,8 +45716,9 @@ func (s *Shim) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr
         nothing typed; a pane that is not there is pane_not_found.
       - A line longer than longLine is typed only once the shell ran a short
         probe line and drew its prompt after it (probe); one that shows no probe
-        output within probeWait is agent_start_input_failed, the launch line not
-        typed, which the caller retries as herdr's own.
+        output within probeWait is agent_start_input_failed, the launch line
+        not typed, which the caller retries as herdr's own. An error after the
+        probe's answer says the shell answered (ShellAnswered).
       - The line goes in once, through Run. Then, every Options.Poll
         until o.Timeout (startWait when none), the start reads the pane:
         a status newer than the launch that is blocked is agent_not_ready
