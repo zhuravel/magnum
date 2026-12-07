@@ -204,3 +204,40 @@ func TestAnEarlierUsageLimitHoldsNoText(t *testing.T) {
 		})
 	}
 }
+
+// A helper the session names whose rollout Codex had not written at a read
+// (the turn's end, here) is looked for again at the next read before a
+// text, however soon (the T6 fix-1 review's P2-1): its refusal, written a
+// minute after that read, holds the prompt two minutes after it, on herdr,
+// Rex and herdr-core alike. Only an observe pass's read of an idle session
+// waits rolloutListAge for it (IdleRefusal).
+func TestAHelperWrittenAfterAReadHoldsTheNextText(t *testing.T) {
+	const qa = "01a0fbf8-0000-7000-8000-0000000000c7"
+	for _, backend := range []string{"herdr", "rex", "herdr-core"} {
+		t.Run(backend, func(t *testing.T) {
+			e := newEnv(t)
+			if backend != "herdr" {
+				e = newHintEnv(t, backend)
+			}
+			home, run := e.codexTurn(true)
+			e.rolloutAt(home, e.clock.Now(), codexUserMessage(run.CreatedAt.Add(time.Second), "review"),
+				subAgentActivity(run.CreatedAt.Add(5*time.Second), "started", qa))
+			e.h.setAgentStatus(turnJudge, herdr.StatusIdle)
+			e.observe()
+			if te, found := e.m.SessionRefusal(e.session(RoleJudge)); found { // as the turn's end reads it: qa's rollout is not there yet
+				t.Fatalf("the first read found %+v, want none", te)
+			}
+			e.clock.Add(time.Minute)
+			helperRollout(t, home, qa, codexSID, run.CreatedAt.Add(5*time.Second), taskComplete(e.clock.Now(), cyberWords, CodexCyberPolicy))
+			e.clock.Add(time.Minute)
+			before := e.typedCounts()
+			_, err := e.m.Prompt(e.ctx, e.pr, RoleJudge, store.RunContinue, "go on")
+			if r, ok := errors.AsType[*RefusedError](err); !ok || r.End.Info != CodexCyberPolicy || r.End.Helper != qa {
+				t.Fatalf("Prompt = %v, want helper %s's refusal (a *RefusedError), nothing typed", err, qa)
+			}
+			if got := e.typedCounts(); got != before {
+				t.Fatalf("typed %+v after %+v, want nothing", got, before)
+			}
+		})
+	}
+}

@@ -176,9 +176,9 @@ func TestARefusalOfAHelpersOwnHelperRefusesTheSession(t *testing.T) {
 
 // A helper whose rollout Codex has not written yet hides no later
 // helper's refusal (the T4 fix-2 review's mutant A2): the read goes on to
-// the next helper, and reads the first once its rollout is there and
-// rolloutListAge passed (the T6 review's P3-7: a missing helper is not
-// looked for at every read).
+// the next helper, and the next read reads the first once its rollout is
+// there, however soon (the T6 fix-1 review's P2-1: only an idle read waits
+// rolloutListAge for it).
 func TestAHelperNotWrittenYetHidesNoLaterHelpersRefusal(t *testing.T) {
 	const (
 		early = "01a0fbf8-0000-7000-8000-0000000000f1" // its rollout not written yet
@@ -197,7 +197,6 @@ func TestAHelperNotWrittenYetHidesNoLaterHelpersRefusal(t *testing.T) {
 		t.Fatalf("TurnEnd = %+v, %v; want the turn's clean end while %s's rollout is not there", te, ok, early)
 	}
 	helperRollout(t, g.home, early, codexSID, g.now.Add(10*time.Second), taskComplete(g.now.Add(20*time.Second), cyberWords, CodexCyberPolicy))
-	g.e.clock.Add(rolloutListAge)
 	if te, ok := g.end(); !ok || te.Info != CodexCyberPolicy || te.Helper != early {
 		t.Fatalf("TurnEnd = %+v, %v; want helper %s's refusal once its rollout is written", te, ok, early)
 	}
@@ -352,8 +351,10 @@ func TestTheRefusalReadTakesOnlyWhatTheRolloutsGained(t *testing.T) {
 }
 
 // The T6 review's P3-7: a helper none was found of is looked for again
-// only past rolloutListAge, as the session's own thread, not at every read
-// of an idle session (a glob of every day folder each).
+// only past rolloutListAge by an observe pass's read of an idle session
+// (IdleRefusal), not at each of its passes (a glob of every day folder
+// each); every other read looks for it each time (the T6 fix-1 review's
+// P2-1: a read before a text, a start, a renewal or a turn's end).
 func TestAMissingHelperIsLookedForAgainOnlyPastRolloutListAge(t *testing.T) {
 	const a, b, c = "01a0fbf8-0000-7000-8000-0000000000c1", "01a0fbf8-0000-7000-8000-0000000000c2", "01a0fbf8-0000-7000-8000-0000000000c3"
 	g := newRefusalRig(t)
@@ -363,32 +364,53 @@ func TestAMissingHelperIsLookedForAgainOnlyPastRolloutListAge(t *testing.T) {
 		defer g.e.m.refusals.mu.Unlock()
 		return g.e.m.refusals.globs
 	}
-	read := func() {
+	idle := func() {
 		t.Helper()
-		if te, found := g.e.m.SessionRefusal(g.s); found {
-			t.Fatalf("SessionRefusal = %+v, want none", te)
+		if te, found := g.e.m.IdleRefusal(g.s); found {
+			t.Fatalf("IdleRefusal = %+v, want none", te)
 		}
 	}
-	read()
+	idle()
 	if n := looks(); n != 4 {
 		t.Fatalf("the first read looked %d times, want 4: the session and its 3 helpers", n)
 	}
 	for range 3 {
-		read()
+		idle()
 	}
 	if n := looks(); n != 4 {
-		t.Fatalf("three more reads within rolloutListAge looked %d more times, want none", n-4)
+		t.Fatalf("three more idle reads within rolloutListAge looked %d more times, want none", n-4)
+	}
+	if te, found := g.e.m.SessionRefusal(g.s); found {
+		t.Fatalf("SessionRefusal = %+v, want none", te)
+	}
+	if n := looks(); n != 7 {
+		t.Fatalf("a read before a text within rolloutListAge looked %d more times, want 3: each helper not found", n-4)
 	}
 	g.e.clock.Add(rolloutListAge)
-	read()
-	if n := looks(); n != 8 {
-		t.Fatalf("a read past rolloutListAge looked %d more times, want 4: the session and its 3 helpers again", n-4)
+	idle()
+	if n := looks(); n != 11 {
+		t.Fatalf("an idle read past rolloutListAge looked %d more times, want 4: the session and its 3 helpers again", n-7)
+	}
+}
+
+// An idle read waits for no session's own thread: Codex writes its rollout
+// at its first turn, so one not found yet is looked for at the next idle
+// read, and its refusal is found then.
+func TestAnIdleReadLooksForTheSessionsOwnRolloutEachTime(t *testing.T) {
+	g := newRefusalRig(t)
+	if te, found := g.e.m.IdleRefusal(g.s); found {
+		t.Fatalf("IdleRefusal = %+v, want none: no rollout yet", te)
+	}
+	codexRollout(t, g.home, g.now.Add(-time.Hour), codexUserMessage(g.now.Add(time.Second), g.run.PromptText),
+		taskComplete(g.now.Add(time.Minute), cyberWords, CodexCyberPolicy))
+	if te, found := g.e.m.IdleRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != "" {
+		t.Fatalf("IdleRefusal = %+v, %v; want the session's own refusal at the next idle read", te, found)
 	}
 }
 
 // A read lists the Codex home's day folders once, however many threads it
-// looks for (the T6 review's P3-7), and a read that looks for none lists
-// nothing.
+// looks for (the T6 review's P3-7), and an idle read that looks for none
+// lists nothing.
 func TestTheRefusalReadListsTheDayFoldersOncePerRead(t *testing.T) {
 	const a, b = "01a0fbf8-0000-7000-8000-0000000000d1", "01a0fbf8-0000-7000-8000-0000000000d2"
 	g := newRefusalRig(t)
@@ -405,19 +427,18 @@ func TestTheRefusalReadListsTheDayFoldersOncePerRead(t *testing.T) {
 	if looks, listings := counts(); looks != 3 || listings != 1 {
 		t.Fatalf("the first read looked %d times in %d listings of the day folders, want 3 in one", looks, listings)
 	}
-	if _, found := g.e.m.SessionRefusal(g.s); found {
-		t.Fatal("SessionRefusal found a refusal, want none")
+	if _, found := g.e.m.IdleRefusal(g.s); found {
+		t.Fatal("IdleRefusal found a refusal, want none")
 	}
 	if looks, listings := counts(); looks != 3 || listings != 1 {
-		t.Fatalf("a read that looked for nothing made %d looks in %d listings, want none", looks-3, listings-1)
+		t.Fatalf("an idle read that looked for nothing made %d looks in %d listings, want none", looks-3, listings-1)
 	}
-	g.e.clock.Add(rolloutListAge)
 	helperRollout(t, g.home, b, codexSID, g.now.Add(11*time.Second), taskComplete(g.now.Add(20*time.Second), cyberWords, CodexCyberPolicy))
 	if te, found := g.e.m.SessionRefusal(g.s); !found || te.Helper != b {
-		t.Fatalf("SessionRefusal = %+v, %v; want helper %s's refusal, found past rolloutListAge", te, found, b)
+		t.Fatalf("SessionRefusal = %+v, %v; want helper %s's refusal, found at once", te, found, b)
 	}
-	if looks, listings := counts(); looks != 5 || listings != 2 {
-		t.Fatalf("a read past rolloutListAge looked %d more times in %d more listings, want 2 (the session and %s) in one", looks-3, listings-1, b)
+	if looks, listings := counts(); looks != 4 || listings != 2 {
+		t.Fatalf("a read before a text looked %d more times in %d more listings, want 1 (%s) in one", looks-3, listings-1, b)
 	}
 }
 

@@ -10,8 +10,11 @@ package agents
 // last whole line it read, a line at a time (never a whole rollout in
 // memory); and each rollout is found once, where a glob of every day
 // folder of the Codex home per helper per read took about a second on a
-// long session. A read lists the day folders at most once, and a helper
-// not found is looked for again only past rolloutListAge.
+// long session. A read lists the day folders at most once. A helper whose
+// rollout is not found yet is looked for at every read but an observe
+// pass's read of an idle session (IdleRefusal), which looks for it again
+// only past rolloutListAge: a read before a text, a start or a renewal,
+// and a turn's end, never miss a helper Codex wrote since the last read.
 
 import (
 	"bufio"
@@ -34,8 +37,9 @@ import (
 const (
 	// rolloutListAge is how long the found rollouts of a session's own
 	// thread are kept before they are looked for again (another rollout of
-	// the thread); a helper's, and those of a thread none was found for,
-	// are looked for again only when one is gone (or none was there).
+	// the thread), and how long an idle read (IdleRefusal) waits before it
+	// looks again for a helper none was found of; a helper's found
+	// rollouts are looked for again only when one is gone.
 	rolloutListAge = 5 * time.Minute
 	// refusalGuard is how many bytes before where a rollout's last read
 	// stopped tell, when they are other ones, that it was written anew.
@@ -119,10 +123,22 @@ func scanKey(path, parent string) string { return path + "\x00" + parent }
 // naming the helper), or a helper of a helper, to any depth, each read as
 // a helper of its own parent: a helper's rollout whose first line does not
 // name its parent holds none of the session's. A helper whose rollout is
-// not written yet hides no later one's. found is false for a session of
-// another kind or without an id. A rollout not found or not read is logged
-// once and holds none.
+// not written yet hides no later one's, and is looked for again at the
+// next read. found is false for a session of another kind or without an
+// id. A rollout not found or not read is logged once and holds none.
 func (m *Manager) SessionRefusal(s store.Session) (te TurnError, found bool) {
+	return m.sessionRefusal(s, false)
+}
+
+// IdleRefusal is SessionRefusal for an observe pass's read of an idle
+// session, which no text follows: a helper none of whose rollouts was found
+// is looked for again only past rolloutListAge, not at each pass.
+func (m *Manager) IdleRefusal(s store.Session) (te TurnError, found bool) {
+	return m.sessionRefusal(s, true)
+}
+
+// sessionRefusal is SessionRefusal, or IdleRefusal when idle.
+func (m *Manager) sessionRefusal(s store.Session, idle bool) (te TurnError, found bool) {
 	sid := store.Deref(s.SessionID)
 	if m.sessionKind(s) != KindCodex || !rolloutID(sid) {
 		return TurnError{}, false
@@ -140,7 +156,7 @@ func (m *Manager) SessionRefusal(s store.Session) (te TurnError, found bool) {
 	for len(queue) > 0 {
 		t := queue[0]
 		queue = queue[1:]
-		for _, path := range m.refusals.rollouts(m, s, days, t.id, t.parent == "") {
+		for _, path := range m.refusals.rollouts(m, s, days, t.id, t.parent == "", idle) {
 			sc := m.refusals.scan(path, t.parent)
 			te, found, helpers := m.readRefusals(s, sc, path, t.parent)
 			if found {
@@ -173,12 +189,13 @@ func (m *Manager) refusedText(s store.Session) error {
 
 // rollouts are the rollout files of thread id under home: found once and
 // kept, looked for again when one is gone, past rolloutListAge for a
-// session's own thread (own: another rollout of it) and for a helper none
-// was found of (its rollout written since), and at every read for a
-// session's own thread none was found of (Codex writes it at its first
-// turn). A look finds them in the listing of home's day folders that days
-// makes once per read.
-func (r *refusalReads) rollouts(m *Manager, s store.Session, days *dayFolders, id string, own bool) []string {
+// session's own thread (own: another rollout of it), and at every read for
+// a thread none was found of (Codex writes the session's own at its first
+// turn, a helper's once it starts), but an idle read's (IdleRefusal), which
+// looks again for a helper none was found of only past rolloutListAge. A
+// look finds them in the listing of home's day folders that days makes
+// once per read.
+func (r *refusalReads) rollouts(m *Manager, s store.Session, days *dayFolders, id string, own, idle bool) []string {
 	key := days.home + "\x00" + id
 	now := m.now()
 	r.mu.Lock()
@@ -187,8 +204,8 @@ func (r *refusalReads) rollouts(m *Manager, s store.Session, days *dayFolders, i
 	if l != nil {
 		fresh := now.Sub(l.at) < rolloutListAge
 		switch {
-		case len(l.paths) == 0 && !own && fresh:
-			return nil // a helper none was found of: looked for again past rolloutListAge
+		case len(l.paths) == 0 && !own && fresh && idle:
+			return nil // a helper none was found of: an idle read looks for it again past rolloutListAge
 		case len(l.paths) > 0 && (!own || fresh) && allThere(l.paths):
 			return l.paths
 		}

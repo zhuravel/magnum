@@ -271,12 +271,16 @@ func (r *Runtime) quitRefused(ctx context.Context, s store.Session) {
 // (an observe pass's observation of it), for a refusal no read has seen:
 // a helper agent that outlived its parent's turn and refused after its
 // end. The read takes only what the session's rollouts gained since the
-// last one. A session that never had a prompt has no turn to hold one.
+// last one, and looks again for a helper not written yet only past the
+// agents' list age (agents.Manager.IdleRefusal): no text follows it, and
+// the read before the next text looks for it (DECISIONS "Nothing is typed
+// into a Codex session that holds a refusal"). A session that never had a
+// prompt has no turn to hold one.
 func (r *Runtime) idleRefusal(ctx context.Context, s store.Session) []Event {
 	if store.Deref(s.AgentKind) != agents.KindCodex || s.LastPromptAt == nil {
 		return nil
 	}
-	te, found := r.mgr.SessionRefusal(s)
+	te, found := r.mgr.IdleRefusal(s)
 	if !found {
 		return nil
 	}
