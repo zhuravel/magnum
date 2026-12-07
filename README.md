@@ -824,7 +824,9 @@ keeps it going. Only when the file shows nothing of the turn does the pane's idl
 after the prompt. magnum then writes an `agent.transcript_missing` warning. A pane that says blocked, or a hook's
 permission request, only makes magnum read the screen: a dialog or a screen with no composer is a block, and the
 composer with no dialog is not, so that pane gets no key. A Claude start waits up to 30 s for its composer on
-screen and answers a trust dialog first. When magnum's state and the pane's differ for longer than one observe
+screen and answers a trust dialog first. A raw screen keeps the no-break space Claude Code draws after its
+composer's `❯`, where herdr gives a plain space: magnum reads every Unicode space on a screen as a space, so
+the composer and the dialogs read the same on every backend. When magnum's state and the pane's differ for longer than one observe
 interval, an `agent.decided_differs` info event says so, once per pair. The screens still show the pane's own
 status. On herdr nothing of this changes.
 

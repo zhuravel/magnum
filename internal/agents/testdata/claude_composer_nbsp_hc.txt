@@ -1,0 +1,15 @@
+
+⏺ Running 1 shell command…
+
+· Baking… (6s · ↓ 296 tokens)
+  ⎿  Tip: Hit shift+tab to cycle between manual mode, auto-accept edit mode, and plan mode
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── PR #10 claude-review - example ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 (xhigh) | pr-10@edeffd7 | 111k/1m (11%) | 7d 70% @Fri Dec 11, 10:00 | v2.1.337
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← 1 agent · ↓ to manage
+  ‹│┃  #2/2 <pasted_content id="9ce6"> /code-review https://github.com/zhuravel/example/pull/10 xhigh New commits were pushed: `36132fa345d8d65176969ee37fc48b758fc7e72a` → `edeffd7667cf28e5e…
+
+  ⏺ main
+  ◯ code-review  /code-review https://github.com/zhuravel/magnum-s…                                                                                                                2s · ↑ 42.1k tokens

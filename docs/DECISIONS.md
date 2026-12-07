@@ -7902,6 +7902,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Mutants, all killed: no extra pass; an extra pass while the mark still holds (the job spins and the test
     times out); marks not reset for the extra pass (it spins); the sessions that waited kept after the extra
     pass; the mark's backend not recorded.
+- **Every parser reads a screen's Unicode spaces as spaces** (2026-12-07, bridge T3, the hc-1 trial).
+  - Why: Claude Code draws its composer as `❯` and a no-break space (U+00A0). herdr's read gives that as a plain
+    space, but a raw screen (Rex, herdr-core) keeps it. Go's `\s`, the parsers' `[ \t]` and `boxChars` take only
+    ASCII, so `composerLine` never saw the composer there. Every Claude start on Rex and herdr-core waited the
+    composer gate's 30 s and went into the trust fallback (three trial rounds, never on herdr), `blockedLook` read
+    a pane that said blocked as blocked by the screen, and a dialog whose cursor a no-break space followed was no
+    dialog.
+  - Now the text is made plain once, where the parsers split it, not by widening one regexp: `screenText` makes
+    every space separator of category Zs other than ASCII's a space and keeps every other byte, and `screenLines`
+    splits that text. Every parser of a pane's text in `internal/agents` reads through it: the permission, trust,
+    hooks and model-switch dialogs, `modelShown`, the composer's (`composerLineOf` through `composerShown`,
+    `composerEmpty`, `codexComposer`, `screenTail`), `lastLines` (the context figure) by `screenLines`; `classify`
+    and `detectTrustDialog`'s blocked rules on the text whole, `bareComposer` (which keeps a lone CR) and
+    `paneError` with their own splits, by `screenText`. herdrshim parses no agent's screen: its probe compares a
+    line trimmed by Unicode's spaces with its own sum, and `PaneWaitOutput` matches the callers' patterns, which
+    look for magnum's own shell output. herdr's text carries plain spaces and reads as it did.
+  - Tests that failed first: TestClaudesComposerAfterANoBreakSpaceIsItsComposer (the real screen read from
+    herdr-core, kept as testdata, and a composer holding text after each of eight Zs spaces),
+    TestAClaudeStartWhoseScreenShowsTheComposerAfterANoBreakSpaceGoesAtOnce (no sleep, no fallback),
+    TestAScreenWithTheComposerAfterANoBreakSpaceIsNotBlocked, TestADialogWhoseCursorANoBreakSpaceFollowsReadsAsWithASpace
+    (each permission prompt's result the same, its key pinned as before; the trust dialogs, the hooks review and
+    the model switch) and TestTheHealthAndContextParsersReadANoBreakSpaceAsASpace. Written with the fix, for the
+    mutants: TestScreenTextMakesEachUnicodeSpaceASpace and TestTheOtherScreenParsersReadANoBreakSpaceAsASpace
+    (an approval question over a trust dialog, `bareComposer`, `modelShown`, `paneError`). Mutants, all killed:
+    no normalising, U+00A0 alone, an invalid byte made U+FFFD, `screenLines` on the raw text, and each parser on
+    the raw text (permission, trust rules, trust lines, hooks, switch, `modelShown`, `bareComposer`,
+    `lastLines`, `paneError`, `classify`).
 
 ## Screens and commands
 

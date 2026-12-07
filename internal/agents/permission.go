@@ -143,7 +143,7 @@ func promptTail(line string) bool {
 // quotes the question, or a quoted prompt the agent's output continues
 // under, is not a prompt.
 func detectPermissionPrompt(text string) (permPrompt, bool) {
-	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	lines := screenLines(text)
 	q, yesNo := -1, false
 	var question string
 	for i := len(lines) - 1; i >= 0 && q < 0; i-- {
@@ -480,7 +480,8 @@ func (m *Manager) continueAfterDeny(ctx context.Context, s store.Session, run st
 
 var (
 	// composerLine is an agent CLI's input line: Claude Code's ">" or "❯",
-	// Codex's "›", then what it holds.
+	// Codex's "›", then what it holds (as screenLines gives it: Claude
+	// Code's no-break space after its mark a space).
 	composerLine = regexp.MustCompile(`^[>❯›](?:\s+(.*))?$`)
 	// composerPlaceholder is the dimmed hint an empty composer shows
 	// (Claude Code's `Try "…"`, Codex's suggestions), which a screen read
