@@ -223,3 +223,52 @@ func TestTheOtherScreenParsersReadANoBreakSpaceAsASpace(t *testing.T) {
 		t.Fatalf("paneError = %q, want the line with a plain space", got)
 	}
 }
+
+// A first-prompt warning's tail of a raw screen (Rex, herdr-core: the
+// composer's mark and a no-break space, CRLF line ends) leaves out the
+// composer and the prompt typed into it, as it does on herdr's read (the
+// T3 review's P3-3).
+func TestScreenTailOfARawScreenLeavesTheComposerOut(t *testing.T) {
+	screen := "\u2022 Explored the repo.\n\u2022 Ran bin/rspec spec/models/user_spec.rb\n\n\u203a\u00a0fix the spec on line 3\n\n  100% context left \u00b7 ? for shortcuts\n"
+	want := []string{"\u2022 Explored the repo.", "\u2022 Ran bin/rspec spec/models/user_spec.rb"}
+	for name, text := range map[string]string{"LF": screen, "CRLF": strings.ReplaceAll(screen, "\n", "\r\n")} {
+		t.Run(name, func(t *testing.T) {
+			if got := screenTail(text); !reflect.DeepEqual(got, want) {
+				t.Fatalf("screenTail = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Every dialog parser reads a screen with CRLF line ends (a raw read) as it
+// reads the same screen with LF ones: the permission prompts with their
+// keys, the trust dialogs, the hooks review and the model switch (the T3
+// review's P3-3).
+func TestADialogOnACRLFScreenReadsAsOnLF(t *testing.T) {
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	for _, screen := range []string{claudeRmPrompt, claudeEditPrompt, codexCommandPrompt, codexEditsPrompt, claudeScrolledPrompt,
+		fmt.Sprintf(claudeCountdownWide, "0:19"), fmt.Sprintf(claudeCountdownNarrow, "0:19")} {
+		want, ok := detectPermissionPrompt(screen)
+		if got, gok := detectPermissionPrompt(crlf(screen)); !ok || !gok || !reflect.DeepEqual(got, want) {
+			t.Fatalf("a permission prompt on CRLF: %+v, %v; want %+v, %v", got, gok, want, ok)
+		}
+		if !dialogShown(crlf(screen)) {
+			t.Fatalf("no dialog shown on CRLF: %q", screen)
+		}
+	}
+	for _, screen := range []string{claudeTrustScreen, claudeYesSelected, codexTrustScreen} {
+		want, ok := detectTrustDialog(screen)
+		if got, gok := detectTrustDialog(crlf(screen)); !ok || !gok || got != want {
+			t.Fatalf("a trust dialog on CRLF: %+v, %v; want %+v, %v", got, gok, want, ok)
+		}
+	}
+	for n := range hooksOptions {
+		want, ok := detectHooksDialog(hooksCursorAt(n))
+		if got, gok := detectHooksDialog(crlf(hooksCursorAt(n))); !ok || !gok || got != want {
+			t.Fatalf("the hooks review, cursor on %d, on CRLF: %+v, %v; want %+v, %v", n, got, gok, want, ok)
+		}
+	}
+	if onYes, ok := detectSwitchDialog(crlf(switchDialogScreen)); !ok || !onYes {
+		t.Fatalf("the model switch on CRLF: onYes %v, ok %v; want the dialog, its cursor on Yes", onYes, ok)
+	}
+}

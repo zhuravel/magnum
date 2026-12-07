@@ -7973,6 +7973,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Mutants, killed: a park that keeps the sessions that wait, a close after a lost session with no skip, a park
     that ends the wait with no event, a park that ends the wait and keeps the panes. Equivalent, so it survives:
     `closePanesJob` through `closeRetiredPanes` (its skip already returned while a session waits).
+- **Every park ends the wait, and says what becomes of the sessions** (2026-12-07, bridge T4, the T3 review's
+  P3-1 to P3-4 and its note).
+  - The move's park (`parkForMove`) called the Manager's close directly, so it did not end the wait of the
+    sessions a restart of the pane server ended. Now it goes through `endWaitsAndClose`, the same step as every
+    park's (`closeRetiredPanes`), and keeps the close's error as its hold reason, as before.
+  - A fresh start's park said that "the PR's next round resumes their conversations", but its round starts every
+    role anew. Now it says "the PR was parked for a fresh start … its round starts the roles anew"
+    (`closeFreshPanes`).
+  - The move's event (`herdr.panes_moved`) and its wait when the registry cannot forget the ids named herdr's ids
+    for every place. Now they name the old place's backend: herdr, Rex or herdr-core ids.
+  - Test-only, the behaviour already right: a park with nothing waiting writes no `agent.resume_waits` event; a
+    start whose first probe gets no answer and whose retry's probe answers keeps that proof; `screenTail` of a
+    raw screen leaves the composer out; the dialog parsers read a CRLF screen as an LF one; a proof noted with no
+    pid holds when a pid shows later.
+  - Tests that failed first: TestAFreshStartsParkSaysItsRoundStartsTheRolesAnew,
+    TestAMovesParkEndsTheWaitOfTheSessionsARestartEnded, and the backend check added to
+    TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes (the Rex and herdr-core legs). The test-only items'
+    tests pass on the code as it was, and each kills the mutant the T3 review found surviving:
+    TestAParkWithNothingWaitingSaysNothingOfResumes (R15), TestAProbeThatAnswersOnTheRetryIsTheShellsAnswer (R8),
+    the subtest "a pid shown after a proof noted with none" of TestAShellsProofIsOfTheShellThatAnswered (R11),
+    TestScreenTailOfARawScreenLeavesTheComposerOut (R1) and TestADialogOnACRLFScreenReadsAsOnLF (R5).
+  - Mutants, killed: those five, a fresh park through `closeRetiredPanes`, the fresh words never said, the move's
+    park with the Manager's close, Rex in lower case, herdr named for every place, the new place's backend named.
+    The words of the wait when the registry cannot forget the ids have no test (a registry failure).
+  - No migration, no new configuration key, no new dependency.
 
 ## Screens and commands
 

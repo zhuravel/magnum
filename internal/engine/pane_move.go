@@ -431,7 +431,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 	}
 	n, err := e.forgetOwnIDs(ctx, gone)
 	if err != nil {
-		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot forget the herdr ids: "+err.Error())
+		return e.panesMoveWaits(ctx, from, to, "", "the registry cannot forget the "+backendWord(from)+" ids: "+err.Error())
 	}
 	raw, _ := json.Marshal(bound.Recorded())
 	if err := e.st.SetKV(ctx, store.KVHerdrPanes, string(raw)); err != nil {
@@ -453,8 +453,8 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 			". The conversations resume when the PRs' rounds or opens need them."
 	}
 	e.event(ctx, "info", "", "herdr.panes_moved",
-		fmt.Sprintf("magnum's panes moved from %s to %s (%s; %d sessions forgot their herdr ids and resume by their conversations); %s",
-			from.Where(), bound.WhereBound(), how, n, next),
+		fmt.Sprintf("magnum's panes moved from %s to %s (%s; %d sessions forgot their %s ids and resume by their conversations); %s",
+			from.Where(), bound.WhereBound(), how, n, backendWord(from), next),
 		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n, "scope": bound.Scope, "instance": bound.Instance})
 	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to "+to.Where(), body, time.Hour)
 	return true
@@ -551,8 +551,19 @@ func paneServerStart(p terminal.Endpoint) string {
 	return herdrCommand(p.Name)
 }
 
-// parkForMove parks PR id's sessions and closes its retired panes in the
-// old session, under the PR's reservation, and returns the PR's audit
+// backendWord names the backend of the panes at p in a sentence, as Where
+// does: herdr, Rex or herdr-core (whose ids the registry records).
+func backendWord(p terminal.Endpoint) string {
+	if p.BackendName() == terminal.BackendRex {
+		return "Rex"
+	}
+	return p.BackendName()
+}
+
+// parkForMove parks PR id's sessions and, as every park that works, ends
+// the wait of those a restart of the pane server ended and closes its
+// retired panes in the old session (endWaitsAndClose), under the PR's
+// reservation, and returns the PR's audit
 // subject and why it could not ("" = parked): its round in flight, a
 // reservation another job holds, or a recovery or park refused or failed,
 // whose error it returns too. A PR the registry no longer has is nothing to
@@ -583,7 +594,7 @@ func (e *Engine) parkForMove(ctx context.Context, id int64, to terminal.Endpoint
 		err = e.d.Agents.Park(ctx, pr)
 	}
 	if err == nil {
-		err = e.d.Agents.CloseRetiredPanes(ctx, pr)
+		err = e.endWaitsAndClose(ctx, pr, false) // as every park that worked: the waits end, the retired panes close
 	}
 	if err != nil {
 		return subject, err.Error(), err

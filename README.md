@@ -541,9 +541,11 @@ wait. Its prompts are settled from its transcript first. Then it resumes its own
   not answer, or whose watch's place may be bound again, waits, and the reconcile, a later job of the
   PR or that place's answer that it is there tries it again. A held PR's sessions resume at the
   reconcile after the work lets go, and a round resumes the roles it runs itself. While a session
-  waits, neither the reconcile nor the close after a lost session closes its PR's leftover panes. A park
-  of the PR (an idle park, an eviction) ends the wait: the PR's next round resumes the session, as after
-  any park, and the park closes the leftover panes (`agent.resume_waits`). A session whose pane is gone,
+  waits, neither the reconcile nor the close after a lost session closes its PR's leftover panes. Every
+  park of the PR (an idle park, an eviction, a fresh start's, a move's of magnum's panes) ends the wait:
+  the PR's next round resumes the session, as after any park, and the park closes the leftover panes
+  (`agent.resume_waits`; after a fresh start's park it says that its round starts the roles anew). A park
+  with nothing waiting says nothing. A session whose pane is gone,
   or that has no conversation of its own, waits for the PR's next round, which lays out new panes and resumes
   it (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot
   read, waits for that round too. The sessions of a repository no longer watched do not resume, and

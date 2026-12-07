@@ -158,7 +158,8 @@ func (c *chainAgents) parks() []string {
 // herdr, for the review daemon: each move parks the PR's sessions where
 // their ids came from (before anything is recorded), binds the new place
 // once and before the parks (Rex by the session's full id, herdr-core by
-// its space and its core's id, herdr by nothing), forgets every id,
+// its space and its core's id, herdr by nothing), forgets every id (its
+// event names the old place's backend: herdr, Rex or herdr-core ids),
 // records the bound place and restarts; the daemon started there owes no
 // move, and `magnum open` resumes the judge's conversation once there,
 // never launching it twice.
@@ -176,12 +177,13 @@ func TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes(t *testing.T) {
 		config func()
 		want   terminal.Endpoint // the record
 		from   string            // the record while the parks run
+		ids    string            // the backend whose ids the move forgets
 	}{
 		{"herdr to rex", func() { h.panesOnRex("reviews") },
-			terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: rexSock, Scope: rexID1}, `"socket":"` + yourPanes.Socket},
+			terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: rexSock, Scope: rexID1}, `"socket":"` + yourPanes.Socket, "herdr"},
 		{"rex to herdr-core", h.panesOnHerdrCore,
-			terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: coreSock, Instance: "core-1"}, `"scope":"` + rexID1},
-		{"herdr-core back to herdr", h.panesOnYourHerdr, yourPanes, `"instance":"core-1"`},
+			terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: coreSock, Instance: "core-1"}, `"scope":"` + rexID1, "Rex"},
+		{"herdr-core back to herdr", h.panesOnYourHerdr, yourPanes, `"instance":"core-1"`, "herdr-core"},
 	}
 	for _, leg := range legs {
 		parks, binds, calls := len(ca.parks()), bd.count(), len(h.ag.all())
@@ -200,6 +202,10 @@ func TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes(t *testing.T) {
 		}
 		if got, ok := h.panesRecord(); !ok || got != leg.want || len(h.herdrIDPRs()) != 0 || h.liveCount() != 0 {
 			t.Fatalf("%s: record %+v (want %+v), PRs with ids %v, %d live", leg.name, got, leg.want, h.herdrIDPRs(), h.liveCount())
+		}
+		if ev := h.events("herdr.panes_moved"); len(ev) == 0 || !strings.Contains(ev[len(ev)-1].Message, "forgot") ||
+			!strings.Contains(ev[len(ev)-1].Message, " "+leg.ids+" ids") {
+			t.Fatalf("%s: the move's events %+v, want the last to say the sessions forgot their %s ids", leg.name, ev, leg.ids)
 		}
 
 		h.restartThere()

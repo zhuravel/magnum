@@ -29,10 +29,36 @@ import (
 // round resumes their conversations in new panes (ResumeID), as after any
 // park, and their panes close with the rest (dropRestartLost). Otherwise
 // the reconcile would resume them in their old panes, after an eviction as
-// agents of a PR that holds no slot (the T2 review's P3-3).
+// agents of a PR that holds no slot (the T2 review's P3-3). A fresh
+// start's park (parkFresh) ends their wait the same way (closeFreshPanes),
+// and so does the move's (parkForMove: endWaitsAndClose).
 func (e *Engine) closeRetiredPanes(ctx context.Context, pr store.PR) {
-	e.dropRestartLost(ctx, pr)
-	e.closePanes(ctx, pr)
+	e.closeParkedPanes(ctx, pr, false)
+}
+
+// closeFreshPanes is closeRetiredPanes after a fresh start's park: its
+// event says that the round starts the roles anew, since the fresh start
+// resumes none of the conversations (the T3 review's P3-4).
+func (e *Engine) closeFreshPanes(ctx context.Context, pr store.PR) {
+	e.closeParkedPanes(ctx, pr, true)
+}
+
+// closeParkedPanes is endWaitsAndClose with the close's failure logged:
+// the park that retired the panes held.
+func (e *Engine) closeParkedPanes(ctx context.Context, pr store.PR, fresh bool) {
+	if err := e.endWaitsAndClose(ctx, pr, fresh); err != nil {
+		e.warnUnlessStopped(ctx, err, "close the panes of retired sessions", "pr", pr.ID)
+	}
+}
+
+// endWaitsAndClose ends the wait of PR pr's sessions a restart of the pane
+// server ended (dropRestartLost; fresh after a fresh start's park) and
+// closes the PR's retired panes (agents.Manager.CloseRetiredPanes),
+// returning the close's error: the move's park holds the move on it
+// (parkForMove).
+func (e *Engine) endWaitsAndClose(ctx context.Context, pr store.PR, fresh bool) error {
+	e.dropRestartLost(ctx, pr, fresh)
+	return e.d.Agents.CloseRetiredPanes(ctx, pr)
 }
 
 // closePanes closes the panes of PR pr's retired sessions
@@ -47,16 +73,21 @@ func (e *Engine) closePanes(ctx context.Context, pr store.PR) {
 
 // dropRestartLost takes the sessions of PR pr a restart of the pane server
 // ended that wait to resume in their panes, after a park of the PR that
-// worked, and says that its next round resumes them (evResumeWaits).
-func (e *Engine) dropRestartLost(ctx context.Context, pr store.PR) {
+// worked, and says what becomes of them (evResumeWaits): its next round
+// resumes their conversations, or, after a fresh start's park (fresh),
+// that round starts the roles anew. With none waiting it says nothing.
+func (e *Engine) dropRestartLost(ctx context.Context, pr store.PR, fresh bool) {
 	ids := e.takeRestartLost(pr.ID)
 	if len(ids) == 0 {
 		return
 	}
-	e.event(ctx, "info", e.prLabelSubject(ctx, pr), evResumeWaits, fmt.Sprintf("the PR was parked: %s the pane server's "+
-		"restart ended no longer %s in %s; the PR's next round resumes %s", textx.Count(len(ids), "session", "sessions"),
-		textx.Plural(len(ids), "resumes", "resume"), textx.Plural(len(ids), "its pane", "their panes"),
-		textx.Plural(len(ids), "its conversation", "their conversations")), map[string]any{"sessions": ids})
+	parked, next := "the PR was parked", "the PR's next round resumes "+textx.Plural(len(ids), "its conversation", "their conversations")
+	if fresh {
+		parked, next = "the PR was parked for a fresh start", "its round starts the roles anew"
+	}
+	e.event(ctx, "info", e.prLabelSubject(ctx, pr), evResumeWaits, fmt.Sprintf("%s: %s the pane server's restart ended no "+
+		"longer %s in %s; %s", parked, textx.Count(len(ids), "session", "sessions"), textx.Plural(len(ids), "resumes", "resume"),
+		textx.Plural(len(ids), "its pane", "their panes"), next), map[string]any{"sessions": ids})
 }
 
 // retiredPanesHeld is what dispatch shows (heldReason) for a PR whose

@@ -42,8 +42,8 @@ var freshParkStates = []string{store.PRQueued, store.PRRereviewPending, store.PR
 // refusal (a run of the PR in flight, a fixer or a round at work, an agent
 // working or blocked) is a plain wait that counts nothing: that agent works,
 // it is not stuck. A park that works forgets the count and closes the panes
-// of the sessions it retired (closeRetiredPanes): the fresh start lays out
-// a new pane per role.
+// of the sessions it retired (closeFreshPanes, which says that the round
+// starts the roles anew): the fresh start lays out a new pane per role.
 func (e *Engine) parkFresh(ctx context.Context, pr store.PR) error {
 	tries := e.freshParkBusy(ctx, pr.ID)
 	park := e.d.Agents.Park
@@ -54,7 +54,7 @@ func (e *Engine) parkFresh(ctx context.Context, pr store.PR) error {
 	switch {
 	case err == nil:
 		e.delKV(ctx, kvPRFreshParkBusy(pr.ID))
-		e.closeRetiredPanes(ctx, pr)
+		e.closeFreshPanes(ctx, pr)
 	case parkStuck(err):
 		e.setKV(ctx, kvPRFreshParkBusy(pr.ID), strconv.Itoa(tries+1))
 	}
