@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // What a finished turn produced (turn_end.go): the screen's lines after the
@@ -205,6 +208,25 @@ func TestDialogOutputReadsOnlyTheTurnsDialog(t *testing.T) {
 		{"the prompt shown: every line after it", endEarlierLimit + endWhole + "\n⏺ Reading.\n  ⎿  Login expired · Please run /login\n\n" + rule + "\n" + ask + "\n",
 			endPrompt, "\n  Your role: reproduce the bug, and write what you found to findings-fx-repro.md.\n\n⏺ Reading.\n  ⎿  Login expired · Please run /login\n\n" +
 				rule + "\n" + ask + "\n"},
+		// A prompt line after the last match is a later prompt, or the
+		// run's in a form not looked for: the match is an earlier turn's
+		// placeholder, and the dialog's box alone is read (the T4 fix
+		// review's P3-2), as TurnOutput falls back to the last output.
+		{"an earlier placeholder and its limit above the prompt in a form not looked for",
+			"> [Pasted text #1 +20 lines]\n\n" + endEarlierLimit + "> You are an agent of the magnum…\n\n⏺ I'll ask.\n\n" + rule + "\n" + ask + "\n",
+			endPrompt, ask},
+		{"an earlier placeholder and its limit above a short prompt",
+			"> [Pasted text #1 +20 lines]\n\n" + endEarlierLimit + "> go on\n\n⏺ I'll ask.\n\n" + rule + "\n" + ask + "\n", "go on", ask},
+		// A dialog with no options leaves the turn's prompt the last line
+		// marked as input: what follows it, the turn's output, makes it the
+		// prompt and not a composer (composerAt), so an earlier factory
+		// prompt above, and its turn's limit, are never the read.
+		{"the turn's prompt the last marked line over a dialog with no options",
+			"> You are an agent of the magnum factory, on the Jira issue PR-12345, a bug in talkable/talkable.\n\n" +
+				"  Your role: find the cause, and write it to cause.md.\n\n" + endEarlierLimit + endWhole + "\n⏺ I'll ask.\n\n" + rule +
+				"\n Run bin/rspec spec/models/user_spec.rb now? (y/n)\n", endPrompt,
+			"\n  Your role: reproduce the bug, and write what you found to findings-fx-repro.md.\n\n⏺ I'll ask.\n\n" + rule +
+				"\n Run bin/rspec spec/models/user_spec.rb now? (y/n)\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := DialogOutput(tc.screen, tc.prompt); got != tc.want {
@@ -234,6 +256,13 @@ func TestTurnOutputReadsTheLastBlockWhereThePromptDoesNotShow(t *testing.T) {
 	for file, rest := range realClaudeRests(t) {
 		screen := "⏺ An earlier answer.\n\n⏺ Totals\n  12 specs, 0 failures\n─── done ─\n" + rest
 		if got, want := TurnOutput(screen, endPrompt), "⏺ Totals\n  12 specs, 0 failures\n─── done ─"; got != want {
+			t.Fatalf("%s: TurnOutput = %q, want %q", file, got, want)
+		}
+		// A line a spinner's mark begins that is no turn-duration line (a
+		// list the turn wrote with "·" bullets) is output (the T4 fix
+		// review's mutant M5).
+		screen = "⏺ An earlier answer.\n\n⏺ The limits:\n· You've hit your limit · resets 4pm (UTC)\n" + rest
+		if got, want := TurnOutput(screen, endPrompt), "⏺ The limits:\n· You've hit your limit · resets 4pm (UTC)"; got != want {
 			t.Fatalf("%s: TurnOutput = %q, want %q", file, got, want)
 		}
 	}
@@ -271,6 +300,101 @@ func TestTurnOutputReadsEveryLineAfterThePrompt(t *testing.T) {
 				t.Fatalf("TurnOutput = %q, want %q and nothing of the earlier turn or the composer", got, out)
 			}
 		})
+	}
+}
+
+// Where no composer shows, composerLineOf takes the turn's own prompt for
+// one, and whether that line is the composer or the prompt is read from
+// what follows it, never from whether a line above shows the prompt too
+// (the T4 fix review's P3-1): every factory prompt's first line starts
+// alike, so an earlier factory prompt above made the earlier turn's output
+// the read, its limit pausing a turn that ended well and a turn that ended
+// on a limit reading clean. A real composer whose draft holds the prompt's
+// first runes is still the composer, Claude Code's between its rules and
+// Codex's above its status line: a limit above it is still read, whether
+// the prompt shows or has scrolled off.
+func TestTheTurnsPromptIsToldFromTheComposerByWhatFollowsIt(t *testing.T) {
+	earlier := func(mark string) string {
+		return mark + " You are an agent of the magnum factory, on the Jira issue PR-12345, a bug in talkable/talkable.\n\n" +
+			"  Your role: find the cause, and write it to cause.md.\n\n"
+	}
+	const (
+		claudeLimit = "⏺ Reading the spec.\n  ⎿  You've hit your limit · resets 4pm (UTC)\n     /upgrade to increase your usage limit.\n"
+		claudeClean = "⏺ Reproduced: the spec fails on master.\n"
+		codexLimit  = "• Reading the spec.\n\n■ You've hit your usage limit. Upgrade to Pro or try again at 4:05 PM.\n"
+		codexClean  = "• Reproduced: the spec fails on master.\n"
+		draft       = "You are an agent of the magnum factory, on the Jira issue PR-12345, a bug in talkable/talkable."
+	)
+	codexWhole := "›" + strings.TrimPrefix(endWhole, ">")
+	claudeDraft := "\n" + endRule + "\n❯ " + draft + "\n" + endRule + "\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+	codexDraft := "\n› " + draft + "\n\n  100% context left · ? for shortcuts\n"
+	for _, tc := range []struct {
+		name, screen string
+		limit        bool
+	}{
+		{"claude, an earlier turn's limit, the turn ended well", earlier(">") + claudeLimit + "\n" + endWhole + "\n" + claudeClean, false},
+		{"claude, the earlier turn ended well, the turn on a limit", earlier(">") + claudeClean + "\n" + endWhole + "\n" + claudeLimit, true},
+		{"claude, the turn's limit right under its prompt", earlier(">") + claudeClean + "\n" + endWhole +
+			"  ⎿  You've hit your limit · resets 4pm (UTC)\n", true},
+		{"codex, an earlier turn's limit, the turn ended well", earlier("›") + codexLimit + "\n" + codexWhole + "\n" + codexClean, false},
+		{"codex, the earlier turn ended well, the turn on a limit", earlier("›") + codexClean + "\n" + codexWhole + "\n" + codexLimit, true},
+		{"claude, a draft holding the prompt, the prompt scrolled off", claudeLimit + claudeDraft, true},
+		{"claude, a draft holding the prompt, the prompt shown", endWhole + "\n" + claudeLimit + claudeDraft, true},
+		{"codex, a draft holding the prompt, the prompt scrolled off", codexLimit + codexDraft, true},
+		{"codex, a draft holding the prompt, the prompt shown", codexWhole + "\n" + codexLimit + codexDraft, true},
+		// A composer's box is a composer's frame: its border, and a
+		// draft's next line inside it, are no output of a turn.
+		{"an older composer's box, the prompt scrolled off", claudeLimit + "\n╭" + strings.Repeat("─", 40) + "╮\n│ >" +
+			strings.Repeat(" ", 38) + "│\n╰" + strings.Repeat("─", 40) + "╯\n  ? for shortcuts\n", true},
+		{"an older composer's box holding a two-line draft", claudeLimit + "\n╭" + strings.Repeat("─", 40) + "╮\n│ > go on, and" +
+			strings.Repeat(" ", 27) + "│\n│   fix the spec" + strings.Repeat(" ", 24) + "│\n╰" + strings.Repeat("─", 40) + "╯\n", true},
+		// Long rules in Codex's output frame no Claude composer: the line
+		// under the upper one is the turn's, its limit read above Codex's
+		// composer.
+		{"codex, the turn's limit between two rules", "• Reading the spec.\n" + endRule + "\n■ You've hit your usage limit. " +
+			"Upgrade to Pro or try again at 4:05 PM.\n" + endRule + "\n" + endCodexRest, true},
+		// Only rules from the left edge and at least composerRuleMin runes
+		// long frame Claude Code's composer: short ones, or long ones
+		// indented in a turn's output, around the turn's prompt frame none,
+		// and the turn's limit under its prompt is read.
+		{"codex, short rules around the turn's prompt and its output", "───\n" + codexWhole + "\n" + codexLimit + "───\n" + endCodexRest, true},
+		{"codex, indented rules around the turn's prompt and its output", "  " + endRule + "\n" + codexWhole + "\n" + codexLimit +
+			"  " + endRule + "\n" + endCodexRest, true},
+	} {
+		for backend, s := range endScreens(tc.screen) {
+			t.Run(tc.name+" "+backend, func(t *testing.T) {
+				out := TurnOutput(s, endPrompt)
+				if h := ClassifyAt(out, time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)); (h.Kind == HealthUsageLimit) != tc.limit {
+					t.Fatalf("TurnOutput = %q, its health %+v; want a usage limit: %v", out, h, tc.limit)
+				}
+			})
+		}
+	}
+}
+
+// Claude Code's composer is found by its rules (the T4 fix review's
+// P3-3), however long the list of its agents under it: with the prompt
+// scrolled off, the turn's limit above the composer is read whether one
+// agent is listed or eight. A count of lines from the screen's bottom lost
+// the composer under five, and the read took the agent list for the turn's
+// last output.
+func TestAClaudeComposerAboveAnyListOfAgentsIsFound(t *testing.T) {
+	for n := 1; n <= 8; n++ {
+		rest := "\n" + strings.Repeat("─", 74) + " PR #12345 fx-repro - talkable ─\n❯ \n" + strings.Repeat("─", 113) +
+			"\n  Opus 5.5 | factory1@HEAD | 245k/1m (24%) | effort: high\n" +
+			fmt.Sprintf("  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← %d agents · ↓ to manage\n\n  ⏺ main\n", n)
+		for i := range n {
+			rest += fmt.Sprintf("  ◯ explore-%d  Read the refund path's specs   %ds\n", i+1, 10+i)
+		}
+		screen := "⏺ Reading spec/models/user_spec.rb\n  ⎿  You've hit your limit · resets 4pm (UTC)\n" + rest
+		for backend, s := range endScreens(screen) {
+			t.Run(fmt.Sprintf("%d agents %s", n, backend), func(t *testing.T) {
+				out := TurnOutput(s, endPrompt)
+				if h := ClassifyAt(out, time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)); h.Kind != HealthUsageLimit {
+					t.Fatalf("TurnOutput = %q, its health %+v; want the turn's usage limit", out, h)
+				}
+			})
+		}
 	}
 }
 
@@ -390,6 +514,12 @@ func TestACodexTurnsEndIsReadFromItsOwnRollout(t *testing.T) {
 		{"an error event without an info", []any{codexUserMessage(at.Add(time.Second), endPrompt),
 			codexErrorEvent(at.Add(time.Minute), "stream disconnected before completion", nil), taskComplete(at.Add(time.Minute), "", "")},
 			true, "stream disconnected before completion", "", false},
+		// Two error events in one turn: the last counts (the T4 fix
+		// review's mutant M14).
+		{"the last of the turn's two error events", []any{codexUserMessage(at.Add(time.Second), endPrompt),
+			codexErrorEvent(at.Add(30*time.Second), "stream disconnected before completion", "other"),
+			codexErrorEvent(at.Add(time.Minute), "You've hit your usage limit.", "usage_limit_exceeded"), taskComplete(at.Add(time.Minute), "", "")},
+			true, "You've hit your usage limit.", "usage_limit_exceeded", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "r.jsonl")
@@ -421,11 +551,12 @@ func codexErrorEvent(at time.Time, msg string, info any) map[string]any {
 	return map[string]any{"timestamp": stamp(at), "type": "event_msg", "payload": payload}
 }
 
-// A Codex turn whose helper agent's turn Codex refused since the turn
-// began ended in that refusal, whatever the session's own turn says (it
-// ended clean, or it has no end yet), Helper naming the helper; the
-// session's own refusal comes first; a helper's other error, or a refusal
-// before the turn, is not the turn's.
+// A Codex turn whose helper agent's turn Codex refused ended in that
+// refusal, whatever the session's own turn says (it ended clean, or it has
+// no end yet), Helper naming the helper, a refusal before the turn too (the
+// T4 fix review's P1-1: a refusal anywhere in the session refuses); the
+// session's own refusal comes first; a helper's other error is not the
+// turn's.
 func TestACodexTurnsEndHoldsItsHelpersRefusal(t *testing.T) {
 	e := newEnv(t)
 	home := t.TempDir()
@@ -458,7 +589,7 @@ func TestACodexTurnsEndHoldsItsHelpersRefusal(t *testing.T) {
 		{"a helper's other error", []map[string]any{taskComplete(now.Add(time.Minute), "", "")},
 			taskComplete(now.Add(30*time.Second), "unexpected status 404 Not Found", "other"), true, "", ""},
 		{"a helper refused before the turn", []map[string]any{taskComplete(now.Add(time.Minute), "", "")},
-			taskComplete(now.Add(-time.Hour), refusal, CodexCyberPolicy), true, "", ""},
+			taskComplete(now.Add(-time.Hour), refusal, CodexCyberPolicy), true, CodexCyberPolicy, qa},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			own(tc.end...)
@@ -468,6 +599,206 @@ func TestACodexTurnsEndHoldsItsHelpersRefusal(t *testing.T) {
 				t.Fatalf("TurnEnd = %+v, %v; want ok %v, info %q, helper %q", end, ok, tc.ok, tc.info, tc.helped)
 			}
 		})
+	}
+}
+
+// A Codex cybersecurity refusal anywhere in the session refuses the turn,
+// with no time bound (the T4 fix review's P1-1): in the session's own
+// rollout or in any of its helpers', recorded by a turn's task_complete or
+// an error event, from any earlier turn of any run. The factory quits a
+// session on every refusal it reads, so a live session that holds one is a
+// refusal it missed: a helper refused before a later text of the run (the
+// watchdog's nudge, the fixer's time-up line, the continuation after a
+// denied permission) began a newer turn that ended clean, a helper refused
+// in an earlier run, a helper that outlived its parent's turn and refused
+// after it. The pauses keep their turn's bound: a usage limit from before
+// the turn, the session's or a helper's, is no end of it.
+func TestACodexRefusalAnywhereInTheSessionRefusesTheTurn(t *testing.T) {
+	const (
+		qa      = "01a0fbf8-0000-7000-8000-0000000000c1"
+		refusal = "This content was flagged for possible cybersecurity risk."
+		prompt  = "find the cause of the failing refund spec"
+		limit   = "You've hit your usage limit."
+	)
+	aborted := func(at time.Time) map[string]any {
+		return map[string]any{"timestamp": stamp(at), "type": "event_msg", "payload": map[string]any{"type": "turn_aborted"}}
+	}
+	start := func(t *testing.T) sessionRig {
+		t.Helper()
+		e := newEnv(t)
+		home := t.TempDir()
+		e.m.d.CodexHome = home
+		run := e.codexRun(RoleJudge, nil)
+		s, err := e.st.SessionByID(e.ctx, *run.SessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := sessionRig{e: e, home: home, s: s, run: run, at: e.clock.Now()}
+		g.deliver(t, run, store.DeliverPrompt, prompt)
+		return g
+	}
+	end := func(t *testing.T, g sessionRig, run store.Run) (TurnError, bool) {
+		t.Helper()
+		return g.e.m.TurnEnd(g.e.ctx, g.s, run)
+	}
+	refused := func(t *testing.T, g sessionRig, run store.Run, helper string) {
+		t.Helper()
+		if te, ok := end(t, g, run); !ok || te.Info != CodexCyberPolicy || te.Helper != helper || !strings.Contains(te.Message, "cybersecurity risk") {
+			t.Fatalf("TurnEnd = %+v, %v; want the refusal, helper %q", te, ok, helper)
+		}
+	}
+
+	// The reviewer's probe: the run's helper refused at T+3m, a later text
+	// of the run at T+30m, the turn it interrupted aborted, the text's
+	// newer turn clean.
+	for what, text := range map[string]string{
+		store.DeliverTell:     "You seem stuck: if a command hangs, stop it and go on another way.",
+		store.DeliverContinue: "magnum denied that command: go on another way.",
+	} {
+		t.Run("a helper refused before a later "+what+" of the run", func(t *testing.T) {
+			g := start(t)
+			helperRollout(t, g.home, qa, codexSID, g.at.Add(10*time.Second),
+				taskComplete(g.at.Add(3*time.Minute), refusal, CodexCyberPolicy), taskComplete(g.at.Add(4*time.Minute), "", ""))
+			g.e.clock.Add(30 * time.Minute)
+			g.deliver(t, g.run, what, text)
+			codexRollout(t, g.home, g.at.Add(-time.Hour), codexUserMessage(g.at.Add(time.Second), prompt),
+				subAgentActivity(g.at.Add(10*time.Second), "started", qa), aborted(g.at.Add(30*time.Minute)),
+				codexUserMessage(g.at.Add(30*time.Minute+time.Second), text), taskComplete(g.at.Add(31*time.Minute), "", ""))
+			refused(t, g, g.run, qa)
+		})
+	}
+	t.Run("a helper refused in an earlier run", func(t *testing.T) {
+		g := start(t)
+		helperRollout(t, g.home, qa, codexSID, g.at.Add(10*time.Second), taskComplete(g.at.Add(3*time.Minute), refusal, CodexCyberPolicy))
+		g.e.clock.Add(time.Hour)
+		later := g.e.runIn(RoleJudge, g.s)
+		g.deliver(t, later, store.DeliverPrompt, "now write the fix")
+		codexRollout(t, g.home, g.at.Add(-time.Hour), codexUserMessage(g.at.Add(time.Second), prompt),
+			subAgentActivity(g.at.Add(10*time.Second), "started", qa), taskComplete(g.at.Add(5*time.Minute), "", ""),
+			codexUserMessage(g.at.Add(time.Hour+time.Second), "now write the fix"), taskComplete(g.at.Add(time.Hour+2*time.Minute), "", ""))
+		refused(t, g, later, qa)
+	})
+	t.Run("a helper that refused after its parent's turn ended", func(t *testing.T) {
+		g := start(t)
+		codexRollout(t, g.home, g.at.Add(-time.Hour), codexUserMessage(g.at.Add(time.Second), prompt),
+			subAgentActivity(g.at.Add(10*time.Second), "started", qa), taskComplete(g.at.Add(time.Minute), "", ""))
+		helperRollout(t, g.home, qa, codexSID, g.at.Add(10*time.Second),
+			map[string]any{"timestamp": stamp(g.at.Add(50 * time.Second)), "type": "event_msg", "payload": map[string]any{"type": "token_count"}})
+		if te, ok := end(t, g, g.run); !ok || te != (TurnError{}) {
+			t.Fatalf("TurnEnd = %+v, %v; want the turn's clean end while its helper works on", te, ok)
+		}
+		// The helper's refusal, written once the turn ended: every later
+		// read of the session sees it.
+		helperRollout(t, g.home, qa, codexSID, g.at.Add(10*time.Second), taskComplete(g.at.Add(2*time.Minute), refusal, CodexCyberPolicy))
+		refused(t, g, g.run, qa)
+		g.e.clock.Add(time.Hour)
+		later := g.e.runIn(RoleJudge, g.s)
+		g.deliver(t, later, store.DeliverPrompt, "now write the fix")
+		codexRollout(t, g.home, g.at.Add(-time.Hour), codexUserMessage(g.at.Add(time.Second), prompt),
+			subAgentActivity(g.at.Add(10*time.Second), "started", qa), taskComplete(g.at.Add(time.Minute), "", ""),
+			codexUserMessage(g.at.Add(time.Hour+time.Second), "now write the fix"), taskComplete(g.at.Add(time.Hour+2*time.Minute), "", ""))
+		refused(t, g, later, qa)
+	})
+	t.Run("the session's own refusal of an earlier turn", func(t *testing.T) {
+		g := start(t)
+		codexRollout(t, g.home, g.at.Add(-2*time.Hour), codexUserMessage(g.at.Add(-time.Hour), "read the spec"),
+			taskComplete(g.at.Add(-59*time.Minute), refusal, CodexCyberPolicy),
+			codexUserMessage(g.at.Add(time.Second), prompt), taskComplete(g.at.Add(time.Minute), "", ""))
+		refused(t, g, g.run, "")
+	})
+	t.Run("a refusal only an error event records", func(t *testing.T) {
+		g := start(t)
+		codexRollout(t, g.home, g.at.Add(-2*time.Hour), codexUserMessage(g.at.Add(-time.Hour), "read the spec"),
+			codexErrorEvent(g.at.Add(-59*time.Minute), refusal, CodexCyberPolicy), taskComplete(g.at.Add(-59*time.Minute), "", ""),
+			codexUserMessage(g.at.Add(time.Second), prompt), taskComplete(g.at.Add(time.Minute), "", ""))
+		refused(t, g, g.run, "")
+	})
+	t.Run("a helper's refusal only an error event records", func(t *testing.T) {
+		g := start(t)
+		helperRollout(t, g.home, qa, codexSID, g.at.Add(10*time.Second),
+			codexErrorEvent(g.at.Add(30*time.Second), refusal, map[string]any{CodexCyberPolicy: map[string]any{}}),
+			taskComplete(g.at.Add(40*time.Second), "", ""))
+		codexRollout(t, g.home, g.at.Add(-time.Hour), codexUserMessage(g.at.Add(time.Second), prompt),
+			subAgentActivity(g.at.Add(10*time.Second), "started", qa), taskComplete(g.at.Add(time.Minute), "", ""))
+		refused(t, g, g.run, qa)
+	})
+	t.Run("a refusal in the rollout of another session's helper", func(t *testing.T) {
+		g := start(t)
+		helperRollout(t, g.home, qa, "01a0fbf8-ffff-7000-8000-00000000000f", g.at.Add(10*time.Second),
+			taskComplete(g.at.Add(30*time.Second), refusal, CodexCyberPolicy))
+		codexRollout(t, g.home, g.at.Add(-time.Hour), codexUserMessage(g.at.Add(time.Second), prompt),
+			subAgentActivity(g.at.Add(10*time.Second), "started", qa), taskComplete(g.at.Add(time.Minute), "", ""))
+		if te, ok := end(t, g, g.run); !ok || te != (TurnError{}) {
+			t.Fatalf("TurnEnd = %+v, %v; want the turn's clean end", te, ok)
+		}
+	})
+	// A pause reads only the turn: a usage limit from before the turn's
+	// text, the session's own or its helper's, is no end of it.
+	t.Run("a usage limit from before the turn", func(t *testing.T) {
+		g := start(t)
+		helperRollout(t, g.home, qa, codexSID, g.at.Add(10*time.Second), taskComplete(g.at.Add(3*time.Minute), limit, "usage_limit_exceeded"))
+		g.e.clock.Add(30 * time.Minute)
+		g.deliver(t, g.run, store.DeliverTell, "go on")
+		codexRollout(t, g.home, g.at.Add(-time.Hour), codexUserMessage(g.at.Add(time.Second), prompt),
+			subAgentActivity(g.at.Add(10*time.Second), "started", qa), taskComplete(g.at.Add(5*time.Minute), limit, "usage_limit_exceeded"),
+			codexUserMessage(g.at.Add(30*time.Minute+time.Second), "go on"), taskComplete(g.at.Add(31*time.Minute), "", ""))
+		if te, ok := end(t, g, g.run); !ok || te != (TurnError{}) {
+			t.Fatalf("TurnEnd = %+v, %v; want the newer turn's clean end, no earlier limit", te, ok)
+		}
+	})
+}
+
+// A read of the session's own turn that fails still has the session's
+// refusals read, its helpers' too (the T4 fix review's P3-4): the screen
+// never shows a helper's refusal, so TurnEnd returned "cannot tell" and
+// the turn read clean. With no refusal, the failed read tells nothing.
+func TestARefusalIsReadWhereTheTurnsOwnReadFails(t *testing.T) {
+	storetest.Serial(t) // swaps codexTurnRead
+	read := codexTurnRead
+	codexTurnRead = func(string, int64, time.Time, string) (TurnError, bool, error) {
+		return TurnError{}, false, errors.New("read rollout: input/output error")
+	}
+	t.Cleanup(func() { codexTurnRead = read })
+	e := newEnv(t)
+	home := t.TempDir()
+	e.m.d.CodexHome = home
+	run := e.codexRun(RoleJudge, nil)
+	s, err := e.st.SessionByID(e.ctx, *run.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := e.clock.Now()
+	const qa = "01a0fbf8-0000-7000-8000-0000000000d1"
+	codexRollout(t, home, now.Add(-time.Hour), codexUserMessage(now.Add(time.Second), run.PromptText),
+		subAgentActivity(now.Add(10*time.Second), "started", qa), taskComplete(now.Add(time.Minute), "", ""))
+	helperRollout(t, home, qa, codexSID, now.Add(10*time.Second), taskComplete(now.Add(20*time.Second), "", ""))
+	if te, ok := e.m.TurnEnd(e.ctx, s, run); ok {
+		t.Fatalf("TurnEnd = %+v, ok; want nothing told by a failed read", te)
+	}
+	helperRollout(t, home, qa, codexSID, now.Add(10*time.Second),
+		taskComplete(now.Add(20*time.Second), "This content was flagged for possible cybersecurity risk.", CodexCyberPolicy))
+	if te, ok := e.m.TurnEnd(e.ctx, s, run); !ok || te.Info != CodexCyberPolicy || te.Helper != qa {
+		t.Fatalf("TurnEnd = %+v, %v; want helper %s's refusal", te, ok, qa)
+	}
+}
+
+// sessionRig is a live Codex session of the judge's role and its run,
+// whose prompt was typed at at, its rollouts under home.
+type sessionRig struct {
+	e    *env
+	home string
+	s    store.Session
+	run  store.Run
+	at   time.Time
+}
+
+// deliver writes the delivery record of text typed into run's session as
+// what, at the clock's now, with no cursor (the rollout is read whole).
+func (g sessionRig) deliver(t *testing.T, run store.Run, what, text string) {
+	t.Helper()
+	if _, err := g.e.st.OpenDelivery(g.e.ctx, store.Delivery{SessionID: g.s.ID, RunID: &run.ID, What: what, Backend: "herdr",
+		Digest: PromptDigest(text)}, true); err != nil {
+		t.Fatal(err)
 	}
 }
 

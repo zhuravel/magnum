@@ -6766,16 +6766,27 @@ seconds later move the task on as soon as they see the turn's end, and only a tu
 `observe` clock. A StopFailure only makes the pass come sooner: the pass decides any pause, as without hooks, from
 what the run's turn produced alone. That is the turn's own record where it shows the turn's end and its error tells
 (a Claude transcript, its last API error or none; a Codex rollout's error, its task_complete's or else the turn's
-error event, where a `codex_error_info` of `cyber_policy` refuses and `usage_limit_exceeded`, `server_overloaded` or
-`unauthorized` pause whatever the words say, and a refusal of a turn one of the session's Codex helper agents ended
-since the turn began, which refuses the turn as the session's own refusal does, though the session's own turn ended
-clean), else the pane's lines after the turn's prompt above the composer (its first line's first 48 characters, or
-the CLI's paste placeholder; a draft in the composer, a paste placeholder too, is never the prompt), else only the
-turn's last output above the composer (the composer's rule labelled with the session's name and Claude Code's "✻
-Cooked for 22m 46s" line under the turn are not output). A Codex turn its rollout ends with no error, and a recorded
-error the patterns do not know, are read from the pane. A pane blocked on a dialog the factory does not answer is
-read the same way: the lines after the turn's prompt, else the dialog's own box (the lines under the rule over it).
-A usage limit, a logout or an overload an earlier turn left on the screen pauses nothing.
+error event, where a `codex_error_info` of `usage_limit_exceeded`, `server_overloaded` or `unauthorized` pauses
+whatever the words say), else the pane's lines after the turn's prompt above the composer (its first line's first 48
+characters, or the CLI's paste placeholder), else only the turn's last output above the composer (the composer's rule
+labelled with the session's name and Claude Code's "✻ Cooked for 22m 46s" line under the turn are not output). A
+refusal is no pause, and no turn bounds it: a `codex_error_info` of `cyber_policy` anywhere in a Codex session, in
+its own rollout or in the rollout of any of its helper agents, from any earlier turn of any run, refuses the turn
+that ended, though that turn ended clean. The factory quits a session on every refusal it reads, so a live session
+that holds one holds a refusal the factory missed. A helper that refuses after its session's last turn is read at
+the end of that session's next turn. Claude Code's composer is found by its rules, however many of its agents are
+listed under it. On other screens, the line marked as input near the bottom is the composer only if no output of a
+turn follows it: a line at the left edge, or one that begins with "⎿" or "└", makes it a prompt the agent took,
+the turn's own where no composer shows. So a draft in the composer (a paste placeholder or the prompt's own first
+characters too) is never the prompt, and an earlier factory prompt above is never taken for the turn's (every
+factory prompt's first line starts alike). The exception: a marked line with only blank or indented lines under it
+reads as the composer (a draft's next line and Codex's status line are indented, and so is a factory prompt's own
+next line), so where no composer shows, a turn's prompt with no output under it is read as one, and the last output
+above it, an earlier turn's, is read. A Codex turn its rollout ends with no error, and a recorded error
+the patterns do not know, are read from the pane. A pane blocked on a dialog the factory does not answer is read the
+same way: the lines after the turn's prompt, else the dialog's own box (the lines under the rule over it), also
+where a line after the prompt shows another prompt. A usage limit, a logout or an overload an earlier turn left on
+the screen pauses nothing.
 Without a usable socket (a path of 104 bytes or more under a deep `MAGNUM_HOME`, a listener
 that fails) it says so once in its log and polls as before ([Agent hooks](#agent-hooks)). A task's wait that costs
 it nothing (a hold, an agent at work in the copy, your pane, a review round of magnum's) logs once at INFO

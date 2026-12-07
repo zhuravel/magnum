@@ -283,6 +283,69 @@ func TestATurnsLimitAboveItsLastBlockStillPauses(t *testing.T) {
 	}
 }
 
+// Where no composer shows, the turn's own prompt is no composer, whatever
+// earlier factory prompt is above it (the T4 fix review's P3-1): an
+// earlier turn's limit above it pauses nothing, and the turn's own limit
+// after it pauses the kind, on the screens of herdr, Rex and herdr-core.
+func TestAnEarlierFactoryPromptAboveATurnWithNoComposer(t *testing.T) {
+	earlier := shown(">", strings.Replace(turnPrompt, "reproduce the bug", "find the cause", 1), false) + "\n"
+	for _, tc := range []struct {
+		name, screen string
+		paused       bool
+	}{
+		{"an earlier turn's limit, the turn ended well", earlier + earlierLimit + shown(">", turnPrompt, false) +
+			"\n⏺ Reproduced: the spec fails on master.\n", false},
+		{"the earlier turn ended well, the turn on a limit", earlier + "⏺ Found it.\n\n" + shown(">", turnPrompt, false) +
+			"\n⏺ Reading the spec.\n  ⎿  You've hit your limit · resets 4pm (UTC)\n", true},
+	} {
+		for _, backend := range screenBackends {
+			t.Run(tc.name+" "+backend, func(t *testing.T) {
+				g := newRig(t)
+				g.launch("fx-repro")
+				id := g.send("fx-repro", turnPrompt)
+				g.observe()
+				g.h.screen(g.agent("fx-repro"), onBackend(backend, tc.screen))
+				g.h.setStatus(g.agent("fx-repro"), herdr.StatusIdle)
+				evs := g.observeN(2)
+				want := EventEnded
+				if tc.paused {
+					want = EventPaused
+				}
+				if len(evs) != 1 || evs[0].Kind != want || evs[0].RunID != id {
+					t.Fatalf("events %+v, want the run %s", evs, want)
+				}
+			})
+		}
+	}
+}
+
+// Claude Code's composer is found by its rules, however many agents it
+// lists under it (the T4 fix review's P3-3): a turn that ended on a limit,
+// its prompt scrolled off, pauses the kind with one agent listed or eight.
+func TestATurnsLimitAboveAComposerThatListsItsAgentsPauses(t *testing.T) {
+	for n := 1; n <= 8; n++ {
+		rest := strings.TrimSuffix(claudeAtRest, " · ← 1 agent\n") + fmt.Sprintf(" · ← %d agents · ↓ to manage\n\n  ⏺ main\n", n)
+		for i := range n {
+			rest += fmt.Sprintf("  ◯ explore-%d  Read the refund path's specs   %ds\n", i+1, 10+i)
+		}
+		for _, backend := range screenBackends {
+			t.Run(fmt.Sprintf("%d agents %s", n, backend), func(t *testing.T) {
+				g := newRig(t)
+				g.launch("fx-repro")
+				id := g.send("fx-repro", turnPrompt)
+				g.observe()
+				g.h.screen(g.agent("fx-repro"), onBackend(backend, "⏺ Reading spec/models/user_spec.rb\n"+
+					"  ⎿  You've hit your limit · resets 4pm (UTC)\n"+rest))
+				g.h.setStatus(g.agent("fx-repro"), herdr.StatusIdle)
+				evs := g.observeN(2)
+				if len(evs) != 1 || evs[0].Kind != EventPaused || evs[0].RunID != id || evs[0].Reason != "usage: claude limit until 16:00" {
+					t.Fatalf("events %+v, want the run paused until 16:00", evs)
+				}
+			})
+		}
+	}
+}
+
 // A pane blocked on a dialog the factory leaves alone is read only as far
 // as the run's turn produced it (the T4 review's P3-2): after the turn's
 // prompt where the screen shows it, else the dialog's own box. An earlier
@@ -306,6 +369,10 @@ func TestAnEarlierTurnsLimitAboveADialogPausesNothing(t *testing.T) {
 			earlierLimit + shown(">", turnPrompt, true) + "\n⏺ I'll pick the theme.\n\n" + theme, false},
 		{"an earlier limit above the dialog, the prompt in a form not looked for",
 			earlierLimit + "> You are an agent of the magnum…\n\n⏺ I'll read the spec.\n\n" + theme, false},
+		// The T4 fix review's P3-2: the last match an earlier turn's
+		// placeholder, a prompt line after it.
+		{"an earlier placeholder and its limit above the prompt in a form not looked for and a dialog",
+			"> [Pasted text #1 +20 lines]\n\n" + earlierLimit + "> You are an agent of the magnum…\n\n⏺ I'll read the spec.\n\n" + theme, false},
 		{"a limit dialog after the prompt", earlierLimit + shown(">", turnPrompt, false) + "\n⏺ I'll read the spec.\n\n" + limit, true},
 		{"a limit dialog, the prompt scrolled off", "⏺ I'll read the spec.\n\n" + limit, true},
 	} {
@@ -661,6 +728,8 @@ func TestARefusedHelperAgentRefusesTheTurn(t *testing.T) {
 			t.Fatalf("the refused fixer's session %+v (%v), want it quit", s, err)
 		}
 	})
+	// A refusal anywhere in the session refuses (the T4 fix review's
+	// P1-1): one from before the turn too.
 	t.Run("a helper refused before the turn", func(t *testing.T) {
 		g := newRig(t)
 		g.launch("fx-cause")
@@ -672,9 +741,192 @@ func TestARefusedHelperAgentRefusesTheTurn(t *testing.T) {
 		g.observe()
 		g.h.screen(g.agent("fx-cause"), shown("›", turnPrompt, false)+clean)
 		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
-		evs := g.observeN(2)
-		if len(evs) != 1 || evs[0].Kind != EventEnded || evs[0].RunID != id {
-			t.Fatalf("events %+v, want the run's end", evs)
+		refusedOnce(t, g.observeN(2), id)
+		if runs, err := g.r.RunsAs(g.task, g.role("fx-cause")); err != nil || runs.Name != "fx-cause-claude" {
+			t.Fatalf("fx-cause runs as %q (%v) after its helper's refusal, want fx-cause-claude", runs.Name, err)
+		}
+	})
+}
+
+// codexApproval is Codex's approval prompt for a command, which magnum
+// answers No.
+const codexApproval = "• Running the specs.\n\n  Would you like to run the following command?\n\n  $ bundle install\n\n" +
+	"› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for this command (a)\n  3. No, and tell Codex what to do differently (esc)\n\n" +
+	"  Press enter to confirm or esc to cancel\n"
+
+// A Codex refusal anywhere in the session refuses the turn, whichever
+// newer turn of the run the health reads (the T4 fix review's P1-1). The
+// turn's start is the run's newest text typed into the pane, and three
+// texts of the factory's own begin a newer turn within one run: the
+// watchdog's nudge of a stage agent, the fixer's time-up line and the
+// continuation after a denied permission prompt. A helper Codex refused at
+// T+3m was read from the newest text's start only, so the newer turn's
+// clean end read as the run's end and Codex went on. Now each run is
+// refused naming the helper, its session quit, and a task's role leaves
+// Codex for its Claude fallback; a helper that outlived its parent's turn
+// and refused after it refuses the session's next run; a usage limit from
+// before the newer turn still pauses nothing.
+func TestARefusalBeforeALaterTextOfTheRunRefusesIt(t *testing.T) {
+	const (
+		sid    = "6a1d5e0c-0000-4000-8000-000000000074"
+		helper = "6a1d5e0c-0000-4000-8000-0000000000a2"
+		words  = "This content was flagged for possible cybersecurity risk."
+	)
+	clean := "\n• Wrote cause.md.\n" + codexAtRest
+	// began writes the session's rollout of the turn of prompt sent at
+	// sent, which started the helper, and the helper's, which Codex
+	// refused at sent+3m (its end, the session's turn going on).
+	began := func(g *rig, prompt string, sent time.Time, end map[string]any) {
+		g.t.Helper()
+		g.metaRollout(sid, sent.Add(-time.Hour))
+		g.addRollout(sid, rolloutUserMessage(sent.Add(time.Second), prompt), rolloutSubAgent(sent.Add(10*time.Second), helper))
+		g.helperRollout(helper, sid, sent.Add(10*time.Second), end)
+	}
+	refusal := func(sent time.Time) map[string]any {
+		return rolloutTaskComplete(sent.Add(3*time.Minute), words, agents.CodexCyberPolicy)
+	}
+	// later writes the newer turn text began at at: the turn it cut short
+	// aborted, the text's own turn ended clean.
+	later := func(g *rig, text string, at time.Time) {
+		g.t.Helper()
+		g.addRollout(sid, map[string]any{"timestamp": at.UTC().Format("2006-01-02T15:04:05.000Z"), "type": "event_msg",
+			"payload": map[string]any{"type": "turn_aborted"}}, rolloutUserMessage(at.Add(time.Second), text),
+			rolloutTaskComplete(at.Add(time.Minute), "", ""))
+	}
+	refused := func(t *testing.T, g *rig, evs []Event, id string) Event {
+		t.Helper()
+		r := only(evs, EventRefused)
+		if len(r) != 1 || r[0].RunID != id || !strings.Contains(r[0].Reason, helper) || len(only(evs, EventEnded)) != 0 {
+			t.Fatalf("events %+v, want run %s refused, naming helper %s", evs, id, helper)
+		}
+		return r[0]
+	}
+	offCodex := func(t *testing.T, g *rig) {
+		t.Helper()
+		if s, err := g.st.LiveSessionByPRRole(g.ctx, g.owner().ID, "fx-cause"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the refused session %+v (%v), want it quit", s, err)
+		}
+		if runs, err := g.r.RunsAs(g.task, g.role("fx-cause")); err != nil || runs.Name != "fx-cause-claude" {
+			t.Fatalf("fx-cause runs as %q (%v) after its helper's refusal, want fx-cause-claude", runs.Name, err)
+		}
+	}
+	stage := func(t *testing.T) (*rig, string, time.Time) {
+		t.Helper()
+		g := newRig(t)
+		g.launch("fx-cause")
+		g.h.setSession(g.agent("fx-cause"), sid)
+		g.observe() // the row takes the session id
+		sent := g.clock.Now()
+		id := g.send("fx-cause", turnPrompt)
+		return g, id, sent
+	}
+
+	t.Run("a stage agent the watchdog nudged", func(t *testing.T) {
+		g, id, sent := stage(t)
+		began(g, turnPrompt, sent, refusal(sent))
+		g.observe()
+		g.h.screen(g.agent("fx-cause"), "Bash(bin/rspec spec/models/user_spec.rb)\nrunning rspec\n")
+		g.clock.Add(g.role("fx-cause").Timeout.Duration - NoProgressAfter)
+		g.watchdog()
+		g.clock.Add(NoProgressAfter)
+		g.watchdog() // the climb's first step: the nudge, within the run
+		if p := g.h.promptTexts(); p[len(p)-1] != nudgeText {
+			t.Fatalf("prompts %q, want the watchdog's nudge last", p)
+		}
+		later(g, nudgeText, g.clock.Now())
+		g.h.screen(g.agent("fx-cause"), shown("›", nudgeText, false)+clean)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		refused(t, g, g.observeN(2), id)
+		offCodex(t, g)
+	})
+	t.Run("the continuation after a denied permission prompt", func(t *testing.T) {
+		g, id, sent := stage(t)
+		began(g, turnPrompt, sent, refusal(sent))
+		g.observe()
+		g.clock.Add(5 * time.Minute)
+		g.h.screen(g.agent("fx-cause"), codexApproval)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusBlocked)
+		g.observe() // denied
+		g.h.screen(g.agent("fx-cause"), "• Running the specs.\n"+codexAtRest)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		g.observe() // the continuation, within the run
+		if p := g.h.promptTexts(); p[len(p)-1] != config.DefaultAfterDenyPrompt {
+			t.Fatalf("prompts %q, want the after-deny continuation last", p)
+		}
+		later(g, config.DefaultAfterDenyPrompt, g.clock.Now())
+		g.h.screen(g.agent("fx-cause"), shown("›", config.DefaultAfterDenyPrompt, false)+clean)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		refused(t, g, g.observeN(2), id)
+		offCodex(t, g)
+	})
+	t.Run("a fixer told its time is up", func(t *testing.T) {
+		g := newRig(t)
+		g.fixerIdentity()
+		role := g.role(config.FactoryFixerRole)
+		role.Kind, role.Model = agents.KindCodex, ""
+		sent := g.clock.Now()
+		ft := g.startFixerTurnAs(5, 7, role)
+		name := fixerAgent(5)
+		g.h.setSession(name, sid)
+		prompts := g.h.promptTexts()
+		began(g, prompts[len(prompts)-1], sent, refusal(sent))
+		g.observe()
+		g.clock.Add(30 * time.Minute)
+		const timeUp = "Your time is up: stop your background work and write your report now."
+		if err := g.r.TellFixer(g.ctx, ft.Run, timeUp); err != nil {
+			t.Fatalf("TellFixer: %v", err)
+		}
+		later(g, timeUp, g.clock.Now())
+		g.h.screen(name, shown("›", timeUp, false)+clean)
+		g.h.setStatus(name, herdr.StatusIdle)
+		if r := refused(t, g, g.observeN(2), ft.Run); r.Work != 5 || r.TaskID != 0 {
+			t.Fatalf("the refusal %+v, want the fix work 5's", r)
+		}
+		if s, err := g.st.LiveSessionByPRRole(g.ctx, g.fixRow(5, "example/shop", 7, fixerHead).ID,
+			config.FactoryFixerRole); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the refused fixer's session %+v (%v), want it quit", s, err)
+		}
+	})
+	t.Run("a helper that refused after its parent's turn ended", func(t *testing.T) {
+		g, first, sent := stage(t)
+		atWork := map[string]any{"timestamp": sent.Add(50 * time.Second).UTC().Format("2006-01-02T15:04:05.000Z"), "type": "event_msg",
+			"payload": map[string]any{"type": "token_count"}}
+		began(g, turnPrompt, sent, atWork)
+		g.addRollout(sid, rolloutTaskComplete(sent.Add(time.Minute), "", ""))
+		g.observe()
+		g.h.screen(g.agent("fx-cause"), shown("›", turnPrompt, false)+clean)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		if evs := g.observeN(2); len(evs) != 1 || evs[0].Kind != EventEnded || evs[0].RunID != first {
+			t.Fatalf("events %+v, want the first run's end while its helper works on", evs)
+		}
+		g.helperRollout(helper, sid, sent.Add(10*time.Second), refusal(sent)) // once the parent's turn ended
+		g.clock.Add(5 * time.Minute)
+		const next = "Now write cause.md from what you found."
+		again := g.clock.Now()
+		second := g.send("fx-cause", next)
+		g.addRollout(sid, rolloutUserMessage(again.Add(time.Second), next), rolloutTaskComplete(again.Add(time.Minute), "", ""))
+		g.observe()
+		g.h.screen(g.agent("fx-cause"), shown("›", next, false)+clean)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		refused(t, g, g.observeN(2), second)
+		offCodex(t, g)
+	})
+	t.Run("a usage limit from before the newer turn", func(t *testing.T) {
+		g, id, sent := stage(t)
+		limit := rolloutTaskComplete(sent.Add(3*time.Minute), "You've hit your usage limit. Try again at 4:05 PM.", "usage_limit_exceeded")
+		began(g, turnPrompt, sent, limit)
+		g.addRollout(sid, rolloutErrorEvent(sent.Add(4*time.Minute), "You've hit your usage limit. Try again at 4:05 PM.", "usage_limit_exceeded"))
+		g.observe()
+		g.h.screen(g.agent("fx-cause"), "Bash(bin/rspec spec/models/user_spec.rb)\nrunning rspec\n")
+		g.clock.Add(g.role("fx-cause").Timeout.Duration - NoProgressAfter)
+		g.watchdog()
+		g.clock.Add(NoProgressAfter)
+		g.watchdog()
+		later(g, nudgeText, g.clock.Now())
+		g.h.screen(g.agent("fx-cause"), shown("›", nudgeText, false)+clean)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		if evs := g.observeN(2); len(evs) != 1 || evs[0].Kind != EventEnded || evs[0].RunID != id {
+			t.Fatalf("events %+v, want the run's end, no pause", evs)
 		}
 	})
 }
