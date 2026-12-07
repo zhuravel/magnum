@@ -91,6 +91,7 @@ type fakeRuntime struct {
 	startOverErr  error    // what StartOver answers (a drain for a reboot); nil: it starts the role over
 	runs          int
 	sendErr       error
+	sendErrFor    map[string]error // what Send answers for a role, after sendErr
 	quits         []int64
 	quitErr       error
 	roleQuits     []string // the QuitRole calls, "<task key>/<role>"
@@ -484,8 +485,7 @@ func (f *fakeRuntime) Launch(ctx context.Context, t registry.Task, a registry.At
 // unknown and its run pending.
 func (f *fakeRuntime) Send(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role, text string) (string, error) {
 	f.mu.Lock()
-	if f.sendErr != nil {
-		err := f.sendErr
+	if err := cmpErr(f.sendErr, f.sendErrFor[role.Name]); err != nil {
 		f.mu.Unlock()
 		return "", err
 	}

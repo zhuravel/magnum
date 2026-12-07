@@ -761,11 +761,13 @@ const codexApproval = "• Running the specs.\n\n  Would you like to run the fol
 // watchdog's nudge of a stage agent, the fixer's time-up line and the
 // continuation after a denied permission prompt. A helper Codex refused at
 // T+3m was read from the newest text's start only, so the newer turn's
-// clean end read as the run's end and Codex went on. Now each run is
-// refused naming the helper, its session quit, and a task's role leaves
+// clean end read as the run's end and Codex went on. Since T6 none of
+// those texts is typed (the T4 fix-2 review's P2-1: agents reads the
+// session's refusals before any text): each run is refused naming the
+// helper at the next Observe, its session quit, and a task's role leaves
 // Codex for its Claude fallback; a helper that outlived its parent's turn
-// and refused after it refuses the session's next run; a usage limit from
-// before the newer turn still pauses nothing.
+// and refused after it refuses the session's next text, which is never
+// typed; a usage limit from before the newer turn still pauses nothing.
 func TestARefusalBeforeALaterTextOfTheRunRefusesIt(t *testing.T) {
 	const (
 		sid    = "6a1d5e0c-0000-4000-8000-000000000074"
@@ -829,14 +831,11 @@ func TestARefusalBeforeALaterTextOfTheRunRefusesIt(t *testing.T) {
 		g.clock.Add(g.role("fx-cause").Timeout.Duration - NoProgressAfter)
 		g.watchdog()
 		g.clock.Add(NoProgressAfter)
-		g.watchdog() // the climb's first step: the nudge, within the run
-		if p := g.h.promptTexts(); p[len(p)-1] != nudgeText {
-			t.Fatalf("prompts %q, want the watchdog's nudge last", p)
+		g.watchdog() // the climb's first step: the nudge, within the run, never typed
+		if p := g.h.promptTexts(); p[len(p)-1] != turnPrompt {
+			t.Fatalf("prompts %q, want the turn's prompt last: no nudge typed into the refused session", p)
 		}
-		later(g, nudgeText, g.clock.Now())
-		g.h.screen(g.agent("fx-cause"), shown("›", nudgeText, false)+clean)
-		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
-		refused(t, g, g.observeN(2), id)
+		refused(t, g, g.observe(), id)
 		offCodex(t, g)
 	})
 	t.Run("the continuation after a denied permission prompt", func(t *testing.T) {
@@ -847,16 +846,15 @@ func TestARefusalBeforeALaterTextOfTheRunRefusesIt(t *testing.T) {
 		g.h.screen(g.agent("fx-cause"), codexApproval)
 		g.h.setStatus(g.agent("fx-cause"), herdr.StatusBlocked)
 		g.observe() // denied
+		g.addRollout(sid, map[string]any{"timestamp": g.clock.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "type": "event_msg",
+			"payload": map[string]any{"type": "turn_aborted"}}) // Codex's turn, cut by the No
 		g.h.screen(g.agent("fx-cause"), "• Running the specs.\n"+codexAtRest)
 		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
-		g.observe() // the continuation, within the run
-		if p := g.h.promptTexts(); p[len(p)-1] != config.DefaultAfterDenyPrompt {
-			t.Fatalf("prompts %q, want the after-deny continuation last", p)
+		evs := g.observe() // the continuation, within the run, never typed
+		if p := g.h.promptTexts(); p[len(p)-1] != turnPrompt {
+			t.Fatalf("prompts %q, want the turn's prompt last: no continuation typed into the refused session", p)
 		}
-		later(g, config.DefaultAfterDenyPrompt, g.clock.Now())
-		g.h.screen(g.agent("fx-cause"), shown("›", config.DefaultAfterDenyPrompt, false)+clean)
-		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
-		refused(t, g, g.observeN(2), id)
+		refused(t, g, append(evs, g.observeN(2)...), id)
 		offCodex(t, g)
 	})
 	t.Run("a fixer told its time is up", func(t *testing.T) {
@@ -873,13 +871,13 @@ func TestARefusalBeforeALaterTextOfTheRunRefusesIt(t *testing.T) {
 		g.observe()
 		g.clock.Add(30 * time.Minute)
 		const timeUp = "Your time is up: stop your background work and write your report now."
-		if err := g.r.TellFixer(g.ctx, ft.Run, timeUp); err != nil {
-			t.Fatalf("TellFixer: %v", err)
+		if err := g.r.TellFixer(g.ctx, ft.Run, timeUp); !errors.Is(err, agents.ErrCodexRefused) {
+			t.Fatalf("TellFixer: %v, want agents.ErrCodexRefused: nothing typed", err)
 		}
-		later(g, timeUp, g.clock.Now())
-		g.h.screen(name, shown("›", timeUp, false)+clean)
-		g.h.setStatus(name, herdr.StatusIdle)
-		if r := refused(t, g, g.observeN(2), ft.Run); r.Work != 5 || r.TaskID != 0 {
+		if p := g.h.promptTexts(); p[len(p)-1] == timeUp {
+			t.Fatalf("prompts %q, want no time-up line typed into the refused session", p)
+		}
+		if r := refused(t, g, g.observe(), ft.Run); r.Work != 5 || r.TaskID != 0 {
 			t.Fatalf("the refusal %+v, want the fix work 5's", r)
 		}
 		if s, err := g.st.LiveSessionByPRRole(g.ctx, g.fixRow(5, "example/shop", 7, fixerHead).ID,
@@ -902,13 +900,14 @@ func TestARefusalBeforeALaterTextOfTheRunRefusesIt(t *testing.T) {
 		g.helperRollout(helper, sid, sent.Add(10*time.Second), refusal(sent)) // once the parent's turn ended
 		g.clock.Add(5 * time.Minute)
 		const next = "Now write cause.md from what you found."
-		again := g.clock.Now()
-		second := g.send("fx-cause", next)
-		g.addRollout(sid, rolloutUserMessage(again.Add(time.Second), next), rolloutTaskComplete(again.Add(time.Minute), "", ""))
-		g.observe()
-		g.h.screen(g.agent("fx-cause"), shown("›", next, false)+clean)
-		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
-		refused(t, g, g.observeN(2), second)
+		if id, err := g.r.Send(g.ctx, g.task, g.attempt, g.role("fx-cause"), next); id != "" || !errors.Is(err, agents.ErrCodexRefused) {
+			t.Fatalf("Send = %q, %v; want nothing typed, agents.ErrCodexRefused", id, err)
+		}
+		evs := g.observe()
+		if r := only(evs, EventRefused); len(r) != 1 || r[0].RunID == "" || r[0].RunID == first {
+			t.Fatalf("events %+v, want the refusal of the run the next text made", evs)
+		}
+		refused(t, g, evs, only(evs, EventRefused)[0].RunID)
 		offCodex(t, g)
 	})
 	t.Run("a usage limit from before the newer turn", func(t *testing.T) {

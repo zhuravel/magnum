@@ -89,12 +89,21 @@ const RecoveryPrefix = "recovery: "
 // your answers and decisions with.
 const SurfaceLiaison = "liaison"
 
+// SurfaceSession is the surface of an EventRefused of a task's Codex
+// session with no turn of a run to end: an idle session an observe pass
+// read, or an earlier session read before a Codex role of the task
+// starts (refused.go). The task's refusal, as SurfaceLiaison's, no run of
+// its stage: the engine marks the task and rebuilds its stage's run, whose
+// Codex sessions quit.
+const SurfaceSession = "session"
+
 // Event is one thing the runtime saw on a run of a task's role. Turns are
 // an EventTyped's, and Surface where they were typed: SurfaceLiaison for
 // the task's liaison's pane, "" for a pane of the task's roles. An
 // EventRefused on SurfaceLiaison is a Codex refusal of a turn on the task's
 // liaison's row (the liaison's, or a role's Ask started there): the task's
-// refusal, no run of its stage. Work is the pr_work id of an event of a
+// refusal, no run of its stage; on SurfaceSession, one of a session of
+// the task's with no run to end. Work is the pr_work id of an event of a
 // PR's fixer (fixer.go), whose TaskID is 0.
 type Event struct {
 	TaskID  int64

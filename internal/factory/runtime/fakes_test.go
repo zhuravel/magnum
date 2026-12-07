@@ -565,16 +565,17 @@ func (f *fakeHerdr) runCalls() []paneRunCall {
 // and registry, a fake clock every sleep moves, and scripted readings of
 // memory, Codex's usage and Codex's login.
 type rig struct {
-	t     *testing.T
-	ctx   context.Context
-	clock *storetest.Clock
-	h     *fakeHerdr
-	hint  bool // the runtime reads h as a hint backend's (onHint)
-	st    *store.Store
-	reg   *registry.Registry
-	cfg   *config.Config
-	run   *execx.Fake
-	r     *Runtime
+	t      *testing.T
+	ctx    context.Context
+	clock  *storetest.Clock
+	h      *fakeHerdr
+	hint   bool // the runtime reads h as a hint backend's (onHint), named hintAs ("" = rex)
+	hintAs string
+	st     *store.Store
+	reg    *registry.Registry
+	cfg    *config.Config
+	run    *execx.Fake
+	r      *Runtime
 
 	mu         sync.Mutex
 	memLevel   int
@@ -669,7 +670,7 @@ func (g *rig) restart() {
 	t.Helper()
 	var panes agents.Herdr = g.h
 	if g.hint {
-		panes = hintHerdr{g.h}
+		panes = hintHerdr{g.h, g.hintAs}
 	}
 	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: panes, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,

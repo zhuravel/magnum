@@ -242,6 +242,10 @@ func (r *Runtime) onObservation(ctx context.Context, o agents.Observation) []Eve
 		r.forget(fmt.Sprintf("blocked:%d", o.Session.ID))
 	}
 	switch o.Kind {
+	case "":
+		if o.Run == nil { // an idle session with no turn in flight: a full pass's
+			return r.idleRefusal(ctx, o.Session) // refused.go
+		}
 	case agents.ObsCompleted:
 		if o.Run != nil {
 			return r.completed(ctx, o.Session, *o.Run)
@@ -341,21 +345,14 @@ func (r *Runtime) settleLiaisonRun(ctx context.Context, run store.Run) {
 // as a run of the task's stage.
 func (r *Runtime) liaisonCompleted(ctx context.Context, s store.Session, pr store.PR, run store.Run) []Event {
 	r.settleLiaisonRun(ctx, run)
-	id, ok := LiaisonTask(pr.NodeID)
-	kind := store.Deref(s.AgentKind)
-	if !ok || kind != agents.KindCodex {
+	if _, ok := LiaisonTask(pr.NodeID); !ok || store.Deref(s.AgentKind) != agents.KindCodex {
 		return nil
 	}
 	h := r.health(ctx, s, run)
 	if h.Kind != agents.HealthRefused {
 		return nil
 	}
-	r.calm("", run.Role, id, kind, true)
-	if err := r.mgr.Quit(ctx, s); err != nil { // never prompted again: nothing is retried
-		r.log.Warn("quit a refused session on a liaison's row", "task", id, "role", run.Role, "err", err)
-	}
-	return []Event{{TaskID: id, Role: run.Role, RunID: run.ID, Kind: EventRefused, Reason: kind + ": " + cmpText(h.Detail, "a safety warning"),
-		Surface: SurfaceLiaison}}
+	return r.liaisonRefused(ctx, s, pr, run, h) // refused.go
 }
 
 // completed is a run that ended (two idle ticks): its screen after its
@@ -403,15 +400,7 @@ func (r *Runtime) completed(ctx context.Context, s store.Session, run store.Run)
 		ev.Kind, ev.Reason = EventPaused, w.Error()
 		return []Event{ev}
 	case agents.HealthRefused:
-		r.calm(run.TargetSHA, run.Role, t.ID, kind, true)
-		r.abandon(ctx, run.ID, "refused: "+h.Detail)
-		r.record(ctx, registry.RoleRun{AttemptID: run.TargetSHA, Role: run.Role, Ended: r.now(), Outcome: "failed:refused",
-			EndWhy: textx.Clip(h.Detail, 300)})
-		if err := r.mgr.Quit(ctx, s); err != nil { // never prompted again: nothing is retried
-			r.log.Warn("quit a refused session", "role", run.Role, "err", err)
-		}
-		ev.Kind, ev.Reason = EventRefused, kind+": "+cmpText(h.Detail, "a safety warning")
-		return []Event{ev}
+		return r.stageRefused(ctx, t, s, run, h) // refused.go
 	}
 	r.ended(ctx, run)
 	ev.Kind = EventEnded
@@ -492,11 +481,7 @@ var codexInfoHealth = map[string]agents.HealthKind{
 // usage limit was ever seen recorded); a Claude turn's clean end is ok.
 func (r *Runtime) endHealth(kind string, end agents.TurnError) (agents.Health, bool) {
 	if end.Info == agents.CodexCyberPolicy {
-		h := agents.Health{Kind: agents.HealthRefused, Detail: end.Message}
-		if end.Helper != "" {
-			h.Detail = "helper agent " + end.Helper + ": " + end.Message
-		}
-		return h, true
+		return refusedHealth(end), true
 	}
 	if end.Message == "" && end.Info == "" {
 		return agents.Health{Kind: agents.HealthOK}, kind != agents.KindCodex

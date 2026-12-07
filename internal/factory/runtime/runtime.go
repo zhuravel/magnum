@@ -631,7 +631,7 @@ func (r *Runtime) mayRestart(ctx context.Context, t registry.Task, st *roleState
 	r.mu.Lock()
 	refused := st.refused
 	r.mu.Unlock()
-	if refused || (st.role.AgentKind() == agents.KindCodex && r.codexNever(t)) {
+	if refused || (st.role.AgentKind() == agents.KindCodex && r.codexNever(t)) || r.codexClear(ctx, t, st.role, 0) != nil {
 		return errRefusedRole
 	}
 	if err := r.stageMay(ctx, t, st.role); err != nil {
@@ -744,8 +744,11 @@ func (r *Runtime) Launch(ctx context.Context, t registry.Task, a registry.Attemp
 	}
 	run := make([]config.Role, 0, len(roles))
 	levels := make([]int, 0, len(roles))
-	for _, role := range roles {
-		role, err := r.RunsAs(t, role)
+	for _, spec := range roles {
+		role, err := r.RunsAs(t, spec)
+		if err == nil && r.codexClear(ctx, t, role, 0) != nil { // refused.go: a Codex session of the task refused
+			role, err = r.RunsAs(t, spec) // its fallback, Codex off the task now
+		}
 		if err != nil {
 			return fmt.Errorf("launch %s: %w", a.ID, err)
 		}
@@ -827,6 +830,9 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 		return "", fmt.Errorf("the liaison of %s: no factory role %s", taskKey(t), LiaisonRole)
 	}
 	role, err := r.RunsAs(t, spec)
+	if err == nil && r.codexClear(ctx, t, role, 0) != nil { // refused.go: a Codex session of the task refused
+		role, err = r.RunsAs(t, spec)
+	}
 	if err != nil {
 		return "", fmt.Errorf("the liaison of %s: %w", taskKey(t), err)
 	}
@@ -854,7 +860,8 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 		return pane, fmt.Errorf("the liaison of %s: %w", taskKey(t), err)
 	}
 	if due {
-		if _, err := r.mgr.Prompt(ctx, pr, agents.Role(role.Name), store.RunInitial, prompt); err != nil {
+		if id, err := r.mgr.Prompt(ctx, pr, agents.Role(role.Name), store.RunInitial, prompt); err != nil {
+			r.refusedSend(ctx, id, err) // refused.go
 			return pane, fmt.Errorf("the liaison of %s: its first prompt: %w", taskKey(t), err)
 		}
 		return pane, nil
@@ -971,6 +978,9 @@ func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, 
 	tl.Lock()
 	defer tl.Unlock()
 	runAs, err := r.RunsAs(t, role)
+	if err == nil && r.codexClear(ctx, t, runAs, 0) != nil { // refused.go: a Codex session of the task refused
+		runAs, err = r.RunsAs(t, role)
+	}
 	if err != nil {
 		return "", fmt.Errorf("ask %s of %s: %w", role.Name, taskKey(t), err)
 	}
@@ -1005,7 +1015,8 @@ func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, 
 	if err != nil || !due {
 		return pane, err
 	}
-	if _, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunInitial, prompt); err != nil {
+	if id, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunInitial, prompt); err != nil {
+		r.refusedSend(ctx, id, err) // refused.go
 		return pane, fmt.Errorf("ask %s of %s: its prompt: %w", runAs.Name, taskKey(t), err)
 	}
 	return pane, nil
@@ -1023,6 +1034,9 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
 	tl.Lock()
 	defer tl.Unlock()
 	runAs, err := r.RunsAs(t, role)
+	if err == nil && r.codexClear(ctx, t, runAs, 0) != nil { // refused.go: a Codex session of the task refused
+		runAs, err = r.RunsAs(t, role)
+	}
 	if err != nil {
 		return fmt.Errorf("ask %s of %s again: %w", role.Name, taskKey(t), err)
 	}
@@ -1036,7 +1050,8 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
 	if _, live, err := r.liveLiaison(ctx, pr, runAs.Name); err != nil || !live {
 		return cmp.Or(err, fmt.Errorf("ask %s of %s again: it has no live session", runAs.Name, taskKey(t)))
 	}
-	if _, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunNudge, text); err != nil {
+	if id, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunNudge, text); err != nil {
+		r.refusedSend(ctx, id, err) // refused.go
 		return fmt.Errorf("ask %s of %s again: %w", runAs.Name, taskKey(t), err)
 	}
 	return nil

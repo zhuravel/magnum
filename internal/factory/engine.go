@@ -1803,9 +1803,10 @@ func (e *Engine) observe(ctx context.Context) {
 			e.Kick()
 			continue
 		}
-		if ev.Kind == runtime.EventRefused && ev.Surface == runtime.SurfaceLiaison {
-			// A turn on the task's liaison's row (a recommendation's): the task's refusal, as a stage agent's, never a
-			// run of its stage; the next tick ends the turn (recommend.go: turnOff).
+		if ev.Kind == runtime.EventRefused && (ev.Surface == runtime.SurfaceLiaison || ev.Surface == runtime.SurfaceSession) {
+			// A turn on the task's liaison's row (a recommendation's), or a session of the task's with no run to end
+			// (an idle one an observe pass read, an earlier one read before a Codex role starts): the task's refusal,
+			// as a stage agent's, never a run of its stage; the next tick ends the turn (recommend.go: turnOff).
 			e.codexRefused(ctx, ev)
 			e.Kick()
 			continue
@@ -1830,8 +1831,10 @@ func (e *Engine) observe(ctx context.Context) {
 	}
 }
 
-// codexRefused marks the task of a refused Codex role (a stage's, or a
-// turn's on the task's liaison's row: a recommendation's, SurfaceLiaison)
+// codexRefused marks the task of a refused Codex role (a stage's, a
+// turn's on the task's liaison's row: a recommendation's, SurfaceLiaison,
+// or a session's of the task with no run to end, SurfaceSession: an idle
+// one an observe pass read, an earlier one read before a Codex role starts)
 // never for Codex again (Task.CodexNever), at once and in the registry, so no restart and no stage
 // lets Codex back on it: a cybersecurity or abuse warning is never retried
 // (the account is at stake). The update sets the mark in whatever state the
@@ -1874,10 +1877,11 @@ func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 			// review.go: a local round of the task's in flight with Codex roles (a liaison's turn can be refused while one
 			// runs); stack_held.go: the tasks that hold its code, marked at once, as markCodexNever marks them.
 			e.cancelCodexRound(ctx, t, ev.Role+" was refused by Codex")
-			if ev.Surface == runtime.SurfaceLiaison {
+			if ev.Surface == runtime.SurfaceLiaison || ev.Surface == runtime.SurfaceSession {
 				// The agents stage's run, rebuilt with the mark at its next pass, as markCodexNever drops it: no event
-				// of the liaison's reaches the stage, whose run would keep its Codex sessions. A stage agent's refusal
-				// goes to the stage's inbox, which quits them and sets the refused role's files aside first.
+				// of the liaison's, or of a session with no run, reaches the stage, whose run would keep its Codex
+				// sessions. A stage agent's refusal goes to the stage's inbox, which quits them and sets the refused
+				// role's files aside first.
 				delete(e.agentRuns, t.ID)
 			}
 			e.markHolders(ctx, t)

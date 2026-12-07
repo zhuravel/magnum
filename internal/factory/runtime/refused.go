@@ -1,0 +1,314 @@
+package runtime
+
+// A Codex refusal the factory reads outside a turn's end (DECISIONS "The
+// factory reads a Codex session's refusals before it types or starts").
+// Codex never works on content it refused: the agents manager types
+// nothing into a Codex session that holds a refusal (agents.RefusedError),
+// and the factory ends that session's work as a refused turn's end does
+// (refusedRun). Before it starts a Codex session of a task's role (a
+// launch, a restart, a resume, a talk, an ask) or sends a stage's prompt
+// to one, it reads the refusals of the task's other Codex sessions, its
+// liaison's too (codexClear); before a fixer on Codex, those of the PR
+// work's (fixerClear). An observe pass reads each live idle Codex session
+// (idleRefusal): a helper agent that outlived its parent's turn refuses
+// while no text is due.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// errEarlierRefusal is a Codex role of a task or a PR's work that does not
+// start, and gets no prompt, because one of the work's Codex sessions
+// holds a refusal: its fallback takes the role.
+var errEarlierRefusal = fmt.Errorf("a Codex session of this work holds a refusal: %w", agents.ErrCodexRefused)
+
+// refusedHealth is the health of Codex's refusal te (agents.TurnEnd,
+// agents.Manager.SessionRefusal): refused, a helper agent's naming the
+// helper.
+func refusedHealth(te agents.TurnError) agents.Health {
+	h := agents.Health{Kind: agents.HealthRefused, Detail: te.Message}
+	if te.Helper != "" {
+		h.Detail = "helper agent " + te.Helper + ": " + te.Message
+	}
+	return h
+}
+
+// refusedReason is an EventRefused's reason for a refusal of kind.
+func refusedReason(kind string, h agents.Health) string {
+	return kind + ": " + cmpText(h.Detail, "a safety warning")
+}
+
+// refusedSend takes err, the error of a text for run runID: when the
+// agents manager typed nothing because the Codex session holds a refusal
+// (an agents.RefusedError), the run ends as a refused turn's end ends it
+// (refusedRun), its events queued for the next Observe, and it reports
+// true. Such an error is never a failed send whose recovery would start
+// the role on Codex again.
+func (r *Runtime) refusedSend(ctx context.Context, runID string, err error) bool {
+	rerr, ok := errors.AsType[*agents.RefusedError](err)
+	if !ok {
+		return false
+	}
+	ctx = context.WithoutCancel(ctx)
+	s, serr := r.st.SessionByID(ctx, rerr.Session)
+	if serr != nil {
+		r.log.Warn("a refused Codex session: read its row", "session", rerr.Session, "err", serr)
+		return true
+	}
+	h := refusedHealth(rerr.End)
+	var evs []Event
+	if run, rerr := r.st.RunByID(ctx, runID); runID != "" && rerr == nil {
+		r.toldRefusal(s.ID)
+		evs = r.refusedRun(ctx, s, run, h)
+	} else {
+		evs = r.refusedSession(ctx, s, h)
+	}
+	for _, ev := range evs {
+		r.emit("", ev)
+	}
+	return true
+}
+
+// refusedRun ends run of session s on Codex's refusal h, by the run's
+// owner row: a task's stage run (stageRefused), a turn on its liaison's
+// row (liaisonRefused), a PR's fixer (fixerRefused). It returns the
+// events.
+func (r *Runtime) refusedRun(ctx context.Context, s store.Session, run store.Run, h agents.Health) []Event {
+	t, pr, err := r.ownerOf(ctx, run.PRID)
+	switch {
+	case errors.Is(err, errLiaisonRow):
+		return r.liaisonRefused(ctx, s, pr, run, h)
+	case errors.Is(err, errFixRow):
+		return r.fixerRefused(ctx, s, pr, run, h)
+	case err != nil:
+		r.quitRefused(ctx, s)
+		return nil
+	}
+	return r.stageRefused(ctx, t, s, run, h)
+}
+
+// stageRefused is the refused end of run, a stage role's turn in session
+// s of task t: the role never runs again on Codex (calm: its task's Codex
+// roles run as their fallback from now on), the run abandoned and its
+// RoleRun failed:refused, the session quit, never prompted again, and an
+// EventRefused of the run, which the stage takes (its Codex roles quit and
+// relaunched as their fallback) and the engine marks the task for.
+func (r *Runtime) stageRefused(ctx context.Context, t registry.Task, s store.Session, run store.Run, h agents.Health) []Event {
+	kind := store.Deref(s.AgentKind)
+	r.calm(run.TargetSHA, run.Role, t.ID, kind, true)
+	r.abandon(ctx, run.ID, "refused: "+h.Detail)
+	r.record(ctx, registry.RoleRun{AttemptID: run.TargetSHA, Role: run.Role, Ended: r.now(), Outcome: "failed:refused",
+		EndWhy: textx.Clip(h.Detail, 300)})
+	r.quitRefused(ctx, s)
+	return []Event{{TaskID: t.ID, Role: run.Role, RunID: run.ID, Kind: EventRefused, Reason: refusedReason(kind, h)}}
+}
+
+// liaisonRefused is the refused end of run, a turn on task's liaison's row
+// pr (the liaison's, or an Ask's): the task's refusal, as a stage agent's
+// is, its session quit, and an EventRefused on the liaison's surface.
+func (r *Runtime) liaisonRefused(ctx context.Context, s store.Session, pr store.PR, run store.Run, h agents.Health) []Event {
+	id, ok := LiaisonTask(pr.NodeID)
+	kind := store.Deref(s.AgentKind)
+	if !ok || kind != agents.KindCodex {
+		return nil
+	}
+	r.calm("", run.Role, id, kind, true)
+	r.quitRefused(ctx, s)
+	return []Event{{TaskID: id, Role: run.Role, RunID: run.ID, Kind: EventRefused, Reason: refusedReason(kind, h), Surface: SurfaceLiaison}}
+}
+
+// fixerRefused is the refused end of run, a PR fixer's turn on fix row
+// pr: the run abandoned "refused: …", the session quit, and an
+// EventRefused of the PR's work, which the engine marks the work for.
+func (r *Runtime) fixerRefused(ctx context.Context, s store.Session, pr store.PR, run store.Run, h agents.Health) []Event {
+	id, _ := FixWorkOf(pr.NodeID)
+	r.endRun(ctx, run.ID, "refused: "+h.Detail)
+	r.quitRefused(ctx, s)
+	return []Event{{Work: id, Role: run.Role, RunID: run.ID, Kind: EventRefused, Reason: refusedReason(store.Deref(s.AgentKind), h)}}
+}
+
+// refusedSession is the refusal h of Codex session s read outside a
+// text's send: one an observe pass read in an idle session (idleRefusal),
+// one read in a session of the work before a Codex role starts or a step
+// of the runtime's restarts one (codexClear, fixerClear). A run of the
+// session's still in flight ends refused as a turn's end ends it
+// (refusedRun: the stage's, the liaison's, the fixer's own refused end).
+// With none, the session, when live, is quit, and on a task's row the
+// event is on the session's surface (SurfaceSession: the engine marks the
+// task and rebuilds its stage's run, whose Codex sessions quit), on its
+// liaison's row on the liaison's, on a fix row the PR work's. Each
+// session's refusal is told once.
+func (r *Runtime) refusedSession(ctx context.Context, s store.Session, h agents.Health) []Event {
+	first := r.toldRefusal(s.ID)
+	if runs := r.sessionRuns(ctx, s); len(runs) > 0 {
+		var evs []Event
+		for _, run := range runs {
+			evs = append(evs, r.refusedRun(ctx, s, run, h)...)
+		}
+		return evs
+	}
+	kind := store.Deref(s.AgentKind)
+	pr, err := r.st.PRByID(ctx, s.PRID)
+	if err != nil {
+		r.quitRefused(ctx, s)
+		return nil
+	}
+	ev := Event{Role: s.Role, Kind: EventRefused, Reason: refusedReason(kind, h)}
+	switch id, liaison := LiaisonTask(pr.NodeID); {
+	case liaison:
+		r.calm("", s.Role, id, kind, true)
+		ev.TaskID, ev.Surface = id, SurfaceLiaison
+	default:
+		work, fix := FixWorkOf(pr.NodeID)
+		if fix {
+			ev.Work = work
+			break
+		}
+		t, err := r.reg.TaskByID(ctx, int64(pr.Number))
+		if err != nil {
+			r.quitRefused(ctx, s)
+			return nil
+		}
+		r.calm(pr.HeadSHA, s.Role, t.ID, kind, true)
+		ev.TaskID, ev.Surface = t.ID, SurfaceSession
+	}
+	r.quitRefused(ctx, s)
+	if !first {
+		return nil
+	}
+	return []Event{ev}
+}
+
+// toldRefusal reports whether this is the first time session id's refusal
+// is told; a later read of the session (its refusal stays in its
+// rollouts) tells nothing more.
+func (r *Runtime) toldRefusal(id int64) bool {
+	return r.first("refused-session:" + strconv.FormatInt(id, 10))
+}
+
+// sessionRuns are the runs of session s still in flight: those it took,
+// and, while it is live, its role's on its row that no session took yet.
+func (r *Runtime) sessionRuns(ctx context.Context, s store.Session) []store.Run {
+	runs, err := r.st.RunsByPR(ctx, s.PRID)
+	if err != nil {
+		return nil
+	}
+	live := s.State == store.SessionLive || s.State == store.SessionStarting
+	var out []store.Run
+	for _, run := range runs {
+		if !inFlight(run) || run.Role != s.Role {
+			continue
+		}
+		if (run.SessionID != nil && *run.SessionID == s.ID) || (run.SessionID == nil && live) {
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
+// quitRefused quits session s, which holds a Codex refusal, when it is
+// live: it is never prompted again, and nothing is retried.
+func (r *Runtime) quitRefused(ctx context.Context, s store.Session) {
+	if s.State != store.SessionLive && s.State != store.SessionStarting {
+		return
+	}
+	if err := r.mgr.Quit(context.WithoutCancel(ctx), s); err != nil {
+		r.log.Warn("quit a refused Codex session", "session", s.ID, "role", s.Role, "err", err)
+	}
+}
+
+// idleRefusal reads live Codex session s, idle with no turn in flight
+// (an observe pass's observation of it), for a refusal no read has seen:
+// a helper agent that outlived its parent's turn and refused after its
+// end. The read takes only what the session's rollouts gained since the
+// last one. A session that never had a prompt has no turn to hold one.
+func (r *Runtime) idleRefusal(ctx context.Context, s store.Session) []Event {
+	if store.Deref(s.AgentKind) != agents.KindCodex || s.LastPromptAt == nil {
+		return nil
+	}
+	te, found := r.mgr.SessionRefusal(s)
+	if !found {
+		return nil
+	}
+	return r.refusedSession(ctx, s, refusedHealth(te))
+}
+
+// codexClear reads, before role (as task t runs it) starts a Codex
+// session or gets a prompt in one, the refusals of the task's Codex
+// sessions, its liaison's row's too, in any state: one a quit, a park or
+// a crash left unread. A refusal there is the task's (refusedSession: its
+// events queued, Codex off the task in this runtime at once, RunsAs on the
+// fallback), and errEarlierRefusal is returned. Session target (0 for
+// none) is left to the read of the text the caller types into it next
+// (Send's role's live session): its refusal ends the run that text makes
+// (refusedSend), the stage's own refused end. A role of another kind reads
+// nothing.
+func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.Role, target int64) error {
+	if role.AgentKind() != agents.KindCodex || t.ID == 0 {
+		return nil
+	}
+	var rows []store.PR
+	if pr, err := r.ownerRow(ctx, t.ID); err == nil {
+		rows = append(rows, pr)
+	}
+	if pr, err := liaisonRowIn(ctx, r.st, t.ID); err == nil {
+		rows = append(rows, pr)
+	}
+	if r.rowsRefused(ctx, rows, target) {
+		return fmt.Errorf("%s of %s: %w", role.Name, taskKey(t), errEarlierRefusal)
+	}
+	return nil
+}
+
+// fixerClear is codexClear for a fixer of PR work work on role: the
+// refusals of the work's fix row's Codex sessions.
+func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) error {
+	if role.AgentKind() != agents.KindCodex {
+		return nil
+	}
+	pr, err := fixRowIn(ctx, r.st, work)
+	if err != nil {
+		return nil // no fix row: no session of the work's yet
+	}
+	if r.rowsRefused(ctx, []store.PR{pr}, 0) {
+		return fmt.Errorf("the fixer of PR work %d: %w", work, errEarlierRefusal)
+	}
+	return nil
+}
+
+// rowsRefused reads the Codex sessions of rows but session skip for a
+// refusal (each session's refusal told once: refusedSession), and reports
+// whether one holds any.
+func (r *Runtime) rowsRefused(ctx context.Context, rows []store.PR, skip int64) bool {
+	refused := false
+	for _, pr := range rows {
+		ss, err := r.st.SessionsByPR(ctx, pr.ID)
+		if err != nil {
+			r.log.Warn("read a work's Codex sessions for a refusal", "row", pr.ID, "err", err)
+			continue
+		}
+		for _, s := range ss {
+			if store.Deref(s.AgentKind) != agents.KindCodex || s.ID == skip {
+				continue
+			}
+			te, found := r.mgr.SessionRefusal(s)
+			if !found {
+				continue
+			}
+			refused = true
+			for _, ev := range r.refusedSession(ctx, s, refusedHealth(te)) {
+				r.emit("", ev)
+			}
+		}
+	}
+	return refused
+}
