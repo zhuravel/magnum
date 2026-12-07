@@ -7865,6 +7865,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests that failed first: TestThePaneServerIsTheAppItsBinaryIsIn (both herdr-core cases) and
     TestTheHerdrCoreProbeNamesTheAppThatStartedItsCoreToo (the FAIL's detail and fix, word for word). Mutants,
     all killed: no hedge on the app's name, no hedge on the name the config gives.
+- **The reboot drain names where a session at work runs** (2026-12-07, bridge T2, the T1 review's P3-10).
+  - Why: `sessionsAtWork` said "talkable/talkable#4 at work in herdr (codex-judge)" for a pane on any backend,
+    as the dialog toast did before T1 F4, which sent you to the wrong app.
+  - Now it names the pane's place through `paneWhere`, as the toast does: the daemon's own binding's backend for
+    a pane of its own, the prefix's for a routed pane ("in Rex", "in herdr-core", "in herdr").
+  - Test that failed first: TestASessionAtWorkIsNamedWhereItsPaneIs (herdr's pane, the own binding on Rex, a
+    pane routed to Rex and one routed to herdr-core). Mutant, killed: the place of no pane (the binding's).
 
 ## Screens and commands
 

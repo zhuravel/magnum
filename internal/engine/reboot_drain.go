@@ -364,11 +364,11 @@ func (e *Engine) blockedSessions(ctx context.Context) []string {
 	return out
 }
 
-// sessionsAtWork are the live sessions herdr shows working while no round,
-// job or reservation holds their PR (counted), pinned PRs included: a
-// session you opened and type into works with no round to count it, and the
-// park leaves a pinned PR's to you. "talkable/talkable#4 at work in herdr
-// (codex-judge)".
+// sessionsAtWork are the live sessions their pane server shows working while
+// no round, job or reservation holds their PR (counted), pinned PRs
+// included: a session you opened and type into works with no round to count
+// it, and the park leaves a pinned PR's to you. Each names where its pane is
+// (paneWhere): "talkable/talkable#4 at work in Rex (codex-judge)".
 func (e *Engine) sessionsAtWork(ctx context.Context, counted func(prID int64) bool) []string {
 	live, err := e.st.LiveSessions(ctx)
 	if err != nil {
@@ -379,7 +379,7 @@ func (e *Engine) sessionsAtWork(ctx context.Context, counted func(prID int64) bo
 		if herdr.Status(deref(s.AgentStatus)) != herdr.StatusWorking || counted(s.PRID) {
 			continue
 		}
-		out = append(out, e.prWords(ctx, s.PRID)+" at work in herdr ("+s.Role+")")
+		out = append(out, e.prWords(ctx, s.PRID)+" at work "+e.paneWhere(deref(s.HerdrPaneID))+" ("+s.Role+")")
 	}
 	return out
 }
