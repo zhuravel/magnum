@@ -138,6 +138,17 @@ const (
     The events (Event.Name, the hook script's second argument).
 
 const (
+	SourceClear  = "clear"
+	SourceResume = "resume"
+)
+    The words a SessionStart's source (Event.Source) and a SessionEnd's reason
+    (Event.Reason) have for a /clear and a /resume typed in the agent's pane:
+    Claude Code sends both (its hooks reference), Codex the source (its TUI
+    starts the thread a /resume picks from its history, source resume, and the
+    fresh one of a /clear, source clear). Only these move a session off herdr to
+    the conversation its agent goes to.
+
+const (
 	// EnvSocket is the socket of the daemon that started the pane; without
 	// it the hook script exits at once.
 	EnvSocket = "MAGNUM_HOOK_SOCKET"
@@ -236,14 +247,17 @@ type Event struct {
 	// SessionID is the agent's session id, TranscriptPath its transcript
 	// (Claude) or rollout (Codex) as the agent names it, TurnID the turn
 	// (Codex), Source what started the session (startup, resume, clear,
-	// compact), Error the API error a StopFailure ended on (rate_limit,
-	// overloaded, authentication_failed, billing_error, ...), ToolName the
-	// tool a permission request is for, AgentID the subagent the event is
-	// from (Claude; empty for the session's own).
+	// compact, fork), Reason why a SessionEnd's session ended (Claude:
+	// clear, resume, logout, prompt_input_exit, other), Error the API error
+	// a StopFailure ended on (rate_limit, overloaded,
+	// authentication_failed, billing_error, ...), ToolName the tool a
+	// permission request is for, AgentID the subagent the event is from
+	// (Claude; empty for the session's own).
 	SessionID      string `json:"session_id,omitempty"`
 	TranscriptPath string `json:"transcript_path,omitempty"`
 	TurnID         string `json:"turn_id,omitempty"`
 	Source         string `json:"source,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 	Error          string `json:"error,omitempty"`
 	ToolName       string `json:"tool_name,omitempty"`
 	AgentID        string `json:"agent_id,omitempty"`
@@ -274,17 +288,17 @@ func Parse(agent, name string, payload []byte, getenv func(string) string) (Even
     Parse builds the Event of hook event name of agent from its payload
     (the JSON the agent wrote to the hook's stdin, ReadPayload) and its env
     (getenv: EnvPane, EnvAgent, EnvCodexThread). It keeps only session_id,
-    transcript_path, turn_id, source, error, tool_name, agent_id and the
+    transcript_path, turn_id, source, reason, error, tool_name, agent_id and the
     number of background_tasks; every other field (the last assistant message,
     a prompt, a tool's input, the cwd) is dropped unread. A payload cut short
     or that is no JSON keeps the fields read before the break; a value of
     another type than its field's is no value. An id that is too long or holds
     a character no id has (a space, a quote, a backslash, <, >, &, anything
     outside printable ASCII) is left out whole, the free text (the path,
-    the error, the tool, the source) loses its control characters and is cut,
-    and the event always fits one datagram (fit). An unknown agent or event,
-    and a hook in a pane that names neither a valid HERDR_PANE_ID nor a valid
-    MAGNUM_AGENT, are errors: there is nothing to send.
+    the error, the tool, the source, the reason) loses its control characters
+    and is cut, and the event always fits one datagram (fit). An unknown agent
+    or event, and a hook in a pane that names neither a valid HERDR_PANE_ID nor
+    a valid MAGNUM_AGENT, are errors: there is nothing to send.
 
 func (ev Event) WithAncestors(pids []int) Event
     WithAncestors is ev with pids, the sender's ancestors (its parent first),
@@ -846,10 +860,10 @@ const SessionIDFromRollout = "rollout"
     session's Codex rollout.
 
 const SessionIDFromSameAgent = "same_agent"
-    SessionIDFromSameAgent is EventSessionID's source of an id that replaced
-    the row's: the SessionStart hook of the session's own agent off herdr (the
-    process its earlier hooks proved), after a /clear or a /resume typed in its
-    pane (noteConversation's move).
+    SessionIDFromSameAgent is EventSessionID's source of an id that replaced the
+    row's: the SessionStart hook of the session's own agent off herdr (the agent
+    its earlier hooks proved, at the same depth below the pane's leader), its
+    source a /clear or a /resume typed in its pane (noteConversation's move).
 
 const SessionIDWindow = 24 * time.Hour
     SessionIDWindow is how far back doctor and the daemon read the session ids
@@ -3438,10 +3452,9 @@ func (m *Manager) Wake(ctx context.Context, ev agenthooks.Event)
     process leading the pane's foreground is one of the event's ancestors) then
     records that conversation with the process its pane shows (noteConversation,
     one process read): the proof the early park's and a quit's keys need there
-    (conversation_proof.go). A SessionStart of a new conversation from the
-    process the record proved (a /clear or a /resume typed in the pane) makes it
-    the session's id there, before the adoption below, which then finds the id
-    recorded.
+    (conversation_proof.go). A /clear's or a /resume's SessionStart of a new
+    conversation from the agent the record proved makes it the session's id
+    there, before the adoption below, which then finds the id recorded.
 
     The rules a receiver keeps: ctx bounds the later looks too, so pass the
     daemon's, not one that ends when Wake returns, and call WaitWakes once
@@ -8584,8 +8597,11 @@ type Kind struct {
 	// ExitKeys: the keys a hard quit sends, as herdr's pane send-keys takes
 	// them (key combos: a printable key, "enter", "esc", "ctrl+d"), when
 	// the agent is still the pane's foreground process two ctrl+c after
-	// magnum asked it to quit; the pane is closed alone when it is still
-	// not an idle shell after them (agents.Manager.ParkHard). The idle
+	// magnum asked it to quit and its screen shows no dialog (on Rex and
+	// herdr-core only while that process still leads the pane; a dialog,
+	// an unreadable screen or another leader gets no key and no close);
+	// the pane is closed alone when it is still not an idle shell after
+	// them (agents.Manager.ParkHard). The idle
 	// park's early park (agents.Manager.ParkSessions) and the quit of one
 	// session (agents.Manager.Quit) send them a second after one ctrl+c,
 	// only when the pane shows the session's own conversation idle (herdr's

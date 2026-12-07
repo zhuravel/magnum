@@ -36,8 +36,9 @@ const SessionIDFromHook = "hook"
 
 // SessionIDFromSameAgent is EventSessionID's source of an id that replaced
 // the row's: the SessionStart hook of the session's own agent off herdr
-// (the process its earlier hooks proved), after a /clear or a /resume
-// typed in its pane (noteConversation's move).
+// (the agent its earlier hooks proved, at the same depth below the pane's
+// leader), its source a /clear or a /resume typed in its pane
+// (noteConversation's move).
 const SessionIDFromSameAgent = "same_agent"
 
 // relookAfter are the waits between the looks Wake takes again after a
@@ -199,10 +200,10 @@ func (m *Manager) hookBin() string {
 // (the process leading the pane's foreground is one of the event's
 // ancestors) then records that conversation with the process its pane
 // shows (noteConversation, one process read): the proof the early park's
-// and a quit's keys need there (conversation_proof.go). A SessionStart of
-// a new conversation from the process the record proved (a /clear or a
-// /resume typed in the pane) makes it the session's id there, before the
-// adoption below, which then finds the id recorded.
+// and a quit's keys need there (conversation_proof.go). A /clear's or a
+// /resume's SessionStart of a new conversation from the agent the record
+// proved makes it the session's id there, before the adoption below,
+// which then finds the id recorded.
 //
 // The rules a receiver keeps: ctx bounds the later looks too, so pass the
 // daemon's, not one that ends when Wake returns, and call WaitWakes once

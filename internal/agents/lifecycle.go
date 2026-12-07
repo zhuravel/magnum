@@ -182,7 +182,13 @@ func quitBusy(s store.Session, waited error) error {
 // otherwise nothing is sent or closed; a session whose agent herdr lists
 // nowhere is retired as by Quit, and one it shows in another pane, or a
 // snapshot herdr cannot give, fails the quit with ErrBusy, the session
-// unchanged.
+// unchanged. The exit keys' own look (exitKeysLook) comes last: a screen
+// that shows a dialog, where their Enter would answer it, or that cannot
+// be read gets no exit keys and no close, the quit failing with ErrBusy,
+// the session unchanged (the T7 review's P3-1); off herdr the keys go only
+// while the agent the session's record proves still leads the pane right
+// before them (leaderKeys), and one that no longer does gets none, the
+// quit failing the same way.
 func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, waited error) error {
 	switch gone, err := m.beforeKeys(ctx, s, pane); {
 	case err != nil:
@@ -191,11 +197,18 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		return m.retire(ctx, s)
 	}
 	if k, ok := m.kindSpec(m.sessionKind(s)); ok && len(k.ExitKeys) > 0 {
-		sent, timedOut, err := m.sendExitKeys(ctx, s, pane, k.ExitKeys, 0)
+		leader, quit, err := m.exitKeysLook(ctx, s, pane)
+		switch {
+		case err != nil:
+			return fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
+		case quit:
+			return m.retire(ctx, s)
+		}
+		sent, timedOut, err := m.sendExitKeys(ctx, s, pane, k.ExitKeys, leader)
 		switch {
 		case err == nil && timedOut == nil:
 			return m.retire(ctx, s)
-		case err != nil && (sent || ctx.Err() != nil):
+		case err != nil && (sent || ctx.Err() != nil || errors.Is(err, ErrBusy)): // ErrBusy: no longer the proven agent's pane, nothing typed
 			return fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 		case err != nil: // keys herdr refused (invalid_key, say): the close is all that is left
 			m.logErr(ctx, err, "agents: exit keys to %s pane %s of session %d: %v", s.Role, pane, s.ID, err)
@@ -213,6 +226,43 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		fmt.Sprintf("%s did not quit: %s (pane %s)", s.Role, parkForcedCause, pane),
 		map[string]any{"role": s.Role, "pane": pane, "cause": parkForcedCause})
 	return nil
+}
+
+// exitKeysLook is forceQuit's look at pane, session s's, right before its
+// exit keys: quit when the pane is gone or, off herdr, an idle shell (the
+// agent quit after all: no key). Otherwise, read last, a screen that shows
+// a dialog (dialogShown: an Enter would answer it) or cannot be read is an
+// error, no key sent, and so is a process off herdr that cannot be read or
+// names no foreground. leader is what the keys then need to still lead the
+// pane (leaderKeys):
+// off herdr the pane's foreground leader now, the agent the session's
+// record proves where its hooks named the row's conversation from that
+// shell and group (and, where none did, still the process this look saw);
+// 0 on herdr, where beforeKeys' snapshot shows the pane's agent.
+func (m *Manager) exitKeysLook(ctx context.Context, s store.Session, pane string) (leader int, quit bool, err error) {
+	label := Role(s.Role).Label()
+	if m.hintAt(pane) != "" {
+		pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
+		switch {
+		case isGone(err) || err == nil && herdr.IdleShell(pi):
+			return 0, true, nil
+		case err != nil:
+			return 0, false, fmt.Errorf("the process of %s's pane %s is unreadable at its exit keys, no exit keys sent: %w", label, pane, err)
+		case pi.ForegroundPGID <= 0:
+			return 0, false, fmt.Errorf("pane %s names no foreground of %s's agent at its exit keys, no exit keys sent", pane, label)
+		}
+		leader = pi.ForegroundPGID
+	}
+	text, err := m.readVisible(ctx, paneRef{pane: pane})
+	switch {
+	case isGone(err):
+		return 0, true, nil
+	case err != nil: // its text alone, as idlePrompt's
+		return 0, false, fmt.Errorf("%s's screen is unreadable (%s) at its exit keys, no exit keys sent", label, err.Error())
+	case dialogShown(text):
+		return 0, false, fmt.Errorf("%s shows a dialog at its exit keys, no exit keys sent", label)
+	}
+	return leader, false, nil
 }
 
 // sendExitKeys sends keys, the exit keys of session s's kind, to pane and

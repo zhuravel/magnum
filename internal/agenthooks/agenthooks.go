@@ -42,6 +42,17 @@ const (
 	NameUserPromptSubmit  = "user_prompt_submit" // a prompt was submitted: a turn begins (the prompt itself is never kept)
 )
 
+// The words a SessionStart's source (Event.Source) and a SessionEnd's
+// reason (Event.Reason) have for a /clear and a /resume typed in the
+// agent's pane: Claude Code sends both (its hooks reference), Codex the
+// source (its TUI starts the thread a /resume picks from its history,
+// source resume, and the fresh one of a /clear, source clear). Only these
+// move a session off herdr to the conversation its agent goes to.
+const (
+	SourceClear  = "clear"
+	SourceResume = "resume"
+)
+
 // PingName is the event `magnum doctor` sends a daemon's hook socket to see
 // that it takes datagrams. No hook sends it, and every receiver drops it:
 // Serve hands on only the events above.
@@ -98,14 +109,17 @@ type Event struct {
 	// SessionID is the agent's session id, TranscriptPath its transcript
 	// (Claude) or rollout (Codex) as the agent names it, TurnID the turn
 	// (Codex), Source what started the session (startup, resume, clear,
-	// compact), Error the API error a StopFailure ended on (rate_limit,
-	// overloaded, authentication_failed, billing_error, ...), ToolName the
-	// tool a permission request is for, AgentID the subagent the event is
-	// from (Claude; empty for the session's own).
+	// compact, fork), Reason why a SessionEnd's session ended (Claude:
+	// clear, resume, logout, prompt_input_exit, other), Error the API error
+	// a StopFailure ended on (rate_limit, overloaded,
+	// authentication_failed, billing_error, ...), ToolName the tool a
+	// permission request is for, AgentID the subagent the event is from
+	// (Claude; empty for the session's own).
 	SessionID      string `json:"session_id,omitempty"`
 	TranscriptPath string `json:"transcript_path,omitempty"`
 	TurnID         string `json:"turn_id,omitempty"`
 	Source         string `json:"source,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 	Error          string `json:"error,omitempty"`
 	ToolName       string `json:"tool_name,omitempty"`
 	AgentID        string `json:"agent_id,omitempty"`

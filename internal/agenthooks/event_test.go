@@ -91,6 +91,33 @@ func TestAnEventsJSONHasSnakeKeys(t *testing.T) {
 	}
 }
 
+// A Claude SessionEnd keeps its reason (clear, resume, logout,
+// prompt_input_exit, other: Claude Code's hooks reference), which the
+// daemon weighs: a /clear's or a /resume's end of the recorded
+// conversation leaves its record for the SessionStart after it (the T7
+// review's P2-1). It is free text, cut as the source is.
+func TestASessionEndKeepsItsReason(t *testing.T) {
+	ev, err := Parse(AgentClaude, NameSessionEnd, []byte(`{"session_id": "0a1b2c3d-0000-4000-8000-00000000c1a0",
+		"transcript_path": "/t.jsonl", "cwd": "/Users/x/review1", "hook_event_name": "SessionEnd", "reason": "clear"}`), paneEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"reason":"clear"`) {
+		t.Fatalf("the SessionEnd's JSON %s, want its reason clear", b)
+	}
+	ev, err = Parse(AgentClaude, NameSessionEnd, []byte(`{"reason": "clear\u0001`+strings.Repeat("x", 100)+`"}`), paneEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ = json.Marshal(ev); !strings.Contains(string(b), `"reason":"clear`+strings.Repeat("x", shortMax-len("clear"))+`"`) {
+		t.Fatalf("a long reason with a control character gives %s, want it without the character, cut to %d bytes", b, shortMax)
+	}
+}
+
 // A value of another type than the field's (an object for the error, a
 // string for the background tasks) is no value: the field stays empty.
 func TestParseTakesStringsAsStringsAndNothingElse(t *testing.T) {
@@ -141,13 +168,13 @@ func TestParseKeepsWhatCameBeforeACut(t *testing.T) {
 }
 
 // Whatever the payload holds, the event fits one datagram: the free text
-// (the transcript's path, the error, the tool, the source) is cut or left
-// out, never the pane or the session.
+// (the transcript's path, the error, the tool, the source, the reason) is
+// cut or left out, never the pane or the session.
 func TestParseFitsTheEventIntoADatagram(t *testing.T) {
 	long := strings.Repeat("<&>\x01é", 4000)
 	id := strings.Repeat("0a1b2c3d-", 14) // 126 bytes
 	payload, _ := json.Marshal(map[string]any{"session_id": id, "transcript_path": "/" + long, "turn_id": id, "source": long,
-		"error": long, "tool_name": long, "agent_id": id})
+		"reason": long, "error": long, "tool_name": long, "agent_id": id})
 	ev, err := Parse(AgentCodex, NameStop, payload, env(map[string]string{EnvPane: "w1:p2", EnvCodexThread: id}))
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +189,7 @@ func TestParseFitsTheEventIntoADatagram(t *testing.T) {
 	if ev.Pane != "w1:p2" || ev.SessionID != id || ev.TurnID != id || ev.AgentID != id || ev.CodexThread != id {
 		t.Fatalf("the fit cut an id: %+v", ev)
 	}
-	if strings.ContainsRune(ev.Error+ev.Source+ev.ToolName+ev.TranscriptPath, '\x01') {
+	if strings.ContainsRune(ev.Error+ev.Source+ev.Reason+ev.ToolName+ev.TranscriptPath, '\x01') {
 		t.Fatalf("a control character got through: %+v", ev)
 	}
 }

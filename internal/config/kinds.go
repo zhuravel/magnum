@@ -229,8 +229,11 @@ type Kind struct {
 	// ExitKeys: the keys a hard quit sends, as herdr's pane send-keys takes
 	// them (key combos: a printable key, "enter", "esc", "ctrl+d"), when
 	// the agent is still the pane's foreground process two ctrl+c after
-	// magnum asked it to quit; the pane is closed alone when it is still
-	// not an idle shell after them (agents.Manager.ParkHard). The idle
+	// magnum asked it to quit and its screen shows no dialog (on Rex and
+	// herdr-core only while that process still leads the pane; a dialog,
+	// an unreadable screen or another leader gets no key and no close);
+	// the pane is closed alone when it is still not an idle shell after
+	// them (agents.Manager.ParkHard). The idle
 	// park's early park (agents.Manager.ParkSessions) and the quit of one
 	// session (agents.Manager.Quit) send them a second after one ctrl+c,
 	// only when the pane shows the session's own conversation idle (herdr's

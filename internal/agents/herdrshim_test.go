@@ -31,8 +31,8 @@ var _ Herdr = (*herdrshim.Shim)(nil)
 // launches); busyAt makes the n-th Process of a pane find a program in its
 // foreground (a shell still running its rc files), unread blanks fields of
 // each Process it answers (a backend that names no shell or foreground for
-// a moment), and onRead runs before each Read. It keeps the specs Open and
-// Split were given (the fake's calls show no env).
+// a moment), onRead runs before each Read and onList before each List. It
+// keeps the specs Open and Split were given (the fake's calls show no env).
 type shellBackend struct {
 	*terminaltest.Fake
 	mu        sync.Mutex
@@ -41,6 +41,7 @@ type shellBackend struct {
 	splits    []terminal.PaneSpec
 	onRun     func(pane, line string)
 	onRead    func(pane string)
+	onList    func()
 	busyAt    map[string]int
 	processes map[string]int
 	unread    func(*terminal.Process)
@@ -155,8 +156,11 @@ func (b *shellBackend) wipe(core string) {
 
 func (b *shellBackend) List(ctx context.Context) (terminal.View, error) {
 	b.mu.Lock()
-	core := b.newCore
+	core, onList := b.newCore, b.onList
 	b.mu.Unlock()
+	if onList != nil {
+		onList()
+	}
 	if core != "" {
 		return terminal.View{Instance: core}, nil
 	}

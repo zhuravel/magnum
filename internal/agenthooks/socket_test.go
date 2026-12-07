@@ -211,7 +211,7 @@ func TestServeDropsWhatIsNoEvent(t *testing.T) {
 // build does not know is still the event.
 func TestServeTakesAnEventWithAFieldItDoesNotKnow(t *testing.T) {
 	s := serve(t, nil)
-	sendRaw(t, s.path, []byte(`{"v":1,"agent":"claude","name":"session_end","pane":"w1:p3","reason":"exit"}`))
+	sendRaw(t, s.path, []byte(`{"v":1,"agent":"claude","name":"session_end","pane":"w1:p3","model":"opus"}`))
 	if got := s.next(t); !reflect.DeepEqual(got, Event{V: 1, Agent: AgentClaude, Name: NameSessionEnd, Pane: "w1:p3"}) {
 		t.Fatalf("handled %+v", got)
 	}
