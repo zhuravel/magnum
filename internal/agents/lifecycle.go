@@ -234,11 +234,10 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 // a dialog (dialogShown: an Enter would answer it) or cannot be read is an
 // error, no key sent, and so is a process off herdr that cannot be read or
 // names no foreground. leader is what the keys then need to still lead the
-// pane (leaderKeys):
-// off herdr the pane's foreground leader now, the agent the session's
-// record proves where its hooks named the row's conversation from that
-// shell and group (and, where none did, still the process this look saw);
-// 0 on herdr, where beforeKeys' snapshot shows the pane's agent.
+// pane (leaderKeys): off herdr the pane's foreground leader now, the agent
+// the session's record proves where its hooks named the row's conversation
+// from that shell and group (and, where none did, still the process this
+// look saw); 0 on herdr, where beforeKeys' snapshot shows the pane's agent.
 func (m *Manager) exitKeysLook(ctx context.Context, s store.Session, pane string) (leader int, quit bool, err error) {
 	label := Role(s.Role).Label()
 	if m.hintAt(pane) != "" {

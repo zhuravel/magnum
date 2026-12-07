@@ -1883,8 +1883,8 @@ leader at the same place among the hook's ancestors. A startup, a compaction, a 
 pane's agent started through its tool (a nested `claude -p`, whose hooks sit deeper) move nothing. Claude
 Code also sends the SessionEnd of the conversation it leaves, its reason `clear` or `resume`: from that
 agent it leaves the record ended (no key) until the SessionStart, which comes before or after it, moves
-the session; any other SessionEnd of the recorded conversation removes the record. Codex sends no
-SessionEnd magnum hooks: its `/resume` and `/clear` move the session by their SessionStart, its `/new`
+the session; any other SessionEnd of the recorded conversation removes the record. magnum hooks no
+SessionEnd of Codex's: its `/resume` and `/clear` move the session by their SessionStart, its `/new`
 (source `startup`) does not. The pane must still name that conversation and show that shell and that
 process group: a pane with no such hook yet, whose last hook named another conversation or left it,
 whose foreground is another process (an agent someone started later in the pane) or whose id came back

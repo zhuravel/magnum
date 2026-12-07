@@ -8136,8 +8136,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     park or the quit busy. The error says "no longer shows claude-review's agent (pid N) leading its
     foreground", and the exit keys' delivery record says no. On herdr nothing changes: herdr's `agent_session`
     proves the pane, and the keys go as before. A Manager whose panes cannot check a leader off herdr sends no
-    key (fail closed). The plain quit (two ctrl+c, `interrupt`) and the hard quit (`forceQuit`) have no such look and
-    stay as they were.
+    key (fail closed). The plain quit (two ctrl+c, `interrupt`) and the hard quit (`forceQuit`) have no such look
+    and stay as they were. The fix round's entry below gives the hard quit its own look.
   - Tests that failed first: TestKeysToLeaderPressOnlyWhileTheLeaderLeadsTheForegroundOnThisMachine (hcterm,
     a build failure first), TestTheShimPressesALeadersKeysOnlyWhileItLeadsTheForeground (herdrshim, the same),
     TestARouterSendsALeadersKeysToItsPanesStack (app, the same), and
@@ -8268,7 +8268,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
       and TestOffHerdrTheHardQuitsExitKeysGoOnlyWhileTheProvenAgentLeadsThePane.
   - These pass on ceb485bd, and each kills its mutant: the test gaps' cases (R1, R3, R4, R5), and the
     SessionEnds that remove the record (another reason, a nested agent's, one with no ancestors).
-  - Mutants, 35, all killed but two:
+  - Mutants, 33 runs (the reason's read runs in both packages), all killed but two:
     - The ended record: any reason, a `/clear` alone, a `/resume` alone, any depth, any sender, and the record
       removed as before. Also the look that takes an ended record, a late hook that revives it, and no shell
       compare.
