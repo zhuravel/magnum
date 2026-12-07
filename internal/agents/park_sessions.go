@@ -206,7 +206,7 @@ func (m *Manager) earlyQuit(ctx context.Context, s *store.Session, a herdr.Agent
 	k, ok := m.kindSpec(m.sessionKind(*s))
 	pane := store.Deref(s.HerdrPaneID)
 	if !ok || len(k.ExitKeys) == 0 || pane == "" {
-		waited, err := m.interrupt(ctx, s)
+		waited, err := m.interrupt(ctx, s, 0)
 		return false, waited, err
 	}
 	conv := store.Deref(s.SessionID)

@@ -230,8 +230,10 @@ type Kind struct {
 	// them (key combos: a printable key, "enter", "esc", "ctrl+d"), when
 	// the agent is still the pane's foreground process two ctrl+c after
 	// magnum asked it to quit and its screen shows no dialog (on Rex and
-	// herdr-core only while that process still leads the pane; a dialog,
-	// an unreadable screen or another leader gets no key and no close);
+	// herdr-core only while that process, the agent its own hooks recorded
+	// where they did, still leads the pane, as do the two ctrl+c then; a
+	// dialog, an unreadable screen or another leader gets no key and no
+	// close);
 	// the pane is closed alone when it is still not an idle shell after
 	// them (agents.Manager.ParkHard). The idle
 	// park's early park (agents.Manager.ParkSessions) and the quit of one

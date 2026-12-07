@@ -55,6 +55,9 @@ var (
 	claudeHookEvents = []hookEvent{{"Stop", agenthooks.NameStop, 5}, {"StopFailure", agenthooks.NameStopFailure, 5},
 		{"PermissionRequest", agenthooks.NamePermissionRequest, 5}, {"SessionStart", agenthooks.NameSessionStart, 5},
 		{"SessionEnd", agenthooks.NameSessionEnd, 1}, {"UserPromptSubmit", agenthooks.NameUserPromptSubmit, 5}}
+	// No SessionEnd for Codex: Codex's has no reason, so each would drop the
+	// conversation record (agents' noteConversationEnd) and nothing would
+	// move; that reader must first tell a Codex /clear or /resume from a quit.
 	codexHookEvents = []hookEvent{{"Stop", agenthooks.NameStop, 5}, {"SessionStart", agenthooks.NameSessionStart, 5},
 		{"PermissionRequest", agenthooks.NamePermissionRequest, 5}, {"Interrupt", agenthooks.NameInterrupt, 1}}
 	codexPromptSubmit = hookEvent{"UserPromptSubmit", agenthooks.NameUserPromptSubmit, 5}

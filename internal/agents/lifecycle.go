@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -81,9 +82,18 @@ func (m *Manager) exitKeysAgent(ctx context.Context, s store.Session) (a herdr.A
 	return a, ok && named, nil
 }
 
-// quit is Quit; hard goes on where Quit waits (forceQuit).
+// quit is Quit; hard goes on where Quit waits (forceQuit), and its ctrl+c
+// go off herdr only while the agent the session's record proves leads the
+// pane (hardLeader).
 func (m *Manager) quit(ctx context.Context, s store.Session, hard bool) error {
-	waited, err := m.interrupt(ctx, &s)
+	leader := 0
+	if hard {
+		var err error
+		if leader, err = m.hardLeader(ctx, s); err != nil {
+			return fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		}
+	}
+	waited, err := m.interrupt(ctx, &s, leader)
 	switch {
 	case err != nil:
 		return err
@@ -96,13 +106,14 @@ func (m *Manager) quit(ctx context.Context, s store.Session, hard bool) error {
 }
 
 // interrupt is a quit up to its retire: the session id is recorded first
-// (s.SessionID too), then ctrl+c, 1 s, ctrl+c and a wait of up to
+// (s.SessionID too), then ctrl+c, 1 s, ctrl+c (with a leader over 0 each
+// only while that process leads the pane: ctrlC) and a wait of up to
 // QuitIdleTimeout for the pane to be an idle shell again. waited is herdr's
 // timeout when the pane was still no idle shell then (quitBusy says so,
 // forceQuit goes on from there); a pane or agent already gone counts as
 // quit.
-func (m *Manager) interrupt(ctx context.Context, s *store.Session) (waited, err error) {
-	if gone, err := m.ctrlC(ctx, s, 2, 0); err != nil || gone {
+func (m *Manager) interrupt(ctx context.Context, s *store.Session, leader int) (waited, err error) {
+	if gone, err := m.ctrlC(ctx, s, 2, leader); err != nil || gone {
 		return nil, err
 	}
 	if pane := store.Deref(s.HerdrPaneID); pane != "" {
@@ -124,8 +135,11 @@ func (m *Manager) interrupt(ctx context.Context, s *store.Session) (waited, err 
 // session's (beforeKeys): otherwise nothing is read from it or sent to it,
 // and the quit counts as done when herdr lists the session's agent nowhere,
 // or fails with ErrBusy when it shows the agent in another pane. A leader
-// over 0 (the early park's, off herdr: the process its look proved) must
-// still lead the pane's foreground right before each ctrl+c (leaderKeys).
+// over 0 (off herdr: the process the early park's look proved, the agent
+// the hard quit's record proves) must still lead the pane's foreground
+// right before each ctrl+c (leaderKeys); a pane it no longer leads that
+// shows its shell alone then counts as quit, with no key into the shell
+// (the agent quit after the look, or at the first of two ctrl+c).
 func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n, leader int) (gone bool, err error) {
 	pane := store.Deref(s.HerdrPaneID)
 	if pane != "" {
@@ -154,11 +168,45 @@ func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n, leader int) (g
 		switch {
 		case isGone(err):
 			return true, nil
+		case errors.Is(err, ErrBusy) && m.shellAlone(ctx, pane):
+			return true, nil
 		case err != nil:
 			return false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 		}
 	}
 	return false, nil
+}
+
+// shellAlone reports whether pane shows its shell alone now
+// (herdr.IdleShell; a process that cannot be read shows none).
+func (m *Manager) shellAlone(ctx context.Context, pane string) bool {
+	pi, _ := m.d.Herdr.PaneProcessInfo(ctx, pane)
+	return herdr.IdleShell(pi)
+}
+
+// hardLeader is the process the hard quit's ctrl+c need to lead session s's
+// pane right before each of them (ctrlC; the T7 fix round's review, P3-1):
+// off herdr, the agent the session's record proves, when that record names
+// the pane, is not ended, and the pane runs its shell, as read now
+// (paneConversation.leaderIn); 0 otherwise (on herdr, or no such record,
+// with no read), and the ctrl+c then go as they went before it. A process
+// that cannot be read while such a record names the pane gets no key
+// (ErrBusy); a pane gone is left to ctrlC, which counts it as quit.
+func (m *Manager) hardLeader(ctx context.Context, s store.Session) (int, error) {
+	pane := store.Deref(s.HerdrPaneID)
+	if pane == "" || m.hintAt(pane) == "" {
+		return 0, nil
+	}
+	c, _ := m.paneConversation(ctx, s.ID)
+	if c.Pane != pane || c.Ended {
+		return 0, nil
+	}
+	pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
+	if err != nil && !isGone(err) {
+		return 0, fmt.Errorf("the process of %s's pane %s is unreadable before its ctrl+c, no key sent: %w: %w",
+			Role(s.Role).Label(), pane, err, ErrBusy)
+	}
+	return c.leaderIn(pane, pi), nil
 }
 
 // quitBusy is the failure of a quit whose pane was still no idle shell
@@ -185,10 +233,14 @@ func quitBusy(s store.Session, waited error) error {
 // unchanged. The exit keys' own look (exitKeysLook) comes last: a screen
 // that shows a dialog, where their Enter would answer it, or that cannot
 // be read gets no exit keys and no close, the quit failing with ErrBusy,
-// the session unchanged (the T7 review's P3-1); off herdr the keys go only
-// while the agent the session's record proves still leads the pane right
-// before them (leaderKeys), and one that no longer does gets none, the
-// quit failing the same way.
+// the session unchanged (the T7 review's P3-1): a dialog may be the
+// operator's to answer (on_permission_prompt = "wait"), and a pane whose
+// screen magnum did not read is not one it knows to close. Off herdr the
+// keys go only while a process still leads the pane right before them
+// (leaderKeys): the agent the session's record proves where the record
+// names the pane and the shell it runs and is not ended, as for the ctrl+c
+// before them (hardLeader), else the leader the look saw; a pane that
+// process no longer leads gets none, the quit failing the same way.
 func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, waited error) error {
 	switch gone, err := m.beforeKeys(ctx, s, pane); {
 	case err != nil:
@@ -234,10 +286,11 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 // a dialog (dialogShown: an Enter would answer it) or cannot be read is an
 // error, no key sent, and so is a process off herdr that cannot be read or
 // names no foreground. leader is what the keys then need to still lead the
-// pane (leaderKeys): off herdr the pane's foreground leader now, the agent
-// the session's record proves where its hooks named the row's conversation
-// from that shell and group (and, where none did, still the process this
-// look saw); 0 on herdr, where beforeKeys' snapshot shows the pane's agent.
+// pane (leaderKeys): off herdr the agent the session's record proves, where
+// the record names the pane and the shell it runs and is not ended
+// (paneConversation.leaderIn), whichever process leads the pane now, else
+// the pane's foreground leader this look saw; 0 on herdr, where
+// beforeKeys' snapshot shows the pane's agent.
 func (m *Manager) exitKeysLook(ctx context.Context, s store.Session, pane string) (leader int, quit bool, err error) {
 	label := Role(s.Role).Label()
 	if m.hintAt(pane) != "" {
@@ -250,7 +303,8 @@ func (m *Manager) exitKeysLook(ctx context.Context, s store.Session, pane string
 		case pi.ForegroundPGID <= 0:
 			return 0, false, fmt.Errorf("pane %s names no foreground of %s's agent at its exit keys, no exit keys sent", pane, label)
 		}
-		leader = pi.ForegroundPGID
+		c, _ := m.paneConversation(ctx, s.ID)
+		leader = cmp.Or(c.leaderIn(pane, pi), pi.ForegroundPGID)
 	}
 	text, err := m.readVisible(ctx, paneRef{pane: pane})
 	switch {
