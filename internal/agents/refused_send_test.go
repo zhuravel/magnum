@@ -163,6 +163,31 @@ func TestATextIntoACodexSessionThatRefusedTypesNothing(t *testing.T) {
 	}
 }
 
+// The T6 review's R3: a refusal in the session's own rollout, with no
+// helper, holds a text as a helper's does: nothing typed, a *RefusedError
+// that names no helper.
+func TestATextIntoACodexSessionWhoseOwnTurnRefusedTypesNothing(t *testing.T) {
+	e := newEnv(t)
+	home, run := e.codexTurn(true)
+	now := e.clock.Now()
+	e.rolloutAt(home, now, codexUserMessage(run.CreatedAt.Add(time.Second), "review"),
+		taskComplete(now.Add(-time.Second), cyberWords, CodexCyberPolicy))
+	e.h.setAgentStatus(turnJudge, herdr.StatusIdle)
+	e.observe()
+	before := e.typedCounts()
+	next, err := e.m.NewRun(e.ctx, e.pr, RoleJudge, store.RunContinue, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = e.m.Submit(e.ctx, next, "go on")
+	if r, ok := errors.AsType[*RefusedError](err); !ok || r.End.Info != CodexCyberPolicy || r.End.Helper != "" {
+		t.Fatalf("Submit = %v, want the session's own refusal (a *RefusedError naming no helper)", err)
+	}
+	if got := e.typedCounts(); got != before {
+		t.Fatalf("typed %+v after %+v, want nothing", got, before)
+	}
+}
+
 // Only a refusal holds a text: a usage limit Codex recorded before the
 // turn types the next prompt and note as ever.
 func TestAnEarlierUsageLimitHoldsNoText(t *testing.T) {

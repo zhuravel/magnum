@@ -42646,6 +42646,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestASwitchIntoARefusedReviewersSessionEndsTheRoundRefused. Mutants J1 to J10 and P4 and P5 were killed. The
     retro still classifies a flagged PR's candidates on a Codex classifier: the ruling asked for the call sites
     only, so this stays open.
+  - Item 5, memory (P3-1). The first read of a rollout held all of it from the offset in one buffer (`io.ReadAll`):
+    a 94 MB rollout allocated 234 MB and grew the heap from 7 MB to 259 MB, a 290 MB one 606 MB and 635 MB. The read
+    now streams the rollout through a 64 KiB buffer (`bufio.Reader.ReadSlice`). The offset moves past each whole
+    line, and the guard is the last 256 bytes before it, kept across reads. Only a line longer than the buffer is
+    gathered whole. Now both reads allocate under 1 MB, and the heap stays at 11 MB.
+  - Item 6, read cost (P3-7). A helper whose rollout was not found was looked for at every read, so at every observe
+    pass of an idle session: a glob that lists every day folder of the Codex home. Now a helper that was not found is
+    looked for again only past `rolloutListAge` (5 minutes), as the session's own thread is. The session's own thread
+    is still looked for at every read while none is found, because Codex writes it at its first turn, and the turn's
+    end must read it. A read lists the day folders at most once (`dayFolders`), however many threads it looks for.
+    Measured over 365 day folders of 30 rollouts, with 5 helpers not found: an idle read went from 279 ms to 14 µs,
+    and a read that looks went from 343 ms to 16 ms. The cost: a helper whose rollout Codex writes after a read that
+    looked for it is read up to 5 minutes late, like the second rollout of P3-9.
+  - Item 7, the test gaps (P3-8). The review's surviving mutants each have a test now: R2 (three reads with growth
+    between, as `sc.off = n` in the streamed read), R3 (a text into a session whose own rollout holds the refusal),
+    R7, R8b, R12 (a nudge whose run's end cannot read its owner, so the entry is not let go) and R14. R10 and R11
+    were already killed by the 8 cases of item 2's matrix without a store error. The tests for the gaps pass on
+    05d27c94 (the code was right), so each one's red is its mutant. Mutants M1 to M4 and M6 to M8 of items 5 and 6
+    were killed too.
   - No migration, no new configuration key, no new dependency. New exports: `pipeline.RefusalOf` and
     `Engine.CodexRefusal`. The `engine.Agents` and `pipeline.Agents` interfaces gain `SessionRefusal`.
 

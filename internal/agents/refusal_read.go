@@ -7,11 +7,14 @@ package agents
 // (refusedText). That is a read per send and per observe pass of an idle
 // session, so it is incremental: a rollout only grows, and each read takes
 // only what each rollout gained since the last one, from the end of the
-// last whole line it read; and each rollout is found once, where a glob of
-// every day folder of the Codex home per helper per read took about a
-// second on a long session.
+// last whole line it read, a line at a time (never a whole rollout in
+// memory); and each rollout is found once, where a glob of every day
+// folder of the Codex home per helper per read took about a second on a
+// long session. A read lists the day folders at most once, and a helper
+// not found is looked for again only past rolloutListAge.
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -21,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +43,9 @@ const (
 	// refusalKeep caps the rollouts and threads the read keeps state for;
 	// past it all of it is dropped, and the next reads begin anew.
 	refusalKeep = 4096
+	// rolloutReadBuf is the buffer of a rollout's streamed read: a line
+	// longer than it is held whole, the rollout never.
+	rolloutReadBuf = 64 << 10
 )
 
 // ErrCodexRefused is the error of a text magnum did not type into a Codex
@@ -75,6 +82,9 @@ type refusalReads struct {
 	warned map[string]bool         // what was logged once
 	bytes  int64                   // bytes read from rollouts
 	globs  int                     // looks for a thread's rollouts
+	// listings counts the listings of a Codex home's day folders, one at
+	// most per read however many threads it looks for (dayFolders).
+	listings int
 }
 
 // rolloutScan is how far the refusal read got in one rollout read as the
@@ -126,10 +136,11 @@ func (m *Manager) SessionRefusal(s store.Session) (te TurnError, found bool) {
 	// seen is by thread and parent: a helper another helper messaged
 	// first is read as its own parent's too.
 	seen := map[thread]bool{{id: sid}: true}
+	days := &dayFolders{home: home}
 	for len(queue) > 0 {
 		t := queue[0]
 		queue = queue[1:]
-		for _, path := range m.refusals.rollouts(m, s, home, t.id, t.parent == "") {
+		for _, path := range m.refusals.rollouts(m, s, days, t.id, t.parent == "") {
 			sc := m.refusals.scan(path, t.parent)
 			te, found, helpers := m.readRefusals(s, sc, path, t.parent)
 			if found {
@@ -161,23 +172,33 @@ func (m *Manager) refusedText(s store.Session) error {
 }
 
 // rollouts are the rollout files of thread id under home: found once and
-// kept, looked for again when one is gone, when none was found, or, for a
-// session's own thread (own), past rolloutListAge.
-func (r *refusalReads) rollouts(m *Manager, s store.Session, home, id string, own bool) []string {
-	key := home + "\x00" + id
+// kept, looked for again when one is gone, past rolloutListAge for a
+// session's own thread (own: another rollout of it) and for a helper none
+// was found of (its rollout written since), and at every read for a
+// session's own thread none was found of (Codex writes it at its first
+// turn). A look finds them in the listing of home's day folders that days
+// makes once per read.
+func (r *refusalReads) rollouts(m *Manager, s store.Session, days *dayFolders, id string, own bool) []string {
+	key := days.home + "\x00" + id
 	now := m.now()
 	r.mu.Lock()
 	l := r.lists[key]
 	r.mu.Unlock()
-	if l != nil && len(l.paths) > 0 && (!own || now.Sub(l.at) < rolloutListAge) && allThere(l.paths) {
-		return l.paths
+	if l != nil {
+		fresh := now.Sub(l.at) < rolloutListAge
+		switch {
+		case len(l.paths) == 0 && !own && fresh:
+			return nil // a helper none was found of: looked for again past rolloutListAge
+		case len(l.paths) > 0 && (!own || fresh) && allThere(l.paths):
+			return l.paths
+		}
 	}
-	paths, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	paths, err := days.find(r, id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.globs++
 	if err == nil && len(paths) == 0 {
-		err = fmt.Errorf("no rollout of thread %s under %s", id, filepath.Join(home, "sessions"))
+		err = fmt.Errorf("no rollout of thread %s under %s", id, filepath.Join(days.home, "sessions"))
 	}
 	if err != nil {
 		r.warnOnce(m, "list\x00"+key, "agents: %s: read the Codex rollouts for a refusal: %v", s.Role, err)
@@ -187,6 +208,63 @@ func (r *refusalReads) rollouts(m *Manager, s store.Session, home, id string, ow
 	}
 	r.lists[key] = &rolloutList{paths: paths, at: now}
 	return paths
+}
+
+// dayFolders lists the day folders of a Codex home (sessions/<y>/<m>/<d>)
+// once per read (SessionRefusal), lazily, for every thread the read looks
+// for: a glob per thread listed every day folder again.
+type dayFolders struct {
+	home   string
+	listed bool
+	files  []string // the rollout files of the day folders, in the glob's order
+	err    error
+}
+
+// find is the rollout files of thread id (rollout-*-<id>.jsonl), as a glob
+// of the day folders finds them.
+func (d *dayFolders) find(r *refusalReads, id string) ([]string, error) {
+	if !d.listed {
+		d.listed = true
+		d.files, d.err = rolloutFiles(d.home)
+		r.mu.Lock()
+		r.listings++
+		r.mu.Unlock()
+	}
+	if d.err != nil {
+		return nil, d.err
+	}
+	const prefix = "rollout-"
+	suffix := "-" + id + ".jsonl"
+	var out []string
+	for _, p := range d.files {
+		if name := filepath.Base(p); len(name) >= len(prefix)+len(suffix) && strings.HasSuffix(name, suffix) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// rolloutFiles are the rollout files (rollout-*.jsonl) of home's day
+// folders. A day folder that cannot be listed (a file, or one gone since)
+// holds none, as for a glob.
+func rolloutFiles(home string) ([]string, error) {
+	dirs, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*"))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if name := e.Name(); strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, ".jsonl") {
+				out = append(out, filepath.Join(dir, name))
+			}
+		}
+	}
+	return out, nil
 }
 
 // allThere reports whether every file of paths is still there.
@@ -248,9 +326,12 @@ func (m *Manager) readRefusals(s store.Session, sc *rolloutScan, path, parent st
 
 // read reads the rollout at path from sc.off on, from its start when it
 // was written anew (shorter than sc.off, or other bytes before it), and
-// says how many bytes it read. A last line without its newline yet is
-// read only when it is whole JSON already, and read again with what
-// follows it: sc.off stays before it.
+// says how many bytes it read. It streams the rollout line by line, so it
+// holds one line at a time, never the whole rollout: sc.off moves past
+// each whole line, and the guard is the last bytes before it. A last line
+// without its newline yet is read only when it is whole JSON already, and
+// read again with what follows it: sc.off stays before it. An orphan's
+// read stops at its first line.
 func (sc *rolloutScan) read(path, parent string) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -270,25 +351,51 @@ func (sc *rolloutScan) read(path, parent string) (int64, error) {
 	if _, err := f.Seek(sc.off, io.SeekStart); err != nil {
 		return 0, err
 	}
-	buf, err := io.ReadAll(f)
-	n := int64(len(buf))
-	if err != nil {
-		return n, err
-	}
-	whole := bytes.LastIndexByte(buf, '\n') + 1
-	for line := range bytes.Lines(buf[:whole]) {
-		if !sc.line(line, parent) {
-			break
+	br := bufio.NewReaderSize(f, rolloutReadBuf)
+	var n int64
+	var long []byte // a line longer than the buffer, gathered
+	for {
+		chunk, err := br.ReadSlice('\n')
+		n += int64(len(chunk))
+		if errors.Is(err, bufio.ErrBufferFull) {
+			long = append(long, chunk...)
+			continue
 		}
+		line := chunk // valid until the next read: sc.line and keepGuard keep none of it
+		if len(long) > 0 {
+			long = append(long, chunk...)
+			line = long
+		}
+		switch {
+		case errors.Is(err, io.EOF):
+			if !sc.orphan && len(line) > 0 && json.Valid(line) {
+				sc.line(line, parent)
+			}
+			return n, nil
+		case err != nil:
+			return n, err
+		}
+		more := sc.line(line, parent)
+		sc.off += int64(len(line))
+		sc.keepGuard(line)
+		if !more {
+			return n, nil // an orphan: nothing of parent's follows
+		}
+		long = long[:0]
 	}
-	if !sc.orphan && whole < len(buf) && json.Valid(buf[whole:]) {
-		sc.line(buf[whole:], parent)
+}
+
+// keepGuard keeps the last refusalGuard bytes read before sc.off, line
+// the last whole line read.
+func (sc *rolloutScan) keepGuard(line []byte) {
+	if len(line) >= refusalGuard {
+		sc.guard = append(sc.guard[:0], line[len(line)-refusalGuard:]...)
+		return
 	}
-	if whole > 0 {
-		sc.off += int64(whole)
-		sc.guard = slices.Clone(buf[max(0, whole-refusalGuard):whole])
+	sc.guard = append(sc.guard, line...)
+	if over := len(sc.guard) - refusalGuard; over > 0 {
+		sc.guard = append(sc.guard[:0], sc.guard[over:]...)
 	}
-	return n, nil
 }
 
 // reset forgets what sc read.

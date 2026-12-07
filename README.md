@@ -6803,7 +6803,9 @@ work, or resumes or restarts one, it reads the refusals of the work's other Code
 too, and a refusal there sends the role to its fallback. A Codex fixer of a PR whose work belongs to a task reads
 the task's sessions too. A refusal found keeps Codex off the work even when a registry read after it fails, and
 the refusal is told once a later read can tell it. Each observe pass also reads every live idle Codex session
-that had a prompt. A read takes only what the session's rollouts gained since the last one. Claude Code's composer
+that had a prompt. A read takes only what the session's rollouts gained since the last one, a line at a time, so
+it never holds a whole rollout in memory. A read lists the Codex home's day folders at most once, and a helper
+whose rollout is not there yet is looked for again after 5 minutes, not at every read. Claude Code's composer
 is found by its rules, however many of its agents are
 listed under it. On other screens, the line marked as input near the bottom is the composer only if no output of a
 turn follows it: a line at the left edge, or one that begins with "⎿" or "└", makes it a prompt the agent took,

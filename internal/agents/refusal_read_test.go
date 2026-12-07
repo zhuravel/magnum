@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,7 +176,9 @@ func TestARefusalOfAHelpersOwnHelperRefusesTheSession(t *testing.T) {
 
 // A helper whose rollout Codex has not written yet hides no later
 // helper's refusal (the T4 fix-2 review's mutant A2): the read goes on to
-// the next helper, and reads the first once its rollout is there.
+// the next helper, and reads the first once its rollout is there and
+// rolloutListAge passed (the T6 review's P3-7: a missing helper is not
+// looked for at every read).
 func TestAHelperNotWrittenYetHidesNoLaterHelpersRefusal(t *testing.T) {
 	const (
 		early = "01a0fbf8-0000-7000-8000-0000000000f1" // its rollout not written yet
@@ -193,6 +197,7 @@ func TestAHelperNotWrittenYetHidesNoLaterHelpersRefusal(t *testing.T) {
 		t.Fatalf("TurnEnd = %+v, %v; want the turn's clean end while %s's rollout is not there", te, ok, early)
 	}
 	helperRollout(t, g.home, early, codexSID, g.now.Add(10*time.Second), taskComplete(g.now.Add(20*time.Second), cyberWords, CodexCyberPolicy))
+	g.e.clock.Add(rolloutListAge)
 	if te, ok := g.end(); !ok || te.Info != CodexCyberPolicy || te.Helper != early {
 		t.Fatalf("TurnEnd = %+v, %v; want helper %s's refusal once its rollout is written", te, ok, early)
 	}
@@ -326,4 +331,147 @@ func TestTheRefusalReadTakesOnlyWhatTheRolloutsGained(t *testing.T) {
 		g.e.clock.Add(rolloutListAge)
 		refused(t, g, "")
 	})
+	// The T6 review's R2: each read moves the offset past what it read, so
+	// a third read after a second growth takes that growth alone.
+	t.Run("three reads with growth between", func(t *testing.T) {
+		g, _, helper := start(t)
+		none(t, g)
+		for i := range 2 {
+			b, _ := reads(g)
+			before := fileSize(t, helper)
+			appendRollout(t, helper, codexUserMessage(g.now.Add(time.Duration(2+2*i)*time.Minute), "go on"),
+				taskComplete(g.now.Add(time.Duration(3+2*i)*time.Minute), "", ""))
+			none(t, g)
+			if b2, _ := reads(g); b2-b != fileSize(t, helper)-before {
+				t.Fatalf("read %d after the helper gained %d bytes took %d bytes, want those bytes alone", i+2, fileSize(t, helper)-before, b2-b)
+			}
+		}
+		appendRollout(t, helper, taskComplete(g.now.Add(9*time.Minute), cyberWords, CodexCyberPolicy))
+		refused(t, g, qa)
+	})
+}
+
+// The T6 review's P3-7: a helper none was found of is looked for again
+// only past rolloutListAge, as the session's own thread, not at every read
+// of an idle session (a glob of every day folder each).
+func TestAMissingHelperIsLookedForAgainOnlyPastRolloutListAge(t *testing.T) {
+	const a, b, c = "01a0fbf8-0000-7000-8000-0000000000c1", "01a0fbf8-0000-7000-8000-0000000000c2", "01a0fbf8-0000-7000-8000-0000000000c3"
+	g := newRefusalRig(t)
+	g.own(t, a, b, c) // three helpers, none of them written
+	looks := func() int {
+		g.e.m.refusals.mu.Lock()
+		defer g.e.m.refusals.mu.Unlock()
+		return g.e.m.refusals.globs
+	}
+	read := func() {
+		t.Helper()
+		if te, found := g.e.m.SessionRefusal(g.s); found {
+			t.Fatalf("SessionRefusal = %+v, want none", te)
+		}
+	}
+	read()
+	if n := looks(); n != 4 {
+		t.Fatalf("the first read looked %d times, want 4: the session and its 3 helpers", n)
+	}
+	for range 3 {
+		read()
+	}
+	if n := looks(); n != 4 {
+		t.Fatalf("three more reads within rolloutListAge looked %d more times, want none", n-4)
+	}
+	g.e.clock.Add(rolloutListAge)
+	read()
+	if n := looks(); n != 8 {
+		t.Fatalf("a read past rolloutListAge looked %d more times, want 4: the session and its 3 helpers again", n-4)
+	}
+}
+
+// A read lists the Codex home's day folders once, however many threads it
+// looks for (the T6 review's P3-7), and a read that looks for none lists
+// nothing.
+func TestTheRefusalReadListsTheDayFoldersOncePerRead(t *testing.T) {
+	const a, b = "01a0fbf8-0000-7000-8000-0000000000d1", "01a0fbf8-0000-7000-8000-0000000000d2"
+	g := newRefusalRig(t)
+	g.own(t, a, b)
+	helperRollout(t, g.home, a, codexSID, g.now.Add(10*time.Second), taskComplete(g.now.Add(20*time.Second), "", ""))
+	counts := func() (looks, listings int) {
+		g.e.m.refusals.mu.Lock()
+		defer g.e.m.refusals.mu.Unlock()
+		return g.e.m.refusals.globs, g.e.m.refusals.listings
+	}
+	if te, found := g.e.m.SessionRefusal(g.s); found {
+		t.Fatalf("SessionRefusal = %+v, want none", te)
+	}
+	if looks, listings := counts(); looks != 3 || listings != 1 {
+		t.Fatalf("the first read looked %d times in %d listings of the day folders, want 3 in one", looks, listings)
+	}
+	if _, found := g.e.m.SessionRefusal(g.s); found {
+		t.Fatal("SessionRefusal found a refusal, want none")
+	}
+	if looks, listings := counts(); looks != 3 || listings != 1 {
+		t.Fatalf("a read that looked for nothing made %d looks in %d listings, want none", looks-3, listings-1)
+	}
+	g.e.clock.Add(rolloutListAge)
+	helperRollout(t, g.home, b, codexSID, g.now.Add(11*time.Second), taskComplete(g.now.Add(20*time.Second), cyberWords, CodexCyberPolicy))
+	if te, found := g.e.m.SessionRefusal(g.s); !found || te.Helper != b {
+		t.Fatalf("SessionRefusal = %+v, %v; want helper %s's refusal, found past rolloutListAge", te, found, b)
+	}
+	if looks, listings := counts(); looks != 5 || listings != 2 {
+		t.Fatalf("a read past rolloutListAge looked %d more times in %d more listings, want 2 (the session and %s) in one", looks-3, listings-1, b)
+	}
+}
+
+// The first read of a large rollout streams it (the T6 review's P3-1): it
+// holds a line at a time, never the whole rollout, so the read of a 16 MB
+// rollout allocates far less than its size.
+func TestTheRefusalReadNeverHoldsAWholeRollout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-2026-01-01T10-00-00-"+codexSID+".jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	line := codexUserMessage(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC), strings.Repeat("x", 2000))
+	lines := make([]map[string]any, 8<<10) // about 16 MB
+	for i := range lines {
+		lines[i] = line
+	}
+	appendRollout(t, path, lines...)
+	size := fileSize(t, path)
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	sc := &rolloutScan{}
+	n, err := sc.read(path, "")
+	runtime.ReadMemStats(&after)
+	if err != nil || n != size || sc.off != size {
+		t.Fatalf("read = %d, %v, offset %d; want the whole %d bytes read", n, err, sc.off, size)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 2<<20 {
+		t.Fatalf("the read of a %d MB rollout allocated %d MB, want under 2 MB", size>>20, got>>20)
+	}
+}
+
+// A line longer than the streamed read's buffer is read whole, and so are
+// the lines after it: a refusal line past a long line is found, and so is
+// a long refusal line.
+func TestARolloutLineLongerThanTheReadsBufferIsReadWhole(t *testing.T) {
+	long := strings.Repeat("x", 200<<10)
+	for _, longRefusal := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a refusal after a long line", true: "a long refusal line"}[longRefusal], func(t *testing.T) {
+			g := newRefusalRig(t)
+			g.own(t)
+			own := rolloutFile(t, g.home, codexSID)
+			appendRollout(t, own, codexUserMessage(g.now.Add(2*time.Minute), long))
+			if te, found := g.e.m.SessionRefusal(g.s); found {
+				t.Fatalf("SessionRefusal = %+v, want none", te)
+			}
+			words := cyberWords
+			if longRefusal {
+				words += " " + long
+			}
+			appendRollout(t, own, codexUserMessage(g.now.Add(3*time.Minute), long), taskComplete(g.now.Add(4*time.Minute), words, CodexCyberPolicy))
+			if te, found := g.e.m.SessionRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != "" {
+				t.Fatalf("SessionRefusal = %+v, %v; want the session's own refusal", te, found)
+			}
+		})
+	}
 }
