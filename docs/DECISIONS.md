@@ -42501,6 +42501,81 @@ skill versions); people add theirs to the sections before it, at the end of the 
     frame's rules of any length, indented, the top rule over any line, `DialogOutput` without the later-prompt
     check, a dialog's option taken for a later prompt, `DialogOutput` with `composerLineOf` alone, M5 and M14.
   - No migration, no new configuration key, no new dependency, no new export.
+- **Nothing is typed into a Codex session that holds a refusal** (2026-12-07, bridge T6, the T4 fix-2 review's
+  P2-1, P3-1, P3-2 and P3-4). This closes an open item of fix round 2. That item said that a helper that refuses
+  after its session's last turn is read only at the end of the session's next turn.
+  - Why: a helper agent can outlive its parent's turn and refuse after it. No read saw that refusal until the
+    session's next turn ended, so Codex worked that whole turn on content it had flagged. The operator's rule: after
+    a cybersecurity warning, Codex never sees that work again. No retry, no resume, no new session.
+  - Every text goes through one place, `typeText`: a prompt, a note, a time-up line, the continuation after a
+    denied permission prompt, and magnum's `/model`, `/compact` and rename. It reads the session's refusals first
+    (`Manager.SessionRefusal`). A refusal types nothing and writes no delivery record. It returns an
+    `*agents.RefusedError` that carries the refusal (`errors.Is` `agents.ErrCodexRefused`). `Submit` reads them
+    right after it finds the session, before its `/model` switch and before any key to a dialog. The run then stays
+    pending. The exit keys of a park or a quit are no text, and they still go.
+  - The factory takes that error as the refused end at every send site (`refusedSend`). These are a stage's `Send`,
+    the watchdog's nudge, `TellFixer`, `RetellFixer`, the fixer's first prompt, `Talk`, `AskIn` and `AskAgain`. A
+    stage's run is abandoned "refused: …" and its RoleRun is failed:refused. The session is quit, and an
+    `EventRefused` waits for the next Observe. Codex is off the task in the runtime at once. The error is never a
+    failed send whose recovery starts the role on Codex again. `neverSent` counts it, and the engine's
+    `sendRefused` makes it a wait for the fallback.
+  - Item 2. Before a Codex role of a task starts or gets a text, the runtime reads the refusals of the task's other
+    Codex sessions (`codexClear`). It reads the liaison's row too, and sessions in any state, because a park, a quit
+    or a crash can leave one unread. The callers are `Launch`, `Send`, `mayRestart` and the liaison's `Talk`,
+    `AskIn` and `AskAgain`. `mayRestart` covers the watchdog's steps, restarts, resumes and fresh sessions.
+    `fixerClear` does the same for a Codex fixer of a PR's work. A refusal sends the role to its fallback.
+  - `Send` leaves the role's own live session to the text's read, so the run that the text makes ends refused. A
+    refusal read outside a send (`refusedSession`) ends the session's runs still in flight as their own refused end.
+    If none is in flight, the refusal is the task's, on a new surface, `runtime.SurfaceSession`. The engine takes it
+    as it takes `SurfaceLiaison`: it marks the task and drops the agents stage's run, which it builds again with the
+    mark. If the session's quit fails, the runtime still tells its refusal once.
+  - The choice for the observe pass: each full pass reads every live idle Codex session that had a prompt
+    (`idleRefusal`). The helpers end with their session, so a late refusal is written while the session is live. A
+    session that gets no next text has no other reader. Without this read, its role stays on Codex and the task's
+    PRs are never flagged. A read with nothing new costs about half a millisecond. The turn's end and the next text
+    read a session with a turn in flight. A session with no prompt has no turn that can hold a refusal.
+  - Item 3, the review side. Rounds send to Codex sessions that they resumed or kept, and a time-up to a reviewer,
+    so the gap was there too. The same check types nothing, and the pipeline ends the round on the error as on a
+    turn's own refusal (`sendRefusal`). This covers a reviewer's prompt, the own pass's prompt, the judge's prompt
+    (`OutcomeRefused`) and a reviewer's time-up. The engine then flags the PR (`onRefused`).
+  - P3-1. The read takes a helper's own helpers too. It checks each one against its own parent (`session_meta`'s
+    `parent_thread_id`). Its visited set holds thread and parent. So helpers that list each other end the walk, and
+    a helper that another helper messaged first is still read under its own parent.
+  - P3-2. The read is incremental. For each rollout and parent, it keeps the offset past the last whole line and a
+    256-byte guard. If the guard differs, the rollout was written anew, and the read starts again at its start. If
+    the last line is half written, the read takes it only when it is whole JSON, and the offset stays before it. A
+    thread's rollouts are found once for each Codex home. The session's own are found again after 5 minutes. When a path
+    is gone or the list is empty, the list is found again.
+  - The measure: 290 MB of rollouts, 12,000 other rollouts in 400 day folders, and a session of 30 helpers. The 30
+    helper globs of fb667088 took 1.6 s for each read. Now the first read takes 1.8 s, once for each session after
+    a daemon start. A next read with nothing new takes 0.5 ms, one more line 0.7 ms, and the 5-minute glob 54 ms.
+  - P3-4. Tests for A2 (a helper whose rollout is not written yet hides no later helper's refusal) and S7 (a prompt
+    with a line at the left edge after it, such as Claude Code's duration line).
+  - Open. A review round's fresh Codex session does not read the PR's earlier Codex sessions first. This is a fresh
+    start, a renewed judge, or a resume that failed. A resumed session is stopped at the round's first prompt, with
+    nothing typed. The engine's other senders get the error and type nothing, but they do not flag the PR. These
+    are the whiteboard, the retro, the staging resolve agent and the engine's fix loop. The read finds a second rollout file of one
+    helper thread only once the first is gone. The first read of a long session runs on the loop. A missing
+    rollout is looked for again on every read.
+  - Tests that failed first. In agents, on a stub of the old read: TestARefusalOfAHelpersOwnHelperRefusesTheSession
+    and TestTheRefusalReadTakesOnlyWhatTheRolloutsGained. In agents, on herdr, Rex and herdr-core:
+    TestATextIntoACodexSessionThatRefusedTypesNothing. In the runtime:
+    TestAPromptToAStageAgentWhoseHelperRefusedLateTypesNothing
+    (the review's probe at factory level, on the three backends),
+    TestAnIdleCodexSessionWhoseHelperRefusedLateIsReadByTheObservePass,
+    TestALaunchReadsTheTasksEarlierCodexSessionsFirst, TestAskingAgainAnAskWhoseHelperRefusedLateTypesNothing and
+    TestAFixerWhoseHelperRefusedLateGetsNothingAndStartsNoMore. In the factory:
+    TestASessionsRefusalWithNoRunMarksTheTaskAndDropsTheAgentsStagesRun and
+    TestAStagePromptARefusedCodexSessionTookNothingOfIsAWaitForTheFallback. In the pipeline:
+    TestATextARefusedCodexSessionTookNothingOfEndsTheRound.
+  - These pin code that was already right: TestAHelperNotWrittenYetHidesNoLaterHelpersRefusal (the old read went on
+    past a helper not written yet, so A2 survived) and TestAnEarlierUsageLimitHoldsNoText (a usage limit still lets
+    the next text through).
+  - Tests written to kill a mutant: the other sessions read before a prompt, a hung turn not resumed, the nudge,
+    the retell, a refusal told once while its session stays live, and no read of a session with no prompt. The
+    four later-text cases of TestARefusalBeforeALaterTextOfTheRunRefusesIt now expect nothing typed.
+  - No migration, no new configuration key, no new dependency. New exports: `agents.ErrCodexRefused`,
+    `agents.RefusedError`, `Manager.SessionRefusal` and `runtime.SurfaceSession`.
 
 ## Learned rules
 

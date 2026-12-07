@@ -1004,7 +1004,9 @@ whichever role it was (the judge's own pass, its candidates turn, a nudge or a c
 codex-review's output; also when a push cut the stage a moment before). A Codex helper agent the role's
 session spawned counts as the role: when its rollout (the one naming the session as its parent) records a
 `cyber_policy` refusal within the turn, the round ends the same way, even though the session's own turn
-ended ok and the judge posted its review (which stays posted): no nudge, no retry, the other
+ended ok and the judge posted its review (which stays posted). A helper that refused after its session's last
+turn (a session a later round resumes) is read before magnum types the round's prompt or a reviewer's time-up
+note into the session; magnum types nothing then, and the round ends the same way: no nudge, no retry, the other
 roles are interrupted (the turns of the refused kind first), and the round's outcome and
 the PR's last error say "Codex refused the review: content flagged as a cybersecurity risk (codex-judge,
 run r-…)". The PR is flagged for good (the refused head, role, run and time) and one toast says so. By
@@ -6782,9 +6784,14 @@ characters, or the CLI's paste placeholder), else only the turn's last output ab
 labelled with the session's name and Claude Code's "✻ Cooked for 22m 46s" line under the turn are not output). A
 refusal is no pause, and no turn bounds it: a `codex_error_info` of `cyber_policy` anywhere in a Codex session, in
 its own rollout or in the rollout of any of its helper agents, from any earlier turn of any run, refuses the turn
-that ended, though that turn ended clean. The factory quits a session on every refusal it reads, so a live session
-that holds one holds a refusal the factory missed. A helper that refuses after its session's last turn is read at
-the end of that session's next turn. Claude Code's composer is found by its rules, however many of its agents are
+that ended, though that turn ended clean, and so does one in a helper's own helpers. The factory quits a session on
+every refusal it reads. A helper can refuse after its session's last turn, so magnum reads a Codex session's
+refusals before it types any text into it (a prompt, a nudge, a time-up line, the continuation after a denied
+permission prompt, a `/model` or `/compact`), and a refusal there types nothing: the run ends refused, the session
+is quit, and the role goes to its Claude fallback. Before the factory starts a Codex role of a task or of a PR's
+work, or resumes or restarts one, it reads the refusals of the work's other Codex sessions, parked and quit ones
+too, and a refusal there sends the role to its fallback. Each observe pass also reads every live idle Codex session
+that had a prompt. A read takes only what the session's rollouts gained since the last one. Claude Code's composer is found by its rules, however many of its agents are
 listed under it. On other screens, the line marked as input near the bottom is the composer only if no output of a
 turn follows it: a line at the left edge, or one that begins with "⎿" or "└", makes it a prompt the agent took,
 the turn's own where no composer shows. So a draft in the composer (a paste placeholder or the prompt's own first

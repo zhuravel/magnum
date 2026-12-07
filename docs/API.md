@@ -892,6 +892,10 @@ var (
     ErrDeliveryOpen; deliveryPoll is how often the wait reads the transcript
     again. Variables for tests.
 
+var ErrCodexRefused = errors.New("codex refused content in the session")
+    ErrCodexRefused is the error of a text magnum did not type into a Codex
+    session because Codex refused content in it (a *RefusedError).
+
 var ErrDeliveryOpen = fmt.Errorf("a text typed before is not proven yet: %w", ErrBusy)
     ErrDeliveryOpen says a text typed before into the same session is not proven
     yet (its delivery record is open: typed, or about to be, with no transcript
@@ -2873,10 +2877,11 @@ func (m *Manager) PreflightRole(ctx context.Context, role config.Role) error
 func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text string) (string, error)
     Prompt creates a run of kind (store.RunInitial, RunRereview, RunContinue,
     RunNudge, RunRecovery) in the PR's latest round (1 when none) and submits
-    text to the role's live agent (see Submit). It returns the run id, also
-    when Submit fails after the run was created; a run refused before sending
-    (ErrNoSession, ErrHumanActive, ErrBusy) is marked abandoned. Start a new
-    round, or quote the run id in the text, with NewRun + Submit.
+    text to the role's live agent (see Submit). It returns the run id,
+    also when Submit fails after the run was created; a run refused before
+    sending (ErrNoSession, ErrHumanActive, ErrBusy, ErrCodexRefused) is marked
+    abandoned. Start a new round, or quote the run id in the text, with NewRun +
+    Submit.
 
 func (m *Manager) Quit(ctx context.Context, s store.Session) error
     Quit stops a session's agent the way a human would: ctrl+c, 1 s, ctrl+c,
@@ -2997,6 +3002,17 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
 
 func (m *Manager) ScratchSpace() *scratch.Space
     ScratchSpace is the Manager's scratch space (Deps.Scratch; nil for none).
+
+func (m *Manager) SessionRefusal(s store.Session) (te TurnError, found bool)
+    SessionRefusal is the cybersecurity refusal (cyber_policy) Codex recorded
+    anywhere in Codex session s, with no time bound: in the session's own
+    rollouts, else in that of a helper agent it started or messaged (Helper
+    naming the helper), or a helper of a helper, to any depth, each read as
+    a helper of its own parent: a helper's rollout whose first line does not
+    name its parent holds none of the session's. A helper whose rollout is not
+    written yet hides no later one's. found is false for a session of another
+    kind or without an id. A rollout not found or not read is logged once and
+    holds none.
 
 func (m *Manager) SetHookSocket(path string)
     SetHookSocket sets the hook socket (Deps.HookSocket) that every pane the
@@ -3126,27 +3142,30 @@ func (m *Manager) StopShell(ctx context.Context, run store.Run) error
 func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error
     Submit sends text to the live agent of run's role and records the
     outcome. The run must be pending (a run once submitted is observed,
-    never re-sent: store.ErrConflict). It refuses with ErrHumanActive
-    inside daemon.human_cooldown after a human typed into the session,
-    and with ErrNoSession unless the role's session is live, and it holds a
-    prompt to a judge still finishing the turn of its last run until herdr
-    shows the agent no longer working (awaitTail; ErrBusy after tailWait), and,
-    on a backend whose delivery records decide (Rex, herdr-core), a prompt to
-    a session whose last text is not proven yet until it is (awaitDelivery;
-    ErrDeliveryOpen after DeliveryWait); each refusal leaves the run pending
-    for the caller to retry or abandon. Every send writes its delivery record
-    first (agentPrompt): on those backends a record that cannot be written types
-    nothing (agent_not_ready); on herdr the record is shadow, and its failure
-    is only logged. A role whose newest session is lost while a fresh herdr
-    snapshot still shows its agent gets that session back live (rebindLost)
-    instead of a refusal. Before sending, a session on a limited model switches
-    to a fallback, and one magnum switched earlier switches back once its
-    role's model is no longer limited (ensureModel). The first prompt of a
-    Codex session (a new or resumed one, never prompted) waits until its screen
-    shows the composer and no startup dialog for CodexPromptSettle, answering
-    the hooks review and the folder access it finds (codexPromptReady); a later
-    prompt to a Codex session answers them first. The prompt waits for the agent
-    to reach working or blocked (PromptAckTimeout):
+    never re-sent: store.ErrConflict). It refuses with ErrHumanActive inside
+    daemon.human_cooldown after a human typed into the session, and with
+    ErrNoSession unless the role's session is live, and it holds a prompt to a
+    judge still finishing the turn of its last run until herdr shows the agent
+    no longer working (awaitTail; ErrBusy after tailWait), and, on a backend
+    whose delivery records decide (Rex, herdr-core), a prompt to a session whose
+    last text is not proven yet until it is (awaitDelivery; ErrDeliveryOpen
+    after DeliveryWait), and it types nothing into a Codex session that holds
+    a refusal (a *RefusedError, ErrCodexRefused: read first, and again as the
+    prompt is typed, typeText); each refusal leaves the run pending for the
+    caller to retry or abandon (a refused session: end the run, never retry).
+    Every send writes its delivery record first (agentPrompt): on those
+    backends a record that cannot be written types nothing (agent_not_ready);
+    on herdr the record is shadow, and its failure is only logged. A role
+    whose newest session is lost while a fresh herdr snapshot still shows
+    its agent gets that session back live (rebindLost) instead of a refusal.
+    Before sending, a session on a limited model switches to a fallback,
+    and one magnum switched earlier switches back once its role's model is no
+    longer limited (ensureModel). The first prompt of a Codex session (a new or
+    resumed one, never prompted) waits until its screen shows the composer and
+    no startup dialog for CodexPromptSettle, answering the hooks review and the
+    folder access it finds (codexPromptReady); a later prompt to a Codex session
+    answers them first. The prompt waits for the agent to reach working or
+    blocked (PromptAckTimeout):
 
       - working: run working (submitted_at, working_seen_at).
       - blocked after submission: run submitted, ErrBlocked.
@@ -3288,24 +3307,24 @@ func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (
     the run's newest text was typed into the pane (a prompt, a continuation,
     a note: its delivery record). The turn begins at the last user turn holding
     that text (its digest, stamped at or after the record less deliverySlack),
-    or a queued prompt with it that Claude Code took into its turn; a later
-    prompt (yours, a task notification) begins a newer turn, and that one is
-    read. The error is the API error Claude Code wrote itself when it is the
-    turn's last assistant entry, or the error of a Codex turn (codexTurnEnd:
-    its task_complete's, else its last error event's; TurnError: Message ""
-    for a turn that ended without one). Codex never goes on with content it
-    refused (DECISIONS "A refused helper agent ends the round"): a Codex turn
-    ended in the cybersecurity refusal Codex recorded anywhere in the session
-    (sessionRefusal), with no time bound, in its own rollout or in a helper
-    agent's (Helper naming the helper; a refused helper leaves the session's
-    turn ending clean), by any turn of any run, read first, so ok is then true
-    whether or not the session's own turn shows its end or could be read.
-    Only the turn's own end pauses: a usage limit, a logout or an overload from
-    before the turn is none of it. Otherwise ok is false when the record cannot
-    tell: a kind that keeps none, no session id, a file not found or not read,
-    no turn of the text in it, or no end of that turn yet. With no delivery
-    record of the run, the run's own prompt text (stored redacted) and its
-    creation stand in.
+    or a queued prompt with it that Claude Code took into its turn;
+    a later prompt (yours, a task notification) begins a newer turn,
+    and that one is read. The error is the API error Claude Code wrote itself
+    when it is the turn's last assistant entry, or the error of a Codex turn
+    (codexTurnEnd: its task_complete's, else its last error event's; TurnError:
+    Message "" for a turn that ended without one). Codex never goes on with
+    content it refused (DECISIONS "A refused helper agent ends the round"):
+    a Codex turn ended in the cybersecurity refusal Codex recorded anywhere
+    in the session (SessionRefusal), with no time bound, in its own rollout
+    or in a helper agent's or a helper's helper's (Helper naming the helper;
+    a refused helper leaves the session's turn ending clean), by any turn
+    of any run, read first, so ok is then true whether or not the session's
+    own turn shows its end or could be read. Only the turn's own end pauses:
+    a usage limit, a logout or an overload from before the turn is none of it.
+    Otherwise ok is false when the record cannot tell: a kind that keeps none,
+    no session id, a file not found or not read, no turn of the text in it,
+    or no end of that turn yet. With no delivery record of the run, the run's
+    own prompt text (stored redacted) and its creation stand in.
 
 func (m *Manager) TurnError(ctx context.Context, run store.Run) (TurnError, bool)
     TurnError reads the error the turn of run ended with from its Codex
@@ -3679,6 +3698,20 @@ type Recovered struct {
 	Session store.Session // row before the change
 }
     Recovered is one Recover outcome.
+
+type RefusedError struct {
+	Session int64
+	Role    string
+	End     TurnError
+}
+    RefusedError is the error of a text magnum did not type into Codex session
+    Session of role Role: Codex recorded the cybersecurity refusal End anywhere
+    in the session (SessionRefusal), and Codex never goes on with content it
+    refused. Nothing was typed. errors.Is(err, ErrCodexRefused) holds.
+
+func (e *RefusedError) Error() string
+
+func (e *RefusedError) Unwrap() error
 
 type Report struct {
 	Role    string // the role's name, e.g. claude-review
@@ -21982,6 +22015,13 @@ const SurfaceLiaison = "liaison"
     task's liaison's pane (Runtime.Talk), and the surface the liaison records
     your answers and decisions with.
 
+const SurfaceSession = "session"
+    SurfaceSession is the surface of an EventRefused of a task's Codex session
+    with no turn of a run to end: an idle session an observe pass read, or an
+    earlier session read before a Codex role of the task starts (refused.go).
+    The task's refusal, as SurfaceLiaison's, no run of its stage: the engine
+    marks the task and rebuilds its stage's run, whose Codex sessions quit.
+
 const Tag = "factory"
     Tag marks the factory's agents (agents.Deps.Tag): it leads their titles and
     pane labels and joins their herdr names' hash, so they never collide with a
@@ -22239,11 +22279,12 @@ type Event struct {
 }
     Event is one thing the runtime saw on a run of a task's role. Turns are
     an EventTyped's, and Surface where they were typed: SurfaceLiaison for the
-    task's liaison's pane, "" for a pane of the task's roles. An EventRefused
-    on SurfaceLiaison is a Codex refusal of a turn on the task's liaison's row
-    (the liaison's, or a role's Ask started there): the task's refusal, no run
-    of its stage. Work is the pr_work id of an event of a PR's fixer (fixer.go),
-    whose TaskID is 0.
+    task's liaison's pane, "" for a pane of the task's roles. An EventRefused on
+    SurfaceLiaison is a Codex refusal of a turn on the task's liaison's row (the
+    liaison's, or a role's Ask started there): the task's refusal, no run of its
+    stage; on SurfaceSession, one of a session of the task's with no run to end.
+    Work is the pr_work id of an event of a PR's fixer (fixer.go), whose TaskID
+    is 0.
 
 type EventKind string
     EventKind is what happened to a run of a factory agent.
@@ -22873,22 +22914,25 @@ func (r *Runtime) Send(ctx context.Context, t registry.Task, a registry.Attempt,
     Send sends text to role's agent in attempt a of task t (role as it runs:
     RunsAs) as a new run, and returns the run's id. The ledger entry,
     with the text scrubbed and its hash, is written before the prompt leaves.
-    It refuses without sending: a drain for a reboot (Deps.MayPrompt) and
-    a pause of the role's kind (each a *WaitError), an entry of the role
-    whose delivery is unknown (ErrDeliveryUnknown), the operator typing in
-    the pane (ErrOperatorInPane), and a loop without progress whose steps
-    ran out (ErrNoProgress, with EventNoProgress at the next Observe).
-    Past MaxStagePrompts prompts in the stage, a context over MaxContext or the
-    same failure SameFailures times, it first compacts the session, the next
-    time starts a fresh session with the attempt's first prompt and text after
-    it (returning that run), then refuses; a step that would compact or quit a
-    pane the operator is in waits, ErrOperatorInPane. A role with no session
-    at all, which no recovery brings back, is started again first (bringBack).
-    A role a heal of the factory's herdr server holds (volume.go) waits for its
-    relaunch on the fresh server, a *WaitError, or needs you, a *DeniedError;
-    a first prompt herdr refuses because the agent is gone (agent_not_ready,
-    agent_not_found) has the role's pane read for macOS's refusal of its copy
-    (launchDenied).
+    It refuses without sending: a drain for a reboot (Deps.MayPrompt) and a
+    pause of the role's kind (each a *WaitError), an entry of the role whose
+    delivery is unknown (ErrDeliveryUnknown), the operator typing in the
+    pane (ErrOperatorInPane), a loop without progress whose steps ran out
+    (ErrNoProgress, with EventNoProgress at the next Observe), and a Codex
+    refusal (agents.ErrCodexRefused, with EventRefused at the next Observe):
+    one in another Codex session of the task, read first (codexClear),
+    or in the role's own session, read as the text is typed, which ends the run
+    it made refused (refusedSend). Past MaxStagePrompts prompts in the stage,
+    a context over MaxContext or the same failure SameFailures times,
+    it first compacts the session, the next time starts a fresh session with the
+    attempt's first prompt and text after it (returning that run), then refuses;
+    a step that would compact or quit a pane the operator is in waits,
+    ErrOperatorInPane. A role with no session at all, which no recovery brings
+    back, is started again first (bringBack). A role a heal of the factory's
+    herdr server holds (volume.go) waits for its relaunch on the fresh server,
+    a *WaitError, or needs you, a *DeniedError; a first prompt herdr refuses
+    because the agent is gone (agent_not_ready, agent_not_found) has the role's
+    pane read for macOS's refusal of its copy (launchDenied).
 
 func (r *Runtime) SendFresh(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role, then string,
 	recoveriesOver bool) (string, error)

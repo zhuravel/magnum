@@ -1,7 +1,7 @@
 package runtime
 
-// A Codex refusal the factory reads outside a turn's end (DECISIONS "The
-// factory reads a Codex session's refusals before it types or starts").
+// A Codex refusal the factory reads outside a turn's end (DECISIONS "Nothing
+// is typed into a Codex session that holds a refusal").
 // Codex never works on content it refused: the agents manager types
 // nothing into a Codex session that holds a refusal (agents.RefusedError),
 // and the factory ends that session's work as a refused turn's end does
