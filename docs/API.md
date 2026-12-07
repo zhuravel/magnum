@@ -40802,6 +40802,12 @@ func System() Detector
     without waiting for any file system, on macOS; ErrUnsupported elsewhere),
     os.Lstat and os.Readlink.
 
+func (d Detector) Mounted(volume string) bool
+    Mounted reports whether volume, a mount point as Volumes names it,
+    is mounted now: the mount table lists it, in any case. Nothing is looked at.
+    Without a table to read (none, or a system without the grants) every volume
+    counts as mounted, since nothing tells them apart.
+
 func (d Detector) Program(bin string) string
     Program is the program macOS names in its Privacy & Security settings for
     the binary bin (a pane server's, which runs it): the app bundle bin is in,
@@ -46064,6 +46070,13 @@ func (b *Backend) CloseGroup(ctx context.Context, group string) error
 func (b *Backend) ClosePane(ctx context.Context, id string) error
     ClosePane is block.close: the program in it ends; a window whose last block
     closes closes with it.
+
+func (b *Backend) Destroy(ctx context.Context) error
+    Destroy is session.destroy of the endpoint's session, named as every call
+    names it (its Scope, else the id Open learned, else its label): the session
+    goes with every window and block in it. A session that is gone is ErrGone.
+    Nothing of magnum's panes calls it: it takes away a scratch session of the
+    caller's own (the volume probe's).
 
 func (b *Backend) Endpoint() terminal.Endpoint
     Endpoint is the Rex session.

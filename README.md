@@ -497,6 +497,19 @@ shell starts: the launch timed out`, then `allow Rex Server under System Setting
 and Folders > Removable Volumes (a prompt may be waiting there), then magnum review <PR>`. On Linux there is no
 such grant.
 
+`magnum doctor` and `magnum panes up` ask the server before a launch does. The server opens a scratch place of
+its own (a Rex session or a herdr-core space named `magnum-volume-probe-<nonce>`), and a shell in it starts in
+your home folder. That shell lists each folder on such a volume that magnum's panes start in or clone into: each
+pool's first slot and main clone, each factory repository's first copy and main clone, and each watch's
+`clone_root`. The probe then takes its place away, also when it fails. Doctor shows the result in a `rex volumes`
+or `herdr-core volumes` row for each server it checks. A folder that the shell does not list within 10 seconds is a
+FAIL: `magnum's Rex server did not list /Volumes/Work/... within 10s: macOS may hold Rex Server from reading
+/Volumes/Work (a prompt may be waiting there)`. The fix is the grant, then `magnum doctor` again. A folder that the
+shell cannot list is a FAIL too. `magnum panes up` prints the same FAIL and its fix and exits 1, but it leaves the
+server running. A shell that does not answer its first line within 15 seconds is a WARN, and a server that does not
+answer is a SKIP. A volume that is not mounted is not probed. magnum itself never opens these folders for the
+probe: it reads their volumes from the mount table.
+
 When `[panes]` selects `"rex"` or `"herdr-core"`, each daemon's start brings up the server its own panes
 run on, as `magnum panes up` does, and says so in its log: `backend` for the review daemon, `factory` for
 the factory daemon. After a reboot this starts the herdr-core core again. launchd loads the Rex job by
@@ -537,7 +550,9 @@ On herdr nothing of this runs: herdr restores its agents, and magnum adopts them
 - `magnum panes up rex|herdr-core [--dry-run]` brings one up before any config selects it, and prints what
   it writes and starts. For Rex it writes `init.lua` and the plist, and loads the job when launchd does not
   know it. A job that runs is left running, also when its plist changed. For herdr-core it starts the core
-  when none answers. `magnum install` does the same for the servers `[panes]` selects.
+  when none answers. Then it checks that the server reads the folders of magnum's panes on volumes other
+  than the boot volume (see above), and exits 1 when it does not. `magnum install` does the same for the
+  servers `[panes]` selects, without that check.
 - `magnum panes restart [rex|herdr-core] --drain [--timeout D] | --now` is the only way either restarts.
   Like `daemon-restart`, it needs `--drain` or `--now`. `--drain` starts nothing new in both daemons, waits
   for their work in flight, restarts the server and lifts both drains. A Rex restart ends every program in

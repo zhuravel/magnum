@@ -50,3 +50,30 @@ func TestTheGrantWordsNameTheProgramAndTheSetting(t *testing.T) {
 		t.Fatalf("Grant = %q, want %q", got, want)
 	}
 }
+
+// A volume is mounted when the mount table lists it, in any case; one it
+// does not list (a drive unplugged) is not. Nothing is looked at, and with
+// no table to read every volume counts as mounted: nothing tells them apart.
+func TestAVolumeIsMountedWhenTheMountTableListsIt(t *testing.T) {
+	f := &fakeFS{t: t, forbidden: []string{"/Volumes/Work", "/Volumes/Gone"}}
+	d := detector(f, macMounts)
+	for _, c := range []struct {
+		volume string
+		want   bool
+	}{{"/Volumes/Work", true}, {"/volumes/work", true}, {"/Volumes/Work/", true}, {"/Volumes/Gone", false}, {"/", true}} {
+		if got := d.Mounted(c.volume); got != c.want {
+			t.Errorf("Mounted(%q) = %v, want %v", c.volume, got, c.want)
+		}
+	}
+	if len(f.looked) != 0 {
+		t.Errorf("Mounted looked at %v; want nothing", f.looked)
+	}
+	for _, mounts := range []func() ([]Mount, error){
+		func() ([]Mount, error) { return nil, errors.New("getfsstat: no") },
+		func() ([]Mount, error) { return nil, ErrUnsupported },
+	} {
+		if !detector(f, mounts).Mounted("/Volumes/Gone") {
+			t.Error("Mounted with no mount table = false, want true")
+		}
+	}
+}

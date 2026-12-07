@@ -87,7 +87,7 @@ func ServerArgs(socket, stateDir, config string, maxWindows int) []string {
 func Methods() []string {
 	m := []string{
 		"block.close", "block.event",
-		"session.attach", "session.close_window", "session.create", "session.focus_block", "session.list", "session.list_blocks", "session.new_split",
+		"session.attach", "session.close_window", "session.create", "session.destroy", "session.focus_block", "session.list", "session.list_blocks", "session.new_split",
 		"session.new_window", "session.set_block_label", "session.view",
 		methodBlobRead, "com.superlogical.terminal.format", methodProcess, methodStatus,
 		"com.superlogical.terminal.size", methodTitle, methodWrite,

@@ -92,6 +92,19 @@ func table(mounts []Mount) map[string]Mount {
 	return at
 }
 
+// Mounted reports whether volume, a mount point as Volumes names it, is
+// mounted now: the mount table lists it, in any case. Nothing is looked at.
+// Without a table to read (none, or a system without the grants) every
+// volume counts as mounted, since nothing tells them apart.
+func (d Detector) Mounted(volume string) bool {
+	mounts, err := d.Mounts()
+	if err != nil {
+		return true
+	}
+	_, ok := mountAt(table(mounts), filepath.Clean(volume))
+	return ok
+}
+
 // appBundle is what macOS's settings call a program in an app bundle: the
 // bundle's name (".../Rex Server.app/Contents/MacOS/rex" is "Rex Server").
 const appBundle = ".app/Contents/MacOS/"

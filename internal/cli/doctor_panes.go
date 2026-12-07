@@ -43,8 +43,10 @@ func doctorPaneServerList(cfg *config.Config, flag string) []string {
 }
 
 // doctorPaneServers checks each pane server of d.PaneServers (doctorRex,
-// doctorHerdrCore), then where the factory's agents store records its
-// panes (doctorFactoryPanes). Nothing while herdr runs every pane.
+// doctorHerdrCore) and whether it reads the folders of magnum's panes on
+// volumes other than the boot volume (doctorPaneVolumes), then where the
+// factory's agents store records its panes (doctorFactoryPanes). Nothing
+// while herdr runs every pane.
 func doctorPaneServers(ctx context.Context, d doctorDeps) []doctorCheck {
 	if len(d.PaneServers) == 0 {
 		return nil
@@ -56,6 +58,7 @@ func doctorPaneServers(ctx context.Context, d doctorDeps) []doctorCheck {
 		} else {
 			out = append(out, doctorHerdrCore(ctx, d)...)
 		}
+		out = append(out, doctorPaneVolumes(ctx, d, b)...)
 	}
 	return append(out, doctorFactoryPanes(ctx, d)...)
 }

@@ -567,6 +567,8 @@ func (f *fakeRex) call(s *frSession, method string, session bool, payload json.R
 		return f.event(s, payload)
 	case "session.focus_block":
 		return f.focusBlock(s, payload)
+	case "session.destroy":
+		return f.destroySession(s, payload)
 	}
 	if strings.HasPrefix(method, "com.superlogical.terminal.") {
 		return f.blockMethod(s, method, payload)
@@ -731,6 +733,18 @@ func (f *fakeRex) destroy(id string) {
 	if len(f.sessions) == n {
 		panic("fakeRex: no session " + id)
 	}
+}
+
+// destroySession is the API's session.destroy of the call's session, as
+// destroy is: it goes with every window and block in it. The script adds
+// the session's id to the payload, which takes nothing else.
+func (f *fakeRex) destroySession(s *frSession, payload json.RawMessage) (any, string) {
+	if len(payload) > 0 && string(payload) != "null" {
+		return nil, fmt.Sprintf("input: validating: session.destroy takes the session alone, not %s (status=400 code=bad_request)", payload)
+	}
+	f.sessions = slices.DeleteFunc(f.sessions, func(o *frSession) bool { return o == s })
+	f.bump()
+	return map[string]any{}, "" // Rex 1.0.1 answers {} (api describe, probed)
 }
 
 // sessionOf is the session of id, nil when there is none.

@@ -370,6 +370,16 @@ func (b *Backend) CloseGroup(ctx context.Context, group string) error {
 	return err
 }
 
+// Destroy is session.destroy of the endpoint's session, named as every
+// call names it (its Scope, else the id Open learned, else its label): the
+// session goes with every window and block in it. A session that is gone
+// is ErrGone. Nothing of magnum's panes calls it: it takes away a scratch
+// session of the caller's own (the volume probe's).
+func (b *Backend) Destroy(ctx context.Context) error {
+	_, err := b.batch(ctx, call{Method: "session.destroy", Session: true})
+	return err
+}
+
 // Run is one `rex send` of line and a carriage return (Enter), the text on
 // rex's stdin, never in its arguments, once CheckLine takes the line (one
 // printable line) and id is a full block id.

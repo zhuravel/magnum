@@ -7701,6 +7701,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestThePaneServerIsTheAppItsBinaryIsIn and TestHeldVolumeNamesTheVolumeAndTheProgram. Mutants: all killed
     but two equivalent ones (the attention pattern's lazy groups made greedy). The wiring into the two daemons'
     agents managers has no test of its own.
+- **Doctor and `magnum panes up` ask magnum's pane server whether it reads the panes' folders on another volume**
+  (2026-12-07, bridge T1, F1a).
+  - Why: the start error above names the grant only after a launch timed out, three rounds in. The grant can be
+    checked before any round, by the server itself: only its own programs show what macOS lets it read.
+  - Now: doctor has a `<backend> volumes` row for each pane server it checks (`--panes`, or a backend that
+    `[panes]` or a watch selects), after the server's own rows. `magnum panes up` runs the same probe once the
+    server answers. A FAIL exits 1 and leaves the server running. A dry run and a daemon's start do not probe.
+  - The probe (`internal/cli/pane_volumes.go`) opens a scratch place of its own:
+    - on Rex, a session labeled `magnum-volume-probe-<nonce>`, which the new `rexterm.Backend.Destroy`
+      (`session.destroy`) takes away after;
+    - on herdr-core, a space of that label, which goes with its terminal.
+    Its shell starts in the home folder and must echo a first line. The probe types that line again every 3 s,
+    because a shell that starts may drop what is typed meanwhile. Then the probe types one line of POSIX shell. For
+    each folder it runs `/bin/ls -a`, on the folder's volume while the folder is not there yet, and echoes ok or no,
+    then end. The typed marks are split by `""`, so the echo of the typed line never reads as its output.
+  - The folders are ReviewWorkPaths and FactoryWorkPaths without `[staging] mirror_dir`, which magnum alone reads.
+    Only folders on a volume other than the boot volume count, from stall's reader of the mount table. magnum's own
+    process never opens them. A volume that the mount table does not list (`stall.Detector.Mounted`) is said and
+    not probed. On Linux the reader names no volume, so nothing is probed.
+  - Results: every folder listed is a PASS. A folder the shell cannot list is a FAIL, with the grant or the
+    folder's mode as the fix. A folder not listed within 10 s is a FAIL: "macOS may hold Rex Server from reading
+    /Volumes/Work (a prompt may be waiting there)", with `stall.Grant` and `magnum doctor` again. A shell that does
+    not answer its first line within 15 s is a WARN: its startup files may read the volume. A server that does not
+    answer, or an interrupt, is a SKIP. The probe's steps run under one deadline (25 s), and the cleanup has 10 s of
+    its own that outlive an interrupt. A place the cleanup could not take away is named in the row.
+  - Rex's `session.destroy` joins `rexterm.Methods()`, which doctor's `rex api` row requires. Rex 1.0.1 has it
+    (`rex api describe session.destroy`, probed: input `session_id`, answer `{}`).
+  - Rejected: a window in the review or factory session (a window in a daemon's live session, and a session the
+    probe made would stay after it); a `cd` into the folder (a `cd` function of yours may wrap it, and `ls`
+    opens the folder as path_helper's open did); one listing of the volume's root alone (it says nothing of the
+    folders' modes).
+  - Live: rexterm's TestLiveRexDestroyTakesTheSessionAway. A throwaway test ran the probe on a Rex server and a
+    herdr-core session of its own, with folders under /tmp (one readable, one missing, one of mode 000): the 000
+    folder failed with "cannot list", the other two passed, about 0.45 s a probe on Rex and 2.4 s on herdr-core,
+    and no session or terminal stayed. No folder on /Volumes was probed live.
+  - Tests that failed first: TestTheVolumeProbeListsEachFolderFromTheServersOwnShell,
+    TestTheVolumeProbeFailsWithTheGrantWhenAReadNeverEnds, TestTheVolumeProbeFailsWhenTheServerCannotListAFolder,
+    TestTheVolumeProbeWarnsWhenItsShellNeverAnswers, TestTheVolumeProbeSkipsAServerItCannotOpenAPlaceOn,
+    TestTheVolumeProbeTakesItsPlaceAwayWhenInterrupted, TestTheVolumeProbeOpensNothingWithoutAFolderToRead,
+    TestTheVolumeProbeReadsThePanesFoldersOnOtherVolumes, TestPanesUpProbesTheVolumesOfTheServerItBroughtUp,
+    TestDoctorProbesTheVolumesOfEachPaneServerItChecks, TestTheProbesPlaceIsASessionOrASpaceOfItsOwn,
+    TestDestroyTakesTheSessionAwayWithItsBlocks and TestAVolumeIsMountedWhenTheMountTableListsIt. Mutants: all
+    killed but one equivalent (the marks read with Contains in place of HasPrefix: the split marks never match a
+    typed line either way). The real places and the mount table in runDoctor and daemonSys have no test of their
+    own: a test never reaches a server.
 
 ## Screens and commands
 
