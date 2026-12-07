@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -359,6 +360,29 @@ func TestTheVolumeProbeFailsWhenTheServerCannotListAFolder(t *testing.T) {
 		t.Errorf("detail = %q, want %q", c.Detail, want)
 	}
 	if want := stall.Grant("Rex Server") + " (or make the folder readable), then `magnum doctor` again"; c.Fix != want {
+		t.Errorf("fix = %q, want %q", c.Fix, want)
+	}
+	s.closed(t)
+}
+
+// On herdr-core the FAIL hedges the program to allow (the T1 review's P3-8):
+// macOS charges a process to the app responsible for it, and hc may start
+// the core from a terminal or from magnum's daemon, so the words name the
+// core's app, or the app that started its core.
+func TestTheHerdrCoreProbeNamesTheAppThatStartedItsCoreToo(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.HerdrCore.Binary = filepath.Join(t.TempDir(), "hc") // not there: named as the config names it
+	s := newProbeServerOn(terminal.BackendHerdrCore, "")
+	p := s.probe(reviewTarget)
+	p.name, p.server, p.program = "herdr-core volumes", paneServerWords(terminal.BackendHerdrCore), app.PaneServer(cfg, terminal.BackendHerdrCore)
+	p.waits.read = 50 * time.Millisecond
+	c, _ := p.run(t.Context())
+	if want := "magnum's herdr-core core did not list /Volumes/Work/review/talkable.review1 within 50ms: macOS may hold hc, " +
+		"or the app that started its core, from reading /Volumes/Work (a prompt may be waiting there)"; c.Status != doctorFail || c.Detail != want {
+		t.Errorf("probe = %+v, want a FAIL whose detail is %q", c, want)
+	}
+	if want := "allow hc, or the app that started its core, under System Settings > Privacy & Security > Files and Folders > " +
+		"Removable Volumes, then `magnum doctor` again"; c.Fix != want {
 		t.Errorf("fix = %q, want %q", c.Fix, want)
 	}
 	s.closed(t)

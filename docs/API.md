@@ -4279,7 +4279,8 @@ func PaneServer(cfg *config.Config, backend string) string
     the boot volume alone), "Rex Server" for the rex CLI in Rex for Mac's server
     bundle ([rex] binary, else rexterm.FindCLI's) and "Herdr Core" for hc's link
     into its app ([herdr_core] binary, else hc on PATH). A binary it cannot find
-    is named as the config names it.
+    is named as the config names it. herdr-core's name comes with coreStarter,
+    so it goes mid-sentence alone ("allow %s under …", "hold %s from …").
 
 func ParsePanes(raw string) (terminal.Endpoint, error)
     ParsePanes reads a record of kv store.KVHerdrPanes (RecordedPanes):

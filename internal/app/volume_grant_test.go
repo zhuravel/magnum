@@ -21,7 +21,8 @@ func bootOnly() ([]stall.Mount, error) { return []stall.Mount{{Dir: "/", Boot: t
 // Mac's server bundle ([rex] binary, else the CLI rexterm.FindCLI finds),
 // and Herdr Core's app that hc links into ([herdr_core] binary, else hc on
 // PATH). A binary in no app is its own name, and one that is not there is
-// named as the config names it.
+// named as the config names it. herdr-core's words hedge (the T1 review's
+// P3-8): macOS may charge its core to the app that started it.
 func TestThePaneServerIsTheAppItsBinaryIsIn(t *testing.T) {
 	dir := t.TempDir()
 	exe := func(p string) string {
@@ -48,8 +49,8 @@ func TestThePaneServerIsTheAppItsBinaryIsIn(t *testing.T) {
 		{terminal.BackendRex, rex, "", "Rex Server"},
 		{terminal.BackendRex, plain, "", "rex"},
 		{terminal.BackendRex, filepath.Join(dir, "none", "rex"), "", "rex"},
-		{terminal.BackendHerdrCore, "", hc, "Herdr Core"},
-		{terminal.BackendHerdrCore, "", filepath.Join(dir, "none", "hc"), "hc"},
+		{terminal.BackendHerdrCore, "", hc, "Herdr Core, or the app that started its core,"},
+		{terminal.BackendHerdrCore, "", filepath.Join(dir, "none", "hc"), "hc, or the app that started its core,"},
 	} {
 		cfg.Rex.Binary, cfg.HerdrCore.Binary = c.rex, c.hc
 		if got := paneServer(cfg, c.backend, det, dir); got != c.want {

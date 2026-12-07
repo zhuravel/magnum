@@ -7853,6 +7853,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     leading space typed as it is on every adapter. Mutants, all killed: no space on the launch line, the bypass
     line, RunShell's line, the probe's lines or the driver's probe line, SpaceFirst keeping a line's own spaces,
     no fallback to the volume, args unquoted, one shift for a pair.
+- **The words for herdr-core's grant name Herdr Core, or the app that started its core** (2026-12-07, bridge T2,
+  the T1 review's P3-8).
+  - Why: "Herdr Core" came from the app bundle hc links into, but macOS charges a process's reads to the app
+    responsible for it. Rex's server is right as named, since launchd runs it. hc starts its core from a terminal
+    or from magnum's daemon at its start, which may make that app the one macOS asks about. Nobody probed it live,
+    and the brief rules out a live TCC probe.
+  - Now `app.PaneServer` (and so `HeldVolume`, the launch's hint and the volume probe's FAIL, fix and WARN) names
+    herdr-core's program with `, or the app that started its core,` after it; the closing comma ends the aside,
+    since every sentence puts the program mid-sentence ("allow %s under", "hold %s from"). Rex's words stay.
+  - Tests that failed first: TestThePaneServerIsTheAppItsBinaryIsIn (both herdr-core cases) and
+    TestTheHerdrCoreProbeNamesTheAppThatStartedItsCoreToo (the FAIL's detail and fix, word for word). Mutants,
+    all killed: no hedge on the app's name, no hedge on the name the config gives.
 
 ## Screens and commands
 

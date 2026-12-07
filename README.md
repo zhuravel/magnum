@@ -491,8 +491,10 @@ runs on by itself (its own process session, not a job of launchd's) until a rebo
 macOS asks each program before it reads a volume other than the boot volume (Removable Volumes). Until you
 allow magnum's pane server, a shell whose folder is on such a volume (`/Volumes/Work`) waits at its start for
 that consent, and the agent never starts in it. The program to allow is the app the server's binary is in:
-`Rex Server` for the rex CLI in Rex for Mac's server bundle, `Herdr Core` for hc. When a launch on Rex or
-herdr-core times out in a pane whose folder is on such a volume, the start's error and the PR's attention line
+`Rex Server` for the rex CLI in Rex for Mac's server bundle, `Herdr Core` for hc. macOS charges a program's
+reads to the app responsible for it. launchd runs Rex's server, but hc starts its core from a terminal or from
+magnum's daemon, so for herdr-core magnum names `Herdr Core, or the app that started its core`. When a launch
+on Rex or herdr-core times out in a pane whose folder is on such a volume, the start's error and the PR's attention line
 name the likely cause and the fix: `macOS may hold Rex Server from reading /Volumes/Work, where the pane's
 shell starts: the launch timed out`, then `allow Rex Server under System Settings > Privacy & Security > Files
 and Folders > Removable Volumes (a prompt may be waiting there), then magnum review <PR>`. Only while the pane's
