@@ -25,6 +25,7 @@ import (
 	"fmt"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -112,6 +113,51 @@ func (e *Engine) setupRefused(ctx context.Context, job *roundJob, ref pipeline.R
 		map[string]any{"role": ref.Role, "run": ref.RunID})
 	e.onRefused(ctx, job, pr, pipeline.RoundInput{TargetSHA: head}, res, []string{store.PRClaiming, store.PRReviewing})
 	return res
+}
+
+// refusedJob flags PR pr for ref, Codex's refusal met by a job outside a
+// review round (by: the fix loop, the whiteboard, the staging resolver, the
+// retro) at head: a Codex agent's start that found it in the PR's Codex
+// sessions (codexRefusal), or a text the agents manager did not type
+// (agents.RefusedError). The flag is a refused round's (onRefused), so
+// Codex never works on the PR again: the job ends as on any failure, and
+// the tick it asks for takes a waiting PR out of line (holdFlagged) and
+// parks the PR's agents (releaseFlagged). A flag it cannot write is kept in
+// memory and written again every tick, as onRefused's.
+func (e *Engine) refusedJob(ctx context.Context, repo store.Repo, w *config.Watch, pr store.PR, head, by string, ref pipeline.Refusal) {
+	ctx = context.WithoutCancel(ctx)
+	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: head, Detail: ref.Detail, At: e.now().UTC(),
+		By: by, Fallback: e.refusalFallback(w, ref.Kind)}
+	if err := e.setCodexFlag(ctx, pr.ID, f); err != nil {
+		e.keepUnwritten(pr.ID, f)
+		e.log.Warn("flag a refused PR: the write failed; the flag holds the PR and is written again every tick", "pr", pr.ID, "err", err)
+	}
+	defer e.Kick()
+	who := ref.Role
+	if ref.RunID != "" {
+		who += ", run " + ref.RunID
+	}
+	e.sayFlagged(ctx, repo, pr, f, fmt.Sprintf("%s refused %s's work: content flagged as a cybersecurity risk (%s)", f.Who(), by, who))
+}
+
+// retroRefused flags the PR of err's refusal, which the retro's classifier
+// met classifying job: the PR of the job whose text its session was given
+// last (retroRefusal), else job's, at its newest reviewed commit. The
+// classifier's runs are in the retro's scratch registry.
+func (e *Engine) retroRefused(ctx context.Context, job ClassifyJob, err error) {
+	of, run := job, ""
+	if rr, ok := errors.AsType[*retroRefusal](err); ok {
+		of, run = rr.job, rr.run
+	}
+	ref, ok := pipeline.RefusalOf(err, run)
+	if !ok {
+		return
+	}
+	head := of.PR.HeadSHA
+	if n := len(of.ReviewedSHAs); n > 0 {
+		head = of.ReviewedSHAs[n-1]
+	}
+	e.refusedJob(ctx, of.Repo, e.cfg.WatchFor(of.Repo.FullName()), of.PR, head, "the retro", ref)
 }
 
 // CodexRefusal is the refusal one of PR prID's Codex sessions holds, read

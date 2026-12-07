@@ -42627,6 +42627,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAFreshStartInsideASendThatFindsARefusalIsARefusal and TestACodexFixerOfATasksPRReadsTheTasksCodexSessionsFirst.
     Mutants F1 to F7 were killed. F8 (a refused text told though its run's end built no event) is equivalent: that
     run is bound to its session, so a later read ends it through the runs path, which does not read the told mark.
+  - Item 4, the engine's other senders (P3-6). Their refusals reached no flag: a refusal failed the job, and the
+    PR stayed open to Codex. Now a refusal met outside a round flags the PR as a refused round does (`refusedJob`
+    in codex_refused.go: the flag, its event, one toast and a tick), by the job's name, at the job's head. The fix
+    loop and the whiteboard flag from their job's failure (a start that read a refusal in `ensureAgent`, a prompt,
+    the time-up note). A refused `/compact` ends the fix loop and starts no fresh fixer, and a refused ask to
+    rewrite a fix report ends it and is not left to the settle. The staging resolver reads the PR's Codex sessions
+    before its Codex agent starts (`resolveRole`) and flags from a refused text of its agent, whose run is in the
+    job's scratch registry. The retro's classifier talks to one session for several PRs, so its refusal is of the
+    PR whose text the session saw last (`retroRefusal`), and the retro flags that PR at its newest reviewed commit
+    and stops. In the pipeline, a model switch that meets a refusal (`modelFallback`) is a refused turn of the
+    limited run, so the round ends refused and the kind does not pause.
+  - Item 4's tests. Failed first on 0ca54f79: TestAFixThatMeetsACodexRefusalFlagsThePR,
+    TestAWhiteboardThatMeetsACodexRefusalFlagsThePR (a start and a prompt each) and the judge's
+    TestASwitchIntoARefusedCodexSessionEndsTheRoundRefused. Written with their code, each one's red is its mutant:
+    TestAFixerWhoseSessionHoldsARefusalIsToldNothingMore, TestAStagingResolverThatMeetsACodexRefusalFlagsThePR,
+    TestARetroWhoseClassifierMeetsACodexRefusalFlagsThePR, TestAPaneClassifiersRefusalIsOfThePRItsSessionSawLast and
+    TestASwitchIntoARefusedReviewersSessionEndsTheRoundRefused. Mutants J1 to J10 and P4 and P5 were killed. The
+    retro still classifies a flagged PR's candidates on a Codex classifier: the ruling asked for the call sites
+    only, so this stays open.
   - No migration, no new configuration key, no new dependency. New exports: `pipeline.RefusalOf` and
     `Engine.CodexRefusal`. The `engine.Agents` and `pipeline.Agents` interfaces gain `SessionRefusal`.
 

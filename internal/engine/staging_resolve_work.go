@@ -72,6 +72,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -168,6 +169,9 @@ func (w *resolveWork) runToEnd(ctx, life context.Context) (waits bool) {
 		}
 		return false
 	}
+	if ref, ok := pipeline.RefusalOf(err, job.Run); ok { // the agent's text met Codex's refusal: never by Codex again
+		w.resolveRefused(ctx, job, ref)
+	}
 	state, why := resolveFailed, ""
 	var f resolveFailure
 	switch {
@@ -196,6 +200,20 @@ func (w *resolveWork) finish(ctx, life context.Context, state, why string) {
 	if err := w.r.end(ctx, e, job, state, why); err != nil {
 		e.warnUnlessStopped(life, err, "staging resolver: end a job", "job", job.ID)
 	}
+}
+
+// resolveRefused flags the job's PR for ref, Codex's refusal its agent's
+// text met (refusedJob). The agent's sessions and runs are in the job's
+// scratch registry, so ref names the job's run as it stands. A repository
+// row that cannot be read still flags the PR by its row id, named from the
+// job.
+func (w *resolveWork) resolveRefused(ctx context.Context, job *resolveJob, ref pipeline.Refusal) {
+	e := w.e
+	repo, err := e.st.RepoByFullName(ctx, job.Repo)
+	if err != nil {
+		repo.Owner, repo.Name, _ = strings.Cut(job.Repo, "/")
+	}
+	e.refusedJob(ctx, repo, e.cfg.WatchFor(job.Repo), store.PR{ID: job.PRID, RepoID: repo.ID, Number: job.Number}, job.Head, "the staging resolver", ref)
 }
 
 // errResolveWaits is run's answer for a job that waits for its slot.
@@ -879,6 +897,12 @@ func (e *Engine) resolveRole(ctx context.Context, repo string, number int, until
 		return config.Role{}, resolveFail("its agent does not start: whether Codex flagged %s#%d cannot be read: %v", repo, number, err)
 	default:
 		if err := e.flaggedRole(ctx, fmt.Sprintf("%s#%d", repo, number), pr.ID, role); err != nil {
+			return config.Role{}, resolveFail("its agent does not start: %v", err)
+		}
+		if err := e.codexRefusal(ctx, pr.ID, role.AgentKind()); err != nil { // codex_refused.go: read before a Codex agent starts on the PR
+			if ref, ok := e.prRefusalOf(ctx, pr.ID, err); ok {
+				e.refusedJob(ctx, r, w, pr, pr.HeadSHA, "the staging resolver", ref)
+			}
 			return config.Role{}, resolveFail("its agent does not start: %v", err)
 		}
 	}

@@ -174,3 +174,59 @@ func TestAStartThatFindsARefusalEndsTheRoundRefused(t *testing.T) {
 		}
 	})
 }
+
+// The T6 review's P3-6, the review side: a judge whose turn ended on its
+// model's own limit is continued on a fallback model, after a /model
+// switch. A switch into a Codex session that holds a refusal types nothing
+// (agents.RefusedError) and ends the round refused, naming the judge's run,
+// never a usage limit that pauses Codex.
+func TestASwitchIntoARefusedCodexSessionEndsTheRoundRefused(t *testing.T) {
+	e := newEnv(t)
+	k := e.cfg.Kinds["codex"]
+	k.SwitchModel, k.FallbackModels = "/model {model}", []string{"gpt-5"}
+	e.cfg.Kinds["codex"] = k
+	e.ag.switchErr = fmt.Errorf("agents: switch %s to gpt-5: %w", agents.RoleJudge,
+		&agents.RefusedError{Session: e.sess[agents.RoleJudge].ID, Role: string(agents.RoleJudge), End: helperRefusalError})
+	e.ag.behaviors[agents.RoleJudge] = []behavior{hitsLimit(fableLimitPane)}
+
+	res, err := e.r.RunRound(e.ctx, e.input(KindInitial))
+	if err != nil {
+		t.Fatalf("RunRound: %v", err)
+	}
+	wantRefused(t, res, string(agents.RoleJudge), e.runOf(agents.RoleJudge, store.RunInitial).ID)
+	if res.Pause != nil {
+		t.Errorf("pause = %+v, want none: a refusal is no usage limit", res.Pause)
+	}
+	if n := len(e.ag.submitsFor(agents.RoleJudge)); n != 1 {
+		t.Errorf("judge submits = %d, want the prompt alone", n)
+	}
+}
+
+// The same for a reviewer: a switch into its session that holds a refusal
+// fails its limited run as refused, and the round ends refused naming that
+// run, never a usage limit. The reviewer is Claude's, whose pane the limit's
+// words are: the fake's switch meets the refusal whatever the kind, and the
+// call site maps the error.
+func TestASwitchIntoARefusedReviewersSessionEndsTheRoundRefused(t *testing.T) {
+	e := newEnv(t)
+	e.ag.switchErr = fmt.Errorf("agents: switch %s to opus: %w", agents.RoleClaude,
+		&agents.RefusedError{Session: e.sess[agents.RoleClaude].ID, Role: string(agents.RoleClaude), End: helperRefusalError})
+	e.ag.behaviors[agents.RoleClaude] = []behavior{hitsLimit(fableLimitPane)}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(706, "COMMENTED", "COMMENT").behavior(t)}
+
+	res, err := e.r.RunRound(e.ctx, e.input(KindInitial))
+	if err != nil {
+		t.Fatalf("RunRound: %v", err)
+	}
+	run := e.runOf(agents.RoleClaude, store.RunInitial)
+	if res.Outcome != OutcomeRefused || res.Refusal == nil || res.Refusal.Role != string(agents.RoleClaude) || res.Refusal.RunID != run.ID {
+		t.Fatalf("result = %+v, want refused, naming %s's run %s", res, agents.RoleClaude, run.ID)
+	}
+	if res.Pause != nil {
+		t.Errorf("pause = %+v, want none: a refusal is no usage limit", res.Pause)
+	}
+	wantRun(t, e.runOf(agents.RoleClaude, store.RunInitial), store.RunFailed, string(agents.HealthRefused))
+	if runs := e.runsOf(agents.RoleClaude, store.RunContinue); len(runs) != 0 {
+		t.Errorf("continuation runs = %+v, want none", runs)
+	}
+}

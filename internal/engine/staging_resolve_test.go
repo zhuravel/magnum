@@ -258,19 +258,26 @@ type fakeStagingAgent struct {
 	job      stagingAgentJob
 	prompts  []string
 	onPrompt func(a *fakeStagingAgent, n int, prompt string)
-	wait     func(ctx context.Context, until time.Time) (bool, error)
-	alive    bool // Resume finds the agent at work
-	resumed  int
-	closed   int
-	detached int
-	closeErr error // what Close fails with (the agent stays)
+	// promptErr, when set, is what prompt n fails with (nil: it reaches the agent).
+	promptErr func(n int) error
+	wait      func(ctx context.Context, until time.Time) (bool, error)
+	alive     bool // Resume finds the agent at work
+	resumed   int
+	closed    int
+	detached  int
+	closeErr  error // what Close fails with (the agent stays)
 }
 
 func (a *fakeStagingAgent) Prompt(_ context.Context, text string) (stagingAgentAt, error) {
 	a.mu.Lock()
 	a.prompts = append(a.prompts, text)
-	n, fn := len(a.prompts), a.onPrompt
+	n, fn, ferr := len(a.prompts), a.onPrompt, a.promptErr
 	a.mu.Unlock()
+	if ferr != nil {
+		if err := ferr(n); err != nil {
+			return stagingAgentAt{}, fmt.Errorf("the prompt did not reach the agent: %w", err)
+		}
+	}
 	if fn != nil {
 		fn(a, n, text)
 	}

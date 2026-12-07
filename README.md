@@ -1011,8 +1011,13 @@ roles are interrupted (the turns of the refused kind first). Before a round star
 start after a resume failed) or quits a Codex session to start it again (a cold judge, `max_session_rounds`),
 magnum reads every Codex session of the PR, in any state, the same way, except a session started before
 `magnum codex-flag clear` lifted the PR's flag: a refusal there ends the round in its setup as refused, and no
-Codex session starts. The factory's local review reads its round's Codex sessions once more when the round's
-agents are closed, since its next round starts with a registry of its own. Each time, the round's outcome and
+Codex session starts. A model switch after a model's limit that meets a refusal in the session ends the round
+refused too, never as a usage limit. The factory's local review reads its round's Codex sessions once more when the round's
+agents are closed, since its next round starts with a registry of its own. The PR's other work flags it the
+same way: the fix loop, the whiteboard and the staging resolver read the PR's Codex sessions before their
+Codex agent starts, and a text they type into a session that holds a refusal (a prompt, a nudge, `/compact`,
+the ask to rewrite a fix report, the time-up note) ends the job and flags the PR; so does the retro's text,
+which flags the PR whose content its session saw last. Each time, the round's outcome and
 the PR's last error say "Codex refused the review: content flagged as a cybersecurity risk (codex-judge,
 run r-…)". The PR is flagged for good (the refused head, role, run and time) and one toast says so. By
 default (`[pipeline] judge_fallback = "claude-judge"`; a `[[watch]]` may set its own) the PR goes on: it is

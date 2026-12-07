@@ -557,6 +557,9 @@ func (e *Engine) runWhiteboard(ctx context.Context, job *whiteboardJob) {
 	case ctx.Err() != nil:
 		e.log.Info("whiteboard interrupted by a shutdown; the next start fails its run", "subject", subject)
 	case err != nil:
+		if ref, ok := e.prRefusalOf(fctx, job.pr.ID, err); ok { // codex_refused.go: Codex never works on the PR again
+			e.refusedJob(fctx, job.repo, &job.watch, job.pr, job.head, "the whiteboard", ref)
+		}
 		e.failWhiteboard(fctx, job, failed+err.Error())
 	default:
 		e.settleWhiteboard(fctx, job)

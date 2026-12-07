@@ -474,18 +474,26 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 	if job.hasSlot {
 		_ = e.st.TransitionSlot(ctx, job.slot.ID, []string{store.SlotClaimed, store.SlotBusy}, store.SlotHeld, nil)
 	}
-	label := fmt.Sprintf("%s#%d", job.repo.FullName(), pr.Number)
+	e.sayFlagged(ctx, job.repo, pr, f, msg)
+}
+
+// sayFlagged is the pr.codex_flagged event and the urgent toast of PR pr's
+// new flag f, set for msg (a refused round's error, or the refusal a job
+// met: refusedJob).
+func (e *Engine) sayFlagged(ctx context.Context, repo store.Repo, pr store.PR, f CodexFlag, msg string) {
+	subject := prSubject(repo, pr.Number)
+	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	if f.Fallback != "" {
 		e.event(ctx, "warn", subject, "pr.codex_flagged",
 			fmt.Sprintf("%s; flagged: never reviewed by %s again; %s judges it from the next round on, without %s's roles", msg, f.Who(), f.Fallback, f.Who()),
 			map[string]any{"kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head, "by": f.By, "fallback": f.Fallback})
-		e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", job.repo.Name, pr.Number, f.Short()),
+		e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
 			msg+". Its rounds go on without "+f.Who()+", with "+f.Fallback+" as judge; `magnum codex-flag clear "+label+"` lifts the flag.", attentionWindow)
 		return
 	}
 	e.event(ctx, "error", subject, "pr.codex_flagged", msg+"; flagged: never reviewed again",
 		map[string]any{"kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head, "by": f.By})
-	e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", job.repo.Name, pr.Number, f.Short()),
+	e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
 		msg+". Review it by hand; `magnum codex-flag clear "+label+"` lifts the flag ("+f.Who()+" may block an account it flags).", attentionWindow)
 }
 

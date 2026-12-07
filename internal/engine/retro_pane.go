@@ -182,7 +182,23 @@ func paneClassifiers(d paneDeps) func(context.Context, RetroRun) (Classifier, er
 type paneClassifier struct {
 	*paneAgent
 	run RetroRun
+	// saw is the job whose text the agent's session was given last: a
+	// Codex refusal its next text meets (agents.RefusedError) is of that
+	// job's PR, which a first text of the next PR's job finds.
+	saw *ClassifyJob
 }
+
+// retroRefusal is Codex's refusal the retro's agent met before a text, of
+// job's PR (the job its session was given last), in its run run of the
+// retro's scratch registry.
+type retroRefusal struct {
+	job ClassifyJob
+	run string
+	err error
+}
+
+func (r *retroRefusal) Error() string { return r.err.Error() }
+func (r *retroRefusal) Unwrap() error { return r.err }
 
 // paneAgent is one interactive agent of a run (a retro, a curation),
 // prompted turn by turn.
@@ -242,7 +258,9 @@ type paneTurn struct {
 // with no fallback left on the agent's screen (or a logout at preflight) is
 // a Pause. An agent that cannot be set up or started, or that a turn could
 // not reach, is ErrClassifierDown: no nudge, and the retro stops without
-// blaming the PR. The result's Model is the model the answer came from.
+// blaming the PR. So is a text that met Codex's refusal (nothing typed),
+// naming the job whose PR the session saw last (retroRefusal), which the
+// retro flags. The result's Model is the model the answer came from.
 func (c *paneClassifier) Classify(ctx context.Context, job ClassifyJob) (ClassifyResult, error) {
 	if err := c.setup(ctx); err != nil {
 		return ClassifyResult{}, fmt.Errorf("%w: set up: %w", ErrClassifierDown, err)
@@ -261,6 +279,14 @@ func (c *paneClassifier) Classify(ctx context.Context, job ClassifyJob) (Classif
 	text := first
 	for attempt := 0; ; attempt++ {
 		t := c.turn(ctx, attempt, text)
+		if errors.Is(t.err, agents.ErrCodexRefused) { // nothing typed: the refused content is the PR's the session saw last
+			of := job
+			if c.saw != nil {
+				of = *c.saw
+			}
+			return ClassifyResult{}, fmt.Errorf("%w: %w", ErrClassifierDown, &retroRefusal{job: of, run: t.run.ID, err: t.err})
+		}
+		c.saw = &job
 		missing, valid := answered(job)
 		if valid {
 			return ClassifyResult{Model: c.currentModel(ctx)}, nil

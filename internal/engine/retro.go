@@ -855,6 +855,9 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 			return stop(o, fmt.Sprintf("%s: %s", cres.Pause.Tool, cres.Pause.Kind))
 		case ctx.Err() != nil:
 			return stop(o, "the daemon is stopping")
+		case errors.Is(cerr, agents.ErrCodexRefused): // never by Codex again: the refused content's PR is flagged
+			e.retroRefused(ctx, job, cerr)
+			return stop(o, oneLine(cerr.Error(), retroWhyRunes))
 		case errors.Is(cerr, ErrClassifierDown):
 			return stop(o, oneLine(cerr.Error(), retroWhyRunes))
 		}
