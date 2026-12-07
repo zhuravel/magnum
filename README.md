@@ -6764,12 +6764,18 @@ pass right away (at most one such pass a second, beside the `observe` clock, whi
 usually starts a second or two after the agent stopped: when the pane lags the hook, the looks again a second and two
 seconds later move the task on as soon as they see the turn's end, and only a turn they cannot prove waits for the
 `observe` clock. A StopFailure only makes the pass come sooner: the pass decides any pause, as without hooks, from
-what the run's turn produced alone. That is the turn's own record where it shows the turn's end (a Claude transcript,
-its last API error or none; a Codex rollout's error, a cybersecurity refusal among them, and a refusal of a turn
-one of the session's Codex helper agents ended since the turn began, which refuses the turn as the session's own
-refusal does, though the session's own turn ended clean), else the pane's lines after
-the turn's prompt (its first line's first 48 characters, or the CLI's paste placeholder), else only the turn's last
-output above the composer. A usage limit, a logout or an overload an earlier turn left on the screen pauses nothing.
+what the run's turn produced alone. That is the turn's own record where it shows the turn's end and its error tells
+(a Claude transcript, its last API error or none; a Codex rollout's error, its task_complete's or else the turn's
+error event, where a `codex_error_info` of `cyber_policy` refuses and `usage_limit_exceeded`, `server_overloaded` or
+`unauthorized` pause whatever the words say, and a refusal of a turn one of the session's Codex helper agents ended
+since the turn began, which refuses the turn as the session's own refusal does, though the session's own turn ended
+clean), else the pane's lines after the turn's prompt above the composer (its first line's first 48 characters, or
+the CLI's paste placeholder; a draft in the composer, a paste placeholder too, is never the prompt), else only the
+turn's last output above the composer (the composer's rule labelled with the session's name and Claude Code's "✻
+Cooked for 22m 46s" line under the turn are not output). A Codex turn its rollout ends with no error, and a recorded
+error the patterns do not know, are read from the pane. A pane blocked on a dialog the factory does not answer is
+read the same way: the lines after the turn's prompt, else the dialog's own box (the lines under the rule over it).
+A usage limit, a logout or an overload an earlier turn left on the screen pauses nothing.
 Without a usable socket (a path of 104 bytes or more under a deep `MAGNUM_HOME`, a listener
 that fails) it says so once in its log and polls as before ([Agent hooks](#agent-hooks)). A task's wait that costs
 it nothing (a hold, an agent at work in the copy, your pane, a review round of magnum's) logs once at INFO

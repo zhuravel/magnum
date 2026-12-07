@@ -38,9 +38,22 @@ const earlierLimit = "⏺ I'll read the failing spec.\n  ⎿  You've hit your li
 // screenRule is a rule of Claude Code's composer.
 var screenRule = strings.Repeat("─", 80)
 
-// claudeAtRest is Claude Code's composer and status line under a turn
-// that ended; codexAtRest Codex's.
-var claudeAtRest = "\n" + screenRule + "\n❯ \n" + screenRule + "\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+// claudeAtRest is Claude Code's end of a turn as magnum's panes show it
+// (internal/agents/testdata/claude_idle_wide.txt, Claude Code 2.1.303 in
+// a 113-column pane): the turn-duration line, the composer under its top
+// rule labelled with the session's name, the bottom rule and the status
+// lines; claudePlainRest an unnamed pane's composer, its rules plain;
+// claudeNarrowRest a 53-column pane's (claude_idle_narrow.txt);
+// codexAtRest Codex's composer and status line.
+var (
+	claudeAtRest = "\n✻ Cooked for 22m 46s · done 1:06 AM\n\n" + strings.Repeat("─", 74) + " PR #12345 fx-repro - talkable ─\n❯ \n" +
+		strings.Repeat("─", 113) + "\n  Opus 5.5 | factory1@HEAD | 245k/1m (24%) | effort: high | 5h 59% @01:10\n" +
+		"  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent\n"
+	claudePlainRest  = "\n" + screenRule + "\n❯ \n" + screenRule + "\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+	claudeNarrowRest = "\n\n" + strings.Repeat("─", 16) + " PR #12345 fx-repro - talkable ─\n❯ \n" + strings.Repeat("─", 53) +
+		"\n  Opus 5.5 | factory1@HEAD | 196k/1m (19%)…\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · …\n" +
+		"             new task? /clear to save 196.7k tokens\n"
+)
 
 const codexAtRest = "\n› Ask Codex to do anything\n\n  100% context left · ? for shortcuts\n"
 
@@ -118,8 +131,12 @@ func TestAnEarlierTurnsLimitAboveAFinishedTurnPausesNothing(t *testing.T) {
 
 // A turn that really ended on a limit, a logout or an overload still pauses
 // the kind as before, whether the screen shows the turn's prompt, its paste
-// placeholder, or no longer shows it (the turn's output pushed it out of
-// the read): the turn ended on the health line.
+// placeholder, no longer shows it (the turn's output pushed it out of the
+// read), or shows a later prompt below it (yours: the newer turn's end), on
+// the screens magnum's Claude panes show (the composer's top rule labelled
+// with the session's name, Claude Code's turn-duration line above it, the
+// T4 review's P2-1) and an unnamed pane's: the turn ended on the health
+// line.
 func TestATurnThatEndedOnALimitALoginOrAnOverloadStillPauses(t *testing.T) {
 	ends := []struct {
 		name, end, want string
@@ -130,25 +147,31 @@ func TestATurnThatEndedOnALimitALoginOrAnOverloadStillPauses(t *testing.T) {
 		{"an overload", "  ⎿  API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.\n",
 			"overload: claude is overloaded"},
 	}
+	rests := map[string]string{"a named pane": claudeAtRest, "a narrow named pane": claudeNarrowRest, "an unnamed pane": claudePlainRest}
 	for _, end := range ends {
-		for _, backend := range screenBackends {
-			for _, form := range []string{"shown", "pasted", "scrolled off"} {
-				t.Run(end.name+" "+backend+" "+form, func(t *testing.T) {
-					g := newRig(t)
-					g.launch("fx-repro")
-					id := g.send("fx-repro", turnPrompt)
-					g.observe()
-					screen := "⏺ Reading spec/models/user_spec.rb\n" + end.end + claudeAtRest
-					if form != "scrolled off" {
-						screen = "⏺ An earlier turn's answer.\n\n" + shown(">", turnPrompt, form == "pasted") + "\n" + screen
-					}
-					g.h.screen(g.agent("fx-repro"), onBackend(backend, screen))
-					g.h.setStatus(g.agent("fx-repro"), herdr.StatusIdle)
-					evs := g.observeN(2)
-					if len(evs) != 1 || evs[0].Kind != EventPaused || evs[0].RunID != id || !strings.HasPrefix(evs[0].Reason, end.want) {
-						t.Fatalf("events %+v, want the run paused as %q", evs, end.want)
-					}
-				})
+		for rest, atRest := range rests {
+			for _, backend := range screenBackends {
+				for _, form := range []string{"shown", "pasted", "scrolled off", "a later prompt"} {
+					t.Run(end.name+" "+rest+" "+backend+" "+form, func(t *testing.T) {
+						g := newRig(t)
+						g.launch("fx-repro")
+						id := g.send("fx-repro", turnPrompt)
+						g.observe()
+						screen := "⏺ Reading spec/models/user_spec.rb\n" + end.end + atRest
+						switch form {
+						case "shown", "pasted":
+							screen = "⏺ An earlier turn's answer.\n\n" + shown(">", turnPrompt, form == "pasted") + "\n" + screen
+						case "a later prompt":
+							screen = shown(">", turnPrompt, false) + "\n⏺ Reproduced.\n\n> please also run the linter\n\n" + screen
+						}
+						g.h.screen(g.agent("fx-repro"), onBackend(backend, screen))
+						g.h.setStatus(g.agent("fx-repro"), herdr.StatusIdle)
+						evs := g.observeN(2)
+						if len(evs) != 1 || evs[0].Kind != EventPaused || evs[0].RunID != id || !strings.HasPrefix(evs[0].Reason, end.want) {
+							t.Fatalf("events %+v, want the run paused as %q", evs, end.want)
+						}
+					})
+				}
 			}
 		}
 	}
@@ -233,6 +256,83 @@ func TestAnEarlierLineAboveAnAskedTurnIsNoRefusal(t *testing.T) {
 			t.Fatalf("refusals %+v, want the task's one on the liaison's surface", r)
 		}
 	})
+}
+
+// Where the screen shows the run's prompt, every line after it is read,
+// not only the turn's last block (the T4 review's mutant A13: the run's
+// prompt given to the screen's read): a turn whose limit is followed by
+// another block still pauses, its prompt shown whole or pasted, under an
+// earlier factory prompt too.
+func TestATurnsLimitAboveItsLastBlockStillPauses(t *testing.T) {
+	earlierPrompt := shown(">", strings.Replace(turnPrompt, "reproduce the bug", "find the cause", 1), false) + "\n⏺ Found it.\n\n"
+	for name, above := range map[string]string{"shown": shown(">", turnPrompt, false), "pasted": shown(">", turnPrompt, true),
+		"below an earlier factory prompt": earlierPrompt + shown(">", turnPrompt, false)} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t)
+			g.launch("fx-repro")
+			id := g.send("fx-repro", turnPrompt)
+			g.observe()
+			g.h.screen(g.agent("fx-repro"), above+"\n⏺ Reading the spec.\n  ⎿  You've hit your limit · resets 4pm (UTC)\n\n"+
+				"※ Tip: run /usage to see your limits.\n"+claudeAtRest)
+			g.h.setStatus(g.agent("fx-repro"), herdr.StatusIdle)
+			evs := g.observeN(2)
+			if len(evs) != 1 || evs[0].Kind != EventPaused || evs[0].RunID != id || evs[0].Reason != "usage: claude limit until 16:00" {
+				t.Fatalf("events %+v, want the run paused until 16:00", evs)
+			}
+		})
+	}
+}
+
+// A pane blocked on a dialog the factory leaves alone is read only as far
+// as the run's turn produced it (the T4 review's P3-2): after the turn's
+// prompt where the screen shows it, else the dialog's own box. An earlier
+// turn's limit above the prompt, or above the dialog's box where the
+// prompt shows in a form not looked for, pauses nothing: the dialog is
+// blocked and names its line. A dialog that itself shows a limit, longer
+// than a last block, still pauses the kind, whether the prompt shows above
+// it or no longer does.
+func TestAnEarlierTurnsLimitAboveADialogPausesNothing(t *testing.T) {
+	dialogRule := strings.Repeat("─", 80)
+	theme := dialogRule + "\n Which test framework does the spec use?\n\n ❯ 1. RSpec\n   2. Minitest\n\n Enter to select · Esc to cancel\n"
+	limit := dialogRule + "\n You've hit your limit · resets 4pm (UTC)\n\n What do you want to do?\n\n ❯ 1. Stop and wait for limit to reset\n" +
+		"   2. Upgrade your plan\n\n Enter to confirm · Esc to cancel\n"
+	for _, tc := range []struct {
+		name, screen string
+		paused       bool
+	}{
+		{"an earlier limit above the prompt and a dialog",
+			earlierLimit + shown(">", turnPrompt, false) + "\n⏺ I'll pick the theme.\n\n" + theme, false},
+		{"an earlier limit above the pasted prompt and a dialog",
+			earlierLimit + shown(">", turnPrompt, true) + "\n⏺ I'll pick the theme.\n\n" + theme, false},
+		{"an earlier limit above the dialog, the prompt in a form not looked for",
+			earlierLimit + "> You are an agent of the magnum…\n\n⏺ I'll read the spec.\n\n" + theme, false},
+		{"a limit dialog after the prompt", earlierLimit + shown(">", turnPrompt, false) + "\n⏺ I'll read the spec.\n\n" + limit, true},
+		{"a limit dialog, the prompt scrolled off", "⏺ I'll read the spec.\n\n" + limit, true},
+	} {
+		for _, backend := range screenBackends {
+			t.Run(tc.name+" "+backend, func(t *testing.T) {
+				g := newRig(t)
+				g.launch("fx-repro")
+				id := g.send("fx-repro", turnPrompt)
+				g.observe()
+				g.h.screen(g.agent("fx-repro"), onBackend(backend, tc.screen))
+				g.h.setStatus(g.agent("fx-repro"), herdr.StatusBlocked)
+				evs := g.observeN(3)
+				if tc.paused {
+					if p := only(evs, EventPaused); len(p) != 1 || p[0].RunID != id || !strings.HasPrefix(p[0].Reason, "usage: claude limit until 16:00") {
+						t.Fatalf("events %+v, want the kind paused until 16:00", evs)
+					}
+					return
+				}
+				if b := only(evs, EventBlocked); len(b) != 1 || b[0].RunID != id || b[0].Reason != "dialog: Enter to select · Esc to cancel" {
+					t.Fatalf("events %+v, want the dialog blocked", evs)
+				}
+				if w := g.r.paused(agents.KindClaude); w != nil {
+					t.Fatalf("claude is paused (%v) on an earlier turn's limit", w)
+				}
+			})
+		}
+	}
 }
 
 // The turn's own record decides where the kind keeps one (a Claude
@@ -363,6 +463,54 @@ func TestACodexTurnsRolloutDecidesItsErrorAndTheScreenTheRest(t *testing.T) {
 			t.Fatalf("events %+v, want the run paused on Codex's limit", evs)
 		}
 	})
+	// The T4 review's P3-3: the error's codex_error_info decides a usage
+	// limit, an overload and a logout as it decides a refusal, whatever its
+	// words; an error the patterns do not know and whose info decides
+	// nothing leaves the turn to the screen; a turn's separate error event
+	// is its error where its task_complete carries none.
+	clean := shown("›", turnPrompt, false) + "\n• Read the spec.\n" + codexAtRest
+	for _, tc := range []struct {
+		name   string
+		end    []map[string]any // after the turn's user_message
+		screen string
+		want   string
+	}{
+		{"a usage limit by its info, in words no pattern knows",
+			[]map[string]any{rolloutTaskComplete(time.Time{}, "Quota reached for this plan.", "usage_limit_exceeded")}, clean, "usage: codex limit"},
+		{"an overload by its info", []map[string]any{rolloutTaskComplete(time.Time{}, "The service is busy.", "server_overloaded")}, clean,
+			"overload: codex is overloaded"},
+		{"a logout by its info", []map[string]any{rolloutTaskComplete(time.Time{}, "Your session has ended.", "unauthorized")}, clean,
+			"login: codex is logged out"},
+		{"an error no pattern knows, the screen's limit",
+			[]map[string]any{rolloutTaskComplete(time.Time{}, "The model produced an invalid tool call.", "other")},
+			shown("›", turnPrompt, false) + "\n• Read the spec.\n\n" + codexLimit + codexAtRest, "usage: codex limit until 16:05"},
+		{"a limit in the turn's error event", []map[string]any{
+			rolloutErrorEvent(time.Time{}, "You've hit your usage limit. Upgrade to Pro or try again at 4:05 PM.", "usage_limit_exceeded"),
+			rolloutTaskComplete(time.Time{}, "", "")}, clean, "usage: codex limit until 16:05"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, id, sent := start(t)
+			lines := []map[string]any{rolloutUserMessage(sent.Add(time.Second), turnPrompt)}
+			for _, l := range tc.end {
+				l["timestamp"] = sent.Add(time.Minute).UTC().Format("2006-01-02T15:04:05.000Z")
+				lines = append(lines, l)
+			}
+			g.addRollout(sid, lines...)
+			g.h.screen(g.agent("fx-cause"), tc.screen)
+			g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+			evs := g.observeN(2)
+			if len(evs) != 1 || evs[0].Kind != EventPaused || evs[0].RunID != id || !strings.HasPrefix(evs[0].Reason, tc.want) {
+				t.Fatalf("events %+v, want the run paused as %q", evs, tc.want)
+			}
+		})
+	}
+}
+
+// rolloutErrorEvent is a Codex error event at at, its message msg and its
+// codex_error_info info.
+func rolloutErrorEvent(at time.Time, msg, info string) map[string]any {
+	return map[string]any{"timestamp": at.UTC().Format("2006-01-02T15:04:05.000Z"), "type": "event_msg",
+		"payload": map[string]any{"type": "error", "message": msg, "codex_error_info": info}}
 }
 
 // addRollout appends lines to the rollout of Codex session sid that

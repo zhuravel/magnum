@@ -450,26 +450,19 @@ func (r *Runtime) pausedRun(ctx context.Context, run store.Run, w *WaitError) {
 // health is the health of the end of session s's turn of run, read only
 // from what that turn produced, with the patterns of its kind: a line of an
 // earlier turn never pauses anything. The turn's own record decides where
-// it shows the turn's end (agents.Manager.TurnEnd): a Claude transcript
-// either way, its last API error or none, and a Codex rollout's error (a
-// cybersecurity refusal is one, a helper agent's since the turn began too,
-// its detail naming the helper). A Codex turn its rollout ends with no
-// error, and every turn whose record cannot tell (another kind, no session
-// id, no end yet), is read from the screen's lines that turn produced
+// it shows the turn's end and its error tells (agents.Manager.TurnEnd,
+// endHealth): a Claude transcript, its last API error or none, and a Codex
+// rollout's error, a cybersecurity refusal among them. A Codex turn its
+// rollout ends with no error, a recorded error that tells nothing, and
+// every turn whose record cannot tell (another kind, no session id, no end
+// yet), is read from the screen's lines that turn produced
 // (agents.TurnOutput): what follows its prompt, or the turn's last output
 // above the composer.
 func (r *Runtime) health(ctx context.Context, s store.Session, run store.Run) agents.Health {
 	kind := store.Deref(s.AgentKind)
 	if end, ok := r.mgr.TurnEnd(ctx, s, run); ok {
-		switch {
-		case end.Info == agents.CodexCyberPolicy && end.Helper != "":
-			return agents.Health{Kind: agents.HealthRefused, Detail: "helper agent " + end.Helper + ": " + end.Message}
-		case end.Info == agents.CodexCyberPolicy:
-			return agents.Health{Kind: agents.HealthRefused, Detail: end.Message}
-		case end.Message != "":
-			return r.classify(kind, end.Message)
-		case kind != agents.KindCodex:
-			return agents.Health{Kind: agents.HealthOK}
+		if h, told := r.endHealth(kind, end); told {
+			return h
 		}
 	}
 	text, err := r.mgr.ReadRecent(ctx, s, agents.HealthLines)
@@ -477,6 +470,42 @@ func (r *Runtime) health(ctx context.Context, s store.Session, run store.Run) ag
 		return agents.Health{Kind: agents.HealthOK}
 	}
 	return r.classify(kind, agents.TurnOutput(text, run.PromptText))
+}
+
+// codexInfoHealth is the health a Codex error's codex_error_info names,
+// whatever its message says, beside cyber_policy's refusal (the T4
+// review's P3-3).
+var codexInfoHealth = map[string]agents.HealthKind{
+	"usage_limit_exceeded": agents.HealthUsageLimit,
+	"server_overloaded":    agents.HealthOverloaded,
+	"unauthorized":         agents.HealthLoginRequired,
+}
+
+// endHealth is the health of a turn of kind whose record ended it with
+// end (agents.Manager.TurnEnd), and whether it tells: a cybersecurity
+// refusal (cyber_policy; a helper agent's names the helper) refuses; a
+// Codex error whose codex_error_info names a usage limit, an overload or a
+// logout is that, its message's classification lending the reset where it
+// names the same; another error is its message's classification, where
+// the kind's patterns know it; an error they do not know tells nothing,
+// and neither does a Codex turn's clean end (the screen tells: no Codex
+// usage limit was ever seen recorded); a Claude turn's clean end is ok.
+func (r *Runtime) endHealth(kind string, end agents.TurnError) (agents.Health, bool) {
+	if end.Info == agents.CodexCyberPolicy {
+		h := agents.Health{Kind: agents.HealthRefused, Detail: end.Message}
+		if end.Helper != "" {
+			h.Detail = "helper agent " + end.Helper + ": " + end.Message
+		}
+		return h, true
+	}
+	if end.Message == "" && end.Info == "" {
+		return agents.Health{Kind: agents.HealthOK}, kind != agents.KindCodex
+	}
+	h := r.classify(kind, end.Message)
+	if want, ok := codexInfoHealth[end.Info]; ok && h.Kind != want {
+		return agents.Health{Kind: want, Detail: end.Message}, true
+	}
+	return h, h.Kind != agents.HealthOK
 }
 
 // classify is ClassifyWith over kind's health patterns (the defaults when
@@ -499,8 +528,10 @@ func cmpText(s, fallback string) string {
 
 // blocked is a session herdr shows blocked on a dialog the manager left
 // alone: Codex's hooks review holds the task (EventHooksTrust), a usage
-// limit, a login or an overload on screen pauses as on an end (Review Focus
-// 5), anything else is EventBlocked with the dialog's line. Once per
+// limit, a login or an overload in what the run's turn produced pauses as
+// on an end (Review Focus 5; agents.DialogOutput: the lines after the
+// turn's prompt, else the dialog's own box, so an earlier turn's line never
+// pauses), anything else is EventBlocked with the dialog's line. Once per
 // blocked spell; no key is ever sent. A PR's fixer (its fix work's row,
 // errFixRow) is told as its fix work's event (Event.Work), never a task's:
 // a fixer stuck on a dialog would otherwise say nothing for its whole
@@ -517,8 +548,9 @@ func (r *Runtime) blocked(ctx context.Context, o agents.Observation) []Event {
 	case err != nil:
 		return nil
 	}
+	prompt := ""
 	if o.Run != nil {
-		ev.RunID = o.Run.ID
+		ev.RunID, prompt = o.Run.ID, o.Run.PromptText
 	}
 	kind := store.Deref(o.Session.AgentKind)
 	screen, _ := r.mgr.ReadRecent(ctx, o.Session, agents.HealthLines)
@@ -526,7 +558,7 @@ func (r *Runtime) blocked(ctx context.Context, o agents.Observation) []Event {
 		ev.Kind, ev.Reason = EventHooksTrust, kind+": hooks need review (Trust all, in the pane or by running "+kind+" once)"
 		return []Event{ev}
 	}
-	switch h := r.classify(kind, screen); h.Kind {
+	switch h := r.classify(kind, agents.DialogOutput(screen, prompt)); h.Kind {
 	case agents.HealthUsageLimit, agents.HealthLoginRequired, agents.HealthOverloaded: // a pause, as on a completed run
 		who := map[agents.HealthKind]string{agents.HealthUsageLimit: pauseUsage, agents.HealthLoginRequired: pauseLogin,
 			agents.HealthOverloaded: pauseOverload}[h.Kind]

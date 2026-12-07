@@ -233,6 +233,56 @@ func TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes(t *testing.T) {
 	}
 }
 
+// A move whose registry cannot forget the ids once it parked the PRs'
+// sessions waits and says so, naming the old place's backend (Rex ids
+// here: bridge T4's item 7, the T4 review's P3-5): nothing is recorded,
+// the PR keeps its ids, and once the registry forgets them the move goes
+// on.
+func TestAMoveWhoseRegistryCannotForgetTheIDsWaitsNamingTheirBackend(t *testing.T) {
+	var bd *binder
+	h := newHarness(t, withPanesInYours, withBinder(&bd))
+	pr := h.reviewedPR(2, "b1")
+	h.panesOnRex("reviews")
+	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
+		t.Fatalf("the move to Rex = %v, want ErrRestartForPanes", err)
+	}
+	onRex := h.restartThere()
+	open := h.enqueue(ReqOpen, OpenPayload{PRTarget: PRTarget{Ref: "2"}})
+	h.tick()
+	if r := h.request(open); r.State != store.RequestDone || !slices.Contains(h.herdrIDPRs(), pr.ID) {
+		t.Fatalf("magnum open on Rex = %s %q, PRs with ids %v", r.State, deref(r.Result), h.herdrIDPRs())
+	}
+	if _, err := h.st.DB().ExecContext(h.ctx, `CREATE TRIGGER no_forget BEFORE UPDATE OF herdr_pane_id ON sessions
+  WHEN NEW.herdr_pane_id IS NULL AND OLD.herdr_pane_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+		t.Fatal(err)
+	}
+	h.panesOnHerdrCore()
+	if err := h.moveTick(); err != nil {
+		t.Fatalf("the move's tick = %v, want it to wait", err)
+	}
+	const want = "the registry cannot forget the Rex ids: "
+	mv, ok := ReadPanesMove(h.ctx, h.st)
+	if !ok || !strings.HasPrefix(mv.Reason, want) || !strings.Contains(mv.Reason, "disk I/O error") {
+		t.Fatalf("the wait = %+v, %v; want its reason to start %q", mv, ok, want)
+	}
+	if evs := h.events("herdr.panes_move_waits"); len(evs) != 1 || !strings.Contains(evs[0].Message, want) {
+		t.Fatalf("waits events %+v, want one naming the Rex ids", evs)
+	}
+	if got, _ := h.panesRecord(); got != onRex || !slices.Contains(h.herdrIDPRs(), pr.ID) {
+		t.Fatalf("the move went on: record %+v (want %+v), PRs with ids %v", got, onRex, h.herdrIDPRs())
+	}
+
+	if _, err := h.st.DB().ExecContext(h.ctx, `DROP TRIGGER no_forget`); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
+		t.Fatalf("the move once the registry forgets = %v, want ErrRestartForPanes", err)
+	}
+	if got, _ := h.panesRecord(); got.BackendName() != terminal.BackendHerdrCore || len(h.herdrIDPRs()) != 0 {
+		t.Fatalf("record %+v, PRs with ids %v; want herdr-core's and none", got, h.herdrIDPRs())
+	}
+}
+
 // A move binds its destination before it parks anything, and waits while
 // that bind is refused: a Rex label two sessions share (never guessed),
 // or no server at the new place (named with the command that starts it).

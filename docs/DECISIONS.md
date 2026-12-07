@@ -42306,6 +42306,65 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Mutants, killed: no helper read, the helpers read with no time bound, a helper's other error taken, the
     helpers read past the session's own refusal, the helper left out of the refusal's detail.
   - No migration, no new configuration key, no new dependency.
+- **A turn's health on real Claude screens, a blocked dialog's, and Codex's error records** (2026-12-07, bridge T4
+  fix round 1, the T4 review's P2-1 and P3-1 to P3-5). The invariant holds both ways: a line from before the turn's
+  prompt never pauses anything, and a turn that ended on a limit, a login, an overload or a refusal is never read
+  as a clean end.
+  - Real Claude screens (P2-1). magnum names its Claude panes, so Claude Code labels the composer's top rule with
+    the session's name ("──── PR #12054 claude-simplify - talkable ─", testdata `claude_idle_wide.txt`), and draws
+    its turn-duration line above it ("✻ Cooked for 22m 46s · done 1:06 AM"). The turn's last output
+    (`lastOutput`) took the rule's label, or the duration line, for the turn's last block, so a turn that ended on a
+    limit, a logout or an overload read clean wherever its prompt had scrolled off or a later prompt showed below
+    it. Now neither is output (`outputLine`): the labelled rule as `bareComposer` reads it (`composerRuleLine`, at
+    least `composerRuleMin` runes; a shorter labelled rule stays output), the duration line by its shape (a spinner
+    mark, a capitalised verb, "for" and a duration).
+  - The prompt only above the composer (P3-1). A paste placeholder in the composer (Claude Code's on its
+    continuation line, Codex's on its composer line) was the last line that "showed the prompt", so the turn's own
+    output was skipped. Now the prompt is looked for only above the composer. One exception keeps a case T4 pinned:
+    where no line above it shows the prompt and the line `composerLineOf` found holds the prompt's first runes (not
+    a placeholder), that line is the prompt itself, which `composerLineOf` takes for the composer where none shows
+    below it, and the lines after it are the turn's.
+  - A blocked dialog (P3-2). `blocked` classified the whole read, so an earlier turn's limit above a dialog the
+    factory leaves alone paused the kind (when no line of the dialog matched a health pattern) instead of showing
+    it blocked. Now it classifies `agents.DialogOutput`: the lines after the run's prompt where the screen shows it
+    (above the composer, as `TurnOutput` finds it), else the dialog's own box (`dialogBox`): the lines under the
+    nearest rule over the dialog's last line within 40 lines (Claude Code draws one over its dialogs, a box's top
+    border is one), its bottom border and a composer rule under it left out; with no rule that close, its last
+    block. A dialog that itself shows a limit, longer than a last block, still pauses. Its line in the blocked
+    event is still the screen's last line.
+  - Codex's error records (P3-3). The error's `codex_error_info` now decides `usage_limit_exceeded` (a usage
+    limit), `server_overloaded` (an overload) and `unauthorized` (a logout) whatever the words say, as it decides
+    `cyber_policy`; the message's classification lends its reset when it names the same health. A recorded error
+    whose message the kind's patterns do not know and whose info decides nothing tells nothing: the screen decides,
+    as it does after a clean Codex end (a Claude API error the patterns do not know too). The rollout's separate
+    error events (an `event_msg` of type `error`, its message and `codex_error_info` beside its type, Codex's
+    `ErrorEvent`) count: a turn's last error event is its error where its task_complete carries none, on a
+    task_complete or a turn_aborted, and a user_message clears it with the turn. A helper's error events are not
+    read (its task_complete is, as on the review side).
+  - Test gaps (P3-4, P3-5): a newer prompt's Codex turn still at work (A2), a factory first line wrapped at an
+    80-column pane (A5), an earlier factory prompt above the turn's with the turn's limit not in its last block
+    (A7), Codex's `[Pasted Content N chars]` with the same (A8), the factory reading every line after the run's
+    prompt (A13), and the move's wait words when the registry cannot forget the ids (a trigger that fails the
+    forget: "the registry cannot forget the Rex ids: …").
+  - Tests that failed first: TestTurnOutputReadsTheTurnsEndAboveARealComposer (both testdata screens, no prompt
+    shown and a later prompt), the new rests and the later-prompt form of
+    TestATurnThatEndedOnALimitALoginOrAnOverloadStillPauses (36 subtests: the named panes, scrolled off or a later
+    prompt), TestAPastedDraftInTheComposerIsNeverThePrompt, TestAnEarlierTurnsLimitAboveADialogPausesNothing (its
+    earlier-limit cases; the limit dialogs paused before and after), the error-event cases of
+    TestACodexTurnsEndIsReadFromItsOwnRollout and the five P3-3 cases of
+    TestACodexTurnsRolloutDecidesItsErrorAndTheScreenTheRest. Written with the code or for the gaps, each killing a
+    mutant: TestDialogOutputReadsOnlyTheTurnsDialog, the short-rule case of
+    TestTurnOutputReadsTheLastBlockWhereThePromptDoesNotShow, the wrapped, Codex-pasted and earlier-prompt cases of
+    TestTurnOutputReadsEveryLineAfterThePrompt, the newer-prompt Codex cases, TestATurnsLimitAboveItsLastBlockStillPauses
+    and TestAMoveWhoseRegistryCannotForgetTheIDsWaitsNamingTheirBackend.
+  - Mutants, killed: the labelled rule as output, the duration line as output, a short labelled rule as a border,
+    the prompt looked for in the composer, no prompt line taken for the composer, a placeholder in the composer
+    taken, the dialog never cut at the prompt, the whole screen without the prompt, no rule over the dialog, no
+    trailing skip under the dialog, the rule looked for unbounded, the whole screen for `blocked`, no error events,
+    an error event kept past a prompt, an error event before the task_complete's own error, no info mapping, an
+    unknown error that tells, the info over the message's reset, a Codex clean end that tells, a Claude clean end
+    that tells nothing, and the review's A2, A5, A7, A8, A13 and the forget wait saying "herdr".
+  - No migration, no new configuration key, no new dependency; one new export, `agents.DialogOutput`.
 
 ## Learned rules
 

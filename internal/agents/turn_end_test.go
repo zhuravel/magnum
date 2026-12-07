@@ -86,23 +86,188 @@ func TestTurnOutputReadsOnlyTheLinesTheTurnProduced(t *testing.T) {
 	}
 }
 
+// realClaudeRests are Claude Code's end of a turn as magnum's panes show it
+// (testdata: Claude Code 2.1.303 in a 113-column and a 53-column pane):
+// the composer's top rule labelled with the session's name, and above it,
+// in the wide pane, the turn-duration line ("✻ Cooked for 22m 46s · done
+// 1:06 AM"). Neither is the turn's output.
+func realClaudeRests(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, f := range []string{"claude_idle_wide.txt", "claude_idle_narrow.txt"} {
+		b, err := os.ReadFile(filepath.Join("testdata", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[f] = "\n" + string(b)
+	}
+	return out
+}
+
+// The turn's own end on a real Claude screen, a limit, a logout or an
+// overload as its last block, is read where the prompt no longer shows
+// and where a later prompt shows below it (the newer turn's end): the
+// composer's labelled rule and Claude Code's turn-duration line under the
+// turn are no output (the T4 review's P2-1). A turn that ended well under
+// an earlier turn's limit reads clean on the same screens.
+func TestTurnOutputReadsTheTurnsEndAboveARealComposer(t *testing.T) {
+	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	ends := []struct {
+		name, end string
+		want      HealthKind
+	}{
+		{"a usage limit", "  ⎿  You've hit your limit · resets 4pm (UTC)\n     /upgrade to increase your usage limit.\n", HealthUsageLimit},
+		{"a logout", "  ⎿  Login expired · Please run /login\n", HealthLoginRequired},
+		{"an overload", "  ⎿  API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.\n",
+			HealthOverloaded},
+	}
+	forms := map[string]string{
+		"no prompt shown":      "",
+		"a later prompt shown": endWhole + "\n⏺ Reproduced.\n\n> please also run the linter\n\n",
+	}
+	for file, rest := range realClaudeRests(t) {
+		for _, end := range ends {
+			for form, above := range forms {
+				screen := above + "⏺ Reading spec/models/user_spec.rb\n" + end.end + rest
+				for backend, s := range endScreens(screen) {
+					t.Run(file+" "+end.name+" "+form+" "+backend, func(t *testing.T) {
+						out := TurnOutput(s, endPrompt)
+						if h := ClassifyAt(out, at); h.Kind != end.want {
+							t.Fatalf("TurnOutput = %q, its health %+v, want %s", out, h, end.want)
+						}
+					})
+				}
+			}
+		}
+		for backend, s := range endScreens(endEarlierLimit + endWhole + "\n⏺ Reproduced: the spec fails on master.\n" + rest) {
+			t.Run(file+" an earlier turn's limit "+backend, func(t *testing.T) {
+				if out := TurnOutput(s, endPrompt); strings.Contains(out, "hit your limit") {
+					t.Fatalf("TurnOutput = %q holds the earlier turn's limit", out)
+				}
+			})
+		}
+	}
+}
+
+// A draft in the composer is never the turn's prompt, a paste placeholder
+// there either (the T4 review's P3-1): Claude Code's on the composer's
+// continuation line, Codex's on its composer line. The turn's output above
+// the composer is read, after its prompt or, where the prompt no longer
+// shows, its last block.
+func TestAPastedDraftInTheComposerIsNeverThePrompt(t *testing.T) {
+	claudeDraft := "\n" + endRule + "\n❯ \n  [Pasted text #3 +12 lines]\n" + endRule + "\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+	codexDraft := "\n› [Pasted Content 1250 chars]\n\n  100% context left · ? for shortcuts\n"
+	const claudeEnd, codexEnd = "⏺ Reading the spec.\n  ⎿  You've hit your limit · resets 4pm (UTC)\n",
+		"• Reading the spec.\n\n■ You've hit your usage limit. Upgrade to Pro or try again at 4:05 PM.\n"
+	for name, screen := range map[string]string{
+		"claude, the prompt shown":        endWhole + "\n" + claudeEnd + claudeDraft,
+		"claude, the prompt pasted":       "> [Pasted text #2 +2 lines]\n\n" + claudeEnd + claudeDraft,
+		"claude, the prompt scrolled off": claudeEnd + claudeDraft,
+		"codex, the prompt shown":         "› You are an agent of the magnum factory, on the Jira issue PR-12345, a bug in talkable/talkable.\n\n" + codexEnd + codexDraft,
+		"codex, the prompt pasted":        "› [Pasted Content 178 chars]\n\n" + codexEnd + codexDraft,
+		"codex, the prompt scrolled off":  codexEnd + codexDraft,
+	} {
+		for backend, s := range endScreens(screen) {
+			t.Run(name+" "+backend, func(t *testing.T) {
+				out := TurnOutput(s, endPrompt)
+				if h := ClassifyAt(out, time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)); h.Kind != HealthUsageLimit {
+					t.Fatalf("TurnOutput = %q, its health %+v, want the turn's usage limit", out, h)
+				}
+			})
+		}
+	}
+}
+
+// A pane blocked on a dialog is read as far as the run's turn produced it
+// (DialogOutput, the T4 review's P3-2): every line after the turn's prompt
+// where it shows, else the dialog's own box: the lines under the nearest
+// rule over it (a box's top border is one), its blank lines and a long
+// dialog's every line included, its bottom border and the composer's
+// labelled rule under it left out; with no rule within dialogLines lines,
+// its last block. An earlier turn's limit above the box never counts.
+func TestDialogOutputReadsOnlyTheTurnsDialog(t *testing.T) {
+	rule := strings.Repeat("─", 80)
+	limitDialog := " You've hit your limit · resets 4pm (UTC)\n\n What do you want to do?\n\n ❯ 1. Stop and wait for limit to reset\n" +
+		"   2. Upgrade your plan\n\n Enter to confirm · Esc to cancel"
+	ask := " Which test framework does the spec use?\n\n ❯ 1. RSpec\n   2. Minitest\n\n Enter to select · Esc to cancel"
+	labelled := "───────────────────────────────────────── PR #8 claude-review - example ─"
+	far := rule + "\n" + strings.TrimSuffix(endEarlierLimit, "\n") + "\n" + strings.Repeat("  more output\n", 40) // past dialogLines
+	for _, tc := range []struct {
+		name, screen, prompt, want string
+	}{
+		{"a long dialog under its rule", "⏺ I'll read the spec.\n\n" + rule + "\n" + limitDialog + "\n", endPrompt, limitDialog},
+		{"an earlier limit above the rule", endEarlierLimit + rule + "\n" + ask + "\n", endPrompt, ask},
+		{"a box", endEarlierLimit + "╭" + strings.Repeat("─", 60) + "╮\n│" + ask + "\n╰" + strings.Repeat("─", 60) + "╯\n", endPrompt, "│" + ask},
+		{"the composer's labelled rule under it", endEarlierLimit + rule + "\n" + ask + "\n" + labelled + "\n", endPrompt, ask},
+		{"no rule: the last block", endEarlierLimit + " Pick one\n ❯ 1. RSpec\n   2. Minitest\n", endPrompt, " Pick one\n ❯ 1. RSpec\n   2. Minitest"},
+		{"a rule too far above: the last block", far + "\n Pick one\n ❯ 1. RSpec\n   2. Minitest\n", endPrompt,
+			" Pick one\n ❯ 1. RSpec\n   2. Minitest"},
+		{"the prompt shown: every line after it", endEarlierLimit + endWhole + "\n⏺ Reading.\n  ⎿  Login expired · Please run /login\n\n" + rule + "\n" + ask + "\n",
+			endPrompt, "\n  Your role: reproduce the bug, and write what you found to findings-fx-repro.md.\n\n⏺ Reading.\n  ⎿  Login expired · Please run /login\n\n" +
+				rule + "\n" + ask + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DialogOutput(tc.screen, tc.prompt); got != tc.want {
+				t.Fatalf("DialogOutput = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	for backend, s := range endScreens(endEarlierLimit + endWhole + "\n⏺ I'll ask.\n\n" + rule + "\n" + ask + "\n") {
+		t.Run("an earlier limit above the prompt "+backend, func(t *testing.T) {
+			if got := DialogOutput(s, endPrompt); strings.Contains(got, "hit your limit") || !strings.Contains(got, "Which test framework") {
+				t.Fatalf("DialogOutput = %q, want the dialog without the earlier turn's limit", got)
+			}
+		})
+	}
+}
+
 // The turn's last output is at most turnEndLines lines of its last block.
+// A short labelled rule the turn wrote is output, as bareComposer reads a
+// rule under composerRuleMin runes as content; the composer's own top rule
+// and Claude Code's turn-duration line are not.
 func TestTurnOutputReadsTheLastBlockWhereThePromptDoesNotShow(t *testing.T) {
 	screen := "⏺ An earlier answer.\n\n⏺ Line 1\n  Line 2\n  Line 3\n  Line 4\n  Line 5\n  Line 6\n  Line 7\n" + endClaudeRest
 	want := "  Line 2\n  Line 3\n  Line 4\n  Line 5\n  Line 6\n  Line 7"
 	if got := TurnOutput(screen, endPrompt); got != want {
 		t.Fatalf("TurnOutput = %q, want %q", got, want)
 	}
+	for file, rest := range realClaudeRests(t) {
+		screen := "⏺ An earlier answer.\n\n⏺ Totals\n  12 specs, 0 failures\n─── done ─\n" + rest
+		if got, want := TurnOutput(screen, endPrompt), "⏺ Totals\n  12 specs, 0 failures\n─── done ─"; got != want {
+			t.Fatalf("%s: TurnOutput = %q, want %q", file, got, want)
+		}
+	}
 }
 
 // Where the prompt shows, whole or as a paste placeholder, every line the
 // turn wrote after it up to the composer is read, not only its last block.
+// The turn's health line is not in its last block here, so only the
+// prompt's own line, found, reads it (the T4 review's mutants A5, A7, A8):
+// a factory prompt's first line wrapped at the pane's width (only its
+// first turnAnchorRunes runes are on one screen line), Codex's paste
+// placeholder, and an earlier factory prompt above the turn's (every
+// factory prompt's first line starts alike: the last line that shows it
+// counts).
 func TestTurnOutputReadsEveryLineAfterThePrompt(t *testing.T) {
 	out := "\n⏺ Reading the spec.\n  ⎿  You've hit your limit · resets 4pm (UTC)\n\n※ Tip: run /usage to see your limits."
-	for name, shown := range map[string]string{"whole": endWhole, "pasted": "> [Pasted text #2 +2 lines]\n"} {
-		t.Run(name, func(t *testing.T) {
-			got := TurnOutput(endEarlierLimit+shown+out+"\n"+endClaudeRest, endPrompt)
-			if !strings.Contains(got, out) || strings.Contains(got, "resets 3pm") || strings.Contains(got, "❯") {
+	first, rest, _ := strings.Cut(endWhole, "\n")
+	runes := []rune(first)
+	if len(runes) <= 80 {
+		t.Fatalf("the prompt's first line %q fits an 80-column pane: the wrapped case needs a longer one", first)
+	}
+	wrapped := string(runes[:80]) + "\n  " + strings.TrimSpace(string(runes[80:])) + "\n" + rest
+	earlierPrompt := "> You are an agent of the magnum factory, on the Jira issue PR-12345, a bug in talkable/talkable.\n\n" +
+		"  Your role: find the cause, and write it to cause.md.\n\n" + endEarlierLimit
+	for _, tc := range []struct{ name, shown, rest string }{
+		{"whole", endWhole, endClaudeRest},
+		{"pasted", "> [Pasted text #2 +2 lines]\n", endClaudeRest},
+		{"wrapped at the pane's width", wrapped, endClaudeRest},
+		{"pasted into Codex", "› [Pasted Content 178 chars]\n", endCodexRest},
+		{"below an earlier factory prompt", earlierPrompt + endWhole, endClaudeRest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := TurnOutput(endEarlierLimit+tc.shown+out+"\n"+tc.rest, endPrompt)
+			if !strings.Contains(got, out) || strings.Contains(got, "resets 3pm") || strings.ContainsAny(got, "❯›") {
 				t.Fatalf("TurnOutput = %q, want %q and nothing of the earlier turn or the composer", got, out)
 			}
 		})
@@ -198,6 +363,33 @@ func TestACodexTurnsEndIsReadFromItsOwnRollout(t *testing.T) {
 		// past the earlier turn.
 		{"only what the rollout holds after the cursor", []any{codexUserMessage(at.Add(time.Second), endPrompt),
 			taskComplete(at.Add(time.Minute), "You've hit your usage limit.", "usage_limit_exceeded")}, false, "", "", true},
+		// A newer prompt (yours, a task notification) begins a newer turn,
+		// whose end is the pane's (the T4 review's mutant A2).
+		{"a newer prompt's turn", []any{codexUserMessage(at.Add(time.Second), endPrompt), taskComplete(at.Add(time.Minute), "", ""),
+			codexUserMessage(at.Add(2*time.Minute), "go on"), taskComplete(at.Add(3*time.Minute), "You've hit your usage limit.", "usage_limit_exceeded")},
+			true, "You've hit your usage limit.", "usage_limit_exceeded", false},
+		{"a newer prompt's turn still at work", []any{codexUserMessage(at.Add(time.Second), endPrompt), taskComplete(at.Add(time.Minute), "", ""),
+			codexUserMessage(at.Add(2*time.Minute), "go on")}, false, "", "", false},
+		// Codex's separate error events (the T4 review's P3-3): the turn's
+		// error where its task_complete carries none.
+		{"the turn's error event", []any{codexUserMessage(at.Add(time.Second), endPrompt),
+			codexErrorEvent(at.Add(time.Minute), "You've hit your usage limit.", "usage_limit_exceeded"), taskComplete(at.Add(time.Minute), "", "")},
+			true, "You've hit your usage limit.", "usage_limit_exceeded", false},
+		{"an earlier turn's error event", []any{codexUserMessage(at.Add(-time.Hour), "find the cause"),
+			codexErrorEvent(at.Add(-59*time.Minute), "You've hit your usage limit.", "usage_limit_exceeded"),
+			taskComplete(at.Add(-59*time.Minute), "", ""), codexUserMessage(at.Add(time.Second), endPrompt), taskComplete(at.Add(time.Minute), "", "")},
+			true, "", "", false},
+		{"an error event of a turn interrupted", []any{codexUserMessage(at.Add(time.Second), endPrompt),
+			codexErrorEvent(at.Add(time.Minute), "unexpected status 401 Unauthorized", "unauthorized"),
+			map[string]any{"timestamp": stamp(at.Add(time.Minute)), "type": "event_msg", "payload": map[string]any{"type": "turn_aborted"}}},
+			true, "unexpected status 401 Unauthorized", "unauthorized", false},
+		{"the task_complete's own error first", []any{codexUserMessage(at.Add(time.Second), endPrompt),
+			codexErrorEvent(at.Add(30*time.Second), "stream disconnected before completion", "other"),
+			taskComplete(at.Add(time.Minute), "You've hit your usage limit.", "usage_limit_exceeded")},
+			true, "You've hit your usage limit.", "usage_limit_exceeded", false},
+		{"an error event without an info", []any{codexUserMessage(at.Add(time.Second), endPrompt),
+			codexErrorEvent(at.Add(time.Minute), "stream disconnected before completion", nil), taskComplete(at.Add(time.Minute), "", "")},
+			true, "stream disconnected before completion", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "r.jsonl")
@@ -216,6 +408,17 @@ func TestACodexTurnsEndIsReadFromItsOwnRollout(t *testing.T) {
 			}
 		})
 	}
+}
+
+// codexErrorEvent is the error event a Codex rollout records at at (Codex's
+// protocol: an event_msg of type error, its message and codex_error_info
+// beside its type; info nil for none).
+func codexErrorEvent(at time.Time, msg string, info any) map[string]any {
+	payload := map[string]any{"type": "error", "message": msg}
+	if info != nil {
+		payload["codex_error_info"] = info
+	}
+	return map[string]any{"timestamp": stamp(at), "type": "event_msg", "payload": payload}
 }
 
 // A Codex turn whose helper agent's turn Codex refused since the turn

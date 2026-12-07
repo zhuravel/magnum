@@ -15,12 +15,14 @@ package agents
 //     model's limit as an assistant entry of its own (isApiErrorMessage:
 //     "You've hit your limit · resets 3pm", "Login expired · Please run
 //     /login", "API Error: 529 Overloaded…"), Codex the error of a turn in
-//     its task_complete, and a helper agent's refusal in the helper's own
-//     rollout.
+//     its task_complete or an error event of the turn's, and a helper
+//     agent's refusal in the helper's own rollout.
 //   - TurnOutput: the screen, cut after the last line that shows the
 //     turn's prompt (its first line's first runes, or the CLI's paste
-//     placeholder); where none shows, only the turn's last output above
-//     the composer counts, never a line higher up.
+//     placeholder) above the composer; where none shows, only the turn's
+//     last output above the composer counts, never a line higher up.
+//     DialogOutput reads a pane blocked on a dialog the same way, the
+//     dialog's own box where the prompt does not show.
 
 import (
 	"bytes"
@@ -46,8 +48,8 @@ import (
 // turn; a later prompt (yours, a task notification) begins a newer turn,
 // and that one is read. The error is the API error Claude Code wrote
 // itself when it is the turn's last assistant entry, or the error of a
-// Codex turn's task_complete (TurnError: Message "" for a turn that ended
-// without one).
+// Codex turn (codexTurnEnd: its task_complete's, else its last error
+// event's; TurnError: Message "" for a turn that ended without one).
 // A Codex turn one of whose session's helper agents ended a turn in a
 // cybersecurity refusal at or after the turn's start (helperTurnError, as
 // TurnError reads them) ended in that refusal, Helper naming the helper,
@@ -181,13 +183,16 @@ func firstText(blocks []tBlock) string {
 
 // codexTurnEnd reads the Codex rollout at path from byte from on for the
 // end of the turn of the text of digest typed at or after since (TurnEnd):
-// a task_complete (with its error, when it has one) or a turn_aborted after
-// the turn's user_message.
+// a task_complete or a turn_aborted after the turn's user_message, with
+// the turn's error: its task_complete's, else the last error event the
+// turn recorded (Codex's separate record of an error: an event_msg of type
+// error, its message and codex_error_info beside its type), else none.
 func codexTurnEnd(path string, from int64, since time.Time, digest string) (end TurnError, ok bool, err error) {
 	found, ended := false, false
+	var failed TurnError // the turn's last error event
 	err = eachLineFrom(path, from, "", func(line []byte) bool {
 		if !bytes.Contains(line, []byte(`"user_message"`)) && !bytes.Contains(line, []byte(`"task_complete"`)) &&
-			!bytes.Contains(line, []byte(`"turn_aborted"`)) {
+			!bytes.Contains(line, []byte(`"turn_aborted"`)) && !bytes.Contains(line, []byte(`"error"`)) {
 			return true // most lines: no JSON decoding
 		}
 		var ev rolloutEvent
@@ -199,9 +204,13 @@ func codexTurnEnd(path string, from int64, since time.Time, digest string) (end 
 			if !ev.Timestamp.Before(since) && PromptDigest(ev.Payload.Message) == digest {
 				found = true
 			}
-			end, ended = TurnError{}, false // a turn begins: the run's, or a newer one
+			end, ended, failed = TurnError{}, false, TurnError{} // a turn begins: the run's, or a newer one
+		case "error":
+			if ev.Type == "event_msg" {
+				failed = errorOf(ev.Payload.Message, ev.Payload.Info)
+			}
 		case "task_complete", "turn_aborted":
-			end, ended = TurnError{}, true
+			end, ended = failed, true
 			if ev.Payload.Type == "task_complete" && ev.Payload.Error != nil {
 				end = turnError(ev)
 			}
@@ -231,25 +240,42 @@ const (
 // "[Pasted Content 1250 chars]".
 var pastePlaceholder = regexp.MustCompile(`\[Pasted text #\d+(?: \+\d+ lines)?\]|\[Pasted Content \d+ chars\]`)
 
+// turnDurationLine is the line Claude Code draws under a turn that ended,
+// right above its composer: its spinner's mark, a verb and how long the
+// turn took ("✻ Cooked for 22m 46s · done 1:06 AM", "✻ Crunched for 6m
+// 57s · done 12:29 PM"), as a line's text trimmed. It is no output of the
+// turn's.
+var turnDurationLine = regexp.MustCompile(`^[·✢✳✶✻✽] \p{Lu}\p{Ll}+ for \d+[hms]\b`)
+
 // TurnOutput is the part of text, a read of a pane's recent lines, that
 // the turn of prompt produced, for the health of its end (see the file's
 // doc), its lines as screenLines gives them and only those above the
-// agent's composer (composerLineOf, when it shows below the prompt; the
-// read's end otherwise): the lines after the last one that shows the
-// prompt, or the turn's last output (lastOutput) where none shows it or a
-// line after it shows another prompt. A line shows the prompt when it
-// holds the first turnAnchorRunes runes of the prompt's first line (cut on
-// a rune, no ellipsis; none for a first line under turnAnchorMin bytes) or
-// a paste placeholder; the last such line counts. Another prompt is a line
-// marked as one (promptStart): a later turn's, or this prompt's in a form
-// not looked for below an earlier turn's placeholder (a CLI shows a
+// agent's composer (composerLineOf; the read's end where none shows): the
+// lines after the last of them that shows the prompt, or the turn's last
+// output (lastOutput) where none shows it or a line after it shows another
+// prompt. A line shows the prompt when it holds the first turnAnchorRunes
+// runes of the prompt's first line (cut on a rune, no ellipsis; none for a
+// first line under turnAnchorMin bytes) or a paste placeholder; the last
+// such line counts. The composer and what is below it never show the
+// prompt: a draft there, a paste placeholder too, is not yet sent (the T4
+// review's P3-1). Where no line above it shows the prompt and the line
+// composerLineOf found holds the prompt's first runes, that line is the
+// prompt itself, which composerLineOf takes for the composer where none
+// shows below it, and the lines after it are the turn's. Another prompt is
+// a line marked as one (promptStart): a later turn's, or this prompt's in a
+// form not looked for below an earlier turn's placeholder (a CLI shows a
 // placeholder after its mark too).
 func TurnOutput(text, prompt string) string {
 	lines := screenLines(text)
-	shown := promptShownAt(lines, prompt)
+	anchor := turnAnchor(prompt)
 	end := len(lines)
-	if at, _ := composerLineOf(lines); at > shown {
+	at, _ := composerLineOf(lines)
+	if at >= 0 {
 		end = at
+	}
+	shown := promptShownAt(lines[:end], anchor)
+	if shown < 0 && at >= 0 && anchor != "" && strings.Contains(lines[at], anchor) {
+		shown, end = at, len(lines)
 	}
 	out := lines[shown+1 : end]
 	if shown < 0 || slices.ContainsFunc(out, promptStart.MatchString) {
@@ -258,9 +284,53 @@ func TurnOutput(text, prompt string) string {
 	return strings.Join(out, "\n")
 }
 
-// promptShownAt is the index of the last of lines that shows prompt
-// (TurnOutput), -1 for none.
-func promptShownAt(lines []string, prompt string) int {
+// DialogOutput is the part of text, a read of a pane blocked on a dialog
+// magnum leaves alone, that the turn of prompt produced, for the health
+// the dialog shows (a limit, a logout or an overload pauses its kind as on
+// a turn's end): the lines after the last one that shows the prompt (as
+// TurnOutput finds it, above the composer where one shows), the dialog
+// among them; where none shows, the dialog's own box alone (dialogBox). A
+// line from before the turn's prompt never counts (the T4 review's P3-2).
+func DialogOutput(text, prompt string) string {
+	lines := screenLines(text)
+	end := len(lines)
+	if at, _ := composerLineOf(lines); at >= 0 {
+		end = at
+	}
+	if shown := promptShownAt(lines[:end], turnAnchor(prompt)); shown >= 0 {
+		return strings.Join(lines[shown+1:], "\n")
+	}
+	return strings.Join(dialogBox(lines), "\n")
+}
+
+// dialogLines bounds how far above a dialog's last line dialogBox looks
+// for the rule over it: a permission dialog with its command or diff, the
+// longest Claude Code draws, fits.
+const dialogLines = 40
+
+// dialogBox is the dialog at the bottom of lines, a blocked pane's: the
+// lines below the nearest rule (isRule: Claude Code draws one over its
+// dialogs, and a box's top border is one) above its last line, within
+// dialogLines lines; blank and border lines and a composer rule
+// (outputLine) under it are left out. Where no rule is that close, its
+// last block (lastOutput).
+func dialogBox(lines []string) []string {
+	end := len(lines)
+	for end > 0 && !outputLine(lines[end-1]) {
+		end--
+	}
+	for i := end - 1; i >= max(0, end-dialogLines); i-- {
+		if isRule(lines[i]) {
+			return lines[i+1 : end]
+		}
+	}
+	return lastOutput(lines[:end])
+}
+
+// turnAnchor is what of prompt TurnOutput looks for on a screen: the
+// first turnAnchorRunes runes of its first line, trimmed, cut on a rune
+// with no ellipsis; "" for a first line shorter than turnAnchorMin bytes.
+func turnAnchor(prompt string) string {
 	prompt = strings.TrimSpace(strings.ReplaceAll(screenText(prompt), "\r\n", "\n"))
 	first, _, _ := strings.Cut(prompt, "\n")
 	anchor := strings.TrimSpace(first)
@@ -268,8 +338,14 @@ func promptShownAt(lines []string, prompt string) int {
 		anchor = strings.TrimSpace(string([]rune(anchor)[:turnAnchorRunes]))
 	}
 	if len(anchor) < turnAnchorMin {
-		anchor = ""
+		return ""
 	}
+	return anchor
+}
+
+// promptShownAt is the index of the last of lines that shows the prompt
+// whose anchor (turnAnchor) is anchor (TurnOutput), -1 for none.
+func promptShownAt(lines []string, anchor string) int {
 	at := -1
 	for i, l := range lines {
 		if (anchor != "" && strings.Contains(l, anchor)) || pastePlaceholder.MatchString(l) {
@@ -280,16 +356,34 @@ func promptShownAt(lines []string, prompt string) int {
 }
 
 // lastOutput is the turn's last output in lines, a screen's above its
-// composer: the last run of lines that are neither blank nor a rule or a
-// box's border alone (stripBox), at most its last turnEndLines.
+// composer: the last run of output lines (outputLine), at most its last
+// turnEndLines.
 func lastOutput(lines []string) []string {
 	end := len(lines)
-	for end > 0 && stripBox(lines[end-1]) == "" {
+	for end > 0 && !outputLine(lines[end-1]) {
 		end--
 	}
 	start := end
-	for start > 0 && end-start < turnEndLines && stripBox(lines[start-1]) != "" {
+	for start > 0 && end-start < turnEndLines && outputLine(lines[start-1]) {
 		start--
 	}
 	return lines[start:end]
+}
+
+// outputLine reports whether line, a screen's above an agent's composer,
+// may be a turn's output: it is neither blank, nor a rule or a box's
+// border alone (stripBox), nor the composer's top rule labelled with the
+// session's name ("──── PR #12 claude-review - talkable ─": composerRuleLine,
+// at least composerRuleMin runes, as bareComposer reads it), nor Claude
+// Code's turn-duration line (turnDurationLine), which magnum's Claude
+// panes draw under every turn (the T4 review's P2-1).
+func outputLine(line string) bool {
+	t := strings.TrimSpace(line)
+	switch {
+	case stripBox(t) == "":
+		return false
+	case utf8.RuneCountInString(t) >= composerRuleMin && composerRuleLine.MatchString(t):
+		return false
+	}
+	return !turnDurationLine.MatchString(t)
 }
