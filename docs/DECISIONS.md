@@ -7973,6 +7973,59 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Mutants, killed: a park that keeps the sessions that wait, a close after a lost session with no skip, a park
     that ends the wait with no event, a park that ends the wait and keeps the panes. Equivalent, so it survives:
     `closePanesJob` through `closeRetiredPanes` (its skip already returned while a session waits).
+- **Off herdr, a park's and a quit's keys need the agent's own hooks to name the pane's conversation** (2026-12-07,
+  bridge T5, the live finding on herdr-core and the S3 review's P3-7).
+  - Why: the early park and `Quit` send keys only into a pane that still runs the session's own conversation, idle
+    at a bare composer (`idlePrompt`). That look asked herdr's `agent_session` of the pane, and herdrshim reports
+    none on Rex and herdr-core. So every early park and every quit of a Claude agent there failed busy before its
+    first key ("no longer shows claude-review's conversation before its ctrl+c"): a PR's park never ended its
+    Claude sessions, and a re-review whose head changed a `CLAUDE.md` or `.claude/` failed its setup ("quit
+    claude-review before the checkout moves") and never started.
+  - The invariant stays: no key without proof, on every backend, never weaker than herdr's check. Off herdr the
+    proof is what the agent itself reported for the pane, as herdr's `agent_session` comes from herdr's own hook
+    integration: magnum's hook events. An event of the session's own conversation (its kind, an id of Claude's or
+    Codex's shape, no subagent's, no Codex helper's) that came with the pane's `MAGNUM_AGENT` key (never a pane id
+    alone, which comes back after a herdr-core wipe) records, per session, the conversation, the pane, and the
+    pane's shell pid and foreground process group read right after the event (`noteConversation`, in `Wake`).
+    The newest event wins: a SessionStart (`/clear`, a resume) replaces the record, and removes it when the
+    process cannot be read then or shows the shell, as does an event of another conversation; a SessionEnd of
+    the recorded conversation removes it. The look then needs the record to name the pane and the conversation
+    the quit found (the row's id) and the pane to show the same shell and foreground group
+    (`conversationGap`): an agent someone started later in the pane has its own group, and a pane id that came
+    back has another shell. A process that names no shell or no foreground records nothing.
+  - Why the record is read in `idlePrompt` and not reported by the shim as `AgentSession`: the proof needs a
+    process tie that herdr's own field does not carry, so a shim-made `agent_session` would either drop it or
+    need the shim to read the registry; and the other readers of `AgentSession` (`RecordSessionID`,
+    `endedAgent`, `parkedConversation`, `PaneBySession`, `markStarted`) would change their behaviour off herdr at
+    once, beyond what the ruling needs. One reader decides with one record, and herdr keeps its own field.
+  - The record is in the registry (`store.KVSessionConversation`, no migration): an idle agent sends no hook
+    until its next prompt, so a restart of the daemon must not lose it. The observe passes remove the records of
+    sessions no longer starting or live (`forgetConversations`; its first pass also those an earlier run left).
+    On herdr nothing is recorded and no process is read for a hook.
+  - The hook events carry the key on Rex and herdr-core: both adapters pass the pane's env (`MAGNUM_AGENT`) to the
+    pane's shell, and `HERDR_PANE_ID` is absent there, so `HookSessionOf` finds the session by its key.
+  - Tests that failed first: TestAnIdleClaudeOffHerdrIsQuitOnceItsHooksNamedItsConversation (the early park and
+    `Quit`, on fake Rex and herdr-core panes; before, the live message) and, in the engine,
+    TestAReReviewOffHerdrQuitsClaudeBeforeTheCheckoutMovesAndTheRoundStarts (a real Manager over a herdr-core
+    view: both Claude sessions get ctrl+c and `/exit`, parked, the round starts, claude-review resumes on the new
+    head; before, the live setup failure). Written with the fix:
+    TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation (no hook, another conversation, a `/clear`, an agent started later, a pane id with another shell, an ended
+    conversation, an agent at work, an event naming the pane alone, a row without its key, a subagent's, a Codex
+    helper's, another kind's, an id of another shape, a hook while the pane showed its shell, while the backend
+    named no foreground or no shell), TestTheNewestHookOfTheSessionsConversationMovesItsProof,
+    TestThePaneConversationsProofOutlivesARestartOfTheDaemon, TestAPaneConversationsProofGoesWithItsSession and
+    TestOnHerdrAHookRecordsNoConversation. Every existing test passes unchanged.
+  - Mutants, all killed: each of the four comparisons, each condition of an own event (key, key required, kind,
+    shape, subagent, helper), recording on herdr, the herdr check off herdr and the record's on herdr, a
+    SessionEnd of another conversation, no drop at a SessionEnd, each guard of the process read (shell known,
+    group known, not the shell), each drop after an unread process (a SessionStart, another conversation) and
+    the keep for the same one, no read again for the same conversation, a memory-only record, no tracking of a
+    new record, no prune, no first load, no prune call, no record from `Wake`. Equivalent, so it survives: the
+    guard against a row with no pane (its process read fails, and no quit reaches a row without a pane).
+  - Open, unchanged off herdr: `RecordSessionID` records no id (the row's comes from the SessionStart hook,
+    `adoptHookID`, so a `/clear` the operator types leaves the row on the old id, and the proof then refuses the
+    quit); `endedAgent` reads an agent of unknown status as one that never came up; `parkedConversation` finds
+    nothing; `PaneBySession` never restores or rebinds (a renumbered pane is marked lost and resumed, T2).
 
 ## Screens and commands
 

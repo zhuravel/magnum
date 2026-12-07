@@ -189,7 +189,9 @@ func (m *Manager) parkOne(ctx context.Context, snap herdr.Snapshot, s store.Sess
 // did. The same look (idlePrompt) runs before the ctrl+c and again before
 // the exit keys: the conversation the park found, taken before the ctrl+c
 // (the snapshot's agent_session, else the id s recorded: the ctrl+c's id
-// refresh records whatever herdr shows then), idle at a bare composer with
+// refresh records whatever herdr shows then; off herdr, where the snapshot
+// names none, the row's, which the agent's own hooks must have named from
+// the pane: conversation_proof.go), idle at a bare composer with
 // no dialog on screen. A screen that is not bare before the ctrl+c gets no
 // key at all; one that changes during the pause gets the ctrl+c alone; an
 // agent gone before the ctrl+c gets none, and one the ctrl+c quit no exit
@@ -235,11 +237,13 @@ func (m *Manager) earlyQuit(ctx context.Context, s *store.Session, a herdr.Agent
 // sent). Otherwise it fails with ErrBusy, sending nothing (when says when,
 // for the error), unless herdr still has the conversation the park found
 // in the pane (a's kind, conv as its agent_session value, and a's terminal
-// when herdr gave one) idle or done, and then, read last, right before the
-// key, the pane's visible screen shows no dialog and a bare composer
-// (bareComposer). herdr's send-keys delivers unconditionally, so a change
-// between this look and the key stays possible (DECISIONS "An early park
-// quits an agent with its kind's exit keys").
+// when herdr gave one; off herdr, the record of the agent's own hooks and
+// the process that ran them: conversationGap) idle or done, and then, read
+// last, right before the key, the pane's visible screen shows no dialog and
+// a bare composer (bareComposer). herdr's send-keys delivers
+// unconditionally, so a change between this look and the key stays
+// possible (DECISIONS "An early park quits an agent with its kind's exit
+// keys").
 func (m *Manager) idlePrompt(ctx context.Context, s store.Session, pane string, a herdr.AgentInfo, conv, when string) (quit bool, err error) {
 	pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
 	switch {
@@ -258,12 +262,13 @@ func (m *Manager) idlePrompt(ctx context.Context, s store.Session, pane string, 
 		return false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 	}
 	label := Role(s.Role).Label()
-	switch {
-	case a.Agent == "" || p.Agent != a.Agent:
+	if a.Agent == "" || p.Agent != a.Agent {
 		return false, fmt.Errorf("agents: quit session %d: pane %s runs no %s agent %s: %w", s.ID, pane, a.Agent, when, ErrBusy)
-	case conv == "" || p.AgentSession == nil || p.AgentSession.Value != conv || (a.TerminalID != "" && p.TerminalID != a.TerminalID):
-		return false, fmt.Errorf("agents: quit session %d: pane %s no longer shows %s's conversation %s: %w", s.ID, pane, label, when, ErrBusy)
-	case !idleStatus(p.AgentStatus):
+	}
+	if gap := m.conversationGap(ctx, s, pane, a, p, pi, conv); gap != "" {
+		return false, fmt.Errorf("agents: quit session %d: pane %s %s %s: %w", s.ID, pane, gap, when, ErrBusy)
+	}
+	if !idleStatus(p.AgentStatus) {
 		return false, fmt.Errorf("agents: quit session %d: %s is %s %s: %w", s.ID, label, p.AgentStatus, when, ErrBusy)
 	}
 	text, err := m.readVisible(ctx, paneRef{pane: pane})

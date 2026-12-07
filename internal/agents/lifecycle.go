@@ -30,15 +30,17 @@ const parkForcedCause = "no idle shell after ctrl+c and the exit keys; pane clos
 // (ErrBusy otherwise, session unchanged, herdr's timeout in the chain). An
 // agent of a kind with exit keys that herdr lists for a session with a pane
 // is quit as the early park quits it (earlyQuit: one ctrl+c, then its exit
-// keys, each after the look at a bare composer, ErrBusy with no key sent
-// otherwise): two ctrl+c did not quit Claude 2.1.303 nor 2.1.311 at its
-// idle prompt, and the quit before a checkout that changed AGENTS.md failed
-// every attempt. The session id is captured first (RecordSessionID); the
-// session becomes parked when it is resumable (an agent session with a
-// session id whose kind reports ids), else closed. A pane or agent that is
-// already gone counts as quit. For a shell role's pane this interrupts the
-// running command. A note Tell types to the session goes first, whole, and
-// none goes during the quit (turnAt).
+// keys, each after the look at the session's own conversation idle at a
+// bare composer, which off herdr needs the record of its agent's own hooks
+// from the pane, ErrBusy with no key sent otherwise): two ctrl+c did not
+// quit Claude 2.1.303 nor 2.1.311 at its idle prompt, and the quit before
+// a checkout that changed AGENTS.md failed every attempt. The session id
+// is captured first (RecordSessionID); the session becomes parked when it
+// is resumable (an agent session with a session id whose kind reports
+// ids), else closed. A pane or agent that is already gone counts as quit.
+// For a shell role's pane this interrupts the running command. A note Tell
+// types to the session goes first, whole, and none goes during the quit
+// (turnAt).
 func (m *Manager) Quit(ctx context.Context, s store.Session) error {
 	release, err := m.turnAt(ctx, s.ID)
 	if err != nil {
