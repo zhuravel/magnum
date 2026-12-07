@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -115,6 +116,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	if err != nil {
 		return fmt.Errorf("agents: start %s: %w", name, err)
 	}
+	m.forgetGoneAnswers(snap)
 	if on := unlistedOn(snap, paneID); len(on) > 0 {
 		return fmt.Errorf("agents: start %s: %w", name, errUnlisted(on))
 	}
@@ -312,9 +314,15 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 // allow its program. In the S13 trial on Rex, zsh's path_helper blocked in
 // open() of the folder, and the shell never came up. herdr asks for its own
 // grant, as the app it is. Any other err is returned as it is, and so is
-// one whose ctx ended (the round's own deadline, not the shell's wait).
+// one whose ctx ended (the round's own deadline, not the shell's wait), and
+// one in a pane whose shell answered (noteAnswered: the bypass wrapper's
+// echo, an agent launched there): that shell is past its startup files,
+// so its waits after it (the wrapper's own, the agent's start) and a later
+// launch in the pane time out for another reason, which stays first in the
+// attention line (the T1 review's P3-1). An idle shell's process alone is
+// no answer: in the trial the first wait passed while the shell hung.
 func (m *Manager) volumeHint(ctx context.Context, err error, pane, dir string) error {
-	if err == nil || ctx.Err() != nil || !herdr.IsTimeout(err) || m.d.HeldVolume == nil || dir == "" {
+	if err == nil || ctx.Err() != nil || !herdr.IsTimeout(err) || m.d.HeldVolume == nil || dir == "" || m.shellAnswered(pane) {
 		return err
 	}
 	backend := m.hintAt(pane)
@@ -327,6 +335,38 @@ func (m *Manager) volumeHint(ctx context.Context, err error, pane, dir string) e
 	}
 	return fmt.Errorf("%w; the pane's folder %s is on %s, and macOS may hold %s from reading it until you %s",
 		err, dir, volume, program, stall.Grant(program))
+}
+
+// noteAnswered records that pane's shell answered magnum (answered).
+func (m *Manager) noteAnswered(pane string) {
+	if pane == "" {
+		return
+	}
+	m.mu.Lock()
+	m.answered[pane] = true
+	m.mu.Unlock()
+}
+
+// shellAnswered reports whether pane's shell answered magnum (answered).
+func (m *Manager) shellAnswered(pane string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.answered[pane]
+}
+
+// forgetGoneAnswers forgets the shells' answers of the panes snap does not
+// list: the proof is of a pane, and a pane that comes back under a gone
+// one's id (herdr-core numbers a wiped state's terminals from t1 again) has
+// a shell of its own. A pane of a destination that did not answer this look
+// loses its proof too, which only brings the hint back.
+func (m *Manager) forgetGoneAnswers(snap herdr.Snapshot) {
+	listed := make(map[string]bool, len(snap.Panes))
+	for _, p := range snap.Panes {
+		listed[p.ID] = true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.answered, func(pane string, _ bool) bool { return !listed[pane] })
 }
 
 // composerGate holds the start of a Claude agent on a hint backend, whose
@@ -486,8 +526,12 @@ func withPane(a herdr.AgentInfo, paneID string) herdr.AgentInfo {
 // it live. An empty name clears agent_name (the agent is addressed by pane
 // id). launched is when StartAgent launched the agent (zero for an adopted
 // one): it becomes started_at, the start the trust-dialog window and the
-// human-activity grace count from.
+// human-activity grace count from. An agent launched here came up, so its
+// pane's shell ran the launch line (noteAnswered).
 func (m *Manager) markStarted(ctx context.Context, sess store.Session, a herdr.AgentInfo, name, kind, resume string, launched time.Time) error {
+	if !launched.IsZero() {
+		m.noteAnswered(a.PaneID)
+	}
 	now := m.now()
 	sid := resume
 	if id := reportedID(a.AgentSession); id != "" {
@@ -620,6 +664,7 @@ func (m *Manager) bypassWrapper(ctx context.Context, kind, paneID string) error 
 		}
 		_, err := m.d.Herdr.PaneWaitOutput(ctx, paneID, wait)
 		if err == nil {
+			m.noteAnswered(paneID)
 			break
 		}
 		if ctx.Err() != nil || !herdr.IsTimeout(err) || attempt >= bypassAttempts {

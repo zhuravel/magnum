@@ -7762,6 +7762,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
     second deny 5 s later at 0:13). Cases added for the mutants: a countdown wrapped before its time, other
     options under the same countdown, and a card that says "will automatically block" over a blank line. Mutants,
     all killed: no skip, no tail, a tail past the question, a tail over a blank line.
+- **The volume grant is named only while the pane's shell never answered** (2026-12-07, bridge T2, the T1 review's
+  P3-1).
+  - Why: T1's hint went on every timeout of a launch's three waits on Rex or herdr-core in a folder on another
+    volume, also after the shell proved it answers: the bypass wrapper's own wait after its echo came back, the
+    agent's start after it, and any launch in a reused pane whose shell has run for hours. With every slot on
+    /Volumes/Work, a Claude stuck at a login screen or a slow MCP start would get an attention line naming the
+    grant, and the hint pushed the real error out of it.
+  - Now the Manager keeps, in memory, the panes whose shell answered magnum (`answered`): the bypass wrapper's
+    echo came back there, or an agent it launched there came up (`markStarted` with a launch time: the shell ran
+    the launch line). `volumeHint` returns the error as it is for such a pane, so its own error stays first in
+    the attention line. StartAgent forgets the panes its look no longer lists (`forgetGoneAnswers`): a pane that
+    comes back under a gone one's id (herdr-core numbers a wiped state's terminals from t1 again) starts with no
+    proof, and the map holds no more than the listed panes.
+  - An idle-shell wait that passes is no proof: in the S13 trial the first `WaitIdleShell` passed (the shell was
+    the pane's process) while zsh hung in `/etc/zprofile`, and only the echo timed out. So the first wait and the
+    echo of a fresh pane still name the grant, as T1 built.
+  - Rejected: hinting only when the pane's screen shows no prompt (one more read on a path that already failed,
+    and a prompt drawn by a shell's theme before its startup files read the folder would hide it).
+  - Tests that failed first: TestALaunchNamesTheGrantOnlyUntilThePanesShellAnswered, in the trial's own setup (a
+    daemon bound to herdr, the judge's pane routed to Rex: the T1 review's M15): the first wait times out, the
+    grant; the echo came back and the agent's start times out, none, and none at the reused pane's next launch;
+    the wrapper's own wait times out after the echo, none; an agent came up and a later launch there times out,
+    none; herdr's pane on the same router asks nothing. TestAPaneGoneFromTheServerLosesItsShellsProof. Mutants,
+    all killed: no proof check, no proof from the echo, none from a launch, a proof from an adopted agent alone, no
+    forgetting, forgetting every pane, and M15 (the Manager's one backend in place of the pane's).
 
 ## Screens and commands
 

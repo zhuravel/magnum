@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,6 +84,144 @@ func TestALaunchThatTimesOutOnAVolumeNamesTheGrant(t *testing.T) {
 				t.Fatalf("the attention line of %v = %+v", err, r)
 			}
 		})
+	}
+}
+
+// The grant is named only while the pane's shell never proved it answers
+// (the T1 review's P3-1), in the trial's real setup: a daemon bound to herdr
+// whose sandbox watch is routed to Rex (bridge T1, P3-9 M15). A shell that
+// hangs in its startup files answers nothing, so the first wait's timeout
+// names the grant; once the bypass wrapper's echo came back, the shell is
+// past its startup and its server reads the folder, so the wrapper's own
+// wait and the agent's start that time out after it name none, and neither
+// does a later launch in that pane (a reused pane whose shell answered):
+// the real error stays first in the attention line. herdr's pane on the
+// same router never asks.
+func TestALaunchNamesTheGrantOnlyUntilThePanesShellAnswered(t *testing.T) {
+	notReady := &herdr.Error{Method: "agent.start", Code: herdr.CodeTimeout, Message: "not ready"}
+	setup := func(t *testing.T) (*env, *[]heldAsk, string, string) {
+		t.Helper()
+		e, rf := newRouterEnv(t)
+		asked := withHeldVolume(e, onWork)
+		ws, err := e.m.EnsureWorkspace(e.ctx, e.pr, slot1, nil, "talkable#11920", []config.Role{e.spec(RoleJudge), e.spec(RoleClaude)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rf.rex[ws.Panes[RoleJudge]] = true // the judge's pane is on Rex, the review's on herdr
+		e.setKind(KindCodex, func(k *config.Kind) { k.Wrapper = config.WrapperBypass })
+		return e, asked, ws.Panes[RoleJudge], ws.Panes[RoleClaude]
+	}
+	// noGrant: err says also and names no grant, and the attention line's
+	// cause is the real error's (cause).
+	noGrant := func(t *testing.T, err error, also, cause string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), also) || strings.Contains(err.Error(), "Removable Volumes") {
+			t.Fatalf("err = %v, want one that says %q and names no volume grant", err, also)
+		}
+		r := attention.Explain("", "3 attempts on 5d01cfa: start codex-judge: "+err.Error(), "talkable#11920")
+		if strings.Contains(r.Cause+r.Fix, "Removable Volumes") || r.Cause != cause {
+			t.Fatalf("the attention line of %v = %+v, want the real error's cause %q first", err, r, cause)
+		}
+	}
+
+	t.Run("the first wait times out on Rex", func(t *testing.T) {
+		e, asked, pane, _ := setup(t)
+		e.h.busy[pane] = true
+		err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, "")
+		if err == nil || !strings.Contains(err.Error(), "Removable Volumes") {
+			t.Fatalf("err = %v, want the grant named", err)
+		}
+		if len(*asked) != 1 || (*asked)[0] != (heldAsk{"rex", slot1}) {
+			t.Fatalf("HeldVolume was asked %+v, want once for rex and %s", *asked, slot1)
+		}
+	})
+	t.Run("the echo came back, then the agent's start timed out", func(t *testing.T) {
+		e, asked, pane, _ := setup(t)
+		e.h.errs["AgentStart"] = notReady
+		noGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), "not ready", "not ready")
+		// The pane is reused: its next launch's first wait times out, and
+		// its shell answered before.
+		delete(e.h.errs, "AgentStart")
+		e.h.busy[pane] = true
+		noGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), "shell not idle", "herdr request timed out")
+		if len(*asked) != 0 {
+			t.Fatalf("HeldVolume was asked %+v after the shell answered", *asked)
+		}
+	})
+	t.Run("the echo came back, then the wrapper's own wait timed out", func(t *testing.T) {
+		e, asked, pane, _ := setup(t)
+		e.h.onRun = func(f *fakeHerdr, p, command string) {
+			if p == pane && strings.Contains(command, "unset -f codex") {
+				f.busy[p] = true // whatever the shell runs next keeps it busy
+			}
+		}
+		noGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), "shell not idle", "herdr request timed out")
+		if len(*asked) != 0 {
+			t.Fatalf("HeldVolume was asked %+v after the shell answered", *asked)
+		}
+	})
+	t.Run("an agent came up in the pane, then a later launch there timed out", func(t *testing.T) {
+		e, asked, pane, _ := setup(t)
+		e.setKind(KindCodex, func(k *config.Kind) { k.Wrapper = config.WrapperFalse }) // no echo: the launch line is the proof
+		if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""); err != nil {
+			t.Fatal(err)
+		}
+		e.h.mu.Lock()
+		e.h.agents = slices.DeleteFunc(e.h.agents, func(a herdr.AgentInfo) bool { return a.PaneID == pane }) // it exited
+		e.h.busy[pane] = true
+		e.h.mu.Unlock()
+		noGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), "shell not idle", "herdr request timed out")
+		if len(*asked) != 0 {
+			t.Fatalf("HeldVolume was asked %+v in a pane an agent came up in", *asked)
+		}
+	})
+	t.Run("herdr's pane on the same router", func(t *testing.T) {
+		e, asked, _, review := setup(t)
+		e.h.busy[review] = true
+		if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleClaude), review, ""); err == nil || strings.Contains(err.Error(), "Removable Volumes") {
+			t.Fatalf("err = %v, want herdr's timeout with no grant", err)
+		}
+		if len(*asked) != 0 {
+			t.Fatalf("HeldVolume was asked %+v for herdr's pane", *asked)
+		}
+	})
+}
+
+// The proof is of the pane the shell answered in: a pane the server no
+// longer lists is forgotten at the next launch's look (the Manager keeps
+// no proof of a pane that is gone), so a pane that comes back under its id
+// (herdr-core numbers a wiped state's terminals from t1 again) starts
+// without one, and its first wait that times out names the grant.
+func TestAPaneGoneFromTheServerLosesItsShellsProof(t *testing.T) {
+	e, rf := newRouterEnv(t)
+	asked := withHeldVolume(e, onWork)
+	ws, err := e.m.EnsureWorkspace(e.ctx, e.pr, slot1, nil, "talkable#11920", []config.Role{e.spec(RoleJudge), e.spec(RoleClaude)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	judge, review := ws.Panes[RoleJudge], ws.Panes[RoleClaude]
+	rf.rex[judge], rf.rex[review] = true, true
+	e.setKind(KindCodex, func(k *config.Kind) { k.Wrapper = config.WrapperBypass })
+	e.h.errs["AgentStart"] = &herdr.Error{Method: "agent.start", Code: herdr.CodeTimeout, Message: "not ready"}
+	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), judge, ""); err == nil || strings.Contains(err.Error(), "Removable Volumes") {
+		t.Fatalf("err = %v, want the start's timeout with no grant (the echo came back)", err)
+	}
+	e.h.mu.Lock()
+	gone := e.h.panes[slices.IndexFunc(e.h.panes, func(p herdr.Pane) bool { return p.ID == judge })]
+	e.h.panes = slices.DeleteFunc(e.h.panes, func(p herdr.Pane) bool { return p.ID == judge })
+	e.h.mu.Unlock()
+	_ = e.m.StartAgent(e.ctx, e.pr, e.spec(RoleClaude), review, "") // a launch whose look no longer lists the judge's pane
+	e.h.mu.Lock()
+	e.h.panes = append(e.h.panes, gone) // a new terminal under its id
+	e.h.mu.Unlock()
+	delete(e.h.errs, "AgentStart")
+	e.h.busy[judge] = true
+	*asked = nil
+	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), judge, ""); err == nil || !strings.Contains(err.Error(), "Removable Volumes") {
+		t.Fatalf("err = %v, want the grant named in a pane that came back under a gone pane's id", err)
+	}
+	if len(*asked) != 1 {
+		t.Fatalf("HeldVolume was asked %+v, want once", *asked)
 	}
 }
 
