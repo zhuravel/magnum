@@ -7641,6 +7641,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheOwnPlaceThePeriodicCheckFindsGoneIsNotActedOnInItsOwnTick now tick at +29 s too, which must ask
     nothing and forget no id; the tick at +30 s acts as before. Mutants: the 15 s floor survived both tests
     before and is killed by both now; a 29 s floor is killed too.
+- **The toast of an agent that waits on a dialog says where its pane is** (2026-12-07, bridge T1, F4).
+  - Why: the toast said "The agent waits on a dialog in herdr" for every backend, so in the S13 trial on Rex it
+    sent you to an app that did not hold the pane.
+  - Now `paneWhere` takes the backend from the pane's route prefix (`terminal.Route`) or, with none, from the
+    daemon's own binding: "in herdr", "in Rex" or "in herdr-core". A prefix this build does not know, or a
+    backend it has no words for, says "in its pane". `magnum open <PR>` stays in the line, since it works on
+    every backend.
+  - Test that failed first: TestTheDialogToastSaysWhereThePaneIs (herdr's own pane, the own binding on Rex and
+    on herdr-core, panes routed to Rex, herdr-core and herdr, an unknown prefix). Mutants, all killed: an unknown
+    prefix said as herdr, the binding before the route, herdr in place of the binding, Rex or herdr-core said as
+    herdr, herdr said as "its pane". The last "in its pane" (an own binding of a backend this build does not
+    know) has no test: the config refuses such a backend.
 
 ## Screens and commands
 
