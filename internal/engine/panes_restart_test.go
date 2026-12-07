@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
@@ -619,6 +620,7 @@ func TestASessionARestartEndedIsNotResumedIntoAPaneThatRunsAnAgent(t *testing.T)
 // it is never reviewed again, as a refused round's flag. The event of the
 // session that waits says why.
 func TestAPaneRestartResumesNoRefusedCodexSession(t *testing.T) {
+	storetest.Parallel(t)
 	for _, fallback := range []bool{true, false} {
 		t.Run(map[bool]string{true: "a fallback judge", false: "no fallback"}[fallback], func(t *testing.T) {
 			var mods []func(*harness)
@@ -679,6 +681,7 @@ func TestAPaneRestartResumesNoRefusedCodexSession(t *testing.T) {
 // resumes no Codex role either, flags nothing, and says so: the PR's next
 // round reads again.
 func TestAPaneRestartResumesNoCodexRoleWithoutTheRead(t *testing.T) {
+	storetest.Parallel(t)
 	for _, tc := range []struct {
 		name   string
 		unread string // the read that fails ("": none)

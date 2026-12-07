@@ -219,6 +219,7 @@ func codexClassifier(h *harness) { h.cfg.Learn.Kind, h.cfg.Learn.Model = config.
 // the PR still due. A Claude classifier takes a flagged PR as any other:
 // Claude takes over what Codex refused.
 func TestARetroHandsAFlaggedPRToNoCodexClassifier(t *testing.T) {
+	storetest.Parallel(t)
 	for _, tc := range []struct {
 		name     string
 		mods     []func(*harness)
