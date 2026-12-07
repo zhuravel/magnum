@@ -2852,17 +2852,19 @@ func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text
 func (m *Manager) Quit(ctx context.Context, s store.Session) error
     Quit stops a session's agent the way a human would: ctrl+c, 1 s, ctrl+c,
     then waits up to QuitIdleTimeout for the pane to be an idle shell again
-    (ErrBusy otherwise, session unchanged, herdr's timeout in the chain). An
-    agent of a kind with exit keys that herdr lists for a session with a pane is
-    quit as the early park quits it (earlyQuit: one ctrl+c, then its exit keys,
-    each after the look at a bare composer, ErrBusy with no key sent otherwise):
-    two ctrl+c did not quit Claude 2.1.303 nor 2.1.311 at its idle prompt, and
-    the quit before a checkout that changed AGENTS.md failed every attempt. The
-    session id is captured first (RecordSessionID); the session becomes parked
-    when it is resumable (an agent session with a session id whose kind reports
-    ids), else closed. A pane or agent that is already gone counts as quit. For
-    a shell role's pane this interrupts the running command. A note Tell types
-    to the session goes first, whole, and none goes during the quit (turnAt).
+    (ErrBusy otherwise, session unchanged, herdr's timeout in the chain).
+    An agent of a kind with exit keys that herdr lists for a session with a pane
+    is quit as the early park quits it (earlyQuit: one ctrl+c, then its exit
+    keys, each after the look at the session's own conversation idle at a bare
+    composer, which off herdr needs the record of its agent's own hooks from the
+    pane, ErrBusy with no key sent otherwise): two ctrl+c did not quit Claude
+    2.1.303 nor 2.1.311 at its idle prompt, and the quit before a checkout that
+    changed AGENTS.md failed every attempt. The session id is captured first
+    (RecordSessionID); the session becomes parked when it is resumable (an agent
+    session with a session id whose kind reports ids), else closed. A pane or
+    agent that is already gone counts as quit. For a shell role's pane this
+    interrupts the running command. A note Tell types to the session goes first,
+    whole, and none goes during the quit (turnAt).
 
 func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     QuitHard quits session s alone the way ParkHard quits each of a PR's agents:
@@ -3336,9 +3338,12 @@ func (m *Manager) Wake(ctx context.Context, ev agenthooks.Event)
       - session_end: a look now.
       - user_prompt_submit: no look.
 
-    Every event first moves the session's hooks' state (noteHookEvent),
-    which the observe passes only compare with herdr's status (hook_state.go):
-    nothing decides on it.
+    Every event first moves the session's hooks' state (noteHookEvent), which
+    the observe passes only compare with herdr's status (hook_state.go): nothing
+    decides on it. Off herdr (Rex, herdr-core), an event of the session's own
+    conversation sent with its pane key then records that conversation with the
+    process its pane shows (noteConversation, one process read): the proof the
+    early park's and a quit's keys need there (conversation_proof.go).
 
     The rules a receiver keeps: ctx bounds the later looks too, so pass the
     daemon's, not one that ends when Wake returns, and call WaitWakes once
@@ -8478,9 +8483,10 @@ type Kind struct {
 	// not an idle shell after them (agents.Manager.ParkHard). The idle
 	// park's early park (agents.Manager.ParkSessions) and the quit of one
 	// session (agents.Manager.Quit) send them a second after one ctrl+c,
-	// only when herdr shows the session's own conversation idle in the pane
-	// and its screen a bare prompt and no dialog, and close nothing they
-	// leave running. claude: "/exit" then enter, one key each (send-keys
+	// only when the pane shows the session's own conversation idle (herdr's
+	// agent_session; on Rex and herdr-core the agent's own hooks from the
+	// pane, its process still the foreground) and its screen a bare prompt
+	// and no dialog, and close nothing they leave running. claude: "/exit" then enter, one key each (send-keys
 	// takes no word). Empty = the hard quit goes straight to the close, and
 	// the early park and Quit send two ctrl+c.
 	ExitKeys []string `toml:"exit_keys"`
@@ -41467,6 +41473,9 @@ const (
 const FreshFullPass = "full"
     FreshFullPass is the KVPRFresh value of a requested full pass.
 
+const KVSessionConversations = "session.*.conversation"
+    KVSessionConversations is the KVKeys glob of every KVSessionConversation.
+
 const LearnDismissFailures = 2
     LearnDismissFailures is how many failed gates of skill proposals may compare
     an input's learned case without improving it before the input is dismissed
@@ -41682,6 +41691,15 @@ func KVScreenWidths(screen string) string
     KVScreenWidths holds the column widths dragged with the mouse on a screen
     ("board", "dashboard") as a JSON object of column name to cells; written by
     the CLI's screens, absent until a column is dragged.
+
+func KVSessionConversation(sessionID int64) string
+    KVSessionConversation holds, for a session whose pane is off herdr (Rex,
+    herdr-core), the conversation its agent's own hooks last named from that
+    pane and the process that ran it then (agents' JSON): the proof the early
+    park and a quit need before their keys, which herdr's agent_session gives
+    on herdr. It outlives a restart of the daemon (an idle agent sends no hook
+    until its next prompt) and goes once the session is no longer starting or
+    live. KVSessionConversations matches every such key.
 
 func KVToolBackoff(tool string) string
     KVToolBackoff holds the last fallback pause of a tool (a Go duration).

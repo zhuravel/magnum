@@ -233,9 +233,10 @@ type Kind struct {
 	// not an idle shell after them (agents.Manager.ParkHard). The idle
 	// park's early park (agents.Manager.ParkSessions) and the quit of one
 	// session (agents.Manager.Quit) send them a second after one ctrl+c,
-	// only when herdr shows the session's own conversation idle in the pane
-	// and its screen a bare prompt and no dialog, and close nothing they
-	// leave running. claude: "/exit" then enter, one key each (send-keys
+	// only when the pane shows the session's own conversation idle (herdr's
+	// agent_session; on Rex and herdr-core the agent's own hooks from the
+	// pane, its process still the foreground) and its screen a bare prompt
+	// and no dialog, and close nothing they leave running. claude: "/exit" then enter, one key each (send-keys
 	// takes no word). Empty = the hard quit goes straight to the close, and
 	// the early park and Quit send two ctrl+c.
 	ExitKeys []string `toml:"exit_keys"`

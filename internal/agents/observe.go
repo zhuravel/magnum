@@ -267,6 +267,7 @@ func (m *Manager) observeAt(ctx context.Context, snap herdr.Snapshot, capturedAt
 		out = append(out, o)
 	}
 	m.forgetHookStates(ctx, sessions)
+	m.forgetConversations(ctx, sessions)
 	m.flushHookTally(ctx, now)
 	if err := m.ReconcileDeliveries(ctx); err != nil {
 		m.logErr(ctx, err, "agents: observe: %v", err)

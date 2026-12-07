@@ -188,7 +188,11 @@ func (m *Manager) hookBin() string {
 //
 // Every event first moves the session's hooks' state (noteHookEvent), which
 // the observe passes only compare with herdr's status (hook_state.go):
-// nothing decides on it.
+// nothing decides on it. Off herdr (Rex, herdr-core), an event of the
+// session's own conversation sent with its pane key then records that
+// conversation with the process its pane shows (noteConversation, one
+// process read): the proof the early park's and a quit's keys need there
+// (conversation_proof.go).
 //
 // The rules a receiver keeps: ctx bounds the later looks too, so pass the
 // daemon's, not one that ends when Wake returns, and call WaitWakes once
@@ -203,6 +207,7 @@ func (m *Manager) Wake(ctx context.Context, ev agenthooks.Event) {
 		return
 	}
 	m.noteHookEvent(s, ev)
+	m.noteConversation(ctx, s, ev) // off herdr, the proof a park's and a quit's keys need
 	switch ev.Name {
 	case agenthooks.NameStop, agenthooks.NameInterrupt, agenthooks.NamePermissionRequest:
 		var hint *agenthooks.Event

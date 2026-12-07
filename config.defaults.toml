@@ -788,9 +788,11 @@ status_comment_note = ""          # a line of yours under the status comment whi
 #                                     # session; [] = the hard park closes the pane straight away. The idle park's
 #                                     # early park, and the quit of one idle session (before a checkout that
 #                                     # changes its project config, a judge started fresh), quit with one ctrl+c
-#                                     # and them a second later, only when herdr shows the session's own
-#                                     # conversation idle in the pane and the screen a bare prompt and no dialog,
-#                                     # never closing a pane they leave running; [] = two ctrl+c there
+#                                     # and them a second later, only when the pane shows the session's own
+#                                     # conversation idle (herdr's agent_session; on Rex and herdr-core the
+#                                     # agent's own hooks from that pane, its process still the foreground) and
+#                                     # the screen a bare prompt and no dialog, never closing a pane they leave
+#                                     # running; [] = two ctrl+c there
 # context_pattern = '(?:\((?P<used>\d{1,3})%\)|Context left until auto-compact: (?P<left>\d{1,3})%)'
 #                                     # how full a session's context is, read from the newest match in the last
 #                                     # status lines of its pane: a Go regexp with a group named used (percent

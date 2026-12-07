@@ -454,6 +454,12 @@ type Manager struct {
 	// backend (notePaneWork), which shows a text was taken (taken); under
 	// mu.
 	paneWork map[int64]time.Time
+	// conversations are the sessions with a record of their pane's
+	// conversation off herdr in the registry (conversation_proof.go): those
+	// this Manager wrote, and, once conversationsLoaded, those the registry
+	// held at its first observe pass; under mu.
+	conversations       map[int64]bool
+	conversationsLoaded bool
 }
 
 // New returns a Manager.
@@ -476,7 +482,8 @@ func New(d Deps) *Manager {
 		hookIDs: map[int64]agenthooks.Event{}, looks: map[int64]*lookMark{}, failing: map[int64]*lookMark{}, failed: map[int64]failKey{},
 		relooks: map[int64]*relook{}, hooksAnswered: map[string]time.Time{}, launches: map[int64]time.Time{},
 		hookStates: map[int64]*hookShadow{}, hookTallies: map[hookTallyKey]HookAgreement{}, proofReads: map[int64]map[string]int64{},
-		misses: map[int64]missMark{}, decidedDiffs: map[int64]*decidedShadow{}, typing: map[int64]time.Time{}, paneWork: map[int64]time.Time{}}
+		misses: map[int64]missMark{}, decidedDiffs: map[int64]*decidedShadow{}, typing: map[int64]time.Time{}, paneWork: map[int64]time.Time{},
+		conversations: map[int64]bool{}}
 	m.started = m.now()
 	if n, ok := m.d.Herdr.(namedHerdr); ok {
 		m.d.Herdr = n.ForNames(m.agentNames)

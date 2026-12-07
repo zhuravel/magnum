@@ -157,6 +157,20 @@ func KVPRCodexFlag(prID int64) string { return fmt.Sprintf("pr.%d.codex_flag", p
 // starred PRs first in their section, and the daemon never reads it.
 func KVPRStar(prID int64) string { return fmt.Sprintf("pr.%d.star", prID) }
 
+// KVSessionConversation holds, for a session whose pane is off herdr (Rex,
+// herdr-core), the conversation its agent's own hooks last named from that
+// pane and the process that ran it then (agents' JSON): the proof the early
+// park and a quit need before their keys, which herdr's agent_session gives
+// on herdr. It outlives a restart of the daemon (an idle agent sends no
+// hook until its next prompt) and goes once the session is no longer
+// starting or live. KVSessionConversations matches every such key.
+func KVSessionConversation(sessionID int64) string {
+	return fmt.Sprintf("session.%d.conversation", sessionID)
+}
+
+// KVSessionConversations is the KVKeys glob of every KVSessionConversation.
+const KVSessionConversations = "session.*.conversation"
+
 // CodexFlaggedPRs returns the ids of the PRs that hold a Codex flag
 // (KVPRCodexFlag), whatever its value.
 func (s *Store) CodexFlaggedPRs(ctx context.Context) (map[int64]bool, error) {

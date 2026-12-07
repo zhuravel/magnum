@@ -1860,11 +1860,20 @@ with `judge_fresh_after = "0"` it parks at `park_idle_after` like the others. So
 the reviewers park alone, their panes closed and the workspace kept, and `pr.parked` names their roles, each
 with the threshold it idled past, with `"partial": true`, and says which agent stays until when; at
 `judge_fresh_after` the PR's park takes the judge, the `codex-review` shell and the workspace. Only an agent
-whose conversation can be resumed (herdr reported its session id) parks early: one without waits for the
-PR's park. An early park quits the agent with one ctrl+c and a second later its kind's `exit_keys`
-(Claude: `/exit`). Before each of these keys, herdr must still show the session's own conversation idle in
-that pane, and a read of the screen right before the key must show no dialog and the composer, the one line
-between its two rules, as a bare prompt mark (nothing typed, no placeholder, no draft). Otherwise nothing
+whose conversation can be resumed (herdr, or off herdr the agent's own SessionStart hook, reported its
+session id) parks early: one without waits for the PR's park. An early park quits the agent with one ctrl+c
+and a second later its kind's `exit_keys` (Claude: `/exit`). Before each of these keys, the pane must still
+show the session's own conversation idle, and a read of the screen right before the key must show no
+dialog and the composer, the one line between its two rules, as a bare prompt mark (nothing typed, no
+placeholder, no draft). On herdr, herdr's `agent_session` of the pane shows the conversation. Rex and
+herdr-core report none, so there the agent's own hooks show it: the last hook event of the session's own
+conversation that came with the pane's `MAGNUM_AGENT` key (a pane id alone is no proof) records the
+conversation with the pane's shell and foreground process group, read right after the event. The pane
+must still name that conversation and show that shell and that process group: a pane with no such hook
+yet, whose last hook named another conversation (a `/clear`), whose foreground is another process (an
+agent someone started later in the pane) or whose id came back with another shell gets no key. An idle
+agent sends no hook until its next prompt, so the record is kept in the registry over a restart of the
+daemon and goes once its session is no longer live. Otherwise nothing
 more is sent (a screen that is not bare at the start gets no key at all), the park fails busy and the
 session waits for the PR's park. A kind without `exit_keys` gets two ctrl+c. It ends as the PR's park
 does: once the pane is an idle shell, the pane is closed and only then is the session parked, a pane that
@@ -3659,7 +3668,8 @@ Claude session that started with the project config loaded is quit (its conversa
 Magnum moves the checkout to a new head that changes it, at a round's start and at a restart after a push,
 and resumed once the new head is checked out; one that works or is blocked holds the round instead. The quit
 works as the early park's does. It sends one ctrl+c and a second later the kind's `exit_keys` (Claude:
-`/exit`), each after the same look at a bare prompt. Claude ignores two ctrl+c at its idle prompt. The
+`/exit`), each after the same look at a bare prompt, which on Rex and herdr-core needs the same proof of
+the session's own conversation from the agent's hooks. Claude ignores two ctrl+c at its idle prompt. The
 checkout's fetch runs first, and the head it fetched decides, against the base the session compared its
 config with: by the PR's file list when the list is complete, of that head and of the PR's own base branch
 (a list past the Details' first 100 files counts once the poll read it whole),

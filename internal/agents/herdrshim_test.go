@@ -29,9 +29,10 @@ var _ Herdr = (*herdrshim.Shim)(nil)
 // status, and the driver's probe line prints its sum and then a prompt.
 // onRun, when set, runs each line after its echo (a program a test
 // launches); busyAt makes the n-th Process of a pane find a program in its
-// foreground (a shell still running its rc files), and onRead runs before
-// each Read. It keeps the specs Open and Split were given (the fake's calls
-// show no env).
+// foreground (a shell still running its rc files), unread blanks fields of
+// each Process it answers (a backend that names no shell or foreground for
+// a moment), and onRead runs before each Read. It keeps the specs Open and
+// Split were given (the fake's calls show no env).
 type shellBackend struct {
 	*terminaltest.Fake
 	mu        sync.Mutex
@@ -42,6 +43,7 @@ type shellBackend struct {
 	onRead    func(pane string)
 	busyAt    map[string]int
 	processes map[string]int
+	unread    func(*terminal.Process)
 	// now is the env's clock, which stamps the panes' reports (stamp):
 	// stamps is each pane's last stamp, reported its last status and kind.
 	now      func() time.Time
@@ -172,10 +174,13 @@ func (b *shellBackend) Process(ctx context.Context, pane string) (terminal.Proce
 		b.processes = map[string]int{}
 	}
 	b.processes[pane]++
-	busy := b.busyAt[pane] == b.processes[pane]
+	busy, unread := b.busyAt[pane] == b.processes[pane], b.unread
 	b.mu.Unlock()
 	if err == nil && busy {
 		pi.ForegroundGroup, pi.Foreground = 999, []terminal.Proc{{PID: 999, Name: "mise", Argv: []string{"mise", "hook-env"}}}
+	}
+	if err == nil && unread != nil {
+		unread(&pi)
 	}
 	return pi, err
 }
