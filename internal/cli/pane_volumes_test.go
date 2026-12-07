@@ -26,7 +26,9 @@ import (
 // drop what is typed meanwhile), a deaf shell answers none, and the probe's
 // listing prints reads[i] for target i, "" being a read that never ends (the
 // shell waits there and prints nothing after it). A fish shell reads no
-// POSIX syntax: a line whose own words hold a [ or a then fails whole.
+// POSIX syntax: a line whose own words hold a [ or a then fails whole. A
+// slow shell drops the up lines typed within upAfter of the first, and
+// prints its listing listAfter after it was typed (a read shows it then).
 type probeServer struct {
 	f           *terminaltest.Fake
 	drop        int // up lines the shell drops
@@ -40,6 +42,44 @@ type probeServer struct {
 	opened      []string // the places' labels open was asked for
 	removed     int
 	unremovable error // what removing the place answers (nil: it goes)
+
+	upAfter, listAfter time.Duration
+	firstUp            time.Time
+	pending            []pendingPrint
+}
+
+// pendingPrint is output a slow shell prints at a time to come.
+type pendingPrint struct {
+	at         time.Time
+	pane, text string
+}
+
+// print prints text in pane, after delay when it is not 0 (pending, which
+// a read flushes once its time has come).
+func (s *probeServer) print(pane, text string, delay time.Duration) {
+	if delay == 0 {
+		s.f.Print(pane, text)
+		return
+	}
+	s.pending = append(s.pending, pendingPrint{at: time.Now().Add(delay), pane: pane, text: text})
+}
+
+// probeBackend is the fake as the probe's place holds it: a read first
+// prints the slow shell's output whose time has come.
+type probeBackend struct {
+	*terminaltest.Fake
+	s *probeServer
+}
+
+func (b probeBackend) Read(ctx context.Context, pane string, r terminal.ReadSpec) (terminal.Screen, error) {
+	b.s.pending = slices.DeleteFunc(b.s.pending, func(p pendingPrint) bool {
+		if time.Now().Before(p.at) {
+			return false
+		}
+		b.Print(p.pane, p.text)
+		return true
+	})
+	return b.Fake.Read(ctx, pane, r)
 }
 
 func newProbeServer(reads ...string) *probeServer {
@@ -88,10 +128,14 @@ func (s *probeServer) answer(pane, line string) {
 	mark := "magnum-probe-" + m[1]
 	if words[0] == "echo" && strings.HasSuffix(words[len(words)-1], ":up") {
 		s.ups++
+		if s.firstUp.IsZero() {
+			s.firstUp = time.Now()
+		}
 		switch {
 		case s.deaf:
 		case s.drop > 0:
 			s.drop--
+		case time.Since(s.firstUp) < s.upAfter:
 		default:
 			s.f.Print(pane, prompt+"\n"+strings.Join(words[1:], " "))
 		}
@@ -112,7 +156,7 @@ func (s *probeServer) answer(pane, line string) {
 		}
 		out = append(out, fmt.Sprintf("%s:%d:%s", mark, i, s.reads[i]))
 	}
-	s.f.Print(pane, strings.Join(append(out, mark+":end", "alice@example ~ % "), "\n"))
+	s.print(pane, strings.Join(append(out, mark+":end", "alice@example ~ % "), "\n"), s.listAfter)
 }
 
 // shWords splits line into its words as a POSIX shell reads them: a single
@@ -170,7 +214,7 @@ func shWords(line string) (words, bare []string) {
 // open is the probe's open on the fake: its removal counted.
 func (s *probeServer) open(_ context.Context, label string) (scratchPlace, error) {
 	s.opened = append(s.opened, label)
-	return scratchPlace{backend: s.f, remove: func(context.Context) error { s.removed++; return s.unremovable }}, nil
+	return scratchPlace{backend: probeBackend{s.f, s}, remove: func(context.Context) error { s.removed++; return s.unremovable }}, nil
 }
 
 // testWaits are the probe's deadlines in a test: short ones for what never
@@ -492,6 +536,21 @@ func TestTheVolumeProbeNeverWaitsPastItsDeadline(t *testing.T) {
 	if s.removed != 1 {
 		t.Errorf("removed %d times, want once", s.removed)
 	}
+}
+
+// The probe's deadline is the shell's wait and the read's together: a shell
+// that answers late in its wait still has the read's whole wait for its
+// listing (the T1 review's M11). Here the shell answers 1.2 s into a wait
+// of 2 s and lists 1.3 s after that, past 2 s from the start.
+func TestTheProbesDeadlineIsTheShellsWaitAndTheReadsTogether(t *testing.T) {
+	s := newProbeServer("ok")
+	s.upAfter, s.listAfter = 1200*time.Millisecond, 1300*time.Millisecond
+	p := s.probe(reviewTarget)
+	p.waits.shell, p.waits.read = 2*time.Second, 2*time.Second
+	if c, _ := p.run(t.Context()); c.Status != doctorPass {
+		t.Fatalf("probe = %+v, want a PASS: the listing came within the read's wait", c)
+	}
+	s.closed(t)
 }
 
 // A place the probe could not take away is said beside its finding, with

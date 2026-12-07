@@ -168,6 +168,9 @@ func TestDetectPermissionPrompt(t *testing.T) {
 			false, "", "", ""},
 		{"quoted prompt under the composer", claudeRmPrompt + claudeComposer, false, "", "", ""},
 		{"quoted prompt and a line that talks of more lines", claudeRmPrompt + " ↑ 51 more lines were added\n", false, "", "", ""},
+		{"quoted prompt and more lines with no arrow", claudeRmPrompt + " 51 more lines\n", false, "", "", ""},
+		{"quoted prompt and an indented labelled rule", claudeRmPrompt +
+			"  ────────────────────────────── PR #8 claude-review - example ─\n", false, "", "", ""},
 		{"quoted prompt and a short labelled rule of output", claudeRmPrompt + "─── note ─\n", false, "", "", ""},
 		{"quoted prompt and a labelled rule with text after it", claudeRmPrompt +
 			"────────────────────────────── PR #8 claude-review - example ─ and more\n", false, "", "", ""},
