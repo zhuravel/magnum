@@ -218,6 +218,56 @@ func TestACodexTurnsEndIsReadFromItsOwnRollout(t *testing.T) {
 	}
 }
 
+// A Codex turn whose helper agent's turn Codex refused since the turn
+// began ended in that refusal, whatever the session's own turn says (it
+// ended clean, or it has no end yet), Helper naming the helper; the
+// session's own refusal comes first; a helper's other error, or a refusal
+// before the turn, is not the turn's.
+func TestACodexTurnsEndHoldsItsHelpersRefusal(t *testing.T) {
+	e := newEnv(t)
+	home := t.TempDir()
+	e.m.d.CodexHome = home
+	run := e.codexRun(RoleJudge, nil)
+	s, err := e.st.SessionByID(e.ctx, *run.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := e.clock.Now()
+	const qa = "01a0fbf8-0000-7000-8000-0000000000b1"
+	refusal := "This content was flagged for possible cybersecurity risk."
+	own := func(end ...map[string]any) {
+		codexRollout(t, home, now.Add(-time.Hour), append([]map[string]any{codexUserMessage(now.Add(time.Second), run.PromptText),
+			subAgentActivity(now.Add(10*time.Second), "started", qa)}, end...)...)
+	}
+	for _, tc := range []struct {
+		name         string
+		end          []map[string]any // the session's own turn's end
+		helper       map[string]any   // the helper's turn's end
+		ok           bool
+		info, helped string
+	}{
+		{"a clean turn, its helper refused", []map[string]any{taskComplete(now.Add(time.Minute), "", "")},
+			taskComplete(now.Add(30*time.Second), refusal, CodexCyberPolicy), true, CodexCyberPolicy, qa},
+		{"a turn with no end yet, its helper refused", nil,
+			taskComplete(now.Add(30*time.Second), refusal, CodexCyberPolicy), true, CodexCyberPolicy, qa},
+		{"the session's own refusal first", []map[string]any{taskComplete(now.Add(time.Minute), refusal, CodexCyberPolicy)},
+			taskComplete(now.Add(30*time.Second), refusal, CodexCyberPolicy), true, CodexCyberPolicy, ""},
+		{"a helper's other error", []map[string]any{taskComplete(now.Add(time.Minute), "", "")},
+			taskComplete(now.Add(30*time.Second), "unexpected status 404 Not Found", "other"), true, "", ""},
+		{"a helper refused before the turn", []map[string]any{taskComplete(now.Add(time.Minute), "", "")},
+			taskComplete(now.Add(-time.Hour), refusal, CodexCyberPolicy), true, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			own(tc.end...)
+			helperRollout(t, home, qa, codexSID, now.Add(-2*time.Hour), tc.helper)
+			end, ok := e.m.TurnEnd(e.ctx, s, run)
+			if ok != tc.ok || end.Info != tc.info || end.Helper != tc.helped {
+				t.Fatalf("TurnEnd = %+v, %v; want ok %v, info %q, helper %q", end, ok, tc.ok, tc.info, tc.helped)
+			}
+		})
+	}
+}
+
 // A run's turn begins at the run's newest text typed into the pane, as its
 // delivery record keeps it: the digest of the text as typed (never the
 // run's stored prompt, which is redacted), the record's time and its

@@ -2,17 +2,21 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // A finished turn's health reads only what that turn produced (bridge T4,
@@ -398,4 +402,185 @@ func rolloutTaskComplete(at time.Time, msg, info string) map[string]any {
 		payload["error"] = map[string]any{"message": msg, "codex_error_info": info}
 	}
 	return map[string]any{"timestamp": at.UTC().Format("2006-01-02T15:04:05.000Z"), "type": "event_msg", "payload": payload}
+}
+
+// A Codex helper agent (a sub-agent the session spawned: spawn_agent) runs
+// in a rollout of its own, and its cybersecurity refusal leaves the
+// session's own turn ending clean (the review side's case of 10-06,
+// DECISIONS "A refused helper agent ends the round"): Codex never goes on
+// with content it refused, so the turn of a task's stage agent, of a role
+// Ask started and of a PR's fixer whose helper Codex refused since the
+// turn's start ends as refused, as one the session's own refusal ended:
+// the run refused, the session quit and never prompted again, and the
+// task's role off Codex (its Claude fallback). A helper's refusal before
+// the turn is no refusal of it.
+func TestARefusedHelperAgentRefusesTheTurn(t *testing.T) {
+	const (
+		sid    = "6a1d5e0c-0000-4000-8000-000000000073"
+		helper = "6a1d5e0c-0000-4000-8000-0000000000a1"
+		words  = "This content was flagged for possible cybersecurity risk."
+	)
+	// turn writes the session's rollout of the turn of prompt sent at sent,
+	// which ends clean after it started the helper, and the helper's, whose
+	// turn Codex refused at refusedAt before it went on to a turn that
+	// ended clean.
+	turn := func(g *rig, prompt string, sent, refusedAt time.Time) {
+		g.t.Helper()
+		g.metaRollout(sid, sent.Add(-time.Hour))
+		g.addRollout(sid, rolloutUserMessage(sent.Add(time.Second), prompt), rolloutSubAgent(sent.Add(10*time.Second), helper),
+			rolloutTaskComplete(sent.Add(time.Minute), "", ""))
+		g.helperRollout(helper, sid, refusedAt.Add(-10*time.Second), rolloutTaskComplete(refusedAt, words, agents.CodexCyberPolicy),
+			rolloutTaskComplete(sent.Add(50*time.Second), "", ""))
+	}
+	clean := "\n• Wrote cause.md.\n" + codexAtRest
+	refusedOnce := func(t *testing.T, evs []Event, id string) Event {
+		t.Helper()
+		r := only(evs, EventRefused)
+		if len(r) != 1 || (id != "" && r[0].RunID != id) || r[0].RunID == "" || !strings.Contains(r[0].Reason, helper) ||
+			len(only(evs, EventEnded)) != 0 {
+			t.Fatalf("events %+v, want the run refused, naming helper %s", evs, helper)
+		}
+		return r[0]
+	}
+
+	t.Run("a stage agent", func(t *testing.T) {
+		g := newRig(t)
+		g.launch("fx-cause")
+		g.h.setSession(g.agent("fx-cause"), sid)
+		g.observe() // the row takes the session id
+		sent := g.clock.Now()
+		id := g.send("fx-cause", turnPrompt)
+		turn(g, turnPrompt, sent, sent.Add(30*time.Second))
+		g.observe()
+		g.h.screen(g.agent("fx-cause"), shown("›", turnPrompt, false)+clean)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		refusedOnce(t, g.observeN(2), id)
+		if n := len(g.h.promptTexts()); n != 1 {
+			t.Fatalf("%d prompts, want no retry", n)
+		}
+		if s, err := g.st.LiveSessionByPRRole(g.ctx, g.owner().ID, "fx-cause"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the refused session %+v (%v), want it quit", s, err)
+		}
+		if runs, err := g.r.RunsAs(g.task, g.role("fx-cause")); err != nil || runs.Name != "fx-cause-claude" {
+			t.Fatalf("fx-cause runs as %q (%v) after its helper's refusal, want fx-cause-claude", runs.Name, err)
+		}
+	})
+	t.Run("a turn Ask started", func(t *testing.T) {
+		g := newRig(t)
+		role := g.role("fx-cause")
+		sent := g.clock.Now()
+		if _, err := g.r.Ask(g.ctx, g.task, role, askPrompt); err != nil {
+			t.Fatalf("Ask: %v", err)
+		}
+		name := g.askAgent("fx-cause")
+		g.h.setSession(name, sid)
+		turn(g, askPrompt, sent, sent.Add(30*time.Second))
+		g.observe() // at work on it; the row takes the session id
+		g.h.screen(name, shown("›", askPrompt, false)+clean)
+		g.h.setStatus(name, herdr.StatusIdle)
+		r := refusedOnce(t, g.observeN(3), "")
+		if r.Surface != SurfaceLiaison || r.TaskID != g.task.ID {
+			t.Fatalf("the refusal %+v, want the task's on the liaison's surface", r)
+		}
+		if s, err := g.st.LiveSessionByPRRole(g.ctx, g.liaisonRowOf().ID, "fx-cause"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the refused session %+v (%v), want it quit", s, err)
+		}
+		if runs, err := g.r.RunsAs(g.task, role); err != nil || runs.Name != "fx-cause-claude" {
+			t.Fatalf("fx-cause runs as %q (%v) after its helper's refusal, want fx-cause-claude", runs.Name, err)
+		}
+	})
+	t.Run("a fixer", func(t *testing.T) {
+		g := newRig(t)
+		g.fixerIdentity()
+		role := g.role(config.FactoryFixerRole)
+		role.Kind, role.Model = agents.KindCodex, ""
+		sent := g.clock.Now()
+		ft := g.startFixerTurnAs(5, 7, role)
+		name := fixerAgent(5)
+		g.h.setSession(name, sid)
+		prompts := g.h.promptTexts()
+		prompt := prompts[len(prompts)-1]
+		turn(g, prompt, sent, sent.Add(30*time.Second))
+		g.observe()
+		g.h.screen(name, shown("›", prompt, true)+clean)
+		g.h.setStatus(name, herdr.StatusIdle)
+		r := refusedOnce(t, g.observeN(2), ft.Run)
+		if r.Work != 5 || r.TaskID != 0 {
+			t.Fatalf("the refusal %+v, want the fix work 5's", r)
+		}
+		if s, err := g.st.LiveSessionByPRRole(g.ctx, g.fixRow(5, "example/shop", 7, fixerHead).ID,
+			config.FactoryFixerRole); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the refused fixer's session %+v (%v), want it quit", s, err)
+		}
+	})
+	t.Run("a helper refused before the turn", func(t *testing.T) {
+		g := newRig(t)
+		g.launch("fx-cause")
+		g.h.setSession(g.agent("fx-cause"), sid)
+		g.observe()
+		sent := g.clock.Now()
+		id := g.send("fx-cause", turnPrompt)
+		turn(g, turnPrompt, sent, sent.Add(-time.Hour))
+		g.observe()
+		g.h.screen(g.agent("fx-cause"), shown("›", turnPrompt, false)+clean)
+		g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+		evs := g.observeN(2)
+		if len(evs) != 1 || evs[0].Kind != EventEnded || evs[0].RunID != id {
+			t.Fatalf("events %+v, want the run's end", evs)
+		}
+	})
+}
+
+// fixerHead is the head of the PRs startFixerTurnAs starts a fixer of.
+const fixerHead = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+
+// startFixerTurnAs is startFixerTurn with role as the fixer's.
+func (g *rig) startFixerTurnAs(id int64, number int, role config.Role) FixerTurn {
+	g.t.Helper()
+	g.fixRow(id, "example/shop", number, fixerHead)
+	role.Identity = "fixer-app"
+	turn, err := g.r.StartFixer(g.ctx, FixerStart{Work: id, Key: "example/shop#" + strconv.Itoa(number), Checkout: g.copy, Role: role,
+		Cycle: 1, Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-1",
+			ReviewFile: "/reviews/review.json", OwnPR: true}})
+	if err != nil {
+		g.t.Fatalf("StartFixer: %v", err)
+	}
+	return turn
+}
+
+// rolloutSubAgent is the event a session's rollout records at at when the
+// session starts the helper agent thread.
+func rolloutSubAgent(at time.Time, thread string) map[string]any {
+	return map[string]any{"timestamp": at.UTC().Format("2006-01-02T15:04:05.000Z"), "type": "event_msg", "payload": map[string]any{
+		"type": "item_completed", "turn_id": "t1",
+		"item": map[string]any{"type": "SubAgentActivity", "id": "call_1", "kind": "started", "agent_thread_id": thread, "agent_path": "/root/qa"}}}
+}
+
+// helperRollout writes the rollout of helper agent id, started at started,
+// whose session_meta names parent, its lines after it, last written at its
+// last line's time.
+func (g *rig) helperRollout(id, parent string, started time.Time, lines ...map[string]any) {
+	g.t.Helper()
+	g.metaRollout(id, started)
+	paths, err := filepath.Glob(filepath.Join(g.codexHome, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	if err != nil || len(paths) != 1 {
+		g.t.Fatalf("the rollout of %s: %v %v", id, paths, err)
+	}
+	stamp := started.UTC().Format("2006-01-02T15:04:05.000Z")
+	meta, err := json.Marshal(map[string]any{"timestamp": stamp, "type": "session_meta", "payload": map[string]any{
+		"id": id, "session_id": parent, "parent_thread_id": parent, "thread_source": "subagent", "cwd": g.copy}})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	if err := os.WriteFile(paths[0], append(meta, '\n'), 0o600); err != nil {
+		g.t.Fatal(err)
+	}
+	g.addRollout(id, lines...)
+	last, err := time.Parse(time.RFC3339Nano, lines[len(lines)-1]["timestamp"].(string))
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	if err := os.Chtimes(paths[0], last, last); err != nil {
+		g.t.Fatal(err)
+	}
 }

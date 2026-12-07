@@ -6765,7 +6765,9 @@ usually starts a second or two after the agent stopped: when the pane lags the h
 seconds later move the task on as soon as they see the turn's end, and only a turn they cannot prove waits for the
 `observe` clock. A StopFailure only makes the pass come sooner: the pass decides any pause, as without hooks, from
 what the run's turn produced alone. That is the turn's own record where it shows the turn's end (a Claude transcript,
-its last API error or none; a Codex rollout's error, a cybersecurity refusal among them), else the pane's lines after
+its last API error or none; a Codex rollout's error, a cybersecurity refusal among them, and a refusal of a turn
+one of the session's Codex helper agents ended since the turn began, which refuses the turn as the session's own
+refusal does, though the session's own turn ended clean), else the pane's lines after
 the turn's prompt (its first line's first 48 characters, or the CLI's paste placeholder), else only the turn's last
 output above the composer. A usage limit, a logout or an overload an earlier turn left on the screen pauses nothing.
 Without a usable socket (a path of 104 bytes or more under a deep `MAGNUM_HOME`, a listener

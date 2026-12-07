@@ -452,7 +452,8 @@ func (r *Runtime) pausedRun(ctx context.Context, run store.Run, w *WaitError) {
 // earlier turn never pauses anything. The turn's own record decides where
 // it shows the turn's end (agents.Manager.TurnEnd): a Claude transcript
 // either way, its last API error or none, and a Codex rollout's error (a
-// cybersecurity refusal is one). A Codex turn its rollout ends with no
+// cybersecurity refusal is one, a helper agent's since the turn began too,
+// its detail naming the helper). A Codex turn its rollout ends with no
 // error, and every turn whose record cannot tell (another kind, no session
 // id, no end yet), is read from the screen's lines that turn produced
 // (agents.TurnOutput): what follows its prompt, or the turn's last output
@@ -461,6 +462,8 @@ func (r *Runtime) health(ctx context.Context, s store.Session, run store.Run) ag
 	kind := store.Deref(s.AgentKind)
 	if end, ok := r.mgr.TurnEnd(ctx, s, run); ok {
 		switch {
+		case end.Info == agents.CodexCyberPolicy && end.Helper != "":
+			return agents.Health{Kind: agents.HealthRefused, Detail: "helper agent " + end.Helper + ": " + end.Message}
 		case end.Info == agents.CodexCyberPolicy:
 			return agents.Health{Kind: agents.HealthRefused, Detail: end.Message}
 		case end.Message != "":

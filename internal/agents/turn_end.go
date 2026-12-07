@@ -15,7 +15,8 @@ package agents
 //     model's limit as an assistant entry of its own (isApiErrorMessage:
 //     "You've hit your limit · resets 3pm", "Login expired · Please run
 //     /login", "API Error: 529 Overloaded…"), Codex the error of a turn in
-//     its task_complete.
+//     its task_complete, and a helper agent's refusal in the helper's own
+//     rollout.
 //   - TurnOutput: the screen, cut after the last line that shows the
 //     turn's prompt (its first line's first runes, or the CLI's paste
 //     placeholder); where none shows, only the turn's last output above
@@ -46,11 +47,18 @@ import (
 // and that one is read. The error is the API error Claude Code wrote
 // itself when it is the turn's last assistant entry, or the error of a
 // Codex turn's task_complete (TurnError: Message "" for a turn that ended
-// without one; Helper always ""). ok is false when the record cannot tell:
-// a kind that keeps none, no session id, a file not found or not read, no
-// turn of the text in it, or no end of that turn yet. With no delivery
-// record of the run, the run's own prompt text (stored redacted) and its
-// creation stand in.
+// without one).
+// A Codex turn one of whose session's helper agents ended a turn in a
+// cybersecurity refusal at or after the turn's start (helperTurnError, as
+// TurnError reads them) ended in that refusal, Helper naming the helper,
+// unless the session's own turn ended in one: a refused helper leaves the
+// session's turn ending clean, and Codex never goes on with content it
+// refused (DECISIONS "A refused helper agent ends the round"); ok is then
+// true whether or not the session's own turn shows its end. Otherwise ok
+// is false when the record cannot tell: a kind that keeps none, no session
+// id, a file not found or not read, no turn of the text in it, or no end
+// of that turn yet. With no delivery record of the run, the run's own
+// prompt text (stored redacted) and its creation stand in.
 func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (TurnError, bool) {
 	kind := m.sessionKind(s)
 	sid := store.Deref(s.SessionID)
@@ -70,6 +78,13 @@ func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (
 	if err != nil {
 		m.logErr(ctx, err, "agents: %s: read the end of run %s's turn: %v", s.Role, run.ID, err)
 		return TurnError{}, false
+	}
+	if kind == KindCodex && end.Info != CodexCyberPolicy {
+		// A helper's refusal leaves the session's turn ending clean: Codex
+		// must never go on with content it refused.
+		if h, found := m.helperTurnError(s, sid, path, since); found && h.Info == CodexCyberPolicy {
+			return h, true
+		}
 	}
 	return end, ok
 }

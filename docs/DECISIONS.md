@@ -42285,6 +42285,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     screen. Survives: the Manager reading a transcript from its start instead of the cursor. The cursor only
     bounds the read, because a later prompt of the same text begins a newer turn either way.
   - No migration, no new configuration key, no new dependency.
+- **A Codex helper agent's refusal refuses the factory's turn** (2026-12-07, bridge T4 fix round 1, the T4
+  review's P1 outside the branch).
+  - Why: a Codex helper agent (a sub-agent the session spawns) runs in a rollout of its own, and its
+    cybersecurity refusal leaves the session's own turn ending clean (the review side's case of 10-06, "A refused
+    helper agent ends the round"). The review side reads the helpers through `Manager.TurnError`; the factory read
+    only the session's own `task_complete` (since T4) or the screen (before it). So a stage, an Ask or a fix turn
+    whose helper Codex refused ended as clean, and Codex went on with content it had flagged, which the operator's
+    account-risk rule forbids.
+  - The rule: `Manager.TurnEnd`'s Codex branch also reads the turns the session's helpers ended at or after the
+    turn's start (`helperTurnError`, with the turn's start as `since`). A helper's `cyber_policy` is the turn's
+    error (`Info` set, `Helper` naming the helper), whatever the session's own turn says, ended clean or not ended
+    yet; the session's own refusal comes first. The factory's health refuses it as it refuses the session's own:
+    the run refused (its detail names the helper), the session quit and never prompted again, the task's Codex
+    role on its Claude fallback, on the stage, the liaison's row (an Ask) and the fixer alike. A helper's other
+    error is not the turn's (the session goes on past it), and a helper's refusal before the turn is not.
+  - Tests that failed first: TestARefusedHelperAgentRefusesTheTurn (a stage agent, a turn Ask started, a Codex
+    fixer; a helper refused before the turn passed before and after). Written after the code and checked against
+    the old `TurnEnd`: TestACodexTurnsEndHoldsItsHelpersRefusal (its two refused-helper cases failed).
+  - Mutants, killed: no helper read, the helpers read with no time bound, a helper's other error taken, the
+    helpers read past the session's own refusal, the helper left out of the refusal's detail.
+  - No migration, no new configuration key, no new dependency.
 
 ## Learned rules
 
