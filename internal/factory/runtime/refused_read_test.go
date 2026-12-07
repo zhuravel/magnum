@@ -386,6 +386,25 @@ func TestAHungTurnWhoseHelperRefusedAfterItsNudgeIsNotResumed(t *testing.T) {
 	}
 }
 
+// The T6 fix-1 review's P2-4 for the runtime's own steps (mayRestart): the
+// watchdog's resume of a hung turn whose read of the task's Codex sessions
+// fails waits, nothing started; the reads back, its next pass resumes it.
+func TestAHungTurnsResumeWaitsForTheReadOfTheTasksCodexSessions(t *testing.T) {
+	g, _, _ := hungLate(t)
+	g.failRead("sessions")
+	starts := len(g.h.startCalls())
+	g.clock.Add(NoProgressAfter)
+	g.watchdog() // the climb's second step: a resume, which the read holds
+	if got := g.h.startCalls()[starts:]; len(got) != 0 {
+		t.Fatalf("started %+v while the task's Codex sessions cannot be read, want nothing", got)
+	}
+	g.liftReads()
+	g.watchdog()
+	if got := g.h.startCalls()[starts:]; len(got) != 1 || got[0].Kind != agents.KindCodex {
+		t.Fatalf("started %+v once the reads are back, want the resume on Codex", got)
+	}
+}
+
 // The watchdog's nudge into a session that holds a refusal no read had
 // seen yet (written after the watchdog's own read of the task's sessions)
 // types nothing: its ledger entry is never delivered (abandoned with its

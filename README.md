@@ -6839,7 +6839,8 @@ is quit, and the role goes to its Claude fallback. Before the factory starts a C
 work, or resumes or restarts one, it reads the refusals of the work's other Codex sessions, parked and quit ones
 too, and a refusal there sends the role to its fallback. A Codex fixer of a PR whose work belongs to a task reads
 the task's sessions too. A refusal found keeps Codex off the work even when a registry read after it fails, and
-the refusal is told once a later read can tell it. Each observe pass also reads every live idle Codex session
+the refusal is told once a later read can tell it. A read that fails before any refusal is found (a row of the
+work, or its sessions) is a wait, never clear: the Codex role starts and gets no text until a later read says. Each observe pass also reads every live idle Codex session
 that had a prompt. A read takes only what the session's rollouts gained since the last one, a line at a time, so
 it never holds a whole rollout in memory. A read lists the Codex home's day folders at most once. A helper whose
 rollout is not there yet is looked for again at every read before a text, a start or a renewal and at a turn's

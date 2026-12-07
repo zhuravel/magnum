@@ -624,7 +624,8 @@ func (r *Runtime) stageMay(ctx context.Context, t registry.Task, role config.Rol
 // stage check refuses it (errRefusedRole; for a Codex role refused or off
 // the task, wrapping errEarlierRefusal too, so a Send that reaches it, its
 // loop's fresh start or a heal's relaunch, is Codex's refusal, a wait for
-// the fallback and no stage failure); that check cannot say yet (its
+// the fallback and no stage failure); the read of the task's Codex
+// sessions for a refusal (codexClear) or that check cannot say yet (its
 // *WaitError); its kind is paused (the pause's *WaitError); the operator
 // is in its pane (ErrOperatorInPane). Every step the runtime takes on its
 // own with a stage role asks it first: the watchdog's climb (its nudge,
@@ -638,7 +639,16 @@ func (r *Runtime) mayRestart(ctx context.Context, t registry.Task, st *roleState
 	refused := st.refused
 	r.mu.Unlock()
 	codex := st.role.AgentKind() == agents.KindCodex
-	if refused || (codex && r.codexNever(t)) || r.codexClear(ctx, t, st.role, 0) != nil {
+	off := refused || (codex && r.codexNever(t))
+	if !off {
+		if err := r.codexClear(ctx, t, st.role, 0); err != nil {
+			if !errors.Is(err, errEarlierRefusal) {
+				return err // refused.go: the read cannot say yet (its *WaitError)
+			}
+			off = true
+		}
+	}
+	if off {
 		if codex { // Codex's refusal, as a text's: a wait for the fallback in a Send (the engine's sendRefused), no failure
 			return fmt.Errorf("%w: %w", errRefusedRole, errEarlierRefusal)
 		}
@@ -755,10 +765,7 @@ func (r *Runtime) Launch(ctx context.Context, t registry.Task, a registry.Attemp
 	run := make([]config.Role, 0, len(roles))
 	levels := make([]int, 0, len(roles))
 	for _, spec := range roles {
-		role, err := r.RunsAs(t, spec)
-		if err == nil && r.codexClear(ctx, t, role, 0) != nil { // refused.go: a Codex session of the task refused
-			role, err = r.RunsAs(t, spec) // its fallback, Codex off the task now
-		}
+		role, err := r.runsClear(ctx, t, spec) // refused.go: its fallback when a Codex session of the task refused
 		if err != nil {
 			return fmt.Errorf("launch %s: %w", a.ID, err)
 		}
@@ -839,10 +846,7 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 	if !ok {
 		return "", fmt.Errorf("the liaison of %s: no factory role %s", taskKey(t), LiaisonRole)
 	}
-	role, err := r.RunsAs(t, spec)
-	if err == nil && r.codexClear(ctx, t, role, 0) != nil { // refused.go: a Codex session of the task refused
-		role, err = r.RunsAs(t, spec)
-	}
+	role, err := r.runsClear(ctx, t, spec) // refused.go: its fallback when a Codex session of the task refused
 	if err != nil {
 		return "", fmt.Errorf("the liaison of %s: %w", taskKey(t), err)
 	}
@@ -987,10 +991,7 @@ func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, 
 	tl := r.talkLock(t.ID)
 	tl.Lock()
 	defer tl.Unlock()
-	runAs, err := r.RunsAs(t, role)
-	if err == nil && r.codexClear(ctx, t, runAs, 0) != nil { // refused.go: a Codex session of the task refused
-		runAs, err = r.RunsAs(t, role)
-	}
+	runAs, err := r.runsClear(ctx, t, role) // refused.go: its fallback when a Codex session of the task refused
 	if err != nil {
 		return "", fmt.Errorf("ask %s of %s: %w", role.Name, taskKey(t), err)
 	}
@@ -1043,10 +1044,7 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
 	tl := r.talkLock(t.ID)
 	tl.Lock()
 	defer tl.Unlock()
-	runAs, err := r.RunsAs(t, role)
-	if err == nil && r.codexClear(ctx, t, runAs, 0) != nil { // refused.go: a Codex session of the task refused
-		runAs, err = r.RunsAs(t, role)
-	}
+	runAs, err := r.runsClear(ctx, t, role) // refused.go: its fallback when a Codex session of the task refused
 	if err != nil {
 		return fmt.Errorf("ask %s of %s again: %w", role.Name, taskKey(t), err)
 	}

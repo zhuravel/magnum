@@ -43020,6 +43020,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAPaneRestartResumesNoRefusedCodexSession (both cases). Written with the code, its red the mutants:
     TestAPaneRestartResumesNoCodexRoleWithoutTheRead, which also kills the review's K6 and K7 (`prRefusal` that
     takes a store error as no refusal).
+  - Item 4 (P2-4). In the factory, a failed read before any refusal was found counted as clear: `rowsRefused` logged
+    a row whose sessions it could not read and went on, and `taskRows` and `fixerClear` left out a row they could not
+    read. Now each such error (any but not found) is a wait. `rowsRefused` and `taskRows` return it, and
+    `codexClear` and `fixerClear` answer a `*WaitError` (`codexWait`) unless a refusal was found, which still wins.
+    The callers that took any error of `codexClear` for a refusal (`Launch`, `Talk`, `AskIn`, `AskAgain`) go through
+    `runsClear` now: a refusal gives the fallback, a wait is returned with nothing started. `mayRestart` returns the
+    wait, so the watchdog's and the recoveries' steps wait too. New fault names of the test seam: "rows",
+    "sessions" and "fix-row". Failed first on 39e23cd3 with the seam alone: TestAnUnreadCodexSessionOfATaskIsAWait
+    and TestACodexFixerWhoseWorksSessionsCannotBeReadWaits. Written with the code, its red the mutant (D7):
+    TestAHungTurnsResumeWaitsForTheReadOfTheTasksCodexSessions.
 
 ## Learned rules
 

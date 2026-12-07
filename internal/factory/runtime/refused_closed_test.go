@@ -20,8 +20,9 @@ import (
 // a refusal is told once its event is built, and a refusal found inside a
 // send is one.
 
-// failRead has read, one of the reads of a refusal's end or of a fixer's
-// work (refused.go's fault: "session", "owner", "row", "task", "work"),
+// failRead has read, one of the reads of a refusal's end, of a fixer's
+// work or of a work's Codex sessions (refused.go's fault: "session",
+// "owner", "row", "task", "work", "fix-row", "rows", "sessions"),
 // fail with a store error until liftReads.
 func (g *rig) failRead(read string) {
 	g.mu.Lock()
@@ -276,6 +277,114 @@ func TestAFreshStartInsideASendThatFindsARefusalIsARefusal(t *testing.T) {
 	}
 	if n := len(g.h.promptTexts()); n != prompts {
 		t.Fatalf("%d prompts after %d, want nothing typed", n, prompts)
+	}
+}
+
+// The T6 fix-1 review's P2-4: before a Codex role of a task starts or gets
+// a text, a read of the task's Codex sessions that fails is a wait, never
+// clear (codexClear): with the task's owner or liaison row unread
+// (taskRows) or a row's sessions unread (rowsRefused), a launch of a Codex
+// role starts nothing and a text into a live one types nothing, each
+// answering a *WaitError; once the reads are back, the launch starts the
+// role on Codex (the task's sessions hold no refusal).
+func TestAnUnreadCodexSessionOfATaskIsAWait(t *testing.T) {
+	for _, read := range []string{"rows", "sessions"} {
+		t.Run(read, func(t *testing.T) {
+			g := newRig(t)
+			g.launch("fx-cause") // the task's live Codex session, which holds no refusal
+			g.failRead(read)
+			a := g.begin(g.task, "plan")
+			starts, prompts := len(g.h.startCalls()), len(g.h.promptTexts())
+			err := g.r.Launch(g.ctx, g.task, a, g.claimed(), g.roles("fx-critic"))
+			if _, ok := errors.AsType[*WaitError](err); !ok {
+				t.Fatalf("Launch = %v, want a wait", err)
+			}
+			_, err = g.r.Send(g.ctx, g.task, g.attempt, g.role("fx-cause"), turnPrompt)
+			if _, ok := errors.AsType[*WaitError](err); !ok {
+				t.Fatalf("Send = %v, want a wait", err)
+			}
+			if got := g.h.startCalls()[starts:]; len(got) != 0 {
+				t.Fatalf("started %+v while the task's Codex sessions cannot be read, want nothing", got)
+			}
+			if n := len(g.h.promptTexts()); n != prompts {
+				t.Fatalf("%d prompts after %d while the task's Codex sessions cannot be read, want nothing typed", n, prompts)
+			}
+			if runs, err := g.r.RunsAs(g.task, g.role("fx-critic")); err != nil || runs.AgentKind() != agents.KindCodex {
+				t.Fatalf("fx-critic runs as %q (%v), want itself: a read that fails is no refusal either", runs.Name, err)
+			}
+			g.liftReads()
+			if err := g.r.Launch(g.ctx, g.task, a, g.claimed(), g.roles("fx-critic")); err != nil {
+				t.Fatalf("Launch once the reads are back: %v", err)
+			}
+			if got := g.h.startCalls()[starts:]; len(got) != 1 || got[0].Kind != agents.KindCodex {
+				t.Fatalf("started %+v, want fx-critic on Codex", got)
+			}
+		})
+	}
+}
+
+// The T6 fix-1 review's P2-4 for a fixer on Codex (fixerClear): with its
+// work's fix row unread, or a row's sessions unread, it waits (a
+// *WaitError), nothing started, whether or not the work belongs to a
+// task; a fix row not there yet is no wait.
+func TestACodexFixerWhoseWorksSessionsCannotBeReadWaits(t *testing.T) {
+	for _, tc := range []struct {
+		read      string
+		ofTask    bool
+		noFixRow  bool
+		wantStart bool
+	}{
+		{read: "fix-row"}, {read: "sessions"}, {read: "rows", ofTask: true}, {read: "sessions", ofTask: true},
+		{read: "", noFixRow: true, wantStart: true},
+	} {
+		name := cmpText(tc.read, "no fault")
+		if tc.ofTask {
+			name += ", of a task"
+		}
+		if tc.noFixRow {
+			name += ", no fix row yet"
+		}
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t)
+			g.launch("fx-cause") // the task's live Codex session, which holds no refusal
+			g.fixerIdentity()
+			w, err := g.reg.EnsurePRWork(g.ctx, "example/shop", 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.ofTask {
+				if err := g.reg.UpdatePRWork(g.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Task(g.task.ID) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.noFixRow {
+				g.fixRow(w.ID, "example/shop", 7, fixerHead)
+			}
+			role := g.role(config.FactoryFixerRole)
+			role.Kind, role.Model, role.Identity = agents.KindCodex, "", "fixer-app"
+			if tc.read != "" {
+				g.failRead(tc.read)
+			}
+			err = g.r.fixerClear(g.ctx, w.ID, role)
+			if tc.wantStart {
+				if err != nil {
+					t.Fatalf("fixerClear = %v, want clear", err)
+				}
+				return
+			}
+			if _, ok := errors.AsType[*WaitError](err); !ok {
+				t.Fatalf("fixerClear = %v, want a wait", err)
+			}
+			starts := len(g.h.startCalls())
+			_, err = g.r.StartFixer(g.ctx, FixerStart{Work: w.ID, Key: "example/shop#7", Checkout: g.copy, Role: role, Cycle: 1,
+				Input: agents.FixPromptInput{HeadRef: "fix-totals", OwnPR: true}})
+			if _, ok := errors.AsType[*WaitError](err); !ok {
+				t.Fatalf("StartFixer = %v, want a wait", err)
+			}
+			if got := g.h.startCalls()[starts:]; len(got) != 0 {
+				t.Fatalf("started %+v, want no fixer", got)
+			}
+		})
 	}
 }
 
