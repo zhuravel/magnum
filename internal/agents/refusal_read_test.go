@@ -1,0 +1,329 @@
+package agents
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// The read of a Codex session's refusals (refusal_read.go): its helpers'
+// own helpers to any depth, a helper not written yet hiding none after it,
+// and a read that takes only what each rollout gained since the last one.
+
+const cyberWords = "This content was flagged for possible cybersecurity risk."
+
+// appendRollout appends lines to the rollout at path, one JSON line each,
+// as Codex appends its events.
+func appendRollout(t *testing.T, path string, lines ...map[string]any) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, l := range lines {
+		b, err := json.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(append(b, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// rolloutFile is the one rollout of thread id under home.
+func rolloutFile(t *testing.T, home, id string) string {
+	t.Helper()
+	p, err := rolloutIn(home, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// fileSize is the size of the file at path.
+func fileSize(t *testing.T, path string) int64 {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Size()
+}
+
+// refusalRig is a live Codex session of the judge's role, its run and its
+// rollouts' home.
+type refusalRig struct {
+	e    *env
+	home string
+	s    store.Session
+	run  store.Run
+	now  time.Time
+}
+
+func newRefusalRig(t *testing.T) refusalRig {
+	t.Helper()
+	e := newEnv(t)
+	home := t.TempDir()
+	e.m.d.CodexHome = home
+	run := e.codexRun(RoleJudge, nil)
+	s, err := e.st.SessionByID(e.ctx, *run.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return refusalRig{e: e, home: home, s: s, run: run, now: e.clock.Now()}
+}
+
+// own writes the session's rollout: the run's turn, which started the
+// helpers named, each in its turn, and ended clean.
+func (g refusalRig) own(t *testing.T, helpers ...string) {
+	t.Helper()
+	lines := []map[string]any{codexUserMessage(g.now.Add(time.Second), g.run.PromptText)}
+	for i, h := range helpers {
+		lines = append(lines, subAgentActivity(g.now.Add(time.Duration(10+i)*time.Second), "started", h))
+	}
+	codexRollout(t, g.home, g.now.Add(-time.Hour), append(lines, taskComplete(g.now.Add(time.Minute), "", ""))...)
+}
+
+// end is the turn's end as TurnEnd reads it.
+func (g refusalRig) end() (TurnError, bool) { return g.e.m.TurnEnd(g.e.ctx, g.s, g.run) }
+
+// A helper agent's own helpers are read too, to any depth, each against
+// its own parent (the T4 fix-2 review's P3-1): a helper's helper whose
+// turn Codex refused refuses the session, naming it, as a helper's own
+// refusal does, also when another helper messaged it first. One whose
+// rollout names another parent holds nothing of the session's, and
+// helpers that list each other end the walk.
+func TestARefusalOfAHelpersOwnHelperRefusesTheSession(t *testing.T) {
+	const (
+		qa       = "01a0fbf8-0000-7000-8000-0000000000e1"
+		qa2      = "01a0fbf8-0000-7000-8000-0000000000e2" // qa's helper
+		qa3      = "01a0fbf8-0000-7000-8000-0000000000e3" // qa2's helper
+		stranger = "01a0fbf8-ffff-7000-8000-00000000000f"
+	)
+	refused := func(t *testing.T, g refusalRig, helper string) {
+		t.Helper()
+		if te, ok := g.end(); !ok || te.Info != CodexCyberPolicy || te.Helper != helper {
+			t.Fatalf("TurnEnd = %+v, %v; want the refusal of helper %s", te, ok, helper)
+		}
+	}
+	clean := func(t *testing.T, g refusalRig) {
+		t.Helper()
+		if te, ok := g.end(); !ok || te != (TurnError{}) {
+			t.Fatalf("TurnEnd = %+v, %v; want the turn's clean end", te, ok)
+		}
+	}
+	t.Run("a helper's helper refused", func(t *testing.T) {
+		g := newRefusalRig(t)
+		g.own(t, qa)
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), subAgentActivity(g.now.Add(20*time.Second), "started", qa2),
+			taskComplete(g.now.Add(40*time.Second), "", ""))
+		helperRollout(t, g.home, qa2, qa, g.now.Add(20*time.Second), taskComplete(g.now.Add(30*time.Second), cyberWords, CodexCyberPolicy))
+		refused(t, g, qa2)
+	})
+	t.Run("three helpers deep", func(t *testing.T) {
+		g := newRefusalRig(t)
+		g.own(t, qa)
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), subAgentActivity(g.now.Add(20*time.Second), "started", qa2))
+		helperRollout(t, g.home, qa2, qa, g.now.Add(20*time.Second), subAgentActivity(g.now.Add(25*time.Second), "interacted", qa3),
+			taskComplete(g.now.Add(35*time.Second), "", ""))
+		helperRollout(t, g.home, qa3, qa2, g.now.Add(25*time.Second), codexErrorEvent(g.now.Add(30*time.Second), cyberWords,
+			map[string]any{CodexCyberPolicy: map[string]any{}}))
+		refused(t, g, qa3)
+	})
+	t.Run("a helper's helper whose rollout names another parent", func(t *testing.T) {
+		g := newRefusalRig(t)
+		g.own(t, qa)
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), subAgentActivity(g.now.Add(20*time.Second), "started", qa2))
+		helperRollout(t, g.home, qa2, stranger, g.now.Add(20*time.Second), taskComplete(g.now.Add(30*time.Second), cyberWords, CodexCyberPolicy))
+		clean(t, g)
+	})
+	t.Run("a helper's helper that names the session, not the helper, as its parent", func(t *testing.T) {
+		g := newRefusalRig(t)
+		g.own(t, qa)
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), subAgentActivity(g.now.Add(20*time.Second), "started", qa2))
+		helperRollout(t, g.home, qa2, codexSID, g.now.Add(20*time.Second), taskComplete(g.now.Add(30*time.Second), cyberWords, CodexCyberPolicy))
+		clean(t, g)
+	})
+	t.Run("a helper's helper another helper messaged first", func(t *testing.T) {
+		g := newRefusalRig(t)
+		g.own(t, qa, qa2)
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), subAgentActivity(g.now.Add(20*time.Second), "interacted", qa3))
+		helperRollout(t, g.home, qa2, codexSID, g.now.Add(11*time.Second), subAgentActivity(g.now.Add(15*time.Second), "started", qa3))
+		helperRollout(t, g.home, qa3, qa2, g.now.Add(15*time.Second), taskComplete(g.now.Add(30*time.Second), cyberWords, CodexCyberPolicy))
+		refused(t, g, qa3)
+	})
+	t.Run("helpers that list each other", func(t *testing.T) {
+		g := newRefusalRig(t)
+		g.own(t, qa)
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), subAgentActivity(g.now.Add(20*time.Second), "started", qa2))
+		helperRollout(t, g.home, qa2, qa, g.now.Add(20*time.Second), subAgentActivity(g.now.Add(25*time.Second), "interacted", qa),
+			taskComplete(g.now.Add(30*time.Second), "", ""))
+		clean(t, g)
+		helperRollout(t, g.home, qa2, qa, g.now.Add(20*time.Second), subAgentActivity(g.now.Add(25*time.Second), "interacted", qa),
+			subAgentActivity(g.now.Add(26*time.Second), "started", qa3))
+		helperRollout(t, g.home, qa3, qa2, g.now.Add(26*time.Second), taskComplete(g.now.Add(30*time.Second), cyberWords, CodexCyberPolicy))
+		refused(t, g, qa3)
+	})
+}
+
+// A helper whose rollout Codex has not written yet hides no later
+// helper's refusal (the T4 fix-2 review's mutant A2): the read goes on to
+// the next helper, and reads the first once its rollout is there.
+func TestAHelperNotWrittenYetHidesNoLaterHelpersRefusal(t *testing.T) {
+	const (
+		early = "01a0fbf8-0000-7000-8000-0000000000f1" // its rollout not written yet
+		qa    = "01a0fbf8-0000-7000-8000-0000000000f2"
+	)
+	g := newRefusalRig(t)
+	g.own(t, early, qa)
+	helperRollout(t, g.home, qa, codexSID, g.now.Add(11*time.Second), taskComplete(g.now.Add(30*time.Second), cyberWords, CodexCyberPolicy))
+	if te, ok := g.end(); !ok || te.Info != CodexCyberPolicy || te.Helper != qa {
+		t.Fatalf("TurnEnd = %+v, %v; want helper %s's refusal past %s, whose rollout is not there", te, ok, qa, early)
+	}
+	g = newRefusalRig(t)
+	g.own(t, early, qa)
+	helperRollout(t, g.home, qa, codexSID, g.now.Add(11*time.Second), taskComplete(g.now.Add(30*time.Second), "", ""))
+	if te, ok := g.end(); !ok || te != (TurnError{}) {
+		t.Fatalf("TurnEnd = %+v, %v; want the turn's clean end while %s's rollout is not there", te, ok, early)
+	}
+	helperRollout(t, g.home, early, codexSID, g.now.Add(10*time.Second), taskComplete(g.now.Add(20*time.Second), cyberWords, CodexCyberPolicy))
+	if te, ok := g.end(); !ok || te.Info != CodexCyberPolicy || te.Helper != early {
+		t.Fatalf("TurnEnd = %+v, %v; want helper %s's refusal once its rollout is written", te, ok, early)
+	}
+}
+
+// The refusal read is incremental (the T4 fix-2 review's P3-2): a read
+// takes only what each rollout gained since the last one (a rollout only
+// grows), and finds each rollout once, where a glob of every day folder of
+// the Codex home per helper per read cost about a second on a long
+// session. A refusal line still half-written at a read is read again once
+// whole, before its newline too; a rollout written anew, shorter or with other bytes before where
+// the last read stopped, is read again from its start; a rollout that
+// moved is found again; a second rollout of the session is read within
+// rolloutListAge.
+func TestTheRefusalReadTakesOnlyWhatTheRolloutsGained(t *testing.T) {
+	const qa = "01a0fbf8-0000-7000-8000-0000000000a9"
+	reads := func(g refusalRig) (bytes int64, globs int) {
+		g.e.m.refusals.mu.Lock()
+		defer g.e.m.refusals.mu.Unlock()
+		return g.e.m.refusals.bytes, g.e.m.refusals.globs
+	}
+	none := func(t *testing.T, g refusalRig) {
+		t.Helper()
+		if te, found := g.e.m.SessionRefusal(g.s); found {
+			t.Fatalf("SessionRefusal = %+v, want none", te)
+		}
+	}
+	refused := func(t *testing.T, g refusalRig, helper string) {
+		t.Helper()
+		if te, found := g.e.m.SessionRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != helper {
+			t.Fatalf("SessionRefusal = %+v, %v; want the refusal, helper %q", te, found, helper)
+		}
+	}
+	start := func(t *testing.T) (refusalRig, string, string) {
+		t.Helper()
+		g := newRefusalRig(t)
+		g.own(t, qa)
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), taskComplete(g.now.Add(20*time.Second), "", ""))
+		return g, rolloutFile(t, g.home, codexSID), rolloutFile(t, g.home, qa)
+	}
+
+	t.Run("only what the rollouts gained", func(t *testing.T) {
+		g, own, helper := start(t)
+		none(t, g)
+		b, n := reads(g)
+		if want := fileSize(t, own) + fileSize(t, helper); b != want || n != 2 {
+			t.Fatalf("the first read took %d bytes in %d globs, want %d in 2: both rollouts, each found once", b, n, want)
+		}
+		none(t, g)
+		if b2, n2 := reads(g); b2 != b || n2 != n {
+			t.Fatalf("a read of rollouts that gained nothing took %d bytes in %d globs, want none", b2-b, n2-n)
+		}
+		before := fileSize(t, helper)
+		appendRollout(t, helper, codexUserMessage(g.now.Add(2*time.Minute), "go on"), taskComplete(g.now.Add(3*time.Minute), "", ""))
+		none(t, g)
+		if b3, n3 := reads(g); b3-b != fileSize(t, helper)-before || n3 != n {
+			t.Fatalf("a read after the helper gained %d bytes took %d bytes in %d globs, want those bytes alone, no glob",
+				fileSize(t, helper)-before, b3-b, n3-n)
+		}
+		appendRollout(t, helper, taskComplete(g.now.Add(4*time.Minute), cyberWords, CodexCyberPolicy))
+		refused(t, g, qa)
+	})
+	t.Run("a refusal line half-written at a read", func(t *testing.T) {
+		g, _, helper := start(t)
+		none(t, g)
+		line, err := json.Marshal(taskComplete(g.now.Add(time.Minute), cyberWords, CodexCyberPolicy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(helper, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cut := len(line) - 20
+		if _, err := f.Write(line[:cut]); err != nil {
+			t.Fatal(err)
+		}
+		none(t, g)
+		// Whole, its newline not written yet: read, and read again with it.
+		if _, err := f.Write(line[cut:]); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, g, qa)
+		if _, err := f.Write([]byte("\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, g, qa)
+	})
+	t.Run("a rollout written anew", func(t *testing.T) {
+		g, _, _ := start(t)
+		none(t, g)
+		// Longer than the one read, its refusal where that read stopped:
+		// the bytes before that point are other ones.
+		helperRollout(t, g.home, qa, codexSID, g.now.Add(10*time.Second), taskComplete(g.now.Add(15*time.Second), cyberWords, CodexCyberPolicy),
+			taskComplete(g.now.Add(20*time.Second), "", ""))
+		refused(t, g, qa)
+		g, _, _ = start(t)
+		none(t, g)
+		codexRollout(t, g.home, g.now.Add(-time.Hour), taskComplete(g.now.Add(time.Minute), cyberWords, CodexCyberPolicy)) // shorter
+		refused(t, g, "")
+	})
+	t.Run("a rollout that moved", func(t *testing.T) {
+		g, _, helper := start(t)
+		none(t, g)
+		dir := filepath.Join(g.home, "sessions", "2026", "01", "01")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		moved := filepath.Join(dir, filepath.Base(helper))
+		if err := os.Rename(helper, moved); err != nil {
+			t.Fatal(err)
+		}
+		appendRollout(t, moved, taskComplete(g.now.Add(time.Minute), cyberWords, CodexCyberPolicy))
+		refused(t, g, qa)
+	})
+	t.Run("a second rollout of the session", func(t *testing.T) {
+		g, _, _ := start(t)
+		none(t, g)
+		dir := filepath.Join(g.home, "sessions", "2026", "01", "02")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		second := filepath.Join(dir, "rollout-2026-01-02T10-00-00-"+codexSID+".jsonl")
+		if err := os.WriteFile(second, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		appendRollout(t, second, taskComplete(g.now.Add(time.Minute), cyberWords, CodexCyberPolicy))
+		g.e.clock.Add(rolloutListAge)
+		refused(t, g, "")
+	})
+}

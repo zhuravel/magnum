@@ -460,6 +460,9 @@ type Manager struct {
 	// held at its first observe pass; under mu.
 	conversations       map[int64]bool
 	conversationsLoaded bool
+	// refusals is the incremental read of Codex sessions' refusals
+	// (refusal_read.go).
+	refusals refusalReads
 }
 
 // New returns a Manager.

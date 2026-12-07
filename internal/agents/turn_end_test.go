@@ -360,6 +360,14 @@ func TestTheTurnsPromptIsToldFromTheComposerByWhatFollowsIt(t *testing.T) {
 		{"codex, short rules around the turn's prompt and its output", "───\n" + codexWhole + "\n" + codexLimit + "───\n" + endCodexRest, true},
 		{"codex, indented rules around the turn's prompt and its output", "  " + endRule + "\n" + codexWhole + "\n" + codexLimit +
 			"  " + endRule + "\n" + endCodexRest, true},
+		// Any line at the left edge under a marked line makes it a prompt
+		// the agent took (the T4 fix-2 review's mutant S7), Claude Code's
+		// turn-duration line too: the turn under it ended well, and the
+		// earlier turn's limit above it is no part of it.
+		{"claude, an earlier turn's limit, the turn's prompt and its duration line", earlier(">") + claudeLimit + "\n" + endWhole +
+			"\n✻ Cooked for 1m 3s\n", false},
+		{"claude, the turn's prompt and its duration line, the prompt alone on the screen", claudeLimit + "\n" + endWhole +
+			"\n✻ Worked for 22m 46s · done 1:06 AM\n", false},
 	} {
 		for backend, s := range endScreens(tc.screen) {
 			t.Run(tc.name+" "+backend, func(t *testing.T) {
