@@ -171,7 +171,8 @@ func atRest(st terminal.Status) bool { return st == terminal.StatusIdle || st ==
 //   - A line longer than longLine is typed only once the shell ran a short
 //     probe line and drew its prompt after it (probe); one that shows no
 //     probe output within probeWait is agent_start_input_failed, the launch
-//     line not typed, which the caller retries as herdr's own.
+//     line not typed, which the caller retries as herdr's own. An error
+//     after the probe's answer says the shell answered (ShellAnswered).
 //   - The line goes in once, through Run. Then, every Options.Poll until
 //     o.Timeout (startWait when none), the start reads the pane: a status
 //     newer than the launch that is blocked is agent_not_ready (blocked in
@@ -206,11 +207,39 @@ func (s *Shim) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr
 		return herdr.AgentStarted{}, agentErr(mAgentStart, codeAgentPaneBusy, "pane %s is not an idle shell (its foreground: %s)",
 			o.PaneID, procNames(pi))
 	}
-	if len(line) > longLine {
-		if err := s.probe(w, o.PaneID, len(line)); err != nil {
-			return herdr.AgentStarted{}, err
-		}
+	if len(line) <= longLine {
+		return s.launch(w, o, line, timeout)
 	}
+	if err := s.probe(w, o.PaneID, len(line)); err != nil {
+		return herdr.AgentStarted{}, err
+	}
+	a, err := s.launch(w, o, line, timeout)
+	if err != nil {
+		err = &answeredError{err}
+	}
+	return a, err
+}
+
+// answeredError is an error of AgentStart met after the pane's shell
+// answered its probe line (ShellAnswered); its text is the error's own.
+type answeredError struct{ err error }
+
+func (e *answeredError) Error() string { return e.err.Error() }
+func (e *answeredError) Unwrap() error { return e.err }
+
+// ShellAnswered reports whether err, of AgentStart, came after the pane's
+// shell answered the probe that precedes a launch line over longLine: the
+// shell then ran a line magnum typed, so it was past its startup files,
+// whatever failed after it (the T2 review's P3-2). The Manager takes that
+// as the shell's proof, as it takes the bypass wrapper's echo.
+func ShellAnswered(err error) bool {
+	_, ok := errors.AsType[*answeredError](err)
+	return ok
+}
+
+// launch types the launch line of o into its pane, within w, and waits for
+// the agent to be ready (AgentStart, past its checks and its probe).
+func (s *Shim) launch(w span, o herdr.AgentStartOptions, line string, timeout time.Duration) (herdr.AgentStarted, error) {
 	base, err := s.b.Get(w.ctx, o.PaneID)
 	if err != nil {
 		return herdr.AgentStarted{}, w.fail(mAgentStart, onPane(mAgentStart), func() error { return startTimeout(o, timeout) }, err)

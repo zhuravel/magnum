@@ -381,6 +381,33 @@ func TestALongLaunchLineWaitsForTheShellToRunAProbe(t *testing.T) {
 	}
 }
 
+// A launch that fails after the probe's answer says so (ShellAnswered): the
+// pane's shell ran a line and came back to its prompt, which magnum counts
+// as its proof (the T2 review's P3-2). The error keeps its class. A probe
+// with no answer, and a short line, which no probe precedes, say nothing.
+func TestALaunchThatFailsAfterTheProbesAnswerSaysTheShellAnswered(t *testing.T) {
+	r := newRigWith(t, rexTraits)
+	_, ids := r.open("talkable-5", 3)
+	long := []string{"-c", strings.Repeat("x", 1100)}
+	r.script(program{kind: "nothing-runs", probes: true})
+	_, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[0], Timeout: 10 * time.Second, Args: long})
+	if !herdr.IsTimeout(err) || !herdr.IsCode(err, herdr.CodeTimeout) || !herdrshim.ShellAnswered(err) {
+		t.Fatalf("AgentStart after the probe's answer = %v (answered: %v), want herdr's timeout that says the shell answered", err, herdrshim.ShellAnswered(err))
+	}
+	r.script(program{kind: "nothing-runs"})
+	_, err = r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[1], Timeout: 10 * time.Second, Args: long})
+	if !herdr.IsCode(err, "agent_start_input_failed") || herdrshim.ShellAnswered(err) {
+		t.Fatalf("AgentStart whose probe got no answer = %v (answered: %v), want agent_start_input_failed that says nothing", err, herdrshim.ShellAnswered(err))
+	}
+	_, err = r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[2], Timeout: 10 * time.Second})
+	if !herdr.IsTimeout(err) || herdrshim.ShellAnswered(err) {
+		t.Fatalf("AgentStart of a short line = %v (answered: %v), want a timeout that says nothing", err, herdrshim.ShellAnswered(err))
+	}
+	if herdrshim.ShellAnswered(nil) {
+		t.Fatal("ShellAnswered(nil) = true")
+	}
+}
+
 // named is a Names source of fixed rows.
 func named(rows ...herdrshim.Named) herdrshim.Names {
 	return func(context.Context) ([]herdrshim.Named, error) { return rows, nil }

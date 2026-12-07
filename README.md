@@ -498,9 +498,12 @@ on Rex or herdr-core times out in a pane whose folder is on such a volume, the s
 name the likely cause and the fix: `macOS may hold Rex Server from reading /Volumes/Work, where the pane's
 shell starts: the launch timed out`, then `allow Rex Server under System Settings > Privacy & Security > Files
 and Folders > Removable Volumes (a prompt may be waiting there), then magnum review <PR>`. Only while the pane's
-shell has not answered magnum: once the bypass wrapper's echo comes back, or an agent magnum launched comes up in
-the pane, that shell is past its startup files, so a later timeout in the pane (the agent's start, a launch in the
-reused pane) names no grant and its own error stays in the attention line. On Linux there is no such grant.
+shell has not answered magnum: once the bypass wrapper's echo comes back, the probe line typed before a long
+launch line comes back, or an agent magnum launched comes up in the pane, that shell is past its startup files, so a
+later timeout in the pane (the agent's start, a launch in the reused pane) names no grant and its own error stays in
+the attention line. That answer is of the shell that gave it: once the pane's server restarts (a new herdr-core state
+numbers its terminals from `t1` again) or the pane shows another shell's process, the grant can be named again. On
+Linux there is no such grant.
 
 `magnum doctor` and `magnum panes up` ask the server before a launch does. The server opens a scratch place of
 its own (a Rex session or a herdr-core space named `magnum-volume-probe-<nonce>`), and a shell in it starts in

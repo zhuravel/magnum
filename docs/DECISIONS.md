@@ -7929,6 +7929,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     no normalising, U+00A0 alone, an invalid byte made U+FFFD, `screenLines` on the raw text, and each parser on
     the raw text (permission, trust rules, trust lines, hooks, switch, `modelShown`, `bareComposer`,
     `lastLines`, `paneError`, `classify`).
+- **A shell's proof is of the shell that gave it, and the shim's probe is one** (2026-12-07, bridge T3, the T2
+  review's P3-1 and P3-2).
+  - Why, P3-1: T2 dropped a pane's proof only when a launch's look no longer listed the pane. herdr-core numbers a
+    wiped state's terminals from `t1` again, so a new core whose `t3` came back between two launches kept the old
+    `t3`'s proof, and its first timeout named no grant while the new shell hung in its startup files.
+  - Why, P3-2: before a launch line over 1000 bytes (every review pane's first Codex launch), herdrshim types a probe
+    line and waits for its sum and a new prompt. That answer proves the shell is past its startup files as well as
+    the bypass wrapper's echo does, but a launch that then failed (an agent that never came up) still named the
+    grant, in that start and in the pane's next one.
+  - Now a proof (`shellProof`) holds the last restart of the pane's server that the Manager's view counted
+    (`restartsAt`: herdr-core's new core id, Rex's new shells) and the pid of the pane's shell
+    (`PaneProcessInfo`). `shellAnswered` drops it when the server counted a restart since, or when the pane shows
+    another shell's pid. A process that cannot be read now leaves the decision to the restarts. Proofs are kept
+    only on a hint backend, so herdr's panes get no extra read. `forgetGoneAnswers` stays.
+  - herdrshim's AgentStart wraps an error met after the probe's answer (`ShellAnswered`), and the error keeps its
+    class (`Unwrap`). The Manager's `agentStart` records the proof on each attempt that returns one.
+  - Tests that failed first: TestAShellsProofIsOfTheShellThatAnswered (a counted restart, another shell's pid; the
+    same shell keeps its proof) and TestTheShimsProbeIsTheShellsAnswer (a long line's start that times out after
+    the probe names no grant, nor does the pane's next start; a short line's still does). Written with the fix, for
+    the mutants: the subtests of an unread process (with and without an earlier drop) and
+    TestALaunchThatFailsAfterTheProbesAnswerSaysTheShellAnswered (herdrshim). Mutants, killed: no restart check, no
+    pid check, an unread pid read as another shell, a stale proof kept, proofs on herdr's panes, no proof from the
+    probe, no wrap, a wrap of a short line's error, a wrap of the probe's own failure, a wrap without `Unwrap`.
+    Equivalent, so it survives: `volumeHint` reading the proof before the backend (no proof exists on herdr).
 
 ## Screens and commands
 
