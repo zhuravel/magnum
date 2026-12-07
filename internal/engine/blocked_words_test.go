@@ -6,6 +6,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // The toast of an agent that waits on a dialog says where its pane is (the
@@ -15,6 +16,7 @@ import (
 // prefix's, and a pane whose id names no backend this build knows is "in
 // its pane".
 func TestTheDialogToastSaysWhereThePaneIs(t *testing.T) {
+	storetest.Parallel(t)
 	cases := []struct {
 		name string
 		opts []func(*harness)
