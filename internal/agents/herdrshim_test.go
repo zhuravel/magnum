@@ -406,7 +406,7 @@ func TestRunShellRunsOverTheTerminalShim(t *testing.T) {
 	if got := backendCalls(b, n); !slices.Equal(got, want) {
 		t.Fatalf("backend calls %q, want %q", got, want)
 	}
-	if got := b.Typed(pane); !slices.Equal(got, []string{"key:ctrl+u", "run:" + line}) {
+	if got := b.Typed(pane); !slices.Equal(got, []string{"key:ctrl+u", "run: " + line}) {
 		t.Fatalf("typed %q, want the line editor cleared and the line once", got)
 	}
 	if s := e.session(RoleCodexReview); s.State != store.SessionLive || s.LastPromptAt == nil || store.Deref(s.AgentKind) != KindShell {

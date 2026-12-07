@@ -264,7 +264,7 @@ func (p volumeProbe) run(ctx context.Context) (doctorCheck, bool) {
 // each target and reads what it printed (pctx: the probe's deadline, under
 // ctx).
 func (p volumeProbe) probe(ctx, pctx context.Context, b terminal.Backend, pane string) doctorCheck {
-	if _, err := p.await(pctx, b, pane, p.waits.shell, "echo "+p.typed("up"), func(m map[string]string) bool { return hasKey(m, "up") }); err != nil {
+	if _, err := p.await(pctx, b, pane, p.waits.shell, p.up(), func(m map[string]string) bool { return hasKey(m, "up") }); err != nil {
 		if ctx.Err() != nil {
 			return p.unprobed(ctx.Err())
 		}
@@ -335,8 +335,8 @@ func (p volumeProbe) await(ctx context.Context, b terminal.Backend, pane string,
 // probe types it: split by "", so the line typed never reads as what it
 // prints.
 func (p volumeProbe) mark() string { return volumeMarkPrefix + p.nonce }
-func (p volumeProbe) typed(key string) string {
-	return strings.TrimSuffix(volumeMarkPrefix, "-") + `""-` + p.nonce + ":" + key
+func (p volumeProbe) typed() string {
+	return strings.TrimSuffix(volumeMarkPrefix, "-") + `""-` + p.nonce
 }
 
 // markLine reads a line the probe's shell printed: <marker>:<key>[:<value>].
@@ -357,17 +357,42 @@ func (p volumeProbe) marks(text string) map[string]string {
 	return out
 }
 
-// line is the probe's one line of POSIX shell: for each target, a listing
-// of its folder, or of its volume while the folder is not there yet, and
-// whether it read it ("ok", else "no"), then "end".
+// up is the probe's first line, which prints the up mark (binSh).
+func (p volumeProbe) up() string { return binSh("echo "+p.typed()+":up", nil) }
+
+// listScript is the probe's POSIX shell, which /bin/sh runs over its args
+// in pairs (a target's folder, then its volume): for each pair, a listing of
+// the folder, or of the volume while the folder is not there yet, and
+// whether it read it (mark:<pair>:ok, else no), then mark:end (%[1]s: the
+// mark as typed).
+const listScript = `n=0; while [ $# -gt 1 ]; do d=$1; [ -d "$d" ] || d=$2; ` +
+	`if /bin/ls -a -- "$d" >/dev/null 2>&1; then echo %[1]s:$n:ok; else echo %[1]s:$n:no; fi; ` +
+	`n=$((n+1)); shift 2; done; echo %[1]s:end`
+
+// line is the probe's one line, the listing of each target (listScript,
+// binSh).
 func (p volumeProbe) line() string {
-	var b strings.Builder
-	for i, t := range p.targets {
-		fmt.Fprintf(&b, `d=%s; [ -d "$d" ] || d=%s; if /bin/ls -a -- "$d" >/dev/null 2>&1; then echo %s; else echo %s; fi; `,
-			execx.ShellQuote(t.dir), execx.ShellQuote(t.volume), p.typed(fmt.Sprintf("%d:ok", i)), p.typed(fmt.Sprintf("%d:no", i)))
+	args := make([]string, 0, 2*len(p.targets))
+	for _, t := range p.targets {
+		args = append(args, t.dir, t.volume)
 	}
-	b.WriteString("echo " + p.typed("end"))
-	return b.String()
+	return binSh(fmt.Sprintf(listScript, p.typed()), args)
+}
+
+// binSh is the line that has /bin/sh run script with args, after one space
+// (terminal.SpaceFirst): the pane's login shell runs /bin/sh alone, so one
+// that reads no POSIX syntax (fish) runs the script all the same. The
+// script goes in single quotes and each arg is quoted as sh, bash and zsh
+// read it back (execx.ShellQuote: a quote in it closed, escaped and
+// reopened), fish too but for a folder whose name holds a backslash before
+// a quote or another backslash; $0 is magnum-probe.
+func binSh(script string, args []string) string {
+	var b strings.Builder
+	b.WriteString("/bin/sh -c " + execx.ShellQuote(script) + " magnum-probe")
+	for _, a := range args {
+		b.WriteString(" " + execx.ShellQuote(a))
+	}
+	return terminal.SpaceFirst(b.String())
 }
 
 // close closes the probe's group (none for "") and takes its place away,

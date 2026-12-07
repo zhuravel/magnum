@@ -7823,6 +7823,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Now the probe's Rex place takes `[rex] size` and its herdr-core place `[herdr_core] size`.
   - Test that failed first: TestTheProbesPlaceIsASessionOrASpaceOfItsOwn (each place at its own backend's
     configured size). Mutants, both killed: no size on Rex, Rex's size on herdr-core.
+- **The volume probe runs in /bin/sh, and every line magnum types into a shell starts with one space**
+  (2026-12-07, bridge T2, the T1 review's P3-7).
+  - Why: the probe typed its POSIX listing (`d=…; [ -d "$d" ] || …; if …; then …; fi`) straight into the pane's
+    login shell, so a fish shell, which reads none of that, gave a false FAIL ("did not list … within 10s"). And
+    each line magnum typed into a shell (the probe's, the bypass line, the launch line on Rex and herdr-core, a
+    shell role's command) went into the user's shell history; zsh with `HIST_IGNORE_SPACE` (oh-my-zsh sets it),
+    bash with `ignorespace` and fish keep no line that starts with a space.
+  - Now the probe types ` /bin/sh -c '<script>' magnum-probe <folder> <volume> …`: the script is a constant in
+    single quotes and the folders are its args, each quoted as `execx.ShellQuote` does (fish reads that quoting
+    too, but for a backslash before a quote or another backslash), so the login shell runs /bin/sh alone. Its up
+    line is ` /bin/sh -c 'echo magnum-probe""-<nonce>:up' magnum-probe`. `terminal.SpaceFirst` puts one space
+    before a line (its own leading spaces left out); the probe, the herdrshim driver's launch line and its probe
+    line, the bypass line and `RunShell`'s line all go through it. A command into an agent (`/rename`, `/model`,
+    typeCommand) goes as it is: a slash command is read at the start of the composer. herdr's own `agent.start`
+    types its launch line itself, as before. No code compares a typed line with the screen in a way the space
+    breaks: the bypass and done markers are anchored on the shell's output (`^bypass:…`, `^MAGNUM_DONE_…`), the
+    probe's marks are trimmed output lines that start with the mark, the driver's probe looks for its sum's own
+    line, `lineTagged` uses Contains, and `modelShown` leaves out lines that hold the agent's command.
+  - Tests that failed first: TestTheVolumeProbeListsEachFolderFromTheServersOwnShell (the exact lines, both after
+    one space), TestTheVolumeProbePassesInAShellThatReadsNoPOSIX (a fish-like fake shell that refuses a line whose
+    own words hold `[` or `then`), TestEveryLineTheProbeTypesStartsWithOneSpace (Rex and herdr-core),
+    TestTheProbesLinesRunInBinSh (the typed lines run by /bin/sh itself: a folder not there yet read through its
+    volume, a name with a quote, a space, a `$` and a backquote, a folder of mode 000 and a gone volume a no),
+    TestEveryLineTheManagerTypesIntoAShellStartsWithOneSpace (agents: on herdr, and over the shim on Rex and
+    herdr-core with the bypass line, the probe, the launch line and a shell role's command),
+    TestAgentStartTypesTheKindAndItsQuotedArgsIntoAnIdleShell (herdrshim, Rex and herdr-core). The terminal
+    package has TestSpaceFirstPutsOneSpaceBeforeALine, and the contract suite's typed case now wants a line's
+    leading space typed as it is on every adapter. Mutants, all killed: no space on the launch line, the bypass
+    line, RunShell's line, the probe's lines or the driver's probe line, SpaceFirst keeping a line's own spaces,
+    no fallback to the volume, args unquoted, one shift for a pair.
 
 ## Screens and commands
 

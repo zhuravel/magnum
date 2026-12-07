@@ -90,7 +90,7 @@ func (r *rig) script(p program) {
 					out += "\n% "
 				}
 				r.fake.Print(pane, out)
-			case in == "run:"+p.kind || strings.HasPrefix(in, "run:"+p.kind+" "):
+			case ranKind(in, p.kind):
 				r.fake.SetForeground(pane, p.proc())
 				if p.screen != "" {
 					r.fake.Print(pane, p.screen)
@@ -107,6 +107,14 @@ func (r *rig) script(p program) {
 	})
 }
 
+// ranKind reports whether the input typed in runs kind, as a shell reads a
+// line Run typed: its leading blanks skipped, the kind its first word.
+func ranKind(in, kind string) bool {
+	line, ok := strings.CutPrefix(in, "run:")
+	first, _, _ := strings.Cut(strings.TrimLeft(line, " "), " ")
+	return ok && first == kind
+}
+
 // slept is how long the rig's clock moved.
 func (r *rig) slept() time.Duration { return r.clock.Now().Sub(t0) }
 
@@ -117,31 +125,37 @@ func (r *rig) sends() int {
 
 // AgentStart types the kind as a command word and each arg in single quotes
 // (a quote in an arg closed, escaped and reopened, so nothing in it expands)
-// into a proven idle shell, once, through Run; it answers once the kind runs
-// in the foreground and reports a status newer than the launch that is at
-// rest, with the agent under the name and kind it was given.
+// into a proven idle shell, once, through Run, after one space (a shell
+// with HIST_IGNORE_SPACE keeps it out of your history), on Rex and on
+// herdr-core alike; it answers once the kind runs in the foreground and
+// reports a status newer than the launch that is at rest, with the agent
+// under the name and kind it was given.
 func TestAgentStartTypesTheKindAndItsQuotedArgsIntoAnIdleShell(t *testing.T) {
-	r := newRigWith(t, rexTraits)
-	g, ids := r.open("talkable-5", 1)
-	r.script(program{kind: "codex", started: terminal.StatusIdle})
-	args := []string{"-c", `model="gpt's"`, "--search", "$HOME `id` !1 *"}
-	got, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[0], Timeout: time.Minute, Args: args})
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := `codex '-c' 'model="gpt'\''s"' '--search' '$HOME ` + "`id`" + ` !1 *'`
-	if typed := r.fake.Typed(ids[0]); !slices.Equal(typed, []string{"run:" + line}) {
-		t.Fatalf("typed %q, want the launch line once: %q", typed, line)
-	}
-	a := got.Agent
-	if a.Name != "mg-5-judge" || a.Agent != "codex" || a.PaneID != ids[0] || a.WorkspaceID != g || a.TabID != g || a.AgentStatus != herdr.StatusIdle {
-		t.Fatalf("started %+v, want mg-5-judge of kind codex in %s, idle", a, ids[0])
-	}
-	if want := append([]string{"codex"}, args...); !slices.Equal(got.Argv, want) {
-		t.Fatalf("Argv %q, want %q", got.Argv, want)
-	}
-	if calls := methods(r.fake.Calls()); !slices.Equal(calls[:4], []string{"Open", "Process", "Get", "Run"}) {
-		t.Fatalf("calls %q, want the idle shell proven (Process) and its status read (Get) before the Run", calls)
+	for name, tr := range map[string]terminal.Traits{"rex": rexTraits, "herdr-core": hcTraits} {
+		t.Run(name, func(t *testing.T) {
+			r := newRigWith(t, tr)
+			g, ids := r.open("talkable-5", 1)
+			r.script(program{kind: "codex", started: terminal.StatusIdle})
+			args := []string{"-c", `model="gpt's"`, "--search", "$HOME `id` !1 *"}
+			got, err := r.shim.AgentStart(r.ctx, herdr.AgentStartOptions{Name: "mg-5-judge", Kind: "codex", PaneID: ids[0], Timeout: time.Minute, Args: args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := ` codex '-c' 'model="gpt'\''s"' '--search' '$HOME ` + "`id`" + ` !1 *'`
+			if typed := r.fake.Typed(ids[0]); !slices.Equal(typed, []string{"run:" + line}) {
+				t.Fatalf("typed %q, want the launch line once: %q", typed, line)
+			}
+			a := got.Agent
+			if a.Name != "mg-5-judge" || a.Agent != "codex" || a.PaneID != ids[0] || a.WorkspaceID != g || a.TabID != g || a.AgentStatus != herdr.StatusIdle {
+				t.Fatalf("started %+v, want mg-5-judge of kind codex in %s, idle", a, ids[0])
+			}
+			if want := append([]string{"codex"}, args...); !slices.Equal(got.Argv, want) {
+				t.Fatalf("Argv %q, want %q", got.Argv, want)
+			}
+			if calls := methods(r.fake.Calls()); !slices.Equal(calls[:4], []string{"Open", "Process", "Get", "Run"}) {
+				t.Fatalf("calls %q, want the idle shell proven (Process) and its status read (Get) before the Run", calls)
+			}
+		})
 	}
 }
 
@@ -346,7 +360,7 @@ func TestALongLaunchLineWaitsForTheShellToRunAProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	typed := r.fake.Typed(ids[0])
-	if len(typed) != 2 || !probeLine.MatchString(typed[0]) || !strings.HasPrefix(typed[1], "run:codex '-c' 'xxx") {
+	if len(typed) != 2 || !probeLine.MatchString(typed[0]) || !strings.HasPrefix(typed[1], "run: codex '-c' 'xxx") {
 		t.Fatalf("typed %q, want the probe, then the launch line", typed)
 	}
 	r.script(program{kind: "codex", started: terminal.StatusIdle})
@@ -721,7 +735,7 @@ func TestAgentStartTakesNoReportOfTheKindFromABareShell(t *testing.T) {
 	_, ids := r.open("talkable-5", 1)
 	r.fake.OnInput(func(pane string, typed []string) {
 		for _, in := range typed {
-			if strings.HasPrefix(in, "run:claude") {
+			if ranKind(in, "claude") {
 				r.fake.SetStatus(pane, "claude", terminal.StatusIdle) // the shell stays in the foreground
 			}
 		}

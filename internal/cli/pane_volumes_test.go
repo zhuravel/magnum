@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,23 +23,31 @@ import (
 // probeServer is a fake pane server whose shells answer the volume probe as
 // a shell would: the first drop up lines are lost (a shell that starts may
 // drop what is typed meanwhile), a deaf shell answers none, and the probe's
-// line prints reads[i] for target i, "" being a read that never ends (the
-// shell waits there and prints nothing after it).
+// listing prints reads[i] for target i, "" being a read that never ends (the
+// shell waits there and prints nothing after it). A fish shell reads no
+// POSIX syntax: a line whose own words hold a [ or a then fails whole.
 type probeServer struct {
 	f           *terminaltest.Fake
 	drop        int // up lines the shell drops
 	ups         int // up lines typed
 	deaf        bool
+	fish        bool
 	reads       []string
 	onLine      func()
-	lines       []string // the probe lines typed
+	lines       []string // the probe's listing lines typed
+	typed       []string // every line typed, as typed
 	opened      []string // the places' labels open was asked for
 	removed     int
 	unremovable error // what removing the place answers (nil: it goes)
 }
 
 func newProbeServer(reads ...string) *probeServer {
-	s := &probeServer{f: terminaltest.NewFake(terminal.Endpoint{Backend: terminal.BackendRex, Name: "scratch", Socket: testRexSocket},
+	return newProbeServerOn(terminal.BackendRex, reads...)
+}
+
+// newProbeServerOn is newProbeServer on a server of backend.
+func newProbeServerOn(backend string, reads ...string) *probeServer {
+	s := &probeServer{f: terminaltest.NewFake(terminal.Endpoint{Backend: backend, Name: "scratch", Socket: testRexSocket},
 		terminal.Traits{}), reads: reads}
 	s.f.OnInput(func(pane string, typed []string) {
 		for _, in := range typed {
@@ -53,37 +63,107 @@ func newProbeServer(reads ...string) *probeServer {
 var typedMark = regexp.MustCompile(`magnum-probe""-([0-9a-f]+):`)
 
 // answer prints what a shell prints for line: the line itself after a
-// prompt, then its output.
+// prompt, then its output. The shell runs an echo, and /bin/sh -c's script
+// as /bin/sh runs the probe's two (its up echo, and its listing of each
+// pair of args, a folder and its volume); a fish shell first refuses a line
+// whose own words are POSIX syntax.
 func (s *probeServer) answer(pane, line string) {
+	s.typed = append(s.typed, line)
+	prompt := "alice@example ~ % " + line
+	words, bare := shWords(line)
+	if s.fish && (slices.Contains(bare, "[") || slices.Contains(bare, "then")) {
+		s.f.Print(pane, prompt+"\nfish: Unknown command: [\nalice@example ~ % ")
+		return
+	}
+	var args []string
+	if len(words) >= 3 && words[0] == "/bin/sh" && words[1] == "-c" {
+		args = words[3:]
+		words, _ = shWords(words[2])
+	}
 	m := typedMark.FindStringSubmatch(line)
-	if m == nil {
+	if m == nil || len(words) == 0 {
 		return
 	}
 	mark := "magnum-probe-" + m[1]
-	if strings.HasPrefix(line, "echo ") && strings.HasSuffix(line, ":up") {
+	if words[0] == "echo" && strings.HasSuffix(words[len(words)-1], ":up") {
 		s.ups++
 		switch {
 		case s.deaf:
 		case s.drop > 0:
 			s.drop--
 		default:
-			s.f.Print(pane, "alice@example ~ % "+line+"\n"+mark+":up")
+			s.f.Print(pane, prompt+"\n"+strings.Join(words[1:], " "))
 		}
+		return
+	}
+	if !strings.Contains(line, "/bin/ls -a") || len(args) == 0 {
 		return
 	}
 	s.lines = append(s.lines, line)
 	if s.onLine != nil {
 		s.onLine()
 	}
-	out := []string{"alice@example ~ % " + line}
-	for i, r := range s.reads {
-		if r == "" {
+	out := []string{prompt}
+	for i := range (len(args) - 1) / 2 {
+		if i >= len(s.reads) || s.reads[i] == "" {
 			s.f.Print(pane, strings.Join(out, "\n"))
 			return
 		}
-		out = append(out, fmt.Sprintf("%s:%d:%s", mark, i, r))
+		out = append(out, fmt.Sprintf("%s:%d:%s", mark, i, s.reads[i]))
 	}
 	s.f.Print(pane, strings.Join(append(out, mark+":end", "alice@example ~ % "), "\n"))
+}
+
+// shWords splits line into its words as a POSIX shell reads them: a single
+// quote keeps all up to the next, a double quote all up to the next (a
+// backslash in it keeps the byte after it), a backslash outside quotes the
+// byte after it, and a blank or a ; ends a word. bare are the words read
+// with no quote or backslash in them: the shell's own syntax ([, then) is
+// among those.
+func shWords(line string) (words, bare []string) {
+	var w strings.Builder
+	in, quoted := false, false
+	end := func() {
+		if in {
+			words = append(words, w.String())
+			if !quoted {
+				bare = append(bare, w.String())
+			}
+		}
+		w.Reset()
+		in, quoted = false, false
+	}
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == ' ' || c == '\t' || c == ';':
+			end()
+		case c == '\'':
+			in, quoted = true, true
+			j := strings.IndexByte(line[i+1:], '\'')
+			if j < 0 {
+				j = len(line) - i - 1
+			}
+			w.WriteString(line[i+1 : i+1+j])
+			i += j + 1
+		case c == '"':
+			in, quoted = true, true
+			for i++; i < len(line) && line[i] != '"'; i++ {
+				if line[i] == '\\' && i+1 < len(line) {
+					i++
+				}
+				w.WriteByte(line[i])
+			}
+		case c == '\\' && i+1 < len(line):
+			in, quoted = true, true
+			i++
+			w.WriteByte(line[i])
+		default:
+			in = true
+			w.WriteByte(c)
+		}
+	}
+	end()
+	return words, bare
 }
 
 // open is the probe's open on the fake: its removal counted.
@@ -125,7 +205,8 @@ var (
 // its own a shell starts in your home folder, answers a first line (typed
 // again while the shell drops it), and lists each folder, or its volume
 // while the folder is not there yet, in one line whose marks never read as
-// what it prints. Each folder read passes, and the place is taken away.
+// what it prints. /bin/sh runs both lines, each typed after one space. Each
+// folder read passes, and the place is taken away.
 func TestTheVolumeProbeListsEachFolderFromTheServersOwnShell(t *testing.T) {
 	s := newProbeServer("ok", "ok")
 	s.drop = 1
@@ -144,17 +225,100 @@ func TestTheVolumeProbeListsEachFolderFromTheServersOwnShell(t *testing.T) {
 		!slices.Equal(s.f.Calls()[i].Args, []string{"magnum-volume-probe-c0ffee17", "/Users/alice"}) {
 		t.Errorf("the probe's group: %+v, want its label and a shell in your home folder", s.f.Calls())
 	}
-	want := `d=/Volumes/Work/review/talkable.review1; [ -d "$d" ] || d=/Volumes/Work; if /bin/ls -a -- "$d" >/dev/null 2>&1; ` +
-		`then echo magnum-probe""-c0ffee17:0:ok; else echo magnum-probe""-c0ffee17:0:no; fi; ` +
-		`d='/Volumes/Work/factory/alice'\''s shop1'; [ -d "$d" ] || d=/Volumes/Work; if /bin/ls -a -- "$d" >/dev/null 2>&1; ` +
-		`then echo magnum-probe""-c0ffee17:1:ok; else echo magnum-probe""-c0ffee17:1:no; fi; echo magnum-probe""-c0ffee17:end`
+	want := ` /bin/sh -c 'n=0; while [ $# -gt 1 ]; do d=$1; [ -d "$d" ] || d=$2; if /bin/ls -a -- "$d" >/dev/null 2>&1; ` +
+		`then echo magnum-probe""-c0ffee17:$n:ok; else echo magnum-probe""-c0ffee17:$n:no; fi; n=$((n+1)); shift 2; done; ` +
+		`echo magnum-probe""-c0ffee17:end' magnum-probe /Volumes/Work/review/talkable.review1 /Volumes/Work ` +
+		`'/Volumes/Work/factory/alice'\''s shop1' /Volumes/Work`
 	if len(s.lines) != 1 || s.lines[0] != want {
 		t.Errorf("probe lines %q, want\n%s", s.lines, want)
+	}
+	up := ` /bin/sh -c 'echo magnum-probe""-c0ffee17:up' magnum-probe`
+	if !slices.Equal(s.typed, []string{up, up, want}) {
+		t.Errorf("typed %q, want the up line twice, then the listing", s.typed)
 	}
 	if s.ups != 2 {
 		t.Errorf("the first line was typed %d times, want twice (the shell dropped the first)", s.ups)
 	}
 	s.closed(t)
+}
+
+// A login shell that reads no POSIX syntax (fish: no [, no if ...; then)
+// gives no false FAIL: the probe hands its lines to /bin/sh -c, so the
+// pane's shell runs /bin/sh alone, its args quoted as every shell reads
+// them, and the folders read pass.
+func TestTheVolumeProbePassesInAShellThatReadsNoPOSIX(t *testing.T) {
+	s := newProbeServer("ok", "ok")
+	s.fish = true
+	if c, _ := s.probe(reviewTarget, shopTarget).run(t.Context()); c.Status != doctorPass {
+		t.Fatalf("probe in a fish shell = %+v, want a PASS", c)
+	}
+	s.closed(t)
+}
+
+// Every line the probe types starts with one space, on Rex and on
+// herdr-core alike: a shell that keeps no line so typed in its history
+// (zsh's HIST_IGNORE_SPACE, which oh-my-zsh sets, bash's ignorespace, fish)
+// keeps none of the probe's.
+func TestEveryLineTheProbeTypesStartsWithOneSpace(t *testing.T) {
+	for _, backend := range []string{terminal.BackendRex, terminal.BackendHerdrCore} {
+		s := newProbeServerOn(backend, "ok", "no")
+		s.drop = 1
+		if c, _ := s.probe(reviewTarget, shopTarget).run(t.Context()); c.Status != doctorFail {
+			t.Fatalf("%s: probe = %+v, want the FAIL of a folder it cannot list", backend, c)
+		}
+		if len(s.typed) != 3 {
+			t.Fatalf("%s: typed %q, want the up line twice and the listing", backend, s.typed)
+		}
+		for _, line := range s.typed {
+			if !strings.HasPrefix(line, " ") || strings.HasPrefix(line, "  ") {
+				t.Errorf("%s: typed %q, want it after one space", backend, line)
+			}
+		}
+	}
+}
+
+// The probe's lines are POSIX shell that /bin/sh itself runs: its up line
+// prints the up mark, and its listing says, for each folder, whether it
+// listed it (a folder not there yet: its volume), a folder whose name holds
+// a quote, a space, a $ and a backquote among them, and one it cannot read
+// (mode 000) or whose volume is gone too a no.
+func TestTheProbesLinesRunInBinSh(t *testing.T) {
+	root := t.TempDir()
+	readable := filepath.Join(root, "talkable.review1")
+	odd := filepath.Join(root, "alice's shop $HOME `id`")
+	locked := filepath.Join(root, "locked")
+	for _, d := range []string{readable, odd, locked} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	gone := filepath.Join(root, "gone")
+	p := volumeProbe{nonce: "c0ffee17", targets: []volumeTarget{{dir: readable, volume: root},
+		{dir: filepath.Join(root, "not-yet"), volume: root}, {dir: odd, volume: root}, {dir: locked, volume: root},
+		{dir: filepath.Join(gone, "x"), volume: gone}}}
+	sh := func(line string) map[string]string {
+		t.Helper()
+		words, _ := shWords(line)
+		if len(words) < 3 || words[0] != "/bin/sh" || words[1] != "-c" {
+			t.Fatalf("the line %q is no /bin/sh -c", line)
+		}
+		out, err := exec.CommandContext(t.Context(), words[0], words[1:]...).Output()
+		if err != nil {
+			t.Fatalf("/bin/sh of %q: %v", line, err)
+		}
+		return p.marks(string(out))
+	}
+	if got := sh(p.up()); !maps.Equal(got, map[string]string{"up": ""}) {
+		t.Errorf("the up line printed the marks %v, want up alone", got)
+	}
+	want := map[string]string{"0": "ok", "1": "ok", "2": "ok", "3": "no", "4": "no", "end": ""}
+	if got := sh(p.line()); !maps.Equal(got, want) {
+		t.Errorf("the listing printed the marks %v, want %v", got, want)
+	}
 }
 
 // A folder the server's shell never finishes reading is macOS holding the

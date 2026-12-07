@@ -135,6 +135,20 @@ func TestALineWithAControlByteIsRefusedAsInvalidInput(t *testing.T) {
 	}
 }
 
+// A line magnum types into a shell goes after exactly one space, its own
+// leading spaces left out, and is a line Run takes.
+func TestSpaceFirstPutsOneSpaceBeforeALine(t *testing.T) {
+	for line, want := range map[string]string{"echo hi": " echo hi", " echo hi": " echo hi", "   echo  hi ": " echo  hi ", "": " "} {
+		got := terminal.SpaceFirst(line)
+		if got != want {
+			t.Errorf("SpaceFirst(%q) = %q, want %q", line, got, want)
+		}
+		if err := terminal.CheckLine(got); err != nil {
+			t.Errorf("CheckLine(%q) = %v, want nil", got, err)
+		}
+	}
+}
+
 // Send's text is a prompt: it may hold line breaks (\n) and tabs, and every
 // character with no control in it, since it goes as one paste and then one
 // Enter. Refused, as ErrInvalidInput that proves nothing was typed, are an

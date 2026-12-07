@@ -504,7 +504,8 @@ reused pane) names no grant and its own error stays in the attention line. On Li
 its own (a Rex session or a herdr-core space named `magnum-volume-probe-<nonce>`), and a shell in it starts in
 your home folder. That shell lists each folder on such a volume that magnum's panes start in or clone into: each
 pool's first slot and main clone, each factory repository's first copy and main clone, and each watch's
-`clone_root`. The probe then takes its place away, also when it fails: Rex's session goes with every block in it,
+`clone_root`. The probe hands its lines to `/bin/sh -c`, so a login shell that reads no POSIX syntax (fish) gives
+no false FAIL. The probe then takes its place away, also when it fails: Rex's session goes with every block in it,
 and every terminal labelled with the herdr-core space is killed and removed, also one the core made for an open
 that timed out. The row names the place only when it is still there after that. Doctor shows the result in a `rex volumes`
 or `herdr-core volumes` row for each server it checks. A folder that the shell does not list within 10 seconds is a
@@ -3556,6 +3557,12 @@ takes no such flag. A zsh `codex` function that passes `--no-daemon` itself need
 `wrapper = "bypass"`, because a flag given twice stops Codex. Doctor warns when it finds such a function.
 
 A kind with `wrapper = "bypass"` runs its binary with Magnum's arguments alone: before every launch and resume Magnum removes the shell function or alias of the kind's name from the pane's shell (`unset -f codex; unalias codex`, kept for the pane's life, typed again until the shell echoes it back, as a line typed into a shell still starting is lost) and appends the kind's `args`, so a flag your function adds goes into `start` instead, once. The default, `auto`, runs through your function and skips `args`; a flag both pass makes the CLI exit at once, which a refused prompt now reports from the pane.
+
+Every line Magnum types into a pane's shell starts with one space: that removal, the launch line on Rex and
+herdr-core, a shell role's command, and the lines of the volume probe. A shell that keeps no line so typed in its
+history (zsh with `HIST_IGNORE_SPACE`, which oh-my-zsh sets, bash with `ignorespace`, and fish) keeps none of them.
+On herdr, herdr's `agent.start` types the launch line itself. A command into an agent (`/rename`, `/model`) goes
+as it is.
 
 The checkout's own `.codex/` is project config Codex loads for a trusted folder (Magnum trusts its
 checkouts): MCP servers it starts or sends tokens from the environment to, hooks, rules, settings. A PR

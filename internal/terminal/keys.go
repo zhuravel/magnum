@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -71,6 +72,12 @@ func CheckKeys(keys ...Key) error {
 func CheckLine(line string) error {
 	return checkControls(line, false, "the line to run", "one line with no control character, then Enter")
 }
+
+// SpaceFirst is line after one space (its own leading spaces left out): a
+// shell that keeps no line so typed in its history (zsh with
+// HIST_IGNORE_SPACE, which oh-my-zsh sets; bash with ignorespace; fish)
+// keeps none of magnum's. Every line magnum types into a shell is typed so.
+func SpaceFirst(line string) string { return " " + strings.TrimLeft(line, " ") }
 
 // CheckText is nil when text is a text Send may paste, else an
 // ErrInvalidInput: not empty (Send would press Enter alone, which answers a

@@ -2957,10 +2957,12 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
     where the line runs (ErrBusy without one). Like Submit it refuses with
     ErrHumanActive inside daemon.human_cooldown after a human typed into the
     PR's panes. The shell's line editor is cleared (ctrl+u) first, so text a
-    human left there never joins the command. The match is a line-anchored
-    regex on unwrapped output, so the echoed command line itself never matches.
-    The role's session (agent_kind "shell") becomes live with last_prompt_at;
-    the run row is the caller's. An agent role is refused with an error.
+    human left there never joins the command, and the line goes after one space
+    (terminal.SpaceFirst), so a shell with HIST_IGNORE_SPACE keeps it out of the
+    user's history. The match is a line-anchored regex on unwrapped output, so
+    the echoed command line itself never matches. The role's session (agent_kind
+    "shell") becomes live with last_prompt_at; the run row is the caller's.
+    An agent role is refused with an error.
 
 func (m *Manager) ScratchSpace() *scratch.Space
     ScratchSpace is the Manager's scratch space (Deps.Scratch; nil for none).
@@ -44735,6 +44737,12 @@ func Routed(backend, id string) string
     id. An empty backend is the daemon's own binding, whose ids carry no prefix;
     an empty id stays empty.
 
+func SpaceFirst(line string) string
+    SpaceFirst is line after one space (its own leading spaces left out):
+    a shell that keeps no line so typed in its history (zsh with
+    HIST_IGNORE_SPACE, which oh-my-zsh sets; bash with ignorespace; fish) keeps
+    none of magnum's. Every line magnum types into a shell is typed so.
+
 func ValidKey(k Key) bool
     ValidKey reports whether k is in the vocabulary: a named key, ctrl+<a-z>,
     or one printable character other than a space.
@@ -45688,10 +45696,11 @@ func (s *Shim) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr
     and waits until it is ready, as herdr's agent.start:
 
       - The launch line is the kind as its command word, then each arg in single
-        quotes (launchLine): a shell function or alias of the kind's name,
-        a wrapper, runs as it does when the operator types it. A kind that is
-        no command word, or an arg the line cannot carry, is refused before any
-        call (invalid_request).
+        quotes, after one space (launchLine): a shell function or alias of the
+        kind's name, a wrapper, runs as it does when the operator types it,
+        and a shell with HIST_IGNORE_SPACE keeps it out of history. A kind that
+        is no command word, or an arg the line cannot carry, is refused before
+        any call (invalid_request).
       - The pane must be an idle shell (Process), else agent_pane_busy with
         nothing typed; a pane that is not there is pane_not_found.
       - A line longer than longLine is typed only once the shell ran a short

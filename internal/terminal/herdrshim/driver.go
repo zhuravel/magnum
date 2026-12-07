@@ -161,8 +161,9 @@ func atRest(st terminal.Status) bool { return st == terminal.StatusIdle || st ==
 // o.PaneID and waits until it is ready, as herdr's agent.start:
 //
 //   - The launch line is the kind as its command word, then each arg in
-//     single quotes (launchLine): a shell function or alias of the kind's
-//     name, a wrapper, runs as it does when the operator types it. A kind
+//     single quotes, after one space (launchLine): a shell function or alias
+//     of the kind's name, a wrapper, runs as it does when the operator types
+//     it, and a shell with HIST_IGNORE_SPACE keeps it out of history. A kind
 //     that is no command word, or an arg the line cannot carry, is refused
 //     before any call (invalid_request).
 //   - The pane must be an idle shell (Process), else agent_pane_busy with
@@ -308,7 +309,7 @@ func (s *Shim) ready(w span, o herdr.AgentStartOptions, base terminal.Pane, time
 func (s *Shim) probe(w span, paneID string, n int) error {
 	k := probes.Add(1) + uint64(s.o.Clock.Now().UnixMilli()%1_000_000)*1000
 	want := probeMark + strconv.FormatUint(k+1, 10)
-	if err := s.b.Run(w.ctx, paneID, " echo "+probeMark+"$(("+strconv.FormatUint(k, 10)+"+1))"); err != nil {
+	if err := s.b.Run(w.ctx, paneID, terminal.SpaceFirst("echo "+probeMark+"$(("+strconv.FormatUint(k, 10)+"+1))")); err != nil {
 		return w.fail(mAgentStart, onPane(mAgentStart), func() error { return probeFailed(paneID, n) }, err)
 	}
 	pw := w.sooner(probeWait)

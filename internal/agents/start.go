@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // StartAgent launches (or adopts) the agent of an agent role in paneID and
@@ -651,8 +652,9 @@ func (m *Manager) bypassWrapper(ctx context.Context, kind, paneID string) error 
 	marker := fmt.Sprintf("magnum-bypass-%s-%d", kind, m.now().UnixNano())
 	// The typed line splits the marker (bypass:""…), so only the shell's
 	// output matches the anchored pattern, never the terminal's echo of the
-	// line itself.
-	line := "unset -f " + kind + " 2>/dev/null; unalias " + kind + ` 2>/dev/null; echo bypass:""` + marker
+	// line itself; it goes after one space (terminal.SpaceFirst), out of the
+	// user's history.
+	line := terminal.SpaceFirst("unset -f " + kind + " 2>/dev/null; unalias " + kind + ` 2>/dev/null; echo bypass:""` + marker)
 	wait := herdr.WaitOutputOptions{Match: `(?m)^bypass:` + regexp.QuoteMeta(marker) + `[ \t]*$`, Regex: true,
 		Source: herdr.SourceRecentUnwrapped, Timeout: bypassWait}
 	for attempt := 1; ; attempt++ {
