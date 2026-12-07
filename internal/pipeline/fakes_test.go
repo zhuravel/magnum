@@ -112,6 +112,12 @@ type fakeAgents struct {
 	// turnErrors is what TurnError reports per role (absent: none), the
 	// error a Codex turn's rollout records.
 	turnErrors map[agents.Role]agents.TurnError
+	// onTurnError runs at each TurnError call (nil: nothing), before it
+	// answers and outside the lock.
+	onTurnError func(run store.Run)
+	// unread is what SessionRefusal answers per role when the session's
+	// refusals cannot be read (absent: the real manager's read).
+	unread map[agents.Role]error
 	// marks is the run whose marker (agents.ReportMarker) the last prompt or
 	// line a role got that named one asked its report to start with: an
 	// obedient agent writes it (writeReport), a shell line prints it before
@@ -238,8 +244,15 @@ func (f *fakeAgents) BackgroundTasks(ctx context.Context, run store.Run) (int, b
 	return n, ok
 }
 
-// TurnError reports turnErrors[role] (ok false when absent).
+// TurnError reports turnErrors[role] (ok false when absent), after
+// onTurnError.
 func (f *fakeAgents) TurnError(ctx context.Context, run store.Run) (agents.TurnError, bool) {
+	f.mu.Lock()
+	hook := f.onTurnError
+	f.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	te, ok := f.turnErrors[agents.Role(run.Role)]
@@ -247,11 +260,15 @@ func (f *fakeAgents) TurnError(ctx context.Context, run store.Run) (agents.TurnE
 }
 
 // SessionRefusal is the real agents.Manager's read of the session's
-// rollouts (none without a Codex home and a session id).
-func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool) {
+// rollouts (none without a Codex home and a session id), or unread's
+// error for the session's role.
+func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool, error) {
 	f.mu.Lock()
-	m := f.m
+	m, unread := f.m, f.unread[agents.Role(s.Role)]
 	f.mu.Unlock()
+	if unread != nil {
+		return agents.TurnError{}, false, unread
+	}
 	return m.SessionRefusal(s)
 }
 

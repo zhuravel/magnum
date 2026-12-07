@@ -3,6 +3,8 @@ package runtime
 import (
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -429,5 +431,46 @@ func TestACodexFixerOfATasksPRReadsTheTasksCodexSessionsFirst(t *testing.T) {
 			}
 			g.refusedOff(g.observe(), "fx-cause", g.owner(), SurfaceSession, "-")
 		})
+	}
+}
+
+// The T6 fix-1 review's P3-4 in the factory: a task's Codex session whose
+// rollout cannot be read (agents' SessionRefusal's error) is a wait, never
+// clear: a launch of another Codex role of the task starts nothing and
+// answers a *WaitError, and no fallback takes the role; once the rollout
+// reads again, the launch starts the role on Codex.
+func TestATaskSessionWhoseRolloutCannotBeReadIsAWait(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with no permissions")
+	}
+	g, _ := lateStage(t, "herdr")
+	paths, err := filepath.Glob(filepath.Join(g.codexHome, "sessions", "*", "*", "*", "rollout-*-"+lateSID+".jsonl"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("the rollout of %s: %v %v", lateSID, paths, err)
+	}
+	if err := os.Chmod(paths[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(paths[0], 0o600) })
+	a := g.begin(g.task, "plan")
+	starts := len(g.h.startCalls())
+	err = g.r.Launch(g.ctx, g.task, a, g.claimed(), g.roles("fx-critic"))
+	if _, ok := errors.AsType[*WaitError](err); !ok {
+		t.Fatalf("Launch = %v, want a wait", err)
+	}
+	if got := g.h.startCalls()[starts:]; len(got) != 0 {
+		t.Fatalf("started %+v while a Codex session's rollout cannot be read, want nothing", got)
+	}
+	if runs, err := g.r.RunsAs(g.task, g.role("fx-critic")); err != nil || runs.AgentKind() != agents.KindCodex {
+		t.Fatalf("fx-critic runs as %q (%v), want itself: an unknown read is no refusal either", runs.Name, err)
+	}
+	if err := os.Chmod(paths[0], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.r.Launch(g.ctx, g.task, a, g.claimed(), g.roles("fx-critic")); err != nil {
+		t.Fatalf("Launch once the rollout reads again: %v", err)
+	}
+	if got := g.h.startCalls()[starts:]; len(got) != 1 || got[0].Kind != agents.KindCodex {
+		t.Fatalf("started %+v, want fx-critic on Codex", got)
 	}
 }

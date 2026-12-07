@@ -246,14 +246,27 @@ func (rd *round) cutCause(sctx context.Context, op *ownPass) error {
 	if _, ok := cause.(*refusedError); ok {
 		return cause
 	}
-	refused := string(agents.HealthRefused)
+	var reps []RoleReport
 	for _, role := range rd.running() {
-		if rep, ok := rd.report(role); ok && rep.Status == refused {
+		if rep, ok := rd.report(role); ok {
+			reps = append(reps, rep)
+		}
+	}
+	if op != nil && op.finished() {
+		reps = append(reps, op.rep)
+	}
+	for _, rep := range reps {
+		if rep.Status == string(agents.HealthRefused) {
 			return &refusedError{reportRefusal(rep)}
 		}
 	}
-	if op != nil && op.finished() && op.rep.Status == refused {
-		return &refusedError{reportRefusal(op.rep)}
+	// refused.go: a turn whose session's refusals could not be read ends
+	// the round too, a push's restart never prompting Codex again (a cause
+	// refuseStages set for one is returned below all the same).
+	for _, rep := range reps {
+		if rep.Status == ReportRefusalUnknown {
+			return unknownOf(rep)
+		}
 	}
 	return cause
 }

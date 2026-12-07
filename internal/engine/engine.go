@@ -172,7 +172,7 @@ type Agents interface {
 	// (found false: none, or a session of another kind): read before a
 	// Codex role of a PR starts and before a Codex session is renewed
 	// (prRefusal).
-	SessionRefusal(s store.Session) (agents.TurnError, bool)
+	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
 	// ClearDeadLaunch closes the pane of a launch that never came up which
 	// herdr lists under the agent name of session s over an idle shell,
 	// replacing s's pane when it is that one, and reports whether the name

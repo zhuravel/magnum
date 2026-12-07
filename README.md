@@ -1019,7 +1019,13 @@ refusal in one Codex session keeps the round from typing into another. A clear n
 refused: a Codex role whose conversation to resume holds a refusal from before the clear starts fresh, in a round and
 after a pane server's restart alike. `magnum open` reads them before it starts or resumes a Codex role: a refusal there
 fails the open, starts nothing on Codex and flags the PR (by `magnum open`), so the next open gives the judge's place to
-the fallback. A model switch after a model's limit that meets a refusal in the session ends the round
+the fallback. A read that cannot tell is never clear. Whether Codex refused is unknown when a Codex rollout of the
+session cannot be read: its file or its day folder refuses magnum, or a line in it that names a refusal is longer
+than 16 MiB. Then magnum types nothing into the session and starts no Codex role. The round ends with that error,
+the other roles' turns are cut, and the next round reads again. A longer line that names no refusal is read past in
+pieces, in bounded memory. When Codex moves a session to a new conversation (its own SessionStart, or herdr's
+report), the reads keep the old conversation's rollouts too. If a read stays unknown, `magnum codex-flag set` flags
+the PR. A model switch after a model's limit that meets a refusal in the session ends the round
 refused too, never as a usage limit. The factory's local review reads its round's Codex sessions once more when the round's
 agents are closed, since its next round starts with a registry of its own. A refusal that read finds is the
 round's result, whatever error the round ended with, and it stands even when the factory's drain or your stop cut
@@ -6849,9 +6855,11 @@ work, or resumes or restarts one, it reads the refusals of the work's other Code
 too, and a refusal there sends the role to its fallback. A Codex fixer of a PR whose work belongs to a task reads
 the task's sessions too. A refusal found keeps Codex off the work even when a registry read after it fails, and
 the refusal is told once a later read can tell it. A read that fails before any refusal is found (a row of the
-work, or its sessions) is a wait, never clear: the Codex role starts and gets no text until a later read says. Each observe pass also reads every live idle Codex session
+work, its sessions, or a Codex rollout that cannot be read) is a wait, never clear: the Codex role starts and gets no
+text until a later read says. Each observe pass also reads every live idle Codex session
 that had a prompt. A read takes only what the session's rollouts gained since the last one, a line at a time, so
-it never holds a whole rollout in memory. A read lists the Codex home's day folders at most once. A helper whose
+it never holds a whole rollout in memory (a line longer than 16 MiB is read past in pieces, and one that names a
+refusal makes the read unknown, a wait). A read lists the Codex home's day folders at most once. A helper whose
 rollout is not there yet is looked for again at every read before a text, a start or a renewal and at a turn's
 end; only an observe pass's read of an idle session, which no text follows, looks for it again after 5 minutes,
 not at every pass. Claude Code's composer

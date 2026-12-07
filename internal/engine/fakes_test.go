@@ -1195,6 +1195,9 @@ type fakeAgents struct {
 	// reads of Codex sessions.
 	refusals     map[int64]agents.TurnError
 	refusalReads int
+	// unread is the error SessionRefusal answers for a Codex session whose
+	// refusals cannot be read, by its row id (absent: read).
+	unread map[int64]error
 	// parkHardErr, when set, is what ParkHard returns (else it parks as
 	// Park does without an error).
 	parkHardErr error
@@ -1663,15 +1666,18 @@ func (f *fakeAgents) ReloadsProject(_ context.Context, s store.Session) bool {
 
 // SessionRefusal answers refusals for a Codex session's row (none for a
 // session of another kind), counting the read.
-func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool) {
+func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if deref(s.AgentKind) != agents.KindCodex {
-		return agents.TurnError{}, false
+		return agents.TurnError{}, false, nil
 	}
 	f.refusalReads++
 	te, ok := f.refusals[s.ID]
-	return te, ok
+	if !ok {
+		return te, false, f.unread[s.ID]
+	}
+	return te, ok, nil
 }
 
 // TookNoPrompt answers for the roles noPrompt names whose session has no

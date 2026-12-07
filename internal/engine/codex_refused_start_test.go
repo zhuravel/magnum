@@ -332,3 +332,77 @@ func TestASetupRefusalHandsThePRToTheFallbackJudge(t *testing.T) {
 	}
 	h.wantState(2, store.PRReviewed)
 }
+
+// The T6 fix-1 review's P3-4 on the review side: a read of one of the
+// PR's Codex sessions that cannot tell (agents' SessionRefusal's error: a
+// rollout that cannot be read) is never clear. The round's setup starts no
+// Codex role, the judge's live session getting no text, flags nothing, and
+// says why; once the session reads again, the PR's re-review runs.
+func TestAnUnknownReadOfACodexSessionStartsNoCodexRole(t *testing.T) {
+	h := newHarness(t, noFallback)
+	h.reviewedPR(2, "b1")
+	ss := roleSessions(h, 2, store.RoleJudge)
+	h.ag.mu.Lock()
+	h.ag.unread = map[int64]error{ss[len(ss)-1].ID: errors.New("read the Codex rollout rollout-x.jsonl: permission denied")}
+	h.ag.mu.Unlock()
+	starts := pushB2(h)
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("rounds = %d, want the re-review ended in its setup", n)
+	}
+	if got := codexStarts(h, starts); len(got) != 0 {
+		t.Fatalf("Codex starts %v with the judge's session unread, want none", got)
+	}
+	if f, ok := h.flagOf(2); ok {
+		t.Fatalf("flag = %+v: an unknown read flags nothing", f)
+	}
+	if pr := h.pr(2); !strings.Contains(deref(pr.LastError), "permission denied") {
+		t.Fatalf("PR %s, last error %q; want the unread rollout named", pr.State, deref(pr.LastError))
+	}
+	h.ag.mu.Lock()
+	h.ag.unread = nil
+	h.ag.mu.Unlock()
+	for range 6 {
+		h.advance(10 * time.Minute)
+		h.tick()
+	}
+	if n := len(h.rd.all()); n != 2 {
+		t.Fatalf("rounds = %d once the session reads again, want the re-review", n)
+	}
+}
+
+// The same for a cleared PR's conversation to resume (resumeHoldsRefusal):
+// the clear lets prRefusal pass over the judge's session from before it,
+// but a read of the conversation to resume that cannot tell is never
+// clear, so the round's setup starts no Codex role and flags nothing.
+func TestAClearedPRsConversationThatCannotBeReadIsNoResume(t *testing.T) {
+	h := newHarness(t, noFallback)
+	h.reviewedPR(2, "b1")
+	ss := roleSessions(h, 2, store.RoleJudge)
+	s := ss[len(ss)-1]
+	if err := h.st.UpdateSession(h.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", "uuid-judge") }); err != nil {
+		t.Fatal(err)
+	}
+	parkSessions(h, 2)
+	h.ag.mu.Lock()
+	h.ag.resumeIDs = map[agents.Role]string{agents.RoleJudge: "uuid-judge", agents.RoleClaude: "uuid-claude"}
+	h.ag.unread = map[int64]error{s.ID: errors.New("read the Codex rollout rollout-x.jsonl: permission denied")}
+	h.ag.mu.Unlock()
+	h.advance(time.Minute)
+	if err := h.st.SetKV(h.ctx, kvPRCodexFlagCleared(h.pr(2).ID), store.FormatTime(h.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(30 * time.Minute)
+	starts := pushB2(h)
+	if got := codexStarts(h, starts); len(got) != 0 {
+		t.Fatalf("Codex starts %v with the conversation to resume unread, want none", got)
+	}
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("rounds = %d, want the re-review ended in its setup", n)
+	}
+	if f, ok := h.flagOf(2); ok {
+		t.Fatalf("flag = %+v: an unknown read flags nothing", f)
+	}
+	if pr := h.pr(2); !strings.Contains(deref(pr.LastError), "permission denied") {
+		t.Fatalf("PR %s, last error %q; want the unread rollout named", pr.State, deref(pr.LastError))
+	}
+}

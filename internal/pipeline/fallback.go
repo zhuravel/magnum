@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -45,9 +44,9 @@ func (rd *round) modelFallback(ctx context.Context, role config.Role, t turn, h 
 		return turn{}, "", "", false
 	}
 	if err := rd.r.Agents.SwitchModel(ctx, s, model, agents.SwitchLimitHit); err != nil {
-		if errors.Is(err, agents.ErrCodexRefused) { // refused.go: its session holds a refusal; nothing typed, and the round ends refused
+		if sendHeld(err) { // refused.go: its session holds a refusal, or whether it does is unknown; nothing typed, and the round ends
 			if finishOld {
-				rd.finishRun(ctx, t.run.ID, store.RunFailed, string(agents.HealthRefused), err.Error())
+				rd.finishRun(ctx, t.run.ID, store.RunFailed, refusedStatus(err), err.Error())
 			}
 			return turn{kind: waitRefused, run: t.run, err: err, unsent: true}, "", "", true
 		}

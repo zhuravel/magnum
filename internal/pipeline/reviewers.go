@@ -142,8 +142,8 @@ func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path, anc
 	}
 	asked := rd.r.now()
 	if err := rd.r.Agents.Tell(ctx, t.run, fmt.Sprintf(timeUpText, budget, path, mark)); err != nil {
-		if errors.Is(err, agents.ErrCodexRefused) { // refused.go: its session holds a refusal; nothing typed
-			rd.finishRun(ctx, t.run.ID, store.RunAbandoned, string(agents.HealthRefused), err.Error())
+		if sendHeld(err) { // refused.go: its session holds a refusal, or whether it does is unknown; nothing typed
+			rd.finishRun(ctx, t.run.ID, store.RunAbandoned, refusedStatus(err), err.Error())
 			return turn{kind: waitRefused, run: t.run, err: err, unsent: true}, anchor
 		}
 		rd.warn(ctx, "%s ran out of its %s and could not be asked for its report: %v", role.Name, budget, err)

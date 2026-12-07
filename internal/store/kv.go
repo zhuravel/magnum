@@ -171,6 +171,16 @@ func KVSessionConversation(sessionID int64) string {
 // KVSessionConversations is the KVKeys glob of every KVSessionConversation.
 const KVSessionConversations = "session.*.conversation"
 
+// KVSessionFormerConversations holds, for a Codex session whose agent moved
+// to another conversation in its pane (a /clear or a /resume, or herdr's
+// report of the pane's conversation), the conversations it ran before, as
+// a JSON list of ids, oldest first: the reads of the session's Codex
+// refusals read them as its own (agents' SessionRefusal). It stays as long
+// as the session's row, which those reads read in any state.
+func KVSessionFormerConversations(sessionID int64) string {
+	return fmt.Sprintf("session.%d.former_conversations", sessionID)
+}
+
 // CodexFlaggedPRs returns the ids of the PRs that hold a Codex flag
 // (KVPRCodexFlag), whatever its value.
 func (s *Store) CodexFlaggedPRs(ctx context.Context) (map[int64]bool, error) {

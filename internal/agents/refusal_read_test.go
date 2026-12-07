@@ -220,13 +220,13 @@ func TestTheRefusalReadTakesOnlyWhatTheRolloutsGained(t *testing.T) {
 	}
 	none := func(t *testing.T, g refusalRig) {
 		t.Helper()
-		if te, found := g.e.m.SessionRefusal(g.s); found {
+		if te, found, _ := g.e.m.SessionRefusal(g.s); found {
 			t.Fatalf("SessionRefusal = %+v, want none", te)
 		}
 	}
 	refused := func(t *testing.T, g refusalRig, helper string) {
 		t.Helper()
-		if te, found := g.e.m.SessionRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != helper {
+		if te, found, _ := g.e.m.SessionRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != helper {
 			t.Fatalf("SessionRefusal = %+v, %v; want the refusal, helper %q", te, found, helper)
 		}
 	}
@@ -366,7 +366,7 @@ func TestAMissingHelperIsLookedForAgainOnlyPastRolloutListAge(t *testing.T) {
 	}
 	idle := func() {
 		t.Helper()
-		if te, found := g.e.m.IdleRefusal(g.s); found {
+		if te, found, _ := g.e.m.IdleRefusal(g.s); found {
 			t.Fatalf("IdleRefusal = %+v, want none", te)
 		}
 	}
@@ -380,7 +380,7 @@ func TestAMissingHelperIsLookedForAgainOnlyPastRolloutListAge(t *testing.T) {
 	if n := looks(); n != 4 {
 		t.Fatalf("three more idle reads within rolloutListAge looked %d more times, want none", n-4)
 	}
-	if te, found := g.e.m.SessionRefusal(g.s); found {
+	if te, found, _ := g.e.m.SessionRefusal(g.s); found {
 		t.Fatalf("SessionRefusal = %+v, want none", te)
 	}
 	if n := looks(); n != 7 {
@@ -398,12 +398,12 @@ func TestAMissingHelperIsLookedForAgainOnlyPastRolloutListAge(t *testing.T) {
 // read, and its refusal is found then.
 func TestAnIdleReadLooksForTheSessionsOwnRolloutEachTime(t *testing.T) {
 	g := newRefusalRig(t)
-	if te, found := g.e.m.IdleRefusal(g.s); found {
+	if te, found, _ := g.e.m.IdleRefusal(g.s); found {
 		t.Fatalf("IdleRefusal = %+v, want none: no rollout yet", te)
 	}
 	codexRollout(t, g.home, g.now.Add(-time.Hour), codexUserMessage(g.now.Add(time.Second), g.run.PromptText),
 		taskComplete(g.now.Add(time.Minute), cyberWords, CodexCyberPolicy))
-	if te, found := g.e.m.IdleRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != "" {
+	if te, found, _ := g.e.m.IdleRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != "" {
 		t.Fatalf("IdleRefusal = %+v, %v; want the session's own refusal at the next idle read", te, found)
 	}
 }
@@ -421,20 +421,20 @@ func TestTheRefusalReadListsTheDayFoldersOncePerRead(t *testing.T) {
 		defer g.e.m.refusals.mu.Unlock()
 		return g.e.m.refusals.globs, g.e.m.refusals.listings
 	}
-	if te, found := g.e.m.SessionRefusal(g.s); found {
+	if te, found, _ := g.e.m.SessionRefusal(g.s); found {
 		t.Fatalf("SessionRefusal = %+v, want none", te)
 	}
 	if looks, listings := counts(); looks != 3 || listings != 1 {
 		t.Fatalf("the first read looked %d times in %d listings of the day folders, want 3 in one", looks, listings)
 	}
-	if _, found := g.e.m.IdleRefusal(g.s); found {
+	if _, found, _ := g.e.m.IdleRefusal(g.s); found {
 		t.Fatal("IdleRefusal found a refusal, want none")
 	}
 	if looks, listings := counts(); looks != 3 || listings != 1 {
 		t.Fatalf("an idle read that looked for nothing made %d looks in %d listings, want none", looks-3, listings-1)
 	}
 	helperRollout(t, g.home, b, codexSID, g.now.Add(11*time.Second), taskComplete(g.now.Add(20*time.Second), cyberWords, CodexCyberPolicy))
-	if te, found := g.e.m.SessionRefusal(g.s); !found || te.Helper != b {
+	if te, found, _ := g.e.m.SessionRefusal(g.s); !found || te.Helper != b {
 		t.Fatalf("SessionRefusal = %+v, %v; want helper %s's refusal, found at once", te, found, b)
 	}
 	if looks, listings := counts(); looks != 4 || listings != 2 {
@@ -482,7 +482,7 @@ func TestARolloutLineLongerThanTheReadsBufferIsReadWhole(t *testing.T) {
 			g.own(t)
 			own := rolloutFile(t, g.home, codexSID)
 			appendRollout(t, own, codexUserMessage(g.now.Add(2*time.Minute), long))
-			if te, found := g.e.m.SessionRefusal(g.s); found {
+			if te, found, _ := g.e.m.SessionRefusal(g.s); found {
 				t.Fatalf("SessionRefusal = %+v, want none", te)
 			}
 			words := cyberWords
@@ -490,7 +490,7 @@ func TestARolloutLineLongerThanTheReadsBufferIsReadWhole(t *testing.T) {
 				words += " " + long
 			}
 			appendRollout(t, own, codexUserMessage(g.now.Add(3*time.Minute), long), taskComplete(g.now.Add(4*time.Minute), words, CodexCyberPolicy))
-			if te, found := g.e.m.SessionRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != "" {
+			if te, found, _ := g.e.m.SessionRefusal(g.s); !found || te.Info != CodexCyberPolicy || te.Helper != "" {
 				t.Fatalf("SessionRefusal = %+v, %v; want the session's own refusal", te, found)
 			}
 		})

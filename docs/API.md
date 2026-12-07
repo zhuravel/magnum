@@ -956,6 +956,12 @@ var ErrNotOwn = errors.New("not magnum's own run")
     shell role's pane runs is not proven the run's own (ownShell): they sent
     nothing (more).
 
+var ErrRefusalUnknown = errors.New("whether codex refused content in the session is unknown")
+    ErrRefusalUnknown is the error of a text magnum did not type into a Codex
+    session because whether Codex refused content in it is unknown: a rollout of
+    the session could not be read (SessionRefusal's error). Nothing was typed;
+    the next text reads the session again.
+
 var ErrShellHold = errors.New("a command keeps a shell pane in the checkout busy")
     ErrShellHold is what a ShellHoldError is: a command keeps a shell pane in
     the checkout busy, so nothing may switch it.
@@ -2683,6 +2689,11 @@ func (m *Manager) Herdr() Herdr
     them through it, so an agent this Manager started is listed and found by its
     name off herdr too.
 
+func (m *Manager) IdleRefusal(s store.Session) (te TurnError, found bool, err error)
+    IdleRefusal is SessionRefusal for an observe pass's read of an idle session,
+    which no text follows: a helper none of whose rollouts was found is looked
+    for again only past rolloutListAge, not at each pass.
+
 func (m *Manager) InterruptShell(ctx context.Context, run store.Run) error
     InterruptShell sends ctrl+c to the command a shell role's run left in its
     pane, only once RunShell typed the run's line (ShellLaunched) and only
@@ -3055,16 +3066,22 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
 func (m *Manager) ScratchSpace() *scratch.Space
     ScratchSpace is the Manager's scratch space (Deps.Scratch; nil for none).
 
-func (m *Manager) SessionRefusal(s store.Session) (te TurnError, found bool)
+func (m *Manager) SessionRefusal(s store.Session) (te TurnError, found bool, err error)
     SessionRefusal is the cybersecurity refusal (cyber_policy) Codex recorded
     anywhere in Codex session s, with no time bound: in the session's own
     rollouts, else in that of a helper agent it started or messaged (Helper
     naming the helper), or a helper of a helper, to any depth, each read as
     a helper of its own parent: a helper's rollout whose first line does not
     name its parent holds none of the session's. A helper whose rollout is not
-    written yet hides no later one's. found is false for a session of another
-    kind or without an id. A rollout not found or not read is logged once and
-    holds none.
+    written yet hides no later one's, and is looked for again at the next read.
+    The conversations the session ran before its agent moved to another are read
+    as its own (formerConversations). found is false for a session of another
+    kind or without an id, and a rollout not found holds none. err is set,
+    with found false, when the read cannot tell: a rollout that cannot be opened
+    or read, a folder of the Codex home that cannot be listed, a line over
+    rolloutLineMax that may hold a refusal or a helper, or the session's former
+    conversations unread; each is logged once. A refusal found wins over any of
+    them.
 
 func (m *Manager) SetHookSocket(path string)
     SetHookSocket sets the hook socket (Deps.HookSocket) that every pane the
@@ -12282,7 +12299,7 @@ type Agents interface {
 	// (found false: none, or a session of another kind): read before a
 	// Codex role of a PR starts and before a Codex session is renewed
 	// (prRefusal).
-	SessionRefusal(s store.Session) (agents.TurnError, bool)
+	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
 	// ClearDeadLaunch closes the pane of a launch that never came up which
 	// herdr lists under the agent name of session s over an idle shell,
 	// replacing s's pane when it is that one, and reports whether the name
@@ -16400,6 +16417,13 @@ type LocalResult struct {
 	// ConfigKey names what to configure when the round could not run for
 	// a configuration problem (ConfigError); "" otherwise.
 	ConfigKey string
+	// RefusalUnknown is the error of the read of the round's Codex
+	// sessions for a refusal once its agents were closed, when it failed:
+	// whether Codex refused the round cannot be read (a
+	// RefusalUnknownError; Outcome is then an error, and nothing else of
+	// the round is read). The factory stops the round's work for you
+	// rather than run it again on Codex. "" otherwise.
+	RefusalUnknown string `json:",omitempty"`
 	// Shadow is the round's shadow tally in a trial of another backend
 	// (Deps.Panes: localShadow); nil otherwise, so the factory's result
 	// files never carry it.
@@ -16486,6 +16510,17 @@ type Options struct {
 	Worktrees string
 }
     Options are a case's settings, the run's.
+
+type RefusalUnknownError struct{ Err error }
+    RefusalUnknownError is a local round whose Codex sessions could not be
+    read for a refusal once its agents were closed (lateRefusal): whether
+    Codex refused the round is unknown, so nothing of it may count as clean,
+    and the factory stops the round's work rather than run it again on Codex
+    (LocalResult.RefusalUnknown).
+
+func (e *RefusalUnknownError) Error() string
+
+func (e *RefusalUnknownError) Unwrap() error
 
 ```
 
@@ -35243,6 +35278,10 @@ const (
 	ReportHumanActive = "human_active" // a human typed into the PR's panes recently
 	ReportCancelled   = "cancelled"    // ctx was cancelled
 	ReportHeadMoved   = "head_moved"   // a push cut the turn short; the round restarted on the new head (run outcome only)
+	// ReportRefusalUnknown: whether Codex refused in the role's session is
+	// unknown (its rollouts cannot be read, agents.ErrRefusalUnknown): the
+	// round ends with an error, and nothing more of it goes to Codex.
+	ReportRefusalUnknown = "refusal_unknown"
 )
     Role report statuses (RoleReport.Status and the non-judge runs' outcome
     column). Besides these, a status can be a health kind found in the pane:
@@ -35539,7 +35578,7 @@ type Agents interface {
 	// session s, its helpers' helpers at any depth included, with no time
 	// bound: what a turn's end reads besides the turn's own error
 	// (helperRefusal).
-	SessionRefusal(s store.Session) (agents.TurnError, bool)
+	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
 }
     Agents is the subset of *agents.Manager a round uses. The caller must have
     started the sessions of the roles that run (RolesToRun: EnsureWorkspace,
@@ -41894,6 +41933,14 @@ func KVSessionConversation(sessionID int64) string
     on herdr. It outlives a restart of the daemon (an idle agent sends no hook
     until its next prompt) and goes once the session is no longer starting or
     live. KVSessionConversations matches every such key.
+
+func KVSessionFormerConversations(sessionID int64) string
+    KVSessionFormerConversations holds, for a Codex session whose agent moved to
+    another conversation in its pane (a /clear or a /resume, or herdr's report
+    of the pane's conversation), the conversations it ran before, as a JSON list
+    of ids, oldest first: the reads of the session's Codex refusals read them
+    as its own (agents' SessionRefusal). It stays as long as the session's row,
+    which those reads read in any state.
 
 func KVToolBackoff(tool string) string
     KVToolBackoff holds the last fallback pause of a tool (a Go duration).

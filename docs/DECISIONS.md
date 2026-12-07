@@ -43052,6 +43052,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAClearedPRsRefusedConversationIsNeverResumed, TestARoundsSetupReadsTheCodexSessionsForALiveRole and
     TestAnOpenThatFindsACodexRefusalFlagsThePR. Written with the code, its red the mutant (F3):
     TestAPaneRestartResumesNoConversationCodexRefusedBeforeAClear.
+  - Item 6, the rest (P3-4, P3-5, P3-8, K12). A rollout that could not be opened, a day folder that could not be
+    listed and a line too long for the read all left the read clear. Now each makes the read unknown,
+    `agents.ErrRefusalUnknown`, and an unknown read is never clear (P3-4). `SessionRefusal` and `IdleRefusal` return
+    it beside the refusal, and a refusal found still wins. A text into the session is not typed. The engine starts
+    no Codex role and treats a conversation to resume that cannot be read as no resume. The pipeline ends the round
+    with `refusalUnknownError` (an `OutcomeError`, report `refusal_unknown`) and cuts the other turns. A Codex
+    turn's run or session row that the registry cannot read (any error but not found) is an unknown read too, and a
+    Claude turn's is no Codex read. The factory answers a wait. The choice: an error, not a flag, since nothing says that Codex refused, and the next round reads
+    again. A conversation move (Codex's own SessionStart, T7's proof, herdr's report) dropped the old conversation
+    from the reads. Now `keepFormer` stores the old ids under `session.<id>.former_conversations` in the KV table, so
+    no migration, and each read takes them as the session's own (P3-5). A failed write keeps the id in memory until
+    the daemon restarts. A line longer than the read's buffer was held whole. Now the read holds nothing of it: it
+    looks for the markers chunk by chunk, across the seams, and reads a marked line again with `ReadAt` only when it
+    is no longer than 16 MiB (`rolloutLineMax`). A longer marked line makes the read unknown, and a longer unmarked one
+    is read past (P3-8). K3 (a long line read once) and K12 (a refused text whose run row cannot be read still ends
+    its session) close test gaps. Failed first on fdb44d53: TestARolloutThatCannotBeReadHoldsTheNextText,
+    TestAConversationMoveKeepsTheOldConversationInTheReads, TestALineOverTheReadsLimitHidesNoRefusal (its 17 MB line
+    allocated 95 MB), TestAnUnknownReadOfACodexSessionStartsNoCodexRole, TestAnUnknownRefusalReadEndsTheRound and
+    TestATaskSessionWhoseRolloutCannotBeReadIsAWait, and on the item's own code, once lint named the swallowed
+    error, TestAnUnreadSessionRowOfACodexTurnEndsTheRound. Written with the code, their red the mutants (G9b, G10, G11,
+    G16, G21, G22, K12): TestALongLineIsReadOnce, TestALongLineIsReadPastInBoundedMemory,
+    TestAMarkerAcrossTheReadsChunksIsSeen, TestAClearedPRsConversationThatCannotBeReadIsNoResume, the time-up subtest,
+    TestAnUnknownRefusalReadAtAModelSwitchEndsTheRound and TestARefusedTextWhoseRunCannotBeReadEndsItsSession.
+    P3-3 stays open.
 
 ## Learned rules
 

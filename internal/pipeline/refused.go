@@ -23,6 +23,14 @@ package pipeline
 // session's next text, which the agents manager then never types
 // (agents.RefusedError): a prompt, a time-up or a judge's turn refused so
 // ends the round as refused too (sendRefusal).
+//
+// A read of a session's refusals that cannot tell (its rollouts cannot be
+// read: agents.ErrRefusalUnknown, or SessionRefusal's error) is never
+// clear (the T6 fix-1 review's P3-4): at a turn's end, or as a text the
+// agents manager did not type, it ends the round with an error
+// (refusalUnknownError, ReportRefusalUnknown), so no other Codex role goes
+// on with the PR, and nothing flags it: the next round's setup reads the
+// PR's Codex sessions again before any Codex role starts.
 
 import (
 	"context"
@@ -75,6 +83,22 @@ type refusedError struct{ r Refusal }
 
 func (e *refusedError) Error() string { return e.r.Sentence() }
 
+// refusalUnknownError is the cause of a stage context a role's turn
+// cancelled when whether Codex refused in its session is unknown
+// (ReportRefusalUnknown), and what reviewers returns then: the round ends
+// with this error.
+type refusalUnknownError struct{ role, detail string }
+
+func (e *refusalUnknownError) Error() string {
+	return fmt.Sprintf("whether Codex refused %s's work is unknown (%s): the round ends, and Codex gets nothing more of it", e.role, e.detail)
+}
+
+// unknownOf is the refusalUnknownError of rep, a report whose session's
+// refusals could not be read.
+func unknownOf(rep RoleReport) *refusalUnknownError {
+	return &refusalUnknownError{role: rep.Role, detail: rep.Detail}
+}
+
 // refusal is the Refusal of role's run runID, refused as h says.
 func refusal(role config.Role, runID string, h agents.Health) Refusal {
 	return Refusal{Role: role.Name, Kind: role.AgentKind(), RunID: runID, Detail: h.Detail}
@@ -85,11 +109,18 @@ func reportRefusal(rep RoleReport) Refusal {
 	return Refusal{Role: rep.Role, Kind: rep.Kind, RunID: rep.RunID, Detail: rep.Detail}
 }
 
-// refuseStages cancels the round's stages when rep is a refusal, so the
-// round ends at once (the first refusal is the one named).
+// refuseStages cancels the round's stages when rep is a refusal, or a
+// turn whose session's refusals could not be read, so the round ends at
+// once (the first refusal is the one named).
 func refuseStages(cancel context.CancelCauseFunc, rep RoleReport) {
-	if cancel != nil && rep.Status == string(agents.HealthRefused) {
+	if cancel == nil {
+		return
+	}
+	switch rep.Status {
+	case string(agents.HealthRefused):
 		cancel(&refusedError{reportRefusal(rep)})
+	case ReportRefusalUnknown:
+		cancel(unknownOf(rep))
 	}
 }
 
@@ -147,7 +178,8 @@ func refusedHealth(te agents.TurnError) agents.Health {
 
 // sendRefused makes rep, the report of a role's turn whose text Submit or
 // Tell did not type, a refusal when err is one (sendRefusal), and reports
-// whether it did.
+// whether it did. (A text not typed because whether the session holds a
+// refusal is unknown is ReportRefusalUnknown already: refusedStatus.)
 func sendRefused(err error, rep *RoleReport) bool {
 	h, ok := sendRefusal(err)
 	if !ok {
@@ -155,6 +187,14 @@ func sendRefused(err error, rep *RoleReport) bool {
 	}
 	rep.Status, rep.Detail, rep.Health = string(h.Kind), h.Detail, &h
 	return true
+}
+
+// sendHeld reports whether err is a text the agents manager did not type
+// into a Codex session for its refusals: one it holds
+// (agents.ErrCodexRefused), or whether it holds one is unknown
+// (agents.ErrRefusalUnknown). Either ends the round.
+func sendHeld(err error) bool {
+	return errors.Is(err, agents.ErrCodexRefused) || errors.Is(err, agents.ErrRefusalUnknown)
 }
 
 // helperRefusal reads the rollouts of the helper agents (Codex sub-agents)
@@ -167,65 +207,86 @@ func sendRefused(err error, rep *RoleReport) bool {
 // refused within the turn, at any depth, or a refusal of the session no
 // read saw before (DECISIONS "A Codex session starts on a PR only after its
 // Codex sessions are read"). ok is false for a session of another kind, a
-// run without helpers, and a session that holds no refusal.
-func (rd *round) helperRefusal(ctx context.Context, role config.Role, run store.Run) (agents.Health, bool) {
+// run without helpers, and a session that holds no refusal. unread is set,
+// with ok false, when the session's refusals could not be read
+// (Agents.SessionRefusal's error): whether Codex refused is unknown.
+func (rd *round) helperRefusal(ctx context.Context, role config.Role, run store.Run) (h agents.Health, ok bool, unread error) {
 	if te, ok := rd.r.Agents.TurnError(context.WithoutCancel(ctx), run); ok && te.Helper != "" {
 		if h, ok := rd.turnRefusal(role, te); ok {
-			return h, true
+			return h, true, nil
 		}
 	}
-	return rd.sessionRefusal(ctx, run)
+	return rd.sessionRefusal(ctx, role, run)
 }
 
 // sessionRefusal is the refusal Codex recorded anywhere in the session of
 // run (Agents.SessionRefusal), as a refused Health whose detail names the
 // helper it came from; ok is false for a run with no session, a session of
-// another kind and one that holds none.
-func (rd *round) sessionRefusal(ctx context.Context, run store.Run) (agents.Health, bool) {
+// another kind and one that holds none, and unread is the read's error
+// when it cannot tell. For a Codex role, a registry read of the run or its
+// session that fails (any error but not found) cannot tell either.
+func (rd *round) sessionRefusal(ctx context.Context, role config.Role, run store.Run) (h agents.Health, ok bool, unread error) {
+	codex := role.AgentKind() == agents.KindCodex
 	if run.SessionID == nil {
-		if cur, err := rd.r.Store.RunByID(context.WithoutCancel(ctx), run.ID); err == nil {
+		cur, err := rd.r.Store.RunByID(context.WithoutCancel(ctx), run.ID)
+		if err != nil && codex && !errors.Is(err, store.ErrNotFound) {
+			return agents.Health{}, false, fmt.Errorf("read run %s for its Codex session: %w", run.ID, err)
+		}
+		if err == nil {
 			run = cur
 		}
 	}
 	if run.SessionID == nil {
-		return agents.Health{}, false
+		return agents.Health{}, false, nil
 	}
 	s, err := rd.r.Store.SessionByID(context.WithoutCancel(ctx), *run.SessionID)
-	if err != nil {
-		return agents.Health{}, false
+	switch {
+	case err == nil:
+	case codex && !errors.Is(err, store.ErrNotFound):
+		return agents.Health{}, false, fmt.Errorf("read the Codex session %d: %w", *run.SessionID, err)
+	default: // no session of the run's, or no Codex one: no read to make
+		return agents.Health{}, false, nil
 	}
-	te, found := rd.r.Agents.SessionRefusal(s)
+	te, found, err := rd.r.Agents.SessionRefusal(s)
 	if !found {
-		return agents.Health{}, false
+		return agents.Health{}, false, err
 	}
-	return refusedHealth(te), true
+	return refusedHealth(te), true, nil
 }
 
 // helperRefused makes rep, the report of role's ended run, a refusal when
-// a helper agent of it was refused (helperRefusal), and reports whether it
-// did: checkReport's first check, for the reviewers and the judge's own
-// pass, whose report file a refused helper does not keep from being
-// written.
+// a helper agent of it was refused (helperRefusal), or a turn whose
+// session's refusals could not be read (ReportRefusalUnknown), and reports
+// whether it did: checkReport's first check, for the reviewers and the
+// judge's own pass, whose report file a refused helper does not keep from
+// being written.
 func (rd *round) helperRefused(ctx context.Context, role config.Role, run store.Run, rep *RoleReport) bool {
-	h, ok := rd.helperRefusal(ctx, role, run)
-	if !ok {
-		return false
+	h, ok, unread := rd.helperRefusal(ctx, role, run)
+	switch {
+	case ok:
+		rep.Status, rep.Detail, rep.Health = string(h.Kind), h.Detail, &h
+	case unread != nil:
+		rep.Status, rep.Detail = ReportRefusalUnknown, execx.Redact(unread.Error())
 	}
-	rep.Status, rep.Detail, rep.Health = string(h.Kind), h.Detail, &h
-	return true
+	return ok || unread != nil
 }
 
 // helperRefusedVerdict is the final verdict of a judge turn t that was
 // sent when a helper agent of it was refused (helperRefusal): the round
 // ends refused before verification looks for the review, which a judge may
-// post after its helper's refusal (it stays posted).
+// post after its helper's refusal (it stays posted). When whether Codex
+// refused is unknown, the round ends with that error, nothing flagged.
 func (rd *round) helperRefusedVerdict(ctx context.Context, t turn) (verdict, bool) {
-	h, ok := rd.helperRefusal(ctx, rd.judge, t.run)
-	if !ok {
-		return verdict{}, false
+	h, ok, unread := rd.helperRefusal(ctx, rd.judge, t.run)
+	switch {
+	case ok:
+		ref := refusal(rd.judge, t.run.ID, h)
+		return verdict{final: true, outcome: OutcomeRefused, refusal: &ref, err: &refusedError{ref}}, true
+	case unread != nil:
+		err := &refusalUnknownError{role: rd.judge.Name, detail: execx.Redact(unread.Error())}
+		return verdict{final: true, outcome: OutcomeError, err: err}, true
 	}
-	ref := refusal(rd.judge, t.run.ID, h)
-	return verdict{final: true, outcome: OutcomeRefused, refusal: &ref, err: &refusedError{ref}}, true
+	return verdict{}, false
 }
 
 // shellRefusal reads a shell role's output for its tool's refusal: the pane

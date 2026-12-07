@@ -107,6 +107,10 @@ const (
 	ReportHumanActive = "human_active" // a human typed into the PR's panes recently
 	ReportCancelled   = "cancelled"    // ctx was cancelled
 	ReportHeadMoved   = "head_moved"   // a push cut the turn short; the round restarted on the new head (run outcome only)
+	// ReportRefusalUnknown: whether Codex refused in the role's session is
+	// unknown (its rollouts cannot be read, agents.ErrRefusalUnknown): the
+	// round ends with an error, and nothing more of it goes to Codex.
+	ReportRefusalUnknown = "refusal_unknown"
 )
 
 // Timing.
@@ -189,7 +193,7 @@ type Agents interface {
 	// session s, its helpers' helpers at any depth included, with no time
 	// bound: what a turn's end reads besides the turn's own error
 	// (helperRefusal).
-	SessionRefusal(s store.Session) (agents.TurnError, bool)
+	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
 }
 
 // GitHub is the subset of *github.Client a round uses. It must act as the

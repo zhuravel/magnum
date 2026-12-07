@@ -224,7 +224,7 @@ func TestAHelperWrittenAfterAReadHoldsTheNextText(t *testing.T) {
 				subAgentActivity(run.CreatedAt.Add(5*time.Second), "started", qa))
 			e.h.setAgentStatus(turnJudge, herdr.StatusIdle)
 			e.observe()
-			if te, found := e.m.SessionRefusal(e.session(RoleJudge)); found { // as the turn's end reads it: qa's rollout is not there yet
+			if te, found, _ := e.m.SessionRefusal(e.session(RoleJudge)); found { // as the turn's end reads it: qa's rollout is not there yet
 				t.Fatalf("the first read found %+v, want none", te)
 			}
 			e.clock.Add(time.Minute)

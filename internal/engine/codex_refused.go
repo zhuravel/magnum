@@ -23,7 +23,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -35,7 +34,10 @@ import (
 // and returns the first refusal one holds as an *agents.RefusedError, the
 // refused session's row and role (nil: none). A session started before the
 // PR's flag was last cleared by hand is not read. A registry that cannot be
-// read is an error, so nothing starts on Codex without the read.
+// read is an error, so nothing starts on Codex without the read, and so is
+// a session whose refusals cannot be read (agents' SessionRefusal's error:
+// a rollout that cannot be read; the T6 fix-1 review's P3-4) when no other
+// holds a refusal.
 func (e *Engine) prRefusal(ctx context.Context, prID int64) error {
 	ss, err := e.st.SessionsByPR(ctx, prID)
 	if err == nil {
@@ -51,15 +53,20 @@ func (e *Engine) prRefusal(ctx context.Context, prID int64) error {
 	if err != nil {
 		return fmt.Errorf("read when the PR's Codex flag was cleared: %w", err)
 	}
+	var unread error
 	for _, s := range ss {
 		if !cleared.IsZero() && s.StartedAt.Before(cleared) {
 			continue // the clear stands
 		}
-		if te, found := e.d.Agents.SessionRefusal(s); found {
+		te, found, err := e.d.Agents.SessionRefusal(s)
+		if found {
 			return &agents.RefusedError{Session: s.ID, Role: s.Role, End: te}
 		}
+		if err != nil && unread == nil {
+			unread = fmt.Errorf("whether %s's Codex session %d holds a refusal is unknown: %w", s.Role, s.ID, err)
+		}
 	}
-	return nil
+	return unread
 }
 
 // readFault is the store error a test injects into read, one of
@@ -91,7 +98,8 @@ func (e *Engine) codexRefusal(ctx context.Context, prID int64, kind string) erro
 // before a clear of the flag, the operator's word that Codex may work on
 // the PR again; that word never reopens the conversation Codex refused, so
 // the role starts fresh instead (the T6 fix-1 review's P3-1). A registry
-// that cannot be read is an error.
+// that cannot be read is an error, and so is such a session whose
+// refusals cannot be read.
 func (e *Engine) resumeHoldsRefusal(ctx context.Context, prID int64, role config.Role, resume string) (bool, error) {
 	if resume == "" || role.AgentKind() != agents.KindCodex {
 		return false, nil
@@ -103,13 +111,20 @@ func (e *Engine) resumeHoldsRefusal(ctx context.Context, prID int64, role config
 	if err != nil {
 		return false, fmt.Errorf("read the conversation to resume for a Codex refusal: %w", err)
 	}
-	return slices.ContainsFunc(ss, func(s store.Session) bool {
+	var unread error
+	for _, s := range ss {
 		if s.Role != role.Name || deref(s.SessionID) != resume {
-			return false
+			continue
 		}
-		_, found := e.d.Agents.SessionRefusal(s)
-		return found
-	}), nil
+		_, found, err := e.d.Agents.SessionRefusal(s)
+		if found {
+			return true, nil
+		}
+		if err != nil && unread == nil {
+			unread = fmt.Errorf("whether the conversation to resume holds a Codex refusal is unknown: %w", err)
+		}
+	}
+	return false, unread
 }
 
 // prRefusalOf is the Refusal err stands for when it holds an

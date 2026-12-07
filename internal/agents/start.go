@@ -594,6 +594,9 @@ func (m *Manager) markStarted(ctx context.Context, sess store.Session, a herdr.A
 	if id := reportedID(a.AgentSession); id != "" {
 		sid = id
 	}
+	if sid != "" {
+		m.keepFormer(ctx, sess, store.Deref(sess.SessionID), sid) // refusal_read.go: an adopted row's old conversation stays in the reads
+	}
 	err := m.d.Store.TransitionSession(ctx, sess.ID, liveStates, store.SessionLive, func(u *store.SessionUpdate) {
 		u.Set("agent_name", nonEmpty(name))
 		u.Set("agent_kind", nonEmpty(kind))
@@ -788,6 +791,7 @@ func (m *Manager) setSessionID(ctx context.Context, s store.Session, id string) 
 		return nil // no id, or none a row may hold (reportedID)
 	}
 	m.herdrSessionID(s, id)
+	m.keepFormer(ctx, s, store.Deref(s.SessionID), id) // refusal_read.go: a move keeps the old conversation in the reads
 	if err := m.d.Store.UpdateSession(ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", id) }); err != nil {
 		return fmt.Errorf("agents: record session id %d: %w", s.ID, err)
 	}

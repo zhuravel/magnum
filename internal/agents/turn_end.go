@@ -75,7 +75,7 @@ func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (
 		// Codex must never go on with content it refused: a refusal
 		// anywhere in the session, read before the turn's own end, whose
 		// read may fail (the T4 fix review's P1-1 and P3-4).
-		if te, found := m.SessionRefusal(s); found {
+		if te, found, _ := m.SessionRefusal(s); found {
 			return te, true
 		}
 	}

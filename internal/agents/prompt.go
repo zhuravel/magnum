@@ -379,6 +379,9 @@ func (m *Manager) awaitTail(ctx context.Context, s store.Session) error {
 // promptedSession records a prompt on the session row (best effort: the run
 // row is the authority; a failure is logged).
 func (m *Manager) promptedSession(ctx context.Context, sess store.Session, info herdr.AgentInfo, now time.Time) {
+	if id := reportedID(info.AgentSession); id != "" {
+		m.keepFormer(ctx, sess, store.Deref(sess.SessionID), id) // refusal_read.go: a move keeps the old conversation in the reads
+	}
 	err := m.d.Store.UpdateSession(ctx, sess.ID, func(u *store.SessionUpdate) {
 		u.Set("last_prompt_at", now)
 		u.Set("idle_ticks", 0)

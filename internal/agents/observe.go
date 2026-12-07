@@ -329,6 +329,7 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 	if reported != "" {
 		if sid != reported {
 			m.herdrSessionID(s, reported)
+			m.keepFormer(ctx, s, sid, reported) // refusal_read.go: a move keeps the old conversation in the reads
 		}
 		sid = reported
 	}

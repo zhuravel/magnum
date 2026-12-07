@@ -141,6 +141,8 @@ func refusedStatus(err error) string {
 	switch {
 	case errors.Is(err, agents.ErrCodexRefused): // nothing typed into a session that holds a refusal (refused.go)
 		return string(agents.HealthRefused)
+	case errors.Is(err, agents.ErrRefusalUnknown): // nothing typed: whether the session holds a refusal is unknown (refused.go)
+		return ReportRefusalUnknown
 	case errors.Is(err, agents.ErrHumanActive):
 		return ReportHumanActive
 	case errors.Is(err, agents.ErrNoSession):

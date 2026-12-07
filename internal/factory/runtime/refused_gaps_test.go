@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -20,7 +21,7 @@ func lateRefused(t *testing.T) (*rig, agents.Health) {
 	t.Helper()
 	g, sent := lateStage(t, "herdr")
 	g.lateRefusal(sent)
-	te, found := g.r.mgr.SessionRefusal(g.session("fx-cause"))
+	te, found, _ := g.r.mgr.SessionRefusal(g.session("fx-cause"))
 	if !found {
 		t.Fatal("SessionRefusal found none, want the helper's")
 	}
@@ -100,4 +101,20 @@ func TestAFixersIdleRefusalNamesItsPRWork(t *testing.T) {
 		config.FactoryFixerRole); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the refused fixer's session %+v (%v), want it quit", s, err)
 	}
+}
+
+// The T6 fix-1 review's K12 (its P3-8): a text the agents manager did not
+// type into a session that holds a refusal, whose run's row cannot be
+// read, still ends the session at once, before any later read: the session
+// is quit, its refusal told (an EventRefused of the session, no run), and
+// the task's Codex roles run as their fallback.
+func TestARefusedTextWhoseRunCannotBeReadEndsItsSession(t *testing.T) {
+	g, h := lateRefused(t)
+	s := g.session("fx-cause")
+	te := agents.TurnError{Message: strings.TrimPrefix(h.Detail, "helper agent "+lateHelper+": "), Info: agents.CodexCyberPolicy, Helper: lateHelper}
+	err := fmt.Errorf("agents: submit r-gone: %w", &agents.RefusedError{Session: s.ID, Role: s.Role, End: te})
+	if !g.r.refusedSend(g.ctx, "r-gone", err) {
+		t.Fatal("refusedSend = false, want the refusal taken")
+	}
+	g.refusedOff(g.r.drain(), "fx-cause", g.owner(), SurfaceSession, "-")
 }

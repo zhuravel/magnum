@@ -282,7 +282,7 @@ func (r *Runtime) idleRefusal(ctx context.Context, s store.Session) []Event {
 	if store.Deref(s.AgentKind) != agents.KindCodex || s.LastPromptAt == nil {
 		return nil
 	}
-	te, found := r.mgr.IdleRefusal(s)
+	te, found, _ := r.mgr.IdleRefusal(s) // a read that cannot tell: the read before the next text types nothing (agents.ErrRefusalUnknown)
 	if !found {
 		return nil
 	}
@@ -411,7 +411,9 @@ func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) 
 // rowsRefused reads the Codex sessions of rows but session skip for a
 // refusal (each session's refusal told once: refusedSession), and reports
 // whether one holds any; unread is the error of a row whose sessions
-// cannot be read (the others are read all the same). A refusal found takes
+// cannot be read, or of a session whose refusals cannot be read
+// (agents.Manager.SessionRefusal's error: a rollout that cannot be read),
+// the others read all the same. A refusal found takes
 // Codex off task (0: rows of no task) in this runtime before its end's
 // reads (refuseTask).
 func (r *Runtime) rowsRefused(ctx context.Context, rows []store.PR, skip, task int64) (refused bool, unread error) {
@@ -429,8 +431,12 @@ func (r *Runtime) rowsRefused(ctx context.Context, rows []store.PR, skip, task i
 			if store.Deref(s.AgentKind) != agents.KindCodex || s.ID == skip {
 				continue
 			}
-			te, found := r.mgr.SessionRefusal(s)
+			te, found, err := r.mgr.SessionRefusal(s)
 			if !found {
+				if err != nil { // the T6 fix-1 review's P3-4: whether it holds one is unknown, a wait
+					r.log.Warn("read a work's Codex session for a refusal", "session", s.ID, "role", s.Role, "err", err)
+					unread = cmp.Or(unread, err)
+				}
 				continue
 			}
 			refused = true
