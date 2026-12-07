@@ -145,10 +145,29 @@ func clip(s string, limit int) string {
 	return s[:cut]
 }
 
+// WithAncestors is ev with pids, the sender's ancestors (its parent first),
+// as its Ancestors, the first MaxAncestors of them, cut to fit one datagram
+// as Parse cuts it (fit), which never cuts the ancestors; ev itself is not
+// changed (its Ancestors share pids' array).
+func (ev Event) WithAncestors(pids []int) Event {
+	ev.Ancestors = pids[:min(len(pids), MaxAncestors)]
+	fit(&ev)
+	return ev
+}
+
+// ancestors is the list a received event's Ancestors may be: pids, at most
+// MaxAncestors, each over 1; any other list is none.
+func ancestors(pids []int) []int {
+	if len(pids) == 0 || len(pids) > MaxAncestors || slices.ContainsFunc(pids, func(p int) bool { return p <= 1 }) {
+		return nil
+	}
+	return pids
+}
+
 // fit makes ev's JSON fit one datagram: it drops the transcript's path,
 // then cuts the error to errorFit bytes, then drops the error, the tool and
-// the source. The ids alone (each at most idMax bytes, which JSON never
-// escapes) always fit.
+// the source. The ids and the ancestors alone (each id at most idMax bytes,
+// which JSON never escapes, and at most MaxAncestors pids) always fit.
 func fit(ev *Event) {
 	for _, cut := range []func(){
 		func() { ev.TranscriptPath = "" },

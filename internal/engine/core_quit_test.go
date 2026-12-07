@@ -183,8 +183,9 @@ func newCoreHarness(t *testing.T) (*harness, *coreHerdr, *agents.Manager, string
 // reports from its pane off herdr, its transcript written under the Claude
 // config dir claudeDir: the start's adoption records conversation conv as
 // the row's id, and the pane's proof (the conversation with the agent's
-// process) is kept.
-func claudeStarted(t *testing.T, h *harness, m *agents.Manager, claudeDir string, s store.Session, conv string) {
+// process) is kept: the hook's ancestors (its shell 7390 first) name the
+// pane's foreground, the agent that ran it.
+func claudeStarted(t *testing.T, h *harness, ch *coreHerdr, m *agents.Manager, claudeDir string, s store.Session, conv string) {
 	t.Helper()
 	cwd := deref(s.Cwd)
 	dir := filepath.Join(claudeDir, "projects", regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(cwd, "-"))
@@ -195,8 +196,12 @@ func claudeStarted(t *testing.T, h *harness, m *agents.Manager, claudeDir string
 	if err := os.WriteFile(filepath.Join(dir, conv+".jsonl"), []byte(rec), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	pi, err := ch.PaneProcessInfo(h.ctx, deref(s.HerdrPaneID))
+	if err != nil {
+		t.Fatal(err)
+	}
 	m.Wake(h.ctx, agenthooks.Event{Agent: agents.KindClaude, Name: agenthooks.NameSessionStart, SessionID: conv,
-		Source: "startup", PaneKey: deref(s.AgentName)})
+		Source: "startup", PaneKey: deref(s.AgentName), Ancestors: []int{7390, pi.ForegroundPGID, 501}})
 	got, err := h.st.SessionByID(h.ctx, s.ID)
 	if err != nil || deref(got.SessionID) != conv {
 		t.Fatalf("%s's row after its SessionStart hook = %+v, %v: want its conversation adopted", s.Role, got, err)
@@ -224,7 +229,7 @@ func TestAReReviewOffHerdrQuitsClaudeBeforeTheCheckoutMovesAndTheRoundStarts(t *
 	for _, s := range sessions {
 		if s.State == store.SessionLive && deref(s.AgentKind) == agents.KindClaude {
 			convs[s.ID] = fmt.Sprintf("0d6f5a3e-7b1c-4f2a-9e8d-1c2b3a4d5e%02d", s.ID)
-			claudeStarted(t, h, m, claudeDir, s, convs[s.ID])
+			claudeStarted(t, h, ch, m, claudeDir, s, convs[s.ID])
 		}
 	}
 	if _, ok := convs[liveOf(t, h, pr, store.RoleClaude).ID]; !ok || len(convs) < 2 {

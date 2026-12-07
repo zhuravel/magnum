@@ -8051,6 +8051,69 @@ skill versions); people add theirs to the sections before it, at the end of the 
     park with the Manager's close, Rex in lower case, herdr named for every place, the new place's backend named.
     The words of the wait when the registry cannot forget the ids have no test (a registry failure).
   - No migration, no new configuration key, no new dependency.
+- **Off herdr, only the pane's agent proves its conversation, and a `/clear` in the pane moves the session**
+  (2026-12-07, bridge T7, the T5 review's P3-1 and P3-5).
+  - Why, P3-1: T5 recorded a hook event of the session's own conversation that came with the session's key,
+    whoever sent it. Every pane of one role on one PR has the same key (`MAGNUM_AGENT`). Take a second Claude on the
+    same conversation in an old pane of the role (`claude --resume <id>`). Its hooks made the record name
+    whatever ran in the session's pane, and a park sent its keys there.
+  - Why not the review's `getpgrp()`: Claude Code (2.1.337, its bundle read as text, never run) starts every
+    hook with `detached: true` on macOS and Linux. So each hook leads a session and a process group of its own,
+    and its group never equals the agent's. That rule never records for Claude, and the live failure that T5
+    fixed comes back.
+  - Now `magnum hook-event` sends its ancestors with the event (`agenthooks.Event.Ancestors`, `WithAncestors`).
+    The list starts at its own parent (the hook script's shell), then the agent and the agent's parents. It
+    holds at most 16 pids (`agenthooks.MaxAncestors`) and never pid 1. On macOS each level is one
+    `sysctl kern.proc.pid` (`golang.org/x/sys/unix`, now a direct dependency for it). On Linux each level is one
+    read of `/proc/<pid>/stat`, read after the last `)` of the process's name. Other systems send no list. A
+    walk of 11 levels took 0.15 to 0.54 ms here. The daemon takes a list of 1 to 16 pids, each over 1, and
+    reads any other list as no list.
+  - If the process that leads the pane's foreground, read right after the event, is one of those ancestors,
+    `noteConversation` records (`senderOf`). Otherwise it does not. Some events come with no list or an empty one: from an
+    older `hook-event`, or from an orphaned hook, whose parent is pid 1 because its agent exited first. Such an
+    event proves nothing. At a SessionStart or another conversation it removes the record, as T5's unread
+    process does. An event from another process than the pane's agent says nothing of the pane and changes
+    nothing. A wrapper that a kind starts (`mise exec -- claude`) fits the same rule. The wrapper leads the
+    foreground, and the agent and its hooks are its descendants, so the wrapper is one of the hooks' ancestors.
+  - Why, P3-5: a `/clear` or a `/resume` the operator typed in a magnum pane gave the session a new conversation
+    that only herdr's `agent_session` followed. Off herdr the row kept the old id, and every park and quit of
+    the session failed busy until the PR's full park.
+  - Now a SessionStart of a new conversation from the process the record proved makes that conversation the
+    session's (`takeConversation`). The same process means the same shell and foreground group, its leader
+    among the hook's ancestors. The row's id changes compare-and-set on the old one, under the observe lock.
+    One `agent.session_id` event says so (source `same_agent`, `replaced` the old id), and the record names the
+    new conversation.
+  - These move nothing, and the look then refuses as before: an id another session holds, a row whose id is
+    not the record's conversation, a new conversation in another process or another shell, and a later event
+    of another conversation without a SessionStart.
+  - What the move does to the readers of the id: a park records the new id, and a resume by id reopens the new
+    conversation, as on herdr. A `/clear` with no prompt after it has no transcript yet, so `--resume` of that
+    id can find nothing, as on herdr. The transcript and rollout readers follow the new id, which names the
+    file the agent writes now. `adoptHookID` then finds the id recorded and does nothing.
+  - Tests that failed first (on fb667088):
+    - TestTheSendersAncestorsCrossTheSocketAndOnlyAListThatCanBeOneIsKept and
+      TestWithAncestorsKeepsTheAncestorsAndTheEventInOneDatagram (agenthooks).
+    - TestHookEventSendsItsAncestors, TestTheAncestorsAreTheParentsUpToPid1 and TestAProcStatLineNamesItsParent
+      (cmd/magnum).
+    - In TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation, the cases with no ancestors, an
+      empty list and another process.
+    - In TestTheNewestHookOfTheSessionsConversationMovesItsProof, another conversation from another process and
+      a resume whose sender is not known.
+    - TestAClearInTheSessionsOwnAgentMakesItsNewConversationTheSessions: a `/clear` and a `/resume`, each on
+      fake Rex and fake herdr-core.
+  - Written with the change, for its mutants: a later prompt of another conversation without its SessionStart,
+    a new conversation in another shell of the pane's id, and a second `/clear` after one whose id another
+    session held. The engine's TestAReReviewOffHerdrQuitsClaudeBeforeTheCheckoutMovesAndTheRoundStarts now
+    sends the hook's ancestors.
+  - Mutants, all killed:
+    - The daemon: an event with no ancestors placed, any sender taken, no move, a move at any event. Also a
+      move in any group, a move in any shell, a held id taken, and a move without its compare-and-set. Also an
+      unplaced event that keeps the record, and another sender that drops it.
+    - The walk: from pid 1, one level past the bound, no loop stop, a walk on after a read error, the first
+      `)` of a stat line, and no ancestors sent.
+    - The socket: pid 1 kept, a long list kept, an empty list kept, any list kept, and an unbounded send.
+  - Removed rather than left equivalent: the pane's own compare in the move (a shell is one pane's), and the
+    copy of the list in `WithAncestors`.
 
 ## Screens and commands
 

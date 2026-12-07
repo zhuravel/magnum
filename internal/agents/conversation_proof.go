@@ -5,22 +5,39 @@ package agents
 // conversation (idlePrompt): on herdr, herdr's agent_session of the pane,
 // which herdr's own hook integration reports. The terminal bridge
 // (herdrshim) reports none, so on Rex and herdr-core each such quit failed
-// busy before its first key. There the agent's own hooks name it: every
-// hook event of the session's own conversation (ownConversation) that came
-// with the session's pane key (MAGNUM_AGENT, its row's agent name, never a
-// pane id alone, which comes back after a wipe) records, per session, that
-// conversation, the pane, and the pane's shell and foreground process
-// group as the backend shows them right after the event: the agent that
-// ran the hook (noteConversation). The newest event wins: a /clear's or a
-// resume's SessionStart replaces the record, or removes it when the pane's
-// process cannot be read then, and a SessionEnd of the recorded
-// conversation removes it. The look then needs a record of the pane that
-// names the conversation the quit found (the row's), with the pane's shell
-// and foreground group as they were (paneConversation.gap): an agent
-// someone started later in the pane (its own group), a pane whose id came
-// back with another shell, another conversation and no record get no key.
-// On herdr nothing is recorded and herdr's agent_session decides, as
-// before.
+// busy before its first key. There the agent's own hooks name it: a hook
+// event of the session's own conversation (ownConversation) that came with
+// the session's pane key (MAGNUM_AGENT, its row's agent name, never a pane
+// id alone, which comes back after a wipe) and from the pane's agent
+// records, per session, that conversation, the pane, and the pane's shell
+// and foreground process group as the backend shows them right after the
+// event (noteConversation). From the pane's agent (bridge T7): the process
+// that leads the pane's foreground then is one of the ancestors the event
+// lists (agenthooks.Event.Ancestors, which `magnum hook-event` reads of
+// itself: the hook script's shell, the agent, ...). The key alone is every
+// pane's of the role, so the same conversation resumed in another pane
+// would otherwise prove whatever runs in this one; and the hook's own
+// process group says nothing of its agent, since Claude Code starts each
+// hook detached. An agent a wrapper started (`mise exec -- claude`) fits
+// the same rule: the wrapper leads the foreground and is an ancestor of
+// the agent's hooks.
+//
+// The newest event wins. One from the pane's agent replaces the record, and
+// a SessionStart of a new conversation from the very process the record
+// proved (a /clear or a /resume typed in the pane) makes that conversation
+// the session's, the row's id too (takeConversation), as herdr's reported
+// conversation wins on herdr. One whose sender cannot be placed (no
+// ancestors: an older hook-event, or a hook whose agent exited first) or
+// whose pane's process cannot be read then proves nothing, and removes the
+// record when it is a SessionStart or names another conversation; one sent
+// by another process than the pane's agent says nothing of the pane and
+// changes nothing. A SessionEnd of the recorded conversation removes it.
+// The look then needs a record of the pane that names the conversation the
+// quit found (the row's), with the pane's shell and foreground group as
+// they were (paneConversation.gap): an agent someone started later in the
+// pane (its own group), a pane whose id came back with another shell,
+// another conversation and no record get no key. On herdr nothing is
+// recorded and herdr's agent_session decides, as before.
 //
 // The record is in the registry (store.KVSessionConversation): an idle
 // agent sends no hook until its next prompt, so a restart of the daemon
@@ -30,8 +47,10 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/zhuravel/magnum/internal/agenthooks"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -76,10 +95,39 @@ func ownConversation(ev agenthooks.Event, kind, key string) bool {
 		(ev.CodexThread == "" || ev.CodexThread == ev.SessionID)
 }
 
+// hookSender is who sent a hook event, as far as the event and the pane's
+// process read right after it say (senderOf).
+type hookSender int
+
+const (
+	senderUnplaced hookSender = iota // the event names no ancestors, or the pane's process proves no agent
+	senderPanes                      // the pane's agent: its foreground's leader is one of the sender's ancestors
+	senderOther                      // another process than the pane's agent
+)
+
+// senderOf is who sent hook event ev, its pane's process read right after
+// it as pi (err: the read's failure): the pane's agent when the pane runs a
+// program in its shell (both known) whose foreground's leader is one of
+// the ancestors the event lists; unplaced when the read failed, the pane
+// shows its shell alone or names no shell or no foreground, or the event
+// lists no ancestors; another process otherwise.
+func senderOf(ev agenthooks.Event, pi herdr.ProcessInfo, err error) hookSender {
+	switch {
+	case err != nil || pi.ShellPID <= 0 || pi.ForegroundPGID <= 0 || herdr.IdleShell(pi) || len(ev.Ancestors) == 0:
+		return senderUnplaced
+	case slices.Contains(ev.Ancestors, pi.ForegroundPGID):
+		return senderPanes
+	}
+	return senderOther
+}
+
 // noteConversation records the conversation hook event ev of session s
 // names, off herdr (see the file's comment), with the process its pane
-// shows now; nothing on herdr, nor for an event that is not the session's
-// own conversation (ownConversation).
+// shows now, when the pane's agent sent it (senderOf); nothing on herdr,
+// nor for an event that is not the session's own conversation
+// (ownConversation). A SessionStart of a new conversation from the process
+// the record proved makes that conversation the session's
+// (takeConversation).
 func (m *Manager) noteConversation(ctx context.Context, s store.Session, ev agenthooks.Event) {
 	pane, key := store.Deref(s.HerdrPaneID), store.Deref(s.AgentName)
 	if pane == "" || m.hintAt(pane) == "" || !ownConversation(ev, m.sessionKind(s), key) {
@@ -93,14 +141,67 @@ func (m *Manager) noteConversation(ctx context.Context, s store.Session, ev agen
 		return
 	}
 	pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
-	if err == nil && pi.ShellPID > 0 && pi.ForegroundPGID > 0 && !herdr.IdleShell(pi) {
-		m.keepConversation(ctx, s.ID, paneConversation{Pane: pane, Conversation: ev.SessionID, Group: pi.ForegroundPGID, Shell: pi.ShellPID})
+	switch senderOf(ev, pi, err) {
+	case senderPanes:
+		c := paneConversation{Pane: pane, Conversation: ev.SessionID, Group: pi.ForegroundPGID, Shell: pi.ShellPID}
+		if had && movedConversation(ev, old, c) {
+			m.takeConversation(ctx, s, old.Conversation, ev.SessionID)
+		}
+		m.keepConversation(ctx, s.ID, c)
+	case senderOther:
+		m.logAt(slog.LevelDebug, "agents: %s (session %d): its %s hook came from another process than pane %s's agent (%d): it proves nothing there",
+			s.Role, s.ID, ev.Name, pane, pi.ForegroundPGID)
+	default:
+		m.logAt(slog.LevelDebug, "agents: %s (session %d): its %s hook proves no agent of pane %s (%d ancestors; %v)",
+			s.Role, s.ID, ev.Name, pane, len(ev.Ancestors), err)
+		if had && (ev.Name == agenthooks.NameSessionStart || old.Conversation != ev.SessionID) {
+			m.dropConversation(ctx, s.ID) // the newest wins, and nothing proves it
+		}
+	}
+}
+
+// movedConversation reports whether event ev, which the pane's agent sent
+// and which proves c, moved the agent record old proved to a new
+// conversation: a SessionStart (a /clear or a /resume typed in the pane)
+// of another conversation than old's, in the same shell (so the same
+// pane: a shell is one pane's) and process group. Only a SessionStart moves
+// it: a later event of another conversation without one replaces the
+// record alone.
+func movedConversation(ev agenthooks.Event, old, c paneConversation) bool {
+	return ev.Name == agenthooks.NameSessionStart && c.Conversation != old.Conversation &&
+		old.Shell == c.Shell && old.Group == c.Group
+}
+
+// takeConversation makes conversation to session s's own in place of from,
+// compare-and-set on a row whose id is from (the conversation the record
+// proved is the session's: the row's id) and under the observe lock (the
+// passes write session_id too), with one EventSessionID (source
+// SessionIDFromSameAgent): the conversation the session's agent runs now
+// is the one a park records and a resume reopens, as on herdr. A row with
+// another id or none keeps it, and so does one whose new id another
+// session holds, as adoptHookID's does.
+func (m *Manager) takeConversation(ctx context.Context, s store.Session, from, to string) {
+	m.obsMu.Lock()
+	defer m.obsMu.Unlock()
+	if held, err := m.d.Store.SessionIDHeld(ctx, to, s.ID); err != nil || held {
+		m.logAt(slog.LevelInfo, "agents: %s (session %d): its agent moved to conversation %s, which another session holds (%v); the row keeps %s",
+			s.Role, s.ID, to, err, from)
 		return
 	}
-	m.logAt(slog.LevelDebug, "agents: %s (session %d): pane %s showed no agent's process after its %s hook (%v)", s.Role, s.ID, pane, ev.Name, err)
-	if had && (ev.Name == agenthooks.NameSessionStart || old.Conversation != ev.SessionID) {
-		m.dropConversation(ctx, s.ID) // the newest wins, and nothing proves it
+	err := m.d.Store.TransitionSession(ctx, s.ID, liveStates, "", func(u *store.SessionUpdate) {
+		u.Where("session_id", from)
+		u.Set("session_id", to)
+	})
+	if err != nil {
+		if !errors.Is(err, store.ErrConflict) {
+			m.logErr(ctx, err, "agents: %s (session %d): record conversation %s in place of %s: %v", s.Role, s.ID, to, from, err)
+		}
+		return
 	}
+	m.event(ctx, m.prSubject(ctx, s.PRID), "info", EventSessionID,
+		fmt.Sprintf("%s: session id %s from its agent's SessionStart hook, in place of %s: the agent moved to a new conversation in its pane",
+			s.Role, to, from),
+		map[string]any{"role": s.Role, "session": s.ID, "session_id": to, "source": SessionIDFromSameAgent, "replaced": from})
 }
 
 // conversationGap is why pane does not show that it still runs conv,

@@ -83,6 +83,9 @@ const (
 	// long: sun_path holds 104 bytes on macOS, its terminating NUL
 	// included.
 	SocketPathLimit = 104
+	// MaxAncestors bounds Event.Ancestors: hook-event reads no more of
+	// them, and the daemon takes no longer list.
+	MaxAncestors = 16
 )
 
 // Event is one hook event, encoded as JSON with lower-case snake keys. It
@@ -114,6 +117,16 @@ type Event struct {
 	// Background is how many background tasks a Claude Stop reports still
 	// running.
 	Background int `json:"background,omitempty"`
+	// Ancestors are the pids of the sender's ancestors, its parent first,
+	// as `magnum hook-event` reads them right before it sends (WithAncestors):
+	// the hook script's shell, the agent that ran the hook, and on up to the
+	// pane's shell and past it, at most MaxAncestors, never pid 1. They say
+	// which agent sent the event where its process group cannot: Claude Code
+	// starts each hook detached, in a session and process group of its own.
+	// None from a hook-event that reads none (an older binary), and none
+	// from a hook whose agent exited before it ran (its parent is then pid
+	// 1). A hint like every field: a process in the pane can send any list.
+	Ancestors []int `json:"ancestors,omitempty"`
 }
 
 // knownAgent and knownName report whether a and n are an agent and an event

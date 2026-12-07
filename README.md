@@ -1869,13 +1869,20 @@ show the session's own conversation idle, and a read of the screen right before 
 dialog and the composer, the one line between its two rules, as a bare prompt mark (nothing typed, no
 placeholder, no draft). On herdr, herdr's `agent_session` of the pane shows the conversation. Rex and
 herdr-core report none, so there the agent's own hooks show it: the last hook event of the session's own
-conversation that came with the pane's `MAGNUM_AGENT` key (a pane id alone is no proof) records the
-conversation with the pane's shell and foreground process group, read right after the event. The pane
-must still name that conversation and show that shell and that process group: a pane with no such hook
-yet, whose last hook named another conversation (a `/clear`), whose foreground is another process (an
-agent someone started later in the pane) or whose id came back with another shell gets no key. An idle
-agent sends no hook until its next prompt, so the record is kept in the registry over a restart of the
-daemon and goes once its session is no longer live. Otherwise nothing
+conversation that came with the pane's `MAGNUM_AGENT` key (a pane id alone is no proof) from the pane's
+agent records the conversation with the pane's shell and foreground process group, read right after the
+event. From the pane's agent means that the process leading the pane's foreground then is one of the
+ancestors `magnum hook-event` sends with the event (its own parent first). An event without them (from an
+older magnum, or from a hook whose agent exited first) proves nothing, and one from another process (the
+same conversation resumed in another pane, which has the same key) changes nothing. An agent a wrapper
+started (`mise exec -- claude`) fits: the wrapper leads the foreground and is an ancestor of the hooks. A
+`/clear` or a `/resume` typed in the pane makes the new conversation the session's (its row's id too: a
+park records it and a resume reopens it, as on herdr) when its SessionStart comes from the very process the
+record proved. The pane must still name that conversation and show that shell and that process group: a
+pane with no such hook yet, whose last hook named another conversation, whose foreground is another
+process (an agent someone started later in the pane) or whose id came back with another shell gets no
+key. An idle agent sends no hook until its next prompt, so the record is kept in the registry over a
+restart of the daemon and goes once its session is no longer live. Otherwise nothing
 more is sent (a screen that is not bare at the start gets no key at all), the park fails busy and the
 session waits for the PR's park. A kind without `exit_keys` gets two ctrl+c. It ends as the PR's park
 does: once the pane is an idle shell, the pane is closed and only then is the session parked, a pane that
@@ -10267,8 +10274,10 @@ within a second or two instead of on the next observe pass. The pieces:
 - **`magnum hook-event`.** It runs before the CLI proper and reads no config and no registry. It keeps the
   session id, the transcript path, the turn, the source, the error, the tool, the subagent and the number of
   background tasks, never the agent's last message, a prompt or a tool's input. It names the pane by
-  `MAGNUM_AGENT` and by herdr's `HERDR_PANE_ID`; a pane with neither sends nothing. It sends one datagram, prints
-  nothing and always exits 0 within 300 ms.
+  `MAGNUM_AGENT` and by herdr's `HERDR_PANE_ID`; a pane with neither sends nothing. It adds its own ancestors'
+  pids, its parent first, up to 16 and never pid 1 (one sysctl a level on macOS, a read of `/proc` on Linux):
+  Claude Code starts each hook in a session and process group of its own, so only the ancestors tie the event
+  to the agent that ran it. It sends one datagram, prints nothing and always exits 0 within 300 ms.
 - **The daemon.** Each event is only a hint to look at that pane now (and again a second and two seconds
   later when herdr has not caught up): the daemon reads herdr, the screen and the agent's transcript or
   rollout again before it ends a run, denies a permission prompt (as `on_permission_prompt` says), pauses a

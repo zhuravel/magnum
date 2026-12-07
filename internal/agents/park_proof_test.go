@@ -21,10 +21,13 @@ var hintBackends = []struct {
 	{"herdr-core", terminal.BackendHerdrCore, hcEnvTraits},
 }
 
-// The process of claude-review's Claude Code in the proof tests, and the
-// conversation its row records.
+// The process of claude-review's Claude Code in the proof tests, the shell
+// that runs its hook script (Claude Code starts each hook detached, so the
+// hook's own process group is its own), and the conversation its row
+// records.
 const (
 	proofClaudePID = 7311
+	proofHookPID   = 7390
 	proofSID       = "5f0c2a8e-3b1d-4c6e-9a7f-0d2e4b6c8a10"
 )
 
@@ -56,10 +59,19 @@ func idleClaudeOverShim(t *testing.T, backend string, tr terminal.Traits) (*env,
 
 // ownEvent is a hook event of conversation sid from session s's pane as a
 // Rex or herdr-core pane sends it: its key (MAGNUM_AGENT, the row's agent
-// name), no herdr pane id.
+// name), no herdr pane id, and the ancestors of the hook claude-review's
+// Claude Code (proofClaudePID) ran (sentBy).
 func ownEvent(s store.Session, name, sid string) agenthooks.Event {
-	return agenthooks.Event{V: agenthooks.Version, Agent: agenthooks.AgentClaude, Name: name, SessionID: sid,
-		PaneKey: store.Deref(s.AgentName)}
+	return sentBy(agenthooks.Event{V: agenthooks.Version, Agent: agenthooks.AgentClaude, Name: name, SessionID: sid,
+		PaneKey: store.Deref(s.AgentName)}, proofClaudePID)
+}
+
+// sentBy is ev as the hook that the agent of pid ran sends it: its
+// ancestors are the hook script's shell, the agent, and the agent's shell
+// and on up.
+func sentBy(ev agenthooks.Event, pid int) agenthooks.Event {
+	ev.Ancestors = []int{proofHookPID, pid, 501, 400}
+	return ev
 }
 
 // keysPressed are the keys the backend was asked to press in pane (its Keys
@@ -188,9 +200,77 @@ func TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation(t *testi
 			{"hooks of another conversation", otherConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
 				e.wake(ownEvent(s, agenthooks.NameStop, otherSID))
 			}},
-			{"a /clear after the session's own", otherConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
+			{"a new conversation in another process of the pane", otherConv, func(e *env, b *shellBackend, pane string, s store.Session) {
 				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				b.SetForeground(pane, terminal.Proc{PID: proofClaudePID + 1, Name: "2.1.336", Argv: []string{"claude"}})
+				e.wake(sentBy(ownEvent(s, agenthooks.NameSessionStart, newerSID), proofClaudePID+1))
+			}},
+			{"a later prompt of another conversation without its SessionStart", otherConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
+				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				e.wake(ownEvent(s, agenthooks.NameUserPromptSubmit, newerSID)) // only a SessionStart moves the row's id
+			}},
+			{"a new conversation whose id another session holds", otherConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
+				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				judge := e.session(RoleJudge)
+				if err := e.st.UpdateSession(e.ctx, judge.ID, func(u *store.SessionUpdate) { u.Set("session_id", newerSID) }); err != nil {
+					e.t.Fatal(err)
+				}
 				e.wake(ownEvent(s, agenthooks.NameSessionStart, newerSID))
+			}},
+			{"a new conversation in another shell of the pane's id", otherConv, func(e *env, b *shellBackend, pane string, s store.Session) {
+				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				b.Restart() // new shells under the same ids, an agent with the old pid in this one
+				b.SetForeground(pane, terminal.Proc{PID: proofClaudePID, Name: "2.1.336", Argv: []string{"claude"}})
+				b.SetStatus(pane, KindClaude, terminal.StatusIdle)
+				e.wake(ownEvent(s, agenthooks.NameSessionStart, newerSID))
+			}},
+			{"a second /clear after one whose id another session held", otherConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
+				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				judge := e.session(RoleJudge)
+				if err := e.st.UpdateSession(e.ctx, judge.ID, func(u *store.SessionUpdate) { u.Set("session_id", newerSID) }); err != nil {
+					e.t.Fatal(err)
+				}
+				e.wake(ownEvent(s, agenthooks.NameSessionStart, newerSID)) // the row keeps proofSID
+				// A move from newerSID, which the row never had: the row keeps its id.
+				e.wake(ownEvent(s, agenthooks.NameSessionStart, "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"))
+			}},
+			// Only the pane's agent proves its conversation: the event must
+			// list the process that leads the pane's foreground among its
+			// sender's ancestors. One that lists none (an older hook-event,
+			// or a hook whose agent exited before it ran: its parent is pid
+			// 1) or another process's (P3-1: the same conversation resumed
+			// in another pane, which carries the same key) proves nothing.
+			{"an event with no ancestors", noHook, func(e *env, _ *shellBackend, _ string, s store.Session) {
+				ev := ownEvent(s, agenthooks.NameStop, proofSID)
+				ev.Ancestors = nil
+				e.wake(ev)
+			}},
+			{"an event with an empty list of ancestors", noHook, func(e *env, _ *shellBackend, _ string, s store.Session) {
+				ev := ownEvent(s, agenthooks.NameStop, proofSID)
+				ev.Ancestors = []int{}
+				e.wake(ev)
+			}},
+			{"an event from another process than the pane's agent", noHook, func(e *env, _ *shellBackend, _ string, s store.Session) {
+				e.wake(sentBy(ownEvent(s, agenthooks.NameStop, proofSID), 9001))
+			}},
+			{"an event with another key naming the pane", noHook, func(e *env, _ *shellBackend, pane string, _ store.Session) {
+				e.wake(sentBy(agenthooks.Event{V: agenthooks.Version, Agent: agenthooks.AgentClaude, Name: agenthooks.NameStop,
+					SessionID: proofSID, Pane: pane, PaneKey: "mg-11920-claude-review-0ther0"}, proofClaudePID))
+			}},
+			// The look itself needs the shell and the group it recorded: a
+			// backend that names no foreground or no shell at the look
+			// proves neither.
+			{"a look while the backend named no foreground", otherProcess, func(e *env, b *shellBackend, _ string, s store.Session) {
+				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				b.mu.Lock()
+				b.unread = func(p *terminal.Process) { p.ForegroundGroup, p.Foreground = 0, nil }
+				b.mu.Unlock()
+			}},
+			{"a look while the backend named no shell", otherShell, func(e *env, b *shellBackend, _ string, s store.Session) {
+				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				b.mu.Lock()
+				b.unread = func(p *terminal.Process) { p.ShellPID = 0 }
+				b.mu.Unlock()
 			}},
 			{"an agent started later in the pane", otherProcess, func(e *env, b *shellBackend, pane string, s store.Session) {
 				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
@@ -267,20 +347,37 @@ func TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation(t *testi
 	}
 }
 
-// The newest event of the session's own conversation wins: a resume's
-// SessionStart in a new process of the pane (the same conversation) moves
-// the proof to that process, or removes it when the pane's process cannot
-// be read then, as does an event of another conversation then; a SessionEnd
-// of another conversation leaves it alone, and so does a later event of
-// the same conversation whose process cannot be read.
+// The newest event of the session's own conversation from the pane's agent
+// wins: a resume's SessionStart in a new process of the pane (the same
+// conversation, the new process among its ancestors) moves the proof to
+// that process, or removes it when the pane's process cannot be read then
+// or its sender is not known (no ancestors), as does an event of another
+// conversation then; an event of another conversation from another process
+// than the pane's agent, a SessionEnd of another conversation, and a later
+// event of the same conversation whose process cannot be read leave it
+// alone.
 func TestTheNewestHookOfTheSessionsConversationMovesItsProof(t *testing.T) {
 	for _, on := range hintBackends {
 		t.Run(on.name+", a resume in a new process", func(t *testing.T) {
 			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
 			e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
 			b.SetForeground(pane, terminal.Proc{PID: proofClaudePID + 7, Name: "2.1.336", Argv: []string{"claude"}})
-			e.wake(ownEvent(s, agenthooks.NameSessionStart, proofSID))
+			e.wake(sentBy(ownEvent(s, agenthooks.NameSessionStart, proofSID), proofClaudePID+7))
 			parked(t, e, b, pane, s)
+		})
+		t.Run(on.name+", another conversation from another process", func(t *testing.T) {
+			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+			e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+			e.wake(sentBy(ownEvent(s, agenthooks.NameSessionStart, otherSID), 9001)) // says nothing of the pane
+			parked(t, e, b, pane, s)
+		})
+		t.Run(on.name+", a resume whose sender is not known", func(t *testing.T) {
+			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+			e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+			ev := ownEvent(s, agenthooks.NameSessionStart, proofSID)
+			ev.Ancestors = nil
+			e.wake(ev)
+			parkRefused(t, e, b, pane, s, noHook)
 		})
 		t.Run(on.name+", the end of another conversation", func(t *testing.T) {
 			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
@@ -379,5 +476,102 @@ func TestOnHerdrAHookRecordsNoConversation(t *testing.T) {
 	}
 	if keys, err := e.st.KVKeys(e.ctx, store.KVSessionConversations); err != nil || len(keys) != 0 {
 		t.Fatalf("records %q (%v), want none on herdr", keys, err)
+	}
+}
+
+// A /clear or a /resume typed in a magnum pane off herdr moves the
+// session's own agent (the same process, whose earlier hooks proved the
+// row's conversation from the pane) to a new conversation: its
+// SessionStart names it, and as herdr's reported conversation wins on
+// herdr, it becomes the session's, the row's id and the proof, with one
+// EventSessionID naming the id it replaced. The park and the quit then
+// reach the agent, and the row parks the conversation it runs.
+func TestAClearInTheSessionsOwnAgentMakesItsNewConversationTheSessions(t *testing.T) {
+	for _, on := range hintBackends {
+		for _, source := range []string{"clear", "resume"} {
+			t.Run(on.name+", a "+source, func(t *testing.T) {
+				e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+				e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+				ev := ownEvent(s, agenthooks.NameSessionStart, newerSID)
+				ev.Source = source
+				e.wake(ev)
+				if got := e.session(RoleClaude); store.Deref(got.SessionID) != newerSID {
+					t.Fatalf("the row's id %q after the %s, want %q", store.Deref(got.SessionID), source, newerSID)
+				}
+				evs := e.eventsOf(EventSessionID)
+				if len(evs) != 1 || !strings.Contains(string(evs[0].Data), `"session_id":"`+newerSID+`"`) ||
+					!strings.Contains(string(evs[0].Data), `"replaced":"`+proofSID+`"`) ||
+					!strings.Contains(string(evs[0].Data), `"source":"`+SessionIDFromSameAgent+`"`) {
+					t.Fatalf("%s events = %+v, want one of %s in place of %s", EventSessionID, evs, newerSID, proofSID)
+				}
+				parked(t, e, b, pane, s)
+				if got, _ := e.st.SessionByID(e.ctx, s.ID); got.State != store.SessionParked || store.Deref(got.SessionID) != newerSID {
+					t.Fatalf("session %+v, want parked with the new conversation", got)
+				}
+			})
+		}
+	}
+}
+
+// The look's own status check refuses an agent at work off herdr where no
+// earlier snapshot did: a quit whose agent works when it looks (the quit's
+// snapshot does not weigh the status), and an agent that went to work
+// after the ctrl+c, which gets no exit keys.
+func TestOffHerdrTheLookRefusesAnAgentAtWork(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name+", a quit", func(t *testing.T) {
+			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+			e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+			b.SetStatus(pane, KindClaude, terminal.StatusWorking)
+			err := e.m.Quit(e.ctx, s)
+			if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "claude-review is working before its ctrl+c") {
+				t.Fatalf("quit = %v, want ErrBusy because the agent works", err)
+			}
+			if got := keysPressed(b, pane); len(got) != 0 {
+				t.Fatalf("keys to the review's pane %q, want none", got)
+			}
+		})
+		t.Run(on.name+", at work after the ctrl+c", func(t *testing.T) {
+			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+			script(b, atRest, nil, func(p, key string) {
+				if p == pane && key == "ctrl+c" {
+					b.SetStatus(pane, KindClaude, terminal.StatusWorking)
+				}
+			})
+			e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+			_, err := e.m.ParkSessions(e.ctx, e.pr, []int64{s.ID})
+			if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "claude-review is working after its ctrl+c") {
+				t.Fatalf("park = %v, want ErrBusy because the agent works after the ctrl+c", err)
+			}
+			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c"}) {
+				t.Fatalf("keys to the review's pane %q, want the ctrl+c alone", got)
+			}
+		})
+	}
+}
+
+// Over the router (app.Router), whose panes are on more than one backend,
+// whether a pane is off herdr is its own backend's answer, never the
+// Manager's one Herdr's: a Claude on a Rex pane of the router has its
+// hooks' record kept and is parked by it, as on a Rex binding alone.
+func TestOverTheRouterAPaneOffHerdrIsParkedByItsHooksRecord(t *testing.T) {
+	e, rf := newRouterEnv(t)
+	ws := e.started()
+	pane := ws.Panes[RoleClaude]
+	rf.rex[pane] = true
+	e.atPrompt(pane) // its agent the foreground (group 20 under shell 10), at a bare composer
+	e.h.onKeys = deafToCtrlC(pane)
+	s := e.session(RoleClaude)
+	if err := e.st.UpdateSession(e.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", proofSID) }); err != nil {
+		t.Fatal(err)
+	}
+	s = e.session(RoleClaude)
+	e.wake(sentBy(ownEvent(s, agenthooks.NameStop, proofSID), 20))
+	parked, err := e.m.ParkSessions(e.ctx, e.pr, []int64{s.ID})
+	if err != nil || len(parked) != 1 || parked[0].ID != s.ID {
+		t.Fatalf("park = %+v, %v; want claude-review parked", parked, err)
+	}
+	if got, want := e.keysTo(pane), [][]string{{"ctrl+c"}, e.exitKeys(KindClaude)}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("keys to the review's pane %q, want %q", got, want)
 	}
 }

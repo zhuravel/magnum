@@ -172,6 +172,9 @@ const (
 	// long: sun_path holds 104 bytes on macOS, its terminating NUL
 	// included.
 	SocketPathLimit = 104
+	// MaxAncestors bounds Event.Ancestors: hook-event reads no more of
+	// them, and the daemon takes no longer list.
+	MaxAncestors = 16
 )
     The transport's bounds.
 
@@ -252,6 +255,16 @@ type Event struct {
 	// Background is how many background tasks a Claude Stop reports still
 	// running.
 	Background int `json:"background,omitempty"`
+	// Ancestors are the pids of the sender's ancestors, its parent first,
+	// as `magnum hook-event` reads them right before it sends (WithAncestors):
+	// the hook script's shell, the agent that ran the hook, and on up to the
+	// pane's shell and past it, at most MaxAncestors, never pid 1. They say
+	// which agent sent the event where its process group cannot: Claude Code
+	// starts each hook detached, in a session and process group of its own.
+	// None from a hook-event that reads none (an older binary), and none
+	// from a hook whose agent exited before it ran (its parent is then pid
+	// 1). A hint like every field: a process in the pane can send any list.
+	Ancestors []int `json:"ancestors,omitempty"`
 }
     Event is one hook event, encoded as JSON with lower-case snake keys. It
     never has a field for the agent's last message, a prompt or a tool's input:
@@ -272,6 +285,12 @@ func Parse(agent, name string, payload []byte, getenv func(string) string) (Even
     and the event always fits one datagram (fit). An unknown agent or event,
     and a hook in a pane that names neither a valid HERDR_PANE_ID nor a valid
     MAGNUM_AGENT, are errors: there is nothing to send.
+
+func (ev Event) WithAncestors(pids []int) Event
+    WithAncestors is ev with pids, the sender's ancestors (its parent first),
+    as its Ancestors, the first MaxAncestors of them, cut to fit one datagram
+    as Parse cuts it (fit), which never cuts the ancestors; ev itself is not
+    changed (its Ancestors share pids' array).
 
 type Listener struct {
 	// Has unexported fields.
@@ -825,6 +844,12 @@ const SessionIDFromHook = "hook"
 const SessionIDFromRollout = "rollout"
     SessionIDFromRollout is EventSessionID's source of an id read from the
     session's Codex rollout.
+
+const SessionIDFromSameAgent = "same_agent"
+    SessionIDFromSameAgent is EventSessionID's source of an id that replaced
+    the row's: the SessionStart hook of the session's own agent off herdr (the
+    process its earlier hooks proved), after a /clear or a /resume typed in its
+    pane (noteConversation's move).
 
 const SessionIDWindow = 24 * time.Hour
     SessionIDWindow is how far back doctor and the daemon read the session ids
@@ -3393,12 +3418,17 @@ func (m *Manager) Wake(ctx context.Context, ev agenthooks.Event)
       - session_end: a look now.
       - user_prompt_submit: no look.
 
-    Every event first moves the session's hooks' state (noteHookEvent), which
-    the observe passes only compare with herdr's status (hook_state.go): nothing
-    decides on it. Off herdr (Rex, herdr-core), an event of the session's own
-    conversation sent with its pane key then records that conversation with the
-    process its pane shows (noteConversation, one process read): the proof the
-    early park's and a quit's keys need there (conversation_proof.go).
+    Every event first moves the session's hooks' state (noteHookEvent),
+    which the observe passes only compare with herdr's status (hook_state.go):
+    nothing decides on it. Off herdr (Rex, herdr-core), an event of the
+    session's own conversation sent with its pane key by the pane's agent (the
+    process leading the pane's foreground is one of the event's ancestors) then
+    records that conversation with the process its pane shows (noteConversation,
+    one process read): the proof the early park's and a quit's keys need there
+    (conversation_proof.go). A SessionStart of a new conversation from the
+    process the record proved (a /clear or a /resume typed in the pane) makes it
+    the session's id there, before the adoption below, which then finds the id
+    recorded.
 
     The rules a receiver keeps: ctx bounds the later looks too, so pass the
     daemon's, not one that ends when Wake returns, and call WaitWakes once

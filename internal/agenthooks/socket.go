@@ -226,6 +226,7 @@ func decode(data []byte) (Event, string) {
 	ev.TranscriptPath, ev.Error = freeText(ev.TranscriptPath, pathMax), freeText(ev.Error, errorMax)
 	ev.Source, ev.ToolName = freeText(ev.Source, shortMax), freeText(ev.ToolName, shortMax)
 	ev.Background = max(ev.Background, 0)
+	ev.Ancestors = ancestors(ev.Ancestors)
 	return ev, ""
 }
 

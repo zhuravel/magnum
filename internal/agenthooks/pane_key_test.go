@@ -2,6 +2,7 @@ package agenthooks
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -64,11 +65,11 @@ func TestTheListenerTakesAnEventThatNamesOnlyItsPaneKey(t *testing.T) {
 	if err := Send(s.path, keyed); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.next(t); got != keyed {
+	if got := s.next(t); !reflect.DeepEqual(got, keyed) {
 		t.Fatalf("handled %+v, want the keyed event (the others dropped)", got)
 	}
 	sendRaw(t, s.path, []byte(`{"v":1,"agent":"claude","name":"stop","pane":"w1:p2","pane_key":"a<b"}`))
-	if got := s.next(t); got != (Event{V: Version, Agent: AgentClaude, Name: NameStop, Pane: "w1:p2"}) {
+	if got := s.next(t); !reflect.DeepEqual(got, Event{V: Version, Agent: AgentClaude, Name: NameStop, Pane: "w1:p2"}) {
 		t.Fatalf("handled %+v, want the pane's event without the key that is no id", got)
 	}
 }

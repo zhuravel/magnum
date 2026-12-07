@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -102,7 +103,7 @@ func TestAnEventCrossesTheSocketWhole(t *testing.T) {
 	if err := Send(s.path, ev); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.next(t); got != ev {
+	if got := s.next(t); !reflect.DeepEqual(got, ev) {
 		t.Fatalf("handled %+v\nwant    %+v", got, ev)
 	}
 }
@@ -201,7 +202,7 @@ func TestServeDropsWhatIsNoEvent(t *testing.T) {
 	if err := Send(s.path, good); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.next(t); got != good {
+	if got := s.next(t); !reflect.DeepEqual(got, good) {
 		t.Fatalf("first event handled = %+v, want the good one (the others dropped)", got)
 	}
 }
@@ -211,7 +212,7 @@ func TestServeDropsWhatIsNoEvent(t *testing.T) {
 func TestServeTakesAnEventWithAFieldItDoesNotKnow(t *testing.T) {
 	s := serve(t, nil)
 	sendRaw(t, s.path, []byte(`{"v":1,"agent":"claude","name":"session_end","pane":"w1:p3","reason":"exit"}`))
-	if got := s.next(t); got != (Event{V: 1, Agent: AgentClaude, Name: NameSessionEnd, Pane: "w1:p3"}) {
+	if got := s.next(t); !reflect.DeepEqual(got, Event{V: 1, Agent: AgentClaude, Name: NameSessionEnd, Pane: "w1:p3"}) {
 		t.Fatalf("handled %+v", got)
 	}
 }
@@ -466,5 +467,52 @@ func TestServeLogsAPaneOnlyInHerdrsShape(t *testing.T) {
 	}
 	if !strings.Contains(out, "w2J:p1") {
 		t.Errorf("log lacks herdr's pane:\n%s", out)
+	}
+}
+
+// The sender's ancestors cross the socket as it sent them (hook-event's
+// reading of its own: the hook script's shell, the agent that ran the
+// hook, ...), and the daemon keeps only a list that can be one: at most
+// MaxAncestors pids, none of them 1 or under. Any other list of numbers is
+// no list (the event itself is still taken), which proves no sender; a
+// value that is no list of whole numbers drops the datagram, as a value of
+// the wrong type in any field does.
+func TestTheSendersAncestorsCrossTheSocketAndOnlyAListThatCanBeOneIsKept(t *testing.T) {
+	s := serve(t, nil)
+	ev := Event{V: Version, Agent: AgentClaude, Name: NameStop, PaneKey: "mg-1-claude-review-5d01cf", Ancestors: []int{8123, 8001, 7311}}
+	if err := Send(s.path, ev); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.next(t); !reflect.DeepEqual(got, ev) {
+		t.Fatalf("handled %+v\nwant    %+v", got, ev)
+	}
+	long := make([]string, MaxAncestors+1)
+	for i := range long {
+		long[i] = fmt.Sprint(9000 + i)
+	}
+	raw := func(list string) []byte {
+		return []byte(`{"v":1,"agent":"claude","name":"stop","pane":"","pane_key":"k1","ancestors":` + list + `}`)
+	}
+	for name, list := range map[string]string{
+		"one too many": "[" + strings.Join(long, ",") + "]",
+		"pid 1":        "[8123,1]",
+		"pid 0":        "[0,8123]",
+		"a negative":   "[8123,-7]",
+		"empty":        "[]",
+	} {
+		sendRaw(t, s.path, raw(list))
+		if got := s.next(t); got.Name != NameStop || got.PaneKey != "k1" || got.Ancestors != nil {
+			t.Errorf("%s: handled %+v, want the event with no ancestors", name, got)
+		}
+	}
+	for _, list := range []string{`"8123,8001"`, "[8123.5]", "[[8123]]"} {
+		sendRaw(t, s.path, raw(list))
+	}
+	good := Event{V: Version, Agent: AgentCodex, Name: NameStop, Pane: "w1:p9"}
+	if err := Send(s.path, good); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.next(t); !reflect.DeepEqual(got, good) {
+		t.Fatalf("handled %+v, want the good event (the ill-typed lists dropped)", got)
 	}
 }

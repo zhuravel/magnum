@@ -34,6 +34,12 @@ import (
 // SessionStart hook gave (Wake).
 const SessionIDFromHook = "hook"
 
+// SessionIDFromSameAgent is EventSessionID's source of an id that replaced
+// the row's: the SessionStart hook of the session's own agent off herdr
+// (the process its earlier hooks proved), after a /clear or a /resume
+// typed in its pane (noteConversation's move).
+const SessionIDFromSameAgent = "same_agent"
+
 // relookAfter are the waits between the looks Wake takes again after a
 // Stop, an Interrupt or a PermissionRequest whose look found nothing to act
 // on yet (herdr's status, the screen and the transcript may lag the hook by
@@ -189,10 +195,14 @@ func (m *Manager) hookBin() string {
 // Every event first moves the session's hooks' state (noteHookEvent), which
 // the observe passes only compare with herdr's status (hook_state.go):
 // nothing decides on it. Off herdr (Rex, herdr-core), an event of the
-// session's own conversation sent with its pane key then records that
-// conversation with the process its pane shows (noteConversation, one
-// process read): the proof the early park's and a quit's keys need there
-// (conversation_proof.go).
+// session's own conversation sent with its pane key by the pane's agent
+// (the process leading the pane's foreground is one of the event's
+// ancestors) then records that conversation with the process its pane
+// shows (noteConversation, one process read): the proof the early park's
+// and a quit's keys need there (conversation_proof.go). A SessionStart of
+// a new conversation from the process the record proved (a /clear or a
+// /resume typed in the pane) makes it the session's id there, before the
+// adoption below, which then finds the id recorded.
 //
 // The rules a receiver keeps: ctx bounds the later looks too, so pass the
 // daemon's, not one that ends when Wake returns, and call WaitWakes once

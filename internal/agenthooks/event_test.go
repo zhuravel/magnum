@@ -53,7 +53,7 @@ func TestParseKeepsOnlyTheAllowedFields(t *testing.T) {
 	want := Event{V: Version, Agent: AgentClaude, Name: NameStop, SessionID: "0a1b2c3d-0000-4000-8000-00000000c1a0",
 		TranscriptPath: "/Users/x/.claude/projects/-Users-x-review1/0a1b2c3d-0000-4000-8000-00000000c1a0.jsonl",
 		TurnID:         "turn-7", Source: "startup", Error: "rate_limit", ToolName: "Bash", Pane: "w1:p2", CodexThread: "thread-9", Background: 2}
-	if ev != want {
+	if !reflect.DeepEqual(ev, want) {
 		t.Fatalf("event = %+v\nwant    %+v", ev, want)
 	}
 	b, err := json.Marshal(ev)
@@ -99,7 +99,7 @@ func TestParseTakesStringsAsStringsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Event{V: Version, Agent: AgentClaude, Name: NameStopFailure, Source: "resume", Pane: "w1:p2"}); ev != want {
+	if want := (Event{V: Version, Agent: AgentClaude, Name: NameStopFailure, Source: "resume", Pane: "w1:p2"}); !reflect.DeepEqual(ev, want) {
 		t.Fatalf("event = %+v, want %+v", ev, want)
 	}
 }
@@ -208,4 +208,50 @@ func TestReadPayloadStopsAtTheLimitAndTheDeadline(t *testing.T) {
 	if string(got) != `{"session_id": "s"}` {
 		t.Fatalf("read %q, want what came before the deadline", got)
 	}
+}
+
+// WithAncestors puts the sender's ancestors in the event, the first
+// MaxAncestors of them, and cuts the rest of it as Parse does (fit), never
+// the ancestors: an event Parse made to fit one datagram still fits with
+// them, its transcript's path dropped first.
+func TestWithAncestorsKeepsTheAncestorsAndTheEventInOneDatagram(t *testing.T) {
+	id := func(c string) string { return strings.Repeat(c, idMax) }
+	ev, err := Parse(AgentCodex, NameStop, []byte(`{"session_id":"`+id("s")+`","turn_id":"`+id("t")+`","agent_id":"`+id("a")+
+		`","transcript_path":"/`+strings.Repeat("p", pathMax-1)+`"}`),
+		env(map[string]string{EnvPane: id("w"), EnvAgent: id("k"), EnvCodexThread: id("c")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.TranscriptPath == "" {
+		t.Fatalf("Parse dropped the transcript's path from an event that fits with it (%d bytes)", len(mustMarshal(t, ev)))
+	}
+	pids := make([]int, MaxAncestors+3)
+	for i := range pids {
+		pids[i] = 99999990 - i
+	}
+	got := ev.WithAncestors(pids)
+	if b := mustMarshal(t, got); len(b) > MaxDatagram {
+		t.Fatalf("the event with its ancestors is %d bytes, over %d", len(b), MaxDatagram)
+	}
+	if !reflect.DeepEqual(got.Ancestors, pids[:MaxAncestors]) {
+		t.Fatalf("ancestors %v, want the first %d of %v", got.Ancestors, MaxAncestors, pids)
+	}
+	if got.TranscriptPath != "" || got.SessionID != ev.SessionID || got.Pane != ev.Pane || got.PaneKey != ev.PaneKey {
+		t.Fatalf("event %+v, want the ids kept and the transcript's path dropped", got)
+	}
+	if ev.Ancestors != nil {
+		t.Fatal("WithAncestors changed the event it was called on")
+	}
+	if got := ev.WithAncestors(nil); got.Ancestors != nil || got.TranscriptPath != ev.TranscriptPath {
+		t.Fatalf("WithAncestors(nil) = %+v, want the event as it was", got)
+	}
+}
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
