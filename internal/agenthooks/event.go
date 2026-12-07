@@ -169,8 +169,9 @@ func ancestors(pids []int) []int {
 
 // fit makes ev's JSON fit one datagram: it drops the transcript's path,
 // then cuts the error to errorFit bytes, then drops the error, the tool,
-// the source and the reason. The ids and the ancestors alone (each id at most idMax bytes,
-// which JSON never escapes, and at most MaxAncestors pids) always fit.
+// the source and the reason. The ids and the ancestors alone (each id at
+// most idMax bytes, which JSON never escapes, and at most MaxAncestors
+// pids) always fit.
 func fit(ev *Event) {
 	for _, cut := range []func(){
 		func() { ev.TranscriptPath = "" },
