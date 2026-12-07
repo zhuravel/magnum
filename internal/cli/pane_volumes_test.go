@@ -557,7 +557,8 @@ func TestDoctorProbesTheVolumesOfEachPaneServerItChecks(t *testing.T) {
 }
 
 // The real place opens nothing and starts no server: a Rex session or a
-// herdr-core space of the probe's label on magnum's own sockets.
+// herdr-core space of the probe's label on magnum's own sockets, its pane
+// at the backend's configured size.
 func TestTheProbesPlaceIsASessionOrASpaceOfItsOwn(t *testing.T) {
 	rex := filepath.Join(t.TempDir(), "rex")
 	if err := os.WriteFile(rex, []byte("#!/bin/sh\nexit 9\n"), 0o755); err != nil {
@@ -565,7 +566,11 @@ func TestTheProbesPlaceIsASessionOrASpaceOfItsOwn(t *testing.T) {
 	}
 	cfg := config.Defaults()
 	cfg.Rex.Binary, cfg.Rex.Socket, cfg.HerdrCore.Socket = rex, testRexSocket, testHCSocket
-	for _, c := range []struct{ backend, socket string }{{terminal.BackendRex, testRexSocket}, {terminal.BackendHerdrCore, testHCSocket}} {
+	cfg.Rex.Size, cfg.HerdrCore.Size = "160x48", "120x40"
+	for _, c := range []struct {
+		backend, socket string
+		cols, rows      int
+	}{{terminal.BackendRex, testRexSocket, 160, 48}, {terminal.BackendHerdrCore, testHCSocket, 120, 40}} {
 		place, err := openScratch(cfg, t.TempDir(), c.backend, "magnum-volume-probe-c0ffee17")
 		if err != nil {
 			t.Fatalf("%s: %v", c.backend, err)
@@ -576,6 +581,11 @@ func TestTheProbesPlaceIsASessionOrASpaceOfItsOwn(t *testing.T) {
 		}
 		if place.remove == nil {
 			t.Errorf("%s: no removal of the place, want one (a Rex session, a herdr-core space: the T1 review's P3-3)", c.backend)
+		}
+		// Its pane starts at the configured size, as every pane magnum
+		// makes there (the T1 review's P3-6).
+		if sized, ok := place.backend.(interface{ Size() terminal.Size }); !ok || sized.Size() != (terminal.Size{Cols: c.cols, Rows: c.rows}) {
+			t.Errorf("%s: the place's panes start at %+v, want %dx%d", c.backend, place.backend, c.cols, c.rows)
 		}
 	}
 	// herdr-core's removal lists the space's terminals (hcterm's Destroy),

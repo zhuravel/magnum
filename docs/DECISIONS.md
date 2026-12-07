@@ -7816,6 +7816,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests that failed first: TestParseSizeReadsColumnsByRows (both edges and one past each, each side alone,
     and the range in every refusal). The config check's cases name the range too. Mutants, all killed: no lower
     bound, the upper bound open, the rows bounded by the columns', the lower bound open.
+- **The volume probe's own pane starts at the configured size** (2026-12-07, bridge T2, the T1 review's P3-6).
+  - Why: `openScratch` built its adapters without `WithSize`, so the probe ran at 80x24 on Rex and the core's
+    headless size on herdr-core, unlike every other pane magnum makes there. Harmless (its reads are unwrapped),
+    but not what F2 promised.
+  - Now the probe's Rex place takes `[rex] size` and its herdr-core place `[herdr_core] size`.
+  - Test that failed first: TestTheProbesPlaceIsASessionOrASpaceOfItsOwn (each place at its own backend's
+    configured size). Mutants, both killed: no size on Rex, Rex's size on herdr-core.
 
 ## Screens and commands
 

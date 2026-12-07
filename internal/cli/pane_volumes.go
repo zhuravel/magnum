@@ -145,8 +145,10 @@ type scratchPlace struct {
 
 // openScratch is the probe's place labeled label on magnum's own server of
 // backend: a Rex session of its own on [rex] socket, or a herdr-core space of
-// its own in the core on [herdr_core] socket, each taken away by its remove.
-// It starts no server: on one that is down the group's open fails.
+// its own in the core on [herdr_core] socket, each taken away by its remove,
+// its pane at the size of every pane magnum makes there ([rex] size,
+// [herdr_core] size). It starts no server: on one that is down the group's
+// open fails.
 func openScratch(cfg *config.Config, home, backend, label string) (scratchPlace, error) {
 	if backend == terminal.BackendRex {
 		cli, err := rexterm.FindCLI(cfg.Rex.Binary, home)
@@ -157,12 +159,14 @@ func openScratch(cfg *config.Config, home, backend, label string) (scratchPlace,
 		if err != nil {
 			return scratchPlace{}, err
 		}
+		b = b.WithSize(cfg.Rex.PaneSize())
 		return scratchPlace{backend: b, remove: b.Destroy}, nil
 	}
 	b, err := hcterm.New(terminal.Endpoint{Backend: backend, Name: label, Socket: cfg.HerdrCore.Socket})
 	if err != nil {
 		return scratchPlace{}, err
 	}
+	b = b.WithSize(cfg.HerdrCore.PaneSize())
 	return scratchPlace{backend: b, remove: b.Destroy}, nil
 }
 
