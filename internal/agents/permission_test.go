@@ -69,6 +69,31 @@ const (
   Press enter to confirm or esc to cancel
 `
 	claudeRejected = "⏺ Bash(rm -rf \"$S/run\")\n  ⎿  User rejected the command\n\n  ⎿  Interrupted · What should Claude do instead?\n\n" + "╭──────╮\n│ >    │\n╰──────╯\n"
+	// claudeScrolledPrompt is the dialog that blocked claude-review in an
+	// 80x24 Rex block (2026-12-07, the S13 trial): the dialog scrolls, so
+	// its body's top is gone and a scroll marker sits under the options,
+	// and the composer's top rule, labelled with the session's name, closes
+	// the screen.
+	claudeScrolledPrompt = ` │ EOF
+ │ cp "$S/fixtest/clamp/span_test.go" "$S/fixtest-m1/clamp/span_test.go"; cd
+ │ "$S/fixtest" && gofmt -l . && go vet -tags ci ./... && echo ok
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ Dangerous rm operation on possibly-empty variable path: "$S/$v" in ` + "`rm -rf" + `
+ │ "$S/$v"` + "`" + ` (rewrite it as "${S:?}/${v:?}" or use a literal path)
+ ⚠ Claude Code will automatically block this request in 0:19, to avoid holding
+ up an unattended session
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ ↑ 51 more lines
+ Esc to cancel · Tab to amend
+───────────────────────────────────────── PR #8 claude-review - example ─
+`
+	// claudeComposer is Claude Code's composer under a transcript: its top
+	// rule labelled with the session's name, the prompt line, its bottom
+	// rule and a status line.
+	claudeComposer = "──────────────────────────────────────── PR #8 claude-review - example ─\n❯ \n" +
+		"────────────────────────────────────────────────────────────────────────\n  ? for shortcuts\n"
 )
 
 func TestDetectPermissionPrompt(t *testing.T) {
@@ -92,10 +117,23 @@ func TestDetectPermissionPrompt(t *testing.T) {
 		{"codex edits", codexEditsPrompt, true, "Would you like to make the following edits?", "2", "No, and tell Codex what to do differently (esc)"},
 		{"allow y/n", "Allow? (y/n)\n", true, "Allow? (y/n)", "", ""},
 		{"allow command [y/N]", "  Allow command `make deploy`? [y/N]\n\n  esc to cancel\n", true, "Allow command `make deploy`? [y/N]", "", ""},
+		{"claude scrolled in a 24-row pane, a scroll marker and the labelled composer rule under it", claudeScrolledPrompt, true,
+			"Do you want to proceed?", "2", "No"},
+		{"claude scrolled down", strings.Replace(claudeScrolledPrompt, "↑ 51 more lines", "↓ 3 more lines", 1), true,
+			"Do you want to proceed?", "2", "No"},
+		{"claude with the labelled composer rule under it", claudeRmPrompt + "────────────────────────────── PR #8 claude-review - example ─\n",
+			true, "Bash command · from the code-review agent", "2", "No"},
 
 		{"transcript quoting the question", "⏺ The installer asks \"Do you want to proceed?\" before it deletes anything.\n\n> \n", false, "", "", ""},
 		{"question alone in output", "Do you want to proceed?\nThe script continues without asking.\n", false, "", "", ""},
 		{"quoted prompt the output continues under", strings.TrimSuffix(claudeRmPrompt, "\n") + "\n⏺ That was the prompt the docs describe; moving on.\n", false, "", "", ""},
+		{"quoted prompt, a scroll marker and output under it", claudeRmPrompt + " ↑ 4 more lines\n⏺ That was the prompt the docs describe; moving on.\n",
+			false, "", "", ""},
+		{"quoted prompt under the composer", claudeRmPrompt + claudeComposer, false, "", "", ""},
+		{"quoted prompt and a line that talks of more lines", claudeRmPrompt + " ↑ 51 more lines were added\n", false, "", "", ""},
+		{"quoted prompt and a short labelled rule of output", claudeRmPrompt + "─── note ─\n", false, "", "", ""},
+		{"quoted prompt and a labelled rule with text after it", claudeRmPrompt +
+			"────────────────────────────── PR #8 claude-review - example ─ and more\n", false, "", "", ""},
 		{"no cursor on any option", strings.Replace(claudeRmPrompt, "❯ 1. Yes", "  1. Yes", 1), false, "", "", ""},
 		{"no No option", strings.Replace(claudeRmPrompt, "2. No", "2. Yes, always", 1), false, "", "", ""},
 		{"no Yes option", strings.Replace(claudeRmPrompt, "1. Yes", "1. Maybe", 1), false, "", "", ""},
@@ -413,6 +451,34 @@ func TestObserveSamePromptWaitsOneTick(t *testing.T) {
 	}
 	if n := len(e.promptEvents(EventPromptDenied)); n != 2 {
 		t.Fatalf("denied events = %d, want 2", n)
+	}
+}
+
+// The S13 trial's dialog (2026-12-07): Claude Code's dangerous-rm prompt in
+// an 80x24 Rex block, scrolled, with a scroll marker under its options and
+// the composer's labelled rule at the bottom, which magnum logged as "agent
+// waits on a dialog" three times and denied none of. It is denied once, by
+// the number of its No, and the screen that shows it a tick later is the
+// same prompt, not denied again.
+func TestObserveDeniesClaudesScrolledDialogOnce(t *testing.T) {
+	e := newEnv(t)
+	e.started()
+	run := e.blockedOn(RoleClaude, claudeScrolledPrompt)
+	e.h.onKeys = func(*fakeHerdr, string, []string) {} // the screen has not caught up yet
+	o := e.observe()[RoleClaude]
+	if o.Kind != ObsPromptDenied || o.Run == nil || o.Run.ID != run {
+		t.Fatalf("observation = %+v, want prompt_denied for run %s", o, run)
+	}
+	if got, want := e.keysSent(), []string{claudeAgent + ":2", claudeAgent + ":esc"}; !slices.Equal(got, want) {
+		t.Fatalf("keys = %q, want %q", got, want)
+	}
+	e.clock.Add(5 * time.Second)
+	if o := e.observe()[RoleClaude]; o.Kind != ObsPromptDenied || len(e.keysSent()) != 2 {
+		t.Fatalf("the next tick = %+v, keys %q; want the same prompt left to catch up", o, e.keysSent())
+	}
+	evs := e.promptEvents(EventPromptDenied)
+	if len(evs) != 1 || !strings.Contains(evs[0].Message, "Do you want to proceed?") {
+		t.Fatalf("denied events = %+v, want one", evs)
 	}
 }
 

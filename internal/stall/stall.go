@@ -232,6 +232,13 @@ func Rebuild(vols []string) string {
 	return "each rebuild makes macOS ask again for access to " + list(vols) + "; the daemons block until you allow it"
 }
 
+// Grant is the fix for a program macOS holds from reading a volume other
+// than the boot volume: "allow Rex Server under System Settings > Privacy &
+// Security > Files and Folders > Removable Volumes".
+func Grant(program string) string {
+	return "allow " + program + " under System Settings > Privacy & Security > Files and Folders > Removable Volumes"
+}
+
 // list joins vols as a sentence does: "a", "a and b", "a, b and c".
 func list(vols []string) string {
 	if len(vols) < 2 {

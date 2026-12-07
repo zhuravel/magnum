@@ -14,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -220,7 +221,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 
 	if _, err := m.d.Herdr.WaitIdleShell(ctx, paneID, IdleShellTimeout); err != nil {
 		if herdr.IsTimeout(err) {
-			return fmt.Errorf("agents: start %s: pane %s: %w: %w", name, paneID, ErrBusy, err)
+			return fmt.Errorf("agents: start %s: pane %s: %w: %w", name, paneID, ErrBusy, m.volumeHint(ctx, err, paneID, checkout))
 		}
 		return fmt.Errorf("agents: start %s: pane %s: %w", name, paneID, err)
 	}
@@ -229,7 +230,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		return err
 	}
 	if err := m.bypassWrapper(ctx, kindName, paneID); err != nil {
-		return fmt.Errorf("agents: start %s: %w", name, err)
+		return fmt.Errorf("agents: start %s: %w", name, m.volumeHint(ctx, err, paneID, checkout))
 	}
 	noDaemon := m.noDaemonFor(ctx, pr, r, kindName, sess, snap)
 	dir := store.Deref(sess.Cwd)
@@ -293,7 +294,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 				return started(m.composerGate(ctx, pr.ID, r, kindName, ref, dir, gate, withPane(a, paneID)))
 			}
 		}
-		return fmt.Errorf("agents: start %s in %s: %w", name, paneID, mapHerdr(err))
+		return fmt.Errorf("agents: start %s in %s: %w", name, paneID, m.volumeHint(ctx, mapHerdr(err), paneID, checkout))
 	}
 	a = withPane(res.Agent, paneID)
 	if a.AgentStatus == herdr.StatusBlocked {
@@ -302,6 +303,30 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		}
 	}
 	return started(m.composerGate(ctx, pr.ID, r, kindName, ref, dir, gate, a))
+}
+
+// volumeHint is err, of a launch's wait on pane's fresh shell, with its
+// likely cause and fix when the wait timed out on a hint backend (Rex,
+// herdr-core) in a pane whose folder dir is on a volume other than the boot
+// volume (Deps.HeldVolume): macOS holds the server's reads there until you
+// allow its program. In the S13 trial on Rex, zsh's path_helper blocked in
+// open() of the folder, and the shell never came up. herdr asks for its own
+// grant, as the app it is. Any other err is returned as it is, and so is
+// one whose ctx ended (the round's own deadline, not the shell's wait).
+func (m *Manager) volumeHint(ctx context.Context, err error, pane, dir string) error {
+	if err == nil || ctx.Err() != nil || !herdr.IsTimeout(err) || m.d.HeldVolume == nil || dir == "" {
+		return err
+	}
+	backend := m.hintAt(pane)
+	if backend == "" {
+		return err
+	}
+	volume, program, ok := m.d.HeldVolume(backend, dir)
+	if !ok {
+		return err
+	}
+	return fmt.Errorf("%w; the pane's folder %s is on %s, and macOS may hold %s from reading it until you %s",
+		err, dir, volume, program, stall.Grant(program))
 }
 
 // composerGate holds the start of a Claude agent on a hint backend, whose

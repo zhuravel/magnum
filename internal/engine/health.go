@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // Pause timing.
@@ -186,6 +187,26 @@ func (e *Engine) openPaneSession(ctx context.Context, cause error, waits string)
 			name, cause, waits), nil)
 }
 
+// paneWhere is where pane is, in the words of a toast: "in herdr", "in Rex"
+// or "in herdr-core", the backend its route prefix names or, with none, the
+// daemon's own binding's; "in its pane" for a prefix or a backend this build
+// does not know (the trial on Rex, bridge T1: every toast said herdr).
+func (e *Engine) paneWhere(pane string) string {
+	backend, _, err := terminal.Route(pane)
+	if err != nil {
+		return "in its pane"
+	}
+	switch cmp.Or(backend, e.d.Binding.BackendName()) {
+	case terminal.BackendHerdr:
+		return "in herdr"
+	case terminal.BackendRex:
+		return "in Rex"
+	case terminal.BackendHerdrCore:
+		return "in herdr-core"
+	}
+	return "in its pane"
+}
+
 func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
 	if o.Kind == "" {
 		return
@@ -203,7 +224,7 @@ func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
 		e.log.Warn("agent waits on a dialog", "subject", subject, "role", o.Role)
 		key := fmt.Sprintf("blocked:%d", o.Session.ID)
 		e.urgent(key, "magnum: "+label+" "+o.Role.Label()+" needs you",
-			"The agent waits on a dialog in herdr (magnum open "+label+").", attentionWindow)
+			"The agent waits on a dialog "+e.paneWhere(store.Deref(o.Session.HerdrPaneID))+" (magnum open "+label+").", attentionWindow)
 		sess := o.Session
 		e.revealAttention(ctx, o.PRID, &sess, "", key)
 	case agents.ObsLost:

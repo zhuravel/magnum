@@ -64,16 +64,27 @@ type (
 		Options *shellOptions `json:"options,omitempty"`
 	}
 	shellOptions struct {
-		Cwd string            `json:"cwd,omitempty"`
-		Env map[string]string `json:"env,omitempty"`
+		Cwd  string            `json:"cwd,omitempty"`
+		Env  map[string]string `json:"env,omitempty"`
+		Size *blockSize        `json:"size,omitempty"`
+	}
+	// blockSize is the shell flavor's starting size (Rex's own with none:
+	// 80x24).
+	blockSize struct {
+		Columns int `json:"columns"`
+		Rows    int `json:"rows"`
 	}
 )
 
-// shellLayout is a layout of one shell block in cwd with env.
-func shellLayout(cwd string, env map[string]string) layout {
+// shellLayout is a layout of one shell block in cwd with env, started at
+// size (the zero Size: Rex's own).
+func shellLayout(cwd string, env map[string]string, size terminal.Size) layout {
 	l := layout{Block: layoutBlock{Flavor: shellFlavor}}
-	if cwd != "" || len(env) > 0 {
+	if cwd != "" || len(env) > 0 || size.Set() {
 		l.Block.Options = &shellOptions{Cwd: cwd, Env: env}
+	}
+	if size.Set() {
+		l.Block.Options.Size = &blockSize{Columns: size.Cols, Rows: size.Rows}
 	}
 	return l
 }

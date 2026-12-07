@@ -168,6 +168,12 @@ type doctorDeps struct {
 	// on (stall.Detector.Volumes: the mount table, nothing on a volume
 	// opened), which the signature check reads; nil names none.
 	Volumes func(paths []string) []string
+	// Mounted reports whether a volume Volumes names is mounted now
+	// (stall.Detector.Mounted); nil counts each one as mounted.
+	Mounted func(volume string) bool
+	// ScratchPane opens the volume probe's place on magnum's server of a
+	// backend (pane_volumes.go: openScratch); nil probes no server.
+	ScratchPane scratchOpener
 }
 
 // stat is d.Stat, or os.Stat when there is no seam.
@@ -205,6 +211,10 @@ func runDoctor(c *Context, asJSON bool, panes string, pos []string) int {
 		DaemonPID:  func() (int, error) { return engine.DaemonPID(a.Layout) },
 		FactoryPID: func() (int, error) { return factory.DaemonPID(a.Layout) },
 		Volumes:    stall.System().Volumes,
+		Mounted:    stall.System().Mounted,
+		ScratchPane: func(_ context.Context, cfg *config.Config, backend, label string) (scratchPlace, error) {
+			return openScratch(cfg, inspHome(), backend, label)
+		},
 	}
 	if a.MySQL != nil {
 		d.MySQL = a.MySQL

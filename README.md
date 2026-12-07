@@ -455,12 +455,19 @@ window that you open on `session`, where magnum shows a pane (see below). `""` s
 to a folder above it, also before your window has made it, and so is `$XDG_CONFIG_HOME/herdr-app` when that
 variable is set, because that window shows your core session.
 
+`size` in either table (`"200x50"`) is the size, in columns by rows, that magnum's new panes start at
+there. A pane that no app shows keeps that size, so an agent's dialog with its options fits on its screen.
+`""` is the backend's own size: 80x24 on Rex, the core's headless size on herdr-core (200x120 unless hc's
+configuration says otherwise). Each side must be from 1 to 65535. A Rex for Mac window that owns the block,
+or a Herdr app window that attaches to the terminal, resizes it to the window. `[herdr]` has no such key.
+
 ```toml
 [rex]
 binary = ""
 review_session = "reviews"
 factory_session = "factory"
 max_windows = 256
+size = "200x50"
 
 [herdr_core]
 binary = ""
@@ -468,6 +475,7 @@ session = "magnum"
 review_space = "reviews"
 factory_space = "factory"
 app_home = "~/.config/herdr-app-magnum"
+size = "200x50"
 ```
 
 magnum runs a pane server of its own for `"rex"` and `"herdr-core"`, never one of yours. Its Rex server
@@ -478,6 +486,29 @@ rules off, so only magnum brings an agent back. Its environment holds `PATH`, `H
 herdr-core core of `[herdr_core] session` starts with `hc server start` in the same environment. It then
 runs on by itself (its own process session, not a job of launchd's) until a reboot, a logout or
 `hc server stop`. Nothing starts either one while `[panes]` runs magnum's panes in herdr.
+
+macOS asks each program before it reads a volume other than the boot volume (Removable Volumes). Until you
+allow magnum's pane server, a shell whose folder is on such a volume (`/Volumes/Work`) waits at its start for
+that consent, and the agent never starts in it. The program to allow is the app the server's binary is in:
+`Rex Server` for the rex CLI in Rex for Mac's server bundle, `Herdr Core` for hc. When a launch on Rex or
+herdr-core times out in a pane whose folder is on such a volume, the start's error and the PR's attention line
+name the likely cause and the fix: `macOS may hold Rex Server from reading /Volumes/Work, where the pane's
+shell starts: the launch timed out`, then `allow Rex Server under System Settings > Privacy & Security > Files
+and Folders > Removable Volumes (a prompt may be waiting there), then magnum review <PR>`. On Linux there is no
+such grant.
+
+`magnum doctor` and `magnum panes up` ask the server before a launch does. The server opens a scratch place of
+its own (a Rex session or a herdr-core space named `magnum-volume-probe-<nonce>`), and a shell in it starts in
+your home folder. That shell lists each folder on such a volume that magnum's panes start in or clone into: each
+pool's first slot and main clone, each factory repository's first copy and main clone, and each watch's
+`clone_root`. The probe then takes its place away, also when it fails. Doctor shows the result in a `rex volumes`
+or `herdr-core volumes` row for each server it checks. A folder that the shell does not list within 10 seconds is a
+FAIL: `magnum's Rex server did not list /Volumes/Work/... within 10s: macOS may hold Rex Server from reading
+/Volumes/Work (a prompt may be waiting there)`. The fix is the grant, then `magnum doctor` again. A folder that the
+shell cannot list is a FAIL too. `magnum panes up` prints the same FAIL and its fix and exits 1, but it leaves the
+server running. A shell that does not answer its first line within 15 seconds is a WARN, and a server that does not
+answer is a SKIP. A volume that is not mounted is not probed. magnum itself never opens these folders for the
+probe: it reads their volumes from the mount table.
 
 When `[panes]` selects `"rex"` or `"herdr-core"`, each daemon's start brings up the server its own panes
 run on, as `magnum panes up` does, and says so in its log: `backend` for the review daemon, `factory` for
@@ -519,7 +550,9 @@ On herdr nothing of this runs: herdr restores its agents, and magnum adopts them
 - `magnum panes up rex|herdr-core [--dry-run]` brings one up before any config selects it, and prints what
   it writes and starts. For Rex it writes `init.lua` and the plist, and loads the job when launchd does not
   know it. A job that runs is left running, also when its plist changed. For herdr-core it starts the core
-  when none answers. `magnum install` does the same for the servers `[panes]` selects.
+  when none answers. Then it checks that the server reads the folders of magnum's panes on volumes other
+  than the boot volume (see above), and exits 1 when it does not. `magnum install` does the same for the
+  servers `[panes]` selects, without that check.
 - `magnum panes restart [rex|herdr-core] --drain [--timeout D] | --now` is the only way either restarts.
   Like `daemon-restart`, it needs `--drain` or `--now`. `--drain` starts nothing new in both daemons, waits
   for their work in flight, restarts the server and lifts both drains. A Rex restart ends every program in
@@ -10372,7 +10405,10 @@ review agent's pane (where `MAGNUM_REPORT_DIR` or `MAGNUM_PR_URL` is set) and in
 `MAGNUM_STAGING_RESOLVE` is set), so a steered agent cannot act for the operator. The other commands have no such guard (`resume`, `snooze`, `star`, `release`, `unpin`, `codex-flag` and
 `retro` among them). An approval prompt that stops an agent
 during a review (Claude Code asks before some commands even with `--dangerously-skip-permissions`) is
-answered No, never Yes, at most 10 times per run and recorded as an `agent.prompt_denied` event, and an
+answered No, never Yes, at most 10 times per run and recorded as an `agent.prompt_denied` event (a prompt is
+one while nothing but blank lines, rules, key hints, a scroll marker such as `↑ 51 more lines` of a dialog that
+scrolls in a short pane, and Claude Code's composer rule labelled with the session's name follow its options;
+text of any other kind under it is output that quotes a prompt), and an
 agent that stops after the No is told once to finish without the command (`after_deny_prompt`), a Claude
 agent as soon as its transcript shows the turn ended, even while a forked `/code-review` keeps it busy; set
 `on_permission_prompt = "wait"` under `[kinds.<name>]` to leave such prompts to you, or on one `[[role]]` or

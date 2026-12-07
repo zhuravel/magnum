@@ -361,6 +361,44 @@ func TestExplainsADeadLaunchThatHoldsTheName(t *testing.T) {
 	}
 }
 
+// In the S13 trial on Rex, three rounds failed as "the shell did not echo
+// the removal (attempt 3/3)" while macOS held Rex Server from reading the
+// pane's folder on /Volumes/Work (bridge T1, F1b). The start's error now
+// ends with that likely cause (agents' volumeHint), and the attention line
+// says it: which program, which volume, and the fix before the retry, for
+// any of the launch's waits, three attempts or one; a folder with spaces
+// in it reads as well.
+func TestExplainsALaunchThatMacOSHeldOnAVolume(t *testing.T) {
+	const hint = "; the pane's folder /Volumes/Work/review slots/talkable.review1 is on /Volumes/Work, and macOS may hold Rex Server " +
+		"from reading it until you allow Rex Server under System Settings > Privacy & Security > Files and Folders > Removable Volumes"
+	for _, tc := range []struct{ name, msg, summary string }{
+		{"the bypass echo, three attempts",
+			"3 attempts on 5d01cfa: start codex-review: agents: start mg-8-codex-review-5d01cf: bypass the codex wrapper in pane " +
+				"rex:block:01a24df1-fee5-781e-8738-9f91214e08ce: the shell did not echo the removal (attempt 3/3): agent timed out: " +
+				"herdr pane.wait_output: timeout" + hint, "agents failed 3× on 5d01cfa: "},
+		{"the agent's start, retrying",
+			"start claude-review: agents: start mg-8-claude-review-5d01cf in hc:t7: agent timed out: herdr agent.start: timeout: not ready" + hint,
+			"agents failed: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Explain("", tc.msg, "talkable#8")
+			wantCause := "macOS may hold Rex Server from reading /Volumes/Work, where the pane's shell starts: the launch timed out"
+			if r.Kind != KindFailed || r.Stage != StageAgents || r.Cause != wantCause || r.Summary != tc.summary+wantCause {
+				t.Fatalf("reason %+v", r)
+			}
+			wantFix := "allow Rex Server under System Settings > Privacy & Security > Files and Folders > Removable Volumes " +
+				"(a prompt may be waiting there), then `magnum review talkable#8`"
+			if r.Fix != wantFix {
+				t.Fatalf("fix %q, want %q", r.Fix, wantFix)
+			}
+		})
+	}
+	other := Explain("", "start codex-review: agents: start mg-8-codex-review-5d01cf in w1:p2: agent timed out: herdr agent.start: timeout: not ready", "talkable#8")
+	if strings.Contains(other.Cause, "macOS") || strings.Contains(other.Fix, "Removable Volumes") {
+		t.Fatalf("a start that timed out with no hint names a volume grant: %+v", other)
+	}
+}
+
 // A park whose cause is on magnum's side (a setup or round that failed, the
 // agent API overloaded, the judge blocked or stopped without a review,
 // magnum's own identity) is told apart from one that asks the PR's author

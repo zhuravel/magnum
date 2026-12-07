@@ -7613,6 +7613,139 @@ skill versions); people add theirs to the sections before it, at the end of the 
     None asserts less than before.
   - A mutant that survives: a PR the registry cannot read in `resumeTaken` drops the sessions it took. The
     same keep was untested at 318c218b: the fakes cannot fail one read of the registry.
+- **A permission prompt may have a scroll marker and Claude Code's labelled composer rule under it** (2026-12-07,
+  bridge T1, F3).
+  - Why: in the S13 trial on Rex, claude-review hit Claude Code's dangerous-rm dialog in an 80x24 block (Rex's
+    size for a block no client views). The dialog scrolled: `↑ 51 more lines` sat under its options, and the
+    composer's top rule, labelled with the session's name (`──── PR #8 claude-review - example ─`), closed the
+    screen. `detectPermissionPrompt` took neither for what may follow a live prompt, so magnum logged "agent
+    waits on a dialog" three times and denied nothing, while Claude Code blocks such a request by itself after
+    about 20 seconds.
+  - Now `promptTail` takes, under the options, a blank line, a rule, a key hint, a scroll marker
+    (`permScroll`: `↑` or `↓`, a number and "more line(s)", the whole line) and the composer's labelled rule
+    as `bareComposer` reads it (`composerRuleLine`, at least `composerRuleMin` runes). Anything else under the
+    options is still output that quotes a prompt: a sentence about more lines, a short labelled rule, a rule
+    with text after it, and the composer itself (its prompt line).
+  - The prompt's identity (`promptKey`) is its lines from title to last option, so the marker's count, which
+    changes as the dialog scrolls, never makes it another prompt.
+  - Tests that failed first: TestDetectPermissionPrompt's three cases with the marker or the labelled rule,
+    and TestObserveDeniesClaudesScrolledDialogOnce (the trial's screen, denied once and left to catch up a tick
+    later). Its new negative cases pin the rest. Mutants, all killed: no marker, no labelled rule, a labelled
+    rule of any length, a marker regex not anchored at its end, any line that starts with a rule.
+- **A test pins the gone mark's 30-second floor from below** (2026-12-07, bridge T1, F5; the S13 fix-2 review's
+  P3-1). Test only.
+  - Why: both tests of the floor ticked at +1 s (must not act) and +30 s (must act), so any floor from about 2 s
+    to 30 s passed them; a floor of 15 s (`goneAskAfter/2` in `markTooNew`) passed the whole engine package. A
+    shorter floor brings back Rex's restore race for restores slower than it.
+  - TestATickAKickStartsRightAfterARoutedPlacesGoneMarkDoesNotAct and
+    TestTheOwnPlaceThePeriodicCheckFindsGoneIsNotActedOnInItsOwnTick now tick at +29 s too, which must ask
+    nothing and forget no id; the tick at +30 s acts as before. Mutants: the 15 s floor survived both tests
+    before and is killed by both now; a 29 s floor is killed too.
+- **The toast of an agent that waits on a dialog says where its pane is** (2026-12-07, bridge T1, F4).
+  - Why: the toast said "The agent waits on a dialog in herdr" for every backend, so in the S13 trial on Rex it
+    sent you to an app that did not hold the pane.
+  - Now `paneWhere` takes the backend from the pane's route prefix (`terminal.Route`) or, with none, from the
+    daemon's own binding: "in herdr", "in Rex" or "in herdr-core". A prefix this build does not know, or a
+    backend it has no words for, says "in its pane". `magnum open <PR>` stays in the line, since it works on
+    every backend.
+  - Test that failed first: TestTheDialogToastSaysWhereThePaneIs (herdr's own pane, the own binding on Rex and
+    on herdr-core, panes routed to Rex, herdr-core and herdr, an unknown prefix). Mutants, all killed: an unknown
+    prefix said as herdr, the binding before the route, herdr in place of the binding, Rex or herdr-core said as
+    herdr, herdr said as "its pane". The last "in its pane" (an own binding of a backend this build does not
+    know) has no test: the config refuses such a backend.
+- **magnum's new panes on Rex and herdr-core start at 200x50** (2026-12-07, bridge T1, F2).
+  - Why: in the S13 trial on Rex, every block started at Rex's own 80x24, and no client resizes a block that
+    no one views. Claude Code's dangerous-rm dialog did not fit: its options scrolled, with `↑ 51 more lines`
+    under them (F3).
+  - What the backends take, from their own docs and a live probe on a server of the probe's own: Rex 1.0.1's
+    shell flavor has a `size` option (`columns`, `rows`, each 1 to 65535; "Left out, it starts at 80 columns by
+    24 rows"), and `com.superlogical.terminal.resize` changes it later "at once if the caller owns the block or
+    no client does". hc 0.1.23's `terminal.run` takes `size` (`cols`, `rows`), "Omitted: the configured
+    headless size (default 200 columns by 120 rows). Later viewers resize normally." (`hc schema`). So both
+    size a pane as they make it, with no second call.
+  - Now `[rex] size` and `[herdr_core] size` (`"200x50"` by default, COLSxROWS, `""` for the backend's own)
+    reach the adapters through `app.openAdapter` (`rexterm.Backend.WithSize`, `hcterm.Backend.WithSize`), which
+    put the size in every new block's layout (a session's first window, a new window, a split) and every
+    `terminal.run`. `terminal.ParseSize` reads the key; config refuses anything else. herdr is unchanged.
+  - Not probed: what a Rex block's size becomes when a client that owned it detaches. A viewer that attaches
+    sizes the pane to its window on both backends, as before.
+  - Tests that failed first: TestParseSizeReadsColumnsByRows, TestNewBlocksStartAtTheSizeTheBackendIsGiven,
+    TestNewTerminalsStartAtTheSizeTheBackendIsGiven, TestEachAdapterStartsItsPanesAtTheConfiguredSize,
+    TestTheUserLayerSetsThePaneSizes, and the size cases of the config's defaults and checks. The live tests
+    TestLiveRexBlocksStartAtTheirSize and TestLiveHerdrCoreTerminalsStartAtTheirSize read `stty size` in each
+    new pane: 50 200 with a size, 24 80 on Rex and 120 200 on herdr-core without one. Mutants, all killed but
+    two that showed dead code, which is gone: the parser's length guard and its check for the `x`.
+- **A launch that times out on Rex or herdr-core in a folder on another volume names the volume grant**
+  (2026-12-07, bridge T1, F1b).
+  - Why: in the S13 trial on Rex, every pane whose folder was on /Volumes/Work hung at its login. zsh's
+    `/etc/zprofile` runs path_helper, which blocked in `open()` of the folder while Rex Server had no Removable
+    Volumes grant. Three rounds failed as "the shell did not echo the removal (attempt 3/3)" alone, and the PR
+    went to needs-attention with a generic fix.
+  - Now the agents' `volumeHint` adds the likely cause and the fix to a start's error when one of the launch's
+    waits on a fresh shell times out (the first wait for an idle shell, the bypass wrapper's echo, the agent's
+    own start), on a hint backend, in a pane whose folder is on a volume other than the boot volume
+    (`Deps.HeldVolume`, `app.HeldVolume`: stall's reader of the mount table, which never looks at the volume).
+    The attention line reads it back (`heldVolume`): "macOS may hold Rex Server from reading /Volumes/Work,
+    where the pane's shell starts: the launch timed out", and the fix "allow Rex Server under System Settings >
+    Privacy & Security > Files and Folders > Removable Volumes (a prompt may be waiting there), then `magnum
+    review <PR>`".
+  - The program is the app its server's binary is in (`stall.Detector.Program`, `app.PaneServer`): "Rex Server"
+    for the CLI in Rex for Mac's server bundle, "Herdr Core" for hc's link into its app, else the binary's
+    name. Links are followed on the boot volume alone.
+  - Not on herdr (herdr asks as the app it is, and the factory heals its own herdr server), not when the
+    round's own context ended, and not on Linux (no such grant: the mount table reader names no volume).
+  - Tests that failed first: TestALaunchThatTimesOutOnAVolumeNamesTheGrant (each of the three waits, and the
+    attention line it gives), TestALaunchNamesTheGrantOnlyWhereItIsLikely,
+    TestAWaitTheRoundEndedOrAPaneWithNoFolderNamesNoGrant, TestExplainsALaunchThatMacOSHeldOnAVolume,
+    TestTheProgramOfABinaryIsItsAppBundle, TestTheGrantWordsNameTheProgramAndTheSetting,
+    TestThePaneServerIsTheAppItsBinaryIsIn and TestHeldVolumeNamesTheVolumeAndTheProgram. Mutants: all killed
+    but two equivalent ones (the attention pattern's lazy groups made greedy). The wiring into the two daemons'
+    agents managers has no test of its own.
+- **Doctor and `magnum panes up` ask magnum's pane server whether it reads the panes' folders on another volume**
+  (2026-12-07, bridge T1, F1a).
+  - Why: the start error above names the grant only after a launch timed out, three rounds in. The grant can be
+    checked before any round, by the server itself: only its own programs show what macOS lets it read.
+  - Now: doctor has a `<backend> volumes` row for each pane server it checks (`--panes`, or a backend that
+    `[panes]` or a watch selects), after the server's own rows. `magnum panes up` runs the same probe once the
+    server answers. A FAIL exits 1 and leaves the server running. A dry run and a daemon's start do not probe.
+  - The probe (`internal/cli/pane_volumes.go`) opens a scratch place of its own:
+    - on Rex, a session labeled `magnum-volume-probe-<nonce>`, which the new `rexterm.Backend.Destroy`
+      (`session.destroy`) takes away after;
+    - on herdr-core, a space of that label, which goes with its terminal.
+    Its shell starts in the home folder and must echo a first line. The probe types that line again every 3 s,
+    because a shell that starts may drop what is typed meanwhile. Then the probe types one line of POSIX shell. For
+    each folder it runs `/bin/ls -a`, on the folder's volume while the folder is not there yet, and echoes ok or no,
+    then end. The typed marks are split by `""`, so the echo of the typed line never reads as its output.
+  - The folders are ReviewWorkPaths and FactoryWorkPaths without `[staging] mirror_dir`, which magnum alone reads.
+    Only folders on a volume other than the boot volume count, from stall's reader of the mount table. magnum's own
+    process never opens them. A volume that the mount table does not list (`stall.Detector.Mounted`) is said and
+    not probed. On Linux the reader names no volume, so nothing is probed.
+  - Results: every folder listed is a PASS. A folder the shell cannot list is a FAIL, with the grant or the
+    folder's mode as the fix. A folder not listed within 10 s is a FAIL: "macOS may hold Rex Server from reading
+    /Volumes/Work (a prompt may be waiting there)", with `stall.Grant` and `magnum doctor` again. A shell that does
+    not answer its first line within 15 s is a WARN: its startup files may read the volume. A server that does not
+    answer, or an interrupt, is a SKIP. The probe's steps run under one deadline (25 s), and the cleanup has 10 s of
+    its own that outlive an interrupt. A place the cleanup could not take away is named in the row.
+  - Rex's `session.destroy` joins `rexterm.Methods()`, which doctor's `rex api` row requires. Rex 1.0.1 has it
+    (`rex api describe session.destroy`, probed: input `session_id`, answer `{}`).
+  - Rejected: a window in the review or factory session (a window in a daemon's live session, and a session the
+    probe made would stay after it); a `cd` into the folder (a `cd` function of yours may wrap it, and `ls`
+    opens the folder as path_helper's open did); one listing of the volume's root alone (it says nothing of the
+    folders' modes).
+  - Live: rexterm's TestLiveRexDestroyTakesTheSessionAway. A throwaway test ran the probe on a Rex server and a
+    herdr-core session of its own, with folders under /tmp (one readable, one missing, one of mode 000): the 000
+    folder failed with "cannot list", the other two passed, about 0.45 s a probe on Rex and 2.4 s on herdr-core,
+    and no session or terminal stayed. No folder on /Volumes was probed live.
+  - Tests that failed first: TestTheVolumeProbeListsEachFolderFromTheServersOwnShell,
+    TestTheVolumeProbeFailsWithTheGrantWhenAReadNeverEnds, TestTheVolumeProbeFailsWhenTheServerCannotListAFolder,
+    TestTheVolumeProbeWarnsWhenItsShellNeverAnswers, TestTheVolumeProbeSkipsAServerItCannotOpenAPlaceOn,
+    TestTheVolumeProbeTakesItsPlaceAwayWhenInterrupted, TestTheVolumeProbeOpensNothingWithoutAFolderToRead,
+    TestTheVolumeProbeReadsThePanesFoldersOnOtherVolumes, TestPanesUpProbesTheVolumesOfTheServerItBroughtUp,
+    TestDoctorProbesTheVolumesOfEachPaneServerItChecks, TestTheProbesPlaceIsASessionOrASpaceOfItsOwn,
+    TestDestroyTakesTheSessionAwayWithItsBlocks and TestAVolumeIsMountedWhenTheMountTableListsIt. Mutants: all
+    killed but one equivalent (the marks read with Contains in place of HasPrefix: the split marks never match a
+    typed line either way). The real places and the mount table in runDoctor and daemonSys have no test of their
+    own: a test never reaches a server.
 
 ## Screens and commands
 

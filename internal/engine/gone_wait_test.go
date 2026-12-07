@@ -176,7 +176,17 @@ func TestATickAKickStartsRightAfterARoutedPlacesGoneMarkDoesNotAct(t *testing.T)
 	if why := r.e.routeWait(r.sandbox.ID, "zhuravel/sandbox"); !strings.Contains(why, "30s") {
 		t.Fatalf("the sandbox's PR waits %q, want it to say the second ask comes 30s after the mark", why)
 	}
-	r.clock.Add(29 * time.Second)
+	r.clock.Add(28 * time.Second)
+	if err := r.moveTick(); err != nil { // 29 s after the mark: the floor is 30 s, not less
+		t.Fatal(err)
+	}
+	if all, _ := r.asked(); len(all) != len(marked) {
+		t.Fatalf("a tick 29 s after the mark asked %+v, want nothing", all[len(marked):])
+	}
+	if ids := r.idsOf(r.sandbox.ID); len(ids) != 2 {
+		t.Fatalf("a tick 29 s after the mark forgot Rex's PR's ids (%v)", ids)
+	}
+	r.clock.Add(time.Second)
 	if err := r.moveTick(); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +236,17 @@ func TestTheOwnPlaceThePeriodicCheckFindsGoneIsNotActedOnInItsOwnTick(t *testing
 	if evs := h.events("herdr.panes_gone"); len(evs) != 1 || !strings.Contains(evs[0].Message, "30s") {
 		t.Fatalf("herdr.panes_gone events %+v, want one saying the second ask comes 30s from the mark at the soonest", evs)
 	}
-	h.advance(29 * time.Second)
+	h.advance(28 * time.Second)
+	if err := h.moveTick(); err != nil { // 29 s after the mark: the floor is 30 s, not less
+		t.Fatalf("a tick 29 s after the mark = %v, want no rebind", err)
+	}
+	if n := bd.count() - asked; n != 1 {
+		t.Fatalf("%d asks by a tick 29 s after the mark, want none more", n-1)
+	}
+	if ids := h.herdrIDPRs(); !slices.Contains(ids, pr.ID) {
+		t.Fatalf("PRs with ids %v, want PR %d's kept 29 s after the mark", ids, pr.ID)
+	}
+	h.advance(time.Second)
 	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
 		t.Fatalf("the tick 30 s after the mark = %v, want the place bound again", err)
 	}

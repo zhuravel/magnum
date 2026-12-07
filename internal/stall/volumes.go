@@ -59,14 +59,7 @@ func (d Detector) Volumes(paths []string) []string {
 	}
 	var at map[string]Mount
 	if err == nil {
-		at = make(map[string]Mount, 2*len(mounts))
-		for _, m := range mounts { // by its spelling, and by its folded case
-			m.Dir = filepath.Clean(m.Dir)
-			at[m.Dir] = m
-			if k := foldKey(m.Dir); at[k].Dir == "" {
-				at[k] = m
-			}
-		}
+		at = table(mounts)
 	}
 	var out []string
 	for _, p := range paths {
@@ -83,6 +76,63 @@ func (d Detector) Volumes(paths []string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// table is mounts by each one's folder: by its spelling, and by its folded
+// case.
+func table(mounts []Mount) map[string]Mount {
+	at := make(map[string]Mount, 2*len(mounts))
+	for _, m := range mounts {
+		m.Dir = filepath.Clean(m.Dir)
+		at[m.Dir] = m
+		if k := foldKey(m.Dir); at[k].Dir == "" {
+			at[k] = m
+		}
+	}
+	return at
+}
+
+// Mounted reports whether volume, a mount point as Volumes names it, is
+// mounted now: the mount table lists it, in any case. Nothing is looked at.
+// Without a table to read (none, or a system without the grants) every
+// volume counts as mounted, since nothing tells them apart.
+func (d Detector) Mounted(volume string) bool {
+	mounts, err := d.Mounts()
+	if err != nil {
+		return true
+	}
+	_, ok := mountAt(table(mounts), filepath.Clean(volume))
+	return ok
+}
+
+// appBundle is what macOS's settings call a program in an app bundle: the
+// bundle's name (".../Rex Server.app/Contents/MacOS/rex" is "Rex Server").
+const appBundle = ".app/Contents/MacOS/"
+
+// Program is the program macOS names in its Privacy & Security settings
+// for the binary bin (a pane server's, which runs it): the app bundle bin
+// is in, its links on the boot volume followed (hc links into Herdr
+// Core.app; Rex's CLI is in Rex Server.app), else the binary's own name. A
+// link onto another volume is never followed, nor is any link without a
+// mount table to tell the boot volume by (none to read, or Linux's).
+func (d Detector) Program(bin string) string {
+	p := filepath.Clean(bin)
+	if filepath.IsAbs(p) {
+		if mounts, err := d.Mounts(); err == nil {
+			at := table(mounts)
+			for range maxLinks {
+				next, done, _ := d.walk(p, at)
+				if done {
+					break
+				}
+				p = next
+			}
+		}
+	}
+	if i := strings.Index(p, appBundle); i >= 0 {
+		return filepath.Base(p[:i])
+	}
+	return filepath.Base(p)
 }
 
 // volumeOf walks p from the root: a folder another volume is mounted on

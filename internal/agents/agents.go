@@ -291,6 +291,14 @@ type Deps struct {
 	// magnum (ownShell, captureJob). nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
+	// HeldVolume answers, for the folder dir of a pane on a hint backend
+	// (rex, herdr-core) whose fresh shell timed out at a launch, the volume
+	// other than the boot volume dir is on and the program macOS asks to
+	// allow for that backend's server ("Rex Server"); ok is false for a
+	// folder on the boot volume, and wherever macOS's grants do not exist.
+	// It must never read the volume itself (stall.Detector reads the mount
+	// table). nil = no hint.
+	HeldVolume func(backend, dir string) (volume, program string, ok bool)
 	// NoDaemonDeaths are the launches that died on a kind's no_daemon flag,
 	// shared by the Managers of one daemon (the review daemon's and its learn
 	// agents': Manager.NoDaemonDeaths), so a death one of them reads turns

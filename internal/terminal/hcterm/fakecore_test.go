@@ -2,6 +2,7 @@ package hcterm_test
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,6 +97,7 @@ type fakeTerm struct {
 	onScreen           int // the last lines that are on the screen, at most fakeRows: fewer after a clear
 	dropped            int
 	typed              []string
+	cols, rows         int // the size terminal.run started it at: hc's headless 200x120 with none asked
 }
 
 // fakeReq is one request the core was sent.
@@ -441,9 +443,19 @@ func (f *fakeCore) run(p map[string]any) (any, map[string]any) {
 	} else if _, err := os.Stat(cwd); err != nil {
 		return nil, hcErr(-32000, "spawn_failed", "check the program name and cwd", `cannot start "/bin/zsh": No such file or directory (os error 2)`)
 	}
+	cols, rows := 200, fakeRows // hc's headless size, InitialSize left out
+	if size, ok := p["size"]; ok && size != nil {
+		s, _ := size.(map[string]any)
+		c, _ := s["cols"].(float64)
+		r, _ := s["rows"].(float64)
+		if len(s) != 2 || c < 1 || c > 65535 || r < 1 || r > 65535 {
+			return nil, hcErr(-32602, "invalid_params", "see `hc schema`", fmt.Sprintf("invalid size %v", size))
+		}
+		cols, rows = int(c), int(r)
+	}
 	f.pid++
 	t := &fakeTerm{address: addr, cwd: cwd, argv: []string{"/bin/zsh", "-l"}, pid: f.pid, state: "live",
-		labels: strMap(p["labels"])}
+		labels: strMap(p["labels"]), cols: cols, rows: rows}
 	t.name, _ = p["name"].(string)
 	t.keep, _ = p["keep"].(bool)
 	f.terms = append(f.terms, t)
@@ -586,10 +598,10 @@ func (t *fakeTerm) carries(filter map[string]string) bool {
 // once sampled (not in terminal.run's answer) and while it runs.
 func (t *fakeTerm) record(sampled bool) map[string]any {
 	r := map[string]any{
-		"address": t.address, "argv": t.argv, "cols": 200, "created_ms": 1796353881149, "cwd": t.cwd,
+		"address": t.address, "argv": t.argv, "cols": cmp.Or(t.cols, 200), "created_ms": 1796353881149, "cwd": t.cwd,
 		"die_with_parent": false, "exit_code": nil, "finished_ms": nil, "identity": "ghostty 1.3.2-dev",
 		"keep": t.keep, "labels": maps.Clone(t.labels), "name": nil, "notify": true, "parent": nil, "pid": t.pid,
-		"reason": nil, "reported": t.status != nil, "rm": false, "rows": fakeRows, "screen": "exact", "signal": nil,
+		"reason": nil, "reported": t.status != nil, "rm": false, "rows": cmp.Or(t.rows, fakeRows), "screen": "exact", "signal": nil,
 		"state": t.state, "status": t.status, "status_ms": nil, "template": nil,
 		"title": "alice@example: " + t.cwd, "turn": t.turn,
 	}

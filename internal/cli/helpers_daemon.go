@@ -88,6 +88,13 @@ type daemonGroupSys struct {
 	// Volumes names the volumes other than the boot volume that paths are
 	// on (stall.Detector.Volumes); nil means this machine's mount table.
 	Volumes func(paths []string) []string
+	// Mounted reports whether a volume Volumes names is mounted now; nil
+	// means this machine's mount table (stall.Detector.Mounted).
+	Mounted func(volume string) bool
+	// ScratchPane opens the volume probe's place on magnum's server of a
+	// backend (pane_volumes.go); nil means openScratch, on [rex]'s and
+	// [herdr_core]'s sockets.
+	ScratchPane scratchOpener
 	// HCHello asks the herdr-core core on socket for its hello (panes_server.go);
 	// nil means hcterm's, over the socket, which never starts a core.
 	HCHello func(ctx context.Context, socket string) (hcterm.Hello, error)

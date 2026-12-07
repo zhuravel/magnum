@@ -282,6 +282,9 @@ func runPanesUp(c *Context, dry bool, pos []string) int {
 		fmt.Fprintf(c.Stderr, "magnum panes up: %v\n", err)
 		return 1
 	}
+	if !dry && !paneVolumesUp(ctx, c, backend) {
+		return 1
+	}
 	return 0
 }
 

@@ -48,6 +48,7 @@ type Backend struct {
 	helloWait time.Duration   // bounds each hello; 0 is callTimeout
 	fgCheck   foregroundCheck // Send's look at the foreground on this machine; nil is psForeground
 	app       App             // the Herdr app window Focus shows panes in (app.go); zero focuses nothing
+	size      terminal.Size   // every new terminal's (WithSize); zero: the core's headless size
 }
 
 var (
@@ -68,6 +69,18 @@ func New(ep terminal.Endpoint) (*Backend, error) {
 
 // Endpoint is the space and its core's socket.
 func (b *Backend) Endpoint() terminal.Endpoint { return b.ep }
+
+// WithSize has b start every terminal it runs (Open's, Split's) at size,
+// terminal.run's initial size, and returns b; the zero Size is the core's
+// configured headless size (hc 0.1.23: 200x120 by default). A viewer that
+// attaches resizes it to its own window. Call it before b is used.
+func (b *Backend) WithSize(size terminal.Size) *Backend {
+	b.size = size
+	return b
+}
+
+// Size is the size b starts its terminals at (WithSize).
+func (b *Backend) Size() terminal.Size { return b.size }
 
 // Traits are herdr-core's: no splits (a tab's layout is the app's own); a
 // core that starts again keeps every terminal's address, labels and program
@@ -203,6 +216,9 @@ func (b *Backend) run(ctx context.Context, tab, groupLabel, cwd string, env map[
 	}
 	if len(env) > 0 {
 		params["env"] = env
+	}
+	if b.size.Set() {
+		params["size"] = map[string]int{"cols": b.size.Cols, "rows": b.size.Rows}
 	}
 	var r record
 	err := b.call(ctx, "terminal.run", params, &r)
@@ -461,7 +477,8 @@ func hcKey(k terminal.Key) bool {
 // Read is terminal.read, after terminal.get. hc answers, as one text, the
 // screen and the `lines` lines of history above it that the read asks for:
 // the last rows + lines lines of text the terminal holds (rows the screen's
-// height, 120 headless; blank rows left out). Visible asks for no lines: the
+// height: the size it started at (WithSize), 120 headless when none; blank
+// rows left out). Visible asks for no lines: the
 // screen, at most rows lines. Recent and RecentUnwrapped (and "") ask for
 // Lines lines of history above the screen and keep the last Lines lines of
 // what comes back: at most Lines lines returned, of at most Lines + rows

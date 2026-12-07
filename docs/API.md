@@ -1764,6 +1764,14 @@ type Deps struct {
 	// magnum (ownShell, captureJob). nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
+	// HeldVolume answers, for the folder dir of a pane on a hint backend
+	// (rex, herdr-core) whose fresh shell timed out at a launch, the volume
+	// other than the boot volume dir is on and the program macOS asks to
+	// allow for that backend's server ("Rex Server"); ok is false for a
+	// folder on the boot volume, and wherever macOS's grants do not exist.
+	// It must never read the volume itself (stall.Detector reads the mount
+	// table). nil = no hint.
+	HeldVolume func(backend, dir string) (volume, program string, ok bool)
 	// NoDaemonDeaths are the launches that died on a kind's no_daemon flag,
 	// shared by the Managers of one daemon (the review daemon's and its learn
 	// agents': Manager.NoDaemonDeaths), so a death one of them reads turns
@@ -4216,6 +4224,12 @@ func ForRepo(ctx context.Context, fullName string) context.Context
     watch's destination. A context that names none opens it on the daemon's own
     binding (a retro's, a curation's workspace).
 
+func HeldVolume(cfg *config.Config) func(backend, dir string) (volume, program string, ok bool)
+    HeldVolume is agents.Deps.HeldVolume on this machine: the volume other than
+    the boot volume a pane's folder is on, read from the mount table and never
+    from the volume (stall.System), and the program to allow for the backend's
+    server (PaneServer). None where macOS has no such grants.
+
 func HerdrSession(b terminal.Endpoint) herdr.Session
     HerdrSession is herdr's session of a herdr binding: its name and socket.
 
@@ -4255,6 +4269,15 @@ func NewIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, id c
 func NewLogger(file io.Writer, stderr io.Writer, level slog.Leveler) *slog.Logger
     NewLogger builds magnum's logger: JSON lines to file (when non-nil) plus
     human-readable text to stderr (when non-nil), both behind RedactHandler.
+
+func PaneServer(cfg *config.Config, backend string) string
+    PaneServer is the program macOS names in its Privacy & Security settings for
+    the server of magnum's panes on backend, which reads the panes' folders as
+    that program: the app its binary is in (stall's Program, links followed on
+    the boot volume alone), "Rex Server" for the rex CLI in Rex for Mac's server
+    bundle ([rex] binary, else rexterm.FindCLI's) and "Herdr Core" for hc's link
+    into its app ([herdr_core] binary, else hc on PATH). A binary it cannot find
+    is named as the config names it.
 
 func ParsePanes(raw string) (terminal.Endpoint, error)
     ParsePanes reads a record of kv store.KVHerdrPanes (RecordedPanes):
@@ -6138,6 +6161,11 @@ const DefaultMigrationFolder = "db/migrate"
 
 const DefaultNotesPrompt = "notes-curate.md"
     DefaultNotesPrompt is the curator's prompt file.
+
+const DefaultPaneSize = "200x50"
+    DefaultPaneSize is the size magnum's new panes start at on Rex and
+    herdr-core ([rex] size, [herdr_core] size) unless the config says otherwise:
+    room for an agent's dialog with its options.
 
 const DefaultReadyTimeout = 5 * time.Minute
     DefaultReadyTimeout bounds a round's whole readiness step when neither the
@@ -8161,6 +8189,9 @@ type HerdrCore struct {
 	// own home (HerdrAppYours, $XDG_CONFIG_HOME/herdr-app, or a link to
 	// either: CheckHerdrAppHome), whose window shows your core session.
 	AppHome string `toml:"app_home"`
+	// Size is the size magnum's new terminals start at, COLSxROWS ("" = the
+	// core's configured headless size, 200x120 by default): PaneSize.
+	Size string `toml:"size"`
 }
     HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
     app) where magnum's panes run on [panes] backend (or factory) "herdr-core":
@@ -8168,8 +8199,14 @@ type HerdrCore struct {
     which the Herdr app's sidebar shows.
 
 func DefaultHerdrCore() HerdrCore
-    DefaultHerdrCore is [herdr_core] before any layer: session magnum with the
-    spaces reviews and factory, on the session's own socket.
+    DefaultHerdrCore is [herdr_core] before any layer: session magnum with
+    the spaces reviews and factory, on the session's own socket, terminals of
+    200x50.
+
+func (h HerdrCore) PaneSize() terminal.Size
+    PaneSize is [herdr_core] size as the adapter takes it
+    (hcterm.Backend.WithSize): the zero Size for "", and for a size
+    validateHerdrCore refuses.
 
 type Identity struct {
 	Name            string `toml:"name"`
@@ -9297,6 +9334,10 @@ type Rex struct {
 	// MaxWindows is the server's cap of windows per session (Rex's own
 	// default is 64), which its start passes.
 	MaxWindows int `toml:"max_windows"`
+	// Size is the size magnum's new blocks start at, COLSxROWS ("" = Rex's
+	// own 80x24, which no client changes while none views the block):
+	// PaneSize.
+	Size string `toml:"size"`
 }
     Rex is [rex]: magnum's own Rex server, where its panes run on [panes]
     backend (or factory) "rex". The server is magnum's alone, never the Rex
@@ -9307,7 +9348,11 @@ type Rex struct {
 
 func DefaultRex() Rex
     DefaultRex is [rex] before any layer: the sessions reviews and factory,
-    256 windows each; the paths follow the layout (expandRex).
+    256 windows each, blocks of 200x50; the paths follow the layout (expandRex).
+
+func (r Rex) PaneSize() terminal.Size
+    PaneSize is [rex] size as the adapter takes it (rexterm.Backend.WithSize):
+    the zero Size for "", and for a size validateRex refuses.
 
 type Role struct {
 	// Name: unique, ^[a-z][a-z0-9-]{0,23}$; pane labels, titles, agent
@@ -22091,6 +22136,10 @@ type Deps struct {
 	// in the factory's own session, and names the place it is in. Zero is
 	// the config's ([panes] factory: Config.FactoryPanes).
 	Binding terminal.Endpoint
+	// HeldVolume names the volume and the program to allow when a launch
+	// on Rex or herdr-core times out in a copy on a volume other than the
+	// boot volume (agents.Deps.HeldVolume, app.HeldVolume). nil = no hint.
+	HeldVolume func(backend, dir string) (volume, program string, ok bool)
 }
     Deps are the runtime's collaborators. Config, Herdr, Store,
     Registry and Runner are required. Store is the factory's agents store
@@ -40708,6 +40757,11 @@ func After(interval time.Duration) time.Duration
     After is the stall threshold of a loop that ticks every interval: three
     ticks, and never under MinAfter.
 
+func Grant(program string) string
+    Grant is the fix for a program macOS holds from reading a volume other
+    than the boot volume: "allow Rex Server under System Settings > Privacy &
+    Security > Files and Folders > Removable Volumes".
+
 func Rebuild(vols []string) string
     Rebuild is doctor's warning for a binary whose signature keeps no grant
     across rebuilds (ad hoc, or an identity that is not valid for code signing)
@@ -40747,6 +40801,20 @@ func System() Detector
     System is the Detector of this machine: the kernel's mount table (getfsstat
     without waiting for any file system, on macOS; ErrUnsupported elsewhere),
     os.Lstat and os.Readlink.
+
+func (d Detector) Mounted(volume string) bool
+    Mounted reports whether volume, a mount point as Volumes names it,
+    is mounted now: the mount table lists it, in any case. Nothing is looked at.
+    Without a table to read (none, or a system without the grants) every volume
+    counts as mounted, since nothing tells them apart.
+
+func (d Detector) Program(bin string) string
+    Program is the program macOS names in its Privacy & Security settings for
+    the binary bin (a pane server's, which runs it): the app bundle bin is in,
+    its links on the boot volume followed (hc links into Herdr Core.app; Rex's
+    CLI is in Rex Server.app), else the binary's own name. A link onto another
+    volume is never followed, nor is any link without a mount table to tell the
+    boot volume by (none to read, or Linux's).
 
 func (d Detector) Volumes(paths []string) []string
     Volumes are the mount points of the volumes other than the boot volume that
@@ -45012,6 +45080,25 @@ type Screen struct {
     ReadSpec), and may change when it did not; Truncated says the backend kept
     fewer lines than the read asked for.
 
+type Size struct {
+	Cols, Rows int
+}
+    Size is the size a backend starts magnum's new panes at, in cells:
+    Cols columns by Rows rows ([rex] size, [herdr_core] size). The zero Size
+    is the backend's own: Rex starts a block at 80x24, herdr-core a terminal
+    at its configured headless size. A pane no client views keeps its size,
+    so a dialog taller than it scrolls (the S13 trial on Rex).
+
+func ParseSize(s string) (Size, error)
+    ParseSize reads COLSxROWS, each a number from 1 to 65535 in plain digits
+    with no leading zero (200x50); "" is the zero Size, the backend's own.
+
+func (s Size) Set() bool
+    Set reports whether s is a size, not the backend's own.
+
+func (s Size) String() string
+    String is s as ParseSize reads it: COLSxROWS, "" for the zero Size.
+
 type Source string
     Source is the part of a pane Read returns: the screen alone (Visible),
     or its last lines with the history above it (Recent, as the screen wraps
@@ -45266,11 +45353,12 @@ func (b *Backend) Read(ctx context.Context, id string, rs terminal.ReadSpec) (te
     Read is terminal.read, after terminal.get. hc answers, as one text,
     the screen and the `lines` lines of history above it that the read asks for:
     the last rows + lines lines of text the terminal holds (rows the screen's
-    height, 120 headless; blank rows left out). Visible asks for no lines:
-    the screen, at most rows lines. Recent and RecentUnwrapped (and "") ask for
-    Lines lines of history above the screen and keep the last Lines lines of
-    what comes back: at most Lines lines returned, of at most Lines + rows lines
-    moved. With no Lines they are hc's default, the screen.
+    height: the size it started at (WithSize), 120 headless when none; blank
+    rows left out). Visible asks for no lines: the screen, at most rows lines.
+    Recent and RecentUnwrapped (and "") ask for Lines lines of history above the
+    screen and keep the last Lines lines of what comes back: at most Lines lines
+    returned, of at most Lines + rows lines moved. With no Lines they are hc's
+    default, the screen.
 
     The read asks for all Lines lines above the screen, never only the Lines
     past its rows. hc 0.1.23 fills a screen that a clear left part blank from
@@ -45356,6 +45444,9 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
         (status_mismatch): ErrNotReady with nothing typed. A program that
         reports working or error, or reports nothing, is never prompted here.
 
+func (b *Backend) Size() terminal.Size
+    Size is the size b starts its terminals at (WithSize).
+
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is terminal.run of a shell labeled with the anchor's tab, after
     terminal.get of the anchor. Place is checked and then left to the app:
@@ -45371,6 +45462,12 @@ func (b *Backend) Traits() terminal.Traits
 func (b *Backend) WithApp(a App) *Backend
     WithApp has b's Focus show its panes in the Herdr app window a, and returns
     b. An App with no CLI or no home focuses nothing (Focus is ErrUnsupported).
+
+func (b *Backend) WithSize(size terminal.Size) *Backend
+    WithSize has b start every terminal it runs (Open's, Split's) at size,
+    terminal.run's initial size, and returns b; the zero Size is the core's
+    configured headless size (hc 0.1.23: 200x120 by default). A viewer that
+    attaches resizes it to its own window. Call it before b is used.
 
 type Hello struct {
 	// Generation is the protocol generation the core speaks: always the
@@ -45974,6 +46071,13 @@ func (b *Backend) ClosePane(ctx context.Context, id string) error
     ClosePane is block.close: the program in it ends; a window whose last block
     closes closes with it.
 
+func (b *Backend) Destroy(ctx context.Context) error
+    Destroy is session.destroy of the endpoint's session, named as every call
+    names it (its Scope, else the id Open learned, else its label): the session
+    goes with every window and block in it. A session that is gone is ErrGone.
+    Nothing of magnum's panes calls it: it takes away a scratch session of the
+    caller's own (the volume probe's).
+
 func (b *Backend) Endpoint() terminal.Endpoint
     Endpoint is the Rex session.
 
@@ -46075,6 +46179,9 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
     backend that names no session any more is tried once more by the session's
     label, since then nothing ran (a bound backend's is ErrGone).
 
+func (b *Backend) Size() terminal.Size
+    Size is the size b starts its blocks at (WithSize).
+
 func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec) (terminal.Pane, error)
     Split is session.new_split of the anchor: Right beside it (Rex's
     horizontal), Below under it (vertical), after it either way. Any other place
@@ -46086,6 +46193,13 @@ func (b *Backend) Traits() terminal.Traits
     server's configuration, so it is not claimed. Each status record carries the
     time its last report came, by the server's clock (StatusTimes); Rex counts
     no turns.
+
+func (b *Backend) WithSize(size terminal.Size) *Backend
+    WithSize has b start every block it makes (Open's, Split's, a new session's
+    first) at size, the shell flavor's starting size, and returns b; the zero
+    Size is Rex's own, 80x24. A client that views the block and owns it resizes
+    it to its own window; one that only watches does not. Call it before b is
+    used.
 
 type Error struct {
 	// Op is the CLI command (send, capture, do) or the API method.
