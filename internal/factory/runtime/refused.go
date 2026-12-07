@@ -9,9 +9,12 @@ package runtime
 // launch, a restart, a resume, a talk, an ask) or sends a stage's prompt
 // to one, it reads the refusals of the task's other Codex sessions, its
 // liaison's too (codexClear); before a fixer on Codex, those of the PR
-// work's (fixerClear). An observe pass reads each live idle Codex session
-// (idleRefusal): a helper agent that outlived its parent's turn refuses
-// while no text is due.
+// work's and of its task's (fixerClear). A refusal found takes Codex off
+// the task before any store read of its end, so a read that fails never
+// leaves a Codex role on the work (DECISIONS "A Codex session starts on a
+// PR only after its Codex sessions are read"). An observe pass reads each
+// live idle Codex session (idleRefusal): a helper agent that outlived its
+// parent's turn refuses while no text is due.
 
 import (
 	"context"
@@ -52,7 +55,10 @@ func refusedReason(kind string, h agents.Health) string {
 // (an agents.RefusedError), the run ends as a refused turn's end ends it
 // (refusedRun), its events queued for the next Observe, and it reports
 // true. Such an error is never a failed send whose recovery would start
-// the role on Codex again.
+// the role on Codex again. A session whose row cannot be read still ends
+// the run so, by the run's owner, through a stand-in of the session that
+// is not quit (a later read of the session, which stays refused, quits
+// it). A session is told once its event is built.
 func (r *Runtime) refusedSend(ctx context.Context, runID string, err error) bool {
 	rerr, ok := errors.AsType[*agents.RefusedError](err)
 	if !ok {
@@ -60,16 +66,21 @@ func (r *Runtime) refusedSend(ctx context.Context, runID string, err error) bool
 	}
 	ctx = context.WithoutCancel(ctx)
 	s, serr := r.st.SessionByID(ctx, rerr.Session)
+	if serr == nil {
+		serr = r.fault("session")
+	}
 	if serr != nil {
-		r.log.Warn("a refused Codex session: read its row", "session", rerr.Session, "err", serr)
-		return true
+		r.log.Warn("a refused Codex session: read its row; its run ends refused all the same", "session", rerr.Session, "err", serr)
+		s = store.Session{ID: rerr.Session, Role: rerr.Role, AgentKind: new(agents.KindCodex)}
 	}
 	h := refusedHealth(rerr.End)
 	var evs []Event
-	if run, rerr := r.st.RunByID(ctx, runID); runID != "" && rerr == nil {
-		r.toldRefusal(s.ID)
-		evs = r.refusedRun(ctx, s, run, h)
-	} else {
+	switch run, err := r.runByID(ctx, runID); {
+	case err == nil:
+		if evs = r.refusedRun(ctx, s, run, h); len(evs) > 0 {
+			r.toldRefusal(s.ID)
+		}
+	case serr == nil:
 		evs = r.refusedSession(ctx, s, h)
 	}
 	for _, ev := range evs {
@@ -78,12 +89,23 @@ func (r *Runtime) refusedSend(ctx context.Context, runID string, err error) bool
 	return true
 }
 
+// runByID is run id's row; an empty id is none, read from nowhere.
+func (r *Runtime) runByID(ctx context.Context, id string) (store.Run, error) {
+	if id == "" {
+		return store.Run{}, store.ErrNotFound
+	}
+	return r.st.RunByID(ctx, id)
+}
+
 // refusedRun ends run of session s on Codex's refusal h, by the run's
 // owner row: a task's stage run (stageRefused), a turn on its liaison's
 // row (liaisonRefused), a PR's fixer (fixerRefused). It returns the
 // events.
 func (r *Runtime) refusedRun(ctx context.Context, s store.Session, run store.Run, h agents.Health) []Event {
 	t, pr, err := r.ownerOf(ctx, run.PRID)
+	if ferr := r.fault("owner"); ferr != nil {
+		t, pr, err = registry.Task{}, store.PR{}, ferr
+	}
 	switch {
 	case errors.Is(err, errLiaisonRow):
 		return r.liaisonRefused(ctx, s, pr, run, h)
@@ -146,18 +168,24 @@ func (r *Runtime) fixerRefused(ctx context.Context, s store.Session, pr store.PR
 // event is on the session's surface (SurfaceSession: the engine marks the
 // task and rebuilds its stage's run, whose Codex sessions quit), on its
 // liaison's row on the liaison's, on a fix row the PR work's. Each
-// session's refusal is told once.
+// session's refusal is told once, and only once its event is built: a
+// store error before that leaves the telling to a later read.
 func (r *Runtime) refusedSession(ctx context.Context, s store.Session, h agents.Health) []Event {
-	first := r.toldRefusal(s.ID)
 	if runs := r.sessionRuns(ctx, s); len(runs) > 0 {
 		var evs []Event
 		for _, run := range runs {
 			evs = append(evs, r.refusedRun(ctx, s, run, h)...)
 		}
+		if len(evs) > 0 {
+			r.toldRefusal(s.ID)
+		}
 		return evs
 	}
 	kind := store.Deref(s.AgentKind)
 	pr, err := r.st.PRByID(ctx, s.PRID)
+	if err == nil {
+		err = r.fault("row")
+	}
 	if err != nil {
 		r.quitRefused(ctx, s)
 		return nil
@@ -174,6 +202,9 @@ func (r *Runtime) refusedSession(ctx context.Context, s store.Session, h agents.
 			break
 		}
 		t, err := r.reg.TaskByID(ctx, int64(pr.Number))
+		if err == nil {
+			err = r.fault("task")
+		}
 		if err != nil {
 			r.quitRefused(ctx, s)
 			return nil
@@ -182,10 +213,20 @@ func (r *Runtime) refusedSession(ctx context.Context, s store.Session, h agents.
 		ev.TaskID, ev.Surface = t.ID, SurfaceSession
 	}
 	r.quitRefused(ctx, s)
-	if !first {
+	if !r.toldRefusal(s.ID) {
 		return nil
 	}
 	return []Event{ev}
+}
+
+// fault is the store error a test injects into read, one of the reads of a
+// refusal's end or of a fixer's work ("session", "owner", "row", "task",
+// "work"; seams.readFault): nil in a daemon.
+func (r *Runtime) fault(read string) error {
+	if r.s.readFault == nil {
+		return nil
+	}
+	return r.s.readFault(read)
 }
 
 // toldRefusal reports whether this is the first time session id's refusal
@@ -245,32 +286,42 @@ func (r *Runtime) idleRefusal(ctx context.Context, s store.Session) []Event {
 // codexClear reads, before role (as task t runs it) starts a Codex
 // session or gets a prompt in one, the refusals of the task's Codex
 // sessions, its liaison's row's too, in any state: one a quit, a park or
-// a crash left unread. A refusal there is the task's (refusedSession: its
-// events queued, Codex off the task in this runtime at once, RunsAs on the
-// fallback), and errEarlierRefusal is returned. Session target (0 for
-// none) is left to the read of the text the caller types into it next
-// (Send's role's live session): its refusal ends the run that text makes
-// (refusedSend), the stage's own refused end. A role of another kind reads
-// nothing.
+// a crash left unread. A refusal there is the task's: Codex is off the
+// task in this runtime at once, before any store read of the refusal's end
+// (RunsAs gives the fallback whatever those reads return), then its end
+// (refusedSession: its events queued), and errEarlierRefusal is returned.
+// Session target (0 for none) is left to the read of the text the caller
+// types into it next (Send's role's live session): its refusal ends the run
+// that text makes (refusedSend), the stage's own refused end. A role of
+// another kind reads nothing.
 func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.Role, target int64) error {
 	if role.AgentKind() != agents.KindCodex || t.ID == 0 {
 		return nil
 	}
-	var rows []store.PR
-	if pr, err := r.ownerRow(ctx, t.ID); err == nil {
-		rows = append(rows, pr)
-	}
-	if pr, err := liaisonRowIn(ctx, r.st, t.ID); err == nil {
-		rows = append(rows, pr)
-	}
-	if r.rowsRefused(ctx, rows, target) {
+	if r.rowsRefused(ctx, r.taskRows(ctx, t.ID), target, t.ID) {
 		return fmt.Errorf("%s of %s: %w", role.Name, taskKey(t), errEarlierRefusal)
 	}
 	return nil
 }
 
+// taskRows are task id's rows that hold its sessions: its owner row and its
+// liaison's, those that exist.
+func (r *Runtime) taskRows(ctx context.Context, id int64) []store.PR {
+	var rows []store.PR
+	if pr, err := r.ownerRow(ctx, id); err == nil {
+		rows = append(rows, pr)
+	}
+	if pr, err := liaisonRowIn(ctx, r.st, id); err == nil {
+		rows = append(rows, pr)
+	}
+	return rows
+}
+
 // fixerClear is codexClear for a fixer of PR work work on role: the
-// refusals of the work's fix row's Codex sessions.
+// refusals of the work's fix row's Codex sessions and, for a work that
+// belongs to a task, of the task's (a refusal there is the task's, as
+// codexClear's). A work whose task cannot be read waits (a *WaitError):
+// the fixer starts on Codex only once that read says.
 func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) error {
 	if role.AgentKind() != agents.KindCodex {
 		return nil
@@ -279,7 +330,18 @@ func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) 
 	if pr, err := fixRowIn(ctx, r.st, work); err == nil { // none: no session of the work's yet
 		rows = append(rows, pr)
 	}
-	if r.rowsRefused(ctx, rows, 0) {
+	w, err := r.reg.PRWorkByID(ctx, work)
+	if err == nil {
+		err = r.fault("work")
+	}
+	if err != nil && !errors.Is(err, registry.ErrNotFound) {
+		return &WaitError{Who: "codex refusal", What: fmt.Sprintf("the task of PR work %d cannot be read for a Codex refusal: %v", work, err)}
+	}
+	refused := r.rowsRefused(ctx, rows, 0, 0)
+	if w.TaskID != 0 && r.rowsRefused(ctx, r.taskRows(ctx, w.TaskID), 0, w.TaskID) {
+		refused = true
+	}
+	if refused {
 		return fmt.Errorf("the fixer of PR work %d: %w", work, errEarlierRefusal)
 	}
 	return nil
@@ -287,8 +349,9 @@ func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) 
 
 // rowsRefused reads the Codex sessions of rows but session skip for a
 // refusal (each session's refusal told once: refusedSession), and reports
-// whether one holds any.
-func (r *Runtime) rowsRefused(ctx context.Context, rows []store.PR, skip int64) bool {
+// whether one holds any. A refusal found takes Codex off task (0: rows of
+// no task) in this runtime before its end's reads (refuseTask).
+func (r *Runtime) rowsRefused(ctx context.Context, rows []store.PR, skip, task int64) bool {
 	refused := false
 	for _, pr := range rows {
 		ss, err := r.st.SessionsByPR(ctx, pr.ID)
@@ -305,10 +368,22 @@ func (r *Runtime) rowsRefused(ctx context.Context, rows []store.PR, skip int64) 
 				continue
 			}
 			refused = true
+			r.refuseTask(task)
 			for _, ev := range r.refusedSession(ctx, s, refusedHealth(te)) {
 				r.emit("", ev)
 			}
 		}
 	}
 	return refused
+}
+
+// refuseTask takes Codex off task id (0: none) in this runtime: its Codex
+// roles run as their fallback from now on (RunsAs), as calm's refusal does.
+func (r *Runtime) refuseTask(id int64) {
+	if id == 0 {
+		return
+	}
+	r.mu.Lock()
+	r.refused[id] = true
+	r.mu.Unlock()
 }

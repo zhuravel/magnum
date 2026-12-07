@@ -196,8 +196,10 @@ func onlyIdentityToken(f func(string) (map[string]string, bool)) func(string) (m
 // seams are what New takes from the machine and a test replaces: the sleep
 // (stagger, quits, switches), the reading of Codex's budget and login, the
 // signal StopShell may send, the read of a transcript's user turns, the
-// daemon's read of a copy's directory (a dirProber's), and the CLIs' homes
-// the agents manager reads transcripts from ("" = the CLI's own default).
+// daemon's read of a copy's directory (a dirProber's), the CLIs' homes
+// the agents manager reads transcripts from ("" = the CLI's own default),
+// and a test's store error in a read of a refusal's end (readFault, nil in
+// a daemon: refused.go's fault).
 type seams struct {
 	sleep                func(ctx context.Context, d time.Duration) error
 	usage                func(ctx context.Context, now time.Time) (usage.Snapshot, error)
@@ -205,6 +207,7 @@ type seams struct {
 	signal               func(pid int, sig syscall.Signal) error
 	userTurns            func(kind, path string) ([]agents.UserTurn, error)
 	readable             func(dir string) bool
+	readFault            func(read string) error
 	claudeDir, codexHome string
 }
 
@@ -618,7 +621,10 @@ func (r *Runtime) stageMay(ctx context.Context, t registry.Task, role config.Rol
 // mayRestart says why role st of task t may not be restarted, resumed,
 // recovered, nudged or continued now (nil when it may): it was refused, or
 // runs on Codex on a task Codex never works on again, or the engine's
-// stage check refuses it (errRefusedRole); that check cannot say yet (its
+// stage check refuses it (errRefusedRole; for a Codex role refused or off
+// the task, wrapping errEarlierRefusal too, so a Send that reaches it, its
+// loop's fresh start or a heal's relaunch, is Codex's refusal, a wait for
+// the fallback and no stage failure); that check cannot say yet (its
 // *WaitError); its kind is paused (the pause's *WaitError); the operator
 // is in its pane (ErrOperatorInPane). Every step the runtime takes on its
 // own with a stage role asks it first: the watchdog's climb (its nudge,
@@ -631,7 +637,11 @@ func (r *Runtime) mayRestart(ctx context.Context, t registry.Task, st *roleState
 	r.mu.Lock()
 	refused := st.refused
 	r.mu.Unlock()
-	if refused || (st.role.AgentKind() == agents.KindCodex && r.codexNever(t)) || r.codexClear(ctx, t, st.role, 0) != nil {
+	codex := st.role.AgentKind() == agents.KindCodex
+	if refused || (codex && r.codexNever(t)) || r.codexClear(ctx, t, st.role, 0) != nil {
+		if codex { // Codex's refusal, as a text's: a wait for the fallback in a Send (the engine's sendRefused), no failure
+			return fmt.Errorf("%w: %w", errRefusedRole, errEarlierRefusal)
+		}
 		return errRefusedRole
 	}
 	if err := r.stageMay(ctx, t, st.role); err != nil {

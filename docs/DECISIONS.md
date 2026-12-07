@@ -42609,6 +42609,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestALocalRoundsLateRefusalIsReadAtItsEnd. Written later, for mutants:
     TestASetupRefusalHandsThePRToTheFallbackJudge (fails on 05d27c94) and TestARefusalFromBeforeAFlagsClearStopsNoStart
     (passes on 05d27c94, pins the clear).
+  - Item 2, fail closed (P3-2). `codexClear` found a refusal, then `refusedSession` read the store to end it. If one
+    of those reads failed (`refusedRun`'s owner, `refusedSession`'s row or task), nothing set the task's refusal, so
+    `RunsAs` still gave the Codex role, and `Launch`, `Talk`, `AskIn` and `AskAgain` started it or typed into it. Now
+    `rowsRefused` takes Codex off the task in the runtime (`refuseTask`) before any of those reads. A session is
+    marked told only once its event is built, so a read that fails leaves the telling to a later read.
+  - Item 3. P3-3: a text whose refused session's row cannot be read still ends its run as refused, by the run's
+    owner, through a stand-in of the session that is not quit (a later read quits it). An empty run id reads no row.
+    P3-4: `mayRestart` wraps `errEarlierRefusal` for a Codex role, so a `Send` whose loop starts the role fresh, or
+    whose heal relaunches it, is a refusal (the engine's `sendRefused`: a wait for the fallback), not a stage
+    failure. P3-5: `fixerClear` reads the task's rows too when the PR work belongs to a task. If the work's row
+    cannot be read, the fixer waits.
+  - Tests in the runtime. The store errors come from a test seam (`seams.readFault`, nil in a daemon), because the
+    stores are concrete. On 05d27c94 with only the seam added, these failed: the 12 store-error cases of
+    TestARefusalFoundBeforeAStartFailsClosed (3 errors at `Launch`, `Talk`, `AskIn` and `AskAgain`; its 8 cases
+    without an error pass and pin the review's R9 to R11), TestARefusedTextWhoseSessionCannotBeReadEndsItsRunRefused,
+    TestAFreshStartInsideASendThatFindsARefusalIsARefusal and TestACodexFixerOfATasksPRReadsTheTasksCodexSessionsFirst.
+    Mutants F1 to F7 were killed. F8 (a refused text told though its run's end built no event) is equivalent: that
+    run is bound to its session, so a later read ends it through the runs path, which does not read the told mark.
   - No migration, no new configuration key, no new dependency. New exports: `pipeline.RefusalOf` and
     `Engine.CodexRefusal`. The `engine.Agents` and `pipeline.Agents` interfaces gain `SessionRefusal`.
 

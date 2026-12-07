@@ -6795,7 +6795,9 @@ refusals before it types any text into it (a prompt, a nudge, a time-up line, th
 permission prompt, a `/model` or `/compact`), and a refusal there types nothing: the run ends refused, the session
 is quit, and the role goes to its Claude fallback. Before the factory starts a Codex role of a task or of a PR's
 work, or resumes or restarts one, it reads the refusals of the work's other Codex sessions, parked and quit ones
-too, and a refusal there sends the role to its fallback. Each observe pass also reads every live idle Codex session
+too, and a refusal there sends the role to its fallback. A Codex fixer of a PR whose work belongs to a task reads
+the task's sessions too. A refusal found keeps Codex off the work even when a registry read after it fails, and
+the refusal is told once a later read can tell it. Each observe pass also reads every live idle Codex session
 that had a prompt. A read takes only what the session's rollouts gained since the last one. Claude Code's composer
 is found by its rules, however many of its agents are
 listed under it. On other screens, the line marked as input near the bottom is the composer only if no output of a
