@@ -189,23 +189,9 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	if run.State != store.RunPending {
 		return fmt.Errorf("agents: submit %s: state %s: %w", run.ID, run.State, store.ErrConflict)
 	}
-	sess, err := m.d.Store.LiveSessionByPRRole(ctx, run.PRID, run.Role)
-	if errors.Is(err, store.ErrNotFound) {
-		if s, ok := m.rebindLost(ctx, run.PRID, run.Role); ok {
-			sess, err = s, nil
-		}
-	}
-	if errors.Is(err, store.ErrNotFound) || (err == nil && sess.State != store.SessionLive) {
-		return fmt.Errorf("agents: submit %s: pr %d %s: %w", run.ID, run.PRID, role, ErrNoSession)
-	}
+	sess, err := m.submitSession(ctx, run)
 	if err != nil {
-		return fmt.Errorf("agents: submit %s: %w", run.ID, err)
-	}
-	if !m.isAgentSession(sess) {
-		return fmt.Errorf("agents: submit %s: %w", run.ID, ErrNotAgent)
-	}
-	if err := m.refusedText(sess); err != nil {
-		return fmt.Errorf("agents: submit %s: %w", run.ID, err) // nothing sent, no /model either: the run stays pending
+		return err
 	}
 	pr, err := m.d.Store.PRByID(ctx, run.PRID)
 	if err != nil {
@@ -490,6 +476,33 @@ func doneStatus(line, marker string) int {
 		return ShellStatusUnknown
 	}
 	return n
+}
+
+// submitSession is the live agent session Submit types run's prompt into
+// (a lost one rebound first, rebindLost): ErrNoSession when the role has
+// none, ErrNotAgent when it runs no agent, and a *RefusedError when it is
+// a Codex session that holds a refusal (refusedText). Each leaves the run
+// pending, with nothing sent and no /model switch.
+func (m *Manager) submitSession(ctx context.Context, run store.Run) (store.Session, error) {
+	sess, err := m.d.Store.LiveSessionByPRRole(ctx, run.PRID, run.Role)
+	if errors.Is(err, store.ErrNotFound) {
+		if s, ok := m.rebindLost(ctx, run.PRID, run.Role); ok {
+			sess, err = s, nil
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) || (err == nil && sess.State != store.SessionLive) {
+		return sess, fmt.Errorf("agents: submit %s: pr %d %s: %w", run.ID, run.PRID, Role(run.Role), ErrNoSession)
+	}
+	if err != nil {
+		return sess, fmt.Errorf("agents: submit %s: %w", run.ID, err)
+	}
+	if !m.isAgentSession(sess) {
+		return sess, fmt.Errorf("agents: submit %s: %w", run.ID, ErrNotAgent)
+	}
+	if err := m.refusedText(sess); err != nil {
+		return sess, fmt.Errorf("agents: submit %s: %w", run.ID, err)
+	}
+	return sess, nil
 }
 
 // rebindLost makes the role's newest session live again when it is lost but
