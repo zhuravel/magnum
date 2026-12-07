@@ -7953,6 +7953,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pid check, an unread pid read as another shell, a stale proof kept, proofs on herdr's panes, no proof from the
     probe, no wrap, a wrap of a short line's error, a wrap of the probe's own failure, a wrap without `Unwrap`.
     Equivalent, so it survives: `volumeHint` reading the proof before the backend (no proof exists on herdr).
+- **A park ends the wait of the sessions a restart ended** (2026-12-07, bridge T3, the T2 review's P3-3).
+  - Why: T2 made every close of a PR's retired panes skip while a session waited in `restartLost`, the park's
+    close too (the S13 fix review's P3-4). Before that, a park's close took the waiting session's pane, so the
+    session waited for the PR's next round, as the park's own event says. With the skip, a park that left the
+    workspace (a pane that is not the PR's keeps it) also left the pane, and the next reconcile resumed the
+    session in it. After an eviction, that is an agent of a PR that holds no slot.
+  - Now `closeRetiredPanes`, which every park that worked calls, first takes the PR's `restartLost`
+    (`dropRestartLost`) and says so (`agent.resume_waits`: the PR was parked, and its next round resumes those
+    conversations through `ResumeID`), and then closes the retired panes (`closePanes`), theirs among them. The
+    skip stays only in `closePanesJob`, the close after a lost session, and the reconcile still leaves a waiting
+    session's pane as T2 built. A resume job queued before the park finds nothing to take when it runs.
+  - Tests: TestARestartsLostSessionsOfAPRParkedSinceWaitForItsNextRound failed first. A held PR's restart-lost
+    sessions wait, the PR is evicted (`evictJob`), and two reconciles start nothing. Nothing waits after it, the
+    panes closed, and the event says the next round. Before the fix, the reconcile resumed all three roles in
+    their old panes. TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn (T2) changes with the
+    decision: the close after a lost session still closes nothing while a session waits and keeps it, and a park
+    takes it and closes once.
+  - Mutants, killed: a park that keeps the sessions that wait, a close after a lost session with no skip, a park
+    that ends the wait with no event, a park that ends the wait and keeps the panes. Equivalent, so it survives:
+    `closePanesJob` through `closeRetiredPanes` (its skip already returned while a session waits).
 
 ## Screens and commands
 

@@ -427,11 +427,12 @@ func TestTheOwnRebindKeepsTheIDsOfAWatchOnAnyOtherBackend(t *testing.T) {
 }
 
 // A pane a session waits to resume in (a restart of the pane server ended
-// it and its place did not answer yet: restartLost) stays through every
-// close of the PR's retired panes, as the reconcile already leaves it (the
-// S13 fix review's P3-4): the close after a lost session (closePanesJob) and
-// the one after a park (closeRetiredPanes) close nothing while it waits, and
-// close as before once nothing does.
+// it and its place did not answer yet: restartLost) stays through the close
+// after a lost session (closePanesJob), as the reconcile already leaves it
+// (the S13 fix review's P3-4), and that close closes as before once nothing
+// waits. A park that worked (closeRetiredPanes) takes the sessions that wait
+// first, for the PR's next round, and then closes the retired panes, theirs
+// among them (the T2 review's P3-3).
 func TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn(t *testing.T) {
 	h := newHarness(t)
 	h.open(prSpec{n: 4, head: "d1"})
@@ -447,17 +448,22 @@ func TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn(t *testing.T) 
 	if err := h.e.closePanesJob(pr.ID)(h.ctx); err != nil {
 		t.Fatal(err)
 	}
-	h.e.closeRetiredPanes(h.ctx, pr)
 	if n := closes() - before; n != 0 {
-		t.Fatalf("closed the PR's retired panes %d times while a session waits to resume in its pane, want none", n)
+		t.Fatalf("the close after a lost session closed the PR's retired panes %d times while a session waits to resume in its pane, want none", n)
 	}
-	if ids := h.e.takeRestartLost(pr.ID); !slices.Equal(ids, []int64{41}) {
-		t.Fatalf("the sessions that wait %v, want the one kept", ids)
+	if !h.e.restartWaits(pr.ID) {
+		t.Fatal("the close after a lost session took the session that waits")
+	}
+	h.e.closeRetiredPanes(h.ctx, pr)
+	if n := closes() - before; n != 1 {
+		t.Fatalf("the park closed the PR's retired panes %d times, want once", n)
+	}
+	if ids := h.e.takeRestartLost(pr.ID); len(ids) != 0 {
+		t.Fatalf("the sessions that wait after the park %v, want none: the next round resumes them", ids)
 	}
 	if err := h.e.closePanesJob(pr.ID)(h.ctx); err != nil {
 		t.Fatal(err)
 	}
-	h.e.closeRetiredPanes(h.ctx, pr)
 	if n := closes() - before; n != 2 {
 		t.Fatalf("closed the PR's retired panes %d times once nothing waits, want twice", n)
 	}
