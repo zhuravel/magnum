@@ -229,16 +229,20 @@ type Kind struct {
 	// ExitKeys: the keys a hard quit sends, as herdr's pane send-keys takes
 	// them (key combos: a printable key, "enter", "esc", "ctrl+d"), when
 	// the agent is still the pane's foreground process two ctrl+c after
-	// magnum asked it to quit; the pane is closed alone when it is still
-	// not an idle shell after them (agents.Manager.ParkHard). The idle
+	// magnum asked it to quit and its screen shows no dialog (on Rex and
+	// herdr-core only while that process still leads the pane; a dialog,
+	// an unreadable screen or another leader gets no key and no close);
+	// the pane is closed alone when it is still not an idle shell after
+	// them (agents.Manager.ParkHard). The idle
 	// park's early park (agents.Manager.ParkSessions) and the quit of one
 	// session (agents.Manager.Quit) send them a second after one ctrl+c,
 	// only when the pane shows the session's own conversation idle (herdr's
 	// agent_session; on Rex and herdr-core the agent's own hooks from the
-	// pane, its process still the foreground) and its screen a bare prompt
-	// and no dialog, and close nothing they leave running. claude: "/exit" then enter, one key each (send-keys
-	// takes no word). Empty = the hard quit goes straight to the close, and
-	// the early park and Quit send two ctrl+c.
+	// pane, its process still the foreground, which leads it again right
+	// before each key) and its screen a bare prompt and no dialog, and
+	// close nothing they leave running. claude: "/exit" then enter, one key
+	// each (send-keys takes no word). Empty = the hard quit goes straight to
+	// the close, and the early park and Quit send two ctrl+c.
 	ExitKeys []string `toml:"exit_keys"`
 	// ContextPattern reads how full a session's context is from its pane's
 	// status lines (agents.Manager.ContextUsed): a Go regexp with a capture

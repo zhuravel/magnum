@@ -8051,6 +8051,236 @@ skill versions); people add theirs to the sections before it, at the end of the 
     park with the Manager's close, Rex in lower case, herdr named for every place, the new place's backend named.
     The words of the wait when the registry cannot forget the ids have no test (a registry failure).
   - No migration, no new configuration key, no new dependency.
+- **Off herdr, only the pane's agent proves its conversation, and a `/clear` in the pane moves the session**
+  (2026-12-07, bridge T7, the T5 review's P3-1 and P3-5).
+  - Why, P3-1: T5 recorded a hook event of the session's own conversation that came with the session's key,
+    whoever sent it. Every pane of one role on one PR has the same key (`MAGNUM_AGENT`). Take a second Claude on the
+    same conversation in an old pane of the role (`claude --resume <id>`). Its hooks made the record name
+    whatever ran in the session's pane, and a park sent its keys there.
+  - Why not the review's `getpgrp()`: Claude Code (2.1.337, its bundle read as text, never run) starts every
+    hook with `detached: true` on macOS and Linux. So each hook leads a session and a process group of its own,
+    and its group never equals the agent's. That rule never records for Claude, and the live failure that T5
+    fixed comes back.
+  - Now `magnum hook-event` sends its ancestors with the event (`agenthooks.Event.Ancestors`, `WithAncestors`).
+    The list starts at its own parent (the hook script's shell), then the agent and the agent's parents. It
+    holds at most 16 pids (`agenthooks.MaxAncestors`) and never pid 1. On macOS each level is one
+    `sysctl kern.proc.pid` (`golang.org/x/sys/unix`, now a direct dependency for it). On Linux each level is one
+    read of `/proc/<pid>/stat`, read after the last `)` of the process's name. Other systems read no parent, so
+    the list names the hook script's shell alone, which never leads the pane's foreground. A walk of 11 levels
+    took 0.15 to 0.54 ms here. The daemon takes a list of 1 to 16 pids, each over 1, and reads any other list
+    as no list.
+  - If the process that leads the pane's foreground, read right after the event, is one of those ancestors,
+    `noteConversation` records (`senderOf`). Otherwise it does not. Some events come with no list or an empty
+    one: from an older `hook-event`, or from an orphaned hook, whose parent is pid 1 because its agent exited
+    first. Such an event proves nothing. At a SessionStart or another conversation it removes the record, as
+    T5's unread process does. An event from another process than the pane's agent says nothing of the pane and
+    changes nothing. A wrapper that a kind starts (`mise exec -- claude`) fits the same rule. The wrapper leads the
+    foreground, and the agent and its hooks are its descendants, so the wrapper is one of the hooks' ancestors.
+  - Why, P3-5: a `/clear` or a `/resume` the operator typed in a magnum pane gave the session a new conversation
+    that only herdr's `agent_session` followed. Off herdr the row kept the old id, and every park and quit of
+    the session failed busy until the PR's full park.
+  - Now a SessionStart of a new conversation from the process the record proved makes that conversation the
+    session's (`takeConversation`). The same process means the same shell and foreground group, its leader
+    among the hook's ancestors. The row's id changes compare-and-set on the old one, under the observe lock.
+    One `agent.session_id` event says so (source `same_agent`, `replaced` the old id), and the record names the
+    new conversation. The fix round's entry below narrows the move to a `/clear` or a `/resume` from the same
+    depth, and keeps the record past the SessionEnd that comes with them.
+  - These move nothing, and the look then refuses as before: an id another session holds, a row whose id is
+    not the record's conversation, a new conversation in another process or another shell, and a later event
+    of another conversation without a SessionStart.
+  - What the move does to the readers of the id: a park records the new id, and a resume by id reopens the new
+    conversation, as on herdr. A `/clear` with no prompt after it has no transcript yet, so `--resume` of that
+    id can find nothing, as on herdr. The transcript and rollout readers follow the new id, which names the
+    file the agent writes now. `adoptHookID` then finds the id recorded and does nothing.
+  - Tests that failed first (on fb667088):
+    - TestTheSendersAncestorsCrossTheSocketAndOnlyAListThatCanBeOneIsKept and
+      TestWithAncestorsKeepsTheAncestorsAndTheEventInOneDatagram (agenthooks).
+    - TestHookEventSendsItsAncestors, TestTheAncestorsAreTheParentsUpToPid1 and TestAProcStatLineNamesItsParent
+      (cmd/magnum).
+    - In TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation, the cases with no ancestors, an
+      empty list and another process.
+    - In TestTheNewestHookOfTheSessionsConversationMovesItsProof, another conversation from another process and
+      a resume whose sender is not known.
+    - TestAClearInTheSessionsOwnAgentMakesItsNewConversationTheSessions: a `/clear` and a `/resume`, each on
+      fake Rex and fake herdr-core.
+  - Written with the change, for its mutants: a later prompt of another conversation without its SessionStart,
+    a new conversation in another shell of the pane's id, and a second `/clear` after one whose id another
+    session held. The engine's TestAReReviewOffHerdrQuitsClaudeBeforeTheCheckoutMovesAndTheRoundStarts now
+    sends the hook's ancestors.
+  - Mutants, all killed:
+    - The daemon: an event with no ancestors placed, any sender taken, no move, a move at any event. Also a
+      move in any group, a move in any shell, a held id taken, and a move without its compare-and-set. Also an
+      unplaced event that keeps the record, and another sender that drops it.
+    - The walk: from pid 1, one level past the bound, no loop stop, a walk on after a read error, the first
+      `)` of a stat line, and no ancestors sent.
+    - The socket: pid 1 kept, a long list kept, an empty list kept, any list kept, and an unbounded send.
+  - Removed rather than left equivalent: the pane's own compare in the move (a shell is one pane's), and the
+    copy of the list in `WithAncestors`.
+- **Off herdr, a park's and a quit's keys go only while the proven agent still leads the pane** (2026-12-07,
+  bridge T7, the T5 review's P3-6).
+  - Why: the early park's look (`idlePrompt`) compares the record's process group with the pane's process as
+    the backend reports it. On herdr-core that is the core's sample, taken about twice a second. Take an agent
+    that ended within that half second, with another one in the pane since. It can still pass the compare,
+    and then the ctrl+c and `/exit` reach the other agent. `Send` already looks at the program on this machine
+    with `ps` right before its text (`checkForeground`), but the keys did not.
+  - Now the contract has an optional `terminal.LeaderKeyer`: `KeysToLeader` presses keys only while a given
+    process leads the pane's foreground right before them, and otherwise presses nothing (`ErrNotReady`).
+    herdr-core's adapter implements it with the same look as `Send`: the record must name that leader, and
+    `ps` must show it running with that name, no zombie, as the leader of the shell's terminal's foreground.
+  - The bridge's `PaneSendKeysToLeader` uses the backend's own look where it has one. A backend without one
+    (Rex, which reads a process when asked) gets a read of the pane's process right before the keys, and the
+    bridge compares its foreground group. A refusal is herdr's `agent_not_ready`. The review daemon's router sends it to the stack the pane's id
+    names. A stack that cannot check a leader (herdr's own client) gets no key.
+  - `idlePrompt` now gives the process it proved (the pane's foreground group, the record's) off herdr, and
+    `earlyQuit` passes it to the ctrl+c (`ctrlC`) and to the exit keys (`sendExitKeys`). A refusal fails the
+    park or the quit busy. The error says "no longer shows claude-review's agent (pid N) leading its
+    foreground", and the exit keys' delivery record says no. On herdr nothing changes: herdr's `agent_session`
+    proves the pane, and the keys go as before. A Manager whose panes cannot check a leader off herdr sends no
+    key (fail closed). The plain quit (two ctrl+c, `interrupt`) and the hard quit (`forceQuit`) have no such look
+    and stay as they were. The fix round's entry below gives the hard quit its own look.
+  - Tests that failed first: TestKeysToLeaderPressOnlyWhileTheLeaderLeadsTheForegroundOnThisMachine (hcterm,
+    a build failure first), TestTheShimPressesALeadersKeysOnlyWhileItLeadsTheForeground (herdrshim, the same),
+    TestARouterSendsALeadersKeysToItsPanesStack (app, the same), and
+    TestOffHerdrAParksKeysGoOnlyWhileTheProvenAgentLeadsThePane. Before the change, take another agent that
+    took the pane right after the look: it got the ctrl+c on Rex and on herdr-core. An agent that ended while
+    the core still named it got both keys. Written with the change, for its mutants:
+    TestOffHerdrPanesThatCannotCheckTheLeaderGetNoKey, the shim's backend that names no foreground group, and
+    the router's stack over herdr's client.
+  - Mutants, all killed:
+    - hcterm: no compare with the record, and no look.
+    - The bridge: the backend's own look skipped, and a refusal not mapped to `agent_not_ready`. Also an
+      uncertain refusal read as none pressed, no compare in the fallback, a leader of 0 that matches, and no
+      key check before the read.
+    - agents: a leader on herdr too, no leader, and a Herdr without the look that gets plain keys. Also a
+      refusal that is not busy, the ctrl+c without its leader (in `ctrlC` and in `earlyQuit`), and the exit
+      keys without theirs.
+    - The router: a stack without the look that gets plain keys, and the routed id not used.
+    - Removed rather than left equivalent: hcterm's own bound on a leader of 0 or under (`checkForeground`
+      refuses a pid of 0).
+  - What stays: a change within the few milliseconds between the look and the keys, as for `Send`.
+- **Rex names the foreground group's leader, the T5 proof's test gaps are pinned, and herdr reads no record**
+  (2026-12-07, bridge T7, the T5 review's P3-3, P3-4 and P3-7).
+  - P3-3: the review asked whether Rex names a child of the agent (a hook's) as the pane's foreground. In that
+    case the record holds a pid that is gone a moment later. The live test's new step (`childForeground`, on its
+    own Rex server, `MAGNUM_LIVE_REX=1`) runs `sh -c 'sleep 4; read -r x'`. `pgrep` shows `sleep` as `sh`'s
+    child. Meanwhile ten reads over a second all named `sh`, which `ps` shows as the terminal's foreground group
+    (tpgid). Rex 1.0.1 names the group's leader, so `Process`'s group is right and nothing changes in the
+    adapter. Its doc says so. Claude Code also starts its hooks detached, in a session of their own, so a hook
+    is never in the terminal's foreground group. The step stays as a guard: a Rex that named the child fails
+    it.
+  - P3-4: the cases the review's mutants found unpinned now have tests, written on the code as it was (each
+    passes there, and each kills its mutant). They are a `Quit` of an agent at work and an agent at work after
+    the ctrl+c (M16, `idlePrompt`'s own status check off herdr). Others are a look while the backend names no
+    foreground (M3) or no shell (M4). The last are an event of another key that names the pane (M5), and a
+    park over the router (M6, M7). All six mutants are killed now.
+  - P3-7: a Manager on herdr alone (no hint backend, no router) writes no record, so its first observe pass
+    no longer reads the records (`forgetConversations`). An earlier run off herdr can leave a row. That row
+    names a session no longer live, which nothing reads, and it stays until a run off herdr removes it. The
+    router's own Herdr names no hint, so the router keeps the read. The long comment line of `Kind.ExitKeys`
+    is wrapped.
+  - Tests that failed first: TestOnHerdrThePassesReadNoConversationRecord. The first version of the live step
+    waited for Rex to name `sleep` and failed: Rex never did. Written with the change, for its mutants: the
+    router's subtest of TestAPaneConversationsProofGoesWithItsSession. Mutants, all killed: the read on herdr
+    again, the router's read skipped, and the hint's read skipped.
+- **A `/clear` or a `/resume` moves the session only by the agent's own hooks, and the hard quit looks before its
+  exit keys** (2026-12-07, bridge T7's fix round 1).
+  - It fixes the T7 review's P2-1 and P2-2, P3-1 item 1, P3-3, P3-7 and P3-8. It records P3-4 and P3-5.
+  - Why, P2-1: Claude Code answers a `/clear` or a `/resume` with two hooks. The first is the SessionEnd of the
+    conversation it leaves, with `reason` clear or resume. The second is the SessionStart of the next conversation,
+    with `source` set to the same word. magnum installs both as async hooks, so their datagrams can come in either
+    order.
+  - T7 removed the record at any SessionEnd of its conversation. A SessionStart after it then found no record and
+    moved nothing. Every later park and quit of the session failed busy, as before T7. T7's test sent no SessionEnd.
+    Worse, a late hook of the old conversation (a Stop) wrote the record again. The row still named that
+    conversation, so the look passed, and the park sent its keys into the agent's new conversation.
+  - Now `agenthooks.Event.Reason` carries a SessionEnd's reason. `readFields` reads it, and it is cut as the source
+    is.
+  - A SessionEnd of the recorded conversation can now leave the record ended (`paneConversation.Ended`). Its reason
+    must be clear or resume (`agenthooks.SourceClear`, `SourceResume`). The agent the record proved must send it
+    (see below). Any other SessionEnd of that conversation removes the record, as before.
+  - The look refuses an ended record. It says "last had claude-review's agent leave its conversation (a /clear or
+    a /resume) and name no new one". A late hook of the conversation that the agent left keeps the record ended.
+  - A SessionStart that passes the gate below moves the session from an ended record, as from a live one.
+  - Why, P2-2: T7 moved the row's id at a SessionStart of any other conversation. It asked only that the pane's
+    leader is among the sender's ancestors, in the record's shell and group. Every descendant of the agent passes
+    that test. Examples are its tool's children, its MCP servers, and an agent that it starts through its Bash tool.
+    All of them carry the pane's env.
+  - So a nested `claude -p` moved the row to its own conversation. After that the session's park and quit failed
+    busy for good. fb667088 parked the session with its own id, so this was a regression.
+  - Now a move needs three things (`movedConversation`, `sameAgent`):
+    - a SessionStart whose source is clear or resume, never startup, compact, fork or none.
+    - a sender at the same depth below the pane's leader as the event that proved the record
+      (`paneConversation.Depth`, the leader's place among the event's ancestors, 1 for the sender's parent).
+    - the record's shell and group, as before.
+  - The agent's own hooks sit at a fixed depth. Claude Code's `sh -c` runs the hook script, and Codex runs it with
+    `$SHELL -lc`. A nested agent's hooks sit at least two levels deeper: its own process and its tool's shell.
+  - A record of an older build has no depth. A placed sender's depth is at least 1. So such a record moves nothing
+    until the agent's next hook writes it again.
+  - A nested agent's events still replace the record while it runs. That can only refuse a park. The agent's next
+    Stop names its own conversation again.
+  - Codex: magnum hooks no Codex SessionEnd. Codex's source was read on GitHub and never run.
+    - A thread's SessionStart source follows its initial history (`codex-rs/core/src/session/session.rs`).
+    - The TUI's `/resume` goes through `thread/resume`. That gives the history `Resumed` and the source resume.
+    - The TUI's `/clear` starts a thread with `ThreadStartSource::Clear`. That gives the source clear.
+    - The TUI's `/new` starts a thread with no source. That gives the source startup.
+    - So Codex's `/resume` and `/clear` move its session under the same gate, and its `/new` does not.
+    - A switch to a thread that the app server still holds can start no session and send no SessionStart. Then
+      nothing moves, and the look refuses the other conversation (fail closed).
+  - Why, P3-1 item 1: the hard quit (`forceQuit`, reached by ParkHard and QuitHard) sent `/exit` and Enter after
+    `beforeKeys` alone. An Enter into a dialog can pick the dialog's default option.
+  - Now `exitKeysLook` runs right before the exit keys and reads the screen last. A dialog (`dialogShown`) or a
+    screen that cannot be read gets no exit keys and no close. The quit fails busy and says why, and the session
+    stays as it was.
+  - Off herdr, the look first reads the pane's process. An idle shell means that the agent quit after all: the
+    session is retired, and no key goes. A process that cannot be read, or that names no foreground, gets no key.
+    Otherwise the keys go through `leaderKeys` with the pane's foreground leader.
+  - A refusal of the leader check also fails the quit busy, with no close. The close is for an agent that does
+    not quit, not for a program that took the pane.
+  - This is wider than the ruling. For the leader check, the ruling asked for a record that proves the leader.
+    The look uses the leader that it reads in every case off herdr. With a record that proves the pane, that
+    leader is the proven agent. Without such a record, it is still the process that the look saw. The only key
+    lost is one into a pane whose foreground changed after the look.
+  - P3-3, the test gaps: the fixtures' lineage now holds the pane's real shell pid (`e.lineage`). So the idle-shell
+    clause decides a hook while the pane shows its shell (R1). A second case sends a SessionStart then.
+  - More new cases: a wrapper that leads above the agent (`mise`, R4), and a SessionStart of another conversation
+    while the backend names no foreground (R3). Also a SessionStart of the recorded conversation from the agent
+    (R5), which moves nothing and writes no event.
+  - P3-5: a same-user process can forge the tie. Any process that can write to the daemon's socket can send any
+    ancestors, the leader's pid too (`ps` shows it). This is out of scope as a threat. Such a process can already
+    drive the core's or Rex's socket, and the agent can already type into its own pane. The source and depth gate
+    narrows what a forged event can move.
+  - P3-4: the Linux walk (`cmd/magnum/ancestors_linux.go`, a read of `/proc/<pid>/stat`) is never run. It is
+    type-checked (`GOOS=linux go vet`, and golangci-lint on CI's ubuntu job), and its parser is tested on macOS
+    (`statParent`). CI's test jobs run on macOS.
+  - P3-7 and P3-8: the `exit_keys` comment in config.defaults.toml (and `Kind.ExitKeys`) names the leader check and
+    the hard quit's look. The README and T7's entry say what the move does now. In T7's item-3 entry, the last
+    line now sits under its bullet.
+  - Tests that failed first, all on ceb485bd's agents code:
+    - TestASessionEndKeepsItsReason (agenthooks).
+    - In TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation, the agent that left its
+      conversation with a `/clear`, and with a `/resume` and then a late hook of it.
+    - TestAClearOrAResumeInTheSessionsOwnAgentMakesItsNewConversationTheSessions, with its SessionEnd first, on
+      fake Rex and fake herdr-core. With its SessionStart first, it passed there.
+    - TestOnlyTheAgentsOwnClearOrResumeMovesTheSession: a nested agent's SessionStart (startup, resume, clear),
+      the agent's own SessionStart with source startup, compact, fork or none, and a record without a depth.
+    - TestACodexResumeInItsPaneMovesItsSession, its startup case. Its resume and clear cases passed there.
+    - TestTheHardQuitSendsNoExitKeysIntoADialog, TestOffHerdrTheHardQuitsLookReadsThePanesProcessBeforeItsExitKeys
+      and TestOffHerdrTheHardQuitsExitKeysGoOnlyWhileTheProvenAgentLeadsThePane.
+  - These pass on ceb485bd, and each kills its mutant: the test gaps' cases (R1, R3, R4, R5), and the
+    SessionEnds that remove the record (another reason, a nested agent's, one with no ancestors).
+  - Mutants, 33 runs (the reason's read runs in both packages), all killed but two:
+    - The ended record: any reason, a `/clear` alone, a `/resume` alone, any depth, any sender, and the record
+      removed as before. Also the look that takes an ended record, a late hook that revives it, and no shell
+      compare.
+    - The move: any source, a `/clear` alone, a `/resume` alone, any depth, any group, and a record without a
+      depth that takes any. Also the reason not read, and the reason not cut.
+    - The hard quit: no dialog check, an unreadable screen that passes, and no leader off herdr. Also an idle
+      shell that gets the keys, an unreadable process or no foreground that passes, a leader's refusal that goes
+      on to the close, the look's quit ignored, and no look on herdr.
+    - Equivalent, kept: the depth counted from 0, because every depth moves by one and the compare stays the
+      same. Also the fit's last cut that keeps the reason: today's bounds never reach that cut, as for the source.
+  - What stays open: P3-1 items 2 to 4, P3-2 and P3-6.
+  - No migration, no new configuration key, no new dependency.
 
 ## Screens and commands
 

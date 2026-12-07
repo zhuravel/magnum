@@ -641,6 +641,10 @@ type env struct {
 	// newScratch makes a fresh scratch space on scratchVolume's fake disks
 	// (a daemon after a restart: nothing held).
 	newScratch func() *scratch.Space
+	// lineage are the pids above the agent of the proof tests' hooks
+	// (park_proof_test.go's sentBy): the review pane's shell, then its
+	// parents.
+	lineage []int
 }
 
 // signalSink collects Deps.Signal calls; on, when set, is what the signal

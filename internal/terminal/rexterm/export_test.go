@@ -44,3 +44,16 @@ func NotStarted(err error) error { return notStarted(err) }
 
 // PlainRow is a row of the vt capture as the text capture writes it.
 func PlainRow(row string) string { return plainRow(row) }
+
+// RawProcess is Rex's answer to com.superlogical.terminal.process of block
+// id as it came, for the live test's log.
+func RawProcess(ctx context.Context, b *Backend, id string) (string, error) {
+	res, err := b.batch(ctx, blockCall(methodProcess, id))
+	if err != nil {
+		return "", err
+	}
+	if len(res.Results) == 0 {
+		return "", nil
+	}
+	return string(res.Results[0].Result), nil
+}

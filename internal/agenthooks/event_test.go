@@ -53,7 +53,7 @@ func TestParseKeepsOnlyTheAllowedFields(t *testing.T) {
 	want := Event{V: Version, Agent: AgentClaude, Name: NameStop, SessionID: "0a1b2c3d-0000-4000-8000-00000000c1a0",
 		TranscriptPath: "/Users/x/.claude/projects/-Users-x-review1/0a1b2c3d-0000-4000-8000-00000000c1a0.jsonl",
 		TurnID:         "turn-7", Source: "startup", Error: "rate_limit", ToolName: "Bash", Pane: "w1:p2", CodexThread: "thread-9", Background: 2}
-	if ev != want {
+	if !reflect.DeepEqual(ev, want) {
 		t.Fatalf("event = %+v\nwant    %+v", ev, want)
 	}
 	b, err := json.Marshal(ev)
@@ -91,6 +91,33 @@ func TestAnEventsJSONHasSnakeKeys(t *testing.T) {
 	}
 }
 
+// A Claude SessionEnd keeps its reason (clear, resume, logout,
+// prompt_input_exit, other: Claude Code's hooks reference), which the
+// daemon weighs: a /clear's or a /resume's end of the recorded
+// conversation leaves its record for the SessionStart after it (the T7
+// review's P2-1). It is free text, cut as the source is.
+func TestASessionEndKeepsItsReason(t *testing.T) {
+	ev, err := Parse(AgentClaude, NameSessionEnd, []byte(`{"session_id": "0a1b2c3d-0000-4000-8000-00000000c1a0",
+		"transcript_path": "/t.jsonl", "cwd": "/Users/x/review1", "hook_event_name": "SessionEnd", "reason": "clear"}`), paneEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"reason":"clear"`) {
+		t.Fatalf("the SessionEnd's JSON %s, want its reason clear", b)
+	}
+	ev, err = Parse(AgentClaude, NameSessionEnd, []byte(`{"reason": "clear\u0001`+strings.Repeat("x", 100)+`"}`), paneEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ = json.Marshal(ev); !strings.Contains(string(b), `"reason":"clear`+strings.Repeat("x", shortMax-len("clear"))+`"`) {
+		t.Fatalf("a long reason with a control character gives %s, want it without the character, cut to %d bytes", b, shortMax)
+	}
+}
+
 // A value of another type than the field's (an object for the error, a
 // string for the background tasks) is no value: the field stays empty.
 func TestParseTakesStringsAsStringsAndNothingElse(t *testing.T) {
@@ -99,7 +126,7 @@ func TestParseTakesStringsAsStringsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Event{V: Version, Agent: AgentClaude, Name: NameStopFailure, Source: "resume", Pane: "w1:p2"}); ev != want {
+	if want := (Event{V: Version, Agent: AgentClaude, Name: NameStopFailure, Source: "resume", Pane: "w1:p2"}); !reflect.DeepEqual(ev, want) {
 		t.Fatalf("event = %+v, want %+v", ev, want)
 	}
 }
@@ -141,13 +168,13 @@ func TestParseKeepsWhatCameBeforeACut(t *testing.T) {
 }
 
 // Whatever the payload holds, the event fits one datagram: the free text
-// (the transcript's path, the error, the tool, the source) is cut or left
-// out, never the pane or the session.
+// (the transcript's path, the error, the tool, the source, the reason) is
+// cut or left out, never the pane or the session.
 func TestParseFitsTheEventIntoADatagram(t *testing.T) {
 	long := strings.Repeat("<&>\x01é", 4000)
 	id := strings.Repeat("0a1b2c3d-", 14) // 126 bytes
 	payload, _ := json.Marshal(map[string]any{"session_id": id, "transcript_path": "/" + long, "turn_id": id, "source": long,
-		"error": long, "tool_name": long, "agent_id": id})
+		"reason": long, "error": long, "tool_name": long, "agent_id": id})
 	ev, err := Parse(AgentCodex, NameStop, payload, env(map[string]string{EnvPane: "w1:p2", EnvCodexThread: id}))
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +189,7 @@ func TestParseFitsTheEventIntoADatagram(t *testing.T) {
 	if ev.Pane != "w1:p2" || ev.SessionID != id || ev.TurnID != id || ev.AgentID != id || ev.CodexThread != id {
 		t.Fatalf("the fit cut an id: %+v", ev)
 	}
-	if strings.ContainsRune(ev.Error+ev.Source+ev.ToolName+ev.TranscriptPath, '\x01') {
+	if strings.ContainsRune(ev.Error+ev.Source+ev.Reason+ev.ToolName+ev.TranscriptPath, '\x01') {
 		t.Fatalf("a control character got through: %+v", ev)
 	}
 }
@@ -208,4 +235,50 @@ func TestReadPayloadStopsAtTheLimitAndTheDeadline(t *testing.T) {
 	if string(got) != `{"session_id": "s"}` {
 		t.Fatalf("read %q, want what came before the deadline", got)
 	}
+}
+
+// WithAncestors puts the sender's ancestors in the event, the first
+// MaxAncestors of them, and cuts the rest of it as Parse does (fit), never
+// the ancestors: an event Parse made to fit one datagram still fits with
+// them, its transcript's path dropped first.
+func TestWithAncestorsKeepsTheAncestorsAndTheEventInOneDatagram(t *testing.T) {
+	id := func(c string) string { return strings.Repeat(c, idMax) }
+	ev, err := Parse(AgentCodex, NameStop, []byte(`{"session_id":"`+id("s")+`","turn_id":"`+id("t")+`","agent_id":"`+id("a")+
+		`","transcript_path":"/`+strings.Repeat("p", pathMax-1)+`"}`),
+		env(map[string]string{EnvPane: id("w"), EnvAgent: id("k"), EnvCodexThread: id("c")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.TranscriptPath == "" {
+		t.Fatalf("Parse dropped the transcript's path from an event that fits with it (%d bytes)", len(mustMarshal(t, ev)))
+	}
+	pids := make([]int, MaxAncestors+3)
+	for i := range pids {
+		pids[i] = 99999990 - i
+	}
+	got := ev.WithAncestors(pids)
+	if b := mustMarshal(t, got); len(b) > MaxDatagram {
+		t.Fatalf("the event with its ancestors is %d bytes, over %d", len(b), MaxDatagram)
+	}
+	if !reflect.DeepEqual(got.Ancestors, pids[:MaxAncestors]) {
+		t.Fatalf("ancestors %v, want the first %d of %v", got.Ancestors, MaxAncestors, pids)
+	}
+	if got.TranscriptPath != "" || got.SessionID != ev.SessionID || got.Pane != ev.Pane || got.PaneKey != ev.PaneKey {
+		t.Fatalf("event %+v, want the ids kept and the transcript's path dropped", got)
+	}
+	if ev.Ancestors != nil {
+		t.Fatal("WithAncestors changed the event it was called on")
+	}
+	if got := ev.WithAncestors(nil); got.Ancestors != nil || got.TranscriptPath != ev.TranscriptPath {
+		t.Fatalf("WithAncestors(nil) = %+v, want the event as it was", got)
+	}
+}
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

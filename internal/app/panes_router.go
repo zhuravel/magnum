@@ -112,6 +112,7 @@ var (
 	_ agents.Herdr       = (*Router)(nil)
 	_ agents.NamedRouter = (*Router)(nil)
 	_ agents.PaneRouter  = (*Router)(nil)
+	_ agents.LeaderKeys  = (*Router)(nil)
 	_ herdr.View         = (*Router)(nil)
 )
 
@@ -474,6 +475,24 @@ func (r *Router) PaneSendKeys(ctx context.Context, paneID string, keys ...string
 		return err
 	}
 	return h.PaneSendKeys(ctx, id, keys...)
+}
+
+// PaneSendKeysToLeader presses keys in the pane in the stack its id names
+// while process leader leads the pane's foreground right before them, as
+// that stack checks it (agents.LeaderKeys: the bridge's); a stack that
+// cannot check it (herdr's own client) gets no key, and the error is
+// herdr's agent_not_ready.
+func (r *Router) PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error {
+	h, _, id, err := r.at(paneID)
+	if err != nil {
+		return err
+	}
+	lk, ok := h.(agents.LeaderKeys)
+	if !ok {
+		return &herdr.Error{Method: "pane.send_keys", Code: herdr.CodeAgentNotReady,
+			Message: fmt.Sprintf("pane %s: its stack cannot check the leader of its foreground; no key pressed", paneID)}
+	}
+	return lk.PaneSendKeysToLeader(ctx, id, leader, keys...)
 }
 
 // PaneClose closes the pane in the stack its id names.

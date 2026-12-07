@@ -7,6 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -90,7 +93,7 @@ func getenv(m map[string]string) func(string) string { return func(k string) str
 func TestHookEventWithoutTheSocketSendsNothing(t *testing.T) {
 	path, evs := listener(t)
 	stdin := &countingReader{r: strings.NewReader(stopPayload)}
-	hookEvent([]string{"claude", "stop"}, stdin, getenv(map[string]string{agenthooks.EnvPane: "w1:p1"}))
+	hookEvent([]string{"claude", "stop"}, stdin, getenv(map[string]string{agenthooks.EnvPane: "w1:p1"}), noAncestors)
 	if stdin.reads != 0 {
 		t.Errorf("stdin read %d times", stdin.reads)
 	}
@@ -103,15 +106,15 @@ func TestHookEventWithoutTheSocketSendsNothing(t *testing.T) {
 func TestHookEventSendsTheParsedEvent(t *testing.T) {
 	path, evs := listener(t)
 	hookEvent([]string{"claude", "stop"}, strings.NewReader(stopPayload),
-		getenv(map[string]string{agenthooks.EnvSocket: path, agenthooks.EnvPane: "w1:p1"}))
+		getenv(map[string]string{agenthooks.EnvSocket: path, agenthooks.EnvPane: "w1:p1"}), noAncestors)
 	ev := first(t, path, evs)
 	want := agenthooks.Event{V: 1, Agent: agenthooks.AgentClaude, Name: agenthooks.NameStop, SessionID: "0a1b2c3d-0000-4000-8000-00000000c1a0", Pane: "w1:p1"}
-	if ev != want {
+	if !reflect.DeepEqual(ev, want) {
 		t.Fatalf("sent %+v, want %+v", ev, want)
 	}
 	// Arguments it does not know send nothing.
 	for _, args := range [][]string{{"claude"}, {"droid", "stop"}, {"claude", "stop", "extra"}} {
-		hookEvent(args, strings.NewReader(stopPayload), getenv(map[string]string{agenthooks.EnvSocket: path, agenthooks.EnvPane: "w1:p1"}))
+		hookEvent(args, strings.NewReader(stopPayload), getenv(map[string]string{agenthooks.EnvSocket: path, agenthooks.EnvPane: "w1:p1"}), noAncestors)
 	}
 	if ev := first(t, path, evs); ev.Pane != "sentinel" {
 		t.Fatalf("bad arguments sent %+v", ev)
@@ -125,10 +128,10 @@ func TestHookEventSendsThePanesAgentKey(t *testing.T) {
 	path, evs := listener(t)
 	const key = "mg-11920-claude-review-5d01cf"
 	hookEvent([]string{"claude", "user_prompt_submit"}, strings.NewReader(`{"session_id": "s-1", "prompt": "SECRET-PROMPT"}`),
-		getenv(map[string]string{agenthooks.EnvSocket: path, agenthooks.EnvAgent: key}))
+		getenv(map[string]string{agenthooks.EnvSocket: path, agenthooks.EnvAgent: key}), noAncestors)
 	ev := first(t, path, evs)
 	want := agenthooks.Event{V: 1, Agent: agenthooks.AgentClaude, Name: agenthooks.NameUserPromptSubmit, SessionID: "s-1", PaneKey: key}
-	if ev != want {
+	if !reflect.DeepEqual(ev, want) {
 		t.Fatalf("sent %+v, want %+v", ev, want)
 	}
 }
@@ -157,7 +160,7 @@ func TestHookEventEndsWithinItsBound(t *testing.T) {
 	}
 	for _, socket := range []string{dead, filepath.Join(dir, "missing.sock")} {
 		start := time.Now()
-		hookEvent([]string{"codex", "stop"}, r, getenv(map[string]string{agenthooks.EnvSocket: socket, agenthooks.EnvPane: "w1:p1"}))
+		hookEvent([]string{"codex", "stop"}, r, getenv(map[string]string{agenthooks.EnvSocket: socket, agenthooks.EnvPane: "w1:p1"}), noAncestors)
 		if took := time.Since(start); took > agenthooks.HookBound {
 			t.Errorf("hook-event to %s took %s, over %s", socket, took, agenthooks.HookBound)
 		}
@@ -202,8 +205,16 @@ func TestTheBinaryRunsHookEventBeforeItsCLI(t *testing.T) {
 		t.Fatalf("hook-event: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	t.Logf("hook-event took %s, the binary's start included", took)
-	if ev := first(t, path, evs); ev.Pane != "w1:p7" || ev.Name != agenthooks.NameStop {
+	ev := first(t, path, evs)
+	if ev.Pane != "w1:p7" || ev.Name != agenthooks.NameStop {
 		t.Fatalf("the listener got %+v", ev)
+	}
+	// Its ancestors go with it, read from the system: this test, which ran
+	// it, first, then the test's own parent.
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		if len(ev.Ancestors) < 2 || ev.Ancestors[0] != os.Getpid() || ev.Ancestors[1] != os.Getppid() {
+			t.Fatalf("the event's ancestors %v, want this test (%d) and its parent (%d) first", ev.Ancestors, os.Getpid(), os.Getppid())
+		}
 	}
 	<-evs // the sentinel
 	for _, tc := range []struct {
@@ -221,5 +232,111 @@ func TestTheBinaryRunsHookEventBeforeItsCLI(t *testing.T) {
 	}
 	if ev := first(t, path, evs); ev.Pane != "sentinel" {
 		t.Fatalf("a hook-event that should send nothing sent %+v", ev)
+	}
+}
+
+// noAncestors is a reading of the sender's ancestors that finds none.
+func noAncestors() []int { return nil }
+
+// hook-event sends the ancestors its reading gives with the event, read
+// only for an event it sends: outside a magnum pane nothing is read.
+func TestHookEventSendsItsAncestors(t *testing.T) {
+	path, evs := listener(t)
+	reads := 0
+	lineage := func() []int { reads++; return []int{8123, 7311, 501} }
+	hookEvent([]string{"claude", "stop"}, strings.NewReader(stopPayload), getenv(map[string]string{agenthooks.EnvPane: "w1:p1"}), lineage)
+	if reads != 0 {
+		t.Fatalf("read the ancestors %d times outside a magnum pane", reads)
+	}
+	hookEvent([]string{"claude", "stop"}, strings.NewReader(stopPayload),
+		getenv(map[string]string{agenthooks.EnvSocket: path, agenthooks.EnvAgent: "mg-1-claude-review-5d01cf"}), lineage)
+	if ev := first(t, path, evs); !slices.Equal(ev.Ancestors, []int{8123, 7311, 501}) || ev.PaneKey != "mg-1-claude-review-5d01cf" {
+		t.Fatalf("sent %+v, want the event with its ancestors", ev)
+	}
+}
+
+// The ancestors are the parents from start up, start first, to (not
+// including) pid 1, at most agenthooks.MaxAncestors: a parent that cannot
+// be read ends the list with what was read, a pid seen twice (the table
+// changed under the walk) ends it too, and a start of 1 (an orphaned hook,
+// whose agent exited first) or under is none.
+func TestTheAncestorsAreTheParentsUpToPid1(t *testing.T) {
+	table := map[int]int{8123: 7311, 7311: 501, 501: 1, 600: 601, 601: 600}
+	parent := func(pid int) (int, error) {
+		p, ok := table[pid]
+		if !ok {
+			return 4242, errors.New("no such process") // the walk stops at the error, whatever came with it
+		}
+		return p, nil
+	}
+	long := map[int]int{}
+	for p := 2; p < 40; p++ {
+		long[p] = p + 1
+	}
+	for _, c := range []struct {
+		name   string
+		start  int
+		parent func(int) (int, error)
+		want   []int
+	}{
+		{"the hook's line", 8123, parent, []int{8123, 7311, 501}},
+		{"a parent that cannot be read", 9000, parent, []int{9000}},
+		{"a loop", 600, parent, []int{600, 601}},
+		{"an orphaned hook", 1, parent, nil},
+		{"no pid", 0, parent, nil},
+		{"past the bound", 2, func(pid int) (int, error) { return long[pid], nil },
+			[]int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}},
+	} {
+		if got := ancestors(c.start, c.parent); !slices.Equal(got, c.want) {
+			t.Errorf("%s: ancestors from %d = %v, want %v", c.name, c.start, got, c.want)
+		}
+	}
+}
+
+// Linux names a process's parent in /proc/<pid>/stat, after its name in
+// parentheses, which may itself hold spaces and parentheses.
+func TestAProcStatLineNamesItsParent(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want int
+		ok   bool
+	}{
+		{"8123 (sh) S 7311 8123 8123 0 -1 4194560 ...", 7311, true},
+		{"8123 (my (odd) name) S 501 8123 8123 0", 501, true},
+		{"8123 (claude) R 1 1 1", 1, true},
+		{"8123 (sh)", 0, false},
+		{"8123 sh S 7311", 0, false},
+		{"8123 (sh) S x 8123", 0, false},
+		{"", 0, false},
+	} {
+		got, err := statParent([]byte(c.line))
+		if got != c.want || (err == nil) != c.ok {
+			t.Errorf("statParent(%q) = %d, %v; want %d (ok %v)", c.line, got, err, c.want, c.ok)
+		}
+	}
+}
+
+// The binary reads its ancestors from the system on macOS and Linux, its
+// parent first; one reading costs microseconds (logged), well inside the
+// hook's bound.
+func TestTheSystemsAncestorsOfThisProcess(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("magnum reads a process's parent on macOS and Linux alone")
+	}
+	start := time.Now()
+	got := ancestors(os.Getppid(), parentOf)
+	took := time.Since(start)
+	if len(got) == 0 || got[0] != os.Getppid() || slices.Contains(got, 1) || len(got) > agenthooks.MaxAncestors {
+		t.Fatalf("ancestors %v, want this test's parent (%d) first, never pid 1", got, os.Getppid())
+	}
+	if p, err := parentOf(os.Getpid()); err != nil || p != os.Getppid() {
+		t.Fatalf("the parent of this test = %d, %v; want %d", p, err, os.Getppid())
+	}
+	if _, err := parentOf(1 << 30); err == nil {
+		t.Fatal("the parent of a pid no process has: no error")
+	}
+	t.Logf("%d ancestors read in %s", len(got), took)
+	if took > 50*time.Millisecond {
+		t.Errorf("reading the ancestors took %s", took)
 	}
 }

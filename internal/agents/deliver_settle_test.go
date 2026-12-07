@@ -42,7 +42,7 @@ func TestAnExitTheAgentDidNotTakeSettlesNoOverTheShim(t *testing.T) {
 	ws := e.started()
 	pane := ws.Panes[RoleClaude]
 	s := e.session(RoleClaude)
-	sent, waited, err := e.m.sendExitKeys(e.ctx, s, pane, e.exitKeys(KindClaude))
+	sent, waited, err := e.m.sendExitKeys(e.ctx, s, pane, e.exitKeys(KindClaude), 0)
 	if !sent || waited == nil || err != nil {
 		t.Fatalf("sendExitKeys = %v, %v, %v; want sent and the wait's timeout", sent, waited, err)
 	}
@@ -656,7 +656,7 @@ func TestACommandDisplacesAnOpenRecordOverTheShim(t *testing.T) {
 	s := e.session(RoleClaude)
 	d := e.record(s, "Review the PR.", "", "", true)
 	before := len(b.Typed(pane))
-	if _, _, err := e.m.sendExitKeys(e.ctx, s, pane, e.exitKeys(KindClaude)); err != nil {
+	if _, _, err := e.m.sendExitKeys(e.ctx, s, pane, e.exitKeys(KindClaude), 0); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.Typed(pane)) == before {
