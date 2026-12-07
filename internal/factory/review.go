@@ -1041,10 +1041,11 @@ func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.C
 		bg := context.Background()
 		e.tidyLocalReport(bg, t.ID, res.ReportDir) // scratch.go: the round ended, its agents released
 		switch {
-		case e.bgCtx.Err() != nil || r.stopped.Load():
+		case (e.bgCtx.Err() != nil || r.stopped.Load()) && !resultStands(res):
 			r.drained = true
 			e.event(bg, t.ID, "review", registry.PhaseFail, fmt.Sprintf("round %d (cycle %d) stopped before its end: it runs again", lc.Round, cy.N))
 			return
+		case resultStands(res):
 		case rctx.Err() != nil && (err != nil || res.Outcome == "" || res.Outcome == pipeline.OutcomeStopped):
 			res = evalrun.LocalResult{Outcome: pipeline.OutcomeTimeout, Error: "over its cap of " + e.roundCap.String()}
 		case err != nil:
@@ -1450,7 +1451,8 @@ func (e *Engine) writeReview(ctx context.Context, t registry.Task, st config.Fac
 
 // roundUndecided takes the steps of decideRound for round (in task
 // directory dir) of cycle cy that end before its findings are read: a
-// Codex refusal, a fault of the configuration, magnum's review session
+// refusal that cannot be read (you), a Codex refusal, a fault of the
+// configuration, magnum's review session
 // gone, a round that did not finish, and one without a reviewer's report
 // (blocks, unavailable and why are Blocks(res)). done is true when it took
 // one: the round runs again, or the task needs you (err from stopForYou).
@@ -1462,6 +1464,12 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 		}
 		e.event(ctx, t.ID, "review", registry.PhaseInfo, fmt.Sprintf("round %d (cycle %d) %s: it runs once more", round, cy.N, said))
 		return true, nil
+	}
+	if res.RefusalUnknown != "" {
+		// Whether Codex refused it cannot be read: never clean, and never
+		// run again on Codex by itself (fail closed).
+		return true, e.stopForYou(ctx, t, cy, registry.ExitUnavailable, refusalUnknownWhy(fmt.Sprintf("round %d of the local review", round), res),
+			becauseReviewUnfinished)
 	}
 	if res.Outcome == pipeline.OutcomeRefused && res.Refused == config.KindCodex {
 		if err := e.markCodexNever(ctx, t, fmt.Sprintf("Codex refused round %d of the local review", round)); err != nil {
@@ -1544,6 +1552,24 @@ func (e *Engine) sortRound(seen []seenFinding, answered map[string]string) round
 // redacted and clipped.
 func roundError(s string) string {
 	return textx.Clip(textx.FirstLine(scrub.Text(s)), 240)
+}
+
+// resultStands reports whether local round result res stands however the
+// round ended, the daemon's stop or the factory's own included, where a
+// drained round's result is dropped and the round runs again: a refusal
+// (its kind never works on the PR again) and a refusal that cannot be read
+// (RefusalUnknown: the work stops for you), either of which a round run
+// again, in a registry of its own, would lose (DECISIONS "A late refusal of
+// a local round wins over its error").
+func resultStands(res evalrun.LocalResult) bool {
+	return res.Outcome == pipeline.OutcomeRefused || res.RefusalUnknown != ""
+}
+
+// refusalUnknownWhy is why the work of round what (its result res, whose
+// RefusalUnknown is set) stops for you.
+func refusalUnknownWhy(what string, res evalrun.LocalResult) string {
+	return fmt.Sprintf("whether Codex refused %s cannot be read (its Codex sessions could not be read for a refusal: %s): it does not "+
+		"run again on Codex by itself", what, roundError(res.RefusalUnknown))
 }
 
 // loopMissing are the reviewers a round of the loop went without, by each

@@ -481,7 +481,8 @@ func TestARestartDuringALocalRoundRunsItAgainInItsCycle(t *testing.T) {
 
 // You stopping a loop whose local round runs ends that round, nothing of it
 // read (it writes no result), and closes its review cycle as the
-// operator's end before the checkout is let go.
+// operator's end once the round ended (the next tick: a refusal it ends
+// with stands, TestAStopOfTheLoopKeepsItsRoundsRefusal).
 func TestAStopOfTheLoopEndsItsLocalRound(t *testing.T) {
 	r := newLocalFixRig(t, cleanRound)
 	r.review.mu.Lock()
@@ -498,6 +499,7 @@ func TestAStopOfTheLoopEndsItsLocalRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.e.waitBackground()
+	r.tick()
 	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != registry.ExitOperator || cs[0].Ended.IsZero() {
 		t.Fatalf("the stopped loop's local rounds %+v, want its round ended by you", cs)
 	}
@@ -506,6 +508,77 @@ func TestAStopOfTheLoopEndsItsLocalRound(t *testing.T) {
 	}
 	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
 		t.Fatalf("the stopped loop is %s, want idle", got.Phase)
+	}
+}
+
+// A round your stop cut that ends refused (evalrun's read of its Codex
+// sessions at its end, which a refusal wins over the stop) is not dropped
+// (the T6 fix-1 review's P2-2): its result is written, the tick marks the
+// PR's work for Codex from it before it ends the round's cycle as yours,
+// and magnum is asked to flag the PR, so no later loop runs Codex on it.
+func TestAStopOfTheLoopKeepsItsRoundsRefusal(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	ending := make(chan struct{}) // the round's end after the stop: its agents closed, its sessions read
+	r.review.mu.Lock()
+	r.review.block = make(chan struct{})
+	r.review.stopped = func(c evalrun.LocalCase) evalrun.LocalResult {
+		<-ending
+		return refusedRound(c)
+	}
+	r.review.mu.Unlock()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.settleRig.mu.Lock()
+	r.head = headB
+	r.settleRig.mu.Unlock()
+	r.report(run, []string{headB[:7]})
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.tick() // the round launches, and waits
+	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	r.tick() // the round still ends
+	if cs := r.workCycles(w.ID); len(cs) != 1 || !cs[0].Ended.IsZero() || r.work(w.ID).CodexMark != nil {
+		t.Fatalf("the stopped loop's local rounds %+v, want its cycle open, unmarked, while its round still ends", cs)
+	}
+	close(ending)
+	r.e.waitBackground()
+	r.tick()
+	m := r.work(w.ID).CodexMark
+	if m == nil || m.Kind != config.KindCodex || m.Role != "codex-judge" || m.Run != "r-local-1" || m.Head != headB {
+		t.Fatalf("the factory's mark %+v, want codex-judge's refused run r-local-1 at %s", m, headB[:7])
+	}
+	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != registry.ExitOperator || cs[0].Ended.IsZero() {
+		t.Fatalf("the stopped loop's local rounds %+v, want its round ended by you once marked", cs)
+	}
+	if reqs := r.codexRequests(); len(reqs) != 1 || reqs[0].Run != "r-local-1" || reqs[0].Clear {
+		t.Fatalf("codex-flag requests %+v, want one naming the refused run", reqs)
+	}
+}
+
+// A fix cycle's local round whose Codex sessions could not be read for a
+// refusal at its end (evalrun's RefusalUnknown) is never clean and never
+// runs again on Codex by itself (the T6 fix-1 review's P3-6): the loop
+// stops needing you after that one round, the fixer's commits unpushed.
+func TestAFixRoundWhoseRefusalIsUnknownStopsTheLoop(t *testing.T) {
+	unknown := func(evalrun.LocalCase) evalrun.LocalResult {
+		return evalrun.LocalResult{Outcome: pipeline.OutcomeError, RefusalUnknown: "database is locked",
+			Error: "whether Codex refused the round cannot be read: database is locked"}
+	}
+	r := newLocalFixRig(t, unknown, cleanRound)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	r.fixTick()
+	if calls := r.review.calls(); len(calls) != 1 {
+		t.Fatalf("local rounds %d, want the one", len(calls))
+	}
+	if evs := r.eventsWith("fix.needs_you", "whether Codex refused round 1 of the fix's local review cannot be read"); len(evs) != 1 {
+		t.Fatalf("fix.needs_you %+v, want the stop naming the unknown refusal", r.events(0, "fix.needs_you"))
+	}
+	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != registry.ExitUnavailable {
+		t.Fatalf("the loop's local rounds %+v, want the one, unavailable", cs)
+	}
+	if conts := r.continues(); len(conts) != 0 {
+		t.Fatalf("the cycle's later turns %q, want none: nothing is pushed", conts)
 	}
 }
 

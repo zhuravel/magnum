@@ -850,6 +850,11 @@ type Engine struct {
 	// fixReviews are the local rounds of the fix cycles that run off the
 	// loop, one per PR work (fix_local.go), which reviewMu guards too.
 	fixReviews map[int64]*localRound
+	// stoppedFix are the rounds a stop of their loop cut while they ran,
+	// by their review cycle, which stays open until the round ended and the
+	// tick decided its result (stopFixRound, markRefusedRounds); reviewMu
+	// guards it too.
+	stoppedFix map[int64]*localRound
 	roundCap   time.Duration
 	// parentJobs are the steps of the fix lane's merges of a PR's parent
 	// that run off the loop, one per PR work (fix_parent.go), which parentMu
@@ -1050,6 +1055,7 @@ func New(d Deps) *Engine {
 		lockPoll:      specsLockPoll,
 		reviews:       map[int64]*localRound{},
 		fixReviews:    map[int64]*localRound{},
+		stoppedFix:    map[int64]*localRound{},
 		parentJobs:    map[int64]*parentJob{},
 		heldTips:      map[int64]time.Time{},
 		pushLooks:     map[int64]pushLook{},

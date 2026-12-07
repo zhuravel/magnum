@@ -145,6 +145,13 @@ type LocalResult struct {
 	// ConfigKey names what to configure when the round could not run for
 	// a configuration problem (ConfigError); "" otherwise.
 	ConfigKey string
+	// RefusalUnknown is the error of the read of the round's Codex
+	// sessions for a refusal once its agents were closed, when it failed:
+	// whether Codex refused the round cannot be read (a
+	// RefusalUnknownError; Outcome is then an error, and nothing else of
+	// the round is read). The factory stops the round's work for you
+	// rather than run it again on Codex. "" otherwise.
+	RefusalUnknown string `json:",omitempty"`
 	// Shadow is the round's shadow tally in a trial of another backend
 	// (Deps.Panes: localShadow); nil otherwise, so the factory's result
 	// files never carry it.
@@ -482,7 +489,13 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	res, runErr := run(ctx, LocalReviewConfig(d.Config), layout, tag, lr)
 	out := LocalResult{Outcome: cmp.Or(res.Outcome, pipeline.OutcomeError), ReportDir: res.ReportDir, Round: c.Round, Number: number, Tag: tag,
 		Scratch: scratch, Error: res.Error, Shadow: d.localShadow(context.WithoutCancel(ctx), layout)}
-	if runErr != nil {
+	if unknown, ok := errors.AsType[*RefusalUnknownError](runErr); ok {
+		// Nothing of the round is read: it may hold a refusal no read saw.
+		out.Outcome, out.Error, out.RefusalUnknown = pipeline.OutcomeError, unknown.Error(), fmt.Sprint(unknown.Err)
+		return out, nil
+	}
+	if runErr != nil && res.Outcome != pipeline.OutcomeRefused { // a refusal is the round's result, whatever came with it
+
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
@@ -583,7 +596,14 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	if pr.ID != 0 {
 		d.release(ctx, fmt.Sprintf("local round of %s#%d", lr.Repo, lr.Number), lr.Repo, lr.Number,
 			func(ctx context.Context) error { return e.ReleaseEval(ctx, pr) })
-		res = d.lateRefusal(ctx, e, lr, pr, res)
+		var unread error
+		res, unread = d.lateRefusal(ctx, e, lr, pr, res)
+		if unread != nil {
+			err = unread
+		}
+	}
+	if res.Outcome == pipeline.OutcomeRefused {
+		err = nil // a refused round is not a failed one, nor one the stop cut: the refusal is its result
 	}
 	stopHooks()
 	if d.trial() { // the tally's last counts into the round's registry, which RunLocal reads (localShadow)
@@ -600,23 +620,38 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 // round starts a Codex session on the task's work (DECISIONS "A Codex
 // session starts on a PR only after its Codex sessions are read"). Each
 // local round has a registry of its own, so no later round's start can read
-// this one's sessions: the read is at its end. A registry that cannot be
-// read is said, and the result stands.
-func (d Deps) lateRefusal(ctx context.Context, e *engine.Engine, lr engine.LocalRound, pr store.PR, res pipeline.RoundResult) pipeline.RoundResult {
+// this one's sessions: the read is at its end, whatever the round ended
+// with (an error, the stop: a refusal wins over both). A read that fails
+// leaves the round's refusal unknown, never clean: the error is a
+// *RefusalUnknownError, which RunLocal answers as such (fail closed).
+func (d Deps) lateRefusal(ctx context.Context, e *engine.Engine, lr engine.LocalRound, pr store.PR, res pipeline.RoundResult) (pipeline.RoundResult, error) {
 	if res.Outcome == pipeline.OutcomeRefused {
-		return res
+		return res, nil
 	}
 	ref, found, err := e.CodexRefusal(context.WithoutCancel(ctx), pr.ID)
 	if err != nil {
 		d.warn("local round of %s#%d: its Codex sessions could not be read for a refusal: %v", lr.Repo, lr.Number, err)
-		return res
+		return res, &RefusalUnknownError{Err: err}
 	}
 	if !found {
-		return res
+		return res, nil
 	}
 	res.Outcome, res.Refusal, res.Error = pipeline.OutcomeRefused, &ref, ref.Sentence()
-	return res
+	return res, nil
 }
+
+// RefusalUnknownError is a local round whose Codex sessions could not be
+// read for a refusal once its agents were closed (lateRefusal): whether
+// Codex refused the round is unknown, so nothing of it may count as clean,
+// and the factory stops the round's work rather than run it again on Codex
+// (LocalResult.RefusalUnknown).
+type RefusalUnknownError struct{ Err error }
+
+func (e *RefusalUnknownError) Error() string {
+	return "whether Codex refused the round cannot be read: its Codex sessions could not be read for a refusal: " + e.Err.Error()
+}
+
+func (e *RefusalUnknownError) Unwrap() error { return e.Err }
 
 // LocalIdentity is the name of the identity a local round runs as: the
 // watch's when it is a gh identity, else the first gh identity configured.

@@ -1013,7 +1013,11 @@ magnum reads every Codex session of the PR, in any state, the same way, except a
 `magnum codex-flag clear` lifted the PR's flag: a refusal there ends the round in its setup as refused, and no
 Codex session starts. A model switch after a model's limit that meets a refusal in the session ends the round
 refused too, never as a usage limit. The factory's local review reads its round's Codex sessions once more when the round's
-agents are closed, since its next round starts with a registry of its own. The PR's other work flags it the
+agents are closed, since its next round starts with a registry of its own. A refusal that read finds is the
+round's result, whatever error the round ended with, and it stands even when the factory's drain or your stop cut
+the round: the refused round is handled as any refused round. When that read cannot be done (the round's registry
+does not answer), whether Codex refused is unknown: the task's local review stops and needs you, and a fix loop's
+round stops the loop, nothing pushed; neither runs the round again on Codex. The PR's other work flags it the
 same way: the fix loop, the whiteboard and the staging resolver read the PR's Codex sessions before their
 Codex agent starts, and a text they type into a session that holds a refusal (a prompt, a nudge, `/compact`,
 the ask to rewrite a fix report, the time-up note) ends the job and flags the PR; so does the retro's text,

@@ -42983,6 +42983,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new configuration key, no new dependency. New exports: `pipeline.RefusalOf` and
     `Engine.CodexRefusal`. The `engine.Agents` and `pipeline.Agents` interfaces gain `SessionRefusal`.
 
+- **Every read that could hide a Codex refusal fails closed, and an unknown result is never clear** (2026-12-07,
+  bridge T6 fix 2, the T6 fix-1 review's P2-1 to P2-5 and P3s).
+  - Why: the operator's rule. After a Codex cybersecurity warning on a PR or a task, Codex never sees that work
+    again: no retry, no resume, no new Codex session, no Codex reading of its content. The fix-1 review found reads
+    that took "not read" or "an error" as "no refusal", and paths that skipped the read.
+  - Item 1 (P2-1). Fix 1 looked again for a helper whose rollout was not found only past `rolloutListAge`, at every
+    read. So a text typed within 5 minutes of a read went into a session whose helper refused after that read (the
+    review's probe 2). Now only an observe pass's idle read backs off (`Manager.IdleRefusal`, which the factory's
+    `idleRefusal` uses). `SessionRefusal`, the read before a text, a start, a resume or a renewal, and at a turn's
+    end, looks for every helper not found at each read, in the one listing of the day folders the read makes.
+    Failed first on 48dd1722: TestAHelperWrittenAfterAReadHoldsTheNextText (herdr, rex, herdr-core).
+  - Item 2 (P2-2 with P3-6). In evalrun, a local round whose late read (`lateRefusal`) found a refusal kept the
+    pipeline's error, so the result was an error round, which the factory may run again on Codex. Now the refusal
+    is the result, whatever the error, and also when the daemon's stop cut the round. A read that fails (the
+    round's scratch registry) makes the result unknown (`RefusalUnknownError`, `LocalResult.RefusalUnknown`). The
+    factory keeps a refused or unknown result when a drain or your stop cut the round (`resultStands`): it is
+    written and decided as any result. An unknown result stops the work for you, never a Codex run again: the
+    task's local review stops and needs you (`roundUndecided`), and a fix loop stops with nothing pushed
+    (`decideLocal`). Your stop of a fix loop whose round is in flight leaves the cycle open until the round ends
+    (`stoppedFix`), so the tick marks a refusal from it before it ends the cycle (`endStoppedRound`). Failed first
+    on 48dd1722: TestALateRefusalWinsOverTheRoundsError and TestRunLocalAnswersARefusedRoundAsRefusedWhateverItsError
+    (evalrun), TestARoundTheDrainCutKeepsItsRefusal and TestARoundWhoseRefusalIsUnknownNeedsYou (factory). Written
+    with their code, each one's red is its mutant: TestALocalRoundWhoseSessionsCannotBeReadHoldsAnUnknownRefusal,
+    TestAStopOfTheLoopKeepsItsRoundsRefusal and TestAFixRoundWhoseRefusalIsUnknownStopsTheLoop. The limit: the
+    open cycle of a stopped fix round is kept in the daemon's memory. A restart before that round ends writes its
+    result only when it stands (the refusal is then marked as any refused round's); else the cycle stays open, which
+    only keeps its folder from the sweep, until a later loop at the same head runs in it.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

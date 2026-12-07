@@ -281,7 +281,8 @@ func (r *localFixRig) resume() {
 
 // A loop's end other than your stop (a failure, a needs-you) ends the
 // local round that runs: the round writes no result, and its review cycle
-// closes as the operator's end.
+// closes as the operator's end at the first tick after the round ended (a
+// refusal it found would be marked first: TestAStopOfTheLoopKeepsItsRoundsRefusal).
 func TestALoopsEndStopsItsLocalRound(t *testing.T) {
 	for _, end := range []loopEnding{
 		{kind: "fix.failed", cause: causeFailed, msg: "fix loop ended: the fixer's session is gone"},
@@ -314,6 +315,7 @@ func TestALoopsEndStopsItsLocalRound(t *testing.T) {
 				<-ended
 				t.Fatal("the loop's end left its local round running")
 			}
+			r.tick() // the cut round ended: the tick ends its cycle (markRefusedRounds)
 			cs := r.workCycles(w.ID)
 			if len(cs) != 1 || cs[0].Exit != registry.ExitOperator || cs[0].Ended.IsZero() {
 				t.Fatalf("the ended loop's local rounds %+v, want its round closed as the operator's end", cs)

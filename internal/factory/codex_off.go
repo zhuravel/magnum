@@ -1255,6 +1255,12 @@ func (e *Engine) markRefusedRounds(ctx context.Context) {
 		if err != nil || e.tendsRound(w, c.ID) {
 			continue
 		}
+		if r, stopped := e.stoppedRound(c.ID); stopped {
+			if r.ended() {
+				e.endStoppedRound(ctx, w, c)
+			}
+			continue
+		}
 		res, ok, err := readRoundResult(e.workDir(w), c.N)
 		if err != nil || !ok || res.Outcome != pipeline.OutcomeRefused || !e.markEnded(ctx, w, c) {
 			continue
@@ -1265,6 +1271,33 @@ func (e *Engine) markRefusedRounds(ctx context.Context) {
 		}
 		e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseInfo, fmt.Sprintf("%s: the factory's mark of the refused local round of review "+
 			"cycle %d is in the registry, after its loop ended: the round's cycle ends, and no later loop runs its kind on the PR", workKey(w), c.N))
+	}
+}
+
+// stoppedRound is the round of review cycle id that a stop of its loop cut
+// while it ran (stopFixRound), if there is one.
+func (e *Engine) stoppedRound(id int64) (*localRound, bool) {
+	e.reviewMu.Lock()
+	defer e.reviewMu.Unlock()
+	r, ok := e.stoppedFix[id]
+	return r, ok
+}
+
+// endStoppedRound ends review cycle c of PR work w, whose round a stop of
+// its loop cut and which has ended since (stoppedRound), as stopFixRound
+// ends a cycle whose round is over: its result marked first when it is a
+// refusal (markEnded; a refusal stands however the round ended), and one
+// the registry does not take leaves the cycle open, which the next ticks
+// mark as any refused round whose loop ended.
+func (e *Engine) endStoppedRound(ctx context.Context, w registry.PRWork, c registry.Cycle) {
+	e.reviewMu.Lock()
+	delete(e.stoppedFix, c.ID)
+	e.reviewMu.Unlock()
+	if !e.markEnded(ctx, w, c) {
+		return
+	}
+	if err := e.reg.EndCycle(ctx, c.ID, c.HeadBefore, "", registry.ExitOperator, 0); err != nil && !errors.Is(err, registry.ErrConflict) {
+		e.log.Warn("fix lane: end the local round of a loop that ended", "work", w.ID, "cycle", c.ID, "err", err)
 	}
 }
 

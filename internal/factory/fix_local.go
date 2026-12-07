@@ -818,7 +818,9 @@ func (e *Engine) workCycle(ctx context.Context, w registry.PRWork, head string) 
 // folder as local-review-<n>.json however it ended (over its cap as a
 // timeout, one that could not run as an error, a panic too). A drain, or a
 // stop of the loop (stopFixRound), writes nothing: the round runs again in
-// its cycle, or not at all.
+// its cycle, or not at all; but a result that stands however the round
+// ended (resultStands: a refusal, or one that cannot be read) is written
+// all the same, for the loop or the tick to decide.
 func (e *Engine) launchFixRound(ctx context.Context, w registry.PRWork, p localPass, round int, c evalrun.LocalCase, release func()) {
 	rctx, cancel := context.WithTimeout(e.bgCtx, e.roundCap)
 	r := &localRound{cycle: p.Cycle, n: p.N, round: round, done: make(chan struct{}), cancel: cancel, repo: w.Repo, pr: w.Number,
@@ -853,10 +855,11 @@ func (e *Engine) launchFixRound(ctx context.Context, w registry.PRWork, p localP
 		}
 		res, err := e.runFixRound(rctx, w, c)
 		switch {
-		case e.bgCtx.Err() != nil || r.stopped.Load():
+		case (e.bgCtx.Err() != nil || r.stopped.Load()) && !resultStands(res):
 			r.drained = true
 			e.event(bg, w.TaskID, "fix.local_round", registry.PhaseFail, fmt.Sprintf("%s: round %d of the fix's local review stopped before its end", key, round))
 			return
+		case resultStands(res): // review.go: a refusal, or one that cannot be read, is never dropped
 		case rctx.Err() != nil && (err != nil || res.Outcome == "" || res.Outcome == pipeline.OutcomeStopped):
 			res = evalrun.LocalResult{Outcome: pipeline.OutcomeTimeout, Error: "over its cap of " + e.roundCap.String()}
 		case err != nil:
@@ -894,13 +897,17 @@ func (e *Engine) runFixRound(ctx context.Context, w registry.PRWork, c evalrun.L
 // closes its open review cycle as the operator's end; a round that ended
 // refused, undecided, gets its mark first (codex_off.go: markEnded), and
 // one the registry does not take leaves the cycle open for the tick to
-// mark (markRefusedRounds).
+// mark (markRefusedRounds). A round still in flight leaves its cycle open
+// too: its result is not in yet, and a refusal stands however the round
+// ended (resultStands), so the tick ends the cycle once the round ended,
+// its mark first (markRefusedRounds: stoppedFix).
 func (e *Engine) stopFixRound(ctx context.Context, w registry.PRWork) {
 	e.reviewMu.Lock()
 	r := e.fixReviews[w.ID]
 	delete(e.fixReviews, w.ID)
 	e.reviewMu.Unlock()
-	if r != nil && !r.ended() {
+	inFlight := r != nil && !r.ended()
+	if inFlight {
 		r.stopped.Store(true)
 		r.cancel()
 	}
@@ -909,6 +916,12 @@ func (e *Engine) stopFixRound(ctx context.Context, w registry.PRWork) {
 		return
 	}
 	if p := t.Local.open(); p != nil {
+		if inFlight && r.cycle == p.Cycle {
+			e.reviewMu.Lock()
+			e.stoppedFix[p.Cycle] = r
+			e.reviewMu.Unlock()
+			return
+		}
 		if !e.markEnded(ctx, w, registry.Cycle{ID: p.Cycle, WorkID: w.ID, N: p.N, HeadBefore: p.Head}) {
 			return
 		}
@@ -935,6 +948,13 @@ func (e *Engine) decideLocal(ctx context.Context, w registry.PRWork, t fixerTurn
 	round := len(lc.Rounds)
 	key := workKey(w)
 	switch {
+	case res.RefusalUnknown != "": // review.go: never clean, never run again on Codex by itself
+		if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitUnavailable) {
+			return
+		}
+		t = e.settleLocal(ctx, w, t, lc)
+		e.stopLocal(ctx, w, t, fmt.Sprintf("fix: %s; the fixer's commits are not pushed",
+			refusalUnknownWhy(fmt.Sprintf("round %d of the fix's local review", round), res)))
 	case res.Outcome == pipeline.OutcomeRefused: // codex_off.go: the PR is flagged at once, its words the flag's, and the round runs again
 		e.refusedLocal(ctx, w, t, lc, at, p, res, round, head != p.Head)
 	case head != p.Head:

@@ -36,13 +36,17 @@ type fakeReviewer struct {
 	// errAt is the error the round of call n (from 1) answers instead of
 	// a result.
 	errAt map[int]error
+	// stopped is what a blocked round answers when its context ends (nil:
+	// nothing, and the context's error), as RunLocal answers a round the
+	// stop cut whose result is a refusal.
+	stopped func(c evalrun.LocalCase) evalrun.LocalResult
 }
 
 func (f *fakeReviewer) Round(ctx context.Context, c evalrun.LocalCase) (evalrun.LocalResult, error) {
 	f.mu.Lock()
 	f.cases = append(f.cases, c)
 	i := min(len(f.cases), len(f.answers)) - 1
-	answer, block, err := f.answers[i], f.block, f.errAt[len(f.cases)]
+	answer, block, err, stopped := f.answers[i], f.block, f.errAt[len(f.cases)], f.stopped
 	f.mu.Unlock()
 	if err != nil {
 		return evalrun.LocalResult{}, err
@@ -51,6 +55,11 @@ func (f *fakeReviewer) Round(ctx context.Context, c evalrun.LocalCase) (evalrun.
 		select {
 		case <-block:
 		case <-ctx.Done():
+			if stopped != nil {
+				r := stopped(c)
+				r.Round = c.Round
+				return r, nil
+			}
 			return evalrun.LocalResult{}, ctx.Err()
 		}
 	}
@@ -1212,6 +1221,74 @@ func TestADrainMidRoundRunsTheRoundAgainAfterTheRestart(t *testing.T) {
 	}
 	if cs := r.cycles(task.ID); len(cs) != 1 || cs[0].Exit != registry.ExitClean {
 		t.Fatalf("cycles %+v, want the one cycle, clean", cs)
+	}
+}
+
+// A round the drain cut whose result is a Codex refusal (evalrun's read of
+// its sessions at its end, which a refusal wins over the stop) is kept, not
+// dropped as a drained round's (the T6 fix-1 review's P2-2): after the
+// restart the task is marked never for Codex from it, and the round runs
+// again with the fallback judge, never on Codex in a registry no read of
+// the old round's sessions reaches. One whose refusal cannot be read
+// (RefusalUnknown) is kept too: the task needs you after the restart.
+func TestARoundTheDrainCutKeepsItsRefusal(t *testing.T) {
+	for _, unknown := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a refusal", true: "an unknown refusal"}[unknown], func(t *testing.T) {
+			r := newReviewRig(t, result())
+			r.rv.block = make(chan struct{})
+			r.rv.stopped = func(c evalrun.LocalCase) evalrun.LocalResult {
+				if unknown {
+					return evalrun.LocalResult{Outcome: pipeline.OutcomeError, RefusalUnknown: "database is locked", Error: "database is locked"}
+				}
+				return evalrun.LocalResult{Outcome: pipeline.OutcomeRefused, Refused: config.KindCodex, RefusedRole: "codex-judge", Round: c.Round}
+			}
+			task, _ := r.reviewTask("PR-12379")
+			r.startBlockedRound()
+			r.e.stopBackground() // the drain cancels the round
+			r.rv.mu.Lock()
+			r.rv.block, r.rv.stopped = nil, nil
+			r.rv.mu.Unlock()
+			r.restart()
+			if unknown {
+				r.run(6, func() bool { return !isLive(r.reload(task.ID)) })
+				if got := r.reload(task.ID); got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "database is locked") ||
+					len(r.rv.calls()) != 1 {
+					t.Fatalf("task %s waits %q after %d rounds, want you, naming the unknown refusal", got.State, got.WaitsWhat, len(r.rv.calls()))
+				}
+				return
+			}
+			r.run(6, func() bool { return r.reload(task.ID).Stage != "local_review" })
+			if got := r.reload(task.ID); !got.CodexNever {
+				t.Fatal("the task is not Codex-never after the refused round the drain cut")
+			}
+			calls := r.rv.calls()
+			if len(calls) != 2 || calls[1].Round != 1 || !slices.Contains(calls[1].Roles, "claude-judge") {
+				t.Fatalf("rounds %+v, want round 1 again with the fallback judge", calls)
+			}
+		})
+	}
+}
+
+// A round whose Codex sessions could not be read for a refusal at its end
+// (evalrun's RefusalUnknown) is never clean and never runs again on Codex
+// by itself (the T6 fix-1 review's P3-6): the task needs you, saying why,
+// after that one round.
+func TestARoundWhoseRefusalIsUnknownNeedsYou(t *testing.T) {
+	unknown := func(c evalrun.LocalCase) evalrun.LocalResult {
+		why := "whether Codex refused the round cannot be read: its Codex sessions could not be read for a refusal: database is locked"
+		return evalrun.LocalResult{Outcome: pipeline.OutcomeError, Error: why, RefusalUnknown: why, Round: c.Round}
+	}
+	r := newReviewRig(t, unknown, result())
+	task, _ := r.reviewTask("PR-12380")
+	r.run(8, func() bool { return !isLive(r.reload(task.ID)) })
+	got := r.reload(task.ID)
+	if got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "whether Codex refused round 1") ||
+		!strings.Contains(got.WaitsWhat, "database is locked") || len(r.rv.calls()) != 1 {
+		t.Fatalf("task %s waits %q after %d rounds, want you after the one round, naming the unknown refusal", got.State, got.WaitsWhat,
+			len(r.rv.calls()))
+	}
+	if cs := r.cycles(task.ID); len(cs) != 1 || cs[0].Exit != registry.ExitUnavailable {
+		t.Fatalf("cycles %+v, want the one cycle, unavailable", cs)
 	}
 }
 
