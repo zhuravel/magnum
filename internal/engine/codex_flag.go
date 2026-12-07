@@ -423,8 +423,12 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 		ref = *res.Refusal
 	}
 	msg := cmp.Or(res.Error, ref.Sentence())
+	by := fmt.Sprintf("round %d", res.Round)
+	if res.Round == 0 {
+		by = "a round's setup" // codex_refused.go: read before a Codex session started (setupRefused)
+	}
 	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: in.TargetSHA, Detail: ref.Detail, At: now.UTC(),
-		By: fmt.Sprintf("round %d", res.Round), Fallback: e.refusalFallback(&job.watch, ref.Kind)}
+		By: by, Fallback: e.refusalFallback(&job.watch, ref.Kind)}
 	if err := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f); err != nil {
 		e.keepUnwritten(pr.ID, f)
 		e.log.Warn("flag a refused PR: the write failed; the flag holds the PR and is written again every tick", "pr", pr.ID, "err", err)

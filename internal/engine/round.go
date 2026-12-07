@@ -149,6 +149,9 @@ func (e *Engine) runRound(ctx context.Context, job *roundJob) pipeline.RoundResu
 			e.log.Info("round setup interrupted", "pr", job.pr.ID)
 			return pipeline.RoundResult{Outcome: pipeline.OutcomeStopped} // recovery on the next start re-evaluates the claiming row
 		}
+		if ref, ok := e.prRefusalOf(fctx, job.pr.ID, serr.err); ok { // codex_refused.go: a Codex session of the PR holds a refusal
+			return e.setupRefused(fctx, job, ref)
+		}
 		e.setupFailed(fctx, job, serr)
 		return pipeline.RoundResult{Outcome: pipeline.OutcomeError, Error: serr.Error()}
 	}
@@ -1066,7 +1069,9 @@ func judgeFirst(roles []config.Role) []config.Role {
 // without a conversation to resume (ResumeID is "" for a kind with
 // session_source "none"). The agent starts at effort (startEffort). A live
 // session keeps the effort it started with; the prompt asks for the round's
-// (pipeline).
+// (pipeline). A Codex role reads the PR's Codex sessions first, and again
+// before the fresh start after a failed resume (prRefusal): one that holds
+// a refusal starts nothing, and the error is an *agents.RefusedError.
 func (e *Engine) ensureAgent(ctx context.Context, pr store.PR, role config.Role, ws agents.Workspace, fresh bool, effort startEffort) (bool, error) {
 	if s, err := e.st.LiveSessionByPRRole(ctx, pr.ID, role.Name); err == nil && s.State == store.SessionLive && deref(s.AgentName) != "" {
 		return false, nil
@@ -1078,6 +1083,11 @@ func (e *Engine) ensureAgent(ctx context.Context, pr store.PR, role config.Role,
 	resume := ""
 	if !fresh {
 		resume, _ = e.d.Agents.ResumeID(ctx, pr.ID, agents.Role(role.Name))
+	}
+	// codex_refused.go: a Codex role starts, resumed or fresh, only once
+	// none of the PR's Codex sessions holds a refusal.
+	if err := e.codexRefusal(ctx, pr.ID, role.AgentKind()); err != nil {
+		return false, err
 	}
 	release, err := e.waitStart(ctx, role.AgentKind() == agents.KindCodex)
 	if err != nil {
@@ -1094,6 +1104,9 @@ func (e *Engine) ensureAgent(ctx context.Context, pr store.PR, role config.Role,
 	err = e.d.Agents.StartAgent(ctx, pr, at(resume), pane, resume)
 	if err != nil && resume != "" {
 		e.log.Warn("resume failed; starting fresh", "pr", pr.ID, "role", role.Name, "err", err)
+		if err := e.codexRefusal(ctx, pr.ID, role.AgentKind()); err != nil {
+			return false, err
+		}
 		return true, e.d.Agents.StartAgent(ctx, pr, at(""), pane, "")
 	}
 	return resume == "", err

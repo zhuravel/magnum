@@ -1007,7 +1007,12 @@ session spawned counts as the role: when its rollout (the one naming the session
 ended ok and the judge posted its review (which stays posted). A helper that refused after its session's last
 turn (a session a later round resumes) is read before magnum types the round's prompt or a reviewer's time-up
 note into the session; magnum types nothing then, and the round ends the same way: no nudge, no retry, the other
-roles are interrupted (the turns of the refused kind first), and the round's outcome and
+roles are interrupted (the turns of the refused kind first). Before a round starts a Codex role on the PR (a fresh session, a resume, or a fresh
+start after a resume failed) or quits a Codex session to start it again (a cold judge, `max_session_rounds`),
+magnum reads every Codex session of the PR, in any state, the same way, except a session started before
+`magnum codex-flag clear` lifted the PR's flag: a refusal there ends the round in its setup as refused, and no
+Codex session starts. The factory's local review reads its round's Codex sessions once more when the round's
+agents are closed, since its next round starts with a registry of its own. Each time, the round's outcome and
 the PR's last error say "Codex refused the review: content flagged as a cybersecurity risk (codex-judge,
 run r-…)". The PR is flagged for good (the refused head, role, run and time) and one toast says so. By
 default (`[pipeline] judge_fallback = "claude-judge"`; a `[[watch]]` may set its own) the PR goes on: it is

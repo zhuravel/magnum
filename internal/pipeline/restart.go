@@ -118,10 +118,34 @@ func (rd *round) reviewers(ctx context.Context, runs map[string]*store.Run, judg
 		if err != nil || head == "" {
 			return judgeRun, err
 		}
-		if judgeRun, own, err = rd.restart(ctx, head, runs, judgeRun, own); err != nil {
-			return nil, err
+		next, nown, err := rd.restart(ctx, head, runs, judgeRun, own)
+		if err != nil {
+			return nil, rd.restartRefused(err, runs, judgeRun)
 		}
+		judgeRun, own = next, nown
 	}
+}
+
+// restartRefused is err, a restart's that failed, as the round's refusal
+// when it holds one: the resume of the roles after the checkout found a
+// refusal in one of the PR's Codex sessions (the engine's read before a
+// Codex session starts, an *agents.RefusedError), so the round ends refused
+// naming the refused session's role, with its run of this round (refused.go,
+// RefusalOf). Any other error is err.
+func (rd *round) restartRefused(err error, runs map[string]*store.Run, judgeRun *store.Run) error {
+	rerr, ok := errors.AsType[*agents.RefusedError](err)
+	if !ok {
+		return err
+	}
+	runID := ""
+	switch run := runs[rerr.Role]; {
+	case run != nil:
+		runID = run.ID
+	case rerr.Role == rd.judge.Name && judgeRun != nil:
+		runID = judgeRun.ID
+	}
+	ref, _ := RefusalOf(err, runID)
+	return &refusedError{ref}
 }
 
 // runStages runs the stages in order under a context a push cancels while

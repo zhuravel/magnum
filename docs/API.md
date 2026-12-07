@@ -12208,6 +12208,12 @@ type Agents interface {
 	// prompt: no id and no rollout longer than agents.RecoverIDAfter after
 	// its last prompt (coldJudge).
 	TookNoPrompt(ctx context.Context, s store.Session) bool
+	// SessionRefusal is the cybersecurity refusal Codex recorded anywhere
+	// in Codex session s, in its own rollouts or a helper's at any depth
+	// (found false: none, or a session of another kind): read before a
+	// Codex role of a PR starts and before a Codex session is renewed
+	// (prRefusal).
+	SessionRefusal(s store.Session) (agents.TurnError, bool)
 	// ClearDeadLaunch closes the pane of a launch that never came up which
 	// herdr lists under the agent name of session s over an idle shell,
 	// replacing s's pane when it is that one, and reports whether the name
@@ -13086,6 +13092,13 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine
 
 func New(d Deps) *Engine
     New returns an engine over d.
+
+func (e *Engine) CodexRefusal(ctx context.Context, prID int64) (pipeline.Refusal, bool, error)
+    CodexRefusal is the refusal one of PR prID's Codex sessions holds, read as
+    before a Codex session of the PR starts (prRefusal): the refused session's
+    role, its newest run and the refusal's words. evalrun reads it once a local
+    round's agents are closed. ok is false when none holds one; a registry that
+    cannot be read is an error.
 
 func (e *Engine) CommitIdentity(_ context.Context, repo string) (name, email string, err error)
     CommitIdentity is who a merge magnum commits for repo ("owner/name") is by,
@@ -35453,6 +35466,11 @@ type Agents interface {
 	// rollout: how a refusal the pane scrolled past is still found
 	// (refused.go).
 	TurnError(ctx context.Context, run store.Run) (agents.TurnError, bool)
+	// SessionRefusal is the refusal Codex recorded anywhere in Codex
+	// session s, its helpers' helpers at any depth included, with no time
+	// bound: what a turn's end reads besides the turn's own error
+	// (helperRefusal).
+	SessionRefusal(s store.Session) (agents.TurnError, bool)
 }
     Agents is the subset of *agents.Manager a round uses. The caller must have
     started the sessions of the roles that run (RolesToRun: EnsureWorkspace,
@@ -35894,6 +35912,14 @@ type Refusal struct {
 	Detail string // the pane line, or the rollout's message (redacted)
 }
     Refusal is who was refused in which run (RoundResult.Refusal).
+
+func RefusalOf(err error, runID string) (Refusal, bool)
+    RefusalOf is the Refusal err stands for when it holds an
+    *agents.RefusedError: a text, or a start of a Codex role (the engine's
+    read of a PR's Codex sessions before one starts), that never reached Codex
+    because a Codex session of the PR holds a refusal. It names the refused
+    session's role, run runID ("" when none is known) and the refusal's words,
+    a helper's naming the helper (sendRefusal). ok is false for any other error.
 
 func (r Refusal) Sentence() string
     Sentence is the round's error and the PR's last error: "Codex refused the

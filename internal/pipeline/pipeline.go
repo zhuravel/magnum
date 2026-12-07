@@ -185,6 +185,11 @@ type Agents interface {
 	// rollout: how a refusal the pane scrolled past is still found
 	// (refused.go).
 	TurnError(ctx context.Context, run store.Run) (agents.TurnError, bool)
+	// SessionRefusal is the refusal Codex recorded anywhere in Codex
+	// session s, its helpers' helpers at any depth included, with no time
+	// bound: what a turn's end reads besides the turn's own error
+	// (helperRefusal).
+	SessionRefusal(s store.Session) (agents.TurnError, bool)
 }
 
 // GitHub is the subset of *github.Client a round uses. It must act as the

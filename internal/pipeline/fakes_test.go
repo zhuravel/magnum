@@ -246,6 +246,15 @@ func (f *fakeAgents) TurnError(ctx context.Context, run store.Run) (agents.TurnE
 	return te, ok
 }
 
+// SessionRefusal is the real agents.Manager's read of the session's
+// rollouts (none without a Codex home and a session id).
+func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool) {
+	f.mu.Lock()
+	m := f.m
+	f.mu.Unlock()
+	return m.SessionRefusal(s)
+}
+
 // switchCall is one SwitchModel the pipeline made.
 type switchCall struct {
 	Role, Model, Reason string

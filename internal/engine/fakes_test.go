@@ -1189,6 +1189,12 @@ type fakeAgents struct {
 	// noPrompt names the roles whose live sessions with no id and a prompt
 	// sent TookNoPrompt reports (a Codex session that never took one).
 	noPrompt map[string]bool
+	// refusals is what SessionRefusal reads in a Codex session, by its row
+	// id (absent: none), as agents.Manager.SessionRefusal reads a refusal
+	// in the session's rollouts or a helper's; refusalReads counts its
+	// reads of Codex sessions.
+	refusals     map[int64]agents.TurnError
+	refusalReads int
 	// parkHardErr, when set, is what ParkHard returns (else it parks as
 	// Park does without an error).
 	parkHardErr error
@@ -1653,6 +1659,19 @@ func (f *fakeAgents) ReloadsProject(_ context.Context, s store.Session) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.reloads[s.Role]
+}
+
+// SessionRefusal answers refusals for a Codex session's row (none for a
+// session of another kind), counting the read.
+func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if deref(s.AgentKind) != agents.KindCodex {
+		return agents.TurnError{}, false
+	}
+	f.refusalReads++
+	te, ok := f.refusals[s.ID]
+	return te, ok
 }
 
 // TookNoPrompt answers for the roles noPrompt names whose session has no

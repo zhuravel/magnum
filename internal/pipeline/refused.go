@@ -47,7 +47,26 @@ type Refusal struct {
 // Sentence is the round's error and the PR's last error: "Codex refused the
 // review: content flagged as a cybersecurity risk (codex-judge, run r-…)".
 func (r Refusal) Sentence() string {
+	if r.RunID == "" { // a refusal read before a start (RefusalOf): no run of the session's names it
+		return fmt.Sprintf("%s refused the review: content flagged as a cybersecurity risk (%s)", agents.KindName(r.Kind), r.Role)
+	}
 	return fmt.Sprintf("%s refused the review: content flagged as a cybersecurity risk (%s, run %s)", agents.KindName(r.Kind), r.Role, r.RunID)
+}
+
+// RefusalOf is the Refusal err stands for when it holds an
+// *agents.RefusedError: a text, or a start of a Codex role (the engine's
+// read of a PR's Codex sessions before one starts), that never reached
+// Codex because a Codex session of the PR holds a refusal. It names the
+// refused session's role, run runID ("" when none is known) and the
+// refusal's words, a helper's naming the helper (sendRefusal). ok is false
+// for any other error.
+func RefusalOf(err error, runID string) (Refusal, bool) {
+	rerr, ok := errors.AsType[*agents.RefusedError](err)
+	if !ok {
+		return Refusal{}, false
+	}
+	h, _ := sendRefusal(err)
+	return Refusal{Role: rerr.Role, Kind: agents.KindCodex, RunID: runID, Detail: h.Detail}, true
 }
 
 // refusedError is the cause of a stage context a refused turn cancelled,
@@ -113,11 +132,17 @@ func sendRefusal(err error) (agents.Health, bool) {
 	if !ok {
 		return agents.Health{}, false
 	}
-	h := agents.Health{Kind: agents.HealthRefused, Detail: execx.Redact(rerr.End.Message)}
-	if rerr.End.Helper != "" {
-		h.Detail = "helper agent " + rerr.End.Helper + ": " + h.Detail
+	return refusedHealth(rerr.End), true
+}
+
+// refusedHealth is the refused Health of Codex's refusal te, read outside
+// the turn's own error: its words, redacted, a helper's naming the helper.
+func refusedHealth(te agents.TurnError) agents.Health {
+	h := agents.Health{Kind: agents.HealthRefused, Detail: execx.Redact(te.Message)}
+	if te.Helper != "" {
+		h.Detail = "helper agent " + te.Helper + ": " + h.Detail
 	}
-	return h, true
+	return h
 }
 
 // sendRefused makes rep, the report of a role's turn whose text Submit or
@@ -136,15 +161,44 @@ func sendRefused(err error, rep *RoleReport) bool {
 // the session of role's run spawned for a refusal of a turn one of them
 // ended within the run (DECISIONS "A refused helper agent ends the round"):
 // a refused helper leaves the session's own turn ending ok, so a turn whose
-// report or review is there is still a refused one. ok is false for a
-// session of another kind, a run without helpers, and helpers whose turns
-// ended without one.
+// report or review is there is still a refused one. The turn's error read
+// (Agents.TurnError) knows the run's own helpers alone, so the session's
+// refusals are read too (Agents.SessionRefusal): a helper's own helper
+// refused within the turn, at any depth, or a refusal of the session no
+// read saw before (DECISIONS "A Codex session starts on a PR only after its
+// Codex sessions are read"). ok is false for a session of another kind, a
+// run without helpers, and a session that holds no refusal.
 func (rd *round) helperRefusal(ctx context.Context, role config.Role, run store.Run) (agents.Health, bool) {
-	te, ok := rd.r.Agents.TurnError(context.WithoutCancel(ctx), run)
-	if !ok || te.Helper == "" {
+	if te, ok := rd.r.Agents.TurnError(context.WithoutCancel(ctx), run); ok && te.Helper != "" {
+		if h, ok := rd.turnRefusal(role, te); ok {
+			return h, true
+		}
+	}
+	return rd.sessionRefusal(ctx, run)
+}
+
+// sessionRefusal is the refusal Codex recorded anywhere in the session of
+// run (Agents.SessionRefusal), as a refused Health whose detail names the
+// helper it came from; ok is false for a run with no session, a session of
+// another kind and one that holds none.
+func (rd *round) sessionRefusal(ctx context.Context, run store.Run) (agents.Health, bool) {
+	if run.SessionID == nil {
+		if cur, err := rd.r.Store.RunByID(context.WithoutCancel(ctx), run.ID); err == nil {
+			run = cur
+		}
+	}
+	if run.SessionID == nil {
 		return agents.Health{}, false
 	}
-	return rd.turnRefusal(role, te)
+	s, err := rd.r.Store.SessionByID(context.WithoutCancel(ctx), *run.SessionID)
+	if err != nil {
+		return agents.Health{}, false
+	}
+	te, found := rd.r.Agents.SessionRefusal(s)
+	if !found {
+		return agents.Health{}, false
+	}
+	return refusedHealth(te), true
 }
 
 // helperRefused makes rep, the report of role's ended run, a refusal when

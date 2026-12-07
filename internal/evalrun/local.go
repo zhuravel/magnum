@@ -583,12 +583,39 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	if pr.ID != 0 {
 		d.release(ctx, fmt.Sprintf("local round of %s#%d", lr.Repo, lr.Number), lr.Repo, lr.Number,
 			func(ctx context.Context) error { return e.ReleaseEval(ctx, pr) })
+		res = d.lateRefusal(ctx, e, lr, pr, res)
 	}
 	stopHooks()
 	if d.trial() { // the tally's last counts into the round's registry, which RunLocal reads (localShadow)
 		a.Agents.FlushHookTally(context.WithoutCancel(ctx))
 	}
 	return res, err
+}
+
+// lateRefusal reads, once local round lr's agents are closed, the Codex
+// sessions of its PR for a refusal no read of the round saw
+// (engine.CodexRefusal: a helper that refused after its session's last
+// turn's end was read, or a helper's own helper): a round with one is
+// refused, so the factory marks its task never for Codex before its next
+// round starts a Codex session on the task's work (DECISIONS "A Codex
+// session starts on a PR only after its Codex sessions are read"). Each
+// local round has a registry of its own, so no later round's start can read
+// this one's sessions: the read is at its end. A registry that cannot be
+// read is said, and the result stands.
+func (d Deps) lateRefusal(ctx context.Context, e *engine.Engine, lr engine.LocalRound, pr store.PR, res pipeline.RoundResult) pipeline.RoundResult {
+	if res.Outcome == pipeline.OutcomeRefused {
+		return res
+	}
+	ref, found, err := e.CodexRefusal(context.WithoutCancel(ctx), pr.ID)
+	if err != nil {
+		d.warn("local round of %s#%d: its Codex sessions could not be read for a refusal: %v", lr.Repo, lr.Number, err)
+		return res
+	}
+	if !found {
+		return res
+	}
+	res.Outcome, res.Refusal, res.Error = pipeline.OutcomeRefused, &ref, ref.Sentence()
+	return res
 }
 
 // LocalIdentity is the name of the identity a local round runs as: the

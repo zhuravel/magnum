@@ -42577,6 +42577,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new configuration key, no new dependency. New exports: `agents.ErrCodexRefused`,
     `agents.RefusedError`, `Manager.SessionRefusal` and `runtime.SurfaceSession`.
 
+- **A Codex session starts on a PR only after its Codex sessions are read** (2026-12-07, bridge T6 fix 1, the T6
+  review's P2-1 and P3s). This closes the first open item of the T6 entry above.
+  - Why: a refusal that no read of a turn's end saw stays in the session. Examples are a helper's own helper within
+    the turn (the review's probe A) and a helper that refused after the turn's end. T6 read it only before the
+    session's next text. A cold judge, a rotation at `max_session_rounds` or a failed resume starts a new Codex
+    session instead, so the refusal was never read, and Codex saw the PR again. The operator's rule: after a
+    cybersecurity warning, Codex never sees that work again.
+  - The engine reads the PR's Codex sessions in any state (`Agents.SessionRefusal`, `prRefusal` in
+    codex_refused.go) at three places. `ensureAgent` reads before any start of a Codex role, a resume included, and
+    again before the fresh start after a failed resume. `quitToRenew` reads before it quits a Codex session (the
+    cold judge, the blind judge, the rotation). A refusal starts and quits nothing. It returns an
+    `*agents.RefusedError`, and `runRound` makes the setup's error a refused round (`setupRefused`). `onRefused`
+    flags the PR as for a refused round, by "a round's setup", at the round's target head.
+  - A session that started before the PR's flag was cleared (`magnum codex-flag clear`) is not read. Without this,
+    the clear could never take effect, because the refused session stays in the registry.
+  - The pipeline reads the same way at a turn's end. `helperRefusal` reads the run's first-level helpers, then the
+    whole session through `SessionRefusal`, which takes the helpers' helpers at any depth. A restart of the judge
+    for its candidates prompt and a push's switch end the round refused when the engine's read finds a refusal
+    (`judgeVerdict` for an unsent prompt, `restartRefused`), and not as a failed round.
+  - The factory's local review (evalrun). Each local round has a scratch registry of its own and never resumes an
+    earlier round's sessions, so the read in `ensureAgent` sees only the round's own sessions. A refusal that the
+    round's turns did not see would reach no later read. `runLocalRound` therefore reads the round's Codex sessions
+    once more after the round's agents are closed (`lateRefusal`, through `Engine.CodexRefusal`). A refusal there
+    makes the result refused, and the factory marks the task never for Codex from it, as from any refused round.
+  - Tests that failed first on 05d27c94: in the engine, TestAColdJudgeWhoseSessionHoldsARefusalStartsNoCodexSession,
+    TestARotationOfASessionThatHoldsARefusalStartsNoCodexSession (a live and a parked session) and
+    TestACodexStartReadsThePRsCodexSessionsFirst (a resume, and a fresh start after a failed resume). In the
+    pipeline, TestANestedHelpersRefusalWithinTheTurnEndsTheRound (probe A) and two of the three cases of
+    TestAStartThatFindsARefusalEndsTheRoundRefused (the own pass's restart passed already). In evalrun,
+    TestALocalRoundsLateRefusalIsReadAtItsEnd. Written later, for mutants:
+    TestASetupRefusalHandsThePRToTheFallbackJudge (fails on 05d27c94) and TestARefusalFromBeforeAFlagsClearStopsNoStart
+    (passes on 05d27c94, pins the clear).
+  - No migration, no new configuration key, no new dependency. New exports: `pipeline.RefusalOf` and
+    `Engine.CodexRefusal`. The `engine.Agents` and `pipeline.Agents` interfaces gain `SessionRefusal`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
