@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/config"
@@ -81,8 +82,12 @@ var (
 	// permHint is a key-hint line under the options ("Esc to cancel · Tab to
 	// amend", "Press enter to confirm or esc to cancel").
 	permHint = regexp.MustCompile(`(?i)^(?:press\s+)?(?:enter|esc|tab|ctrl\+\S+|shift\+\S+)\b`)
-	permYes  = regexp.MustCompile(`(?i)^yes\b`)
-	permNo   = regexp.MustCompile(`(?i)^no\b`)
+	// permScroll is the marker of a dialog that scrolls in a short pane
+	// (Claude Code's "↑ 51 more lines" under its options in an 80x24 Rex
+	// block), the whole line.
+	permScroll = regexp.MustCompile(`^[↑↓]\s*\d+\s+more\s+lines?$`)
+	permYes    = regexp.MustCompile(`(?i)^yes\b`)
+	permNo     = regexp.MustCompile(`(?i)^no\b`)
 	// permTrust keeps first-launch trust questions out (AnswerTrustDialog's).
 	permTrust = regexp.MustCompile(`(?i)\btrust\b|\bthis folder\b`)
 )
@@ -110,11 +115,26 @@ func leftIndent(line string) int {
 	return n + utf8.RuneCountInString(t) - utf8.RuneCountInString(strings.TrimLeft(t, " \t"))
 }
 
+// promptTail reports whether line may follow a live prompt's last line:
+// blank, a rule, a key hint, a scroll marker (permScroll) or Claude Code's
+// composer rule labelled with the session's name (composerRuleLine, at
+// least composerRuleMin runes, as bareComposer reads it), which a short
+// pane shows under the dialog.
+func promptTail(line string) bool {
+	t := stripBox(line)
+	if t == "" || permHint.MatchString(t) || permScroll.MatchString(t) {
+		return true
+	}
+	l := strings.TrimRightFunc(line, unicode.IsSpace)
+	return utf8.RuneCountInString(l) >= composerRuleMin && composerRuleLine.MatchString(l)
+}
+
 // detectPermissionPrompt finds a live permission prompt at the bottom of a
 // pane's visible text: the last question line matching permQuestion
 // (never a trust question), then either its own (y/n) choice or numbered
 // options (one carries the cursor, at least one "Yes…" and one "No…"), with
-// nothing below them but blank, rule and key-hint lines. Text that merely
+// nothing below them but what promptTail takes (blank, rule, key-hint and
+// scroll-marker lines, the composer's labelled rule). Text that merely
 // quotes the question, or a quoted prompt the agent's output continues
 // under, is not a prompt.
 func detectPermissionPrompt(text string) (permPrompt, bool) {
@@ -155,7 +175,7 @@ func detectPermissionPrompt(text string) (permPrompt, bool) {
 		}
 	}
 	for _, l := range lines[end+1:] {
-		if t := stripBox(l); t != "" && !permHint.MatchString(t) {
+		if !promptTail(l) {
 			return permPrompt{}, false
 		}
 	}

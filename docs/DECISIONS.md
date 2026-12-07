@@ -7613,6 +7613,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     None asserts less than before.
   - A mutant that survives: a PR the registry cannot read in `resumeTaken` drops the sessions it took. The
     same keep was untested at 318c218b: the fakes cannot fail one read of the registry.
+- **A permission prompt may have a scroll marker and Claude Code's labelled composer rule under it** (2026-12-07,
+  bridge T1, F3).
+  - Why: in the S13 trial on Rex, claude-review hit Claude Code's dangerous-rm dialog in an 80x24 block (Rex's
+    size for a block no client views). The dialog scrolled: `↑ 51 more lines` sat under its options, and the
+    composer's top rule, labelled with the session's name (`──── PR #8 claude-review - example ─`), closed the
+    screen. `detectPermissionPrompt` took neither for what may follow a live prompt, so magnum logged "agent
+    waits on a dialog" three times and denied nothing, while Claude Code blocks such a request by itself after
+    about 20 seconds.
+  - Now `promptTail` takes, under the options, a blank line, a rule, a key hint, a scroll marker
+    (`permScroll`: `↑` or `↓`, a number and "more line(s)", the whole line) and the composer's labelled rule
+    as `bareComposer` reads it (`composerRuleLine`, at least `composerRuleMin` runes). Anything else under the
+    options is still output that quotes a prompt: a sentence about more lines, a short labelled rule, a rule
+    with text after it, and the composer itself (its prompt line).
+  - The prompt's identity (`promptKey`) is its lines from title to last option, so the marker's count, which
+    changes as the dialog scrolls, never makes it another prompt.
+  - Tests that failed first: TestDetectPermissionPrompt's three cases with the marker or the labelled rule,
+    and TestObserveDeniesClaudesScrolledDialogOnce (the trial's screen, denied once and left to catch up a tick
+    later). Its new negative cases pin the rest. Mutants, all killed: no marker, no labelled rule, a labelled
+    rule of any length, a marker regex not anchored at its end, any line that starts with a rule.
 
 ## Screens and commands
 
