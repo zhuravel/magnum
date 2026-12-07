@@ -50,7 +50,8 @@ func idleClaudeOverShim(t *testing.T, backend string, tr terminal.Traits) (*env,
 	if err := e.st.UpdateSession(e.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", proofSID) }); err != nil {
 		t.Fatal(err)
 	}
-	return e, b, pane, e.session(RoleClaude)
+	s = e.session(RoleClaude)
+	return e, b, pane, s
 }
 
 // ownEvent is a hook event of conversation sid from session s's pane as a
