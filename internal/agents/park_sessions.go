@@ -192,8 +192,11 @@ func (m *Manager) parkOne(ctx context.Context, snap herdr.Snapshot, s store.Sess
 // refresh records whatever herdr shows then; off herdr, where the snapshot
 // names none, the row's, which the agent's own hooks must have named from
 // the pane: conversation_proof.go), idle at a bare composer with
-// no dialog on screen. A screen that is not bare before the ctrl+c gets no
-// key at all; one that changes during the pause gets the ctrl+c alone; an
+// no dialog on screen. Off herdr each key also goes only while the process
+// the look proved still leads the pane's foreground right before it
+// (leaderKeys: herdr-core's adapter looks on this machine). A screen that
+// is not bare before the ctrl+c gets no key at all; one that changes
+// during the pause gets the ctrl+c alone; an
 // agent gone before the ctrl+c gets none, and one the ctrl+c quit no exit
 // keys. Nothing is forced: a pane still no idle shell after them comes back
 // as waited, as interrupt's. A kind without exit keys, or a session that
@@ -210,19 +213,21 @@ func (m *Manager) earlyQuit(ctx context.Context, s *store.Session, a herdr.Agent
 	if a.AgentSession != nil && a.AgentSession.Value != "" {
 		conv = a.AgentSession.Value
 	}
-	if gone, err := m.idlePrompt(ctx, *s, pane, a, conv, "before its ctrl+c, no key sent"); err != nil || gone {
+	leader, gone, err := m.idlePrompt(ctx, *s, pane, a, conv, "before its ctrl+c, no key sent")
+	if err != nil || gone {
 		return false, nil, err
 	}
-	if gone, err := m.ctrlC(ctx, s, 1); err != nil || gone {
+	if gone, err := m.ctrlC(ctx, s, 1, leader); err != nil || gone {
 		return false, nil, err
 	}
 	if err := m.sleep(ctx, time.Second); err != nil {
 		return false, nil, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 	}
-	if quit, err := m.idlePrompt(ctx, *s, pane, a, conv, "after its ctrl+c, no exit keys sent"); err != nil || quit {
+	leader, quit, err := m.idlePrompt(ctx, *s, pane, a, conv, "after its ctrl+c, no exit keys sent")
+	if err != nil || quit {
 		return false, nil, err
 	}
-	sent, waited, err := m.sendExitKeys(ctx, *s, pane, k.ExitKeys)
+	sent, waited, err := m.sendExitKeys(ctx, *s, pane, k.ExitKeys, leader)
 	switch {
 	case err != nil && !sent:
 		return false, nil, fmt.Errorf("agents: quit session %d: exit keys: %w", s.ID, err)
@@ -243,44 +248,49 @@ func (m *Manager) earlyQuit(ctx context.Context, s *store.Session, a herdr.Agent
 // a bare composer (bareComposer). herdr's send-keys delivers
 // unconditionally, so a change between this look and the key stays
 // possible (DECISIONS "An early park quits an agent with its kind's exit
-// keys").
-func (m *Manager) idlePrompt(ctx context.Context, s store.Session, pane string, a herdr.AgentInfo, conv, when string) (quit bool, err error) {
+// keys"). leader is, off herdr, the process the look proved (the pane's
+// foreground leader, the record's group), which the key then needs to
+// still lead the pane (leaderKeys); 0 on herdr.
+func (m *Manager) idlePrompt(ctx context.Context, s store.Session, pane string, a herdr.AgentInfo, conv, when string) (leader int, quit bool, err error) {
 	pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
 	switch {
 	case isGone(err):
-		return true, nil
+		return 0, true, nil
 	case err != nil:
-		return false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return 0, false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 	case herdr.IdleShell(pi):
-		return true, nil
+		return 0, true, nil
 	}
 	p, err := m.d.Herdr.PaneGet(ctx, pane)
 	switch {
 	case isGone(err):
-		return true, nil
+		return 0, true, nil
 	case err != nil:
-		return false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return 0, false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 	}
 	label := Role(s.Role).Label()
 	if a.Agent == "" || p.Agent != a.Agent {
-		return false, fmt.Errorf("agents: quit session %d: pane %s runs no %s agent %s: %w", s.ID, pane, a.Agent, when, ErrBusy)
+		return 0, false, fmt.Errorf("agents: quit session %d: pane %s runs no %s agent %s: %w", s.ID, pane, a.Agent, when, ErrBusy)
 	}
 	if gap := m.conversationGap(ctx, s, pane, a, p, pi, conv); gap != "" {
-		return false, fmt.Errorf("agents: quit session %d: pane %s %s %s: %w", s.ID, pane, gap, when, ErrBusy)
+		return 0, false, fmt.Errorf("agents: quit session %d: pane %s %s %s: %w", s.ID, pane, gap, when, ErrBusy)
 	}
 	if !idleStatus(p.AgentStatus) {
-		return false, fmt.Errorf("agents: quit session %d: %s is %s %s: %w", s.ID, label, p.AgentStatus, when, ErrBusy)
+		return 0, false, fmt.Errorf("agents: quit session %d: %s is %s %s: %w", s.ID, label, p.AgentStatus, when, ErrBusy)
 	}
 	text, err := m.readVisible(ctx, paneRef{pane: pane})
 	switch {
 	case err != nil: // its text alone: a read's timeout is no agent that did not quit (the PR's park stays plain)
-		return false, fmt.Errorf("agents: quit session %d: %s's screen is unreadable (%s) %s: %w", s.ID, label, err.Error(), when, ErrBusy)
+		return 0, false, fmt.Errorf("agents: quit session %d: %s's screen is unreadable (%s) %s: %w", s.ID, label, err.Error(), when, ErrBusy)
 	case dialogShown(text):
-		return false, fmt.Errorf("agents: quit session %d: %s shows a dialog %s: %w", s.ID, label, when, ErrBusy)
+		return 0, false, fmt.Errorf("agents: quit session %d: %s shows a dialog %s: %w", s.ID, label, when, ErrBusy)
 	case !bareComposer(text):
-		return false, fmt.Errorf("agents: quit session %d: %s's composer is not bare %s: %w", s.ID, label, when, ErrBusy)
+		return 0, false, fmt.Errorf("agents: quit session %d: %s's composer is not bare %s: %w", s.ID, label, when, ErrBusy)
 	}
-	return false, nil
+	if m.hintAt(pane) != "" {
+		leader = pi.ForegroundPGID // the process the record proved (conversationGap)
+	}
+	return leader, false, nil
 }
 
 // The early park's composer (bareComposer): composerRuleLine is a rule of

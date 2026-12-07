@@ -12,49 +12,53 @@ import (
 	"github.com/zhuravel/magnum/internal/terminal"
 )
 
-// foregroundCheck checks, right before a Send types, that the program a
+// foregroundCheck checks, right before a Send types (or KeysToLeader
+// presses), that the program a
 // terminal's record names in its foreground still is its terminal's
 // foreground on this machine: shell is the terminal's shell (the record's
 // pid), fg the foreground group's leader and name its name, both as the core
 // sampled them (about twice a second, so the record can name a program that
 // has just ended). A nil error says fg runs, is not a zombie, is named name
 // and leads the foreground process group of the shell's terminal now; any
-// error says why not, and Send then types nothing.
+// error says why not, and Send then types nothing (KeysToLeader presses
+// nothing).
 type foregroundCheck func(ctx context.Context, shell, fg int, name string) error
 
 // psWait bounds one look of the default check (psForeground).
 const psWait = 2 * time.Second
 
-// checkForeground is the check Send makes right before terminal.send, on
+// checkForeground is the check Send makes right before terminal.send (and
+// KeysToLeader before terminal.keys; method names the call it guards), on
 // the record it just read: a record that shows no foreground (the core has
 // not sampled one yet), shows the shell alone, or names a terminal on
 // another machine (machine/t7: its processes are not this machine's, so no
 // look here can prove it) is ErrNotReady at once; any other is looked at
 // (the Backend's check, else psForeground), and a look that fails is
 // ErrNotReady too, with nothing typed.
-func (b *Backend) checkForeground(ctx context.Context, r record) error {
+func (b *Backend) checkForeground(ctx context.Context, method string, r record) error {
 	fg := r.Foreground
 	switch {
 	case strings.Contains(r.Address, "/"):
-		return notReady(r.Address, "is a terminal of another machine, whose foreground magnum cannot check from here")
+		return notReady(method, r.Address, "is a terminal of another machine, whose foreground magnum cannot check from here")
 	case fg == nil || fg.PID <= 0:
-		return notReady(r.Address, "shows no foreground yet")
+		return notReady(method, r.Address, "shows no foreground yet")
 	case r.PID <= 0 || fg.PID == r.PID:
-		return notReady(r.Address, "runs its shell alone, which would run the text as commands")
+		return notReady(method, r.Address, "runs its shell alone, which would run the text as commands")
 	}
 	check := b.fgCheck
 	if check == nil {
 		check = psForeground
 	}
 	if err := check(ctx, r.PID, fg.PID, fg.Name); err != nil {
-		return notReady(r.Address, fmt.Sprintf("names %s (pid %d) in its foreground, but %v", fg.Name, fg.PID, err))
+		return notReady(method, r.Address, fmt.Sprintf("names %s (pid %d) in its foreground, but %v", fg.Name, fg.PID, err))
 	}
 	return nil
 }
 
-// notReady is Send's ErrNotReady for a terminal it typed nothing into.
-func notReady(addr, why string) error {
-	return classed(fmt.Errorf("hc terminal.send: %s %s; nothing was typed", addr, why), []error{terminal.ErrNotReady})
+// notReady is the ErrNotReady of method (Send's terminal.send,
+// KeysToLeader's terminal.keys) for a terminal it typed nothing into.
+func notReady(method, addr, why string) error {
+	return classed(fmt.Errorf("hc %s: %s %s; nothing was typed", method, addr, why), []error{terminal.ErrNotReady})
 }
 
 // psForeground is the default foregroundCheck: one ps of both processes

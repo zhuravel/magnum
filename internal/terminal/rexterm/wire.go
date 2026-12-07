@@ -341,8 +341,11 @@ func (p processResult) shell() *rexProc {
 
 // process is the contract's Process: Rex names the foreground process, not
 // its group, so its pid stands for the group (the shell at its prompt leads
-// its group, so an idle shell reads as one); Rex returns no argument past
-// the first, and no tty.
+// its group, so an idle shell reads as one). The process Rex names is the
+// group's leader, not a child of it: while sh's child sleep ran in sh's
+// group, every answer named sh, the terminal's foreground group by ps (the
+// live test's childForeground, bridge T7). Rex returns no argument past the
+// first, and no tty.
 func (p processResult) process() terminal.Process {
 	var out terminal.Process
 	if sh := p.shell(); sh != nil {

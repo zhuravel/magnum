@@ -1,9 +1,11 @@
 package agents
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
@@ -39,6 +41,23 @@ func (r *routerFake) RestartsOf(pane string) herdrshim.Restart {
 
 func (r *routerFake) StopsToTellAt(pane string) bool { return r.stops && r.rex[pane] }
 
+// leaderRouter is routerFake with the router's keys to a leader
+// (LeaderKeys, app.Router's): the pane's process must show leader leading
+// its foreground right before them, else nothing is pressed
+// (agent_not_ready).
+type leaderRouter struct{ *routerFake }
+
+func (r leaderRouter) PaneSendKeysToLeader(ctx context.Context, pane string, leader int, keys ...string) error {
+	pi, err := r.PaneProcessInfo(ctx, pane)
+	switch {
+	case err != nil:
+		return err
+	case pi.ForegroundPGID != leader:
+		return &herdr.Error{Method: "pane.send_keys", Code: herdr.CodeAgentNotReady, Message: "another process leads the pane"}
+	}
+	return r.PaneSendKeys(ctx, pane, keys...)
+}
+
 // newRouterEnv is newEnv whose Manager drives the herdr fake as a router
 // whose panes in rex are on Rex.
 func newRouterEnv(t *testing.T) (*env, *routerFake) {
@@ -46,7 +65,7 @@ func newRouterEnv(t *testing.T) (*env, *routerFake) {
 	e := newEnv(t)
 	d := e.m.d
 	rf := &routerFake{fakeHerdr: e.h, rex: map[string]bool{}}
-	d.Herdr = rf
+	d.Herdr = leaderRouter{rf}
 	sleep := e.m.sleep
 	e.m = New(d)
 	e.m.sleep = sleep

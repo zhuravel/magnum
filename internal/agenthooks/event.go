@@ -28,17 +28,18 @@ const (
 // Parse builds the Event of hook event name of agent from its payload (the
 // JSON the agent wrote to the hook's stdin, ReadPayload) and its env
 // (getenv: EnvPane, EnvAgent, EnvCodexThread). It keeps only session_id,
-// transcript_path, turn_id, source, error, tool_name, agent_id and the
-// number of background_tasks; every other field (the last assistant
+// transcript_path, turn_id, source, reason, error, tool_name, agent_id and
+// the number of background_tasks; every other field (the last assistant
 // message, a prompt, a tool's input, the cwd) is dropped unread. A payload
 // cut short or that is no JSON keeps the fields read before the break; a
 // value of another type than its field's is no value. An id that is too
 // long or holds a character no id has (a space, a quote, a backslash, <, >,
 // &, anything outside printable ASCII) is left out whole, the free text
-// (the path, the error, the tool, the source) loses its control characters
-// and is cut, and the event always fits one datagram (fit). An unknown agent
-// or event, and a hook in a pane that names neither a valid HERDR_PANE_ID
-// nor a valid MAGNUM_AGENT, are errors: there is nothing to send.
+// (the path, the error, the tool, the source, the reason) loses its control
+// characters and is cut, and the event always fits one datagram (fit). An
+// unknown agent or event, and a hook in a pane that names neither a valid
+// HERDR_PANE_ID nor a valid MAGNUM_AGENT, are errors: there is nothing to
+// send.
 func Parse(agent, name string, payload []byte, getenv func(string) string) (Event, error) {
 	if !knownAgent(agent) {
 		return Event{}, fmt.Errorf("agenthooks: unknown agent %q", agent)
@@ -84,6 +85,8 @@ func readFields(payload []byte, ev *Event) {
 			ev.TranscriptPath = freeText(jsonString(raw), pathMax)
 		case "source":
 			ev.Source = freeText(jsonString(raw), shortMax)
+		case "reason":
+			ev.Reason = freeText(jsonString(raw), shortMax)
 		case "error":
 			ev.Error = freeText(jsonString(raw), errorMax)
 		case "tool_name":
@@ -145,15 +148,34 @@ func clip(s string, limit int) string {
 	return s[:cut]
 }
 
+// WithAncestors is ev with pids, the sender's ancestors (its parent first),
+// as its Ancestors, the first MaxAncestors of them, cut to fit one datagram
+// as Parse cuts it (fit), which never cuts the ancestors; ev itself is not
+// changed (its Ancestors share pids' array).
+func (ev Event) WithAncestors(pids []int) Event {
+	ev.Ancestors = pids[:min(len(pids), MaxAncestors)]
+	fit(&ev)
+	return ev
+}
+
+// ancestors is the list a received event's Ancestors may be: pids, at most
+// MaxAncestors, each over 1; any other list is none.
+func ancestors(pids []int) []int {
+	if len(pids) == 0 || len(pids) > MaxAncestors || slices.ContainsFunc(pids, func(p int) bool { return p <= 1 }) {
+		return nil
+	}
+	return pids
+}
+
 // fit makes ev's JSON fit one datagram: it drops the transcript's path,
-// then cuts the error to errorFit bytes, then drops the error, the tool and
-// the source. The ids alone (each at most idMax bytes, which JSON never
-// escapes) always fit.
+// then cuts the error to errorFit bytes, then drops the error, the tool,
+// the source and the reason. The ids and the ancestors alone (each id at most idMax bytes,
+// which JSON never escapes, and at most MaxAncestors pids) always fit.
 func fit(ev *Event) {
 	for _, cut := range []func(){
 		func() { ev.TranscriptPath = "" },
 		func() { ev.Error = clip(ev.Error, errorFit) },
-		func() { ev.Error, ev.ToolName, ev.Source = "", "", "" },
+		func() { ev.Error, ev.ToolName, ev.Source, ev.Reason = "", "", "", "" },
 	} {
 		if b, err := json.Marshal(ev); err == nil && len(b) <= MaxDatagram {
 			return

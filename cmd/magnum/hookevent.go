@@ -24,17 +24,19 @@ func runHookEvent(args []string) {
 		_ = recover() // a hook never fails its agent: a panic exits 0 too, silently
 		os.Exit(0)
 	}()
-	hookEvent(args, os.Stdin, os.Getenv)
+	hookEvent(args, os.Stdin, os.Getenv, func() []int { return ancestors(os.Getppid(), parentOf) })
 }
 
 // hookEvent sends the event of hook args (agent, event) to the daemon that
 // started the pane (agenthooks.EnvSocket): its payload read from stdin
 // (agenthooks.ReadPayload) and parsed with the pane's env
-// (agenthooks.Parse). Outside a magnum pane (no socket), with arguments it
+// (agenthooks.Parse), with the sender's ancestors as lineage reads them
+// right before the send (agenthooks.Event.WithAncestors), which say which
+// agent ran the hook. Outside a magnum pane (no socket), with arguments it
 // does not know or in a pane that names neither herdr's pane nor magnum's
-// agent (HERDR_PANE_ID, MAGNUM_AGENT), it returns at once, stdin unread;
-// a daemon that is not there fails the send at once.
-func hookEvent(args []string, stdin io.Reader, getenv func(string) string) {
+// agent (HERDR_PANE_ID, MAGNUM_AGENT), it returns at once, stdin unread
+// and no ancestor read; a daemon that is not there fails the send at once.
+func hookEvent(args []string, stdin io.Reader, getenv func(string) string, lineage func() []int) {
 	socket := getenv(agenthooks.EnvSocket)
 	if socket == "" || len(args) != 2 {
 		return
@@ -46,5 +48,5 @@ func hookEvent(args []string, stdin io.Reader, getenv func(string) string) {
 	if err != nil {
 		return
 	}
-	_ = agenthooks.Send(socket, ev) // a hint: the daemon polls without it
+	_ = agenthooks.Send(socket, ev.WithAncestors(lineage())) // a hint: the daemon polls without it
 }

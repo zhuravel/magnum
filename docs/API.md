@@ -138,6 +138,17 @@ const (
     The events (Event.Name, the hook script's second argument).
 
 const (
+	SourceClear  = "clear"
+	SourceResume = "resume"
+)
+    The words a SessionStart's source (Event.Source) and a SessionEnd's reason
+    (Event.Reason) have for a /clear and a /resume typed in the agent's pane:
+    Claude Code sends both (its hooks reference), Codex the source (its TUI
+    starts the thread a /resume picks from its history, source resume, and the
+    fresh one of a /clear, source clear). Only these move a session off herdr to
+    the conversation its agent goes to.
+
+const (
 	// EnvSocket is the socket of the daemon that started the pane; without
 	// it the hook script exits at once.
 	EnvSocket = "MAGNUM_HOOK_SOCKET"
@@ -172,6 +183,9 @@ const (
 	// long: sun_path holds 104 bytes on macOS, its terminating NUL
 	// included.
 	SocketPathLimit = 104
+	// MaxAncestors bounds Event.Ancestors: hook-event reads no more of
+	// them, and the daemon takes no longer list.
+	MaxAncestors = 16
 )
     The transport's bounds.
 
@@ -233,14 +247,17 @@ type Event struct {
 	// SessionID is the agent's session id, TranscriptPath its transcript
 	// (Claude) or rollout (Codex) as the agent names it, TurnID the turn
 	// (Codex), Source what started the session (startup, resume, clear,
-	// compact), Error the API error a StopFailure ended on (rate_limit,
-	// overloaded, authentication_failed, billing_error, ...), ToolName the
-	// tool a permission request is for, AgentID the subagent the event is
-	// from (Claude; empty for the session's own).
+	// compact, fork), Reason why a SessionEnd's session ended (Claude:
+	// clear, resume, logout, prompt_input_exit, other), Error the API error
+	// a StopFailure ended on (rate_limit, overloaded,
+	// authentication_failed, billing_error, ...), ToolName the tool a
+	// permission request is for, AgentID the subagent the event is from
+	// (Claude; empty for the session's own).
 	SessionID      string `json:"session_id,omitempty"`
 	TranscriptPath string `json:"transcript_path,omitempty"`
 	TurnID         string `json:"turn_id,omitempty"`
 	Source         string `json:"source,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 	Error          string `json:"error,omitempty"`
 	ToolName       string `json:"tool_name,omitempty"`
 	AgentID        string `json:"agent_id,omitempty"`
@@ -252,6 +269,16 @@ type Event struct {
 	// Background is how many background tasks a Claude Stop reports still
 	// running.
 	Background int `json:"background,omitempty"`
+	// Ancestors are the pids of the sender's ancestors, its parent first,
+	// as `magnum hook-event` reads them right before it sends (WithAncestors):
+	// the hook script's shell, the agent that ran the hook, and on up to the
+	// pane's shell and past it, at most MaxAncestors, never pid 1. They say
+	// which agent sent the event where its process group cannot: Claude Code
+	// starts each hook detached, in a session and process group of its own.
+	// None from a hook-event that reads none (an older binary), and none
+	// from a hook whose agent exited before it ran (its parent is then pid
+	// 1). A hint like every field: a process in the pane can send any list.
+	Ancestors []int `json:"ancestors,omitempty"`
 }
     Event is one hook event, encoded as JSON with lower-case snake keys. It
     never has a field for the agent's last message, a prompt or a tool's input:
@@ -261,17 +288,23 @@ func Parse(agent, name string, payload []byte, getenv func(string) string) (Even
     Parse builds the Event of hook event name of agent from its payload
     (the JSON the agent wrote to the hook's stdin, ReadPayload) and its env
     (getenv: EnvPane, EnvAgent, EnvCodexThread). It keeps only session_id,
-    transcript_path, turn_id, source, error, tool_name, agent_id and the
+    transcript_path, turn_id, source, reason, error, tool_name, agent_id and the
     number of background_tasks; every other field (the last assistant message,
     a prompt, a tool's input, the cwd) is dropped unread. A payload cut short
     or that is no JSON keeps the fields read before the break; a value of
     another type than its field's is no value. An id that is too long or holds
     a character no id has (a space, a quote, a backslash, <, >, &, anything
     outside printable ASCII) is left out whole, the free text (the path,
-    the error, the tool, the source) loses its control characters and is cut,
-    and the event always fits one datagram (fit). An unknown agent or event,
-    and a hook in a pane that names neither a valid HERDR_PANE_ID nor a valid
-    MAGNUM_AGENT, are errors: there is nothing to send.
+    the error, the tool, the source, the reason) loses its control characters
+    and is cut, and the event always fits one datagram (fit). An unknown agent
+    or event, and a hook in a pane that names neither a valid HERDR_PANE_ID nor
+    a valid MAGNUM_AGENT, are errors: there is nothing to send.
+
+func (ev Event) WithAncestors(pids []int) Event
+    WithAncestors is ev with pids, the sender's ancestors (its parent first),
+    as its Ancestors, the first MaxAncestors of them, cut to fit one datagram
+    as Parse cuts it (fit), which never cuts the ancestors; ev itself is not
+    changed (its Ancestors share pids' array).
 
 type Listener struct {
 	// Has unexported fields.
@@ -825,6 +858,12 @@ const SessionIDFromHook = "hook"
 const SessionIDFromRollout = "rollout"
     SessionIDFromRollout is EventSessionID's source of an id read from the
     session's Codex rollout.
+
+const SessionIDFromSameAgent = "same_agent"
+    SessionIDFromSameAgent is EventSessionID's source of an id that replaced the
+    row's: the SessionStart hook of the session's own agent off herdr (the agent
+    its earlier hooks proved, at the same depth below the pane's leader), its
+    source a /clear or a /resume typed in its pane (noteConversation's move).
 
 const SessionIDWindow = 24 * time.Hour
     SessionIDWindow is how far back doctor and the daemon read the session ids
@@ -2363,6 +2402,19 @@ type JudgeData struct {
     JudgeData feeds every judge prompt (judge-*.md). Fields a template does not
     use may stay zero.
 
+type LeaderKeys interface {
+	PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error
+}
+    LeaderKeys is a Herdr that presses keys in a pane only while a given process
+    leads the pane's foreground right before them, as the pane's backend shows
+    it (herdrshim.Shim, app.Router): herdr-core's adapter looks on this machine,
+    since the core's sample can still name an agent that has just ended (the
+    T5 review's P3-6); Rex's process is read right before them. A pane whose
+    foreground the leader does not lead then gets no key, and the error is
+    herdr's agent_not_ready. Off herdr, the early park and a quit press their
+    keys this way, for the process their look proved (idlePrompt); a Herdr
+    without it gets none there (leaderKeys).
+
 type Manager struct {
 	// Has unexported fields.
 }
@@ -3412,12 +3464,16 @@ func (m *Manager) Wake(ctx context.Context, ev agenthooks.Event)
       - session_end: a look now.
       - user_prompt_submit: no look.
 
-    Every event first moves the session's hooks' state (noteHookEvent), which
-    the observe passes only compare with herdr's status (hook_state.go): nothing
-    decides on it. Off herdr (Rex, herdr-core), an event of the session's own
-    conversation sent with its pane key then records that conversation with the
-    process its pane shows (noteConversation, one process read): the proof the
-    early park's and a quit's keys need there (conversation_proof.go).
+    Every event first moves the session's hooks' state (noteHookEvent),
+    which the observe passes only compare with herdr's status (hook_state.go):
+    nothing decides on it. Off herdr (Rex, herdr-core), an event of the
+    session's own conversation sent with its pane key by the pane's agent (the
+    process leading the pane's foreground is one of the event's ancestors) then
+    records that conversation with the process its pane shows (noteConversation,
+    one process read): the proof the early park's and a quit's keys need there
+    (conversation_proof.go). A /clear's or a /resume's SessionStart of a new
+    conversation from the agent the record proved makes it the session's id
+    there, before the adoption below, which then finds the id recorded.
 
     The rules a receiver keeps: ctx bounds the later looks too, so pass the
     daemon's, not one that ends when Wake returns, and call WaitWakes once
@@ -4833,6 +4889,13 @@ func (r *Router) PaneRun(ctx context.Context, paneID, command string) error
 
 func (r *Router) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
     PaneSendKeys presses keys in the pane in the stack its id names.
+
+func (r *Router) PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error
+    PaneSendKeysToLeader presses keys in the pane in the stack its id names
+    while process leader leads the pane's foreground right before them,
+    as that stack checks it (agents.LeaderKeys: the bridge's); a stack that
+    cannot check it (herdr's own client) gets no key, and the error is herdr's
+    agent_not_ready.
 
 func (r *Router) PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
     PaneSplit splits the pane in the stack its id names.
@@ -8567,16 +8630,20 @@ type Kind struct {
 	// ExitKeys: the keys a hard quit sends, as herdr's pane send-keys takes
 	// them (key combos: a printable key, "enter", "esc", "ctrl+d"), when
 	// the agent is still the pane's foreground process two ctrl+c after
-	// magnum asked it to quit; the pane is closed alone when it is still
-	// not an idle shell after them (agents.Manager.ParkHard). The idle
+	// magnum asked it to quit and its screen shows no dialog (on Rex and
+	// herdr-core only while that process still leads the pane; a dialog,
+	// an unreadable screen or another leader gets no key and no close);
+	// the pane is closed alone when it is still not an idle shell after
+	// them (agents.Manager.ParkHard). The idle
 	// park's early park (agents.Manager.ParkSessions) and the quit of one
 	// session (agents.Manager.Quit) send them a second after one ctrl+c,
 	// only when the pane shows the session's own conversation idle (herdr's
 	// agent_session; on Rex and herdr-core the agent's own hooks from the
-	// pane, its process still the foreground) and its screen a bare prompt
-	// and no dialog, and close nothing they leave running. claude: "/exit" then enter, one key each (send-keys
-	// takes no word). Empty = the hard quit goes straight to the close, and
-	// the early park and Quit send two ctrl+c.
+	// pane, its process still the foreground, which leads it again right
+	// before each key) and its screen a bare prompt and no dialog, and
+	// close nothing they leave running. claude: "/exit" then enter, one key
+	// each (send-keys takes no word). Empty = the hard quit goes straight to
+	// the close, and the early park and Quit send two ctrl+c.
 	ExitKeys []string `toml:"exit_keys"`
 	// ContextPattern reads how full a session's context is from its pane's
 	// status lines (agents.Manager.ContextUsed): a Go regexp with a capture
@@ -45106,6 +45173,21 @@ const (
 )
     The named keys magnum presses.
 
+type LeaderKeyer interface {
+	KeysToLeader(ctx context.Context, pane string, leader int, keys ...Key) error
+}
+    LeaderKeyer is a Backend that presses keys in a pane only while a given
+    process leads the pane's foreground, as it looks on the pane's machine
+    right before the keys (optional): herdr-core's adapter, whose Process is
+    the core's sample of the foreground, taken about twice a second, so it
+    can still name a program that has just ended. KeysToLeader presses keys
+    as Keys does when leader (a pid over 0) leads the pane's foreground now;
+    otherwise it presses nothing and fails with ErrNotReady. A key outside what
+    the backend presses is refused before any look (ErrInvalidInput). A change
+    within the few milliseconds between its look and the keys stays possible.
+    magnum's early park and quit press their keys this way, for the process they
+    proved runs the session's own conversation.
+
 type Location struct {
 	Backend string
 	Server  string
@@ -45479,8 +45561,17 @@ func (b *Backend) Hello(ctx context.Context) (Hello, error)
 
 func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
     Keys is terminal.keys of keys, after terminal.get, once each is in the
-    vocabulary and one hc presses (hcKey). magnum's spelling of a named key and
+    vocabulary and one hc presses (hcKeys). magnum's spelling of a named key and
     of ctrl+<a-z> is hc's.
+
+func (b *Backend) KeysToLeader(ctx context.Context, id string, leader int, keys ...terminal.Key) error
+    KeysToLeader is terminal.LeaderKeyer's: Keys, once the terminal's record
+    names leader as its foreground's leader and the look at that program on this
+    machine (checkForeground, as Send's) finds it still leading the foreground
+    of the terminal's shell. The core samples the foreground about twice a
+    second, so its record alone can name a program that has just ended: then,
+    as for a record that names another leader, the shell alone, no foreground or
+    a terminal of another machine, nothing is pressed (ErrNotReady).
 
 func (b *Backend) Label(ctx context.Context, id, label string) error
     Label is terminal.label of the pane's label ("" removes it), after
@@ -45951,6 +46042,16 @@ func (s *Shim) PaneRun(ctx context.Context, paneID, command string) error
 
 func (s *Shim) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
     PaneSendKeys presses keys (Keys), spelled as magnum spells them to herdr.
+
+func (s *Shim) PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error
+    PaneSendKeysToLeader is PaneSendKeys while process leader leads the pane's
+    foreground right before the keys, as the backend shows it: its own look
+    where it has one (terminal.LeaderKeyer: herdr-core's adapter, which looks
+    on this machine, since the core's sample can name a program that has just
+    ended), else a read of the pane's process right before them (Process:
+    Rex reads it when asked). Anything else presses nothing and is herdr's
+    agent_not_ready; a key outside the vocabulary is invalid_key before any
+    call.
 
 func (s *Shim) PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
     PaneSplit adds a fresh shell beside paneID (Split): herdr's right is Right,

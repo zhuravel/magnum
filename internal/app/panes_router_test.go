@@ -157,6 +157,43 @@ func TestARouterSendsEachWatchsPanesToItsDestination(t *testing.T) {
 	}
 }
 
+// A park's and a quit's keys to a leader (PaneSendKeysToLeader) go to the
+// stack the pane's id names, under the id its backend gave, and that
+// stack's own check of the leader decides (the bridge's: Rex's process
+// read right before them); a pane whose foreground another process leads
+// gets no key.
+func TestARouterSendsALeadersKeysToItsPanesStack(t *testing.T) {
+	g := newRouterRig(t)
+	ctx := context.Background()
+	if _, err := g.r.WorkspaceCreate(ForRepo(ctx, "zhuravel/sandbox"), herdr.WorkspaceCreateOptions{Label: "PR #2", Cwd: "/w/sandbox"}); err != nil {
+		t.Fatal(err)
+	}
+	g.rex.SetForeground("p1", terminal.Proc{PID: 7311, Name: "claude", Argv: []string{"claude"}})
+	if err := g.r.PaneSendKeysToLeader(ctx, "rex:p1", 7311, "ctrl+c"); err != nil {
+		t.Fatalf("keys to the leader of rex:p1: %v", err)
+	}
+	if err := g.r.PaneSendKeysToLeader(ctx, "rex:p1", 7312, "ctrl+c"); !herdr.IsCode(err, herdr.CodeAgentNotReady) {
+		t.Fatalf("keys to another leader of rex:p1 = %v, want agent_not_ready", err)
+	}
+	if got := g.rex.Typed("p1"); !slices.Equal(got, []string{"key:ctrl+c"}) {
+		t.Fatalf("typed in Rex's p1 %q, want one ctrl+c", got)
+	}
+	if slices.ContainsFunc(g.own.Calls(), func(c terminaltest.Call) bool { return c.Method == "Keys" || c.Method == "Process" }) {
+		t.Fatalf("the own binding got the keys or their look: %+v", g.own.Calls())
+	}
+	if err := g.r.PaneSendKeysToLeader(ctx, "tmux:p1", 7311, "ctrl+c"); !errors.Is(err, terminal.ErrRoute) {
+		t.Fatalf("keys to an id of no destination = %v, want ErrRoute", err)
+	}
+
+	// A stack that cannot check a leader (herdr's own client) gets no key,
+	// and its server is never reached.
+	ep := config.HerdrPanes(herdr.Session{Name: "reviews", Socket: filepath.Join(t.TempDir(), "herdr.sock")})
+	plain := NewRouter(Panes{Agents: &herdr.Client{Socket: ep.Socket}, Binding: ep}, nil, RouterOptions{})
+	if err := plain.PaneSendKeysToLeader(ctx, "p1", 7311, "ctrl+c"); !herdr.IsCode(err, herdr.CodeAgentNotReady) {
+		t.Fatalf("keys to a leader over herdr's client = %v, want agent_not_ready", err)
+	}
+}
+
 // A routed destination whose server does not run adds nothing to the
 // merged snapshot while no row of the registry holds an id of it (a
 // watch's move that waits for it starts nothing there). While a row does,
