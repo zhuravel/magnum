@@ -101,7 +101,8 @@ func (m *Manager) LatestRound(ctx context.Context, prID int64) (int, error) {
 // RunNudge, RunRecovery) in the PR's latest round (1 when none) and submits
 // text to the role's live agent (see Submit). It returns the run id, also
 // when Submit fails after the run was created; a run refused before sending
-// (ErrNoSession, ErrHumanActive, ErrBusy) is marked abandoned. Start a new
+// (ErrNoSession, ErrHumanActive, ErrBusy, ErrCodexRefused) is marked
+// abandoned. Start a new
 // round, or quote the run id in the text, with NewRun + Submit.
 func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text string) (string, error) {
 	if m.shellRole(role) {
@@ -116,7 +117,7 @@ func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text
 		return "", err
 	}
 	err = m.Submit(ctx, run, text)
-	if errors.Is(err, ErrNoSession) || errors.Is(err, ErrHumanActive) || errors.Is(err, ErrBusy) {
+	if errors.Is(err, ErrNoSession) || errors.Is(err, ErrHumanActive) || errors.Is(err, ErrBusy) || errors.Is(err, ErrCodexRefused) {
 		// Refused before sending: the run this call created must not linger
 		// as pending (it would count as in flight).
 		aerr := m.d.Store.TransitionRun(ctx, run.ID, []string{store.RunPending}, store.RunAbandoned, func(u *store.RunUpdate) {
@@ -139,8 +140,11 @@ func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text
 // agent no longer working (awaitTail; ErrBusy after tailWait), and, on a
 // backend whose delivery records decide (Rex, herdr-core), a prompt to a
 // session whose last text is not proven yet until it is (awaitDelivery;
-// ErrDeliveryOpen after DeliveryWait); each refusal leaves the run pending
-// for the caller to retry or abandon. Every send writes its delivery
+// ErrDeliveryOpen after DeliveryWait), and it types nothing into a Codex
+// session that holds a refusal (a *RefusedError, ErrCodexRefused: read
+// first, and again as the prompt is typed, typeText); each refusal leaves
+// the run pending for the caller to retry or abandon (a refused session:
+// end the run, never retry). Every send writes its delivery
 // record first (agentPrompt): on those backends a record that cannot be
 // written types nothing (agent_not_ready); on herdr the record is shadow,
 // and its failure is only logged. A role whose
@@ -199,6 +203,9 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	}
 	if !m.isAgentSession(sess) {
 		return fmt.Errorf("agents: submit %s: %w", run.ID, ErrNotAgent)
+	}
+	if err := m.refusedText(sess); err != nil {
+		return fmt.Errorf("agents: submit %s: %w", run.ID, err) // nothing sent, no /model either: the run stays pending
 	}
 	pr, err := m.d.Store.PRByID(ctx, run.PRID)
 	if err != nil {
@@ -272,6 +279,9 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	cut := ctx.Err() != nil // ctx ended while the prompt was in flight
 	bctx := context.WithoutCancel(ctx)
 	now = m.now()
+	if errors.Is(perr, ErrCodexRefused) {
+		return fmt.Errorf("agents: submit %s: %w", run.ID, perr) // nothing typed: the run stays pending
+	}
 	if perr != nil {
 		mapped := mapHerdr(perr)
 		state := store.RunFailed

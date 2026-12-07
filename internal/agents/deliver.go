@@ -148,8 +148,15 @@ func (m *Manager) RecordsDecide() bool { return m.holdsDeliveries() }
 // written first (openDelivery: its refusal types nothing), send types the
 // text, calling sent once it is typed where the backend says so (else its
 // nil error moves the record to sent), and send's error settles the record
-// (settleTyped).
+// (settleTyped). Before all that, a Codex session that holds a refusal
+// types nothing (refusedText: a *RefusedError): Codex never goes on with
+// content it refused, so no prompt, note, continuation or command of
+// magnum's reaches it, on every backend. The exit keys of a park or a quit
+// are no text (sendExitKeys) and still go.
 func (m *Manager) typeText(ctx context.Context, s store.Session, runID, what, text string, send func(sent func()) error) error {
+	if err := m.refusedText(s); err != nil {
+		return err
+	}
 	id, err := m.openDelivery(ctx, s, runID, what, text)
 	if err != nil {
 		return err
