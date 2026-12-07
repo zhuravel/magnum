@@ -7872,6 +7872,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a pane of its own, the prefix's for a routed pane ("in Rex", "in herdr-core", "in herdr").
   - Test that failed first: TestASessionAtWorkIsNamedWhereItsPaneIs (herdr's pane, the own binding on Rex, a
     pane routed to Rex and one routed to herdr-core). Mutant, killed: the place of no pane (the binding's).
+- **No close of a PR's retired panes takes the pane a session waits to resume in** (2026-12-07, bridge T2, the
+  S13 fix-2 review's P3-4).
+  - Why: S13 fix 2 kept the reconcile from closing a PR's leftover panes while a session a restart ended waits to
+    resume (`restartLost`), but `closePanesJob` (after a lost session) and a park's `closeRetiredPanes` still
+    closed every idle shell no starting or live session records, and the lost session's pane is one. It takes a
+    PR with a session lost for another reason, or parked, while a gone mark holds the place, so it was rare.
+  - Now `closeRetiredPanes`, which both call, closes nothing while the PR has a session in `restartLost`
+    (`restartWaits`), and logs it at debug; the reconcile closes the panes once nothing waits, as before.
+  - Test that failed first: TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn (both closes while one
+    waits, then both once none does; the waiting session stays in the list). Mutants, both killed: no guard, a
+    guard that needs two sessions.
 
 ## Screens and commands
 

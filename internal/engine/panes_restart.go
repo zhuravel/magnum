@@ -179,6 +179,14 @@ func (e *Engine) takeRestartLost(prID int64) []int64 {
 	return ids
 }
 
+// restartWaits reports whether a session of PR prID a restart ended waits
+// to resume in its pane (restartLost).
+func (e *Engine) restartWaits(prID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.restartLost[prID]) > 0
+}
+
 // keepRestartLost puts back ids, which still wait to resume.
 func (e *Engine) keepRestartLost(prID int64, ids []int64) {
 	if len(ids) == 0 {

@@ -24,8 +24,16 @@ import (
 // sessions (agents.Manager.CloseRetiredPanes: an idle shell no starting or
 // live session records; a shell the operator opened is never one). A
 // parked session keeps its conversation, resumed later in a new pane. A
-// failure is only logged: the park held.
+// failure is only logged: the park held. While a session a restart of the
+// pane server ended waits to resume in its pane (restartWaits), it closes
+// nothing, since that pane is one of those shells; the reconcile leaves
+// them the same way (closeLeftoverPanesOf) and closes them once nothing
+// waits (the S13 fix review's P3-4).
 func (e *Engine) closeRetiredPanes(ctx context.Context, pr store.PR) {
+	if e.restartWaits(pr.ID) {
+		e.log.Debug("retired panes stay: a session the pane server's restart ended waits to resume in its pane", "pr", pr.ID)
+		return
+	}
 	if err := e.d.Agents.CloseRetiredPanes(ctx, pr); err != nil {
 		e.warnUnlessStopped(ctx, err, "close the panes of retired sessions", "pr", pr.ID)
 	}
@@ -36,10 +44,11 @@ func (e *Engine) closeRetiredPanes(ctx context.Context, pr store.PR) {
 const retiredPanesHeld = "the panes of its retired sessions are being closed"
 
 // closePanesJob closes the retired panes of PR prID, whose session the
-// tick just marked lost, under the PR's slot-work reservation. A round, an
-// open, a fix or a whiteboard job holding the PR skips it: its setup reuses
-// or replaces the lost pane, and the reconcile closes what is left once it
-// let go.
+// tick just marked lost, under the PR's slot-work reservation
+// (closeRetiredPanes: none while a session waits to resume in its pane). A
+// round, an open, a fix or a whiteboard job holding the PR skips it: its
+// setup reuses or replaces the lost pane, and the reconcile closes what is
+// left once it let go.
 func (e *Engine) closePanesJob(prID int64) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		if !e.reserveSlotWork(prID, retiredPanesHeld) {

@@ -425,3 +425,40 @@ func TestTheOwnRebindKeepsTheIDsOfAWatchOnAnyOtherBackend(t *testing.T) {
 		})
 	}
 }
+
+// A pane a session waits to resume in (a restart of the pane server ended
+// it and its place did not answer yet: restartLost) stays through every
+// close of the PR's retired panes, as the reconcile already leaves it (the
+// S13 fix review's P3-4): the close after a lost session (closePanesJob) and
+// the one after a park (closeRetiredPanes) close nothing while it waits, and
+// close as before once nothing does.
+func TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn(t *testing.T) {
+	h := newHarness(t)
+	h.open(prSpec{n: 4, head: "d1"})
+	h.startup()
+	h.tick()
+	h.settle()
+	pr := h.pr(4)
+	closes := func() int {
+		return len(slices.DeleteFunc(h.ag.all(), func(c string) bool { return c != fmt.Sprintf("close_panes:%d", pr.ID) }))
+	}
+	h.e.keepRestartLost(pr.ID, []int64{41})
+	before := closes()
+	if err := h.e.closePanesJob(pr.ID)(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.e.closeRetiredPanes(h.ctx, pr)
+	if n := closes() - before; n != 0 {
+		t.Fatalf("closed the PR's retired panes %d times while a session waits to resume in its pane, want none", n)
+	}
+	if ids := h.e.takeRestartLost(pr.ID); !slices.Equal(ids, []int64{41}) {
+		t.Fatalf("the sessions that wait %v, want the one kept", ids)
+	}
+	if err := h.e.closePanesJob(pr.ID)(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.e.closeRetiredPanes(h.ctx, pr)
+	if n := closes() - before; n != 2 {
+		t.Fatalf("closed the PR's retired panes %d times once nothing waits, want twice", n)
+	}
+}
