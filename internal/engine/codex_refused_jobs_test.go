@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -202,6 +204,86 @@ func TestARetroWhoseClassifierMeetsACodexRefusalFlagsThePR(t *testing.T) {
 	wantPRFlaggedBy(t, h, 7, "claude-retro", "the retro", retroShaA)
 	if sum := h.retroLast(); sum.Stopped == "" {
 		t.Errorf("summary = %+v, want the retro stopped", sum)
+	}
+}
+
+// codexClassifier has the retro classify on Codex ([learn] kind).
+func codexClassifier(h *harness) { h.cfg.Learn.Kind, h.cfg.Learn.Model = config.KindCodex, "" }
+
+// The T6 fix-1 review's P2-5: the retro reads a PR's Codex flag before it
+// hands the PR's content to its classifier. On a Codex classifier, a PR
+// flagged for Codex (its own flag, or a factory task's mark its stack
+// links give it) goes to no classifier: the classifier does not even
+// start for it, its candidates are stored unclassified, and the retro goes
+// on with its next PR. A flag that cannot be read stops the retro there,
+// the PR still due. A Claude classifier takes a flagged PR as any other:
+// Claude takes over what Codex refused.
+func TestARetroHandsAFlaggedPRToNoCodexClassifier(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mods     []func(*harness)
+		flag     func(h *harness, fx *linkFactory)
+		classify bool // the flagged PR goes to the classifier
+		unread   bool
+	}{
+		{name: "its own flag", mods: []func(*harness){codexClassifier}, flag: func(h *harness, _ *linkFactory) { h.flagOwn(7) }},
+		{name: "a linked task's mark", mods: []func(*harness){codexClassifier}, flag: func(h *harness, fx *linkFactory) {
+			task := fx.task("PR-12978")
+			fx.published(task, 7)
+			fx.mark(task)
+		}},
+		{name: "links unread", unread: true, mods: []func(*harness){codexClassifier, factoryServes, func(h *harness) {
+			h.d.FactoryLinks = func(context.Context) (*factoryread.Links, error) { return nil, errors.New("database is locked") }
+		}}},
+		{name: "a Claude classifier", classify: true, flag: func(h *harness, _ *linkFactory) { h.flagOwn(7) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fc := &fakeClassifier{}
+			var fx *linkFactory
+			mods := append([]func(*harness){withClassifier(fc)}, tc.mods...)
+			if !tc.unread {
+				mods = append([]func(*harness){withLinks(&fx)}, mods...)
+			}
+			h := newHarness(t, mods...)
+			pr := retroPR(h, 7, 24*time.Hour)
+			seedRetroGitHub(h, 7)
+			if tc.flag != nil {
+				tc.flag(h, fx)
+			}
+			h.requestRetro(RetroPayload{})
+			h.settle()
+
+			fc.mu.Lock()
+			jobs, runs := len(fc.jobs), len(fc.runs)
+			fc.mu.Unlock()
+			rp, err := h.retroRecord(pr.ID)
+			switch {
+			case tc.classify:
+				if jobs != 1 || err != nil || rp.Status != store.RetroClassified {
+					t.Fatalf("jobs %d, retro_prs %+v (%v); want the flagged PR classified by Claude", jobs, rp, err)
+				}
+			case tc.unread:
+				if jobs != 0 || runs != 0 || !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("jobs %d, classifier runs %d, retro_prs %+v (%v); want nothing classified and the PR still due", jobs, runs, rp, err)
+				}
+				if sum := h.retroLast(); !strings.Contains(sum.Stopped, "cannot be read") {
+					t.Fatalf("summary = %+v, want the retro stopped on the unread flag", sum)
+				}
+			default:
+				if jobs != 0 || runs != 0 {
+					t.Fatalf("jobs %d, classifier runs %d: the flagged PR's content went to the Codex classifier", jobs, runs)
+				}
+				if err != nil || rp.Status != store.RetroUnclassified || rp.Candidates == 0 {
+					t.Fatalf("retro_prs %+v (%v), want the PR's candidates stored unclassified", rp, err)
+				}
+				if m := h.misses(pr.ID)["101"]; m.Class != store.MissUnclassified {
+					t.Fatalf("t101 = %+v, want it unclassified", m)
+				}
+				if evs := h.events("retro.ok"); len(evs) != 1 || !strings.Contains(evs[0].Message, "flagged for Codex") {
+					t.Fatalf("retro.ok events = %+v, want one that says the flag kept the PR from the classifier", evs)
+				}
+			}
+		})
 	}
 }
 

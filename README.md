@@ -1024,7 +1024,11 @@ round stops the loop, nothing pushed; neither runs the round again on Codex. The
 same way: the fix loop, the whiteboard and the staging resolver read the PR's Codex sessions before their
 Codex agent starts, and a text they type into a session that holds a refusal (a prompt, a nudge, `/compact`,
 the ask to rewrite a fix report, the time-up note) ends the job and flags the PR; so does the retro's text,
-which flags the PR whose content its session saw last. Each time, the round's outcome and
+which flags the PR whose content its session saw last. The retro reads a PR's Codex flag (its own, or the one the
+factory's stack links give it) before it hands the PR's content to its classifier. When `[learn] kind` is a Codex
+kind, a flagged PR goes to no classifier: its candidates are stored unclassified, and the retro goes on with the
+next PR. A flag that cannot be read stops the retro, and the PR stays due. A Claude classifier classifies a flagged
+PR as any other, because Claude takes over the work Codex refused. Each time, the round's outcome and
 the PR's last error say "Codex refused the review: content flagged as a cybersecurity risk (codex-judge,
 run r-…)". The PR is flagged for good (the refused head, role, run and time) and one toast says so. By
 default (`[pipeline] judge_fallback = "claude-judge"`; a `[[watch]]` may set its own) the PR goes on: it is

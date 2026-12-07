@@ -838,10 +838,13 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	}
 	items, threadItems, why := map[string]learn.Item(nil), map[string]learn.ThreadItem(nil), error(nil)
 	o.status = store.RetroUnclassified
-	cl, err := classifier()
+	cl, flag, err := e.retroClassifier(ctx, pr.ID, classifier)
+	if flag != nil {
+		counts["flagged"] = flag.Who()
+	}
 	switch {
 	case err != nil:
-		return stop(o, "the classifier cannot start: "+oneLine(err.Error(), retroWhyRunes))
+		return stop(o, oneLine(err.Error(), retroWhyRunes))
 	case cl != nil:
 		cres, cerr := cl.Classify(ctx, job)
 		if cres.Model != "" {
@@ -918,12 +921,14 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	if o.factory > 0 {
 		counts["factory"] = o.factory
 	}
-	msg := fmt.Sprintf("retro: %d candidate(s) left unclassified (%d outside, %d caught, %d dropped)",
-		len(res.Candidates), len(res.Outside), caught, res.Dropped)
-	if len(res.Threads) > 0 {
-		msg = fmt.Sprintf("retro: %d candidate(s) and %d answered finding(s) left unclassified (%d outside, %d caught, %d dropped)",
-			len(res.Candidates), len(res.Threads), len(res.Outside), caught, res.Dropped)
-	}
+	e.event(ctx, "info", subject, "retro.ok", retroOKWords(res, o, caught, len(rejected), flag), counts)
+	return record(o, "")
+}
+
+// retroOKWords is the retro.ok event's message of a PR's retro: what it
+// classified, or left unclassified (res, o), and why a flag kept its
+// content from the classifier (flag, nil for none).
+func retroOKWords(res learn.Result, o retroOutcome, caught, rejected int, flag *CodexFlag) string {
 	if o.status == store.RetroClassified {
 		answered := ""
 		if len(res.Threads) > 0 {
@@ -932,14 +937,46 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 		if o.factory > 0 {
 			answered += fmt.Sprintf(", %d factory-origin", o.factory)
 		}
-		msg = fmt.Sprintf("retro: %d candidate(s) classified, %d miss(es)%s (%d outside, %d caught, %d dropped)",
+		msg := fmt.Sprintf("retro: %d candidate(s) classified, %d miss(es)%s (%d outside, %d caught, %d dropped)",
 			len(res.Candidates), o.misses, answered, len(res.Outside), caught, res.Dropped)
-		if len(rejected) > 0 {
-			msg += fmt.Sprintf("; %d lesson(s) rejected (lesson_rejected)", len(rejected))
+		if rejected > 0 {
+			msg += fmt.Sprintf("; %d lesson(s) rejected (lesson_rejected)", rejected)
 		}
+		return msg
 	}
-	e.event(ctx, "info", subject, "retro.ok", msg, counts)
-	return record(o, "")
+	msg := fmt.Sprintf("retro: %d candidate(s) left unclassified (%d outside, %d caught, %d dropped)",
+		len(res.Candidates), len(res.Outside), caught, res.Dropped)
+	if len(res.Threads) > 0 {
+		msg = fmt.Sprintf("retro: %d candidate(s) and %d answered finding(s) left unclassified (%d outside, %d caught, %d dropped)",
+			len(res.Candidates), len(res.Threads), len(res.Outside), caught, res.Dropped)
+	}
+	if flag != nil {
+		msg += fmt.Sprintf("; the PR is flagged for %s, so its %s classifier read none of it", flag.Who(), flag.Who())
+	}
+	return msg
+}
+
+// retroClassifier is the classifier the retro hands PR prID's content to,
+// made once per retro (classifier). The PR's Codex flag is read first, as
+// where a Codex role starts (codexFlagNow: its own flag, else the one the
+// factory's stack links give it): a classifier of the flag's kind ([learn]
+// kind) never reads a flagged PR, so cl is nil and flag names the flag, and
+// the classifier is not made for it; a flag that cannot be read is an
+// error, and the PR stays due. A classifier of another kind (Claude) takes
+// a flagged PR as any other: it takes over the work Codex refused.
+func (e *Engine) retroClassifier(ctx context.Context, prID int64, classifier func() (Classifier, error)) (cl Classifier, flag *CodexFlag, err error) {
+	if f, ok := e.codexFlagNow(ctx, prID); ok && e.cfg.LearnRole().AgentKind() == cmp.Or(f.Kind, config.KindCodex) {
+		if f.unread {
+			return nil, nil, fmt.Errorf("whether the PR is flagged for %s cannot be read (%s): its content goes to no %s classifier",
+				f.Who(), cmp.Or(f.links, f.Detail), f.Who())
+		}
+		return nil, &f, nil
+	}
+	cl, err = classifier()
+	if err != nil {
+		return nil, nil, fmt.Errorf("the classifier cannot start: %w", err)
+	}
+	return cl, nil, nil
 }
 
 // retroInput reads what learn.Build needs about pr: its threads and every

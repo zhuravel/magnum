@@ -43030,6 +43030,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     "sessions" and "fix-row". Failed first on 39e23cd3 with the seam alone: TestAnUnreadCodexSessionOfATaskIsAWait
     and TestACodexFixerWhoseWorksSessionsCannotBeReadWaits. Written with the code, its red the mutant (D7):
     TestAHungTurnsResumeWaitsForTheReadOfTheTasksCodexSessions.
+  - Item 5 (P2-5). The retro handed a flagged PR's content to its classifier whatever its kind, so with a Codex
+    `[learn] kind`, Codex read a PR it had refused. Now `retroClassifier` reads the PR's flag first, as a Codex
+    role's start does (`codexFlagNow`: its own flag, else the factory's stack links'). A classifier of the flag's
+    kind never reads the PR: it is not even made for it, the candidates are stored unclassified, the event says
+    why, and the retro goes on with the next PR. A flag that cannot be read stops the retro, and the PR stays
+    due. The choice: a Claude classifier still classifies a flagged PR. The rule keeps Codex off refused work and
+    hands that work to Claude, and an unclassified PR teaches the loop nothing. Failed first on 6177c195:
+    TestARetroHandsAFlaggedPRToNoCodexClassifier (its own flag, a linked task's mark, links unread; the Claude
+    case passed, as it should). The new branches pushed `retroPR` past gocyclo's 50, so its retro.ok words moved to
+    `retroOKWords`.
 
 ## Learned rules
 
