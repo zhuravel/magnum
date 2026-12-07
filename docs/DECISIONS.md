@@ -8065,15 +8065,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     The list starts at its own parent (the hook script's shell), then the agent and the agent's parents. It
     holds at most 16 pids (`agenthooks.MaxAncestors`) and never pid 1. On macOS each level is one
     `sysctl kern.proc.pid` (`golang.org/x/sys/unix`, now a direct dependency for it). On Linux each level is one
-    read of `/proc/<pid>/stat`, read after the last `)` of the process's name. Other systems send no list. A
-    walk of 11 levels took 0.15 to 0.54 ms here. The daemon takes a list of 1 to 16 pids, each over 1, and
-    reads any other list as no list.
+    read of `/proc/<pid>/stat`, read after the last `)` of the process's name. Other systems read no parent, so
+    the list names the hook script's shell alone, which never leads the pane's foreground. A walk of 11 levels
+    took 0.15 to 0.54 ms here. The daemon takes a list of 1 to 16 pids, each over 1, and reads any other list
+    as no list.
   - If the process that leads the pane's foreground, read right after the event, is one of those ancestors,
-    `noteConversation` records (`senderOf`). Otherwise it does not. Some events come with no list or an empty one: from an
-    older `hook-event`, or from an orphaned hook, whose parent is pid 1 because its agent exited first. Such an
-    event proves nothing. At a SessionStart or another conversation it removes the record, as T5's unread
-    process does. An event from another process than the pane's agent says nothing of the pane and changes
-    nothing. A wrapper that a kind starts (`mise exec -- claude`) fits the same rule. The wrapper leads the
+    `noteConversation` records (`senderOf`). Otherwise it does not. Some events come with no list or an empty
+    one: from an older `hook-event`, or from an orphaned hook, whose parent is pid 1 because its agent exited
+    first. Such an event proves nothing. At a SessionStart or another conversation it removes the record, as
+    T5's unread process does. An event from another process than the pane's agent says nothing of the pane and
+    changes nothing. A wrapper that a kind starts (`mise exec -- claude`) fits the same rule. The wrapper leads the
     foreground, and the agent and its hooks are its descendants, so the wrapper is one of the hooks' ancestors.
   - Why, P3-5: a `/clear` or a `/resume` the operator typed in a magnum pane gave the session a new conversation
     that only herdr's `agent_session` followed. Off herdr the row kept the old id, and every park and quit of
@@ -8133,9 +8134,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - `idlePrompt` now gives the process it proved (the pane's foreground group, the record's) off herdr, and
     `earlyQuit` passes it to the ctrl+c (`ctrlC`) and to the exit keys (`sendExitKeys`). A refusal fails the
     park or the quit busy. The error says "no longer shows claude-review's agent (pid N) leading its
-    foreground", and the exit keys' delivery record says no. On herdr nothing changes: herdr's `agent_session` proves the pane,
-    and the keys go as before. A Manager whose panes cannot check a leader off herdr sends no key (fail
-    closed). The plain quit (two ctrl+c, `interrupt`) and the hard quit (`forceQuit`) have no such look and
+    foreground", and the exit keys' delivery record says no. On herdr nothing changes: herdr's `agent_session`
+    proves the pane, and the keys go as before. A Manager whose panes cannot check a leader off herdr sends no
+    key (fail closed). The plain quit (two ctrl+c, `interrupt`) and the hard quit (`forceQuit`) have no such look and
     stay as they were.
   - Tests that failed first: TestKeysToLeaderPressOnlyWhileTheLeaderLeadsTheForegroundOnThisMachine (hcterm,
     a build failure first), TestTheShimPressesALeadersKeysOnlyWhileItLeadsTheForeground (herdrshim, the same),
