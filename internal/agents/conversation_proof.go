@@ -22,18 +22,22 @@ package agents
 // the same rule: the wrapper leads the foreground and is an ancestor of
 // the agent's hooks.
 //
-// The newest event wins. One from the pane's agent replaces the record, and
-// a /clear or a /resume typed in the pane moves the session (the T7
-// review's P2-1 and P2-2): the SessionStart of the conversation the agent
-// goes to, its source clear or resume, sent by the agent the record proved
-// (the same shell and group, its leader at the same depth among the
-// ancestors: not an agent the pane's agent started through its tool, whose
-// hooks sit deeper), makes that conversation the session's, the row's id
-// too (takeConversation), as herdr's reported conversation wins on herdr.
-// Claude Code's SessionEnd of the conversation it leaves (its reason the
-// same word, from the same agent) leaves the record ended rather than
-// removing it, since its async hook can come before the SessionStart or
-// after it; an ended record proves nothing until that SessionStart. One
+// The newest event wins. One from the pane's agent replaces the record, but
+// for one from deeper below the pane's leader than the record's own (an
+// agent the pane's agent started through its tool, whose hooks sit deeper:
+// nestedBelow), which leaves it; and a /clear or a /resume typed in the
+// pane moves the session (the T7 review's P2-1 and P2-2): the SessionStart
+// of the conversation the agent goes to, its source clear or resume, sent
+// by the agent the record proved (the same shell and group, its leader at
+// the same depth among the ancestors), makes that conversation the
+// session's, the row's id too (takeConversation), as herdr's reported
+// conversation wins on herdr. Claude Code's SessionEnd of the conversation
+// it leaves (its reason the same word, from the same agent) leaves the
+// record ended rather than removing it, since its async hook can come
+// before the SessionStart or after it; an ended record proves nothing until
+// that SessionStart, or until the agent's own SessionStart of the
+// conversation the record names (a /resume of the one it runs) ends the
+// mark, and a later hook of that conversation keeps it ended. One
 // whose sender cannot be placed (no ancestors: an older hook-event, or a
 // hook whose agent exited first) or whose pane's process cannot be read
 // then proves nothing, and removes the record when it is a SessionStart or
@@ -74,8 +78,8 @@ import (
 // ancestors, 1 for the sender's parent (0 in a record of an older build,
 // which moves nothing). Ended is set by a /clear's or a /resume's
 // SessionEnd of the conversation from the same agent: the agent left it,
-// and until a SessionStart of the agent names the one it went to, the
-// record proves nothing (gap).
+// and until a SessionStart of the agent names the one it went to (that
+// one, or this one again), the record proves nothing (gap).
 type paneConversation struct {
 	Pane         string `json:"pane"`
 	Conversation string `json:"conversation"`
@@ -102,6 +106,19 @@ func (c paneConversation) gap(label, pane, conv string, pi herdr.ProcessInfo) st
 		return "runs another process than the one whose hooks named " + label + "'s conversation"
 	}
 	return ""
+}
+
+// leaderIn is the process the hard quit's keys need to lead pane right
+// before each of them, as record c says (hardLeader, exitKeysLook): c's
+// group, the agent c proved, when c names pane, is not ended, and the pane
+// runs the shell c names or one the backend does not name (pi, its process
+// read); 0 for any other record or none (another pane's, an ended one,
+// another shell's), and the keys then go as they went before it.
+func (c paneConversation) leaderIn(pane string, pi herdr.ProcessInfo) int {
+	if c.Pane != pane || c.Ended || pi.ShellPID > 0 && pi.ShellPID != c.Shell {
+		return 0
+	}
+	return c.Group
 }
 
 // ownConversation reports whether hook event ev names the conversation of
@@ -145,11 +162,15 @@ func senderOf(ev agenthooks.Event, pi herdr.ProcessInfo, err error) (sender hook
 // names, off herdr (see the file's comment), with the process its pane
 // shows now, when the pane's agent sent it (senderOf); nothing on herdr,
 // nor for an event that is not the session's own conversation
-// (ownConversation). A /clear's or a /resume's SessionStart of a new
-// conversation from the agent the record proved makes that conversation
-// the session's (movedConversation, takeConversation); a later event of
-// the conversation an ended record names leaves it ended (a late hook of
-// the one the agent left). SessionEnds go to noteConversationEnd.
+// (ownConversation). An event from deeper below the pane's leader than the
+// record's own leaves the record (nestedBelow: a nested agent's). A
+// /clear's or a /resume's SessionStart of a new conversation from the
+// agent the record proved makes that conversation the session's
+// (movedConversation, takeConversation); a later event of the conversation
+// an ended record names leaves it ended (a late hook of the one the agent
+// left) unless it is that agent's own such SessionStart (agentsOwnStart: a
+// /resume of the conversation it runs), which ends the mark. SessionEnds
+// go to noteConversationEnd.
 func (m *Manager) noteConversation(ctx context.Context, s store.Session, ev agenthooks.Event) {
 	pane, key := store.Deref(s.HerdrPaneID), store.Deref(s.AgentName)
 	if pane == "" || m.hintAt(pane) == "" || !ownConversation(ev, m.sessionKind(s), key) {
@@ -167,7 +188,11 @@ func (m *Manager) noteConversation(ctx context.Context, s store.Session, ev agen
 	case senderPanes:
 		c := paneConversation{Pane: pane, Conversation: ev.SessionID, Group: pi.ForegroundPGID, Shell: pi.ShellPID, Depth: depth}
 		switch {
-		case had && old.Ended && old.Conversation == c.Conversation:
+		case had && nestedBelow(old, c):
+			m.logAt(slog.LevelDebug, "agents: %s (session %d): its %s hook came from %d levels below pane %s's leader, deeper than its agent's own (%d): a nested agent's, which leaves the agent's record",
+				s.Role, s.ID, ev.Name, c.Depth, pane, old.Depth)
+			return
+		case had && old.Ended && old.Conversation == c.Conversation && !agentsOwnStart(ev, old, c):
 			return // a late hook of the conversation the agent left
 		case had && movedConversation(ev, old, c):
 			m.takeConversation(ctx, s, old.Conversation, ev.SessionID)
@@ -208,17 +233,37 @@ func (m *Manager) noteConversationEnd(ctx context.Context, s store.Session, pane
 
 // movedConversation reports whether event ev, which the pane's agent sent
 // and which proves c, moved the agent record old proved to a new
-// conversation: a SessionStart of another conversation than old's whose
-// source is a /clear or a /resume typed in the pane
-// (agenthooks.SourceClear, SourceResume), from the same agent (sameAgent).
-// Nothing else moves it: a startup, a compaction or a fork (a new agent in
-// the pane, the same conversation, a copy), a SessionStart with no source,
-// or a later event of another conversation replaces the record alone, and
-// so does one from deeper below the leader (an agent the pane's agent
-// started through its tool: its own hooks sit at a fixed depth).
+// conversation: the agent's own SessionStart (agentsOwnStart) of another
+// conversation than old's. Nothing else moves it: a startup, a compaction
+// or a fork (a new agent in the pane, the same conversation, a copy), a
+// SessionStart with no source, or a later event of another conversation
+// replaces the record alone; one from deeper below the leader (an agent
+// the pane's agent started through its tool: its own hooks sit at a fixed
+// depth) leaves it (nestedBelow).
 func movedConversation(ev agenthooks.Event, old, c paneConversation) bool {
+	return agentsOwnStart(ev, old, c) && c.Conversation != old.Conversation
+}
+
+// agentsOwnStart reports whether event ev, which proves c, is the
+// SessionStart of a /clear or a /resume typed in the pane
+// (agenthooks.SourceClear, SourceResume) by the agent record old proved
+// (sameAgent): the agent entering the conversation ev names, a new one (a
+// move: movedConversation) or the one an ended record names (a /resume of
+// the conversation it runs, the T7 fix round's review's P3-3: the mark
+// ends).
+func agentsOwnStart(ev agenthooks.Event, old, c paneConversation) bool {
 	return ev.Name == agenthooks.NameSessionStart && (ev.Source == agenthooks.SourceClear || ev.Source == agenthooks.SourceResume) &&
-		c.Conversation != old.Conversation && sameAgent(old, c)
+		sameAgent(old, c)
+}
+
+// nestedBelow reports whether the sender c places sits deeper below the
+// leader of the shell and group record old names than old's own, known
+// depth: an agent the recorded agent started through its tool (the T7 fix
+// round's review, P3-2), whose events never replace the agent's record. A
+// record of an older build (depth 0) names no depth, so any placed sender
+// replaces it.
+func nestedBelow(old, c paneConversation) bool {
+	return old.Shell == c.Shell && old.Group == c.Group && old.Depth > 0 && c.Depth > old.Depth
 }
 
 // sameAgent reports whether the sender c places is the agent record old
