@@ -1069,10 +1069,18 @@ func judgeFirst(roles []config.Role) []config.Role {
 // without a conversation to resume (ResumeID is "" for a kind with
 // session_source "none"). The agent starts at effort (startEffort). A live
 // session keeps the effort it started with; the prompt asks for the round's
-// (pipeline). A Codex role reads the PR's Codex sessions first, and again
-// before the fresh start after a failed resume (prRefusal): one that holds
-// a refusal starts nothing, and the error is an *agents.RefusedError.
+// (pipeline). A Codex role reads the PR's Codex sessions first, its session
+// live or not (each round's setup), and again before the fresh start after
+// a failed resume (prRefusal): one that holds a refusal starts nothing and
+// gets no round, and the error is an *agents.RefusedError. A conversation
+// to resume that holds a refusal, from before a clear of the PR's flag, is
+// never resumed: the role starts fresh (resumeHoldsRefusal).
 func (e *Engine) ensureAgent(ctx context.Context, pr store.PR, role config.Role, ws agents.Workspace, fresh bool, effort startEffort) (bool, error) {
+	// codex_refused.go: a Codex role starts, resumed or fresh, or is used
+	// live, only once none of the PR's Codex sessions holds a refusal.
+	if err := e.codexRefusal(ctx, pr.ID, role.AgentKind()); err != nil {
+		return false, err
+	}
 	if s, err := e.st.LiveSessionByPRRole(ctx, pr.ID, role.Name); err == nil && s.State == store.SessionLive && deref(s.AgentName) != "" {
 		return false, nil
 	}
@@ -1084,10 +1092,12 @@ func (e *Engine) ensureAgent(ctx context.Context, pr store.PR, role config.Role,
 	if !fresh {
 		resume, _ = e.d.Agents.ResumeID(ctx, pr.ID, agents.Role(role.Name))
 	}
-	// codex_refused.go: a Codex role starts, resumed or fresh, only once
-	// none of the PR's Codex sessions holds a refusal.
-	if err := e.codexRefusal(ctx, pr.ID, role.AgentKind()); err != nil {
+	if refused, err := e.resumeHoldsRefusal(ctx, pr.ID, role, resume); err != nil {
 		return false, err
+	} else if refused {
+		e.log.Info("the conversation to resume holds a Codex refusal from before the PR's flag was cleared; starting fresh",
+			"pr", pr.ID, "role", role.Name)
+		resume = ""
 	}
 	release, err := e.waitStart(ctx, role.AgentKind() == agents.KindCodex)
 	if err != nil {

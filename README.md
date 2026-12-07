@@ -1014,7 +1014,12 @@ roles are interrupted (the turns of the refused kind first). Before a round star
 start after a resume failed) or quits a Codex session to start it again (a cold judge, `max_session_rounds`),
 magnum reads every Codex session of the PR, in any state, the same way, except a session started before
 `magnum codex-flag clear` lifted the PR's flag: a refusal there ends the round in its setup as refused, and no
-Codex session starts. A model switch after a model's limit that meets a refusal in the session ends the round
+Codex session starts. Each round's setup reads them for a Codex role whose session is still live too, so a
+refusal in one Codex session keeps the round from typing into another. A clear never reopens the conversation Codex
+refused: a Codex role whose conversation to resume holds a refusal from before the clear starts fresh, in a round and
+after a pane server's restart alike. `magnum open` reads them before it starts or resumes a Codex role: a refusal there
+fails the open, starts nothing on Codex and flags the PR (by `magnum open`), so the next open gives the judge's place to
+the fallback. A model switch after a model's limit that meets a refusal in the session ends the round
 refused too, never as a usage limit. The factory's local review reads its round's Codex sessions once more when the round's
 agents are closed, since its next round starts with a registry of its own. A refusal that read finds is the
 round's result, whatever error the round ended with, and it stands even when the factory's drain or your stop cut

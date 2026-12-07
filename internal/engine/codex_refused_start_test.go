@@ -226,6 +226,74 @@ func TestARefusalFromBeforeAFlagsClearStopsNoStart(t *testing.T) {
 	}
 }
 
+// The T6 fix-1 review's P3-1: after the PR's flag was cleared by hand, a
+// Codex role whose conversation to resume holds the refusal from before the
+// clear starts fresh and never resumes it: the clear lets Codex work on the
+// PR again, but never in the conversation it refused. The Claude role still
+// resumes its own, and nothing flags the PR again.
+func TestAClearedPRsRefusedConversationIsNeverResumed(t *testing.T) {
+	h := newHarness(t, noFallback)
+	h.reviewedPR(2, "b1")
+	s := h.refuseSession(2, store.RoleJudge, nestedRefusal)
+	if err := h.st.UpdateSession(h.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", "uuid-judge") }); err != nil {
+		t.Fatal(err)
+	}
+	parkSessions(h, 2)
+	h.ag.mu.Lock()
+	h.ag.resumeIDs = map[agents.Role]string{agents.RoleJudge: "uuid-judge", agents.RoleClaude: "uuid-claude"}
+	h.ag.mu.Unlock()
+	h.advance(time.Minute)
+	if err := h.st.SetKV(h.ctx, kvPRCodexFlagCleared(h.pr(2).ID), store.FormatTime(h.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(30 * time.Minute)
+	starts := pushB2(h)
+	if n := len(h.rd.all()); n != 2 {
+		t.Fatalf("rounds = %d, want the re-review", n)
+	}
+	var judge []string
+	for _, st := range starts {
+		if strings.HasPrefix(st, store.RoleJudge+":") {
+			judge = append(judge, st)
+		}
+	}
+	if len(judge) != 1 || !strings.HasSuffix(judge[0], ":") {
+		t.Fatalf("judge starts %v, want one fresh start, never the refused conversation", judge)
+	}
+	if !slices.ContainsFunc(starts, func(st string) bool {
+		return strings.HasPrefix(st, "claude-review:") && strings.HasSuffix(st, ":uuid-claude")
+	}) {
+		t.Fatalf("starts %v, want claude-review resumed in its own conversation", starts)
+	}
+	if _, ok := h.flagOf(2); ok {
+		t.Fatal("the PR is flagged again by a refusal from before its clear")
+	}
+}
+
+// The T6 fix-1 review's P3-2: each round's setup reads the PR's Codex
+// sessions for a Codex role whose session is live too. With two Codex
+// agent roles live (codex-review an agent), a refusal in one keeps the
+// next round from typing into the other: the round ends in its setup,
+// refused, nothing starts on Codex, and the PR is flagged.
+func TestARoundsSetupReadsTheCodexSessionsForALiveRole(t *testing.T) {
+	h := newHarness(t, noFallback, codexAgentReview)
+	h.reviewedPR(2, "b1")
+	if h.liveSessionOf(h.pr(2).ID, "codex-review").ID == 0 || h.liveSessionOf(h.pr(2).ID, store.RoleJudge).ID == 0 {
+		t.Fatal("want codex-review and the judge live after the first round")
+	}
+	h.refuseSession(2, "codex-review", nestedRefusal)
+	starts := pushB2(h)
+	if n := len(h.rd.all()); n != 1 {
+		t.Fatalf("rounds = %d, want the re-review ended in its setup", n)
+	}
+	if got := codexStarts(h, starts); len(got) != 0 {
+		t.Fatalf("Codex starts %v after the refusal, want none", got)
+	}
+	if f, ok := h.flagOf(2); !ok || f.Role != "codex-review" || f.By != "a round's setup" || f.Head != "b2" {
+		t.Fatalf("flag = %+v, %v; want codex-review's refusal, set by the round's setup at b2", f, ok)
+	}
+}
+
 // With a fallback judge (the built-in claude-judge), a refusal the setup
 // read flags the PR as a refused round does, and the PR goes back in line:
 // its next round runs without Codex's roles, with the fallback as judge,

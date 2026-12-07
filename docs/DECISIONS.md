@@ -43040,6 +43040,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestARetroHandsAFlaggedPRToNoCodexClassifier (its own flag, a linked task's mark, links unread; the Claude
     case passed, as it should). The new branches pushed `retroPR` past gocyclo's 50, so its retro.ok words moved to
     `retroOKWords`.
+  - Item 6, the engine (P3-1, P3-2, P3-7). `ensureAgent` read the PR's Codex sessions only after its early return for
+    a live session, so a round typed into a live Codex role while another Codex session of the PR held a refusal.
+    Now the read comes first (P3-2). A clear of the PR's flag makes `prRefusal` pass over the sessions from before it,
+    so a round or a pane server's restart resumed the very conversation Codex refused. Now `resumeHoldsRefusal`
+    reads the conversation to resume whatever the flag says: one that holds a refusal starts fresh in a round, and
+    after a restart it does not resume, so the next round starts it fresh (P3-1). The choice: a fresh start, not a
+    flag, since the clear is the operator's word that Codex may review the PR again. `magnum open` that met a
+    refusal in its start failed but flagged nothing, so the next open tried Codex again. Now it flags the PR
+    through `refusedJob`, by "magnum open" (P3-7). Failed first on 085a9fc0:
+    TestAClearedPRsRefusedConversationIsNeverResumed, TestARoundsSetupReadsTheCodexSessionsForALiveRole and
+    TestAnOpenThatFindsACodexRefusalFlagsThePR. Written with the code, its red the mutant (F3):
+    TestAPaneRestartResumesNoConversationCodexRefusedBeforeAClear.
 
 ## Learned rules
 

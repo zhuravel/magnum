@@ -118,6 +118,10 @@ func (e *Engine) requestOpen(ctx context.Context, id int64, p OpenPayload) {
 	})
 }
 
+// openFlagBy is the flag's By of a refusal `magnum open` found before it
+// started a Codex role (openPR).
+const openFlagBy = "magnum open"
+
 // openPR gives pr a checkout and live sessions again for a human: its own
 // claimed/held slot, where reviewed_sha (else the head) is checked out when
 // the slot holds no checkout yet, else a slot claimed at that commit
@@ -136,7 +140,9 @@ func (e *Engine) requestOpen(ctx context.Context, id int64, p OpenPayload) {
 // round's setup reads it), decides what opens: the fallback judge in a
 // judge of the flag's kind's place, no role of that kind laid out or
 // started (openRole, openRoles), so a flag that came while the slot was
-// claimed keeps its kind off too.
+// claimed keeps its kind off too. A Codex role's start that finds a
+// refusal in the PR's Codex sessions fails the open and flags the PR
+// (refusedJob, by openFlagBy).
 func (e *Engine) openPR(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, asked config.Role) (res string, err error) {
 	full := repo.FullName()
 	label := fmt.Sprintf("%s#%d", full, pr.Number)
@@ -224,6 +230,13 @@ func (e *Engine) openPR(ctx context.Context, repo store.Repo, w config.Watch, pr
 	}
 	for _, r := range judgeFirst(start) {
 		if _, err := e.ensureAgent(ctx, pr, r, ws, false, effortFull); err != nil {
+			// codex_refused.go: a refusal the start found in the PR's Codex
+			// sessions flags the PR, as any job's (the T6 fix-1 review's
+			// P3-7): the next open gives its Codex roles' place to the
+			// fallback, and no round starts Codex on it.
+			if ref, ok := e.prRefusalOf(ctx, pr.ID, err); ok {
+				e.refusedJob(ctx, repo, &w, pr, pr.HeadSHA, openFlagBy, ref)
+			}
 			return "", fmt.Errorf("start %s: %w", r.Name, err)
 		}
 	}

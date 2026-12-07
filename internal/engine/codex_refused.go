@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -81,6 +82,34 @@ func (e *Engine) codexRefusal(ctx context.Context, prID int64, kind string) erro
 		return nil
 	}
 	return e.prRefusal(ctx, prID)
+}
+
+// resumeHoldsRefusal reports whether conversation resume ("" for none),
+// which Codex role role of PR prID would resume, holds a Codex refusal:
+// the role's sessions that name it are read (Agents.SessionRefusal)
+// whatever the PR's flag says now. prRefusal passes over a session from
+// before a clear of the flag, the operator's word that Codex may work on
+// the PR again; that word never reopens the conversation Codex refused, so
+// the role starts fresh instead (the T6 fix-1 review's P3-1). A registry
+// that cannot be read is an error.
+func (e *Engine) resumeHoldsRefusal(ctx context.Context, prID int64, role config.Role, resume string) (bool, error) {
+	if resume == "" || role.AgentKind() != agents.KindCodex {
+		return false, nil
+	}
+	ss, err := e.st.SessionsByPR(ctx, prID)
+	if err == nil {
+		err = e.readFault("sessions")
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the conversation to resume for a Codex refusal: %w", err)
+	}
+	return slices.ContainsFunc(ss, func(s store.Session) bool {
+		if s.Role != role.Name || deref(s.SessionID) != resume {
+			return false
+		}
+		_, found := e.d.Agents.SessionRefusal(s)
+		return found
+	}), nil
 }
 
 // prRefusalOf is the Refusal err stands for when it holds an

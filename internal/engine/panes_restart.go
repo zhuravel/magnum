@@ -417,6 +417,17 @@ func (e *Engine) resumeInPane(ctx context.Context, t resumeTarget, role config.R
 	if err := e.codexRefusal(ctx, t.pr.ID, role.AgentKind()); err != nil {
 		return e.resumeRefused(ctx, t, role.Name, pane, data, err), nil
 	}
+	// A conversation Codex refused before the PR's flag was cleared is never
+	// resumed (resumeHoldsRefusal): the PR's next round starts the role fresh.
+	if held, err := e.resumeHoldsRefusal(ctx, t.pr.ID, role, resume); err != nil || held {
+		why := "it holds a Codex refusal from before the PR's flag was cleared; the PR's next round starts the role fresh"
+		if err != nil {
+			why = fmt.Sprintf("it could not be read for a Codex refusal (%v); the PR's next round reads it again", err)
+		}
+		e.event(ctx, "warn", subject, evResumeWaits, fmt.Sprintf("%s: its conversation does not resume in pane %s: %s",
+			role.Name, pane, why), data)
+		return false, nil
+	}
 	release, err := e.waitStart(ctx, role.AgentKind() == agents.KindCodex)
 	if err != nil {
 		return false, err

@@ -737,3 +737,45 @@ func TestAPaneRestartResumesNoCodexRoleWithoutTheRead(t *testing.T) {
 		})
 	}
 }
+
+// The T6 fix-1 review's P3-1 at a pane server's restart: a Codex judge
+// whose conversation holds a refusal from before the PR's flag was cleared
+// by hand does not resume in its pane, though the clear lets prRefusal pass
+// over it: nothing starts on Codex, the PR is not flagged again, the event
+// says why, and the other roles resume their own conversations.
+func TestAPaneRestartResumesNoConversationCodexRefusedBeforeAClear(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+	h.refuseSession(2, store.RoleJudge, nestedRefusal)
+	h.advance(time.Minute)
+	if err := h.st.SetKV(h.ctx, kvPRCodexFlagCleared(pr.ID), store.FormatTime(h.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+
+	h.tick()
+	h.tick()
+
+	got := starts(h, pr.ID)[before:]
+	if c := codexStarts(h, got); len(c) != 0 {
+		t.Fatalf("Codex starts after the restart = %q, want none: the judge's conversation holds a refusal", c)
+	}
+	others := slices.DeleteFunc(slices.Clone(lost), func(s store.Session) bool { return s.Role == store.RoleJudge })
+	if !sameSet(got, resumedRoles(others)) {
+		t.Fatalf("starts = %q, want %q: every other role resumed", got, resumedRoles(others))
+	}
+	if f, ok := h.flagOf(2); ok {
+		t.Fatalf("flag = %+v: a refusal from before the clear flags the PR again", f)
+	}
+	said := false
+	for _, ev := range h.events(evResumeWaits) {
+		said = said || strings.Contains(ev.Message, store.RoleJudge) && strings.Contains(ev.Message, "from before the PR's flag was cleared")
+	}
+	if !said {
+		t.Fatalf("%s events = %+v, want one that says the judge's conversation holds a refusal from before the clear",
+			evResumeWaits, h.events(evResumeWaits))
+	}
+}
