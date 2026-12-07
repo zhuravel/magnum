@@ -1043,6 +1043,60 @@ func TestCloseGroupKillsItsOwnSpaceAndTabAlone(t *testing.T) {
 	}
 }
 
+// Destroy takes the space away (the volume probe's scratch space, by its
+// nonce label; bridge T2, the T1 review's P3-3): every terminal labeled
+// with it, live or finished and in any tab, also one the core made for an
+// Open whose answer never came (no group id to close it by), is killed and
+// removed; the terminals of every other space stay. A space with no
+// terminal left is no error.
+func TestDestroyTakesTheSpaceAwayWithEveryTerminalInIt(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("magnum-volume-probe-c0ffee17")
+	ctx := t.Context()
+	_, root, err := b.Open(ctx, terminal.GroupSpec{Label: "magnum-volume-probe-c0ffee17", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fail("terminal.run", fakeAnswer{hang: true, once: true})
+	octx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := b.Open(octx, terminal.GroupSpec{Cwd: t.TempDir()}); err == nil {
+		t.Fatal("an Open whose answer never came succeeded")
+	}
+	made := f.runAs("", map[string]string{"herdr.space": "magnum-volume-probe-c0ffee17", "herdr.tab": "mg-unknown"}) // the core made it
+	done := f.runAs("", map[string]string{"herdr.space": "magnum-volume-probe-c0ffee17"})
+	f.exit(done)
+	reviews := f.runAs("", map[string]string{"herdr.space": "reviews", "herdr.tab": "mg-1"})
+	if err := b.Destroy(ctx); err != nil {
+		t.Fatalf("Destroy = %v", err)
+	}
+	for _, addr := range []string{root.ID, made, done} {
+		if f.find(addr) != nil {
+			t.Errorf("%s of the space stays after Destroy", addr)
+		}
+	}
+	if tm := f.find(reviews); tm == nil || tm.state != "live" {
+		t.Fatalf("another space's terminal %s after Destroy: %+v, want it live", reviews, tm)
+	}
+	if err := b.Destroy(ctx); err != nil {
+		t.Fatalf("Destroy of a space with nothing left = %v, want nil", err)
+	}
+	// A terminal that went between the list and its kill does not stop it,
+	// and a core that answers another space's terminal too kills none of it.
+	gone := f.runAs("", map[string]string{"herdr.space": "magnum-volume-probe-c0ffee17"})
+	left := f.runAs("", map[string]string{"herdr.space": "magnum-volume-probe-c0ffee17"})
+	f.fail("terminal.kill", fakeAnswer{once: true,
+		line: `{"error":{"code":-32000,"data":{"hint":"see ` + "`hc ls --all`" + `","kind":"not_found"},"message":"no terminal \"` + gone + `\""},"id":1,"jsonrpc":"2.0"}`})
+	if err := b.Destroy(ctx); err != nil || f.find(left) != nil {
+		t.Fatalf("Destroy with %s gone before its kill = %v, %s kept %v; want the rest taken away", gone, err, left, f.find(left) != nil)
+	}
+	f.fail("terminal.list", fakeAnswer{once: true, line: `{"id":1,"jsonrpc":"2.0","result":{"hidden_finished":0,"machines":[],"terminals":[` +
+		`{"address":"` + reviews + `","cwd":"/tmp","labels":{"herdr.space":"reviews","herdr.tab":"mg-1"},"pid":4102,"state":"live","title":""}]}}`})
+	if err := b.Destroy(ctx); err != nil || f.find(reviews).state != "live" {
+		t.Fatalf("Destroy of a list that names another space's terminal = %v, %s %s; want it live", err, reviews, f.find(reviews).state)
+	}
+}
+
 // A terminal of the group that goes between CloseGroup's list and its kill
 // (gone) does not stop CloseGroup: it closes the rest and succeeds.
 func TestCloseGroupGoesOnPastATerminalThatWentMeanwhile(t *testing.T) {

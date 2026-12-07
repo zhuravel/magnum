@@ -503,7 +503,9 @@ reused pane) names no grant and its own error stays in the attention line. On Li
 its own (a Rex session or a herdr-core space named `magnum-volume-probe-<nonce>`), and a shell in it starts in
 your home folder. That shell lists each folder on such a volume that magnum's panes start in or clone into: each
 pool's first slot and main clone, each factory repository's first copy and main clone, and each watch's
-`clone_root`. The probe then takes its place away, also when it fails. Doctor shows the result in a `rex volumes`
+`clone_root`. The probe then takes its place away, also when it fails: Rex's session goes with every block in it,
+and every terminal labelled with the herdr-core space is killed and removed, also one the core made for an open
+that timed out. The row names the place only when it is still there after that. Doctor shows the result in a `rex volumes`
 or `herdr-core volumes` row for each server it checks. A folder that the shell does not list within 10 seconds is a
 FAIL: `magnum's Rex server did not list /Volumes/Work/... within 10s: macOS may hold Rex Server from reading
 /Volumes/Work (a prompt may be waiting there)`. The fix is the grant, then `magnum doctor` again. A folder that the

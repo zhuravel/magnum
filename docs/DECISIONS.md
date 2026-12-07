@@ -7787,6 +7787,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     none; herdr's pane on the same router asks nothing. TestAPaneGoneFromTheServerLosesItsShellsProof. Mutants,
     all killed: no proof check, no proof from the echo, none from a launch, a proof from an adopted agent alone, no
     forgetting, forgetting every pane, and M15 (the Manager's one backend in place of the pane's).
+- **The volume probe takes its herdr-core space away, and names a place only while it stays** (2026-12-07, bridge
+  T2, the T1 review's P3-3 and P3-4).
+  - Why: on herdr-core the probe's place had no removal. An Open that timed out after the core made the terminal
+    returned no group id, so the close removed nothing, and the terminal stayed on the core (which keeps terminals
+    across restarts), with a plain SKIP that did not name it. And the close returned the group's close error even
+    when the place's removal then worked: on Rex the window is gone once its shell exits, and herdr-core's
+    CloseGroup says gone when no terminal was live, so the row said the place stays though it was taken away.
+  - Now `hcterm.Backend.Destroy` takes the endpoint's space away: one `terminal.list` (finished ones too) of every
+    terminal labelled with the space, then kill and remove of each live one and remove of each finished one, in
+    any tab; one that went meanwhile is no error, and a terminal of another space the core may answer is left
+    alone. The probe's herdr-core place removes with it, as the Rex place removes with `session.destroy`. The
+    probe's close says the place stays only by the place's removal where there is one (the group's close is
+    tried first and its error dropped), and a place or group already gone is no error.
+  - Tests that failed first: TestDestroyTakesTheSpaceAwayWithEveryTerminalInIt (hcterm, no such method), with a
+    terminal made for an Open whose answer never came; TestTheVolumeProbeSaysAPlaceStaysOnlyWhenItIsStillThere
+    (a group that does not close, a group or a place gone already, a place that does not go, a place with no
+    removal: the T1 review's M6 among them); TestTheProbesPlaceIsASessionOrASpaceOfItsOwn now wants a removal on
+    both backends and herdr-core's to list the space. Mutants, all killed: finished terminals kept, no label
+    check, a gone terminal stops the rest, no removal on herdr-core, the group's error first, a removal only
+    after a clean close (M6), a gone place said to stay.
 
 ## Screens and commands
 

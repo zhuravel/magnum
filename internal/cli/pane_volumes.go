@@ -16,9 +16,9 @@ package cli
 // are none.
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -133,9 +133,11 @@ func paneVolumeTargets(cfg *config.Config, volumes func([]string) []string, moun
 }
 
 // scratchPlace is the probe's place on a server: the backend its group
-// opens on, and remove, which takes the place itself away once its group is
-// closed (Rex's session; nil where the group is all of it: a herdr-core
-// space is a label on its terminals).
+// opens on, and remove, which takes the place itself away after its group's
+// close, whatever that said (Rex's session.destroy; herdr-core's Destroy of
+// every terminal labeled with the space, also one the core made for an Open
+// that timed out, whose group the probe never learned); nil where the group
+// is all of it.
 type scratchPlace struct {
 	backend terminal.Backend
 	remove  func(ctx context.Context) error
@@ -143,8 +145,8 @@ type scratchPlace struct {
 
 // openScratch is the probe's place labeled label on magnum's own server of
 // backend: a Rex session of its own on [rex] socket, or a herdr-core space of
-// its own in the core on [herdr_core] socket. It starts no server: on one
-// that is down the group's open fails.
+// its own in the core on [herdr_core] socket, each taken away by its remove.
+// It starts no server: on one that is down the group's open fails.
 func openScratch(cfg *config.Config, home, backend, label string) (scratchPlace, error) {
 	if backend == terminal.BackendRex {
 		cli, err := rexterm.FindCLI(cfg.Rex.Binary, home)
@@ -161,7 +163,7 @@ func openScratch(cfg *config.Config, home, backend, label string) (scratchPlace,
 	if err != nil {
 		return scratchPlace{}, err
 	}
-	return scratchPlace{backend: b}, nil
+	return scratchPlace{backend: b, remove: b.Destroy}, nil
 }
 
 // volumeProbe is one probe of a pane server's reads.
@@ -365,7 +367,10 @@ func (p volumeProbe) line() string {
 }
 
 // close closes the probe's group (none for "") and takes its place away,
-// under a deadline of its own that outlives ctx's end.
+// under a deadline of its own that outlives ctx's end. Its error says the
+// place is still there: the place's removal alone says it where there is
+// one (a group that did not close goes with its place), and a place or a
+// group that is gone already is no error.
 func (p volumeProbe) close(ctx context.Context, place scratchPlace, group string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.waits.close)
 	defer cancel()
@@ -374,7 +379,10 @@ func (p volumeProbe) close(ctx context.Context, place scratchPlace, group string
 		err = place.backend.CloseGroup(ctx, group)
 	}
 	if place.remove != nil {
-		err = cmp.Or(err, place.remove(ctx))
+		err = place.remove(ctx)
+	}
+	if errors.Is(err, terminal.ErrGone) {
+		return nil
 	}
 	return err
 }

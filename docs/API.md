@@ -45285,6 +45285,16 @@ func (b *Backend) ClosePane(ctx context.Context, id string) error
     of a live terminal of the space, after terminal.get. A terminal of the space
     whose program has finished is removed too, and gone.
 
+func (b *Backend) Destroy(ctx context.Context) error
+    Destroy takes the endpoint's space away: terminal.list of every terminal
+    labeled with it, finished ones too, then terminal.kill and terminal.rm of
+    each live one (one that went meanwhile is no error) and terminal.rm of
+    each finished one, whatever its tab: also a terminal the core made for
+    an Open whose answer never came, whose group the caller never learned.
+    A space with nothing left is no error. Nothing of magnum's panes calls it:
+    it takes away a scratch space of the caller's own (the volume probe's,
+    by its nonce label), as rexterm's Destroy takes its session.
+
 func (b *Backend) Endpoint() terminal.Endpoint
     Endpoint is the space and its core's socket.
 

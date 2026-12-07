@@ -24,15 +24,16 @@ import (
 // line prints reads[i] for target i, "" being a read that never ends (the
 // shell waits there and prints nothing after it).
 type probeServer struct {
-	f       *terminaltest.Fake
-	drop    int // up lines the shell drops
-	ups     int // up lines typed
-	deaf    bool
-	reads   []string
-	onLine  func()
-	lines   []string // the probe lines typed
-	opened  []string // the places' labels open was asked for
-	removed int
+	f           *terminaltest.Fake
+	drop        int // up lines the shell drops
+	ups         int // up lines typed
+	deaf        bool
+	reads       []string
+	onLine      func()
+	lines       []string // the probe lines typed
+	opened      []string // the places' labels open was asked for
+	removed     int
+	unremovable error // what removing the place answers (nil: it goes)
 }
 
 func newProbeServer(reads ...string) *probeServer {
@@ -88,7 +89,7 @@ func (s *probeServer) answer(pane, line string) {
 // open is the probe's open on the fake: its removal counted.
 func (s *probeServer) open(_ context.Context, label string) (scratchPlace, error) {
 	s.opened = append(s.opened, label)
-	return scratchPlace{backend: s.f, remove: func(context.Context) error { s.removed++; return nil }}, nil
+	return scratchPlace{backend: s.f, remove: func(context.Context) error { s.removed++; return s.unremovable }}, nil
 }
 
 // testWaits are the probe's deadlines in a test: short ones for what never
@@ -322,6 +323,59 @@ func TestTheVolumeProbeSaysAPlaceItCouldNotTakeAway(t *testing.T) {
 	}
 }
 
+// The place is taken away by its removal whatever its group's close said
+// (the T1 review's P3-9 M6), and is said to stay only when it is still
+// there (P3-4): a Rex session or a herdr-core space is the place, so its
+// removal alone says it, and a removal that finds it gone already is done.
+// A place with no removal (its group is all of it) is done when its group
+// is gone.
+func TestTheVolumeProbeSaysAPlaceStaysOnlyWhenItIsStillThere(t *testing.T) {
+	const stays = "; its scratch place magnum-volume-probe-c0ffee17 stays on the server: "
+	for _, c := range []struct {
+		name                string
+		closeErr, removeErr error
+		noRemove            bool
+		said                string // what the row says stays ("": nothing)
+	}{
+		{"its group does not close, the place goes", errors.New("rex session.close_window: no answer"), nil, false, ""},
+		{"its group is gone already, the place goes", fmt.Errorf("hc terminal.list: %w", terminal.ErrGone), nil, false, ""},
+		{"the place is gone already", nil, fmt.Errorf("rex session.destroy: %w: no session", terminal.ErrGone), false, ""},
+		{"the place does not go", fmt.Errorf("hc terminal.list: %w", terminal.ErrGone), errors.New("rex session.destroy: no answer"),
+			false, "rex session.destroy: no answer"},
+		{"no removal, its group gone already", fmt.Errorf("hc terminal.list: %w", terminal.ErrGone), nil, true, ""},
+		{"no removal, its group does not close", errors.New("hc terminal.kill: no answer"), nil, true, "hc terminal.kill: no answer"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newProbeServer("ok")
+			if c.closeErr != nil {
+				s.f.Fail("CloseGroup", c.closeErr)
+			}
+			s.unremovable = c.removeErr
+			p := s.probe(reviewTarget)
+			if c.noRemove {
+				p.open = func(ctx context.Context, label string) (scratchPlace, error) {
+					place, err := s.open(ctx, label)
+					place.remove = nil
+					return place, err
+				}
+			}
+			ch, _ := p.run(t.Context())
+			if ch.Status != doctorPass {
+				t.Fatalf("probe = %+v, want a PASS", ch)
+			}
+			switch {
+			case c.said == "" && strings.Contains(ch.Detail, "stays on the server"):
+				t.Errorf("detail = %q, want no place said to stay", ch.Detail)
+			case c.said != "" && !strings.HasSuffix(ch.Detail, stays+c.said):
+				t.Errorf("detail = %q, want it to end with %q", ch.Detail, stays+c.said)
+			}
+			if want := map[bool]int{false: 1, true: 0}[c.noRemove]; s.removed != want {
+				t.Errorf("the place was removed %d times, want %d", s.removed, want)
+			}
+		})
+	}
+}
+
 // Nothing is probed without a folder of magnum's panes on another volume
 // (all on the boot volume, or a system without the grants); a volume that
 // is not mounted is said, and not probed.
@@ -520,9 +574,17 @@ func TestTheProbesPlaceIsASessionOrASpaceOfItsOwn(t *testing.T) {
 		if ep := place.backend.Endpoint(); ep != want {
 			t.Errorf("%s: the place is %+v, want %+v", c.backend, ep, want)
 		}
-		if (place.remove != nil) != (c.backend == terminal.BackendRex) {
-			t.Errorf("%s: remove set %v, want it for Rex's session alone", c.backend, place.remove != nil)
+		if place.remove == nil {
+			t.Errorf("%s: no removal of the place, want one (a Rex session, a herdr-core space: the T1 review's P3-3)", c.backend)
 		}
+	}
+	// herdr-core's removal lists the space's terminals (hcterm's Destroy),
+	// here on a socket where no core answers.
+	cfg.HerdrCore.Socket = filepath.Join(t.TempDir(), "none.sock")
+	if place, err := openScratch(cfg, t.TempDir(), terminal.BackendHerdrCore, "magnum-volume-probe-c0ffee17"); err != nil || place.remove == nil {
+		t.Fatalf("herdr-core's place: %+v, %v", place, err)
+	} else if err := place.remove(t.Context()); err == nil || !strings.Contains(err.Error(), "terminal.list") {
+		t.Errorf("removing herdr-core's place where no core answers = %v, want terminal.list's error", err)
 	}
 	cfg.Rex.Binary = filepath.Join(t.TempDir(), "none")
 	if _, err := openScratch(cfg, t.TempDir(), terminal.BackendRex, "magnum-volume-probe-c0ffee17"); err == nil {
