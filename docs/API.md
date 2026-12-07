@@ -1001,6 +1001,17 @@ func DBLockLine(magnum, checkout, role string) string
     they share; the lock makes them take turns. An empty checkout is left out
     (db-lock then takes the git work tree it runs in), and so is an empty role.
 
+func DialogOutput(text, prompt string) string
+    DialogOutput is the part of text, a read of a pane blocked on a dialog
+    magnum leaves alone, that the turn of prompt produced, for the health
+    the dialog shows (a limit, a logout or an overload pauses its kind
+    as on a turn's end): the lines after the last one that shows the
+    prompt (as TurnOutput finds it, above the composer where one shows),
+    the dialog among them; where none shows, or a line after it shows another
+    prompt (laterPrompt), as TurnOutput then falls back to the last output,
+    the dialog's own box alone (dialogBox). A line from before the turn's prompt
+    never counts (the T4 review's P3-2, the T4 fix review's P3-2).
+
 func DoneMarker(runID string) string
     DoneMarker is the line a shell role's line prints when its command finished,
     followed by the command's exit status ("<marker> 0").
@@ -1515,6 +1526,24 @@ func Title(repo string, number int, role Role) string
     (codex /rename, see nameAgent), and a shell role from the OSC 0 prefix of
     its command line (ShellData.Title). A Manager's agents take agentTitle,
     with Deps.Tag and Deps.OwnerName's owner in place of "PR #<N>".
+
+func TurnOutput(text, prompt string) string
+    TurnOutput is the part of text, a read of a pane's recent lines, that the
+    turn of prompt produced, for the health of its end (see the file's doc), its
+    lines as screenLines gives them and only those above the agent's composer
+    (composerAt; the read's end where none shows): the lines after the last of
+    them that shows the prompt, or the turn's last output (lastOutput) where
+    none shows it or a line after it shows another prompt. A line shows the
+    prompt when it holds the first turnAnchorRunes runes of the prompt's first
+    line (cut on a rune, no ellipsis; none for a first line under turnAnchorMin
+    bytes) or a paste placeholder; the last such line counts. The composer and
+    what is below it never show the prompt: a draft there, a paste placeholder
+    or the prompt's own first runes too, is not yet sent (the T4 review's P3-1).
+    Where no composer shows, the turn's own prompt is no composer (composerAt
+    reads it from what follows it), so it is found like any line above one.
+    Another prompt is a line marked as one (promptStart): a later turn's, or
+    this prompt's in a form not looked for below an earlier turn's placeholder
+    (a CLI shows a placeholder after its mark too).
 
 func UnderTarget(f, t string) bool
     UnderTarget reports whether f may be the link target t or lie under it
@@ -3251,6 +3280,32 @@ func (m *Manager) TranscriptPath(ctx context.Context, s store.Session) (string, 
     (under its CODEX_HOME, else Deps.CodexHome; see rolloutPath). It is an error
     for a shell pane, a kind with no such record, a session whose id is not
     recorded yet and a file that is not there.
+
+func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (TurnError, bool)
+    TurnEnd reads how session s's turn of run ended from the session's own
+    record (see the file's doc): the Claude transcript or Codex rollout of
+    the conversation the session's id names, from where the file stood when
+    the run's newest text was typed into the pane (a prompt, a continuation,
+    a note: its delivery record). The turn begins at the last user turn holding
+    that text (its digest, stamped at or after the record less deliverySlack),
+    or a queued prompt with it that Claude Code took into its turn; a later
+    prompt (yours, a task notification) begins a newer turn, and that one is
+    read. The error is the API error Claude Code wrote itself when it is the
+    turn's last assistant entry, or the error of a Codex turn (codexTurnEnd:
+    its task_complete's, else its last error event's; TurnError: Message ""
+    for a turn that ended without one). Codex never goes on with content it
+    refused (DECISIONS "A refused helper agent ends the round"): a Codex turn
+    ended in the cybersecurity refusal Codex recorded anywhere in the session
+    (sessionRefusal), with no time bound, in its own rollout or in a helper
+    agent's (Helper naming the helper; a refused helper leaves the session's
+    turn ending clean), by any turn of any run, read first, so ok is then true
+    whether or not the session's own turn shows its end or could be read.
+    Only the turn's own end pauses: a usage limit, a logout or an overload from
+    before the turn is none of it. Otherwise ok is false when the record cannot
+    tell: a kind that keeps none, no session id, a file not found or not read,
+    no turn of the text in it, or no end of that turn yet. With no delivery
+    record of the run, the run's own prompt text (stored redacted) and its
+    creation stand in.
 
 func (m *Manager) TurnError(ctx context.Context, run store.Run) (TurnError, bool)
     TurnError reads the error the turn of run ended with from its Codex

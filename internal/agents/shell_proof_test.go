@@ -36,7 +36,7 @@ func namesGrant(t *testing.T, err error, grant bool, also string) {
 // did not restart keeps it.
 func TestAShellsProofIsOfTheShellThatAnswered(t *testing.T) {
 	notReady := &herdr.Error{Method: "agent.start", Code: herdr.CodeTimeout, Message: "not ready"}
-	setup := func(t *testing.T) (*env, *routerFake, *[]heldAsk, string) {
+	setupUnread := func(t *testing.T, unread bool) (*env, *routerFake, *[]heldAsk, string) {
 		t.Helper()
 		e, rf := newRouterEnv(t)
 		asked := withHeldVolume(e, onWork)
@@ -49,12 +49,20 @@ func TestAShellsProofIsOfTheShellThatAnswered(t *testing.T) {
 		e.setKind(KindCodex, func(k *config.Kind) { k.Wrapper = config.WrapperBypass })
 		// The echo comes back, then the agent's start times out: the shell answered.
 		e.h.errs["AgentStart"] = notReady
+		if unread { // the proof is noted with no pid
+			e.h.errs["PaneProcessInfo"] = &herdr.Error{Method: "pane.process_info", Code: "internal", Message: "no read"}
+		}
 		namesGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), false, "not ready")
 		delete(e.h.errs, "AgentStart")
+		delete(e.h.errs, "PaneProcessInfo")
 		if len(*asked) != 0 {
 			t.Fatalf("HeldVolume was asked %+v after the shell answered", *asked)
 		}
 		return e, rf, asked, pane
+	}
+	setup := func(t *testing.T) (*env, *routerFake, *[]heldAsk, string) {
+		t.Helper()
+		return setupUnread(t, false)
 	}
 	t.Run("the server counted a restart since", func(t *testing.T) {
 		e, rf, asked, pane := setup(t)
@@ -97,6 +105,50 @@ func TestAShellsProofIsOfTheShellThatAnswered(t *testing.T) {
 			t.Fatalf("HeldVolume was asked %+v: an unread process is no other shell", *asked)
 		}
 	})
+	// A proof noted while the pane's process could not be read holds no pid,
+	// so a pid read later is no other shell's: the proof stays (the T3
+	// review's P3-3) and only a counted restart drops it.
+	t.Run("a pid shown after a proof noted with none", func(t *testing.T) {
+		e, _, asked, pane := setupUnread(t, true)
+		e.setProcs(pane, herdr.ProcessInfo{PaneID: pane, ShellPID: 11, ForegroundPGID: 21})
+		namesGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), false, "shell not idle")
+		if len(*asked) != 0 {
+			t.Fatalf("HeldVolume was asked %+v: the shell answered, and no pid said it was another", *asked)
+		}
+	})
+}
+
+// A start whose first probe gets no answer (the shell has not drawn its
+// prompt yet: agent_start_input_failed) is tried again, and the retry's
+// probe that answers is the shell's answer too (the T3 review's P3-2): the
+// launch that then times out names no grant, nor does the pane's next
+// start.
+func TestAProbeThatAnswersOnTheRetryIsTheShellsAnswer(t *testing.T) {
+	e, b := newShimEnv(t)
+	asked := withHeldVolume(e, onWork)
+	pane := e.workspace().Panes[RoleJudge]
+	judge := e.spec(RoleJudge)
+	judge.Args = append(judge.Args, "-c", "developer_instructions="+strings.Repeat("x", 1200)) // the probe goes first
+	b.mu.Lock()
+	b.muteProbes = 1
+	b.mu.Unlock()
+
+	err := e.m.StartAgent(e.ctx, e.pr, judge, pane, "")
+	probes := 0
+	for _, l := range b.Typed(pane) {
+		if probePrint.MatchString(strings.TrimPrefix(l, "run:")) {
+			probes++
+		}
+	}
+	if probes != 2 {
+		t.Fatalf("typed %q, want two probes: the first unanswered, the retry's answered", b.Typed(pane))
+	}
+	namesGrant(t, err, false, "was not ready within")
+	b.SetForeground(pane, terminal.Proc{PID: 999, Name: "mise", Argv: []string{"mise", "hook-env"}}) // the shell is busy at the next launch
+	namesGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), false, "not idle")
+	if len(*asked) != 0 {
+		t.Fatalf("HeldVolume was asked %+v after the retry's probe answered", *asked)
+	}
 }
 
 // The shim's probe before a long launch line (over 1000 bytes: every review

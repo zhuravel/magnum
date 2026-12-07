@@ -158,7 +158,8 @@ func (c *chainAgents) parks() []string {
 // herdr, for the review daemon: each move parks the PR's sessions where
 // their ids came from (before anything is recorded), binds the new place
 // once and before the parks (Rex by the session's full id, herdr-core by
-// its space and its core's id, herdr by nothing), forgets every id,
+// its space and its core's id, herdr by nothing), forgets every id (its
+// event names the old place's backend: herdr, Rex or herdr-core ids),
 // records the bound place and restarts; the daemon started there owes no
 // move, and `magnum open` resumes the judge's conversation once there,
 // never launching it twice.
@@ -176,12 +177,13 @@ func TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes(t *testing.T) {
 		config func()
 		want   terminal.Endpoint // the record
 		from   string            // the record while the parks run
+		ids    string            // the backend whose ids the move forgets
 	}{
 		{"herdr to rex", func() { h.panesOnRex("reviews") },
-			terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: rexSock, Scope: rexID1}, `"socket":"` + yourPanes.Socket},
+			terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: rexSock, Scope: rexID1}, `"socket":"` + yourPanes.Socket, "herdr"},
 		{"rex to herdr-core", h.panesOnHerdrCore,
-			terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: coreSock, Instance: "core-1"}, `"scope":"` + rexID1},
-		{"herdr-core back to herdr", h.panesOnYourHerdr, yourPanes, `"instance":"core-1"`},
+			terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: coreSock, Instance: "core-1"}, `"scope":"` + rexID1, "Rex"},
+		{"herdr-core back to herdr", h.panesOnYourHerdr, yourPanes, `"instance":"core-1"`, "herdr-core"},
 	}
 	for _, leg := range legs {
 		parks, binds, calls := len(ca.parks()), bd.count(), len(h.ag.all())
@@ -200,6 +202,10 @@ func TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes(t *testing.T) {
 		}
 		if got, ok := h.panesRecord(); !ok || got != leg.want || len(h.herdrIDPRs()) != 0 || h.liveCount() != 0 {
 			t.Fatalf("%s: record %+v (want %+v), PRs with ids %v, %d live", leg.name, got, leg.want, h.herdrIDPRs(), h.liveCount())
+		}
+		if ev := h.events("herdr.panes_moved"); len(ev) == 0 || !strings.Contains(ev[len(ev)-1].Message, "forgot") ||
+			!strings.Contains(ev[len(ev)-1].Message, " "+leg.ids+" ids") {
+			t.Fatalf("%s: the move's events %+v, want the last to say the sessions forgot their %s ids", leg.name, ev, leg.ids)
 		}
 
 		h.restartThere()
@@ -224,6 +230,56 @@ func TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes(t *testing.T) {
 	}
 	if raw, _ := kvValue(h, store.KVHerdrPanes); raw != `{"name":"default","socket":"/run/herdr/herdr.sock"}` {
 		t.Fatalf("back on herdr the record is %q, want herdr's as every build wrote it", raw)
+	}
+}
+
+// A move whose registry cannot forget the ids once it parked the PRs'
+// sessions waits and says so, naming the old place's backend (Rex ids
+// here: bridge T4's item 7, the T4 review's P3-5): nothing is recorded,
+// the PR keeps its ids, and once the registry forgets them the move goes
+// on.
+func TestAMoveWhoseRegistryCannotForgetTheIDsWaitsNamingTheirBackend(t *testing.T) {
+	var bd *binder
+	h := newHarness(t, withPanesInYours, withBinder(&bd))
+	pr := h.reviewedPR(2, "b1")
+	h.panesOnRex("reviews")
+	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
+		t.Fatalf("the move to Rex = %v, want ErrRestartForPanes", err)
+	}
+	onRex := h.restartThere()
+	open := h.enqueue(ReqOpen, OpenPayload{PRTarget: PRTarget{Ref: "2"}})
+	h.tick()
+	if r := h.request(open); r.State != store.RequestDone || !slices.Contains(h.herdrIDPRs(), pr.ID) {
+		t.Fatalf("magnum open on Rex = %s %q, PRs with ids %v", r.State, deref(r.Result), h.herdrIDPRs())
+	}
+	if _, err := h.st.DB().ExecContext(h.ctx, `CREATE TRIGGER no_forget BEFORE UPDATE OF herdr_pane_id ON sessions
+  WHEN NEW.herdr_pane_id IS NULL AND OLD.herdr_pane_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+		t.Fatal(err)
+	}
+	h.panesOnHerdrCore()
+	if err := h.moveTick(); err != nil {
+		t.Fatalf("the move's tick = %v, want it to wait", err)
+	}
+	const want = "the registry cannot forget the Rex ids: "
+	mv, ok := ReadPanesMove(h.ctx, h.st)
+	if !ok || !strings.HasPrefix(mv.Reason, want) || !strings.Contains(mv.Reason, "disk I/O error") {
+		t.Fatalf("the wait = %+v, %v; want its reason to start %q", mv, ok, want)
+	}
+	if evs := h.events("herdr.panes_move_waits"); len(evs) != 1 || !strings.Contains(evs[0].Message, want) {
+		t.Fatalf("waits events %+v, want one naming the Rex ids", evs)
+	}
+	if got, _ := h.panesRecord(); got != onRex || !slices.Contains(h.herdrIDPRs(), pr.ID) {
+		t.Fatalf("the move went on: record %+v (want %+v), PRs with ids %v", got, onRex, h.herdrIDPRs())
+	}
+
+	if _, err := h.st.DB().ExecContext(h.ctx, `DROP TRIGGER no_forget`); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.moveTick(); !errors.Is(err, ErrRestartForPanes) {
+		t.Fatalf("the move once the registry forgets = %v, want ErrRestartForPanes", err)
+	}
+	if got, _ := h.panesRecord(); got.BackendName() != terminal.BackendHerdrCore || len(h.herdrIDPRs()) != 0 {
+		t.Fatalf("record %+v, PRs with ids %v; want herdr-core's and none", got, h.herdrIDPRs())
 	}
 }
 

@@ -51,6 +51,9 @@ type shellBackend struct {
 	reported map[string]string
 	// newCore is the core a wiped state started (wipe): "" until then.
 	newCore string
+	// muteProbes is how many probe lines still print nothing (a shell that
+	// has not drawn its prompt yet): the shim's probe gets no answer.
+	muteProbes int
 }
 
 // SetStatus has the pane's program report st as the fake does, and stamps
@@ -158,8 +161,16 @@ func (b *shellBackend) Run(ctx context.Context, pane, line string) error {
 		b.Print(pane, "codex review: done\n"+m[1]+" "+strconv.Itoa(status))
 	}
 	if m := probePrint.FindStringSubmatch(line); m != nil {
-		n, _ := strconv.Atoi(m[2])
-		b.Print(pane, m[1]+strconv.Itoa(n+1)+"\n% ")
+		b.mu.Lock()
+		mute := b.muteProbes > 0
+		if mute {
+			b.muteProbes--
+		}
+		b.mu.Unlock()
+		if !mute {
+			n, _ := strconv.Atoi(m[2])
+			b.Print(pane, m[1]+strconv.Itoa(n+1)+"\n% ")
+		}
 	}
 	if b.onRun != nil {
 		b.onRun(pane, line)

@@ -541,9 +541,11 @@ wait. Its prompts are settled from its transcript first. Then it resumes its own
   not answer, or whose watch's place may be bound again, waits, and the reconcile, a later job of the
   PR or that place's answer that it is there tries it again. A held PR's sessions resume at the
   reconcile after the work lets go, and a round resumes the roles it runs itself. While a session
-  waits, neither the reconcile nor the close after a lost session closes its PR's leftover panes. A park
-  of the PR (an idle park, an eviction) ends the wait: the PR's next round resumes the session, as after
-  any park, and the park closes the leftover panes (`agent.resume_waits`). A session whose pane is gone,
+  waits, neither the reconcile nor the close after a lost session closes its PR's leftover panes. Every
+  park of the PR (an idle park, an eviction, a fresh start's, a move's of magnum's panes) ends the wait:
+  the PR's next round resumes the session, as after any park, and the park closes the leftover panes
+  (`agent.resume_waits`; after a fresh start's park it says that its round starts the roles anew). A park
+  with nothing waiting says nothing. A session whose pane is gone,
   or that has no conversation of its own, waits for the PR's next round, which lays out new panes and resumes
   it (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot
   read, waits for that round too. The sessions of a repository no longer watched do not resume, and
@@ -6771,8 +6773,31 @@ names that socket, and an agent's Stop, StopFailure or permission prompt has it 
 pass right away (at most one such pass a second, beside the `observe` clock, which keeps its pace). So the next stage
 usually starts a second or two after the agent stopped: when the pane lags the hook, the looks again a second and two
 seconds later move the task on as soon as they see the turn's end, and only a turn they cannot prove waits for the
-`observe` clock. A StopFailure only makes the pass come sooner: the pass decides any pause, from the screen after the
-prompt, as without hooks. Without a usable socket (a path of 104 bytes or more under a deep `MAGNUM_HOME`, a listener
+`observe` clock. A StopFailure only makes the pass come sooner: the pass decides any pause, as without hooks, from
+what the run's turn produced alone. That is the turn's own record where it shows the turn's end and its error tells
+(a Claude transcript, its last API error or none; a Codex rollout's error, its task_complete's or else the turn's
+error event, where a `codex_error_info` of `usage_limit_exceeded`, `server_overloaded` or `unauthorized` pauses
+whatever the words say), else the pane's lines after the turn's prompt above the composer (its first line's first 48
+characters, or the CLI's paste placeholder), else only the turn's last output above the composer (the composer's rule
+labelled with the session's name and Claude Code's "✻ Cooked for 22m 46s" line under the turn are not output). A
+refusal is no pause, and no turn bounds it: a `codex_error_info` of `cyber_policy` anywhere in a Codex session, in
+its own rollout or in the rollout of any of its helper agents, from any earlier turn of any run, refuses the turn
+that ended, though that turn ended clean. The factory quits a session on every refusal it reads, so a live session
+that holds one holds a refusal the factory missed. A helper that refuses after its session's last turn is read at
+the end of that session's next turn. Claude Code's composer is found by its rules, however many of its agents are
+listed under it. On other screens, the line marked as input near the bottom is the composer only if no output of a
+turn follows it: a line at the left edge, or one that begins with "⎿" or "└", makes it a prompt the agent took,
+the turn's own where no composer shows. So a draft in the composer (a paste placeholder or the prompt's own first
+characters too) is never the prompt, and an earlier factory prompt above is never taken for the turn's (every
+factory prompt's first line starts alike). The exception: a marked line with only blank or indented lines under it
+reads as the composer (a draft's next line and Codex's status line are indented, and so is a factory prompt's own
+next line), so where no composer shows, a turn's prompt with no output under it is read as one, and the last output
+above it, an earlier turn's, is read. A Codex turn its rollout ends with no error, and a recorded error
+the patterns do not know, are read from the pane. A pane blocked on a dialog the factory does not answer is read the
+same way: the lines after the turn's prompt, else the dialog's own box (the lines under the rule over it), also
+where a line after the prompt shows another prompt. A usage limit, a logout or an overload an earlier turn left on
+the screen pauses nothing.
+Without a usable socket (a path of 104 bytes or more under a deep `MAGNUM_HOME`, a listener
 that fails) it says so once in its log and polls as before ([Agent hooks](#agent-hooks)). A task's wait that costs
 it nothing (a hold, an agent at work in the copy, your pane, a review round of magnum's) logs once at INFO
 when it begins ("a factory task waits") and once when it ends, with how long it held, and at WARN only once
@@ -10293,7 +10318,7 @@ within a second or two instead of on the next observe pass. The pieces:
   meanwhile wait in the socket). Each event has it look at that pane and run an observe pass at once (at most one
   such pass a second, beside its `observe` clock, which keeps its pace), and a run's end that the looks again a
   second and two seconds later find moves the task on at once too. A StopFailure only makes that pass come
-  sooner: the pass decides any pause, from the screen after the run's prompt, as without hooks. When the path is
+  sooner: the pass decides any pause, from what the run's turn produced, as without hooks. When the path is
   too long or the listener cannot start, the factory starts anyway, says so once in `factory.log` and polls as
   before. The doctor's `ping` wakes nothing. At shutdown the listener stops first, then the daemon waits for the
   looks, within the drain's budget ([Factory](#factory-writing-code-from-a-jira-key-or-a-prompt)).

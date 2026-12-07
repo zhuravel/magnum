@@ -335,8 +335,11 @@ type rolloutEvent struct {
 		ParentThreadID string `json:"parent_thread_id"`
 		// Message is the text of a user_message event (what was typed into
 		// the session) or of an agent_message one (what the agent said):
-		// CodexUserTurns.
+		// CodexUserTurns; an error event's message.
 		Message string `json:"message"`
+		// Info is an error event's codex_error_info (its error beside its
+		// type: Codex's ErrorEvent), as task_complete's error carries it.
+		Info any `json:"codex_error_info"`
 	} `json:"payload"`
 }
 
@@ -364,8 +367,13 @@ func lastTurnError(path string, since time.Time) (te TurnError, found bool, err 
 
 // turnError is the error of task_complete event ev (Error set).
 func turnError(ev rolloutEvent) TurnError {
+	return errorOf(ev.Payload.Error.Message, ev.Payload.Error.Info)
+}
+
+// errorOf is the TurnError of an error's message and codex_error_info.
+func errorOf(message string, raw any) TurnError {
 	info := ""
-	switch v := ev.Payload.Error.Info.(type) {
+	switch v := raw.(type) {
 	case string:
 		info = v
 	case map[string]any: // an info with fields ({"http_connection_failed": {...}}): its name
@@ -375,5 +383,5 @@ func turnError(ev rolloutEvent) TurnError {
 			}
 		}
 	}
-	return TurnError{Message: detail(ev.Payload.Error.Message), Info: info}
+	return TurnError{Message: detail(message), Info: info}
 }

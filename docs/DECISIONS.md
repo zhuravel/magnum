@@ -8026,6 +8026,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `adoptHookID`, so a `/clear` the operator types leaves the row on the old id, and the proof then refuses the
     quit); `endedAgent` reads an agent of unknown status as one that never came up; `parkedConversation` finds
     nothing; `PaneBySession` never restores or rebinds (a renumbered pane is marked lost and resumed, T2).
+- **Every park ends the wait, and says what becomes of the sessions** (2026-12-07, bridge T4, the T3 review's
+  P3-1 to P3-4 and its note).
+  - The move's park (`parkForMove`) called the Manager's close directly, so it did not end the wait of the
+    sessions a restart of the pane server ended. Now it goes through `endWaitsAndClose`, the same step as every
+    park's (`closeRetiredPanes`), and keeps the close's error as its hold reason, as before.
+  - A fresh start's park said that "the PR's next round resumes their conversations", but its round starts every
+    role anew. Now it says "the PR was parked for a fresh start … its round starts the roles anew"
+    (`closeFreshPanes`).
+  - The move's event (`herdr.panes_moved`) and its wait when the registry cannot forget the ids named herdr's ids
+    for every place. Now they name the old place's backend: herdr, Rex or herdr-core ids.
+  - Test-only, the behaviour already right: a park with nothing waiting writes no `agent.resume_waits` event; a
+    start whose first probe gets no answer and whose retry's probe answers keeps that proof; `screenTail` of a
+    raw screen leaves the composer out; the dialog parsers read a CRLF screen as an LF one; a proof noted with no
+    pid holds when a pid shows later.
+  - Tests that failed first: TestAFreshStartsParkSaysItsRoundStartsTheRolesAnew,
+    TestAMovesParkEndsTheWaitOfTheSessionsARestartEnded, and the backend check added to
+    TestTheReviewPanesSwitchToRexToHerdrCoreAndBackOverFakes (the Rex and herdr-core legs). The test-only items'
+    tests pass on the code as it was, and each kills the mutant the T3 review found surviving:
+    TestAParkWithNothingWaitingSaysNothingOfResumes (R15), TestAProbeThatAnswersOnTheRetryIsTheShellsAnswer (R8),
+    the subtest "a pid shown after a proof noted with none" of TestAShellsProofIsOfTheShellThatAnswered (R11),
+    TestScreenTailOfARawScreenLeavesTheComposerOut (R1) and TestADialogOnACRLFScreenReadsAsOnLF (R5).
+  - Mutants, killed: those five, a fresh park through `closeRetiredPanes`, the fresh words never said, the move's
+    park with the Manager's close, Rex in lower case, herdr named for every place, the new place's backend named.
+    The words of the wait when the registry cannot forget the ids have no test (a registry failure).
+  - No migration, no new configuration key, no new dependency.
 
 ## Screens and commands
 
@@ -42268,6 +42293,214 @@ skill versions); people add theirs to the sections before it, at the end of the 
     it is left for a later decision.
   - No migration, no new configuration key, no new dependency; one new key on the call card (`f`), and the
     scroll keys on the recap and the files view.
+- **A finished turn's health reads only what that turn produced** (2026-12-07, bridge T4, the T3 review's
+  finding on the factory's health).
+  - Why: the factory read a finished turn's health (a usage limit, a logout, an overload, a model's limit, a
+    refusal) from up to 80 lines of its pane, cut after the prompt's first line. That line was clipped to 60
+    characters with an ellipsis that no screen shows, so the cut never happened for a factory prompt, and Claude
+    Code can show a long paste as a placeholder. So the whole read counted, earlier turns too, and the last health
+    line in it won: a limit an earlier turn hit paused a turn that ended well, for a task's agents, the liaison's
+    row and the fixer.
+  - The rule: a line from before the turn's prompt never pauses anything.
+  - Source, Claude (every role): the session's transcript, when its id names one and it shows the turn's end
+    (`agents.Manager.TurnEnd`). The turn begins at the run's newest text typed into the pane, found by its
+    delivery record's digest and read from the record's cursor. Claude Code writes a limit, a logout, an overload
+    and a model's limit as an assistant entry of its own (`isApiErrorMessage`); a masked survey of this machine's
+    transcripts found every kind of them there. So the turn's last assistant entry decides: its API error is
+    classified with the kind's patterns, and none is a clean end.
+  - Source, Codex (every role): the rollout's error, when its task_complete has one (a cybersecurity refusal by
+    its `codex_error_info`, whatever its words). A turn the rollout ends with no error is read from the screen,
+    because no Codex usage limit was ever recorded on this machine, so the rollout's record of one is not proven.
+  - Source, any other kind, and a turn whose record cannot tell (no session id, no record of the turn, no end yet):
+    the screen (`agents.TurnOutput`), through the agents screen normaliser (`screenLines`). The lines after the
+    last line that shows the prompt count: the first 48 runes of its first line (cut on a rune, no ellipsis,
+    none under 12 bytes) or a paste placeholder (Claude Code's `[Pasted text #2 +40 lines]`, Codex's `[Pasted
+    Content 1250 chars]`). The composer and what is below it never count. Where no line shows the prompt, or a
+    line after it is another prompt, only the turn's last output counts: the last block above the composer, 6
+    lines at most.
+  - `blocked` (a dialog the factory does not answer) still reads the whole screen: it is no finished turn, and a
+    limit dialog can be longer than a last block.
+  - Tests that failed first: TestAnEarlierTurnsLimitAboveAFinishedTurnPausesNothing (a task's agent),
+    TestAnEarlierTurnsLimitAboveAFixersFinishedTurnPausesNothing, TestAnEarlierLineAboveAnAskedTurnIsNoRefusal (the
+    liaison's row), each on herdr, Rex and herdr-core screens with the prompt whole and pasted;
+    TestTheTurnsTranscriptDecidesItsHealth and TestACodexTurnsRolloutDecidesItsErrorAndTheScreenTheRest (its
+    refusal and earlier-limit cases). TestATurnThatEndedOnALimitALoginOrAnOverloadStillPauses passed before and
+    after. Written with the fix: TestTurnOutputReadsOnlyTheLinesTheTurnProduced,
+    TestTurnOutputReadsTheLastBlockWhereThePromptDoesNotShow, TestTurnOutputReadsEveryLineAfterThePrompt,
+    TestAClaudeTurnsEndIsReadFromItsOwnTranscript, TestACodexTurnsEndIsReadFromItsOwnRollout and
+    TestTheTurnOfARunBeginsAtItsNewestTypedText.
+  - Mutants, killed: the anchor with an ellipsis, no later-prompt check, no composer cut, no placeholder anchor, an
+    unbounded last output, the whole screen without an anchor, no shortest anchor, a sidechain's entry, an error
+    kept after a later assistant entry, work after an end kept as an end, a command as a turn's start, no queued
+    prompt, no time bound (transcript and rollout), a rollout's error ignored, the rollout read before its cursor,
+    a text never typed, a cursor past the file's end or in another file, the oldest record, no turn record, a
+    refusal by its words only, a Codex clean end with no screen, a recorded error that pauses nothing, the whole
+    screen. Survives: the Manager reading a transcript from its start instead of the cursor. The cursor only
+    bounds the read, because a later prompt of the same text begins a newer turn either way.
+  - No migration, no new configuration key, no new dependency.
+- **A Codex helper agent's refusal refuses the factory's turn** (2026-12-07, bridge T4 fix round 1, the T4
+  review's P1 outside the branch).
+  - Why: a Codex helper agent (a sub-agent the session spawns) runs in a rollout of its own, and its
+    cybersecurity refusal leaves the session's own turn ending clean (the review side's case of 10-06, "A refused
+    helper agent ends the round"). The review side reads the helpers through `Manager.TurnError`; the factory read
+    only the session's own `task_complete` (since T4) or the screen (before it). So a stage, an Ask or a fix turn
+    whose helper Codex refused ended as clean, and Codex went on with content it had flagged, which the operator's
+    account-risk rule forbids.
+  - The rule: `Manager.TurnEnd`'s Codex branch also reads the turns the session's helpers ended at or after the
+    turn's start (`helperTurnError`, with the turn's start as `since`). A helper's `cyber_policy` is the turn's
+    error (`Info` set, `Helper` naming the helper), whatever the session's own turn says, ended clean or not ended
+    yet; the session's own refusal comes first. The factory's health refuses it as it refuses the session's own:
+    the run refused (its detail names the helper), the session quit and never prompted again, the task's Codex
+    role on its Claude fallback, on the stage, the liaison's row (an Ask) and the fixer alike. A helper's other
+    error is not the turn's (the session goes on past it), and a helper's refusal before the turn is not.
+  - Tests that failed first: TestARefusedHelperAgentRefusesTheTurn (a stage agent, a turn Ask started, a Codex
+    fixer; a helper refused before the turn passed before and after). Written after the code and checked against
+    the old `TurnEnd`: TestACodexTurnsEndHoldsItsHelpersRefusal (its two refused-helper cases failed).
+  - Mutants, killed: no helper read, the helpers read with no time bound, a helper's other error taken, the
+    helpers read past the session's own refusal, the helper left out of the refusal's detail.
+  - No migration, no new configuration key, no new dependency.
+- **A turn's health on real Claude screens, a blocked dialog's, and Codex's error records** (2026-12-07, bridge T4
+  fix round 1, the T4 review's P2-1 and P3-1 to P3-5). The invariant holds both ways: a line from before the turn's
+  prompt never pauses anything, and a turn that ended on a limit, a login, an overload or a refusal is never read
+  as a clean end.
+  - Real Claude screens (P2-1). magnum names its Claude panes, so Claude Code labels the composer's top rule with
+    the session's name ("──── PR #12054 claude-simplify - talkable ─", testdata `claude_idle_wide.txt`), and draws
+    its turn-duration line above it ("✻ Cooked for 22m 46s · done 1:06 AM"). The turn's last output
+    (`lastOutput`) took the rule's label, or the duration line, for the turn's last block, so a turn that ended on a
+    limit, a logout or an overload read clean wherever its prompt had scrolled off or a later prompt showed below
+    it. Now neither is output (`outputLine`): the labelled rule as `bareComposer` reads it (`composerRuleLine`, at
+    least `composerRuleMin` runes; a shorter labelled rule stays output), the duration line by its shape (a spinner
+    mark, a capitalised verb, "for" and a duration).
+  - The prompt only above the composer (P3-1). A paste placeholder in the composer (Claude Code's on its
+    continuation line, Codex's on its composer line) was the last line that "showed the prompt", so the turn's own
+    output was skipped. Now the prompt is looked for only above the composer. One exception keeps a case T4 pinned:
+    where no line above it shows the prompt and the line `composerLineOf` found holds the prompt's first runes (not
+    a placeholder), that line is the prompt itself, which `composerLineOf` takes for the composer where none shows
+    below it, and the lines after it are the turn's.
+  - A blocked dialog (P3-2). `blocked` classified the whole read, so an earlier turn's limit above a dialog the
+    factory leaves alone paused the kind (when no line of the dialog matched a health pattern) instead of showing
+    it blocked. Now it classifies `agents.DialogOutput`: the lines after the run's prompt where the screen shows it
+    (above the composer, as `TurnOutput` finds it), else the dialog's own box (`dialogBox`): the lines under the
+    nearest rule over the dialog's last line within 40 lines (Claude Code draws one over its dialogs, a box's top
+    border is one), its bottom border and a composer rule under it left out; with no rule that close, its last
+    block. A dialog that itself shows a limit, longer than a last block, still pauses. Its line in the blocked
+    event is still the screen's last line.
+  - Codex's error records (P3-3). The error's `codex_error_info` now decides `usage_limit_exceeded` (a usage
+    limit), `server_overloaded` (an overload) and `unauthorized` (a logout) whatever the words say, as it decides
+    `cyber_policy`; the message's classification lends its reset when it names the same health. A recorded error
+    whose message the kind's patterns do not know and whose info decides nothing tells nothing: the screen decides,
+    as it does after a clean Codex end (a Claude API error the patterns do not know too). The rollout's separate
+    error events (an `event_msg` of type `error`, its message and `codex_error_info` beside its type, Codex's
+    `ErrorEvent`) count: a turn's last error event is its error where its task_complete carries none, on a
+    task_complete or a turn_aborted, and a user_message clears it with the turn. A helper's error events are not
+    read (its task_complete is, as on the review side).
+  - Test gaps (P3-4, P3-5): a newer prompt's Codex turn still at work (A2), a factory first line wrapped at an
+    80-column pane (A5), an earlier factory prompt above the turn's with the turn's limit not in its last block
+    (A7), Codex's `[Pasted Content N chars]` with the same (A8), the factory reading every line after the run's
+    prompt (A13), and the move's wait words when the registry cannot forget the ids (a trigger that fails the
+    forget: "the registry cannot forget the Rex ids: …").
+  - Tests that failed first: TestTurnOutputReadsTheTurnsEndAboveARealComposer (both testdata screens, no prompt
+    shown and a later prompt), the new rests and the later-prompt form of
+    TestATurnThatEndedOnALimitALoginOrAnOverloadStillPauses (36 subtests: the named panes, scrolled off or a later
+    prompt), TestAPastedDraftInTheComposerIsNeverThePrompt, TestAnEarlierTurnsLimitAboveADialogPausesNothing (its
+    earlier-limit cases; the limit dialogs paused before and after), the error-event cases of
+    TestACodexTurnsEndIsReadFromItsOwnRollout and the five P3-3 cases of
+    TestACodexTurnsRolloutDecidesItsErrorAndTheScreenTheRest. Written with the code or for the gaps, each killing a
+    mutant: TestDialogOutputReadsOnlyTheTurnsDialog, the short-rule case of
+    TestTurnOutputReadsTheLastBlockWhereThePromptDoesNotShow, the wrapped, Codex-pasted and earlier-prompt cases of
+    TestTurnOutputReadsEveryLineAfterThePrompt, the newer-prompt Codex cases, TestATurnsLimitAboveItsLastBlockStillPauses
+    and TestAMoveWhoseRegistryCannotForgetTheIDsWaitsNamingTheirBackend.
+  - Mutants, killed: the labelled rule as output, the duration line as output, a short labelled rule as a border,
+    the prompt looked for in the composer, no prompt line taken for the composer, a placeholder in the composer
+    taken, the dialog never cut at the prompt, the whole screen without the prompt, no rule over the dialog, no
+    trailing skip under the dialog, the rule looked for unbounded, the whole screen for `blocked`, no error events,
+    an error event kept past a prompt, an error event before the task_complete's own error, no info mapping, an
+    unknown error that tells, the info over the message's reset, a Codex clean end that tells, a Claude clean end
+    that tells nothing, and the review's A2, A5, A7, A8, A13 and the forget wait saying "herdr".
+  - No migration, no new configuration key, no new dependency; one new export, `agents.DialogOutput`.
+- **A Codex refusal anywhere in the session refuses the factory's turn** (2026-12-07, bridge T4 fix round 2, the
+  T4 fix review's P1-1 and P3-4). This replaces fix round 1's time bound on the helpers' refusals ("a helper's
+  refusal before the turn is not").
+  - Why: fix round 1 read a helper's refusal only from the turns that the helpers ended at or after the turn's
+    start. The review's probe: a helper refused at T+3m, a later text of the run at T+30m (the watchdog's nudge,
+    the fixer's time-up line, the continuation after a denied permission prompt) began a newer turn, and that
+    turn ended clean. The factory read the newer turn as clean, and Codex went on with content it had flagged.
+  - A refusal is not a pause. A pause (a usage limit, a logout, an overload) reads only what the turn produced. A
+    refusal is the Codex rule's mark for good: after a cybersecurity warning, Codex never goes on with that work.
+    The factory quits a session on every refusal it reads (`completed`, `liaisonCompleted`, `fixerCompleted`), so
+    a live session that holds a refusal holds one that the factory missed.
+  - The rule: `Manager.TurnEnd`'s Codex branch first reads the refusals of the whole session, with no time bound
+    (`sessionRefusal`). It reads the session's own rollout (a task_complete's error or an error event whose
+    `codex_error_info` is `cyber_policy`, from any turn of any run), then the rollout of every helper that the
+    session spawned, each one only if its `session_meta` names the session as its parent. The session's own
+    refusal comes first, and the helpers follow in the order they were spawned. A refusal sets `Info` and, for a
+    helper, `Helper`. The pause reads keep their turn bound (`codexTurnEnd` from the turn's start, as before).
+  - P3-4: the refusals are read before the turn's own record, so a failed read of the session's rollout (an I/O
+    error) still returns a refusal. The review side's `TurnError` already read the helpers past its own read
+    error.
+  - The factory's health refuses as before: the run refused (its detail names the helper), the session quit, the
+    task's Codex role on its Claude fallback, for a stage agent, the liaison's row and the fixer.
+  - Open: a helper that refuses after its session's last turn is read only at the end of that session's next
+    turn. The factory has no single place that reads a Codex session before it sends text to it again (a stage's
+    Submit, the fixer's Submit, `TellFixer`, `RetellFixer`, the watchdog's nudge, `Ask`, `AskAgain`, `Talk`, and the
+    continuation after a denied permission prompt). A session that gets no next turn leaves its role on Codex.
+    Nested helpers (a helper's own helpers) are not read.
+  - Tests that failed first: TestACodexRefusalAnywhereInTheSessionRefusesTheTurn (agents: a helper refused before
+    a later tell or continue of the run, a helper refused in an earlier run, a helper that refused after its
+    parent's turn ended, the session's own refusal of an earlier turn, a refusal only an error event records, the
+    same for a helper; another session's helper and a usage limit from before the turn passed before and after)
+    and TestARefusalBeforeALaterTextOfTheRunRefusesIt (runtime: a stage agent that the watchdog nudged, the
+    continuation after a denied permission prompt, a fixer told that its time is up, a helper that refused after
+    its parent's turn ended; each checks `EventRefused`, the session quit and the task off Codex; a usage limit
+    from before the newer turn passed before and after). Changed to expect a refusal: the cases "a helper refused
+    before the turn" of TestACodexTurnsEndHoldsItsHelpersRefusal and TestARefusedHelperAgentRefusesTheTurn.
+    Written with the code: TestARefusalIsReadWhereTheTurnsOwnReadFails (P3-4, through the `codexTurnRead` seam).
+  - Mutants, killed: no session refusal read, the session's own rollout not read, no error events, no parent
+    check, the refusals read after the turn's own read, a helper's refusal not taken, the helper left out of the
+    refusal.
+  - No migration, no new configuration key, no new dependency.
+- **The turn's prompt is told from the composer by what follows it, Claude Code's composer by its rules**
+  (2026-12-07, bridge T4 fix round 2, the T4 fix review's P3-1, P3-2, P3-3 and P3-5).
+  - P3-1, a regression of fix round 1. Where no composer shows, `composerLineOf` takes the turn's own prompt line
+    for the composer, and the prompt was then looked for only above it. Every factory prompt's first line starts
+    alike, so an earlier factory prompt above was found, and the earlier turn's output was the read: an earlier
+    limit paused a turn that ended well, and a turn that ended on a limit read clean. Now `composerAt` decides
+    whether the line that `composerLineOf` found is the composer from what follows it (`composerTail`). Up to the
+    first rule or box border, only blank and indented lines (a draft's next line, Codex's status line) make it the
+    composer. A line at the left edge (Claude Code's "⏺", Codex's "•" and "■") or one that begins with "⎿" or "└"
+    makes it a prompt that the agent took, and the lines after it are the turn's. Fix round 1's exception (the
+    line holds the prompt's first runes where nothing above shows it) is gone.
+  - The exception now: a marked line with only blank or indented lines under it reads as the composer, because a
+    factory prompt's own next line is indented too. Where no composer shows, a turn's prompt with no output under
+    it is read as the composer, and the last output above it (an earlier turn's) is read. A real composer whose
+    draft holds the prompt's first runes is still the composer, so a limit above it is still read.
+  - P3-3. Claude Code's composer is found by its rules (`framedComposerAt`), as `bareComposer` finds them: the last
+    plain rule of at least `composerRuleMin` runes from the left edge is its bottom rule, the composer rule next
+    above it is its top rule, and the input line right under the top rule is the composer. Before, `composerLineOf`
+    looked only at the last 8 non-blank lines, so with 5 or more agents listed under the composer it found none,
+    the composer line counted as a later prompt, and the read took the agent list for the turn's last output: a
+    turn that ended on a limit, with its prompt scrolled off, read clean.
+  - P3-2. `DialogOutput` falls back to the dialog's own box (`dialogBox`) when a line after the prompt's match shows
+    another prompt (`laterPrompt`: a line marked as input that is not a dialog's option), as `TurnOutput` falls
+    back to the last output. An earlier turn's paste placeholder, with the run's prompt below it in a form not
+    looked for (or a first line under 12 bytes), no longer makes the earlier turn's limit the dialog's health. It
+    finds the composer as `TurnOutput` does (`composerAt`).
+  - P3-5. Tests for the review's surviving mutants: M5 (a line that a spinner's mark begins and that is no
+    turn-duration line stays output), M8 (the guard is now `composerTail`: its mutants "always the composer" and
+    "never the composer" are killed) and M14 (two error events in one turn: the last counts).
+  - Tests that failed first: TestTheTurnsPromptIsToldFromTheComposerByWhatFollowsIt (agents: the review's probe,
+    Claude and Codex, an earlier turn's limit with the turn ended well and the other way round, on herdr, Rex and
+    herdr-core screens, and the drafts that hold the prompt with the prompt scrolled off),
+    TestAClaudeComposerAboveAnyListOfAgentsIsFound (5 to 8 agents; 1 to 4 passed before and after), the two
+    probe cases of TestDialogOutputReadsOnlyTheTurnsDialog, and in the factory's runtime
+    TestAnEarlierFactoryPromptAboveATurnWithNoComposer, TestATurnsLimitAboveAComposerThatListsItsAgentsPauses and
+    the probe case of TestAnEarlierTurnsLimitAboveADialogPausesNothing. Written to kill a mutant: the short-rule
+    and indented-rule cases, the dialog with no options, the spinner-marked line and the two error events.
+  - Mutants, killed: no frame found by the rules, the marked line always the composer, never the composer,
+    `composerTail` without the connectors, without the left edge, without rules and boxes, no box sides, the
+    frame's rules of any length, indented, the top rule over any line, `DialogOutput` without the later-prompt
+    check, a dialog's option taken for a later prompt, `DialogOutput` with `composerLineOf` alone, M5 and M14.
+  - No migration, no new configuration key, no new dependency, no new export.
 
 ## Learned rules
 

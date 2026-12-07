@@ -998,6 +998,11 @@ type transcriptLine struct {
 	} `json:"message,omitempty"`
 	TurnOrigin       string `json:"turnOrigin,omitempty"`
 	IsCompactSummary bool   `json:"isCompactSummary,omitempty"`
+	// IsAPIErrorMessage marks the assistant entry Claude Code writes
+	// itself when it gives up on an API call (apiErrorLine).
+	IsAPIErrorMessage bool `json:"isApiErrorMessage,omitempty"`
+	// Subtype of a system entry: turn_duration ends a turn (turnEndLine).
+	Subtype string `json:"subtype,omitempty"`
 }
 
 // userLine is a transcript line of a prompt typed at at.
