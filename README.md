@@ -685,7 +685,8 @@ A routed place that went away (the Rex session closed, a new core state) is aske
 finds it gone or its server restarts. The daemon acts no earlier than the next tick and 30 seconds after that
 ask, and asks the place once more then. A tick that `magnum review`, a pause or a drain starts at once does not
 bring that ask sooner. A place that answers present keeps everything (`herdr.watch_panes_back`), and the
-sessions that a restart ended there resume in their panes then. A place that does not answer keeps its mark, and
+sessions that a restart ended there resume in their panes then. That is also true while a resume job of their PR
+runs: the job looks at the mark once more before it ends. A place that does not answer keeps its mark, and
 the next tick asks again. A place that is gone still has its PRs forget their ids without parks, once no round
 and no other job of theirs holds them, and the daemon binds the config's place again. Its sessions resume
 nothing in their old panes meanwhile: they wait, and their PRs' next rounds resume them in the new place. The

@@ -7883,6 +7883,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Test that failed first: TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn (both closes while one
     waits, then both once none does; the waiting session stays in the list). Mutants, both killed: no guard, a
     guard that needs two sessions.
+- **A gone mark that clears while the PR's resume job runs resumes its session in that job** (2026-12-07, bridge
+  T2, the S13 fix-2 review's P3-3).
+  - Why: when a routed place answers present, `goneStill` drops its mark and queues a resume job for each PR whose
+    sessions wait (`queueResumes`). While that PR's job runs, `enqueueHeavy` refuses the key. The job put the
+    session that the mark held back when it ended, so the session waited for the reconcile, minutes later.
+  - Now `resumeInPanes` also returns the backends whose gone mark held a session (`goneMarkHolds` names the
+    backend, "" when no mark holds). Before `resumePanesJob` puts back what waits, it looks at those marks once
+    more (`anyMarkGone`). When one of them is gone, the job makes one more pass over what waits, with a fresh
+    look at the panes, so the session resumes in its pane now.
+  - That pass looks again only at the marks that held a session in it. So each further pass needs a mark that is
+    set and dropped again, which takes a later tick and 30 s (`markTooNew`), and the job never spins. A guard of
+    exactly one pass would only leave a second drop to the reconcile, so the job has none.
+  - Test that failed first: TestAGoneMarkThatClearsWhileTheResumeJobRunsResumesItsSessionOnce. The judge's loss
+    arrives at the job's first look, while the mark holds the reviewer, and the mark clears at its second look.
+    Both sessions resume once, nothing waits, and neither a later pass nor the reconcile starts them again. Before
+    the fix, only the judge resumed. The engine's fake herdr has an `onSnapshot` hook for it.
+  - Mutants, all killed: no extra pass; an extra pass while the mark still holds (the job spins and the test
+    times out); marks not reset for the extra pass (it spins); the sessions that waited kept after the extra
+    pass; the mark's backend not recorded.
 
 ## Screens and commands
 

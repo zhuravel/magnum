@@ -121,7 +121,7 @@ func (e *Engine) closeLeftoverPanesOf(ctx context.Context, prID int64, snap herd
 		e.warnUnlessStopped(ctx, err, "reconcile: retired panes", "pr", prID)
 		return
 	}
-	waiting := e.resumeInPanes(ctx, pr, ids, snap) // a pane a session resumed in is recorded live: no retired pane
+	waiting, _ := e.resumeInPanes(ctx, pr, ids, snap) // a pane a session resumed in is recorded live: no retired pane
 	if len(waiting) > 0 {
 		e.keepRestartLost(prID, waiting)
 		return
