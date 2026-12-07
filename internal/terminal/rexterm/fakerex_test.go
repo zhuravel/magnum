@@ -122,6 +122,8 @@ type frBlock struct {
 	// dead is a block whose shell exited at once, which Rex keeps with no
 	// process in it (endAtOnce).
 	dead bool
+	// cols and rows are the terminal's size, as its layout started it.
+	cols, rows int
 }
 
 func newFakeRex(mac bool) *fakeRex {
@@ -586,8 +588,12 @@ type frLayout struct {
 	Block struct {
 		Flavor  string `json:"flavor"`
 		Options *struct {
-			Cwd string            `json:"cwd"`
-			Env map[string]string `json:"env"`
+			Cwd  string            `json:"cwd"`
+			Env  map[string]string `json:"env"`
+			Size *struct {
+				Columns int `json:"columns"`
+				Rows    int `json:"rows"`
+			} `json:"size"`
 		} `json:"options"`
 	} `json:"block"`
 }
@@ -598,10 +604,19 @@ func (f *fakeRex) blockOf(l frLayout) (*frBlock, string) {
 	}
 	var cwd string
 	var env map[string]string
+	cols, rows := 80, 24 // the shell flavor's starting size with none given
 	if o := l.Block.Options; o != nil {
 		cwd, env = o.Cwd, o.Env
+		if o.Size != nil {
+			if o.Size.Columns < 1 || o.Size.Columns > 65535 || o.Size.Rows < 1 || o.Size.Rows > 65535 {
+				return nil, "input: validating: size out of range (status=400 code=bad_request)"
+			}
+			cols, rows = o.Size.Columns, o.Size.Rows
+		}
 	}
-	return f.newBlock(cwd, env), ""
+	b := f.newBlock(cwd, env)
+	b.cols, b.rows = cols, rows
+	return b, ""
 }
 
 func (f *fakeRex) newWindowOf(label string, l frLayout) (*frWindow, string) {

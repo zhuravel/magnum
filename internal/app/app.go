@@ -736,7 +736,8 @@ func herdrWindowNote(socket, home string) string {
 // in Rex for Mac's server bundle: rexterm.FindCLI, as `magnum panes up rex`
 // finds it), herdr-core's space over its core's socket, which focuses its
 // panes in the Herdr app window [herdr_core] app_home names, through the
-// app's CLI it finds (hcterm.FindApp).
+// app's CLI it finds (hcterm.FindApp). Each starts its new panes at its
+// table's size ([rex] size, [herdr_core] size: 200x50 by default).
 func openAdapter(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, error) {
 	home, _ := os.UserHomeDir() // none: the CLIs on PATH alone
 	if b.BackendName() == terminal.BackendRex {
@@ -744,13 +745,17 @@ func openAdapter(cfg *config.Config, b terminal.Endpoint) (terminal.Backend, err
 		if err != nil {
 			return nil, err
 		}
-		return rexterm.New(cli, b)
+		rex, err := rexterm.New(cli, b)
+		if err != nil {
+			return nil, err
+		}
+		return rex.WithSize(cfg.Rex.PaneSize()), nil
 	}
 	hc, err := hcterm.New(b)
 	if err != nil {
 		return nil, err
 	}
-	return hc.WithApp(hcterm.App{Bin: hcterm.FindApp(home), Home: cfg.HerdrCore.AppHome}), nil
+	return hc.WithApp(hcterm.App{Bin: hcterm.FindApp(home), Home: cfg.HerdrCore.AppHome}).WithSize(cfg.HerdrCore.PaneSize()), nil
 }
 
 // agentPrograms maps each agent kind the config declares, as a pane names

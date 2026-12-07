@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
+	"github.com/zhuravel/magnum/internal/terminal/rexterm"
 	"github.com/zhuravel/magnum/internal/terminal/terminaltest"
 )
 
@@ -293,5 +294,41 @@ func TestTheHerdrCoreAdapterFocusesInTheConfiguredWindow(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	if got := hc.App(); got.Home != cfg.HerdrCore.AppHome || got.Bin != hcterm.FindApp(home) {
 		t.Fatalf("the adapter's app %+v, want home %s", got, cfg.HerdrCore.AppHome)
+	}
+}
+
+// openAdapter starts the new panes of each backend at its configured size
+// ([rex] size, [herdr_core] size: 200x50 by default; bridge T1, F2), and at
+// the backend's own where the config says "".
+func TestEachAdapterStartsItsPanesAtTheConfiguredSize(t *testing.T) {
+	dir := t.TempDir()
+	rexBin := filepath.Join(dir, "rex")
+	if err := os.WriteFile(rexBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults()
+	cfg.Rex.Binary = rexBin
+	cfg.HerdrCore.Size = "160x48"
+	rex, err := openAdapter(cfg, terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: filepath.Join(dir, "rex.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rex.(*rexterm.Backend).Size(); got != (terminal.Size{Cols: 200, Rows: 50}) {
+		t.Errorf("Rex's adapter starts its blocks at %#v, want the default 200x50", got)
+	}
+	hc, err := openAdapter(cfg, terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: filepath.Join(dir, "hc.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hc.(*hcterm.Backend).Size(); got != (terminal.Size{Cols: 160, Rows: 48}) {
+		t.Errorf("herdr-core's adapter starts its terminals at %#v, want [herdr_core] size 160x48", got)
+	}
+	cfg.Rex.Size = ""
+	rex, err = openAdapter(cfg, terminal.Endpoint{Backend: terminal.BackendRex, Name: "reviews", Socket: filepath.Join(dir, "rex.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rex.(*rexterm.Backend).Size(); got != (terminal.Size{}) {
+		t.Errorf("[rex] size \"\" gives %#v, want Rex's own (the zero Size)", got)
 	}
 }

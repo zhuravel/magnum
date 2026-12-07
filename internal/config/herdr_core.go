@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
@@ -34,12 +35,25 @@ type HerdrCore struct {
 	// own home (HerdrAppYours, $XDG_CONFIG_HOME/herdr-app, or a link to
 	// either: CheckHerdrAppHome), whose window shows your core session.
 	AppHome string `toml:"app_home"`
+	// Size is the size magnum's new terminals start at, COLSxROWS ("" = the
+	// core's configured headless size, 200x120 by default): PaneSize.
+	Size string `toml:"size"`
 }
 
 // DefaultHerdrCore is [herdr_core] before any layer: session magnum with
-// the spaces reviews and factory, on the session's own socket.
+// the spaces reviews and factory, on the session's own socket, terminals
+// of 200x50.
 func DefaultHerdrCore() HerdrCore {
-	return HerdrCore{Session: "magnum", ReviewSpace: "reviews", FactorySpace: "factory", AppHome: "~/.config/herdr-app-magnum"}
+	return HerdrCore{Session: "magnum", ReviewSpace: "reviews", FactorySpace: "factory", AppHome: "~/.config/herdr-app-magnum",
+		Size: DefaultPaneSize}
+}
+
+// PaneSize is [herdr_core] size as the adapter takes it
+// (hcterm.Backend.WithSize): the zero Size for "", and for a size
+// validateHerdrCore refuses.
+func (h HerdrCore) PaneSize() terminal.Size {
+	s, _ := terminal.ParseSize(h.Size)
+	return s
 }
 
 // HerdrAppYours is the home of the Herdr app's own window (the app's home
@@ -211,6 +225,9 @@ func (c *Config) validateHerdrCore() []error {
 	if h.ReviewSpace != "" && h.ReviewSpace == h.FactorySpace {
 		errs = append(errs, fmt.Errorf("herdr_core.review_space and herdr_core.factory_space are both %q: magnum's review panes "+
 			"would hold the factory's copies", h.ReviewSpace))
+	}
+	if _, err := terminal.ParseSize(h.Size); err != nil {
+		errs = append(errs, fmt.Errorf("herdr_core.size %w", err))
 	}
 	if h.Socket != "" && !filepath.IsAbs(h.Socket) {
 		errs = append(errs, fmt.Errorf("herdr_core.socket must be absolute after ~ expands (or empty for the session's own), got %q", h.Socket))

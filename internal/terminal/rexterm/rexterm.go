@@ -47,8 +47,9 @@ const shellFlavor = "com.superlogical.terminal.shell"
 // Bind's answer) names its session by that full id in every call, never by
 // its label; an unbound one by the id a call learned, else by the label.
 type Backend struct {
-	run runner
-	ep  terminal.Endpoint
+	run  runner
+	ep   terminal.Endpoint
+	size terminal.Size // every new block's (WithSize); zero: Rex's own
 
 	mu sync.Mutex
 	// session is the session's id once a call learned it, "" before: an
@@ -138,6 +139,19 @@ func fullID(kind, id string) error {
 // Endpoint is the Rex session.
 func (b *Backend) Endpoint() terminal.Endpoint { return b.ep }
 
+// WithSize has b start every block it makes (Open's, Split's, a new
+// session's first) at size, the shell flavor's starting size, and returns
+// b; the zero Size is Rex's own, 80x24. A client that views the block and
+// owns it resizes it to its own window; one that only watches does not.
+// Call it before b is used.
+func (b *Backend) WithSize(size terminal.Size) *Backend {
+	b.size = size
+	return b
+}
+
+// Size is the size b starts its blocks at (WithSize).
+func (b *Backend) Size() terminal.Size { return b.size }
+
 // Traits are Rex's: it splits; its ids and labels outlive a server restart;
 // whether a program comes back after one is Rex's resume rules, magnum's
 // server's configuration, so it is not claimed. Each status record carries
@@ -213,7 +227,7 @@ func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error) {
 func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
 	b.open.Lock()
 	defer b.open.Unlock()
-	spec := newWindow{Label: g.Label, Focus: g.Focus, Layout: shellLayout(g.Cwd, g.Env)}
+	spec := newWindow{Label: g.Label, Focus: g.Focus, Layout: shellLayout(g.Cwd, g.Env, b.size)}
 	res, err := b.batch(ctx, call{Method: "session.new_window", Session: true, Payload: spec}, listBlocks())
 	if errors.Is(err, errNoSession) && b.ep.Scope != "" {
 		return terminal.Group{}, terminal.Pane{}, fmt.Errorf("rexterm: open: %w; nothing was made: %w", goneSession(b.ep), redactEnv(err, g.Env))
@@ -237,7 +251,7 @@ func (b *Backend) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Grou
 // not attached to, probed: status 409), and its blocks. The session's id is
 // learned from it; its window takes no focus.
 func (b *Backend) create(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
-	w := initialWindow{Label: g.Label, Layout: shellLayout(g.Cwd, g.Env)}
+	w := initialWindow{Label: g.Label, Layout: shellLayout(g.Cwd, g.Env, b.size)}
 	res, err := b.batchIn(ctx, "", call{Method: "session.create", Payload: newSession{Label: b.ep.Name, Windows: []initialWindow{w}}},
 		call{Method: "session.attach", SessionOf: 1}, call{Method: "session.list_blocks", SessionOf: 1})
 	if err == nil {
@@ -285,7 +299,7 @@ func (b *Backend) Split(ctx context.Context, anchor string, s terminal.PaneSpec)
 		return terminal.Pane{}, err
 	}
 	res, err := b.batch(ctx, call{Method: "session.new_split", Session: true, Payload: newSplit{
-		Anchor: anchor, Direction: direction(s.Place), Side: "after", Focus: s.Focus, Layout: shellLayout(s.Cwd, s.Env),
+		Anchor: anchor, Direction: direction(s.Place), Side: "after", Focus: s.Focus, Layout: shellLayout(s.Cwd, s.Env, b.size),
 	}}, listBlocks())
 	if err != nil {
 		return terminal.Pane{}, redactEnv(err, s.Env)

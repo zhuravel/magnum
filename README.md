@@ -455,12 +455,19 @@ window that you open on `session`, where magnum shows a pane (see below). `""` s
 to a folder above it, also before your window has made it, and so is `$XDG_CONFIG_HOME/herdr-app` when that
 variable is set, because that window shows your core session.
 
+`size` in either table (`"200x50"`) is the size, in columns by rows, that magnum's new panes start at
+there. A pane that no app shows keeps that size, so an agent's dialog with its options fits on its screen.
+`""` is the backend's own size: 80x24 on Rex, the core's headless size on herdr-core (200x120 unless hc's
+configuration says otherwise). Each side must be from 1 to 65535. A Rex for Mac window that owns the block,
+or a Herdr app window that attaches to the terminal, resizes it to the window. `[herdr]` has no such key.
+
 ```toml
 [rex]
 binary = ""
 review_session = "reviews"
 factory_session = "factory"
 max_windows = 256
+size = "200x50"
 
 [herdr_core]
 binary = ""
@@ -468,6 +475,7 @@ session = "magnum"
 review_space = "reviews"
 factory_space = "factory"
 app_home = "~/.config/herdr-app-magnum"
+size = "200x50"
 ```
 
 magnum runs a pane server of its own for `"rex"` and `"herdr-core"`, never one of yours. Its Rex server

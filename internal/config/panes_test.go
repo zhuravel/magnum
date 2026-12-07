@@ -213,19 +213,19 @@ func TestTheRexAndHerdrCoreTablesHaveTheirDefaults(t *testing.T) {
 	}
 	state := paths.Layout{Home: home}.State()
 	wantRex := Rex{Binary: "", Socket: filepath.Join(state, "rex", "server.sock"), StateDir: filepath.Join(state, "rex"),
-		ReviewSession: "reviews", FactorySession: "factory", MaxWindows: 256}
+		ReviewSession: "reviews", FactorySession: "factory", MaxWindows: 256, Size: "200x50"}
 	if cfg.Rex != wantRex {
 		t.Errorf("[rex] = %+v, want %+v", cfg.Rex, wantRex)
 	}
 	wantHC := HerdrCore{Binary: "", Session: "magnum", Socket: paths.Expand("~/.local/state/herdr-core/magnum/magnum.sock"),
-		ReviewSpace: "reviews", FactorySpace: "factory", AppHome: paths.Expand("~/.config/herdr-app-magnum")}
+		ReviewSpace: "reviews", FactorySpace: "factory", AppHome: paths.Expand("~/.config/herdr-app-magnum"), Size: "200x50"}
 	if cfg.HerdrCore != wantHC {
 		t.Errorf("[herdr_core] = %+v, want %+v", cfg.HerdrCore, wantHC)
 	}
 	d := Defaults()
 	if d.Rex.ReviewSession != "reviews" || d.Rex.FactorySession != "factory" || d.Rex.MaxWindows != 256 ||
 		d.HerdrCore.Session != "magnum" || d.HerdrCore.ReviewSpace != "reviews" || d.HerdrCore.FactorySpace != "factory" ||
-		d.HerdrCore.AppHome != "~/.config/herdr-app-magnum" {
+		d.HerdrCore.AppHome != "~/.config/herdr-app-magnum" || d.Rex.Size != "200x50" || d.HerdrCore.Size != "200x50" {
 		t.Errorf("Defaults(): [rex] %+v, [herdr_core] %+v", d.Rex, d.HerdrCore)
 	}
 }
@@ -245,10 +245,29 @@ func TestTheUserLayerSetsRexAndHerdrCoreKeyByKey(t *testing.T) {
 	if cfg.Rex.ReviewSession != "magnum-reviews" || cfg.Rex.FactorySession != "factory" {
 		t.Errorf("[rex] sessions %q, %q", cfg.Rex.ReviewSession, cfg.Rex.FactorySession)
 	}
+	if want := (terminal.Size{Cols: 200, Rows: 50}); cfg.Rex.PaneSize() != want || cfg.HerdrCore.PaneSize() != want {
+		t.Errorf("the default pane sizes: [rex] %+v, [herdr_core] %+v; want %+v", cfg.Rex.PaneSize(), cfg.HerdrCore.PaneSize(), want)
+	}
 	if cfg.HerdrCore.Session != "mg" || cfg.HerdrCore.Socket != paths.Expand("~/.local/state/herdr-core/mg/mg.sock") ||
 		cfg.HerdrCore.ReviewSpace != "reviews" || cfg.HerdrCore.FactorySpace != "tasks" || cfg.HerdrCore.Binary != "/opt/hc/bin/hc" ||
 		cfg.HerdrCore.AppHome != paths.Expand("~/herdr-app-mg") {
 		t.Errorf("[herdr_core] = %+v", cfg.HerdrCore)
+	}
+}
+
+// [rex] size and [herdr_core] size are the size of magnum's new panes there
+// (bridge T1, F2): COLSxROWS, or "" for the backend's own (Rex's 80x24,
+// herdr-core's configured headless size).
+func TestTheUserLayerSetsThePaneSizes(t *testing.T) {
+	cfg, _, err := loadUser(t, snapTOML+"\n[rex]\nsize = \"160x48\"\n\n[herdr_core]\nsize = \"\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Rex.PaneSize(); got != (terminal.Size{Cols: 160, Rows: 48}) {
+		t.Errorf("[rex] size 160x48 = %+v", got)
+	}
+	if got := cfg.HerdrCore.PaneSize(); got != (terminal.Size{}) {
+		t.Errorf("[herdr_core] size \"\" = %+v, want the zero Size (the core's own)", got)
 	}
 }
 
@@ -265,6 +284,9 @@ func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
 		// Rex finds a session by its label in any case: one label for both.
 		{"[rex]\nfactory_session = \"Reviews\"\n", "rex.review_session and rex.factory_session"},
 		{"[rex]\nmax_windows = 0\n", "rex.max_windows"},
+		{"[rex]\nsize = \"200\"\n", `rex.size "200" must be COLSxROWS`},
+		{"[rex]\nsize = \"65536x50\"\n", `rex.size "65536x50"`},
+		{"[herdr_core]\nsize = \"200x0\"\n", `herdr_core.size "200x0" must be COLSxROWS`},
 		{"[rex]\nsocket = \"rex.sock\"\n", "rex.socket"},
 		{"[rex]\nstate_dir = \"state\"\n", "rex.state_dir"},
 		{"[herdr_core]\nsession = \"../escape\"\n", `herdr_core.session "../escape"`},

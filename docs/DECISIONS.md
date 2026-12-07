@@ -7653,6 +7653,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     prefix said as herdr, the binding before the route, herdr in place of the binding, Rex or herdr-core said as
     herdr, herdr said as "its pane". The last "in its pane" (an own binding of a backend this build does not
     know) has no test: the config refuses such a backend.
+- **magnum's new panes on Rex and herdr-core start at 200x50** (2026-12-07, bridge T1, F2).
+  - Why: in the S13 trial on Rex, every block started at Rex's own 80x24, and no client resizes a block that
+    no one views. Claude Code's dangerous-rm dialog did not fit: its options scrolled, with `↑ 51 more lines`
+    under them (F3).
+  - What the backends take, from their own docs and a live probe on a server of the probe's own: Rex 1.0.1's
+    shell flavor has a `size` option (`columns`, `rows`, each 1 to 65535; "Left out, it starts at 80 columns by
+    24 rows"), and `com.superlogical.terminal.resize` changes it later "at once if the caller owns the block or
+    no client does". hc 0.1.23's `terminal.run` takes `size` (`cols`, `rows`), "Omitted: the configured
+    headless size (default 200 columns by 120 rows). Later viewers resize normally." (`hc schema`). So both
+    size a pane as they make it, with no second call.
+  - Now `[rex] size` and `[herdr_core] size` (`"200x50"` by default, COLSxROWS, `""` for the backend's own)
+    reach the adapters through `app.openAdapter` (`rexterm.Backend.WithSize`, `hcterm.Backend.WithSize`), which
+    put the size in every new block's layout (a session's first window, a new window, a split) and every
+    `terminal.run`. `terminal.ParseSize` reads the key; config refuses anything else. herdr is unchanged.
+  - Not probed: what a Rex block's size becomes when a client that owned it detaches. A viewer that attaches
+    sizes the pane to its window on both backends, as before.
+  - Tests that failed first: TestParseSizeReadsColumnsByRows, TestNewBlocksStartAtTheSizeTheBackendIsGiven,
+    TestNewTerminalsStartAtTheSizeTheBackendIsGiven, TestEachAdapterStartsItsPanesAtTheConfiguredSize,
+    TestTheUserLayerSetsThePaneSizes, and the size cases of the config's defaults and checks. The live tests
+    TestLiveRexBlocksStartAtTheirSize and TestLiveHerdrCoreTerminalsStartAtTheirSize read `stty size` in each
+    new pane: 50 200 with a size, 24 80 on Rex and 120 200 on herdr-core without one. Mutants, all killed but
+    two that showed dead code, which is gone: the parser's length guard and its check for the `x`.
 
 ## Screens and commands
 

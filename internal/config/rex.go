@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/rexterm"
 )
 
@@ -32,12 +33,29 @@ type Rex struct {
 	// MaxWindows is the server's cap of windows per session (Rex's own
 	// default is 64), which its start passes.
 	MaxWindows int `toml:"max_windows"`
+	// Size is the size magnum's new blocks start at, COLSxROWS ("" = Rex's
+	// own 80x24, which no client changes while none views the block):
+	// PaneSize.
+	Size string `toml:"size"`
 }
 
+// DefaultPaneSize is the size magnum's new panes start at on Rex and
+// herdr-core ([rex] size, [herdr_core] size) unless the config says
+// otherwise: room for an agent's dialog with its options.
+const DefaultPaneSize = "200x50"
+
 // DefaultRex is [rex] before any layer: the sessions reviews and factory,
-// 256 windows each; the paths follow the layout (expandRex).
+// 256 windows each, blocks of 200x50; the paths follow the layout
+// (expandRex).
 func DefaultRex() Rex {
-	return Rex{ReviewSession: "reviews", FactorySession: "factory", MaxWindows: 256}
+	return Rex{ReviewSession: "reviews", FactorySession: "factory", MaxWindows: 256, Size: DefaultPaneSize}
+}
+
+// PaneSize is [rex] size as the adapter takes it (rexterm.Backend.WithSize):
+// the zero Size for "", and for a size validateRex refuses.
+func (r Rex) PaneSize() terminal.Size {
+	s, _ := terminal.ParseSize(r.Size)
+	return s
 }
 
 // expandRex resolves ~ in [rex]'s paths and fills their defaults: the state
@@ -92,6 +110,9 @@ func (c *Config) validateRex() []error {
 	}
 	if r.MaxWindows < 1 {
 		errs = append(errs, fmt.Errorf("rex.max_windows must be at least 1, got %d", r.MaxWindows))
+	}
+	if _, err := terminal.ParseSize(r.Size); err != nil {
+		errs = append(errs, fmt.Errorf("rex.size %w", err))
 	}
 	for _, p := range []struct{ key, path string }{{"rex.socket", r.Socket}, {"rex.state_dir", r.StateDir}} {
 		if p.path != "" && !filepath.IsAbs(p.path) {
