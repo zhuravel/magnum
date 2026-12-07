@@ -8156,6 +8156,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - The router: a stack without the look that gets plain keys, and the routed id not used. Removed rather than left
     equivalent: hcterm's own bound on a leader of 0 or under (`checkForeground` refuses a pid of 0).
   - What stays: a change within the few milliseconds between the look and the keys, as for `Send`.
+- **Rex names the foreground group's leader, the T5 proof's test gaps are pinned, and herdr reads no record**
+  (2026-12-07, bridge T7, the T5 review's P3-3, P3-4 and P3-7).
+  - P3-3: the review asked whether Rex names a child of the agent (a hook's) as the pane's foreground. In that
+    case the record holds a pid that is gone a moment later. The live test's new step (`childForeground`, on its
+    own Rex server, `MAGNUM_LIVE_REX=1`) runs `sh -c 'sleep 4; read -r x'`. `pgrep` shows `sleep` as `sh`'s
+    child. Meanwhile ten reads over a second all named `sh`, which `ps` shows as the terminal's foreground group
+    (tpgid). Rex 1.0.1 names the group's leader, so `Process`'s group is right and nothing changes in the
+    adapter. Its doc says so. Claude Code also starts its hooks detached, in a session of their own, so a hook
+    is never in the terminal's foreground group. The step stays as a guard: a Rex that named the child fails
+    it.
+  - P3-4: the cases the review's mutants found unpinned now have tests, written on the code as it was (each
+    passes there, and each kills its mutant). They are a `Quit` of an agent at work and an agent at work after
+    the ctrl+c (M16, `idlePrompt`'s own status check off herdr). Others are a look while the backend names no
+    foreground (M3) or no shell (M4). The last are an event of another key that names the pane (M5), and a
+    park over the router (M6, M7). All six mutants are killed now.
+  - P3-7: a Manager on herdr alone (no hint backend, no router) writes no record, so its first observe pass
+    no longer reads the records (`forgetConversations`). An earlier run off herdr can leave a row. That row
+    names a session no longer live, which nothing reads, and it stays until a run off herdr removes it. The
+    router's own Herdr names no hint, so the router keeps the read. The long comment line of `Kind.ExitKeys`
+    is wrapped.
+  - Tests that failed first: TestOnHerdrThePassesReadNoConversationRecord. The first version of the live step
+    waited for Rex to name `sleep` and failed: Rex never did. Written with the change, for its mutants: the
+    router's subtest of TestAPaneConversationsProofGoesWithItsSession. Mutants, all killed: the read on herdr
+    again, the router's read skipped, and the hint's read skipped.
 
 ## Screens and commands
 

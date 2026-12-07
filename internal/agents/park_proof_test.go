@@ -448,6 +448,18 @@ func TestAPaneConversationsProofGoesWithItsSession(t *testing.T) {
 			t.Fatal("the first pass removed the record of a live session")
 		}
 	})
+	t.Run("an earlier run's, over the router", func(t *testing.T) {
+		e, _ := newRouterEnv(t) // the router's own Herdr names no hint: its panes may be off herdr all the same
+		e.started()
+		left := store.KVSessionConversation(9999)
+		if err := e.st.SetKV(e.ctx, left, `{"pane":"p9","conversation":"`+otherSID+`","group":1,"shell":2}`); err != nil {
+			t.Fatal(err)
+		}
+		e.observe()
+		if _, ok := e.kv(left); ok {
+			t.Fatal("the record of a session no longer live is still there after the router's first pass")
+		}
+	})
 	t.Run("a parked session's", func(t *testing.T) {
 		e, b, pane, s := idleClaudeOverShim(t, terminal.BackendRex, hintBackends[0].traits)
 		e.observe() // the first pass, before any record
@@ -461,6 +473,23 @@ func TestAPaneConversationsProofGoesWithItsSession(t *testing.T) {
 			t.Fatalf("the record %s is still there after the session parked", v)
 		}
 	})
+}
+
+// On herdr alone, the observe passes read no record of the panes'
+// conversations (the T5 review's P3-7): a Manager on herdr writes none, so
+// its first pass leaves a row an earlier run off herdr left (of a session
+// no longer live, which nothing reads) where it is.
+func TestOnHerdrThePassesReadNoConversationRecord(t *testing.T) {
+	e := newEnv(t)
+	e.started()
+	left := store.KVSessionConversation(9999)
+	if err := e.st.SetKV(e.ctx, left, `{"pane":"p9","conversation":"`+otherSID+`","group":1,"shell":2}`); err != nil {
+		t.Fatal(err)
+	}
+	e.observe()
+	if _, ok := e.kv(left); !ok {
+		t.Fatal("the first pass on herdr read the records and removed one: want no read on herdr")
+	}
 }
 
 // On herdr, herdr's agent_session decides, as before: a hook event records

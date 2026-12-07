@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,6 +188,7 @@ func TestLiveRexAdapter(t *testing.T) {
 	l.bounded()
 	l.screens()
 	l.process()
+	l.childForeground()
 	l.keys()
 	l.keyBytes()
 	l.sendToShell()
@@ -562,6 +564,91 @@ func (l *live) process() {
 		p, err = l.b.Process(ctx, l.root.ID)
 		return err == nil && terminal.IdleShell(p)
 	})
+}
+
+// childForeground runs a program whose child runs briefly in its group
+// (sh -c 'sleep 4; read -r x': sleep is sh's child, and sh leads the job's
+// group, as a hook's child runs under Claude Code). While sleep runs (ps
+// shows it as sh's child), every Process gives the job's leader, sh, as the
+// foreground group, as ps shows the shell's terminal's foreground group
+// (tpgid), whatever process Rex names as the foreground (the log says which,
+// with Rex's answer). Once sleep ends and sh reads, the group is still sh.
+// The T5 review's P3-3: a record of the group read during a hook must name
+// the agent, not the hook's child.
+func (l *live) childForeground() {
+	t, ctx := l.t, l.ctx()
+	pane := l.root.ID
+	l.must("Run", l.b.Run(ctx, pane, `sh -c 'sleep 4; read -r x'`))
+	var p terminal.Process
+	var err error
+	l.waitFor("sh's job in the foreground", func() bool {
+		p, err = l.b.Process(ctx, pane)
+		return err == nil && p.ShellPID > 0 && len(p.Foreground) == 1 && !terminal.IdleShell(p) && p.Foreground[0].Name != "zsh"
+	})
+	group := l.terminalGroup(p.ShellPID)
+	var child int
+	l.waitFor("sleep as the job leader's child", func() bool {
+		child = l.childOf(group, "sleep")
+		return child > 0
+	})
+	named := map[string]bool{}
+	for range 10 {
+		p, err = l.b.Process(ctx, pane)
+		l.must("Process", err)
+		if len(p.Foreground) != 1 {
+			t.Fatalf("Process while sleep runs = %+v, want one foreground process", p)
+		}
+		named[fmt.Sprintf("%s (pid %d)", p.Foreground[0].Name, p.Foreground[0].PID)] = true
+		if p.ForegroundGroup != group {
+			raw, _ := rexterm.RawProcess(ctx, l.b, pane)
+			t.Fatalf("Process while sh's child sleep (pid %d) runs = %+v, want the job's leader %d (ps) as its group; Rex's answer: %s",
+				child, p, group, raw)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	raw, err := rexterm.RawProcess(ctx, l.b, pane)
+	l.must("the process answer", err)
+	t.Logf("while sh's child sleep (pid %d) runs, Rex names %v as the foreground; the group is %d (ps), as Process says; Rex's answer: %s",
+		child, slices.Sorted(maps.Keys(named)), group, raw)
+	l.waitFor("sh, reading, in the foreground", func() bool {
+		p, err = l.b.Process(ctx, pane)
+		return err == nil && len(p.Foreground) == 1 && p.Foreground[0].PID == group
+	})
+	if p.ForegroundGroup != group {
+		t.Fatalf("Process while sh reads = %+v, want sh (pid %d) as the group", p, group)
+	}
+	l.must("Keys", l.b.Keys(ctx, pane, terminal.KeyCtrlC))
+	l.waitFor("an idle shell after ctrl+c", func() bool {
+		p, err = l.b.Process(ctx, pane)
+		return err == nil && terminal.IdleShell(p)
+	})
+}
+
+// childOf is the pid of the child of parent named name, as pgrep sees it
+// (by its exact name); 0 when there is none.
+func (l *live) childOf(parent int, name string) int {
+	l.t.Helper()
+	out, err := exec.CommandContext(l.ctx(), "pgrep", "-x", "-P", strconv.Itoa(parent), name).Output()
+	if _, none := errors.AsType[*exec.ExitError](err); none {
+		return 0
+	}
+	l.must("pgrep", err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0
+	}
+	return pid
+}
+
+// terminalGroup is the foreground process group of shell's terminal, as ps
+// shows it (tpgid).
+func (l *live) terminalGroup(shell int) int {
+	l.t.Helper()
+	out, err := exec.CommandContext(l.ctx(), "ps", "-o", "tpgid=", "-p", strconv.Itoa(shell)).Output()
+	l.must("ps of the shell", err)
+	g, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	l.must("ps's tpgid", err)
+	return g
 }
 
 // foreground is pane's foreground as Get reads it, checked to be List's too.

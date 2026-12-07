@@ -308,11 +308,17 @@ func (m *Manager) dropConversation(ctx context.Context, id int64) {
 
 // forgetConversations removes the records of the sessions not in live (the
 // starting and live sessions), from the ids of the records this Manager
-// wrote and, once, those the registry held when it first looked.
+// wrote and, once, those the registry held when it first looked. A Manager
+// on herdr alone (no hint backend, no router) writes no record, so it reads
+// none: rows an earlier run off herdr left name sessions no longer live,
+// which nothing reads, until a run off herdr removes them.
 func (m *Manager) forgetConversations(ctx context.Context, live []store.Session) {
 	m.mu.Lock()
 	loaded := m.conversationsLoaded
 	m.mu.Unlock()
+	if _, routed := m.d.Herdr.(PaneRouter); !loaded && !routed && m.hintBackend() == "" {
+		return
+	}
 	if !loaded {
 		keys, err := m.d.Store.KVKeys(ctx, store.KVSessionConversations)
 		if err != nil {
