@@ -86,8 +86,13 @@ var (
 	// (Claude Code's "↑ 51 more lines" under its options in an 80x24 Rex
 	// block), the whole line.
 	permScroll = regexp.MustCompile(`^[↑↓]\s*\d+\s+more\s+lines?$`)
-	permYes    = regexp.MustCompile(`(?i)^yes\b`)
-	permNo     = regexp.MustCompile(`(?i)^no\b`)
+	// permCountdown starts Claude Code's countdown to its auto-block over
+	// the question ("⚠ Claude Code will automatically block this request
+	// in 0:19, to avoid holding up an unattended session"), whose time
+	// ticks each second.
+	permCountdown = regexp.MustCompile(`(?i)\bwill\s+automatically\s+block\b`)
+	permYes       = regexp.MustCompile(`(?i)^yes\b`)
+	permNo        = regexp.MustCompile(`(?i)^no\b`)
 	// permTrust keeps first-launch trust questions out (AnswerTrustDialog's).
 	permTrust = regexp.MustCompile(`(?i)\btrust\b|\bthis folder\b`)
 )
@@ -179,16 +184,26 @@ func detectPermissionPrompt(text string) (permPrompt, bool) {
 			return permPrompt{}, false
 		}
 	}
-	p.key = promptKey(lines[start : end+1])
+	p.key = promptKey(lines[start:end+1], q-start)
 	return p, true
 }
 
-// promptKey identifies a prompt by its lines from title to last option,
-// cursor marks left out (the cursor moves; the prompt stays the same).
-func promptKey(lines []string) string {
+// promptKey identifies a prompt by its lines from title to last option
+// (lines[q] its question), cursor marks left out (the cursor moves; the
+// prompt stays the same), and so is Claude Code's countdown over the
+// question (permCountdown), with its wrapped tail up to a blank line or the
+// question: its time ticks each second, and the deny guard (denyCatchUp)
+// must see one prompt while it does (the T1 review's P3-2).
+func promptKey(lines []string, q int) string {
 	h := sha256.New()
-	for _, l := range lines {
-		t := stripBox(l)
+	for i := 0; i < len(lines); i++ {
+		t := stripBox(lines[i])
+		if i < q && permCountdown.MatchString(t) {
+			for i+1 < q && stripBox(lines[i+1]) != "" {
+				i++
+			}
+			continue
+		}
 		if m := permOptionLine.FindStringSubmatch(t); m != nil {
 			t = m[2] + ". " + m[3]
 		}

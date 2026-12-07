@@ -102,7 +102,7 @@ func detectHooksDialog(text string) (hooksDialog, bool) {
 			return hooksDialog{}, false
 		}
 	}
-	d := hooksDialog{cursor: -1, key: promptKey(lines[title : last+1])}
+	d := hooksDialog{cursor: -1, key: promptKey(lines[title:last+1], 0)}
 	for k, want := range hooksOptions {
 		m := trustOptionLine.FindStringSubmatch(lines[first+k])
 		if m == nil || m[2] != want {

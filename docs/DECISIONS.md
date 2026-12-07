@@ -7746,6 +7746,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     killed but one equivalent (the marks read with Contains in place of HasPrefix: the split marks never match a
     typed line either way). The real places and the mount table in runDoctor and daemonSys have no test of their
     own: a test never reaches a server.
+- **A permission prompt's key leaves Claude Code's countdown out** (2026-12-07, bridge T2, the T1 review's P3-2).
+  - Why: Claude Code draws "⚠ Claude Code will automatically block this request in 0:19, to avoid holding up an
+    unattended session" over its question, and the time ticks each second. A 200x50 pane (T1's F2) shows the
+    dialog's title, so the key (`promptKey`: its lines from the title to the last option) changed every second.
+    The deny guard (`denyCatchUp`: the same prompt within 10 s of its deny is a screen that has not caught up)
+    then took a screen that lagged behind the keys for a new prompt: a second `2` could reach the composer once
+    the dialog closed, and `continueAfterDeny` would refuse a composer that is not empty. The deny's own reread
+    took the ticked screen for a new prompt too, and sent no Esc.
+  - Now `promptKey` skips the countdown line (`permCountdown`: "will automatically block") and its wrapped tail:
+    the lines under it up to a blank line or the question. Digits elsewhere stay in the key, so two dialogs still
+    have two keys. The hooks dialog's key is unchanged (it has no question to stop at, so nothing is skipped).
+  - Tests that failed first: TestAPromptsKeyLeavesItsCountdownOut (the whole dialog at 0:19 and 0:18, the
+    wrapped one at 0:19 and 0:09) and TestObserveDeniesADialogWhoseCountdownTicksOnce (one `2` and one Esc, and no
+    second deny 5 s later at 0:13). Cases added for the mutants: a countdown wrapped before its time, other
+    options under the same countdown, and a card that says "will automatically block" over a blank line. Mutants,
+    all killed: no skip, no tail, a tail past the question, a tail over a blank line.
 
 ## Screens and commands
 
