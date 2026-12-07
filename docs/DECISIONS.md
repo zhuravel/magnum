@@ -7632,6 +7632,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and TestObserveDeniesClaudesScrolledDialogOnce (the trial's screen, denied once and left to catch up a tick
     later). Its new negative cases pin the rest. Mutants, all killed: no marker, no labelled rule, a labelled
     rule of any length, a marker regex not anchored at its end, any line that starts with a rule.
+- **A test pins the gone mark's 30-second floor from below** (2026-12-07, bridge T1, F5; the S13 fix-2 review's
+  P3-1). Test only.
+  - Why: both tests of the floor ticked at +1 s (must not act) and +30 s (must act), so any floor from about 2 s
+    to 30 s passed them; a floor of 15 s (`goneAskAfter/2` in `markTooNew`) passed the whole engine package. A
+    shorter floor brings back Rex's restore race for restores slower than it.
+  - TestATickAKickStartsRightAfterARoutedPlacesGoneMarkDoesNotAct and
+    TestTheOwnPlaceThePeriodicCheckFindsGoneIsNotActedOnInItsOwnTick now tick at +29 s too, which must ask
+    nothing and forget no id; the tick at +30 s acts as before. Mutants: the 15 s floor survived both tests
+    before and is killed by both now; a 29 s floor is killed too.
 
 ## Screens and commands
 
