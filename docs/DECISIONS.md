@@ -7675,6 +7675,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestLiveRexBlocksStartAtTheirSize and TestLiveHerdrCoreTerminalsStartAtTheirSize read `stty size` in each
     new pane: 50 200 with a size, 24 80 on Rex and 120 200 on herdr-core without one. Mutants, all killed but
     two that showed dead code, which is gone: the parser's length guard and its check for the `x`.
+- **A launch that times out on Rex or herdr-core in a folder on another volume names the volume grant**
+  (2026-12-07, bridge T1, F1b).
+  - Why: in the S13 trial on Rex, every pane whose folder was on /Volumes/Work hung at its login. zsh's
+    `/etc/zprofile` runs path_helper, which blocked in `open()` of the folder while Rex Server had no Removable
+    Volumes grant. Three rounds failed as "the shell did not echo the removal (attempt 3/3)" alone, and the PR
+    went to needs-attention with a generic fix.
+  - Now the agents' `volumeHint` adds the likely cause and the fix to a start's error when one of the launch's
+    waits on a fresh shell times out (the first wait for an idle shell, the bypass wrapper's echo, the agent's
+    own start), on a hint backend, in a pane whose folder is on a volume other than the boot volume
+    (`Deps.HeldVolume`, `app.HeldVolume`: stall's reader of the mount table, which never looks at the volume).
+    The attention line reads it back (`heldVolume`): "macOS may hold Rex Server from reading /Volumes/Work,
+    where the pane's shell starts: the launch timed out", and the fix "allow Rex Server under System Settings >
+    Privacy & Security > Files and Folders > Removable Volumes (a prompt may be waiting there), then `magnum
+    review <PR>`".
+  - The program is the app its server's binary is in (`stall.Detector.Program`, `app.PaneServer`): "Rex Server"
+    for the CLI in Rex for Mac's server bundle, "Herdr Core" for hc's link into its app, else the binary's
+    name. Links are followed on the boot volume alone.
+  - Not on herdr (herdr asks as the app it is, and the factory heals its own herdr server), not when the
+    round's own context ended, and not on Linux (no such grant: the mount table reader names no volume).
+  - Tests that failed first: TestALaunchThatTimesOutOnAVolumeNamesTheGrant (each of the three waits, and the
+    attention line it gives), TestALaunchNamesTheGrantOnlyWhereItIsLikely,
+    TestAWaitTheRoundEndedOrAPaneWithNoFolderNamesNoGrant, TestExplainsALaunchThatMacOSHeldOnAVolume,
+    TestTheProgramOfABinaryIsItsAppBundle, TestTheGrantWordsNameTheProgramAndTheSetting,
+    TestThePaneServerIsTheAppItsBinaryIsIn and TestHeldVolumeNamesTheVolumeAndTheProgram. Mutants: all killed
+    but two equivalent ones (the attention pattern's lazy groups made greedy). The wiring into the two daemons'
+    agents managers has no test of its own.
 
 ## Screens and commands
 

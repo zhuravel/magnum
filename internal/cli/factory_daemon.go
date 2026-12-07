@@ -414,7 +414,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	}
 	if d.Runtime, err = runtime.New(runtime.Deps{Config: cfg, Layout: l, Herdr: panes.Agents, Store: d.Agents, Registry: d.Registry,
 		Runner: run, Memory: memory, MayStart: mayStart, MayPrompt: mayPrompt, IdentityEnv: ids.env, FixerEnv: identity.FixerEnv(cfg),
-		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Binding: panes.Binding}); err != nil {
+		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg)}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
 	}
 	deps := factory.Deps{

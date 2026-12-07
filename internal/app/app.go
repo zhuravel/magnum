@@ -426,7 +426,8 @@ func (a *App) wire() {
 		SkipGoneDirs: true,
 		HookSocket:   a.HookSocket, // the panes' MAGNUM_HOOK_SOCKET while the daemon listens
 		HookFailure:  a.hookFailure(),
-		Scratch:      a.Scratch, // the panes' TMPDIR on their checkout's volume
+		Scratch:      a.Scratch,       // the panes' TMPDIR on their checkout's volume
+		HeldVolume:   HeldVolume(cfg), // a launch that timed out on Rex or herdr-core names the volume grant
 	})
 	a.Panes.Agents = a.Agents.Herdr()
 	if r, ok := a.Panes.Agents.(*Router); ok {

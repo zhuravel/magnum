@@ -1764,6 +1764,14 @@ type Deps struct {
 	// magnum (ownShell, captureJob). nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
+	// HeldVolume answers, for the folder dir of a pane on a hint backend
+	// (rex, herdr-core) whose fresh shell timed out at a launch, the volume
+	// other than the boot volume dir is on and the program macOS asks to
+	// allow for that backend's server ("Rex Server"); ok is false for a
+	// folder on the boot volume, and wherever macOS's grants do not exist.
+	// It must never read the volume itself (stall.Detector reads the mount
+	// table). nil = no hint.
+	HeldVolume func(backend, dir string) (volume, program string, ok bool)
 	// NoDaemonDeaths are the launches that died on a kind's no_daemon flag,
 	// shared by the Managers of one daemon (the review daemon's and its learn
 	// agents': Manager.NoDaemonDeaths), so a death one of them reads turns
@@ -4216,6 +4224,12 @@ func ForRepo(ctx context.Context, fullName string) context.Context
     watch's destination. A context that names none opens it on the daemon's own
     binding (a retro's, a curation's workspace).
 
+func HeldVolume(cfg *config.Config) func(backend, dir string) (volume, program string, ok bool)
+    HeldVolume is agents.Deps.HeldVolume on this machine: the volume other than
+    the boot volume a pane's folder is on, read from the mount table and never
+    from the volume (stall.System), and the program to allow for the backend's
+    server (PaneServer). None where macOS has no such grants.
+
 func HerdrSession(b terminal.Endpoint) herdr.Session
     HerdrSession is herdr's session of a herdr binding: its name and socket.
 
@@ -4255,6 +4269,15 @@ func NewIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, id c
 func NewLogger(file io.Writer, stderr io.Writer, level slog.Leveler) *slog.Logger
     NewLogger builds magnum's logger: JSON lines to file (when non-nil) plus
     human-readable text to stderr (when non-nil), both behind RedactHandler.
+
+func PaneServer(cfg *config.Config, backend string) string
+    PaneServer is the program macOS names in its Privacy & Security settings for
+    the server of magnum's panes on backend, which reads the panes' folders as
+    that program: the app its binary is in (stall's Program, links followed on
+    the boot volume alone), "Rex Server" for the rex CLI in Rex for Mac's server
+    bundle ([rex] binary, else rexterm.FindCLI's) and "Herdr Core" for hc's link
+    into its app ([herdr_core] binary, else hc on PATH). A binary it cannot find
+    is named as the config names it.
 
 func ParsePanes(raw string) (terminal.Endpoint, error)
     ParsePanes reads a record of kv store.KVHerdrPanes (RecordedPanes):
@@ -22113,6 +22136,10 @@ type Deps struct {
 	// in the factory's own session, and names the place it is in. Zero is
 	// the config's ([panes] factory: Config.FactoryPanes).
 	Binding terminal.Endpoint
+	// HeldVolume names the volume and the program to allow when a launch
+	// on Rex or herdr-core times out in a copy on a volume other than the
+	// boot volume (agents.Deps.HeldVolume, app.HeldVolume). nil = no hint.
+	HeldVolume func(backend, dir string) (volume, program string, ok bool)
 }
     Deps are the runtime's collaborators. Config, Herdr, Store,
     Registry and Runner are required. Store is the factory's agents store
@@ -40730,6 +40757,11 @@ func After(interval time.Duration) time.Duration
     After is the stall threshold of a loop that ticks every interval: three
     ticks, and never under MinAfter.
 
+func Grant(program string) string
+    Grant is the fix for a program macOS holds from reading a volume other
+    than the boot volume: "allow Rex Server under System Settings > Privacy &
+    Security > Files and Folders > Removable Volumes".
+
 func Rebuild(vols []string) string
     Rebuild is doctor's warning for a binary whose signature keeps no grant
     across rebuilds (ad hoc, or an identity that is not valid for code signing)
@@ -40769,6 +40801,14 @@ func System() Detector
     System is the Detector of this machine: the kernel's mount table (getfsstat
     without waiting for any file system, on macOS; ErrUnsupported elsewhere),
     os.Lstat and os.Readlink.
+
+func (d Detector) Program(bin string) string
+    Program is the program macOS names in its Privacy & Security settings for
+    the binary bin (a pane server's, which runs it): the app bundle bin is in,
+    its links on the boot volume followed (hc links into Herdr Core.app; Rex's
+    CLI is in Rex Server.app), else the binary's own name. A link onto another
+    volume is never followed, nor is any link without a mount table to tell the
+    boot volume by (none to read, or Linux's).
 
 func (d Detector) Volumes(paths []string) []string
     Volumes are the mount points of the volumes other than the boot volume that

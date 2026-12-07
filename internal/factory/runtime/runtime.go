@@ -161,6 +161,10 @@ type Deps struct {
 	// in the factory's own session, and names the place it is in. Zero is
 	// the config's ([panes] factory: Config.FactoryPanes).
 	Binding terminal.Endpoint
+	// HeldVolume names the volume and the program to allow when a launch
+	// on Rex or herdr-core times out in a copy on a volume other than the
+	// boot volume (agents.Deps.HeldVolume, app.HeldVolume). nil = no hint.
+	HeldVolume func(backend, dir string) (volume, program string, ok bool)
 }
 
 // onlyIdentityToken is f, an identity's env (Deps.IdentityEnv), with every
@@ -404,7 +408,7 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	r.mgr = agents.New(agents.Deps{Herdr: d.Herdr, Store: d.Store, Runner: d.Runner, Config: &cfg, Layout: d.Layout,
 		Clock: d.Clock, Sleep: s.sleep, ClaudeDir: s.claudeDir, CodexHome: s.codexHome, Log: slogLogger{log},
 		Tag: Tag, OwnerName: r.ownerName, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
-		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch})
+		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, HeldVolume: d.HeldVolume})
 	// The runtime's own reads (snapshots, screens, closes) go through the
 	// herdr its manager drives: off herdr the terminal bridge bound to the
 	// agents store's names; on herdr the same client.

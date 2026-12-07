@@ -154,7 +154,24 @@ var (
 		regexp.MustCompile(`(?:start ([\w.-]+): )?agents: start ([a-z][a-z0-9_-]*) in (\S+): herdr agent\.start: agent_name_taken\b`),
 		regexp.MustCompile(`(?:start ([\w.-]+): )?agents: start ([a-z][a-z0-9_-]*): herdr still lists in pane (\S+) the agent of session \d+, which magnum [^;]*; the agent never came up`),
 	}
+	// heldVolumeRe finds the likely cause a start's error ends with when a
+	// launch's wait on a fresh shell timed out on Rex or herdr-core in a
+	// pane whose folder is on a volume other than the boot volume (the
+	// agents' volumeHint). Groups: the volume, the program, the fix.
+	heldVolumeRe = regexp.MustCompile(`; the pane's folder .+? is on (.+?), and macOS may hold (.+?) from reading it until you (allow .+ > Removable Volumes)`)
 )
+
+// heldVolume is the cause and the fix of a start whose launch timed out
+// while macOS may have held the pane server from reading the pane's folder
+// (heldVolumeRe); ok is false for any other chain.
+func heldVolume(chain, ref string) (cause, fix string, ok bool) {
+	m := heldVolumeRe.FindStringSubmatch(chain)
+	if m == nil {
+		return "", "", false
+	}
+	return "macOS may hold " + m[2] + " from reading " + m[1] + ", where the pane's shell starts: the launch timed out",
+		m[3] + " (a prompt may be waiting there), then `magnum review " + ref + "`", true
+}
 
 // deadLaunch is the cause of a start a launch that never came up refused
 // (deadLaunchRes), naming the role, its pane and the agent, and that the
@@ -212,6 +229,9 @@ func Explain(kind, msg, ref string) Reason {
 	}
 	if _, ok := deadLaunch(chain); ok && r.Kind == "" {
 		r.Kind = KindFailed // a setup's refusal, whatever herdr's message says
+	}
+	if _, _, ok := heldVolume(chain, ref); ok && r.Kind == "" {
+		r.Kind = KindFailed // a setup's launch, whatever its words say
 	}
 	if r.Kind == "" {
 		r.Kind = inferKind(chain)
@@ -330,6 +350,9 @@ func cause(r Reason, chain, output string, lines []string, ref string) (string, 
 	if c, ok := deadLaunch(chain); ok {
 		return c, "the next retry closes the pane when it shows only a shell and starts the agent in a new one; " + retry +
 			" retries now, and `magnum open " + ref + "` shows the pane when it runs something"
+	}
+	if c, fix, ok := heldVolume(chain, ref); ok {
+		return c, fix
 	}
 	switch r.Kind {
 	case KindShellHold:
