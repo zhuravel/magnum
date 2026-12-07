@@ -18,10 +18,15 @@ package pipeline
 // rollout of its own, and its refusal leaves the session's turn ending ok:
 // every ended turn of a reviewer, the own pass and the judge is checked for
 // one first (helperRefusal), so a refused helper ends the round as its
-// session's refusal would, whatever report or review the turn left.
+// session's refusal would, whatever report or review the turn left. A
+// helper that refused after its session's last turn is read before the
+// session's next text, which the agents manager then never types
+// (agents.RefusedError): a prompt, a time-up or a judge's turn refused so
+// ends the round as refused too (sendRefusal).
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -95,6 +100,36 @@ func (rd *round) turnRefusal(role config.Role, te agents.TurnError) (agents.Heal
 		h.Detail = "helper agent " + te.Helper + ": " + h.Detail
 	}
 	return h, true
+}
+
+// sendRefusal is the refusal err stands for when the agents manager typed
+// nothing into a role's Codex session because the session holds one
+// (agents.RefusedError: a helper agent that refused after the session's
+// last turn, which no read had seen; DECISIONS "Nothing is typed into a
+// Codex session that holds a refusal"): the round ends refused as the
+// turn's own refusal would. ok is false for any other error.
+func sendRefusal(err error) (agents.Health, bool) {
+	rerr, ok := errors.AsType[*agents.RefusedError](err)
+	if !ok {
+		return agents.Health{}, false
+	}
+	h := agents.Health{Kind: agents.HealthRefused, Detail: execx.Redact(rerr.End.Message)}
+	if rerr.End.Helper != "" {
+		h.Detail = "helper agent " + rerr.End.Helper + ": " + h.Detail
+	}
+	return h, true
+}
+
+// sendRefused makes rep, the report of a role's turn whose text Submit or
+// Tell did not type, a refusal when err is one (sendRefusal), and reports
+// whether it did.
+func sendRefused(err error, rep *RoleReport) bool {
+	h, ok := sendRefusal(err)
+	if !ok {
+		return false
+	}
+	rep.Status, rep.Detail, rep.Health = string(h.Kind), h.Detail, &h
+	return true
 }
 
 // helperRefusal reads the rollouts of the helper agents (Codex sub-agents)

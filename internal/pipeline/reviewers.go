@@ -142,6 +142,10 @@ func (rd *round) timeUp(ctx context.Context, role config.Role, t turn, path, anc
 	}
 	asked := rd.r.now()
 	if err := rd.r.Agents.Tell(ctx, t.run, fmt.Sprintf(timeUpText, budget, path, mark)); err != nil {
+		if errors.Is(err, agents.ErrCodexRefused) { // refused.go: its session holds a refusal; nothing typed
+			rd.finishRun(ctx, t.run.ID, store.RunAbandoned, string(agents.HealthRefused), err.Error())
+			return turn{kind: waitRefused, run: t.run, err: err, unsent: true}, anchor
+		}
 		rd.warn(ctx, "%s ran out of its %s and could not be asked for its report: %v", role.Name, budget, err)
 		return t, anchor
 	}
@@ -349,7 +353,8 @@ func (rd *round) finishReviewer(ctx context.Context, role config.Role, run store
 		return rep
 	case waitRefused:
 		rep.Status, rep.Detail = refusedStatus(t.err), detail(t.err)
-		return rep // run already abandoned
+		sendRefused(t.err, &rep) // refused.go: a Codex session that holds a refusal took nothing
+		return rep               // run already abandoned
 	case waitFailed:
 		rep.Status, rep.Detail = ReportFailed, detail(t.err)
 		if errors.Is(t.err, agents.ErrBlocked) {
