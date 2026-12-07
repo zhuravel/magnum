@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // NewRun inserts a pending run for pr's role (a configured role name or
@@ -413,9 +414,11 @@ const ShellStatusUnknown = -1
 // one). Like Submit it refuses
 // with ErrHumanActive inside daemon.human_cooldown after a human typed into
 // the PR's panes. The shell's line editor is cleared (ctrl+u) first, so text
-// a human left there never joins the command. The match is a line-anchored
-// regex on unwrapped output, so the echoed command line itself never
-// matches. The role's session (agent_kind "shell") becomes live with
+// a human left there never joins the command, and the line goes after one
+// space (terminal.SpaceFirst), so a shell with HIST_IGNORE_SPACE keeps it
+// out of the user's history. The match is a line-anchored regex on
+// unwrapped output, so the echoed command line itself never matches. The
+// role's session (agent_kind "shell") becomes live with
 // last_prompt_at; the run row is the caller's. An agent role is refused with
 // an error.
 func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, paneID, line, marker string, timeout time.Duration) (int, error) {
@@ -442,7 +445,7 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
 	}
 	runID := strings.TrimPrefix(marker, donePrefix)
 	m.markLaunched(runID, lineTagged(line, runID)) // a run that failed may have typed it
-	if err := m.d.Herdr.PaneRun(ctx, paneID, line); err != nil {
+	if err := m.d.Herdr.PaneRun(ctx, paneID, terminal.SpaceFirst(line)); err != nil {
 		return fail(err)
 	}
 	if s, err := m.d.Store.LiveSessionByPRRole(ctx, pr.ID, role.Name); err == nil && store.Deref(s.HerdrPaneID) == paneID {

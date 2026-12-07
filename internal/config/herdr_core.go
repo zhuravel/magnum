@@ -35,8 +35,9 @@ type HerdrCore struct {
 	// own home (HerdrAppYours, $XDG_CONFIG_HOME/herdr-app, or a link to
 	// either: CheckHerdrAppHome), whose window shows your core session.
 	AppHome string `toml:"app_home"`
-	// Size is the size magnum's new terminals start at, COLSxROWS ("" = the
-	// core's configured headless size, 200x120 by default): PaneSize.
+	// Size is the size magnum's new terminals start at, COLSxROWS from 80x24
+	// to 1000x500 ("" = the core's configured headless size, 200x120 by
+	// default): PaneSize.
 	Size string `toml:"size"`
 }
 

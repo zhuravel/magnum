@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +90,42 @@ const (
  Esc to cancel · Tab to amend
 ───────────────────────────────────────── PR #8 claude-review - example ─
 `
+	// claudeCountdownWide is the T1 trial's dialog whole, as a 200x50 pane
+	// shows it: its title under the rule, then Claude Code's countdown to
+	// its auto-block over the question, whose time (%s) ticks each second.
+	claudeCountdownWide = `⏺ Running the mutant's test.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   cp "$S/fixtest/clamp/span_test.go" "$S/fixtest-m1/clamp/span_test.go"; rm -rf "$S/$v"
+   Copy the fixture and clear the mutant's folder
+
+ Dangerous rm operation on possibly-empty variable path: "$S/$v" in ` + "`rm -rf \"$S/$v\"`" + ` (rewrite it as "${S:?}/${v:?}" or use a literal path)
+ ⚠ Claude Code will automatically block this request in %s, to avoid holding up an unattended session
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel · Tab to amend
+──────────────────────────────────────────────────────────────────────── PR #8 claude-review - example ─
+`
+	// claudeCountdownNarrow is the same dialog in an 80-column pane: the
+	// countdown wraps, its tail on a line of its own.
+	claudeCountdownNarrow = `────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   cp "$S/fixtest/clamp/span_test.go" "$S/fixtest-m1/clamp/span_test.go"; rm -rf
+   "$S/$v"
+
+ ⚠ Claude Code will automatically block this request in %s, to avoid holding
+ up an unattended session
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel · Tab to amend
+`
 	// claudeComposer is Claude Code's composer under a transcript: its top
 	// rule labelled with the session's name, the prompt line, its bottom
 	// rule and a status line.
@@ -131,6 +168,9 @@ func TestDetectPermissionPrompt(t *testing.T) {
 			false, "", "", ""},
 		{"quoted prompt under the composer", claudeRmPrompt + claudeComposer, false, "", "", ""},
 		{"quoted prompt and a line that talks of more lines", claudeRmPrompt + " ↑ 51 more lines were added\n", false, "", "", ""},
+		{"quoted prompt and more lines with no arrow", claudeRmPrompt + " 51 more lines\n", false, "", "", ""},
+		{"quoted prompt and an indented labelled rule", claudeRmPrompt +
+			"  ────────────────────────────── PR #8 claude-review - example ─\n", false, "", "", ""},
 		{"quoted prompt and a short labelled rule of output", claudeRmPrompt + "─── note ─\n", false, "", "", ""},
 		{"quoted prompt and a labelled rule with text after it", claudeRmPrompt +
 			"────────────────────────────── PR #8 claude-review - example ─ and more\n", false, "", "", ""},
@@ -186,6 +226,63 @@ func TestPermissionPromptKey(t *testing.T) {
 	}
 	if a.key == other.key || codexA.key == codexB.key {
 		t.Fatal("another command is another prompt")
+	}
+}
+
+// Claude Code's countdown to its auto-block ("… will automatically block
+// this request in 0:19, …") sits over the question and ticks each second;
+// a 200x50 pane shows the dialog's title too, so the countdown is in the
+// lines the key reads (the T1 review's P3-2). The countdown line, and its
+// wrapped tail in a narrow pane, are left out of the key: one dialog keeps
+// one key while it ticks, and two dialogs still have two.
+func TestAPromptsKeyLeavesItsCountdownOut(t *testing.T) {
+	detect := func(screen string) permPrompt {
+		t.Helper()
+		p, ok := detectPermissionPrompt(screen)
+		if !ok {
+			t.Fatalf("no prompt in\n%s", screen)
+		}
+		return p
+	}
+	wide19, wide18 := detect(fmt.Sprintf(claudeCountdownWide, "0:19")), detect(fmt.Sprintf(claudeCountdownWide, "0:18"))
+	if wide19.header != "Bash command" {
+		t.Fatalf("header = %q, want the dialog's title (the key reads from it)", wide19.header)
+	}
+	if wide19.key != wide18.key {
+		t.Errorf("the whole dialog at 0:19 and at 0:18: keys %s and %s, want one", wide19.key, wide18.key)
+	}
+	if narrow19, narrow9 := detect(fmt.Sprintf(claudeCountdownNarrow, "0:19")), detect(fmt.Sprintf(claudeCountdownNarrow, "0:09")); narrow19.key != narrow9.key {
+		t.Errorf("the wrapped dialog at 0:19 and at 0:09: keys %s and %s, want one", narrow19.key, narrow9.key)
+	}
+	other := detect(strings.Replace(fmt.Sprintf(claudeCountdownWide, "0:18"), `rm -rf "$S/$v"`+"\n", `rm -rf "$S/$w"`+"\n", 1))
+	if other.key == wide19.key {
+		t.Error("another command under a countdown is another prompt")
+	}
+	if detect(fmt.Sprintf(claudeCountdownNarrow, "0:19")).key == wide19.key {
+		t.Error("another dialog under a countdown is another prompt")
+	}
+	three := detect(strings.Replace(fmt.Sprintf(claudeCountdownNarrow, "0:19"), "   2. No\n", "   2. Yes, and don't ask again\n   3. No\n", 1))
+	if three.key == detect(fmt.Sprintf(claudeCountdownNarrow, "0:19")).key {
+		t.Error("other options under the same countdown are another prompt: the countdown's tail ends at the question")
+	}
+	// A pane narrower still (a herdr pane) wraps the countdown before its
+	// time: the tail that ticks is left out too.
+	before := func(at string) string {
+		return strings.Replace(fmt.Sprintf(claudeCountdownNarrow, at), "block this request in "+at+", to avoid holding\n up an",
+			"block this request in\n "+at+", to avoid holding up an", 1)
+	}
+	if a, b := detect(before("0:19")), detect(before("0:18")); a.key != b.key {
+		t.Errorf("the countdown wrapped before its time, at 0:19 and at 0:18: keys %s and %s, want one", a.key, b.key)
+	}
+	// What the dialog's body says over a blank line is no countdown's tail:
+	// a card that happens to say "will automatically block" keeps the rest
+	// of the dialog in its key.
+	card := func(v string) string {
+		return strings.Replace(strings.Replace(fmt.Sprintf(claudeCountdownWide, "0:19"), "Copy the fixture and clear the mutant's folder",
+			"The hook will automatically block the push", 1), `variable path: "$S/$v"`, `variable path: "$S/`+v+`"`, 1)
+	}
+	if detect(card("$v")).key == detect(card("$w")).key {
+		t.Error("two dialogs whose card says it will automatically block, and that differ under it, are two prompts")
 	}
 }
 
@@ -479,6 +576,32 @@ func TestObserveDeniesClaudesScrolledDialogOnce(t *testing.T) {
 	evs := e.promptEvents(EventPromptDenied)
 	if len(evs) != 1 || !strings.Contains(evs[0].Message, "Do you want to proceed?") {
 		t.Fatalf("denied events = %+v, want one", evs)
+	}
+}
+
+// The deny guard holds for a dialog whose countdown ticks (the T1 review's
+// P3-2): the screen that still shows it after the deny, its countdown a few
+// seconds on, is the same prompt within denyCatchUp, and gets no second No.
+func TestObserveDeniesADialogWhoseCountdownTicksOnce(t *testing.T) {
+	e := newEnv(t)
+	e.started()
+	e.blockedOn(RoleClaude, fmt.Sprintf(claudeCountdownWide, "0:19"))
+	e.h.onKeys = func(f *fakeHerdr, target string, _ []string) { // the screen has not caught up; the countdown ticks
+		f.reads[target] = fmt.Sprintf(claudeCountdownWide, "0:18")
+	}
+	want := []string{claudeAgent + ":2", claudeAgent + ":esc"}
+	if o := e.observe()[RoleClaude]; o.Kind != ObsPromptDenied || !slices.Equal(e.keysSent(), want) {
+		t.Fatalf("tick 1 = %+v, keys %q; want one deny", o, e.keysSent())
+	}
+	e.clock.Add(5 * time.Second)
+	e.h.mu.Lock()
+	e.h.reads[claudeAgent] = fmt.Sprintf(claudeCountdownWide, "0:13")
+	e.h.mu.Unlock()
+	if o := e.observe()[RoleClaude]; o.Kind != ObsPromptDenied || !slices.Equal(e.keysSent(), want) {
+		t.Fatalf("5 s after the deny, the countdown at 0:13 = %+v, keys %q; want the same prompt left to catch up", o, e.keysSent())
+	}
+	if n := len(e.promptEvents(EventPromptDenied)); n != 1 {
+		t.Fatalf("denied events = %d, want 1", n)
 	}
 }
 

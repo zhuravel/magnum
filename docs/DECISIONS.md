@@ -7746,6 +7746,162 @@ skill versions); people add theirs to the sections before it, at the end of the 
     killed but one equivalent (the marks read with Contains in place of HasPrefix: the split marks never match a
     typed line either way). The real places and the mount table in runDoctor and daemonSys have no test of their
     own: a test never reaches a server.
+- **A permission prompt's key leaves Claude Code's countdown out** (2026-12-07, bridge T2, the T1 review's P3-2).
+  - Why: Claude Code draws "⚠ Claude Code will automatically block this request in 0:19, to avoid holding up an
+    unattended session" over its question, and the time ticks each second. A 200x50 pane (T1's F2) shows the
+    dialog's title, so the key (`promptKey`: its lines from the title to the last option) changed every second.
+    The deny guard (`denyCatchUp`: the same prompt within 10 s of its deny is a screen that has not caught up)
+    then took a screen that lagged behind the keys for a new prompt: a second `2` could reach the composer once
+    the dialog closed, and `continueAfterDeny` would refuse a composer that is not empty. The deny's own reread
+    took the ticked screen for a new prompt too, and sent no Esc.
+  - Now `promptKey` skips the countdown line (`permCountdown`: "will automatically block") and its wrapped tail:
+    the lines under it up to a blank line or the question. Digits elsewhere stay in the key, so two dialogs still
+    have two keys. The hooks dialog's key is unchanged (it has no question to stop at, so nothing is skipped).
+  - Tests that failed first: TestAPromptsKeyLeavesItsCountdownOut (the whole dialog at 0:19 and 0:18, the
+    wrapped one at 0:19 and 0:09) and TestObserveDeniesADialogWhoseCountdownTicksOnce (one `2` and one Esc, and no
+    second deny 5 s later at 0:13). Cases added for the mutants: a countdown wrapped before its time, other
+    options under the same countdown, and a card that says "will automatically block" over a blank line. Mutants,
+    all killed: no skip, no tail, a tail past the question, a tail over a blank line.
+- **The volume grant is named only while the pane's shell never answered** (2026-12-07, bridge T2, the T1 review's
+  P3-1).
+  - Why: T1's hint went on every timeout of a launch's three waits on Rex or herdr-core in a folder on another
+    volume, also after the shell proved it answers: the bypass wrapper's own wait after its echo came back, the
+    agent's start after it, and any launch in a reused pane whose shell has run for hours. With every slot on
+    /Volumes/Work, a Claude stuck at a login screen or a slow MCP start would get an attention line naming the
+    grant, and the hint pushed the real error out of it.
+  - Now the Manager keeps, in memory, the panes whose shell answered magnum (`answered`): the bypass wrapper's
+    echo came back there, or an agent it launched there came up (`markStarted` with a launch time: the shell ran
+    the launch line). `volumeHint` returns the error as it is for such a pane, so its own error stays first in
+    the attention line. StartAgent forgets the panes its look no longer lists (`forgetGoneAnswers`): a pane that
+    comes back under a gone one's id (herdr-core numbers a wiped state's terminals from t1 again) starts with no
+    proof, and the map holds no more than the listed panes.
+  - An idle-shell wait that passes is no proof: in the S13 trial the first `WaitIdleShell` passed (the shell was
+    the pane's process) while zsh hung in `/etc/zprofile`, and only the echo timed out. So the first wait and the
+    echo of a fresh pane still name the grant, as T1 built.
+  - Rejected: hinting only when the pane's screen shows no prompt (one more read on a path that already failed,
+    and a prompt drawn by a shell's theme before its startup files read the folder would hide it).
+  - Tests that failed first: TestALaunchNamesTheGrantOnlyUntilThePanesShellAnswered, in the trial's own setup (a
+    daemon bound to herdr, the judge's pane routed to Rex: the T1 review's M15): the first wait times out, the
+    grant; the echo came back and the agent's start times out, none, and none at the reused pane's next launch;
+    the wrapper's own wait times out after the echo, none; an agent came up and a later launch there times out,
+    none; herdr's pane on the same router asks nothing. TestAPaneGoneFromTheServerLosesItsShellsProof. Mutants,
+    all killed: no proof check, no proof from the echo, none from a launch, a proof from an adopted agent alone, no
+    forgetting, forgetting every pane, and M15 (the Manager's one backend in place of the pane's).
+- **The volume probe takes its herdr-core space away, and names a place only while it stays** (2026-12-07, bridge
+  T2, the T1 review's P3-3 and P3-4).
+  - Why: on herdr-core the probe's place had no removal. An Open that timed out after the core made the terminal
+    returned no group id, so the close removed nothing, and the terminal stayed on the core (which keeps terminals
+    across restarts), with a plain SKIP that did not name it. And the close returned the group's close error even
+    when the place's removal then worked: on Rex the window is gone once its shell exits, and herdr-core's
+    CloseGroup says gone when no terminal was live, so the row said the place stays though it was taken away.
+  - Now `hcterm.Backend.Destroy` takes the endpoint's space away: one `terminal.list` (finished ones too) of every
+    terminal labelled with the space, then kill and remove of each live one and remove of each finished one, in
+    any tab; one that went meanwhile is no error, and a terminal of another space the core may answer is left
+    alone. The probe's herdr-core place removes with it, as the Rex place removes with `session.destroy`. The
+    probe's close says the place stays only by the place's removal where there is one (the group's close is
+    tried first and its error dropped), and a place or group already gone is no error.
+  - Tests that failed first: TestDestroyTakesTheSpaceAwayWithEveryTerminalInIt (hcterm, no such method), with a
+    terminal made for an Open whose answer never came; TestTheVolumeProbeSaysAPlaceStaysOnlyWhenItIsStillThere
+    (a group that does not close, a group or a place gone already, a place that does not go, a place with no
+    removal: the T1 review's M6 among them); TestTheProbesPlaceIsASessionOrASpaceOfItsOwn now wants a removal on
+    both backends and herdr-core's to list the space. Mutants, all killed: finished terminals kept, no label
+    check, a gone terminal stops the rest, no removal on herdr-core, the group's error first, a removal only
+    after a clean close (M6), a gone place said to stay.
+- **A pane size is from 80x24 to 1000x500** (2026-12-07, bridge T2, the T1 review's P3-5).
+  - Why: `[rex] size` and `[herdr_core] size` took any side from 1 to 65535, the protocols' bound. 65535x65535
+    is about 4.3 G cells a pane, which could bring down magnum's Rex server with every review pane in it, and no
+    dialog fits in 1x1.
+  - Now `terminal.ParseSize` takes 80x24 (a terminal's classic size, which a dialog fits in) to 1000x500 (more
+    than any screen shows), each side alone, and its error names the range, which config's check passes on.
+  - Tests that failed first: TestParseSizeReadsColumnsByRows (both edges and one past each, each side alone,
+    and the range in every refusal). The config check's cases name the range too. Mutants, all killed: no lower
+    bound, the upper bound open, the rows bounded by the columns', the lower bound open.
+- **The volume probe's own pane starts at the configured size** (2026-12-07, bridge T2, the T1 review's P3-6).
+  - Why: `openScratch` built its adapters without `WithSize`, so the probe ran at 80x24 on Rex and the core's
+    headless size on herdr-core, unlike every other pane magnum makes there. Harmless (its reads are unwrapped),
+    but not what F2 promised.
+  - Now the probe's Rex place takes `[rex] size` and its herdr-core place `[herdr_core] size`.
+  - Test that failed first: TestTheProbesPlaceIsASessionOrASpaceOfItsOwn (each place at its own backend's
+    configured size). Mutants, both killed: no size on Rex, Rex's size on herdr-core.
+- **The volume probe runs in /bin/sh, and every line magnum types into a shell starts with one space**
+  (2026-12-07, bridge T2, the T1 review's P3-7).
+  - Why: the probe typed its POSIX listing (`d=…; [ -d "$d" ] || …; if …; then …; fi`) straight into the pane's
+    login shell, so a fish shell, which reads none of that, gave a false FAIL ("did not list … within 10s"). And
+    each line magnum typed into a shell (the probe's, the bypass line, the launch line on Rex and herdr-core, a
+    shell role's command) went into the user's shell history; zsh with `HIST_IGNORE_SPACE` (oh-my-zsh sets it),
+    bash with `ignorespace` and fish keep no line that starts with a space.
+  - Now the probe types ` /bin/sh -c '<script>' magnum-probe <folder> <volume> …`: the script is a constant in
+    single quotes and the folders are its args, each quoted as `execx.ShellQuote` does (fish reads that quoting
+    too, but for a backslash before a quote or another backslash), so the login shell runs /bin/sh alone. Its up
+    line is ` /bin/sh -c 'echo magnum-probe""-<nonce>:up' magnum-probe`. `terminal.SpaceFirst` puts one space
+    before a line (its own leading spaces left out); the probe, the herdrshim driver's launch line and its probe
+    line, the bypass line and `RunShell`'s line all go through it. A command into an agent (`/rename`, `/model`,
+    typeCommand) goes as it is: a slash command is read at the start of the composer. herdr's own `agent.start`
+    types its launch line itself, as before. No code compares a typed line with the screen in a way the space
+    breaks: the bypass and done markers are anchored on the shell's output (`^bypass:…`, `^MAGNUM_DONE_…`), the
+    probe's marks are trimmed output lines that start with the mark, the driver's probe looks for its sum's own
+    line, `lineTagged` uses Contains, and `modelShown` leaves out lines that hold the agent's command.
+  - Tests that failed first: TestTheVolumeProbeListsEachFolderFromTheServersOwnShell (the exact lines, both after
+    one space), TestTheVolumeProbePassesInAShellThatReadsNoPOSIX (a fish-like fake shell that refuses a line whose
+    own words hold `[` or `then`), TestEveryLineTheProbeTypesStartsWithOneSpace (Rex and herdr-core),
+    TestTheProbesLinesRunInBinSh (the typed lines run by /bin/sh itself: a folder not there yet read through its
+    volume, a name with a quote, a space, a `$` and a backquote, a folder of mode 000 and a gone volume a no),
+    TestEveryLineTheManagerTypesIntoAShellStartsWithOneSpace (agents: on herdr, and over the shim on Rex and
+    herdr-core with the bypass line, the probe, the launch line and a shell role's command),
+    TestAgentStartTypesTheKindAndItsQuotedArgsIntoAnIdleShell (herdrshim, Rex and herdr-core). The terminal
+    package has TestSpaceFirstPutsOneSpaceBeforeALine, and the contract suite's typed case now wants a line's
+    leading space typed as it is on every adapter. Mutants, all killed: no space on the launch line, the bypass
+    line, RunShell's line, the probe's lines or the driver's probe line, SpaceFirst keeping a line's own spaces,
+    no fallback to the volume, args unquoted, one shift for a pair.
+- **The words for herdr-core's grant name Herdr Core, or the app that started its core** (2026-12-07, bridge T2,
+  the T1 review's P3-8).
+  - Why: "Herdr Core" came from the app bundle hc links into, but macOS charges a process's reads to the app
+    responsible for it. Rex's server is right as named, since launchd runs it. hc starts its core from a terminal
+    or from magnum's daemon at its start, which may make that app the one macOS asks about. Nobody probed it live,
+    and the brief rules out a live TCC probe.
+  - Now `app.PaneServer` (and so `HeldVolume`, the launch's hint and the volume probe's FAIL, fix and WARN) names
+    herdr-core's program with `, or the app that started its core,` after it; the closing comma ends the aside,
+    since every sentence puts the program mid-sentence ("allow %s under", "hold %s from"). Rex's words stay.
+  - Tests that failed first: TestThePaneServerIsTheAppItsBinaryIsIn (both herdr-core cases) and
+    TestTheHerdrCoreProbeNamesTheAppThatStartedItsCoreToo (the FAIL's detail and fix, word for word). Mutants,
+    all killed: no hedge on the app's name, no hedge on the name the config gives.
+- **The reboot drain names where a session at work runs** (2026-12-07, bridge T2, the T1 review's P3-10).
+  - Why: `sessionsAtWork` said "talkable/talkable#4 at work in herdr (codex-judge)" for a pane on any backend,
+    as the dialog toast did before T1 F4, which sent you to the wrong app.
+  - Now it names the pane's place through `paneWhere`, as the toast does: the daemon's own binding's backend for
+    a pane of its own, the prefix's for a routed pane ("in Rex", "in herdr-core", "in herdr").
+  - Test that failed first: TestASessionAtWorkIsNamedWhereItsPaneIs (herdr's pane, the own binding on Rex, a
+    pane routed to Rex and one routed to herdr-core). Mutant, killed: the place of no pane (the binding's).
+- **No close of a PR's retired panes takes the pane a session waits to resume in** (2026-12-07, bridge T2, the
+  S13 fix-2 review's P3-4).
+  - Why: S13 fix 2 kept the reconcile from closing a PR's leftover panes while a session a restart ended waits to
+    resume (`restartLost`), but `closePanesJob` (after a lost session) and a park's `closeRetiredPanes` still
+    closed every idle shell no starting or live session records, and the lost session's pane is one. It takes a
+    PR with a session lost for another reason, or parked, while a gone mark holds the place, so it was rare.
+  - Now `closeRetiredPanes`, which both call, closes nothing while the PR has a session in `restartLost`
+    (`restartWaits`), and logs it at debug; the reconcile closes the panes once nothing waits, as before.
+  - Test that failed first: TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn (both closes while one
+    waits, then both once none does; the waiting session stays in the list). Mutants, both killed: no guard, a
+    guard that needs two sessions.
+- **A gone mark that clears while the PR's resume job runs resumes its session in that job** (2026-12-07, bridge
+  T2, the S13 fix-2 review's P3-3).
+  - Why: when a routed place answers present, `goneStill` drops its mark and queues a resume job for each PR whose
+    sessions wait (`queueResumes`). While that PR's job runs, `enqueueHeavy` refuses the key. The job put the
+    session that the mark held back when it ended, so the session waited for the reconcile, minutes later.
+  - Now `resumeInPanes` also returns the backends whose gone mark held a session (`goneMarkHolds` names the
+    backend, "" when no mark holds). Before `resumePanesJob` puts back what waits, it looks at those marks once
+    more (`anyMarkGone`). When one of them is gone, the job makes one more pass over what waits, with a fresh
+    look at the panes, so the session resumes in its pane now.
+  - That pass looks again only at the marks that held a session in it. So each further pass needs a mark that is
+    set and dropped again, which takes a later tick and 30 s (`markTooNew`), and the job never spins. A guard of
+    exactly one pass would only leave a second drop to the reconcile, so the job has none.
+  - Test that failed first: TestAGoneMarkThatClearsWhileTheResumeJobRunsResumesItsSessionOnce. The judge's loss
+    arrives at the job's first look, while the mark holds the reviewer, and the mark clears at its second look.
+    Both sessions resume once, nothing waits, and neither a later pass nor the reconcile starts them again. Before
+    the fix, only the judge resumed. The engine's fake herdr has an `onSnapshot` hook for it.
+  - Mutants, all killed: no extra pass; an extra pass while the mark still holds (the job spins and the test
+    times out); marks not reset for the extra pass (it spins); the sessions that waited kept after the extra
+    pass; the mark's backend not recorded.
 
 ## Screens and commands
 

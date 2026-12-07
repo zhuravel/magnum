@@ -16,9 +16,9 @@ package cli
 // are none.
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -133,9 +133,11 @@ func paneVolumeTargets(cfg *config.Config, volumes func([]string) []string, moun
 }
 
 // scratchPlace is the probe's place on a server: the backend its group
-// opens on, and remove, which takes the place itself away once its group is
-// closed (Rex's session; nil where the group is all of it: a herdr-core
-// space is a label on its terminals).
+// opens on, and remove, which takes the place itself away after its group's
+// close, whatever that said (Rex's session.destroy; herdr-core's Destroy of
+// every terminal labeled with the space, also one the core made for an Open
+// that timed out, whose group the probe never learned); nil where the group
+// is all of it.
 type scratchPlace struct {
 	backend terminal.Backend
 	remove  func(ctx context.Context) error
@@ -143,8 +145,10 @@ type scratchPlace struct {
 
 // openScratch is the probe's place labeled label on magnum's own server of
 // backend: a Rex session of its own on [rex] socket, or a herdr-core space of
-// its own in the core on [herdr_core] socket. It starts no server: on one
-// that is down the group's open fails.
+// its own in the core on [herdr_core] socket, each taken away by its remove,
+// its pane at the size of every pane magnum makes there ([rex] size,
+// [herdr_core] size). It starts no server: on one that is down the group's
+// open fails.
 func openScratch(cfg *config.Config, home, backend, label string) (scratchPlace, error) {
 	if backend == terminal.BackendRex {
 		cli, err := rexterm.FindCLI(cfg.Rex.Binary, home)
@@ -155,13 +159,15 @@ func openScratch(cfg *config.Config, home, backend, label string) (scratchPlace,
 		if err != nil {
 			return scratchPlace{}, err
 		}
+		b = b.WithSize(cfg.Rex.PaneSize())
 		return scratchPlace{backend: b, remove: b.Destroy}, nil
 	}
 	b, err := hcterm.New(terminal.Endpoint{Backend: backend, Name: label, Socket: cfg.HerdrCore.Socket})
 	if err != nil {
 		return scratchPlace{}, err
 	}
-	return scratchPlace{backend: b}, nil
+	b = b.WithSize(cfg.HerdrCore.PaneSize())
+	return scratchPlace{backend: b, remove: b.Destroy}, nil
 }
 
 // volumeProbe is one probe of a pane server's reads.
@@ -258,7 +264,7 @@ func (p volumeProbe) run(ctx context.Context) (doctorCheck, bool) {
 // each target and reads what it printed (pctx: the probe's deadline, under
 // ctx).
 func (p volumeProbe) probe(ctx, pctx context.Context, b terminal.Backend, pane string) doctorCheck {
-	if _, err := p.await(pctx, b, pane, p.waits.shell, "echo "+p.typed("up"), func(m map[string]string) bool { return hasKey(m, "up") }); err != nil {
+	if _, err := p.await(pctx, b, pane, p.waits.shell, p.up(), func(m map[string]string) bool { return hasKey(m, "up") }); err != nil {
 		if ctx.Err() != nil {
 			return p.unprobed(ctx.Err())
 		}
@@ -329,8 +335,8 @@ func (p volumeProbe) await(ctx context.Context, b terminal.Backend, pane string,
 // probe types it: split by "", so the line typed never reads as what it
 // prints.
 func (p volumeProbe) mark() string { return volumeMarkPrefix + p.nonce }
-func (p volumeProbe) typed(key string) string {
-	return strings.TrimSuffix(volumeMarkPrefix, "-") + `""-` + p.nonce + ":" + key
+func (p volumeProbe) typed() string {
+	return strings.TrimSuffix(volumeMarkPrefix, "-") + `""-` + p.nonce
 }
 
 // markLine reads a line the probe's shell printed: <marker>:<key>[:<value>].
@@ -351,21 +357,49 @@ func (p volumeProbe) marks(text string) map[string]string {
 	return out
 }
 
-// line is the probe's one line of POSIX shell: for each target, a listing
-// of its folder, or of its volume while the folder is not there yet, and
-// whether it read it ("ok", else "no"), then "end".
+// up is the probe's first line, which prints the up mark (binSh).
+func (p volumeProbe) up() string { return binSh("echo "+p.typed()+":up", nil) }
+
+// listScript is the probe's POSIX shell, which /bin/sh runs over its args
+// in pairs (a target's folder, then its volume): for each pair, a listing of
+// the folder, or of the volume while the folder is not there yet, and
+// whether it read it (mark:<pair>:ok, else no), then mark:end (%[1]s: the
+// mark as typed).
+const listScript = `n=0; while [ $# -gt 1 ]; do d=$1; [ -d "$d" ] || d=$2; ` +
+	`if /bin/ls -a -- "$d" >/dev/null 2>&1; then echo %[1]s:$n:ok; else echo %[1]s:$n:no; fi; ` +
+	`n=$((n+1)); shift 2; done; echo %[1]s:end`
+
+// line is the probe's one line, the listing of each target (listScript,
+// binSh).
 func (p volumeProbe) line() string {
-	var b strings.Builder
-	for i, t := range p.targets {
-		fmt.Fprintf(&b, `d=%s; [ -d "$d" ] || d=%s; if /bin/ls -a -- "$d" >/dev/null 2>&1; then echo %s; else echo %s; fi; `,
-			execx.ShellQuote(t.dir), execx.ShellQuote(t.volume), p.typed(fmt.Sprintf("%d:ok", i)), p.typed(fmt.Sprintf("%d:no", i)))
+	args := make([]string, 0, 2*len(p.targets))
+	for _, t := range p.targets {
+		args = append(args, t.dir, t.volume)
 	}
-	b.WriteString("echo " + p.typed("end"))
-	return b.String()
+	return binSh(fmt.Sprintf(listScript, p.typed()), args)
+}
+
+// binSh is the line that has /bin/sh run script with args, after one space
+// (terminal.SpaceFirst): the pane's login shell runs /bin/sh alone, so one
+// that reads no POSIX syntax (fish) runs the script all the same. The
+// script goes in single quotes and each arg is quoted as sh, bash and zsh
+// read it back (execx.ShellQuote: a quote in it closed, escaped and
+// reopened), fish too but for a folder whose name holds a backslash before
+// a quote or another backslash; $0 is magnum-probe.
+func binSh(script string, args []string) string {
+	var b strings.Builder
+	b.WriteString("/bin/sh -c " + execx.ShellQuote(script) + " magnum-probe")
+	for _, a := range args {
+		b.WriteString(" " + execx.ShellQuote(a))
+	}
+	return terminal.SpaceFirst(b.String())
 }
 
 // close closes the probe's group (none for "") and takes its place away,
-// under a deadline of its own that outlives ctx's end.
+// under a deadline of its own that outlives ctx's end. Its error says the
+// place is still there: the place's removal alone says it where there is
+// one (a group that did not close goes with its place), and a place or a
+// group that is gone already is no error.
 func (p volumeProbe) close(ctx context.Context, place scratchPlace, group string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.waits.close)
 	defer cancel()
@@ -374,7 +408,10 @@ func (p volumeProbe) close(ctx context.Context, place scratchPlace, group string
 		err = place.backend.CloseGroup(ctx, group)
 	}
 	if place.remove != nil {
-		err = cmp.Or(err, place.remove(ctx))
+		err = place.remove(ctx)
+	}
+	if errors.Is(err, terminal.ErrGone) {
+		return nil
 	}
 	return err
 }

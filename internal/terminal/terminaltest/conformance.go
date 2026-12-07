@@ -375,10 +375,15 @@ func (s suite) typedCase(t *testing.T) {
 	if err := h.Backend.Keys(ctx, root.ID, terminal.KeyCtrlC, "y", terminal.KeyEnter); err != nil {
 		t.Fatal(err)
 	}
+	// A line's leading space is typed as it is (terminal.SpaceFirst: a shell
+	// with HIST_IGNORE_SPACE keeps no line so typed in its history).
+	if err := h.Backend.Run(ctx, root.ID, terminal.SpaceFirst("echo unrecorded")); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.Backend.Run(ctx, root.ID, "exit"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"run:echo hello", "key:ctrl+c", "key:y", "key:enter", "run:exit"}
+	want := []string{"run:echo hello", "key:ctrl+c", "key:y", "key:enter", "run: echo unrecorded", "run:exit"}
 	if got := h.Typed(root.ID); !slices.Equal(got, want) {
 		t.Fatalf("typed %q, want %q", got, want)
 	}

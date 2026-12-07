@@ -431,7 +431,7 @@ func TestAPaneThatIsNotListedIsNeitherQuietNorGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waiting := r.e.resumeInPanes(r.ctx, pr, []int64{ss[0].ID}, snap)
+	waiting, _ := r.e.resumeInPanes(r.ctx, pr, []int64{ss[0].ID}, snap)
 	r.settle()
 	if got := starts(r.harness, r.sandbox.ID)[before:]; len(got) != 0 {
 		t.Fatalf("resumed %q in a pane that is not listed", got)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -21,22 +24,71 @@ import (
 // probeServer is a fake pane server whose shells answer the volume probe as
 // a shell would: the first drop up lines are lost (a shell that starts may
 // drop what is typed meanwhile), a deaf shell answers none, and the probe's
-// line prints reads[i] for target i, "" being a read that never ends (the
-// shell waits there and prints nothing after it).
+// listing prints reads[i] for target i, "" being a read that never ends (the
+// shell waits there and prints nothing after it). A fish shell reads no
+// POSIX syntax: a line whose own words hold a [ or a then fails whole. A
+// slow shell drops the up lines typed within upAfter of the first, and
+// prints its listing listAfter after it was typed (a read shows it then).
 type probeServer struct {
-	f       *terminaltest.Fake
-	drop    int // up lines the shell drops
-	ups     int // up lines typed
-	deaf    bool
-	reads   []string
-	onLine  func()
-	lines   []string // the probe lines typed
-	opened  []string // the places' labels open was asked for
-	removed int
+	f           *terminaltest.Fake
+	drop        int // up lines the shell drops
+	ups         int // up lines typed
+	deaf        bool
+	fish        bool
+	reads       []string
+	onLine      func()
+	lines       []string // the probe's listing lines typed
+	typed       []string // every line typed, as typed
+	opened      []string // the places' labels open was asked for
+	removed     int
+	unremovable error // what removing the place answers (nil: it goes)
+
+	upAfter, listAfter time.Duration
+	firstUp            time.Time
+	pending            []pendingPrint
+}
+
+// pendingPrint is output a slow shell prints at a time to come.
+type pendingPrint struct {
+	at         time.Time
+	pane, text string
+}
+
+// print prints text in pane, after delay when it is not 0 (pending, which
+// a read flushes once its time has come).
+func (s *probeServer) print(pane, text string, delay time.Duration) {
+	if delay == 0 {
+		s.f.Print(pane, text)
+		return
+	}
+	s.pending = append(s.pending, pendingPrint{at: time.Now().Add(delay), pane: pane, text: text})
+}
+
+// probeBackend is the fake as the probe's place holds it: a read first
+// prints the slow shell's output whose time has come.
+type probeBackend struct {
+	*terminaltest.Fake
+	s *probeServer
+}
+
+func (b probeBackend) Read(ctx context.Context, pane string, r terminal.ReadSpec) (terminal.Screen, error) {
+	b.s.pending = slices.DeleteFunc(b.s.pending, func(p pendingPrint) bool {
+		if time.Now().Before(p.at) {
+			return false
+		}
+		b.Print(p.pane, p.text)
+		return true
+	})
+	return b.Fake.Read(ctx, pane, r)
 }
 
 func newProbeServer(reads ...string) *probeServer {
-	s := &probeServer{f: terminaltest.NewFake(terminal.Endpoint{Backend: terminal.BackendRex, Name: "scratch", Socket: testRexSocket},
+	return newProbeServerOn(terminal.BackendRex, reads...)
+}
+
+// newProbeServerOn is newProbeServer on a server of backend.
+func newProbeServerOn(backend string, reads ...string) *probeServer {
+	s := &probeServer{f: terminaltest.NewFake(terminal.Endpoint{Backend: backend, Name: "scratch", Socket: testRexSocket},
 		terminal.Traits{}), reads: reads}
 	s.f.OnInput(func(pane string, typed []string) {
 		for _, in := range typed {
@@ -52,43 +104,117 @@ func newProbeServer(reads ...string) *probeServer {
 var typedMark = regexp.MustCompile(`magnum-probe""-([0-9a-f]+):`)
 
 // answer prints what a shell prints for line: the line itself after a
-// prompt, then its output.
+// prompt, then its output. The shell runs an echo, and /bin/sh -c's script
+// as /bin/sh runs the probe's two (its up echo, and its listing of each
+// pair of args, a folder and its volume); a fish shell first refuses a line
+// whose own words are POSIX syntax.
 func (s *probeServer) answer(pane, line string) {
+	s.typed = append(s.typed, line)
+	prompt := "alice@example ~ % " + line
+	words, bare := shWords(line)
+	if s.fish && (slices.Contains(bare, "[") || slices.Contains(bare, "then")) {
+		s.f.Print(pane, prompt+"\nfish: Unknown command: [\nalice@example ~ % ")
+		return
+	}
+	var args []string
+	if len(words) >= 3 && words[0] == "/bin/sh" && words[1] == "-c" {
+		args = words[3:]
+		words, _ = shWords(words[2])
+	}
 	m := typedMark.FindStringSubmatch(line)
-	if m == nil {
+	if m == nil || len(words) == 0 {
 		return
 	}
 	mark := "magnum-probe-" + m[1]
-	if strings.HasPrefix(line, "echo ") && strings.HasSuffix(line, ":up") {
+	if words[0] == "echo" && strings.HasSuffix(words[len(words)-1], ":up") {
 		s.ups++
+		if s.firstUp.IsZero() {
+			s.firstUp = time.Now()
+		}
 		switch {
 		case s.deaf:
 		case s.drop > 0:
 			s.drop--
+		case time.Since(s.firstUp) < s.upAfter:
 		default:
-			s.f.Print(pane, "alice@example ~ % "+line+"\n"+mark+":up")
+			s.f.Print(pane, prompt+"\n"+strings.Join(words[1:], " "))
 		}
+		return
+	}
+	if !strings.Contains(line, "/bin/ls -a") || len(args) == 0 {
 		return
 	}
 	s.lines = append(s.lines, line)
 	if s.onLine != nil {
 		s.onLine()
 	}
-	out := []string{"alice@example ~ % " + line}
-	for i, r := range s.reads {
-		if r == "" {
+	out := []string{prompt}
+	for i := range (len(args) - 1) / 2 {
+		if i >= len(s.reads) || s.reads[i] == "" {
 			s.f.Print(pane, strings.Join(out, "\n"))
 			return
 		}
-		out = append(out, fmt.Sprintf("%s:%d:%s", mark, i, r))
+		out = append(out, fmt.Sprintf("%s:%d:%s", mark, i, s.reads[i]))
 	}
-	s.f.Print(pane, strings.Join(append(out, mark+":end", "alice@example ~ % "), "\n"))
+	s.print(pane, strings.Join(append(out, mark+":end", "alice@example ~ % "), "\n"), s.listAfter)
+}
+
+// shWords splits line into its words as a POSIX shell reads them: a single
+// quote keeps all up to the next, a double quote all up to the next (a
+// backslash in it keeps the byte after it), a backslash outside quotes the
+// byte after it, and a blank or a ; ends a word. bare are the words read
+// with no quote or backslash in them: the shell's own syntax ([, then) is
+// among those.
+func shWords(line string) (words, bare []string) {
+	var w strings.Builder
+	in, quoted := false, false
+	end := func() {
+		if in {
+			words = append(words, w.String())
+			if !quoted {
+				bare = append(bare, w.String())
+			}
+		}
+		w.Reset()
+		in, quoted = false, false
+	}
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == ' ' || c == '\t' || c == ';':
+			end()
+		case c == '\'':
+			in, quoted = true, true
+			j := strings.IndexByte(line[i+1:], '\'')
+			if j < 0 {
+				j = len(line) - i - 1
+			}
+			w.WriteString(line[i+1 : i+1+j])
+			i += j + 1
+		case c == '"':
+			in, quoted = true, true
+			for i++; i < len(line) && line[i] != '"'; i++ {
+				if line[i] == '\\' && i+1 < len(line) {
+					i++
+				}
+				w.WriteByte(line[i])
+			}
+		case c == '\\' && i+1 < len(line):
+			in, quoted = true, true
+			i++
+			w.WriteByte(line[i])
+		default:
+			in = true
+			w.WriteByte(c)
+		}
+	}
+	end()
+	return words, bare
 }
 
 // open is the probe's open on the fake: its removal counted.
 func (s *probeServer) open(_ context.Context, label string) (scratchPlace, error) {
 	s.opened = append(s.opened, label)
-	return scratchPlace{backend: s.f, remove: func(context.Context) error { s.removed++; return nil }}, nil
+	return scratchPlace{backend: probeBackend{s.f, s}, remove: func(context.Context) error { s.removed++; return s.unremovable }}, nil
 }
 
 // testWaits are the probe's deadlines in a test: short ones for what never
@@ -124,7 +250,8 @@ var (
 // its own a shell starts in your home folder, answers a first line (typed
 // again while the shell drops it), and lists each folder, or its volume
 // while the folder is not there yet, in one line whose marks never read as
-// what it prints. Each folder read passes, and the place is taken away.
+// what it prints. /bin/sh runs both lines, each typed after one space. Each
+// folder read passes, and the place is taken away.
 func TestTheVolumeProbeListsEachFolderFromTheServersOwnShell(t *testing.T) {
 	s := newProbeServer("ok", "ok")
 	s.drop = 1
@@ -143,17 +270,100 @@ func TestTheVolumeProbeListsEachFolderFromTheServersOwnShell(t *testing.T) {
 		!slices.Equal(s.f.Calls()[i].Args, []string{"magnum-volume-probe-c0ffee17", "/Users/alice"}) {
 		t.Errorf("the probe's group: %+v, want its label and a shell in your home folder", s.f.Calls())
 	}
-	want := `d=/Volumes/Work/review/talkable.review1; [ -d "$d" ] || d=/Volumes/Work; if /bin/ls -a -- "$d" >/dev/null 2>&1; ` +
-		`then echo magnum-probe""-c0ffee17:0:ok; else echo magnum-probe""-c0ffee17:0:no; fi; ` +
-		`d='/Volumes/Work/factory/alice'\''s shop1'; [ -d "$d" ] || d=/Volumes/Work; if /bin/ls -a -- "$d" >/dev/null 2>&1; ` +
-		`then echo magnum-probe""-c0ffee17:1:ok; else echo magnum-probe""-c0ffee17:1:no; fi; echo magnum-probe""-c0ffee17:end`
+	want := ` /bin/sh -c 'n=0; while [ $# -gt 1 ]; do d=$1; [ -d "$d" ] || d=$2; if /bin/ls -a -- "$d" >/dev/null 2>&1; ` +
+		`then echo magnum-probe""-c0ffee17:$n:ok; else echo magnum-probe""-c0ffee17:$n:no; fi; n=$((n+1)); shift 2; done; ` +
+		`echo magnum-probe""-c0ffee17:end' magnum-probe /Volumes/Work/review/talkable.review1 /Volumes/Work ` +
+		`'/Volumes/Work/factory/alice'\''s shop1' /Volumes/Work`
 	if len(s.lines) != 1 || s.lines[0] != want {
 		t.Errorf("probe lines %q, want\n%s", s.lines, want)
+	}
+	up := ` /bin/sh -c 'echo magnum-probe""-c0ffee17:up' magnum-probe`
+	if !slices.Equal(s.typed, []string{up, up, want}) {
+		t.Errorf("typed %q, want the up line twice, then the listing", s.typed)
 	}
 	if s.ups != 2 {
 		t.Errorf("the first line was typed %d times, want twice (the shell dropped the first)", s.ups)
 	}
 	s.closed(t)
+}
+
+// A login shell that reads no POSIX syntax (fish: no [, no if ...; then)
+// gives no false FAIL: the probe hands its lines to /bin/sh -c, so the
+// pane's shell runs /bin/sh alone, its args quoted as every shell reads
+// them, and the folders read pass.
+func TestTheVolumeProbePassesInAShellThatReadsNoPOSIX(t *testing.T) {
+	s := newProbeServer("ok", "ok")
+	s.fish = true
+	if c, _ := s.probe(reviewTarget, shopTarget).run(t.Context()); c.Status != doctorPass {
+		t.Fatalf("probe in a fish shell = %+v, want a PASS", c)
+	}
+	s.closed(t)
+}
+
+// Every line the probe types starts with one space, on Rex and on
+// herdr-core alike: a shell that keeps no line so typed in its history
+// (zsh's HIST_IGNORE_SPACE, which oh-my-zsh sets, bash's ignorespace, fish)
+// keeps none of the probe's.
+func TestEveryLineTheProbeTypesStartsWithOneSpace(t *testing.T) {
+	for _, backend := range []string{terminal.BackendRex, terminal.BackendHerdrCore} {
+		s := newProbeServerOn(backend, "ok", "no")
+		s.drop = 1
+		if c, _ := s.probe(reviewTarget, shopTarget).run(t.Context()); c.Status != doctorFail {
+			t.Fatalf("%s: probe = %+v, want the FAIL of a folder it cannot list", backend, c)
+		}
+		if len(s.typed) != 3 {
+			t.Fatalf("%s: typed %q, want the up line twice and the listing", backend, s.typed)
+		}
+		for _, line := range s.typed {
+			if !strings.HasPrefix(line, " ") || strings.HasPrefix(line, "  ") {
+				t.Errorf("%s: typed %q, want it after one space", backend, line)
+			}
+		}
+	}
+}
+
+// The probe's lines are POSIX shell that /bin/sh itself runs: its up line
+// prints the up mark, and its listing says, for each folder, whether it
+// listed it (a folder not there yet: its volume), a folder whose name holds
+// a quote, a space, a $ and a backquote among them, and one it cannot read
+// (mode 000) or whose volume is gone too a no.
+func TestTheProbesLinesRunInBinSh(t *testing.T) {
+	root := t.TempDir()
+	readable := filepath.Join(root, "talkable.review1")
+	odd := filepath.Join(root, "alice's shop $HOME `id`")
+	locked := filepath.Join(root, "locked")
+	for _, d := range []string{readable, odd, locked} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	gone := filepath.Join(root, "gone")
+	p := volumeProbe{nonce: "c0ffee17", targets: []volumeTarget{{dir: readable, volume: root},
+		{dir: filepath.Join(root, "not-yet"), volume: root}, {dir: odd, volume: root}, {dir: locked, volume: root},
+		{dir: filepath.Join(gone, "x"), volume: gone}}}
+	sh := func(line string) map[string]string {
+		t.Helper()
+		words, _ := shWords(line)
+		if len(words) < 3 || words[0] != "/bin/sh" || words[1] != "-c" {
+			t.Fatalf("the line %q is no /bin/sh -c", line)
+		}
+		out, err := exec.CommandContext(t.Context(), words[0], words[1:]...).Output()
+		if err != nil {
+			t.Fatalf("/bin/sh of %q: %v", line, err)
+		}
+		return p.marks(string(out))
+	}
+	if got := sh(p.up()); !maps.Equal(got, map[string]string{"up": ""}) {
+		t.Errorf("the up line printed the marks %v, want up alone", got)
+	}
+	want := map[string]string{"0": "ok", "1": "ok", "2": "ok", "3": "no", "4": "no", "end": ""}
+	if got := sh(p.line()); !maps.Equal(got, want) {
+		t.Errorf("the listing printed the marks %v, want %v", got, want)
+	}
 }
 
 // A folder the server's shell never finishes reading is macOS holding the
@@ -194,6 +404,29 @@ func TestTheVolumeProbeFailsWhenTheServerCannotListAFolder(t *testing.T) {
 		t.Errorf("detail = %q, want %q", c.Detail, want)
 	}
 	if want := stall.Grant("Rex Server") + " (or make the folder readable), then `magnum doctor` again"; c.Fix != want {
+		t.Errorf("fix = %q, want %q", c.Fix, want)
+	}
+	s.closed(t)
+}
+
+// On herdr-core the FAIL hedges the program to allow (the T1 review's P3-8):
+// macOS charges a process to the app responsible for it, and hc may start
+// the core from a terminal or from magnum's daemon, so the words name the
+// core's app, or the app that started its core.
+func TestTheHerdrCoreProbeNamesTheAppThatStartedItsCoreToo(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.HerdrCore.Binary = filepath.Join(t.TempDir(), "hc") // not there: named as the config names it
+	s := newProbeServerOn(terminal.BackendHerdrCore, "")
+	p := s.probe(reviewTarget)
+	p.name, p.server, p.program = "herdr-core volumes", paneServerWords(terminal.BackendHerdrCore), app.PaneServer(cfg, terminal.BackendHerdrCore)
+	p.waits.read = 50 * time.Millisecond
+	c, _ := p.run(t.Context())
+	if want := "magnum's herdr-core core did not list /Volumes/Work/review/talkable.review1 within 50ms: macOS may hold hc, " +
+		"or the app that started its core, from reading /Volumes/Work (a prompt may be waiting there)"; c.Status != doctorFail || c.Detail != want {
+		t.Errorf("probe = %+v, want a FAIL whose detail is %q", c, want)
+	}
+	if want := "allow hc, or the app that started its core, under System Settings > Privacy & Security > Files and Folders > " +
+		"Removable Volumes, then `magnum doctor` again"; c.Fix != want {
 		t.Errorf("fix = %q, want %q", c.Fix, want)
 	}
 	s.closed(t)
@@ -305,6 +538,21 @@ func TestTheVolumeProbeNeverWaitsPastItsDeadline(t *testing.T) {
 	}
 }
 
+// The probe's deadline is the shell's wait and the read's together: a shell
+// that answers late in its wait still has the read's whole wait for its
+// listing (the T1 review's M11). Here the shell answers 1.2 s into a wait
+// of 2 s and lists 1.3 s after that, past 2 s from the start.
+func TestTheProbesDeadlineIsTheShellsWaitAndTheReadsTogether(t *testing.T) {
+	s := newProbeServer("ok")
+	s.upAfter, s.listAfter = 1200*time.Millisecond, 1300*time.Millisecond
+	p := s.probe(reviewTarget)
+	p.waits.shell, p.waits.read = 2*time.Second, 2*time.Second
+	if c, _ := p.run(t.Context()); c.Status != doctorPass {
+		t.Fatalf("probe = %+v, want a PASS: the listing came within the read's wait", c)
+	}
+	s.closed(t)
+}
+
 // A place the probe could not take away is said beside its finding, with
 // its label, so you can close it by hand.
 func TestTheVolumeProbeSaysAPlaceItCouldNotTakeAway(t *testing.T) {
@@ -319,6 +567,59 @@ func TestTheVolumeProbeSaysAPlaceItCouldNotTakeAway(t *testing.T) {
 	if c.Status != doctorPass || !strings.HasSuffix(c.Detail, "; its scratch place magnum-volume-probe-c0ffee17 stays on the server: "+
 		"rex session.destroy: no answer") {
 		t.Fatalf("probe whose place stays = %+v, want a PASS that names the place", c)
+	}
+}
+
+// The place is taken away by its removal whatever its group's close said
+// (the T1 review's P3-9 M6), and is said to stay only when it is still
+// there (P3-4): a Rex session or a herdr-core space is the place, so its
+// removal alone says it, and a removal that finds it gone already is done.
+// A place with no removal (its group is all of it) is done when its group
+// is gone.
+func TestTheVolumeProbeSaysAPlaceStaysOnlyWhenItIsStillThere(t *testing.T) {
+	const stays = "; its scratch place magnum-volume-probe-c0ffee17 stays on the server: "
+	for _, c := range []struct {
+		name                string
+		closeErr, removeErr error
+		noRemove            bool
+		said                string // what the row says stays ("": nothing)
+	}{
+		{"its group does not close, the place goes", errors.New("rex session.close_window: no answer"), nil, false, ""},
+		{"its group is gone already, the place goes", fmt.Errorf("hc terminal.list: %w", terminal.ErrGone), nil, false, ""},
+		{"the place is gone already", nil, fmt.Errorf("rex session.destroy: %w: no session", terminal.ErrGone), false, ""},
+		{"the place does not go", fmt.Errorf("hc terminal.list: %w", terminal.ErrGone), errors.New("rex session.destroy: no answer"),
+			false, "rex session.destroy: no answer"},
+		{"no removal, its group gone already", fmt.Errorf("hc terminal.list: %w", terminal.ErrGone), nil, true, ""},
+		{"no removal, its group does not close", errors.New("hc terminal.kill: no answer"), nil, true, "hc terminal.kill: no answer"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newProbeServer("ok")
+			if c.closeErr != nil {
+				s.f.Fail("CloseGroup", c.closeErr)
+			}
+			s.unremovable = c.removeErr
+			p := s.probe(reviewTarget)
+			if c.noRemove {
+				p.open = func(ctx context.Context, label string) (scratchPlace, error) {
+					place, err := s.open(ctx, label)
+					place.remove = nil
+					return place, err
+				}
+			}
+			ch, _ := p.run(t.Context())
+			if ch.Status != doctorPass {
+				t.Fatalf("probe = %+v, want a PASS", ch)
+			}
+			switch {
+			case c.said == "" && strings.Contains(ch.Detail, "stays on the server"):
+				t.Errorf("detail = %q, want no place said to stay", ch.Detail)
+			case c.said != "" && !strings.HasSuffix(ch.Detail, stays+c.said):
+				t.Errorf("detail = %q, want it to end with %q", ch.Detail, stays+c.said)
+			}
+			if want := map[bool]int{false: 1, true: 0}[c.noRemove]; s.removed != want {
+				t.Errorf("the place was removed %d times, want %d", s.removed, want)
+			}
+		})
 	}
 }
 
@@ -503,7 +804,8 @@ func TestDoctorProbesTheVolumesOfEachPaneServerItChecks(t *testing.T) {
 }
 
 // The real place opens nothing and starts no server: a Rex session or a
-// herdr-core space of the probe's label on magnum's own sockets.
+// herdr-core space of the probe's label on magnum's own sockets, its pane
+// at the backend's configured size.
 func TestTheProbesPlaceIsASessionOrASpaceOfItsOwn(t *testing.T) {
 	rex := filepath.Join(t.TempDir(), "rex")
 	if err := os.WriteFile(rex, []byte("#!/bin/sh\nexit 9\n"), 0o755); err != nil {
@@ -511,7 +813,11 @@ func TestTheProbesPlaceIsASessionOrASpaceOfItsOwn(t *testing.T) {
 	}
 	cfg := config.Defaults()
 	cfg.Rex.Binary, cfg.Rex.Socket, cfg.HerdrCore.Socket = rex, testRexSocket, testHCSocket
-	for _, c := range []struct{ backend, socket string }{{terminal.BackendRex, testRexSocket}, {terminal.BackendHerdrCore, testHCSocket}} {
+	cfg.Rex.Size, cfg.HerdrCore.Size = "160x48", "120x40"
+	for _, c := range []struct {
+		backend, socket string
+		cols, rows      int
+	}{{terminal.BackendRex, testRexSocket, 160, 48}, {terminal.BackendHerdrCore, testHCSocket, 120, 40}} {
 		place, err := openScratch(cfg, t.TempDir(), c.backend, "magnum-volume-probe-c0ffee17")
 		if err != nil {
 			t.Fatalf("%s: %v", c.backend, err)
@@ -520,9 +826,22 @@ func TestTheProbesPlaceIsASessionOrASpaceOfItsOwn(t *testing.T) {
 		if ep := place.backend.Endpoint(); ep != want {
 			t.Errorf("%s: the place is %+v, want %+v", c.backend, ep, want)
 		}
-		if (place.remove != nil) != (c.backend == terminal.BackendRex) {
-			t.Errorf("%s: remove set %v, want it for Rex's session alone", c.backend, place.remove != nil)
+		if place.remove == nil {
+			t.Errorf("%s: no removal of the place, want one (a Rex session, a herdr-core space: the T1 review's P3-3)", c.backend)
 		}
+		// Its pane starts at the configured size, as every pane magnum
+		// makes there (the T1 review's P3-6).
+		if sized, ok := place.backend.(interface{ Size() terminal.Size }); !ok || sized.Size() != (terminal.Size{Cols: c.cols, Rows: c.rows}) {
+			t.Errorf("%s: the place's panes start at %+v, want %dx%d", c.backend, place.backend, c.cols, c.rows)
+		}
+	}
+	// herdr-core's removal lists the space's terminals (hcterm's Destroy),
+	// here on a socket where no core answers.
+	cfg.HerdrCore.Socket = filepath.Join(t.TempDir(), "none.sock")
+	if place, err := openScratch(cfg, t.TempDir(), terminal.BackendHerdrCore, "magnum-volume-probe-c0ffee17"); err != nil || place.remove == nil {
+		t.Fatalf("herdr-core's place: %+v, %v", place, err)
+	} else if err := place.remove(t.Context()); err == nil || !strings.Contains(err.Error(), "terminal.list") {
+		t.Errorf("removing herdr-core's place where no core answers = %v, want terminal.list's error", err)
 	}
 	cfg.Rex.Binary = filepath.Join(t.TempDir(), "none")
 	if _, err := openScratch(cfg, t.TempDir(), terminal.BackendRex, "magnum-volume-probe-c0ffee17"); err == nil {

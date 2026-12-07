@@ -458,8 +458,9 @@ variable is set, because that window shows your core session.
 `size` in either table (`"200x50"`) is the size, in columns by rows, that magnum's new panes start at
 there. A pane that no app shows keeps that size, so an agent's dialog with its options fits on its screen.
 `""` is the backend's own size: 80x24 on Rex, the core's headless size on herdr-core (200x120 unless hc's
-configuration says otherwise). Each side must be from 1 to 65535. A Rex for Mac window that owns the block,
-or a Herdr app window that attaches to the terminal, resizes it to the window. `[herdr]` has no such key.
+configuration says otherwise). A size must be from 80x24 to 1000x500: the server holds every cell of each
+pane, and a dialog does not fit in less. A Rex for Mac window that owns the block, or a Herdr app window that
+attaches to the terminal, resizes it to the window. `[herdr]` has no such key.
 
 ```toml
 [rex]
@@ -490,18 +491,25 @@ runs on by itself (its own process session, not a job of launchd's) until a rebo
 macOS asks each program before it reads a volume other than the boot volume (Removable Volumes). Until you
 allow magnum's pane server, a shell whose folder is on such a volume (`/Volumes/Work`) waits at its start for
 that consent, and the agent never starts in it. The program to allow is the app the server's binary is in:
-`Rex Server` for the rex CLI in Rex for Mac's server bundle, `Herdr Core` for hc. When a launch on Rex or
-herdr-core times out in a pane whose folder is on such a volume, the start's error and the PR's attention line
+`Rex Server` for the rex CLI in Rex for Mac's server bundle, `Herdr Core` for hc. macOS charges a program's
+reads to the app responsible for it. launchd runs Rex's server, but hc starts its core from a terminal or from
+magnum's daemon, so for herdr-core magnum names `Herdr Core, or the app that started its core`. When a launch
+on Rex or herdr-core times out in a pane whose folder is on such a volume, the start's error and the PR's attention line
 name the likely cause and the fix: `macOS may hold Rex Server from reading /Volumes/Work, where the pane's
 shell starts: the launch timed out`, then `allow Rex Server under System Settings > Privacy & Security > Files
-and Folders > Removable Volumes (a prompt may be waiting there), then magnum review <PR>`. On Linux there is no
-such grant.
+and Folders > Removable Volumes (a prompt may be waiting there), then magnum review <PR>`. Only while the pane's
+shell has not answered magnum: once the bypass wrapper's echo comes back, or an agent magnum launched comes up in
+the pane, that shell is past its startup files, so a later timeout in the pane (the agent's start, a launch in the
+reused pane) names no grant and its own error stays in the attention line. On Linux there is no such grant.
 
 `magnum doctor` and `magnum panes up` ask the server before a launch does. The server opens a scratch place of
 its own (a Rex session or a herdr-core space named `magnum-volume-probe-<nonce>`), and a shell in it starts in
 your home folder. That shell lists each folder on such a volume that magnum's panes start in or clone into: each
 pool's first slot and main clone, each factory repository's first copy and main clone, and each watch's
-`clone_root`. The probe then takes its place away, also when it fails. Doctor shows the result in a `rex volumes`
+`clone_root`. The probe hands its lines to `/bin/sh -c`, so a login shell that reads no POSIX syntax (fish) gives
+no false FAIL. The probe then takes its place away, also when it fails: Rex's session goes with every block in it,
+and every terminal labelled with the herdr-core space is killed and removed, also one the core made for an open
+that timed out. The row names the place only when it is still there after that. Doctor shows the result in a `rex volumes`
 or `herdr-core volumes` row for each server it checks. A folder that the shell does not list within 10 seconds is a
 FAIL: `magnum's Rex server did not list /Volumes/Work/... within 10s: macOS may hold Rex Server from reading
 /Volumes/Work (a prompt may be waiting there)`. The fix is the grant, then `magnum doctor` again. A folder that the
@@ -530,7 +538,8 @@ wait. Its prompts are settled from its transcript first. Then it resumes its own
   not answer, or whose watch's place may be bound again, waits, and the reconcile, a later job of the
   PR or that place's answer that it is there tries it again. A held PR's sessions resume at the
   reconcile after the work lets go, and a round resumes the roles it runs itself. While a session
-  waits, the reconcile closes none of its PR's leftover panes. A session whose pane is gone, or that
+  waits, magnum closes none of its PR's leftover panes: not the reconcile, not the close after a lost
+  session and not the close after a park. A session whose pane is gone, or that
   has no conversation of its own, waits for the PR's next round, which lays out new panes and resumes
   it (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot
   read, waits for that round too. The sessions of a repository no longer watched do not resume, and
@@ -676,7 +685,8 @@ A routed place that went away (the Rex session closed, a new core state) is aske
 finds it gone or its server restarts. The daemon acts no earlier than the next tick and 30 seconds after that
 ask, and asks the place once more then. A tick that `magnum review`, a pause or a drain starts at once does not
 bring that ask sooner. A place that answers present keeps everything (`herdr.watch_panes_back`), and the
-sessions that a restart ended there resume in their panes then. A place that does not answer keeps its mark, and
+sessions that a restart ended there resume in their panes then. That is also true while a resume job of their PR
+runs: the job looks at the mark once more before it ends. A place that does not answer keeps its mark, and
 the next tick asks again. A place that is gone still has its PRs forget their ids without parks, once no round
 and no other job of theirs holds them, and the daemon binds the config's place again. Its sessions resume
 nothing in their old panes meanwhile: they wait, and their PRs' next rounds resume them in the new place. The
@@ -3551,6 +3561,12 @@ takes no such flag. A zsh `codex` function that passes `--no-daemon` itself need
 `wrapper = "bypass"`, because a flag given twice stops Codex. Doctor warns when it finds such a function.
 
 A kind with `wrapper = "bypass"` runs its binary with Magnum's arguments alone: before every launch and resume Magnum removes the shell function or alias of the kind's name from the pane's shell (`unset -f codex; unalias codex`, kept for the pane's life, typed again until the shell echoes it back, as a line typed into a shell still starting is lost) and appends the kind's `args`, so a flag your function adds goes into `start` instead, once. The default, `auto`, runs through your function and skips `args`; a flag both pass makes the CLI exit at once, which a refused prompt now reports from the pane.
+
+Every line Magnum types into a pane's shell starts with one space: that removal, the launch line on Rex and
+herdr-core, a shell role's command, and the lines of the volume probe. A shell that keeps no line so typed in its
+history (zsh with `HIST_IGNORE_SPACE`, which oh-my-zsh sets, bash with `ignorespace`, and fish) keeps none of them.
+On herdr, herdr's `agent.start` types the launch line itself. A command into an agent (`/rename`, `/model`) goes
+as it is.
 
 The checkout's own `.codex/` is project config Codex loads for a trusted folder (Magnum trusts its
 checkouts): MCP servers it starts or sends tokens from the environment to, hooks, rules, settings. A PR

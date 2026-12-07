@@ -1034,6 +1034,9 @@ type fakeHerdr struct {
 	// unlisted is the snapshots' Unlisted: a router's destinations that
 	// did not answer.
 	unlisted []string
+	// onSnapshot, when set, runs after each snapshot is taken, the fake
+	// unlocked: what happens while its taker goes on.
+	onSnapshot func()
 }
 
 // linger lists an agent named name in the next n snapshots (-1: in every
@@ -1048,6 +1051,17 @@ func (h *fakeHerdr) linger(name string, n int) {
 }
 
 func (h *fakeHerdr) Snapshot(context.Context) (herdr.Snapshot, error) {
+	snap, err := h.snapshot()
+	h.mu.Lock()
+	hook := h.onSnapshot
+	h.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return snap, err
+}
+
+func (h *fakeHerdr) snapshot() (herdr.Snapshot, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls++

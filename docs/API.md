@@ -2957,10 +2957,12 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
     where the line runs (ErrBusy without one). Like Submit it refuses with
     ErrHumanActive inside daemon.human_cooldown after a human typed into the
     PR's panes. The shell's line editor is cleared (ctrl+u) first, so text a
-    human left there never joins the command. The match is a line-anchored
-    regex on unwrapped output, so the echoed command line itself never matches.
-    The role's session (agent_kind "shell") becomes live with last_prompt_at;
-    the run row is the caller's. An agent role is refused with an error.
+    human left there never joins the command, and the line goes after one space
+    (terminal.SpaceFirst), so a shell with HIST_IGNORE_SPACE keeps it out of the
+    user's history. The match is a line-anchored regex on unwrapped output, so
+    the echoed command line itself never matches. The role's session (agent_kind
+    "shell") becomes live with last_prompt_at; the run row is the caller's.
+    An agent role is refused with an error.
 
 func (m *Manager) ScratchSpace() *scratch.Space
     ScratchSpace is the Manager's scratch space (Deps.Scratch; nil for none).
@@ -4277,7 +4279,8 @@ func PaneServer(cfg *config.Config, backend string) string
     the boot volume alone), "Rex Server" for the rex CLI in Rex for Mac's server
     bundle ([rex] binary, else rexterm.FindCLI's) and "Herdr Core" for hc's link
     into its app ([herdr_core] binary, else hc on PATH). A binary it cannot find
-    is named as the config names it.
+    is named as the config names it. herdr-core's name comes with coreStarter,
+    so it goes mid-sentence alone ("allow %s under …", "hold %s from …").
 
 func ParsePanes(raw string) (terminal.Endpoint, error)
     ParsePanes reads a record of kv store.KVHerdrPanes (RecordedPanes):
@@ -8189,8 +8192,9 @@ type HerdrCore struct {
 	// own home (HerdrAppYours, $XDG_CONFIG_HOME/herdr-app, or a link to
 	// either: CheckHerdrAppHome), whose window shows your core session.
 	AppHome string `toml:"app_home"`
-	// Size is the size magnum's new terminals start at, COLSxROWS ("" = the
-	// core's configured headless size, 200x120 by default): PaneSize.
+	// Size is the size magnum's new terminals start at, COLSxROWS from 80x24
+	// to 1000x500 ("" = the core's configured headless size, 200x120 by
+	// default): PaneSize.
 	Size string `toml:"size"`
 }
     HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
@@ -9334,9 +9338,9 @@ type Rex struct {
 	// MaxWindows is the server's cap of windows per session (Rex's own
 	// default is 64), which its start passes.
 	MaxWindows int `toml:"max_windows"`
-	// Size is the size magnum's new blocks start at, COLSxROWS ("" = Rex's
-	// own 80x24, which no client changes while none views the block):
-	// PaneSize.
+	// Size is the size magnum's new blocks start at, COLSxROWS from 80x24 to
+	// 1000x500 ("" = Rex's own 80x24, which no client changes while none
+	// views the block): PaneSize.
 	Size string `toml:"size"`
 }
     Rex is [rex]: magnum's own Rex server, where its panes run on [panes]
@@ -44734,6 +44738,12 @@ func Routed(backend, id string) string
     id. An empty backend is the daemon's own binding, whose ids carry no prefix;
     an empty id stays empty.
 
+func SpaceFirst(line string) string
+    SpaceFirst is line after one space (its own leading spaces left out):
+    a shell that keeps no line so typed in its history (zsh with
+    HIST_IGNORE_SPACE, which oh-my-zsh sets; bash with ignorespace; fish) keeps
+    none of magnum's. Every line magnum types into a shell is typed so.
+
 func ValidKey(k Key) bool
     ValidKey reports whether k is in the vocabulary: a named key, ctrl+<a-z>,
     or one printable character other than a space.
@@ -45090,8 +45100,9 @@ type Size struct {
     so a dialog taller than it scrolls (the S13 trial on Rex).
 
 func ParseSize(s string) (Size, error)
-    ParseSize reads COLSxROWS, each a number from 1 to 65535 in plain digits
-    with no leading zero (200x50); "" is the zero Size, the backend's own.
+    ParseSize reads COLSxROWS, each a number in plain digits with no leading
+    zero, from minSize to maxSize (200x50); "" is the zero Size, the backend's
+    own.
 
 func (s Size) Set() bool
     Set reports whether s is a size, not the backend's own.
@@ -45284,6 +45295,16 @@ func (b *Backend) ClosePane(ctx context.Context, id string) error
     ClosePane is terminal.kill (hangup, then terminate and kill) and terminal.rm
     of a live terminal of the space, after terminal.get. A terminal of the space
     whose program has finished is removed too, and gone.
+
+func (b *Backend) Destroy(ctx context.Context) error
+    Destroy takes the endpoint's space away: terminal.list of every terminal
+    labeled with it, finished ones too, then terminal.kill and terminal.rm of
+    each live one (one that went meanwhile is no error) and terminal.rm of
+    each finished one, whatever its tab: also a terminal the core made for
+    an Open whose answer never came, whose group the caller never learned.
+    A space with nothing left is no error. Nothing of magnum's panes calls it:
+    it takes away a scratch space of the caller's own (the volume probe's,
+    by its nonce label), as rexterm's Destroy takes its session.
 
 func (b *Backend) Endpoint() terminal.Endpoint
     Endpoint is the space and its core's socket.
@@ -45676,10 +45697,11 @@ func (s *Shim) AgentStart(ctx context.Context, o herdr.AgentStartOptions) (herdr
     and waits until it is ready, as herdr's agent.start:
 
       - The launch line is the kind as its command word, then each arg in single
-        quotes (launchLine): a shell function or alias of the kind's name,
-        a wrapper, runs as it does when the operator types it. A kind that is
-        no command word, or an arg the line cannot carry, is refused before any
-        call (invalid_request).
+        quotes, after one space (launchLine): a shell function or alias of the
+        kind's name, a wrapper, runs as it does when the operator types it,
+        and a shell with HIST_IGNORE_SPACE keeps it out of history. A kind that
+        is no command word, or an arg the line cannot carry, is refused before
+        any call (invalid_request).
       - The pane must be an idle shell (Process), else agent_pane_busy with
         nothing typed; a pane that is not there is pane_not_found.
       - A line longer than longLine is typed only once the shell ran a short

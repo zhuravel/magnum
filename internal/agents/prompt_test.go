@@ -165,7 +165,7 @@ func TestRunShell(t *testing.T) {
 	if err != nil || status != 0 {
 		t.Fatalf("RunShell = %d, %v", status, err)
 	}
-	if len(e.h.runs) != 1 || e.h.runs[0].Pane != pane || e.h.runs[0].Command != line {
+	if len(e.h.runs) != 1 || e.h.runs[0].Pane != pane || e.h.runs[0].Command != " "+line {
 		t.Fatalf("pane runs = %+v", e.h.runs)
 	}
 	if got := e.keysSent(); len(got) != 1 || got[0] != pane+":ctrl+u" {

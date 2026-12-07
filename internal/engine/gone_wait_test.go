@@ -425,3 +425,121 @@ func TestTheOwnRebindKeepsTheIDsOfAWatchOnAnyOtherBackend(t *testing.T) {
 		})
 	}
 }
+
+// A pane a session waits to resume in (a restart of the pane server ended
+// it and its place did not answer yet: restartLost) stays through every
+// close of the PR's retired panes, as the reconcile already leaves it (the
+// S13 fix review's P3-4): the close after a lost session (closePanesJob) and
+// the one after a park (closeRetiredPanes) close nothing while it waits, and
+// close as before once nothing does.
+func TestNoCloseOfRetiredPanesTakesThePaneASessionWaitsToResumeIn(t *testing.T) {
+	h := newHarness(t)
+	h.open(prSpec{n: 4, head: "d1"})
+	h.startup()
+	h.tick()
+	h.settle()
+	pr := h.pr(4)
+	closes := func() int {
+		return len(slices.DeleteFunc(h.ag.all(), func(c string) bool { return c != fmt.Sprintf("close_panes:%d", pr.ID) }))
+	}
+	h.e.keepRestartLost(pr.ID, []int64{41})
+	before := closes()
+	if err := h.e.closePanesJob(pr.ID)(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.e.closeRetiredPanes(h.ctx, pr)
+	if n := closes() - before; n != 0 {
+		t.Fatalf("closed the PR's retired panes %d times while a session waits to resume in its pane, want none", n)
+	}
+	if ids := h.e.takeRestartLost(pr.ID); !slices.Equal(ids, []int64{41}) {
+		t.Fatalf("the sessions that wait %v, want the one kept", ids)
+	}
+	if err := h.e.closePanesJob(pr.ID)(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.e.closeRetiredPanes(h.ctx, pr)
+	if n := closes() - before; n != 2 {
+		t.Fatalf("closed the PR's retired panes %d times once nothing waits, want twice", n)
+	}
+}
+
+// A gone mark that clears while the PR's resume job runs (the S13 fix-2
+// review's P3-3): the tick finds the place present, drops the mark and
+// queues a pass, which the running job's key refuses. The job looks at the
+// mark once more before it puts back what waits, and makes one more pass:
+// the session the mark held resumes in its pane now, not at the reconcile,
+// and once. Here the judge's loss comes while the job takes its first look
+// (the reviewer's mark held), and the mark clears at its second.
+func TestAGoneMarkThatClearsWhileTheResumeJobRunsResumesItsSessionOnce(t *testing.T) {
+	r := newGoneRig(t)
+	r.ag.resumeParked = true
+	if err := r.moveTick(); err != nil { // the daemon's first tick, and its reconcile
+		t.Fatal(err)
+	}
+	ss, err := r.st.SessionsByPR(r.ctx, r.sandbox.ID)
+	if err != nil || len(ss) != 1 {
+		t.Fatalf("%v %v", ss, err)
+	}
+	review := ss[0]
+	if err := r.st.TransitionSession(r.ctx, review.ID, []string{store.SessionLive}, store.SessionLost, nil); err != nil {
+		t.Fatal(err)
+	}
+	ws, pane := "rex:g1", "rex:p2"
+	judge, err := r.st.CreateSession(r.ctx, store.Session{PRID: r.sandbox.ID, Role: store.RoleJudge, AgentName: new("mg-s-5-judge"),
+		SessionID: new("conv-j-5"), HerdrWorkspaceID: &ws, HerdrPaneID: &pane, State: store.SessionLost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.hd.mu.Lock()
+	r.hd.panes = append(r.hd.panes, herdr.Pane{ID: "rex:p1", WorkspaceID: "rex:g1"}, herdr.Pane{ID: "rex:p2", WorkspaceID: "rex:g1"})
+	r.hd.mu.Unlock()
+	r.setGone(true) // Rex answered before it restored its sessions
+	r.e.checkRouted(r.ctx, terminal.BackendRex, r.old)
+	if r.e.routes.goneWhy(terminal.BackendRex) == "" {
+		t.Fatal("Rex's place not marked gone")
+	}
+
+	const subject = "zhuravel/sandbox#5"
+	looks := 0
+	r.hd.mu.Lock()
+	r.hd.onSnapshot = func() {
+		looks++
+		switch looks {
+		case 1: // the judge's loss arrives: the job's key refuses its own job
+			r.e.resumeLostPanes(r.ctx, subject, r.sandbox.ID, judge.ID)
+		case 2: // a later tick finds Rex present: the mark goes, and its pass is refused too
+			r.setGone(false)
+			r.clock.Add(30 * time.Second)
+			r.e.tickSeq.Add(1)
+			if gone, wait := r.e.goneStill(r.ctx, terminal.BackendRex); gone != "" || wait != "" {
+				t.Errorf("goneStill = %q, %q; want the mark dropped", gone, wait)
+			}
+		}
+	}
+	r.hd.mu.Unlock()
+	before := len(starts(r.harness, r.sandbox.ID))
+	r.e.resumeLostPanes(r.ctx, subject, r.sandbox.ID, review.ID)
+	r.settle()
+	want := []string{review.Role + ":conv-s-5", judge.Role + ":conv-j-5"} // sorted
+	if got := starts(r.harness, r.sandbox.ID)[before:]; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+		t.Fatalf("starts after the job = %q, want each session resumed in its pane once: %q", got, want)
+	}
+	if ids := r.e.takeRestartLost(r.sandbox.ID); len(ids) != 0 {
+		t.Fatalf("sessions %v still wait after the job, want none", ids)
+	}
+
+	// Nothing resumes them again: not a later pass, not the reconcile.
+	r.hd.mu.Lock()
+	r.hd.onSnapshot = nil
+	r.hd.mu.Unlock()
+	r.e.queueResumes()
+	r.settle()
+	snap, err := r.hd.Snapshot(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.closeLeftoverPanesOf(r.ctx, r.sandbox.ID, snap)
+	if got := starts(r.harness, r.sandbox.ID)[before:]; len(got) != 2 {
+		t.Fatalf("starts %q, want the two resumes alone", got)
+	}
+}

@@ -288,6 +288,38 @@ func (b *Backend) CloseGroup(ctx context.Context, group string) error {
 	return nil
 }
 
+// Destroy takes the endpoint's space away: terminal.list of every terminal
+// labeled with it, finished ones too, then terminal.kill and terminal.rm of
+// each live one (one that went meanwhile is no error) and terminal.rm of
+// each finished one, whatever its tab: also a terminal the core made for an
+// Open whose answer never came, whose group the caller never learned. A
+// space with nothing left is no error. Nothing of magnum's panes calls it:
+// it takes away a scratch space of the caller's own (the volume probe's, by
+// its nonce label), as rexterm's Destroy takes its session.
+func (b *Backend) Destroy(ctx context.Context) error {
+	var res struct {
+		Terminals []record `json:"terminals"`
+	}
+	if err := b.call(ctx, "terminal.list", map[string]any{"all": true, "labels": map[string]string{labelSpace: b.ep.Name}}, &res); err != nil {
+		return err
+	}
+	for _, r := range res.Terminals {
+		if r.Labels[labelSpace] != b.ep.Name {
+			continue
+		}
+		var err error
+		if r.State == "live" {
+			err = b.close(ctx, r.Address)
+		} else {
+			err = b.remove(ctx, r.Address)
+		}
+		if err != nil && !errors.Is(err, terminal.ErrGone) {
+			return err
+		}
+	}
+	return nil
+}
+
 // close kills a terminal and removes it: one that went meanwhile is gone.
 func (b *Backend) close(ctx context.Context, addr string) error {
 	if err := b.call(ctx, "terminal.kill", map[string]any{"terminal": addr}, nil); err != nil {

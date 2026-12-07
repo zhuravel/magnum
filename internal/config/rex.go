@@ -33,9 +33,9 @@ type Rex struct {
 	// MaxWindows is the server's cap of windows per session (Rex's own
 	// default is 64), which its start passes.
 	MaxWindows int `toml:"max_windows"`
-	// Size is the size magnum's new blocks start at, COLSxROWS ("" = Rex's
-	// own 80x24, which no client changes while none views the block):
-	// PaneSize.
+	// Size is the size magnum's new blocks start at, COLSxROWS from 80x24 to
+	// 1000x500 ("" = Rex's own 80x24, which no client changes while none
+	// views the block): PaneSize.
 	Size string `toml:"size"`
 }
 

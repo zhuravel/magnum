@@ -179,6 +179,14 @@ func (e *Engine) takeRestartLost(prID int64) []int64 {
 	return ids
 }
 
+// restartWaits reports whether a session of PR prID a restart ended waits
+// to resume in its pane (restartLost).
+func (e *Engine) restartWaits(prID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.restartLost[prID]) > 0
+}
+
 // keepRestartLost puts back ids, which still wait to resume.
 func (e *Engine) keepRestartLost(prID int64, ids []int64) {
 	if len(ids) == 0 {
@@ -203,22 +211,35 @@ func (e *Engine) keepRestartLost(prID int64, ids []int64) {
 // read) goes back only when the job ends, never into its own loop, which
 // would take it again at once (the S13 fix review's P2-1): the job makes
 // one pass over each session, and the reconcile, a later job of the PR or
-// the end of a gone mark (queueResumes) tries it again.
+// the end of a gone mark (queueResumes) tries it again. A mark's end
+// queues no job while this one holds the key: before it puts back what
+// waits, the job looks once more at the marks that held a session, and
+// when one is gone makes one more pass over what waits (the S13 fix-2
+// review's P3-3), so that session resumes now, not at the reconcile. That
+// pass looks again only at the marks that held a session in it: each one
+// more pass needs a mark set and dropped again, which takes a later tick
+// and 30 s (markTooNew), so the job never spins.
 func (e *Engine) resumePanesJob(prID int64) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		if !e.reserveSlotWork(prID, restartResumeHeld) {
 			return nil
 		}
 		defer e.endEviction(prID)
-		var waiting []int64
+		var (
+			waiting []int64
+			marked  []string // the routed places whose gone mark held one of them
+		)
 		defer func() { e.keepRestartLost(prID, waiting) }() // before the reservation ends
 		for ctx.Err() == nil {
 			ids := e.takeRestartLost(prID)
 			if len(ids) == 0 {
-				return nil
+				if !e.anyMarkGone(marked) {
+					return nil
+				}
+				ids, waiting, marked = waiting, nil, nil
 			}
-			left, err := e.resumeTaken(ctx, prID, ids)
-			waiting = append(waiting, left...)
+			left, held, err := e.resumeTaken(ctx, prID, ids)
+			waiting, marked = append(waiting, left...), append(marked, held...)
 			if err != nil {
 				return err
 			}
@@ -227,20 +248,28 @@ func (e *Engine) resumePanesJob(prID int64) func(ctx context.Context) error {
 	}
 }
 
+// anyMarkGone reports whether the gone mark of one of the routed places
+// marked is no longer there (goneStill dropped it).
+func (e *Engine) anyMarkGone(marked []string) bool {
+	return slices.ContainsFunc(marked, func(b string) bool { return e.routes.goneWhy(b) == "" })
+}
+
 // resumeTaken is one pass of resumePanesJob over the sessions ids it took:
 // a fresh look at the panes, then resumeInPanes. It returns the sessions
-// that still wait (resumeInPanes'), or all of ids with the error of a PR
-// or a look it cannot read; the job puts them back when it ends.
-func (e *Engine) resumeTaken(ctx context.Context, prID int64, ids []int64) (waiting []int64, err error) {
+// that still wait and the places whose gone mark held one (resumeInPanes'),
+// or all of ids with the error of a PR or a look it cannot read; the job
+// puts them back when it ends.
+func (e *Engine) resumeTaken(ctx context.Context, prID int64, ids []int64) (waiting []int64, marked []string, err error) {
 	pr, err := e.st.PRByID(ctx, prID)
 	if err != nil {
-		return ids, err
+		return ids, nil, err
 	}
 	snap, err := e.d.Herdr.Snapshot(ctx)
 	if err != nil {
-		return ids, err
+		return ids, nil, err
 	}
-	return e.resumeInPanes(ctx, pr, ids, snap), nil
+	waiting, marked = e.resumeInPanes(ctx, pr, ids, snap)
+	return waiting, marked, nil
 }
 
 // resumeInPanes resumes, each in its own pane, the sessions ids of PR pr a
@@ -257,20 +286,21 @@ func (e *Engine) resumeTaken(ctx context.Context, prID int64, ids []int64) (wait
 // the caller puts back (keepRestartLost) once it no longer takes them
 // again: one whose destination did not answer this look
 // (herdr.Snapshot.Unlisted), and one whose routed place is marked gone
-// (goneMarkHolds).
-func (e *Engine) resumeInPanes(ctx context.Context, pr store.PR, ids []int64, snap herdr.Snapshot) (waiting []int64) {
+// (goneMarkHolds), that place's backend in marked (once for each such
+// session).
+func (e *Engine) resumeInPanes(ctx context.Context, pr store.PR, ids []int64, snap herdr.Snapshot) (waiting []int64, marked []string) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	repo, err := e.st.RepoByID(ctx, pr.RepoID)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "resume after the pane server's restart", "pr", pr.ID)
-		return nil
+		return nil, nil
 	}
 	subject := prSubject(repo, pr.Number)
 	sessions, w, ok := e.resumable(ctx, repo, pr, ids, subject)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	roles := e.rolesForPR(ctx, w, pr.ID)
 	for _, s := range sessions {
@@ -288,38 +318,39 @@ func (e *Engine) resumeInPanes(ctx context.Context, pr store.PR, ids []int64, sn
 			waiting = append(waiting, s.ID)
 			continue
 		}
-		if e.goneMarkHolds(ctx, roles[i].Name, s, subject) {
-			waiting = append(waiting, s.ID)
+		if b := e.goneMarkHolds(ctx, roles[i].Name, s, subject); b != "" {
+			waiting, marked = append(waiting, s.ID), append(marked, b)
 			continue
 		}
 		if err := e.resumeInPane(ctx, pr, roles[i], s, snap, subject); err != nil {
-			return waiting // the daemon stops
+			return waiting, marked // the daemon stops
 		}
 	}
-	return waiting
+	return waiting, marked
 }
 
-// goneMarkHolds reports whether session s of role waits to resume in its
-// pane because that pane is of a watch's routed place marked gone
-// (checkRouted), and says so (evResumeWaits). It takes no resume now, as
-// the daemon's own binding's panes take none while it is bound again
-// (resumeLostPanes; the S13 review's P2-1): asked once more, a place gone
-// still has its PR's ids forgotten, and its next round resumes the
-// conversation in the new place. It still waits (the S13 fix review's
-// P3-3): a place that answers present, its sessions restored late, drops
-// the mark, and the pass that follows (queueResumes) or the reconcile
+// goneMarkHolds names the backend of a watch's routed place marked gone
+// (checkRouted) when session s of role waits to resume in its pane because
+// the pane is of that place, and says so (evResumeWaits); "" when no mark
+// holds it. It takes no resume now, as the daemon's own binding's panes
+// take none while it is bound again (resumeLostPanes; the S13 review's
+// P2-1): asked once more, a place gone still has its PR's ids forgotten,
+// and its next round resumes the conversation in the new place. It still
+// waits (the S13 fix review's P3-3): a place that answers present, its
+// sessions restored late, drops the mark, and the pass that follows
+// (queueResumes, or the running job's one more pass) or the reconcile
 // resumes it in its pane.
-func (e *Engine) goneMarkHolds(ctx context.Context, role string, s store.Session, subject string) bool {
+func (e *Engine) goneMarkHolds(ctx context.Context, role string, s store.Session, subject string) string {
 	pane := deref(s.HerdrPaneID)
 	b, why := e.routedGoneOf(pane)
 	if why == "" {
-		return false
+		return ""
 	}
 	e.event(ctx, "info", subject, evResumeWaits, fmt.Sprintf("%s waits to resume in its pane %s: the place of its watch's panes "+
 		"on %s may be bound again (%s); it resumes there if the place answers present when asked once more, else the PR's "+
 		"next round resumes its conversation in the new place", role, pane, b, why),
 		map[string]any{"role": role, "pane": pane, "session": s.ID})
-	return true
+	return b
 }
 
 // resumable reads, for resumeInPanes, PR pr's sessions and the watch of

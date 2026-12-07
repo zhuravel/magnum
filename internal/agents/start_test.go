@@ -492,10 +492,10 @@ func TestBypassRemovesTheShellFunctionBeforeTheLaunch(t *testing.T) {
 	})
 	ws := e.started()
 	pane := ws.Panes[RoleJudge]
-	const unset = `unset -f codex 2>/dev/null; unalias codex 2>/dev/null; echo bypass:""magnum-bypass-codex-`
+	const unset = ` unset -f codex 2>/dev/null; unalias codex 2>/dev/null; echo bypass:""magnum-bypass-codex-`
 	var lines []string
 	for _, r := range e.h.runs {
-		if r.Pane == pane && strings.HasPrefix(r.Command, "unset") {
+		if r.Pane == pane && strings.HasPrefix(r.Command, " unset") {
 			lines = append(lines, r.Command)
 		}
 	}
@@ -508,7 +508,7 @@ func TestBypassRemovesTheShellFunctionBeforeTheLaunch(t *testing.T) {
 	if !slices.ContainsFunc(e.h.keys, func(k keysCall) bool { return k.Target == pane && slices.Equal(k.Keys, []string{"ctrl+u"}) }) {
 		t.Fatalf("keys = %+v, want ctrl+u on %s", e.h.keys, pane)
 	}
-	marker := strings.TrimPrefix(lines[0], `unset -f codex 2>/dev/null; unalias codex 2>/dev/null; echo bypass:""`)
+	marker := strings.TrimPrefix(lines[0], ` unset -f codex 2>/dev/null; unalias codex 2>/dev/null; echo bypass:""`)
 	waits := slices.DeleteFunc(slices.Clone(e.h.waits), func(w herdr.WaitOutputOptions) bool { return !strings.Contains(w.Match, "bypass") })
 	if len(waits) != 1 || !waits[0].Regex || waits[0].Timeout != bypassWait || waits[0].Source != herdr.SourceRecentUnwrapped ||
 		waits[0].Match != `(?m)^bypass:`+regexp.QuoteMeta(marker)+`[ \t]*$` {
@@ -556,7 +556,7 @@ func TestBypassFailsTheStartWhenTheShellNeverEchoes(t *testing.T) {
 	}
 	n := 0
 	for _, r := range e.h.runs {
-		if r.Pane == ws.Panes[RoleJudge] && strings.HasPrefix(r.Command, "unset -f codex") {
+		if r.Pane == ws.Panes[RoleJudge] && strings.HasPrefix(r.Command, " unset -f codex") {
 			n++
 		}
 	}

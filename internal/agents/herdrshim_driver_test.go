@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -34,7 +36,7 @@ func script(b *shellBackend, starts map[string]shimStart, onPaste []terminal.Sta
 	var mu sync.Mutex
 	kinds := map[string]string{}
 	b.onRun = func(pane, line string) {
-		kind, _, _ := strings.Cut(line, " ")
+		kind, _, _ := strings.Cut(strings.TrimLeft(line, " "), " ") // a shell skips the leading blanks
 		st, ok := starts[kind]
 		if !ok {
 			return
@@ -94,11 +96,11 @@ func TestStartAgentLaunchesOverTheTerminalShim(t *testing.T) {
 	e, b := newShimEnv(t)
 	script(b, atRest, nil, nil)
 	ws := e.started()
-	want := `run:claude '--name' 'PR #11920 claude-review - talkable' '--effort' 'high' '--strict-mcp-config'`
+	want := `run: claude '--name' 'PR #11920 claude-review - talkable' '--effort' 'high' '--strict-mcp-config'`
 	if typed := b.Typed(ws.Panes[RoleClaude]); len(typed) != 1 || typed[0] != want {
 		t.Fatalf("typed into the review's pane %q, want the launch line once: %q", typed, want)
 	}
-	if typed := b.Typed(ws.Panes[RoleJudge]); len(typed) == 0 || !strings.HasPrefix(typed[0], "run:codex '-c' 'model_reasoning_effort=xhigh' ") {
+	if typed := b.Typed(ws.Panes[RoleJudge]); len(typed) == 0 || !strings.HasPrefix(typed[0], "run: codex '-c' 'model_reasoning_effort=xhigh' ") {
 		t.Fatalf("typed into the judge's pane %q, want codex's launch line first", typed)
 	}
 	snap, err := e.m.d.Herdr.Snapshot(e.ctx)
@@ -127,7 +129,7 @@ func TestALongLaunchLineGoesInAfterTheShellsProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	typed := b.Typed(ws.Panes[RoleJudge])
-	if len(typed) < 2 || !probePrint.MatchString(strings.TrimPrefix(typed[0], "run:")) || !strings.HasPrefix(typed[1], "run:codex ") ||
+	if len(typed) < 2 || !probePrint.MatchString(strings.TrimPrefix(typed[0], "run:")) || !strings.HasPrefix(typed[1], "run: codex ") ||
 		!strings.Contains(typed[1], strings.Repeat("x", 1200)+"'") {
 		t.Fatalf("typed %q, want the probe, then the whole launch line", typed)
 	}
@@ -150,7 +152,7 @@ func TestStartAgentOverTheShimRetriesABusyPane(t *testing.T) {
 	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""); err != nil {
 		t.Fatal(err)
 	}
-	if typed := slices.DeleteFunc(b.Typed(pane), func(s string) bool { return !strings.HasPrefix(s, "run:codex ") }); len(typed) != 1 {
+	if typed := slices.DeleteFunc(b.Typed(pane), func(s string) bool { return !strings.HasPrefix(s, "run: codex ") }); len(typed) != 1 {
 		t.Fatalf("launch lines %q, want one", typed)
 	}
 	if recs := e.logs.records("busy (attempt 1/"); len(recs) != 1 {
@@ -181,7 +183,7 @@ func TestStartAgentOverTheShimAnswersTheTrustDialog(t *testing.T) {
 	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleClaude), pane, ""); err != nil {
 		t.Fatal(err)
 	}
-	if typed := b.Typed(pane); len(typed) != 3 || !strings.HasPrefix(typed[0], "run:claude ") || typed[1] != "key:down" || typed[2] != "key:enter" {
+	if typed := b.Typed(pane); len(typed) != 3 || !strings.HasPrefix(typed[0], "run: claude ") || typed[1] != "key:down" || typed[2] != "key:enter" {
 		t.Fatalf("typed %q, want the launch, then down and enter", typed)
 	}
 	if s := e.session(RoleClaude); s.State != store.SessionLive || store.Deref(s.AgentStatus) != "idle" {
@@ -724,5 +726,96 @@ func TestTheFirstCodexPromptOverTheShimWaitsForItsComposer(t *testing.T) {
 	}
 	if r := e.run1(id); r.State != store.RunWorking {
 		t.Fatalf("run %+v, want working", r)
+	}
+}
+
+// bypassEcho finds the marker the bypass line has the shell echo.
+var bypassEcho = regexp.MustCompile(`echo bypass:""(\S+)`)
+
+// Every line the Manager types into a shell starts with one space, so a
+// shell with HIST_IGNORE_SPACE (oh-my-zsh sets it) keeps none of them in
+// your history: on herdr the bypass line and a shell role's command (herdr's
+// own agent.start types its launch line), and over the shim on Rex and on
+// herdr-core the bypass line, the driver's probe before a long launch line,
+// the launch line and the command. A command of magnum's into an agent
+// (/rename) is no shell's line: it goes as it is, a slash command at the
+// start of the agent's composer.
+func TestEveryLineTheManagerTypesIntoAShellStartsWithOneSpace(t *testing.T) {
+	bypass := func(e *env) { e.setKind(KindCodex, func(k *config.Kind) { k.Wrapper = config.WrapperBypass }) }
+	oneSpace := func(t *testing.T, typed []string, want int) {
+		t.Helper()
+		var lines []string
+		for _, l := range typed {
+			if strings.HasPrefix(l, "/rename ") {
+				continue // the agent's
+			}
+			lines = append(lines, l)
+			if !strings.HasPrefix(l, " ") || strings.HasPrefix(l, "  ") {
+				t.Errorf("typed %.80q, want it after one space", l)
+			}
+		}
+		if len(lines) != want || len(typed) != want+1 {
+			t.Fatalf("typed %d lines and the agent's rename (%d in all), want %d and one", len(lines), len(typed), want)
+		}
+	}
+	t.Run("herdr", func(t *testing.T) {
+		e := newEnv(t)
+		bypass(e)
+		ws := e.workspace()
+		if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), ws.Panes[RoleJudge], ""); err != nil {
+			t.Fatal(err)
+		}
+		e.h.waitLine = "MAGNUM_DONE_r-1 0"
+		if _, err := e.m.RunShell(e.ctx, e.pr, e.spec(RoleCodexReview), ws.Panes[RoleCodexReview], "true", DoneMarker("r-1"), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for _, r := range e.h.runs {
+			lines = append(lines, r.Command)
+		}
+		oneSpace(t, lines, 2)
+	})
+	for name, on := range map[string]struct {
+		backend string
+		traits  terminal.Traits
+	}{
+		"rex":        {terminal.BackendRex, terminal.Traits{Splits: true, IDsSurviveRestart: true, StatusTimes: true}},
+		"herdr-core": {terminal.BackendHerdrCore, hcEnvTraits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, b := newShimEnvOn(t, on.backend, on.traits)
+			bypass(e)
+			script(b, atRest, nil, nil)
+			launch := b.onRun
+			b.onRun = func(pane, line string) {
+				if m := bypassEcho.FindStringSubmatch(line); m != nil {
+					b.Print(pane, "bypass:"+m[1])
+				}
+				launch(pane, line)
+			}
+			ws := e.workspace()
+			judge := e.spec(RoleJudge)
+			judge.Args = append(judge.Args, "-c", "developer_instructions="+strings.Repeat("x", 1200)) // the probe goes first
+			if err := e.m.StartAgent(e.ctx, e.pr, judge, ws.Panes[RoleJudge], ""); err != nil {
+				t.Fatal(err)
+			}
+			role := e.spec(RoleCodexReview)
+			line, err := ShellLine(role, ShellData{BaseRef: "origin/master", ReportPath: "/tmp/codex.md", Marker: DoneMarker("r-1")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.m.RunShell(e.ctx, e.pr, role, ws.Panes[RoleCodexReview], line, DoneMarker("r-1"), time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			var lines []string
+			for _, pane := range []string{ws.Panes[RoleJudge], ws.Panes[RoleCodexReview]} {
+				for _, in := range b.Typed(pane) {
+					if l, ok := strings.CutPrefix(in, "run:"); ok {
+						lines = append(lines, l)
+					}
+				}
+			}
+			oneSpace(t, lines, 4)
+		})
 	}
 }

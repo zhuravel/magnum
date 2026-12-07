@@ -18,7 +18,9 @@ import (
 // followed on the boot volume alone), "Rex Server" for the rex CLI in Rex
 // for Mac's server bundle ([rex] binary, else rexterm.FindCLI's) and "Herdr
 // Core" for hc's link into its app ([herdr_core] binary, else hc on PATH).
-// A binary it cannot find is named as the config names it.
+// A binary it cannot find is named as the config names it. herdr-core's
+// name comes with coreStarter, so it goes mid-sentence alone ("allow %s
+// under …", "hold %s from …").
 func PaneServer(cfg *config.Config, backend string) string {
 	home, _ := os.UserHomeDir() // none: the CLIs on PATH alone
 	return paneServer(cfg, backend, stall.System(), home)
@@ -33,10 +35,17 @@ func paneServer(cfg *config.Config, backend string, det stall.Detector, home str
 	}
 	name := cmp.Or(cfg.HerdrCore.Binary, "hc")
 	if bin, err := exec.LookPath(name); err == nil {
-		return det.Program(bin)
+		return det.Program(bin) + coreStarter
 	}
-	return filepath.Base(name)
+	return filepath.Base(name) + coreStarter
 }
+
+// coreStarter hedges the program named for herdr-core (the T1 review's
+// P3-8, not probed live): macOS charges a process's reads to the app
+// responsible for it, and hc starts its core from a terminal or from
+// magnum's daemon, which may make that app the one macOS asks about, unlike
+// Rex Server, which launchd runs. Its closing comma ends the aside.
+const coreStarter = ", or the app that started its core,"
 
 // HeldVolume is agents.Deps.HeldVolume on this machine: the volume other
 // than the boot volume a pane's folder is on, read from the mount table

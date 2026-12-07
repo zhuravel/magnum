@@ -16,9 +16,11 @@ var commandWord = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
 
 // launchLine is the line AgentStart types: the kind as its command word,
 // then each arg in single quotes (shellQuote), so the shell passes it on as
-// it is. A kind that is no command word, or a line the terminal's Run may
-// not type (a line break or another control character in an arg), is
-// refused before anything is typed.
+// it is, all after one space (terminal.SpaceFirst: a shell with
+// HIST_IGNORE_SPACE keeps it out of the user's history). A kind that is no
+// command word, or a line the terminal's Run may not type (a line break or
+// another control character in an arg), is refused before anything is
+// typed.
 func launchLine(kind string, args []string) (string, error) {
 	if !commandWord.MatchString(kind) {
 		return "", fmt.Errorf("kind %.40q is not a command word the shell can run", kind)
@@ -29,7 +31,7 @@ func launchLine(kind string, args []string) (string, error) {
 		b.WriteByte(' ')
 		b.WriteString(shellQuote(a))
 	}
-	line := b.String()
+	line := terminal.SpaceFirst(b.String())
 	if err := terminal.CheckLine(line); err != nil {
 		return "", fmt.Errorf("the launch line of %s: %w", kind, err)
 	}
