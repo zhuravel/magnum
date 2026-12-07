@@ -275,11 +275,11 @@ func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) 
 	if role.AgentKind() != agents.KindCodex {
 		return nil
 	}
-	pr, err := fixRowIn(ctx, r.st, work)
-	if err != nil {
-		return nil // no fix row: no session of the work's yet
+	var rows []store.PR
+	if pr, err := fixRowIn(ctx, r.st, work); err == nil { // none: no session of the work's yet
+		rows = append(rows, pr)
 	}
-	if r.rowsRefused(ctx, []store.PR{pr}, 0) {
+	if r.rowsRefused(ctx, rows, 0) {
 		return fmt.Errorf("the fixer of PR work %d: %w", work, errEarlierRefusal)
 	}
 	return nil

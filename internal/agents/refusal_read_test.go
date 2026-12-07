@@ -276,7 +276,7 @@ func TestTheRefusalReadTakesOnlyWhatTheRolloutsGained(t *testing.T) {
 			t.Fatal(err)
 		}
 		refused(t, g, qa)
-		if _, err := f.Write([]byte("\n")); err != nil {
+		if _, err := f.WriteString("\n"); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.Close(); err != nil {

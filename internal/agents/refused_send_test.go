@@ -44,8 +44,9 @@ func refusedJudge(t *testing.T, backend string, limit bool) (*env, store.Run) {
 		subAgentActivity(run.CreatedAt.Add(5*time.Second), "started", qa))
 	helperRollout(t, home, qa, codexSID, run.CreatedAt.Add(5*time.Second), end)
 	e.h.setAgentStatus(turnJudge, herdr.StatusIdle)
-	e.observe() // the prompt's record proven, where the records decide
-	return e, e.run1(run.ID)
+	e.observe()          // the prompt's record proven, where the records decide
+	run = e.run1(run.ID) // as the observe pass left it
+	return e, run
 }
 
 // refusedOf is the RefusedError err carries, naming the session's helper.
