@@ -549,7 +549,10 @@ wait. Its prompts are settled from its transcript first. Then it resumes its own
   or that has no conversation of its own, waits for the PR's next round, which lays out new panes and resumes
   it (`agent.resume_waits`). A session whose pane runs an agent, or whose PR's sessions magnum cannot
   read, waits for that round too. The sessions of a repository no longer watched do not resume, and
-  `agent.resume_waits` says so as well.
+  `agent.resume_waits` says so as well. Before a Codex role resumes, magnum reads every Codex session of
+  the PR for a Codex refusal, as before a round starts one. A refusal resumes no Codex role of the PR and
+  flags the PR (by `the pane server's restart`), so its fallback judge takes its next rounds, or none does.
+  A read that fails resumes no Codex role either, and the PR's next round reads again.
 - The factory resumes each stage's role through its recovery, whose event names the restart. The restart
   ends the cut turn's run ("cut by the restart"), so no drain and no move waits for that turn. Under
   `magnum panes restart --drain`, which holds only new starts, the role resumes as soon as the factory sees

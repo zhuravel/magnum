@@ -37,10 +37,16 @@ import (
 // read is an error, so nothing starts on Codex without the read.
 func (e *Engine) prRefusal(ctx context.Context, prID int64) error {
 	ss, err := e.st.SessionsByPR(ctx, prID)
+	if err == nil {
+		err = e.readFault("sessions")
+	}
 	if err != nil {
 		return fmt.Errorf("read the PR's Codex sessions for a refusal: %w", err)
 	}
 	cleared, err := e.flagClearedAt(ctx, prID)
+	if err == nil {
+		err = e.readFault("cleared")
+	}
 	if err != nil {
 		return fmt.Errorf("read when the PR's Codex flag was cleared: %w", err)
 	}
@@ -53,6 +59,18 @@ func (e *Engine) prRefusal(ctx context.Context, prID int64) error {
 		}
 	}
 	return nil
+}
+
+// readFault is the store error a test injects into read, one of
+// prRefusal's reads (refusalFault): nil in a daemon.
+func (e *Engine) readFault(read string) error {
+	e.flagMu.Lock()
+	f := e.refusalFault
+	e.flagMu.Unlock()
+	if f == nil {
+		return nil
+	}
+	return f(read)
 }
 
 // codexRefusal is prRefusal for a start of role on PR prID: only a Codex

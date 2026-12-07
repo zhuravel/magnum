@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -35,6 +36,25 @@ func (h *harness) refuseSession(n int, role string, te agents.TurnError) store.S
 	h.ag.refusals[s.ID] = te
 	h.ag.mu.Unlock()
 	return s
+}
+
+// failRefusalReads has prRefusal's read named read ("sessions",
+// "cleared") fail with a store error (refusalFault), and returns its lift.
+func (h *harness) failRefusalReads(read string) func() {
+	h.t.Helper()
+	h.e.flagMu.Lock()
+	h.e.refusalFault = func(r string) error {
+		if r == read {
+			return errors.New("database is locked")
+		}
+		return nil
+	}
+	h.e.flagMu.Unlock()
+	return func() {
+		h.e.flagMu.Lock()
+		h.e.refusalFault = nil
+		h.e.flagMu.Unlock()
+	}
 }
 
 // codexStarts are the starts of a Codex role among starts (agentStarts).

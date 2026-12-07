@@ -303,12 +303,13 @@ func (e *Engine) resumeInPanes(ctx context.Context, pr store.PR, ids []int64, sn
 		return nil, nil
 	}
 	roles := e.rolesForPR(ctx, w, pr.ID)
+	codexOff := false // a refusal flagged the PR in this pass (resumeRefused)
 	for _, s := range sessions {
 		if !slices.Contains(ids, s.ID) || s.State != store.SessionLost || newerOfRole(sessions, s) {
 			continue
 		}
 		i := slices.IndexFunc(roles, func(r config.Role) bool { return r.Name == s.Role && r.IsAgent() })
-		if i < 0 {
+		if i < 0 || codexOff && roles[i].AgentKind() == agents.KindCodex {
 			continue
 		}
 		if snap.Unknown(deref(s.HerdrPaneID)) {
@@ -322,11 +323,22 @@ func (e *Engine) resumeInPanes(ctx context.Context, pr store.PR, ids []int64, sn
 			waiting, marked = append(waiting, s.ID), append(marked, b)
 			continue
 		}
-		if err := e.resumeInPane(ctx, pr, roles[i], s, snap, subject); err != nil {
+		refused, err := e.resumeInPane(ctx, resumeTarget{repo: repo, w: w, pr: pr, subject: subject}, roles[i], s, snap)
+		if err != nil {
 			return waiting, marked // the daemon stops
 		}
+		codexOff = codexOff || refused
 	}
 	return waiting, marked
+}
+
+// resumeTarget is the PR whose sessions resumeInPanes resumes: its row, its
+// repository and watch, and its events' subject.
+type resumeTarget struct {
+	repo    store.Repo
+	w       *config.Watch
+	pr      store.PR
+	subject string
 }
 
 // goneMarkHolds names the backend of a watch's routed place marked gone
@@ -378,42 +390,71 @@ func (e *Engine) resumable(ctx context.Context, repo store.Repo, pr store.PR, id
 	return sessions, w, true
 }
 
-// resumeInPane is resumeInPanes for session s of role; an error only when
-// ctx ended.
-func (e *Engine) resumeInPane(ctx context.Context, pr store.PR, role config.Role, s store.Session, snap herdr.Snapshot, subject string) error {
-	pane := deref(s.HerdrPaneID)
+// resumeInPane is resumeInPanes for session s of role on the PR of t;
+// refused reports that a Codex refusal flagged the PR (resumeRefused), an
+// error only that ctx ended.
+func (e *Engine) resumeInPane(ctx context.Context, t resumeTarget, role config.Role, s store.Session, snap herdr.Snapshot) (refused bool, err error) {
+	pane, subject := deref(s.HerdrPaneID), t.subject
 	data := map[string]any{"role": role.Name, "pane": pane, "session": s.ID}
 	if why := notShell(snap, pane); why != "" {
 		e.event(ctx, "info", subject, evResumeWaits, fmt.Sprintf("%s: its pane %s %s", role.Name, pane, why), data)
-		return nil
+		return false, nil
 	}
-	resume, err := e.d.Agents.ResumeID(ctx, pr.ID, agents.Role(role.Name))
+	resume, err := e.d.Agents.ResumeID(ctx, t.pr.ID, agents.Role(role.Name))
 	if err != nil {
 		e.event(ctx, "warn", subject, evResumeWaits,
 			fmt.Sprintf("%s: could not read its conversation to resume in pane %s (%v); the PR's next round starts it",
 				role.Name, pane, err), data)
-		return nil
+		return false, nil
 	}
 	if resume == "" || resume != deref(s.SessionID) {
 		e.event(ctx, "info", subject, evResumeWaits,
 			fmt.Sprintf("%s: no conversation of its own to resume in pane %s; the PR's next round starts it", role.Name, pane), data)
-		return nil
+		return false, nil
+	}
+	// codex_refused.go: a Codex role resumes only once none of the PR's
+	// Codex sessions holds a refusal, as a round's start (ensureAgent).
+	if err := e.codexRefusal(ctx, t.pr.ID, role.AgentKind()); err != nil {
+		return e.resumeRefused(ctx, t, role.Name, pane, data, err), nil
 	}
 	release, err := e.waitStart(ctx, role.AgentKind() == agents.KindCodex)
 	if err != nil {
-		return err
+		return false, err
 	}
-	err = e.d.Agents.StartAgent(ctx, pr, role, pane, resume)
+	err = e.d.Agents.StartAgent(ctx, t.pr, role, pane, resume)
 	release()
 	if err != nil {
 		e.event(ctx, "warn", subject, evResumeWaits,
 			fmt.Sprintf("%s: could not resume in pane %s after the pane server's restart (%v); the PR's next round starts it",
 				role.Name, pane, err), data)
-		return nil
+		return false, nil
 	}
 	e.event(ctx, "info", subject, evResumed, fmt.Sprintf("%s resumed its conversation in pane %s after the pane server's restart",
 		role.Name, pane), data)
-	return nil
+	return false, nil
+}
+
+// restartFlagBy is the flag's By of a refusal the pane server's restart
+// found before it resumed a Codex role (resumeRefused).
+const restartFlagBy = "the pane server's restart"
+
+// resumeRefused is resumeInPane's answer to a read of the PR's Codex
+// sessions (codexRefusal, err) that keeps role from resuming in pane: a
+// refusal resumes nothing on Codex and flags the PR (refusedJob: the
+// fallback judge takes its next rounds, or none does), and it reports
+// true; a read that failed resumes nothing either and leaves the role to
+// the PR's next round, whose setup reads again.
+func (e *Engine) resumeRefused(ctx context.Context, t resumeTarget, role, pane string, data map[string]any, err error) bool {
+	ref, ok := e.prRefusalOf(ctx, t.pr.ID, err)
+	if !ok {
+		e.event(ctx, "warn", t.subject, evResumeWaits, fmt.Sprintf("%s: could not read the PR's Codex sessions for a refusal before "+
+			"it resumes in pane %s (%v); the PR's next round reads them again", role, pane, err), data)
+		return false
+	}
+	e.event(ctx, "warn", t.subject, evResumeWaits, fmt.Sprintf("%s does not resume in pane %s after the pane server's restart: "+
+		"%s holds a Codex refusal (%s), and Codex never works on the PR again", role, pane, ref.Role, ref.Detail), data)
+	e.refusedJob(ctx, t.repo, t.w, t.pr, t.pr.HeadSHA, restartFlagBy, ref)
+	return true
 }
 
 // newerOfRole reports whether a session of s's role newer than s exists.

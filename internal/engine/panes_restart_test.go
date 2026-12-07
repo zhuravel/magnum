@@ -39,15 +39,15 @@ func (h *restartHerdr) restarted(n int, at time.Time, why string) {
 }
 
 // newRestartHarness is a harness whose panes are on a Rex binding, read
-// through rh.
-func newRestartHarness(t *testing.T) (*harness, *restartHerdr) {
+// through rh, with mods applied after.
+func newRestartHarness(t *testing.T, mods ...func(*harness)) (*harness, *restartHerdr) {
 	t.Helper()
 	rh := &restartHerdr{fakeHerdr: &fakeHerdr{}}
-	h := newHarness(t, func(hs *harness) {
+	h := newHarness(t, append([]func(*harness){func(hs *harness) {
 		hs.hd, hs.d.Herdr = rh.fakeHerdr, rh
 		hs.cfg.Panes.Backend = terminal.BackendRex // set past Validate, which refuses it until S11
 		hs.d.Binding = hs.cfg.ReviewPanes()
-	})
+	}}, mods...)...)
 	h.ag.resumeParked = true // ResumeID reads the registry, as agents.Manager's does
 	return h, rh
 }
@@ -608,5 +608,132 @@ func TestASessionARestartEndedIsNotResumedIntoAPaneThatRunsAnAgent(t *testing.T)
 		!strings.Contains(evs[0].Message, "next round") {
 		t.Fatalf("%s events = %+v, want one that says %s's pane runs an agent and the PR's next round starts it",
 			evResumeWaits, evs, busy.Role)
+	}
+}
+
+// The T6 fix-1 review's P2-3 (its probe 3): a pane server's restart that
+// ended a Codex judge whose helper refused after every read of it (the PR
+// not flagged) resumes nothing on Codex. The read before the resume
+// (codexRefusal) finds the refusal and flags the PR, by the pane server's
+// restart, at its head: with a fallback judge the PR goes on with it, else
+// it is never reviewed again, as a refused round's flag. The event of the
+// session that waits says why.
+func TestAPaneRestartResumesNoRefusedCodexSession(t *testing.T) {
+	for _, fallback := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a fallback judge", false: "no fallback"}[fallback], func(t *testing.T) {
+			var mods []func(*harness)
+			if !fallback {
+				mods = append(mods, noFallback)
+			}
+			h, rh := newRestartHarness(t, mods...)
+			pr := h.reviewedPR(2, "b1")
+			before := len(starts(h, pr.ID))
+			at := h.clock.Now()
+			rh.restarted(1, at, herdrshim.WhyNewShells)
+			lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+			refused := 0
+			for _, s := range lost {
+				if deref(s.AgentKind) == agents.KindCodex {
+					h.refuseSession(2, s.Role, nestedRefusal)
+					refused++
+				}
+			}
+			if refused == 0 {
+				t.Fatalf("lost sessions %+v: none of Codex", lost)
+			}
+
+			h.tick()
+			h.tick()
+
+			if got := codexStarts(h, starts(h, pr.ID)[before:]); len(got) != 0 {
+				t.Fatalf("Codex starts after the restart = %q, want none: the judge's session holds a refusal", got)
+			}
+			f, ok := h.flagOf(2)
+			want := ""
+			if fallback {
+				want = "claude-judge"
+			}
+			if !ok || f.Role != store.RoleJudge || f.By != "the pane server's restart" || f.Head != "b1" ||
+				!strings.Contains(f.Detail, nestedRefusal.Helper) || f.Fallback != want {
+				t.Fatalf("flag = %+v, %v; want the judge's session's refusal at b1, naming its helper, set by the pane server's "+
+					"restart, fallback %q", f, ok, want)
+			}
+			if !h.hasEvent("pr:talkable/talkable#2", "pr.codex_flagged") {
+				t.Error("no pr.codex_flagged event")
+			}
+			said := false
+			for _, ev := range h.events(evResumeWaits) {
+				said = said || strings.Contains(ev.Message, "Codex refusal") && strings.Contains(ev.Message, store.RoleJudge)
+			}
+			if !said {
+				t.Fatalf("%s events = %+v, want one that says the judge does not resume over a Codex refusal", evResumeWaits,
+					h.events(evResumeWaits))
+			}
+		})
+	}
+}
+
+// With two Codex agent roles on the PR (codex-review an agent), one
+// session's refusal keeps both from resuming after the restart, and the PR
+// is flagged once: one toast. A read of the PR's Codex sessions that fails
+// resumes no Codex role either, flags nothing, and says so: the PR's next
+// round reads again.
+func TestAPaneRestartResumesNoCodexRoleWithoutTheRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		unread string // the read that fails ("": none)
+	}{{"two Codex roles, one refused", ""}, {"the sessions unread", "sessions"}, {"the clear unread", "cleared"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, rh := newRestartHarness(t, noFallback, codexAgentReview)
+			pr := h.reviewedPR(2, "b1")
+			before := len(starts(h, pr.ID))
+			at := h.clock.Now()
+			rh.restarted(1, at, herdrshim.WhyNewShells)
+			lost := restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+			var codex []string
+			for _, s := range lost {
+				if deref(s.AgentKind) == agents.KindCodex {
+					codex = append(codex, s.Role)
+				}
+			}
+			if len(codex) != 2 {
+				t.Fatalf("lost Codex sessions %q, want codex-judge and codex-review", codex)
+			}
+			if tc.unread == "" {
+				h.refuseSession(2, "codex-review", nestedRefusal)
+			} else {
+				defer h.failRefusalReads(tc.unread)()
+			}
+
+			h.tick()
+			h.tick()
+
+			if got := codexStarts(h, starts(h, pr.ID)[before:]); len(got) != 0 {
+				t.Fatalf("Codex starts after the restart = %q, want none", got)
+			}
+			f, flagged := h.flagOf(2)
+			if tc.unread != "" {
+				if flagged {
+					t.Fatalf("flag = %+v after a read that failed, want none", f)
+				}
+				unread := 0
+				for _, ev := range h.events(evResumeWaits) {
+					if strings.Contains(ev.Message, "could not read the PR's Codex sessions") {
+						unread++
+					}
+				}
+				if unread != 2 {
+					t.Fatalf("%s events = %+v, want one per Codex role saying the read failed", evResumeWaits, h.events(evResumeWaits))
+				}
+				return
+			}
+			if !flagged || f.Role != "codex-review" || f.By != restartFlagBy {
+				t.Fatalf("flag = %+v, %v; want codex-review's refusal, set by the pane server's restart", f, flagged)
+			}
+			if evs := h.events("pr.codex_flagged"); len(evs) != 1 {
+				t.Fatalf("pr.codex_flagged events = %+v, want the one flag", evs)
+			}
+			h.wantToasts(flagToast, 1)
+		})
 	}
 }

@@ -43010,6 +43010,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     open cycle of a stopped fix round is kept in the daemon's memory. A restart before that round ends writes its
     result only when it stands (the refusal is then marked as any refused round's); else the cycle stays open, which
     only keeps its folder from the sweep, until a later loop at the same head runs in it.
+  - Item 3 (P2-3). After a pane server's restart, `resumeInPane` resumed a Codex role's conversation without a
+    read, so a helper's refusal that no read saw went unread before the resume (the review's probe 3). Now it reads
+    the PR's Codex sessions first (`codexRefusal`), as a round's start does. A refusal resumes nothing on Codex and
+    flags the PR (`resumeRefused`, `refusedJob` by "the pane server's restart", at the PR's head): its fallback
+    judge takes the next rounds, or none does. The pass resumes no other Codex role of the PR, so the flag is set
+    once. A read that fails resumes no Codex role and leaves it to the PR's next round. The engine's store errors
+    in this read come from a test seam (`refusalFault`, nil in a daemon). Failed first on fcfa1c32:
+    TestAPaneRestartResumesNoRefusedCodexSession (both cases). Written with the code, its red the mutants:
+    TestAPaneRestartResumesNoCodexRoleWithoutTheRead, which also kills the review's K6 and K7 (`prRefusal` that
+    takes a store error as no refusal).
 
 ## Learned rules
 

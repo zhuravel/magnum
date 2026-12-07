@@ -898,6 +898,10 @@ type Engine struct {
 	flagMu        sync.Mutex
 	unwritten     map[int64]CodexFlag
 	releaseFailed map[int64]time.Time
+	// refusalFault, a test's seam (nil in a daemon; flagMu guards it), is the
+	// store error of a read of a PR's Codex sessions for a refusal
+	// (prRefusal: "sessions", "cleared").
+	refusalFault func(read string) error
 
 	// parkFails are the PRs whose last park failed, with the backoff of
 	// their next try (park.go). parkMu guards them: the heavy worker writes,
