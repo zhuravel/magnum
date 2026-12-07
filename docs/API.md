@@ -8189,8 +8189,9 @@ type HerdrCore struct {
 	// own home (HerdrAppYours, $XDG_CONFIG_HOME/herdr-app, or a link to
 	// either: CheckHerdrAppHome), whose window shows your core session.
 	AppHome string `toml:"app_home"`
-	// Size is the size magnum's new terminals start at, COLSxROWS ("" = the
-	// core's configured headless size, 200x120 by default): PaneSize.
+	// Size is the size magnum's new terminals start at, COLSxROWS from 80x24
+	// to 1000x500 ("" = the core's configured headless size, 200x120 by
+	// default): PaneSize.
 	Size string `toml:"size"`
 }
     HerdrCore is [herdr_core]: the herdr-core session (the core of the Herdr
@@ -9334,9 +9335,9 @@ type Rex struct {
 	// MaxWindows is the server's cap of windows per session (Rex's own
 	// default is 64), which its start passes.
 	MaxWindows int `toml:"max_windows"`
-	// Size is the size magnum's new blocks start at, COLSxROWS ("" = Rex's
-	// own 80x24, which no client changes while none views the block):
-	// PaneSize.
+	// Size is the size magnum's new blocks start at, COLSxROWS from 80x24 to
+	// 1000x500 ("" = Rex's own 80x24, which no client changes while none
+	// views the block): PaneSize.
 	Size string `toml:"size"`
 }
     Rex is [rex]: magnum's own Rex server, where its panes run on [panes]
@@ -45090,8 +45091,9 @@ type Size struct {
     so a dialog taller than it scrolls (the S13 trial on Rex).
 
 func ParseSize(s string) (Size, error)
-    ParseSize reads COLSxROWS, each a number from 1 to 65535 in plain digits
-    with no leading zero (200x50); "" is the zero Size, the backend's own.
+    ParseSize reads COLSxROWS, each a number in plain digits with no leading
+    zero, from minSize to maxSize (200x50); "" is the zero Size, the backend's
+    own.
 
 func (s Size) Set() bool
     Set reports whether s is a size, not the backend's own.

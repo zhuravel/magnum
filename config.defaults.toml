@@ -174,9 +174,9 @@ factory_session = "factory"       # or 4 hex characters or more); the factory's,
                                   # (Rex reads a label in any case). The review daemon's move binds its session
                                   # by its full id: a label two sessions share, in any case, is refused
 max_windows = 256                 # the server's windows per session (Rex's own default is 64)
-size = "200x50"                   # COLSxROWS of magnum's new blocks; "" = Rex's own 80x24, which no client changes
-                                  # while none views a block (a dialog taller than it scrolls); a viewer that owns
-                                  # the block resizes it to its window
+size = "200x50"                   # COLSxROWS of magnum's new blocks, from 80x24 to 1000x500; "" = Rex's own
+                                  # 80x24, which no client changes while none views a block (a dialog taller than
+                                  # it scrolls); a viewer that owns the block resizes it to its window
 
 [herdr_core]                      # the herdr-core session (the Herdr app's core), for [panes] "herdr-core":
                                   # `magnum panes up herdr-core` starts its core, which runs on by itself;
@@ -194,8 +194,9 @@ app_home = "~/.config/herdr-app-magnum"   # the home (HERDR_APP_HOME) of the Her
                                   # there with `herdr-app do`, which never opens a window, and raise the app only
                                   # once it did; "" = print where it is alone; never ~/.config/herdr-app or
                                   # $XDG_CONFIG_HOME/herdr-app, your own window's home, nor a link to it (refused)
-size = "200x50"                   # COLSxROWS of magnum's new terminals; "" = the core's headless size (200x120
-                                  # unless hc's config says otherwise); a viewer that attaches resizes it
+size = "200x50"                   # COLSxROWS of magnum's new terminals, from 80x24 to 1000x500; "" = the core's
+                                  # headless size (200x120 unless hc's config says otherwise); a viewer that
+                                  # attaches resizes it
 
 [board]
 # badges = { "Flagged" = "🚩" }     # GitHub label → what the PR board shows before the title (case and leading

@@ -7807,6 +7807,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     both backends and herdr-core's to list the space. Mutants, all killed: finished terminals kept, no label
     check, a gone terminal stops the rest, no removal on herdr-core, the group's error first, a removal only
     after a clean close (M6), a gone place said to stay.
+- **A pane size is from 80x24 to 1000x500** (2026-12-07, bridge T2, the T1 review's P3-5).
+  - Why: `[rex] size` and `[herdr_core] size` took any side from 1 to 65535, the protocols' bound. 65535x65535
+    is about 4.3 G cells a pane, which could bring down magnum's Rex server with every review pane in it, and no
+    dialog fits in 1x1.
+  - Now `terminal.ParseSize` takes 80x24 (a terminal's classic size, which a dialog fits in) to 1000x500 (more
+    than any screen shows), each side alone, and its error names the range, which config's check passes on.
+  - Tests that failed first: TestParseSizeReadsColumnsByRows (both edges and one past each, each side alone,
+    and the range in every refusal). The config check's cases name the range too. Mutants, all killed: no lower
+    bound, the upper bound open, the rows bounded by the columns', the lower bound open.
 
 ## Screens and commands
 

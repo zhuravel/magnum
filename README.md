@@ -458,8 +458,9 @@ variable is set, because that window shows your core session.
 `size` in either table (`"200x50"`) is the size, in columns by rows, that magnum's new panes start at
 there. A pane that no app shows keeps that size, so an agent's dialog with its options fits on its screen.
 `""` is the backend's own size: 80x24 on Rex, the core's headless size on herdr-core (200x120 unless hc's
-configuration says otherwise). Each side must be from 1 to 65535. A Rex for Mac window that owns the block,
-or a Herdr app window that attaches to the terminal, resizes it to the window. `[herdr]` has no such key.
+configuration says otherwise). A size must be from 80x24 to 1000x500: the server holds every cell of each
+pane, and a dialog does not fit in less. A Rex for Mac window that owns the block, or a Herdr app window that
+attaches to the terminal, resizes it to the window. `[herdr]` has no such key.
 
 ```toml
 [rex]

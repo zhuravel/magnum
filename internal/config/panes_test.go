@@ -287,6 +287,8 @@ func TestTheRexAndHerdrCoreKeysAreChecked(t *testing.T) {
 		{"[rex]\nsize = \"200\"\n", `rex.size "200" must be COLSxROWS`},
 		{"[rex]\nsize = \"65536x50\"\n", `rex.size "65536x50"`},
 		{"[herdr_core]\nsize = \"200x0\"\n", `herdr_core.size "200x0" must be COLSxROWS`},
+		{"[rex]\nsize = \"1001x50\"\n", `rex.size "1001x50" must be COLSxROWS from 80x24 to 1000x500`},
+		{"[herdr_core]\nsize = \"80x23\"\n", `herdr_core.size "80x23" must be COLSxROWS from 80x24 to 1000x500`},
 		{"[rex]\nsocket = \"rex.sock\"\n", "rex.socket"},
 		{"[rex]\nstate_dir = \"state\"\n", "rex.state_dir"},
 		{"[herdr_core]\nsession = \"../escape\"\n", `herdr_core.session "../escape"`},
