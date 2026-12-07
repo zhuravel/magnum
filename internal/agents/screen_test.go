@@ -34,7 +34,7 @@ func rawComposerScreen(t *testing.T) string {
 // otherSpaces are Unicode space separators (category Zs) other than
 // ASCII's: the no-break space Claude Code draws, and others a screen may
 // carry.
-var otherSpaces = []string{"\u00a0", "\u1680", "\u2002", "\u2007", "\u2009", "\u202f", "\u205f", "\u3000"}
+var otherSpaces = []rune{'\u00a0', '\u1680', '\u2002', '\u2007', '\u2009', '\u202f', '\u205f', '\u3000'}
 
 // Claude Code draws its composer as "❯" and a no-break space: on Rex and
 // herdr-core every Claude start waited the composer gate's 30 s for a
@@ -55,13 +55,14 @@ func TestClaudesComposerAfterANoBreakSpaceIsItsComposer(t *testing.T) {
 	if dialogShown(screen) || !bareComposer(screen) {
 		t.Fatalf("dialogShown %v, bareComposer %v; want no dialog and a bare composer", dialogShown(screen), bareComposer(screen))
 	}
-	for _, sp := range otherSpaces {
+	for _, r := range otherSpaces {
+		sp := string(r)
 		typed := strings.Replace(screen, "\n❯\u00a0\n", "\n❯"+sp+"fix the flaky"+sp+"spec\n", 1)
 		if at, rest := composerLineOf(screenLines(typed)); at != want || rest != "fix the flaky spec" {
-			t.Fatalf("%U: composerLineOf = %d, %q; want line %d holding the text", []rune(sp)[0], at, rest, want)
+			t.Fatalf("%U: composerLineOf = %d, %q; want line %d holding the text", r, at, rest, want)
 		}
 		if composerEmpty(typed) || bareComposer(typed) {
-			t.Fatalf("%U: a composer holding text reads empty", []rune(sp)[0])
+			t.Fatalf("%U: a composer holding text reads empty", r)
 		}
 	}
 }
