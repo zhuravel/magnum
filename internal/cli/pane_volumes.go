@@ -18,8 +18,8 @@ package cli
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"fmt"
-	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strings"
@@ -206,8 +206,16 @@ func newVolumeProbe(cfg *config.Config, backend, program, home string, volumes f
 		name: backend + " volumes", server: paneServerWords(backend), program: program, home: home,
 		targets: targets, unmounted: unmounted,
 		open:  func(ctx context.Context, label string) (scratchPlace, error) { return open(ctx, cfg, backend, label) },
-		nonce: fmt.Sprintf("%08x", rand.Uint32()), waits: paneVolumeWaits,
+		nonce: probeNonce(), waits: paneVolumeWaits,
 	}
+}
+
+// probeNonce is 8 random lowercase hex digits, which keep a probe's marks
+// apart from any other text on the scratch pane's screen.
+func probeNonce() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	return fmt.Sprintf("%x", b)
 }
 
 // paneServerWords names magnum's server of backend.
