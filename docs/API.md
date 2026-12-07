@@ -2384,6 +2384,19 @@ type JudgeData struct {
     JudgeData feeds every judge prompt (judge-*.md). Fields a template does not
     use may stay zero.
 
+type LeaderKeys interface {
+	PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error
+}
+    LeaderKeys is a Herdr that presses keys in a pane only while a given process
+    leads the pane's foreground right before them, as the pane's backend shows
+    it (herdrshim.Shim, app.Router): herdr-core's adapter looks on this machine,
+    since the core's sample can still name an agent that has just ended (the
+    T5 review's P3-6); Rex's process is read right before them. A pane whose
+    foreground the leader does not lead then gets no key, and the error is
+    herdr's agent_not_ready. Off herdr, the early park and a quit press their
+    keys this way, for the process their look proved (idlePrompt); a Herdr
+    without it gets none there (leaderKeys).
+
 type Manager struct {
 	// Has unexported fields.
 }
@@ -4830,6 +4843,13 @@ func (r *Router) PaneRun(ctx context.Context, paneID, command string) error
 
 func (r *Router) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
     PaneSendKeys presses keys in the pane in the stack its id names.
+
+func (r *Router) PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error
+    PaneSendKeysToLeader presses keys in the pane in the stack its id names
+    while process leader leads the pane's foreground right before them,
+    as that stack checks it (agents.LeaderKeys: the bridge's); a stack that
+    cannot check it (herdr's own client) gets no key, and the error is herdr's
+    agent_not_ready.
 
 func (r *Router) PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
     PaneSplit splits the pane in the stack its id names.
@@ -45066,6 +45086,21 @@ const (
 )
     The named keys magnum presses.
 
+type LeaderKeyer interface {
+	KeysToLeader(ctx context.Context, pane string, leader int, keys ...Key) error
+}
+    LeaderKeyer is a Backend that presses keys in a pane only while a given
+    process leads the pane's foreground, as it looks on the pane's machine
+    right before the keys (optional): herdr-core's adapter, whose Process is
+    the core's sample of the foreground, taken about twice a second, so it
+    can still name a program that has just ended. KeysToLeader presses keys
+    as Keys does when leader (a pid over 0) leads the pane's foreground now;
+    otherwise it presses nothing and fails with ErrNotReady. A key outside what
+    the backend presses is refused before any look (ErrInvalidInput). A change
+    within the few milliseconds between its look and the keys stays possible.
+    magnum's early park and quit press their keys this way, for the process they
+    proved runs the session's own conversation.
+
 type Location struct {
 	Backend string
 	Server  string
@@ -45439,8 +45474,17 @@ func (b *Backend) Hello(ctx context.Context) (Hello, error)
 
 func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error
     Keys is terminal.keys of keys, after terminal.get, once each is in the
-    vocabulary and one hc presses (hcKey). magnum's spelling of a named key and
+    vocabulary and one hc presses (hcKeys). magnum's spelling of a named key and
     of ctrl+<a-z> is hc's.
+
+func (b *Backend) KeysToLeader(ctx context.Context, id string, leader int, keys ...terminal.Key) error
+    KeysToLeader is terminal.LeaderKeyer's: Keys, once the terminal's record
+    names leader as its foreground's leader and the look at that program on this
+    machine (checkForeground, as Send's) finds it still leading the foreground
+    of the terminal's shell. The core samples the foreground about twice a
+    second, so its record alone can name a program that has just ended: then,
+    as for a record that names another leader, the shell alone, no foreground or
+    a terminal of another machine, nothing is pressed (ErrNotReady).
 
 func (b *Backend) Label(ctx context.Context, id, label string) error
     Label is terminal.label of the pane's label ("" removes it), after
@@ -45911,6 +45955,16 @@ func (s *Shim) PaneRun(ctx context.Context, paneID, command string) error
 
 func (s *Shim) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error
     PaneSendKeys presses keys (Keys), spelled as magnum spells them to herdr.
+
+func (s *Shim) PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error
+    PaneSendKeysToLeader is PaneSendKeys while process leader leads the pane's
+    foreground right before the keys, as the backend shows it: its own look
+    where it has one (terminal.LeaderKeyer: herdr-core's adapter, which looks
+    on this machine, since the core's sample can name a program that has just
+    ended), else a read of the pane's process right before them (Process:
+    Rex reads it when asked). Anything else presses nothing and is herdr's
+    agent_not_ready; a key outside the vocabulary is invalid_key before any
+    call.
 
 func (s *Shim) PaneSplit(ctx context.Context, paneID string, o herdr.SplitOptions) (herdr.Pane, error)
     PaneSplit adds a fresh shell beside paneID (Split): herdr's right is Right,

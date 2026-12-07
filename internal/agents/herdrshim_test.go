@@ -54,6 +54,42 @@ type shellBackend struct {
 	// muteProbes is how many probe lines still print nothing (a shell that
 	// has not drawn its prompt yet): the shim's probe gets no answer.
 	muteProbes int
+	// endedHere are the pids whose program ended on this machine while the
+	// backend's Process still names them (herdr-core's sample): coreKeys
+	// refuses keys to them.
+	endedHere map[int]bool
+}
+
+// coreKeys is shellBackend as herdr-core's adapter: it looks at a pane's
+// foreground leader on this machine right before a leader's keys
+// (terminal.LeaderKeyer), where a program can have ended (endedHere) while
+// Process, the core's sample, still names it, and presses nothing then.
+type coreKeys struct{ *shellBackend }
+
+func (b coreKeys) KeysToLeader(ctx context.Context, pane string, leader int, keys ...terminal.Key) error {
+	pi, err := b.Fake.Process(ctx, pane)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	ended := b.endedHere[leader]
+	b.mu.Unlock()
+	if ended || leader <= 0 || pi.ForegroundGroup != leader {
+		return fmt.Errorf("hc terminal.keys: %s names not process %d leading its foreground; nothing was typed: %w", pane, leader,
+			terminal.ErrNotReady)
+	}
+	return b.Keys(ctx, pane, keys...)
+}
+
+// endHere has the program of pid end on this machine while the backend's
+// Process still names it.
+func (b *shellBackend) endHere(pid int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.endedHere == nil {
+		b.endedHere = map[int]bool{}
+	}
+	b.endedHere[pid] = true
 }
 
 // SetStatus has the pane's program report st as the fake does, and stamps
@@ -245,14 +281,20 @@ func newShimEnvWith(t *testing.T, tr terminal.Traits) (*env, *shellBackend) {
 	return newShimEnvOn(t, terminal.BackendRex, tr)
 }
 
-// newShimEnvOn is newShimEnv over a fake of backend and traits tr.
+// newShimEnvOn is newShimEnv over a fake of backend and traits tr; on
+// herdr-core the fake looks at a leader's foreground on this machine as the
+// adapter does (coreKeys).
 func newShimEnvOn(t *testing.T, backend string, tr terminal.Traits) (*env, *shellBackend) {
 	t.Helper()
 	e := newEnv(t)
 	b := &shellBackend{Fake: terminaltest.NewFake(terminal.Endpoint{Backend: backend, Name: "reviews", Socket: "/tmp/" + backend + "-test.sock"}, tr),
 		now: e.clock.Now}
 	d := e.m.d
-	d.Herdr = herdrshim.New(b, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},
+	var tb terminal.Backend = b
+	if backend == terminal.BackendHerdrCore {
+		tb = coreKeys{b} // herdr-core's adapter looks on this machine before a leader's keys
+	}
+	d.Herdr = herdrshim.New(tb, herdrshim.Options{Programs: map[string]string{"claude": KindClaude, "codex": KindCodex},
 		Clock: shimClock{e.clock}})
 	sleep := e.m.sleep
 	e.m = New(d)

@@ -55,6 +55,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agenthooks"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
 
 // paneConversation is what a session's agent's own hooks last named from
@@ -221,6 +222,47 @@ func (m *Manager) conversationGap(ctx context.Context, s store.Session, pane str
 	}
 	c, _ := m.paneConversation(ctx, s.ID) // none: the zero record, which proves nothing
 	return c.gap(label, pane, conv, pi)
+}
+
+// LeaderKeys is a Herdr that presses keys in a pane only while a given
+// process leads the pane's foreground right before them, as the pane's
+// backend shows it (herdrshim.Shim, app.Router): herdr-core's adapter looks
+// on this machine, since the core's sample can still name an agent that
+// has just ended (the T5 review's P3-6); Rex's process is read right before
+// them. A pane whose foreground the leader does not lead then gets no key,
+// and the error is herdr's agent_not_ready. Off herdr, the early park and a
+// quit press their keys this way, for the process their look proved
+// (idlePrompt); a Herdr without it gets none there (leaderKeys).
+type LeaderKeys interface {
+	PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error
+}
+
+var _ LeaderKeys = (*herdrshim.Shim)(nil)
+
+// leaderKeys presses keys in pane, session s's (for its errors): on herdr
+// (leader 0) as they are, since herdr's agent_session proved the pane's
+// conversation; off herdr only while process leader, which the look proved
+// runs the session's conversation, leads the pane's foreground right
+// before them (LeaderKeys), else none: ErrBusy with herdr's
+// agent_not_ready, also from a Herdr without LeaderKeys. when says when,
+// for the error.
+func (m *Manager) leaderKeys(ctx context.Context, s store.Session, pane string, leader int, when string, keys ...string) error {
+	if leader == 0 {
+		return m.d.Herdr.PaneSendKeys(ctx, pane, keys...)
+	}
+	label := Role(s.Role).Label()
+	lk, ok := m.d.Herdr.(LeaderKeys)
+	if !ok {
+		none := &herdr.Error{Method: "pane.send_keys", Code: codeAgentNotReady, Message: "no look at the foreground's leader"}
+		return fmt.Errorf("pane %s cannot be checked for %s's agent (pid %d) leading its foreground %s (%w): %w",
+			pane, label, leader, when, none, ErrBusy)
+	}
+	err := lk.PaneSendKeysToLeader(ctx, pane, leader, keys...)
+	if herdr.IsCode(err, codeAgentNotReady) {
+		return fmt.Errorf("pane %s no longer shows %s's agent (pid %d) leading its foreground %s (%w): %w",
+			pane, label, leader, when, err, ErrBusy)
+	}
+	return err
 }
 
 // paneConversation is session id's record; false when there is none or it

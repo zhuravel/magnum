@@ -8114,6 +8114,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - The socket: pid 1 kept, a long list kept, an empty list kept, any list kept, and an unbounded send.
   - Removed rather than left equivalent: the pane's own compare in the move (a shell is one pane's), and the
     copy of the list in `WithAncestors`.
+- **Off herdr, a park's and a quit's keys go only while the proven agent still leads the pane** (2026-12-07,
+  bridge T7, the T5 review's P3-6).
+  - Why: the early park's look (`idlePrompt`) compares the record's process group with the pane's process as
+    the backend reports it. On herdr-core that is the core's sample, taken about twice a second. Take an agent
+    that ended within that half second, with another one in the pane since. It can still pass the compare,
+    and then the ctrl+c and `/exit` reach the other agent. `Send` already looks at the program on this machine with `ps`
+    right before its text (`checkForeground`), but the keys did not.
+  - Now the contract has an optional `terminal.LeaderKeyer`: `KeysToLeader` presses keys only while a given
+    process leads the pane's foreground right before them, and otherwise presses nothing (`ErrNotReady`).
+    herdr-core's adapter implements it with the same look as `Send`: the record must name that leader, and
+    `ps` must show it running with that name, no zombie, as the leader of the shell's terminal's foreground.
+  - The bridge's `PaneSendKeysToLeader` uses the backend's own look where it has one. A backend without one
+    (Rex, which reads a process when asked) gets a read of the pane's process right before the keys, and the
+    bridge compares its foreground group. A
+    refusal is herdr's `agent_not_ready`. The review daemon's router sends it to the stack the pane's id
+    names. A stack that cannot check a leader (herdr's own client) gets no key.
+  - `idlePrompt` now gives the process it proved (the pane's foreground group, the record's) off herdr, and
+    `earlyQuit` passes it to the ctrl+c (`ctrlC`) and to the exit keys (`sendExitKeys`). A refusal fails the
+    park or the quit busy. The error says "no longer shows claude-review's agent (pid N) leading its
+    foreground", and the exit keys' delivery record says no. On herdr nothing changes: herdr's `agent_session` proves the pane,
+    and the keys go as before. A Manager whose panes cannot check a leader off herdr sends no key (fail
+    closed). The plain quit (two ctrl+c, `interrupt`) and the hard quit (`forceQuit`) have no such look and
+    stay as they were.
+  - Tests that failed first: TestKeysToLeaderPressOnlyWhileTheLeaderLeadsTheForegroundOnThisMachine (hcterm,
+    a build failure first), TestTheShimPressesALeadersKeysOnlyWhileItLeadsTheForeground (herdrshim, the same),
+    TestARouterSendsALeadersKeysToItsPanesStack (app, the same), and
+    TestOffHerdrAParksKeysGoOnlyWhileTheProvenAgentLeadsThePane. Before the change, take another agent that
+    took the pane right after the look: it got the ctrl+c on Rex and on herdr-core. An agent that ended while
+    the core still named it got both keys. Written with the change, for its mutants:
+    TestOffHerdrPanesThatCannotCheckTheLeaderGetNoKey, the shim's backend that names no foreground group, and
+    the router's stack over herdr's client.
+  - Mutants, all killed:
+    - hcterm: no compare with the record, and no look.
+    - The bridge: the backend's own look skipped, and a refusal not mapped to `agent_not_ready`. Also an
+      uncertain refusal read as none pressed, no compare in the fallback, a leader of 0 that matches, and no
+      key check before the read.
+    - agents: a leader on herdr too, no leader, and a Herdr without the look that gets plain keys. Also a
+      refusal that is not busy, the ctrl+c without its leader (in `ctrlC` and in `earlyQuit`), and the exit
+      keys without theirs.
+    - The router: a stack without the look that gets plain keys, and the routed id not used. Removed rather than left
+    equivalent: hcterm's own bound on a leader of 0 or under (`checkForeground` refuses a pid of 0).
+  - What stays: a change within the few milliseconds between the look and the keys, as for `Send`.
 
 ## Screens and commands
 

@@ -38,6 +38,7 @@ package herdrshim
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -243,11 +244,47 @@ func readResult(paneID, src, format string, scr terminal.Screen) herdr.ReadResul
 
 // PaneSendKeys presses keys (Keys), spelled as magnum spells them to herdr.
 func (s *Shim) PaneSendKeys(ctx context.Context, paneID string, keys ...string) error {
+	return herdrError(onKeys(mKeys), s.b.Keys(ctx, paneID, toKeys(keys)...))
+}
+
+// PaneSendKeysToLeader is PaneSendKeys while process leader leads the
+// pane's foreground right before the keys, as the backend shows it: its own
+// look where it has one (terminal.LeaderKeyer: herdr-core's adapter, which
+// looks on this machine, since the core's sample can name a program that
+// has just ended), else a read of the pane's process right before them
+// (Process: Rex reads it when asked). Anything else presses nothing and is
+// herdr's agent_not_ready; a key outside the vocabulary is invalid_key
+// before any call.
+func (s *Shim) PaneSendKeysToLeader(ctx context.Context, paneID string, leader int, keys ...string) error {
+	ks := toKeys(keys)
+	if lk, ok := s.b.(terminal.LeaderKeyer); ok {
+		err := lk.KeysToLeader(ctx, paneID, leader, ks...)
+		if errors.Is(err, terminal.ErrNotReady) && !errors.Is(err, terminal.ErrUncertain) {
+			return agentErr(mKeys, herdr.CodeAgentNotReady, "pane %s took no key: %v", paneID, err)
+		}
+		return herdrError(onKeys(mKeys), err)
+	}
+	if err := terminal.CheckKeys(ks...); err != nil {
+		return herdrError(onKeys(mKeys), err)
+	}
+	p, err := s.b.Process(ctx, paneID)
+	switch {
+	case err != nil:
+		return herdrError(onPane(mProcess), err)
+	case leader <= 0 || p.ForegroundGroup != leader:
+		return agentErr(mKeys, herdr.CodeAgentNotReady, "pane %s took no key: process %d does not lead its foreground (%d does)",
+			paneID, leader, p.ForegroundGroup)
+	}
+	return herdrError(onKeys(mKeys), s.b.Keys(ctx, paneID, ks...))
+}
+
+// toKeys is keys, as magnum spells them to herdr, in the contract's type.
+func toKeys(keys []string) []terminal.Key {
 	ks := make([]terminal.Key, len(keys))
 	for i, k := range keys {
 		ks[i] = terminal.Key(k)
 	}
-	return herdrError(onKeys(mKeys), s.b.Keys(ctx, paneID, ks...))
+	return ks
 }
 
 // PaneClose closes one pane (ClosePane): its going is no restart

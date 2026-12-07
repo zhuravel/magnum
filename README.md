@@ -1881,8 +1881,11 @@ park records it and a resume reopens it, as on herdr) when its SessionStart come
 record proved. The pane must still name that conversation and show that shell and that process group: a
 pane with no such hook yet, whose last hook named another conversation, whose foreground is another
 process (an agent someone started later in the pane) or whose id came back with another shell gets no
-key. An idle agent sends no hook until its next prompt, so the record is kept in the registry over a
-restart of the daemon and goes once its session is no longer live. Otherwise nothing
+key. Each key also goes only while that process still leads the pane's foreground right before it:
+herdr-core's adapter looks at it on this machine with `ps`, as it does before a prompt's text, since the
+core samples the foreground about twice a second, and Rex's process is read again. An idle agent sends
+no hook until its next prompt, so the record is kept in the registry over a restart of the daemon and
+goes once its session is no longer live. Otherwise nothing
 more is sent (a screen that is not bare at the start gets no key at all), the park fails busy and the
 session waits for the PR's park. A kind without `exit_keys` gets two ctrl+c. It ends as the PR's park
 does: once the pane is an idle shell, the pane is closed and only then is the session parked, a pane that

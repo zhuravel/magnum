@@ -550,6 +550,56 @@ func TestOffHerdrTheLookRefusesAnAgentAtWork(t *testing.T) {
 	}
 }
 
+// Off herdr, each key of a park or a quit goes only while the process the
+// look proved still leads the pane's foreground right before it (the T5
+// review's P3-6): herdr-core's adapter looks on this machine, where an
+// agent can have ended while the core's sample, which the look read, still
+// names it; Rex's process is read again. Another agent that took the
+// foreground right after the look, before the ctrl+c or before the exit
+// keys, gets no key, and the park fails busy saying why.
+func TestOffHerdrAParksKeysGoOnlyWhileTheProvenAgentLeadsThePane(t *testing.T) {
+	const why = "no longer shows claude-review's agent (pid 7311) leading its foreground"
+	other := terminal.Proc{PID: 9001, Name: "2.1.336", Argv: []string{"claude"}}
+	for _, on := range hintBackends {
+		t.Run(on.name+", another agent right after the look", func(t *testing.T) {
+			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+			e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+			b.onRead = func(p string) {
+				if p == pane {
+					b.SetForeground(pane, other)
+				}
+			}
+			parkRefused(t, e, b, pane, s, why+" at its ctrl+c")
+		})
+		t.Run(on.name+", another agent after the ctrl+c", func(t *testing.T) {
+			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+			script(b, atRest, nil, func(p, key string) {
+				if p == pane && key == "ctrl+c" {
+					b.onRead = func(p string) {
+						if p == pane {
+							b.SetForeground(pane, other)
+						}
+					}
+				}
+			})
+			e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+			_, err := e.m.ParkSessions(e.ctx, e.pr, []int64{s.ID})
+			if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), why+" at its exit keys") {
+				t.Fatalf("park = %v, want ErrBusy because another agent leads the pane at the exit keys", err)
+			}
+			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c"}) {
+				t.Fatalf("keys to the review's pane %q, want the ctrl+c alone", got)
+			}
+		})
+	}
+	t.Run("herdr-core, an agent that ended while the core still names it", func(t *testing.T) {
+		e, b, pane, s := idleClaudeOverShim(t, terminal.BackendHerdrCore, hintBackends[1].traits)
+		e.wake(ownEvent(s, agenthooks.NameStop, proofSID))
+		b.endHere(proofClaudePID)
+		parkRefused(t, e, b, pane, s, why+" at its ctrl+c")
+	})
+}
+
 // Over the router (app.Router), whose panes are on more than one backend,
 // whether a pane is off herdr is its own backend's answer, never the
 // Manager's one Herdr's: a Claude on a Rex pane of the router has its
@@ -573,5 +623,35 @@ func TestOverTheRouterAPaneOffHerdrIsParkedByItsHooksRecord(t *testing.T) {
 	}
 	if got, want := e.keysTo(pane), [][]string{{"ctrl+c"}, e.exitKeys(KindClaude)}; !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("keys to the review's pane %q, want %q", got, want)
+	}
+}
+
+// Off herdr a key goes only where the panes can check its leader right
+// before it (LeaderKeys): over panes that cannot, the pane gets no key and
+// the park fails busy, even with the hooks' proof.
+func TestOffHerdrPanesThatCannotCheckTheLeaderGetNoKey(t *testing.T) {
+	e, rf := newRouterEnv(t)
+	d := e.m.d
+	d.Herdr = rf // the router without its keys to a leader
+	sleep := e.m.sleep
+	e.m = New(d)
+	e.m.sleep = sleep
+	ws := e.started()
+	pane := ws.Panes[RoleClaude]
+	rf.rex[pane] = true
+	e.atPrompt(pane)
+	e.h.onKeys = deafToCtrlC(pane)
+	s := e.session(RoleClaude)
+	if err := e.st.UpdateSession(e.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", proofSID) }); err != nil {
+		t.Fatal(err)
+	}
+	s = e.session(RoleClaude)
+	e.wake(sentBy(ownEvent(s, agenthooks.NameStop, proofSID), 20))
+	_, err := e.m.ParkSessions(e.ctx, e.pr, []int64{s.ID})
+	if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "cannot be checked for claude-review's agent (pid 20) leading its foreground") {
+		t.Fatalf("park = %v, want ErrBusy because the panes cannot check the leader", err)
+	}
+	if got := e.keysTo(pane); len(got) != 0 {
+		t.Fatalf("keys to the review's pane %q, want none", got)
 	}
 }

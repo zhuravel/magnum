@@ -46,14 +46,15 @@ const (
 type Backend struct {
 	ep        terminal.Endpoint
 	helloWait time.Duration   // bounds each hello; 0 is callTimeout
-	fgCheck   foregroundCheck // Send's look at the foreground on this machine; nil is psForeground
+	fgCheck   foregroundCheck // Send's and KeysToLeader's look at the foreground on this machine; nil is psForeground
 	app       App             // the Herdr app window Focus shows panes in (app.go); zero focuses nothing
 	size      terminal.Size   // every new terminal's (WithSize); zero: the core's headless size
 }
 
 var (
-	_ terminal.Backend = (*Backend)(nil)
-	_ terminal.Binder  = (*Backend)(nil)
+	_ terminal.Backend     = (*Backend)(nil)
+	_ terminal.Binder      = (*Backend)(nil)
+	_ terminal.LeaderKeyer = (*Backend)(nil)
 )
 
 // New is the backend of the space ep.Name in the core whose socket is
@@ -433,7 +434,7 @@ func (b *Backend) send(ctx context.Context, id, text string, atRest bool) error 
 	}
 	params := map[string]any{"terminal": r.Address, "text": text, "force": false}
 	if atRest {
-		if err := b.checkForeground(ctx, r); err != nil {
+		if err := b.checkForeground(ctx, "terminal.send", r); err != nil {
 			return err
 		}
 		word, err := b.restIf(ctx, id, r)
@@ -463,30 +464,66 @@ func (b *Backend) restIf(ctx context.Context, id string, r record) (string, erro
 	}
 	if again.Status == nil || again.Status.State != string(terminal.StatusDone) || again.Turn != r.Turn ||
 		again.Foreground == nil || again.Foreground.PID != r.Foreground.PID {
-		return "", notReady(r.Address, "changed while magnum looked at its foreground (it reported done)")
+		return "", notReady("terminal.send", r.Address, "changed while magnum looked at its foreground (it reported done)")
 	}
 	return "", nil
 }
 
 // Keys is terminal.keys of keys, after terminal.get, once each is in the
-// vocabulary and one hc presses (hcKey). magnum's spelling of a named key and
-// of ctrl+<a-z> is hc's.
+// vocabulary and one hc presses (hcKeys). magnum's spelling of a named key
+// and of ctrl+<a-z> is hc's.
 func (b *Backend) Keys(ctx context.Context, id string, keys ...terminal.Key) error {
-	if err := terminal.CheckKeys(keys...); err != nil {
+	names, err := hcKeys(keys)
+	if err != nil {
 		return err
-	}
-	names := make([]string, len(keys))
-	for i, k := range keys {
-		if !hcKey(k) {
-			return fmt.Errorf("%w: key %q is not one herdr-core presses as it is (a-z, 0-9, one of ',-./;=[\\]`, a named key or ctrl+<a-z>)", terminal.ErrInvalidInput, string(k))
-		}
-		names[i] = string(k)
 	}
 	r, err := b.live(ctx, id)
 	if err != nil {
 		return err
 	}
 	return b.call(ctx, "terminal.keys", map[string]any{"terminal": r.Address, "keys": names}, nil)
+}
+
+// KeysToLeader is terminal.LeaderKeyer's: Keys, once the terminal's record
+// names leader as its foreground's leader and the look at that program on
+// this machine (checkForeground, as Send's) finds it still leading the
+// foreground of the terminal's shell. The core samples the foreground about
+// twice a second, so its record alone can name a program that has just
+// ended: then, as for a record that names another leader, the shell alone,
+// no foreground or a terminal of another machine, nothing is pressed
+// (ErrNotReady).
+func (b *Backend) KeysToLeader(ctx context.Context, id string, leader int, keys ...terminal.Key) error {
+	names, err := hcKeys(keys)
+	if err != nil {
+		return err
+	}
+	r, err := b.live(ctx, id)
+	if err != nil {
+		return err
+	}
+	if fg := r.Foreground; fg == nil || fg.PID != leader { // a leader of 0 or under is none: checkForeground refuses a pid of 0
+		return notReady("terminal.keys", r.Address, fmt.Sprintf("names not process %d in its foreground", leader))
+	}
+	if err := b.checkForeground(ctx, "terminal.keys", r); err != nil {
+		return err
+	}
+	return b.call(ctx, "terminal.keys", map[string]any{"terminal": r.Address, "keys": names}, nil)
+}
+
+// hcKeys is keys as hc names them, once each is in the vocabulary and one
+// hc presses (hcKey); any other is ErrInvalidInput.
+func hcKeys(keys []terminal.Key) ([]string, error) {
+	if err := terminal.CheckKeys(keys...); err != nil {
+		return nil, err
+	}
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		if !hcKey(k) {
+			return nil, fmt.Errorf("%w: key %q is not one herdr-core presses as it is (a-z, 0-9, one of ',-./;=[\\]`, a named key or ctrl+<a-z>)", terminal.ErrInvalidInput, string(k))
+		}
+		names[i] = string(k)
+	}
+	return names, nil
 }
 
 // hcKey reports whether hc 0.1.23 presses k, a key of the vocabulary, as

@@ -1650,6 +1650,88 @@ func TestSendLooksAtTheForegroundOnThisMachineFirst(t *testing.T) {
 	}
 }
 
+// A park's and a quit's keys (KeysToLeader) go only to the process the
+// caller proved leads the pane's foreground, as this machine shows it right
+// before them, as Send's text does (the T5 review's P3-6: the core samples
+// the foreground about twice a second, so its record can still name an
+// agent that has just ended): the record must name that leader, and the look
+// on this machine must find it running there. Anything else is ErrNotReady
+// alone with no terminal.keys: another leader in the record (no look), a
+// leader that ended since the core's sample, a record that shows the shell
+// alone or no foreground, or a terminal of another machine. A key outside
+// what hc presses is refused before any read; Keys alone makes no look.
+func TestKeysToLeaderPressOnlyWhileTheLeaderLeadsTheForegroundOnThisMachine(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	_, root, err := b.Open(ctx, terminal.GroupSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := f.term(root.ID).pid
+	f.setForeground(root.ID, agentProc)
+	keysSent := func() bool {
+		return slices.ContainsFunc(f.requests(), func(r fakeReq) bool { return r.Method == "terminal.keys" })
+	}
+	refused := func(name string, err error, want string) {
+		t.Helper()
+		if got := classesOf(err); !slices.Equal(got, []string{"ErrNotReady"}) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: KeysToLeader = %v in %v, want ErrNotReady alone, saying %q", name, err, got, want)
+		}
+		if keysSent() {
+			t.Errorf("%s: requests %v, want no terminal.keys", name, f.requests())
+		}
+	}
+
+	if err := b.KeysToLeader(ctx, root.ID, agentProc.PID, "ctrl+c"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.lookedAt(), []fakeLook{{shell, agentProc.PID, agentProc.Name}}; !slices.Equal(got, want) {
+		t.Fatalf("looks %+v, want %+v: the shell's pid, the leader's and its name, as the core named them", got, want)
+	}
+	if got := f.typed(root.ID); len(got) == 0 || got[len(got)-1] != "key:ctrl+c" {
+		t.Fatalf("typed %q, want the ctrl+c pressed", got)
+	}
+
+	f.clearRequests()
+	refused("another leader in the record", b.KeysToLeader(ctx, root.ID, agentProc.PID+1, "ctrl+c"), "not process 4344")
+	if got := f.lookedAt(); len(got) != 1 {
+		t.Errorf("looks %+v: want no look at a record that names another leader", got)
+	}
+	refused("no leader", b.KeysToLeader(ctx, root.ID, 0, "ctrl+c"), "not process 0")
+
+	f.die(root.ID) // it ended; the core has not sampled the shell back yet
+	f.clearRequests()
+	refused("a leader that ended", b.KeysToLeader(ctx, root.ID, agentProc.PID, "/", "e", "x", "i", "t", "enter"), "no process runs")
+
+	for _, c := range []struct{ name, id, fields, want string }{
+		{"the shell alone", "t1", `"pid":4101,"foreground":{"pid":4101,"name":"zsh","argv":["-zsh"],"cwd":"/"}`, "shell alone"},
+		{"another machine's terminal", "mac/t9", `"pid":4101,"foreground":{"pid":4343,"name":"claude","argv":["claude"],"cwd":"/"}`,
+			"another machine"},
+	} {
+		line := strings.Replace(canned(c.fields, false), `"address":"t1"`, `"address":"`+c.id+`"`, 1)
+		f.fail("terminal.get", fakeAnswer{line: line, once: true})
+		f.clearRequests()
+		leader := 4343
+		if c.name == "the shell alone" {
+			leader = 4101
+		}
+		refused(c.name, b.KeysToLeader(ctx, c.id, leader, "ctrl+c"), c.want)
+	}
+
+	f.clearRequests()
+	n := len(f.lookedAt())
+	if err := b.KeysToLeader(ctx, root.ID, agentProc.PID, "!"); !errors.Is(err, terminal.ErrInvalidInput) || len(f.requests()) > 0 {
+		t.Fatalf("KeysToLeader of a key hc does not press = %v, requests %v: want ErrInvalidInput before any read", err, f.requests())
+	}
+	if err := b.Keys(ctx, root.ID, "ctrl+c"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.lookedAt(); len(got) != n {
+		t.Fatalf("Keys looked at the foreground: %+v", got[n:])
+	}
+}
+
 // The look reads ps's rows of the shell and the program: the program runs,
 // is no zombie, leads its terminal's foreground group and has the name the
 // core gave it (or one cut at the system's limit), and the shell runs with

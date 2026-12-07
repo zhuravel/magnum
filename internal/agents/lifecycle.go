@@ -102,7 +102,7 @@ func (m *Manager) quit(ctx context.Context, s store.Session, hard bool) error {
 // forceQuit goes on from there); a pane or agent already gone counts as
 // quit.
 func (m *Manager) interrupt(ctx context.Context, s *store.Session) (waited, err error) {
-	if gone, err := m.ctrlC(ctx, s, 2); err != nil || gone {
+	if gone, err := m.ctrlC(ctx, s, 2, 0); err != nil || gone {
 		return nil, err
 	}
 	if pane := store.Deref(s.HerdrPaneID); pane != "" {
@@ -123,8 +123,10 @@ func (m *Manager) interrupt(ctx context.Context, s *store.Session) (waited, err 
 // records, so before both a fresh snapshot must show it is still the
 // session's (beforeKeys): otherwise nothing is read from it or sent to it,
 // and the quit counts as done when herdr lists the session's agent nowhere,
-// or fails with ErrBusy when it shows the agent in another pane.
-func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n int) (gone bool, err error) {
+// or fails with ErrBusy when it shows the agent in another pane. A leader
+// over 0 (the early park's, off herdr: the process its look proved) must
+// still lead the pane's foreground right before each ctrl+c (leaderKeys).
+func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n, leader int) (gone bool, err error) {
 	pane := store.Deref(s.HerdrPaneID)
 	if pane != "" {
 		if gone, err := m.beforeKeys(ctx, *s, pane); err != nil || gone {
@@ -145,7 +147,7 @@ func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n int) (gone bool
 		}
 		var err error
 		if pane != "" {
-			err = m.d.Herdr.PaneSendKeys(ctx, pane, "ctrl+c")
+			err = m.leaderKeys(ctx, *s, pane, leader, "at its ctrl+c, no key sent", "ctrl+c")
 		} else {
 			err = m.d.Herdr.AgentSendKeys(ctx, target(*s), "ctrl+c")
 		}
@@ -189,7 +191,7 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		return m.retire(ctx, s)
 	}
 	if k, ok := m.kindSpec(m.sessionKind(s)); ok && len(k.ExitKeys) > 0 {
-		sent, timedOut, err := m.sendExitKeys(ctx, s, pane, k.ExitKeys)
+		sent, timedOut, err := m.sendExitKeys(ctx, s, pane, k.ExitKeys, 0)
 		switch {
 		case err == nil && timedOut == nil:
 			return m.retire(ctx, s)
@@ -223,8 +225,10 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 // where the records decide, sent false): sent once herdr took them, yes by
 // the screen once the pane is an idle shell, no when herdr refused them,
 // abandoned when the pane is gone; one still sent when the wait ends is
-// abandoned with its session (retireAs).
-func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string, keys []string) (sent bool, waited, err error) {
+// abandoned with its session (retireAs). A leader over 0 (the early
+// park's, off herdr) must still lead the pane's foreground right before
+// them (leaderKeys), else they are no (nothing typed).
+func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string, keys []string, leader int) (sent bool, waited, err error) {
 	word := keysWord(keys)
 	if word == "" {
 		word = strings.Join(keys, " ")
@@ -233,7 +237,7 @@ func (m *Manager) sendExitKeys(ctx context.Context, s store.Session, pane string
 	if err != nil {
 		return false, nil, err
 	}
-	if err := m.d.Herdr.PaneSendKeys(ctx, pane, keys...); err != nil {
+	if err := m.leaderKeys(ctx, s, pane, leader, "at its exit keys, no exit keys sent", keys...); err != nil {
 		if isGone(err) {
 			m.abandonDelivery(ctx, id)
 			return true, nil, nil

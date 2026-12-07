@@ -30,7 +30,10 @@ type coreHerdr struct {
 	group map[string]int // an agent's pane: its process group
 }
 
-var _ agents.Herdr = (*coreHerdr)(nil)
+var (
+	_ agents.Herdr      = (*coreHerdr)(nil)
+	_ agents.LeaderKeys = (*coreHerdr)(nil)
+)
 
 // coreShell is the pid of every pane's shell; coreComposer is Claude Code's
 // screen at rest, its composer bare.
@@ -132,6 +135,19 @@ func (h *coreHerdr) PaneSendKeys(ctx context.Context, pane string, keys ...strin
 		h.agents = slices.DeleteFunc(h.agents, func(a herdr.AgentInfo) bool { return a.PaneID == pane })
 	}
 	return nil
+}
+
+// PaneSendKeysToLeader is the bridge's keys to a leader
+// (agents.LeaderKeys): PaneSendKeys while the pane's agent's group is
+// leader, else none (agent_not_ready).
+func (h *coreHerdr) PaneSendKeysToLeader(ctx context.Context, pane string, leader int, keys ...string) error {
+	h.mu.Lock()
+	g, ok := h.group[pane]
+	h.mu.Unlock()
+	if !ok || g != leader {
+		return &herdr.Error{Method: "pane.send_keys", Code: herdr.CodeAgentNotReady, Message: "another process leads the pane"}
+	}
+	return h.PaneSendKeys(ctx, pane, keys...)
 }
 
 // keysTo are the key presses sent to pane, one call per entry.
