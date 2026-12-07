@@ -6761,8 +6761,12 @@ names that socket, and an agent's Stop, StopFailure or permission prompt has it 
 pass right away (at most one such pass a second, beside the `observe` clock, which keeps its pace). So the next stage
 usually starts a second or two after the agent stopped: when the pane lags the hook, the looks again a second and two
 seconds later move the task on as soon as they see the turn's end, and only a turn they cannot prove waits for the
-`observe` clock. A StopFailure only makes the pass come sooner: the pass decides any pause, from the screen after the
-prompt, as without hooks. Without a usable socket (a path of 104 bytes or more under a deep `MAGNUM_HOME`, a listener
+`observe` clock. A StopFailure only makes the pass come sooner: the pass decides any pause, as without hooks, from
+what the run's turn produced alone. That is the turn's own record where it shows the turn's end (a Claude transcript,
+its last API error or none; a Codex rollout's error, a cybersecurity refusal among them), else the pane's lines after
+the turn's prompt (its first line's first 48 characters, or the CLI's paste placeholder), else only the turn's last
+output above the composer. A usage limit, a logout or an overload an earlier turn left on the screen pauses nothing.
+Without a usable socket (a path of 104 bytes or more under a deep `MAGNUM_HOME`, a listener
 that fails) it says so once in its log and polls as before ([Agent hooks](#agent-hooks)). A task's wait that costs
 it nothing (a hold, an agent at work in the copy, your pane, a review round of magnum's) logs once at INFO
 when it begins ("a factory task waits") and once when it ends, with how long it held, and at WARN only once
@@ -10283,7 +10287,7 @@ within a second or two instead of on the next observe pass. The pieces:
   meanwhile wait in the socket). Each event has it look at that pane and run an observe pass at once (at most one
   such pass a second, beside its `observe` clock, which keeps its pace), and a run's end that the looks again a
   second and two seconds later find moves the task on at once too. A StopFailure only makes that pass come
-  sooner: the pass decides any pause, from the screen after the run's prompt, as without hooks. When the path is
+  sooner: the pass decides any pause, from what the run's turn produced, as without hooks. When the path is
   too long or the listener cannot start, the factory starts anyway, says so once in `factory.log` and polls as
   before. The doctor's `ping` wakes nothing. At shutdown the listener stops first, then the daemon waits for the
   looks, within the drain's budget ([Factory](#factory-writing-code-from-a-jira-key-or-a-prompt)).

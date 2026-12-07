@@ -1516,6 +1516,20 @@ func Title(repo string, number int, role Role) string
     its command line (ShellData.Title). A Manager's agents take agentTitle,
     with Deps.Tag and Deps.OwnerName's owner in place of "PR #<N>".
 
+func TurnOutput(text, prompt string) string
+    TurnOutput is the part of text, a read of a pane's recent lines, that the
+    turn of prompt produced, for the health of its end (see the file's doc), its
+    lines as screenLines gives them and only those above the agent's composer
+    (composerLineOf, when it shows below the prompt; the read's end otherwise):
+    the lines after the last one that shows the prompt, or the turn's last
+    output (lastOutput) where none shows it or a line after it shows another
+    prompt. A line shows the prompt when it holds the first turnAnchorRunes
+    runes of the prompt's first line (cut on a rune, no ellipsis; none for a
+    first line under turnAnchorMin bytes) or a paste placeholder; the last
+    such line counts. Another prompt is a line marked as one (promptStart):
+    a later turn's, or this prompt's in a form not looked for below an earlier
+    turn's placeholder (a CLI shows a placeholder after its mark too).
+
 func UnderTarget(f, t string) bool
     UnderTarget reports whether f may be the link target t or lie under it
     (MatchTarget: Under or MaybeUnder): a name magnum cannot fold counts,
@@ -3249,6 +3263,23 @@ func (m *Manager) TranscriptPath(ctx context.Context, s store.Session) (string, 
     (under its CODEX_HOME, else Deps.CodexHome; see rolloutPath). It is an error
     for a shell pane, a kind with no such record, a session whose id is not
     recorded yet and a file that is not there.
+
+func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (TurnError, bool)
+    TurnEnd reads how session s's turn of run ended from the session's own
+    record (see the file's doc): the Claude transcript or Codex rollout of the
+    conversation the session's id names, from where the file stood when the
+    run's newest text was typed into the pane (a prompt, a continuation, a note:
+    its delivery record). The turn begins at the last user turn holding that
+    text (its digest, stamped at or after the record less deliverySlack), or a
+    queued prompt with it that Claude Code took into its turn; a later prompt
+    (yours, a task notification) begins a newer turn, and that one is read. The
+    error is the API error Claude Code wrote itself when it is the turn's last
+    assistant entry, or the error of a Codex turn's task_complete (TurnError:
+    Message "" for a turn that ended without one; Helper always ""). ok is
+    false when the record cannot tell: a kind that keeps none, no session id,
+    a file not found or not read, no turn of the text in it, or no end of that
+    turn yet. With no delivery record of the run, the run's own prompt text
+    (stored redacted) and its creation stand in.
 
 func (m *Manager) TurnError(ctx context.Context, run store.Run) (TurnError, bool)
     TurnError reads the error the turn of run ended with from its Codex

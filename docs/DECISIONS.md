@@ -42215,6 +42215,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
     it is left for a later decision.
   - No migration, no new configuration key, no new dependency; one new key on the call card (`f`), and the
     scroll keys on the recap and the files view.
+- **A finished turn's health reads only what that turn produced** (2026-12-07, bridge T4, the T3 review's
+  finding on the factory's health).
+  - Why: the factory read a finished turn's health (a usage limit, a logout, an overload, a model's limit, a
+    refusal) from up to 80 lines of its pane, cut after the prompt's first line. That line was clipped to 60
+    characters with an ellipsis that no screen shows, so the cut never happened for a factory prompt, and Claude
+    Code can show a long paste as a placeholder. So the whole read counted, earlier turns too, and the last health
+    line in it won: a limit an earlier turn hit paused a turn that ended well, for a task's agents, the liaison's
+    row and the fixer.
+  - The rule: a line from before the turn's prompt never pauses anything.
+  - Source, Claude (every role): the session's transcript, when its id names one and it shows the turn's end
+    (`agents.Manager.TurnEnd`). The turn begins at the run's newest text typed into the pane, found by its
+    delivery record's digest and read from the record's cursor. Claude Code writes a limit, a logout, an overload
+    and a model's limit as an assistant entry of its own (`isApiErrorMessage`); a masked survey of this machine's
+    transcripts found every kind of them there. So the turn's last assistant entry decides: its API error is
+    classified with the kind's patterns, and none is a clean end.
+  - Source, Codex (every role): the rollout's error, when its task_complete has one (a cybersecurity refusal by
+    its `codex_error_info`, whatever its words). A turn the rollout ends with no error is read from the screen,
+    because no Codex usage limit was ever recorded on this machine, so the rollout's record of one is not proven.
+  - Source, any other kind, and a turn whose record cannot tell (no session id, no record of the turn, no end yet):
+    the screen (`agents.TurnOutput`), through the agents screen normaliser (`screenLines`). The lines after the
+    last line that shows the prompt count: the first 48 runes of its first line (cut on a rune, no ellipsis,
+    none under 12 bytes) or a paste placeholder (Claude Code's `[Pasted text #2 +40 lines]`, Codex's `[Pasted
+    Content 1250 chars]`). The composer and what is below it never count. Where no line shows the prompt, or a
+    line after it is another prompt, only the turn's last output counts: the last block above the composer, 6
+    lines at most.
+  - `blocked` (a dialog the factory does not answer) still reads the whole screen: it is no finished turn, and a
+    limit dialog can be longer than a last block.
+  - Tests that failed first: TestAnEarlierTurnsLimitAboveAFinishedTurnPausesNothing (a task's agent),
+    TestAnEarlierTurnsLimitAboveAFixersFinishedTurnPausesNothing, TestAnEarlierLineAboveAnAskedTurnIsNoRefusal (the
+    liaison's row), each on herdr, Rex and herdr-core screens with the prompt whole and pasted;
+    TestTheTurnsTranscriptDecidesItsHealth and TestACodexTurnsRolloutDecidesItsErrorAndTheScreenTheRest (its
+    refusal and earlier-limit cases). TestATurnThatEndedOnALimitALoginOrAnOverloadStillPauses passed before and
+    after. Written with the fix: TestTurnOutputReadsOnlyTheLinesTheTurnProduced,
+    TestTurnOutputReadsTheLastBlockWhereThePromptDoesNotShow, TestTurnOutputReadsEveryLineAfterThePrompt,
+    TestAClaudeTurnsEndIsReadFromItsOwnTranscript, TestACodexTurnsEndIsReadFromItsOwnRollout and
+    TestTheTurnOfARunBeginsAtItsNewestTypedText.
+  - Mutants, killed: the anchor with an ellipsis, no later-prompt check, no composer cut, no placeholder anchor, an
+    unbounded last output, the whole screen without an anchor, no shortest anchor, a sidechain's entry, an error
+    kept after a later assistant entry, work after an end kept as an end, a command as a turn's start, no queued
+    prompt, no time bound (transcript and rollout), a rollout's error ignored, the rollout read before its cursor,
+    a text never typed, a cursor past the file's end or in another file, the oldest record, no turn record, a
+    refusal by its words only, a Codex clean end with no screen, a recorded error that pauses nothing, the whole
+    screen. Survives: the Manager reading a transcript from its start instead of the cursor. The cursor only
+    bounds the read, because a later prompt of the same text begins a newer turn either way.
+  - No migration, no new configuration key, no new dependency.
 
 ## Learned rules
 

@@ -45,9 +45,10 @@ func (r *Runtime) WaitWakes() { r.mgr.WaitWakes() }
 // named it and its screen, read again, shows it (h). It decides no pause:
 // it asks the daemon's loop for an observe pass now (ObserveSoon), without
 // blocking (a request pending absorbs it), and that pass applies its own
-// rule to the screen after the run's prompt (completed, health's prompt
-// anchor), as without hooks, so a limit line an earlier turn left above
-// the prompt pauses nothing. It runs on the listener's goroutine or the
+// rule to what the run's turn produced (completed, health: the turn's
+// transcript or rollout, else its screen's lines after its prompt), as
+// without hooks, so a limit line an earlier turn left above the prompt
+// pauses nothing. It runs on the listener's goroutine or the
 // manager's, takes no lock and never waits on the loop. Its debug line
 // names the class and the screen's kind, never the screen's text.
 func (r *Runtime) hookFailure(s store.Session, failure agents.StopFailure, h agents.Health) {

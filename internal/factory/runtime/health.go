@@ -447,19 +447,33 @@ func (r *Runtime) pausedRun(ctx context.Context, run store.Run, w *WaitError) {
 	r.record(ctx, registry.RoleRun{AttemptID: run.TargetSHA, Role: run.Role, Ended: r.now(), Outcome: "paused", EndWhy: w.Error()})
 }
 
-// health classifies the screen of session s after run's prompt, with the
-// patterns of its kind.
+// health is the health of the end of session s's turn of run, read only
+// from what that turn produced, with the patterns of its kind: a line of an
+// earlier turn never pauses anything. The turn's own record decides where
+// it shows the turn's end (agents.Manager.TurnEnd): a Claude transcript
+// either way, its last API error or none, and a Codex rollout's error (a
+// cybersecurity refusal is one). A Codex turn its rollout ends with no
+// error, and every turn whose record cannot tell (another kind, no session
+// id, no end yet), is read from the screen's lines that turn produced
+// (agents.TurnOutput): what follows its prompt, or the turn's last output
+// above the composer.
 func (r *Runtime) health(ctx context.Context, s store.Session, run store.Run) agents.Health {
+	kind := store.Deref(s.AgentKind)
+	if end, ok := r.mgr.TurnEnd(ctx, s, run); ok {
+		switch {
+		case end.Info == agents.CodexCyberPolicy:
+			return agents.Health{Kind: agents.HealthRefused, Detail: end.Message}
+		case end.Message != "":
+			return r.classify(kind, end.Message)
+		case kind != agents.KindCodex:
+			return agents.Health{Kind: agents.HealthOK}
+		}
+	}
 	text, err := r.mgr.ReadRecent(ctx, s, agents.HealthLines)
 	if err != nil {
 		return agents.Health{Kind: agents.HealthOK}
 	}
-	if anchor := promptAnchor(run.PromptText); anchor != "" {
-		if i := strings.LastIndex(text, anchor); i >= 0 {
-			text = text[i+len(anchor):]
-		}
-	}
-	return r.classify(store.Deref(s.AgentKind), text)
+	return r.classify(kind, agents.TurnOutput(text, run.PromptText))
 }
 
 // classify is ClassifyWith over kind's health patterns (the defaults when
@@ -471,16 +485,6 @@ func (r *Runtime) classify(kind, text string) agents.Health {
 		}
 	}
 	return agents.ClassifyAt(text, r.now())
-}
-
-// promptAnchor is the line of a prompt a screen is cut after: its first
-// line, when it is long enough to tell.
-func promptAnchor(prompt string) string {
-	line := strings.TrimSpace(textx.FirstLine(prompt))
-	if len(line) < 12 {
-		return ""
-	}
-	return textx.Clip(line, 60)
 }
 
 func cmpText(s, fallback string) string {
