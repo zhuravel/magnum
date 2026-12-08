@@ -1205,6 +1205,12 @@ type ShellData struct {
 	// its sessions get them; codex-review's command passes them after its
 	// effort. Manager.ShellLine fills it when nil.
 	ToolOutput []string
+	// FullAccess are the args that run `codex review` without Codex's
+	// sandbox and give it magnum's rules as developer instructions
+	// (config.CodexReviewOpenArgs of config.CodexReviewRules, which
+	// filled sets when nil); codex-review's command passes them after its
+	// effort.
+	FullAccess []string
 
 	// RunID and ExtraArgs keep full-line templates written for the old
 	// codex_review.sh data working: RunID is Marker without its
@@ -1232,9 +1238,8 @@ type ShellData struct {
 	// from Magnum, Checkout, the role's name and RunID when empty:
 	// `magnum db-lock --checkout <slot> --role <role> --run <run> --`, the
 	// run token StopShell looks for): codex-review's command runs
-	// `{{.DBLockCommand}} codex review ...`, so its sandboxed specs take
-	// turns with the other roles'. It is a ready shell line: nothing quotes
-	// it again.
+	// `{{.DBLockCommand}} codex review ...`, so its specs take turns with
+	// the other roles'. It is a ready shell line: nothing quotes it again.
 	DBLockCommand string
 }
 
@@ -1281,9 +1286,14 @@ func CommandAnchor(marker string) string { return doneFormat(marker) }
 var markerSafe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // filled completes d from the role: Command, Args and Capture when unset,
-// Marker/RunID/ExtraArgs from each other and DBLockCommand from Magnum,
-// Checkout, the role's name and RunID (ShellDBLockLine: the run token).
+// Marker/RunID/ExtraArgs from each other, FullAccess (magnum's own args,
+// which only a template that names it passes) and DBLockCommand from
+// Magnum, Checkout, the role's name and RunID (ShellDBLockLine: the run
+// token).
 func (d ShellData) filled(role config.Role) ShellData {
+	if d.FullAccess == nil {
+		d.FullAccess = config.CodexReviewOpenArgs(config.CodexReviewRules)
+	}
 	if d.Command == "" {
 		d.Command = role.Command
 	}
@@ -1339,6 +1349,7 @@ func (d ShellData) shellSafe() (ShellData, error) {
 		ReportPath: quoteNonEmpty(d.ReportPath), BaseRef: quoteNonEmpty(d.BaseRef), BaseSHA: quoteNonEmpty(d.BaseSHA),
 		HeadSHA: quoteNonEmpty(d.HeadSHA), URL: quoteNonEmpty(d.URL), Title: quoteNonEmpty(d.Title),
 		Model: quoteNonEmpty(d.Model), Effort: quoteNonEmpty(d.Effort), MCPOff: quoteAll(d.MCPOff), ToolOutput: quoteAll(d.ToolOutput),
+		FullAccess:    quoteAll(d.FullAccess),
 		DBLockCommand: d.DBLockCommand, // a quoted shell line already (DBLockLine)
 	}
 	return out, nil

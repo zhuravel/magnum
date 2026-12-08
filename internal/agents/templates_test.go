@@ -932,10 +932,10 @@ func TestTheCodexReviewCommandRendersTheModel(t *testing.T) {
 		args  []string
 		want  string
 	}{
-		{"", nil, " codex review -c model_reasoning_effort=high --base origin/master; }"},
-		{"gpt-6-astra", nil, " codex review -c model=gpt-6-astra -c model_reasoning_effort=high --base origin/master; }"},
+		{"", nil, " codex review -c model_reasoning_effort=high" + fullAccess() + " --base origin/master; }"},
+		{"gpt-6-astra", nil, " codex review -c model=gpt-6-astra -c model_reasoning_effort=high" + fullAccess() + " --base origin/master; }"},
 		{"gpt-6-astra", []string{"-c", "model=gpt-6.1-sol"},
-			" codex review -c model=gpt-6-astra -c model_reasoning_effort=high --base origin/master -c model=gpt-6.1-sol; }"},
+			" codex review -c model=gpt-6-astra -c model_reasoning_effort=high" + fullAccess() + " --base origin/master -c model=gpt-6.1-sol; }"},
 	} {
 		r := role
 		r.Model, r.Args = tc.model, tc.args
@@ -1308,7 +1308,7 @@ func TestCodexReviewScriptQuoting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `set -o pipefail; { printf '<!-- magnum:run=r-1 -->\n'; magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high --base 'origin/it'\''s' '$(whoami)'; } | tee '/tmp/a b/codex.md'; printf '\nMAGNUM_DONE_r-1 %d\n' "$?"`
+	want := `set -o pipefail; { printf '<!-- magnum:run=r-1 -->\n'; magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high` + fullAccess() + ` --base 'origin/it'\''s' '$(whoami)'; } | tee '/tmp/a b/codex.md'; printf '\nMAGNUM_DONE_r-1 %d\n' "$?"`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -1337,33 +1337,33 @@ func TestCodexReviewRunsAtItsOwnEffortNotTheUsersGlobalOne(t *testing.T) {
 		}
 		return got
 	}
-	if got := line(role, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high --base origin/master; } |") {
+	if got := line(role, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high"+fullAccess()+" --base origin/master; } |") {
 		t.Fatalf("default: %s", got)
 	}
 	user := role
 	user.Effort = "medium"
-	if got := line(user, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=medium --base origin/master; } |") {
+	if got := line(user, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=medium"+fullAccess()+" --base origin/master; } |") {
 		t.Fatalf("the user's effort: %s", got)
 	}
 	round := d
 	round.Effort = "low"
-	if got := line(role, round); !strings.Contains(got, "-c model_reasoning_effort=low --base") {
+	if got := line(role, round); !strings.Contains(got, "-c model_reasoning_effort=low"+fullAccess()+" --base") {
 		t.Fatalf("the round's effort: %s", got)
 	}
 	args := role
 	args.Args = []string{"-c", "model_reasoning_effort=minimal"}
-	if got := line(args, d); !strings.Contains(got, "review -c model_reasoning_effort=high --base origin/master -c model_reasoning_effort=minimal; } |") {
+	if got := line(args, d); !strings.Contains(got, "review -c model_reasoning_effort=high"+fullAccess()+" --base origin/master -c model_reasoning_effort=minimal; } |") {
 		t.Fatalf("args after the effort: %s", got)
 	}
 	none := role
 	none.Effort = ""
-	if got := line(none, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review --base origin/master; } |") {
+	if got := line(none, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review"+fullAccess()+" --base origin/master; } |") {
 		t.Fatalf("no effort: %s", got)
 	}
 	// The full-line template does the same.
 	sh := role
 	sh.Command, sh.Prompt = "", "codex-review.sh"
-	if got := line(sh, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high --base origin/master; } |") {
+	if got := line(sh, d); !strings.Contains(got, "magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high"+fullAccess()+" --base origin/master; } |") {
 		t.Fatalf("codex-review.sh: %s", got)
 	}
 }

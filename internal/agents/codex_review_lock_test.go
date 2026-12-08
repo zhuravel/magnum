@@ -54,7 +54,7 @@ func TestShellDataDBLockCommandIsKeptOrDerived(t *testing.T) {
 
 	own := base
 	own.DBLockCommand = "/opt/magnum/bin/magnum db-lock --checkout /slots/x --role mine --timeout 5m --"
-	if got, err := ShellLine(role, own); err != nil || !strings.Contains(got, "; "+own.DBLockCommand+" codex review -c model_reasoning_effort=high --base origin/master; } |") {
+	if got, err := ShellLine(role, own); err != nil || !strings.Contains(got, "; "+own.DBLockCommand+" codex review -c model_reasoning_effort=high"+fullAccess()+" --base origin/master; } |") {
 		t.Errorf("a DBLockCommand set by the caller: line = %q, %v", got, err)
 	}
 
@@ -101,7 +101,8 @@ exec "$@"
 	role := defaultRole(t, RoleCodexReview)
 	marker := DoneMarker("r-1")
 	waitRe := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(marker) + `(?:[ \t]+\d+)?[ \t]*$`)
-	verdict := "verdict from codex review -c model_reasoning_effort=high --base origin/master\n"
+	verdict := "verdict from codex review -c model_reasoning_effort=high " + strings.Join(config.CodexReviewOpenArgs(config.CodexReviewRules), " ") +
+		" --base origin/master\n"
 	for name, tc := range map[string]struct {
 		env    []string
 		status int
