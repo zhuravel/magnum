@@ -104,12 +104,16 @@ var ErrRefusalUnknown = errors.New("whether codex refused content in the session
 // session, or of a Codex session it did not start, because Codex session
 // Session of role Role, one of the same work (the gate, gate.go), holds
 // the cybersecurity refusal End, recorded anywhere in it (SessionRefusal),
-// and Codex never goes on with content it refused. Registry is where that
-// session's row is: "" for the Manager's own registry, else the name of
-// another's (WorkSession.Registry), whose ids Session is one of. Linked is
-// the PR a stack links to the work whose row it is ("" for a row of the
-// work's own: WorkSession.Linked). Nothing was typed or started.
-// errors.Is(err, ErrCodexRefused) holds.
+// and Codex never goes on with content it refused. Registry is the name
+// the gate's reader gave the registry of that session's row
+// (WorkSession.Registry), whose ids Session is one of: "" for a row the
+// reader reads as the Manager's own, else a name, which can be that of the
+// Manager's own registry read as another's (the review daemon's reader
+// names its rows of a PR a stack links to the work RegistryReview, with
+// Linked: the T9 review's P3-5). Linked is the PR a stack links to the
+// work whose row it is ("" for a row of the work's own:
+// WorkSession.Linked). Nothing was typed or started. errors.Is(err,
+// ErrCodexRefused) holds.
 type RefusedError struct {
 	Session  int64
 	Role     string
@@ -133,8 +137,16 @@ func (e *RefusedError) Error() string {
 	return fmt.Sprintf("%s: Codex refused content in %s (%s), nothing typed", role, who, e.End.Info)
 }
 
-// Own reports whether the refused session is a row of the Manager's own
-// registry, so Session is one of its ids.
+// Own reports whether the gate's reader read the refused session as a row
+// of the Manager's own (Registry ""): a row of the work's own, one of the
+// Manager's ids, whose runs its caller may name. It is false for a row of
+// another daemon's registry, and for one of the Manager's own registry that
+// the reader names as another's (Registry), whose Session is still one of
+// the Manager's ids: the review daemon's reader names its rows of a linked
+// PR that way since bridge T9, and a refusal there gets no run of the
+// reviewed PR (the engine's prRefusalOf, the pipeline's restartRefused,
+// where a role of the same name got the round's own run before; the T9
+// review's P3-5).
 func (e *RefusedError) Own() bool { return e.Registry == "" }
 
 // Where names where the refused session is when it is not a row of the

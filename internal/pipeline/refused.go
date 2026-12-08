@@ -50,16 +50,18 @@ type Refusal struct {
 	Kind   string // its agent kind (config.Role.AgentKind): whose provider refused it
 	RunID  string // the refused turn's run
 	Detail string // the pane line, or the rollout's message (redacted)
-	// Where names where the refused session is when it is not one of the
-	// PR's own rows (agents.RefusedError.Where: "of talkable/talkable#7,
-	// which a stack links to it", "(session 3 in the factory's agents
-	// store)"); "" for one of the PR's own.
+	// Where names where the refused session is when it is not a row of the
+	// PR's own in the reading manager's registry (agents.RefusedError.Where):
+	// the PR a stack links to it ("of talkable/talkable#7, which a stack
+	// links to it"), else another registry and the session's id there
+	// ("(session 3 in the factory's agents store)", a factory row of a task
+	// that published the PR too, whose session the PR's clear passes over);
+	// "" for a row of the PR's own in that registry (the T9 review's P3-5).
 	Where string
 }
 
-// Who is the refused role, and where its session is when it is not one of
-// the PR's own rows: "codex-judge of talkable/talkable#7, which a stack
-// links to it".
+// Who is the refused role, and where its session is when Where names it:
+// "codex-judge of talkable/talkable#7, which a stack links to it".
 func (r Refusal) Who() string {
 	if r.Where == "" {
 		return r.Role
@@ -68,8 +70,8 @@ func (r Refusal) Who() string {
 }
 
 // DetailWhere is the refusal's words (Detail) after where the refused
-// session is when it is not one of the PR's own rows (Who), the words the
-// PR's flag keeps (the T6 fix-5 review's P3-1).
+// session is when Where names it (Who), the words the PR's flag keeps (the
+// T6 fix-5 review's P3-1).
 func (r Refusal) DetailWhere() string {
 	if r.Where == "" {
 		return r.Detail
@@ -92,8 +94,8 @@ func (r Refusal) Sentence() string {
 // Codex because a Codex session of the PR holds a refusal. It names the
 // refused session's role, run runID ("" when none is known), the
 // refusal's words, a helper's naming the helper (sendRefusal), and where
-// the session is when it is not one of the PR's own rows
-// (RefusedError.Where). ok is false for any other error.
+// the session is when it is not a row of the PR's own in the reading
+// manager's registry (RefusedError.Where). ok is false for any other error.
 func RefusalOf(err error, runID string) (Refusal, bool) {
 	rerr, ok := errors.AsType[*agents.RefusedError](err)
 	if !ok {
