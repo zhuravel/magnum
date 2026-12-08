@@ -8311,7 +8311,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     process that leads the pane, or by one in another shell. A record that a nested agent wrote first (the agent
     had sent no hook yet) gives way to the agent's next hook, which sits shallower.
   - So a park while a nested agent runs is no longer refused for it (the fix round left that open). A nested
-    agent's SessionEnd of the recorded conversation still removes the record, which only takes proof away.
+    agent's SessionEnd of the recorded conversation still removes the record, which only takes proof away
+    (corrected by T9: it also took the depth away, so a nested resume after it could move the row's id, the T8
+    review's probe E; such a SessionEnd now leaves the record void, see the T9 entry).
   - Why, P3-3: a `/resume` that picks the conversation the agent already runs sends SessionEnd(X, resume), which
     leaves the record ended, and then SessionStart(X, resume). The late-hook guard swallowed that SessionStart, so
     the record stayed ended until the next `/clear` or the PR's park (the review's probe A). Now the agent's own
@@ -8365,6 +8367,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - The shared workspace's park with two ctrl+c, and Codex's ctrl+c quit with no look.
     - A quit before the row has an id, Rex's check and keys in two calls, and a reused pid.
     - The window between a `/clear` and its hooks, and the other arrival order of P3-3.
+  - No migration, no new configuration key, no new dependency.
+- **A SessionEnd that is not the agent's own leaves the record void** (2026-12-08, bridge T9, the T8 review's
+  P3-1 to P3-4).
+  - Why, P3-1: T8 kept a nested agent's hooks out of the record by its depth (`nestedBelow`), but any SessionEnd of
+    the recorded conversation that was not the agent's own `/clear` or `/resume` still removed the record, and its
+    depth with it. The review's probe E: the agent's Stop records X at depth 2; a nested `claude --resume X` ends
+    (SessionEnd of X, reason other), which removed the record; a second nested resume of X wrote X at depth 4; a
+    third nested agent at depth 4 then resumed N, and the row moved from X to N, the T7 review's P2-2 class (a park
+    would record N, and a resume reopen the nested agent's conversation).
+  - Now such a SessionEnd (the agent quit, a nested agent's, one whose sender cannot be placed) leaves the record
+    void (`paneConversation.Void`): it keeps its pane, shell, group and depth, so `nestedBelow` still keeps a deeper
+    sender out, and it proves nothing. The look refuses it ("last had a hook end claude-review's conversation, and
+    no hook of its agent named it since"), and the hard quit takes no leader from it (`leaderIn`, `hardLeader`, with
+    no process read), as from an ended record and as when the record was gone. The agent's own next hook writes
+    the record again, and so does any placed sender that is not deeper in the same shell and group (a new agent in
+    the pane). T8's builder wrote that such a SessionEnd "fails closed until the agent's next hook": it also opened
+    probe C's move again; it is now as written. The agent's own `/clear` or `/resume` SessionEnd after it makes the
+    record ended, as from a live one.
   - No migration, no new configuration key, no new dependency.
 
 ## Screens and commands

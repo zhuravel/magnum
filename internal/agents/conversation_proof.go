@@ -43,13 +43,17 @@ package agents
 // then proves nothing, and removes the record when it is a SessionStart or
 // names another conversation; one sent by another process than the pane's
 // agent says nothing of the pane and changes nothing. Any other SessionEnd
-// of the recorded conversation removes it. The look then needs a record of
-// the pane that names the conversation the quit found (the row's), not
-// ended, with the pane's shell and foreground group as they were
-// (paneConversation.gap): an agent someone started later in the pane (its
-// own group), a pane whose id came back with another shell, another
-// conversation, an ended one and no record get no key. On herdr nothing is
-// recorded and herdr's agent_session decides, as before.
+// of the recorded conversation (the agent quit, a nested agent's, one
+// whose sender cannot be placed) leaves the record void: it proves nothing
+// until the agent's next hook, and keeps the pane, shell, group and depth
+// that keep a nested agent's later hooks out (the T8 review's P3-1). The
+// look then needs a record of the pane that names the conversation the
+// quit found (the row's), neither ended nor void, with the pane's shell and
+// foreground group as they were (paneConversation.gap): an agent someone
+// started later in the pane (its own group), a pane whose id came back
+// with another shell, another conversation, an ended or a void one and no
+// record get no key. On herdr nothing is recorded and herdr's
+// agent_session decides, as before.
 //
 // The record is in the registry (store.KVSessionConversation): an idle
 // agent sends no hook until its next prompt, so a restart of the daemon
@@ -79,7 +83,12 @@ import (
 // which moves nothing). Ended is set by a /clear's or a /resume's
 // SessionEnd of the conversation from the same agent: the agent left it,
 // and until a SessionStart of the agent names the one it went to (that
-// one, or this one again), the record proves nothing (gap).
+// one, or this one again), the record proves nothing (gap). Void is set by
+// any other SessionEnd of the conversation (the agent quit, or a sender
+// that is not that agent: a nested agent's, one with no ancestors): the
+// record proves nothing until the agent's next hook writes it again, but
+// keeps its pane, shell, group and depth, so a nested agent's hooks still
+// leave it (nestedBelow; the T8 review's P3-1).
 type paneConversation struct {
 	Pane         string `json:"pane"`
 	Conversation string `json:"conversation"`
@@ -87,6 +96,7 @@ type paneConversation struct {
 	Shell        int    `json:"shell"`
 	Depth        int    `json:"depth,omitempty"`
 	Ended        bool   `json:"ended,omitempty"`
+	Void         bool   `json:"void,omitempty"`
 }
 
 // gap is why record c does not prove that pane (label: its session's
@@ -98,6 +108,8 @@ func (c paneConversation) gap(label, pane, conv string, pi herdr.ProcessInfo) st
 		return "has no hook of " + label + "'s agent naming its conversation"
 	case c.Ended:
 		return "last had " + label + "'s agent leave its conversation (a /clear or a /resume) and name no new one"
+	case c.Void:
+		return "last had a hook end " + label + "'s conversation, and no hook of its agent named it since"
 	case c.Conversation != conv:
 		return "last had " + label + "'s hooks name another conversation"
 	case c.Shell != pi.ShellPID:
@@ -110,12 +122,13 @@ func (c paneConversation) gap(label, pane, conv string, pi herdr.ProcessInfo) st
 
 // leaderIn is the process the hard quit's keys need to lead pane right
 // before each of them, as record c says (hardLeader, exitKeysLook): c's
-// group, the agent c proved, when c names pane, is not ended, and the pane
-// runs the shell c names or one the backend does not name (pi, its process
-// read); 0 for any other record or none (another pane's, an ended one,
-// another shell's), and the keys then go as they went before it.
+// group, the agent c proved, when c names pane, is neither ended nor void,
+// and the pane runs the shell c names or one the backend does not name (pi,
+// its process read); 0 for any other record or none (another pane's, an
+// ended or a void one, another shell's), and the keys then go as they went
+// before it.
 func (c paneConversation) leaderIn(pane string, pi herdr.ProcessInfo) int {
-	if c.Pane != pane || c.Ended || pi.ShellPID > 0 && pi.ShellPID != c.Shell {
+	if c.Pane != pane || c.Ended || c.Void || pi.ShellPID > 0 && pi.ShellPID != c.Shell {
 		return 0
 	}
 	return c.Group
@@ -217,7 +230,13 @@ func (m *Manager) noteConversation(ctx context.Context, s store.Session, ev agen
 // pane's) leaves the record ended, so that the SessionStart of the
 // conversation the agent goes to, which can come before or after it, moves
 // the session (Claude Code's async hooks race); any other SessionEnd of it
-// (the agent quit, or a sender that is not that agent) removes the record.
+// (the agent quit, or a sender that is not that agent: a nested agent's,
+// one with no ancestors) leaves the record void: it proves nothing until
+// the agent's next hook, and keeps its pane, shell, group and depth, so
+// the hooks of a nested agent that resumes the conversation after it still
+// sit deeper than the record's and move nothing (the T8 review's P3-1, its
+// probe E: with the record gone, a second nested resume moved the row's
+// id).
 func (m *Manager) noteConversationEnd(ctx context.Context, s store.Session, pane string, ev agenthooks.Event, old paneConversation) {
 	if ev.Reason == agenthooks.SourceClear || ev.Reason == agenthooks.SourceResume {
 		pi, err := m.d.Herdr.PaneProcessInfo(ctx, pane)
@@ -228,7 +247,8 @@ func (m *Manager) noteConversationEnd(ctx context.Context, s store.Session, pane
 			return
 		}
 	}
-	m.dropConversation(ctx, s.ID)
+	old.Void = true
+	m.keepConversation(ctx, s.ID, old)
 }
 
 // movedConversation reports whether event ev, which the pane's agent sent

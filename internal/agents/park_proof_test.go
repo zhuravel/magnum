@@ -181,6 +181,7 @@ const (
 	otherShell   = "runs another shell than the one where claude-review's hooks named its conversation"
 	otherProcess = "runs another process than the one whose hooks named claude-review's conversation"
 	leftConv     = "last had claude-review's agent leave its conversation (a /clear or a /resume) and name no new one"
+	voidConv     = "last had a hook end claude-review's conversation, and no hook of its agent named it since"
 )
 
 // unreadDuring runs f while every Process b answers goes through blank.
@@ -327,7 +328,7 @@ func TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation(t *testi
 				b.SetForeground(pane, terminal.Proc{PID: proofClaudePID, Name: "2.1.336", Argv: []string{"claude"}})
 				b.SetStatus(pane, KindClaude, terminal.StatusIdle)
 			}},
-			{"the recorded conversation ended", noHook, func(e *env, _ *shellBackend, _ string, s store.Session) {
+			{"the recorded conversation ended", voidConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
 				e.wake(ownEvent(e, s, agenthooks.NameStop, proofSID))
 				e.wake(ownEvent(e, s, agenthooks.NameSessionEnd, proofSID))
 			}},
@@ -340,9 +341,9 @@ func TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation(t *testi
 			// review, P3-4, its mutant K4), or its SessionStart from another
 			// process that leads the pane now (only the agent's own /resume
 			// of it ends the mark: P3-3). Any other SessionEnd of the
-			// recorded conversation removes the record: one for another
-			// reason (the agent quit), or a /clear's from a process deeper
-			// than the agent's own hooks or not placed.
+			// recorded conversation leaves the record void (the T8 review's
+			// P3-1): one for another reason (the agent quit), or a /clear's
+			// from a process deeper than the agent's own hooks or not placed.
 			{"the agent left its conversation with a /clear", leftConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
 				e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
 				e.wake(claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"clear"`))
@@ -368,16 +369,16 @@ func TestAPaneOffHerdrGetsNoKeyWithoutProofOfTheSessionsOwnConversation(t *testi
 				b.SetForeground(pane, terminal.Proc{PID: 9001, Name: "2.1.336", Argv: []string{"claude"}})
 				e.wake(sentBy(e, claudeHook(e, s, agenthooks.NameSessionStart, proofSID, `"source":"resume"`), 9001))
 			}},
-			{"the recorded conversation ended for another reason", noHook, func(e *env, _ *shellBackend, _ string, s store.Session) {
+			{"the recorded conversation ended for another reason", voidConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
 				e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
 				e.wake(claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"prompt_input_exit"`))
 			}},
-			{"a /clear's SessionEnd of the recorded conversation from a nested agent", noHook, func(e *env, _ *shellBackend, _ string, s store.Session) {
+			{"a /clear's SessionEnd of the recorded conversation from a nested agent", voidConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
 				e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
 				e.wake(sentBy(e, claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"clear"`),
 					nestedClaudePID, toolShellPID, proofClaudePID))
 			}},
-			{"a /clear's SessionEnd of the recorded conversation with no ancestors", noHook, func(e *env, _ *shellBackend, _ string, s store.Session) {
+			{"a /clear's SessionEnd of the recorded conversation with no ancestors", voidConv, func(e *env, _ *shellBackend, _ string, s store.Session) {
 				e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
 				ev := claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"clear"`)
 				ev.Ancestors = nil
@@ -888,6 +889,24 @@ func TestANestedAgentsHooksLeaveTheAgentsRecord(t *testing.T) {
 			e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
 			parked(t, e, b, pane, s)
 		})
+		// The T8 review's probe E: a nested agent's SessionEnd of the
+		// session's own conversation leaves the record void, never gone, so
+		// the nested resumes after it still sit deeper than the record and
+		// move nothing; the park refuses until the agent's own next hook.
+		t.Run(on.name+", a nested agent's SessionEnd of the session's own conversation, then nested resumes", func(t *testing.T) {
+			const secondPID, secondToolShell = 7520, 7515
+			e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+			e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
+			e.wake(nested(e, claudeHook(e, s, agenthooks.NameSessionStart, proofSID, `"source":"resume"`)))
+			e.wake(nested(e, claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"other"`)))
+			e.wake(nested(e, claudeHook(e, s, agenthooks.NameSessionStart, proofSID, `"source":"resume"`)))
+			e.wake(sentBy(e, claudeHook(e, s, agenthooks.NameSessionStart, newerSID, `"source":"resume"`),
+				secondPID, secondToolShell, proofClaudePID))
+			noMove(t, e)
+			parkRefused(t, e, b, pane, s, voidConv)
+			e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, "")) // the agent's own next turn
+			parked(t, e, b, pane, s)
+		})
 	}
 }
 
@@ -1213,6 +1232,21 @@ func TestOffHerdrTheHardQuitsLookReadsThePanesProcessBeforeItsExitKeys(t *testin
 	}
 }
 
+// unreadUntilList has b's Process fail until its next List: a hard quit
+// with no record to read needs no read before its ctrl+c, and their
+// snapshot (beforeKeys) can read again.
+func unreadUntilList(b *shellBackend, _ string) {
+	b.Fail("Process", terminal.ErrUnavailable)
+	b.mu.Lock()
+	b.onList = func() {
+		b.Fail("Process", nil)
+		b.mu.Lock()
+		b.onList = nil
+		b.mu.Unlock()
+	}
+	b.mu.Unlock()
+}
+
 // closes counts the panes b was asked to close.
 func closes(b *shellBackend) int {
 	n := 0
@@ -1293,9 +1327,9 @@ func TestTheHardQuitSendsNoExitKeysIntoADialog(t *testing.T) {
 // (the agent quit at the first ctrl+c, or before the quit): no key goes and
 // the session parks. A process that cannot be read before the ctrl+c, where
 // such a record names the pane, gets no key either. Without such a record
-// (none, an ended one, one of another pane or another shell) the ctrl+c go
-// as before, with no read, and the exit keys need the leader the look saw,
-// as T7 made them.
+// (none, an ended or a void one, one of another pane or another shell) the
+// ctrl+c go as before, with no read, and the exit keys need the leader the
+// look saw, as T7 made them.
 func TestOffHerdrTheHardQuitsKeysGoOnlyWhileTheRecordsAgentLeadsThePane(t *testing.T) {
 	const notLeading = "no longer shows claude-review's agent (pid 7311) leading its foreground"
 	other := terminal.Proc{PID: 9001, Name: "2.1.336", Argv: []string{"claude"}}
@@ -1357,24 +1391,25 @@ func TestOffHerdrTheHardQuitsKeysGoOnlyWhileTheRecordsAgentLeadsThePane(t *testi
 				before: func(b *shellBackend, _ string) { b.Fail("Process", terminal.ErrUnavailable) }},
 			// Without such a record, the keys go as T7 sent them.
 			{name: "no record", keys: 3},
-			{name: "no record, a process the backend cannot read before the ctrl+c", keys: 3,
-				before: func(b *shellBackend, _ string) { // the ctrl+c need no read; their snapshot can read again
-					b.Fail("Process", terminal.ErrUnavailable)
-					b.mu.Lock()
-					b.onList = func() {
-						b.Fail("Process", nil)
-						b.mu.Lock()
-						b.onList = nil
-						b.mu.Unlock()
-					}
-					b.mu.Unlock()
-				}},
+			{name: "no record, a process the backend cannot read before the ctrl+c", keys: 3, before: unreadUntilList},
 			{name: "an ended record, another agent leading", keys: 3,
 				hooks: func(e *env, s store.Session, _ string) {
 					e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
 					e.wake(claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"clear"`))
 				},
 				before: func(b *shellBackend, pane string) { b.SetForeground(pane, other) }},
+			{name: "a void record, another agent leading", keys: 3,
+				hooks: func(e *env, s store.Session, _ string) {
+					e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
+					e.wake(claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"prompt_input_exit"`))
+				},
+				before: func(b *shellBackend, pane string) { b.SetForeground(pane, other) }},
+			{name: "a void record, a process the backend cannot read before the ctrl+c", keys: 3,
+				hooks: func(e *env, s store.Session, _ string) {
+					e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, ""))
+					e.wake(claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"other"`))
+				},
+				before: unreadUntilList},
 			{name: "a record of another pane, another agent leading", keys: 3, hooks: record("p9", 0),
 				before: func(b *shellBackend, pane string) { b.SetForeground(pane, other) }},
 			{name: "a record of another shell, another agent leading", keys: 3, hooks: record("", 4242),

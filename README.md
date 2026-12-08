@@ -1949,7 +1949,8 @@ agent's own conversation. Claude Code also sends the SessionEnd of the conversat
 `clear` or `resume`: from that agent it leaves the record ended (no key) until the SessionStart, which comes
 before or after it, moves the session. A `/resume` of the conversation the agent already runs ends the mark
 by its SessionStart from the agent; a late hook of the conversation it left keeps it. Any other SessionEnd
-of the recorded conversation removes the record. magnum hooks no
+of the recorded conversation (the agent quit, a nested agent's) leaves the record void: no key until the
+agent's own next hook, and the record keeps the depth that keeps a nested agent's hooks out. magnum hooks no
 SessionEnd of Codex's: its `/resume` and `/clear` move the session by their SessionStart, its `/new`
 (source `startup`) does not. The pane must still name that conversation and show that shell and that
 process group: a pane with no such hook yet, whose last hook named another conversation or left it,
