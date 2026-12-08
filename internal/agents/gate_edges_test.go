@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,6 +184,55 @@ func TestAForeignRowWithNoKindIsReadByItsConversation(t *testing.T) {
 		taskComplete(at.Add(time.Minute), cyberWords, CodexCyberPolicy))
 	if err := e.m.ReadWork(e.ctx, foreign(other)); err != nil {
 		t.Fatalf("a foreign row with no kind on %q: %v, want none (no Codex conversation)", other, err)
+	}
+}
+
+// The T6 fix-5 review's P3-1: a refusal the gate finds in a session that is
+// not one of the work's own rows names where it is, so the flag it writes
+// can say so: a session of a PR a stack links to the work names that PR
+// (Linked, Where: "of talkable/talkable#7, which a stack links to it"), one
+// of another registry its registry and session, and one of the work's own
+// rows in the Manager's registry nothing more.
+func TestARefusalInASessionOfTheLinkedWorkNamesWhereItIs(t *testing.T) {
+	const sid = "01a0fbf8-0000-7000-8000-0000000000f8"
+	e, _ := cleanJudge(t)
+	home := e.m.d.CodexHome
+	at := e.clock.Now().Add(-time.Hour)
+	codexRolloutOf(t, home, sid, at, codexUserMessage(at.Add(time.Second), "judge"),
+		taskComplete(at.Add(time.Minute), cyberWords, CodexCyberPolicy))
+	row := store.Session{ID: 12, PRID: 7, Role: "codex-judge", AgentKind: new(KindCodex), AgentName: new("talkable-7-codex-judge"),
+		SessionID: new(sid), State: store.SessionClosed, StartedAt: at}
+	for _, c := range []struct {
+		name            string
+		w               WorkSession
+		where, inError  string
+		own             bool
+		linked, regName string
+	}{
+		{name: "a session of a PR a stack links to the work",
+			w:     WorkSession{Session: row, Registry: "magnum's registry", Linked: "talkable/talkable#7"},
+			where: "of talkable/talkable#7, which a stack links to it", linked: "talkable/talkable#7", regName: "magnum's registry",
+			inError: "codex-judge of talkable/talkable#7, which a stack links to the work: Codex refused content in the session (session 12 in magnum's registry)"},
+		{name: "a session of another registry", w: WorkSession{Session: row, Registry: "the factory's agents store"},
+			where: "(session 12 in the factory's agents store)", regName: "the factory's agents store",
+			inError: "codex-judge: Codex refused content in the session (session 12 in the factory's agents store)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := e.m.ReadWork(e.ctx, []WorkSession{c.w})
+			r, ok := errors.AsType[*RefusedError](err)
+			if !ok || r.Own() != c.own || r.Linked != c.linked || r.Registry != c.regName || r.Session != 12 {
+				t.Fatalf("ReadWork = %v (%+v), want the refusal of session 12, linked %q, in %q", err, r, c.linked, c.regName)
+			}
+			if got := r.Where(); got != c.where {
+				t.Fatalf("Where() = %q, want %q", got, c.where)
+			}
+			if !strings.Contains(err.Error(), c.inError) {
+				t.Fatalf("err %q, want it to say %q", err, c.inError)
+			}
+		})
+	}
+	if where := (&RefusedError{Session: 3, Role: "codex-judge"}).Where(); where != "" {
+		t.Fatalf("the work's own row: Where() = %q, want none", where)
 	}
 }
 

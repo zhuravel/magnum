@@ -66,6 +66,9 @@ func (r *Runtime) refusals(ctx context.Context, prID int64) ([]agents.WorkSessio
 // over the factory's registry); its PR works, the given one and each of
 // its PRs'. A read that fails (a link on the way among them) is the error.
 func (r *Runtime) workSessions(ctx context.Context, task, work int64, own string) ([]agents.WorkSession, error) {
+	if err := r.fault("work-sessions"); err != nil {
+		return nil, err
+	}
 	works := map[int64]bool{}
 	var tasks []int64
 	var prs []stacklink.PR

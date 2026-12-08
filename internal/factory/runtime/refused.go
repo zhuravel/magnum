@@ -240,7 +240,8 @@ func (r *Runtime) refusedSession(ctx context.Context, s store.Session, h agents.
 // fault is the store error a test injects into read, one of the reads of a
 // refusal's end ("session", "owner", "row", "task"), of a fixer's work
 // ("work", "fix-row") or of a work's Codex sessions before a start or a
-// text ("rows", "sessions"; seams.readFault): nil in a daemon.
+// text ("rows", "sessions", and "work-sessions" for the rest of the work:
+// workSessions; seams.readFault): nil in a daemon.
 func (r *Runtime) fault(read string) error {
 	if r.s.readFault == nil {
 		return nil

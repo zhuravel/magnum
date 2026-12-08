@@ -43,13 +43,16 @@ import (
 // lacks a column its read needs, a value of it does not parse: the T6 fix-3
 // review's P2-1): the gate takes it as a read that cannot tell, never
 // clear, and reads the work's other sessions all the same, so a refusal
-// one of them holds still refuses.
+// one of them holds still refuses. Linked is the PR a stack links to the
+// work whose row holds the session ("owner/name#7"; "" for a row of the
+// work's own), which a refusal there names (RefusedError.Where).
 type WorkSession struct {
 	Session  store.Session
 	Formers  []string
 	Registry string
 	Cleared  bool
 	Unread   error
+	Linked   string
 }
 
 // WorkReader is the gate's reader (Deps.Refusals): every Codex session that
@@ -184,19 +187,20 @@ func (m *Manager) readWork(ctx context.Context, ws []WorkSession, own *store.Ses
 		return ctxEnded(err)
 	}
 	var reads []sessionRead
-	var where []string
+	var where, linked []string
 	listed := map[string]bool{}
 	key := func(registry string, s store.Session) string {
 		return registry + "\x00" + strconv.FormatInt(s.ID, 10) + "\x00" + store.Deref(s.SessionID)
 	}
-	add := func(rd sessionRead, registry string) {
+	add := func(rd sessionRead, registry, link string) {
 		reads = append(reads, rd)
 		where = append(where, registry)
+		linked = append(linked, link)
 		listed[key(registry, rd.s)] = true
 	}
 	if own != nil {
 		formers, err := m.formerConversations(*own)
-		add(sessionRead{s: *own, formers: formers, unread: err}, "")
+		add(sessionRead{s: *own, formers: formers, unread: err}, "", "")
 	}
 	typedInto := func(w WorkSession) bool { return own != nil && w.Registry == "" && w.Session.ID == own.ID }
 	for _, w := range ws {
@@ -207,17 +211,17 @@ func (m *Manager) readWork(ctx context.Context, ws []WorkSession, own *store.Ses
 			continue // the clear stands
 		}
 		if w.Registry != "" {
-			add(sessionRead{s: w.Session, formers: w.Formers, rowUnread: w.Unread, foreign: true}, w.Registry)
+			add(sessionRead{s: w.Session, formers: w.Formers, rowUnread: w.Unread, foreign: true}, w.Registry, w.Linked)
 			continue
 		}
 		formers, err := m.formerConversations(w.Session)
-		add(sessionRead{s: w.Session, formers: formers, unread: err, rowUnread: w.Unread}, "")
+		add(sessionRead{s: w.Session, formers: formers, unread: err, rowUnread: w.Unread}, "", w.Linked)
 	}
 	at, te, found, err := m.readSessions(reads, false)
 	switch {
 	case found:
 		s := reads[at].s
-		return &RefusedError{Session: s.ID, Role: s.Role, End: te, Registry: where[at]}
+		return &RefusedError{Session: s.ID, Role: s.Role, End: te, Registry: where[at], Linked: linked[at]}
 	case err != nil:
 		return fmt.Errorf("%w (%w); nothing typed or started, the next read reads it again", ErrRefusalUnknown, err)
 	}

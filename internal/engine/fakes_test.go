@@ -1223,6 +1223,9 @@ type fakeAgents struct {
 	// startErr, when set, is what StartAgent fails with after onStart (nil:
 	// it starts the agent).
 	startErr func(pr store.PR, role config.Role, paneID string) error
+	// workRefusal, when set, is what WorkRefusal answers for a PR row (nil:
+	// the gate finds no refusal in the PR's work).
+	workRefusal func(prID int64) error
 
 	// layout and cfg give NewRun the report path agents.NewRun gives a run.
 	layout paths.Layout
@@ -1678,6 +1681,18 @@ func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool, er
 		return te, false, f.unread[s.ID]
 	}
 	return te, ok, nil
+}
+
+// WorkRefusal is the agents manager's gate read of PR prID's work, as
+// workRefusal answers it (none when unset).
+func (f *fakeAgents) WorkRefusal(_ context.Context, prID int64) error {
+	f.mu.Lock()
+	read := f.workRefusal
+	f.mu.Unlock()
+	if read == nil {
+		return nil
+	}
+	return read(prID)
 }
 
 // TookNoPrompt answers for the roles noPrompt names whose session has no

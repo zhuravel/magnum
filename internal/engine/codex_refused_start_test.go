@@ -406,3 +406,87 @@ func TestAClearedPRsConversationThatCannotBeReadIsNoResume(t *testing.T) {
 		t.Fatalf("PR %s, last error %q; want the unread rollout named", pr.State, deref(pr.LastError))
 	}
 }
+
+// The T6 fix-5 review's P3-1, its probe E1 as a test of the words: #2 is
+// stacked on #1, whose flag reaches #2 through the factory's links, and #1's
+// codex-judge session holds a refusal. `magnum codex-flag clear #2` passes
+// over #1's flag, but the agents manager's gate still refuses Codex on #2's
+// work for #1's session, and the clear's answer says so (it reads the gate
+// once after its write) instead of "magnum reviews it again" alone. The
+// round's setup that the gate then refuses flags #2 in words that name
+// where the session is (the flag's detail, the setup_refused event, the
+// PR's last error): "codex-judge of talkable/talkable#1, which a stack links
+// to it", never as a refusal of #2's own judge; the next round goes on with
+// the fallback judge, and no other setup is refused.
+func TestAClearOverALinkedRefusalSaysTheGateStillRefusesAndTheFlagNamesWhere(t *testing.T) {
+	const where = "codex-judge of talkable/talkable#1, which a stack links to it"
+	h, fx := linkHarness(t)
+	fx.pair("PR-12968", "PR-12969")
+	h.reviewedPR(2, "b1")
+	s1, err := h.st.CreateSession(h.ctx, store.Session{PRID: h.pr(1).ID, Role: "codex-judge", AgentKind: new(agents.KindCodex),
+		SessionID: new("019a0c0d-0000-7000-8000-0000000000b7"), State: store.SessionClosed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.rawFlag(1)
+	h.advance(time.Minute)
+	reqPoll(h, prSpec{n: 2, head: "b2"})
+	h.wantLinkFlag(2, "talkable/talkable#1")
+	h.advance(time.Minute)
+	refused := &agents.RefusedError{Session: s1.ID, Role: s1.Role, End: nestedRefusal, Registry: "magnum's registry",
+		Linked: "talkable/talkable#1"}
+	gateReads := 0
+	h.ag.mu.Lock()
+	h.ag.workRefusal = func(prID int64) error {
+		gateReads++
+		if prID != h.pr(2).ID {
+			t.Errorf("the gate read row %d, want #2's", prID)
+		}
+		return refused
+	}
+	h.ag.mu.Unlock()
+	id := h.enqueue(ReqCodexFlag, CodexFlagPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: 2}, Clear: true})
+	h.handle()
+	answer := store.Deref(h.request(id).Result)
+	if gateReads != 1 || !strings.Contains(answer, "cleared the Codex flag of talkable/talkable#2") ||
+		!strings.Contains(answer, "magnum reviews it again (now rereview_pending), but the gate still finds a Codex refusal in "+where+
+			": Codex stays off it, and its next Codex start flags it again") {
+		t.Fatalf("the clear's answer %q (%d gate reads), want it to say the gate still refuses on %s", answer, gateReads, where)
+	}
+	parkSessions(h, 2)
+	starts := 0
+	h.ag.mu.Lock()
+	h.ag.startErr = func(pr store.PR, role config.Role, pane string) error {
+		if role.AgentKind() != config.KindCodex {
+			return nil
+		}
+		starts++
+		return refused
+	}
+	h.ag.mu.Unlock()
+	h.advance(30 * time.Minute)
+	h.tick()
+	f, ok := h.flagOf(2)
+	if !ok || f.Role != "codex-judge" || !strings.HasPrefix(f.Detail, where+": ") || f.By != "a round's setup" {
+		t.Fatalf("#2's flag = %+v, %v; want a round setup's flag whose detail starts with %q", f, ok, where)
+	}
+	if pr := h.pr(2); !strings.Contains(deref(pr.LastError), "("+where+")") {
+		t.Fatalf("#2's last error %q, want it to name %s", deref(pr.LastError), where)
+	}
+	evs := h.events("engine.setup_refused")
+	if len(evs) != 1 || !strings.Contains(evs[0].Message, "round setup: "+where+" holds a Codex refusal") {
+		t.Fatalf("setup_refused events %+v, want one naming %s", evs, where)
+	}
+	for range 4 {
+		h.advance(35 * time.Minute)
+		h.tick()
+	}
+	if starts != 1 || len(h.events("engine.setup_refused")) != 1 {
+		t.Fatalf("%d Codex starts, %d refused setups; want one of each: the fallback judge takes the next rounds", starts,
+			len(h.events("engine.setup_refused")))
+	}
+	rounds := h.rd.all()
+	if len(rounds) < 2 || slices.Contains(roleNames(rounds[len(rounds)-1].Roles), "codex-judge") {
+		t.Fatalf("rounds %d, the last's roles %v; want a later round without codex-judge", len(rounds), roleNames(rounds[len(rounds)-1].Roles))
+	}
+}

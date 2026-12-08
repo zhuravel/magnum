@@ -1048,14 +1048,21 @@ that does not parse) is a read that cannot tell. `magnum codex-flag clear` is a 
 passes over the sessions of that PR (magnum's, and the factory's of the PR's own tasks and PR work), never those of the
 work a stack links to it. magnum's sessions of a linked PR take that PR's own clear, and the factory's sessions of a
 linked task take none, as the factory reads them. So after `magnum codex-flag clear` on a stacked task's PR, a refusal
-in the task below's work still keeps Codex off it, and flags it again in words that name that session: stricter, on
-purpose, than the flag, which the clear lifts against a linked flag or mark from before it (below). Each daemon reads
-the other's registry read only and whatever its schema, so a build one migration ahead or behind still reads it. The
+in the task below's work still keeps Codex off it: stricter, on purpose, than the flag, which the clear lifts against a
+linked flag or mark from before it (below). The clear's answer reads the gate once after the clear and says so (`but
+the gate still finds a Codex refusal in codex-judge of talkable/talkable#7, which a stack links to it: Codex stays off
+it, and its next Codex start flags it again`), or says that the read cannot tell now and that no Codex role starts on
+the PR until it can. That start flags the PR again, and the flag's detail, the
+`engine.setup_refused` event and the PR's last error name where the refused session is: the PR a stack links to it,
+or the factory's agents store and the session's id there (`fx-cause (session 3 in the factory's agents store)`). Each
+daemon reads the other's registry read only and whatever its schema, so a build one migration ahead or behind still
+reads it. The
 read writes no row, and leaves the main file and an existing WAL byte for byte; of a registry whose daemon has
 stopped cleanly, it leaves the empty `-wal` and the `-shm` index that SQLite makes for any reader, which hold no rows
 and which that daemon's next start uses (and makes private). A factory agents store that is missing while the factory's
-registry ties tasks or a PR work to the PR (moved aside, a dangling link) is a read that cannot tell; with none tied, it
-is nothing to read. A
+registry ties tasks or a PR work to the PR (moved aside, a dangling link) is a read that cannot tell. So is a factory
+registry that is missing while the agents store still holds the factory's rows (a task's, a liaison's or a fix row),
+because without the registry no row can be tied to the work. With neither, it is nothing to read. A
 refusal in that work starts and types nothing and flags the PR; a read that cannot tell starts and types nothing. A read
 that a stop cut (the daemon's stop, the end of a tick) is neither: nothing waits on it, and the next read reads
 again. This read is the safety; the reads above flag the PR earlier.

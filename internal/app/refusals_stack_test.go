@@ -90,8 +90,14 @@ func TestTheReviewGateOfAStackedTasksPRReadsTheTaskBelow(t *testing.T) {
 		agentstest.RefusedRollout(t, home, reviewSID, at)
 		pr := prRow(t, a.Store, "talkable", "talkable", "PR_8", 8)
 		err := a.Agents.WorkRefusal(t.Context(), pr.ID)
-		if rerr, ok := errors.AsType[*agents.RefusedError](err); !ok || !rerr.Own() || rerr.Session != below.ID {
-			t.Fatalf("WorkRefusal of #8 = %v, want the refusal of #7's codex-judge", err)
+		// The T6 fix-5 review's P3-1: the review daemon's reader names its
+		// registry and the linked PR, so the refusal says where it is.
+		rerr, ok := errors.AsType[*agents.RefusedError](err)
+		if !ok || rerr.Registry != RegistryReview || rerr.Linked != "talkable/talkable#7" || rerr.Session != below.ID {
+			t.Fatalf("WorkRefusal of #8 = %v, want the refusal of #7's codex-judge, named so", err)
+		}
+		if want := "of talkable/talkable#7, which a stack links to it"; rerr.Where() != want {
+			t.Fatalf("Where() = %q, want %q", rerr.Where(), want)
 		}
 	})
 	t.Run("the fix row of the task below's PR", func(t *testing.T) {

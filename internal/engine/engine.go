@@ -173,6 +173,12 @@ type Agents interface {
 	// Codex role of a PR starts and before a Codex session is renewed
 	// (prRefusal).
 	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
+	// WorkRefusal is the agents manager's gate read of PR prID's work,
+	// which starts and types nothing (agents.Manager.WorkRefusal: an
+	// *agents.RefusedError, an error of agents.ErrRefusalUnknown, or nil):
+	// a clear by hand reads it once after its write, so its answer says
+	// when the gate still keeps Codex off the PR (requestCodexFlag).
+	WorkRefusal(ctx context.Context, prID int64) error
 	// ClearDeadLaunch closes the pane of a launch that never came up which
 	// herdr lists under the agent name of session s over an idle shell,
 	// replacing s's pane when it is that one, and reports whether the name
