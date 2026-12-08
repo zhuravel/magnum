@@ -43076,6 +43076,59 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAMarkerAcrossTheReadsChunksIsSeen, TestAClearedPRsConversationThatCannotBeReadIsNoResume, the time-up subtest,
     TestAnUnknownRefusalReadAtAModelSwitchEndsTheRound and TestARefusedTextWhoseRunCannotBeReadEndsItsSession.
     P3-3 stays open.
+- **The agents manager reads a work's Codex sessions before every Codex start and text** (2026-12-08, bridge T6
+  fix 3, the T6 fix-2 review's P2-1, P2-2, P2-3 and P3-1 to P3-6).
+  - Why: three reviews in a row found a caller that started Codex, or typed into it, after it read only a flag:
+    first the review side's starts, then the factory's paths, then the retro, the eval replays, the factory's fix
+    round and its local review. Each fix added a read at one more caller. The operator's rule stays: after a Codex
+    cybersecurity warning on a PR or a task, Codex never sees that work again, and a read that cannot tell is never
+    clear.
+  - The choice: the read moves to the one place every Codex start and every text passes, `agents.Manager`. Before
+    `StartAgent` starts a Codex session (a resume too), before `RunShell` runs a role on Codex, and before every
+    text into a Codex session (`typeText`, `submitSession`), the manager calls its reader (`agents.Deps.Refusals`,
+    a `WorkReader`) for the session's work. The reader returns every Codex session that ever ran on that work, in
+    any state, in the manager's own registry and in the other daemon's. The manager reads them in one batch that
+    lists each Codex home's day folders once. A refusal is an `*agents.RefusedError`, which names the registry it
+    was found in (`Registry`, empty for the manager's own). A read that cannot tell is `agents.ErrRefusalUnknown`.
+    Nothing starts and nothing is typed in either case. A manager built without a reader refuses every Codex start
+    and text so. A Claude role never reads.
+  - The readers. The untagged app (the review daemon, the CLI) reads its own registry's sessions of the PR and the
+    factory's sessions of the same PR (`factoryread.WorkNodes`: the owner and liaison rows of the PR's tasks and its
+    PR work's fix row), read only. A tagged app (an eval replay, a local round) reads its own registry and the work
+    its caller gives (`app.Options.Work`); it has no default, so one that forgets fails closed. An eval replay reads
+    the live PR (`app.PRSessions`). The retro's classifier reads every PR it was handed, and maps a refusal in
+    another registry back to its PR. The staging resolver reads its PR. The factory runtime reads the task's or the
+    PR work's whole work: its tasks' owner and liaison rows, its PR works' fix rows, and each of its PRs in
+    magnum's registry, read only (`runtime.Runtime.WorkSessions`). The other registries open read only, with every
+    migration refused, and close after each read. A session started before `magnum codex-flag clear` is passed over,
+    but never as the conversation a start resumes.
+  - The per-caller reads stay, as early flags: they give a better outcome, not the safety. A flag before a round
+    hands the judge to its fallback; the runtime's `codexClear` and `fixerClear` now read the whole work too
+    (`workClear`), so a refusal in magnum's registry sends the factory's role to its fallback before its launch. The
+    factory's local review and its fix round read the work before they launch a round with a Codex role
+    (`localRolesClear`, `fixRolesClear`): a refusal marks the task, or the PR's work, and the round's roles are
+    chosen again without Codex, so the round runs with Claude alone. A read that cannot tell holds the round with
+    its reason.
+  - A refusal of another registry carries no row of the reader's store: the factory's `refusedSend` and the review
+    side's `prRefusalOf` and `restartRefused` read no row by its id, and end the run by the run's own role.
+  - P2-3: a fix loop that your stop or its end cut before its local round ended, whose result is unknown, stops
+    the work for you (`endUnknown`): the round's cycle ends unavailable, never as your end, and the loop ends
+    needing you. So does an open cycle with such a result that the tick finds after a restart. P3-6: on a task
+    marked never for Codex already, an unknown round is set aside and runs once more without Codex, with no stop.
+  - P3-2, the way out: `magnum factory codex-never <task> [why...]` marks a task never for Codex as a refusal marks
+    it (a request, `codex_never`), and the runtime's `codex refusal` wait names it. Nothing lifts the mark.
+  - P3-3: a move of a session's conversation that the registry does not record keeps the row's id, so a restart
+    still reads the old conversation. P3-4: a read never looks again for the own thread of a closed, parked or
+    lost session, nor for a former conversation it found; a former with no rollout is looked for again only past
+    `rolloutListAge`. Measured: a gate call on a PR with 10 closed Codex sessions in a Codex home of 365 day
+    folders lists the day folders once and takes about 8 ms; the next call lists nothing and takes under 1 ms.
+  - Stays open: a marked line over 16 MiB stays unknown until `magnum factory codex-never` or `magnum codex-flag
+    set`. The fix-1 review's P3-3 (the scratch registries of the staging resolver and the retro's classifier have
+    no later reader) is covered only in part. The gate of such a job reads the PR's sessions in magnum's registry
+    and the factory's agents store before each of its own Codex starts and texts, and a refusal its reads see flags
+    the PR in magnum's registry, which every later gate reads. But a refusal in the job's own session that no read
+    saw before the job ended (a helper that refused after the job's last text) stays in the scratch registry, and
+    no later gate reads that registry.
 
 ## Learned rules
 
