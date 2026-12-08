@@ -276,6 +276,35 @@ func TestTheAppToastsInYourSessionAndLabelsWorkspacesInThePaneSession(t *testing
 	}
 }
 
+// Your herdr session with no socket file (no herdr server of yours, as once
+// magnum's panes run on herdr-core) is no session for the toasts: they show
+// with osascript at once, never in the panes' session, while the slot guards
+// still read your session (the agents herdr saved there). An urgent toast's
+// push program is [herdr] urgent_push.
+func TestTheToastsOfYourSessionWithNoSocketShowWithOsascript(t *testing.T) {
+	const yours = `socket = "/nonexistent/herdr.sock"`
+	reviews := newHerdrServer(t, herdr.Snapshot{})
+	cfgText := strings.Replace(herdrConfig("/nonexistent/herdr.sock", reviews.socket), yours, yours+"\nurgent_push = \"phone-push\"", 1)
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/usr/bin/osascript"}}}}
+	a, _ := testAppSeeded(t, cfgText, Options{Runner: run}, recordPanes(herdr.Session{Name: "reviews", Socket: reviews.socket}))
+	if a.Yours == nil || a.Guard.Yours == nil {
+		t.Fatalf("your session %v, the guards' read of it %v: the slot guards lose the agents herdr saved there",
+			a.Yours, a.Guard.Yours)
+	}
+	if shown, err := a.Notify.Toast(context.Background(), "", "talkable#2: COMMENTED", "", 0); err != nil || !shown {
+		t.Fatalf("toast: %v, %v", shown, err)
+	}
+	if calls := run.CallsWithPrefix("/usr/bin/osascript"); len(calls) != 1 {
+		t.Errorf("osascript ran %d times, want the toast once: %v", len(calls), run.Calls)
+	}
+	if got := reviews.methods(); slices.Contains(got, "notification.show") {
+		t.Errorf("the panes' session got %v: the toast belongs to yours, or osascript", got)
+	}
+	if a.Notify.UrgentPush != "phone-push" {
+		t.Errorf("the toasts' push program = %q, want [herdr] urgent_push's", a.Notify.UrgentPush)
+	}
+}
+
 // The slot guard and the inventory read both sessions: magnum's panes,
 // whose ids the registry records, and yours, its ids prefixed, so your agent
 // in a slot holds it even when its pane has the id of magnum's own.

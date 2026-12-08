@@ -25257,6 +25257,54 @@ skill versions); people add theirs to the sections before it, at the end of the 
   and the next one to outgrow 10 minutes would fail the same way). No test reads the Makefile; the evidence is
   `make -n gate`, whose go test line shows the flag, and `TESTFLAGS=-timeout=12m make -n gate`, which shows the
   override after it. No migration, no new key, no new dependencies.
+- **A herdr session with no socket file is no session for the toasts; urgent toasts sound and may push**
+  (2026-12-08). Since both daemons' panes run on herdr-core, `[herdr] socket` (`~/.config/herdr/herdr.sock`) names
+  a session no server runs, and its file does not exist. Every toast of both daemons dialed it, logged a WARN
+  ("notify: herdr unavailable: ... connect: no such file or directory; falling back to osascript", four times in
+  one evening of daemon.log) and ended as a silent macOS banner, so an identity leak or the factory's "N need you"
+  was easy to miss. Now:
+  - The notifier decides per toast, from its own call: an error that is `herdr.ErrUnavailable` with ENOENT
+    (`noSocket`) means no session, and the toast goes to osascript at once, as with no herdr (no urgent retry).
+    The first toast of such an absence says so at Info, the next ones at Debug, and any answer of the session ends
+    the absence, so a session that comes back and goes again is said again, once. A socket file that is there but
+    does not answer (a stale file's ECONNREFUSED, which `herdr.NoServer` also counts, or a stalled server) stays
+    herdr's failure and its WARN: only a missing file proves that no server made one. The state is one bool per
+    Notifier under a package mutex (`noSocketMu`): a lock or an atomic in the struct would make the factory's
+    copy of its notifier (`alerts.go`, `own := *n`) copy a lock, which go vet refuses. Rejected: deciding at
+    wiring time (a session started or ended while a daemon runs would be read wrong until a restart, and the
+    CLI's App would print the line on every command run in a terminal); dropping `App.Yours` (the slot guards read
+    the agents herdr saved beside the missing socket through it, `herdr.GuardView`); a change in the herdr client
+    (the classification is the toasts' business, and the guards need the error as it is).
+  - An urgent toast's osascript banner plays the built-in sound "Glass" (`display notification ... sound name
+    "Glass"`); a plain toast stays silent. Only the osascript path has it, so nothing new runs where osascript
+    does not exist (Linux, whose alert sink is later work).
+  - `[herdr] urgent_push` (default "", off) names a program, by its name on PATH or an absolute path (~ expands),
+    that every urgent toast the dedupe lets through also runs, as `<prog> notify --source magnum --title <title>
+    -- <message>` (the message the body, or the title when there is none), through the notifier's runner with a
+    45 s timeout and `Mutates` (a dry run prints it), resolved with `exec.LookPath` and run by its absolute path,
+    never through a shell. The argv fits `moshi-hook notify`, a best-effort CLI that pushes to a phone, but the
+    code names no program. "--" keeps a body that starts with a dash (a list) from being read as a flag. Title
+    and body are the toast's own after `cleanText`, so the push carries no text the banner does not. It runs on a
+    goroutine beside the delivery, so neither the banner (herdr's retries, osascript) nor the push waits for the
+    other, and the toast returns once both ended, on the caller's context: a shutdown cuts both, and a caller's
+    deadline bounds the push below its own 45 s (the factory's alert flush runs it under its 15 s context, so
+    there the push is cut at 15 s). It runs in addition to the banner, never in its place, also when herdr shows
+    the toast or answers "disabled" (that is herdr's switch, not the phone's); a program that is not there or
+    fails is logged, never the toast's error, and the result is the banner's. A banner that fails on every
+    surface releases the dedupe key, so the caller's retry pushes again: rare, and better twice than lost; the
+    Linux port's alert sink (L4) will revisit it. The key is in `[herdr]` beside `notify` and
+    `toast_every_review`, where every toast setting is, and `notify = false` turns it off with the toasts.
+    Validation refuses a relative path (it would depend on the daemon's folder) and a value with arguments (a
+    command line, which no shell reads): a name with a space, and an absolute value whose first word is a file
+    while the whole value is not (`/opt/homebrew/bin/moshi-hook notify` would otherwise pass and make every
+    urgent toast log "no push"); a path whose folders hold spaces and that is there whole stays valid.
+    Rejected: a new `[notify]` table (one feature's keys split over two tables, with `notify` itself left in
+    `[herdr]`); pushing plain toasts too (news, not alarms).
+  - The push and the banner's sound ignore `[daemon] quiet_hours`, by the operator's decision of 2026-12-08:
+    notify adds no hold of its own, so the review daemon's urgent toasts, which quiet hours never held, reach the
+    phone and sound at night too. The factory's alerts keep the hold their delivery applies before it toasts
+    (`toastHold`), the push and the sound with them.
+  No migration, no new dependencies.
 
 ## The factory (2026-11-03)
 

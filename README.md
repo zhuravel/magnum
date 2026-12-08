@@ -10356,9 +10356,17 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   row toasts once per failure streak, a command the judges report failing on the review machine in 3 rounds of one
   repository once a day, and an agent CLI mise pins once per new version it reports. These, new repositories and, with `[herdr]
   toast_every_review = true`, every automatic review posted come as one summary a minute; `[herdr] notify
-  = false` turns all toasts off. `magnum install` prints a tab-bar entry for herdr's config that shows the
-  daemon's status line ("magnum · 1 reviewing · paused 19h · 6 requests held"), or "magnum down" once the
-  daemon stopped writing it for three poll intervals.
+  = false` turns all toasts off. A herdr session of yours with no socket file (no herdr server of yours, as
+  once magnum's panes run on herdr-core) is no session: the toasts show with osascript at once, which the log
+  says once, not as a warning per toast, while the slot guards still read the agents herdr saved there. An
+  urgent toast's osascript banner plays a sound (a plain one is silent). `[herdr] urgent_push` (off by
+  default) names a program, by its name on `PATH` or by its absolute path, that every urgent toast (an
+  identity leak, a paused agent kind, the factory's "N need you") also runs beside its banner, never in its
+  place, as `<prog> notify --source magnum --title <title> -- <message>`, with no shell and a 45 s timeout:
+  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. `magnum
+  install` prints a tab-bar entry for herdr's config that shows the daemon's status line ("magnum · 1
+  reviewing · paused 19h · 6 requests held"), or "magnum down" once the daemon stopped writing it for three
+  poll intervals.
 - **gh extension**: `magnum install --gh` installs a `gh magnum` shim, so `gh magnum tui` works anywhere.
 - **gh-dash**: [docs/gh-dash.yml](docs/gh-dash.yml) has keybindings that hand the selected PR to Magnum.
 - **launchd**: `magnum install` writes `~/Library/LaunchAgents/zhuravel.magnum.plist`, running the daemon

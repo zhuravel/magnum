@@ -499,7 +499,11 @@ func (a *App) wire() {
 	}
 	// Toasts show in your herdr session, else in the panes' while they are
 	// in yours; with neither (panes off herdr, and no session of yours) a
-	// Notifier with no herdr goes to osascript.
+	// Notifier with no herdr goes to osascript. A session of yours with no
+	// socket file (no herdr server of yours, as once the panes run on
+	// herdr-core) is none too: the Notifier finds that out per toast, so
+	// a.Yours stays the slot guards' read of the agents herdr saved there.
+	// An urgent toast also runs [herdr] urgent_push's program, if any.
 	var toasts notify.HerdrClient
 	switch {
 	case a.Yours != nil:
@@ -510,8 +514,9 @@ func (a *App) wire() {
 	notifyLog := Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "notify"}
 	a.Notify = &notify.Notifier{
 		Herdr: toasts, Store: a.Store, Runner: a.Runner,
-		Enabled: cfg.Herdr.Notify && !a.DryRun && a.AgentTag == "",
-		Log:     notifyLog,
+		Enabled:    cfg.Herdr.Notify && !a.DryRun && a.AgentTag == "",
+		Log:        notifyLog,
+		UrgentPush: cfg.Herdr.UrgentPush,
 	}
 	if a.Herdr != nil { // sidebar tokens are herdr's alone
 		a.Sidebar = &notify.Notifier{Herdr: a.Herdr, Log: notifyLog}

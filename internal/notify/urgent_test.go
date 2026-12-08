@@ -84,7 +84,7 @@ func TestToastUrgentFallsBackToOsascriptAfterTheBudget(t *testing.T) {
 	if len(h.shows) != len(want)+1 {
 		t.Errorf("herdr attempts = %d, want %d", len(h.shows), len(want)+1)
 	}
-	assertOsascript(t, r, `display notification "usage 96%" with title "magnum: codex paused"`)
+	assertOsascript(t, r, `display notification "usage 96%" with title "magnum: codex paused" sound name "Glass"`)
 	if len(st.forgot) != 0 {
 		t.Errorf("delivered toast released its key: %v", st.forgot)
 	}
@@ -106,7 +106,7 @@ func TestToastUrgentWaitsOutItsOwnBudget(t *testing.T) {
 	if want := []time.Duration{time.Second, 2 * time.Second}; !reflect.DeepEqual(sl.waits, want) {
 		t.Errorf("waits = %v, want %v", sl.waits, want)
 	}
-	assertOsascript(t, r, `display notification "PR-12345 questions" with title "factory: 1 needs you"`)
+	assertOsascript(t, r, `display notification "PR-12345 questions" with title "factory: 1 needs you" sound name "Glass"`)
 }
 
 // The identity-leak alert was lost exactly like this: herdr rate limited and
@@ -176,7 +176,7 @@ func TestToastUrgentFallsBackAtOnceWhenHerdrCannotShow(t *testing.T) {
 			if len(sl.waits) != 0 {
 				t.Errorf("waited %v; only a rate limit is worth waiting for", sl.waits)
 			}
-			assertOsascript(t, r, `display notification "B" with title "T"`)
+			assertOsascript(t, r, `display notification "B" with title "T" sound name "Glass"`)
 		})
 	}
 }
