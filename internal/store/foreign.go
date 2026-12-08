@@ -162,6 +162,21 @@ WHERE r.owner = ? COLLATE NOCASE AND r.name = ? COLLATE NOCASE AND p.number = ? 
 	return ids, nil
 }
 
+// HasNodes reports whether a row's node id starts with one of prefixes
+// (the factory's rows in its agents store: "factory:task:" and the rest).
+func (f *Foreign) HasNodes(ctx context.Context, prefixes ...string) (bool, error) {
+	for _, p := range prefixes {
+		ids, err := f.ids(ctx, "SELECT id FROM prs WHERE substr(node_id, 1, length(?)) = ? LIMIT 1", p, p)
+		if err != nil {
+			return false, fmt.Errorf("read the rows of node %s*: %w", p, err)
+		}
+		if len(ids) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // PRsByNode are the ids of the rows whose node ids are among nodes: none
 // for a node the registry holds no row of.
 func (f *Foreign) PRsByNode(ctx context.Context, nodes []string) ([]int64, error) {

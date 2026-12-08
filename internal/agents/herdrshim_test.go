@@ -59,6 +59,10 @@ type shellBackend struct {
 	// backend's Process still names them (herdr-core's sample): coreKeys
 	// refuses keys to them.
 	endedHere map[int]bool
+	// processErr, when set, is asked before each Process of a pane, and an
+	// error it gives fails that Process (a backend that cannot read the pane
+	// from some point on); coreKeys' own look on this machine never asks it.
+	processErr func(pane string) error
 }
 
 // coreKeys is shellBackend as herdr-core's adapter: it looks at a pane's
@@ -219,6 +223,14 @@ func (b *shellBackend) Run(ctx context.Context, pane, line string) error {
 }
 
 func (b *shellBackend) Process(ctx context.Context, pane string) (terminal.Process, error) {
+	b.mu.Lock()
+	fail := b.processErr
+	b.mu.Unlock()
+	if fail != nil {
+		if err := fail(pane); err != nil {
+			return terminal.Process{}, err
+		}
+	}
 	pi, err := b.Fake.Process(ctx, pane)
 	b.mu.Lock()
 	if b.processes == nil {

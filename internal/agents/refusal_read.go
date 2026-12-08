@@ -106,13 +106,16 @@ var ErrRefusalUnknown = errors.New("whether codex refused content in the session
 // the cybersecurity refusal End, recorded anywhere in it (SessionRefusal),
 // and Codex never goes on with content it refused. Registry is where that
 // session's row is: "" for the Manager's own registry, else the name of
-// another's (WorkSession.Registry), whose ids Session is one of. Nothing
-// was typed or started. errors.Is(err, ErrCodexRefused) holds.
+// another's (WorkSession.Registry), whose ids Session is one of. Linked is
+// the PR a stack links to the work whose row it is ("" for a row of the
+// work's own: WorkSession.Linked). Nothing was typed or started.
+// errors.Is(err, ErrCodexRefused) holds.
 type RefusedError struct {
 	Session  int64
 	Role     string
 	End      TurnError
 	Registry string
+	Linked   string
 }
 
 func (e *RefusedError) Error() string {
@@ -123,12 +126,32 @@ func (e *RefusedError) Error() string {
 	if e.Registry != "" {
 		who += " (session " + strconv.FormatInt(e.Session, 10) + " in " + e.Registry + ")"
 	}
-	return fmt.Sprintf("%s: Codex refused content in %s (%s), nothing typed", e.Role, who, e.End.Info)
+	role := e.Role
+	if e.Linked != "" {
+		role += " of " + e.Linked + ", which a stack links to the work"
+	}
+	return fmt.Sprintf("%s: Codex refused content in %s (%s), nothing typed", role, who, e.End.Info)
 }
 
 // Own reports whether the refused session is a row of the Manager's own
 // registry, so Session is one of its ids.
 func (e *RefusedError) Own() bool { return e.Registry == "" }
+
+// Where names where the refused session is when it is not a row of the
+// work's own (the T6 fix-5 review's P3-1), for the words after its role:
+// the PR a stack links to the work ("of talkable/talkable#7, which a stack
+// links to it"), else its registry and its id there ("(session 12 in the
+// factory's agents store)"); "" for a row of the work's own in the
+// Manager's registry.
+func (e *RefusedError) Where() string {
+	switch {
+	case e.Linked != "":
+		return "of " + e.Linked + ", which a stack links to it"
+	case e.Registry != "":
+		return "(session " + strconv.FormatInt(e.Session, 10) + " in " + e.Registry + ")"
+	}
+	return ""
+}
 
 func (e *RefusedError) Unwrap() error { return ErrCodexRefused }
 

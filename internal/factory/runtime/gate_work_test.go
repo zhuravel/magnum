@@ -121,6 +121,20 @@ func TestTheRuntimesReadsOfAWorkCutByAStopAreNoCodexRefusalWait(t *testing.T) {
 			}
 			return ctx
 		},
+		// The T6 fix-5 review's W13: a stop that cuts the read of the rest of
+		// the work (workClear's workSessions), after the task's own rows
+		// read clear, is the context's error too.
+		"stopped at the read of the rest of the work": func(t *testing.T, g *rig) context.Context {
+			t.Helper()
+			ctx, cancel := context.WithCancel(g.ctx)
+			t.Cleanup(cancel)
+			g.onFault = func(read string) {
+				if read == "work-sessions" {
+					cancel()
+				}
+			}
+			return ctx
+		},
 	}
 	for name, end := range ended {
 		for _, read := range []string{"codexClear", "fixerClear"} {
@@ -146,6 +160,9 @@ func TestTheRuntimesReadsOfAWorkCutByAStopAreNoCodexRefusalWait(t *testing.T) {
 					role := g.role(config.FactoryFixerRole)
 					role.Kind, role.Model, role.Identity = agents.KindCodex, "", "fixer-app"
 					err = g.r.fixerClear(ctx, w.ID, role)
+				}
+				if ctx.Err() == nil {
+					t.Fatalf("%s = %v: the stop never cut its read", read, err)
 				}
 				if wait, ok := errors.AsType[*WaitError](err); ok || !errors.Is(err, ctx.Err()) {
 					t.Fatalf("%s on an ended context = %v (a wait: %+v), want %v", read, err, wait, ctx.Err())

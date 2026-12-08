@@ -31,3 +31,44 @@ func TestARestartsRefusalOfAnotherRegistryNamesNoRunOfTheRound(t *testing.T) {
 		}
 	}
 }
+
+// The T6 fix-5 review's P3-1: a refusal the agents manager's gate found in
+// a session that is not one of the PR's own rows names where it is, in the
+// round's error and in the words the flag keeps: the PR a stack links to
+// the PR, or the other registry and the session's id there. A refusal of
+// the PR's own row reads as before.
+func TestARefusalOfASessionNotThePRsOwnNamesWhereItIs(t *testing.T) {
+	end := agents.TurnError{Info: "cyber_policy", Message: "This content was flagged for possible cybersecurity risk."}
+	for _, c := range []struct {
+		name                  string
+		rerr                  *agents.RefusedError
+		where, sentence, word string
+	}{
+		{"a session of a PR a stack links to it",
+			&agents.RefusedError{Session: 12, Role: "codex-judge", End: end, Registry: "magnum's registry", Linked: "talkable/talkable#7"},
+			"of talkable/talkable#7, which a stack links to it",
+			"Codex refused the review: content flagged as a cybersecurity risk (codex-judge of talkable/talkable#7, which a stack links to it)",
+			"codex-judge of talkable/talkable#7, which a stack links to it: This content was flagged for possible cybersecurity risk."},
+		{"a session of the factory's agents store",
+			&agents.RefusedError{Session: 3, Role: "fx-cause", End: end, Registry: "the factory's agents store"},
+			"(session 3 in the factory's agents store)",
+			"Codex refused the review: content flagged as a cybersecurity risk (fx-cause (session 3 in the factory's agents store))",
+			"fx-cause (session 3 in the factory's agents store): This content was flagged for possible cybersecurity risk."},
+		{"a session of the PR's own", &agents.RefusedError{Session: 4, Role: "codex-judge", End: end}, "",
+			"Codex refused the review: content flagged as a cybersecurity risk (codex-judge)",
+			"This content was flagged for possible cybersecurity risk."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ref, ok := RefusalOf(c.rerr, "")
+			if !ok || ref.Where != c.where {
+				t.Fatalf("RefusalOf = %+v, %v; want Where %q", ref, ok, c.where)
+			}
+			if got := ref.Sentence(); got != c.sentence {
+				t.Fatalf("Sentence() = %q, want %q", got, c.sentence)
+			}
+			if got := ref.DetailWhere(); got != c.word {
+				t.Fatalf("DetailWhere() = %q, want %q", got, c.word)
+			}
+		})
+	}
+}

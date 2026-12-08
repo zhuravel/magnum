@@ -76,16 +76,18 @@ func TestAClearOfAStackedTasksPRNeverPassesOverTheWorkBelow(t *testing.T) {
 		pr := prRow(t, a.Store, "talkable", "talkable", "PR_8", 8)
 		clearPR(t, a.Store, pr)
 		err := a.Agents.WorkRefusal(ctx, pr.ID)
-		if rerr, ok := errors.AsType[*agents.RefusedError](err); !ok || !rerr.Own() || rerr.Session != below.ID {
-			t.Fatalf("the gate of #8 after #8's clear = %v, want the refusal of #7's codex-judge", err)
+		if rerr, ok := errors.AsType[*agents.RefusedError](err); !ok || rerr.Registry != RegistryReview || rerr.Linked != "talkable/talkable#7" ||
+			rerr.Session != below.ID {
+			t.Fatalf("the gate of #8 after #8's clear = %v, want the refusal of #7's codex-judge, named so", err)
 		}
 		for name, live := range map[string]*store.Store{"live": a.Store, "read only": nil} {
 			ws, err := PRSessions(ctx, live, l, "talkable/talkable", 8)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := a.Agents.ReadWork(ctx, ws); !errors.As(err, new(*agents.RefusedError)) {
-				t.Fatalf("PRSessions of #8 (%s) after #8's clear, read: %v, want #7's refusal", name, err)
+			err = a.Agents.ReadWork(ctx, ws)
+			if rerr, ok := errors.AsType[*agents.RefusedError](err); !ok || rerr.Linked != "talkable/talkable#7" {
+				t.Fatalf("PRSessions of #8 (%s) after #8's clear, read: %v, want #7's refusal, named so", name, err)
 			}
 		}
 		clearPR(t, a.Store, seven) // #7's own clear passes over #7's sessions

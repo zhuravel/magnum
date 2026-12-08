@@ -79,6 +79,36 @@ func TestAFixThatMeetsACodexRefusalFlagsThePR(t *testing.T) {
 	}
 }
 
+// The T6 fix-5 review's P3-1 and P3-3, the flag's words outside a round: a
+// fixer whose prompt the agents manager's gate refused for a session of the
+// work a stack links to the PR flags the PR in words that name where that
+// session is (the flag's detail and its event: "codex-judge of
+// talkable/talkable#1, which a stack links to it"), never as a refusal of
+// the PR's own judge.
+func TestAFixThatMeetsALinkedRefusalFlagsThePRNamingWhereItIs(t *testing.T) {
+	storetest.Parallel(t)
+	const where = "codex-judge of talkable/talkable#1, which a stack links to it"
+	h, hgit := fixHarness(t, realSleep, codexFixRole, noFallback)
+	fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+	h.ag.mu.Lock()
+	h.ag.submitErr = fmt.Errorf("agents: submit r-1: %w", &agents.RefusedError{Session: 9, Role: "codex-judge", End: nestedRefusal,
+		Registry: "magnum's registry", Linked: "talkable/talkable#1"})
+	h.ag.mu.Unlock()
+	fixer(h, hgit, "", func(run store.Run) string { return fixReport(run.ID, "nothing", fixReplied, "none") })
+	h.fix(FixPayload{})
+	h.handle()
+	h.settle()
+	f, ok := h.flagOf(2)
+	if !ok || f.Role != "codex-judge" || f.By != "the fix loop" || !strings.HasPrefix(f.Detail, where+": ") ||
+		!strings.Contains(f.Detail, nestedRefusal.Helper) {
+		t.Fatalf("flag = %+v, %v; want the fix loop's flag whose detail starts with %q and names the helper", f, ok, where)
+	}
+	evs := h.events("pr.codex_flagged")
+	if len(evs) != 1 || !strings.Contains(evs[0].Message, "the fix loop's work: content flagged as a cybersecurity risk ("+where+")") {
+		t.Fatalf("pr.codex_flagged events %+v, want one naming %s", evs, where)
+	}
+}
+
 // A whiteboard whose writer runs on Codex: its start that finds a refusal
 // in the PR's judge's session, or its prompt into a session that holds
 // one, ends the job and flags the PR, by the whiteboard, at the head.

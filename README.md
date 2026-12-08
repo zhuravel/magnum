@@ -1048,14 +1048,21 @@ that does not parse) is a read that cannot tell. `magnum codex-flag clear` is a 
 passes over the sessions of that PR (magnum's, and the factory's of the PR's own tasks and PR work), never those of the
 work a stack links to it. magnum's sessions of a linked PR take that PR's own clear, and the factory's sessions of a
 linked task take none, as the factory reads them. So after `magnum codex-flag clear` on a stacked task's PR, a refusal
-in the task below's work still keeps Codex off it, and flags it again in words that name that session: stricter, on
-purpose, than the flag, which the clear lifts against a linked flag or mark from before it (below). Each daemon reads
-the other's registry read only and whatever its schema, so a build one migration ahead or behind still reads it. The
+in the task below's work still keeps Codex off it: stricter, on purpose, than the flag, which the clear lifts against a
+linked flag or mark from before it (below). The clear's answer reads the gate once after the clear and says so (`but
+the gate still finds a Codex refusal in codex-judge of talkable/talkable#7, which a stack links to it: Codex stays off
+it, and its next Codex start flags it again`), or says that the read cannot tell now and that no Codex role starts on
+the PR until it can. That start flags the PR again, and the flag's detail, the
+`engine.setup_refused` event and the PR's last error name where the refused session is: the PR a stack links to it,
+or the factory's agents store and the session's id there (`fx-cause (session 3 in the factory's agents store)`). Each
+daemon reads the other's registry read only and whatever its schema, so a build one migration ahead or behind still
+reads it. The
 read writes no row, and leaves the main file and an existing WAL byte for byte; of a registry whose daemon has
 stopped cleanly, it leaves the empty `-wal` and the `-shm` index that SQLite makes for any reader, which hold no rows
 and which that daemon's next start uses (and makes private). A factory agents store that is missing while the factory's
-registry ties tasks or a PR work to the PR (moved aside, a dangling link) is a read that cannot tell; with none tied, it
-is nothing to read. A
+registry ties tasks or a PR work to the PR (moved aside, a dangling link) is a read that cannot tell. So is a factory
+registry that is missing while the agents store still holds the factory's rows (a task's, a liaison's or a fix row),
+because without the registry no row can be tied to the work. With neither, it is nothing to read. A
 refusal in that work starts and types nothing and flags the PR; a read that cannot tell starts and types nothing. A read
 that a stop cut (the daemon's stop, the end of a tick) is neither: nothing waits on it, and the next read reads
 again. This read is the safety; the reads above flag the PR earlier.
@@ -1949,7 +1956,8 @@ agent's own conversation. Claude Code also sends the SessionEnd of the conversat
 `clear` or `resume`: from that agent it leaves the record ended (no key) until the SessionStart, which comes
 before or after it, moves the session. A `/resume` of the conversation the agent already runs ends the mark
 by its SessionStart from the agent; a late hook of the conversation it left keeps it. Any other SessionEnd
-of the recorded conversation removes the record. magnum hooks no
+of the recorded conversation (the agent quit, a nested agent's) leaves the record void: no key until the
+agent's own next hook, and the record keeps the depth that keeps a nested agent's hooks out. magnum hooks no
 SessionEnd of Codex's: its `/resume` and `/clear` move the session by their SessionStart, its `/new`
 (source `startup`) does not. The pane must still name that conversation and show that shell and that
 process group: a pane with no such hook yet, whose last hook named another conversation or left it,
@@ -1957,9 +1965,11 @@ whose foreground is another process (an agent someone started later in the pane)
 with another shell gets no key. Each key also goes only while that process still leads the pane's
 foreground right before it: herdr-core's adapter looks at it on this machine with `ps`, as it does before
 a prompt's text, since the core samples the foreground about twice a second, and Rex's process is read
-again. A key refused there while the pane shows its shell alone means the agent has quit: no key goes into
-the shell, and the park goes on. An idle agent sends no hook until its next prompt, so the record is kept
-in the registry over a restart of the daemon and goes once its session is no longer live. Otherwise nothing
+again. After a key refused there, no other key goes, and magnum waits up to a second for the pane's shell
+(the core's sample can still name an agent that just ended). A pane that shows its shell alone within that
+second means the agent has quit: no key goes into the shell, and the park goes on. An idle agent sends no
+hook until its next prompt, so the record is kept in the registry over a restart of the daemon and goes
+once its session is no longer live. Otherwise nothing
 more is sent (a screen that is not bare at the start gets no key at all), the park fails busy and the
 session waits for the PR's park. A kind without `exit_keys` gets two ctrl+c. It ends as the PR's park
 does: once the pane is an idle shell, the pane is closed and only then is the session parked, a pane that
@@ -1996,12 +2006,12 @@ parked, and a `pr.park_forced` event names the role and the pane. A read of the 
 exit keys comes first: a dialog there (their Enter would answer it) or a screen that cannot be read gets
 no exit keys and no close, and the park waits as a busy one does: a dialog may be yours to answer (a role
 with `on_permission_prompt = "wait"`), and a close would throw it away. Off herdr, while the record of the
-agent's own hooks (see the early park above) names the pane and its shell and is not ended, the two ctrl+c
-and the exit keys each go only while that agent still leads the pane right before them (on Rex and
-herdr-core, as the early park's keys): another program in the pane gets no key and no close, and the park
-waits as a busy one does. Without such a record the ctrl+c go as before, and the exit keys go only while
-the process that led the pane at that look still leads it. A pane that shows its shell by then counts as
-quit. A park that waits for a
+agent's own hooks (see the early park above) names the pane and its shell and is neither ended nor void,
+the two ctrl+c and the exit keys each go only while that agent still leads the pane right before them (on
+Rex and herdr-core, as the early park's keys): another program in the pane gets no key and no close, and
+the park waits as a busy one does. Without such a record the ctrl+c go as before, and the exit keys go
+only while the process that led the pane at that look still leads it. A pane that shows its shell by then,
+or within a second of a refused ctrl+c, counts as quit. A park that waits for a
 run of the PR (a fixer or another round at work) is never forced, and `magnum abort` parks the same hard
 way on its last of three tries. The release of a Codex-flagged PR keeps the plain park and its backoff.
 Once any park worked (the idle park, a fresh start's, a hard one, `magnum abort`, `magnum release`, the

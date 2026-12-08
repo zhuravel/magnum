@@ -3801,6 +3801,7 @@ type RefusedError struct {
 	Role     string
 	End      TurnError
 	Registry string
+	Linked   string
 }
     RefusedError is the error of a text magnum did not type into a Codex
     session, or of a Codex session it did not start, because Codex session
@@ -3808,8 +3809,10 @@ type RefusedError struct {
     the cybersecurity refusal End, recorded anywhere in it (SessionRefusal),
     and Codex never goes on with content it refused. Registry is where that
     session's row is: "" for the Manager's own registry, else the name of
-    another's (WorkSession.Registry), whose ids Session is one of. Nothing was
-    typed or started. errors.Is(err, ErrCodexRefused) holds.
+    another's (WorkSession.Registry), whose ids Session is one of. Linked is
+    the PR a stack links to the work whose row it is ("" for a row of the work's
+    own: WorkSession.Linked). Nothing was typed or started. errors.Is(err,
+    ErrCodexRefused) holds.
 
 func (e *RefusedError) Error() string
 
@@ -3818,6 +3821,13 @@ func (e *RefusedError) Own() bool
     registry, so Session is one of its ids.
 
 func (e *RefusedError) Unwrap() error
+
+func (e *RefusedError) Where() string
+    Where names where the refused session is when it is not a row of the work's
+    own (the T6 fix-5 review's P3-1), for the words after its role: the PR a
+    stack links to the work ("of talkable/talkable#7, which a stack links to
+    it"), else its registry and its id there ("(session 12 in the factory's
+    agents store)"); "" for a row of the work's own in the Manager's registry.
 
 type Report struct {
 	Role    string // the role's name, e.g. claude-review
@@ -4385,6 +4395,7 @@ type WorkSession struct {
 	Registry string
 	Cleared  bool
 	Unread   error
+	Linked   string
 }
     WorkSession is a Codex session that ran on a work, as a reader of the gate
     (WorkReader) finds it in a registry: its row there, its former conversations
@@ -4398,7 +4409,9 @@ type WorkSession struct {
     registry lacks a column its read needs, a value of it does not parse:
     the T6 fix-3 review's P2-1): the gate takes it as a read that cannot tell,
     never clear, and reads the work's other sessions all the same, so a refusal
-    one of them holds still refuses.
+    one of them holds still refuses. Linked is the PR a stack links to the work
+    whose row holds the session ("owner/name#7"; "" for a row of the work's
+    own), which a refusal there names (RefusedError.Where).
 
 func ForeignSessions(registry string, ss []store.ForeignSession) []WorkSession
     ForeignSessions are the sessions ss of another daemon's registry, named
@@ -4510,7 +4523,8 @@ func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number 
     passes over the work a stack links to it (the T6 fix-4 review's P2-1).
     No factory, or none of its rows, has none; an agents store that is missing
     while the factory's registry ties rows to the work is an error (a read that
-    cannot tell).
+    cannot tell), and so is a registry that is missing while the agents store
+    holds factory rows (noFactoryRegistry).
 
 func ForRepo(ctx context.Context, fullName string) context.Context
     ForRepo is ctx naming repository fullName (owner/name) as the one whose PR
@@ -4623,7 +4637,8 @@ func TaskSessions(ctx context.Context, live *store.Store, l paths.Layout, id int
     PRs (ReviewPRSessions over live, else l's registry read only), each started
     before its PR's last clear by hand marked Cleared. None when neither daemon
     ever made them; an agents store that is missing while the factory's registry
-    exists is an error.
+    exists is an error, and so is a registry that is missing while the agents
+    store holds factory rows (noFactoryRegistry).
 
 
 TYPES
@@ -12464,6 +12479,12 @@ type Agents interface {
 	// Codex role of a PR starts and before a Codex session is renewed
 	// (prRefusal).
 	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
+	// WorkRefusal is the agents manager's gate read of PR prID's work,
+	// which starts and types nothing (agents.Manager.WorkRefusal: an
+	// *agents.RefusedError, an error of agents.ErrRefusalUnknown, or nil):
+	// a clear by hand reads it once after its write, so its answer says
+	// when the gate still keeps Codex off the PR (requestCodexFlag).
+	WorkRefusal(ctx context.Context, prID int64) error
 	// ClearDeadLaunch closes the pane of a launch that never came up which
 	// herdr lists under the agent name of session s over an idle shell,
 	// replacing s's pane when it is that one, and reports whether the name
@@ -36326,6 +36347,11 @@ type Refusal struct {
 	Kind   string // its agent kind (config.Role.AgentKind): whose provider refused it
 	RunID  string // the refused turn's run
 	Detail string // the pane line, or the rollout's message (redacted)
+	// Where names where the refused session is when it is not one of the
+	// PR's own rows (agents.RefusedError.Where: "of talkable/talkable#7,
+	// which a stack links to it", "(session 3 in the factory's agents
+	// store)"); "" for one of the PR's own.
+	Where string
 }
     Refusal is who was refused in which run (RoundResult.Refusal).
 
@@ -36334,12 +36360,24 @@ func RefusalOf(err error, runID string) (Refusal, bool)
     *agents.RefusedError: a text, or a start of a Codex role (the engine's
     read of a PR's Codex sessions before one starts), that never reached Codex
     because a Codex session of the PR holds a refusal. It names the refused
-    session's role, run runID ("" when none is known) and the refusal's words,
-    a helper's naming the helper (sendRefusal). ok is false for any other error.
+    session's role, run runID ("" when none is known), the refusal's words,
+    a helper's naming the helper (sendRefusal), and where the session is when
+    it is not one of the PR's own rows (RefusedError.Where). ok is false for any
+    other error.
+
+func (r Refusal) DetailWhere() string
+    DetailWhere is the refusal's words (Detail) after where the refused session
+    is when it is not one of the PR's own rows (Who), the words the PR's flag
+    keeps (the T6 fix-5 review's P3-1).
 
 func (r Refusal) Sentence() string
     Sentence is the round's error and the PR's last error: "Codex refused the
     review: content flagged as a cybersecurity risk (codex-judge, run r-…)".
+
+func (r Refusal) Who() string
+    Who is the refused role, and where its session is when it is not one of the
+    PR's own rows: "codex-judge of talkable/talkable#7, which a stack links to
+    it".
 
 type RelatedPR struct {
 	Number   int        `json:"number"`
@@ -42895,6 +42933,10 @@ func (f *Foreign) CodexFlagClearedAt(ctx context.Context, prID int64) (time.Time
     prID's Codex flag (KVPRCodexFlagCleared): zero for never, for a time that
     cannot be read, and for a registry that keeps no such record, each of which
     clears nothing. A read that fails is the error.
+
+func (f *Foreign) HasNodes(ctx context.Context, prefixes ...string) (bool, error)
+    HasNodes reports whether a row's node id starts with one of prefixes (the
+    factory's rows in its agents store: "factory:task:" and the rest).
 
 func (f *Foreign) PRsByNode(ctx context.Context, nodes []string) ([]int64, error)
     PRsByNode are the ids of the rows whose node ids are among nodes: none for a

@@ -50,31 +50,57 @@ type Refusal struct {
 	Kind   string // its agent kind (config.Role.AgentKind): whose provider refused it
 	RunID  string // the refused turn's run
 	Detail string // the pane line, or the rollout's message (redacted)
+	// Where names where the refused session is when it is not one of the
+	// PR's own rows (agents.RefusedError.Where: "of talkable/talkable#7,
+	// which a stack links to it", "(session 3 in the factory's agents
+	// store)"); "" for one of the PR's own.
+	Where string
+}
+
+// Who is the refused role, and where its session is when it is not one of
+// the PR's own rows: "codex-judge of talkable/talkable#7, which a stack
+// links to it".
+func (r Refusal) Who() string {
+	if r.Where == "" {
+		return r.Role
+	}
+	return r.Role + " " + r.Where
+}
+
+// DetailWhere is the refusal's words (Detail) after where the refused
+// session is when it is not one of the PR's own rows (Who), the words the
+// PR's flag keeps (the T6 fix-5 review's P3-1).
+func (r Refusal) DetailWhere() string {
+	if r.Where == "" {
+		return r.Detail
+	}
+	return r.Who() + ": " + r.Detail
 }
 
 // Sentence is the round's error and the PR's last error: "Codex refused the
 // review: content flagged as a cybersecurity risk (codex-judge, run r-…)".
 func (r Refusal) Sentence() string {
 	if r.RunID == "" { // a refusal read before a start (RefusalOf): no run of the session's names it
-		return fmt.Sprintf("%s refused the review: content flagged as a cybersecurity risk (%s)", agents.KindName(r.Kind), r.Role)
+		return fmt.Sprintf("%s refused the review: content flagged as a cybersecurity risk (%s)", agents.KindName(r.Kind), r.Who())
 	}
-	return fmt.Sprintf("%s refused the review: content flagged as a cybersecurity risk (%s, run %s)", agents.KindName(r.Kind), r.Role, r.RunID)
+	return fmt.Sprintf("%s refused the review: content flagged as a cybersecurity risk (%s, run %s)", agents.KindName(r.Kind), r.Who(), r.RunID)
 }
 
 // RefusalOf is the Refusal err stands for when it holds an
 // *agents.RefusedError: a text, or a start of a Codex role (the engine's
 // read of a PR's Codex sessions before one starts), that never reached
 // Codex because a Codex session of the PR holds a refusal. It names the
-// refused session's role, run runID ("" when none is known) and the
-// refusal's words, a helper's naming the helper (sendRefusal). ok is false
-// for any other error.
+// refused session's role, run runID ("" when none is known), the
+// refusal's words, a helper's naming the helper (sendRefusal), and where
+// the session is when it is not one of the PR's own rows
+// (RefusedError.Where). ok is false for any other error.
 func RefusalOf(err error, runID string) (Refusal, bool) {
 	rerr, ok := errors.AsType[*agents.RefusedError](err)
 	if !ok {
 		return Refusal{}, false
 	}
 	h, _ := sendRefusal(err)
-	return Refusal{Role: rerr.Role, Kind: agents.KindCodex, RunID: runID, Detail: h.Detail}, true
+	return Refusal{Role: rerr.Role, Kind: agents.KindCodex, RunID: runID, Detail: h.Detail, Where: rerr.Where()}, true
 }
 
 // refusedError is the cause of a stage context a refused turn cancelled,

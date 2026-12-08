@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +125,104 @@ func TestAMissingAgentsStoreBesideTheFactorysWorkOfThePRIsAnUnknown(t *testing.T
 	}
 	if _, err := os.Stat(l.FactoryAgentsDB()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the agents store: %v, want it never made", err)
+	}
+}
+
+// The T6 fix-5 review's P3-2, the mirror of the fix-4 review's P3-5: a
+// factory's registry that is missing while its agents store still holds
+// factory rows (the registry moved aside, the store left) is a read that
+// cannot tell, never a PR with no factory session: without the registry no
+// row can be tied to the work, so the gate of any PR, an eval replay's
+// read of one (PRSessions) and a task's (TaskSessions) refuse to tell. The
+// read makes no registry. An agents store with no factory row beside no
+// registry is still no factory (TestAMissingRegistryIsNothingToRead has
+// none of either).
+func TestAMissingFactoryRegistryBesideAnAgentsStoreWithFactoryRowsIsAnUnknown(t *testing.T) {
+	const why = "the factory's registry is missing while the factory's agents store holds factory rows"
+	home := t.TempDir()
+	at := time.Now().Add(-time.Hour)
+	a, l := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
+		t.Helper()
+		factoryTask(t, l, home, factorySID, at)
+		for _, p := range []string{"", "-wal", "-shm"} {
+			_ = os.Remove(l.FactoryDB() + p)
+		}
+	})
+	ctx := t.Context()
+	for _, n := range []int{7, 9} {
+		pr := prRow(t, a.Store, "talkable", "talkable", "PR_"+strconv.Itoa(n), n)
+		if err := a.Agents.WorkRefusal(ctx, pr.ID); !errors.Is(err, agents.ErrRefusalUnknown) || !strings.Contains(err.Error(), why) {
+			t.Fatalf("the gate of #%d with the factory's registry missing = %v, want ErrRefusalUnknown because %s", n, err, why)
+		}
+	}
+	if ws, err := PRSessions(ctx, nil, l, "talkable/talkable", 7); err == nil || !strings.Contains(err.Error(), why) {
+		t.Fatalf("PRSessions of #7 = %+v, %v; want the error because %s", ws, err, why)
+	}
+	if ws, err := TaskSessions(ctx, a.Store, l, 1); err == nil || !strings.Contains(err.Error(), why) {
+		t.Fatalf("TaskSessions of task 1 = %+v, %v; want the error because %s", ws, err, why)
+	}
+	if _, err := os.Stat(l.FactoryDB()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the factory's registry: %v, want it never made", err)
+	}
+	t.Run("an agents store with no factory row", func(t *testing.T) {
+		a, l := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
+			t.Helper()
+			st := storetest.OpenFile(t, l.FactoryAgentsDB())
+			defer st.Close()
+			codexSession(t, st, prRow(t, st, "talkable", "talkable", "PR_7", 7), "codex-judge", factorySID, home, at)
+		})
+		pr := prRow(t, a.Store, "talkable", "talkable", "PR_7", 7)
+		if err := a.Agents.WorkRefusal(t.Context(), pr.ID); err != nil {
+			t.Fatalf("the gate of #7 with no factory registry and no factory row = %v, want clear", err)
+		}
+		if ws, err := TaskSessions(t.Context(), a.Store, l, 1); err != nil || len(ws) != 0 {
+			t.Fatalf("TaskSessions of task 1 = %+v, %v; want none", ws, err)
+		}
+	})
+	for _, node := range []string{"factory:liaison:1", "factory:fix:3"} {
+		t.Run("an agents store with "+node+" alone", func(t *testing.T) {
+			a, _ := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
+				t.Helper()
+				st := storetest.OpenFile(t, l.FactoryAgentsDB())
+				defer st.Close()
+				prRow(t, st, "talkable", "talkable", node, 3)
+			})
+			pr := prRow(t, a.Store, "talkable", "talkable", "PR_7", 7)
+			if err := a.Agents.WorkRefusal(t.Context(), pr.ID); !errors.Is(err, agents.ErrRefusalUnknown) || !strings.Contains(err.Error(), why) {
+				t.Fatalf("the gate of #7 with the factory's registry missing and row %s = %v, want ErrRefusalUnknown because %s", node, err, why)
+			}
+		})
+	}
+	t.Run("an agents store that cannot be read", func(t *testing.T) {
+		a, _ := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(l.FactoryAgentsDB()), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(l.FactoryAgentsDB(), []byte("not a database"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		})
+		pr := prRow(t, a.Store, "talkable", "talkable", "PR_7", 7)
+		if err := a.Agents.WorkRefusal(t.Context(), pr.ID); !errors.Is(err, agents.ErrRefusalUnknown) {
+			t.Fatalf("the gate of #7 with no factory registry and an agents store that cannot be read = %v, want ErrRefusalUnknown", err)
+		}
+	})
+}
+
+// The T6 fix-5 review's P3-2, its probe C5: the error of a work whose rows
+// the factory's agents store, missing beside the factory's registry, would
+// hold counts the work's rows, and never says the registry ties a task it
+// does not hold to the work.
+func TestAMissingAgentsStoreCountsTheWorksRows(t *testing.T) {
+	l := paths.Layout{Home: t.TempDir()}
+	factoryStack(t, l, t.TempDir(), time.Now(), false)
+	for _, p := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(l.FactoryAgentsDB() + p)
+	}
+	_, err := TaskSessions(t.Context(), nil, l, 99)
+	if err == nil || strings.Contains(err.Error(), "ties") || !strings.Contains(err.Error(), "the 2 rows of the work") {
+		t.Fatalf("TaskSessions of task 99 with no agents store = %v, want an error that counts the work's 2 rows", err)
 	}
 }
 

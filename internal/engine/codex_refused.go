@@ -129,10 +129,14 @@ func (e *Engine) resumeHoldsRefusal(ctx context.Context, prID int64, role config
 
 // prRefusalOf is the Refusal err stands for when it holds an
 // *agents.RefusedError (prRefusal's, or a text the agents manager did not
-// type): the refused session's role, its newest run of PR prID, and the
-// refusal's words (pipeline.RefusalOf). A session of another registry (the
-// factory's agents store, which the agents manager's gate reads too) names
-// no run of magnum's. ok is false for any other error.
+// type): the refused session's role, its newest run of PR prID, the
+// refusal's words and, for a session that is not one of the PR's own rows,
+// where it is (pipeline.RefusalOf: the PR a stack links to it, or the
+// other registry and the session's id there). A session of another
+// registry (the factory's agents store, which the agents manager's gate
+// reads too, or this registry's row of a linked PR, which the review
+// daemon's reader names so) names no run of the PR. ok is false for any
+// other error.
 func (e *Engine) prRefusalOf(ctx context.Context, prID int64, err error) (pipeline.Refusal, bool) {
 	rerr, ok := errors.AsType[*agents.RefusedError](err)
 	if !ok {
@@ -167,8 +171,11 @@ func (e *Engine) sessionRun(ctx context.Context, prID, id int64) string {
 
 // setupRefused ends a round whose setup found a refusal in one of the PR's
 // Codex sessions (prRefusal: before a Codex role started, or before a Codex
-// session was quit to be renewed) as a round Codex refused: nothing started
-// on Codex, the round's result is refused, and onRefused flags the PR.
+// session was quit to be renewed; the agents manager's gate, which reads
+// the PR's whole work) as a round Codex refused: nothing started on Codex,
+// the round's result is refused, and onRefused flags the PR. Its event
+// names where the refused session is when it is not one of the PR's own
+// rows (Refusal.Who: the T6 fix-5 review's P3-1).
 func (e *Engine) setupRefused(ctx context.Context, job *roundJob, ref pipeline.Refusal) pipeline.RoundResult {
 	pr, err := e.st.PRByID(ctx, job.pr.ID)
 	if err != nil {
@@ -177,8 +184,8 @@ func (e *Engine) setupRefused(ctx context.Context, job *roundJob, ref pipeline.R
 	head := cmp.Or(job.target, pr.HeadSHA)
 	res := pipeline.RoundResult{Outcome: pipeline.OutcomeRefused, TargetSHA: head, Refusal: &ref, Error: ref.Sentence()}
 	e.event(ctx, "warn", prSubject(job.repo, pr.Number), "engine.setup_refused",
-		fmt.Sprintf("round setup: %s holds a Codex refusal (%s): no Codex session starts, and the round ends refused", ref.Role, ref.Detail),
-		map[string]any{"role": ref.Role, "run": ref.RunID})
+		fmt.Sprintf("round setup: %s holds a Codex refusal (%s): no Codex session starts, and the round ends refused", ref.Who(), ref.Detail),
+		map[string]any{"role": ref.Role, "run": ref.RunID, "where": ref.Where})
 	e.onRefused(ctx, job, pr, pipeline.RoundInput{TargetSHA: head}, res, []string{store.PRClaiming, store.PRReviewing})
 	return res
 }
@@ -194,14 +201,14 @@ func (e *Engine) setupRefused(ctx context.Context, job *roundJob, ref pipeline.R
 // memory and written again every tick, as onRefused's.
 func (e *Engine) refusedJob(ctx context.Context, repo store.Repo, w *config.Watch, pr store.PR, head, by string, ref pipeline.Refusal) {
 	ctx = context.WithoutCancel(ctx)
-	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: head, Detail: ref.Detail, At: e.now().UTC(),
+	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: head, Detail: ref.DetailWhere(), At: e.now().UTC(),
 		By: by, Fallback: e.refusalFallback(w, ref.Kind)}
 	if err := e.setCodexFlag(ctx, pr.ID, f); err != nil {
 		e.keepUnwritten(pr.ID, f)
 		e.log.Warn("flag a refused PR: the write failed; the flag holds the PR and is written again every tick", "pr", pr.ID, "err", err)
 	}
 	defer e.Kick()
-	who := ref.Role
+	who := ref.Who()
 	if ref.RunID != "" {
 		who += ", run " + ref.RunID
 	}

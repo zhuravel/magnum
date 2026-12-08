@@ -8311,7 +8311,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     process that leads the pane, or by one in another shell. A record that a nested agent wrote first (the agent
     had sent no hook yet) gives way to the agent's next hook, which sits shallower.
   - So a park while a nested agent runs is no longer refused for it (the fix round left that open). A nested
-    agent's SessionEnd of the recorded conversation still removes the record, which only takes proof away.
+    agent's SessionEnd of the recorded conversation still removes the record, which only takes proof away
+    (corrected by T9: it also took the depth away, so a nested resume after it could move the row's id, the T8
+    review's probe E; such a SessionEnd now leaves the record void, see the T9 entry).
   - Why, P3-3: a `/resume` that picks the conversation the agent already runs sends SessionEnd(X, resume), which
     leaves the record ended, and then SessionStart(X, resume). The late-hook guard swallowed that SessionStart, so
     the record stayed ended until the next `/clear` or the PR's park (the review's probe A). Now the agent's own
@@ -8366,6 +8368,108 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - A quit before the row has an id, Rex's check and keys in two calls, and a reused pid.
     - The window between a `/clear` and its hooks, and the other arrival order of P3-3.
   - No migration, no new configuration key, no new dependency.
+- **A SessionEnd that is not the agent's own leaves the record void, a refused key waits a second for the shell,
+  and a refusal in the linked work says where it is** (2026-12-08, bridge T9, the T8 review's P3-1 to P3-4 and the
+  T6 fix-5 review's P3-1 to P3-3).
+  - Why, P3-1: T8 kept a nested agent's hooks out of the record by its depth (`nestedBelow`), but any SessionEnd of
+    the recorded conversation that was not the agent's own `/clear` or `/resume` still removed the record, and its
+    depth with it. The review's probe E: the agent's Stop records X at depth 2; a nested `claude --resume X` ends
+    (SessionEnd of X, reason other), which removed the record; a second nested resume of X wrote X at depth 4; a
+    third nested agent at depth 4 then resumed N, and the row moved from X to N, the T7 review's P2-2 class (a park
+    would record N, and a resume reopen the nested agent's conversation).
+  - Now such a SessionEnd (the agent quit, a nested agent's, one whose sender cannot be placed) leaves the record
+    void (`paneConversation.Void`): it keeps its pane, shell, group and depth, so `nestedBelow` still keeps a deeper
+    sender out, and it proves nothing. The look refuses it ("last had a hook end claude-review's conversation, and
+    no hook of its agent named it since"), and the hard quit takes no leader from it (`leaderIn`, `hardLeader`, with
+    no process read), as from an ended record and as when the record was gone. The agent's own next hook writes
+    the record again, and so does any placed sender that is not deeper in the same shell and group (a new agent in
+    the pane). T8's builder wrote that such a SessionEnd "fails closed until the agent's next hook": it also opened
+    probe C's move again; it is now as written. The agent's own `/clear` or `/resume` SessionEnd after it makes the
+    record ended, as from a live one.
+  - Still open there: a SessionStart or another conversation's event whose sender cannot be placed (no ancestors,
+    a process that cannot be read) still removes the record (`dropConversation`), and its depth with it. A nested
+    resume after such an event, with no hook of the agent between, can then write the record at the nested depth.
+    The brief scoped P3-1 to the SessionEnd; such an event needs a hook with no ancestors or a failed read in the
+    middle of a nested agent's run.
+  - Why, P3-2: T8 counted a key that the leader check refused as quit when the pane showed its shell alone, by
+    one read (`shellAlone`). On herdr-core that read is the core's sample, taken about twice a second, which can
+    still name an agent that ended on this machine after the adapter's own look refused the key. The review's
+    probe H: the agent ends at the first ctrl+c, the second is refused, and the hard quit failed busy, where
+    master sent the second ctrl+c into the shell and retired the session.
+  - Now, after a refused key, no other key goes, and the quit waits up to `refusedShellWait` (1 s) for the pane's
+    shell (`shellWithin`, `WaitIdleShell`): a shell within it, or a pane gone, counts as quit; anything else, a
+    process that cannot be read or a pane that names neither shell nor foreground included, keeps the refusal
+    (ErrBusy, with "its pane showed no idle shell within 1s" after it; the wait's timeout is not in the chain, so the
+    engine still counts it busy). The early park's one ctrl+c gets the same wait.
+  - P3-3: the review's surviving mutants now die. A7: the hard quit's table has "no record, another agent after
+    the look" and the same with an ended and with a void record (two ctrl+c, no exit keys, ErrBusy, no close). A3
+    and A2: a process that cannot be read, or that names neither shell nor foreground, after a refused ctrl+c.
+    A6: the soft quit of a kind without exit keys sends both ctrl+c while another Claude leads the pane that the
+    record names. A8: a nested agent one level below the agent (a tool's `exec claude`) leaves the record.
+  - P3-4 stays open, as the review advised: the other arrival order of a same-conversation `/resume` keeps the
+    record ended. Async hooks give no order that tells it from a real leave whose SessionStart is still on its
+    way, so no fix of a few lines exists; it fails closed until the agent's next `/clear` or `/resume`, or the
+    PR's park.
+  - Tests that failed first: probe E as a case of TestANestedAgentsHooksLeaveTheAgentsRecord (on 721719a2), and
+    the two "the sample shows the shell half a second later" cases of
+    TestOffHerdrAKeyTheLeaderCheckRefusedWaitsBrieflyForTheShell (probe H, the hard quit and the early park, on
+    f12950f2). Passing first, written for the mutants: that test's other cases, the A7 cases, A8's case and
+    TestOffHerdrTheSoftQuitsCtrlCGoAsBeforeWhateverTheRecordProves.
+  - Mutants, all killed: the void record dropped again, taken by the look, by `leaderIn` or by `hardLeader`, marked
+    ended instead, or replaced by a deeper sender (V1 to V6); one read instead of the wait, the wait as long as
+    the quit's, a failed wait as quit, any refusal as quit, `IdleShell` without its shell (W1 to W4, A2); A7, A6
+    and A8 as the review wrote them.
+  - Why, the T6 fix-5 review's P3-1: since fix 5 the review side's gate refuses Codex on a PR for a refusal in the
+    work a stack links to it (see "A clear by hand is a word about the PR it names alone"). But the flag it then
+    wrote, the `engine.setup_refused` event and the PR's last error named the refused session's role alone
+    (`codex-judge`), which reads as the PR's own judge. And `magnum codex-flag clear` answered "magnum reviews it
+    again" while the gate still refused the PR's next Codex start and flagged it again (the review's probe E1).
+  - Now a refusal that the gate finds in a session that is not one of the PR's own rows names where the session is
+    (`RefusedError.Where`, `Refusal.Who`): the PR a stack links to the work (`codex-judge of talkable/talkable#7,
+    which a stack links to it`), else the other registry and the session's id there (`fx-cause (session 3 in the
+    factory's agents store)`). The flag's detail starts with those words (`Refusal.DetailWhere`), for a round's
+    setup (`onRefused`) and for a job outside a round (`refusedJob`: the fix loop, the whiteboard, the staging
+    resolver, the retro). The round's error, the setup's event and the job's event name it too. The review
+    daemon's reader names its own sessions of a linked PR `RegistryReview`, with that PR (`WorkSession.Linked`), as
+    an eval replay's reader (`PRSessions`) named them already. So the gate reads them as another registry's, and the
+    engine names no run of the reviewed PR for them.
+  - The clear's answer reads the gate once after the clear's write (`Agents.WorkRefusal`, which starts and types
+    nothing). If the gate still refuses, the answer adds `but the gate still finds a Codex refusal in codex-judge of
+    talkable/talkable#7, which a stack links to it: Codex stays off it, and its next Codex start flags it again`. If
+    the read cannot tell, the answer says so, and that no Codex role starts on the PR until it can. The clear itself
+    does not change: the gate stays stricter than the flag.
+  - Why, P3-2: fix 5 made a missing factory agents store beside a factory registry that ties rows to the work a read
+    that cannot tell, but not the mirror case. A factory registry that is missing (moved aside) while its agents
+    store still holds factory rows read as "no factory", and the gate passed over every factory session of the PR.
+    Now, when the registry is missing, `factoryWork` asks the agents store (`noFactoryRegistry`,
+    `store.Foreign.HasNodes` over the task, liaison and fix node prefixes). Any factory row there is a read that
+    cannot tell, and so is an agents store that cannot be read. An agents store with no factory row, or no agents
+    store, is still no factory. The rule is coarse on purpose: without the registry, no row can be tied to the PR,
+    so any factory row can hold its work. The error of a missing agents store (`factoryRowSessions`, which
+    `TaskSessions` reads through) no longer says that the registry ties rows to a task it may not hold. It says that
+    the registry is there and counts the work's rows (the review's probe C5).
+  - P3-3: TestAFixThatMeetsALinkedRefusalFlagsThePRNamingWhereItIs holds the flag's words outside a round, and the E1
+    test holds them for a round's setup. W13: the runtime's read of the rest of the work has a test seam
+    (`workSessions`' `work-sessions` fault). The stop test cuts the read there, so a test now holds the second stop
+    check of `codexClear` (and the one of `fixerClear` after its read of the rest of the work).
+  - Tests that failed first, on a9d2deee: TestARefusalInASessionOfTheLinkedWorkNamesWhereItIs (agents, a build
+    failure), TestARefusalOfASessionNotThePRsOwnNamesWhereItIs (pipeline, a build failure),
+    TestAClearOverALinkedRefusalSaysTheGateStillRefusesAndTheFlagNamesWhere (engine, probe E1), the "magnum's session
+    of the task below's PR" cases of the two stack tests (app),
+    TestAMissingFactoryRegistryBesideAnAgentsStoreWithFactoryRowsIsAnUnknown and
+    TestAMissingAgentsStoreCountsTheWorksRows (app). Written after their code, red only by their mutants:
+    TestAClearWhoseGateCannotReadSaysNoCodexStartsUntilItCan, TestAForeignReadTellsWhetherARowsNodeHasAPrefix,
+    TestAFixThatMeetsALinkedRefusalFlagsThePRNamingWhereItIs, the W13 case, and the subtests of a liaison row, a fix
+    row and an agents store that cannot be read.
+  - Mutants, all killed: the words dropped at each step from the gate to the flag, the event and the clear's answer
+    (X1 to X17); the missing registry read as clear at each branch, each prefix dropped, `HasNodes` on a shorter
+    prefix or the first one alone, and fix 5's wording (Y1 to Y10); the seam, W13 and `fixerClear`'s check (Z1 to
+    Z3).
+  - Fix 5's entry said that a missing factory registry "is still nothing to read" and that no test seam reaches
+    `codexClear`'s second check; both are corrected there in place.
+  - No migration, no new configuration key, no new dependency. New exports: `RefusedError.Linked` and `Where`,
+    `WorkSession.Linked`, `pipeline.Refusal.Where`, `Who` and `DetailWhere`, `store.Foreign.HasNodes`, and
+    `WorkRefusal` in the engine's `Agents` interface.
 
 ## Screens and commands
 
@@ -43195,9 +43299,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reviewed PR's clear, and `factoryWork` splits the work's rows into the PR's own and the linked ones, read in one
     snapshot (`factoryRows`). So the gate is stricter than the flag: a clear still lifts a linked flag or mark from
     before it (engine/codex_links.go), but a refusal in a session of the linked work refuses the next Codex start or
-    text on the PR and flags it again, in words that name that session. On purpose: the gate is the safety, so it is
-    never the looser of the two. Rejected: the linked task's rows taking the clear of that task's own PR, a lever
-    nobody asked for that the factory's side does not have.
+    text on the PR and flags it again, in words that name that session (corrected by T9: they named its role alone,
+    the T6 fix-5 review's P3-1; they name where it is since, see the T9 entry). On purpose: the gate is the safety,
+    so it is never the looser of the two. Rejected: the linked task's rows taking the clear of that task's own PR, a
+    lever nobody asked for that the factory's side does not have.
   - P3-1: a read of the other registry (`store.ReadForeign`, and `factoryread`'s of the factory's registry) writes no
     row and leaves the main file and an existing `-wal` byte for byte. But of a registry whose daemon closed it (no
     `-wal`, no `-shm`), SQLite makes an empty `-wal` and the `-shm` index for the reader, with the main file's mode.
@@ -43219,8 +43324,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     clear marks the row.
   - P3-5: a factory agents store that is missing while the factory's registry ties rows to the work (the PR's tasks
     or PR work, a task's work) is a read that cannot tell, not "no factory session": the store was moved aside or its
-    link dangles. With no row tied, or no factory registry at all, it is still nothing to read. An eval replay of a
-    task on a machine whose factory registry holds the task and has no agents store now refuses its Codex start.
+    link dangles. With no row tied, or no factory registry at all, it is still nothing to read (corrected by T9: no
+    factory registry beside an agents store that holds factory rows is a read that cannot tell, the fix-5 review's
+    P3-2; see the T9 entry). An eval replay of a task on a machine whose factory registry holds the task and has no
+    agents store now refuses its Codex start.
   - P3-6, cost: a review-side gate call on a factory registry of 400 tasks, 20,000 effects, 5,000 requests and
     200,000 events takes about 4.3 ms with a stacked factory task (the review measured 4.9) and 1.0 ms without one
     (1.2), against 2.4 and 0.3 ms on a near-empty registry. Each call reads the whole tasks, pr_links and pr_work
@@ -43229,7 +43336,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Stays open: the fix-1 review's P3-3 (a helper's refusal after a scratch job's last read stays in the scratch
     registry) and a marked line over 16 MiB, which stays unknown until `magnum factory codex-never` or
     `magnum codex-flag set`. A stop that ends the context between `codexClear`'s read of the task's rows and its read
-    of the rest of the work is held by its second check, which no test seam reaches.
+    of the rest of the work is held by its second check, which no test seam reaches (corrected by T9: a seam reaches
+    it since, the fix-5 review's W13; see the T9 entry).
   - No migration, no new configuration key, no new dependency, no new export.
 
 ## Learned rules

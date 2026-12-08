@@ -427,7 +427,7 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 	if res.Round == 0 {
 		by = "a round's setup" // codex_refused.go: read before a Codex session started (setupRefused)
 	}
-	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: in.TargetSHA, Detail: ref.Detail, At: now.UTC(),
+	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: in.TargetSHA, Detail: ref.DetailWhere(), At: now.UTC(),
 		By: by, Fallback: e.refusalFallback(&job.watch, ref.Kind)}
 	if err := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f); err != nil {
 		e.keepUnwritten(pr.ID, f)
@@ -561,6 +561,7 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 		}
 		cur, _ := e.st.PRByID(ctx, pr.ID)
 		res := fmt.Sprintf("cleared the Codex flag of %s: magnum reviews it again (now %s)", label, cmp.Or(cur.State, pr.State))
+		res += gateWords(e.d.Agents.WorkRefusal(ctx, pr.ID))
 		if len(passed) > 0 {
 			res += "; it passes over what the factory's stacks link it to now: " + andList(passed)
 		}
@@ -625,6 +626,24 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 		res += "; its waiting round was taken back"
 	}
 	return res, nil
+}
+
+// gateWords say what err, the agents manager's gate read of a PR's work
+// right after a clear of its flag (Agents.WorkRefusal), still does to
+// Codex on it (the T6 fix-5 review's P3-1): "" when it refuses nothing; a
+// refusal in a session the clear does not pass over (one of the work a
+// stack links to the PR, which takes its own clear or none) keeps Codex
+// off it, and a read that cannot tell starts nothing on Codex until it
+// can.
+func gateWords(err error) string {
+	if err == nil {
+		return ""
+	}
+	if ref, ok := pipeline.RefusalOf(err, ""); ok {
+		return ", but the gate still finds a Codex refusal in " + ref.Who() + ": Codex stays off it, and its next Codex start flags it again"
+	}
+	return ", but whether its work's Codex sessions hold a refusal cannot be read now (" + err.Error() +
+		"): no Codex role starts on it until that reads"
 }
 
 // inFlightWords say what flag f does to the PR's round in flight (label

@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -323,5 +325,27 @@ func TestCodexFlagSetAndClear(t *testing.T) {
 	h.handle()
 	if r := h.request(id); r.State != store.RequestDone || !strings.Contains(store.Deref(r.Result), "not flagged") {
 		t.Fatalf("clear again = %s: %s", r.State, store.Deref(r.Result))
+	}
+}
+
+// A clear whose read of the gate right after its write cannot tell (the
+// agents manager's ErrRefusalUnknown) says so in its answer: no Codex role
+// starts on the PR until that read can tell (the T6 fix-5 review's P3-1).
+func TestAClearWhoseGateCannotReadSaysNoCodexStartsUntilItCan(t *testing.T) {
+	h := newHarness(t, noFallback)
+	h.queuedPR(2, "b1")
+	h.setFlag(2, "Codex warned about cyber abuse on 10-06")
+	h.ag.mu.Lock()
+	h.ag.workRefusal = func(int64) error {
+		return fmt.Errorf("%w: the work's Codex sessions cannot be read (database is locked)", agents.ErrRefusalUnknown)
+	}
+	h.ag.mu.Unlock()
+	id := h.enqueue(ReqCodexFlag, CodexFlagPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: 2}, Clear: true})
+	h.handle()
+	res := store.Deref(h.request(id).Result)
+	if !strings.Contains(res, "cleared the Codex flag of talkable/talkable#2: magnum reviews it again (now queued), but whether its "+
+		"work's Codex sessions hold a refusal cannot be read now (") || !strings.Contains(res, "database is locked") ||
+		!strings.Contains(res, "): no Codex role starts on it until that reads") {
+		t.Fatalf("the clear's answer %q, want it to say the gate cannot read the work", res)
 	}
 }

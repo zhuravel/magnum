@@ -95,6 +95,41 @@ func TestAForeignReadFindsAPRsSessionsAndKeepsTheCodexHomeAlone(t *testing.T) {
 	}
 }
 
+// HasNodes tells whether a row's node id starts with one of the prefixes
+// it is given (the factory's rows in its agents store), by its whole
+// prefix and nothing shorter.
+func TestAForeignReadTellsWhetherARowsNodeHasAPrefix(t *testing.T) {
+	st, path := foreignFile(t)
+	ctx := context.Background()
+	repo := mustRepo(t, st)
+	if _, err := st.UpsertPRFromGitHub(ctx, GitHubPR{RepoID: repo.ID, NodeID: "factory:task:1", Number: 1, URL: "https://example.com/1",
+		HeadSHA: "sha-1", GHState: GHOpen, InitialState: PRReviewed, Identity: "talkable-app"}); err != nil {
+		t.Fatal(err)
+	}
+	mustPR(t, st, repo.ID, 7, PRReviewed) // PR_7
+	for _, c := range []struct {
+		prefixes []string
+		want     bool
+	}{
+		{[]string{"factory:task:"}, true},
+		{[]string{"factory:liaison:", "factory:task:"}, true},
+		{[]string{"factory:fix:"}, false},
+		{[]string{"factory:task:12"}, false},
+		{[]string{"PR_8"}, false},
+		{nil, false},
+	} {
+		var got bool
+		err := ReadForeign(ctx, path, func(f *Foreign) error {
+			var err error
+			got, err = f.HasNodes(ctx, c.prefixes...)
+			return err
+		})
+		if err != nil || got != c.want {
+			t.Fatalf("HasNodes(%q) = %v, %v; want %v", c.prefixes, got, err, c.want)
+		}
+	}
+}
+
 // A registry the other daemon holds locked past the read's wait is an
 // error, never a registry with no sessions.
 func TestAForeignReadOfALockedRegistryIsAnError(t *testing.T) {
