@@ -349,3 +349,40 @@ func TestAClearWhoseGateCannotReadSaysNoCodexStartsUntilItCan(t *testing.T) {
 		t.Fatalf("the clear's answer %q, want it to say the gate cannot read the work", res)
 	}
 }
+
+// A clear reads the gate after its own write (the T9 review's P3-3, its
+// mutant R13b): with the flag deleted and the clear's time written, by
+// which the agents manager's reader passes over the PR's own sessions
+// started before the clear (app's markCleared). So the refusal the operator
+// lifts, in such a session, is not in the answer as one the gate still
+// finds; read before the write, the gate would still name it.
+func TestAClearReadsTheGateAfterItsOwnWrite(t *testing.T) {
+	h := newHarness(t, noFallback)
+	h.queuedPR(2, "b1")
+	h.setFlag(2, "Codex warned about cyber abuse on 10-06")
+	started := h.clock.Now() // the refused session's start, before the clear
+	h.advance(time.Minute)
+	prID := h.pr(2).ID
+	h.ag.mu.Lock()
+	h.ag.workRefusal = func(id int64) error {
+		if at, err := h.st.CodexFlagClearedAt(h.ctx, id); err != nil || !started.Before(at) {
+			return &agents.RefusedError{Session: 5, Role: "codex-judge", End: nestedRefusal}
+		}
+		return nil
+	}
+	h.ag.mu.Unlock()
+	id := h.enqueue(ReqCodexFlag, CodexFlagPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: 2}, Clear: true})
+	h.handle()
+	cleared, err := h.st.CodexFlagClearedAt(h.ctx, prID)
+	h.ag.mu.Lock()
+	reads := slices.Clone(h.ag.workReads)
+	h.ag.mu.Unlock()
+	if err != nil || cleared.IsZero() || len(reads) != 1 || reads[0].prID != prID || reads[0].flagged || !reads[0].cleared.Equal(cleared) {
+		t.Fatalf("the gate's reads %+v, want one of #2's row after the clear's write: no flag, the clear at %s (%v)", reads, cleared, err)
+	}
+	res := store.Deref(h.request(id).Result)
+	if !strings.HasPrefix(res, "cleared the Codex flag of talkable/talkable#2: magnum reviews it again (now queued)") ||
+		strings.Contains(res, "the gate still finds") {
+		t.Fatalf("the clear's answer %q, want it to name no refusal from before the clear", res)
+	}
+}

@@ -681,21 +681,33 @@ func claudeHook(e *env, s store.Session, name, sid, fields string) agenthooks.Ev
 // herdr's reported conversation wins on herdr, and the park reaches the
 // agent and parks the conversation it runs. Before, the SessionEnd removed
 // the record, so the SessionStart after it moved nothing and every later
-// park failed busy (the T7 review's P2-1).
+// park failed busy (the T7 review's P2-1). The same holds once a nested
+// agent's SessionEnd of the session's conversation left the record void
+// (the agent's own /clear or /resume still moves it: the T9 review's P3-1,
+// its probe PE2).
 func TestAClearOrAResumeInTheSessionsOwnAgentMakesItsNewConversationTheSessions(t *testing.T) {
 	for _, on := range hintBackends {
 		for _, word := range []string{"clear", "resume"} {
-			for _, endFirst := range []bool{true, false} {
+			for _, c := range []struct {
+				endFirst, void bool
+			}{{true, false}, {false, false}, {true, true}, {false, true}} {
 				order := "its SessionEnd first"
-				if !endFirst {
+				if !c.endFirst {
 					order = "its SessionStart first"
+				}
+				if c.void {
+					order += ", after a nested agent's SessionEnd left the record void"
 				}
 				t.Run(on.name+", a /"+word+", "+order, func(t *testing.T) {
 					e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
 					e.wake(claudeHook(e, s, agenthooks.NameStop, proofSID, `"stop_hook_active":false`))
+					if c.void {
+						e.wake(nested(e, claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"other"`)))
+						parkRefused(t, e, b, pane, s, voidConv)
+					}
 					end := claudeHook(e, s, agenthooks.NameSessionEnd, proofSID, `"reason":"`+word+`"`)
 					start := claudeHook(e, s, agenthooks.NameSessionStart, newerSID, `"source":"`+word+`"`)
-					if endFirst {
+					if c.endFirst {
 						e.wake(end)
 						e.wake(start)
 					} else {
@@ -1534,7 +1546,9 @@ func TestOffHerdrTheSoftQuitsCtrlCGoAsBeforeWhateverTheRecordProves(t *testing.T
 // sample that names the agent past the wait (3 s, or for good) fails the
 // quit busy, the session live and no pane closed, and so does a pane that
 // the backend cannot read after the refusal, or that names neither shell
-// nor foreground then (the T8 review's A3 and A2).
+// nor foreground then (the T8 review's A3 and A2); a pane gone by the wait
+// counts as quit, and the hard quit parks the session with no other key and
+// no close (the T9 review's P3-2).
 func TestOffHerdrAKeyTheLeaderCheckRefusedWaitsBrieflyForTheShell(t *testing.T) {
 	const why = "no longer shows claude-review's agent (pid 7311) leading its foreground at its ctrl+c"
 	core := hintBackends[1]
@@ -1612,6 +1626,26 @@ func TestOffHerdrAKeyTheLeaderCheckRefusedWaitsBrieflyForTheShell(t *testing.T) 
 		})
 	}
 	other := terminal.Proc{PID: 9001, Name: "2.1.336", Argv: []string{"claude"}}
+	// failsAfter has another agent lead the pane, so the leader check
+	// refuses, and every read of the pane's process fail with err once skip
+	// more reads answered.
+	failsAfter := func(err error) func(b *shellBackend, pane string, skip int) {
+		return func(b *shellBackend, pane string, skip int) {
+			b.SetForeground(pane, other)
+			reads := 0
+			b.mu.Lock()
+			b.processErr = func(p string) error {
+				if p != pane {
+					return nil
+				}
+				if reads++; reads > skip {
+					return err
+				}
+				return nil
+			}
+			b.mu.Unlock()
+		}
+	}
 	for _, on := range hintBackends {
 		for _, c := range []struct {
 			name string
@@ -1619,28 +1653,18 @@ func TestOffHerdrAKeyTheLeaderCheckRefusedWaitsBrieflyForTheShell(t *testing.T) 
 			// pane's process still answer then (Rex's leader check reads
 			// it, herdr-core's adapter looks on this machine).
 			after func(b *shellBackend, pane string, skip int)
+			// gone: the pane is gone by the wait, which counts as quit (the
+			// T9 review's P3-2, its probe PH4): the session parks.
+			gone bool
 		}{
-			{"a process the backend cannot read after the refusal", func(b *shellBackend, pane string, skip int) {
-				b.SetForeground(pane, other)
-				reads := 0
-				b.mu.Lock()
-				b.processErr = func(p string) error {
-					if p != pane {
-						return nil
-					}
-					if reads++; reads > skip {
-						return terminal.ErrUnavailable
-					}
-					return nil
-				}
-				b.mu.Unlock()
-			}},
+			{"a process the backend cannot read after the refusal", failsAfter(terminal.ErrUnavailable), false},
 			{"a pane that names neither shell nor foreground after the refusal", func(b *shellBackend, _ string, _ int) {
 				b.endHere(proofClaudePID)
 				b.mu.Lock()
 				b.unread = func(p *terminal.Process) { p.ShellPID, p.ForegroundGroup, p.Foreground = 0, 0, nil }
 				b.mu.Unlock()
-			}},
+			}, false},
+			{"a pane gone after the refusal", failsAfter(terminal.ErrGone), true},
 		} {
 			t.Run(on.name+", the hard quit, "+c.name, func(t *testing.T) {
 				e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
@@ -1662,7 +1686,11 @@ func TestOffHerdrAKeyTheLeaderCheckRefusedWaitsBrieflyForTheShell(t *testing.T) 
 					t.Fatalf("keys to the review's pane %q, want the first ctrl+c alone (%v)", got, err)
 				}
 				got, _ := e.st.SessionByID(e.ctx, s.ID)
-				if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "leading its foreground at its ctrl+c") || got.State != store.SessionLive {
+				switch {
+				case c.gone && (err != nil || got.State != store.SessionParked):
+					t.Fatalf("QuitHard = %v, session %s: want it parked, its pane gone", err, got.State)
+				case !c.gone && (!errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "leading its foreground at its ctrl+c") ||
+					got.State != store.SessionLive):
 					t.Fatalf("QuitHard = %v, session %s: want ErrBusy at its ctrl+c, the session live", err, got.State)
 				}
 				if closes(b) != 0 {
