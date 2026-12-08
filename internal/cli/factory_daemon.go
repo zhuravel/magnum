@@ -476,12 +476,14 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	var yours *herdr.Client
 	d.Guard, yours = factoryGuard(cfg, panes, d.Runtime.Herdr(), d.Log)
 	// The alerts (spec 9.F): magnum's toasts on your session, where your
-	// terminal shows them (osascript when herdr cannot), as [herdr] notify
-	// allows, each deduplicated in the agents store so a restart repeats
-	// none; the tasks' sidebar tokens on the factory's session, where their
-	// workspaces are, and its reveal: herdr's alone, so none off herdr.
+	// terminal shows them (osascript when herdr cannot, or your session has
+	// no socket file), as [herdr] notify allows, each deduplicated in the
+	// agents store so a restart repeats none, and pushed through [herdr]
+	// urgent_push's program, if any; the tasks' sidebar tokens on the
+	// factory's session, where their workspaces are, and its reveal:
+	// herdr's alone, so none off herdr.
 	d.Notifier = &notify.Notifier{Herdr: yours, Store: d.Agents, Runner: run, Enabled: cfg.Herdr.Notify,
-		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
+		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}, UrgentPush: cfg.Herdr.UrgentPush}
 	deps.Notifier = d.Notifier
 	if panes.Herdr != nil {
 		d.Sidebar = &notify.Notifier{Herdr: panes.Herdr, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}

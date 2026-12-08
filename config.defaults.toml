@@ -134,8 +134,13 @@ review_session = ""               # the herdr session of magnum's review panes (
                                   # another socket
 # review_socket = ""              # "" = the named session's own socket; else an absolute path (~ expands)
 notify = true                     # toasts (false = none, the factory's alerts too); a review you ask for toasts
-                                  # how it went
+                                  # how it went. Where herdr cannot show one (a session with no socket file is none)
+                                  # a macOS banner does, with a sound for an urgent one
 toast_every_review = false        # also toast every automatic review posted
+urgent_push = ""                  # "" = none; else a program's name on PATH or an absolute path (~ expands) that
+                                  # every urgent toast (an identity leak, the factory's "N need you") also runs, beside
+                                  # its banner, as `<prog> notify --source magnum --title <title> -- <message>`, with
+                                  # no shell: a phone push, such as "moshi-hook". A failure is only logged
 
 [terminal]
 app = "Terminal"                  # Terminal | iTerm2 | Ghostty | WezTerm | custom | any other app name (only brought

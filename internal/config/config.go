@@ -333,6 +333,12 @@ type Herdr struct {
 	ReviewSocket     string `toml:"review_socket"`
 	Notify           bool   `toml:"notify"`
 	ToastEveryReview bool   `toml:"toast_every_review"`
+	// UrgentPush is the program an urgent toast also runs, beside its
+	// banner, as `<prog> notify --source magnum --title <title> --
+	// <message>` (a phone push; notify.Notifier.UrgentPush): its name on
+	// PATH or an absolute path (~ expands); "" = none. It is a toast, so
+	// Notify off turns it off too.
+	UrgentPush string `toml:"urgent_push"`
 }
 
 type Terminal struct {
@@ -1185,6 +1191,7 @@ func (c *Config) repoPath(p string) string {
 func (c *Config) expand() {
 	c.Herdr.Socket = paths.Expand(c.Herdr.Socket)
 	c.Herdr.ReviewSocket = paths.Expand(c.Herdr.ReviewSocket)
+	c.Herdr.UrgentPush = paths.Expand(c.Herdr.UrgentPush)
 	c.Usage.CodexHome = paths.Expand(c.Usage.CodexHome)
 	c.Pipeline.PromptsDir = c.repoPath(c.Pipeline.PromptsDir)
 	if d := c.Pipeline.PromptsDir; d != "" && !filepath.IsAbs(d) && c.Layout.Home != "" {

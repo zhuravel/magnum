@@ -567,10 +567,11 @@ func TestTheCopiesGuardReadsTheFactorysHerdrSessionAndYours(t *testing.T) {
 // your herdr session (osascript after, as [herdr] notify allows),
 // deduplicated in the factory's agents store, never the review registry;
 // the sidebar tokens on the factory's session. In your own session it is
-// one herdr.
+// one herdr. Its urgent toasts push through [herdr] urgent_push's program.
 func TestTheFactoryDaemonBuildsWithItsAlerts(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Herdr.Socket = "/run/herdr/yours.sock"
+	cfg.Herdr.UrgentPush = "phone-push"
 	cfg.Factory.HerdrSocket = "/run/herdr/factory.sock"
 	c := &Context{Version: "test", Layout: paths.Layout{Home: t.TempDir()}, Config: cfg, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
 	storetest.Seed(t, c.Layout.FactoryAgentsDB())
@@ -590,8 +591,9 @@ func TestTheFactoryDaemonBuildsWithItsAlerts(t *testing.T) {
 	if !ok1 || !ok2 || toasts.Socket != "/run/herdr/yours.sock" || tokens.Socket != "/run/herdr/factory.sock" {
 		t.Fatalf("toasts on %+v and sidebar tokens on %+v, want your session and the factory's", n.Herdr, side.Herdr)
 	}
-	if n.Store != d.Agents || n.Runner == nil || !n.Enabled {
-		t.Errorf("notifier store %v (want the agents store), runner %v, enabled %v", n.Store, n.Runner, n.Enabled)
+	if n.Store != d.Agents || n.Runner == nil || !n.Enabled || n.UrgentPush != "phone-push" {
+		t.Errorf("notifier store %v (want the agents store), runner %v, enabled %v, push %q ([herdr] urgent_push's)",
+			n.Store, n.Runner, n.Enabled, n.UrgentPush)
 	}
 	if _, err := os.Stat(c.Layout.DB()); !os.IsNotExist(err) {
 		t.Fatalf("the factory daemon opened the review registry: %v", err)

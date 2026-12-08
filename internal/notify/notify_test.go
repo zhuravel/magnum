@@ -433,8 +433,10 @@ func TestSidebarRedactsTokenValues(t *testing.T) {
 }
 
 // logBuf collects log lines and, beside them, their levels
-// (execx.LevelLogger).
+// (execx.LevelLogger). An urgent toast's push logs from a goroutine of its
+// own, so the writes hold mu.
 type logBuf struct {
+	mu     sync.Mutex
 	lines  []string
 	levels []slog.Level
 }
@@ -442,6 +444,8 @@ type logBuf struct {
 func (l *logBuf) Printf(format string, args ...any) { l.Logf(slog.LevelInfo, format, args...) }
 
 func (l *logBuf) Logf(level slog.Level, format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.lines = append(l.lines, fmt.Sprintf(format, args...))
 	l.levels = append(l.levels, level)
 }

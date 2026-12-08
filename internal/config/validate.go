@@ -251,6 +251,9 @@ func (c *Config) Validate() error {
 	if !filepath.IsAbs(c.Herdr.Socket) {
 		errs = append(errs, fmt.Errorf("herdr.socket must be absolute after expansion: %s", c.Herdr.Socket))
 	}
+	if err := checkUrgentPush(c.Herdr.UrgentPush); err != nil {
+		errs = append(errs, err)
+	}
 	errs = append(errs, c.validateReviewHerdr()...)
 	errs = append(errs, c.validatePanes()...)
 	errs = append(errs, c.Daemon.validateTimings()...)
@@ -1595,4 +1598,21 @@ func (p Pipeline) validateSettle() []error {
 		}
 	}
 	return errs
+}
+
+// checkUrgentPush checks [herdr] urgent_push (after ~ expands): "" (none),
+// a program's name, which PATH finds, or an absolute path. A relative path
+// would depend on the daemon's working folder, and a value with arguments
+// is a command line, which magnum never runs: no shell reads the key.
+func checkUrgentPush(prog string) error {
+	switch {
+	case prog == "" || filepath.IsAbs(prog):
+		return nil
+	case strings.ContainsRune(prog, '/'):
+		return fmt.Errorf("herdr.urgent_push %q must be a program's name or an absolute path (~ expands), not a relative path", prog)
+	case strings.ContainsFunc(prog, unicode.IsSpace):
+		return fmt.Errorf("herdr.urgent_push %q must be one program, with no arguments: magnum runs it as "+
+			"`<prog> notify --source magnum --title <title> -- <message>`, with no shell", prog)
+	}
+	return nil
 }

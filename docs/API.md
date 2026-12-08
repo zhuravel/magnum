@@ -8535,6 +8535,12 @@ type Herdr struct {
 	ReviewSocket     string `toml:"review_socket"`
 	Notify           bool   `toml:"notify"`
 	ToastEveryReview bool   `toml:"toast_every_review"`
+	// UrgentPush is the program an urgent toast also runs, beside its
+	// banner, as `<prog> notify --source magnum --title <title> --
+	// <message>` (a phone push; notify.Notifier.UrgentPush): its name on
+	// PATH or an absolute path (~ expands); "" = none. It is a toast, so
+	// Notify off turns it off too.
+	UrgentPush string `toml:"urgent_push"`
 }
 
 type HerdrCore struct {
@@ -34869,10 +34875,14 @@ tokens. The tab-bar file is the engine's (engine.WriteTabBarFile).
 
   - Toast shows a deduplicated message through herdr's notification.show and
     falls back to `osascript display notification` when herdr cannot show it
-    (socket unreachable, timeout, or no terminal client attached).
+    (socket unreachable, timeout, or no terminal client attached). A herdr
+    session whose socket file does not exist is no session: the toast goes to
+    osascript at once, said once at Info, never warned (noSocket).
   - ToastUrgent is Toast for alerts that must not be lost (identity leak,
     login required, usage paused, needs attention): it retries through herdr's
-    rate limit with backoff and falls back to osascript after.
+    rate limit with backoff and falls back to osascript after, a banner with a
+    sound. With UrgentPush set it also runs that program (`<prog> notify ...`,
+    a phone push), beside the banner.
   - Batcher coalesces informational toasts (reviews posted, new repositories)
     into one summary per minute; an urgent one (the factory's alerts) flushes
     through ToastUrgent.
@@ -35046,7 +35056,9 @@ type Kind struct{ One, Many string }
 
 type Notifier struct {
 	// Herdr shows toasts and reports sidebar tokens. Nil means herdr is not
-	// available (Toast goes straight to osascript, Sidebar fails).
+	// available (Toast goes straight to osascript, Sidebar fails). A session
+	// whose socket file does not exist is none either: a toast finds that
+	// out from its own call and goes to osascript at once (noSocket).
 	Herdr HerdrClient
 	// Store dedupes toasts by key. Nil disables deduplication.
 	Store DedupeStore
@@ -35065,6 +35077,15 @@ type Notifier struct {
 	// out before osascript; zero means UrgentRetryBudget. A caller that bounds
 	// a toast's time keeps it below the bound, so osascript runs within it.
 	UrgentBudget time.Duration
+	// UrgentPush is [herdr] urgent_push: a program's name (found on PATH)
+	// or absolute path that every urgent toast the dedupe lets through also
+	// runs, beside its banner and never in its place, as `<prog> notify
+	// --source magnum --title <title> -- <message>` (a phone push through
+	// a notify CLI). "" runs none. Best effort: its failure is logged, never
+	// the toast's error (push).
+	UrgentPush string
+
+	// Has unexported fields.
 }
     Notifier delivers toasts and status tokens. Its methods are safe for
     concurrent use as long as the injected clients are.
@@ -35084,9 +35105,11 @@ func (n *Notifier) Toast(ctx context.Context, key, title, body string, window ti
     Store.ShouldSend(key, window): a repeat inside the window is counted
     and dropped (false, nil). Otherwise it calls herdr's notification.show.
     If herdr is unreachable or times out, or has no terminal client attached
-    ("no_foreground_client"), it falls back to osascript. If herdr itself chose
-    not to show the toast (disabled, rate_limited, busy) that is respected:
-    (false, nil). Any other herdr error is returned and nothing falls back.
+    ("no_foreground_client"), it falls back to osascript; a session whose socket
+    file does not exist is none, and its toast goes to osascript as with no
+    herdr (said once at Info, not warned). If herdr itself chose not to show
+    the toast (disabled, rate_limited, busy) that is respected: (false, nil).
+    Any other herdr error is returned and nothing falls back.
 
     ShouldSend records the send before delivery, so it works as a reservation:
     when delivery fails with an error (every surface failed), Toast releases
@@ -35102,13 +35125,20 @@ func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, win
     differs: when herdr answers rate_limited or busy, the toast is retried after
     1s, 2s, 4s… until UrgentRetryBudget (or the notifier's UrgentBudget) of
     waiting is spent and then shown with osascript; when herdr is unreachable,
-    has no client or fails the request, osascript is used at once. Only herdr's
-    "disabled" (the user turned toasts off in herdr) is respected as final.
+    has no client, has no socket or fails the request, osascript is used at
+    once. Only herdr's "disabled" (the user turned toasts off in herdr) is
+    respected as final. An osascript banner of an urgent toast plays a sound.
 
-    ToastUrgent can block for up to that budget plus the osascript timeout;
-    a caller on a latency-sensitive loop runs it in a goroutine, or bounds it
-    with a budget below its own deadline. A cancelled ctx stops the waiting,
-    releases the key and returns ctx's error.
+    With UrgentPush set, a toast the dedupe lets through also runs that program,
+    on a goroutine of its own beside the delivery (push): neither waits for the
+    other, and ToastUrgent returns once both ended. Whatever the push does,
+    the result is the banner's.
+
+    ToastUrgent can block for up to that budget plus the osascript timeout (or
+    the push's 45 s, if longer); a caller on a latency-sensitive loop runs
+    it in a goroutine, or bounds it with a budget below its own deadline.
+    A cancelled ctx stops the waiting and the push, releases the key and returns
+    ctx's error.
 
 ```
 
