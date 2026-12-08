@@ -8368,8 +8368,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - A quit before the row has an id, Rex's check and keys in two calls, and a reused pid.
     - The window between a `/clear` and its hooks, and the other arrival order of P3-3.
   - No migration, no new configuration key, no new dependency.
-- **A SessionEnd that is not the agent's own leaves the record void** (2026-12-08, bridge T9, the T8 review's
-  P3-1 to P3-4).
+- **A SessionEnd that is not the agent's own leaves the record void, and a refused key waits a second for the
+  shell** (2026-12-08, bridge T9, the T8 review's P3-1 to P3-4).
   - Why, P3-1: T8 kept a nested agent's hooks out of the record by its depth (`nestedBelow`), but any SessionEnd of
     the recorded conversation that was not the agent's own `/clear` or `/resume` still removed the record, and its
     depth with it. The review's probe E: the agent's Stop records X at depth 2; a nested `claude --resume X` ends
@@ -8385,6 +8385,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the pane). T8's builder wrote that such a SessionEnd "fails closed until the agent's next hook": it also opened
     probe C's move again; it is now as written. The agent's own `/clear` or `/resume` SessionEnd after it makes the
     record ended, as from a live one.
+  - Still open there: a SessionStart or another conversation's event whose sender cannot be placed (no ancestors,
+    a process that cannot be read) still removes the record (`dropConversation`), and its depth with it. A nested
+    resume after such an event, with no hook of the agent between, can then write the record at the nested depth.
+    The brief scoped P3-1 to the SessionEnd; such an event needs a hook with no ancestors or a failed read in the
+    middle of a nested agent's run.
+  - Why, P3-2: T8 counted a key that the leader check refused as quit when the pane showed its shell alone, by
+    one read (`shellAlone`). On herdr-core that read is the core's sample, taken about twice a second, which can
+    still name an agent that ended on this machine after the adapter's own look refused the key. The review's
+    probe H: the agent ends at the first ctrl+c, the second is refused, and the hard quit failed busy, where
+    master sent the second ctrl+c into the shell and retired the session.
+  - Now, after a refused key, no other key goes, and the quit waits up to `refusedShellWait` (1 s) for the pane's
+    shell (`shellWithin`, `WaitIdleShell`): a shell within it, or a pane gone, counts as quit; anything else, a
+    process that cannot be read or a pane that names neither shell nor foreground included, keeps the refusal
+    (ErrBusy, with "its pane showed no idle shell within 1s" after it; the wait's timeout is not in the chain, so the
+    engine still counts it busy). The early park's one ctrl+c gets the same wait.
+  - P3-3: the review's surviving mutants now die. A7: the hard quit's table has "no record, another agent after
+    the look" and the same with an ended and with a void record (two ctrl+c, no exit keys, ErrBusy, no close). A3
+    and A2: a process that cannot be read, or that names neither shell nor foreground, after a refused ctrl+c.
+    A6: the soft quit of a kind without exit keys sends both ctrl+c while another Claude leads the pane that the
+    record names. A8: a nested agent one level below the agent (a tool's `exec claude`) leaves the record.
+  - P3-4 stays open, as the review advised: the other arrival order of a same-conversation `/resume` keeps the
+    record ended. Async hooks give no order that tells it from a real leave whose SessionStart is still on its
+    way, so no fix of a few lines exists; it fails closed until the agent's next `/clear` or `/resume`, or the
+    PR's park.
+  - Tests that failed first: probe E as a case of TestANestedAgentsHooksLeaveTheAgentsRecord (on 721719a2), and
+    the two "the sample shows the shell half a second later" cases of
+    TestOffHerdrAKeyTheLeaderCheckRefusedWaitsBrieflyForTheShell (probe H, the hard quit and the early park, on
+    f12950f2). Passing first, written for the mutants: that test's other cases, the A7 cases, A8's case and
+    TestOffHerdrTheSoftQuitsCtrlCGoAsBeforeWhateverTheRecordProves.
+  - Mutants, all killed: the void record dropped again, taken by the look, by `leaderIn` or by `hardLeader`, marked
+    ended instead, or replaced by a deeper sender (V1 to V6); one read instead of the wait, the wait as long as
+    the quit's, a failed wait as quit, any refusal as quit, `IdleShell` without its shell (W1 to W4, A2); A7, A6
+    and A8 as the review wrote them.
   - No migration, no new configuration key, no new dependency.
 
 ## Screens and commands

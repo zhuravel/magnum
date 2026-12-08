@@ -1958,9 +1958,11 @@ whose foreground is another process (an agent someone started later in the pane)
 with another shell gets no key. Each key also goes only while that process still leads the pane's
 foreground right before it: herdr-core's adapter looks at it on this machine with `ps`, as it does before
 a prompt's text, since the core samples the foreground about twice a second, and Rex's process is read
-again. A key refused there while the pane shows its shell alone means the agent has quit: no key goes into
-the shell, and the park goes on. An idle agent sends no hook until its next prompt, so the record is kept
-in the registry over a restart of the daemon and goes once its session is no longer live. Otherwise nothing
+again. After a key refused there, no other key goes, and magnum waits up to a second for the pane's shell
+(the core's sample can still name an agent that just ended). A pane that shows its shell alone within that
+second means the agent has quit: no key goes into the shell, and the park goes on. An idle agent sends no
+hook until its next prompt, so the record is kept in the registry over a restart of the daemon and goes
+once its session is no longer live. Otherwise nothing
 more is sent (a screen that is not bare at the start gets no key at all), the park fails busy and the
 session waits for the PR's park. A kind without `exit_keys` gets two ctrl+c. It ends as the PR's park
 does: once the pane is an idle shell, the pane is closed and only then is the session parked, a pane that
@@ -1997,12 +1999,12 @@ parked, and a `pr.park_forced` event names the role and the pane. A read of the 
 exit keys comes first: a dialog there (their Enter would answer it) or a screen that cannot be read gets
 no exit keys and no close, and the park waits as a busy one does: a dialog may be yours to answer (a role
 with `on_permission_prompt = "wait"`), and a close would throw it away. Off herdr, while the record of the
-agent's own hooks (see the early park above) names the pane and its shell and is not ended, the two ctrl+c
-and the exit keys each go only while that agent still leads the pane right before them (on Rex and
-herdr-core, as the early park's keys): another program in the pane gets no key and no close, and the park
-waits as a busy one does. Without such a record the ctrl+c go as before, and the exit keys go only while
-the process that led the pane at that look still leads it. A pane that shows its shell by then counts as
-quit. A park that waits for a
+agent's own hooks (see the early park above) names the pane and its shell and is neither ended nor void,
+the two ctrl+c and the exit keys each go only while that agent still leads the pane right before them (on
+Rex and herdr-core, as the early park's keys): another program in the pane gets no key and no close, and
+the park waits as a busy one does. Without such a record the ctrl+c go as before, and the exit keys go
+only while the process that led the pane at that look still leads it. A pane that shows its shell by then,
+or within a second of a refused ctrl+c, counts as quit. A park that waits for a
 run of the PR (a fixer or another round at work) is never forced, and `magnum abort` parks the same hard
 way on its last of three tries. The release of a Codex-flagged PR keeps the plain park and its backoff.
 Once any park worked (the idle park, a fresh start's, a hard one, `magnum abort`, `magnum release`, the

@@ -137,9 +137,11 @@ func (m *Manager) interrupt(ctx context.Context, s *store.Session, leader int) (
 // or fails with ErrBusy when it shows the agent in another pane. A leader
 // over 0 (off herdr: the process the early park's look proved, the agent
 // the hard quit's record proves) must still lead the pane's foreground
-// right before each ctrl+c (leaderKeys); a pane it no longer leads that
-// shows its shell alone then counts as quit, with no key into the shell
-// (the agent quit after the look, or at the first of two ctrl+c).
+// right before each ctrl+c (leaderKeys); after a key that check refuses no
+// other key goes, and a pane that shows its shell alone within
+// refusedShellWait counts as quit, with no key into the shell (the agent
+// quit after the look, or at the first of two ctrl+c); otherwise the
+// refusal stands (ErrBusy).
 func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n, leader int) (gone bool, err error) {
 	pane := store.Deref(s.HerdrPaneID)
 	if pane != "" {
@@ -168,8 +170,11 @@ func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n, leader int) (g
 		switch {
 		case isGone(err):
 			return true, nil
-		case errors.Is(err, ErrBusy) && m.shellAlone(ctx, pane):
-			return true, nil
+		case errors.Is(err, ErrBusy) && pane != "":
+			if m.shellWithin(ctx, pane, refusedShellWait) {
+				return true, nil
+			}
+			return false, fmt.Errorf("agents: quit session %d: %w; its pane showed no idle shell within %s", s.ID, err, refusedShellWait)
 		case err != nil:
 			return false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 		}
@@ -177,11 +182,18 @@ func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n, leader int) (g
 	return false, nil
 }
 
-// shellAlone reports whether pane shows its shell alone now
-// (herdr.IdleShell; a process that cannot be read shows none).
-func (m *Manager) shellAlone(ctx context.Context, pane string) bool {
-	pi, _ := m.d.Herdr.PaneProcessInfo(ctx, pane)
-	return herdr.IdleShell(pi)
+// refusedShellWait is how long a quit whose key the leader check refused
+// waits for the pane's shell (ctrlC): about two of herdr-core's samples,
+// which can still name an agent that ended on this machine, where its
+// adapter's own look refused the key (the T8 review's P3-2).
+const refusedShellWait = time.Second
+
+// shellWithin reports whether pane shows its shell alone within d
+// (WaitIdleShell: herdr.IdleShell) or is gone; a process that cannot be
+// read shows none.
+func (m *Manager) shellWithin(ctx context.Context, pane string, d time.Duration) bool {
+	_, err := m.d.Herdr.WaitIdleShell(ctx, pane, d)
+	return err == nil || isGone(err)
 }
 
 // hardLeader is the process the hard quit's ctrl+c need to lead session s's
