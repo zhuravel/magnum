@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -1603,16 +1604,40 @@ func (p Pipeline) validateSettle() []error {
 // checkUrgentPush checks [herdr] urgent_push (after ~ expands): "" (none),
 // a program's name, which PATH finds, or an absolute path. A relative path
 // would depend on the daemon's working folder, and a value with arguments
-// is a command line, which magnum never runs: no shell reads the key.
+// is a command line, which magnum never runs: no shell reads the key. An
+// absolute path may hold spaces (a folder's name), so one with arguments is
+// told apart on the disk: its first word is a file and the whole value is
+// not.
 func checkUrgentPush(prog string) error {
+	args := fmt.Errorf("herdr.urgent_push %q must be one program, with no arguments: magnum runs it as "+
+		"`<prog> notify --source magnum --title <title> -- <message>`, with no shell", prog)
 	switch {
-	case prog == "" || filepath.IsAbs(prog):
+	case prog == "":
+		return nil
+	case filepath.IsAbs(prog):
+		if pathWithArguments(prog) {
+			return args
+		}
 		return nil
 	case strings.ContainsRune(prog, '/'):
 		return fmt.Errorf("herdr.urgent_push %q must be a program's name or an absolute path (~ expands), not a relative path", prog)
 	case strings.ContainsFunc(prog, unicode.IsSpace):
-		return fmt.Errorf("herdr.urgent_push %q must be one program, with no arguments: magnum runs it as "+
-			"`<prog> notify --source magnum --title <title> -- <message>`, with no shell", prog)
+		return args
 	}
 	return nil
+}
+
+// pathWithArguments reports whether the absolute value prog is a program's
+// path with arguments after it: its first whitespace-separated word is a
+// file (not a folder) and the whole value is nothing on the disk.
+func pathWithArguments(prog string) bool {
+	first := strings.Fields(prog)[0]
+	if first == prog {
+		return false
+	}
+	if fi, err := os.Stat(first); err != nil || fi.IsDir() {
+		return false
+	}
+	_, err := os.Stat(prog)
+	return err != nil
 }

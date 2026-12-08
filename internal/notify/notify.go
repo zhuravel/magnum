@@ -184,7 +184,9 @@ func (n *Notifier) Toast(ctx context.Context, key, title, body string, window ti
 //
 // ToastUrgent can block for up to that budget plus the osascript timeout
 // (or the push's 45 s, if longer); a caller on a latency-sensitive loop runs
-// it in a goroutine, or bounds it with a budget below its own deadline. A
+// it in a goroutine, or bounds it with a budget below its own deadline. The
+// push runs on ctx, so a caller's deadline bounds it too: the factory's
+// alert flush, on its 15 s context, cuts the push at 15 s, not 45 s. A
 // cancelled ctx stops the waiting and the push, releases the key and
 // returns ctx's error.
 func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, window time.Duration) (bool, error) {

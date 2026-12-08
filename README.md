@@ -10363,9 +10363,10 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   default) names a program, by its name on `PATH` or by its absolute path, that every urgent toast (an
   identity leak, a paused agent kind, the factory's "N need you") also runs beside its banner, never in its
   place, as `<prog> notify --source magnum --title <title> -- <message>`, with no shell and a 45 s timeout:
-  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. `magnum install` prints a tab-bar entry for herdr's config that shows the
-  daemon's status line ("magnum · 1 reviewing · paused 19h · 6 requests held"), or "magnum down" once the
-  daemon stopped writing it for three poll intervals.
+  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. `magnum
+  install` prints a tab-bar entry for herdr's config that shows the daemon's status line ("magnum · 1
+  reviewing · paused 19h · 6 requests held"), or "magnum down" once the daemon stopped writing it for three
+  poll intervals.
 - **gh extension**: `magnum install --gh` installs a `gh magnum` shim, so `gh magnum tui` works anywhere.
 - **gh-dash**: [docs/gh-dash.yml](docs/gh-dash.yml) has keybindings that hand the selected PR to Magnum.
 - **launchd**: `magnum install` writes `~/Library/LaunchAgents/zhuravel.magnum.plist`, running the daemon

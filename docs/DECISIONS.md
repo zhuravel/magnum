@@ -25286,15 +25286,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     code names no program. "--" keeps a body that starts with a dash (a list) from being read as a flag. Title
     and body are the toast's own after `cleanText`, so the push carries no text the banner does not. It runs on a
     goroutine beside the delivery, so neither the banner (herdr's retries, osascript) nor the push waits for the
-    other, and the toast returns once both ended, on the caller's context (a shutdown cuts both). It runs in
-    addition to the banner, never in its place, also when herdr shows the toast or answers "disabled" (that is
-    herdr's switch, not the phone's); a program that is not there or fails is logged, never the toast's error,
-    and the result is the banner's. A delivery that fails everywhere releases the key, and the caller's retry
-    pushes again: rare, and better twice than lost. The key is in `[herdr]` beside `notify` and
+    other, and the toast returns once both ended, on the caller's context: a shutdown cuts both, and a caller's
+    deadline bounds the push below its own 45 s (the factory's alert flush runs it under its 15 s context, so
+    there the push is cut at 15 s). It runs in addition to the banner, never in its place, also when herdr shows
+    the toast or answers "disabled" (that is herdr's switch, not the phone's); a program that is not there or
+    fails is logged, never the toast's error, and the result is the banner's. A banner that fails on every
+    surface releases the dedupe key, so the caller's retry pushes again: rare, and better twice than lost; the
+    Linux port's alert sink (L4) will revisit it. The key is in `[herdr]` beside `notify` and
     `toast_every_review`, where every toast setting is, and `notify = false` turns it off with the toasts.
     Validation refuses a relative path (it would depend on the daemon's folder) and a value with arguments (a
-    command line, which no shell reads). Rejected: a new `[notify]` table (one feature's keys split over two
-    tables, with `notify` itself left in `[herdr]`); pushing plain toasts too (news, not alarms).
+    command line, which no shell reads): a name with a space, and an absolute value whose first word is a file
+    while the whole value is not (`/opt/homebrew/bin/moshi-hook notify` would otherwise pass and make every
+    urgent toast log "no push"); a path whose folders hold spaces and that is there whole stays valid.
+    Rejected: a new `[notify]` table (one feature's keys split over two tables, with `notify` itself left in
+    `[herdr]`); pushing plain toasts too (news, not alarms).
+  - The push and the banner's sound ignore `[daemon] quiet_hours`, by the operator's decision of 2026-12-08:
+    notify adds no hold of its own, so the review daemon's urgent toasts, which quiet hours never held, reach the
+    phone and sound at night too. The factory's alerts keep the hold their delivery applies before it toasts
+    (`toastHold`), the push and the sound with them.
   No migration, no new dependencies.
 
 ## The factory (2026-11-03)

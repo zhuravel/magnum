@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,37 @@ func TestUrgentPushIsOffByDefaultAndNamesOneProgram(t *testing.T) {
 		if cfg.Herdr.UrgentPush != want {
 			t.Errorf("urgent_push %q loads as %q, want %q", value, cfg.Herdr.UrgentPush, want)
 		}
+	}
+}
+
+// An absolute path with arguments ("/opt/bin/phone-push notify") is a
+// command line too, and would only make every urgent toast log "no push":
+// it is refused when its first word is a file and the whole value is not. A
+// path whose folders hold spaces, and which is there whole, stays valid.
+func TestUrgentPushRefusesAnAbsolutePathWithArguments(t *testing.T) {
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "phone-push")
+	spaced := filepath.Join(dir, "Push App", "phone-push")
+	if err := os.MkdirAll(filepath.Dir(spaced), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{prog, spaced} {
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{prog + " notify", prog + " --silent"} {
+		_, err := loadCommittedWithLocal(t, testLocalConfig+fmt.Sprintf("\n[herdr]\nurgent_push = %q\n", bad))
+		if err == nil || !strings.Contains(err.Error(), "one program, with no arguments") {
+			t.Errorf("urgent_push %q: err = %v, want the one-program error", bad, err)
+		}
+	}
+	cfg, err := loadCommittedWithLocal(t, testLocalConfig+fmt.Sprintf("\n[herdr]\nurgent_push = %q\n", spaced))
+	if err != nil {
+		t.Fatalf("urgent_push %q, a program there whole: %v", spaced, err)
+	}
+	if cfg.Herdr.UrgentPush != spaced {
+		t.Errorf("urgent_push loads as %q, want %q", cfg.Herdr.UrgentPush, spaced)
 	}
 }
 
