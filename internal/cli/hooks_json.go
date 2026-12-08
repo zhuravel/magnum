@@ -55,9 +55,12 @@ var (
 	claudeHookEvents = []hookEvent{{"Stop", agenthooks.NameStop, 5}, {"StopFailure", agenthooks.NameStopFailure, 5},
 		{"PermissionRequest", agenthooks.NamePermissionRequest, 5}, {"SessionStart", agenthooks.NameSessionStart, 5},
 		{"SessionEnd", agenthooks.NameSessionEnd, 1}, {"UserPromptSubmit", agenthooks.NameUserPromptSubmit, 5}}
-	// No SessionEnd for Codex: Codex's has no reason, so each would drop the
-	// conversation record (agents' noteConversationEnd) and nothing would
-	// move; that reader must first tell a Codex /clear or /resume from a quit.
+	// No SessionEnd for Codex. Codex's has no reason, so each would leave the
+	// conversation record void (agents' noteConversationEnd), at a quit and
+	// at a /clear or a /resume alike, which it cannot tell apart: no key
+	// until the agent's next hook. Its SessionStart alone moves the session,
+	// after a void record too, so the move needs no SessionEnd; and a new
+	// Codex hook asks for trust in every Codex home (codexPromptSubmit).
 	codexHookEvents = []hookEvent{{"Stop", agenthooks.NameStop, 5}, {"SessionStart", agenthooks.NameSessionStart, 5},
 		{"PermissionRequest", agenthooks.NamePermissionRequest, 5}, {"Interrupt", agenthooks.NameInterrupt, 1}}
 	codexPromptSubmit = hookEvent{"UserPromptSubmit", agenthooks.NameUserPromptSubmit, 5}

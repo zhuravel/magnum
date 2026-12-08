@@ -130,8 +130,13 @@ func (rd *round) reviewers(ctx context.Context, runs map[string]*store.Run, judg
 // when it holds one: the resume of the roles after the checkout found a
 // refusal in one of the PR's Codex sessions (the engine's read before a
 // Codex session starts, an *agents.RefusedError), so the round ends refused
-// naming the refused session's role, with its run of this round (refused.go,
-// RefusalOf). Any other error is err.
+// naming the refused session's role, with its run of this round when the
+// session is one of the PR's own (refused.go, RefusalOf). A session the
+// gate's reader names as another registry's (RefusedError.Own: the
+// factory's, or this registry's row of a PR a stack links to the PR, since
+// bridge T9) gets none, where a linked session whose role has this round's
+// name got that role's run before (the T9 review's P3-5). Any other error
+// is err.
 func (rd *round) restartRefused(err error, runs map[string]*store.Run, judgeRun *store.Run) error {
 	rerr, ok := errors.AsType[*agents.RefusedError](err)
 	if !ok {
@@ -139,7 +144,7 @@ func (rd *round) restartRefused(err error, runs map[string]*store.Run, judgeRun 
 	}
 	runID := ""
 	switch run := runs[rerr.Role]; {
-	case !rerr.Own(): // a session of another registry (the factory's): no run of this round's is its
+	case !rerr.Own(): // another registry's (the factory's, or a linked PR's row of this one): no run of this round's is its
 	case run != nil:
 		runID = run.ID
 	case rerr.Role == rd.judge.Name && judgeRun != nil:

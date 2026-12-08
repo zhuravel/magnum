@@ -1224,8 +1224,11 @@ type fakeAgents struct {
 	// it starts the agent).
 	startErr func(pr store.PR, role config.Role, paneID string) error
 	// workRefusal, when set, is what WorkRefusal answers for a PR row (nil:
-	// the gate finds no refusal in the PR's work).
+	// the gate finds no refusal in the PR's work); workReads records each
+	// WorkRefusal with the registry as it stood then (workRead), so a test
+	// sees whether a read came after a write of the PR's flag.
 	workRefusal func(prID int64) error
+	workReads   []workRead
 
 	// layout and cfg give NewRun the report path agents.NewRun gives a run.
 	layout paths.Layout
@@ -1683,10 +1686,24 @@ func (f *fakeAgents) SessionRefusal(s store.Session) (agents.TurnError, bool, er
 	return te, ok, nil
 }
 
+// workRead is one WorkRefusal of PR row prID, with the registry as it
+// stood then: whether the PR's Codex flag was set, and the time of its last
+// clear by hand (zero: none, or a read that failed), by which the agents
+// manager's reader (app's reviewReader) passes over the PR's own sessions
+// started before it.
+type workRead struct {
+	prID    int64
+	flagged bool
+	cleared time.Time
+}
+
 // WorkRefusal is the agents manager's gate read of PR prID's work, as
-// workRefusal answers it (none when unset).
-func (f *fakeAgents) WorkRefusal(_ context.Context, prID int64) error {
+// workRefusal answers it (none when unset), recorded in workReads.
+func (f *fakeAgents) WorkRefusal(ctx context.Context, prID int64) error {
+	_, flagged, _ := f.st.GetKV(ctx, store.KVPRCodexFlag(prID))
+	cleared, _ := f.st.CodexFlagClearedAt(ctx, prID)
 	f.mu.Lock()
+	f.workReads = append(f.workReads, workRead{prID: prID, flagged: flagged, cleared: cleared})
 	read := f.workRefusal
 	f.mu.Unlock()
 	if read == nil {

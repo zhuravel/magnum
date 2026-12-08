@@ -36,9 +36,12 @@ import (
 // (store.KVSessionFormerConversations; the Manager reads its own registry's
 // itself), and which registry it is in ("" for the Manager's own; another's
 // name, such as "magnum's registry" or "the factory's", names it in a
-// refusal). Cleared marks a session the operator's word put out of the
-// reads (`magnum codex-flag clear` after it started): the gate reads it only
-// as the conversation a start resumes, which that word never reopens.
+// refusal, and the gate reads the row as another daemon's: foreignKind; a
+// reader may name rows of the Manager's own registry so too, as the review
+// daemon's names its rows of a linked PR: RefusedError.Own). Cleared marks
+// a session the operator's word put out of the reads (`magnum codex-flag
+// clear` after it started): the gate reads it only as the conversation a
+// start resumes, which that word never reopens.
 // Unread is why the session cannot be read (the other daemon's registry
 // lacks a column its read needs, a value of it does not parse: the T6 fix-3
 // review's P2-1): the gate takes it as a read that cannot tell, never

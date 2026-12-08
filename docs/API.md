@@ -3805,11 +3805,14 @@ type RefusedError struct {
 }
     RefusedError is the error of a text magnum did not type into a Codex
     session, or of a Codex session it did not start, because Codex session
-    Session of role Role, one of the same work (the gate, gate.go), holds
-    the cybersecurity refusal End, recorded anywhere in it (SessionRefusal),
-    and Codex never goes on with content it refused. Registry is where that
-    session's row is: "" for the Manager's own registry, else the name of
-    another's (WorkSession.Registry), whose ids Session is one of. Linked is
+    Session of role Role, one of the same work (the gate, gate.go), holds the
+    cybersecurity refusal End, recorded anywhere in it (SessionRefusal), and
+    Codex never goes on with content it refused. Registry is the name the gate's
+    reader gave the registry of that session's row (WorkSession.Registry),
+    whose ids Session is one of: "" for a row the reader reads as the Manager's
+    own, else a name, which can be that of the Manager's own registry read as
+    another's (the review daemon's reader names its rows of a PR a stack links
+    to the work RegistryReview, with Linked: the T9 review's P3-5). Linked is
     the PR a stack links to the work whose row it is ("" for a row of the work's
     own: WorkSession.Linked). Nothing was typed or started. errors.Is(err,
     ErrCodexRefused) holds.
@@ -3817,8 +3820,15 @@ type RefusedError struct {
 func (e *RefusedError) Error() string
 
 func (e *RefusedError) Own() bool
-    Own reports whether the refused session is a row of the Manager's own
-    registry, so Session is one of its ids.
+    Own reports whether the gate's reader read the refused session as a row
+    of the Manager's own (Registry ""): a row of the work's own, one of the
+    Manager's ids, whose runs its caller may name. It is false for a row of
+    another daemon's registry, and for one of the Manager's own registry that
+    the reader names as another's (Registry), whose Session is still one of the
+    Manager's ids: the review daemon's reader names its rows of a linked PR that
+    way since bridge T9, and a refusal there gets no run of the reviewed PR (the
+    engine's prRefusalOf, the pipeline's restartRefused, where a role of the
+    same name got the round's own run before; the T9 review's P3-5).
 
 func (e *RefusedError) Unwrap() error
 
@@ -4399,19 +4409,22 @@ type WorkSession struct {
 }
     WorkSession is a Codex session that ran on a work, as a reader of the gate
     (WorkReader) finds it in a registry: its row there, its former conversations
-    as that registry records them (store.KVSessionFormerConversations; the
-    Manager reads its own registry's itself), and which registry it is in (""
-    for the Manager's own; another's name, such as "magnum's registry" or "the
-    factory's", names it in a refusal). Cleared marks a session the operator's
-    word put out of the reads (`magnum codex-flag clear` after it started):
-    the gate reads it only as the conversation a start resumes, which that word
-    never reopens. Unread is why the session cannot be read (the other daemon's
-    registry lacks a column its read needs, a value of it does not parse:
-    the T6 fix-3 review's P2-1): the gate takes it as a read that cannot tell,
-    never clear, and reads the work's other sessions all the same, so a refusal
-    one of them holds still refuses. Linked is the PR a stack links to the work
-    whose row holds the session ("owner/name#7"; "" for a row of the work's
-    own), which a refusal there names (RefusedError.Where).
+    as that registry records them (store.KVSessionFormerConversations;
+    the Manager reads its own registry's itself), and which registry it is in
+    ("" for the Manager's own; another's name, such as "magnum's registry"
+    or "the factory's", names it in a refusal, and the gate reads the row as
+    another daemon's: foreignKind; a reader may name rows of the Manager's
+    own registry so too, as the review daemon's names its rows of a linked PR:
+    RefusedError.Own). Cleared marks a session the operator's word put out of
+    the reads (`magnum codex-flag clear` after it started): the gate reads it
+    only as the conversation a start resumes, which that word never reopens.
+    Unread is why the session cannot be read (the other daemon's registry
+    lacks a column its read needs, a value of it does not parse: the T6 fix-3
+    review's P2-1): the gate takes it as a read that cannot tell, never clear,
+    and reads the work's other sessions all the same, so a refusal one of them
+    holds still refuses. Linked is the PR a stack links to the work whose row
+    holds the session ("owner/name#7"; "" for a row of the work's own), which a
+    refusal there names (RefusedError.Where).
 
 func ForeignSessions(registry string, ss []store.ForeignSession) []WorkSession
     ForeignSessions are the sessions ss of another daemon's registry, named
@@ -36347,10 +36360,13 @@ type Refusal struct {
 	Kind   string // its agent kind (config.Role.AgentKind): whose provider refused it
 	RunID  string // the refused turn's run
 	Detail string // the pane line, or the rollout's message (redacted)
-	// Where names where the refused session is when it is not one of the
-	// PR's own rows (agents.RefusedError.Where: "of talkable/talkable#7,
-	// which a stack links to it", "(session 3 in the factory's agents
-	// store)"); "" for one of the PR's own.
+	// Where names where the refused session is when it is not a row of the
+	// PR's own in the reading manager's registry (agents.RefusedError.Where):
+	// the PR a stack links to it ("of talkable/talkable#7, which a stack
+	// links to it"), else another registry and the session's id there
+	// ("(session 3 in the factory's agents store)", a factory row of a task
+	// that published the PR too, whose session the PR's clear passes over);
+	// "" for a row of the PR's own in that registry (the T9 review's P3-5).
 	Where string
 }
     Refusal is who was refused in which run (RoundResult.Refusal).
@@ -36361,23 +36377,22 @@ func RefusalOf(err error, runID string) (Refusal, bool)
     read of a PR's Codex sessions before one starts), that never reached Codex
     because a Codex session of the PR holds a refusal. It names the refused
     session's role, run runID ("" when none is known), the refusal's words,
-    a helper's naming the helper (sendRefusal), and where the session is when
-    it is not one of the PR's own rows (RefusedError.Where). ok is false for any
-    other error.
+    a helper's naming the helper (sendRefusal), and where the session is
+    when it is not a row of the PR's own in the reading manager's registry
+    (RefusedError.Where). ok is false for any other error.
 
 func (r Refusal) DetailWhere() string
     DetailWhere is the refusal's words (Detail) after where the refused session
-    is when it is not one of the PR's own rows (Who), the words the PR's flag
-    keeps (the T6 fix-5 review's P3-1).
+    is when Where names it (Who), the words the PR's flag keeps (the T6 fix-5
+    review's P3-1).
 
 func (r Refusal) Sentence() string
     Sentence is the round's error and the PR's last error: "Codex refused the
     review: content flagged as a cybersecurity risk (codex-judge, run r-…)".
 
 func (r Refusal) Who() string
-    Who is the refused role, and where its session is when it is not one of the
-    PR's own rows: "codex-judge of talkable/talkable#7, which a stack links to
-    it".
+    Who is the refused role, and where its session is when Where names it:
+    "codex-judge of talkable/talkable#7, which a stack links to it".
 
 type RelatedPR struct {
 	Number   int        `json:"number"`

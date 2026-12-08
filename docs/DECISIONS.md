@@ -8470,6 +8470,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new configuration key, no new dependency. New exports: `RefusedError.Linked` and `Where`,
     `WorkSession.Linked`, `pipeline.Refusal.Where`, `Who` and `DetailWhere`, `store.Foreign.HasNodes`, and
     `WorkRefusal` in the engine's `Agents` interface.
+- **A linked PR's sessions are read the way the other daemon's rows are** (2026-12-08, bridge T10, the T9 review's
+  P3-6 and P3-5): since T9 the review daemon's reader names its own rows of a PR a stack links to the reviewed one
+  `RegistryReview`, so the gate reads them as another daemon's (`foreignKind`: the kind the row records, else Codex
+  for an id of a Codex thread's form; their former conversations from the registry), never by this daemon's roles,
+  which is as strict as before or stricter (the T9 review's probe of a linked row that records no kind); and
+  `RefusedError.Own` is false for them, so a refusal there names no run of the reviewed PR, where the round's
+  restart (`restartRefused`) gave a linked session whose role has a name of this round that role's run before.
 
 ## Screens and commands
 
