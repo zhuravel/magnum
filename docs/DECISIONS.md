@@ -25375,6 +25375,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     WindowServer, which Codex 0.174 cannot do short of turning it off (`(deny default)` and no config key adds a
     Mach name).
   No migration, no new key, no new dependencies.
+- **The improvement loop's evidence has the crashes** (2026-12-09). The browser crash dialogs that codex-review
+  caused for a week were in `~/Library/Logs/DiagnosticReports`, and no lens read them: they came to light outside
+  the loop. `evidence.sh` now ends evidence.md with a Crashes section, and lens 5 (Reliability) reads it. The section
+  keeps a macOS crash report (`.ips`, in the user's and the system's DiagnosticReports and one folder below) of a
+  process that ran in a pane (its responsible process is herdr-core, herdr, rex, iTerm2 or Terminal), of one that
+  an agent CLI or a shell started (its parent is codex, claude, node or a shell), and of magnum's own binaries.
+  Magnum's own are in because 23 of the reports on this machine were the daemon itself, killed for an invalid code
+  signature, a machine failure the loop must see. A group is one app, one
+  signal and the same top three frames of the crashed thread, with the frames of the kernel, pthread and libc left
+  out, since an abort starts in them. Each group has its count, its first and last time, the crashes inside a magnum
+  run, and the runs at work then (role and PR). The runs come from the review registry, the factory's agents store,
+  and the local review rounds and eval replays written since the since. A run lasts from its prompt to two minutes
+  after its end, or two hours when it has no end. The section also counts launchd's "Sandbox restriction"
+  denials by requestor and service, from `log show` of the last day at most, cut at 120 s. A day took 53 s here. On
+  Linux it lists `coredumpctl --json=short list --since`, or says that it read no crash report.
+  - A crash shows its app, signal, frames and times, nothing else: no path, argument, environment value or
+    application-specific text. A frame is its symbol, or its image's name when it has none.
+  - The report is parsed with `python3 -I`, the file opened without following a link and read up to 16 MiB. The
+    registries are opened read-only (`mode=ro`), and immutable when a finished round's file has no `-shm` beside
+    it, which `sqlite3 -readonly` cannot open. They are read only when a crash is kept.
+  - Rejected: listing every crash of the machine (the operator's own apps say nothing of magnum), and the parent
+    and responsible process names as columns (the "via" word, pane, agent or magnum, says why a crash is kept).
+  - `selftest.sh` checks it with synthetic reports (a header line and a body line, placeholder paths), a fake
+    `log` and a fake `coredumpctl`. Every evidence.sh run in it has empty crash and eval folders.
+    `MAGNUM_CRASH_DIRS`, `MAGNUM_EVAL_DIR`, `MAGNUM_CRASH_OS` and `MAGNUM_CRASH_LOG_TIMEOUT` are its seams.
+  No migration, no new key, no new dependencies.
 
 ## The factory (2026-11-03)
 

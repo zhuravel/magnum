@@ -43,7 +43,13 @@
 #     unreadable file, a file over 1 MiB or a foreign folder, notes that start as a left-out note does scrubbed all
 #     the same, lens 13's stats command with the local date of the factory's since, and a since that is no real time
 #     and wrong arguments refused.
-# git, make and sqlite3 are real; mise, go and bin/magnum are fakes on PATH.
+#   - evidence.sh's crashes, from synthetic crash reports: the crashes of panes, agents and magnum grouped by app, signal
+#     and top frames, with the runs at work then (the review registry, the factory's agents store, a local review
+#     round, an eval replay), other processes, an old report, no crash and an unreadable one left out, nothing shown
+#     beyond app, signal, frames and times, launchd's denials counted from a fake log show cut at a day and at its time
+#     limit, and coredumpctl's core dumps on Linux, or a line without coredumpctl. No run reads the machine's crash
+#     reports, eval replays or unified log.
+# git, make and sqlite3 are real. mise, go, log and bin/magnum are fakes on PATH.
 # It prints one line per check and stops at the first failure.
 set -euo pipefail
 
@@ -130,6 +136,18 @@ EOF
 chmod +x "$tmp/bin/mise" "$tmp/bin/go" "$tmp/fake-magnum"
 export PATH=$tmp/bin:$PATH FAKE_MAGNUM=$tmp/fake-magnum FAKE_MAGNUM_ARGS=$tmp/magnum-args FAKE_GO_PWD=$tmp/go-pwd
 export MAGNUM_DB=$tmp/no-registry.db
+# No evidence.sh run reads the machine's crash reports, eval replays or unified log: the crash folders and the eval
+# folder are empty, and a fake log records its arguments in $FAKE_LOG_ARGS and prints $FAKE_LOG_SHOW (nothing when it
+# is unset) or sleeps $FAKE_LOG_SLEEP seconds.
+mkdir -p "$tmp/no-crashes"
+export MAGNUM_CRASH_DIRS=$tmp/no-crashes MAGNUM_EVAL_DIR=$tmp/no-eval
+cat >"$tmp/bin/log" <<'EOF'
+#!/bin/sh
+[ -z "${FAKE_LOG_ARGS:-}" ] || printf '%s\n' "$@" >"$FAKE_LOG_ARGS"
+[ -z "${FAKE_LOG_SLEEP:-}" ] || exec sleep "$FAKE_LOG_SLEEP"
+[ -z "${FAKE_LOG_SHOW:-}" ] || cat "$FAKE_LOG_SHOW"
+EOF
+chmod +x "$tmp/bin/log"
 
 # The throwaway repository: the scripts (and scrub.py, which evidence.sh loads) at their place in the tree, a gate and
 # a build that do nothing real, a DECISIONS.md, and a bare origin.
@@ -1261,5 +1279,127 @@ tsect 23 | grep -Fxq '> - BYPASS=1 COMPASS_URL=http://x OLDPWD=/home/runner --- 
     tsect 23 | grep -q '^> - curl curl curl ' && ! tsect 23 | grep -Fq 'took too long to scrub' ||
     fail "the names that are no secret stay, and the long line of curl words is scrubbed: $(tsect 23 | cut -c1-120 | tr '\n' ';')"
 ok "evidence.sh masks a password in a URL, a joined env name, an npm token and a command line's password, in linear time"
+
+# 31. Crashes: evidence.sh groups the crash reports since the since of a process that ran in a pane, that an agent CLI or
+#     a shell started, or of magnum's own binaries. A group is one app, signal and set of top frames (the kernel's,
+#     pthread's and libc's skipped), with the magnum runs at work then from the review registry, the factory's agents
+#     store, a local review round and an eval replay. It leaves out other processes, a report older than the since, one
+#     that is no crash and one it cannot read. It shows nothing of a report beyond its app, signal, frames and times. It
+#     counts launchd's sandbox denials by requestor from a log show cut at a day and at a time limit. On Linux it lists
+#     coredumpctl's core dumps, or says it read none. Every report is synthetic: a header JSON line and a body JSON
+#     line, with placeholder paths.
+cr=$tmp/crash
+mkdir -p "$cr/reports/Retired" "$cr/tasks/7/local-review/1-local-abc" "$cr/eval/20261207-120000/cases/miss-1"
+# ips <file> <proc> <parent> <responsible> <capture time> <signal> <frames JSON>: a crash report as macOS writes it, the
+# frames' images by index (0 libsystem_kernel, 1 libsystem_pthread, 2 libsystem_c, 3 HIServices, 4 an app framework),
+# with a path, an argument and an environment value that must never show.
+ips() {
+    printf '{"app_name":"%s","timestamp":"%s","bug_type":"309","name":"%s"}\n' "$2" "$5" "$2" >"$1"
+    printf '{"procName":"%s","procPath":"/Users/alice/SECRET-PATH/%s","parentProc":"%s","responsibleProc":"%s","captureTime":"%s","exception":{"type":"EXC_CRASH","signal":"%s"},"asi":{"Example":["SECRET-ASI TOKEN=hunter2"]},"faultingThread":0,"threads":[{"triggered":true,"frames":%s}],"usedImages":[{"name":"libsystem_kernel.dylib","path":"/usr/lib/system/libsystem_kernel.dylib"},{"name":"libsystem_pthread.dylib"},{"name":"libsystem_c.dylib"},{"name":"HIServices"},{"name":"Example Framework","path":"/Users/alice/SECRET-PATH/Example Framework"}]}\n' \
+        "$2" "$2" "$3" "$4" "$5" "$6" "$7" >>"$1"
+}
+abort='[{"imageIndex":0,"symbol":"__pthread_kill"},{"imageIndex":1,"symbol":"pthread_kill"},{"imageIndex":2,"symbol":"abort"},{"imageIndex":3,"symbol":"_RegisterApplication"},{"imageIndex":3,"symbol":"GetCurrentProcess"},{"imageIndex":4,"symbol":"ChromeMain"},{"imageIndex":4}]'
+trap5='[{"imageIndex":4},{"imageIndex":4,"symbol":"XRE_main"}]'
+# Two Chrome aborts in a codex-review run (one started by codex, one whose parent exited before the report, in a pane), a
+# Firefox trap in the Retired folder in an eval replay's, a local review round's and a factory writer's runs, and
+# magnum's own binary killed outside any run. Left out: a mail app no pane or agent started, a report older than the
+# since, a report that is no crash (a header line alone), one that is no JSON and a .crash file.
+ips "$cr/reports/Google Chrome-2026-12-07-120639.ips" 'Google Chrome' codex herdr-core '2026-12-07 12:06:39.7683 +0200' SIGABRT "$abort"
+ips "$cr/reports/Google Chrome-2026-12-07-121500.ips" 'Google Chrome' 'Exited process' herdr-core '2026-12-07 12:15:00.1200 +0200' SIGABRT "$abort"
+ips "$cr/reports/Retired/firefox-2026-12-07-130000.ips" firefox codex iTerm2 '2026-12-07 13:00:00.0000 +0000' SIGTRAP "$trap5"
+ips "$cr/reports/magnum-2026-12-08-090000.ips" magnum launchd '' '2026-12-08 09:00:00.0000 +0000' 'SIGKILL (Code Signature Invalid)' "$trap5"
+ips "$cr/reports/Mail-2026-12-07-120000.ips" Mail launchd Mail '2026-12-07 12:00:00.0000 +0000' SIGSEGV "$abort"
+ips "$cr/reports/old-2026-11-01-000000.ips" 'Google Chrome' codex herdr-core '2026-11-01 00:00:00.0000 +0000' SIGABRT "$abort"
+TZ=UTC touch -t 202611010000 "$cr/reports/old-2026-11-01-000000.ips"
+echo '{"bug_type":"288","name":"stacks"}' >"$cr/reports/stacks-2026-12-07.ips"
+echo 'not json SECRET-PATH' >"$cr/reports/broken-2026-12-07.ips"
+echo 'Process: SECRET-PATH' >"$cr/reports/legacy-2026-12-07.crash"
+# The registries: a copy of the review registry with a codex-review run on example/app#2 from 10:00 to 10:20 and a
+# claude-review run that ended before the first crash, the columns the crash section reads added. The factory's agents
+# store has a writer of task 4 at work without an end. Then a local review round of task 7 and an eval replay.
+cp "$ev/magnum.db" "$cr/magnum.db"
+sqlite3 "$cr/magnum.db" <<'SQL'
+alter table runs add column verified_at text;
+alter table prs add column url text;
+insert into runs (id, pr_id, round, role, kind, state, created_at, submitted_at, ended_at) values
+  ('cx1', 2, 3, 'codex-review', 'rereview', 'ended', '2026-12-07T09:59:50Z', '2026-12-07T10:00:00Z', '2026-12-07T10:20:00.123456789Z'),
+  ('cl1', 2, 3, 'claude-review', 'rereview', 'ended', '2026-12-07T09:00:00Z', '2026-12-07T09:00:05Z', '2026-12-07T09:30:00Z');
+SQL
+for f in "$cr/agents.db" "$cr/tasks/7/local-review/1-local-abc/magnum.db" "$cr/eval/20261207-120000/cases/miss-1/magnum.db"; do
+    sqlite3 "$f" <<'SQL'
+create table repos (id integer primary key, owner text, name text);
+create table prs (id integer primary key, repo_id integer, number integer, url text);
+create table runs (id text primary key, pr_id integer, round integer, role text, kind text, outcome text, report_path text,
+  created_at text, submitted_at text, ended_at text, verified_at text, prompt_text text not null default '');
+insert into repos values (1, 'factory', 'app');
+insert into prs values (1, 1, 4, 'https://example.com/task/4');
+SQL
+done
+sqlite3 "$cr/agents.db" "insert into runs (id, pr_id, round, role, kind, created_at, submitted_at) values
+  ('w4', 1, 1, 'fx-writer', 'initial', '2026-12-07T12:00:00Z', '2026-12-07T12:00:01Z');"
+sqlite3 "$cr/tasks/7/local-review/1-local-abc/magnum.db" "insert into runs (id, pr_id, round, role, kind, created_at, submitted_at,
+  ended_at) values ('l7', 1, 1, 'codex-review', 'initial', '2026-12-07T12:50:00Z', '2026-12-07T12:50:01Z', '2026-12-07T13:10:00Z');"
+sqlite3 "$cr/eval/20261207-120000/cases/miss-1/magnum.db" "insert into runs (id, pr_id, round, role, kind, created_at, submitted_at,
+  ended_at) values ('e1', 1, 1, 'claude-review', 'initial', '2026-12-07T12:55:00Z', '2026-12-07T12:55:01Z', '2026-12-07T13:05:00Z');"
+cat >"$cr/log-show.txt" <<'LOG'
+Timestamp               Ty Process[PID:TID]
+2026-12-08 16:03:23.566 Df launchd[1:418b593] [gui/501 [100021]:] denied lookup: name = com.apple.logd, flags = 0x9, requestor = zsh[4711], error = 159: Sandbox restriction
+2026-12-08 16:03:24.100 Df launchd[1:418b593] [gui/501 [100021]:] denied lookup: name = com.apple.logd, flags = 0x9, requestor = zsh[4712], error = 159: Sandbox restriction
+2026-12-08 16:05:00.000 Df launchd[1:418b593] [gui/501 [100021]:] denied lookup: name = com.apple.windowserver.active, flags = 0x9, requestor = Google Chrome[4800], error = 159: Sandbox restriction
+2026-12-08 16:06:00.000 Df launchd[1:418b593] [gui/501 [100021]:] service started: name = com.example.other
+LOG
+crash_env=(MAGNUM_DB="$cr/magnum.db" MAGNUM_REVIEWS="$ev/reviews" MAGNUM_FACTORY_DB="$cr/none.db" MAGNUM_FACTORY_AGENTS_DB="$cr/agents.db"
+    MAGNUM_FACTORY_TASKS="$cr/tasks" MAGNUM_EVAL_DIR="$cr/eval" MAGNUM_CRASH_DIRS="$cr/reports:$cr/no-such-folder" MAGNUM_CRASH_OS=Darwin)
+run env "${crash_env[@]}" FAKE_LOG_SHOW="$cr/log-show.txt" FAKE_LOG_ARGS="$cr/log-args" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/out"
+c_md=$cr/out/evidence.md
+[[ $rc == 0 ]] || fail "evidence.sh runs with crash reports (rc $rc)"
+csect() { sed -n '/^## Crashes/,/^## /p' "$1"; }
+csect "$c_md" | grep -Fxq '| Google Chrome | SIGABRT | _RegisterApplication < GetCurrentProcess < ChromeMain | agent, pane | 2 | 2026-12-07 10:06 | 2026-12-07 10:15 | 2 | codex-review example/app#2 (2) |' ||
+    fail "two Chrome aborts in one codex-review run are one group with its run: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
+csect "$c_md" | grep -Fxq '| firefox | SIGTRAP | Example Framework < XRE_main | agent | 1 | 2026-12-07 13:00 | 2026-12-07 13:00 | 1 | claude-review eval miss-1 (1), codex-review task 7 local review (1), fx-writer task 4 (1) |' ||
+    fail "a crash in the Retired folder is read, and its runs come from an eval replay, a local review round and the factory: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
+csect "$c_md" | grep -Fxq '| magnum | SIGKILL (Code Signature Invalid) | Example Framework < XRE_main | magnum | 1 | 2026-12-08 09:00 | 2026-12-08 09:00 | 0 | - |' ||
+    fail "magnum's own crash is kept, in no run: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
+csect "$c_md" | grep -Fxq '7 reports read: 4 kept, 1 of other processes left out, 1 no crash, 0 from before the since, 1 unreadable.' &&
+    csect "$c_md" | grep -Fq 'Runs read from 4 registries: the review registry, the factory'"'"'s agents store, and the local review rounds (1) and eval replays (1) written since' &&
+    ! csect "$c_md" | grep -Eq '^\| (Mail|Google Chrome .*2026-11-01)' ||
+    fail "the counts say what was kept and what was left out, and the mail app and the old report are not listed: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
+! grep -Eq 'SECRET|hunter2|/Users/alice|__pthread_kill|pthread_kill|abort <' "$c_md" ||
+    fail "a crash shows nothing beyond its app, signal, frames and times: $(grep -Eo '.{0,40}(SECRET|hunter2|/Users/alice|pthread_kill|abort <).{0,20}' "$c_md" | head -3 | tr '\n' ';')"
+ok "evidence.sh groups the crashes of panes, agents and magnum by app, signal and top frames, with the runs at work then"
+csect "$c_md" | grep -Fxq '| zsh | com.apple.logd | 2 | 2026-12-08 16:03 |' &&
+    csect "$c_md" | grep -Fxq '| Google Chrome | com.apple.windowserver.active | 1 | 2026-12-08 16:05 |' &&
+    csect "$c_md" | grep -Fxq '3 denials of 2 requestor and service pairs.' && ! csect "$c_md" | grep -Fq 'com.example.other' &&
+    [[ $(tr '\n' ' ' <"$cr/log-args") == "show --last 1440m --timezone UTC --style compact --predicate process == \"launchd\" AND eventMessage CONTAINS \"Sandbox restriction\" " ]] ||
+    fail "launchd's sandbox denials are counted by requestor and service from a day of log show: $(tr '\n' ' ' <"$cr/log-args"); $(csect "$c_md" | tail -12 | tr '\n' ';')"
+ok "evidence.sh counts launchd's sandbox denials by requestor and service, from a log show cut at a day"
+start=$SECONDS
+run env "${crash_env[@]}" FAKE_LOG_SLEEP=30 MAGNUM_CRASH_LOG_TIMEOUT=0.5 "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/slow"
+[[ $rc == 0 && $((SECONDS - start)) -lt 20 ]] && grep -Fxq '(log show took over 0.5 s: the denials are left out)' "$cr/slow/evidence.md" &&
+    grep -q '^| Google Chrome | SIGABRT ' "$cr/slow/evidence.md" ||
+    fail "a log show past the time limit is cut and its denials left out, the crashes kept (rc $rc, $((SECONDS - start))s): $(csect "$cr/slow/evidence.md" | tail -5 | tr '\n' ';')"
+ok "evidence.sh cuts a log show past its time limit and says the denials are left out"
+# Linux: coredumpctl's core dumps since the since, by program and signal, the second one in the claude-review run, and
+# no log show. Without coredumpctl, a line says that no crash report was read.
+mkdir -p "$cr/linux-bin"
+cat >"$cr/linux-bin/coredumpctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >"$FAKE_COREDUMP_ARGS"
+echo '[{"time":1796634000000000,"pid":101,"uid":1000,"gid":1000,"sig":11,"corefile":"present","exe":"/home/alice/SECRET-PATH/app-server","size":1},
+ {"time":1796634600000000,"pid":102,"uid":1000,"gid":1000,"sig":11,"corefile":"present","exe":"/home/alice/SECRET-PATH/app-server","size":1},
+ {"time":1795536000000000,"pid":103,"uid":1000,"gid":1000,"sig":6,"corefile":"none","exe":"/usr/bin/old","size":1}]'
+EOF
+chmod +x "$cr/linux-bin/coredumpctl"
+crash_env[${#crash_env[@]} - 1]=MAGNUM_CRASH_OS=Linux
+run env PATH="$cr/linux-bin:$PATH" "${crash_env[@]}" FAKE_COREDUMP_ARGS="$cr/coredump-args" FAKE_LOG_ARGS="$cr/linux-log-args" \
+    "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux"
+[[ $rc == 0 ]] && csect "$cr/linux/evidence.md" | grep -Fxq '| app-server | SIGSEGV | - | core dump | 2 | 2026-12-07 09:00 | 2026-12-07 09:10 | 1 | claude-review example/app#2 (1) |' &&
+    ! grep -Eq 'SECRET|/home/alice|^\| old ' "$cr/linux/evidence.md" && [[ ! -e $cr/linux-log-args ]] &&
+    [[ $(tr '\n' ' ' <"$cr/coredump-args") == "--no-pager --json=short list --since 2026-12-01 00:00:00 UTC " ]] ||
+    fail "on Linux the core dumps since the since are grouped by program and signal (rc $rc): $(cat "$cr/coredump-args" 2>/dev/null | tr '\n' ' '); $(csect "$cr/linux/evidence.md" | tr '\n' ';' | cut -c1-600)"
+run env "${crash_env[@]}" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux-none"
+[[ $rc == 0 ]] && grep -Fxq '(crash reports were not read: this machine runs Linux and coredumpctl is not on PATH)' "$cr/linux-none/evidence.md" ||
+    fail "on Linux without coredumpctl evidence.sh says it read no crash report (rc $rc): $(csect "$cr/linux-none/evidence.md" | tr '\n' ';')"
+ok "evidence.sh lists coredumpctl's core dumps on Linux, and says it read none without coredumpctl"
 
 echo "selftest: $checks checks passed"

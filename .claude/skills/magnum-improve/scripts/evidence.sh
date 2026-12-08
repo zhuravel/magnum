@@ -18,7 +18,12 @@
 # recommended answers by role, what they asked of the operator, and the liaison's notes (each task folder's notes.md,
 # scrubbed by scrub.py in a process of its own, a note whose scrub takes over MAGNUM_SCRUB_TIMEOUT seconds left out:
 # a finite number above 0, else 30).
-# It reads the registries with sqlite3 -readonly and never writes to them.
+# At its end evidence.md has the crashes: the crash reports macOS wrote since <since> of a process in a pane, one an agent
+# CLI or a shell started, or magnum's own, grouped by app, signal and top frames with the magnum runs at work then, and
+# launchd's sandbox denials of the last day at most (log show, cut at MAGNUM_CRASH_LOG_TIMEOUT seconds: a finite number
+# above 0, else 120). On Linux it has the core dumps coredumpctl lists. MAGNUM_CRASH_DIRS (folders separated by colons) and
+# MAGNUM_EVAL_DIR replace the crash folders and the eval replays' folder, and MAGNUM_CRASH_OS the system's name.
+# It reads the registries read-only (sqlite3 -readonly, and mode=ro in the crash section) and never writes to them.
 set -euo pipefail
 
 usage="usage: evidence.sh [--factory-since <since>] <since> <run-dir>"
@@ -1207,6 +1212,431 @@ if not shown:
 PY
 		echo "(the factory's stage times, waits, holds, questions or notes could not be read: see the error evidence.sh printed)" >>"$out"
 fi
+
+# Crashes (lens 5): the crash reports macOS wrote since <since> of a process that ran in a pane (its responsible process
+# is a pane host), that an agent CLI or a shell started (its parent), or of magnum's own binaries, grouped by app,
+# signal and the top frames of the crashed thread, with the magnum runs at work at those times. Then launchd's
+# "Sandbox restriction" denials of the last day at most, by the process that asked. On Linux, the core dumps
+# coredumpctl lists. A crash shows its app, signal, frames and times and nothing else: no path, argument or
+# environment value. The run registries are read only when a crash is kept.
+crash_dirs=${MAGNUM_CRASH_DIRS:-$HOME/Library/Logs/DiagnosticReports:/Library/Logs/DiagnosticReports}
+evaldir=${MAGNUM_EVAL_DIR:-$HOME/.local/state/magnum/eval}
+python3 -I - "$since" "$crash_dirs" "$db" "$adb" "$ftasks" "$evaldir" >>"$out" <<'PY' ||
+import glob, json, math, os, re, signal, sqlite3, stat, subprocess, sys, textwrap
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+
+since_s, crash_dirs, db, adb, ftasks, evaldir = sys.argv[1:7]
+since = datetime.strptime(since_s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+now = datetime.now(timezone.utc)
+system = os.environ.get("MAGNUM_CRASH_OS") or os.uname().sysname
+
+# A report is kept when its process ran in a pane (the responsible process is a pane host), when an agent CLI or a
+# shell started it (its parent), or when it is one of magnum's own binaries. The names compare in lower case.
+PANE_HOSTS = {"herdr-core", "herdr", "rex", "iterm2", "terminal"}
+AGENT_PARENTS = {"codex", "claude", "node", "sh", "bash", "zsh", "dash", "fish"}
+OWN = {"magnum", "magnum-relay"}
+# The frames of an abort or a kill (the kernel, pthread and libc) say nothing of the cause: the top frames skip them.
+SKIP_IMAGES = {"libsystem_kernel.dylib", "libsystem_pthread.dylib", "libsystem_c.dylib"}
+TOP, MAX_FILES, MAX_BYTES, MAX_GROUPS, MAX_DBS, MAX_DENIALS = 3, 5000, 16 << 20, 40, 300, 25
+GRACE, NO_END = timedelta(minutes=2), timedelta(hours=2)
+DENIAL_MINUTES = 24 * 60
+DENIAL = re.compile(r"Sandbox restriction")
+REQUESTOR, SERVICE = re.compile(r"requestor = ([^\[,]+)"), re.compile(r"\bname = ([^,]+)")
+PAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)/pull/(\d+)$")
+LINUX_SIGNALS = {3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE", 9: "SIGKILL",
+                 11: "SIGSEGV", 24: "SIGXCPU", 25: "SIGXFSZ", 31: "SIGSYS"}
+
+
+def seconds(value, default):
+    """A time limit in seconds: a finite number above 0, else default."""
+    try:
+        s = float(value)
+    except (TypeError, ValueError):
+        return default
+    return s if math.isfinite(s) and s > 0 else default
+
+
+LOG_TIMEOUT = seconds(os.environ.get("MAGNUM_CRASH_LOG_TIMEOUT"), 120.0)
+
+
+def count(n, one, many):
+    return "%d %s" % (n, one if n == 1 else many)
+
+
+def cell(s, n=60):
+    s = " ".join(str(s if s is not None else "-").split()).replace("|", "/").replace("`", "'")
+    return s if len(s) <= n else s[:n - 3] + "..."
+
+
+def utc(t):
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def ts(s):
+    """An RFC 3339 time as the registries write it (a Z or an offset, up to nanoseconds), or None."""
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", s.replace("Z", "+00:00")))
+    except ValueError:
+        return None
+
+
+def command(args):
+    """(status, stdout, stderr) of a command cut at LOG_TIMEOUT seconds, its whole process group killed then. The
+    status is None when it timed out, and "missing" when it cannot start."""
+    try:
+        p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
+    except OSError:
+        return "missing", "", ""
+    try:
+        out, err = p.communicate(timeout=LOG_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.communicate()
+        return None, "", ""
+    return p.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+def report_files():
+    """(mtime, size, path) of each .ips file in the crash folders and one level below them (Retired), changed since
+    since, newest first: plain files only, no link followed."""
+    found = []
+    for root in (d for d in crash_dirs.split(":") if d):
+        for top, dirs, files in os.walk(root):
+            if top != root:
+                dirs[:] = []
+            for name in files:
+                if not name.endswith(".ips"):
+                    continue
+                path = os.path.join(top, name)
+                try:
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode) and st.st_mtime >= since.timestamp():
+                    found.append((st.st_mtime, st.st_size, path))
+    found.sort(reverse=True)
+    return found
+
+
+def read_report(path, size):
+    """(header, body) of a crash report: a JSON header line and a JSON body. Raises OSError or ValueError."""
+    if size > MAX_BYTES:
+        raise ValueError("over the size cap")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        text = f.read(MAX_BYTES + 1).decode("utf-8", "replace")
+    head, _, rest = text.partition("\n")
+    header = json.loads(head)
+    body = json.loads(rest) if rest.strip() else {}
+    if not isinstance(header, dict) or not isinstance(body, dict):
+        raise ValueError("no JSON object")
+    return header, body
+
+
+def report_time(header, body, mtime):
+    for s in (body.get("captureTime"), header.get("timestamp")):
+        for fmt in ("%Y-%m-%d %H:%M:%S.%f %z", "%Y-%m-%d %H:%M:%S %z"):
+            try:
+                return datetime.strptime(str(s).strip(), fmt)
+            except ValueError:
+                pass
+    return datetime.fromtimestamp(mtime, timezone.utc)
+
+
+def kept_as(body):
+    """Why a crash is kept: magnum (one of its binaries), agent (an agent CLI or a shell started it), pane (it ran in a
+    pane host's process tree), or None for any other process."""
+    if str(body.get("procName") or "").lower() in OWN:
+        return "magnum"
+    if str(body.get("parentProc") or "").lower() in AGENT_PARENTS:
+        return "agent"
+    if str(body.get("responsibleProc") or "").lower() in PANE_HOSTS:
+        return "pane"
+    return None
+
+
+def top_frames(body):
+    """The first TOP frames of the crashed thread outside SKIP_IMAGES: a frame's symbol, else its image's name."""
+    threads = body.get("threads") if isinstance(body.get("threads"), list) else []
+    n = body.get("faultingThread")
+    thread = threads[n] if isinstance(n, int) and 0 <= n < len(threads) else next(
+        (t for t in threads if isinstance(t, dict) and t.get("triggered")), None)
+    if not isinstance(thread, dict):
+        return ()
+    images = body.get("usedImages") if isinstance(body.get("usedImages"), list) else []
+    out = []
+    for frame in thread.get("frames") or []:
+        if not isinstance(frame, dict):
+            continue
+        i = frame.get("imageIndex")
+        image = images[i] if isinstance(i, int) and 0 <= i < len(images) and isinstance(images[i], dict) else {}
+        name = os.path.basename(str(image.get("name") or "?"))
+        if name in SKIP_IMAGES:
+            continue
+        out.append(cell(frame.get("symbol") or name, 50))
+        if len(out) == TOP:
+            break
+    return tuple(out)
+
+
+def mac_crashes(groups):
+    """Counts of the crash reports read, kept and left out, the kept ones put into groups by app, signal and top
+    frames."""
+    files = report_files()
+    counts = Counter(read=len(files))
+    for mtime, size, path in files[:MAX_FILES]:
+        try:
+            header, body = read_report(path, size)
+        except (OSError, ValueError, RecursionError):
+            counts["unreadable"] += 1
+            continue
+        if "exception" not in body or not (body.get("procName") or header.get("name")):
+            counts["other"] += 1
+            continue
+        t = report_time(header, body, mtime)
+        if t < since:
+            counts["before"] += 1
+            continue
+        why = kept_as(body)
+        if not why:
+            counts["left out"] += 1
+            continue
+        exc = body.get("exception") if isinstance(body.get("exception"), dict) else {}
+        app = body.get("procName") or header.get("app_name") or header.get("name")
+        key = (cell(app, 40), cell(exc.get("signal") or exc.get("type") or "-", 40), top_frames(body))
+        g = groups.setdefault(key, {"times": [], "via": Counter()})
+        g["times"].append(t)
+        g["via"][why] += 1
+        counts["kept"] += 1
+    counts["capped"] = max(0, len(files) - MAX_FILES)
+    return counts
+
+
+def linux_crashes(groups):
+    """Counts of the core dumps coredumpctl lists since since, put into groups by program and signal. None without
+    coredumpctl, and a count of timeout or no json when it took too long or printed no JSON."""
+    status, out, _ = command(["coredumpctl", "--no-pager", "--json=short", "list", "--since",
+                                since.strftime("%Y-%m-%d %H:%M:%S UTC")])
+    if status == "missing":
+        return None
+    if status is None:
+        return {"timeout": 1}
+    if status != 0 and not out.strip():
+        return Counter()
+    try:
+        rows = json.loads(out)
+    except ValueError:
+        return {"no json": 1}
+    counts = Counter()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            t = datetime.fromtimestamp(int(row.get("time")) / 1e6, timezone.utc)
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+        if t < since:
+            continue
+        sig = row.get("sig")
+        key = (cell(os.path.basename(str(row.get("exe") or "?")), 40),
+               LINUX_SIGNALS.get(sig, str(sig)) if isinstance(sig, int) else cell(sig or "-", 20), ())
+        g = groups.setdefault(key, {"times": [], "via": Counter()})
+        g["times"].append(t)
+        g["via"]["core dump"] += 1
+        counts["kept"] += 1
+    return counts
+
+
+def connect(path):
+    """A read-only connection. A registry in WAL mode with no -shm beside it (a finished round's) opens immutable."""
+    last = None
+    for mode in ("mode=ro", "mode=ro&immutable=1"):
+        con = None
+        try:
+            con = sqlite3.connect("file:%s?%s" % (quote(path), mode), uri=True, timeout=5)
+            con.execute("select count(*) from sqlite_master").fetchone()
+            return con
+        except sqlite3.Error as e:
+            last = e
+            if con is not None:
+                con.close()
+    raise last
+
+
+def pr_label(owner, name, number, url):
+    m = PAGE.match(url or "")
+    if m:
+        return "%s/%s#%s" % m.groups()
+    if owner == "factory":
+        return "task %s" % number
+    return "%s/%s#%s" % (owner, name, number) if owner and name else "-"
+
+
+def registries():
+    """(path, where) of each run registry: the review registry and the factory's agents store, which name each run's
+    PR, then the factory's local review rounds and the eval replays written since since, which name their task and
+    case (their PRs are stand-ins), newest first, MAX_DBS at most. Then how many local review rounds and eval replays
+    there are."""
+    found = []
+    for pattern, where in ((os.path.join(glob.escape(ftasks), "*", "local-review", "*", "magnum.db"), "task %s local review"),
+                           (os.path.join(glob.escape(evaldir), "*", "cases", "*", "magnum.db"), "eval %s")):
+        for path in glob.glob(pattern):
+            parts = path.split(os.sep)
+            label = where % (parts[-4] if "local review" in where else parts[-2])
+            try:
+                mtime = max(os.stat(p).st_mtime for p in (path, path + "-wal") if os.path.exists(p))
+            except (OSError, ValueError):
+                continue
+            if mtime >= since.timestamp():
+                found.append((mtime, path, label))
+    found.sort(reverse=True)
+    rounds = [(path, label) for _, path, label in found[:MAX_DBS]]
+    return [(db, None), (adb, None)] + rounds, sum(1 for _, _, l in found if l.startswith("task")), \
+        sum(1 for _, _, l in found if l.startswith("eval"))
+
+
+def runs(paths, lo, hi):
+    """(start, end, label) of each run of the registries created from lo to hi, its end GRACE after it ended,
+    NO_END after its start when it has no end. Then the number of registries read and of those that could not be."""
+    out, read, bad = [], 0, 0
+    q = """select r.role, r.created_at, r.submitted_at, r.ended_at, r.verified_at, rp.owner, rp.name, p.number, p.url
+           from runs r left join prs p on p.id = r.pr_id left join repos rp on rp.id = p.repo_id
+           where r.created_at >= ? and r.created_at <= ?"""
+    for path, where in paths:
+        if not os.path.isfile(path):
+            continue
+        try:
+            con = connect(path)
+            try:
+                rows = con.execute(q, (lo, hi)).fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            bad += 1
+            continue
+        read += 1
+        for role, created, submitted, ended, verified, owner, name, number, url in rows:
+            start = ts(submitted) or ts(created)
+            if not start:
+                continue
+            end = ts(ended) or ts(verified)
+            end = max(start, end) + GRACE if end else start + NO_END
+            out.append((start, end, "%s %s" % (role or "-", where or pr_label(owner, name, number, url))))
+    return out, read, bad
+
+
+def denials():
+    """Lines for launchd's sandbox denials of the last DENIAL_MINUTES at most, by requestor and service."""
+    minutes = max(1, min(DENIAL_MINUTES, math.ceil((now - since).total_seconds() / 60)))
+    span = "%d hours" % round(minutes / 60) if minutes >= 120 else "%d minutes" % minutes
+    lines = ["\n### launchd's sandbox denials (the last %s)\n" % span,
+             "Each \"Sandbox restriction\" denial launchd logged of a service lookup, by the process that asked (its name",
+             "as the log cuts it) and the service. A sandboxed browser that cannot reach the WindowServer",
+             "(com.apple.windowserver.active) aborts and shows a crash dialog. Read with `log show --last %dm` and cut at" % minutes,
+             "%g s. Times are UTC.\n" % LOG_TIMEOUT]
+    status, out, _ = command(["log", "show", "--last", "%dm" % minutes, "--timezone", "UTC", "--style", "compact",
+                              "--predicate", 'process == "launchd" AND eventMessage CONTAINS "Sandbox restriction"'])
+    if status == "missing":
+        return lines + ["(log is not on PATH: the denials are left out)"]
+    if status is None:
+        return lines + ["(log show took over %g s: the denials are left out)" % LOG_TIMEOUT]
+    if status != 0:
+        return lines + ["(log show failed with status %s: the denials are left out)" % status]
+    pairs, last = Counter(), {}
+    for line in out.splitlines():
+        if not DENIAL.search(line):
+            continue
+        r, s = REQUESTOR.search(line), SERVICE.search(line)
+        key = (cell(r.group(1) if r else "-", 40), cell(s.group(1) if s else "-", 60))
+        pairs[key] += 1
+        last[key] = max(last.get(key, ""), line[:16])
+    if not pairs:
+        return lines + ["No denial in that time."]
+    lines += ["| requestor | service | n | last |", "|---|---|---|---|"]
+    for (r, s), n in pairs.most_common(MAX_DENIALS):
+        lines.append("| %s | %s | %d | %s |" % (r, s, n, last[(r, s)]))
+    lines.append("\n%d denials of %d requestor and service pairs%s." % (
+        sum(pairs.values()), len(pairs), ", the top %d shown" % MAX_DENIALS if len(pairs) > MAX_DENIALS else ""))
+    return lines
+
+
+print("\n## Crashes\n")
+groups = {}
+if system == "Darwin":
+    counts = mac_crashes(groups)
+    print(textwrap.fill(
+        "The crash reports macOS wrote since %s (in MAGNUM_CRASH_DIRS, by default your DiagnosticReports and the "
+        "system's, and one folder below) of a process that ran in a pane (its responsible process is herdr-core, herdr, "
+        "rex, iTerm2 or Terminal: via pane), that an agent CLI or a shell started (its parent is codex, claude, node or "
+        "a shell: via agent), or of magnum's own binaries (via magnum). A group is one app with one signal and the same "
+        "top %d frames of its crashed thread, without the kernel's, pthread's and libc's. \"In a run\" counts the "
+        "crashes inside a magnum run (from its prompt to %d minutes after its end, %d hours when it has none), and "
+        "\"runs then\" names the role and PR of those runs, with how many crashes each saw. Times are UTC. A crash "
+        "shows its app, signal, frames and times, nothing else." % (
+            since_s, TOP, GRACE.seconds // 60, NO_END.seconds // 3600), 118))
+elif system == "Linux":
+    counts = linux_crashes(groups)
+    if counts is None:
+        print("(crash reports were not read: this machine runs Linux and coredumpctl is not on PATH)")
+    elif counts.get("timeout") or counts.get("no json"):
+        print("(crash reports were not read: coredumpctl %s)" % (
+            "took over %g s" % LOG_TIMEOUT if counts.get("timeout") else "printed no JSON list"))
+        counts = None
+    else:
+        print("The core dumps coredumpctl lists since %s, by program and signal (coredumpctl names no parent and" % since_s)
+        print("no frames). \"In a run\" and \"runs then\" are as on macOS. Times are UTC.")
+else:
+    counts = None
+    print("(crash reports were not read: evidence.sh reads them on macOS and Linux, and this machine runs %s)" % cell(system, 30))
+
+if counts is not None:
+    if groups:
+        times = [t for g in groups.values() for t in g["times"]]
+        lo = (min(times) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        hi = (max(times) + GRACE).strftime("%Y-%m-%dT%H:%M:%SZ")
+        paths, local, evals = registries()
+        spans, read, bad = runs(paths, lo, hi)
+        print("\n| app | signal | top frames | via | n | first | last | in a run | runs then |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        order = sorted(groups.items(), key=lambda kv: (-len(kv[1]["times"]), -max(kv[1]["times"]).timestamp(), kv[0]))
+        for (app, sig, frames), g in order[:MAX_GROUPS]:
+            seen = Counter()
+            inside = 0
+            for t in g["times"]:
+                labels = {label for start, end, label in spans if start <= t <= end}
+                inside += bool(labels)
+                seen.update(labels)
+            top = sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))
+            then = ", ".join("%s (%d)" % kv for kv in top[:3]) + (", %d more" % (len(top) - 3) if len(top) > 3 else "")
+            print("| %s | %s | %s | %s | %d | %s | %s | %d | %s |" % (
+                app, sig, " < ".join(frames) or "-", ", ".join(sorted(g["via"])), len(g["times"]), utc(min(g["times"])),
+                utc(max(g["times"])), inside, cell(then or "-", 200)))
+        if len(order) > MAX_GROUPS:
+            print("\n%d smaller groups left out." % (len(order) - MAX_GROUPS))
+        print("\nRuns read from %s: the review registry, the factory's agents store, and the local review rounds (%d) and"
+              " eval replays (%d) written since %s%s." % (count(read, "registry", "registries"), local, evals, since_s,
+                                                          ". %s could not be read" % count(bad, "registry", "registries")
+                                                          if bad else ""))
+    else:
+        print("\nNo crash kept.")
+    if system == "Darwin":
+        print("\n%d reports read: %d kept, %d of other processes left out, %d no crash, %d from before the since, %d"
+              " unreadable%s." % (counts["read"] - counts["capped"], counts["kept"], counts["left out"], counts["other"],
+                                  counts["before"], counts["unreadable"],
+                                  ", and %d older ones over the cap of %d not read" % (counts["capped"], MAX_FILES)
+                                  if counts["capped"] else ""))
+if system == "Darwin":
+    print("\n".join(denials()))
+PY
+	echo "(the crash reports could not be read: see the error evidence.sh printed)" >>"$out"
 
 git -C "$repo" log --since="$since" --format='%h %ad %<(150,trunc)%s' --date=short >"$dir/gitlog.txt"
 

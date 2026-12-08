@@ -108,6 +108,15 @@ Every warn and error event kind since `since`, stuck states (`needs_attention`, 
 retried), restarts, infrastructure failures and the daemon log's repeated messages. For each pattern: the root
 cause in the code (file and line), how often it happened, and the smallest fix.
 
+The Crashes section of evidence.md is this lens's too. It groups the crash reports of processes in a pane, of
+processes an agent CLI or a shell started, and of magnum's own binaries. Each group has its app, signal and top
+frames, and the magnum runs (role and PR) at work at those times. It also counts launchd's sandbox denials. For each
+group that repeats, find what started the crash: a role's command, a skill or prompt that sends agents to a tool,
+the sandbox a role runs in, or a magnum step such as a rebuild under a live daemon. If one role's runs hold most of a
+group, the fix is that role's: its instructions, its sandbox setting or a shim for the tool. A crash of magnum's own
+binary is always a finding. Another group that no run holds is likely the operator's own work, and it is no finding.
+Compare the counts with the last run's evidence: if a group keeps growing after its fix landed, the fix did not work.
+
 ## 6. Code health
 
 `git log` since `since` and the diff of each commit. Review for correctness bugs, races, missing tests, dead code,
