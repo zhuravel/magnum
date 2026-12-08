@@ -18,11 +18,17 @@ package app
 // and PR a stack links to it (factoryWork: stacklink.Work over the
 // factory's registry, the walk the factory's marks and magnum's rounds go
 // by), since a stacked task's branch holds the code of the task below (the
-// T6 fix-3 review's P2-2). The other daemon's registry is read the way
-// factoryread reads the factory's (store.ReadForeign: mode=ro, whatever
-// its schema, never created, migrated or written, closed after each read;
-// the T6 fix-3 review's P2-1); a read that fails is a read that cannot
-// tell, which the gate never takes as clear.
+// T6 fix-3 review's P2-2). A clear is a word about the PR it names alone
+// (the T6 fix-4 review's P2-1): it passes over the sessions the PR's own
+// rows hold (magnum's of the PR, the factory's of its own tasks and PR
+// works), never those of the work a stack links to it; magnum's sessions
+// of a linked PR take that PR's own clear, and the factory's rows of a
+// linked task or PR work take none, as the factory's own gate reads them.
+// The other daemon's registry is read the way factoryread reads the
+// factory's (store.ReadForeign: mode=ro, whatever its schema, never
+// created or migrated, no row written, closed after each read; the T6
+// fix-3 review's P2-1); a read that fails is a read that cannot tell,
+// which the gate never takes as clear.
 
 import (
 	"context"
@@ -50,7 +56,8 @@ const (
 // registry st (magnum's, or a dry run's copy of it): the Codex sessions of
 // row prID there, and those of the rest of the PR's work (linkedWork: the
 // factory's, and st's of every PR a stack links to it, st's as its own),
-// those started before the PR's flag was last cleared by hand marked so.
+// those of the PR's own rows started before the PR's flag was last cleared
+// by hand marked so, and those of a linked PR before that PR's own clear.
 func reviewReader(st *store.Store, l paths.Layout) agents.WorkReader {
 	return func(ctx context.Context, prID int64) ([]agents.WorkSession, error) {
 		ws, err := agents.RegistrySessions(ctx, st, "", prID)
@@ -118,8 +125,9 @@ func markCleared(ws []agents.WorkSession, cleared time.Time) {
 // and of the rest of its work: magnum's registry's of the PR
 // (ReviewPRSessions: live, else layout l's read only), and the factory's of
 // its work and magnum's of every PR a stack links to it (linkedWork), each
-// started before the PR's Codex flag was last cleared by hand marked
-// Cleared: the live work a gate of another registry reads (an eval
+// of the PR's own rows started before the PR's Codex flag was last cleared
+// by hand, and each of a linked PR started before that PR's own clear,
+// marked Cleared: the live work a gate of another registry reads (an eval
 // replay's, the retro's classifier's, the staging resolver's).
 func PRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo string, number int) ([]agents.WorkSession, error) {
 	ws, cleared, err := ReviewPRSessions(ctx, live, l, repo, number)
@@ -135,12 +143,13 @@ func PRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo str
 
 // linkedWork are the Codex sessions of PR number of repo's work besides
 // its own in magnum's registry: the factory's (FactoryPRSessions: the rows
-// of every task and PR work of the PR and of the tasks a stack links to it)
-// and magnum's of every other PR of that work (live's, named name: "" when
-// live is the reading manager's own registry; else layout l's registry
-// read only, named RegistryReview), each started before cleared (the PR's
-// last clear by hand; zero: never) or before its own PR's last clear
-// marked Cleared.
+// of every task and PR work of the PR and of the tasks a stack links to it,
+// those of the PR's own rows started before cleared, the PR's last clear by
+// hand, marked Cleared) and magnum's of every other PR of that work (live's,
+// named name: "" when live is the reading manager's own registry; else
+// layout l's registry read only, named RegistryReview), each started before
+// its own PR's last clear marked Cleared, never by the PR's clear (the T6
+// fix-4 review's P2-1).
 func linkedWork(ctx context.Context, live *store.Store, name string, l paths.Layout, repo string, number int,
 	cleared time.Time) ([]agents.WorkSession, error) {
 	ws, linked, err := FactoryPRSessions(ctx, l, repo, number, cleared)
@@ -157,7 +166,6 @@ func linkedWork(ctx context.Context, live *store.Store, name string, l paths.Lay
 		if err != nil {
 			return nil, fmt.Errorf("the Codex sessions of %s, which a stack links to %s#%d: %w", p, repo, number, err)
 		}
-		markCleared(lws, cleared)
 		ws = append(ws, lws...)
 	}
 	return ws, nil
@@ -168,7 +176,7 @@ func linkedWork(ctx context.Context, live *store.Store, name string, l paths.Lay
 // by hand (zero: never), whose earlier sessions are marked Cleared: live's
 // when set (the review daemon's own handle), else the registry of layout l
 // (its Scratch aside) read the way factoryread reads the factory's
-// (store.ReadForeign: whatever its schema, never written). A registry, a
+// (store.ReadForeign: whatever its schema, no row written). A registry, a
 // repository or a PR that is not there has none.
 func ReviewPRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo string, number int) ([]agents.WorkSession, time.Time, error) {
 	if live == nil {
@@ -245,17 +253,21 @@ func foreignPRSessions(ctx context.Context, path, repo string, number int) ([]ag
 // repo's work, named RegistryFactory, and the other PRs of that work: those
 // of the rows of its agents store that hold the work (factoryWork: the
 // PR's tasks and PR work, and every task and PR a stack links to them), in
-// layout l (its Scratch aside), each started before cleared (the PR's last
-// clear by hand in magnum's registry; zero: never) marked Cleared. No
-// factory, or none of its rows, has none.
+// layout l (its Scratch aside), each of the PR's own rows (its own tasks'
+// and PR works') started before cleared (the PR's last clear by hand in
+// magnum's registry; zero: never) marked Cleared, and none of the rest: a
+// clear of the PR never passes over the work a stack links to it (the T6
+// fix-4 review's P2-1). No factory, or none of its rows, has none; an
+// agents store that is missing while the factory's registry ties rows to
+// the work is an error (a read that cannot tell).
 func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number int, cleared time.Time) ([]agents.WorkSession, []stacklink.PR, error) {
 	l.Scratch = ""
 	pr := stacklink.PR{Repo: strings.TrimSpace(repo), Number: number}
-	nodes, prs, err := factoryWork(ctx, l, nil, []stacklink.PR{pr})
+	rows, prs, err := factoryWork(ctx, l, nil, []stacklink.PR{pr})
 	if err != nil {
 		return nil, nil, err
 	}
-	ws, err := factoryRowSessions(ctx, l, nodes, cleared)
+	ws, err := factoryRowSessions(ctx, l, rows, cleared)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -265,17 +277,19 @@ func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number 
 // TaskSessions are the Codex sessions of factory task id's work: the
 // factory's (named RegistryFactory: the owner and liaison rows of the task
 // and of every task a stack links to it, the fix rows of their PRs' works:
-// factoryWork) in layout l (its Scratch aside), and magnum's of each of
-// that work's PRs (ReviewPRSessions over live, else l's registry read
-// only), each started before its PR's last clear by hand marked Cleared.
-// None when neither daemon ever made them.
+// factoryWork) in layout l (its Scratch aside), none of them passed over
+// for a clear by hand, as the factory's own gate reads them, and magnum's
+// of each of that work's PRs (ReviewPRSessions over live, else l's
+// registry read only), each started before its PR's last clear by hand
+// marked Cleared. None when neither daemon ever made them; an agents store
+// that is missing while the factory's registry exists is an error.
 func TaskSessions(ctx context.Context, live *store.Store, l paths.Layout, id int64) ([]agents.WorkSession, error) {
 	l.Scratch = ""
-	nodes, prs, err := factoryWork(ctx, l, []int64{id}, nil)
+	rows, prs, err := factoryWork(ctx, l, []int64{id}, nil)
 	if err != nil {
 		return nil, err
 	}
-	ws, err := factoryRowSessions(ctx, l, nodes, time.Time{})
+	ws, err := factoryRowSessions(ctx, l, rows, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -289,43 +303,57 @@ func TaskSessions(ctx context.Context, live *store.Store, l paths.Layout, id int
 	return ws, nil
 }
 
-// factoryWork are the node ids of the rows of the factory's agents store
-// that hold the work of tasks and prs, and that work's PRs, read from the
-// factory's registry of layout l read only: the owner and liaison rows of
-// every task and the fix row of every PR work of stacklink.Work's closure
-// (every PR a task is tied to, every task tied to a PR, every task a stack
-// links one to). A lone PR is read with its rows in one open of the
-// registry (factoryread.PRWork), whose links are read only when a task is
-// tied to the PR (a PR the factory has no task of has none); with no
-// factory, the rows of the given tasks. A read that fails on the way (a
-// held.json: stacklink.HeldUnreadError) is the error, never a shorter
-// work.
-func factoryWork(ctx context.Context, l paths.Layout, tasks []int64, prs []stacklink.PR) ([]string, []stacklink.PR, error) {
+// factoryRows are the node ids of the rows of the factory's agents store
+// that hold a work's sessions (factoryWork): own, the rows of the PR the
+// read is of (its own tasks' owner and liaison rows, its PR works' fix
+// rows), which that PR's clear by hand passes over; linked, the rest of
+// the work's rows (of the tasks and PR works a stack links to it, or of
+// the tasks a read of tasks is of), which no clear passes over; tied,
+// whether the factory's registry, which exists, gave them, so an agents
+// store that is missing beside it is a read that cannot tell (the T6
+// fix-4 review's P3-5), not a work with no factory session.
+type factoryRows struct {
+	own, linked []string
+	tied        bool
+}
+
+// factoryWork are the rows of the factory's agents store that hold the
+// work of tasks and prs, and that work's PRs, read from the factory's
+// registry of layout l read only: the owner and liaison rows of every task
+// and the fix row of every PR work of stacklink.Work's closure (every PR a
+// task is tied to, every task tied to a PR, every task a stack links one
+// to). A lone PR is read with its rows in one open of the registry
+// (factoryread.PRWork), whose links are read only when a task is tied to
+// the PR (a PR the factory has no task of has none); its rows are the
+// own ones, the rest of the work's linked. With no factory, the rows of
+// the given tasks, untied. A read that fails on the way (a held.json:
+// stacklink.HeldUnreadError) is the error, never a shorter work.
+func factoryWork(ctx context.Context, l paths.Layout, tasks []int64, prs []stacklink.PR) (factoryRows, []stacklink.PR, error) {
 	var links *factoryread.Links
+	var own []string
 	var err error
 	if len(tasks) == 0 && len(prs) == 1 {
-		var nodes []string
-		nodes, links, err = factoryread.PRWork(ctx, l, prs[0].Repo, prs[0].Number)
+		own, links, err = factoryread.PRWork(ctx, l, prs[0].Repo, prs[0].Number)
 		switch {
 		case errors.Is(err, factoryread.ErrNoRegistry):
-			return nil, prs, nil
+			return factoryRows{}, prs, nil
 		case err != nil:
-			return nil, nil, err
+			return factoryRows{}, nil, err
 		case links == nil:
-			return nodes, prs, nil
+			return factoryRows{own: own, tied: true}, prs, nil
 		}
 	} else {
 		links, err = factoryread.ReadLinks(ctx, l)
 		switch {
 		case errors.Is(err, factoryread.ErrNoRegistry):
-			return taskNodes(tasks), prs, nil
+			return factoryRows{linked: taskNodes(tasks)}, prs, nil
 		case err != nil:
-			return nil, nil, err
+			return factoryRows{}, nil, err
 		}
 	}
 	tasks, prs, err = stacklink.Work(ctx, links, tasks, prs)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the factory's stack links: %w", err)
+		return factoryRows{}, nil, fmt.Errorf("the factory's stack links: %w", err)
 	}
 	nodes := taskNodes(tasks)
 	for _, p := range prs {
@@ -333,7 +361,8 @@ func factoryWork(ctx context.Context, l paths.Layout, tasks []int64, prs []stack
 			nodes = append(nodes, factoryread.FixNode(w))
 		}
 	}
-	return nodes, prs, nil
+	linked := slices.DeleteFunc(nodes, func(n string) bool { return slices.Contains(own, n) })
+	return factoryRows{own: own, linked: linked, tied: true}, prs, nil
 }
 
 // taskNodes are the node ids of the owner and liaison rows of tasks.
@@ -345,30 +374,49 @@ func taskNodes(tasks []int64) []string {
 	return nodes
 }
 
-// factoryRowSessions are the Codex sessions of the rows of node ids nodes
-// in the factory's agents store of layout l, read only
-// (store.ReadForeign), each started before cleared (zero: never) marked
-// Cleared. A row, or a store, that is not there has none.
-func factoryRowSessions(ctx context.Context, l paths.Layout, nodes []string, cleared time.Time) ([]agents.WorkSession, error) {
-	if len(nodes) == 0 {
+// factoryRowSessions are the Codex sessions of rows in the factory's
+// agents store of layout l, read only (store.ReadForeign) in one snapshot,
+// each of rows.own started before cleared (zero: never) marked Cleared,
+// none of rows.linked. A row that is not there has none; a store that is
+// not there has none unless the factory's registry tied the rows
+// (rows.tied), when it is an error: whether one of their sessions holds a
+// refusal is unknown.
+func factoryRowSessions(ctx context.Context, l paths.Layout, rows factoryRows, cleared time.Time) ([]agents.WorkSession, error) {
+	if len(rows.own) == 0 && len(rows.linked) == 0 {
 		return nil, nil
 	}
-	var ws []agents.WorkSession
+	var own, linked []agents.WorkSession
 	err := store.ReadForeign(ctx, l.FactoryAgentsDB(), func(f *store.Foreign) error {
-		ids, err := f.PRsByNode(ctx, nodes)
-		if err != nil {
+		var err error
+		if own, err = foreignRowSessions(ctx, f, rows.own); err != nil {
 			return err
 		}
-		ss, err := f.Sessions(ctx, ids...)
-		ws = agents.ForeignSessions(RegistryFactory, ss)
+		linked, err = foreignRowSessions(ctx, f, rows.linked)
 		return err
 	})
 	switch {
+	case errors.Is(err, store.ErrNoRegistry) && rows.tied:
+		return nil, fmt.Errorf("%s is missing while the factory's registry ties %d of its rows to the work (moved aside?)", RegistryFactory,
+			len(rows.own)+len(rows.linked))
 	case errors.Is(err, store.ErrNoRegistry):
 		return nil, nil
 	case err != nil:
 		return nil, fmt.Errorf("%s: %w", RegistryFactory, err)
 	}
-	markCleared(ws, cleared)
-	return ws, nil
+	markCleared(own, cleared)
+	return append(own, linked...), nil
+}
+
+// foreignRowSessions are the Codex sessions of the rows of node ids nodes
+// in the factory's agents store f reads, named RegistryFactory.
+func foreignRowSessions(ctx context.Context, f *store.Foreign, nodes []string) ([]agents.WorkSession, error) {
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	ids, err := f.PRsByNode(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
+	ss, err := f.Sessions(ctx, ids...)
+	return agents.ForeignSessions(RegistryFactory, ss), err
 }

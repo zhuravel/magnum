@@ -321,7 +321,8 @@ func (r *Runtime) idleRefusal(ctx context.Context, s store.Session) []Event {
 // EventRefused of role on the session's surface). A read that fails before
 // any refusal is found (a row, a row's sessions, the work) is a wait
 // (codexWait), never clear: the role does not start and gets nothing until
-// a later read says. A role of another kind reads nothing.
+// a later read says. A read a stop or a push cut is the context's error
+// (readCut), no wait. A role of another kind reads nothing.
 func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.Role, target int64) error {
 	if role.AgentKind() != agents.KindCodex || t.ID == 0 {
 		return nil
@@ -331,6 +332,8 @@ func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.R
 	switch {
 	case refused:
 		return fmt.Errorf("%s of %s: %w", role.Name, taskKey(t), errEarlierRefusal)
+	case ctx.Err() != nil:
+		return readCut(ctx)
 	case unread != nil || err != nil:
 		return codexWait(taskKey(t), cmp.Or(unread, err), CodexNeverHint)
 	}
@@ -338,6 +341,8 @@ func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.R
 	switch {
 	case refused:
 		return fmt.Errorf("%s of %s: %w", role.Name, taskKey(t), errEarlierRefusal)
+	case ctx.Err() != nil:
+		return readCut(ctx)
 	case err != nil:
 		return codexWait(taskKey(t), err, CodexNeverHint)
 	}
@@ -350,6 +355,17 @@ func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.R
 // off the work (hint names how).
 func codexWait(who string, err error, hint string) *WaitError {
 	return &WaitError{Who: "codex refusal", What: fmt.Sprintf("the Codex sessions of %s cannot be read for a refusal: %v; %s", who, err, hint)}
+}
+
+// readCut is the error of a read of a work's Codex sessions that a stop or
+// a push cut (ctx ended): the context's error, never a "codex refusal"
+// wait (the T6 fix-4 review's P3-3), whose words send you to take Codex
+// off the work for good; nil while ctx runs.
+func readCut(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("the work's Codex sessions are not read: %w", err)
+	}
+	return nil
 }
 
 // The ways out a wait on a read of a work's Codex sessions that stays
@@ -406,7 +422,9 @@ func (r *Runtime) taskRows(ctx context.Context, id int64) (rows []store.PR, unre
 // belongs to a task, of the task's (a refusal there is the task's, as
 // codexClear's). A read that fails before any refusal is found (the work's
 // task, a row, a row's sessions) waits (a *WaitError): the fixer starts on
-// Codex only once that read says. A fix row not there yet holds no session.
+// Codex only once that read says. A read a stop or a push cut is the
+// context's error (readCut), no wait. A fix row not there yet holds no
+// session.
 func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) error {
 	if role.AgentKind() != agents.KindCodex {
 		return nil
@@ -427,7 +445,11 @@ func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) 
 	if err == nil {
 		err = r.fault("work")
 	}
-	if err != nil && !errors.Is(err, registry.ErrNotFound) {
+	switch {
+	case err == nil, errors.Is(err, registry.ErrNotFound):
+	case ctx.Err() != nil:
+		return readCut(ctx)
+	default:
 		return &WaitError{Who: "codex refusal", What: fmt.Sprintf("the task of PR work %d cannot be read for a Codex refusal: %v", work, err)}
 	}
 	refused, err := r.rowsRefused(ctx, rows, 0, 0)
@@ -444,6 +466,8 @@ func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) 
 	switch {
 	case refused:
 		return fmt.Errorf("the fixer of PR work %d: %w", work, errEarlierRefusal)
+	case ctx.Err() != nil:
+		return readCut(ctx)
 	case unread != nil:
 		return codexWait(fmt.Sprintf("PR work %d", work), unread, codexFlagHint)
 	}

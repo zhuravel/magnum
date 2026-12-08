@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -89,6 +90,68 @@ func TestTheWorkIsEveryTaskAndFixOfItsPRs(t *testing.T) {
 	role.Kind, role.Model, role.Identity = agents.KindCodex, "", "fixer-app"
 	if err := g.r.fixerClear(g.ctx, w.ID, role); !errors.Is(err, errEarlierRefusal) {
 		t.Fatalf("fixerClear of #41's work = %v, want the work's refusal before the fixer starts", err)
+	}
+}
+
+// The T6 fix-4 review's P3-3: the runtime's own reads before a Codex start
+// or text (codexClear before a role's, fixerClear before a fixer's) on a
+// context a stop or a push ended, before the read or in its middle, return
+// the context's error, never a "codex refusal" wait, whose words send you
+// to take Codex off the work for good.
+func TestTheRuntimesReadsOfAWorkCutByAStopAreNoCodexRefusalWait(t *testing.T) {
+	ended := map[string]func(*testing.T, *rig) context.Context{
+		"cancelled": func(_ *testing.T, g *rig) context.Context {
+			ctx, cancel := context.WithCancel(g.ctx)
+			cancel()
+			return ctx
+		},
+		"expired": func(_ *testing.T, g *rig) context.Context {
+			ctx, cancel := context.WithDeadline(g.ctx, time.Unix(1, 0))
+			cancel()
+			return ctx
+		},
+		"stopped at the read of a row's sessions": func(t *testing.T, g *rig) context.Context {
+			t.Helper()
+			ctx, cancel := context.WithCancel(g.ctx)
+			t.Cleanup(cancel)
+			g.onFault = func(read string) {
+				if read == "sessions" {
+					cancel()
+				}
+			}
+			return ctx
+		},
+	}
+	for name, end := range ended {
+		for _, read := range []string{"codexClear", "fixerClear"} {
+			t.Run(name+"/"+read, func(t *testing.T) {
+				g := newRig(t)
+				g.launch("fx-cause")
+				g.fixerIdentity()
+				w, err := g.reg.EnsurePRWork(g.ctx, "example/shop", 7)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := g.reg.UpdatePRWork(g.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Task(g.task.ID) }); err != nil {
+					t.Fatal(err)
+				}
+				g.fixRow(w.ID, "example/shop", 7, fixerHead)
+				g.mu.Lock()
+				ctx := end(t, g)
+				g.mu.Unlock()
+				switch read {
+				case "codexClear":
+					err = g.r.codexClear(ctx, g.task, g.role("fx-critic"), 0)
+				case "fixerClear":
+					role := g.role(config.FactoryFixerRole)
+					role.Kind, role.Model, role.Identity = agents.KindCodex, "", "fixer-app"
+					err = g.r.fixerClear(ctx, w.ID, role)
+				}
+				if wait, ok := errors.AsType[*WaitError](err); ok || !errors.Is(err, ctx.Err()) {
+					t.Fatalf("%s on an ended context = %v (a wait: %+v), want %v", read, err, wait, ctx.Err())
+				}
+			})
+		}
 	}
 }
 

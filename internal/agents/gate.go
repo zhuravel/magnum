@@ -129,7 +129,8 @@ func (m *Manager) WorkRefusal(ctx context.Context, prID int64) error {
 // (resume: the conversation a start resumes, "" for none) or gets a text
 // (own: the session typed into, read whatever the reader returns): every
 // Codex session the reader (Deps.Refusals) finds of the work, but one the
-// operator's word cleared unless it is the conversation to resume, in one
+// operator's word cleared unless it is the conversation to resume or the
+// session typed into (own's row), in one
 // batch that lists each Codex home's day folders once (readSessions). It
 // returns a *RefusedError naming the first session that holds a refusal,
 // an error of ErrRefusalUnknown when no reader is set, the reader fails or
@@ -174,8 +175,10 @@ func (m *Manager) ReadWork(ctx context.Context, ws []WorkSession) error {
 // and one the operator's word cleared only as the conversation to resume.
 // A caller's copy of its own row (own) older than a move of the session's
 // conversation is read with the registry's row, whose conversation is the
-// current one (the T6 fix-3 review's P3-3). A context a push or a stop
-// ended reads nothing (ctxEnded).
+// current one (the T6 fix-3 review's P3-3), whatever the clear's mark on
+// that row: the session typed into is read as own is, and a clear never
+// reopens a conversation to a text (the T6 fix-4 review's P3-4). A context
+// a push or a stop ended reads nothing (ctxEnded).
 func (m *Manager) readWork(ctx context.Context, ws []WorkSession, own *store.Session, resume string) error {
 	if err := ctx.Err(); err != nil {
 		return ctxEnded(err)
@@ -195,11 +198,12 @@ func (m *Manager) readWork(ctx context.Context, ws []WorkSession, own *store.Ses
 		formers, err := m.formerConversations(*own)
 		add(sessionRead{s: *own, formers: formers, unread: err}, "")
 	}
+	typedInto := func(w WorkSession) bool { return own != nil && w.Registry == "" && w.Session.ID == own.ID }
 	for _, w := range ws {
 		switch {
 		case listed[key(w.Registry, w.Session)]:
 			continue // read already (own: first)
-		case w.Cleared && (resume == "" || store.Deref(w.Session.SessionID) != resume):
+		case w.Cleared && (resume == "" || store.Deref(w.Session.SessionID) != resume) && !typedInto(w):
 			continue // the clear stands
 		}
 		if w.Registry != "" {

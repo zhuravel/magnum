@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -125,5 +126,110 @@ func TestAForeignReadOfALockedRegistryIsAnError(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatalf("ReadForeign of a locked registry = nil (read none: %v), want an error", read)
+	}
+}
+
+// readOf7 is a foreign read of the registry at path for PR
+// talkable/talkable#7: its sessions and its last clear by hand.
+func readOf7(t *testing.T, path string) ([]ForeignSession, time.Time, error) {
+	t.Helper()
+	ctx := context.Background()
+	var got []ForeignSession
+	var at time.Time
+	err := ReadForeign(ctx, path, func(f *Foreign) error {
+		ids, err := f.PRsOf(ctx, "talkable/talkable", 7)
+		if err != nil || len(ids) == 0 {
+			return errors.Join(err, errors.New("no PR"))
+		}
+		if at, err = f.CodexFlagClearedAt(ctx, ids[0]); err != nil {
+			return err
+		}
+		got, err = f.Sessions(ctx, ids...)
+		return err
+	})
+	return got, at, err
+}
+
+// The T6 fix-4 review's V4 to V6 and V23: a session of the other daemon's
+// registry that the read cannot read whole (its environment or its record
+// of former conversations does not parse, the registry keeps no key-value
+// records the read knows, it lacks the column of a session's conversation)
+// is Unread, a read that cannot tell, never a session with no Codex home,
+// no former conversation or no conversation.
+func TestAForeignSessionTheReadCannotReadWholeIsUnread(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, st *Store, s Session) []string{
+		"its environment does not parse": func(t *testing.T, st *Store, s Session) []string {
+			t.Helper()
+			return []string{"UPDATE sessions SET env_json = '{not json' WHERE id = " + strconv.FormatInt(s.ID, 10)}
+		},
+		"its former conversations do not parse": func(t *testing.T, st *Store, s Session) []string {
+			t.Helper()
+			if err := st.SetKV(context.Background(), KVSessionFormerConversations(s.ID), "{not json"); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		},
+		"no key-value records the read knows": func(*testing.T, *Store, Session) []string {
+			return []string{"ALTER TABLE kv RENAME COLUMN value TO v"}
+		},
+		"no conversation column": func(*testing.T, *Store, Session) []string {
+			return []string{"ALTER TABLE sessions DROP COLUMN session_id"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, path := foreignFile(t)
+			ctx := context.Background()
+			pr := mustPR(t, st, mustRepo(t, st).ID, 7, PRReviewed)
+			s, err := st.CreateSession(ctx, Session{PRID: pr.ID, Role: "codex-judge", AgentKind: new("codex"),
+				SessionID: new("019a0000-0000-7000-8000-000000000001"), State: SessionClosed, Env: map[string]string{"CODEX_HOME": "/codex/home"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range spoil(t, st, s) {
+				if _, err := st.db.ExecContext(ctx, q); err != nil {
+					t.Fatalf("%s: %v", q, err)
+				}
+			}
+			got, _, err := readOf7(t, path)
+			if err != nil || len(got) != 1 || got[0].Session.ID != s.ID {
+				t.Fatalf("the read = %+v, %v; want the judge's session", got, err)
+			}
+			if got[0].Unread == nil {
+				t.Fatalf("the session %+v (formers %v) read whole, want it Unread", got[0].Session, got[0].Formers)
+			}
+		})
+	}
+}
+
+// The T6 fix-4 review's V7: a clear by hand whose time does not parse
+// clears nothing (zero), never "cleared now", which would pass over every
+// session of the PR.
+func TestAForeignClearWhoseTimeDoesNotParseClearsNothing(t *testing.T) {
+	st, path := foreignFile(t)
+	pr := mustPR(t, st, mustRepo(t, st).ID, 7, PRReviewed)
+	if err := st.SetKV(context.Background(), KVPRCodexFlagCleared(pr.ID), "not a time"); err != nil {
+		t.Fatal(err)
+	}
+	if _, at, err := readOf7(t, path); err != nil || !at.IsZero() {
+		t.Fatalf("CodexFlagClearedAt = %v, %v; want zero", at, err)
+	}
+}
+
+// The T6 fix-4 review's V8: a registry whose path cannot be looked at
+// (its folder refuses a search) is an error, a read that cannot tell,
+// never ErrNoRegistry, which reads as nothing to read.
+func TestAForeignReadOfAPathThatCannotBeLookedAtIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches a folder with no permissions")
+	}
+	_, path := foreignFile(t)
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	err := ReadForeign(t.Context(), path, func(*Foreign) error { return nil })
+	if err == nil || errors.Is(err, ErrNoRegistry) {
+		t.Fatalf("ReadForeign = %v, want an error other than ErrNoRegistry", err)
 	}
 }

@@ -72,6 +72,43 @@ func TestALocalReviewWithoutACodexRoleReadsNoWork(t *testing.T) {
 	}
 }
 
+// The T6 fix-4 review's V18b: the same for a fix cycle's local round: a
+// stop that cancels the tick while the PR work's sessions are read starts
+// no round (with its Codex roles or any other), writes no wait note and no
+// mark.
+func TestAFixRoundsReadCutByAStopStartsNothingAndWaitsOnNothing(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	gateRuntime(t, r.harness)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	watch := r.cfg.WatchFor(w.Repo)
+	roles, gone := r.e.fixRoles(watch, 1, nil)
+	if gone != "" || !r.e.runsCodex(roles) {
+		t.Fatalf("the round's roles before the read %v (gone %q), want a Codex role", roles, gone)
+	}
+	for name, end := range map[string]func(context.Context) (context.Context, context.CancelFunc){
+		"cancelled": context.WithCancel,
+		"expired": func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(ctx, time.Unix(1, 0))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := end(r.ctx)
+			cancel()
+			notes := len(r.events(0, "fix.waits"))
+			out, gone, ok := r.e.fixRolesClear(ctx, w, watch, 1, nil, roles)
+			if ok || len(out) != 0 || gone != "" {
+				t.Fatalf("fixRolesClear = %v, %q, %v; want no round", out, gone, ok)
+			}
+			if got := r.events(0, "fix.waits"); len(got) != notes {
+				t.Fatalf("fix.waits %+v, want no note at a stop", got)
+			}
+			if m := r.work(w.ID).CodexMark; m != nil {
+				t.Fatalf("the work's mark %+v, want none", m)
+			}
+		})
+	}
+}
+
 // The T6 fix-3 review's P3-4: a stop that cancels the tick while a local
 // round's work is read is the stop, never a read that cannot tell: the
 // round does not start, and the task gets no "codex refusal" wait naming

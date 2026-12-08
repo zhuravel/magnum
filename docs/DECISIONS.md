@@ -43101,8 +43101,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     PR work's whole work: its tasks' owner and liaison rows, its PR works' fix rows, and each of its PRs in
     magnum's registry, read only (`runtime.Runtime.WorkSessions`). The other registries are read over SQLite's
     `mode=ro` whatever their schema, never written, and closed after each read (corrected by fix 4: the fix-3 build
-    opened them with the full store open, which wrote the file and refused another schema). A session started
-    before `magnum codex-flag clear` is passed over, but never as the conversation a start resumes.
+    opened them with the full store open, which wrote the file and refused another schema; and by fix 5: no row is
+    written, but a read of a registry its daemon closed leaves an empty `-wal` and the `-shm` index). A session
+    started before `magnum codex-flag clear` is passed over, but never as the conversation a start resumes (fix 5:
+    only a session of the cleared PR's own rows).
   - The per-caller reads stay, as early flags: they give a better outcome, not the safety. A flag before a round
     hands the judge to its fallback; the runtime's `codexClear` and `fixerClear` now read the whole work too
     (`workClear`), so a refusal in magnum's registry sends the factory's role to its fallback before its launch. The
@@ -43147,15 +43149,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     state, start), the former conversations and the PR's last clear by hand. A missing table or column that the PRs
     or sessions are found by fails the read. Another missing column is an unknown of each session
     (`WorkSession.Unread`), but a missing role, agent name or kind is a session that records none. A registry that
-    is not there is nothing to read, and the read never makes one. A locked or unreadable file is an unknown. A
-    clear by hand never passes over a session whose start is not known.
+    is not there is nothing to read, and the read never makes one (corrected by fix 5: but a factory agents store
+    that is missing while the factory's registry ties rows to the work is an unknown; and a read of a registry
+    whose daemon closed it leaves an empty `-wal` and the `-shm` index, which hold no rows). A locked or unreadable
+    file is an unknown. A clear by hand never passes over a session whose start is not known.
   - Stack links: the work of a task or a PR is `stacklink.Work`'s closure. That is every PR a task is tied to,
     every task tied to a PR, and every task a stack links a task to, both ways (`stacklink.Walk`, the walk the
     factory's marks and magnum's rounds go by). The factory's runtime walks its registry
     (`registry.LinkSource`, which the engine's marks now share). The review side walks the factory's registry
     read only (`factoryread.PRWork`: the PR's rows, and the links only when a task is tied to the PR, in one open).
     The review side also reads magnum's own sessions of each linked PR, each passed over when it started before its
-    own PR's clear or the reviewed PR's. An eval replay of a task reads the task's whole work
+    own PR's clear or the reviewed PR's (corrected by fix 5: its own PR's clear alone, and the factory's rows of a
+    linked task take none). An eval replay of a task reads the task's whole work
     (`app.TaskSessions`). A link that cannot be read (a `held.json` that does not parse) is an unknown on both
     sides.
   - P3-3: the gate keys a session it lists twice on its registry, its row id and its conversation, so a caller's
@@ -43170,10 +43175,62 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reads re-reads 0 bytes as the cap fills twice; the fix-3 cap re-read 1.2 MB, the whole work at each fill. A
     gate call on a PR with 10 closed Codex sessions in a Codex home of 365 day folders of 30 rollouts takes about
     20 ms first, then 0.3 ms per call when the factory has no task of the PR, 2.3 ms with one, and 2.4 ms when the
-    PR's task is stacked on another.
+    PR's task is stacked on another. These are on a near-empty factory registry (corrected by fix 5: on one of 400
+    tasks, 20,000 effects, 5,000 requests and 200,000 events, about 1 ms without a factory task and 4.3 to 4.9 ms
+    with a stacked one; see the fix-5 entry).
   - Stays open: the fix-1 review's P3-3 (a helper's refusal after a scratch job's last read stays in the scratch
     registry) and a marked line over 16 MiB, which stays unknown until `magnum factory codex-never` or
     `magnum codex-flag set`.
+- **A clear by hand is a word about the PR it names alone** (2026-12-08, bridge T6 fix 5, the T6 fix-4 review's P2-1
+  and P3-1 to P3-6).
+  - Why: since fix 4 the review side's gate of a PR read the work a stack links to it, but it passed over that work's
+    sessions by the reviewed PR's own clear. After `magnum codex-flag clear #8`, a refusal in a session of the task
+    below (#7's task, or magnum's own session of #7, never cleared) no longer kept Codex off #8, whose branch holds
+    #7's code; and the factory's read of the same work (task B's) still refused (P2-1). A clear is the operator's
+    word about the PR it names, and a refusal in a linked work is a refusal on that work.
+  - The rule: a clear by hand passes over only the sessions the rows of its PR hold: magnum's sessions of that PR, and
+    the factory's rows of that PR's own tasks and PR works (`factoryread.PRWork`'s nodes). magnum's sessions of a
+    linked PR take that PR's own clear; the factory's rows of a linked task or PR work take none, as the factory's own
+    gate and `app.TaskSessions` read every factory row. `linkedWork` no longer marks a linked PR's sessions with the
+    reviewed PR's clear, and `factoryWork` splits the work's rows into the PR's own and the linked ones, read in one
+    snapshot (`factoryRows`). So the gate is stricter than the flag: a clear still lifts a linked flag or mark from
+    before it (engine/codex_links.go), but a refusal in a session of the linked work refuses the next Codex start or
+    text on the PR and flags it again, in words that name that session. On purpose: the gate is the safety, so it is
+    never the looser of the two. Rejected: the linked task's rows taking the clear of that task's own PR, a lever
+    nobody asked for that the factory's side does not have.
+  - P3-1: a read of the other registry (`store.ReadForeign`, and `factoryread`'s of the factory's registry) writes no
+    row and leaves the main file and an existing `-wal` byte for byte. But of a registry whose daemon closed it (no
+    `-wal`, no `-shm`), SQLite makes an empty `-wal` and the `-shm` index for the reader, with the main file's mode.
+    They hold no rows; the daemon's next open uses them, migrates and writes as after its own close, and makes the
+    three files 0600 (`store.Open`). Not avoided: SQLite skips them only for a read that takes no locks
+    (`immutable=1`), which a daemon starting meanwhile could checkpoint into the main file under. The comments,
+    README and the fix-4 entry said the read never writes the file or its WAL; they say this now.
+  - P3-2: tests for the paths that turned a read that cannot tell into clear and that no test held (the fix-4
+    review's V25, V11b, V23, V4 to V9, V18b): an eval replay of a task passes over no factory row for a clear; a PR
+    work of no task is the PR's work; a missing `session_id` column, an environment or a record of former
+    conversations that does not parse, and a `kv` table the read cannot use make the session unread; a clear whose
+    time does not parse clears nothing; a path that cannot be looked at is an error, not "no registry"; a linked
+    PR whose read fails is an error; a fix round's read that a stop cut starts nothing and writes no note.
+  - P3-3: the runtime's own reads before a Codex start or text (`codexClear`, `fixerClear`) return the context's
+    error when a stop or a push ended it, before the read or in its middle (`readCut`), never a `codex refusal` wait
+    naming `magnum factory codex-never`.
+  - P3-4: the gate reads the registry's row of the session typed into whatever the clear's mark on it, so a caller's
+    copy older than a move of the conversation never types into a new conversation that holds a refusal because the
+    clear marks the row.
+  - P3-5: a factory agents store that is missing while the factory's registry ties rows to the work (the PR's tasks
+    or PR work, a task's work) is a read that cannot tell, not "no factory session": the store was moved aside or its
+    link dangles. With no row tied, or no factory registry at all, it is still nothing to read. An eval replay of a
+    task on a machine whose factory registry holds the task and has no agents store now refuses its Codex start.
+  - P3-6, cost: a review-side gate call on a factory registry of 400 tasks, 20,000 effects, 5,000 requests and
+    200,000 events takes about 4.3 ms with a stacked factory task (the review measured 4.9) and 1.0 ms without one
+    (1.2), against 2.4 and 0.3 ms on a near-empty registry. Each call reads the whole tasks, pr_links and pr_work
+    tables and the done stack requests and stack effects (no index on their kinds): fine at one call per text, and
+    the first place to look if the registry grows by an order of magnitude.
+  - Stays open: the fix-1 review's P3-3 (a helper's refusal after a scratch job's last read stays in the scratch
+    registry) and a marked line over 16 MiB, which stays unknown until `magnum factory codex-never` or
+    `magnum codex-flag set`. A stop that ends the context between `codexClear`'s read of the task's rows and its read
+    of the rest of the work is held by its second check, which no test seam reaches.
+  - No migration, no new configuration key, no new dependency, no new export.
 
 ## Learned rules
 

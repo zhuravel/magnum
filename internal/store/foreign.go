@@ -9,9 +9,16 @@ package store
 // in flight), and the other daemon may be stopped with its rows still in
 // its WAL, so the read is the way factoryread reads the factory's registry
 // (the T6 fix-3 review's P2-1 and P3-1): over SQLite's mode=ro (never
-// created; no journal_mode, no chmod, no migration, no checkpoint: nothing
-// writes the file or its WAL), with no schema check, in one read
-// transaction (one snapshot), closed after each read. It knows the schema
+// created; no journal_mode, no chmod, no migration, no checkpoint: no row
+// is written, and the main file and an existing -wal keep every byte),
+// with no schema check, in one read transaction (one snapshot), closed
+// after each read. A read of a registry its daemon closed (no -wal, no
+// -shm) makes what SQLite makes for any reader of a WAL database: an empty
+// -wal and the -shm index, which hold no rows, with the main file's mode;
+// the daemon's next open uses them and makes them 0600 (Open). They are
+// not avoided (the T6 fix-4 review's P3-1): SQLite skips them only for a
+// read that takes no locks (immutable=1), which a daemon starting
+// meanwhile could checkpoint into the main file under. It knows the schema
 // only as far as the gate needs: the PRs by repository and number or by
 // node id (repos: id, owner, name; prs: id, repo_id, number, node_id),
 // their sessions (sessions: id, pr_id and the columns a read of a session
@@ -70,8 +77,10 @@ type Foreign struct {
 // ReadForeign opens the registry at path read only and runs read on it in
 // one read transaction, then closes it. A registry that is not there is
 // ErrNoRegistry, and the read never makes one; one that cannot be opened
-// or read (its permissions, not a database, a lock held past the busy
-// timeout) is the error.
+// or read (its permissions, a path that cannot be looked at, not a
+// database, a lock held past the busy timeout) is the error. Of a registry
+// its daemon closed, the read leaves an empty -wal and the -shm index
+// beside it (see the file's comment).
 func ReadForeign(ctx context.Context, path string, read func(*Foreign) error) error {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return ErrNoRegistry

@@ -603,8 +603,10 @@ type rig struct {
 	overruledAt time.Time
 	overruleErr error
 	// faults are the store errors of the reads of a refusal's end
-	// (seams.readFault), by read: failRead sets one.
-	faults map[string]error
+	// (seams.readFault), by read: failRead sets one. onFault, when set,
+	// runs at each such read with its name (a stop in the middle of one).
+	faults  map[string]error
+	onFault func(read string)
 
 	layout               paths.Layout
 	claudeDir, codexHome string
@@ -721,6 +723,9 @@ func (g *rig) restart() {
 		readFault: func(read string) error {
 			g.mu.Lock()
 			defer g.mu.Unlock()
+			if g.onFault != nil {
+				g.onFault(read)
+			}
 			return g.faults[read]
 		},
 		claudeDir: g.claudeDir, codexHome: g.codexHome,

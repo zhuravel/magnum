@@ -84,6 +84,37 @@ func TestATextReadsTheConversationTheRowNamesNotTheCallersOldCopy(t *testing.T) 
 	}
 }
 
+// The T6 fix-4 review's P3-4: the same for a session the operator's clear
+// marks (it started before `magnum codex-flag clear`): the registry's row
+// of the session typed into is read whatever its clear mark, so a text
+// with an old copy of the row never types into a conversation that holds
+// a refusal.
+func TestATextReadsTheConversationTheRowNamesWhenTheClearMarksTheRow(t *testing.T) {
+	e, _ := cleanJudge(t)
+	stale := e.session(RoleJudge)
+	home := e.m.d.CodexHome
+	now := e.clock.Now()
+	e.m.takeConversation(e.ctx, stale, codexSID, movedID)
+	codexRolloutOf(t, home, movedID, now, codexUserMessage(now.Add(time.Second), "hello"),
+		taskComplete(now.Add(time.Minute), cyberWords, CodexCyberPolicy))
+	st := e.m.d.Store
+	e.m.d.Refusals = func(ctx context.Context, prID int64) ([]WorkSession, error) {
+		ws, err := RegistrySessions(ctx, st, "", prID)
+		for i := range ws {
+			ws[i].Cleared = true // started before the PR's last clear by hand
+		}
+		return ws, err
+	}
+	before := e.typedCounts()
+	err := e.m.Compact(e.ctx, stale)
+	if r, ok := errors.AsType[*RefusedError](err); !ok || r.Session != stale.ID {
+		t.Fatalf("Compact with the old copy of a cleared session = %v, want the new conversation's refusal", err)
+	}
+	if got := e.typedCounts(); got != before {
+		t.Fatalf("typed %+v after %+v, want nothing", got, before)
+	}
+}
+
 // The T6 fix-3 review's P3-4: a read whose context a push or a stop ended
 // is the context's error, never a read that cannot tell (whose words send
 // the operator to `magnum factory codex-never`).

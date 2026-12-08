@@ -164,11 +164,79 @@ func filesOf(t *testing.T, path string) [2][]byte {
 	return out
 }
 
+// modeOf is the permission bits of the file at path; 0 for none.
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Mode().Perm()
+}
+
 // The T6 fix-3 review's probe P1: a read of a stopped daemon's registry,
 // whose rows are still in its WAL, leaves its main file and its -wal byte
 // for byte as they were (no checkpoint, no journal mode, no chmod), on
-// both sides; and it reads the rows the WAL holds.
+// both sides; and it reads the rows the WAL holds. The T6 fix-4 review's
+// P3-1: a read of a registry its daemon closed (no -wal, no -shm) leaves
+// the main file and its rows as they were, and makes what SQLite makes for
+// a reader of a WAL database, an empty -wal and the -shm index, with the
+// main file's mode; the daemon then opens it, migrates it and writes to it
+// as after its own close, and its open makes the three files 0600.
 func TestAReadOfAStoppedDaemonsRegistryWritesNothing(t *testing.T) {
+	t.Run("magnum's registry its daemon closed", func(t *testing.T) {
+		l := paths.Layout{Home: t.TempDir()}
+		s := reviewRegistry(t, l, t.TempDir(), reviewSID, time.Now()) // closed: its close checkpointed and removed the -wal and -shm
+		alter(t, l.DB(), skewWays["one schema behind"]...)            // the daemon's next build migrates it at its open
+		if err := os.Chmod(l.DB(), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{"-wal", "-shm"} {
+			if m := modeOf(t, l.DB()+p); m != 0 {
+				t.Fatalf("the closed registry has a %s (%v)", p, m)
+			}
+		}
+		before := filesOf(t, l.DB())
+		ws, _, err := ReviewPRSessions(t.Context(), nil, l, "talkable/talkable", 7)
+		if err != nil || len(ws) != 1 || ws[0].Session.ID != s.ID {
+			t.Fatalf("ReviewPRSessions = %+v, %v; want the judge's session", ws, err)
+		}
+		after := filesOf(t, l.DB())
+		if !bytes.Equal(before[0], after[0]) || len(after[1]) != 0 {
+			t.Fatalf("the read wrote the registry: main %d -> %d bytes, -wal %d bytes", len(before[0]), len(after[0]), len(after[1]))
+		}
+		for _, p := range []string{"", "-wal", "-shm"} {
+			if m := modeOf(t, l.DB()+p); m != 0o640 {
+				t.Fatalf("after the read, the registry's %q is %v, want the main file's 0640", p, m)
+			}
+		}
+		if v := userVersion(t, l.DB()); v != store.LatestSchemaVersion()-1 {
+			t.Fatalf("schema %d after the read, want %d", v, store.LatestSchemaVersion()-1)
+		}
+		own, err := store.Open(l.DB()) // the daemon's start on its next build
+		if err != nil {
+			t.Fatalf("the daemon's open after the read: %v", err)
+		}
+		next := codexSession(t, own, prRow(t, own, "talkable", "talkable", "PR_7", 7), "codex-review", factorySID, t.TempDir(), time.Now())
+		for _, p := range []string{"", "-wal", "-shm"} {
+			if m := modeOf(t, l.DB()+p); m != 0o600 {
+				t.Fatalf("with the daemon's registry open, its %q is %v, want 0600", p, m)
+			}
+		}
+		if err := own.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if v := userVersion(t, l.DB()); v != store.LatestSchemaVersion() {
+			t.Fatalf("schema %d after the daemon's open, want %d", v, store.LatestSchemaVersion())
+		}
+		ws, _, err = ReviewPRSessions(t.Context(), nil, l, "talkable/talkable", 7)
+		if err != nil || len(ws) != 2 || ws[0].Session.ID != s.ID || ws[1].Session.ID != next.ID {
+			t.Fatalf("ReviewPRSessions after the daemon's write = %+v, %v; want sessions %d and %d", ws, err, s.ID, next.ID)
+		}
+	})
 	t.Run("magnum's registry", func(t *testing.T) {
 		src := paths.Layout{Home: t.TempDir()}
 		st := storetest.OpenFile(t, src.DB())
@@ -231,11 +299,17 @@ func TestAReadOfAStoppedDaemonsRegistryWritesNothing(t *testing.T) {
 }
 
 // A registry that is not there yet is nothing to read, and the read never
-// makes one: no session of the other daemon's, clear.
+// makes one: no session of the other daemon's, clear. A factory's agents
+// store that is missing while the factory ties no task and no PR work to
+// the PR is nothing to read either (the factory never worked on it; one
+// that does tie them: TestAMissingAgentsStoreBesideTheFactorysWorkOfThePRIsAnUnknown).
 func TestAMissingRegistryIsNothingToRead(t *testing.T) {
 	none := paths.Layout{Home: t.TempDir()}
 	if ws, _, err := ReviewPRSessions(t.Context(), nil, none, "talkable/talkable", 7); err != nil || len(ws) != 0 {
 		t.Fatalf("ReviewPRSessions with no registry = %+v, %v; want none", ws, err)
+	}
+	if ws, err := TaskSessions(t.Context(), nil, none, 1); err != nil || len(ws) != 0 {
+		t.Fatalf("TaskSessions with no factory and no agents store = %+v, %v; want none", ws, err)
 	}
 	home := t.TempDir()
 	at := time.Now().Add(-time.Hour)
@@ -249,11 +323,11 @@ func TestAMissingRegistryIsNothingToRead(t *testing.T) {
 			_ = os.Remove(l.FactoryAgentsDB() + p)
 		}
 	})
-	pr := prRow(t, a.Store, "talkable", "talkable", "PR_7", 7)
+	pr := prRow(t, a.Store, "talkable", "talkable", "PR_9", 9)
 	if err := a.Agents.WorkRefusal(t.Context(), pr.ID); err != nil {
-		t.Fatalf("WorkRefusal with no agents store = %v, want clear", err)
+		t.Fatalf("WorkRefusal of a PR the factory never worked on, with no agents store = %v, want clear", err)
 	}
-	for _, p := range []string{none.DB(), l.FactoryAgentsDB()} {
+	for _, p := range []string{none.DB(), none.FactoryAgentsDB(), l.FactoryAgentsDB()} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: %v, want it never made", p, err)
 		}

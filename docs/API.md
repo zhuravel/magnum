@@ -4500,13 +4500,17 @@ func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, ope
     only there.
 
 func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number int, cleared time.Time) ([]agents.WorkSession, []stacklink.PR, error)
-    FactoryPRSessions are the factory's Codex sessions of PR number of
-    repo's work, named RegistryFactory, and the other PRs of that work:
-    those of the rows of its agents store that hold the work (factoryWork:
-    the PR's tasks and PR work, and every task and PR a stack links to them),
-    in layout l (its Scratch aside), each started before cleared (the PR's last
-    clear by hand in magnum's registry; zero: never) marked Cleared. No factory,
-    or none of its rows, has none.
+    FactoryPRSessions are the factory's Codex sessions of PR number of repo's
+    work, named RegistryFactory, and the other PRs of that work: those of the
+    rows of its agents store that hold the work (factoryWork: the PR's tasks
+    and PR work, and every task and PR a stack links to them), in layout l (its
+    Scratch aside), each of the PR's own rows (its own tasks' and PR works')
+    started before cleared (the PR's last clear by hand in magnum's registry;
+    zero: never) marked Cleared, and none of the rest: a clear of the PR never
+    passes over the work a stack links to it (the T6 fix-4 review's P2-1).
+    No factory, or none of its rows, has none; an agents store that is missing
+    while the factory's registry ties rows to the work is an error (a read that
+    cannot tell).
 
 func ForRepo(ctx context.Context, fullName string) context.Context
     ForRepo is ctx naming repository fullName (owner/name) as the one whose PR
@@ -4561,11 +4565,12 @@ func NewLogger(file io.Writer, stderr io.Writer, level slog.Leveler) *slog.Logge
     human-readable text to stderr (when non-nil), both behind RedactHandler.
 
 func PRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo string, number int) ([]agents.WorkSession, error)
-    PRSessions are the Codex sessions of PR number of repo ("owner/name") and
-    of the rest of its work: magnum's registry's of the PR (ReviewPRSessions:
-    live, else layout l's read only), and the factory's of its work and magnum's
-    of every PR a stack links to it (linkedWork), each started before the PR's
-    Codex flag was last cleared by hand marked Cleared: the live work a gate
+    PRSessions are the Codex sessions of PR number of repo ("owner/name") and of
+    the rest of its work: magnum's registry's of the PR (ReviewPRSessions: live,
+    else layout l's read only), and the factory's of its work and magnum's of
+    every PR a stack links to it (linkedWork), each of the PR's own rows started
+    before the PR's Codex flag was last cleared by hand, and each of a linked
+    PR started before that PR's own clear, marked Cleared: the live work a gate
     of another registry reads (an eval replay's, the retro's classifier's,
     the staging resolver's).
 
@@ -4606,17 +4611,19 @@ func ReviewPRSessions(ctx context.Context, live *store.Store, l paths.Layout, re
     by hand (zero: never), whose earlier sessions are marked Cleared:
     live's when set (the review daemon's own handle), else the registry of
     layout l (its Scratch aside) read the way factoryread reads the factory's
-    (store.ReadForeign: whatever its schema, never written). A registry,
+    (store.ReadForeign: whatever its schema, no row written). A registry,
     a repository or a PR that is not there has none.
 
 func TaskSessions(ctx context.Context, live *store.Store, l paths.Layout, id int64) ([]agents.WorkSession, error)
     TaskSessions are the Codex sessions of factory task id's work: the factory's
     (named RegistryFactory: the owner and liaison rows of the task and of every
-    task a stack links to it, the fix rows of their PRs' works: factoryWork)
-    in layout l (its Scratch aside), and magnum's of each of that work's PRs
-    (ReviewPRSessions over live, else l's registry read only), each started
+    task a stack links to it, the fix rows of their PRs' works: factoryWork) in
+    layout l (its Scratch aside), none of them passed over for a clear by hand,
+    as the factory's own gate reads them, and magnum's of each of that work's
+    PRs (ReviewPRSessions over live, else l's registry read only), each started
     before its PR's last clear by hand marked Cleared. None when neither daemon
-    ever made them.
+    ever made them; an agents store that is missing while the factory's registry
+    exists is an error.
 
 
 TYPES
@@ -24326,15 +24333,18 @@ and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter),
 which `magnum fix --wait` follows; and the factory's stack links of a PR
 (ReadLinks, Links.Of: the factory's own walk, internal/factory/stacklink),
 by which magnum's rounds flag a stacked task's PR at once. It only reads:
-the registry is opened read only (mode=ro, never created, so nothing writes
-its file or its WAL), with a busy timeout, and closed after each read; a task's
-files are read inside an os.Root of its directory. It knows the factory's schema
-only as far as these reads need (pr_links, review_findings, review_cycles,
-tasks, events, questions, question_answers, pr_work, which a factory older than
-it lacks, and requests and effects for the stack links) and never migrates it;
-the stack links' files (stack.json, held.json) are read inside an os.Root of the
-task's folder too (stacklink): internal/factory/registry owns it, whose types
-(registry.Question) the questions are read into.
+the registry is opened read only (mode=ro, never created: no row is written, and
+its file and an existing WAL keep every byte; of a registry the factory closed,
+a read leaves the empty -wal and the -shm index SQLite makes for any reader of
+a WAL database, as store.ReadForeign's does), with a busy timeout, and closed
+after each read; a task's files are read inside an os.Root of its directory.
+It knows the factory's schema only as far as these reads need (pr_links,
+review_findings, review_cycles, tasks, events, questions, question_answers,
+pr_work, which a factory older than it lacks, and requests and effects for
+the stack links) and never migrates it; the stack links' files (stack.json,
+held.json) are read inside an os.Root of the task's folder too (stacklink):
+internal/factory/registry owns it, whose types (registry.Question) the questions
+are read into.
 
 CONSTANTS
 
@@ -42331,8 +42341,10 @@ func ReadForeign(ctx context.Context, path string, read func(*Foreign) error) er
     ReadForeign opens the registry at path read only and runs read on it in
     one read transaction, then closes it. A registry that is not there is
     ErrNoRegistry, and the read never makes one; one that cannot be opened or
-    read (its permissions, not a database, a lock held past the busy timeout) is
-    the error.
+    read (its permissions, a path that cannot be looked at, not a database,
+    a lock held past the busy timeout) is the error. Of a registry its daemon
+    closed, the read leaves an empty -wal and the -shm index beside it (see the
+    file's comment).
 
 func RequiredNames(entry string, c CheckResult) bool
     RequiredNames reports whether entry, a required check (a check-name glob,

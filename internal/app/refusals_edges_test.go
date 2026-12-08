@@ -2,12 +2,17 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"os"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/agents/agentstest"
+	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -87,5 +92,119 @@ func TestTaskSessionsReadTheTasksLiaisonToo(t *testing.T) {
 	slices.Sort(roles)
 	if want := []string{RegistryFactory + "/fx-cause", RegistryFactory + "/fx-liaison"}; !slices.Equal(roles, want) {
 		t.Fatalf("the task's sessions %v, want %v", roles, want)
+	}
+}
+
+// The T6 fix-4 review's P3-5: a factory's agents store that is missing
+// while the factory's registry ties tasks or a PR work to the PR (moved
+// aside, a dangling link) is a read that cannot tell, never a PR with no
+// factory session; with no task and no PR work of the PR, a missing store
+// is nothing to read (TestAMissingRegistryIsNothingToRead).
+func TestAMissingAgentsStoreBesideTheFactorysWorkOfThePRIsAnUnknown(t *testing.T) {
+	home := t.TempDir()
+	at := time.Now().Add(-time.Hour)
+	a, l := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
+		t.Helper()
+		factoryTask(t, l, home, factorySID, at)
+		fixWork(t, l, 5, 9)
+		for _, p := range []string{"", "-wal", "-shm"} {
+			_ = os.Remove(l.FactoryAgentsDB() + p)
+		}
+	})
+	ctx := t.Context()
+	for _, n := range []int{7, 9} {
+		pr := prRow(t, a.Store, "talkable", "talkable", "PR_"+strconv.Itoa(n), n)
+		if err := a.Agents.WorkRefusal(ctx, pr.ID); !errors.Is(err, agents.ErrRefusalUnknown) {
+			t.Fatalf("the gate of #%d with no agents store = %v, want ErrRefusalUnknown", n, err)
+		}
+	}
+	if ws, err := TaskSessions(ctx, a.Store, l, 1); err == nil {
+		t.Fatalf("TaskSessions with no agents store = %+v, want an error", ws)
+	}
+	if _, err := os.Stat(l.FactoryAgentsDB()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the agents store: %v, want it never made", err)
+	}
+}
+
+// fixWork seeds, in the factory's registry of layout l, PR work id on
+// talkable/talkable#number, of no task.
+func fixWork(t *testing.T, l paths.Layout, id int64, number int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", l.FactoryDB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO pr_work (id, repo, number, created_at, updated_at)
+VALUES (?, 'talkable/talkable', ?, '2026-11-07T10:00:00Z', '2026-11-07T10:00:00Z')`, id, number); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The T6 fix-4 review's V25: an eval replay of a task reads the factory's
+// rows of the task's work with no clear by hand, whatever the clear of the
+// task's PR says, as the factory's own gate reads them: a refusal there
+// refuses.
+func TestTaskSessionsPassOverNoFactorySessionForAClear(t *testing.T) {
+	home := t.TempDir()
+	at := time.Now().Add(-2 * time.Hour)
+	a, l := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
+		t.Helper()
+		factoryTask(t, l, home, factorySID, at)
+	})
+	agentstest.RefusedRollout(t, home, factorySID, at)
+	ctx := t.Context()
+	clearPR(t, a.Store, prRow(t, a.Store, "talkable", "talkable", "PR_7", 7))
+	ws, err := TaskSessions(ctx, a.Store, l, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ws {
+		if w.Registry == RegistryFactory && w.Cleared {
+			t.Fatalf("the factory's session %d of the task marked cleared", w.Session.ID)
+		}
+	}
+	err = a.Agents.ReadWork(ctx, ws)
+	if rerr, ok := errors.AsType[*agents.RefusedError](err); !ok || rerr.Registry != RegistryFactory || rerr.Role != "fx-cause" {
+		t.Fatalf("the task's work, read = %v, want its fx-cause refusal", err)
+	}
+}
+
+// The T6 fix-4 review's V11b: the fix rows of a PR the factory fixes but
+// published no task of (a PR work of no task) are the PR's work too: a
+// refusal of its fixer refuses Codex on the PR.
+func TestTheReviewGateReadsTheFixRowOfAPRWithNoTask(t *testing.T) {
+	home := t.TempDir()
+	at := time.Now().Add(-2 * time.Hour)
+	a, l := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
+		t.Helper()
+		registrytest.Seed(t, l.FactoryDB())
+		fixWork(t, l, 5, 9)
+		st := storetest.OpenFile(t, l.FactoryAgentsDB())
+		defer st.Close()
+		codexSession(t, st, prRow(t, st, "magnum-factory", "talkable", "factory:fix:5", 5), "fx-fix", factorySID, home, at)
+	})
+	agentstest.RefusedRollout(t, home, factorySID, at)
+	pr := prRow(t, a.Store, "talkable", "talkable", "PR_9", 9)
+	err := a.Agents.WorkRefusal(t.Context(), pr.ID)
+	if rerr, ok := errors.AsType[*agents.RefusedError](err); !ok || rerr.Registry != RegistryFactory || rerr.Role != "fx-fix" {
+		t.Fatalf("the gate of #9 = %v, want its fixer's refusal", err)
+	}
+	ws, err := PRSessions(t.Context(), nil, l, "talkable/talkable", 9)
+	if err != nil || len(ws) != 1 || ws[0].Session.Role != "fx-fix" {
+		t.Fatalf("PRSessions of #9 = %+v, %v; want its fixer's session", ws, err)
+	}
+}
+
+// The T6 fix-4 review's V9: a linked PR whose sessions in magnum's
+// registry cannot be read makes the PR's read an error (a read that
+// cannot tell), never a work without that PR.
+func TestALinkedPRWhoseSessionsCannotBeReadIsAnUnknown(t *testing.T) {
+	l := paths.Layout{Home: t.TempDir()}
+	factoryStack(t, l, t.TempDir(), time.Now().Add(-time.Hour), false)
+	reviewRegistry(t, l, t.TempDir(), reviewSID, time.Now().Add(-time.Hour)) // #7 alone; #8 has no row
+	alter(t, l.DB(), "ALTER TABLE sessions RENAME TO sessions_gone")
+	if ws, err := PRSessions(t.Context(), nil, l, "talkable/talkable", 8); err == nil {
+		t.Fatalf("PRSessions of #8 = %+v, want the error of #7's read", ws)
 	}
 }

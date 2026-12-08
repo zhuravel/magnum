@@ -30,7 +30,8 @@ func whereRoles(ws []agents.WorkSession) string {
 // factory gives it (LocalCase.Sessions), else, for a replay of a task's
 // round, the task's sessions in the factory's agents store and those of
 // the PR it published; and the PR's sessions in the live registry. A read
-// that fails is the reader's error.
+// that fails is the reader's error, and so is a factory's agents store
+// missing beside the factory's registry (the T6 fix-4 review's P3-5).
 func TestALocalRoundReadsItsWorkAndTheLivePRsSessions(t *testing.T) {
 	f := newFreezeFixture(t)
 	liveRefusal(t, f.d)
@@ -45,6 +46,11 @@ func TestALocalRoundReadsItsWorkAndTheLivePRsSessions(t *testing.T) {
 		Sessions: func(context.Context) ([]agents.WorkSession, error) { return nil, errors.New("database is locked") }})(ctx); err == nil {
 		t.Fatal("a factory read that fails: no error, want the reader's error")
 	}
+	if ws, err := localWork(f.d, LocalCase{TaskID: 1})(ctx); err == nil {
+		t.Fatalf("a replay of a task whose factory has no agents store: %s, want an error (moved aside: whether it holds a refusal is unknown)",
+			whereRoles(ws))
+	}
+	storetest.Seed(t, f.d.Layout.FactoryAgentsDB())
 	if ws, err := localWork(f.d, LocalCase{TaskID: 1})(ctx); err != nil || len(ws) != 0 {
 		t.Fatalf("a replay of a task with no PR: %s (%v), want none", whereRoles(ws), err)
 	}
