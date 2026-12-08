@@ -207,30 +207,16 @@ func (e *Engine) stackLinkAtStart(ctx context.Context, ef registry.Effect, pendi
 // (only the words' kinds), and each names both tasks by id; the stack
 // events and your inputs name the tasks by key alone, and an input that
 // fails to record is only logged. A request refused writes no record, so no
-// pair that never stacked is named.
+// pair that never stacked is named. The registry's LinkSource reads it
+// (registry.LinkSource.History), the one read the engine's walks and its
+// runtime's gate share.
 func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
-	qs, err := e.reg.DoneRequests(ctx, ReqStack)
-	if err != nil {
-		return nil, err
-	}
-	efs, err := e.reg.EffectsOfKind(ctx, effectStackLink)
-	if err != nil {
-		return nil, err
-	}
-	payloads := make([][]byte, 0, len(qs))
-	for _, q := range qs {
-		payloads = append(payloads, q.Payload)
-	}
-	keys := make([]string, 0, len(efs))
-	for _, ef := range efs {
-		keys = append(keys, ef.Key)
-	}
-	return stacklink.NewHistory(payloads, keys), nil
+	return e.links().History(ctx)
 }
 
 // linkedTasks are the tasks task t is linked to by stacks, by id, each
 // once, in the order the walk meets them (stacklink.Walk over the factory's
-// registry and folders, linkSource): every task reachable from t through
+// registry and folders, links): every task reachable from t through
 // the links, either way and however many links away, as a mark reaches
 // them (markCodexNever, markHolders and inheritMark go link by link). Each
 // task's links are the one its stack.json names, and each its held.json
@@ -243,67 +229,14 @@ func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 // links with the same code (internal/factoryread), from this registry
 // opened read only, to flag a stacked task's PR at once.
 func (e *Engine) linkedTasks(ctx context.Context, t registry.Task) ([]int64, error) {
-	return stacklink.Walk(ctx, e.links(), linkTaskOf(t))
+	return stacklink.Walk(ctx, e.links(), registry.LinkTask(t))
 }
 
-// linkSource is the factory's stack links as stacklink's walk reads them:
-// its registry (the stack history, the tasks, the PRs they are tied to)
-// and its tasks' folders.
-type linkSource struct{ e *Engine }
-
-// links is the engine's linkSource.
-func (e *Engine) links() linkSource { return linkSource{e: e} }
-
-// History is the stack history, read now (stackHistory).
-func (s linkSource) History(ctx context.Context) (stacklink.History, error) {
-	return s.e.stackHistory(ctx)
-}
-
-// Dir is task id's folder.
-func (s linkSource) Dir(id int64) string { return s.e.d.Layout.FactoryTaskDir(id) }
-
-// Task is task id from the registry; false when there is none.
-func (s linkSource) Task(ctx context.Context, id int64) (stacklink.Task, bool, error) {
-	t, err := s.e.reg.TaskByID(ctx, id)
-	switch {
-	case errors.Is(err, registry.ErrNotFound):
-		return stacklink.Task{}, false, nil
-	case err != nil:
-		return stacklink.Task{}, false, err
-	}
-	return linkTaskOf(t), true, nil
-}
-
-// TaskPRs are the PRs task id is tied to (registry.TaskPRs).
-func (s linkSource) TaskPRs(ctx context.Context, id int64) ([]stacklink.PR, error) {
-	prs, err := s.e.reg.TaskPRs(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]stacklink.PR, 0, len(prs))
-	for _, p := range prs {
-		out = append(out, stacklink.PR{Repo: p.Repo, Number: p.Number})
-	}
-	return out, nil
-}
-
-// PRTasks are the tasks tied to pr (registry.PRTasks).
-func (s linkSource) PRTasks(ctx context.Context, pr stacklink.PR) ([]stacklink.Task, error) {
-	ts, err := s.e.reg.PRTasks(ctx, pr.Repo, pr.Number)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]stacklink.Task, 0, len(ts))
-	for _, t := range ts {
-		out = append(out, linkTaskOf(t))
-	}
-	return out, nil
-}
-
-// linkTaskOf is task t as stacklink's walk reads it.
-func linkTaskOf(t registry.Task) stacklink.Task {
-	return stacklink.Task{ID: t.ID, Key: TaskKey(t), Repo: t.Repo, PRNumber: t.PRNumber, CodexNever: t.CodexNever}
-}
+// links is the factory's stack links as stacklink's walk reads them: its
+// registry (the stack history, the tasks, the PRs they are tied to) and
+// its tasks' folders (registry.LinkSource, which its runtime's gate walks
+// too).
+func (e *Engine) links() registry.LinkSource { return e.reg.Links(e.d.Layout.FactoryTaskDir) }
 
 // heldWaitWords say what the Codex work of a task waits for while a
 // held.json on the walk from it cannot be read (stacklink.HeldUnreadError),

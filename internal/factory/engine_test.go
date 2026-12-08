@@ -67,6 +67,11 @@ type fakeRuntime struct {
 	sweepStarted chan struct{}
 	// deliveryPrunes are the keeps of the PruneDeliveries calls.
 	deliveryPrunes []time.Duration
+	// gate answers WorkRefusal and WorkSessions (setWork; nil: a clean
+	// work with no Codex session), and gateReads are the WorkRefusal calls,
+	// "task <id>" or "work <id>" (localgate_fake_test.go).
+	gate      workGate
+	gateReads []string
 
 	// The agents stage's side: cfg and reg are the harness's (RunsAs reads
 	// the Codex fallbacks, Send writes the ledger as the runtime does);
@@ -91,6 +96,7 @@ type fakeRuntime struct {
 	startOverErr  error    // what StartOver answers (a drain for a reboot); nil: it starts the role over
 	runs          int
 	sendErr       error
+	sendErrFor    map[string]error // what Send answers for a role, after sendErr
 	quits         []int64
 	quitErr       error
 	roleQuits     []string // the QuitRole calls, "<task key>/<role>"
@@ -484,8 +490,7 @@ func (f *fakeRuntime) Launch(ctx context.Context, t registry.Task, a registry.At
 // unknown and its run pending.
 func (f *fakeRuntime) Send(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role, text string) (string, error) {
 	f.mu.Lock()
-	if f.sendErr != nil {
-		err := f.sendErr
+	if err := cmpErr(f.sendErr, f.sendErrFor[role.Name]); err != nil {
 		f.mu.Unlock()
 		return "", err
 	}

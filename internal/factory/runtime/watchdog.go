@@ -420,6 +420,10 @@ func (r *Runtime) nudge(ctx context.Context, t registry.Task, a registry.Attempt
 	}
 	err = r.mgr.Tell(ctx, run, text)
 	verdict := registry.DeliveredYes
+	if r.refusedSend(ctx, run.ID, err) { // a session Codex refused content in: nothing typed, its refused end (refused.go)
+		r.settle(ctx, e, registry.DeliveredNo)
+		return
+	}
 	if err != nil {
 		r.log.Warn("nudge a hung turn", "role", st.role.Name, "err", err)
 		verdict = registry.DeliveredUnknown                      // herdr may have typed it

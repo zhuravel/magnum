@@ -167,6 +167,12 @@ type Agents interface {
 	// prompt: no id and no rollout longer than agents.RecoverIDAfter after
 	// its last prompt (coldJudge).
 	TookNoPrompt(ctx context.Context, s store.Session) bool
+	// SessionRefusal is the cybersecurity refusal Codex recorded anywhere
+	// in Codex session s, in its own rollouts or a helper's at any depth
+	// (found false: none, or a session of another kind): read before a
+	// Codex role of a PR starts and before a Codex session is renewed
+	// (prRefusal).
+	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
 	// ClearDeadLaunch closes the pane of a launch that never came up which
 	// herdr lists under the agent name of session s over an idle shell,
 	// replacing s's pane when it is that one, and reports whether the name
@@ -892,6 +898,10 @@ type Engine struct {
 	flagMu        sync.Mutex
 	unwritten     map[int64]CodexFlag
 	releaseFailed map[int64]time.Time
+	// refusalFault, a test's seam (nil in a daemon; flagMu guards it), is the
+	// store error of a read of a PR's Codex sessions for a refusal
+	// (prRefusal: "sessions", "cleared").
+	refusalFault func(read string) error
 
 	// parkFails are the PRs whose last park failed, with the backoff of
 	// their next try (park.go). parkMu guards them: the heavy worker writes,

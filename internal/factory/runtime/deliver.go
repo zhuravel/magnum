@@ -39,9 +39,13 @@ const deliverySlack = 5 * time.Second
 // refuses without sending: a drain for a reboot (Deps.MayPrompt) and a
 // pause of the role's kind (each a *WaitError), an
 // entry of the role whose delivery is unknown (ErrDeliveryUnknown), the
-// operator typing in the pane (ErrOperatorInPane), and a loop without
+// operator typing in the pane (ErrOperatorInPane), a loop without
 // progress whose steps ran out (ErrNoProgress, with EventNoProgress at the
-// next Observe). Past MaxStagePrompts prompts in the stage, a context over
+// next Observe), and a Codex refusal (agents.ErrCodexRefused, with
+// EventRefused at the next Observe): one in another Codex session of the
+// task, read first (codexClear), or in the role's own session, read as the
+// text is typed, which ends the run it made refused (refusedSend). Past
+// MaxStagePrompts prompts in the stage, a context over
 // MaxContext or the same failure SameFailures times, it first compacts the
 // session, the next time starts a fresh session with the attempt's first
 // prompt and text after it (returning that run), then refuses; a step that
@@ -82,6 +86,13 @@ func (r *Runtime) Send(ctx context.Context, t registry.Task, a registry.Attempt,
 	}
 	st, err := r.stateFor(ctx, a.ID, role.Name)
 	if err != nil {
+		return "", fmt.Errorf("send to %s: %w", role.Name, err)
+	}
+	target := int64(0) // the role's live session: its own refusal ends the run this text makes (refusedSend)
+	if s, ok := r.liveSession(ctx, st); ok {
+		target = s.ID
+	}
+	if err := r.codexClear(ctx, t, role, target); err != nil { // refused.go: another Codex session of the task refused
 		return "", fmt.Errorf("send to %s: %w", role.Name, err)
 	}
 	if err := r.healStep(ctx, t, a, st, pr); err != nil {
@@ -264,7 +275,9 @@ func (r *Runtime) send(ctx context.Context, t registry.Task, a registry.Attempt,
 	// connection closed while herdr waited for the agent to work, Submit's
 	// own record failed after the prompt went out): unknown, for Reconcile.
 	r.settle(ctx, e, verdict)
-	if verdict == registry.DeliveredNo && rerr == nil && cur.State == store.RunPending {
+	switch {
+	case r.refusedSend(ctx, run.ID, serr): // a session Codex refused content in: nothing typed, its refused end (refused.go)
+	case verdict == registry.DeliveredNo && rerr == nil && cur.State == store.RunPending:
 		r.abandon(ctx, run.ID, serr.Error())
 	}
 	if verdict != registry.DeliveredNo {
@@ -289,7 +302,8 @@ func (r *Runtime) send(ctx context.Context, t registry.Task, a registry.Attempt,
 // rejected before sending; agent_not_ready; agent_not_found). Nothing else
 // is proof: herdr may have typed the prompt before the error.
 func neverSent(err error) bool {
-	for _, e := range []error{agents.ErrNoSession, agents.ErrHumanActive, agents.ErrBusy, agents.ErrNotAgent, herdr.ErrUnavailable} {
+	for _, e := range []error{agents.ErrNoSession, agents.ErrHumanActive, agents.ErrBusy, agents.ErrNotAgent, agents.ErrCodexRefused,
+		herdr.ErrUnavailable} {
 		if errors.Is(err, e) {
 			return true
 		}

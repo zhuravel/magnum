@@ -18,6 +18,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
@@ -92,6 +93,8 @@ func (e *Engine) fixCompact(ctx context.Context, job *fixJob, ws agents.Workspac
 	}
 	to, ok := e.d.Agents.ContextUsed(ctx, s)
 	switch {
+	case errors.Is(cerr, agents.ErrCodexRefused): // the session holds Codex's refusal: nothing typed, no fresh start, the loop ends refused (runFix)
+		return fmt.Errorf("compact %s: %w", job.role.Name, cerr)
 	case cerr != nil:
 		return e.fixFresh(ctx, job, ws, s, fmt.Sprintf("its context was at %d%% and /compact did not finish: %v (fix_compact_at %d)", from, cerr, at),
 			"/compact failed", data(map[string]any{"from": from}))

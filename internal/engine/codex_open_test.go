@@ -126,6 +126,26 @@ func TestOpenOfAFlaggedPRStartsNoRoleOfTheFlagsKind(t *testing.T) {
 	wantOpened(t, r, started, []string{"claude-review"}, "claude-review pane")
 }
 
+// The T6 fix-1 review's P3-7: `magnum open` whose start of a Codex role
+// finds a refusal in the PR's Codex sessions (the judge's, which no read
+// saw) starts nothing on Codex, fails, and flags the PR, by `magnum open`,
+// at its head: the next open gives the judge's place to the fallback.
+func TestAnOpenThatFindsACodexRefusalFlagsThePR(t *testing.T) {
+	h := newHarness(t)
+	h.openRig()
+	h.refuseSession(2, store.RoleJudge, nestedRefusal)
+	r, started := h.openAs("")
+	if r.State != store.RequestFailed || slices.Contains(started, "codex-judge") {
+		t.Fatalf("open = %s %q, started %v; want it failed with no Codex judge", r.State, deref(r.Result), started)
+	}
+	if f, ok := h.flagOf(2); !ok || f.Role != store.RoleJudge || f.By != "magnum open" || f.Head != "b1" || f.Fallback != "claude-judge" {
+		t.Fatalf("flag = %+v, %v; want the judge's refusal, set by magnum open at b1, claude-judge its fallback", f, ok)
+	}
+	h.releaseOpened()
+	r, started = h.openAs("")
+	wantOpened(t, r, started, []string{"claude-judge", "claude-review"}, "claude-judge pane")
+}
+
 // releaseOpened hands PR #2's slot back and parks its sessions, as after
 // the open's hold, so the next open restores it again.
 func (h *harness) releaseOpened() {

@@ -2111,8 +2111,9 @@ func cmpErr(first, second error) error {
 
 // sendRefused maps a refused prompt to role r: a wait (the CLI's pause, you
 // in its pane, a delivery of unknown fate, an agent that cannot take a
-// prompt yet, a heal of the factory's herdr server, a hold that keeps the
-// runtime from starting the role again), a held error it records on the
+// prompt yet, a Codex session that holds a refusal, a heal of the factory's
+// herdr server, a hold that keeps the runtime from starting the role
+// again), a held error it records on the
 // task (a drain's it does not record, as a launch's), or a loop without
 // progress or a copy's volume macOS still denies the factory's herdr
 // server, a needsYou; nil for any other error.
@@ -2131,6 +2132,12 @@ func (e *Engine) sendRefused(ctx context.Context, t registry.Task, a registry.At
 		who, what = waitAgent, "you're in the "+r.runAs.Name+" pane; its prompt waits until you leave it"
 	case errors.Is(err, runtime.ErrDeliveryUnknown):
 		who, what = waitAgent, unknownWait([]string{r.runAs.Name})
+	case errors.Is(err, agents.ErrCodexRefused):
+		// Nothing typed: the role's Codex session, or an earlier one of the
+		// task, holds a refusal. The runtime ended the run refused and queued
+		// its event, which runs the role as its fallback at the next pass;
+		// never a failed send whose recovery would start it on Codex again.
+		who, what = waitAgent, "the "+r.runAs.Name+" agent was refused by Codex; its fallback takes the role"
 	case errors.Is(err, agents.ErrBusy), errors.Is(err, agents.ErrNoSession):
 		// Submit refused before the prompt left: the agent still works or
 		// shows a dialog, or its session is being recovered (a lost pane

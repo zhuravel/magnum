@@ -278,9 +278,16 @@ func (rd *round) judgeVerdict(ctx context.Context, t turn, resultFile string, ma
 	switch {
 	case t.kind == waitCancelled:
 		return verdict{final: true, outcome: OutcomeStopped, err: t.err}
-	case t.kind == waitRefused:
-		return verdict{final: true, outcome: OutcomeError, err: fmt.Errorf("pipeline: judge prompt refused: %w", t.err)}
-	case t.unsent:
+	case t.kind == waitRefused || t.unsent:
+		// refused.go: a Codex session that holds a refusal took nothing, or
+		// the judge's restart found one in a Codex session of the PR.
+		if h, ok := sendRefusal(t.err); ok {
+			ref := refusal(rd.judge, t.run.ID, h)
+			return verdict{final: true, outcome: OutcomeRefused, refusal: &ref, err: &refusedError{ref}}
+		}
+		if t.kind == waitRefused {
+			return verdict{final: true, outcome: OutcomeError, err: fmt.Errorf("pipeline: judge prompt refused: %w", t.err)}
+		}
 		if errors.Is(t.err, agents.ErrBlocked) {
 			return verdict{final: true, outcome: OutcomeBlocked, err: t.err}
 		}

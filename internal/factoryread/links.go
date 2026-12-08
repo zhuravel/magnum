@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,15 +33,17 @@ import (
 // Links is one read of the factory's registry for its stack links
 // (ReadLinks): the stack history, the tasks (their keys, repositories,
 // published PRs and marks never for Codex, with when each mark was made),
-// and the PRs each task is tied to, read in one snapshot; the tasks'
-// folders are read as a walk meets them. It is a stacklink.Source, so a
-// walk over it is the factory's own walk of the same registry.
+// the PRs each task is tied to and the PR works of each PR, read in one
+// snapshot; the tasks' folders are read as a walk meets them. It is a
+// stacklink.Source, so a walk over it is the factory's own walk of the
+// same registry.
 type Links struct {
 	layout   paths.Layout
 	hist     stacklink.History
 	tasks    map[int64]stacklink.Task
 	markedAt map[int64]time.Time
 	taskPRs  map[int64][]stacklink.PR
+	prWorks  map[string][]int64 // by prWorkKey
 }
 
 // ReadLinks reads the stack links of the factory of layout l from its
@@ -66,11 +69,17 @@ func ReadLinks(ctx context.Context, l paths.Layout) (*Links, error) {
 		return nil, fmt.Errorf("read the factory's registry: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	s := &Links{layout: l, tasks: map[int64]stacklink.Task{}, markedAt: map[int64]time.Time{}, taskPRs: map[int64][]stacklink.PR{}}
+	s := newLinks(l)
 	if err := s.read(ctx, tx); err != nil {
 		return nil, fmt.Errorf("read the factory's registry: %w", err)
 	}
 	return s, nil
+}
+
+// newLinks is an empty Links of layout l, for read.
+func newLinks(l paths.Layout) *Links {
+	return &Links{layout: l, tasks: map[int64]stacklink.Task{}, markedAt: map[int64]time.Time{}, taskPRs: map[int64][]stacklink.PR{},
+		prWorks: map[string][]int64{}}
 }
 
 // read loads the rows of the snapshot from tx.
@@ -100,6 +109,18 @@ func (s *Links) read(ctx context.Context, tx *sql.Tx) error {
 	}, `SELECT task_id, repo, number FROM pr_links
 UNION SELECT task_id, repo, number FROM pr_work WHERE task_id IS NOT NULL
 ORDER BY 1, 2, 3`); err != nil {
+		return err
+	}
+	if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
+		var id int64
+		var p stacklink.PR
+		if err := rows.Scan(&id, &p.Repo, &p.Number); err != nil {
+			return err
+		}
+		k := prWorkKey(p)
+		s.prWorks[k] = append(s.prWorks[k], id)
+		return nil
+	}, "SELECT id, repo, number FROM pr_work ORDER BY id"); err != nil {
 		return err
 	}
 	var payloads [][]byte
@@ -186,6 +207,15 @@ func (s *Links) PRTasks(_ context.Context, pr stacklink.PR) ([]stacklink.Task, e
 	}
 	slices.SortFunc(out, func(a, b stacklink.Task) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
+}
+
+// PRWorks are the ids of the factory's PR works of pr (its fixers' work,
+// whose fix rows hold their sessions: FixNode), as the snapshot read them.
+func (s *Links) PRWorks(pr stacklink.PR) []int64 { return s.prWorks[prWorkKey(pr)] }
+
+// prWorkKey is pr as PRWorks finds it: the repository's name case aside.
+func prWorkKey(pr stacklink.PR) string {
+	return strings.ToLower(strings.TrimSpace(pr.Repo)) + "#" + strconv.Itoa(pr.Number)
 }
 
 // PRLinks are a PR's links (stacklink.PRLinks: its tasks, the PRs of every

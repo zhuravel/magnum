@@ -116,9 +116,11 @@ type Deps struct {
 	// Config is the config the case reviews with (WithCandidate's for
 	// Options.Candidate is applied by RunCase).
 	Config *config.Config
-	// Store is the live registry, read for the PR's Codex flag only; nil =
-	// the registry file at Layout.DB(), opened read-only for each check
-	// (never created).
+	// Store is the live registry, read for the PR's Codex flag and its
+	// Codex sessions only (the case's agents manager's gate reads them
+	// before every Codex start and text: app.PRSessions); nil = the
+	// registry file at Layout.DB(), opened read-only for each read (never
+	// created).
 	Store *store.Store
 	// Logger is the case app's logger (nil = warnings and errors as text to
 	// Stderr).
@@ -166,6 +168,10 @@ type Deps struct {
 	// lookPath finds mise for a case worktree's commands
 	// (slots.Deps.LookPath; nil = exec.LookPath): the tests' seam.
 	lookPath func(file string) (string, error)
+	// localWork is the work a local round reviews outside its own
+	// registry (RunLocal's localWork), which its app's agents manager
+	// reads before every Codex start and text (app.Options.Work).
+	localWork func(ctx context.Context) ([]agents.WorkSession, error)
 }
 
 // evalRoundFunc runs a posted case's round: the engine of app a (on the
@@ -381,6 +387,9 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 		logger = app.NewLogger(nil, d.Stderr, slog.LevelWarn)
 	}
 	a, err := app.New(cfg, layout, app.Options{AgentTag: o.AgentTag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner,
+		Work: func(ctx context.Context) ([]agents.WorkSession, error) {
+			return app.PRSessions(ctx, d.Store, d.Layout, full, ec.Number)
+		},
 		Panes: d.Panes, Backends: d.backends})
 	if err != nil {
 		return fail(OutcomeError, err)

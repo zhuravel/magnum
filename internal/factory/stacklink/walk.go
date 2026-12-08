@@ -208,5 +208,70 @@ func Linked(ctx context.Context, src Source, pr PR) (PRLinks, error) {
 	return out, nil
 }
 
+// Work are the tasks and the PRs whose code a work holds, from its own
+// tasks and prs: every PR one of the tasks is tied to (its pr_links row,
+// the PR works that name it, its published PR: ownRefs), every task tied
+// to one of the PRs (PRTasks), and every task a stack links one of the
+// tasks to (Walk: both ways, however many links away), until none is new;
+// each once, in the order met. It is the work the agents managers' gate
+// reads the Codex sessions of (DECISIONS "The agents manager reads a
+// work's Codex sessions before every Codex start and text"), on both
+// sides: a stacked task's branch holds the code of the task below. A task
+// the source does not have is walked by its id. A read that fails anywhere
+// (the history, a held.json on the way: HeldUnreadError) is err, never a
+// shorter answer: the Codex work it is asked for waits.
+func Work(ctx context.Context, src Source, tasks []int64, prs []PR) ([]int64, []PR, error) {
+	var outT []int64
+	var outP []PR
+	walked := map[int64]bool{} // a task a walk met: its own walk meets no other
+	for len(tasks) > 0 || len(prs) > 0 {
+		if len(prs) > 0 {
+			p := prs[0]
+			prs = prs[1:]
+			if p.Number <= 0 || slices.ContainsFunc(outP, p.Same) {
+				continue
+			}
+			outP = append(outP, p)
+			ts, err := src.PRTasks(ctx, p)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, t := range ts {
+				tasks = append(tasks, t.ID)
+			}
+			continue
+		}
+		id := tasks[0]
+		tasks = tasks[1:]
+		if id <= 0 || slices.Contains(outT, id) {
+			continue
+		}
+		outT = append(outT, id)
+		t, ok, err := src.Task(ctx, id)
+		switch {
+		case err != nil:
+			return nil, nil, err
+		case !ok:
+			t = Task{ID: id, Key: Key(id, "")}
+		}
+		if prs, err = ownRefs(ctx, src, t, prs); err != nil {
+			return nil, nil, err
+		}
+		if walked[id] {
+			continue
+		}
+		linked, err := Walk(ctx, src, t)
+		if err != nil {
+			return nil, nil, err
+		}
+		walked[id] = true
+		for _, l := range linked {
+			walked[l] = true
+			tasks = append(tasks, l)
+		}
+	}
+	return outT, outP, nil
+}
+
 // String names the PR as the words do: "owner/name#N".
 func (p PR) String() string { return fmt.Sprintf("%s#%d", p.Repo, p.Number) }

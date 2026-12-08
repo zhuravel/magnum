@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"testing"
 	"time"
 
@@ -126,16 +127,30 @@ func TestASendTheRecordProvesHasItsRunSubmitted(t *testing.T) {
 }
 
 // hintHerdr is the rig's herdr as a backend whose delivery records decide
-// (Rex, herdr-core: agents.Manager reads HintBackend).
-type hintHerdr struct{ *fakeHerdr }
+// (Rex, herdr-core: agents.Manager reads HintBackend), named name ("" =
+// rex).
+type hintHerdr struct {
+	*fakeHerdr
+	name string
+}
 
-func (hintHerdr) HintBackend() string { return "rex" }
+func (h hintHerdr) HintBackend() string { return cmp.Or(h.name, "rex") }
 
 // onHint has the rig's runtime read its panes as a hint backend's.
 func (g *rig) onHint() {
 	g.t.Helper()
 	g.hint = true
 	g.restart()
+}
+
+// onBackend has the rig's runtime read its panes as backend's: "herdr",
+// "rex" or "herdr-core".
+func (g *rig) onBackend(backend string) {
+	g.t.Helper()
+	if backend != "herdr" {
+		g.hint, g.hintAs = true, backend
+		g.restart()
+	}
 }
 
 // Letting a prompt of unknown delivery go settles its open record too,

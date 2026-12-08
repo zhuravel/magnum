@@ -65,9 +65,9 @@ import (
 const linkFlagBy = "the factory's stack links"
 
 // kvPRCodexFlagCleared holds when `magnum codex-flag clear` last lifted the
-// PR's flag (store.FormatTime): a linked flag or mark from before it no
-// longer flags the PR.
-func kvPRCodexFlagCleared(prID int64) string { return fmt.Sprintf("pr.%d.codex_flag_cleared", prID) }
+// PR's flag (store.KVPRCodexFlagCleared): a linked flag or mark from before
+// it no longer flags the PR.
+func kvPRCodexFlagCleared(prID int64) string { return store.KVPRCodexFlagCleared(prID) }
 
 // stackLinkCache is the tick's read of the factory's links: the read of its
 // registry (snap, or err: factoryread.ErrNoRegistry when there is none) and
@@ -440,16 +440,10 @@ func linkUnreadWords(err error) string {
 func clipErr(err error) string { return textx.Clip(textx.FirstLine(err.Error()), 200) }
 
 // flagClearedAt is when `magnum codex-flag clear` last lifted the PR's
-// flag (zero: never).
+// flag (zero: never; a time it cannot read clears nothing: the links flag
+// the PR).
 func (e *Engine) flagClearedAt(ctx context.Context, prID int64) (time.Time, error) {
-	v, ok, err := e.st.GetKV(ctx, kvPRCodexFlagCleared(prID))
-	if err != nil || !ok {
-		return time.Time{}, err
-	}
-	if t, err := store.ParseTime(v); err == nil {
-		return t, nil
-	}
-	return time.Time{}, nil // a time it cannot read clears nothing: the links flag the PR
+	return e.st.CodexFlagClearedAt(ctx, prID)
 }
 
 // stopLinkedRounds ends, at the tick, each review round in flight that runs

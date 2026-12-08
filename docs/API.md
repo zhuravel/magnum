@@ -33,6 +33,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 |---|---|
 | [agenthooks](#agenthooks) | Package agenthooks carries an agent's own hook events (a Claude Code or Codex Stop, StopFailure, PermissionRequest, SessionStart, SessionEnd, Interrupt or UserPromptSubmit) from a magnum pane to the daemon that started the pane. |
 | [agents](#agents) | Package agents runs magnum's review agents inside herdr: one workspace per PR with a pane per configured role (config.Role: the judge plus reviewers such as claude-review, the codex-review shell and claude-simplify), agent start (fresh or resumed) on any configured kind (config.Kind: codex, claude, droid, omp, ...), prompts, per-tick completion tracking, pane-output health classification, login preflight, quit, park and crash recovery. |
+| [agentstest](#agentstest) | Package agentstest writes Codex rollouts for the tests of the packages that drive an agents.Manager: a conversation whose turn Codex refused (agents.CodexCyberPolicy), in a Codex home of the test's own, which the gate of the manager reads before a Codex session of the work starts or gets a text. |
 | [app](#app) | Package app wires magnum's components from config.toml: the store, the subprocess runner (wrapped in execx.DryRun under --dry-run), the herdr, GitHub, MySQL and git clients, the identities, and the slots, inventory, agents, pipeline, cleanup and notify layers built on top of them. |
 | [attention](#attention) | Package attention explains why a PR needs the user. |
 | [cleanup](#cleanup) | Package cleanup builds and applies storage cleanup plans: releasing the slots of closed PRs, removing per-PR worktrees and surplus pool slots, dropping orphan per-worktree databases and resetting a manual worktree (talkable.repoN). |
@@ -931,6 +932,10 @@ var (
     ErrDeliveryOpen; deliveryPoll is how often the wait reads the transcript
     again. Variables for tests.
 
+var ErrCodexRefused = errors.New("codex refused content in the session")
+    ErrCodexRefused is the error of a text magnum did not type into a Codex
+    session because Codex refused content in it (a *RefusedError).
+
 var ErrDeliveryOpen = fmt.Errorf("a text typed before is not proven yet: %w", ErrBusy)
     ErrDeliveryOpen says a text typed before into the same session is not proven
     yet (its delivery record is open: typed, or about to be, with no transcript
@@ -951,6 +956,12 @@ var ErrNotOwn = errors.New("not magnum's own run")
     ErrNotOwn is StopShell's and InterruptShell's answer when the command a
     shell role's pane runs is not proven the run's own (ownShell): they sent
     nothing (more).
+
+var ErrRefusalUnknown = errors.New("whether codex refused content in the session is unknown")
+    ErrRefusalUnknown is the error of a text magnum did not type into a Codex
+    session because whether Codex refused content in it is unknown: a rollout of
+    the session could not be read (SessionRefusal's error). Nothing was typed;
+    the next text reads the session again.
 
 var ErrShellHold = errors.New("a command keeps a shell pane in the checkout busy")
     ErrShellHold is what a ShellHoldError is: a command keeps a shell pane in
@@ -1840,6 +1851,15 @@ type Deps struct {
 	// It must never read the volume itself (stall.Detector reads the mount
 	// table). nil = no hint.
 	HeldVolume func(backend, dir string) (volume, program string, ok bool)
+	// Refusals is the gate's reader (gate.go): every Codex session that ever
+	// ran on the work of a row of Store, in every registry that holds one,
+	// which the Manager reads before every start of a Codex session and
+	// every text into one. Each builder of a Manager gives its own: the
+	// daemons' read their own registry and the other daemon's for the same
+	// PR or task, a scratch job's its scratch registry and the live PR's.
+	// nil = no reader: every Codex start and text is refused with
+	// ErrRefusalUnknown.
+	Refusals WorkReader
 	// NoDaemonDeaths are the launches that died on a kind's no_daemon flag,
 	// shared by the Managers of one daemon (the review daemon's and its learn
 	// agents': Manager.NoDaemonDeaths), so a death one of them reads turns
@@ -2679,6 +2699,11 @@ func (m *Manager) Herdr() Herdr
     them through it, so an agent this Manager started is listed and found by its
     name off herdr too.
 
+func (m *Manager) IdleRefusal(s store.Session) (te TurnError, found bool, err error)
+    IdleRefusal is SessionRefusal for an observe pass's read of an idle session,
+    which no text follows: a helper none of whose rollouts was found is looked
+    for again only past rolloutListAge, not at each pass.
+
 func (m *Manager) InterruptShell(ctx context.Context, run store.Run) error
     InterruptShell sends ctrl+c to the command a shell role's run left in its
     pane, only once RunShell typed the run's line (ShellLaunched) and only
@@ -2925,10 +2950,11 @@ func (m *Manager) PreflightRole(ctx context.Context, role config.Role) error
 func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text string) (string, error)
     Prompt creates a run of kind (store.RunInitial, RunRereview, RunContinue,
     RunNudge, RunRecovery) in the PR's latest round (1 when none) and submits
-    text to the role's live agent (see Submit). It returns the run id, also
-    when Submit fails after the run was created; a run refused before sending
-    (ErrNoSession, ErrHumanActive, ErrBusy) is marked abandoned. Start a new
-    round, or quote the run id in the text, with NewRun + Submit.
+    text to the role's live agent (see Submit). It returns the run id,
+    also when Submit fails after the run was created; a run refused before
+    sending (ErrNoSession, ErrHumanActive, ErrBusy, ErrCodexRefused) is marked
+    abandoned. Start a new round, or quote the run id in the text, with NewRun +
+    Submit.
 
 func (m *Manager) Quit(ctx context.Context, s store.Session) error
     Quit stops a session's agent the way a human would: ctrl+c, 1 s, ctrl+c,
@@ -2961,6 +2987,13 @@ func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (s
     ReadRecent returns the last lines of a session's pane output (unwrapped
     text): agent.read by agent name, falling back to pane.read (shell panes,
     agents that exited).
+
+func (m *Manager) ReadWork(ctx context.Context, ws []WorkSession) error
+    ReadWork is the gate's read of ws, a work's Codex sessions its caller found
+    (the factory's read of a task's sessions before its local round starts a
+    Codex role, which hands the role to its fallback at once): a *RefusedError
+    naming the first that holds a refusal, an error of ErrRefusalUnknown when
+    one cannot be read, else nil. It starts and types nothing.
 
 func (m *Manager) ReconcileDeliveries(ctx context.Context) error
     ReconcileDeliveries settles the open delivery records it can
@@ -3049,6 +3082,23 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
 
 func (m *Manager) ScratchSpace() *scratch.Space
     ScratchSpace is the Manager's scratch space (Deps.Scratch; nil for none).
+
+func (m *Manager) SessionRefusal(s store.Session) (te TurnError, found bool, err error)
+    SessionRefusal is the cybersecurity refusal (cyber_policy) Codex recorded
+    anywhere in Codex session s, with no time bound: in the session's own
+    rollouts, else in that of a helper agent it started or messaged (Helper
+    naming the helper), or a helper of a helper, to any depth, each read as
+    a helper of its own parent: a helper's rollout whose first line does not
+    name its parent holds none of the session's. A helper whose rollout is not
+    written yet hides no later one's, and is looked for again at the next read.
+    The conversations the session ran before its agent moved to another are read
+    as its own (formerConversations). found is false for a session of another
+    kind or without an id, and a rollout not found holds none. err is set,
+    with found false, when the read cannot tell: a rollout that cannot be opened
+    or read, a folder of the Codex home that cannot be listed, a line over
+    rolloutLineMax that may hold a refusal or a helper, or the session's former
+    conversations unread; each is logged once. A refusal found wins over any of
+    them.
 
 func (m *Manager) SetHookSocket(path string)
     SetHookSocket sets the hook socket (Deps.HookSocket) that every pane the
@@ -3178,27 +3228,30 @@ func (m *Manager) StopShell(ctx context.Context, run store.Run) error
 func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error
     Submit sends text to the live agent of run's role and records the
     outcome. The run must be pending (a run once submitted is observed,
-    never re-sent: store.ErrConflict). It refuses with ErrHumanActive
-    inside daemon.human_cooldown after a human typed into the session,
-    and with ErrNoSession unless the role's session is live, and it holds a
-    prompt to a judge still finishing the turn of its last run until herdr
-    shows the agent no longer working (awaitTail; ErrBusy after tailWait), and,
-    on a backend whose delivery records decide (Rex, herdr-core), a prompt to
-    a session whose last text is not proven yet until it is (awaitDelivery;
-    ErrDeliveryOpen after DeliveryWait); each refusal leaves the run pending
-    for the caller to retry or abandon. Every send writes its delivery record
-    first (agentPrompt): on those backends a record that cannot be written types
-    nothing (agent_not_ready); on herdr the record is shadow, and its failure
-    is only logged. A role whose newest session is lost while a fresh herdr
-    snapshot still shows its agent gets that session back live (rebindLost)
-    instead of a refusal. Before sending, a session on a limited model switches
-    to a fallback, and one magnum switched earlier switches back once its
-    role's model is no longer limited (ensureModel). The first prompt of a
-    Codex session (a new or resumed one, never prompted) waits until its screen
-    shows the composer and no startup dialog for CodexPromptSettle, answering
-    the hooks review and the folder access it finds (codexPromptReady); a later
-    prompt to a Codex session answers them first. The prompt waits for the agent
-    to reach working or blocked (PromptAckTimeout):
+    never re-sent: store.ErrConflict). It refuses with ErrHumanActive inside
+    daemon.human_cooldown after a human typed into the session, and with
+    ErrNoSession unless the role's session is live, and it holds a prompt to a
+    judge still finishing the turn of its last run until herdr shows the agent
+    no longer working (awaitTail; ErrBusy after tailWait), and, on a backend
+    whose delivery records decide (Rex, herdr-core), a prompt to a session whose
+    last text is not proven yet until it is (awaitDelivery; ErrDeliveryOpen
+    after DeliveryWait), and it types nothing into a Codex session that holds
+    a refusal (a *RefusedError, ErrCodexRefused: read first, and again as the
+    prompt is typed, typeText); each refusal leaves the run pending for the
+    caller to retry or abandon (a refused session: end the run, never retry).
+    Every send writes its delivery record first (agentPrompt): on those
+    backends a record that cannot be written types nothing (agent_not_ready);
+    on herdr the record is shadow, and its failure is only logged. A role
+    whose newest session is lost while a fresh herdr snapshot still shows
+    its agent gets that session back live (rebindLost) instead of a refusal.
+    Before sending, a session on a limited model switches to a fallback,
+    and one magnum switched earlier switches back once its role's model is no
+    longer limited (ensureModel). The first prompt of a Codex session (a new or
+    resumed one, never prompted) waits until its screen shows the composer and
+    no startup dialog for CodexPromptSettle, answering the hooks review and the
+    folder access it finds (codexPromptReady); a later prompt to a Codex session
+    answers them first. The prompt waits for the agent to reach working or
+    blocked (PromptAckTimeout):
 
       - working: run working (submitted_at, working_seen_at).
       - blocked after submission: run submitted, ErrBlocked.
@@ -3340,24 +3393,24 @@ func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (
     the run's newest text was typed into the pane (a prompt, a continuation,
     a note: its delivery record). The turn begins at the last user turn holding
     that text (its digest, stamped at or after the record less deliverySlack),
-    or a queued prompt with it that Claude Code took into its turn; a later
-    prompt (yours, a task notification) begins a newer turn, and that one is
-    read. The error is the API error Claude Code wrote itself when it is the
-    turn's last assistant entry, or the error of a Codex turn (codexTurnEnd:
-    its task_complete's, else its last error event's; TurnError: Message ""
-    for a turn that ended without one). Codex never goes on with content it
-    refused (DECISIONS "A refused helper agent ends the round"): a Codex turn
-    ended in the cybersecurity refusal Codex recorded anywhere in the session
-    (sessionRefusal), with no time bound, in its own rollout or in a helper
-    agent's (Helper naming the helper; a refused helper leaves the session's
-    turn ending clean), by any turn of any run, read first, so ok is then true
-    whether or not the session's own turn shows its end or could be read.
-    Only the turn's own end pauses: a usage limit, a logout or an overload from
-    before the turn is none of it. Otherwise ok is false when the record cannot
-    tell: a kind that keeps none, no session id, a file not found or not read,
-    no turn of the text in it, or no end of that turn yet. With no delivery
-    record of the run, the run's own prompt text (stored redacted) and its
-    creation stand in.
+    or a queued prompt with it that Claude Code took into its turn;
+    a later prompt (yours, a task notification) begins a newer turn,
+    and that one is read. The error is the API error Claude Code wrote itself
+    when it is the turn's last assistant entry, or the error of a Codex turn
+    (codexTurnEnd: its task_complete's, else its last error event's; TurnError:
+    Message "" for a turn that ended without one). Codex never goes on with
+    content it refused (DECISIONS "A refused helper agent ends the round"):
+    a Codex turn ended in the cybersecurity refusal Codex recorded anywhere
+    in the session (SessionRefusal), with no time bound, in its own rollout
+    or in a helper agent's or a helper's helper's (Helper naming the helper;
+    a refused helper leaves the session's turn ending clean), by any turn
+    of any run, read first, so ok is then true whether or not the session's
+    own turn shows its end or could be read. Only the turn's own end pauses:
+    a usage limit, a logout or an overload from before the turn is none of it.
+    Otherwise ok is false when the record cannot tell: a kind that keeps none,
+    no session id, a file not found or not read, no turn of the text in it,
+    or no end of that turn yet. With no delivery record of the run, the run's
+    own prompt text (stored redacted) and its creation stand in.
 
 func (m *Manager) TurnError(ctx context.Context, run store.Run) (TurnError, bool)
     TurnError reads the error the turn of run ended with from its Codex
@@ -3472,6 +3525,13 @@ func (m *Manager) WhiteboardPrompt(pr store.PR, role Role, run store.Run, in Whi
     never carries PR text: the writer reads the PR's title with gh. A role that
     is not a whiteboard role, a run without a report path or an input without a
     checkout is an error.
+
+func (m *Manager) WorkRefusal(ctx context.Context, prID int64) error
+    WorkRefusal is the gate's read of the work of row prID with nothing to start
+    or type: a *RefusedError when one of its Codex sessions holds a refusal,
+    an error of ErrRefusalUnknown when the read cannot tell, else nil.
+    A caller that picks a work's roles reads it before a Codex role starts,
+    so a refusal hands the role to its fallback before the launch.
 
 func (m *Manager) Wrapper(ctx context.Context, kind string) (bool, error)
     Wrapper reports whether the kind's command is a zsh wrapper function (or
@@ -3735,6 +3795,29 @@ type Recovered struct {
 	Session store.Session // row before the change
 }
     Recovered is one Recover outcome.
+
+type RefusedError struct {
+	Session  int64
+	Role     string
+	End      TurnError
+	Registry string
+}
+    RefusedError is the error of a text magnum did not type into a Codex
+    session, or of a Codex session it did not start, because Codex session
+    Session of role Role, one of the same work (the gate, gate.go), holds
+    the cybersecurity refusal End, recorded anywhere in it (SessionRefusal),
+    and Codex never goes on with content it refused. Registry is where that
+    session's row is: "" for the Manager's own registry, else the name of
+    another's (WorkSession.Registry), whose ids Session is one of. Nothing was
+    typed or started. errors.Is(err, ErrCodexRefused) holds.
+
+func (e *RefusedError) Error() string
+
+func (e *RefusedError) Own() bool
+    Own reports whether the refused session is a row of the Manager's own
+    registry, so Session is one of its ids.
+
+func (e *RefusedError) Unwrap() error
 
 type Report struct {
 	Role    string // the role's name, e.g. claude-review
@@ -4284,6 +4367,54 @@ type WhiteboardPromptInput struct {
     its review.json ReviewFile) and the Whiteboard session of an earlier head
     (Session; "" = none yet).
 
+type WorkReader func(ctx context.Context, prID int64) ([]WorkSession, error)
+    WorkReader is the gate's reader (Deps.Refusals): every Codex session that
+    ever ran on the work of row prID of the Manager's registry, in any state
+    and in every registry that holds one (WorkSession). An error is a read that
+    cannot tell, which the gate never takes as clear.
+
+func RegistryReader(st *store.Store) WorkReader
+    RegistryReader is the WorkReader of the Codex sessions of a row in the
+    Manager's own registry st alone: a Manager whose work is in no other
+    registry (a test's, a scratch job with no PR's work), and the part every
+    daemon's reader reads of its own registry.
+
+type WorkSession struct {
+	Session  store.Session
+	Formers  []string
+	Registry string
+	Cleared  bool
+	Unread   error
+}
+    WorkSession is a Codex session that ran on a work, as a reader of the gate
+    (WorkReader) finds it in a registry: its row there, its former conversations
+    as that registry records them (store.KVSessionFormerConversations; the
+    Manager reads its own registry's itself), and which registry it is in (""
+    for the Manager's own; another's name, such as "magnum's registry" or "the
+    factory's", names it in a refusal). Cleared marks a session the operator's
+    word put out of the reads (`magnum codex-flag clear` after it started):
+    the gate reads it only as the conversation a start resumes, which that word
+    never reopens. Unread is why the session cannot be read (the other daemon's
+    registry lacks a column its read needs, a value of it does not parse:
+    the T6 fix-3 review's P2-1): the gate takes it as a read that cannot tell,
+    never clear, and reads the work's other sessions all the same, so a refusal
+    one of them holds still refuses.
+
+func ForeignSessions(registry string, ss []store.ForeignSession) []WorkSession
+    ForeignSessions are the sessions ss of another daemon's registry, named
+    registry, as the gate reads them (store.Foreign.Sessions: its registry read
+    only over mode=ro, whatever its schema): those that may be Codex sessions
+    (agent kind codex, or none recorded), each with its former conversations and
+    why it cannot be read, if it cannot.
+
+func RegistrySessions(ctx context.Context, st *store.Store, registry string, prIDs ...int64) ([]WorkSession, error)
+    RegistrySessions are the sessions of rows prIDs in st that may be Codex
+    sessions (agent kind codex, or none recorded), in any state, for a
+    WorkReader: in registry registry ("" for the Manager's own, whose former
+    conversations the Manager reads itself), each with its former conversations
+    read from st. A row with no sessions has none; a read that fails is the
+    error.
+
 type Workspace struct {
 	WorkspaceID string
 	TabID       string
@@ -4301,6 +4432,31 @@ type Workspace struct {
 	MovedFrom string
 }
     Workspace is a PR's herdr workspace and the pane serving each role.
+
+```
+
+## agentstest
+
+```text
+package agentstest // import "github.com/zhuravel/magnum/internal/agents/agentstest"
+
+Package agentstest writes Codex rollouts for the tests of the packages
+that drive an agents.Manager: a conversation whose turn Codex refused
+(agents.CodexCyberPolicy), in a Codex home of the test's own, which the gate of
+the manager reads before a Codex session of the work starts or gets a text.
+
+CONSTANTS
+
+const RefusalWords = "This content was flagged for possible cybersecurity risk."
+    RefusalWords are the words of the refusal RefusedRollout writes.
+
+
+FUNCTIONS
+
+func RefusedRollout(tb testing.TB, home, sid string, at time.Time)
+    RefusedRollout writes, under Codex home home, the rollout of conversation
+    sid started at at, as Codex writes one: its day folder, its file name,
+    a user message and the turn's end with Codex's cybersecurity refusal.
 
 ```
 
@@ -4323,6 +4479,13 @@ const (
 )
     Log rotation defaults for the daemon log.
 
+const (
+	RegistryReview  = "magnum's registry"
+	RegistryFactory = "the factory's agents store"
+)
+    The names of the registries a gate of another registry reads, which a
+    refusal found there names (agents.RefusedError.Registry).
+
 
 FUNCTIONS
 
@@ -4335,6 +4498,19 @@ func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, ope
     herdr binds nothing, and nothing is opened for it. The review daemon's move
     records the place it gives (engine's Deps.BindPanes), so its ids are good
     only there.
+
+func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number int, cleared time.Time) ([]agents.WorkSession, []stacklink.PR, error)
+    FactoryPRSessions are the factory's Codex sessions of PR number of repo's
+    work, named RegistryFactory, and the other PRs of that work: those of the
+    rows of its agents store that hold the work (factoryWork: the PR's tasks
+    and PR work, and every task and PR a stack links to them), in layout l (its
+    Scratch aside), each of the PR's own rows (its own tasks' and PR works')
+    started before cleared (the PR's last clear by hand in magnum's registry;
+    zero: never) marked Cleared, and none of the rest: a clear of the PR never
+    passes over the work a stack links to it (the T6 fix-4 review's P2-1).
+    No factory, or none of its rows, has none; an agents store that is missing
+    while the factory's registry ties rows to the work is an error (a read that
+    cannot tell).
 
 func ForRepo(ctx context.Context, fullName string) context.Context
     ForRepo is ctx naming repository fullName (owner/name) as the one whose PR
@@ -4388,6 +4564,16 @@ func NewLogger(file io.Writer, stderr io.Writer, level slog.Leveler) *slog.Logge
     NewLogger builds magnum's logger: JSON lines to file (when non-nil) plus
     human-readable text to stderr (when non-nil), both behind RedactHandler.
 
+func PRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo string, number int) ([]agents.WorkSession, error)
+    PRSessions are the Codex sessions of PR number of repo ("owner/name") and of
+    the rest of its work: magnum's registry's of the PR (ReviewPRSessions: live,
+    else layout l's read only), and the factory's of its work and magnum's of
+    every PR a stack links to it (linkedWork), each of the PR's own rows started
+    before the PR's Codex flag was last cleared by hand, and each of a linked
+    PR started before that PR's own clear, marked Cleared: the live work a gate
+    of another registry reads (an eval replay's, the retro's classifier's,
+    the staging resolver's).
+
 func PaneServer(cfg *config.Config, backend string) string
     PaneServer is the program macOS names in its Privacy & Security settings for
     the server of magnum's panes on backend, which reads the panes' folders as
@@ -4418,6 +4604,26 @@ func RecordedRouted(ctx context.Context, st *store.Store, backend string) (termi
 
 func RepoOf(ctx context.Context) string
     RepoOf is the repository ForRepo put on ctx, "" for none.
+
+func ReviewPRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo string, number int) ([]agents.WorkSession, time.Time, error)
+    ReviewPRSessions are the Codex sessions of PR number of repo in magnum's
+    registry, named RegistryReview, and when the PR's flag was last cleared
+    by hand (zero: never), whose earlier sessions are marked Cleared:
+    live's when set (the review daemon's own handle), else the registry of
+    layout l (its Scratch aside) read the way factoryread reads the factory's
+    (store.ReadForeign: whatever its schema, no row written). A registry,
+    a repository or a PR that is not there has none.
+
+func TaskSessions(ctx context.Context, live *store.Store, l paths.Layout, id int64) ([]agents.WorkSession, error)
+    TaskSessions are the Codex sessions of factory task id's work: the factory's
+    (named RegistryFactory: the owner and liaison rows of the task and of every
+    task a stack links to it, the fix rows of their PRs' works: factoryWork) in
+    layout l (its Scratch aside), none of them passed over for a clear by hand,
+    as the factory's own gate reads them, and magnum's of each of that work's
+    PRs (ReviewPRSessions over live, else l's registry read only), each started
+    before its PR's last clear by hand marked Cleared. None when neither daemon
+    ever made them; an agents store that is missing while the factory's registry
+    exists is an error.
 
 
 TYPES
@@ -4645,6 +4851,14 @@ type Options struct {
 	// (slots.Deps.ServiceDown). nil = none: the CLI, a dry run, a test, an
 	// eval replay, which check nothing and hold nothing.
 	Services *services.Checker
+	// Work reads, for a tagged App, the Codex sessions of the work its
+	// rounds review outside its own registry (an eval replay's PR: PRSessions;
+	// a local round's task or PR work: the factory's), which its agents
+	// manager's gate reads with its own registry's before every Codex start
+	// and text (agents.Deps.Refusals, refusals.go). A tagged App without it
+	// starts and types nothing on Codex. An untagged App reads its own
+	// registry's sessions of the PR and the factory's, and takes none.
+	Work func(ctx context.Context) ([]agents.WorkSession, error)
 }
     Options tune New.
 
@@ -12244,6 +12458,12 @@ type Agents interface {
 	// prompt: no id and no rollout longer than agents.RecoverIDAfter after
 	// its last prompt (coldJudge).
 	TookNoPrompt(ctx context.Context, s store.Session) bool
+	// SessionRefusal is the cybersecurity refusal Codex recorded anywhere
+	// in Codex session s, in its own rollouts or a helper's at any depth
+	// (found false: none, or a session of another kind): read before a
+	// Codex role of a PR starts and before a Codex session is renewed
+	// (prRefusal).
+	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
 	// ClearDeadLaunch closes the pane of a launch that never came up which
 	// herdr lists under the agent name of session s over an idle shell,
 	// replacing s's pane when it is that one, and reports whether the name
@@ -13122,6 +13342,13 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine
 
 func New(d Deps) *Engine
     New returns an engine over d.
+
+func (e *Engine) CodexRefusal(ctx context.Context, prID int64) (pipeline.Refusal, bool, error)
+    CodexRefusal is the refusal one of PR prID's Codex sessions holds, read as
+    before a Codex session of the PR starts (prRefusal): the refused session's
+    role, its newest run and the refusal's words. evalrun reads it once a local
+    round's agents are closed. ok is false when none holds one; a registry that
+    cannot be read is an error.
 
 func (e *Engine) CommitIdentity(_ context.Context, repo string) (name, email string, err error)
     CommitIdentity is who a merge magnum commits for repo ("owner/name") is by,
@@ -16179,9 +16406,11 @@ type Deps struct {
 	// Config is the config the case reviews with (WithCandidate's for
 	// Options.Candidate is applied by RunCase).
 	Config *config.Config
-	// Store is the live registry, read for the PR's Codex flag only; nil =
-	// the registry file at Layout.DB(), opened read-only for each check
-	// (never created).
+	// Store is the live registry, read for the PR's Codex flag and its
+	// Codex sessions only (the case's agents manager's gate reads them
+	// before every Codex start and text: app.PRSessions); nil = the
+	// registry file at Layout.DB(), opened read-only for each read (never
+	// created).
 	Store *store.Store
 	// Logger is the case app's logger (nil = warnings and errors as text to
 	// Stderr).
@@ -16231,44 +16460,50 @@ type LocalCase struct {
 	NoNotes                                                              bool
 	Remerge                                                              bool
 	RemergeDiff                                                          string
+	Sessions                                                             func(ctx context.Context) ([]agents.WorkSession, error) `json:"-"`
 }
-    LocalCase is one round of the factory's local review: magnum's full review
-    of a change in the task's copy, as a blind dry run, before any PR exists
-    (docs/superpowers/specs/2026-11-03-factory-design.md, section 6.5). Checkout
-    is the copy, BaseSHA and HeadSHA the change's ends, Branch its branch,
-    Title (with the Jira key), Body and TicketMD what the judge reads from
-    files instead of GitHub; Body is the factory's own plan, not a person's
-    description, and AnswersMD the operator's answers to the factory's
-    questions (the task's answers.md, "" when it has none), the only statement
-    of intent a person made: they follow the ticket in the ticket file under
-    one fixed heading. Watch is the repository's [[watch]], whose review roles
-    round 1 runs, Roles the roles of this round and Round its number, from 1.
-    TaskID is the task whose change it is and Repo its repository (owner/name):
-    the round's synthetic PR number (LocalNumber) and its scratch directory
-    (LocalRoot) come from them. Base is the base branch ("" = master), Env the
-    round's environment (engine.LocalRound.Env): the factory gives the copy's,
-    the one its agents get in it; the replay of a local case (RunCase) the
-    per-PR worktree env of the synthetic number, never a copy's. The factory's
-    LocalReviewer takes it. A replay of the round as an eval case (RunCase
-    of a local case) sets ScratchRoot, where the round's scratch directory
-    goes instead of the task's directory (LocalRoot), and NoNotes, which
-    withholds the repository notes (Options.NoNotes); the factory sets neither.
-    Remerge marks the factory's narrow round of a base merge: HeadSHA merges
-    the base into a head the local review passed, Roles holds the judge alone,
-    and it takes RemergeDiff, the merge's remerge diff the factory made in a
-    repository of its own (gitx.Isolated: none of the copy's attributes or merge
-    drivers apply), as the diff and the review boundary; RunLocal writes it
-    as the round's remerge.diff (engine.LocalRound.RemergeFile), and a narrow
-    round without it never starts. Work, in place of TaskID, marks a fix cycle's
-    local round on a PR's fix work (DECISIONS "A fix cycle's local rounds"):
-    the change is the fixer's commits on the PR's head in its fix checkout,
-    the round's synthetic number is LocalWorkNumber(Work, Round), and its
-    scratch directory goes in ScratchRoot, the PR work's folder, which such a
-    round needs. PR is the number of the real PR of Repo whose work the round
-    reviews (a fix cycle's, a published task's; 0 for none): RunLocal starts
-    no round with a role of the kind that PR's Codex flag in the live registry
-    names (DECISIONS "The factory never runs Codex on a PR magnum flagged"),
-    whatever asked for it.
+    LocalCase is one round of the factory's local review: magnum's full
+    review of a change in the task's copy, as a blind dry run, before
+    any PR exists (docs/superpowers/specs/2026-11-03-factory-design.md,
+    section 6.5). Checkout is the copy, BaseSHA and HeadSHA the change's ends,
+    Branch its branch, Title (with the Jira key), Body and TicketMD what the
+    judge reads from files instead of GitHub; Body is the factory's own plan,
+    not a person's description, and AnswersMD the operator's answers to the
+    factory's questions (the task's answers.md, "" when it has none), the only
+    statement of intent a person made: they follow the ticket in the ticket file
+    under one fixed heading. Watch is the repository's [[watch]], whose review
+    roles round 1 runs, Roles the roles of this round and Round its number,
+    from 1. TaskID is the task whose change it is and Repo its repository
+    (owner/name): the round's synthetic PR number (LocalNumber) and its scratch
+    directory (LocalRoot) come from them. Base is the base branch ("" = master),
+    Env the round's environment (engine.LocalRound.Env): the factory gives
+    the copy's, the one its agents get in it; the replay of a local case
+    (RunCase) the per-PR worktree env of the synthetic number, never a copy's.
+    The factory's LocalReviewer takes it. A replay of the round as an eval
+    case (RunCase of a local case) sets ScratchRoot, where the round's scratch
+    directory goes instead of the task's directory (LocalRoot), and NoNotes,
+    which withholds the repository notes (Options.NoNotes); the factory sets
+    neither. Remerge marks the factory's narrow round of a base merge: HeadSHA
+    merges the base into a head the local review passed, Roles holds the judge
+    alone, and it takes RemergeDiff, the merge's remerge diff the factory made
+    in a repository of its own (gitx.Isolated: none of the copy's attributes
+    or merge drivers apply), as the diff and the review boundary; RunLocal
+    writes it as the round's remerge.diff (engine.LocalRound.RemergeFile),
+    and a narrow round without it never starts. Work, in place of TaskID,
+    marks a fix cycle's local round on a PR's fix work (DECISIONS "A fix
+    cycle's local rounds"): the change is the fixer's commits on the PR's head
+    in its fix checkout, the round's synthetic number is LocalWorkNumber(Work,
+    Round), and its scratch directory goes in ScratchRoot, the PR work's folder,
+    which such a round needs. PR is the number of the real PR of Repo whose
+    work the round reviews (a fix cycle's, a published task's; 0 for none):
+    RunLocal starts no round with a role of the kind that PR's Codex flag in the
+    live registry names (DECISIONS "The factory never runs Codex on a PR magnum
+    flagged"), whatever asked for it. Sessions reads the Codex sessions of the
+    round's work in the factory's agents store (the task's, the PR work's, and
+    those of magnum's registry the factory reads for its PRs), which the round's
+    agents manager reads, with those of PR in the live registry and its own,
+    before every Codex start and text (localWork); nil for a replay, which reads
+    the task's in the factory's agents store itself.
 
 type LocalFinding struct {
 	Severity, Title, Path    string
@@ -16354,6 +16589,13 @@ type LocalResult struct {
 	// ConfigKey names what to configure when the round could not run for
 	// a configuration problem (ConfigError); "" otherwise.
 	ConfigKey string
+	// RefusalUnknown is the error of the read of the round's Codex
+	// sessions for a refusal once its agents were closed, when it failed:
+	// whether Codex refused the round cannot be read (a
+	// RefusalUnknownError; Outcome is then an error, and nothing else of
+	// the round is read). The factory stops the round's work for you
+	// rather than run it again on Codex. "" otherwise.
+	RefusalUnknown string `json:",omitempty"`
 	// Shadow is the round's shadow tally in a trial of another backend
 	// (Deps.Panes: localShadow); nil otherwise, so the factory's result
 	// files never carry it.
@@ -16440,6 +16682,17 @@ type Options struct {
 	Worktrees string
 }
     Options are a case's settings, the run's.
+
+type RefusalUnknownError struct{ Err error }
+    RefusalUnknownError is a local round whose Codex sessions could not be
+    read for a refusal once its agents were closed (lateRefusal): whether
+    Codex refused the round is unknown, so nothing of it may count as clean,
+    and the factory stops the round's work rather than run it again on Codex
+    (LocalResult.RefusalUnknown).
+
+func (e *RefusalUnknownError) Error() string
+
+func (e *RefusalUnknownError) Unwrap() error
 
 ```
 
@@ -17015,6 +17268,9 @@ const RedisOffsetEnv = config.RedisOffsetEnv
     RedisOffsetEnv is the variable a copy's Redis configuration reads its first
     database from. A repository whose env names it gets each copy's own offset
     there, whatever value the env gives it.
+
+const ReqCodexNever = "codex_never"
+    ReqCodexNever is your mark of a task never for Codex.
 
 const ReqFinishReview = "finish_review"
     ReqFinishReview is your request to end a task's local review now
@@ -17695,6 +17951,13 @@ type CardStack struct {
     CardStack is the stack a ready card was drawn on: the task it is stacked
     on (its id and key), that task's settled head the change starts from,
     and its PR's number then (0 before it is pushed).
+
+type CodexNeverPayload struct {
+	TaskID       int64
+	Why, Surface string
+}
+    CodexNeverPayload is a ReqCodexNever: task TaskID is marked never for Codex,
+    for Why (your words, "" for none). Surface is where you asked.
 
 type ComparedPR struct {
 	PR      string              `json:"pr"`
@@ -20020,6 +20283,14 @@ type Runtime interface {
 	// resume, recovery, nudge and continuation of its own of a stage role on
 	// Codex asks first (New: stageMay).
 	GuardStages(g runtime.StageGuard)
+	// WorkRefusal reads the Codex sessions of a task's or a PR work's whole
+	// work (the factory's agents store, magnum's registry) for a refusal
+	// before a local round with a Codex role starts (localgate.go);
+	// WorkSessions are those sessions, which the round's own agents manager
+	// reads besides its registry before every Codex start and text
+	// (evalrun.LocalCase.Sessions).
+	WorkRefusal(ctx context.Context, task, work int64) error
+	WorkSessions(ctx context.Context, task, work int64) ([]agents.WorkSession, error)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -20650,6 +20921,10 @@ func LatestSchemaVersion() int
     LatestSchemaVersion is the highest migration version embedded in this
     binary.
 
+func LinkTask(t Task) stacklink.Task
+    LinkTask is task t as stacklink's walk reads it: its key is its Jira key,
+    else "task <id>" (stacklink.Key).
+
 func NormLabel(s string) string
     NormLabel is an option's label as answers are matched to it: trimmed,
     lowercased, without a final period.
@@ -20962,6 +21237,36 @@ type LedgerEntry struct {
 }
     LedgerEntry is one prompt the factory sends (or is about to send) to an
     agent: the scrubbed text and its hash, written before the prompt leaves.
+
+type LinkSource struct {
+	// Has unexported fields.
+}
+    LinkSource is the factory's stack links as stacklink's walk reads them
+    (a stacklink.Source): this registry (the stack history, the tasks,
+    the PRs they are tied to) and the tasks' folders, which dir names.
+    The factory's engine walks it for its marks and its fixer's checks, and its
+    runtime for the gate's read of a work's Codex sessions (stacklink.Work);
+    magnum's review side walks the same registry, read only, with the same code
+    (internal/factoryread).
+
+func (s LinkSource) Dir(id int64) string
+    Dir is task id's folder.
+
+func (s LinkSource) History(ctx context.Context) (stacklink.History, error)
+    History is the stack history, read now: every task each task was ever
+    stacked with, from the stack requests the factory took (an unstack,
+    or one that does not parse, names no pair) and from the stacks' records (the
+    effects of kind stacklink.EffectKind, in any state), which name the pair
+    even when its request ended failed after the stack took.
+
+func (s LinkSource) PRTasks(ctx context.Context, pr stacklink.PR) ([]stacklink.Task, error)
+    PRTasks are the tasks tied to pr (Registry.PRTasks).
+
+func (s LinkSource) Task(ctx context.Context, id int64) (stacklink.Task, bool, error)
+    Task is task id from the registry; false when there is none.
+
+func (s LinkSource) TaskPRs(ctx context.Context, id int64) ([]stacklink.PR, error)
+    TaskPRs are the PRs task id is tied to (Registry.TaskPRs).
 
 type Option struct {
 	Label string `json:"label"`
@@ -21402,6 +21707,9 @@ func (r *Registry) LinkPR(ctx context.Context, l PRLink) error
 
 func (r *Registry) LinkedPR(ctx context.Context, taskID int64) (PRLink, error)
     LinkedPR returns the PR of a task; a task without one is ErrNotFound.
+
+func (r *Registry) Links(dir func(id int64) string) LinkSource
+    Links is r's LinkSource, task id's folder dir(id).
 
 func (r *Registry) MarkCodex(ctx context.Context, id int64, m fixwork.CodexMark) (fixwork.CodexMark, bool, error)
     MarkCodex writes m as PR work id's Codex mark when the row has none (the
@@ -21973,6 +22281,13 @@ const (
     and the node id prefix of a row (FixNode).
 
 const (
+	CodexNeverHint = "`magnum factory codex-never <task>` takes Codex off the task for good"
+)
+    The ways out a wait on a read of a work's Codex sessions that stays unknown
+    names: your mark of a task never for Codex (CodexNeverHint), or your flag of
+    a PR (codexFlagHint), whose fallbacks then take its Codex roles.
+
+const (
 	// Stagger is how far apart launches start while the Mac's memory
 	// pressure is at warn.
 	Stagger = 20 * time.Second
@@ -22050,6 +22365,13 @@ const SurfaceLiaison = "liaison"
     SurfaceLiaison is the Surface of an EventTyped of the turns typed into a
     task's liaison's pane (Runtime.Talk), and the surface the liaison records
     your answers and decisions with.
+
+const SurfaceSession = "session"
+    SurfaceSession is the surface of an EventRefused of a task's Codex session
+    with no turn of a run to end: an idle session an observe pass read, or an
+    earlier session read before a Codex role of the task starts (refused.go).
+    The task's refusal, as SurfaceLiaison's, no run of its stage: the engine
+    marks the task and rebuilds its stage's run, whose Codex sessions quit.
 
 const Tag = "factory"
     Tag marks the factory's agents (agents.Deps.Tag): it leads their titles and
@@ -22308,11 +22630,12 @@ type Event struct {
 }
     Event is one thing the runtime saw on a run of a task's role. Turns are
     an EventTyped's, and Surface where they were typed: SurfaceLiaison for the
-    task's liaison's pane, "" for a pane of the task's roles. An EventRefused
-    on SurfaceLiaison is a Codex refusal of a turn on the task's liaison's row
-    (the liaison's, or a role's Ask started there): the task's refusal, no run
-    of its stage. Work is the pr_work id of an event of a PR's fixer (fixer.go),
-    whose TaskID is 0.
+    task's liaison's pane, "" for a pane of the task's roles. An EventRefused on
+    SurfaceLiaison is a Codex refusal of a turn on the task's liaison's row (the
+    liaison's, or a role's Ask started there): the task's refusal, no run of its
+    stage; on SurfaceSession, one of a session of the task's with no run to end.
+    Work is the pr_work id of an event of a PR's fixer (fixer.go), whose TaskID
+    is 0.
 
 type EventKind string
     EventKind is what happened to a run of a factory agent.
@@ -22942,22 +23265,25 @@ func (r *Runtime) Send(ctx context.Context, t registry.Task, a registry.Attempt,
     Send sends text to role's agent in attempt a of task t (role as it runs:
     RunsAs) as a new run, and returns the run's id. The ledger entry,
     with the text scrubbed and its hash, is written before the prompt leaves.
-    It refuses without sending: a drain for a reboot (Deps.MayPrompt) and
-    a pause of the role's kind (each a *WaitError), an entry of the role
-    whose delivery is unknown (ErrDeliveryUnknown), the operator typing in
-    the pane (ErrOperatorInPane), and a loop without progress whose steps
-    ran out (ErrNoProgress, with EventNoProgress at the next Observe).
-    Past MaxStagePrompts prompts in the stage, a context over MaxContext or the
-    same failure SameFailures times, it first compacts the session, the next
-    time starts a fresh session with the attempt's first prompt and text after
-    it (returning that run), then refuses; a step that would compact or quit a
-    pane the operator is in waits, ErrOperatorInPane. A role with no session
-    at all, which no recovery brings back, is started again first (bringBack).
-    A role a heal of the factory's herdr server holds (volume.go) waits for its
-    relaunch on the fresh server, a *WaitError, or needs you, a *DeniedError;
-    a first prompt herdr refuses because the agent is gone (agent_not_ready,
-    agent_not_found) has the role's pane read for macOS's refusal of its copy
-    (launchDenied).
+    It refuses without sending: a drain for a reboot (Deps.MayPrompt) and a
+    pause of the role's kind (each a *WaitError), an entry of the role whose
+    delivery is unknown (ErrDeliveryUnknown), the operator typing in the
+    pane (ErrOperatorInPane), a loop without progress whose steps ran out
+    (ErrNoProgress, with EventNoProgress at the next Observe), and a Codex
+    refusal (agents.ErrCodexRefused, with EventRefused at the next Observe):
+    one in another Codex session of the task, read first (codexClear),
+    or in the role's own session, read as the text is typed, which ends the run
+    it made refused (refusedSend). Past MaxStagePrompts prompts in the stage,
+    a context over MaxContext or the same failure SameFailures times,
+    it first compacts the session, the next time starts a fresh session with the
+    attempt's first prompt and text after it (returning that run), then refuses;
+    a step that would compact or quit a pane the operator is in waits,
+    ErrOperatorInPane. A role with no session at all, which no recovery brings
+    back, is started again first (bringBack). A role a heal of the factory's
+    herdr server holds (volume.go) waits for its relaunch on the fresh server,
+    a *WaitError, or needs you, a *DeniedError; a first prompt herdr refuses
+    because the agent is gone (agent_not_ready, agent_not_found) has the role's
+    pane read for macOS's refusal of its copy (launchDenied).
 
 func (r *Runtime) SendFresh(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role, then string,
 	recoveriesOver bool) (string, error)
@@ -23113,6 +23439,22 @@ func (r *Runtime) Watchdog(ctx context.Context, now time.Time) (evs []Event, err
     the hung-turn steps, and the recoveries that show no progress. It returns
     EventStuck and EventLost when their steps ran out. A panic is contained:
     it comes back as the error.
+
+func (r *Runtime) WorkRefusal(ctx context.Context, task, work int64) error
+    WorkRefusal is the gate's read of the work of task (0: none) or PR work
+    work (0: none) with nothing to start or type (agents.Manager.ReadWork over
+    workSessions): a *agents.RefusedError naming the first of its Codex sessions
+    that holds a refusal, an error of agents.ErrRefusalUnknown when the read
+    cannot tell, the context's error when a stop ended it, else nil. The local
+    review reads it before a round with a Codex role starts, so a refusal marks
+    the task (or the PR's work) and the round runs without Codex.
+
+func (r *Runtime) WorkSessions(ctx context.Context, task, work int64) ([]agents.WorkSession, error)
+    WorkSessions are the Codex sessions that ever ran on the work of task (0:
+    none) or PR work work (0: none) in the factory's agents store, named
+    app.RegistryFactory, and in magnum's registry (workSessions): the work a
+    local round's agents manager reads besides its own registry before every
+    Codex start and text (evalrun.LocalCase.Sessions).
 
 func (r *Runtime) Workspaces(ctx context.Context, t registry.Task) ([]string, error)
     Workspaces are the herdr workspaces of task t's live sessions, each once:
@@ -23311,6 +23653,20 @@ type PR struct {
 	Number int
 }
     PR is a pull request by repository ("owner/name", any case) and number.
+
+func Work(ctx context.Context, src Source, tasks []int64, prs []PR) ([]int64, []PR, error)
+    Work are the tasks and the PRs whose code a work holds, from its own
+    tasks and prs: every PR one of the tasks is tied to (its pr_links row,
+    the PR works that name it, its published PR: ownRefs), every task tied to
+    one of the PRs (PRTasks), and every task a stack links one of the tasks to
+    (Walk: both ways, however many links away), until none is new; each once,
+    in the order met. It is the work the agents managers' gate reads the Codex
+    sessions of (DECISIONS "The agents manager reads a work's Codex sessions
+    before every Codex start and text"), on both sides: a stacked task's branch
+    holds the code of the task below. A task the source does not have is walked
+    by its id. A read that fails anywhere (the history, a held.json on the way:
+    HeldUnreadError) is err, never a shorter answer: the Codex work it is asked
+    for waits.
 
 func (p PR) Same(q PR) bool
     Same reports whether p and q are the same PR, the repository's name compared
@@ -23977,17 +24333,29 @@ and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter),
 which `magnum fix --wait` follows; and the factory's stack links of a PR
 (ReadLinks, Links.Of: the factory's own walk, internal/factory/stacklink),
 by which magnum's rounds flag a stacked task's PR at once. It only reads:
-the registry is opened read only (mode=ro, never created, so nothing writes
-its file or its WAL), with a busy timeout, and closed after each read; a task's
-files are read inside an os.Root of its directory. It knows the factory's schema
-only as far as these reads need (pr_links, review_findings, review_cycles,
-tasks, events, questions, question_answers, pr_work, which a factory older than
-it lacks, and requests and effects for the stack links) and never migrates it;
-the stack links' files (stack.json, held.json) are read inside an os.Root of the
-task's folder too (stacklink): internal/factory/registry owns it, whose types
-(registry.Question) the questions are read into.
+the registry is opened read only (mode=ro, never created: no row is written, and
+its file and an existing WAL keep every byte; of a registry the factory closed,
+a read leaves the empty -wal and the -shm index SQLite makes for any reader of
+a WAL database, as store.ReadForeign's does), with a busy timeout, and closed
+after each read; a task's files are read inside an os.Root of its directory.
+It knows the factory's schema only as far as these reads need (pr_links,
+review_findings, review_cycles, tasks, events, questions, question_answers,
+pr_work, which a factory older than it lacks, and requests and effects for
+the stack links) and never migrates it; the stack links' files (stack.json,
+held.json) are read inside an os.Root of the task's folder too (stacklink):
+internal/factory/registry owns it, whose types (registry.Question) the questions
+are read into.
 
 CONSTANTS
+
+const (
+	TaskNodePrefix    = "factory:task:"
+	LiaisonNodePrefix = "factory:liaison:"
+	FixNodePrefix     = "factory:fix:"
+)
+    The node ids of the factory's rows in its agents store, which its runtime
+    makes (internal/factory/runtime: a task's owner row, its liaison's row,
+    a PR work's fix row; its tests hold them to these).
 
 const (
 	KindPlan    = "plan"    // the plan: the report the factory's judge wrote
@@ -24025,12 +24393,20 @@ var ErrNoTask = errors.New("the factory's registry has no such task")
 
 FUNCTIONS
 
+func FixNode(id int64) string
+    FixNode is the node id of PR work id's fix row, which holds its fixers'
+    sessions.
+
 func LastEvent(ctx context.Context, l paths.Layout) (int64, error)
     LastEvent is the id of the newest event in the factory's registry of layout
     l (read only, never created, never migrated): the cursor a follower reads
     before its request goes out, so that what the request starts comes after it.
     0 when the registry does not exist, has no fix work (a factory older than
     it) or holds no event.
+
+func LiaisonNode(id int64) string
+    LiaisonNode is the node id of task id's liaison's row, which holds its
+    talks' and asks' sessions.
 
 func PhaseDoing(phase string, cycle int) string
     PhaseDoing is what a fix loop in phase at cycle does now, in the factory's
@@ -24057,10 +24433,23 @@ func TaskCodex(ctx context.Context, path string, taskID int64) (never bool, pr s
     ErrNoRegistry, a task it does not hold ErrNoTask; one that cannot be read is
     another error.
 
+func TaskNode(id int64) string
+    TaskNode is the node id of task id's owner row, which holds its stage
+    agents' sessions.
+
 func Unreadable(err error) string
     Unreadable is what a reader shows of a PR the factory fixes when the
     factory's registry cannot be read (err, ReadFixLoops'): the factory's words,
     never magnum's state of the PR's fixes, which is from before the flip.
+
+func WorkNodes(ctx context.Context, l paths.Layout, repo string, number int) ([]string, error)
+    WorkNodes are the node ids of the rows of the factory's agents store
+    that hold the sessions of PR number of repo ("owner/name", any case),
+    read from the factory's registry of layout l in one snapshot: the owner
+    row and the liaison's row of each task tied to the PR (its pr_links,
+    and the task of its PR work), and the fix row of its PR work. None when the
+    factory never touched the PR; ErrNoRegistry when no factory ever ran here;
+    any other error is a read that cannot tell.
 
 
 TYPES
@@ -24385,10 +24774,17 @@ type Links struct {
 }
     Links is one read of the factory's registry for its stack links (ReadLinks):
     the stack history, the tasks (their keys, repositories, published PRs and
-    marks never for Codex, with when each mark was made), and the PRs each task
-    is tied to, read in one snapshot; the tasks' folders are read as a walk
-    meets them. It is a stacklink.Source, so a walk over it is the factory's own
-    walk of the same registry.
+    marks never for Codex, with when each mark was made), the PRs each task
+    is tied to and the PR works of each PR, read in one snapshot; the tasks'
+    folders are read as a walk meets them. It is a stacklink.Source, so a walk
+    over it is the factory's own walk of the same registry.
+
+func PRWork(ctx context.Context, l paths.Layout, repo string, number int) ([]string, *Links, error)
+    PRWork is WorkNodes of PR number of repo and, when a task is tied to the PR,
+    the factory's stack links (ReadLinks), read in the same snapshot of the
+    registry, opened once: the read of the gate of a PR's Codex work, which
+    walks the links from the PR's tasks (stacklink.Work). Links is nil when no
+    task is tied to the PR, which then has no link.
 
 func ReadLinks(ctx context.Context, l paths.Layout) (*Links, error)
     ReadLinks reads the stack links of the factory of layout l from its
@@ -24412,6 +24808,10 @@ func (s *Links) Of(ctx context.Context, repo string, number int) (PRLinks, error
 func (s *Links) PRTasks(_ context.Context, pr stacklink.PR) ([]stacklink.Task, error)
     PRTasks are the tasks tied to pr (by pr_links or a PR work's task), by id,
     as the factory's registry.PRTasks finds them.
+
+func (s *Links) PRWorks(pr stacklink.PR) []int64
+    PRWorks are the ids of the factory's PR works of pr (its fixers' work,
+    whose fix rows hold their sessions: FixNode), as the snapshot read them.
 
 func (s *Links) Task(_ context.Context, id int64) (stacklink.Task, bool, error)
     Task is task id as the snapshot read it; false when there is none.
@@ -35186,6 +35586,10 @@ const (
 	ReportHumanActive = "human_active" // a human typed into the PR's panes recently
 	ReportCancelled   = "cancelled"    // ctx was cancelled
 	ReportHeadMoved   = "head_moved"   // a push cut the turn short; the round restarted on the new head (run outcome only)
+	// ReportRefusalUnknown: whether Codex refused in the role's session is
+	// unknown (its rollouts cannot be read, agents.ErrRefusalUnknown): the
+	// round ends with an error, and nothing more of it goes to Codex.
+	ReportRefusalUnknown = "refusal_unknown"
 )
     Role report statuses (RoleReport.Status and the non-judge runs' outcome
     column). Besides these, a status can be a health kind found in the pane:
@@ -35478,6 +35882,11 @@ type Agents interface {
 	// rollout: how a refusal the pane scrolled past is still found
 	// (refused.go).
 	TurnError(ctx context.Context, run store.Run) (agents.TurnError, bool)
+	// SessionRefusal is the refusal Codex recorded anywhere in Codex
+	// session s, its helpers' helpers at any depth included, with no time
+	// bound: what a turn's end reads besides the turn's own error
+	// (helperRefusal).
+	SessionRefusal(s store.Session) (agents.TurnError, bool, error)
 }
     Agents is the subset of *agents.Manager a round uses. The caller must have
     started the sessions of the roles that run (RolesToRun: EnsureWorkspace,
@@ -35919,6 +36328,14 @@ type Refusal struct {
 	Detail string // the pane line, or the rollout's message (redacted)
 }
     Refusal is who was refused in which run (RoundResult.Refusal).
+
+func RefusalOf(err error, runID string) (Refusal, bool)
+    RefusalOf is the Refusal err stands for when it holds an
+    *agents.RefusedError: a text, or a start of a Codex role (the engine's
+    read of a PR's Codex sessions before one starts), that never reached Codex
+    because a Codex session of the PR holds a refusal. It names the refused
+    session's role, run runID ("" when none is known) and the refusal's words,
+    a helper's naming the helper (sendRefusal). ok is false for any other error.
 
 func (r Refusal) Sentence() string
     Sentence is the round's error and the PR's last error: "Codex refused the
@@ -41667,6 +42084,10 @@ var ErrConflict = errors.New("store: conflict")
     row because the state moved on, or when an insert hits a uniqueness rule (a
     second open assignment, a second live session for a role, …).
 
+var ErrNoRegistry = errors.New("the registry does not exist")
+    ErrNoRegistry is ReadForeign's error when there is no registry at the path:
+    the other daemon never ran here, so it holds nothing.
+
 var ErrNotFound = errors.New("store: not found")
     ErrNotFound is returned (wrapped) when a looked-up row does not exist.
 
@@ -41745,6 +42166,12 @@ func KVPRCodexFlag(prID int64) string
     Codex flagged its review as a possible cybersecurity risk, and magnum never
     reviews it again nor names it to another PR's agents. Any value counts,
     one that cannot be read too.
+
+func KVPRCodexFlagCleared(prID int64) string
+    KVPRCodexFlagCleared holds when `magnum codex-flag clear` last lifted the
+    PR's Codex flag (FormatTime): the operator's word that Codex may work on
+    the PR again, so the reads of the PR's Codex refusals pass over a session
+    started before it (CodexFlagClearedAt).
 
 func KVPRDryRun(prID int64) string
     KVPRDryRun holds the PR state a dry-run round (review request with dry_run)
@@ -41825,6 +42252,14 @@ func KVSessionConversation(sessionID int64) string
     until its next prompt) and goes once the session is no longer starting or
     live. KVSessionConversations matches every such key.
 
+func KVSessionFormerConversations(sessionID int64) string
+    KVSessionFormerConversations holds, for a Codex session whose agent moved to
+    another conversation in its pane (a /clear or a /resume, or herdr's report
+    of the pane's conversation), the conversations it ran before, as a JSON list
+    of ids, oldest first: the reads of the session's Codex refusals read them
+    as its own (agents' SessionRefusal). It stays as long as the session's row,
+    which those reads read in any state.
+
 func KVToolBackoff(tool string) string
     KVToolBackoff holds the last fallback pause of a tool (a Go duration).
 
@@ -41901,6 +42336,15 @@ func ParseReviewResult(data []byte, sum *ReviewSummary) bool
 func ParseTime(s string) (time.Time, error)
     ParseTime parses any RFC3339 timestamp (with or without a fraction) and
     returns it in UTC.
+
+func ReadForeign(ctx context.Context, path string, read func(*Foreign) error) error
+    ReadForeign opens the registry at path read only and runs read on it in
+    one read transaction, then closes it. A registry that is not there is
+    ErrNoRegistry, and the read never makes one; one that cannot be opened or
+    read (its permissions, a path that cannot be looked at, not a database,
+    a lock held past the busy timeout) is the error. Of a registry its daemon
+    closed, the read leaves an empty -wal and the -shm index beside it (see the
+    file's comment).
 
 func RequiredNames(entry string, c CheckResult) bool
     RequiredNames reports whether entry, a required check (a check-name glob,
@@ -42439,6 +42883,46 @@ type Finding struct {
     8): its title, the sources that raised it (reviewer roles, "judge" for the
     judge's own pass), whether it was posted and, for a rejection, the reason
     code and whether it is nearby.
+
+type Foreign struct {
+	// Has unexported fields.
+}
+    Foreign is one read of the other daemon's registry (ReadForeign), in one
+    snapshot.
+
+func (f *Foreign) CodexFlagClearedAt(ctx context.Context, prID int64) (time.Time, error)
+    CodexFlagClearedAt is when `magnum codex-flag clear` last lifted PR row
+    prID's Codex flag (KVPRCodexFlagCleared): zero for never, for a time that
+    cannot be read, and for a registry that keeps no such record, each of which
+    clears nothing. A read that fails is the error.
+
+func (f *Foreign) PRsByNode(ctx context.Context, nodes []string) ([]int64, error)
+    PRsByNode are the ids of the rows whose node ids are among nodes: none for a
+    node the registry holds no row of.
+
+func (f *Foreign) PRsOf(ctx context.Context, repo string, number int) ([]int64, error)
+    PRsOf are the ids of the rows of PR number of repo ("owner/name", any case),
+    as RepoByFullName and PRByRepoNumber find it: none when the registry holds
+    no such PR.
+
+func (f *Foreign) Sessions(ctx context.Context, prIDs ...int64) ([]ForeignSession, error)
+    Sessions are the sessions of rows prIDs, in any state, each with its former
+    conversations and why it cannot be read, if it cannot. A column sessions
+    are found by (id, pr_id) that the file lacks, or a read that fails, is the
+    error; any other column of foreignSessionColumns it lacks is each session's
+    Unread, but those foreignOptional names.
+
+type ForeignSession struct {
+	Session Session
+	Formers []string
+	Unread  error
+}
+    ForeignSession is a session of the other daemon's registry as the read finds
+    it: its row, with Env holding its CODEX_HOME alone (the rest of the pane's
+    environment is never read), the conversations it ran before its agent moved
+    to another (KVSessionFormerConversations), and why the session cannot be
+    read when it cannot (a column the read needs that the file lacks, a value
+    that does not parse), which the gate takes as a read that cannot tell.
 
 type GitHubPR struct {
 	RepoID      int64
@@ -43716,6 +44200,11 @@ func (s *Store) ClosedPastGrace(ctx context.Context, now time.Time) ([]PR, error
     release_after counts as passed) and that have no active run, oldest deadline
     first.
 
+func (s *Store) CodexFlagClearedAt(ctx context.Context, prID int64) (time.Time, error)
+    CodexFlagClearedAt is when `magnum codex-flag clear` last lifted PR prID's
+    Codex flag (KVPRCodexFlagCleared; zero: never, and for a time that cannot be
+    read, which clears nothing). A read that fails is the error.
+
 func (s *Store) CodexFlaggedPRs(ctx context.Context) (map[int64]bool, error)
     CodexFlaggedPRs returns the ids of the PRs that hold a Codex flag
     (KVPRCodexFlag), whatever its value.
@@ -44137,6 +44626,9 @@ func (s *Store) OpenDeliveryOf(ctx context.Context, sessionID int64) (Delivery, 
 
 func (s *Store) PRByID(ctx context.Context, id int64) (PR, error)
     PRByID looks up a PR by id.
+
+func (s *Store) PRByNodeID(ctx context.Context, node string) (PR, error)
+    PRByNodeID looks up a PR by its node id (ErrNotFound: none).
 
 func (s *Store) PRByRepoNumber(ctx context.Context, repoID int64, number int) (PR, error)
     PRByRepoNumber looks up PR #number of repository repoID.

@@ -196,8 +196,10 @@ func onlyIdentityToken(f func(string) (map[string]string, bool)) func(string) (m
 // seams are what New takes from the machine and a test replaces: the sleep
 // (stagger, quits, switches), the reading of Codex's budget and login, the
 // signal StopShell may send, the read of a transcript's user turns, the
-// daemon's read of a copy's directory (a dirProber's), and the CLIs' homes
-// the agents manager reads transcripts from ("" = the CLI's own default).
+// daemon's read of a copy's directory (a dirProber's), the CLIs' homes
+// the agents manager reads transcripts from ("" = the CLI's own default),
+// and a test's store error in a read of a refusal's end (readFault, nil in
+// a daemon: refused.go's fault).
 type seams struct {
 	sleep                func(ctx context.Context, d time.Duration) error
 	usage                func(ctx context.Context, now time.Time) (usage.Snapshot, error)
@@ -205,6 +207,7 @@ type seams struct {
 	signal               func(pid int, sig syscall.Signal) error
 	userTurns            func(kind, path string) ([]agents.UserTurn, error)
 	readable             func(dir string) bool
+	readFault            func(read string) error
 	claudeDir, codexHome string
 }
 
@@ -408,7 +411,8 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	r.mgr = agents.New(agents.Deps{Herdr: d.Herdr, Store: d.Store, Runner: d.Runner, Config: &cfg, Layout: d.Layout,
 		Clock: d.Clock, Sleep: s.sleep, ClaudeDir: s.claudeDir, CodexHome: s.codexHome, Log: slogLogger{log},
 		Tag: Tag, OwnerName: r.ownerName, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
-		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, HeldVolume: d.HeldVolume})
+		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, HeldVolume: d.HeldVolume,
+		Refusals: r.refusals}) // gate.go: every Codex start and text reads the work's Codex sessions first
 	// The runtime's own reads (snapshots, screens, closes) go through the
 	// herdr its manager drives: off herdr the terminal bridge bound to the
 	// agents store's names; on herdr the same client.
@@ -618,7 +622,11 @@ func (r *Runtime) stageMay(ctx context.Context, t registry.Task, role config.Rol
 // mayRestart says why role st of task t may not be restarted, resumed,
 // recovered, nudged or continued now (nil when it may): it was refused, or
 // runs on Codex on a task Codex never works on again, or the engine's
-// stage check refuses it (errRefusedRole); that check cannot say yet (its
+// stage check refuses it (errRefusedRole; for a Codex role refused or off
+// the task, wrapping errEarlierRefusal too, so a Send that reaches it, its
+// loop's fresh start or a heal's relaunch, is Codex's refusal, a wait for
+// the fallback and no stage failure); the read of the task's Codex
+// sessions for a refusal (codexClear) or that check cannot say yet (its
 // *WaitError); its kind is paused (the pause's *WaitError); the operator
 // is in its pane (ErrOperatorInPane). Every step the runtime takes on its
 // own with a stage role asks it first: the watchdog's climb (its nudge,
@@ -631,7 +639,20 @@ func (r *Runtime) mayRestart(ctx context.Context, t registry.Task, st *roleState
 	r.mu.Lock()
 	refused := st.refused
 	r.mu.Unlock()
-	if refused || (st.role.AgentKind() == agents.KindCodex && r.codexNever(t)) {
+	codex := st.role.AgentKind() == agents.KindCodex
+	off := refused || (codex && r.codexNever(t))
+	if !off {
+		if err := r.codexClear(ctx, t, st.role, 0); err != nil {
+			if !errors.Is(err, errEarlierRefusal) {
+				return err // refused.go: the read cannot say yet (its *WaitError)
+			}
+			off = true
+		}
+	}
+	if off {
+		if codex { // Codex's refusal, as a text's: a wait for the fallback in a Send (the engine's sendRefused), no failure
+			return fmt.Errorf("%w: %w", errRefusedRole, errEarlierRefusal)
+		}
 		return errRefusedRole
 	}
 	if err := r.stageMay(ctx, t, st.role); err != nil {
@@ -744,8 +765,8 @@ func (r *Runtime) Launch(ctx context.Context, t registry.Task, a registry.Attemp
 	}
 	run := make([]config.Role, 0, len(roles))
 	levels := make([]int, 0, len(roles))
-	for _, role := range roles {
-		role, err := r.RunsAs(t, role)
+	for _, spec := range roles {
+		role, err := r.runsClear(ctx, t, spec) // refused.go: its fallback when a Codex session of the task refused
 		if err != nil {
 			return fmt.Errorf("launch %s: %w", a.ID, err)
 		}
@@ -826,7 +847,7 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 	if !ok {
 		return "", fmt.Errorf("the liaison of %s: no factory role %s", taskKey(t), LiaisonRole)
 	}
-	role, err := r.RunsAs(t, spec)
+	role, err := r.runsClear(ctx, t, spec) // refused.go: its fallback when a Codex session of the task refused
 	if err != nil {
 		return "", fmt.Errorf("the liaison of %s: %w", taskKey(t), err)
 	}
@@ -854,7 +875,8 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 		return pane, fmt.Errorf("the liaison of %s: %w", taskKey(t), err)
 	}
 	if due {
-		if _, err := r.mgr.Prompt(ctx, pr, agents.Role(role.Name), store.RunInitial, prompt); err != nil {
+		if id, err := r.mgr.Prompt(ctx, pr, agents.Role(role.Name), store.RunInitial, prompt); err != nil {
+			r.refusedSend(ctx, id, err) // refused.go
 			return pane, fmt.Errorf("the liaison of %s: its first prompt: %w", taskKey(t), err)
 		}
 		return pane, nil
@@ -970,7 +992,7 @@ func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, 
 	tl := r.talkLock(t.ID)
 	tl.Lock()
 	defer tl.Unlock()
-	runAs, err := r.RunsAs(t, role)
+	runAs, err := r.runsClear(ctx, t, role) // refused.go: its fallback when a Codex session of the task refused
 	if err != nil {
 		return "", fmt.Errorf("ask %s of %s: %w", role.Name, taskKey(t), err)
 	}
@@ -1005,7 +1027,8 @@ func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, 
 	if err != nil || !due {
 		return pane, err
 	}
-	if _, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunInitial, prompt); err != nil {
+	if id, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunInitial, prompt); err != nil {
+		r.refusedSend(ctx, id, err) // refused.go
 		return pane, fmt.Errorf("ask %s of %s: its prompt: %w", runAs.Name, taskKey(t), err)
 	}
 	return pane, nil
@@ -1022,7 +1045,7 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
 	tl := r.talkLock(t.ID)
 	tl.Lock()
 	defer tl.Unlock()
-	runAs, err := r.RunsAs(t, role)
+	runAs, err := r.runsClear(ctx, t, role) // refused.go: its fallback when a Codex session of the task refused
 	if err != nil {
 		return fmt.Errorf("ask %s of %s again: %w", role.Name, taskKey(t), err)
 	}
@@ -1036,7 +1059,8 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
 	if _, live, err := r.liveLiaison(ctx, pr, runAs.Name); err != nil || !live {
 		return cmp.Or(err, fmt.Errorf("ask %s of %s again: it has no live session", runAs.Name, taskKey(t)))
 	}
-	if _, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunNudge, text); err != nil {
+	if id, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunNudge, text); err != nil {
+		r.refusedSend(ctx, id, err) // refused.go
 		return fmt.Errorf("ask %s of %s again: %w", runAs.Name, taskKey(t), err)
 	}
 	return nil

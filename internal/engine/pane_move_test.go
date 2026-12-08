@@ -581,7 +581,7 @@ func TestAMoveParksAnAgentTheOldServerRestoredByItsConversation(t *testing.T) {
 			{Prefix: []string{"claude", "auth", "status"}, Result: execx.Result{Stdout: []byte(`{"loggedIn": true}`)}},
 		}}
 		cli := t.TempDir()
-		hs.d.Agents = agents.New(agents.Deps{Herdr: eh, Store: hs.st, Runner: run, Config: hs.cfg, Layout: hs.layout,
+		hs.d.Agents = agents.New(agents.Deps{Herdr: eh, Store: hs.st, Refusals: agents.RegistryReader(hs.st), Runner: run, Config: hs.cfg, Layout: hs.layout,
 			Clock: hs.clock.Now, CodexConfig: cli + "/codex.toml", ClaudeConfig: cli + "/claude.json",
 			ClaudeSettings: cli + "/settings.json", ClaudeDir: cli, CodexHome: cli,
 			Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }})

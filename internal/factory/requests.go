@@ -195,6 +195,8 @@ func (e *Engine) handleRequest(ctx context.Context, q registry.Request) {
 		respond(e, ctx, q, e.stopTask)
 	case ReqLetGo:
 		respond(e, ctx, q, e.letGo)
+	case ReqCodexNever:
+		respond(e, ctx, q, e.codexNeverRequest) // codex_never.go
 	case ReqStart:
 		respond(e, ctx, q, func(ctx context.Context, p StartPayload) (string, error) { return e.startRequest(ctx, q.ID, p) })
 	case ReqPreview:

@@ -42816,6 +42816,421 @@ skill versions); people add theirs to the sections before it, at the end of the 
     frame's rules of any length, indented, the top rule over any line, `DialogOutput` without the later-prompt
     check, a dialog's option taken for a later prompt, `DialogOutput` with `composerLineOf` alone, M5 and M14.
   - No migration, no new configuration key, no new dependency, no new export.
+- **Nothing is typed into a Codex session that holds a refusal** (2026-12-07, bridge T6, the T4 fix-2 review's
+  P2-1, P3-1, P3-2 and P3-4). This closes an open item of fix round 2. That item said that a helper that refuses
+  after its session's last turn is read only at the end of the session's next turn.
+  - Why: a helper agent can outlive its parent's turn and refuse after it. No read saw that refusal until the
+    session's next turn ended, so Codex worked that whole turn on content it had flagged. The operator's rule: after
+    a cybersecurity warning, Codex never sees that work again. No retry, no resume, no new session.
+  - Every text goes through one place, `typeText`: a prompt, a note, a time-up line, the continuation after a
+    denied permission prompt, and magnum's `/model`, `/compact` and rename. It reads the session's refusals first
+    (`Manager.SessionRefusal`). A refusal types nothing and writes no delivery record. It returns an
+    `*agents.RefusedError` that carries the refusal (`errors.Is` `agents.ErrCodexRefused`). `Submit` reads them
+    right after it finds the session, before its `/model` switch and before any key to a dialog. The run then stays
+    pending. The exit keys of a park or a quit are no text, and they still go.
+  - The factory takes that error as the refused end at every send site (`refusedSend`). These are a stage's `Send`,
+    the watchdog's nudge, `TellFixer`, `RetellFixer`, the fixer's first prompt, `Talk`, `AskIn` and `AskAgain`. A
+    stage's run is abandoned "refused: …" and its RoleRun is failed:refused. The session is quit, and an
+    `EventRefused` waits for the next Observe. Codex is off the task in the runtime at once. The error is never a
+    failed send whose recovery starts the role on Codex again. `neverSent` counts it, and the engine's
+    `sendRefused` makes it a wait for the fallback.
+  - Item 2. Before a Codex role of a task starts or gets a text, the runtime reads the refusals of the task's other
+    Codex sessions (`codexClear`). It reads the liaison's row too, and sessions in any state, because a park, a quit
+    or a crash can leave one unread. The callers are `Launch`, `Send`, `mayRestart` and the liaison's `Talk`,
+    `AskIn` and `AskAgain`. `mayRestart` covers the watchdog's steps, restarts, resumes and fresh sessions.
+    `fixerClear` does the same for a Codex fixer of a PR's work. A refusal sends the role to its fallback.
+  - `Send` leaves the role's own live session to the text's read, so the run that the text makes ends refused. A
+    refusal read outside a send (`refusedSession`) ends the session's runs still in flight as their own refused end.
+    If none is in flight, the refusal is the task's, on a new surface, `runtime.SurfaceSession`. The engine takes it
+    as it takes `SurfaceLiaison`: it marks the task and drops the agents stage's run, which it builds again with the
+    mark. If the session's quit fails, the runtime still tells its refusal once.
+  - The choice for the observe pass: each full pass reads every live idle Codex session that had a prompt
+    (`idleRefusal`). The helpers end with their session, so a late refusal is written while the session is live. A
+    session that gets no next text has no other reader. Without this read, its role stays on Codex and the task's
+    PRs are never flagged. A read with nothing new costs about half a millisecond. The turn's end and the next text
+    read a session with a turn in flight. A session with no prompt has no turn that can hold a refusal.
+  - Item 3, the review side. Rounds send to Codex sessions that they resumed or kept, and a time-up to a reviewer,
+    so the gap was there too. The same check types nothing, and the pipeline ends the round on the error as on a
+    turn's own refusal (`sendRefusal`). This covers a reviewer's prompt, the own pass's prompt, the judge's prompt
+    (`OutcomeRefused`) and a reviewer's time-up. The engine then flags the PR (`onRefused`).
+  - P3-1. The read takes a helper's own helpers too. It checks each one against its own parent (`session_meta`'s
+    `parent_thread_id`). Its visited set holds thread and parent. So helpers that list each other end the walk, and
+    a helper that another helper messaged first is still read under its own parent.
+  - P3-2. The read is incremental. For each rollout and parent, it keeps the offset past the last whole line and a
+    256-byte guard. If the guard differs, the rollout was written anew, and the read starts again at its start. If
+    the last line is half written, the read takes it only when it is whole JSON, and the offset stays before it. A
+    thread's rollouts are found once for each Codex home. The session's own are found again after 5 minutes. When a path
+    is gone or the list is empty, the list is found again.
+  - The measure: 290 MB of rollouts, 12,000 other rollouts in 400 day folders, and a session of 30 helpers. The 30
+    helper globs of fb667088 took 1.6 s for each read. Now the first read takes 1.8 s, once for each session after
+    a daemon start. A next read with nothing new takes 0.5 ms, one more line 0.7 ms, and the 5-minute glob 54 ms.
+  - P3-4. Tests for A2 (a helper whose rollout is not written yet hides no later helper's refusal) and S7 (a prompt
+    with a line at the left edge after it, such as Claude Code's duration line).
+  - Open. A review round's fresh Codex session does not read the PR's earlier Codex sessions first. This is a fresh
+    start, a renewed judge, or a resume that failed. A resumed session is stopped at the round's first prompt, with
+    nothing typed. The engine's other senders get the error and type nothing, but they do not flag the PR. These
+    are the whiteboard, the retro, the staging resolve agent and the engine's fix loop. The read finds a second
+    rollout file of one helper thread only once the first is gone. The first read of a long session runs on the
+    loop. A missing rollout is looked for again on every read.
+  - Tests that failed first. In agents, on a stub of the old read: TestARefusalOfAHelpersOwnHelperRefusesTheSession
+    and TestTheRefusalReadTakesOnlyWhatTheRolloutsGained. In agents, on herdr, Rex and herdr-core:
+    TestATextIntoACodexSessionThatRefusedTypesNothing. In the runtime:
+    TestAPromptToAStageAgentWhoseHelperRefusedLateTypesNothing
+    (the review's probe at factory level, on the three backends),
+    TestAnIdleCodexSessionWhoseHelperRefusedLateIsReadByTheObservePass,
+    TestALaunchReadsTheTasksEarlierCodexSessionsFirst, TestAskingAgainAnAskWhoseHelperRefusedLateTypesNothing and
+    TestAFixerWhoseHelperRefusedLateGetsNothingAndStartsNoMore. In the factory:
+    TestASessionsRefusalWithNoRunMarksTheTaskAndDropsTheAgentsStagesRun and
+    TestAStagePromptARefusedCodexSessionTookNothingOfIsAWaitForTheFallback. In the pipeline:
+    TestATextARefusedCodexSessionTookNothingOfEndsTheRound.
+  - These pin code that was already right: TestAHelperNotWrittenYetHidesNoLaterHelpersRefusal (the old read went on
+    past a helper not written yet, so A2 survived) and TestAnEarlierUsageLimitHoldsNoText (a usage limit still lets
+    the next text through).
+  - Tests written to kill a mutant: the other sessions read before a prompt, a hung turn not resumed, the nudge,
+    the retell, a refusal told once while its session stays live, and no read of a session with no prompt. The
+    four later-text cases of TestARefusalBeforeALaterTextOfTheRunRefusesIt now expect nothing typed.
+  - No migration, no new configuration key, no new dependency. New exports: `agents.ErrCodexRefused`,
+    `agents.RefusedError`, `Manager.SessionRefusal` and `runtime.SurfaceSession`.
+
+- **A Codex session starts on a PR only after its Codex sessions are read** (2026-12-07, bridge T6 fix 1, the T6
+  review's P2-1 and P3s). This closes the first open item of the T6 entry above.
+  - Why: a refusal that no read of a turn's end saw stays in the session. Examples are a helper's own helper within
+    the turn (the review's probe A) and a helper that refused after the turn's end. T6 read it only before the
+    session's next text. A cold judge, a rotation at `max_session_rounds` or a failed resume starts a new Codex
+    session instead, so the refusal was never read, and Codex saw the PR again. The operator's rule: after a
+    cybersecurity warning, Codex never sees that work again.
+  - The engine reads the PR's Codex sessions in any state (`Agents.SessionRefusal`, `prRefusal` in
+    codex_refused.go) at three places. `ensureAgent` reads before any start of a Codex role, a resume included, and
+    again before the fresh start after a failed resume. `quitToRenew` reads before it quits a Codex session (the
+    cold judge, the blind judge, the rotation). A refusal starts and quits nothing. It returns an
+    `*agents.RefusedError`, and `runRound` makes the setup's error a refused round (`setupRefused`). `onRefused`
+    flags the PR as for a refused round, by "a round's setup", at the round's target head.
+  - A session that started before the PR's flag was cleared (`magnum codex-flag clear`) is not read. Without this,
+    the clear could never take effect, because the refused session stays in the registry.
+  - The pipeline reads the same way at a turn's end. `helperRefusal` reads the run's first-level helpers, then the
+    whole session through `SessionRefusal`, which takes the helpers' helpers at any depth. A restart of the judge
+    for its candidates prompt and a push's switch end the round refused when the engine's read finds a refusal
+    (`judgeVerdict` for an unsent prompt, `restartRefused`), and not as a failed round.
+  - The factory's local review (evalrun). Each local round has a scratch registry of its own and never resumes an
+    earlier round's sessions, so the read in `ensureAgent` sees only the round's own sessions. A refusal that the
+    round's turns did not see would reach no later read. `runLocalRound` therefore reads the round's Codex sessions
+    once more after the round's agents are closed (`lateRefusal`, through `Engine.CodexRefusal`). A refusal there
+    makes the result refused, and the factory marks the task never for Codex from it, as from any refused round.
+  - Tests that failed first on 05d27c94: in the engine, TestAColdJudgeWhoseSessionHoldsARefusalStartsNoCodexSession,
+    TestARotationOfASessionThatHoldsARefusalStartsNoCodexSession (a live and a parked session) and
+    TestACodexStartReadsThePRsCodexSessionsFirst (a resume, and a fresh start after a failed resume). In the
+    pipeline, TestANestedHelpersRefusalWithinTheTurnEndsTheRound (probe A) and two of the three cases of
+    TestAStartThatFindsARefusalEndsTheRoundRefused (the own pass's restart passed already). In evalrun,
+    TestALocalRoundsLateRefusalIsReadAtItsEnd. Written later, for mutants:
+    TestASetupRefusalHandsThePRToTheFallbackJudge (fails on 05d27c94) and TestARefusalFromBeforeAFlagsClearStopsNoStart
+    (passes on 05d27c94, pins the clear).
+  - Item 2, fail closed (P3-2). `codexClear` found a refusal, then `refusedSession` read the store to end it. If one
+    of those reads failed (`refusedRun`'s owner, `refusedSession`'s row or task), nothing set the task's refusal, so
+    `RunsAs` still gave the Codex role, and `Launch`, `Talk`, `AskIn` and `AskAgain` started it or typed into it. Now
+    `rowsRefused` takes Codex off the task in the runtime (`refuseTask`) before any of those reads. A session is
+    marked told only once its event is built, so a read that fails leaves the telling to a later read.
+  - Item 3. P3-3: a text whose refused session's row cannot be read still ends its run as refused, by the run's
+    owner, through a stand-in of the session that is not quit (a later read quits it). An empty run id reads no row.
+    P3-4: `mayRestart` wraps `errEarlierRefusal` for a Codex role, so a `Send` whose loop starts the role fresh, or
+    whose heal relaunches it, is a refusal (the engine's `sendRefused`: a wait for the fallback), not a stage
+    failure. P3-5: `fixerClear` reads the task's rows too when the PR work belongs to a task. If the work's row
+    cannot be read, the fixer waits.
+  - Tests in the runtime. The store errors come from a test seam (`seams.readFault`, nil in a daemon), because the
+    stores are concrete. On 05d27c94 with only the seam added, these failed: the 12 store-error cases of
+    TestARefusalFoundBeforeAStartFailsClosed (3 errors at `Launch`, `Talk`, `AskIn` and `AskAgain`; its 8 cases
+    without an error pass and pin the review's R9 to R11), TestARefusedTextWhoseSessionCannotBeReadEndsItsRunRefused,
+    TestAFreshStartInsideASendThatFindsARefusalIsARefusal and TestACodexFixerOfATasksPRReadsTheTasksCodexSessionsFirst.
+    Mutants F1 to F7 were killed. F8 (a refused text told though its run's end built no event) is equivalent: that
+    run is bound to its session, so a later read ends it through the runs path, which does not read the told mark.
+  - Item 4, the engine's other senders (P3-6). Their refusals reached no flag: a refusal failed the job, and the
+    PR stayed open to Codex. Now a refusal met outside a round flags the PR as a refused round does (`refusedJob`
+    in codex_refused.go: the flag, its event, one toast and a tick), by the job's name, at the job's head. The fix
+    loop and the whiteboard flag from their job's failure (a start that read a refusal in `ensureAgent`, a prompt,
+    the time-up note). A refused `/compact` ends the fix loop and starts no fresh fixer, and a refused ask to
+    rewrite a fix report ends it and is not left to the settle. The staging resolver reads the PR's Codex sessions
+    before its Codex agent starts (`resolveRole`) and flags from a refused text of its agent, whose run is in the
+    job's scratch registry. The retro's classifier talks to one session for several PRs, so its refusal is of the
+    PR whose text the session saw last (`retroRefusal`), and the retro flags that PR at its newest reviewed commit
+    and stops. In the pipeline, a model switch that meets a refusal (`modelFallback`) is a refused turn of the
+    limited run, so the round ends refused and the kind does not pause.
+  - Item 4's tests. Failed first on 0ca54f79: TestAFixThatMeetsACodexRefusalFlagsThePR,
+    TestAWhiteboardThatMeetsACodexRefusalFlagsThePR (a start and a prompt each) and the judge's
+    TestASwitchIntoARefusedCodexSessionEndsTheRoundRefused. Written with their code, each one's red is its mutant:
+    TestAFixerWhoseSessionHoldsARefusalIsToldNothingMore, TestAStagingResolverThatMeetsACodexRefusalFlagsThePR,
+    TestARetroWhoseClassifierMeetsACodexRefusalFlagsThePR, TestAPaneClassifiersRefusalIsOfThePRItsSessionSawLast and
+    TestASwitchIntoARefusedReviewersSessionEndsTheRoundRefused. Mutants J1 to J10 and P4 and P5 were killed. The
+    retro still classifies a flagged PR's candidates on a Codex classifier: the ruling asked for the call sites
+    only, so this stays open.
+  - Item 5, memory (P3-1). The first read of a rollout held all of it from the offset in one buffer (`io.ReadAll`):
+    a 94 MB rollout allocated 234 MB and grew the heap from 7 MB to 259 MB, a 290 MB one 606 MB and 635 MB. The read
+    now streams the rollout through a 64 KiB buffer (`bufio.Reader.ReadSlice`). The offset moves past each whole
+    line, and the guard is the last 256 bytes before it, kept across reads. Only a line longer than the buffer is
+    gathered whole. Now both reads allocate under 1 MB, and the heap stays at 11 MB.
+  - Item 6, read cost (P3-7). A helper whose rollout was not found was looked for at every read, so at every observe
+    pass of an idle session: a glob that lists every day folder of the Codex home. Now a helper that was not found is
+    looked for again only past `rolloutListAge` (5 minutes), as the session's own thread is. The session's own thread
+    is still looked for at every read while none is found, because Codex writes it at its first turn, and the turn's
+    end must read it. A read lists the day folders at most once (`dayFolders`), however many threads it looks for.
+    Measured over 365 day folders of 30 rollouts, with 5 helpers not found: an idle read went from 279 ms to 14 µs,
+    and a read that looks went from 343 ms to 16 ms. The cost: a helper whose rollout Codex writes after a read that
+    looked for it is read up to 5 minutes late, like the second rollout of P3-9.
+  - Item 7, the test gaps (P3-8). The review's surviving mutants each have a test now: R2 (three reads with growth
+    between, as `sc.off = n` in the streamed read), R3 (a text into a session whose own rollout holds the refusal),
+    R7, R8b, R12 (a nudge whose run's end cannot read its owner, so the entry is not let go) and R14. R10 and R11
+    were already killed by the 8 cases of item 2's matrix without a store error. The tests for the gaps pass on
+    05d27c94 (the code was right), so each one's red is its mutant. Mutants M1 to M4 and M6 to M8 of items 5 and 6
+    were killed too.
+  - No migration, no new configuration key, no new dependency. New exports: `pipeline.RefusalOf` and
+    `Engine.CodexRefusal`. The `engine.Agents` and `pipeline.Agents` interfaces gain `SessionRefusal`.
+
+- **Every read that could hide a Codex refusal fails closed, and an unknown result is never clear** (2026-12-07,
+  bridge T6 fix 2, the T6 fix-1 review's P2-1 to P2-5 and P3s).
+  - Why: the operator's rule. After a Codex cybersecurity warning on a PR or a task, Codex never sees that work
+    again: no retry, no resume, no new Codex session, no Codex reading of its content. The fix-1 review found reads
+    that took "not read" or "an error" as "no refusal", and paths that skipped the read.
+  - Item 1 (P2-1). Fix 1 looked again for a helper whose rollout was not found only past `rolloutListAge`, at every
+    read. So a text typed within 5 minutes of a read went into a session whose helper refused after that read (the
+    review's probe 2). Now only an observe pass's idle read backs off (`Manager.IdleRefusal`, which the factory's
+    `idleRefusal` uses). `SessionRefusal`, the read before a text, a start, a resume or a renewal, and at a turn's
+    end, looks for every helper not found at each read, in the one listing of the day folders the read makes.
+    Failed first on 48dd1722: TestAHelperWrittenAfterAReadHoldsTheNextText (herdr, rex, herdr-core).
+  - Item 2 (P2-2 with P3-6). In evalrun, a local round whose late read (`lateRefusal`) found a refusal kept the
+    pipeline's error, so the result was an error round, which the factory may run again on Codex. Now the refusal
+    is the result, whatever the error, and also when the daemon's stop cut the round. A read that fails (the
+    round's scratch registry) makes the result unknown (`RefusalUnknownError`, `LocalResult.RefusalUnknown`). The
+    factory keeps a refused or unknown result when a drain or your stop cut the round (`resultStands`): it is
+    written and decided as any result. An unknown result stops the work for you, never a Codex run again: the
+    task's local review stops and needs you (`roundUndecided`), and a fix loop stops with nothing pushed
+    (`decideLocal`). Your stop of a fix loop whose round is in flight leaves the cycle open until the round ends
+    (`stoppedFix`), so the tick marks a refusal from it before it ends the cycle (`endStoppedRound`). Failed first
+    on 48dd1722: TestALateRefusalWinsOverTheRoundsError and TestRunLocalAnswersARefusedRoundAsRefusedWhateverItsError
+    (evalrun), TestARoundTheDrainCutKeepsItsRefusal and TestARoundWhoseRefusalIsUnknownNeedsYou (factory). Written
+    with their code, each one's red is its mutant: TestALocalRoundWhoseSessionsCannotBeReadHoldsAnUnknownRefusal,
+    TestAStopOfTheLoopKeepsItsRoundsRefusal and TestAFixRoundWhoseRefusalIsUnknownStopsTheLoop. The limit: the
+    open cycle of a stopped fix round is kept in the daemon's memory. A restart before that round ends writes its
+    result only when it stands (the refusal is then marked as any refused round's); else the cycle stays open, which
+    only keeps its folder from the sweep, until a later loop at the same head runs in it.
+  - Item 3 (P2-3). After a pane server's restart, `resumeInPane` resumed a Codex role's conversation without a
+    read, so a helper's refusal that no read saw went unread before the resume (the review's probe 3). Now it reads
+    the PR's Codex sessions first (`codexRefusal`), as a round's start does. A refusal resumes nothing on Codex and
+    flags the PR (`resumeRefused`, `refusedJob` by "the pane server's restart", at the PR's head): its fallback
+    judge takes the next rounds, or none does. The pass resumes no other Codex role of the PR, so the flag is set
+    once. A read that fails resumes no Codex role and leaves it to the PR's next round. The engine's store errors
+    in this read come from a test seam (`refusalFault`, nil in a daemon). Failed first on fcfa1c32:
+    TestAPaneRestartResumesNoRefusedCodexSession (both cases). Written with the code, its red the mutants:
+    TestAPaneRestartResumesNoCodexRoleWithoutTheRead, which also kills the review's K6 and K7 (`prRefusal` that
+    takes a store error as no refusal).
+  - Item 4 (P2-4). In the factory, a failed read before any refusal was found counted as clear: `rowsRefused` logged
+    a row whose sessions it could not read and went on, and `taskRows` and `fixerClear` left out a row they could not
+    read. Now each such error (any but not found) is a wait. `rowsRefused` and `taskRows` return it, and
+    `codexClear` and `fixerClear` answer a `*WaitError` (`codexWait`) unless a refusal was found, which still wins.
+    The callers that took any error of `codexClear` for a refusal (`Launch`, `Talk`, `AskIn`, `AskAgain`) go through
+    `runsClear` now: a refusal gives the fallback, a wait is returned with nothing started. `mayRestart` returns the
+    wait, so the watchdog's and the recoveries' steps wait too. New fault names of the test seam: "rows",
+    "sessions" and "fix-row". Failed first on 39e23cd3 with the seam alone: TestAnUnreadCodexSessionOfATaskIsAWait
+    and TestACodexFixerWhoseWorksSessionsCannotBeReadWaits. Written with the code, its red the mutant (D7):
+    TestAHungTurnsResumeWaitsForTheReadOfTheTasksCodexSessions.
+  - Item 5 (P2-5). The retro handed a flagged PR's content to its classifier whatever its kind, so with a Codex
+    `[learn] kind`, Codex read a PR it had refused. Now `retroClassifier` reads the PR's flag first, as a Codex
+    role's start does (`codexFlagNow`: its own flag, else the factory's stack links'). A classifier of the flag's
+    kind never reads the PR: it is not even made for it, the candidates are stored unclassified, the event says
+    why, and the retro goes on with the next PR. A flag that cannot be read stops the retro, and the PR stays
+    due. The choice: a Claude classifier still classifies a flagged PR. The rule keeps Codex off refused work and
+    hands that work to Claude, and an unclassified PR teaches the loop nothing. Failed first on 6177c195:
+    TestARetroHandsAFlaggedPRToNoCodexClassifier (its own flag, a linked task's mark, links unread; the Claude
+    case passed, as it should). The new branches pushed `retroPR` past gocyclo's 50, so its retro.ok words moved to
+    `retroOKWords`.
+  - Item 6, the engine (P3-1, P3-2, P3-7). `ensureAgent` read the PR's Codex sessions only after its early return for
+    a live session, so a round typed into a live Codex role while another Codex session of the PR held a refusal.
+    Now the read comes first (P3-2). A clear of the PR's flag makes `prRefusal` pass over the sessions from before it,
+    so a round or a pane server's restart resumed the very conversation Codex refused. Now `resumeHoldsRefusal`
+    reads the conversation to resume whatever the flag says: one that holds a refusal starts fresh in a round, and
+    after a restart it does not resume, so the next round starts it fresh (P3-1). The choice: a fresh start, not a
+    flag, since the clear is the operator's word that Codex may review the PR again. `magnum open` that met a
+    refusal in its start failed but flagged nothing, so the next open tried Codex again. Now it flags the PR
+    through `refusedJob`, by "magnum open" (P3-7). Failed first on 085a9fc0:
+    TestAClearedPRsRefusedConversationIsNeverResumed, TestARoundsSetupReadsTheCodexSessionsForALiveRole and
+    TestAnOpenThatFindsACodexRefusalFlagsThePR. Written with the code, its red the mutant (F3):
+    TestAPaneRestartResumesNoConversationCodexRefusedBeforeAClear.
+  - Item 6, the rest (P3-4, P3-5, P3-8, K12). A rollout that could not be opened, a day folder that could not be
+    listed and a line too long for the read all left the read clear. Now each makes the read unknown,
+    `agents.ErrRefusalUnknown`, and an unknown read is never clear (P3-4). `SessionRefusal` and `IdleRefusal` return
+    it beside the refusal, and a refusal found still wins. A text into the session is not typed. The engine starts
+    no Codex role and treats a conversation to resume that cannot be read as no resume. The pipeline ends the round
+    with `refusalUnknownError` (an `OutcomeError`, report `refusal_unknown`) and cuts the other turns. A Codex
+    turn's run or session row that the registry cannot read (any error but not found) is an unknown read too, and a
+    Claude turn's is no Codex read. The factory answers a wait. The choice: an error, not a flag, since nothing says that Codex refused, and the next round reads
+    again. A conversation move (Codex's own SessionStart, T7's proof, herdr's report) dropped the old conversation
+    from the reads. Now `keepFormer` stores the old ids under `session.<id>.former_conversations` in the KV table, so
+    no migration, and each read takes them as the session's own (P3-5). A failed write keeps the id in memory until
+    the daemon restarts. A line longer than the read's buffer was held whole. Now the read holds nothing of it: it
+    looks for the markers chunk by chunk, across the seams, and reads a marked line again with `ReadAt` only when it
+    is no longer than 16 MiB (`rolloutLineMax`). A longer marked line makes the read unknown, and a longer unmarked one
+    is read past (P3-8). K3 (a long line read once) and K12 (a refused text whose run row cannot be read still ends
+    its session) close test gaps. Failed first on fdb44d53: TestARolloutThatCannotBeReadHoldsTheNextText,
+    TestAConversationMoveKeepsTheOldConversationInTheReads, TestALineOverTheReadsLimitHidesNoRefusal (its 17 MB line
+    allocated 95 MB), TestAnUnknownReadOfACodexSessionStartsNoCodexRole, TestAnUnknownRefusalReadEndsTheRound and
+    TestATaskSessionWhoseRolloutCannotBeReadIsAWait, and on the item's own code, once lint named the swallowed
+    error, TestAnUnreadSessionRowOfACodexTurnEndsTheRound. Written with the code, their red the mutants (G9b, G10, G11,
+    G16, G21, G22, K12): TestALongLineIsReadOnce, TestALongLineIsReadPastInBoundedMemory,
+    TestAMarkerAcrossTheReadsChunksIsSeen, TestAClearedPRsConversationThatCannotBeReadIsNoResume, the time-up subtest,
+    TestAnUnknownRefusalReadAtAModelSwitchEndsTheRound and TestARefusedTextWhoseRunCannotBeReadEndsItsSession.
+    P3-3 stays open.
+- **The agents manager reads a work's Codex sessions before every Codex start and text** (2026-12-08, bridge T6
+  fix 3, the T6 fix-2 review's P2-1, P2-2, P2-3 and P3-1 to P3-6).
+  - Why: three reviews in a row found a caller that started Codex, or typed into it, after it read only a flag:
+    first the review side's starts, then the factory's paths, then the retro, the eval replays, the factory's fix
+    round and its local review. Each fix added a read at one more caller. The operator's rule stays: after a Codex
+    cybersecurity warning on a PR or a task, Codex never sees that work again, and a read that cannot tell is never
+    clear.
+  - The choice: the read moves to the one place every Codex start and every text passes, `agents.Manager`. Before
+    `StartAgent` starts a Codex session (a resume too), before `RunShell` runs a role on Codex, and before every
+    text into a Codex session (`typeText`, `submitSession`), the manager calls its reader (`agents.Deps.Refusals`,
+    a `WorkReader`) for the session's work. The reader returns every Codex session that ever ran on that work, in
+    any state, in the manager's own registry and in the other daemon's. The manager reads them in one batch that
+    lists each Codex home's day folders once. A refusal is an `*agents.RefusedError`, which names the registry it
+    was found in (`Registry`, empty for the manager's own). A read that cannot tell is `agents.ErrRefusalUnknown`.
+    Nothing starts and nothing is typed in either case. A manager built without a reader refuses every Codex start
+    and text so. A Claude role never reads.
+  - The readers. The untagged app (the review daemon, the CLI) reads its own registry's sessions of the PR and the
+    factory's sessions of the same PR (`factoryread.WorkNodes`: the owner and liaison rows of the PR's tasks and its
+    PR work's fix row), read only. A tagged app (an eval replay, a local round) reads its own registry and the work
+    its caller gives (`app.Options.Work`); it has no default, so one that forgets fails closed. An eval replay reads
+    the live PR (`app.PRSessions`). The retro's classifier reads every PR it was handed, and maps a refusal in
+    another registry back to its PR. The staging resolver reads its PR. The factory runtime reads the task's or the
+    PR work's whole work: its tasks' owner and liaison rows, its PR works' fix rows, and each of its PRs in
+    magnum's registry, read only (`runtime.Runtime.WorkSessions`). The other registries are read over SQLite's
+    `mode=ro` whatever their schema, never written, and closed after each read (corrected by fix 4: the fix-3 build
+    opened them with the full store open, which wrote the file and refused another schema; and by fix 5: no row is
+    written, but a read of a registry its daemon closed leaves an empty `-wal` and the `-shm` index). A session
+    started before `magnum codex-flag clear` is passed over, but never as the conversation a start resumes (fix 5:
+    only a session of the cleared PR's own rows).
+  - The per-caller reads stay, as early flags: they give a better outcome, not the safety. A flag before a round
+    hands the judge to its fallback; the runtime's `codexClear` and `fixerClear` now read the whole work too
+    (`workClear`), so a refusal in magnum's registry sends the factory's role to its fallback before its launch. The
+    factory's local review and its fix round read the work before they launch a round with a Codex role
+    (`localRolesClear`, `fixRolesClear`): a refusal marks the task, or the PR's work, and the round's roles are
+    chosen again without Codex, so the round runs with Claude alone. A read that cannot tell holds the round with
+    its reason.
+  - A refusal of another registry carries no row of the reader's store: the factory's `refusedSend` and the review
+    side's `prRefusalOf` and `restartRefused` read no row by its id, and end the run by the run's own role.
+  - P2-3: a fix loop that your stop or its end cut before its local round ended, whose result is unknown, stops
+    the work for you (`endUnknown`): the round's cycle ends unavailable, never as your end, and the loop ends
+    needing you. So does an open cycle with such a result that the tick finds after a restart. P3-6: on a task
+    marked never for Codex already, an unknown round is set aside and runs once more without Codex, with no stop.
+  - P3-2, the way out: `magnum factory codex-never <task> [why...]` marks a task never for Codex as a refusal marks
+    it (a request, `codex_never`), and the runtime's `codex refusal` wait names it. Nothing lifts the mark.
+  - P3-3: a move of a session's conversation that the registry does not record keeps the row's id, so a restart
+    still reads the old conversation. P3-4: a read never looks again for the own thread of a closed, parked or
+    lost session, nor for a former conversation it found; a former with no rollout is looked for again only past
+    `rolloutListAge`. Measured: a gate call on a PR with 10 closed Codex sessions in a Codex home of 365 day
+    folders lists the day folders once and takes about 8 ms; the next call lists nothing and takes under 1 ms when
+    the factory has no task of the PR, about 2.3 ms when it has one (corrected by fix 4, which measures it again).
+  - Stays open: a marked line over 16 MiB stays unknown until `magnum factory codex-never` or `magnum codex-flag
+    set`. The fix-1 review's P3-3 (the scratch registries of the staging resolver and the retro's classifier have
+    no later reader) is covered only in part. The gate of such a job reads the PR's sessions in magnum's registry
+    and the factory's agents store before each of its own Codex starts and texts, and a refusal its reads see flags
+    the PR in magnum's registry, which every later gate reads. But a refusal in the job's own session that no read
+    saw before the job ended (a helper that refused after the job's last text) stays in the scratch registry, and
+    no later gate reads that registry.
+- **The gate reads the other daemon's registry whatever its schema, and a stacked task's work with the task below**
+  (2026-12-08, bridge T6 fix 4, the T6 fix-3 review's P2-1, P2-2 and P3-1 to P3-6).
+  - Why: the fix-3 gate read the other daemon's registry through the full store open with every migration refused.
+    Between `daemon-restart` and `factory install`, when the two builds are one migration apart, every Codex start
+    and text of a work with sessions in the other registry failed closed (P2-1). The "read only" open also wrote the
+    file: it set the journal mode and the file mode, and its close checkpointed a stopped daemon's WAL into the main
+    file and removed the WAL (P3-1). And the gate read only the work's own tasks and PRs: a stacked task's branch
+    holds the code of the task below, but a refusal in a session of that task did not stop Codex on the stacked
+    task or its PR (P2-2).
+  - The other registry: `store.ReadForeign` reads it the way `factoryread` reads the factory's registry. It opens the
+    file over SQLite's `mode=ro`, with no schema check, no migration, no journal mode, no chmod and no checkpoint,
+    in one read transaction, and closes it. It reads only what the gate needs: the PRs by repository and number or
+    by node id, their sessions (row, role, agent, kind, conversation, `CODEX_HOME` alone of the pane's environment,
+    state, start), the former conversations and the PR's last clear by hand. A missing table or column that the PRs
+    or sessions are found by fails the read. Another missing column is an unknown of each session
+    (`WorkSession.Unread`), but a missing role, agent name or kind is a session that records none. A registry that
+    is not there is nothing to read, and the read never makes one (corrected by fix 5: but a factory agents store
+    that is missing while the factory's registry ties rows to the work is an unknown; and a read of a registry
+    whose daemon closed it leaves an empty `-wal` and the `-shm` index, which hold no rows). A locked or unreadable
+    file is an unknown. A clear by hand never passes over a session whose start is not known.
+  - Stack links: the work of a task or a PR is `stacklink.Work`'s closure. That is every PR a task is tied to,
+    every task tied to a PR, and every task a stack links a task to, both ways (`stacklink.Walk`, the walk the
+    factory's marks and magnum's rounds go by). The factory's runtime walks its registry
+    (`registry.LinkSource`, which the engine's marks now share). The review side walks the factory's registry
+    read only (`factoryread.PRWork`: the PR's rows, and the links only when a task is tied to the PR, in one open).
+    The review side also reads magnum's own sessions of each linked PR, each passed over when it started before its
+    own PR's clear or the reviewed PR's (corrected by fix 5: its own PR's clear alone, and the factory's rows of a
+    linked task take none). An eval replay of a task reads the task's whole work
+    (`app.TaskSessions`). A link that cannot be read (a `held.json` that does not parse) is an unknown on both
+    sides.
+  - P3-3: the gate keys a session it lists twice on its registry, its row id and its conversation, so a caller's
+    copy of its own row older than a move is read with the registry's row. P3-4: a context that a stop or a push
+    ended is the context's error from the gate, `ReadWork`, `Runtime.WorkRefusal` and the factory's
+    `readWorkRefusal`, never an unknown: the factory's local round waits on nothing at a stop. P3-5: a foreign row
+    with no recorded kind is read as Codex when its conversation id has a rollout id's form (a UUID), and otherwise
+    holds no Codex conversation.
+  - P3-6: each map of the read state (the rollouts' scans, the threads' listings, the former conversations) keeps
+    at most `refusalKeep` (4096) entries. When one is full, it drops the quarter used least lately, not all of
+    them. Measured: a work of 10 closed Codex sessions (600 KB of rollouts) read at every 512th of 8192 other
+    reads re-reads 0 bytes as the cap fills twice; the fix-3 cap re-read 1.2 MB, the whole work at each fill. A
+    gate call on a PR with 10 closed Codex sessions in a Codex home of 365 day folders of 30 rollouts takes about
+    20 ms first, then 0.3 ms per call when the factory has no task of the PR, 2.3 ms with one, and 2.4 ms when the
+    PR's task is stacked on another. These are on a near-empty factory registry (corrected by fix 5: on one of 400
+    tasks, 20,000 effects, 5,000 requests and 200,000 events, about 1 ms without a factory task and 4.3 to 4.9 ms
+    with a stacked one; see the fix-5 entry).
+  - Stays open: the fix-1 review's P3-3 (a helper's refusal after a scratch job's last read stays in the scratch
+    registry) and a marked line over 16 MiB, which stays unknown until `magnum factory codex-never` or
+    `magnum codex-flag set`.
+- **A clear by hand is a word about the PR it names alone** (2026-12-08, bridge T6 fix 5, the T6 fix-4 review's P2-1
+  and P3-1 to P3-6).
+  - Why: since fix 4 the review side's gate of a PR read the work a stack links to it, but it passed over that work's
+    sessions by the reviewed PR's own clear. After `magnum codex-flag clear #8`, a refusal in a session of the task
+    below (#7's task, or magnum's own session of #7, never cleared) no longer kept Codex off #8, whose branch holds
+    #7's code; and the factory's read of the same work (task B's) still refused (P2-1). A clear is the operator's
+    word about the PR it names, and a refusal in a linked work is a refusal on that work.
+  - The rule: a clear by hand passes over only the sessions the rows of its PR hold: magnum's sessions of that PR, and
+    the factory's rows of that PR's own tasks and PR works (`factoryread.PRWork`'s nodes). magnum's sessions of a
+    linked PR take that PR's own clear; the factory's rows of a linked task or PR work take none, as the factory's own
+    gate and `app.TaskSessions` read every factory row. `linkedWork` no longer marks a linked PR's sessions with the
+    reviewed PR's clear, and `factoryWork` splits the work's rows into the PR's own and the linked ones, read in one
+    snapshot (`factoryRows`). So the gate is stricter than the flag: a clear still lifts a linked flag or mark from
+    before it (engine/codex_links.go), but a refusal in a session of the linked work refuses the next Codex start or
+    text on the PR and flags it again, in words that name that session. On purpose: the gate is the safety, so it is
+    never the looser of the two. Rejected: the linked task's rows taking the clear of that task's own PR, a lever
+    nobody asked for that the factory's side does not have.
+  - P3-1: a read of the other registry (`store.ReadForeign`, and `factoryread`'s of the factory's registry) writes no
+    row and leaves the main file and an existing `-wal` byte for byte. But of a registry whose daemon closed it (no
+    `-wal`, no `-shm`), SQLite makes an empty `-wal` and the `-shm` index for the reader, with the main file's mode.
+    They hold no rows; the daemon's next open uses them, migrates and writes as after its own close, and makes the
+    three files 0600 (`store.Open`). Not avoided: SQLite skips them only for a read that takes no locks
+    (`immutable=1`), which a daemon starting meanwhile could checkpoint into the main file under. The comments,
+    README and the fix-4 entry said the read never writes the file or its WAL; they say this now.
+  - P3-2: tests for the paths that turned a read that cannot tell into clear and that no test held (the fix-4
+    review's V25, V11b, V23, V4 to V9, V18b): an eval replay of a task passes over no factory row for a clear; a PR
+    work of no task is the PR's work; a missing `session_id` column, an environment or a record of former
+    conversations that does not parse, and a `kv` table the read cannot use make the session unread; a clear whose
+    time does not parse clears nothing; a path that cannot be looked at is an error, not "no registry"; a linked
+    PR whose read fails is an error; a fix round's read that a stop cut starts nothing and writes no note.
+  - P3-3: the runtime's own reads before a Codex start or text (`codexClear`, `fixerClear`) return the context's
+    error when a stop or a push ended it, before the read or in its middle (`readCut`), never a `codex refusal` wait
+    naming `magnum factory codex-never`.
+  - P3-4: the gate reads the registry's row of the session typed into whatever the clear's mark on it, so a caller's
+    copy older than a move of the conversation never types into a new conversation that holds a refusal because the
+    clear marks the row.
+  - P3-5: a factory agents store that is missing while the factory's registry ties rows to the work (the PR's tasks
+    or PR work, a task's work) is a read that cannot tell, not "no factory session": the store was moved aside or its
+    link dangles. With no row tied, or no factory registry at all, it is still nothing to read. An eval replay of a
+    task on a machine whose factory registry holds the task and has no agents store now refuses its Codex start.
+  - P3-6, cost: a review-side gate call on a factory registry of 400 tasks, 20,000 effects, 5,000 requests and
+    200,000 events takes about 4.3 ms with a stacked factory task (the review measured 4.9) and 1.0 ms without one
+    (1.2), against 2.4 and 0.3 ms on a near-empty registry. Each call reads the whole tasks, pr_links and pr_work
+    tables and the done stack requests and stack effects (no index on their kinds): fine at one call per text, and
+    the first place to look if the registry grows by an order of magnitude.
+  - Stays open: the fix-1 review's P3-3 (a helper's refusal after a scratch job's last read stays in the scratch
+    registry) and a marked line over 16 MiB, which stays unknown until `magnum factory codex-never` or
+    `magnum codex-flag set`. A stop that ends the context between `codexClear`'s read of the task's rows and its read
+    of the rest of the work is held by its second check, which no test seam reaches.
+  - No migration, no new configuration key, no new dependency, no new export.
 
 ## Learned rules
 

@@ -29,8 +29,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"log/slog"
 	"os"
 	"regexp"
 	"slices"
@@ -56,10 +54,10 @@ import (
 // event's; TurnError: Message "" for a turn that ended without one).
 // Codex never goes on with content it refused (DECISIONS "A refused helper
 // agent ends the round"): a Codex turn ended in the cybersecurity refusal
-// Codex recorded anywhere in the session (sessionRefusal), with no time
-// bound, in its own rollout or in a helper agent's (Helper naming the
-// helper; a refused helper leaves the session's turn ending clean), by any
-// turn of any run, read first, so ok is then true whether or not the
+// Codex recorded anywhere in the session (SessionRefusal), with no time
+// bound, in its own rollout or in a helper agent's or a helper's helper's
+// (Helper naming the helper; a refused helper leaves the session's turn
+// ending clean), by any turn of any run, read first, so ok is then true whether or not the
 // session's own turn shows its end or could be read. Only the turn's own
 // end pauses: a usage limit, a logout or an overload from before the turn
 // is none of it. Otherwise ok is false when the record cannot tell: a
@@ -73,17 +71,17 @@ func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (
 	if !keepsTranscript(kind) || sid == "" {
 		return TurnError{}, false
 	}
-	path, err := m.conversationPath(s, sid)
-	if err != nil {
-		return TurnError{}, false
-	}
 	if kind == KindCodex {
 		// Codex must never go on with content it refused: a refusal
 		// anywhere in the session, read before the turn's own end, whose
 		// read may fail (the T4 fix review's P1-1 and P3-4).
-		if te, found := m.sessionRefusal(s, sid, path); found {
+		if te, found, _ := m.SessionRefusal(s); found {
 			return te, true
 		}
+	}
+	path, err := m.conversationPath(s, sid)
+	if err != nil {
+		return TurnError{}, false
 	}
 	digest, since, from := m.turnStart(ctx, run, path)
 	read := claudeTurnEnd
@@ -96,84 +94,6 @@ func (m *Manager) TurnEnd(ctx context.Context, s store.Session, run store.Run) (
 		return TurnError{}, false
 	}
 	return end, ok
-}
-
-// sessionRefusal is the cybersecurity refusal Codex recorded anywhere in
-// session sid of s, with no time bound (TurnEnd): in the session's own
-// rollout at path, else in that of one of its helper agents (Helper set),
-// whichever turn of whichever run recorded it (refusalIn). A helper's
-// rollout that does not name sid as its parent, or that cannot be found or
-// read, holds none of the session's (logged). The factory quits a session
-// on every refusal it reads, so a live session that holds one is a refusal
-// it missed: a helper refused before a later text of the run (a nudge, the
-// fixer's time-up line, the continuation after a deny) began a newer turn,
-// or a helper that outlived its parent's turn refused after it.
-func (m *Manager) sessionRefusal(s store.Session, sid, path string) (TurnError, bool) {
-	te, found, helpers, err := refusalIn(path, "")
-	if err != nil {
-		m.logAt(slog.LevelWarn, "agents: %s: read the Codex rollout for a refusal: %v", s.Role, err)
-	}
-	if found {
-		return te, true
-	}
-	home := m.codexHome(s)
-	for _, id := range helpers {
-		hp, err := rolloutIn(home, id)
-		if err != nil {
-			m.logAt(slog.LevelWarn, "agents: %s: helper agent %s: %v", s.Role, id, err)
-			continue
-		}
-		te, found, _, err := refusalIn(hp, sid)
-		if err != nil {
-			m.logAt(slog.LevelWarn, "agents: %s: helper agent %s: %v", s.Role, id, err)
-		}
-		if found {
-			te.Helper = id
-			return te, true
-		}
-	}
-	return TurnError{}, false
-}
-
-// refusalIn reads the whole rollout at path for the last cybersecurity
-// refusal Codex recorded in it (refusalOf), of any turn, and lists the
-// helper agents it started or messaged, each once, in order (as
-// spawnedHelpers does). With parent set, a helper's rollout, its first line
-// must be a session_meta naming parent as its parent session; one that
-// does not holds nothing of parent's (an error).
-func refusalIn(path, parent string) (te TurnError, found bool, helpers []string, err error) {
-	first := parent != ""
-	var orphan error
-	err = eachRolloutLine(path, "", func(line []byte) bool {
-		if first {
-			first = false
-			var ev rolloutEvent
-			if json.Unmarshal(line, &ev) != nil || ev.Type != "session_meta" || ev.Payload.ParentThreadID != parent {
-				orphan = fmt.Errorf("its rollout does not name session %s as its parent", parent)
-				return false
-			}
-			return true
-		}
-		if !bytes.Contains(line, []byte(CodexCyberPolicy)) && !bytes.Contains(line, []byte(`"SubAgentActivity"`)) {
-			return true // most lines: no JSON decoding
-		}
-		var ev rolloutEvent
-		if json.Unmarshal(line, &ev) != nil {
-			return true
-		}
-		if r, ok := refusalOf(ev); ok {
-			te, found = r, true
-		}
-		if it := ev.Payload.Item; ev.Payload.Type == "item_completed" && it != nil && it.Type == "SubAgentActivity" &&
-			rolloutID(it.Thread) && !slices.Contains(helpers, it.Thread) {
-			helpers = append(helpers, it.Thread)
-		}
-		return true
-	})
-	if orphan != nil {
-		return TurnError{}, false, nil, orphan
-	}
-	return te, found, helpers, err
 }
 
 // refusalOf is the cybersecurity refusal (cyber_policy) rollout event ev

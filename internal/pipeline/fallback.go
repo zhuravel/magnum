@@ -25,7 +25,10 @@ import (
 //
 // ok is false when the kind cannot switch, every fallback is used up or
 // limited, or the switch failed: the caller then treats the limit as a usage
-// limit (the kind pauses), as before per-model limits existed.
+// limit (the kind pauses), as before per-model limits existed. A switch into
+// a Codex session that holds a refusal (agents.ErrCodexRefused: nothing
+// typed) is ok with next a refused turn (waitRefused) of t's run, which ends
+// the round refused, never a pause.
 func (rd *round) modelFallback(ctx context.Context, role config.Role, t turn, h agents.Health, tried *[]string,
 	reportPath, resultFile string, ids map[string]bool, finishOld bool) (next turn, anchor, runID string, ok bool) {
 	s, found := rd.session(ctx, t.run)
@@ -41,6 +44,12 @@ func (rd *round) modelFallback(ctx context.Context, role config.Role, t turn, h 
 		return turn{}, "", "", false
 	}
 	if err := rd.r.Agents.SwitchModel(ctx, s, model, agents.SwitchLimitHit); err != nil {
+		if sendHeld(err) { // refused.go: its session holds a refusal, or whether it does is unknown; nothing typed, and the round ends
+			if finishOld {
+				rd.finishRun(ctx, t.run.ID, store.RunFailed, refusedStatus(err), err.Error())
+			}
+			return turn{kind: waitRefused, run: t.run, err: err, unsent: true}, "", "", true
+		}
 		rd.warn(ctx, "%s: switch to %s after its model's limit: %v", role.Name, model, err)
 		return turn{}, "", "", false
 	}

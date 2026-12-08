@@ -107,9 +107,16 @@ func (e *Engine) blindJudge(ctx context.Context, job *roundJob, s store.Session)
 // agent works or is blocked, or Quit cannot stop it (logged); an error
 // (agents.ErrBusy: the setup is retried after busyRetry, uncharged) when
 // herdr keeps listing the quit agent, which a start under the role's name
-// would adopt and lose (quitAgentGone). what names the caller in the log
-// and the error.
+// would adopt and lose (quitAgentGone); an *agents.RefusedError, nothing
+// quit, when s is a Codex session and one of the PR's Codex sessions holds
+// a refusal (prRefusal: the round ends refused). what names the caller in
+// the log and the error.
 func (e *Engine) quitToRenew(ctx context.Context, s store.Session, what string) (bool, error) {
+	// codex_refused.go: a Codex session is renewed only once none of the
+	// PR's Codex sessions holds a refusal; one that does ends the round.
+	if err := e.codexRefusal(ctx, s.PRID, deref(s.AgentKind)); err != nil {
+		return false, err
+	}
 	switch herdr.Status(deref(s.AgentStatus)) {
 	case herdr.StatusWorking, herdr.StatusBlocked:
 		return false, nil

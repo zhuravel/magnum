@@ -543,11 +543,11 @@ func (l *recordLog) since(n int) []slog.Record {
 func TestThePaneAgentsShareTheAppsDeathsOnTheNoDaemonFlag(t *testing.T) {
 	storetest.Parallel(t)
 	a := &app.App{Runner: &execx.Fake{}, Agents: agents.New(agents.Deps{})}
-	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}); d.NoDaemonDeaths == nil || d.NoDaemonDeaths != a.Agents.NoDaemonDeaths() {
+	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}, nil); d.NoDaemonDeaths == nil || d.NoDaemonDeaths != a.Agents.NoDaemonDeaths() {
 		t.Fatalf("learn deps' NoDaemonDeaths = %p, want the App's manager's %p", d.NoDaemonDeaths, a.Agents.NoDaemonDeaths())
 	}
 	a.Agents = nil // a CLI process: no review manager to share with
-	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}); d.NoDaemonDeaths != nil {
+	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}, nil); d.NoDaemonDeaths != nil {
 		t.Fatalf("learn deps' NoDaemonDeaths = %p without an App manager, want nil", d.NoDaemonDeaths)
 	}
 }
@@ -572,7 +572,7 @@ func TestThePaneAgentsPanesGetTheHookEnvOnlyWhileTheDaemonListens(t *testing.T) 
 			role := cfg.LearnRole()
 			cfg.Roles = []config.Role{role}
 			a := &app.App{Runner: &execx.Fake{}, Logger: h.d.Logger, HookSocket: tc.socket}
-			m := learnAgents(newEvalHerdr(), a)(scratch, &cfg, h.layout)
+			m := learnAgents(newEvalHerdr(), a)(scratch, &cfg, h.layout, agents.RegistryReader(scratch))
 			row, err := scratch.PRByID(h.ctx, old.PRID)
 			if err != nil {
 				t.Fatal(err)
@@ -836,7 +836,7 @@ func TestFromAppMakesThePaneAgentsOnTheEnginesHookRouter(t *testing.T) {
 		if p.d.Hooks == nil || p.d.Hooks != e.agentHooks {
 			t.Errorf("the %s agent's hook router is %p, want the engine's %p", what, p.d.Hooks, e.agentHooks)
 		}
-		m, ok := p.d.Agents(scratch, a.Config, a.Layout).(*agents.Manager)
+		m, ok := p.d.Agents(scratch, a.Config, a.Layout, agents.RegistryReader(scratch)).(*agents.Manager)
 		if !ok {
 			t.Fatalf("the %s agent's manager is no agents.Manager", what)
 		}
@@ -883,7 +883,7 @@ func TestThePaneAgentsHookFailuresGoToTheAppsQueue(t *testing.T) {
 	cfg := *h.cfg
 	cfg.Roles = []config.Role{cfg.LearnRole()}
 	a := &app.App{Runner: &execx.Fake{}, Logger: h.d.Logger, HookSocket: "/state/run/hooks.sock", HookFailures: make(chan app.HookFailure, 1)}
-	m := learnAgents(limitHerdr{evalHerdr: newEvalHerdr(), screen: claudeLimitScreen}, a)(scratch, &cfg, h.layout)
+	m := learnAgents(limitHerdr{evalHerdr: newEvalHerdr(), screen: claudeLimitScreen}, a)(scratch, &cfg, h.layout, agents.RegistryReader(scratch))
 	m.Wake(h.ctx, ev)
 	m.WaitWakes()
 	select {

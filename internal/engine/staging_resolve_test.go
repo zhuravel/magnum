@@ -258,19 +258,26 @@ type fakeStagingAgent struct {
 	job      stagingAgentJob
 	prompts  []string
 	onPrompt func(a *fakeStagingAgent, n int, prompt string)
-	wait     func(ctx context.Context, until time.Time) (bool, error)
-	alive    bool // Resume finds the agent at work
-	resumed  int
-	closed   int
-	detached int
-	closeErr error // what Close fails with (the agent stays)
+	// promptErr, when set, is what prompt n fails with (nil: it reaches the agent).
+	promptErr func(n int) error
+	wait      func(ctx context.Context, until time.Time) (bool, error)
+	alive     bool // Resume finds the agent at work
+	resumed   int
+	closed    int
+	detached  int
+	closeErr  error // what Close fails with (the agent stays)
 }
 
 func (a *fakeStagingAgent) Prompt(_ context.Context, text string) (stagingAgentAt, error) {
 	a.mu.Lock()
 	a.prompts = append(a.prompts, text)
-	n, fn := len(a.prompts), a.onPrompt
+	n, fn, ferr := len(a.prompts), a.onPrompt, a.promptErr
 	a.mu.Unlock()
+	if ferr != nil {
+		if err := ferr(n); err != nil {
+			return stagingAgentAt{}, fmt.Errorf("the prompt did not reach the agent: %w", err)
+		}
+	}
 	if fn != nil {
 		fn(a, n, text)
 	}
@@ -411,6 +418,17 @@ func TestTheStagingResolverResolvesAConflictInThePRsSlotAndCommitsAsTheBot(t *te
 	}
 	if j.Env["GIT_CONFIG_GLOBAL"] != "/dev/null" || !strings.HasPrefix(j.Env["GH_CONFIG_DIR"], j.Dir) || j.Env["WT_BRANCH"] != "review1" {
 		t.Errorf("the agent's pane env = %v, want no git or gh config of yours and the slot's env", j.Env)
+	}
+	// The work the agent's manager reads before a Codex start or text: the
+	// PR's Codex sessions in magnum's registry.
+	if _, err := f.h.st.CreateSession(f.h.ctx, store.Session{PRID: pr.ID, Role: "codex-judge", AgentKind: new(agents.KindCodex),
+		SessionID: new("019a0c0d-0000-7000-8000-0000000000c2"), State: store.SessionClosed, StartedAt: f.h.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := j.Work(f.h.ctx); err != nil || !slices.ContainsFunc(ws, func(w agents.WorkSession) bool {
+		return w.Registry == app.RegistryReview && w.Session.Role == "codex-judge"
+	}) {
+		t.Errorf("the agent's work %+v (%v), want the PR's Codex sessions in magnum's registry", ws, err)
 	}
 	if prompts, _, _, _ := f.agent.counts(); prompts != 1 {
 		t.Errorf("%d prompts, want 1", prompts)

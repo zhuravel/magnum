@@ -423,8 +423,12 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 		ref = *res.Refusal
 	}
 	msg := cmp.Or(res.Error, ref.Sentence())
+	by := fmt.Sprintf("round %d", res.Round)
+	if res.Round == 0 {
+		by = "a round's setup" // codex_refused.go: read before a Codex session started (setupRefused)
+	}
 	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: in.TargetSHA, Detail: ref.Detail, At: now.UTC(),
-		By: fmt.Sprintf("round %d", res.Round), Fallback: e.refusalFallback(&job.watch, ref.Kind)}
+		By: by, Fallback: e.refusalFallback(&job.watch, ref.Kind)}
 	if err := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f); err != nil {
 		e.keepUnwritten(pr.ID, f)
 		e.log.Warn("flag a refused PR: the write failed; the flag holds the PR and is written again every tick", "pr", pr.ID, "err", err)
@@ -470,18 +474,26 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 	if job.hasSlot {
 		_ = e.st.TransitionSlot(ctx, job.slot.ID, []string{store.SlotClaimed, store.SlotBusy}, store.SlotHeld, nil)
 	}
-	label := fmt.Sprintf("%s#%d", job.repo.FullName(), pr.Number)
+	e.sayFlagged(ctx, job.repo, pr, f, msg)
+}
+
+// sayFlagged is the pr.codex_flagged event and the urgent toast of PR pr's
+// new flag f, set for msg (a refused round's error, or the refusal a job
+// met: refusedJob).
+func (e *Engine) sayFlagged(ctx context.Context, repo store.Repo, pr store.PR, f CodexFlag, msg string) {
+	subject := prSubject(repo, pr.Number)
+	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	if f.Fallback != "" {
 		e.event(ctx, "warn", subject, "pr.codex_flagged",
 			fmt.Sprintf("%s; flagged: never reviewed by %s again; %s judges it from the next round on, without %s's roles", msg, f.Who(), f.Fallback, f.Who()),
 			map[string]any{"kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head, "by": f.By, "fallback": f.Fallback})
-		e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", job.repo.Name, pr.Number, f.Short()),
+		e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
 			msg+". Its rounds go on without "+f.Who()+", with "+f.Fallback+" as judge; `magnum codex-flag clear "+label+"` lifts the flag.", attentionWindow)
 		return
 	}
 	e.event(ctx, "error", subject, "pr.codex_flagged", msg+"; flagged: never reviewed again",
 		map[string]any{"kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head, "by": f.By})
-	e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", job.repo.Name, pr.Number, f.Short()),
+	e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
 		msg+". Review it by hand; `magnum codex-flag clear "+label+"` lifts the flag ("+f.Who()+" may block an account it flags).", attentionWindow)
 }
 

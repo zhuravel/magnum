@@ -249,6 +249,7 @@ func (rd *round) finishOwnPass(ctx context.Context, run store.Run, path, anchor 
 		return rep
 	case waitRefused:
 		rep.Status, rep.Detail = refusedStatus(t.err), detail(t.err) // run already abandoned
+		sendRefused(t.err, &rep)                                     // refused.go: a Codex session that holds a refusal took nothing
 		rd.ownPassEnded(ctx, rep)
 		return rep
 	case waitFailed:

@@ -838,10 +838,13 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	}
 	items, threadItems, why := map[string]learn.Item(nil), map[string]learn.ThreadItem(nil), error(nil)
 	o.status = store.RetroUnclassified
-	cl, err := classifier()
+	cl, flag, err := e.retroClassifier(ctx, job, classifier)
+	if flag != nil {
+		counts["flagged"] = flag.Who()
+	}
 	switch {
 	case err != nil:
-		return stop(o, "the classifier cannot start: "+oneLine(err.Error(), retroWhyRunes))
+		return stop(o, oneLine(err.Error(), retroWhyRunes))
 	case cl != nil:
 		cres, cerr := cl.Classify(ctx, job)
 		if cres.Model != "" {
@@ -855,6 +858,9 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 			return stop(o, fmt.Sprintf("%s: %s", cres.Pause.Tool, cres.Pause.Kind))
 		case ctx.Err() != nil:
 			return stop(o, "the daemon is stopping")
+		case errors.Is(cerr, agents.ErrCodexRefused): // never by Codex again: the refused content's PR is flagged
+			e.retroRefused(ctx, job, cerr)
+			return stop(o, oneLine(cerr.Error(), retroWhyRunes))
 		case errors.Is(cerr, ErrClassifierDown):
 			return stop(o, oneLine(cerr.Error(), retroWhyRunes))
 		}
@@ -915,12 +921,14 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	if o.factory > 0 {
 		counts["factory"] = o.factory
 	}
-	msg := fmt.Sprintf("retro: %d candidate(s) left unclassified (%d outside, %d caught, %d dropped)",
-		len(res.Candidates), len(res.Outside), caught, res.Dropped)
-	if len(res.Threads) > 0 {
-		msg = fmt.Sprintf("retro: %d candidate(s) and %d answered finding(s) left unclassified (%d outside, %d caught, %d dropped)",
-			len(res.Candidates), len(res.Threads), len(res.Outside), caught, res.Dropped)
-	}
+	e.event(ctx, "info", subject, "retro.ok", retroOKWords(res, o, caught, len(rejected), flag), counts)
+	return record(o, "")
+}
+
+// retroOKWords is the retro.ok event's message of a PR's retro: what it
+// classified, or left unclassified (res, o), and why a flag kept its
+// content from the classifier (flag, nil for none).
+func retroOKWords(res learn.Result, o retroOutcome, caught, rejected int, flag *CodexFlag) string {
 	if o.status == store.RetroClassified {
 		answered := ""
 		if len(res.Threads) > 0 {
@@ -929,14 +937,69 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 		if o.factory > 0 {
 			answered += fmt.Sprintf(", %d factory-origin", o.factory)
 		}
-		msg = fmt.Sprintf("retro: %d candidate(s) classified, %d miss(es)%s (%d outside, %d caught, %d dropped)",
+		msg := fmt.Sprintf("retro: %d candidate(s) classified, %d miss(es)%s (%d outside, %d caught, %d dropped)",
 			len(res.Candidates), o.misses, answered, len(res.Outside), caught, res.Dropped)
-		if len(rejected) > 0 {
-			msg += fmt.Sprintf("; %d lesson(s) rejected (lesson_rejected)", len(rejected))
+		if rejected > 0 {
+			msg += fmt.Sprintf("; %d lesson(s) rejected (lesson_rejected)", rejected)
 		}
+		return msg
 	}
-	e.event(ctx, "info", subject, "retro.ok", msg, counts)
-	return record(o, "")
+	msg := fmt.Sprintf("retro: %d candidate(s) left unclassified (%d outside, %d caught, %d dropped)",
+		len(res.Candidates), len(res.Outside), caught, res.Dropped)
+	if len(res.Threads) > 0 {
+		msg = fmt.Sprintf("retro: %d candidate(s) and %d answered finding(s) left unclassified (%d outside, %d caught, %d dropped)",
+			len(res.Candidates), len(res.Threads), len(res.Outside), caught, res.Dropped)
+	}
+	if flag != nil {
+		msg += fmt.Sprintf("; the PR is flagged for %s, so its %s classifier read none of it", flag.Who(), flag.Who())
+	}
+	return msg
+}
+
+// retroClassifier is the classifier the retro hands PR prID's content to,
+// made once per retro (classifier). The PR's Codex flag is read first, as
+// where a Codex role starts (codexFlagNow: its own flag, else the one the
+// factory's stack links give it): a classifier of the flag's kind ([learn]
+// kind) never reads a flagged PR, so cl is nil and flag names the flag, and
+// the classifier is not made for it; a flag that cannot be read is an
+// error, and the PR stays due. A classifier of another kind (Claude) takes
+// a flagged PR as any other: it takes over the work Codex refused. A Codex
+// classifier then reads the PR's Codex sessions (codexRefusal: a helper
+// that refused after its session's last read, which no round read since):
+// a refusal there flags the PR (refusedJob), and flag names that flag; a
+// session that cannot be read is an error, and the PR stays due. This read
+// is the early flag: the classifier's agents manager reads the PR's work
+// again before its every Codex start and text (paneClassifier.liveWork,
+// the gate), which holds the safety.
+func (e *Engine) retroClassifier(ctx context.Context, job ClassifyJob, classifier func() (Classifier, error)) (cl Classifier, flag *CodexFlag, err error) {
+	kind := e.cfg.LearnRole().AgentKind()
+	prID := job.PR.ID
+	if f, ok := e.codexFlagNow(ctx, prID); ok && kind == cmp.Or(f.Kind, config.KindCodex) {
+		if f.unread {
+			return nil, nil, fmt.Errorf("whether the PR is flagged for %s cannot be read (%s): its content goes to no %s classifier",
+				f.Who(), cmp.Or(f.links, f.Detail), f.Who())
+		}
+		return nil, &f, nil
+	}
+	if err := e.codexRefusal(ctx, prID, kind); err != nil {
+		ref, ok := e.prRefusalOf(ctx, prID, err)
+		if !ok {
+			return nil, nil, fmt.Errorf("whether a Codex session of the PR holds a refusal cannot be read (%s): its content goes to no Codex classifier",
+				clipErr(err))
+		}
+		head := job.PR.HeadSHA
+		if n := len(job.ReviewedSHAs); n > 0 {
+			head = job.ReviewedSHAs[n-1]
+		}
+		e.refusedJob(ctx, job.Repo, e.cfg.WatchFor(job.Repo.FullName()), job.PR, head, "the retro", ref)
+		f, _ := e.codexFlagNow(ctx, prID)
+		return nil, &f, nil
+	}
+	cl, err = classifier()
+	if err != nil {
+		return nil, nil, fmt.Errorf("the classifier cannot start: %w", err)
+	}
+	return cl, nil, nil
 }
 
 // retroInput reads what learn.Build needs about pr: its threads and every

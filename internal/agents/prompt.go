@@ -101,7 +101,8 @@ func (m *Manager) LatestRound(ctx context.Context, prID int64) (int, error) {
 // RunNudge, RunRecovery) in the PR's latest round (1 when none) and submits
 // text to the role's live agent (see Submit). It returns the run id, also
 // when Submit fails after the run was created; a run refused before sending
-// (ErrNoSession, ErrHumanActive, ErrBusy) is marked abandoned. Start a new
+// (ErrNoSession, ErrHumanActive, ErrBusy, ErrCodexRefused) is marked
+// abandoned. Start a new
 // round, or quote the run id in the text, with NewRun + Submit.
 func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text string) (string, error) {
 	if m.shellRole(role) {
@@ -116,7 +117,7 @@ func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text
 		return "", err
 	}
 	err = m.Submit(ctx, run, text)
-	if errors.Is(err, ErrNoSession) || errors.Is(err, ErrHumanActive) || errors.Is(err, ErrBusy) {
+	if errors.Is(err, ErrNoSession) || errors.Is(err, ErrHumanActive) || errors.Is(err, ErrBusy) || errors.Is(err, ErrCodexRefused) {
 		// Refused before sending: the run this call created must not linger
 		// as pending (it would count as in flight).
 		aerr := m.d.Store.TransitionRun(ctx, run.ID, []string{store.RunPending}, store.RunAbandoned, func(u *store.RunUpdate) {
@@ -139,8 +140,11 @@ func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text
 // agent no longer working (awaitTail; ErrBusy after tailWait), and, on a
 // backend whose delivery records decide (Rex, herdr-core), a prompt to a
 // session whose last text is not proven yet until it is (awaitDelivery;
-// ErrDeliveryOpen after DeliveryWait); each refusal leaves the run pending
-// for the caller to retry or abandon. Every send writes its delivery
+// ErrDeliveryOpen after DeliveryWait), and it types nothing into a Codex
+// session that holds a refusal (a *RefusedError, ErrCodexRefused: read
+// first, and again as the prompt is typed, typeText); each refusal leaves
+// the run pending for the caller to retry or abandon (a refused session:
+// end the run, never retry). Every send writes its delivery
 // record first (agentPrompt): on those backends a record that cannot be
 // written types nothing (agent_not_ready); on herdr the record is shadow,
 // and its failure is only logged. A role whose
@@ -185,20 +189,9 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	if run.State != store.RunPending {
 		return fmt.Errorf("agents: submit %s: state %s: %w", run.ID, run.State, store.ErrConflict)
 	}
-	sess, err := m.d.Store.LiveSessionByPRRole(ctx, run.PRID, run.Role)
-	if errors.Is(err, store.ErrNotFound) {
-		if s, ok := m.rebindLost(ctx, run.PRID, run.Role); ok {
-			sess, err = s, nil
-		}
-	}
-	if errors.Is(err, store.ErrNotFound) || (err == nil && sess.State != store.SessionLive) {
-		return fmt.Errorf("agents: submit %s: pr %d %s: %w", run.ID, run.PRID, role, ErrNoSession)
-	}
+	sess, err := m.submitSession(ctx, run)
 	if err != nil {
-		return fmt.Errorf("agents: submit %s: %w", run.ID, err)
-	}
-	if !m.isAgentSession(sess) {
-		return fmt.Errorf("agents: submit %s: %w", run.ID, ErrNotAgent)
+		return err
 	}
 	pr, err := m.d.Store.PRByID(ctx, run.PRID)
 	if err != nil {
@@ -272,6 +265,9 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	cut := ctx.Err() != nil // ctx ended while the prompt was in flight
 	bctx := context.WithoutCancel(ctx)
 	now = m.now()
+	if errors.Is(perr, ErrCodexRefused) {
+		return fmt.Errorf("agents: submit %s: %w", run.ID, perr) // nothing typed: the run stays pending
+	}
 	if perr != nil {
 		mapped := mapHerdr(perr)
 		state := store.RunFailed
@@ -383,6 +379,10 @@ func (m *Manager) awaitTail(ctx context.Context, s store.Session) error {
 // promptedSession records a prompt on the session row (best effort: the run
 // row is the authority; a failure is logged).
 func (m *Manager) promptedSession(ctx context.Context, sess store.Session, info herdr.AgentInfo, now time.Time) {
+	move := reportedID(info.AgentSession)
+	if move != "" && !m.keepFormer(ctx, sess, store.Deref(sess.SessionID), move) { // refusal_read.go: a move keeps the old conversation in the reads
+		move = "" // the row keeps its conversation until the move is recorded
+	}
 	err := m.d.Store.UpdateSession(ctx, sess.ID, func(u *store.SessionUpdate) {
 		u.Set("last_prompt_at", now)
 		u.Set("idle_ticks", 0)
@@ -390,8 +390,8 @@ func (m *Manager) promptedSession(ctx context.Context, sess store.Session, info 
 			u.Set("agent_status", string(info.AgentStatus))
 			u.Set("agent_status_at", now)
 		}
-		if id := reportedID(info.AgentSession); id != "" && id != store.Deref(sess.SessionID) {
-			u.Set("session_id", id)
+		if move != "" && move != store.Deref(sess.SessionID) {
+			u.Set("session_id", move)
 		}
 	})
 	if err != nil && !errors.Is(err, store.ErrConflict) {
@@ -430,6 +430,9 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
 	}
 	if marker == "" {
 		return fail(errors.New("empty marker"))
+	}
+	if err := m.codexWork(ctx, role.AgentKind(), pr.ID, nil, ""); err != nil { // gate.go: a shell role whose tool is Codex runs Codex on the PR
+		return fail(err)
 	}
 	if cur, err := m.d.Store.PRByID(ctx, pr.ID); err == nil {
 		if until := m.d.Config.Daemon.CooldownUntil(cur.HumanActiveAt); m.now().Before(until) {
@@ -480,6 +483,34 @@ func doneStatus(line, marker string) int {
 		return ShellStatusUnknown
 	}
 	return n
+}
+
+// submitSession is the live agent session Submit types run's prompt into
+// (a lost one rebound first, rebindLost): ErrNoSession when the role has
+// none, ErrNotAgent when it runs no agent, and a *RefusedError when it is
+// a Codex session whose work holds a refusal (the gate: codexWork), and an
+// error of ErrRefusalUnknown when that read cannot tell. Each leaves the run
+// pending, with nothing sent and no /model switch.
+func (m *Manager) submitSession(ctx context.Context, run store.Run) (store.Session, error) {
+	sess, err := m.d.Store.LiveSessionByPRRole(ctx, run.PRID, run.Role)
+	if errors.Is(err, store.ErrNotFound) {
+		if s, ok := m.rebindLost(ctx, run.PRID, run.Role); ok {
+			sess, err = s, nil
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) || (err == nil && sess.State != store.SessionLive) {
+		return sess, fmt.Errorf("agents: submit %s: pr %d %s: %w", run.ID, run.PRID, Role(run.Role), ErrNoSession)
+	}
+	if err != nil {
+		return sess, fmt.Errorf("agents: submit %s: %w", run.ID, err)
+	}
+	if !m.isAgentSession(sess) {
+		return sess, fmt.Errorf("agents: submit %s: %w", run.ID, ErrNotAgent)
+	}
+	if err := m.codexWork(ctx, m.sessionKind(sess), sess.PRID, &sess, ""); err != nil {
+		return sess, fmt.Errorf("agents: submit %s: %s: %w", run.ID, sess.Role, err)
+	}
+	return sess, nil
 }
 
 // rebindLost makes the role's newest session live again when it is lost but

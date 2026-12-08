@@ -1046,6 +1046,9 @@ func (e *Engine) runFix(ctx context.Context, job *fixJob) {
 	case err == nil && job.mode == FixModeMerge && merged:
 		e.endParentMerged(fctx, job)
 	case err != nil:
+		if ref, ok := e.prRefusalOf(fctx, job.pr.ID, err); ok { // codex_refused.go: Codex never works on the PR again
+			e.refusedJob(fctx, job.repo, &job.watch, job.pr, job.head, "the fix loop", ref)
+		}
 		msg := failed + err.Error()
 		if job.touched {
 			msg += e.putFixSlotBack(fctx, job)
@@ -1747,6 +1750,9 @@ func (e *Engine) repairFixReport(ctx context.Context, job *fixJob) error {
 		return nil
 	}
 	if err := e.d.Agents.Retell(ctx, job.run, fixwork.RepairText(path, job.run.ID, defect)); err != nil {
+		if errors.Is(err, agents.ErrCodexRefused) { // the fixer's session holds Codex's refusal: the loop ends refused (runFix)
+			return fmt.Errorf("%s cannot be asked to rewrite its report: %w", job.role.Name, err)
+		}
 		e.log.Info("fix: the fixer cannot be asked to rewrite its report", "subject", job.subject(), "err", err)
 		return nil
 	}

@@ -64,7 +64,13 @@ import (
 // reviews (a fix cycle's, a published task's; 0 for none): RunLocal starts
 // no round with a role of the kind that PR's Codex flag in the live
 // registry names (DECISIONS "The factory never runs Codex on a PR magnum
-// flagged"), whatever asked for it.
+// flagged"), whatever asked for it. Sessions reads the Codex sessions of
+// the round's work in the factory's agents store (the task's, the PR
+// work's, and those of magnum's registry the factory reads for its PRs),
+// which the round's agents manager reads, with those of PR in the live
+// registry and its own, before every Codex start and text (localWork); nil
+// for a replay, which reads the task's in the factory's agents store
+// itself.
 type LocalCase struct {
 	Checkout, BaseSHA, HeadSHA, Branch, Title, Body, TicketMD, AnswersMD string
 	Watch                                                                config.Watch
@@ -79,6 +85,7 @@ type LocalCase struct {
 	NoNotes                                                              bool
 	Remerge                                                              bool
 	RemergeDiff                                                          string
+	Sessions                                                             func(ctx context.Context) ([]agents.WorkSession, error) `json:"-"`
 }
 
 // number is c's synthetic PR number: its work's (LocalWorkNumber) for a fix
@@ -145,6 +152,13 @@ type LocalResult struct {
 	// ConfigKey names what to configure when the round could not run for
 	// a configuration problem (ConfigError); "" otherwise.
 	ConfigKey string
+	// RefusalUnknown is the error of the read of the round's Codex
+	// sessions for a refusal once its agents were closed, when it failed:
+	// whether Codex refused the round cannot be read (a
+	// RefusalUnknownError; Outcome is then an error, and nothing else of
+	// the round is read). The factory stops the round's work for you
+	// rather than run it again on Codex. "" otherwise.
+	RefusalUnknown string `json:",omitempty"`
 	// Shadow is the round's shadow tally in a trial of another backend
 	// (Deps.Panes: localShadow); nil otherwise, so the factory's result
 	// files never carry it.
@@ -474,6 +488,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 			Checkout: c.Checkout, MainClone: c.Checkout, Watch: w, Identity: id, Notes: notes},
 		BaseSHA: c.BaseSHA, DescriptionFile: desc, TicketFile: ticket, Env: maps.Clone(c.Env), RemergeFile: remerge,
 	}
+	d.localWork = localWork(d, c)
 	run := d.localRound
 	if run == nil {
 		run = d.runLocalRound
@@ -482,7 +497,13 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	res, runErr := run(ctx, LocalReviewConfig(d.Config), layout, tag, lr)
 	out := LocalResult{Outcome: cmp.Or(res.Outcome, pipeline.OutcomeError), ReportDir: res.ReportDir, Round: c.Round, Number: number, Tag: tag,
 		Scratch: scratch, Error: res.Error, Shadow: d.localShadow(context.WithoutCancel(ctx), layout)}
-	if runErr != nil {
+	if unknown, ok := errors.AsType[*RefusalUnknownError](runErr); ok {
+		// Nothing of the round is read: it may hold a refusal no read saw.
+		out.Outcome, out.Error, out.RefusalUnknown = pipeline.OutcomeError, unknown.Error(), fmt.Sprint(unknown.Err)
+		return out, nil
+	}
+	if runErr != nil && res.Outcome != pipeline.OutcomeRefused { // a refusal is the round's result, whatever came with it
+
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
@@ -555,6 +576,45 @@ func localFlagRefusal(ctx context.Context, d Deps, c LocalCase, owner, name stri
 		c.Round, c.owner(), roles[i].Name, f.Who(), c.Repo, c.PR, f.Short(), f.Who())
 }
 
+// localWork is the work local round c reviews outside its own registry,
+// whose Codex sessions its app's agents manager reads with its own before
+// every Codex start and text (app.Options.Work): the factory's read of
+// the round's task or PR work (c.Sessions), else, for a replay of a task's
+// round, the task's work (app.TaskSessions: the factory's sessions of the
+// task and of every task a stack links to it, and magnum's of their PRs,
+// the PR it published among them); and the sessions of c.PR
+// (app.PRSessions: the live registry and the factory's agents store). A
+// read that fails is the reader's error, which the gate never takes as
+// clear.
+func localWork(d Deps, c LocalCase) func(ctx context.Context) ([]agents.WorkSession, error) {
+	return func(ctx context.Context) ([]agents.WorkSession, error) {
+		var out []agents.WorkSession
+		repo, pr := c.Repo, c.PR
+		switch {
+		case c.Sessions != nil:
+			ws, err := c.Sessions(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, ws...)
+		case c.TaskID != 0:
+			ws, err := app.TaskSessions(ctx, d.Store, d.Layout, c.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, ws...)
+		}
+		if pr <= 0 {
+			return out, nil
+		}
+		ws, err := app.PRSessions(ctx, d.Store, d.Layout, repo, pr)
+		if err != nil {
+			return nil, err
+		}
+		return append(out, ws...), nil
+	}
+}
+
 // runLocalRound is the local round's engine (localRoundFunc): an app of cfg
 // on the round's scratch layout with its agents tagged tag, its engine's
 // RunLocal, and the close of the round's agents and workspace after it,
@@ -564,7 +624,7 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	if logger == nil {
 		logger = app.NewLogger(nil, d.Stderr, slog.LevelWarn)
 	}
-	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner, Scratch: d.Scratch,
+	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner, Scratch: d.Scratch, Work: d.localWork,
 		Panes: d.Panes, Backends: d.backends})
 	if err != nil {
 		return pipeline.RoundResult{}, err
@@ -583,6 +643,14 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	if pr.ID != 0 {
 		d.release(ctx, fmt.Sprintf("local round of %s#%d", lr.Repo, lr.Number), lr.Repo, lr.Number,
 			func(ctx context.Context) error { return e.ReleaseEval(ctx, pr) })
+		var unread error
+		res, unread = d.lateRefusal(ctx, e, lr, pr, res)
+		if unread != nil {
+			err = unread
+		}
+	}
+	if res.Outcome == pipeline.OutcomeRefused {
+		err = nil // a refused round is not a failed one, nor one the stop cut: the refusal is its result
 	}
 	stopHooks()
 	if d.trial() { // the tally's last counts into the round's registry, which RunLocal reads (localShadow)
@@ -590,6 +658,47 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	}
 	return res, err
 }
+
+// lateRefusal reads, once local round lr's agents are closed, the Codex
+// sessions of its PR for a refusal no read of the round saw
+// (engine.CodexRefusal: a helper that refused after its session's last
+// turn's end was read, or a helper's own helper): a round with one is
+// refused, so the factory marks its task never for Codex before its next
+// round starts a Codex session on the task's work (DECISIONS "A Codex
+// session starts on a PR only after its Codex sessions are read"). Each
+// local round has a registry of its own, so no later round's start can read
+// this one's sessions: the read is at its end, whatever the round ended
+// with (an error, the stop: a refusal wins over both). A read that fails
+// leaves the round's refusal unknown, never clean: the error is a
+// *RefusalUnknownError, which RunLocal answers as such (fail closed).
+func (d Deps) lateRefusal(ctx context.Context, e *engine.Engine, lr engine.LocalRound, pr store.PR, res pipeline.RoundResult) (pipeline.RoundResult, error) {
+	if res.Outcome == pipeline.OutcomeRefused {
+		return res, nil
+	}
+	ref, found, err := e.CodexRefusal(context.WithoutCancel(ctx), pr.ID)
+	if err != nil {
+		d.warn("local round of %s#%d: its Codex sessions could not be read for a refusal: %v", lr.Repo, lr.Number, err)
+		return res, &RefusalUnknownError{Err: err}
+	}
+	if !found {
+		return res, nil
+	}
+	res.Outcome, res.Refusal, res.Error = pipeline.OutcomeRefused, &ref, ref.Sentence()
+	return res, nil
+}
+
+// RefusalUnknownError is a local round whose Codex sessions could not be
+// read for a refusal once its agents were closed (lateRefusal): whether
+// Codex refused the round is unknown, so nothing of it may count as clean,
+// and the factory stops the round's work rather than run it again on Codex
+// (LocalResult.RefusalUnknown).
+type RefusalUnknownError struct{ Err error }
+
+func (e *RefusalUnknownError) Error() string {
+	return "whether Codex refused the round cannot be read: its Codex sessions could not be read for a refusal: " + e.Err.Error()
+}
+
+func (e *RefusalUnknownError) Unwrap() error { return e.Err }
 
 // LocalIdentity is the name of the identity a local round runs as: the
 // watch's when it is a gh identity, else the first gh identity configured.

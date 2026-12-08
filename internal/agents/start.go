@@ -108,6 +108,9 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		m.logAt(slog.LevelWarn, "agents: start pr %d %s: the session id to resume is no id a resume can pass; the role starts fresh", pr.Number, r)
 		resume = ""
 	}
+	if err := m.codexWork(ctx, kindName, pr.ID, nil, resume); err != nil { // gate.go: nothing of the start happens
+		return fmt.Errorf("agents: start pr %d %s: %w", pr.Number, r, err)
+	}
 	repo, err := m.d.Store.RepoByID(ctx, pr.RepoID)
 	if err != nil {
 		return fmt.Errorf("agents: repo of pr %d: %w", pr.Number, err)
@@ -594,6 +597,9 @@ func (m *Manager) markStarted(ctx context.Context, sess store.Session, a herdr.A
 	if id := reportedID(a.AgentSession); id != "" {
 		sid = id
 	}
+	if sid != "" && !m.keepFormer(ctx, sess, store.Deref(sess.SessionID), sid) { // refusal_read.go: an adopted row's old conversation stays in the reads
+		sid = "" // the row keeps its conversation until the move is recorded
+	}
 	err := m.d.Store.TransitionSession(ctx, sess.ID, liveStates, store.SessionLive, func(u *store.SessionUpdate) {
 		u.Set("agent_name", nonEmpty(name))
 		u.Set("agent_kind", nonEmpty(kind))
@@ -788,6 +794,9 @@ func (m *Manager) setSessionID(ctx context.Context, s store.Session, id string) 
 		return nil // no id, or none a row may hold (reportedID)
 	}
 	m.herdrSessionID(s, id)
+	if !m.keepFormer(ctx, s, store.Deref(s.SessionID), id) { // refusal_read.go: a move keeps the old conversation in the reads
+		return fmt.Errorf("agents: record session id %d: %w", s.ID, errFormerUnrecorded)
+	}
 	if err := m.d.Store.UpdateSession(ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", id) }); err != nil {
 		return fmt.Errorf("agents: record session id %d: %w", s.ID, err)
 	}

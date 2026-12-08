@@ -150,6 +150,9 @@ func (r *Runtime) GuardFixers(g FixerGuard) {
 // fixerMay asks the engine's check (GuardFixers) whether role may work on
 // PR work work now: nil, a *WaitError, or an error naming the PR work.
 func (r *Runtime) fixerMay(ctx context.Context, work int64, role config.Role) error {
+	if err := r.fixerClear(ctx, work, role); err != nil { // refused.go: an earlier Codex session of the work refused
+		return err
+	}
 	r.guardMu.Lock()
 	g := r.fixerGuard
 	r.guardMu.Unlock()
@@ -583,7 +586,9 @@ func (r *Runtime) submitFixer(ctx context.Context, key string, work int64, run s
 	case err != nil:
 		return errors.Join(serr, err)
 	case cur.State == store.RunPending: // refused before it was sent
-		r.endRun(ctx, run.ID, serr.Error())
+		if !r.refusedSend(ctx, run.ID, serr) { // a session Codex refused content in: its refused end (refused.go)
+			r.endRun(ctx, run.ID, serr.Error())
+		}
 		return fmt.Errorf("the fixer of %s: its prompt: %w", key, serr)
 	case cur.State == store.RunFailed || cur.State == store.RunAbandoned || ctx.Err() != nil:
 		return fmt.Errorf("the fixer of %s: its prompt: %w", key, serr)
@@ -761,7 +766,9 @@ func (r *Runtime) TellFixer(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	return r.mgr.Tell(ctx, run, text)
+	err = r.mgr.Tell(ctx, run, text)
+	r.refusedSend(ctx, id, err) // a session Codex refused content in: nothing typed, its refused end (refused.go)
+	return err
 }
 
 // RetellFixer types text into the ended turn of the fixer's run id, within
@@ -772,7 +779,9 @@ func (r *Runtime) RetellFixer(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	return r.mgr.Retell(ctx, run, text)
+	err = r.mgr.Retell(ctx, run, text)
+	r.refusedSend(ctx, id, err) // as TellFixer
+	return err
 }
 
 // ParkFixer parks the fixer of PR work id (its live sessions: a stop of its
@@ -898,11 +907,7 @@ func (r *Runtime) fixerCompleted(ctx context.Context, s store.Session, pr store.
 		r.endRun(ctx, run.ID, PausedPrefix+w.Error())
 		ev.Kind, ev.Reason = EventPaused, w.Error()
 	case agents.HealthRefused:
-		r.endRun(ctx, run.ID, "refused: "+h.Detail)
-		if err := r.mgr.Quit(ctx, s); err != nil {
-			r.log.Warn("quit a refused fixer's session", "work", id, "err", err)
-		}
-		ev.Kind, ev.Reason = EventRefused, kind+": "+cmpText(h.Detail, "a safety warning")
+		return r.fixerRefused(ctx, s, pr, run, h) // refused.go
 	default:
 		ev.Kind = EventEnded
 	}

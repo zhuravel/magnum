@@ -587,7 +587,7 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 // t's branch too, so Codex is refused to t at once, before the tick's mark
 // of it (markStacked marks it from a marked task one link away).
 func (e *Engine) taskRefs(ctx context.Context, t registry.Task) (refs []PRRef, marked []string, err error) {
-	prs, ts, err := stacklink.Refs(ctx, e.links(), linkTaskOf(t))
+	prs, ts, err := stacklink.Refs(ctx, e.links(), registry.LinkTask(t))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1252,10 +1252,26 @@ func (e *Engine) markRefusedRounds(ctx context.Context) {
 			continue
 		}
 		w, err := e.reg.PRWorkByID(ctx, c.WorkID)
-		if err != nil || e.tendsRound(w, c.ID) {
+		if err != nil {
+			continue
+		}
+		if e.tendsRound(w, c.ID) {
+			if r, stopped := e.stoppedRound(c.ID); stopped && r.ended() {
+				e.forgetStopped(c.ID) // a later loop decides the stopped round's cycle, its result in: the stop's entry goes
+			}
+			continue
+		}
+		if r, stopped := e.stoppedRound(c.ID); stopped {
+			if r.ended() {
+				e.endStoppedRound(ctx, w, c)
+			}
 			continue
 		}
 		res, ok, err := readRoundResult(e.workDir(w), c.N)
+		if err == nil && ok && res.RefusalUnknown != "" { // never dropped: the work stops for you
+			e.endUnknown(ctx, w, c, res)
+			continue
+		}
 		if err != nil || !ok || res.Outcome != pipeline.OutcomeRefused || !e.markEnded(ctx, w, c) {
 			continue
 		}
@@ -1265,6 +1281,73 @@ func (e *Engine) markRefusedRounds(ctx context.Context) {
 		}
 		e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseInfo, fmt.Sprintf("%s: the factory's mark of the refused local round of review "+
 			"cycle %d is in the registry, after its loop ended: the round's cycle ends, and no later loop runs its kind on the PR", workKey(w), c.N))
+	}
+}
+
+// stoppedRound is the round of review cycle id that a stop of its loop cut
+// while it ran (stopFixRound), if there is one.
+func (e *Engine) stoppedRound(id int64) (*localRound, bool) {
+	e.reviewMu.Lock()
+	defer e.reviewMu.Unlock()
+	r, ok := e.stoppedFix[id]
+	return r, ok
+}
+
+// forgetStopped drops the entry of review cycle id's round a stop of its
+// loop cut (stoppedRound).
+func (e *Engine) forgetStopped(id int64) {
+	e.reviewMu.Lock()
+	delete(e.stoppedFix, id)
+	e.reviewMu.Unlock()
+}
+
+// endStoppedRound ends review cycle c of PR work w, whose round a stop of
+// its loop cut and which has ended since (stoppedRound), as stopFixRound
+// ends a cycle whose round is over: its result marked first when it is a
+// refusal (markEnded; a refusal stands however the round ended), and one
+// the registry does not take leaves the cycle open, which the next ticks
+// mark as any refused round whose loop ended. A result whose refusal
+// cannot be read stops the work for you (endUnknown), never your end.
+func (e *Engine) endStoppedRound(ctx context.Context, w registry.PRWork, c registry.Cycle) {
+	e.forgetStopped(c.ID)
+	if res, ok, err := readRoundResult(e.workDir(w), c.N); err == nil && ok && res.RefusalUnknown != "" {
+		e.endUnknown(ctx, w, c, res) // one that fails leaves the cycle open: the next ticks read it again (markRefusedRounds)
+		return
+	}
+	if !e.markEnded(ctx, w, c) {
+		return
+	}
+	if err := e.reg.EndCycle(ctx, c.ID, c.HeadBefore, "", registry.ExitOperator, 0); err != nil && !errors.Is(err, registry.ErrConflict) {
+		e.log.Warn("fix lane: end the local round of a loop that ended", "work", w.ID, "cycle", c.ID, "err", err)
+	}
+}
+
+// endUnknown stops PR work w for you on the local round of its review
+// cycle c, whose loop ended, or was stopped, before it decided the round,
+// and whose result res is a refusal that cannot be read
+// (res.RefusalUnknown), as decideLocal stops a loop at such a round: the
+// cycle ends unavailable, never as your end, then the work's loop ends
+// needing you with the round's words (stopLocal on its turn record;
+// endFixLoop with none, or when the record cannot be written). A turn
+// record that cannot be read, or a cycle's end the registry does not take,
+// leaves the cycle open, which the next ticks read again
+// (markRefusedRounds).
+func (e *Engine) endUnknown(ctx context.Context, w registry.PRWork, c registry.Cycle, res evalrun.LocalResult) {
+	t, ok, err := e.readTurn(w)
+	if err != nil {
+		e.log.Warn("fix lane: read the turn of a loop whose local round's refusal cannot be read; the next tick reads it again", "work", w.ID,
+			"cycle", c.ID, "err", err)
+		return
+	}
+	if err := e.reg.EndCycle(ctx, c.ID, c.HeadBefore, "", registry.ExitUnavailable, 0); err != nil && !errors.Is(err, registry.ErrConflict) {
+		e.log.Warn("fix lane: end the local round whose refusal cannot be read; the next tick ends it again", "work", w.ID, "cycle", c.ID,
+			"err", err)
+		return
+	}
+	msg := fmt.Sprintf("fix: %s; its loop ended before the round was decided, and the fixer's commits are not pushed",
+		refusalUnknownWhy(fmt.Sprintf("the fix's local round of review cycle %d", c.N), res))
+	if !ok || !e.stopLocal(ctx, w, t, msg) {
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: msg})
 	}
 }
 

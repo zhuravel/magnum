@@ -233,8 +233,8 @@ func TestAPaneJobReadsItsAgentsThroughItsManagersNamesOffHerdr(t *testing.T) {
 	raw := herdrshim.New(fake, herdrshim.Options{})
 	c := &paneAgent{d: paneDeps{Config: h.cfg, Layout: h.layout, Logger: h.d.Logger, Now: h.clock.Now, OpenScratch: openScratch,
 		Herdr: raw, Keys: raw.AgentSendKeys, CloseWorkspace: raw.WorkspaceClose,
-		Agents: func(st *store.Store, _ *config.Config, _ paths.Layout) paneAgents {
-			return agents.New(agents.Deps{Herdr: raw, Store: st})
+		Agents: func(st *store.Store, _ *config.Config, _ paths.Layout, refusals agents.WorkReader) paneAgents {
+			return agents.New(agents.Deps{Herdr: raw, Store: st, Refusals: agents.RegistryReader(st)})
 		}}, spec: retroPane, dir: t.TempDir(), id: "r1"}
 	if err := c.setup(ctx); err != nil {
 		t.Fatal(err)
@@ -271,7 +271,7 @@ func TestAPaneJobReadsItsAgentsThroughItsManagersNamesOffHerdr(t *testing.T) {
 	// On herdr the job keeps the client it was given.
 	hd := newEvalHerdr()
 	keys := func(context.Context, string, ...string) error { return nil }
-	j := &paneAgent{d: paneDeps{Herdr: hd, Keys: keys}, mgr: agents.New(agents.Deps{Herdr: hd, Store: st})}
+	j := &paneAgent{d: paneDeps{Herdr: hd, Keys: keys}, mgr: agents.New(agents.Deps{Herdr: hd, Store: st, Refusals: agents.RegistryReader(st)})}
 	j.bindNames()
 	if j.d.Herdr != Herdr(hd) || j.d.CloseWorkspace != nil {
 		t.Fatalf("on herdr the job reads %v (close %t), want the client it was given", j.d.Herdr, j.d.CloseWorkspace != nil)

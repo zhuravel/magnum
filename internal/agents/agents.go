@@ -299,6 +299,15 @@ type Deps struct {
 	// It must never read the volume itself (stall.Detector reads the mount
 	// table). nil = no hint.
 	HeldVolume func(backend, dir string) (volume, program string, ok bool)
+	// Refusals is the gate's reader (gate.go): every Codex session that ever
+	// ran on the work of a row of Store, in every registry that holds one,
+	// which the Manager reads before every start of a Codex session and
+	// every text into one. Each builder of a Manager gives its own: the
+	// daemons' read their own registry and the other daemon's for the same
+	// PR or task, a scratch job's its scratch registry and the live PR's.
+	// nil = no reader: every Codex start and text is refused with
+	// ErrRefusalUnknown.
+	Refusals WorkReader
 	// NoDaemonDeaths are the launches that died on a kind's no_daemon flag,
 	// shared by the Managers of one daemon (the review daemon's and its learn
 	// agents': Manager.NoDaemonDeaths), so a death one of them reads turns
@@ -460,6 +469,9 @@ type Manager struct {
 	// held at its first observe pass; under mu.
 	conversations       map[int64]bool
 	conversationsLoaded bool
+	// refusals is the incremental read of Codex sessions' refusals
+	// (refusal_read.go).
+	refusals refusalReads
 }
 
 // New returns a Manager.

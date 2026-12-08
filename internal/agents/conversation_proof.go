@@ -291,6 +291,9 @@ func (m *Manager) takeConversation(ctx context.Context, s store.Session, from, t
 			s.Role, s.ID, to, err, from)
 		return
 	}
+	if !m.keepFormer(ctx, s, from, to) { // refusal_read.go: the reads of its refusals keep reading from, else the row keeps it
+		return
+	}
 	err := m.d.Store.TransitionSession(ctx, s.ID, liveStates, "", func(u *store.SessionUpdate) {
 		u.Where("session_id", from)
 		u.Set("session_id", to)

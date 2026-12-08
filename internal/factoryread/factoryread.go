@@ -20,7 +20,10 @@
 // (ReadLinks, Links.Of: the factory's own walk, internal/factory/stacklink),
 // by which magnum's rounds flag a stacked task's PR at once. It only reads:
 // the registry is opened read only
-// (mode=ro, never created, so nothing writes its file or its WAL), with a
+// (mode=ro, never created: no row is written, and its file and an existing
+// WAL keep every byte; of a registry the factory closed, a read leaves the
+// empty -wal and the -shm index SQLite makes for any reader of a WAL
+// database, as store.ReadForeign's does), with a
 // busy timeout, and closed after each read; a task's files are read inside
 // an os.Root of its directory. It knows the factory's schema only as far as
 // these reads need (pr_links, review_findings, review_cycles, tasks, events,

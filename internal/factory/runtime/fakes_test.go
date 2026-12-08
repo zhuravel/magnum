@@ -565,16 +565,17 @@ func (f *fakeHerdr) runCalls() []paneRunCall {
 // and registry, a fake clock every sleep moves, and scripted readings of
 // memory, Codex's usage and Codex's login.
 type rig struct {
-	t     *testing.T
-	ctx   context.Context
-	clock *storetest.Clock
-	h     *fakeHerdr
-	hint  bool // the runtime reads h as a hint backend's (onHint)
-	st    *store.Store
-	reg   *registry.Registry
-	cfg   *config.Config
-	run   *execx.Fake
-	r     *Runtime
+	t      *testing.T
+	ctx    context.Context
+	clock  *storetest.Clock
+	h      *fakeHerdr
+	hint   bool // the runtime reads h as a hint backend's (onHint), named hintAs ("" = rex)
+	hintAs string
+	st     *store.Store
+	reg    *registry.Registry
+	cfg    *config.Config
+	run    *execx.Fake
+	r      *Runtime
 
 	mu         sync.Mutex
 	memLevel   int
@@ -601,6 +602,11 @@ type rig struct {
 	// (Deps.CodexOverrule; zero: none), and overruleErr fails its read.
 	overruledAt time.Time
 	overruleErr error
+	// faults are the store errors of the reads of a refusal's end
+	// (seams.readFault), by read: failRead sets one. onFault, when set,
+	// runs at each such read with its name (a stop in the middle of one).
+	faults  map[string]error
+	onFault func(read string)
 
 	layout               paths.Layout
 	claudeDir, codexHome string
@@ -669,7 +675,7 @@ func (g *rig) restart() {
 	t.Helper()
 	var panes agents.Herdr = g.h
 	if g.hint {
-		panes = hintHerdr{g.h}
+		panes = hintHerdr{g.h, g.hintAs}
 	}
 	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: panes, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,
@@ -713,6 +719,14 @@ func (g *rig) restart() {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			return !g.unreadable
+		},
+		readFault: func(read string) error {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if g.onFault != nil {
+				g.onFault(read)
+			}
+			return g.faults[read]
 		},
 		claudeDir: g.claudeDir, codexHome: g.codexHome,
 	})

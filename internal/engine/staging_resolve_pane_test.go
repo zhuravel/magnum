@@ -30,7 +30,7 @@ func stagingPaneDeps(t *testing.T, h *harness, ag **fakePaneAgents) paneDeps {
 		Sleep:        func(ctx context.Context, _ time.Duration) error { return sleepCtx(ctx, time.Millisecond) },
 		ObserveEvery: time.Millisecond, Poll: time.Millisecond, CloseWorkspace: h.hd.WorkspaceClose,
 		Keys: func(context.Context, string, ...string) error { return nil },
-		Agents: func(st *store.Store, cfg *config.Config, _ paths.Layout) paneAgents {
+		Agents: func(st *store.Store, cfg *config.Config, _ paths.Layout, _ agents.WorkReader) paneAgents {
 			if len(cfg.Roles) != 1 || cfg.Roles[0].Identity != "" || cfg.Roles[0].Fix {
 				t.Errorf("the manager's roles = %v, want the resolver's role alone, with no identity", cfg.Roles)
 			}
@@ -292,8 +292,8 @@ func cancelledResolver(t *testing.T, h *harness, lag int, foreign bool) cancelle
 		return nil
 	}
 	mk := d.Agents
-	d.Agents = func(st *store.Store, cfg *config.Config, layout paths.Layout) paneAgents {
-		m := mk(st, cfg, layout)
+	d.Agents = func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
+		m := mk(st, cfg, layout, refusals)
 		ag.reply = func(int, string) bool { return false } // the turn never ends on its own
 		return m
 	}
@@ -455,8 +455,8 @@ func TestTheStagingResolversAgentIsNamedAfterItsDeploy(t *testing.T) {
 	d := paneDeps{Config: h.cfg, Layout: h.layout, Logger: h.d.Logger, Herdr: eh, Now: h.clock.Now,
 		Sleep:        func(ctx context.Context, _ time.Duration) error { return sleepCtx(ctx, time.Millisecond) },
 		ObserveEvery: time.Millisecond, Poll: time.Millisecond, CloseWorkspace: eh.WorkspaceClose, Keys: eh.AgentSendKeys,
-		Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout) paneAgents {
-			ad := learnAgentDeps(eh, a, st, cfg, layout)
+		Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
+			ad := learnAgentDeps(eh, a, st, cfg, layout, refusals)
 			ad.Clock = h.clock.Now
 			ad.CodexConfig, ad.ClaudeConfig, ad.ClaudeSettings = filepath.Join(cli, "codex.toml"), filepath.Join(cli, "claude.json"),
 				filepath.Join(cli, "settings.json")

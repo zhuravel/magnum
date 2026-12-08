@@ -23,7 +23,7 @@ const (
 	waitFailed                    // the run failed or was abandoned (by Submit or externally)
 	waitLost                      // the session's pane or agent disappeared
 	waitTimeout                   // the role's timeout passed
-	waitRefused                   // Submit refused before sending (no session, human active)
+	waitRefused                   // Submit refused before sending (no session, human active, a Codex refusal)
 	waitCancelled                 // ctx ended
 )
 
@@ -139,6 +139,10 @@ func (rd *round) wait(ctx context.Context, runID string, timeout time.Duration, 
 
 func refusedStatus(err error) string {
 	switch {
+	case errors.Is(err, agents.ErrCodexRefused): // nothing typed into a session that holds a refusal (refused.go)
+		return string(agents.HealthRefused)
+	case errors.Is(err, agents.ErrRefusalUnknown): // nothing typed: whether the session holds a refusal is unknown (refused.go)
+		return ReportRefusalUnknown
 	case errors.Is(err, agents.ErrHumanActive):
 		return ReportHumanActive
 	case errors.Is(err, agents.ErrNoSession):
