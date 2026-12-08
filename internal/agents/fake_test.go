@@ -741,7 +741,8 @@ func newEnv(t *testing.T) *env {
 		toasts: &toastSink{}, sigs: &signalSink{clock: clk}}
 	// Signal is always the sink's: no test signals a real process.
 	e.m = New(Deps{Herdr: h, Store: st, Runner: run, Config: cfg, Layout: layout, Clock: clk.Now,
-		CodexConfig: e.codexConfig, ClaudeConfig: e.claudeConfig, Log: e.logs, Toast: e.toasts.toast, Signal: e.sigs.send})
+		CodexConfig: e.codexConfig, ClaudeConfig: e.claudeConfig, Log: e.logs, Toast: e.toasts.toast, Signal: e.sigs.send,
+		Refusals: RegistryReader(st)})
 	e.m.sleep = func(ctx context.Context, d time.Duration) error {
 		e.slept = append(e.slept, d)
 		if e.sleepMoves {

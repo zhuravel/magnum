@@ -139,6 +139,7 @@ func (rd *round) restartRefused(err error, runs map[string]*store.Run, judgeRun 
 	}
 	runID := ""
 	switch run := runs[rerr.Role]; {
+	case !rerr.Own(): // a session of another registry (the factory's): no run of this round's is its
 	case run != nil:
 		runID = run.ID
 	case rerr.Role == rd.judge.Name && judgeRun != nil:

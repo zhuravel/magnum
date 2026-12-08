@@ -247,7 +247,7 @@ func newPaneHarness(t *testing.T, mods ...func(*harness)) *paneHarness {
 			return nil
 		},
 		CloseWorkspace: p.hd.WorkspaceClose,
-		Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout) paneAgents {
+		Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
 			if len(cfg.Roles) != 1 || cfg.Roles[0].Name != config.LearnRoleName {
 				t.Errorf("the manager's roles = %v, want the [learn] role alone", cfg.Roles)
 			}

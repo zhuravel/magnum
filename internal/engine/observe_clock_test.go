@@ -119,7 +119,7 @@ func realAgents(hs *harness, eh *evalHerdr) {
 	}}
 	cli := hs.t.TempDir()
 	hs.d.Herdr = eh
-	hs.d.Agents = agents.New(agents.Deps{Herdr: eh, Store: hs.st, Runner: run, Config: hs.cfg, Layout: hs.layout,
+	hs.d.Agents = agents.New(agents.Deps{Herdr: eh, Store: hs.st, Refusals: agents.RegistryReader(hs.st), Runner: run, Config: hs.cfg, Layout: hs.layout,
 		Clock: hs.clock.Now, CodexConfig: filepath.Join(cli, "codex.toml"), ClaudeConfig: filepath.Join(cli, "claude.json"),
 		ClaudeSettings: filepath.Join(cli, "settings.json"), ClaudeDir: cli, CodexHome: cli,
 		Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }})

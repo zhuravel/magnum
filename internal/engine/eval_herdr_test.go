@@ -277,7 +277,7 @@ func newEvalReplay(t *testing.T, h *evalHerdr, tag string) *harness {
 			{Prefix: []string{"zsh", "-ic", "whence -w claude"}, Result: execx.Result{Stdout: []byte("claude: function\n")}},
 		}}
 		cli := t.TempDir()
-		hs.d.Agents = agents.New(agents.Deps{Herdr: h, Store: hs.st, Runner: run, Config: hs.cfg, Layout: hs.layout,
+		hs.d.Agents = agents.New(agents.Deps{Herdr: h, Store: hs.st, Refusals: agents.RegistryReader(hs.st), Runner: run, Config: hs.cfg, Layout: hs.layout,
 			Clock: hs.clock.Now, Tag: tag, CodexConfig: filepath.Join(cli, "codex.toml"), ClaudeConfig: filepath.Join(cli, "claude.json"),
 			ClaudeSettings: filepath.Join(cli, "settings.json"), ClaudeDir: cli, CodexHome: cli,
 			Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }})

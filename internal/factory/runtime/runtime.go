@@ -411,7 +411,8 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	r.mgr = agents.New(agents.Deps{Herdr: d.Herdr, Store: d.Store, Runner: d.Runner, Config: &cfg, Layout: d.Layout,
 		Clock: d.Clock, Sleep: s.sleep, ClaudeDir: s.claudeDir, CodexHome: s.codexHome, Log: slogLogger{log},
 		Tag: Tag, OwnerName: r.ownerName, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
-		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, HeldVolume: d.HeldVolume})
+		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, HeldVolume: d.HeldVolume,
+		Refusals: r.refusals}) // gate.go: every Codex start and text reads the work's Codex sessions first
 	// The runtime's own reads (snapshots, screens, closes) go through the
 	// herdr its manager drives: off herdr the terminal bridge bound to the
 	// agents store's names; on herdr the same client.

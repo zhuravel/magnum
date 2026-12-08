@@ -419,6 +419,17 @@ func TestTheStagingResolverResolvesAConflictInThePRsSlotAndCommitsAsTheBot(t *te
 	if j.Env["GIT_CONFIG_GLOBAL"] != "/dev/null" || !strings.HasPrefix(j.Env["GH_CONFIG_DIR"], j.Dir) || j.Env["WT_BRANCH"] != "review1" {
 		t.Errorf("the agent's pane env = %v, want no git or gh config of yours and the slot's env", j.Env)
 	}
+	// The work the agent's manager reads before a Codex start or text: the
+	// PR's Codex sessions in magnum's registry.
+	if _, err := f.h.st.CreateSession(f.h.ctx, store.Session{PRID: pr.ID, Role: "codex-judge", AgentKind: new(agents.KindCodex),
+		SessionID: new("019a0c0d-0000-7000-8000-0000000000c2"), State: store.SessionClosed, StartedAt: f.h.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := j.Work(f.h.ctx); err != nil || !slices.ContainsFunc(ws, func(w agents.WorkSession) bool {
+		return w.Registry == app.RegistryReview && w.Session.Role == "codex-judge"
+	}) {
+		t.Errorf("the agent's work %+v (%v), want the PR's Codex sessions in magnum's registry", ws, err)
+	}
 	if prompts, _, _, _ := f.agent.counts(); prompts != 1 {
 		t.Errorf("%d prompts, want 1", prompts)
 	}

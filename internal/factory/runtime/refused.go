@@ -59,26 +59,39 @@ func refusedReason(kind string, h agents.Health) string {
 // the role on Codex again. A session whose row cannot be read still ends
 // the run so, by the run's owner, through a stand-in of the session that
 // is not quit (a later read of the session, which stays refused, quits
-// it). A session is told once its event is built.
+// it). A session is told once its event is built. A refusal the gate found
+// in a session of magnum's registry (rerr.Registry: never a row of the
+// agents store, whose ids it does not name) ends the run so through a
+// stand-in of no row; with no run to end, the next read before a Codex
+// role starts finds it again (workClear) and marks the work.
 func (r *Runtime) refusedSend(ctx context.Context, runID string, err error) bool {
 	rerr, ok := errors.AsType[*agents.RefusedError](err)
 	if !ok {
 		return false
 	}
 	ctx = context.WithoutCancel(ctx)
-	s, serr := r.st.SessionByID(ctx, rerr.Session)
-	if serr == nil {
-		serr = r.fault("session")
+	var s store.Session
+	serr := errForeignSession
+	if rerr.Own() {
+		s, serr = r.st.SessionByID(ctx, rerr.Session)
+		if serr == nil {
+			serr = r.fault("session")
+		}
+		if serr != nil {
+			r.log.Warn("a refused Codex session: read its row; its run ends refused all the same", "session", rerr.Session, "err", serr)
+		}
 	}
 	if serr != nil {
-		r.log.Warn("a refused Codex session: read its row; its run ends refused all the same", "session", rerr.Session, "err", serr)
-		s = store.Session{ID: rerr.Session, Role: rerr.Role, AgentKind: new(agents.KindCodex)}
+		s = store.Session{Role: rerr.Role, AgentKind: new(agents.KindCodex)}
+		if rerr.Own() {
+			s.ID = rerr.Session
+		}
 	}
 	h := refusedHealth(rerr.End)
 	var evs []Event
 	switch run, err := r.runByID(ctx, runID); {
 	case err == nil:
-		if evs = r.refusedRun(ctx, s, run, h); len(evs) > 0 {
+		if evs = r.refusedRun(ctx, s, run, h); len(evs) > 0 && s.ID != 0 {
 			r.toldRefusal(s.ID)
 		}
 	case serr == nil:
@@ -89,6 +102,10 @@ func (r *Runtime) refusedSend(ctx context.Context, runID string, err error) bool
 	}
 	return true
 }
+
+// errForeignSession is a refused session of another registry than the
+// agents store (agents.RefusedError.Own false): no row of the store to read.
+var errForeignSession = errors.New("a session of another registry")
 
 // runByID is run id's row; an empty id is none, read from nowhere.
 func (r *Runtime) runByID(ctx context.Context, id string) (store.Run, error) {
@@ -298,10 +315,13 @@ func (r *Runtime) idleRefusal(ctx context.Context, s store.Session) []Event {
 // (refusedSession: its events queued), and errEarlierRefusal is returned.
 // Session target (0 for none) is left to the read of the text the caller
 // types into it next (Send's role's live session): its refusal ends the run
-// that text makes (refusedSend), the stage's own refused end. A read that
-// fails before any refusal is found (a row, or a row's sessions) is a wait
-// (codexWait), never clear: the role starts and gets nothing until the
-// read says. A role of another kind reads nothing.
+// that text makes (refusedSend), the stage's own refused end. Then the rest
+// of the task's work is read (workClear: its PRs' fix rows here, its PRs'
+// sessions in magnum's registry), whose refusal is the task's too (an
+// EventRefused of role on the session's surface). A read that fails before
+// any refusal is found (a row, a row's sessions, the work) is a wait
+// (codexWait), never clear: the role does not start and gets nothing until
+// a later read says. A role of another kind reads nothing.
 func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.Role, target int64) error {
 	if role.AgentKind() != agents.KindCodex || t.ID == 0 {
 		return nil
@@ -312,16 +332,34 @@ func (r *Runtime) codexClear(ctx context.Context, t registry.Task, role config.R
 	case refused:
 		return fmt.Errorf("%s of %s: %w", role.Name, taskKey(t), errEarlierRefusal)
 	case unread != nil || err != nil:
-		return codexWait(taskKey(t), cmp.Or(unread, err))
+		return codexWait(taskKey(t), cmp.Or(unread, err), CodexNeverHint)
+	}
+	refused, err = r.workClear(ctx, t.ID, 0, rows, Event{TaskID: t.ID, Role: role.Name, Surface: SurfaceSession})
+	switch {
+	case refused:
+		return fmt.Errorf("%s of %s: %w", role.Name, taskKey(t), errEarlierRefusal)
+	case err != nil:
+		return codexWait(taskKey(t), err, CodexNeverHint)
 	}
 	return nil
 }
 
 // codexWait is the wait of a Codex start or text whose read of who's Codex
-// sessions failed (err): whether one holds a refusal is unknown.
-func codexWait(who string, err error) *WaitError {
-	return &WaitError{Who: "codex refusal", What: fmt.Sprintf("the Codex sessions of %s cannot be read for a refusal: %v", who, err)}
+// sessions failed (err): whether one holds a refusal is unknown, and
+// nothing starts on Codex until a later read says, or until you take Codex
+// off the work (hint names how).
+func codexWait(who string, err error, hint string) *WaitError {
+	return &WaitError{Who: "codex refusal", What: fmt.Sprintf("the Codex sessions of %s cannot be read for a refusal: %v; %s", who, err, hint)}
 }
+
+// The ways out a wait on a read of a work's Codex sessions that stays
+// unknown names: your mark of a task never for Codex (CodexNeverHint), or
+// your flag of a PR (codexFlagHint), whose fallbacks then take its Codex
+// roles.
+const (
+	CodexNeverHint = "`magnum factory codex-never <task>` takes Codex off the task for good"
+	codexFlagHint  = "`magnum codex-flag set <pr>` takes Codex off the PR for good"
+)
 
 // runsClear is RunsAs for spec on task t, read first for a refusal of the
 // task's Codex sessions when it runs on Codex (codexClear): a refusal
@@ -398,12 +436,16 @@ func (r *Runtime) fixerClear(ctx context.Context, work int64, role config.Role) 
 		trows, terr := r.taskRows(ctx, w.TaskID)
 		tref, err := r.rowsRefused(ctx, trows, 0, w.TaskID)
 		refused, unread = refused || tref, cmp.Or(unread, terr, err)
+		rows = append(rows, trows...)
+	}
+	if !refused && unread == nil { // the rest of the work: magnum's sessions of the PR, its other tasks' rows
+		refused, unread = r.workClear(ctx, w.TaskID, work, rows, Event{Work: work, Role: role.Name})
 	}
 	switch {
 	case refused:
 		return fmt.Errorf("the fixer of PR work %d: %w", work, errEarlierRefusal)
 	case unread != nil:
-		return codexWait(fmt.Sprintf("PR work %d", work), unread)
+		return codexWait(fmt.Sprintf("PR work %d", work), unread, codexFlagHint)
 	}
 	return nil
 }

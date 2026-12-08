@@ -379,8 +379,9 @@ func (m *Manager) awaitTail(ctx context.Context, s store.Session) error {
 // promptedSession records a prompt on the session row (best effort: the run
 // row is the authority; a failure is logged).
 func (m *Manager) promptedSession(ctx context.Context, sess store.Session, info herdr.AgentInfo, now time.Time) {
-	if id := reportedID(info.AgentSession); id != "" {
-		m.keepFormer(ctx, sess, store.Deref(sess.SessionID), id) // refusal_read.go: a move keeps the old conversation in the reads
+	move := reportedID(info.AgentSession)
+	if move != "" && !m.keepFormer(ctx, sess, store.Deref(sess.SessionID), move) { // refusal_read.go: a move keeps the old conversation in the reads
+		move = "" // the row keeps its conversation until the move is recorded
 	}
 	err := m.d.Store.UpdateSession(ctx, sess.ID, func(u *store.SessionUpdate) {
 		u.Set("last_prompt_at", now)
@@ -389,8 +390,8 @@ func (m *Manager) promptedSession(ctx context.Context, sess store.Session, info 
 			u.Set("agent_status", string(info.AgentStatus))
 			u.Set("agent_status_at", now)
 		}
-		if id := reportedID(info.AgentSession); id != "" && id != store.Deref(sess.SessionID) {
-			u.Set("session_id", id)
+		if move != "" && move != store.Deref(sess.SessionID) {
+			u.Set("session_id", move)
 		}
 	})
 	if err != nil && !errors.Is(err, store.ErrConflict) {
@@ -429,6 +430,9 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
 	}
 	if marker == "" {
 		return fail(errors.New("empty marker"))
+	}
+	if err := m.codexWork(ctx, role.AgentKind(), pr.ID, nil, ""); err != nil { // gate.go: a shell role whose tool is Codex runs Codex on the PR
+		return fail(err)
 	}
 	if cur, err := m.d.Store.PRByID(ctx, pr.ID); err == nil {
 		if until := m.d.Config.Daemon.CooldownUntil(cur.HumanActiveAt); m.now().Before(until) {
@@ -484,7 +488,8 @@ func doneStatus(line, marker string) int {
 // submitSession is the live agent session Submit types run's prompt into
 // (a lost one rebound first, rebindLost): ErrNoSession when the role has
 // none, ErrNotAgent when it runs no agent, and a *RefusedError when it is
-// a Codex session that holds a refusal (refusedText). Each leaves the run
+// a Codex session whose work holds a refusal (the gate: codexWork), and an
+// error of ErrRefusalUnknown when that read cannot tell. Each leaves the run
 // pending, with nothing sent and no /model switch.
 func (m *Manager) submitSession(ctx context.Context, run store.Run) (store.Session, error) {
 	sess, err := m.d.Store.LiveSessionByPRRole(ctx, run.PRID, run.Role)
@@ -502,8 +507,8 @@ func (m *Manager) submitSession(ctx context.Context, run store.Run) (store.Sessi
 	if !m.isAgentSession(sess) {
 		return sess, fmt.Errorf("agents: submit %s: %w", run.ID, ErrNotAgent)
 	}
-	if err := m.refusedText(sess); err != nil {
-		return sess, fmt.Errorf("agents: submit %s: %w", run.ID, err)
+	if err := m.codexWork(ctx, m.sessionKind(sess), sess.PRID, &sess, ""); err != nil {
+		return sess, fmt.Errorf("agents: submit %s: %s: %w", run.ID, sess.Role, err)
 	}
 	return sess, nil
 }

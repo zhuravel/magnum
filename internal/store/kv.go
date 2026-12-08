@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // kv keys shared by the daemon (which writes them) and the CLI (`magnum
@@ -149,6 +150,26 @@ func KVPRProject(prID int64, kind string) string { return fmt.Sprintf("pr.%d.%s_
 // reviews it again nor names it to another PR's agents. Any value counts,
 // one that cannot be read too.
 func KVPRCodexFlag(prID int64) string { return fmt.Sprintf("pr.%d.codex_flag", prID) }
+
+// KVPRCodexFlagCleared holds when `magnum codex-flag clear` last lifted the
+// PR's Codex flag (FormatTime): the operator's word that Codex may work on
+// the PR again, so the reads of the PR's Codex refusals pass over a session
+// started before it (CodexFlagClearedAt).
+func KVPRCodexFlagCleared(prID int64) string { return fmt.Sprintf("pr.%d.codex_flag_cleared", prID) }
+
+// CodexFlagClearedAt is when `magnum codex-flag clear` last lifted PR
+// prID's Codex flag (KVPRCodexFlagCleared; zero: never, and for a time that
+// cannot be read, which clears nothing). A read that fails is the error.
+func (s *Store) CodexFlagClearedAt(ctx context.Context, prID int64) (time.Time, error) {
+	v, ok, err := s.GetKV(ctx, KVPRCodexFlagCleared(prID))
+	if err != nil || !ok {
+		return time.Time{}, err
+	}
+	if t, err := ParseTime(v); err == nil {
+		return t, nil
+	}
+	return time.Time{}, nil
+}
 
 // KVPRStar marks a PR the operator starred (`magnum star`, the board's *):
 // a small JSON record of when and by whom ({"at": RFC 3339, "by": "the

@@ -21,13 +21,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -103,8 +107,11 @@ type paneDeps struct {
 	Keys           func(ctx context.Context, target string, keys ...string) error
 	CloseWorkspace func(ctx context.Context, id string) error
 	// Agents makes the agents manager over the scratch registry
-	// (agents.New with the live herdr client, tagged LearnAgentTag).
-	Agents func(st *store.Store, cfg *config.Config, layout paths.Layout) paneAgents
+	// (agents.New with the live herdr client, tagged LearnAgentTag), its
+	// gate reading the work through refusals (agents.Deps.Refusals: the
+	// scratch registry's sessions and those of the live work the agent's
+	// texts carry, paneAgent.refusals).
+	Agents func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents
 	// Store is the daemon's live registry, which holds the per-model limits
 	// rounds and pane jobs share: a pane agent's scratch registry starts
 	// with its kind's limits (agents.CopyModelLimits), and a limit the agent
@@ -174,7 +181,10 @@ var retroPane = paneSpec{what: "retro", workspace: learnWorkspace, owner: learnR
 func paneClassifiers(d paneDeps) func(context.Context, RetroRun) (Classifier, error) {
 	d = d.withDefaults()
 	return func(_ context.Context, run RetroRun) (Classifier, error) {
-		return &paneClassifier{paneAgent: &paneAgent{d: d, spec: retroPane, dir: run.Dir, id: run.ID}, run: run}, nil
+		c := &paneClassifier{paneAgent: &paneAgent{d: d, spec: retroPane, dir: run.Dir, id: run.ID}, run: run,
+			prs: map[int64]ClassifyJob{}, whose: map[string]int64{}}
+		c.work = c.liveWork
+		return c, nil
 	}
 }
 
@@ -186,6 +196,67 @@ type paneClassifier struct {
 	// Codex refusal its next text meets (agents.RefusedError) is of that
 	// job's PR, which a first text of the next PR's job finds.
 	saw *ClassifyJob
+	// prs are the jobs whose PRs' content the agent's session was given or
+	// is about to be, by the live PR's id, whose Codex sessions its
+	// manager's gate reads before every start and text (liveWork); whose
+	// is the live PR of each session the last such read found (by its
+	// registry and row id), which a refusal there is of (refusedJob). mu
+	// guards both: the gate reads them on the manager's goroutines.
+	mu    sync.Mutex
+	prs   map[int64]ClassifyJob
+	whose map[string]int64
+}
+
+// liveWork is the agent's work (paneAgent.work): the Codex sessions of every
+// PR its session was given or is about to be (prs) in the live registry and
+// in the factory's agents store (app.PRSessions), so its manager never
+// starts or types into a Codex session whose work, any of it, a Codex
+// session refused.
+func (c *paneClassifier) liveWork(ctx context.Context) ([]agents.WorkSession, error) {
+	c.mu.Lock()
+	jobs := slices.Collect(maps.Values(c.prs))
+	c.mu.Unlock()
+	var out []agents.WorkSession
+	whose := map[string]int64{}
+	for _, j := range jobs {
+		ws, err := app.PRSessions(ctx, c.d.Store, c.d.Layout, j.Repo.FullName(), j.PR.Number)
+		if err != nil {
+			return nil, fmt.Errorf("%s#%d: %w", j.Repo.FullName(), j.PR.Number, err)
+		}
+		for _, w := range ws {
+			whose[sessionKey(w.Registry, w.Session.ID)] = j.PR.ID
+		}
+		out = append(out, ws...)
+	}
+	c.mu.Lock()
+	maps.Copy(c.whose, whose)
+	c.mu.Unlock()
+	return out, nil
+}
+
+// sessionKey names session id of registry registry ("" for the manager's
+// own).
+func sessionKey(registry string, id int64) string {
+	return registry + "\x00" + strconv.FormatInt(id, 10)
+}
+
+// refusedJob is the job whose PR the refusal err holds is of: the live PR
+// whose session holds it (whose), else, for one in the agent's own
+// session, the job its session was given last (saw), else job.
+func (c *paneClassifier) refusedJob(err error, job ClassifyJob) ClassifyJob {
+	rerr, ok := errors.AsType[*agents.RefusedError](err)
+	if ok && !rerr.Own() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if j, ok := c.prs[c.whose[sessionKey(rerr.Registry, rerr.Session)]]; ok {
+			return j
+		}
+		return job
+	}
+	if c.saw != nil {
+		return *c.saw
+	}
+	return job
 }
 
 // retroRefusal is Codex's refusal the retro's agent met before a text, of
@@ -216,6 +287,13 @@ type paneAgent struct {
 	// its pane label and title in place of "PR #1" (scratchOwner): the
 	// staging resolver's deploy.
 	title string
+	// work reads the Codex sessions of the live work the agent's texts
+	// carry, which its manager's gate reads beside the scratch registry's
+	// before every Codex start and text (refusals): the retro's the PRs its
+	// jobs named (paneClassifier.liveWork), the staging resolver's its PR.
+	// nil for none: the curator, the critic and the editor read no PR's
+	// content.
+	work func(ctx context.Context) ([]agents.WorkSession, error)
 
 	scratch string // the scratch registry's directory
 	cfg     *config.Config
@@ -262,12 +340,18 @@ type paneTurn struct {
 // naming the job whose PR the session saw last (retroRefusal), which the
 // retro flags. The result's Model is the model the answer came from.
 func (c *paneClassifier) Classify(ctx context.Context, job ClassifyJob) (ClassifyResult, error) {
+	c.mu.Lock()
+	c.prs[job.PR.ID] = job // the gate reads its PR's live sessions from now on (liveWork)
+	c.mu.Unlock()
 	if err := c.setup(ctx); err != nil {
 		return ClassifyResult{}, fmt.Errorf("%w: set up: %w", ErrClassifierDown, err)
 	}
 	if pause, err := c.ensureAgent(ctx); err != nil {
-		if pause != nil || ctx.Err() != nil {
+		switch {
+		case pause != nil || ctx.Err() != nil:
 			return ClassifyResult{Pause: pause}, err
+		case errors.Is(err, agents.ErrCodexRefused): // nothing started: the refused content's PR is flagged
+			return ClassifyResult{}, fmt.Errorf("%w: start: %w", ErrClassifierDown, &retroRefusal{job: c.refusedJob(err, job), err: err})
 		}
 		return ClassifyResult{}, fmt.Errorf("%w: start: %w", ErrClassifierDown, err)
 	}
@@ -279,12 +363,8 @@ func (c *paneClassifier) Classify(ctx context.Context, job ClassifyJob) (Classif
 	text := first
 	for attempt := 0; ; attempt++ {
 		t := c.turn(ctx, attempt, text)
-		if errors.Is(t.err, agents.ErrCodexRefused) { // nothing typed: the refused content is the PR's the session saw last
-			of := job
-			if c.saw != nil {
-				of = *c.saw
-			}
-			return ClassifyResult{}, fmt.Errorf("%w: %w", ErrClassifierDown, &retroRefusal{job: of, run: t.run.ID, err: t.err})
+		if errors.Is(t.err, agents.ErrCodexRefused) { // nothing typed: the refused content's PR is flagged (refusedJob)
+			return ClassifyResult{}, fmt.Errorf("%w: %w", ErrClassifierDown, &retroRefusal{job: c.refusedJob(t.err, job), run: t.run.ID, err: t.err})
 		}
 		c.saw = &job
 		missing, valid := answered(job)
@@ -417,12 +497,33 @@ func (c *paneAgent) setup(ctx context.Context) error {
 		}
 	}
 	c.cfg, c.st = &cfg, st
-	c.mgr = c.d.Agents(st, &cfg, layout)
+	c.mgr = c.d.Agents(st, &cfg, layout, c.refusals(st))
 	c.bindNames()
 	c.hook = c.d.Hooks.add(c.spec.what, st, c.mgr) // hooks.go: its pane's hook events wake mgr
 	c.obs = New(Deps{Config: &cfg, Layout: layout, Store: st, Logger: c.d.Logger, Now: c.d.Now, Sleep: c.d.Sleep,
 		Herdr: c.d.Herdr, Agents: c.mgr})
 	return nil
+}
+
+// refusals is the gate's reader of the agent's manager over scratch
+// registry st (agents.Deps.Refusals): the scratch row's Codex sessions, and
+// those of the live work the agent's texts carry (work), so a refusal in a
+// live session of that work starts and types nothing on Codex. A read of
+// the live work that fails is the reader's error, which the gate never
+// takes as clear.
+func (c *paneAgent) refusals(st *store.Store) agents.WorkReader {
+	own := agents.RegistryReader(st)
+	return func(ctx context.Context, prID int64) ([]agents.WorkSession, error) {
+		ws, err := own(ctx, prID)
+		if err != nil || c.work == nil {
+			return ws, err
+		}
+		live, err := c.work(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("the live work's Codex sessions: %w", err)
+		}
+		return append(ws, live...), nil
+	}
 }
 
 // ensureAgent starts the agent unless its session is live: a preflight of

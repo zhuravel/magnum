@@ -141,7 +141,7 @@ func TestRealAgentsManagerJudgeTurn(t *testing.T) {
 	run := &execx.Fake{Rules: []execx.Rule{
 		{Prefix: []string{"codex", "login", "status"}, Result: execx.Result{Stdout: []byte("Logged in using ChatGPT\n")}},
 	}}
-	m := agents.New(agents.Deps{Herdr: h, Store: e.st, Runner: run, Config: e.cfg, Layout: e.layout, Clock: e.clock.Now, Sleep: noAgentSleep})
+	m := agents.New(agents.Deps{Herdr: h, Store: e.st, Refusals: agents.RegistryReader(e.st), Runner: run, Config: e.cfg, Layout: e.layout, Clock: e.clock.Now, Sleep: noAgentSleep})
 	e.r.Agents = m
 
 	ticks := 0
@@ -207,7 +207,7 @@ func TestRealAgentsManagerAnswersJudgeTrustDialog(t *testing.T) {
 		{Prefix: []string{"codex", "login", "status"}, Result: execx.Result{Stdout: []byte("Logged in using ChatGPT\n")}},
 	}}
 	var agentSleeps []time.Duration
-	m := agents.New(agents.Deps{Herdr: h, Store: e.st, Runner: run, Config: e.cfg, Layout: e.layout, Clock: e.clock.Now,
+	m := agents.New(agents.Deps{Herdr: h, Store: e.st, Refusals: agents.RegistryReader(e.st), Runner: run, Config: e.cfg, Layout: e.layout, Clock: e.clock.Now,
 		Sleep: func(ctx context.Context, d time.Duration) error { agentSleeps = append(agentSleeps, d); return nil }})
 	e.r.Agents = m
 
@@ -265,7 +265,7 @@ func TestRealAgentsManagerLeavesOldJudgesDialog(t *testing.T) {
 	run := &execx.Fake{Rules: []execx.Rule{
 		{Prefix: []string{"codex", "login", "status"}, Result: execx.Result{Stdout: []byte("Logged in using ChatGPT\n")}},
 	}}
-	e.r.Agents = agents.New(agents.Deps{Herdr: h, Store: e.st, Runner: run, Config: e.cfg, Layout: e.layout, Clock: e.clock.Now,
+	e.r.Agents = agents.New(agents.Deps{Herdr: h, Store: e.st, Refusals: agents.RegistryReader(e.st), Runner: run, Config: e.cfg, Layout: e.layout, Clock: e.clock.Now,
 		Sleep: func(context.Context, time.Duration) error { return nil }})
 	res, _ := e.r.RunRound(e.ctx, e.input(KindContinue))
 	if res.Outcome != OutcomeBlocked || len(h.keys) != 0 || len(h.prompts) != 0 {

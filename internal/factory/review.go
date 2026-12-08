@@ -582,6 +582,9 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 		return e.stageFailed(ctx, t, err)
 	}
 	roles, narrow := e.narrowRoles(t, cy, roles, second)
+	if roles, narrow, err = e.localRolesClear(ctx, &t, w, cy, round, second, roles, narrow); err != nil { // localgate.go
+		return err
+	}
 	who, what, err := e.reviewWait(ctx, t, roles)
 	if err != nil {
 		return err
@@ -975,7 +978,7 @@ func (e *Engine) localCase(t registry.Task, w config.Watch, c Copy, bh branchHea
 	}
 	return evalrun.LocalCase{Checkout: c.Path, BaseSHA: bh.Base, HeadSHA: bh.Head, Branch: t.Branch, Title: prTitle(t, repo.TitleFormat), Body: read(reportFile),
 		TicketMD: cmp.Or(read(ticketFile), read("prompt.md")), AnswersMD: read(answersFile), Watch: w, Roles: roles, Round: round, TaskID: t.ID, Repo: t.Repo, Base: baseOf(repo),
-		Env: maps.Clone(c.Env), PR: t.PRNumber}
+		Env: maps.Clone(c.Env), PR: t.PRNumber, Sessions: e.workSessionsOf(t.ID, 0)}
 }
 
 // launchRound runs local round lc of cycle cy off the loop, holding the
@@ -1451,7 +1454,8 @@ func (e *Engine) writeReview(ctx context.Context, t registry.Task, st config.Fac
 
 // roundUndecided takes the steps of decideRound for round (in task
 // directory dir) of cycle cy that end before its findings are read: a
-// refusal that cannot be read (you), a Codex refusal, a fault of the
+// refusal that cannot be read (you; on a task marked never for Codex, the
+// round runs once more without it), a Codex refusal, a fault of the
 // configuration, magnum's review session
 // gone, a round that did not finish, and one without a reviewer's report
 // (blocks, unavailable and why are Blocks(res)). done is true when it took
@@ -1466,6 +1470,12 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 		return true, nil
 	}
 	if res.RefusalUnknown != "" {
+		if cur, err := e.reg.TaskByID(ctx, t.ID); err == nil && cur.CodexNever {
+			// The T6 fix-2 review's P3-6: Codex never works on the task
+			// again (the mark that cancelled the round, or an earlier one),
+			// so the round runs once more without it, as a refused round.
+			return again("refused", "ended with whether Codex refused it unknown, and Codex never works on "+TaskKey(t)+" again")
+		}
 		// Whether Codex refused it cannot be read: never clean, and never
 		// run again on Codex by itself (fail closed).
 		return true, e.stopForYou(ctx, t, cy, registry.ExitUnavailable, refusalUnknownWhy(fmt.Sprintf("round %d of the local review", round), res),

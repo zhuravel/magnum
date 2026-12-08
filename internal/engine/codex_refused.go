@@ -130,13 +130,19 @@ func (e *Engine) resumeHoldsRefusal(ctx context.Context, prID int64, role config
 // prRefusalOf is the Refusal err stands for when it holds an
 // *agents.RefusedError (prRefusal's, or a text the agents manager did not
 // type): the refused session's role, its newest run of PR prID, and the
-// refusal's words (pipeline.RefusalOf). ok is false for any other error.
+// refusal's words (pipeline.RefusalOf). A session of another registry (the
+// factory's agents store, which the agents manager's gate reads too) names
+// no run of magnum's. ok is false for any other error.
 func (e *Engine) prRefusalOf(ctx context.Context, prID int64, err error) (pipeline.Refusal, bool) {
 	rerr, ok := errors.AsType[*agents.RefusedError](err)
 	if !ok {
 		return pipeline.Refusal{}, false
 	}
-	return pipeline.RefusalOf(err, e.sessionRun(ctx, prID, rerr.Session))
+	run := ""
+	if rerr.Own() {
+		run = e.sessionRun(ctx, prID, rerr.Session)
+	}
+	return pipeline.RefusalOf(err, run)
 }
 
 // sessionRun is the id of the newest run of PR prID that session id took

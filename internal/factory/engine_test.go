@@ -67,6 +67,11 @@ type fakeRuntime struct {
 	sweepStarted chan struct{}
 	// deliveryPrunes are the keeps of the PruneDeliveries calls.
 	deliveryPrunes []time.Duration
+	// gate answers WorkRefusal and WorkSessions (setWork; nil: a clean
+	// work with no Codex session), and gateReads are the WorkRefusal calls,
+	// "task <id>" or "work <id>" (localgate_fake_test.go).
+	gate      workGate
+	gateReads []string
 
 	// The agents stage's side: cfg and reg are the harness's (RunsAs reads
 	// the Codex fallbacks, Send writes the ledger as the runtime does);

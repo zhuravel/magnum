@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
@@ -1124,7 +1125,7 @@ func (f *editFixture) usePaneEditor(step time.Duration) *fakePaneAgents {
 			return sleepCtx(ctx, time.Millisecond)
 		},
 		ObserveEvery: time.Millisecond, Poll: time.Millisecond, CloseWorkspace: f.h.hd.WorkspaceClose,
-		Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout) paneAgents {
+		Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
 			if len(cfg.Roles) != 1 || cfg.Roles[0].Name != config.EditorRoleName {
 				t.Errorf("the manager's roles = %v, want the editor's alone", cfg.Roles)
 			}

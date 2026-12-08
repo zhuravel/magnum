@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	factoryUsage          = "factory [--repo owner/name|name] | factory <daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|stats|baseline|fix|stack>"
+	factoryUsage          = "factory [--repo owner/name|name] | factory <daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack>"
 	factoryInstallUsage   = "install [--now | --drain [--timeout D]] [--dry-run]"
 	factoryUninstallUsage = "uninstall [--dry-run]"
 	factoryStatusUsage    = "status [--json]"
@@ -40,7 +40,7 @@ func newFactoryCmd(c *Context) *cobra.Command {
 			"daemon on this build), `uninstall` removes it, `status` lists the tasks, `start` hands it a task, "+
 			"`answer` answers a task's questions, `decide` decides on a task's ready card, `retry` lets a task that "+
 			"waits on you go on, `finish-review` ends a task's local review after its round in flight, `talk` starts a task's liaison and steps into its pane, `let-go` lets go of a "+
-			"prompt whose delivery is unknown, `stats` counts what the factory still asks of you against the baseline that "+
+			"prompt whose delivery is unknown, `codex-never` marks a task never for Codex, `stats` counts what the factory still asks of you against the baseline that "+
 			"`baseline` froze, `fix` runs the switch day's checks of its fixes against magnum's, `stack` stacks a task on another's branch, and `daemon` is what the job runs. With no command, in a terminal, `magnum factory` opens "+
 			"the factory's screen: one line per task, grouped by who it waits on, and the cards behind them (? lists "+
 			"its keys).",
@@ -49,12 +49,12 @@ func newFactoryCmd(c *Context) *cobra.Command {
 				if inspScreen(c) {
 					return runFactoryScreen(c, screen)
 				}
-				return inspUsage(c, "factory", "which factory command?", "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|stats|baseline|fix|stack>")
+				return inspUsage(c, "factory", "which factory command?", "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack>")
 			}
-			return inspUsage(c, "factory", fmt.Sprintf("unknown factory command %q", pos[0]), "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|stats|baseline|fix|stack>")
+			return inspUsage(c, "factory", fmt.Sprintf("unknown factory command %q", pos[0]), "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack>")
 		})
 	cmd.AddCommand(newFactoryDaemonCmd(c), newFactoryInstallCmd(c), newFactoryUninstallCmd(c), newFactoryStatusCmd(c),
-		newFactoryStartCmd(c), newFactoryAnswerCmd(c), newFactoryOverrideCmd(c), newFactoryDecideCmd(c), newFactoryRetryCmd(c), newFactoryFinishCmd(c), newFactoryTalkCmd(c), newFactoryLetGoCmd(c), newFactoryStatsCmd(c),
+		newFactoryStartCmd(c), newFactoryAnswerCmd(c), newFactoryOverrideCmd(c), newFactoryDecideCmd(c), newFactoryRetryCmd(c), newFactoryFinishCmd(c), newFactoryTalkCmd(c), newFactoryLetGoCmd(c), newFactoryCodexNeverCmd(c), newFactoryStatsCmd(c),
 		newFactoryBaselineCmd(c), newFactoryFixCmd(c), newFactoryStackCmd(c))
 	addFactoryScreenFlags(c, cmd, &screen)
 	return cmd

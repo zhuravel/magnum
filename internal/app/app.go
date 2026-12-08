@@ -120,6 +120,14 @@ type Options struct {
 	// (slots.Deps.ServiceDown). nil = none: the CLI, a dry run, a test, an
 	// eval replay, which check nothing and hold nothing.
 	Services *services.Checker
+	// Work reads, for a tagged App, the Codex sessions of the work its
+	// rounds review outside its own registry (an eval replay's PR: PRSessions;
+	// a local round's task or PR work: the factory's), which its agents
+	// manager's gate reads with its own registry's before every Codex start
+	// and text (agents.Deps.Refusals, refusals.go). A tagged App without it
+	// starts and types nothing on Codex. An untagged App reads its own
+	// registry's sessions of the PR and the factory's, and takes none.
+	Work func(ctx context.Context) ([]agents.WorkSession, error)
 }
 
 // App is the wired set of components one process uses.
@@ -161,6 +169,10 @@ type App struct {
 	Router *Router
 	// backends is Options.Backends, which BindPanes opens a place with.
 	backends Backends
+	// refusals is the agents manager's reader: the untagged App's
+	// reviewReader, a tagged App's workReader over Options.Work (nil
+	// without it: no Codex start or text).
+	refusals agents.WorkReader
 	// Herdr is Panes.Herdr, herdr's client of the panes' session: nil off
 	// herdr, where the herdr-only features (focus, the reveal, sidebar
 	// tokens, popups) skip. PaneSession is that session, the binding as
@@ -313,6 +325,12 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	a.GitHub = a.githubFor
 
 	a.AgentTag, a.Mise, a.HookSocket, a.Scratch, a.Services = opts.AgentTag, opts.Mise, opts.HookSocket, opts.Scratch, opts.Services
+	switch {
+	case opts.AgentTag == "":
+		a.refusals = reviewReader(a.Store, layout)
+	case opts.Work != nil:
+		a.refusals = workReader(a.Store, opts.Work)
+	}
 	if a.Services != nil { // said once, at the start: the check probes no MySQL it must not (off loopback) or cannot dial
 		if _, err := services.MySQLAt(dsn); err != nil {
 			a.Logger.Warn("the check of the machine's services does not probe the MySQL", "why", err.Error())
@@ -428,6 +446,7 @@ func (a *App) wire() {
 		HookFailure:  a.hookFailure(),
 		Scratch:      a.Scratch,       // the panes' TMPDIR on their checkout's volume
 		HeldVolume:   HeldVolume(cfg), // a launch that timed out on Rex or herdr-core names the volume grant
+		Refusals:     a.refusals,      // the work's Codex sessions, read before every Codex start and text
 	})
 	a.Panes.Agents = a.Agents.Herdr()
 	if r, ok := a.Panes.Agents.(*Router); ok {

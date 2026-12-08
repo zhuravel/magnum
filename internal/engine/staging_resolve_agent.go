@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -103,12 +104,16 @@ type stagingAgentAt struct{ Name, Pane, Run string }
 // stagingAgentJob is what a job's agent is made from: the job's id and
 // directory, the slot it works in, its role, its pane's env and the deploy
 // it works for (Title, resolveJob.agentOwner: "talkable#12204 void"), which
-// names its pane and its title in herdr.
+// names its pane and its title in herdr. Work reads the Codex sessions of
+// the PR it resolves, in the live registry and the factory's agents store,
+// which its manager's gate reads before every Codex start and text
+// (paneAgent.work).
 type stagingAgentJob struct {
 	ID, Dir, Cwd string
 	Role         config.Role
 	Env          map[string]string
 	Title        string
+	Work         func(ctx context.Context) ([]agents.WorkSession, error)
 }
 
 // resolveResultFile is what the agent writes: resolved or gave up, why,
@@ -361,7 +366,9 @@ func (w *resolveWork) newAgent() (stagingAgent, error) {
 		env = e.slotEnv(&roundJob{repo: repo, pool: e.cfg.PoolFor(job.Repo), slot: slot, pr: store.PR{Number: job.Number}})
 	}
 	return e.d.stagingAgents(stagingAgentJob{ID: job.ID, Dir: dir, Cwd: slot.Path, Role: role, Env: resolvePaneEnv(dir, env),
-		Title: job.agentOwner()})
+		Title: job.agentOwner(), Work: func(ctx context.Context) ([]agents.WorkSession, error) {
+			return app.PRSessions(ctx, e.st, e.d.Layout, job.Repo, job.Number)
+		}})
 }
 
 // resolveWithAgent has the agent resolve the conflicts: a restart's job
@@ -480,7 +487,7 @@ func stagingPaneSpec(role config.Role) paneSpec {
 func paneStagingAgents(d paneDeps) func(stagingAgentJob) (stagingAgent, error) {
 	d = d.withDefaults()
 	return func(j stagingAgentJob) (stagingAgent, error) {
-		return &paneStagingAgent{paneAgent: &paneAgent{d: d, spec: stagingPaneSpec(j.Role), dir: j.Dir, id: j.ID, cwd: j.Cwd, env: j.Env,
+		return &paneStagingAgent{paneAgent: &paneAgent{d: d, spec: stagingPaneSpec(j.Role), dir: j.Dir, id: j.ID, cwd: j.Cwd, env: j.Env, work: j.Work,
 			title: j.Title}}, nil
 	}
 }

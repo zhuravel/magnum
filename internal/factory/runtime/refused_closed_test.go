@@ -298,8 +298,8 @@ func TestAnUnreadCodexSessionOfATaskIsAWait(t *testing.T) {
 			a := g.begin(g.task, "plan")
 			starts, prompts := len(g.h.startCalls()), len(g.h.promptTexts())
 			err := g.r.Launch(g.ctx, g.task, a, g.claimed(), g.roles("fx-critic"))
-			if _, ok := errors.AsType[*WaitError](err); !ok {
-				t.Fatalf("Launch = %v, want a wait", err)
+			if w, ok := errors.AsType[*WaitError](err); !ok || !strings.Contains(w.What, "magnum factory codex-never") {
+				t.Fatalf("Launch = %v, want a wait naming its way out", err)
 			}
 			_, err = g.r.Send(g.ctx, g.task, g.attempt, g.role("fx-cause"), turnPrompt)
 			if _, ok := errors.AsType[*WaitError](err); !ok {
@@ -374,8 +374,8 @@ func TestACodexFixerWhoseWorksSessionsCannotBeReadWaits(t *testing.T) {
 				}
 				return
 			}
-			if _, ok := errors.AsType[*WaitError](err); !ok {
-				t.Fatalf("fixerClear = %v, want a wait", err)
+			if w, ok := errors.AsType[*WaitError](err); !ok || !strings.Contains(w.What, "magnum codex-flag set") {
+				t.Fatalf("fixerClear = %v, want a wait naming its way out", err)
 			}
 			starts := len(g.h.startCalls())
 			_, err = g.r.StartFixer(g.ctx, FixerStart{Work: w.ID, Key: "example/shop#7", Checkout: g.copy, Role: role, Cycle: 1,

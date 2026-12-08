@@ -782,3 +782,44 @@ func TestAPaneRestartResumesNoConversationCodexRefusedBeforeAClear(t *testing.T)
 			evResumeWaits, h.events(evResumeWaits))
 	}
 }
+
+// The same when the conversation to resume, from before the PR's flag was
+// cleared, cannot be read for a refusal (the T6 fix-2 review's mutant R8):
+// it does not resume, nothing starts on Codex, and the event says the read
+// failed.
+func TestAPaneRestartResumesNoConversationWhoseRefusalsCannotBeRead(t *testing.T) {
+	h, rh := newRestartHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	before := len(starts(h, pr.ID))
+	at := h.clock.Now()
+	rh.restarted(1, at, herdrshim.WhyNewShells)
+	restartLost(t, h, rh, 2, true, &agents.PaneRestart{Backend: terminal.BackendRex, N: 1, At: at, Why: herdrshim.WhyNewShells})
+	ss := roleSessions(h, 2, store.RoleJudge)
+	if len(ss) == 0 {
+		t.Fatal("PR #2 has no judge session")
+	}
+	h.ag.mu.Lock()
+	if h.ag.unread == nil {
+		h.ag.unread = map[int64]error{}
+	}
+	h.ag.unread[ss[len(ss)-1].ID] = errors.New("permission denied")
+	h.ag.mu.Unlock()
+	h.advance(time.Minute)
+	if err := h.st.SetKV(h.ctx, kvPRCodexFlagCleared(pr.ID), store.FormatTime(h.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+
+	h.tick()
+	h.tick()
+
+	if c := codexStarts(h, starts(h, pr.ID)[before:]); len(c) != 0 {
+		t.Fatalf("Codex starts after the restart = %q, want none: the judge's conversation cannot be read", c)
+	}
+	said := false
+	for _, ev := range h.events(evResumeWaits) {
+		said = said || strings.Contains(ev.Message, store.RoleJudge) && strings.Contains(ev.Message, "could not be read for a Codex refusal")
+	}
+	if !said {
+		t.Fatalf("%s events = %+v, want one that says the judge's conversation could not be read", evResumeWaits, h.events(evResumeWaits))
+	}
+}

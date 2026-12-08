@@ -108,7 +108,8 @@ var holdWords = map[string]string{
 // flashKinds are the requests whose answer is news for the status rule:
 // yours, the fix kinds among them (FixKinds), not the screen's own focus
 // reports and previews.
-var flashKinds = append([]string{ReqStart, ReqAnswer, ReqOverride, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview, ReqStack},
+var flashKinds = append([]string{ReqStart, ReqAnswer, ReqOverride, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview, ReqStack,
+	ReqCodexNever},
 	FixKinds...)
 
 // ScreenData is the factory screen's data at now for an operator last seen
@@ -1770,7 +1771,7 @@ const WithdrawnResult = "no factory daemon answered, so nothing runs it"
 
 // flashNouns are the status rule's names of the requests it says were
 // refused, where the kind's own name reads poorly.
-var flashNouns = map[string]string{ReqStop: "drop", ReqLetGo: "let go", ReqRate: "rating", ReqFinishReview: "review end",
+var flashNouns = map[string]string{ReqStop: "drop", ReqLetGo: "let go", ReqRate: "rating", ReqFinishReview: "review end", ReqCodexNever: "Codex mark",
 	ReqAnswer: "answers", ReqDecide: "decision", ReqFixOff: "fix off", ReqFixOn: "fix on", ReqFixDone: "done mark",
 	ReqFixDecide: "replies", ReqFixCI: "CI fix", ReqMergeParent: "parent merge", ReqFixStop: "fix stop", ReqHandoff: "hand-off"}
 

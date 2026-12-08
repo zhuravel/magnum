@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/notes"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -29,7 +30,7 @@ func TestThePaneCuratorProducesAProposalAfterANudge(t *testing.T) {
 			Config: h.cfg, Layout: h.layout, Logger: h.d.Logger, Herdr: h.hd, Now: h.clock.Now, OpenScratch: openScratch,
 			Sleep:        func(ctx context.Context, _ time.Duration) error { return sleepCtx(ctx, time.Millisecond) },
 			ObserveEvery: time.Millisecond, Poll: time.Millisecond, CloseWorkspace: h.hd.WorkspaceClose,
-			Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout) paneAgents {
+			Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
 				if len(cfg.Roles) != 1 || cfg.Roles[0].Name != config.NotesRoleName {
 					t.Errorf("the manager's roles = %v, want the [notes] role alone", cfg.Roles)
 				}

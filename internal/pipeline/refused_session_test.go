@@ -80,7 +80,7 @@ func rolloutEnd(at time.Time, msg, info string) map[string]any {
 func TestANestedHelpersRefusalWithinTheTurnEndsTheRound(t *testing.T) {
 	e := newEnv(t)
 	home := t.TempDir()
-	e.ag.m = agents.New(agents.Deps{Store: e.st, Config: e.cfg, Layout: e.layout, Clock: e.clock.Now, CodexHome: home})
+	e.ag.m = agents.New(agents.Deps{Store: e.st, Refusals: agents.RegistryReader(e.st), Config: e.cfg, Layout: e.layout, Clock: e.clock.Now, CodexHome: home})
 	judge := e.sess[agents.RoleJudge]
 	if err := e.st.UpdateSession(e.ctx, judge.ID, func(u *store.SessionUpdate) { u.Set("session_id", probeSession) }); err != nil {
 		t.Fatal(err)

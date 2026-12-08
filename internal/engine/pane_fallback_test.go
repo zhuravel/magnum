@@ -31,7 +31,7 @@ func paneCuratorHarness(t *testing.T, ag *fakePaneAgents, mods ...func(*harness)
 			Config: h.cfg, Layout: h.layout, Logger: h.d.Logger, Herdr: h.hd, Store: h.st, Now: h.clock.Now, OpenScratch: openScratch,
 			Sleep:        func(ctx context.Context, _ time.Duration) error { return sleepCtx(ctx, time.Millisecond) },
 			ObserveEvery: time.Millisecond, Poll: time.Millisecond, CloseWorkspace: h.hd.WorkspaceClose,
-			Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout) paneAgents {
+			Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
 				ag.fakeAgents = &fakeAgents{st: st}
 				ag.scratch, ag.cfg = layout.Scratch, cfg
 				return ag

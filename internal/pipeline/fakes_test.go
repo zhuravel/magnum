@@ -1279,7 +1279,7 @@ func newEnv(t *testing.T) *env {
 	e.ag = &fakeAgents{t: t, st: st, behaviors: map[agents.Role][]behavior{}, reads: map[agents.Role]string{},
 		preflight: map[string]error{}, refuse: map[agents.Role]error{}, blocked: map[agents.Role]int{}, notReady: map[agents.Role]int{},
 		exitStatus: map[agents.Role]int{},
-		m:          agents.New(agents.Deps{Store: st, Config: cfg, Layout: layout, Clock: clk.Now})}
+		m:          agents.New(agents.Deps{Store: st, Refusals: agents.RegistryReader(st), Config: cfg, Layout: layout, Clock: clk.Now})}
 	e.ag.keys = e.keys
 
 	for _, role := range cfg.Roles {

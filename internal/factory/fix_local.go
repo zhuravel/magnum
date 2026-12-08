@@ -695,6 +695,12 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 	}
 	off := e.prOffOf(ctx, PRRef{Repo: w.Repo, Number: w.Number}) // codex_off.go: the kinds that never work on the PR again
 	roles, gone := e.fixRoles(watch, round, off.kinds())
+	if gone == "" && !off.held(config.KindCodex) { // localgate.go: the work's Codex sessions, read before a round with a Codex role
+		var ok bool
+		if roles, gone, ok = e.fixRolesClear(ctx, w, watch, round, off.kinds(), roles); !ok {
+			return
+		}
+	}
 	if gone != "" {
 		judge, _ := e.cfg.RoleByNameOrAlias(nil, gone)
 		e.stopLocal(ctx, w, t, "fix: the fix's local review cannot run: its judge "+e.refusal(off, judge)+", and no judge of another kind "+
@@ -761,7 +767,8 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 	fc := e.turnCheckout(w, t)
 	c := evalrun.LocalCase{Checkout: t.CheckoutPath, BaseSHA: lc.from(), HeadSHA: p.Head, Branch: run.pr.HeadRef,
 		Title: fmt.Sprintf("%s#%d", w.Repo, w.Number), Body: fixLocalBody(run.pr, lc), Watch: *watch, Roles: roles, Round: p.N,
-		Work: w.ID, Repo: w.Repo, PR: w.Number, Base: run.pr.BaseRef, Env: fc.Env, ScratchRoot: filepath.Join(e.workDir(w), "local-review")}
+		Work: w.ID, Repo: w.Repo, PR: w.Number, Base: run.pr.BaseRef, Env: fc.Env, ScratchRoot: filepath.Join(e.workDir(w), "local-review"),
+		Sessions: e.workSessionsOf(0, w.ID)}
 	if lc.Merge != "" { // U1: the fixer's merge of the base, its resolution in the remerge diff
 		diff, err := e.fixRemergeDiff(ctx, t.CheckoutPath, lc)
 		if err != nil { // more review, never less: from the cycle's base, the base's side included
@@ -1115,14 +1122,16 @@ func (e *Engine) stopAtLocalCap(ctx context.Context, w registry.PRWork, t fixerT
 
 // stopLocal ends PR work w's loop, whose cycle's local review stopped it
 // for you with msg (its turn t settled so first, settledLocalStop, so a
-// restart ends it again from the record).
-func (e *Engine) stopLocal(ctx context.Context, w registry.PRWork, t fixerTurn, msg string) {
+// restart ends it again from the record); false when the turn record cannot
+// be written, and nothing stopped.
+func (e *Engine) stopLocal(ctx context.Context, w registry.PRWork, t fixerTurn, msg string) bool {
 	t.State, t.Outcome, t.Why, t.Settled = turnSettled, settledLocalStop, msg, e.now().UTC()
 	if err := e.writeTurn(w, t); err != nil {
 		e.log.Warn("fix lane: record a local review's stop", "work", w.ID, "err", err)
-		return
+		return false
 	}
 	e.afterSettle(ctx, w, t)
+	return true
 }
 
 // localItems are what a blocking local round (result res, why: Blocks')

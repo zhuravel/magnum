@@ -401,6 +401,15 @@ func (s *Store) PRByID(ctx context.Context, id int64) (PR, error) {
 	return p, nil
 }
 
+// PRByNodeID looks up a PR by its node id (ErrNotFound: none).
+func (s *Store) PRByNodeID(ctx context.Context, node string) (PR, error) {
+	p, err := scanPR(s.db.QueryRowContext(ctx, "SELECT "+cols("", prColumns)+" FROM prs WHERE node_id = ?", node))
+	if err != nil {
+		return PR{}, notFound(err, "pr", node)
+	}
+	return p, nil
+}
+
 // PRByRepoNumber looks up PR #number of repository repoID.
 func (s *Store) PRByRepoNumber(ctx context.Context, repoID int64, number int) (PR, error) {
 	p, err := scanPR(s.db.QueryRowContext(ctx, "SELECT "+cols("", prColumns)+

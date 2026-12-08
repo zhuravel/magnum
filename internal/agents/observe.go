@@ -326,10 +326,13 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 
 	sid := store.Deref(s.SessionID) // the agent's own session id (a claude agent's transcript)
 	reported := reportedID(a.AgentSession)
+	move := reported // the row's new conversation: none while its old one is not recorded
 	if reported != "" {
 		if sid != reported {
 			m.herdrSessionID(s, reported)
-			m.keepFormer(ctx, s, sid, reported) // refusal_read.go: a move keeps the old conversation in the reads
+			if !m.keepFormer(ctx, s, sid, reported) { // refusal_read.go: a move keeps the old conversation in the reads
+				move = "" // the next pass moves it
+			}
 		}
 		sid = reported
 	}
@@ -371,8 +374,8 @@ func (m *Manager) observeOne(ctx context.Context, s store.Session, snap herdr.Sn
 		if a.PaneID != "" && a.PaneID != paneID {
 			u.Set("herdr_pane_id", a.PaneID)
 		}
-		if reported != "" && reported != store.Deref(s.SessionID) {
-			u.Set("session_id", reported)
+		if move != "" && move != store.Deref(s.SessionID) {
+			u.Set("session_id", move)
 		}
 	})
 	if errors.Is(err, store.ErrConflict) {

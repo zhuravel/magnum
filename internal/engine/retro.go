@@ -838,7 +838,7 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	}
 	items, threadItems, why := map[string]learn.Item(nil), map[string]learn.ThreadItem(nil), error(nil)
 	o.status = store.RetroUnclassified
-	cl, flag, err := e.retroClassifier(ctx, pr.ID, classifier)
+	cl, flag, err := e.retroClassifier(ctx, job, classifier)
 	if flag != nil {
 		counts["flagged"] = flag.Who()
 	}
@@ -963,13 +963,36 @@ func retroOKWords(res learn.Result, o retroOutcome, caught, rejected int, flag *
 // kind) never reads a flagged PR, so cl is nil and flag names the flag, and
 // the classifier is not made for it; a flag that cannot be read is an
 // error, and the PR stays due. A classifier of another kind (Claude) takes
-// a flagged PR as any other: it takes over the work Codex refused.
-func (e *Engine) retroClassifier(ctx context.Context, prID int64, classifier func() (Classifier, error)) (cl Classifier, flag *CodexFlag, err error) {
-	if f, ok := e.codexFlagNow(ctx, prID); ok && e.cfg.LearnRole().AgentKind() == cmp.Or(f.Kind, config.KindCodex) {
+// a flagged PR as any other: it takes over the work Codex refused. A Codex
+// classifier then reads the PR's Codex sessions (codexRefusal: a helper
+// that refused after its session's last read, which no round read since):
+// a refusal there flags the PR (refusedJob), and flag names that flag; a
+// session that cannot be read is an error, and the PR stays due. This read
+// is the early flag: the classifier's agents manager reads the PR's work
+// again before its every Codex start and text (paneClassifier.liveWork,
+// the gate), which holds the safety.
+func (e *Engine) retroClassifier(ctx context.Context, job ClassifyJob, classifier func() (Classifier, error)) (cl Classifier, flag *CodexFlag, err error) {
+	kind := e.cfg.LearnRole().AgentKind()
+	prID := job.PR.ID
+	if f, ok := e.codexFlagNow(ctx, prID); ok && kind == cmp.Or(f.Kind, config.KindCodex) {
 		if f.unread {
 			return nil, nil, fmt.Errorf("whether the PR is flagged for %s cannot be read (%s): its content goes to no %s classifier",
 				f.Who(), cmp.Or(f.links, f.Detail), f.Who())
 		}
+		return nil, &f, nil
+	}
+	if err := e.codexRefusal(ctx, prID, kind); err != nil {
+		ref, ok := e.prRefusalOf(ctx, prID, err)
+		if !ok {
+			return nil, nil, fmt.Errorf("whether a Codex session of the PR holds a refusal cannot be read (%s): its content goes to no Codex classifier",
+				clipErr(err))
+		}
+		head := job.PR.HeadSHA
+		if n := len(job.ReviewedSHAs); n > 0 {
+			head = job.ReviewedSHAs[n-1]
+		}
+		e.refusedJob(ctx, job.Repo, e.cfg.WatchFor(job.Repo.FullName()), job.PR, head, "the retro", ref)
+		f, _ := e.codexFlagNow(ctx, prID)
 		return nil, &f, nil
 	}
 	cl, err = classifier()

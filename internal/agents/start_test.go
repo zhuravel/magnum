@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"slices"
@@ -472,6 +473,9 @@ func TestAFreshStartThatCannotReadTheSessionsAdoptsNothing(t *testing.T) {
 	e.h.addPane(herdr.Pane{ID: "w1:p9", WorkspaceID: "w1", Cwd: "/Users/x/Projects/talkable.review1"})
 	e.h.addAgent(herdr.AgentInfo{Name: name, PaneID: "w1:p9", WorkspaceID: "w1", Agent: "codex", AgentStatus: herdr.StatusIdle,
 		AgentSession: &herdr.AgentSession{Kind: "id", Value: "01a0-uuid"}})
+	// The gate's read of the same rows fails too (ErrRefusalUnknown, nothing
+	// started): a reader that reads none lets the start reach its own read.
+	e.m.d.Refusals = func(context.Context, int64) ([]WorkSession, error) { return nil, nil }
 	err = e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), ws.Panes[RoleJudge], "")
 	if !errors.Is(err, ErrBusy) || len(e.h.starts) != 0 {
 		t.Fatalf("err %v, starts %+v: want ErrBusy and no start", err, e.h.starts)

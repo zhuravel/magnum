@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agenthooks"
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/evalrun"
@@ -167,6 +168,14 @@ type Runtime interface {
 	// resume, recovery, nudge and continuation of its own of a stage role on
 	// Codex asks first (New: stageMay).
 	GuardStages(g runtime.StageGuard)
+	// WorkRefusal reads the Codex sessions of a task's or a PR work's whole
+	// work (the factory's agents store, magnum's registry) for a refusal
+	// before a local round with a Codex role starts (localgate.go);
+	// WorkSessions are those sessions, which the round's own agents manager
+	// reads besides its registry before every Codex start and text
+	// (evalrun.LocalCase.Sessions).
+	WorkRefusal(ctx context.Context, task, work int64) error
+	WorkSessions(ctx context.Context, task, work int64) ([]agents.WorkSession, error)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}

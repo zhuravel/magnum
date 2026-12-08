@@ -21,6 +21,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/eval"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -64,7 +65,13 @@ import (
 // reviews (a fix cycle's, a published task's; 0 for none): RunLocal starts
 // no round with a role of the kind that PR's Codex flag in the live
 // registry names (DECISIONS "The factory never runs Codex on a PR magnum
-// flagged"), whatever asked for it.
+// flagged"), whatever asked for it. Sessions reads the Codex sessions of
+// the round's work in the factory's agents store (the task's, the PR
+// work's, and those of magnum's registry the factory reads for its PRs),
+// which the round's agents manager reads, with those of PR in the live
+// registry and its own, before every Codex start and text (localWork); nil
+// for a replay, which reads the task's in the factory's agents store
+// itself.
 type LocalCase struct {
 	Checkout, BaseSHA, HeadSHA, Branch, Title, Body, TicketMD, AnswersMD string
 	Watch                                                                config.Watch
@@ -79,6 +86,7 @@ type LocalCase struct {
 	NoNotes                                                              bool
 	Remerge                                                              bool
 	RemergeDiff                                                          string
+	Sessions                                                             func(ctx context.Context) ([]agents.WorkSession, error) `json:"-"`
 }
 
 // number is c's synthetic PR number: its work's (LocalWorkNumber) for a fix
@@ -481,6 +489,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 			Checkout: c.Checkout, MainClone: c.Checkout, Watch: w, Identity: id, Notes: notes},
 		BaseSHA: c.BaseSHA, DescriptionFile: desc, TicketFile: ticket, Env: maps.Clone(c.Env), RemergeFile: remerge,
 	}
+	d.localWork = localWork(d, c)
 	run := d.localRound
 	if run == nil {
 		run = d.runLocalRound
@@ -568,6 +577,54 @@ func localFlagRefusal(ctx context.Context, d Deps, c LocalCase, owner, name stri
 		c.Round, c.owner(), roles[i].Name, f.Who(), c.Repo, c.PR, f.Short(), f.Who())
 }
 
+// localWork is the work local round c reviews outside its own registry,
+// whose Codex sessions its app's agents manager reads with its own before
+// every Codex start and text (app.Options.Work): the factory's read of
+// the round's task or PR work (c.Sessions), else, for a replay of a task's
+// round, the task's sessions in the factory's agents store
+// (app.FactoryTaskSessions) and those of the PR it published; and the
+// sessions of c.PR (app.PRSessions: the live registry and the factory's
+// agents store). A read that fails is the reader's error, which the gate
+// never takes as clear.
+func localWork(d Deps, c LocalCase) func(ctx context.Context) ([]agents.WorkSession, error) {
+	return func(ctx context.Context) ([]agents.WorkSession, error) {
+		var out []agents.WorkSession
+		repo, pr := c.Repo, c.PR
+		switch {
+		case c.Sessions != nil:
+			ws, err := c.Sessions(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, ws...)
+		case c.TaskID != 0:
+			ws, err := app.FactoryTaskSessions(ctx, d.Layout, c.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, ws...)
+			_, published, err := factoryread.TaskCodex(ctx, d.Layout.FactoryDB(), c.TaskID)
+			switch {
+			case errors.Is(err, factoryread.ErrNoRegistry), errors.Is(err, factoryread.ErrNoTask):
+			case err != nil:
+				return nil, err
+			case pr == 0:
+				if p, ok := prCase(published); ok {
+					repo, pr = p.Owner+"/"+p.Repo, p.Number
+				}
+			}
+		}
+		if pr <= 0 {
+			return out, nil
+		}
+		ws, err := app.PRSessions(ctx, d.Store, d.Layout, repo, pr)
+		if err != nil {
+			return nil, err
+		}
+		return append(out, ws...), nil
+	}
+}
+
 // runLocalRound is the local round's engine (localRoundFunc): an app of cfg
 // on the round's scratch layout with its agents tagged tag, its engine's
 // RunLocal, and the close of the round's agents and workspace after it,
@@ -577,7 +634,7 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	if logger == nil {
 		logger = app.NewLogger(nil, d.Stderr, slog.LevelWarn)
 	}
-	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner, Scratch: d.Scratch,
+	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner, Scratch: d.Scratch, Work: d.localWork,
 		Panes: d.Panes, Backends: d.backends})
 	if err != nil {
 		return pipeline.RoundResult{}, err
