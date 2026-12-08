@@ -275,11 +275,12 @@ func TestCodexReviewFallsBackToTheBaseRef(t *testing.T) {
 }
 
 // codexOpen is codex-review's .FullAccess as its line types them: no Codex
-// sandbox and magnum's rules (config.CodexReviewOpenArgs), each -c as it
-// is and each value single-quoted, since each holds a double quote.
+// sandbox and magnum's rules (the codex kind's full_access and
+// full_access_rules), each -c as it is and each value single-quoted, since
+// each holds a double quote.
 func codexOpen() string {
 	var b strings.Builder
-	for _, a := range config.CodexReviewOpenArgs(config.CodexReviewRules) {
+	for _, a := range config.DefaultKinds()[config.KindCodex].FullAccessArgs() {
 		if a != "-c" {
 			a = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 		}

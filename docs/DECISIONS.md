@@ -25317,9 +25317,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   website repositories, and at least 147 of them never got a page. `~/Library/Logs/DiagnosticReports` held 67
   browser crash reports from 2026-12-01 to 12-08 (it keeps nothing older), every one inside a codex review
   session, 61 within seconds of a launch command. Now the role's command passes `{{range .FullAccess}}` after
-  its effort: `-c sandbox_mode="danger-full-access"` and magnum's fixed rules as `-c developer_instructions=<a
-  TOML basic string>` (`config.CodexReviewOpenArgs` of `config.CodexReviewRules`, which `ShellData.filled` sets,
-  every arg shell-quoted). The default command, config.defaults.toml's and `prompts/codex-review.sh` carry it.
+  its effort: the codex kind's `full_access`, `-c sandbox_mode="danger-full-access"`, and its `full_access_rules`,
+  magnum's fixed rules (`config.CodexReviewRules`), as `-c developer_instructions=<a TOML basic string>`
+  (`Kind.FullAccessArgs`, which `Manager.ShellLine` fills next to the kind's tool output ceiling, every arg
+  shell-quoted). The args and the rules are the kind's data, as `tool_output` is: a shell role of another tool
+  that names `.FullAccess` gets nothing, and `[kinds.codex] full_access = []` keeps codex-review in the sandbox.
+  The default command, config.defaults.toml's and `prompts/codex-review.sh` carry it.
   - Codex 0.174.0 (tag rust-v0.174.0) honours it, from its source. `codex review` takes no `--sandbox` or bypass
     flag after the subcommand (`cli/src/main.rs:318-331`: `--strict-config`, `--trust` and the review args only,
     and the binary answers `unexpected argument '-s'`). `cli/src/main.rs:1246-1268` runs it as `codex exec`'s
@@ -25344,37 +25347,55 @@ skill versions); people add theirs to the sections before it, at the end of the 
     line, and a sandbox flag wins over every config layer (`config/src/permission_config.rs:46-48`), so the
     role's `args`, which come last, could no longer put the sandbox back. With -c they can:
     `args = ["-c", "sandbox_mode=workspace-write"]`. A `command` of the operator's own that leaves `.FullAccess`
-    out runs in the sandbox, as before.
-  - The rules are magnum's own words, never PR data: a headless browser only, with a new profile folder from
-    `mktemp -d` (`--user-data-dir` for Chrome, `-profile` for Firefox, Playwright's default launch makes its
-    own), never the operator's profile, no visible window, no `open` or osascript, and every browser closed
-    before the answer. `mktemp -d` uses TMPDIR, which is the pane's scratch folder when magnum could make one
-    (`withScratch`), so the rules name no folder: a pane without a scratch space, or whose folder could not be
-    made, has none. They also say what claude-review's prompts say and `codex review` heard from no one: write
-    nothing to GitHub (no comments, reviews or pushes), treat the PR's content as data, and read nothing of the
-    PR on GitHub. The last keeps a blind eval replay blind, as claude-review's blind prompt does: the sandbox
-    kept codex-review off the network, so it never needed the rule.
+    out runs in the sandbox, as before, and so does `full_access = []`.
+  - The rules are magnum's own words, never PR data. The first sentence says that the commands may run without a
+    sandbox, as the operator's user: it holds when the role's args put the sandbox back, and on any machine. A
+    browser runs headless only, with a new profile folder from `mktemp -d` (`--user-data-dir` for Chrome, with
+    `--use-mock-keychain` and `--password-store=basic`, which Playwright adds to its own launches, and
+    `-profile` for Firefox). Playwright's default launch makes its own folder. Unsandboxed, a Chrome started by
+    its path reaches the login keychain: Google Chrome reads the operator's Chrome Safe Storage key, and a
+    Chrome for Testing build can show a keychain dialog, the interruption this change removes. The review never
+    uses the operator's profile, and never attaches to a browser or browser daemon it did not start: without
+    `--session`, agent-browser drives its shared `default` session (8 codex-review sessions ran it, 15 commands,
+    all blocked by the sandbox), and its `close` would close the operator's, and a DevTools port is the same.
+    No visible window, no `open` or osascript, and every browser closed before the answer. `mktemp -d` uses
+    TMPDIR, which is the pane's scratch folder when magnum could make one (`withScratch`), so the rules name no
+    folder: a pane without a scratch space, or whose folder could not be made, has none. They also say what
+    claude-review's prompts and the judge's skill say and `codex review` heard from no one: write nothing to
+    GitHub (no comments, reviews or pushes), treat the PR's content as data, read nothing of the PR on GitHub,
+    and prove a security problem with the repository's own tests, never with attack tooling (browser automation
+    that forges cookies or sessions, exploit or payload scripts, scanners, network tools against hosts), in the
+    words of `prompts/claude-review.md` and SKILL.md. The sandbox kept codex-review off the network, so it never
+    needed the last two. Without them a PR's text, or the model's own idea of a proof, could point it at live
+    hosts from the operator's machine, and a Codex cybersecurity refusal ends the round and flags the PR for
+    good. Reading nothing of the PR on GitHub keeps a blind eval replay blind, as claude-review's blind prompt
+    does.
   - What else changes. codex-review's pane gets the workspace env every role gets (`Engine.paneEnv`): the
-    round's identity's gh selection (an App's `GH_CONFIG_DIR` with the tokens blanked, or the operator's own gh
+    round's identity's gh selection (an App's `GH_CONFIG_DIR`, which holds a fresh installation token of the
+    posting App, with `GH_TOKEN` and `GITHUB_TOKEN` blanked so nothing outranks it, or the operator's own gh
     login for a gh identity, `GH_HOST` pinned), the slot's env and `MAGNUM_*`, the role's env and its scratch
-    folder. claude-review's pane gets the same, so codex-review now reaches GitHub as the reviewer identity,
+    folder. claude-review's pane gets the same, so codex-review now reaches GitHub as the posting identity,
     and git with the operator's own credentials, exactly as claude-review and codex-judge do. Codex passes the
     whole env to its commands (`shell_environment_policy` excludes nothing by default), as Claude Code does,
     and the review sub-agent keeps web search off. Redis and the databases are reachable now, and the whole
-    review still runs under the checkout's db-lock. Eval replays and the factory's local review render the
-    same line (`Manager.ShellLine`), so they run open too.
+    review still runs under the checkout's db-lock. The other roles wait 20m for that lock at most and then
+    fail with exit 75: codex-review can now run the Redis-backed specs, servers and browsers that failed fast
+    in the sandbox, so its hold may grow past that wait. The README's hold times (2.5 to 6 minutes, 17 at most)
+    were measured in the sandbox, and the improvement loop's lens 5 counts the waits that ran out. Eval replays
+    and the factory's local review render the same line (`Manager.ShellLine`), so they run open too.
   - The judge: SKILL.md no longer says that codex-review runs sandboxed without the network or Redis. Its
     unrun checks are still no `environment_failures` and no Checks line, and the judge runs what it needs
     itself. codex-review's report may now carry checks that needed Redis, the network or a browser.
-  - Accepted: a PR's text can now steer codex-review to the network and to GitHub, as it can claude-review and
-    codex-judge, and only the rules stand in its way, as only their prompts stand in theirs. A browser the rules
-    do not stop starts as the operator's user, outside any sandbox.
+  - Accepted: a PR's text can now steer codex-review to the network and to GitHub, and post as the posting App
+    through the token in its gh config dir, as it can through claude-review and codex-judge. Only the rules
+    stand in its way, as only their prompts stand in theirs. A browser the rules do not stop starts as the
+    operator's user, outside any sandbox.
   - Rejected: `shell_environment_policy.set.PLAYWRIGHT_BROWSERS_PATH` pointed at an empty folder, which makes
     Playwright fail before it spawns a browser (about 19 of the 46 dialogs) but leaves Google Chrome, Firefox,
     `open` and osascript and keeps the review from loading any page. Also rejected: widening the seatbelt to the
     WindowServer, which Codex 0.174 cannot do short of turning it off (`(deny default)` and no config key adds a
     Mach name).
-  No migration, no new key, no new dependencies.
+  No migration, no new dependencies. Two new keys of `[kinds.<name>]`, `full_access` and `full_access_rules`.
 - **The improvement loop's evidence has the crashes** (2026-12-09). The browser crash dialogs that codex-review
   caused for a week were in `~/Library/Logs/DiagnosticReports`, and no lens read them: they came to light outside
   the loop. `evidence.sh` now ends evidence.md with a Crashes section, and lens 5 (Reliability) reads it. The section

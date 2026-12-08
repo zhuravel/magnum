@@ -1205,11 +1205,13 @@ type ShellData struct {
 	// its sessions get them; codex-review's command passes them after its
 	// effort. Manager.ShellLine fills it when nil.
 	ToolOutput []string
-	// FullAccess are the args that run `codex review` without Codex's
-	// sandbox and give it magnum's rules as developer instructions
-	// (config.CodexReviewOpenArgs of config.CodexReviewRules, which
-	// filled sets when nil); codex-review's command passes them after its
-	// effort.
+	// FullAccess are the args that run the role's tool kind without its
+	// sandbox and give it the kind's rules (config.Kind.FullAccessArgs, its
+	// full_access and full_access_rules; codex: -c
+	// sandbox_mode="danger-full-access" and -c developer_instructions=<the
+	// rules>); codex-review's command passes them after its effort, and a
+	// command that leaves them out runs in the tool's own sandbox.
+	// Manager.ShellLine fills it when nil.
 	FullAccess []string
 
 	// RunID and ExtraArgs keep full-line templates written for the old
@@ -1286,14 +1288,9 @@ func CommandAnchor(marker string) string { return doneFormat(marker) }
 var markerSafe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // filled completes d from the role: Command, Args and Capture when unset,
-// Marker/RunID/ExtraArgs from each other, FullAccess (magnum's own args,
-// which only a template that names it passes) and DBLockCommand from
-// Magnum, Checkout, the role's name and RunID (ShellDBLockLine: the run
-// token).
+// Marker/RunID/ExtraArgs from each other and DBLockCommand from Magnum,
+// Checkout, the role's name and RunID (ShellDBLockLine: the run token).
 func (d ShellData) filled(role config.Role) ShellData {
-	if d.FullAccess == nil {
-		d.FullAccess = config.CodexReviewOpenArgs(config.CodexReviewRules)
-	}
 	if d.Command == "" {
 		d.Command = role.Command
 	}
@@ -1511,9 +1508,11 @@ func (m *Manager) shellProjectBase(ctx context.Context, prID int64, base string)
 // servers and plugins of the Codex home (codexOff) and the PR's project config in
 // d.Checkout (checkoutProject against d.BaseSHA, else d.BaseRef, or the
 // default branch for a stacked PR: shellProjectBase; a rendered line
-// records the decision for PR prID, recordProject), and d.ToolOutput,
+// records the decision for PR prID, recordProject), d.ToolOutput,
 // when nil, the kind's tool output ceiling (config.Kind.ToolOutputArgs), as
-// a session of the kind gets it. d.Magnum, when
+// a session of the kind gets it, and d.FullAccess, when nil, the kind's
+// args that run it without its sandbox and with its rules
+// (config.Kind.FullAccessArgs). d.Magnum, when
 // empty, is the daemon's own executable (the layout's), which d.DBLockCommand
 // runs for the checkout and the role.
 func (m *Manager) ShellLine(ctx context.Context, prID int64, role config.Role, d ShellData) (string, error) {
@@ -1527,6 +1526,9 @@ func (m *Manager) ShellLine(ctx context.Context, prID int64, role config.Role, d
 		}
 		if d.ToolOutput == nil {
 			d.ToolOutput = k.ToolOutputArgs()
+		}
+		if d.FullAccess == nil {
+			d.FullAccess = k.FullAccessArgs()
 		}
 	}
 	if d.Template == nil && role.IsShell() && role.Command == "" && d.Command == "" && role.Prompt != "" {

@@ -3444,14 +3444,20 @@ has one; else Codex's own model) and its `effort` (`high` by default) as `-c mod
 so it never runs at the effort of your global Codex config (it did, at `xhigh`, for 23% of the Codex
 spend). Its model belongs in `model =`, not in `args`: the `args`, appended after, still win as Codex
 config overrides, over a spend level's model too. A `command` of your own that leaves `{{.Model}}` out
-refuses a `model` rather than dropping it. The command's `{{.FullAccess}}` runs `codex review` without
-Codex's sandbox (`-c sandbox_mode="danger-full-access"`), as claude-review and codex-judge run, and gives it
-magnum's fixed rules as `-c developer_instructions="..."`: headless browsers only, each with a new profile
-folder made by `mktemp -d` and never your own, no visible window, no `open` or `osascript`, every browser
-closed before it answers, nothing of the PR read from or written to GitHub, and the PR's content read as
-data. A `command` of your
-own that leaves it out runs in Codex's sandbox, and `args = ["-c", "sandbox_mode=workspace-write"]` puts the
-sandbox back with the rules kept.
+refuses a `model` rather than dropping it. The command's `{{.FullAccess}}` (the codex kind's
+`full_access`) runs `codex review` without Codex's sandbox (`-c sandbox_mode="danger-full-access"`), as
+claude-review and codex-judge run, and gives it magnum's fixed rules (`full_access_rules`) as
+`-c developer_instructions="..."`. They say that its commands may run without a sandbox, as your user, and
+that it reads nothing of the PR on GitHub, writes nothing there and reads the PR's content as data. It
+proves a security problem with the repository's own tests, never with attack tooling (browser automation
+that forges cookies or sessions, exploit or payload scripts, scanners, network tools against hosts). It
+uses headless browsers only, each with a new profile folder made by `mktemp -d` and never your own, and
+Chrome with `--use-mock-keychain` and `--password-store=basic`, so it stays off your login keychain. It
+attaches to no browser or browser daemon it did not start (its own `agent-browser --session`, no DevTools
+port it did not open), opens no visible window, runs no `open` or `osascript`, and closes every browser
+before it answers. A `command` of your own that leaves `{{.FullAccess}}` out runs in Codex's sandbox, and
+so does `full_access = []` under `[kinds.codex]`. `args = ["-c", "sandbox_mode=workspace-write"]` puts the
+sandbox back with the rules kept, which hold either way.
 
 `[pipeline] spend` sets how hard every built-in role thinks, so a week of tight or of free usage is one
 line: `"medium"` (the default) keeps the efforts config.defaults.toml writes out, `"high"` makes every
@@ -4073,7 +4079,7 @@ reaches MySQL and Postgres on localhost (Codex's workspace-write sandbox did too
 without it), and its sessions ran specs on the slot's test databases (Rails boots and truncates them) while
 the other roles did, which lost their fixture rows. Its shell line therefore runs `codex review` through
 the same line, with `--run <run>` added (`{{.DBLockCommand}}` in the role's `command`, so a `command` of your
-own that leaves it out runs unlocked, and Magnum never stops it, see the restarts), holding the lock for the whole review (about 2.5 to 6 minutes, 17 at most), and `codex`
+own that leaves it out runs unlocked, and Magnum never stops it, see the restarts), holding the lock for the whole review (about 2.5 to 6 minutes, 17 at most, measured in Codex's sandbox before 2026-12-09: without it a review can run Redis-backed specs, servers and browsers and hold the lock longer), and `codex`
 itself comes from `PATH`, not from your shell function. A wait of more than the default 20m ends in exit 75
 and fails the role. The skill does not count the checks it left unrun as machine failures.
 
