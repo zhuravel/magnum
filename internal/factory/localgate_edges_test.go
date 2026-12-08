@@ -1,10 +1,14 @@
 package factory
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 )
 
@@ -65,5 +69,42 @@ func TestALocalReviewWithoutACodexRoleReadsNoWork(t *testing.T) {
 	}
 	if reads := r.rt.workReads(); slices.Contains(reads, "task "+strconv.FormatInt(task.ID, 10)) {
 		t.Fatalf("the work's reads %v, want none before a round with no Codex role", reads)
+	}
+}
+
+// The T6 fix-3 review's P3-4: a stop that cancels the tick while a local
+// round's work is read is the stop, never a read that cannot tell: the
+// round does not start, and the task gets no "codex refusal" wait naming
+// `magnum factory codex-never`, a mark nothing lifts.
+func TestALocalRoundsReadCutByAStopIsNoWait(t *testing.T) {
+	r := newReviewRig(t, result())
+	task, _ := r.reviewTask("PR-12397")
+	gateRuntime(t, r.harness)
+	w := r.cfg.WatchFor(task.Repo)
+	roles, err := r.e.reviewRoles(task, w, 1, false)
+	if err != nil || !r.e.runsCodex(roles) {
+		t.Fatalf("the round's roles %v (%v), want a Codex role", roles, err)
+	}
+	for name, end := range map[string]func(context.Context) (context.Context, context.CancelFunc){
+		"cancelled": context.WithCancel,
+		"expired": func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(ctx, time.Unix(1, 0))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := end(r.ctx)
+			cancel()
+			cur := r.reload(task.ID)
+			_, _, err := r.e.localRolesClear(ctx, &cur, w, nil, 1, false, roles, false)
+			if !errors.Is(err, ctx.Err()) || errors.Is(err, agents.ErrRefusalUnknown) {
+				t.Fatalf("localRolesClear = %v, want %v and no unknown read", err, ctx.Err())
+			}
+			if _, held := errors.AsType[heldError](err); held {
+				t.Fatalf("localRolesClear = %v, want no hold", err)
+			}
+			if got := r.reload(task.ID); got.WaitsWho == waitCodexRefusal || got.CodexNever {
+				t.Fatalf("the task waits %q: %q (marked %v), want no codex refusal wait", got.WaitsWho, got.WaitsWhat, got.CodexNever)
+			}
+		})
 	}
 }

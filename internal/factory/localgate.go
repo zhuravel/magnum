@@ -33,21 +33,27 @@ const waitCodexRefusal = "codex refusal"
 // readWorkRefusal reads, before a local round of roles starts on the work of
 // task or PR work work (0 for none), that work's Codex sessions for a
 // refusal (Runtime.WorkRefusal), when roles run a Codex role: the refusal
-// when one holds it; why, a wait's words, when the read cannot tell; nil
-// and "" when it is clear, when no Codex role runs, or with no runtime.
-func (e *Engine) readWorkRefusal(ctx context.Context, task, work int64, roles []string) (refusal *agents.RefusedError, why string) {
+// when one holds it; why, a wait's words, when the read cannot tell;
+// stopped, the context's error, when a stop ended the read (the daemon's
+// stop, a tick's end: no wait, the round starts at the next tick's read);
+// nil, "" and nil when it is clear, when no Codex role runs, or with no
+// runtime.
+func (e *Engine) readWorkRefusal(ctx context.Context, task, work int64, roles []string) (refusal *agents.RefusedError, why string, stopped error) {
 	if e.d.Runtime == nil || !e.runsCodex(roles) {
-		return nil, ""
+		return nil, "", nil
 	}
 	err := e.d.Runtime.WorkRefusal(ctx, task, work)
 	if err == nil {
-		return nil, ""
+		return nil, "", nil
 	}
 	if rerr, ok := errors.AsType[*agents.RefusedError](err); ok {
-		return rerr, ""
+		return rerr, "", nil
+	}
+	if ctx.Err() != nil {
+		return nil, "", err
 	}
 	return nil, "whether a Codex session of its work holds a refusal cannot be read (" + textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 300) +
-		"); its round with a Codex role waits"
+		"); its round with a Codex role waits", nil
 }
 
 // refusalWhy is why a refusal the read of a round's work found marks it.
@@ -60,12 +66,15 @@ func refusalWhy(ref *agents.RefusedError) string {
 // cycle cy and second) starts: a refusal marks the task never for Codex
 // (markCodexNever) and the roles are chosen again from the marked task, so
 // without Codex; a read that cannot tell holds the round (a heldError, the
-// task waiting with the reason and its way out). It returns the round's
-// roles and whether it narrows.
+// task waiting with the reason and its way out); a read a stop ended is the
+// context's error, with no wait. It returns the round's roles and whether
+// it narrows.
 func (e *Engine) localRolesClear(ctx context.Context, t *registry.Task, w *config.Watch, cy *registry.Cycle, round int, second bool,
 	roles []string, narrow bool) ([]string, bool, error) {
-	ref, why := e.readWorkRefusal(ctx, t.ID, 0, roles)
+	ref, why, stopped := e.readWorkRefusal(ctx, t.ID, 0, roles)
 	switch {
+	case stopped != nil:
+		return nil, false, stopped
 	case ref != nil:
 		if err := e.markCodexNever(ctx, *t, refusalWhy(ref)); err != nil {
 			return nil, false, err
@@ -90,11 +99,14 @@ func (e *Engine) localRolesClear(ctx context.Context, t *registry.Task, w *confi
 // works on the PR again, and magnum is asked to flag it) and the roles are
 // chosen again without Codex (fixRoles for watch, round and the kinds off
 // besides); false, with the work's note, when the mark cannot be written or
-// the read cannot tell, and the round waits.
+// the read cannot tell, and the round waits; false with no note when a stop
+// ended the read.
 func (e *Engine) fixRolesClear(ctx context.Context, w registry.PRWork, watch *config.Watch, round int, off []string,
 	roles []string) (out []string, gone string, ok bool) {
-	ref, why := e.readWorkRefusal(ctx, 0, w.ID, roles)
+	ref, why, stopped := e.readWorkRefusal(ctx, 0, w.ID, roles)
 	switch {
+	case stopped != nil:
+		return nil, "", false
 	case ref != nil:
 		m := fixwork.CodexMark{Kind: config.KindCodex, Role: ref.Role, Head: w.Head, Detail: textx.Clip(refusalWhy(ref), 300), At: e.now().UTC()}
 		if err := e.markCodex(ctx, w, m); err != nil {

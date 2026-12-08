@@ -43,6 +43,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,8 +63,9 @@ const (
 	// refusalGuard is how many bytes before where a rollout's last read
 	// stopped tell, when they are other ones, that it was written anew.
 	refusalGuard = 256
-	// refusalKeep caps the rollouts and threads the read keeps state for;
-	// past it all of it is dropped, and the next reads begin anew.
+	// refusalKeep caps the rollouts, threads and sessions the read keeps
+	// state for (capped): past it the quarter used least lately is
+	// dropped, and their next reads begin anew.
 	refusalKeep = 4096
 	// rolloutReadBuf is the buffer of a rollout's streamed read: a line
 	// longer than it is held only when the read parses it (wholeLine), the
@@ -134,19 +136,87 @@ func (e *RefusedError) Unwrap() error { return ErrCodexRefused }
 // are the tests' measure of what the reads cost.
 type refusalReads struct {
 	mu     sync.Mutex
-	scans  map[string]*rolloutScan // by path and parent (scanKey)
-	lists  map[string]*rolloutList // by Codex home and thread id
-	warned map[string]bool         // what was logged once
-	bytes  int64                   // bytes read from rollouts
-	globs  int                     // looks for a thread's rollouts
+	scans  capped[string, *rolloutScan] // by path and parent (scanKey)
+	lists  capped[string, *rolloutList] // by Codex home and thread id
+	warned map[string]bool              // what was logged once
+	bytes  int64                        // bytes read from rollouts
+	globs  int                          // looks for a thread's rollouts
 	// listings counts the listings of a Codex home's day folders, one at
 	// most per read however many threads it looks for (dayFolders).
 	listings int
 	// formers are the conversations each session ran before its agent
 	// moved to the one its row names, as the registry holds them
 	// (storedFormers).
-	formers map[int64][]string
+	formers capped[int64, []string]
+	// formerRace runs between keepFormer's read of a session's record of
+	// former conversations and its write (the tests' seam; nil: nothing).
+	formerRace func()
 }
+
+// capped is a map of at most refusalKeep entries (max, when set: the
+// tests'), which drops the quarter of them used least lately when it is
+// full and another comes (the T6 fix-3 review's P3-6: the gate reads every
+// work of a Manager into one state, and a cap that dropped all of it made
+// the next reads take every rollout again from its first byte). Its user
+// holds the lock that guards it.
+type capped[K comparable, V any] struct {
+	m    map[K]*cappedEntry[V]
+	tick uint64
+	max  int
+}
+
+// cappedEntry is a value of a capped map and when it was last used.
+type cappedEntry[V any] struct {
+	v    V
+	used uint64
+}
+
+// get is k's value, used now; false when there is none.
+func (c *capped[K, V]) get(k K) (V, bool) {
+	e := c.m[k]
+	if e == nil {
+		var zero V
+		return zero, false
+	}
+	c.tick++
+	e.used = c.tick
+	return e.v, true
+}
+
+// put sets k's value, used now, first dropping the quarter used least
+// lately when the map is full and k is not in it.
+func (c *capped[K, V]) put(k K, v V) {
+	if c.m == nil {
+		c.m = map[K]*cappedEntry[V]{}
+	}
+	c.tick++
+	if e := c.m[k]; e != nil {
+		e.v, e.used = v, c.tick
+		return
+	}
+	if limit := cmp.Or(c.max, refusalKeep); len(c.m) >= limit {
+		c.drop(len(c.m) / 4)
+	}
+	c.m[k] = &cappedEntry[V]{v: v, used: c.tick}
+}
+
+// drop drops the n entries used least lately (at least one).
+func (c *capped[K, V]) drop(n int) {
+	used := make([]uint64, 0, len(c.m))
+	for _, e := range c.m {
+		used = append(used, e.used)
+	}
+	slices.Sort(used)
+	cut := used[min(max(n, 1), len(used))-1]
+	for k, e := range c.m {
+		if e.used <= cut {
+			delete(c.m, k)
+		}
+	}
+}
+
+// len is how many entries the map holds.
+func (c *capped[K, V]) len() int { return len(c.m) }
 
 // rolloutScan is how far the refusal read got in one rollout read as the
 // rollout of a thread of parent ("" for a session's own).
@@ -227,11 +297,15 @@ func (m *Manager) sessionRefusal(s store.Session, idle bool) (te TurnError, foun
 
 // sessionRead is a session a refusal read reads: its row, the
 // conversations it ran before its agent moved to another (its former
-// conversations), and why those could not be read.
+// conversations), why those could not be read (unread), why the session
+// cannot be read at all (rowUnread: WorkSession.Unread), and whether its
+// row is another daemon's (foreign: its kind is read as foreignKind says).
 type sessionRead struct {
-	s       store.Session
-	formers []string
-	unread  error
+	s         store.Session
+	formers   []string
+	unread    error
+	rowUnread error
+	foreign   bool
 }
 
 // readSessions reads sessions reads for a refusal, as SessionRefusal reads
@@ -254,9 +328,16 @@ func (m *Manager) readSessions(reads []sessionRead, idle bool) (at int, te TurnE
 // readSession is readSessions of one session, days the listings of the
 // Codex homes made so far.
 func (m *Manager) readSession(rd sessionRead, days map[string]*dayFolders, idle bool) (te TurnError, found bool, err error) {
+	if rd.rowUnread != nil {
+		return TurnError{}, false, rd.rowUnread
+	}
 	s := rd.s
 	sid := store.Deref(s.SessionID)
-	if m.sessionKind(s) != KindCodex || !rolloutID(sid) {
+	kind := m.sessionKind(s)
+	if rd.foreign {
+		kind = foreignKind(s)
+	}
+	if kind != KindCodex || !rolloutID(sid) {
 		return TurnError{}, false, nil
 	}
 	home := m.codexHome(s)
@@ -316,6 +397,26 @@ func (m *Manager) readSession(rd sessionRead, days map[string]*dayFolders, idle 
 	return TurnError{}, false, unread
 }
 
+// foreignKind is the kind of a row of another daemon's registry as the
+// gate reads it (the T6 fix-3 review's P3-5): the kind it records, else
+// Codex when its conversation has a rollout id's form (a UUID, as a Codex
+// thread's id is), else none: this Manager's roles say nothing of another
+// daemon's rows, and a row of a registry older than the kind's record may
+// be a Codex session of a role this daemon does not run.
+func foreignKind(s store.Session) string {
+	if k := store.Deref(s.AgentKind); k != "" {
+		return k
+	}
+	if rolloutForm.MatchString(store.Deref(s.SessionID)) {
+		return KindCodex
+	}
+	return ""
+}
+
+// rolloutForm is the form of a Codex thread's id, which its rollouts'
+// names end with.
+var rolloutForm = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // formerConversations are the conversations session s ran before its agent
 // moved to the one its row names (keepFormer), as the registry holds them,
 // kept in memory once read. A record that cannot be read is the error, and
@@ -323,7 +424,7 @@ func (m *Manager) readSession(rd sessionRead, days map[string]*dayFolders, idle 
 func (m *Manager) formerConversations(s store.Session) ([]string, error) {
 	r := &m.refusals
 	r.mu.Lock()
-	ids, ok := r.formers[s.ID]
+	ids, ok := r.formers.get(s.ID)
 	r.mu.Unlock()
 	if ok || m.d.Store == nil {
 		return ids, nil
@@ -342,13 +443,10 @@ func (m *Manager) keptFormers(id int64, ids []string, moved bool) {
 	r := &m.refusals
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.formers == nil || len(r.formers) >= refusalKeep {
-		r.formers = map[int64][]string{}
-	}
-	if _, ok := r.formers[id]; ok && !moved {
+	if _, ok := r.formers.get(id); ok && !moved {
 		return
 	}
-	r.formers[id] = ids
+	r.formers.put(id, ids)
 }
 
 // storedFormers is st's record of the conversations session id ran before
@@ -388,7 +486,7 @@ func (m *Manager) keepFormer(ctx context.Context, s store.Session, from, to stri
 	err := errFormerRace
 	for range keepFormerTries {
 		var ids []string
-		if ids, err = addFormer(ctx, m.d.Store, s.ID, from); err == nil {
+		if ids, err = addFormer(ctx, m.d.Store, s.ID, from, m.refusals.formerRace); err == nil {
 			m.keptFormers(s.ID, ids, true)
 			return true
 		}
@@ -411,11 +509,15 @@ var errFormerRace = errors.New("another move of the session changed the record o
 
 // addFormer adds conversation from to session id's record of former
 // conversations in st, compare-and-set (errFormerRace when another write
-// beat it), and returns the record.
-func addFormer(ctx context.Context, st *store.Store, id int64, from string) ([]string, error) {
+// beat it), and returns the record. between, when set, runs between the
+// read of the record and its write (the tests' seam: another move then).
+func addFormer(ctx context.Context, st *store.Store, id int64, from string, between func()) ([]string, error) {
 	ids, raw, err := storedFormers(ctx, st, id)
 	if err != nil || slices.Contains(ids, from) {
 		return ids, err
+	}
+	if between != nil {
+		between()
 	}
 	ids = append(ids, from)
 	b, err := json.Marshal(ids)
@@ -454,7 +556,7 @@ func (r *refusalReads) rollouts(m *Manager, s store.Session, days *dayFolders, i
 	key := days.home + "\x00" + id
 	now := m.now()
 	r.mu.Lock()
-	l := r.lists[key]
+	l, _ := r.lists.get(key)
 	r.mu.Unlock()
 	if l != nil && listStands(l, as, now.Sub(l.at) < rolloutListAge, idle) {
 		return l.paths, nil
@@ -472,10 +574,7 @@ func (r *refusalReads) rollouts(m *Manager, s store.Session, days *dayFolders, i
 		r.warnOnce(m, "list\x00"+key, "agents: %s: read the Codex rollouts for a refusal: no rollout of thread %s under %s",
 			s.Role, id, filepath.Join(days.home, "sessions"))
 	}
-	if r.lists == nil || len(r.lists) >= refusalKeep {
-		r.lists = map[string]*rolloutList{}
-	}
-	r.lists[key] = &rolloutList{paths: paths, at: now, final: as == lookGone || as == lookFormer}
+	r.lists.put(key, &rolloutList{paths: paths, at: now, final: as == lookGone || as == lookFormer})
 	return paths, nil
 }
 
@@ -597,14 +696,11 @@ func (r *refusalReads) scan(path, parent string) *rolloutScan {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := scanKey(path, parent)
-	if sc := r.scans[key]; sc != nil {
+	if sc, ok := r.scans.get(key); ok {
 		return sc
 	}
-	if r.scans == nil || len(r.scans) >= refusalKeep {
-		r.scans = map[string]*rolloutScan{}
-	}
 	sc := &rolloutScan{}
-	r.scans[key] = sc
+	r.scans.put(key, sc)
 	return sc
 }
 

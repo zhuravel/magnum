@@ -6,10 +6,15 @@ package runtime
 // work's row starts or gets a text, the manager reads every Codex session
 // that ever ran on that work, in the factory's agents store (the owner and
 // liaison rows of its tasks, the fix rows of its PR works) and in magnum's
-// registry, read only, for each of its PRs. The runtime's own reads before
-// a Codex role starts (codexClear, fixerClear) read the same work, so a
-// refusal anywhere in it hands the role to its fallback before the launch
-// (workClear); the gate holds the safety when a read comes too late.
+// registry, read only, for each of its PRs. The work is every task and PR
+// tied to it and every task a stack links one of them to (stacklink.Work
+// over the factory's registry: the walk the factory's marks and magnum's
+// rounds go by), so a stacked task's Codex work reads the work of the task
+// below, whose code its branch holds (the T6 fix-3 review's P2-2). The
+// runtime's own reads before a Codex role starts (codexClear, fixerClear)
+// read the same work, so a refusal anywhere in it hands the role to its
+// fallback before the launch (workClear); the gate holds the safety when a
+// read comes too late.
 
 import (
 	"context"
@@ -21,6 +26,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/stacklink"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -46,12 +52,6 @@ func (r *Runtime) refusals(ctx context.Context, prID int64) ([]agents.WorkSessio
 	return agents.RegistrySessions(ctx, r.st, "", prID)
 }
 
-// prKey is a PR by its repository ("owner/name") and number.
-type prKey struct {
-	repo   string
-	number int
-}
-
 // workSessions are the Codex sessions that ever ran on the work of task
 // (0: none) or PR work work (0: none), in any state: those of the rows of
 // the factory's agents store that hold it (the owner and liaison rows of
@@ -60,20 +60,15 @@ type prKey struct {
 // itself; app.RegistryFactory for a local round's manager), and those of
 // each of its PRs in magnum's registry, read only (app.ReviewPRSessions,
 // named app.RegistryReview, each started before the PR's flag was last
-// cleared by hand marked so). Its tasks and PR works are the given ones,
-// the work's task, the PRs of those tasks and of the work, and every task
-// and PR work of those PRs in the factory's registry. A read that fails is
-// the error.
+// cleared by hand marked so). Its tasks and PRs are the given task, the
+// work's task and PR, and from those every PR a task is tied to, every
+// task tied to a PR and every task a stack links a task to (stacklink.Work
+// over the factory's registry); its PR works, the given one and each of
+// its PRs'. A read that fails (a link on the way among them) is the error.
 func (r *Runtime) workSessions(ctx context.Context, task, work int64, own string) ([]agents.WorkSession, error) {
-	tasks, works := map[int64]bool{}, map[int64]bool{}
-	var refs []prKey
-	addRef := func(repo string, number int) {
-		k := prKey{strings.TrimSpace(repo), number}
-		if k.number <= 0 || slices.ContainsFunc(refs, func(o prKey) bool { return strings.EqualFold(o.repo, k.repo) && o.number == k.number }) {
-			return
-		}
-		refs = append(refs, k)
-	}
+	works := map[int64]bool{}
+	var tasks []int64
+	var prs []stacklink.PR
 	if work != 0 {
 		works[work] = true
 		w, err := r.reg.PRWorkByID(ctx, work)
@@ -82,43 +77,28 @@ func (r *Runtime) workSessions(ctx context.Context, task, work int64, own string
 		case err != nil:
 			return nil, fmt.Errorf("read PR work %d: %w", work, err)
 		default:
-			addRef(w.Repo, w.Number)
-			if w.TaskID != 0 {
-				tasks[w.TaskID] = true
-			}
+			prs = append(prs, stacklink.PR{Repo: strings.TrimSpace(w.Repo), Number: w.Number})
+			tasks = append(tasks, w.TaskID)
 		}
 	}
-	if task != 0 {
-		tasks[task] = true
+	tasks = append(tasks, task)
+	tasks, prs, err := stacklink.Work(ctx, r.reg.Links(r.d.Layout.FactoryTaskDir), tasks, prs)
+	if err != nil {
+		return nil, fmt.Errorf("read the stack links of the work: %w", err)
 	}
-	for _, id := range sortedIDs(tasks) {
-		prs, err := r.reg.TaskPRs(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("read the PRs of task %d: %w", id, err)
-		}
-		for _, p := range prs {
-			addRef(p.Repo, p.Number)
-		}
-	}
-	for _, ref := range refs {
-		ts, err := r.reg.PRTasks(ctx, ref.repo, ref.number)
-		if err != nil {
-			return nil, fmt.Errorf("read the tasks of %s#%d: %w", ref.repo, ref.number, err)
-		}
-		for _, t := range ts {
-			tasks[t.ID] = true
-		}
-		w, err := r.reg.PRWorkOf(ctx, ref.repo, ref.number)
+	for _, p := range prs {
+		w, err := r.reg.PRWorkOf(ctx, p.Repo, p.Number)
 		switch {
 		case errors.Is(err, registry.ErrNotFound):
 		case err != nil:
-			return nil, fmt.Errorf("read the PR work of %s#%d: %w", ref.repo, ref.number, err)
+			return nil, fmt.Errorf("read the PR work of %s: %w", p, err)
 		default:
 			works[w.ID] = true
 		}
 	}
+	slices.Sort(tasks)
 	var nodes []string
-	for _, id := range sortedIDs(tasks) {
+	for _, id := range tasks {
 		nodes = append(nodes, ownerNode(id), liaisonNode(id))
 	}
 	for _, id := range sortedIDs(works) {
@@ -139,10 +119,10 @@ func (r *Runtime) workSessions(ctx context.Context, task, work int64, own string
 	if err != nil {
 		return nil, err
 	}
-	for _, ref := range refs {
-		mws, _, err := app.ReviewPRSessions(ctx, nil, r.d.Layout, ref.repo, ref.number)
+	for _, p := range prs {
+		mws, _, err := app.ReviewPRSessions(ctx, nil, r.d.Layout, p.Repo, p.Number)
 		if err != nil {
-			return nil, fmt.Errorf("the Codex sessions of %s#%d: %w", ref.repo, ref.number, err)
+			return nil, fmt.Errorf("the Codex sessions of %s: %w", p, err)
 		}
 		ws = append(ws, mws...)
 	}
@@ -172,12 +152,16 @@ func (r *Runtime) WorkSessions(ctx context.Context, task, work int64) ([]agents.
 // work (0: none) with nothing to start or type (agents.Manager.ReadWork
 // over workSessions): a *agents.RefusedError naming the first of its Codex
 // sessions that holds a refusal, an error of agents.ErrRefusalUnknown when
-// the read cannot tell, else nil. The local review reads it before a round
+// the read cannot tell, the context's error when a stop ended it, else
+// nil. The local review reads it before a round
 // with a Codex role starts, so a refusal marks the task (or the PR's work)
 // and the round runs without Codex.
 func (r *Runtime) WorkRefusal(ctx context.Context, task, work int64) error {
 	ws, err := r.workSessions(ctx, task, work, "")
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("the work's Codex sessions are not read: %w", ctx.Err()) // a stop, never an unknown read
+	case err != nil:
 		return fmt.Errorf("%w: the work's Codex sessions cannot be read (%w)", agents.ErrRefusalUnknown, err)
 	}
 	return r.mgr.ReadWork(ctx, ws)

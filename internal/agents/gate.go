@@ -39,11 +39,17 @@ import (
 // refusal). Cleared marks a session the operator's word put out of the
 // reads (`magnum codex-flag clear` after it started): the gate reads it only
 // as the conversation a start resumes, which that word never reopens.
+// Unread is why the session cannot be read (the other daemon's registry
+// lacks a column its read needs, a value of it does not parse: the T6 fix-3
+// review's P2-1): the gate takes it as a read that cannot tell, never
+// clear, and reads the work's other sessions all the same, so a refusal
+// one of them holds still refuses.
 type WorkSession struct {
 	Session  store.Session
 	Formers  []string
 	Registry string
 	Cleared  bool
+	Unread   error
 }
 
 // WorkReader is the gate's reader (Deps.Refusals): every Codex session that
@@ -81,6 +87,22 @@ func RegistrySessions(ctx context.Context, st *store.Store, registry string, prI
 	return out, nil
 }
 
+// ForeignSessions are the sessions ss of another daemon's registry, named
+// registry, as the gate reads them (store.Foreign.Sessions: its registry
+// read only over mode=ro, whatever its schema): those that may be Codex
+// sessions (agent kind codex, or none recorded), each with its former
+// conversations and why it cannot be read, if it cannot.
+func ForeignSessions(registry string, ss []store.ForeignSession) []WorkSession {
+	var out []WorkSession
+	for _, fs := range ss {
+		if k := store.Deref(fs.Session.AgentKind); k != KindCodex && k != "" {
+			continue
+		}
+		out = append(out, WorkSession{Session: fs.Session, Formers: fs.Formers, Registry: registry, Unread: fs.Unread})
+	}
+	return out
+}
+
 // RegistryReader is the WorkReader of the Codex sessions of a row in the
 // Manager's own registry st alone: a Manager whose work is in no other
 // registry (a test's, a scratch job with no PR's work), and the part every
@@ -113,15 +135,28 @@ func (m *Manager) WorkRefusal(ctx context.Context, prID int64) error {
 // an error of ErrRefusalUnknown when no reader is set, the reader fails or
 // a session cannot be read, else nil.
 func (m *Manager) gate(ctx context.Context, prID int64, own *store.Session, resume string) error {
+	if err := ctx.Err(); err != nil {
+		return ctxEnded(err)
+	}
 	if m.d.Refusals == nil {
 		return fmt.Errorf("%w: %w; nothing typed or started", ErrRefusalUnknown, errNoReader)
 	}
 	ws, err := m.d.Refusals(ctx, prID)
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return ctxEnded(ctx.Err())
+	case err != nil:
 		return fmt.Errorf("%w: the work's Codex sessions cannot be read (%w); nothing typed or started, the next read reads them again",
 			ErrRefusalUnknown, err)
 	}
 	return m.readWork(ctx, ws, own, resume)
+}
+
+// ctxEnded is the gate's answer on a context a push or a stop ended
+// (err): the context's error, never a read that cannot tell (the T6 fix-3
+// review's P3-4), whose words send you to take Codex off the work.
+func ctxEnded(err error) error {
+	return fmt.Errorf("the work's Codex sessions are not read: %w; nothing typed or started", err)
 }
 
 // ReadWork is the gate's read of ws, a work's Codex sessions its caller
@@ -135,34 +170,44 @@ func (m *Manager) ReadWork(ctx context.Context, ws []WorkSession) error {
 }
 
 // readWork reads ws, and own first when set, as gate says: a session
-// listed twice (one registry, one row id) is read once, and one the
-// operator's word cleared only as the conversation to resume.
-func (m *Manager) readWork(_ context.Context, ws []WorkSession, own *store.Session, resume string) error {
+// listed twice (one registry, one row id, one conversation) is read once,
+// and one the operator's word cleared only as the conversation to resume.
+// A caller's copy of its own row (own) older than a move of the session's
+// conversation is read with the registry's row, whose conversation is the
+// current one (the T6 fix-3 review's P3-3). A context a push or a stop
+// ended reads nothing (ctxEnded).
+func (m *Manager) readWork(ctx context.Context, ws []WorkSession, own *store.Session, resume string) error {
+	if err := ctx.Err(); err != nil {
+		return ctxEnded(err)
+	}
 	var reads []sessionRead
 	var where []string
 	listed := map[string]bool{}
-	add := func(s store.Session, formers []string, unread error, registry string) {
-		reads = append(reads, sessionRead{s: s, formers: formers, unread: unread})
+	key := func(registry string, s store.Session) string {
+		return registry + "\x00" + strconv.FormatInt(s.ID, 10) + "\x00" + store.Deref(s.SessionID)
+	}
+	add := func(rd sessionRead, registry string) {
+		reads = append(reads, rd)
 		where = append(where, registry)
-		listed[registry+"\x00"+strconv.FormatInt(s.ID, 10)] = true
+		listed[key(registry, rd.s)] = true
 	}
 	if own != nil {
 		formers, err := m.formerConversations(*own)
-		add(*own, formers, err, "")
+		add(sessionRead{s: *own, formers: formers, unread: err}, "")
 	}
 	for _, w := range ws {
 		switch {
-		case listed[w.Registry+"\x00"+strconv.FormatInt(w.Session.ID, 10)]:
+		case listed[key(w.Registry, w.Session)]:
 			continue // read already (own: first)
 		case w.Cleared && (resume == "" || store.Deref(w.Session.SessionID) != resume):
 			continue // the clear stands
 		}
 		if w.Registry != "" {
-			add(w.Session, w.Formers, nil, w.Registry)
+			add(sessionRead{s: w.Session, formers: w.Formers, rowUnread: w.Unread, foreign: true}, w.Registry)
 			continue
 		}
 		formers, err := m.formerConversations(w.Session)
-		add(w.Session, formers, err, "")
+		add(sessionRead{s: w.Session, formers: formers, unread: err, rowUnread: w.Unread}, "")
 	}
 	at, te, found, err := m.readSessions(reads, false)
 	switch {

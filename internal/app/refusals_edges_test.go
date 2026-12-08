@@ -60,9 +60,9 @@ func TestPRSessionsMarkMagnumsSessionsBeforeYourClear(t *testing.T) {
 	}
 }
 
-// FactoryTaskSessions are the Codex sessions of the task's owner row and
+// TaskSessions are the Codex sessions of the task's owner row and
 // of its liaison's, whom you talk with about the task.
-func TestFactoryTaskSessionsReadTheTasksLiaisonToo(t *testing.T) {
+func TestTaskSessionsReadTheTasksLiaisonToo(t *testing.T) {
 	home := t.TempDir()
 	at := time.Now().Add(-2 * time.Hour)
 	_, l := testAppSeeded(t, testConfig, Options{}, func(t *testing.T, l paths.Layout) {
@@ -76,7 +76,7 @@ func TestFactoryTaskSessionsReadTheTasksLiaisonToo(t *testing.T) {
 		row := prRow(t, st, "factory-liaison", "liaison", "factory:liaison:1", 1)
 		codexSession(t, st, row, "fx-liaison", reviewSID, home, at)
 	})
-	ws, err := FactoryTaskSessions(t.Context(), l, 1)
+	ws, err := TaskSessions(t.Context(), nil, l, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

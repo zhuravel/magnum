@@ -50,35 +50,65 @@ func FixNode(id int64) string { return FixNodePrefix + strconv.FormatInt(id, 10)
 // factory never touched the PR; ErrNoRegistry when no factory ever ran
 // here; any other error is a read that cannot tell.
 func WorkNodes(ctx context.Context, l paths.Layout, repo string, number int) ([]string, error) {
+	nodes, _, err := readPRWork(ctx, l, repo, number, false)
+	return nodes, err
+}
+
+// PRWork is WorkNodes of PR number of repo and, when a task is tied to the
+// PR, the factory's stack links (ReadLinks), read in the same snapshot of
+// the registry, opened once: the read of the gate of a PR's Codex work,
+// which walks the links from the PR's tasks (stacklink.Work). Links is nil
+// when no task is tied to the PR, which then has no link.
+func PRWork(ctx context.Context, l paths.Layout, repo string, number int) ([]string, *Links, error) {
+	return readPRWork(ctx, l, repo, number, true)
+}
+
+// readPRWork is WorkNodes, and with links the stack links when a task is tied
+// to the PR (PRWork), in one snapshot.
+func readPRWork(ctx context.Context, l paths.Layout, repo string, number int, links bool) ([]string, *Links, error) {
 	path := l.FactoryDB()
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil, ErrNoRegistry
+		return nil, nil, ErrNoRegistry
 	} else if err != nil {
-		return nil, fmt.Errorf("the factory's registry: %w", err)
+		return nil, nil, fmt.Errorf("the factory's registry: %w", err)
 	}
 	db, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
-		return nil, fmt.Errorf("open the factory's registry: %w", err)
+		return nil, nil, fmt.Errorf("open the factory's registry: %w", err)
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, fmt.Errorf("read the factory's registry: %w", err)
+		return nil, nil, fmt.Errorf("read the factory's registry: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	nodes, tasks, err := workNodes(ctx, tx, repo, number)
+	if err != nil || !links || !tasks {
+		return nodes, nil, err
+	}
+	s := newLinks(l)
+	if err := s.read(ctx, tx); err != nil {
+		return nil, nil, fmt.Errorf("read the factory's registry: %w", err)
+	}
+	return nodes, s, nil
+}
+
+// workNodes are WorkNodes read on tx, and whether a task is tied to the PR.
+func workNodes(ctx context.Context, tx *sql.Tx, repo string, number int) ([]string, bool, error) {
 	var nodes []string
+	tasks := false
 	if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return err
 		}
-		nodes = append(nodes, TaskNode(id), LiaisonNode(id))
+		nodes, tasks = append(nodes, TaskNode(id), LiaisonNode(id)), true
 		return nil
 	}, `SELECT task_id FROM pr_links WHERE repo = ? COLLATE NOCASE AND number = ?
 UNION SELECT task_id FROM pr_work WHERE repo = ? COLLATE NOCASE AND number = ? AND task_id IS NOT NULL
 ORDER BY 1`, repo, number, repo, number); err != nil {
-		return nil, fmt.Errorf("read the factory's registry: %w", err)
+		return nil, false, fmt.Errorf("read the factory's registry: %w", err)
 	}
 	if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
 		var id int64
@@ -88,7 +118,7 @@ ORDER BY 1`, repo, number, repo, number); err != nil {
 		nodes = append(nodes, FixNode(id))
 		return nil
 	}, "SELECT id FROM pr_work WHERE repo = ? COLLATE NOCASE AND number = ? ORDER BY id", repo, number); err != nil {
-		return nil, fmt.Errorf("read the factory's registry: %w", err)
+		return nil, false, fmt.Errorf("read the factory's registry: %w", err)
 	}
-	return slices.Compact(nodes), nil
+	return slices.Compact(nodes), tasks, nil
 }

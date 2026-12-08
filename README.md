@@ -1040,8 +1040,14 @@ runs with Claude roles alone; a read that cannot tell holds the round with its r
 magnum reads the same way before any Codex session of a PR starts and before any text into one: the review daemon's
 and the CLI's (the PR's sessions in magnum's registry and in the factory's agents store, read only), an eval
 replay's and a local round's (the live PR's or the work's besides its own registry), the retro's classifier's (every
-PR it was handed) and the staging resolver's. A refusal there starts and types nothing and flags the PR; a read that
-cannot tell starts and types nothing. This read is the safety; the reads above flag the PR earlier.
+PR it was handed) and the staging resolver's. The work of a PR or a task is also every task and PR the factory's stack
+links tie to it, either way: a stacked task's branch holds the code of the task below, so a refusal in a session of
+the task below stops Codex on the stacked task and its PR, on both daemons. A link that cannot be read (a `held.json`
+that does not parse) is a read that cannot tell. Each daemon reads the other's registry read only and whatever its
+schema, so a build one migration ahead or behind still reads it, and the read never writes the file or its WAL. A
+refusal in that work starts and types nothing and flags the PR; a read that cannot tell starts and types nothing. A read
+that a stop cut (the daemon's stop, the end of a tick) is neither: nothing waits on it, and the next read reads
+again. This read is the safety; the reads above flag the PR earlier.
 The PR's other work flags it the
 same way: the fix loop, the whiteboard and the staging resolver read the PR's Codex sessions before their
 Codex agent starts, and a text they type into a session that holds a refusal (a prompt, a nudge, `/compact`,

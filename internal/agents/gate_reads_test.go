@@ -35,9 +35,10 @@ BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`, strings.ToLower(op), op)
 // The T6 fix-2 review's P3-3: a move of a session's conversation whose
 // former the registry does not take is no move: the row keeps the old
 // conversation, which every read reads (also after a restart, which keeps
-// nothing in memory), and the next pass or proof makes the move again.
+// nothing in memory), and the next pass or proof makes the move again. A
+// prompt's report of a move keeps it too (the T6 fix-3 review's M36).
 func TestAMoveTheRegistryCannotRecordKeepsTheRowsConversation(t *testing.T) {
-	for _, how := range []string{"the agent's own SessionStart", "herdr's report", "RecordSessionID"} {
+	for _, how := range []string{"the agent's own SessionStart", "herdr's report", "RecordSessionID", "a prompt's report"} {
 		t.Run(how, func(t *testing.T) {
 			e, _ := cleanJudge(t)
 			home := e.m.d.CodexHome
@@ -48,6 +49,8 @@ func TestAMoveTheRegistryCannotRecordKeepsTheRowsConversation(t *testing.T) {
 			case "herdr's report":
 				e.h.setAgentSession(turnJudge, movedID)
 				e.observe()
+			case "a prompt's report":
+				e.m.promptedSession(e.ctx, e.session(RoleJudge), herdr.AgentInfo{AgentSession: &herdr.AgentSession{Kind: "id", Value: movedID}}, now)
 			case "RecordSessionID":
 				e.h.setAgentSession(turnJudge, movedID)
 				if _, err := e.m.RecordSessionID(e.ctx, e.session(RoleJudge)); err == nil {
@@ -92,6 +95,36 @@ func TestMovesOfOneSessionByTwoWritersAllStayInTheReads(t *testing.T) {
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("record %v, %v; want every move %v", got, err, want)
+	}
+}
+
+// The T6 fix-3 review's M33: two moves of one session at once, the other's
+// record written between this one's read of the record and its write. The
+// compare-and-set sends this one back to read the record again, so both
+// conversations stay in it; a plain write would drop the other's.
+func TestTwoMovesOfOneSessionAtOnceBothStayInTheReads(t *testing.T) {
+	e, _ := cleanJudge(t)
+	s := e.session(RoleJudge)
+	const first, second, third = "01a0fbf8-0000-7000-8000-000000000201", "01a0fbf8-0000-7000-8000-000000000202",
+		"01a0fbf8-0000-7000-8000-000000000203"
+	e.m.keepFormer(e.ctx, s, first, movedID)
+	other := New(e.m.d)
+	raced := 0
+	e.m.refusals.formerRace = func() {
+		if raced++; raced == 1 {
+			other.keepFormer(e.ctx, s, second, movedID)
+		}
+	}
+	if !e.m.keepFormer(e.ctx, s, third, movedID) {
+		t.Fatal("keepFormer refused the move")
+	}
+	raw, _, err := e.st.GetKV(e.ctx, store.KVSessionFormerConversations(s.ID))
+	var got []string
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &got)
+	}
+	if want := []string{first, second, third}; err != nil || !slices.Equal(got, want) || raced < 2 {
+		t.Fatalf("record %v, %v (%d reads); want %v, the other move's kept", got, err, raced, want)
 	}
 }
 

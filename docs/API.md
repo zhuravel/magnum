@@ -4384,6 +4384,7 @@ type WorkSession struct {
 	Formers  []string
 	Registry string
 	Cleared  bool
+	Unread   error
 }
     WorkSession is a Codex session that ran on a work, as a reader of the gate
     (WorkReader) finds it in a registry: its row there, its former conversations
@@ -4393,7 +4394,18 @@ type WorkSession struct {
     factory's", names it in a refusal). Cleared marks a session the operator's
     word put out of the reads (`magnum codex-flag clear` after it started):
     the gate reads it only as the conversation a start resumes, which that word
-    never reopens.
+    never reopens. Unread is why the session cannot be read (the other daemon's
+    registry lacks a column its read needs, a value of it does not parse:
+    the T6 fix-3 review's P2-1): the gate takes it as a read that cannot tell,
+    never clear, and reads the work's other sessions all the same, so a refusal
+    one of them holds still refuses.
+
+func ForeignSessions(registry string, ss []store.ForeignSession) []WorkSession
+    ForeignSessions are the sessions ss of another daemon's registry, named
+    registry, as the gate reads them (store.Foreign.Sessions: its registry read
+    only over mode=ro, whatever its schema): those that may be Codex sessions
+    (agent kind codex, or none recorded), each with its former conversations and
+    why it cannot be read, if it cannot.
 
 func RegistrySessions(ctx context.Context, st *store.Store, registry string, prIDs ...int64) ([]WorkSession, error)
     RegistrySessions are the sessions of rows prIDs in st that may be Codex
@@ -4487,19 +4499,14 @@ func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, ope
     records the place it gives (engine's Deps.BindPanes), so its ids are good
     only there.
 
-func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number int, cleared time.Time) ([]agents.WorkSession, error)
-    FactoryPRSessions are the factory's Codex sessions of PR number of repo,
-    named RegistryFactory: those of the rows of its agents store that hold
-    the PR's work (factoryread.WorkNodes: its tasks' and its PR work's),
+func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number int, cleared time.Time) ([]agents.WorkSession, []stacklink.PR, error)
+    FactoryPRSessions are the factory's Codex sessions of PR number of
+    repo's work, named RegistryFactory, and the other PRs of that work:
+    those of the rows of its agents store that hold the work (factoryWork:
+    the PR's tasks and PR work, and every task and PR a stack links to them),
     in layout l (its Scratch aside), each started before cleared (the PR's last
     clear by hand in magnum's registry; zero: never) marked Cleared. No factory,
     or none of its rows, has none.
-
-func FactoryTaskSessions(ctx context.Context, l paths.Layout, id int64) ([]agents.WorkSession, error)
-    FactoryTaskSessions are the factory's Codex sessions of task id, named
-    RegistryFactory: those of its owner row and its liaison's in its agents
-    store, in layout l (its Scratch aside). None when the factory never made
-    them.
 
 func ForRepo(ctx context.Context, fullName string) context.Context
     ForRepo is ctx naming repository fullName (owner/name) as the one whose PR
@@ -4554,11 +4561,12 @@ func NewLogger(file io.Writer, stderr io.Writer, level slog.Leveler) *slog.Logge
     human-readable text to stderr (when non-nil), both behind RedactHandler.
 
 func PRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo string, number int) ([]agents.WorkSession, error)
-    PRSessions are the Codex sessions of PR number of repo ("owner/name") in
-    magnum's registry (ReviewPRSessions: live, else layout l's read only) and
-    in the factory's agents store (FactoryPRSessions), each started before the
-    PR's Codex flag was last cleared by hand marked Cleared: the live work a
-    gate of another registry reads (an eval replay's, the retro's classifier's,
+    PRSessions are the Codex sessions of PR number of repo ("owner/name") and
+    of the rest of its work: magnum's registry's of the PR (ReviewPRSessions:
+    live, else layout l's read only), and the factory's of its work and magnum's
+    of every PR a stack links to it (linkedWork), each started before the PR's
+    Codex flag was last cleared by hand marked Cleared: the live work a gate
+    of another registry reads (an eval replay's, the retro's classifier's,
     the staging resolver's).
 
 func PaneServer(cfg *config.Config, backend string) string
@@ -4594,11 +4602,21 @@ func RepoOf(ctx context.Context) string
 
 func ReviewPRSessions(ctx context.Context, live *store.Store, l paths.Layout, repo string, number int) ([]agents.WorkSession, time.Time, error)
     ReviewPRSessions are the Codex sessions of PR number of repo in magnum's
-    registry, named RegistryReview, and when the PR's flag was last cleared by
-    hand (zero: never), whose earlier sessions are marked Cleared: live's when
-    set (the review daemon's own handle), else the registry of layout l (its
-    Scratch aside) opened read only. A registry, a repository or a PR that is
-    not there has none.
+    registry, named RegistryReview, and when the PR's flag was last cleared
+    by hand (zero: never), whose earlier sessions are marked Cleared:
+    live's when set (the review daemon's own handle), else the registry of
+    layout l (its Scratch aside) read the way factoryread reads the factory's
+    (store.ReadForeign: whatever its schema, never written). A registry,
+    a repository or a PR that is not there has none.
+
+func TaskSessions(ctx context.Context, live *store.Store, l paths.Layout, id int64) ([]agents.WorkSession, error)
+    TaskSessions are the Codex sessions of factory task id's work: the factory's
+    (named RegistryFactory: the owner and liaison rows of the task and of every
+    task a stack links to it, the fix rows of their PRs' works: factoryWork)
+    in layout l (its Scratch aside), and magnum's of each of that work's PRs
+    (ReviewPRSessions over live, else l's registry read only), each started
+    before its PR's last clear by hand marked Cleared. None when neither daemon
+    ever made them.
 
 
 TYPES
@@ -20896,6 +20914,10 @@ func LatestSchemaVersion() int
     LatestSchemaVersion is the highest migration version embedded in this
     binary.
 
+func LinkTask(t Task) stacklink.Task
+    LinkTask is task t as stacklink's walk reads it: its key is its Jira key,
+    else "task <id>" (stacklink.Key).
+
 func NormLabel(s string) string
     NormLabel is an option's label as answers are matched to it: trimmed,
     lowercased, without a final period.
@@ -21208,6 +21230,36 @@ type LedgerEntry struct {
 }
     LedgerEntry is one prompt the factory sends (or is about to send) to an
     agent: the scrubbed text and its hash, written before the prompt leaves.
+
+type LinkSource struct {
+	// Has unexported fields.
+}
+    LinkSource is the factory's stack links as stacklink's walk reads them
+    (a stacklink.Source): this registry (the stack history, the tasks,
+    the PRs they are tied to) and the tasks' folders, which dir names.
+    The factory's engine walks it for its marks and its fixer's checks, and its
+    runtime for the gate's read of a work's Codex sessions (stacklink.Work);
+    magnum's review side walks the same registry, read only, with the same code
+    (internal/factoryread).
+
+func (s LinkSource) Dir(id int64) string
+    Dir is task id's folder.
+
+func (s LinkSource) History(ctx context.Context) (stacklink.History, error)
+    History is the stack history, read now: every task each task was ever
+    stacked with, from the stack requests the factory took (an unstack,
+    or one that does not parse, names no pair) and from the stacks' records (the
+    effects of kind stacklink.EffectKind, in any state), which name the pair
+    even when its request ended failed after the stack took.
+
+func (s LinkSource) PRTasks(ctx context.Context, pr stacklink.PR) ([]stacklink.Task, error)
+    PRTasks are the tasks tied to pr (Registry.PRTasks).
+
+func (s LinkSource) Task(ctx context.Context, id int64) (stacklink.Task, bool, error)
+    Task is task id from the registry; false when there is none.
+
+func (s LinkSource) TaskPRs(ctx context.Context, id int64) ([]stacklink.PR, error)
+    TaskPRs are the PRs task id is tied to (Registry.TaskPRs).
 
 type Option struct {
 	Label string `json:"label"`
@@ -21648,6 +21700,9 @@ func (r *Registry) LinkPR(ctx context.Context, l PRLink) error
 
 func (r *Registry) LinkedPR(ctx context.Context, taskID int64) (PRLink, error)
     LinkedPR returns the PR of a task; a task without one is ErrNotFound.
+
+func (r *Registry) Links(dir func(id int64) string) LinkSource
+    Links is r's LinkSource, task id's folder dir(id).
 
 func (r *Registry) MarkCodex(ctx context.Context, id int64, m fixwork.CodexMark) (fixwork.CodexMark, bool, error)
     MarkCodex writes m as PR work id's Codex mark when the row has none (the
@@ -23383,9 +23438,9 @@ func (r *Runtime) WorkRefusal(ctx context.Context, task, work int64) error
     work (0: none) with nothing to start or type (agents.Manager.ReadWork over
     workSessions): a *agents.RefusedError naming the first of its Codex sessions
     that holds a refusal, an error of agents.ErrRefusalUnknown when the read
-    cannot tell, else nil. The local review reads it before a round with a Codex
-    role starts, so a refusal marks the task (or the PR's work) and the round
-    runs without Codex.
+    cannot tell, the context's error when a stop ended it, else nil. The local
+    review reads it before a round with a Codex role starts, so a refusal marks
+    the task (or the PR's work) and the round runs without Codex.
 
 func (r *Runtime) WorkSessions(ctx context.Context, task, work int64) ([]agents.WorkSession, error)
     WorkSessions are the Codex sessions that ever ran on the work of task (0:
@@ -23591,6 +23646,20 @@ type PR struct {
 	Number int
 }
     PR is a pull request by repository ("owner/name", any case) and number.
+
+func Work(ctx context.Context, src Source, tasks []int64, prs []PR) ([]int64, []PR, error)
+    Work are the tasks and the PRs whose code a work holds, from its own
+    tasks and prs: every PR one of the tasks is tied to (its pr_links row,
+    the PR works that name it, its published PR: ownRefs), every task tied to
+    one of the PRs (PRTasks), and every task a stack links one of the tasks to
+    (Walk: both ways, however many links away), until none is new; each once,
+    in the order met. It is the work the agents managers' gate reads the Codex
+    sessions of (DECISIONS "The agents manager reads a work's Codex sessions
+    before every Codex start and text"), on both sides: a stacked task's branch
+    holds the code of the task below. A task the source does not have is walked
+    by its id. A read that fails anywhere (the history, a held.json on the way:
+    HeldUnreadError) is err, never a shorter answer: the Codex work it is asked
+    for waits.
 
 func (p PR) Same(q PR) bool
     Same reports whether p and q are the same PR, the repository's name compared
@@ -24695,10 +24764,17 @@ type Links struct {
 }
     Links is one read of the factory's registry for its stack links (ReadLinks):
     the stack history, the tasks (their keys, repositories, published PRs and
-    marks never for Codex, with when each mark was made), and the PRs each task
-    is tied to, read in one snapshot; the tasks' folders are read as a walk
-    meets them. It is a stacklink.Source, so a walk over it is the factory's own
-    walk of the same registry.
+    marks never for Codex, with when each mark was made), the PRs each task
+    is tied to and the PR works of each PR, read in one snapshot; the tasks'
+    folders are read as a walk meets them. It is a stacklink.Source, so a walk
+    over it is the factory's own walk of the same registry.
+
+func PRWork(ctx context.Context, l paths.Layout, repo string, number int) ([]string, *Links, error)
+    PRWork is WorkNodes of PR number of repo and, when a task is tied to the PR,
+    the factory's stack links (ReadLinks), read in the same snapshot of the
+    registry, opened once: the read of the gate of a PR's Codex work, which
+    walks the links from the PR's tasks (stacklink.Work). Links is nil when no
+    task is tied to the PR, which then has no link.
 
 func ReadLinks(ctx context.Context, l paths.Layout) (*Links, error)
     ReadLinks reads the stack links of the factory of layout l from its
@@ -24722,6 +24798,10 @@ func (s *Links) Of(ctx context.Context, repo string, number int) (PRLinks, error
 func (s *Links) PRTasks(_ context.Context, pr stacklink.PR) ([]stacklink.Task, error)
     PRTasks are the tasks tied to pr (by pr_links or a PR work's task), by id,
     as the factory's registry.PRTasks finds them.
+
+func (s *Links) PRWorks(pr stacklink.PR) []int64
+    PRWorks are the ids of the factory's PR works of pr (its fixers' work,
+    whose fix rows hold their sessions: FixNode), as the snapshot read them.
 
 func (s *Links) Task(_ context.Context, id int64) (stacklink.Task, bool, error)
     Task is task id as the snapshot read it; false when there is none.
@@ -41994,6 +42074,10 @@ var ErrConflict = errors.New("store: conflict")
     row because the state moved on, or when an insert hits a uniqueness rule (a
     second open assignment, a second live session for a role, …).
 
+var ErrNoRegistry = errors.New("the registry does not exist")
+    ErrNoRegistry is ReadForeign's error when there is no registry at the path:
+    the other daemon never ran here, so it holds nothing.
+
 var ErrNotFound = errors.New("store: not found")
     ErrNotFound is returned (wrapped) when a looked-up row does not exist.
 
@@ -42242,6 +42326,13 @@ func ParseReviewResult(data []byte, sum *ReviewSummary) bool
 func ParseTime(s string) (time.Time, error)
     ParseTime parses any RFC3339 timestamp (with or without a fraction) and
     returns it in UTC.
+
+func ReadForeign(ctx context.Context, path string, read func(*Foreign) error) error
+    ReadForeign opens the registry at path read only and runs read on it in
+    one read transaction, then closes it. A registry that is not there is
+    ErrNoRegistry, and the read never makes one; one that cannot be opened or
+    read (its permissions, not a database, a lock held past the busy timeout) is
+    the error.
 
 func RequiredNames(entry string, c CheckResult) bool
     RequiredNames reports whether entry, a required check (a check-name glob,
@@ -42780,6 +42871,46 @@ type Finding struct {
     8): its title, the sources that raised it (reviewer roles, "judge" for the
     judge's own pass), whether it was posted and, for a rejection, the reason
     code and whether it is nearby.
+
+type Foreign struct {
+	// Has unexported fields.
+}
+    Foreign is one read of the other daemon's registry (ReadForeign), in one
+    snapshot.
+
+func (f *Foreign) CodexFlagClearedAt(ctx context.Context, prID int64) (time.Time, error)
+    CodexFlagClearedAt is when `magnum codex-flag clear` last lifted PR row
+    prID's Codex flag (KVPRCodexFlagCleared): zero for never, for a time that
+    cannot be read, and for a registry that keeps no such record, each of which
+    clears nothing. A read that fails is the error.
+
+func (f *Foreign) PRsByNode(ctx context.Context, nodes []string) ([]int64, error)
+    PRsByNode are the ids of the rows whose node ids are among nodes: none for a
+    node the registry holds no row of.
+
+func (f *Foreign) PRsOf(ctx context.Context, repo string, number int) ([]int64, error)
+    PRsOf are the ids of the rows of PR number of repo ("owner/name", any case),
+    as RepoByFullName and PRByRepoNumber find it: none when the registry holds
+    no such PR.
+
+func (f *Foreign) Sessions(ctx context.Context, prIDs ...int64) ([]ForeignSession, error)
+    Sessions are the sessions of rows prIDs, in any state, each with its former
+    conversations and why it cannot be read, if it cannot. A column sessions
+    are found by (id, pr_id) that the file lacks, or a read that fails, is the
+    error; any other column of foreignSessionColumns it lacks is each session's
+    Unread, but those foreignOptional names.
+
+type ForeignSession struct {
+	Session Session
+	Formers []string
+	Unread  error
+}
+    ForeignSession is a session of the other daemon's registry as the read finds
+    it: its row, with Env holding its CODEX_HOME alone (the rest of the pane's
+    environment is never read), the conversations it ran before its agent moved
+    to another (KVSessionFormerConversations), and why the session cannot be
+    read when it cannot (a column the read needs that the file lacks, a value
+    that does not parse), which the gate takes as a read that cannot tell.
 
 type GitHubPR struct {
 	RepoID      int64

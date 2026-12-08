@@ -21,7 +21,6 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/eval"
-	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -581,11 +580,12 @@ func localFlagRefusal(ctx context.Context, d Deps, c LocalCase, owner, name stri
 // whose Codex sessions its app's agents manager reads with its own before
 // every Codex start and text (app.Options.Work): the factory's read of
 // the round's task or PR work (c.Sessions), else, for a replay of a task's
-// round, the task's sessions in the factory's agents store
-// (app.FactoryTaskSessions) and those of the PR it published; and the
-// sessions of c.PR (app.PRSessions: the live registry and the factory's
-// agents store). A read that fails is the reader's error, which the gate
-// never takes as clear.
+// round, the task's work (app.TaskSessions: the factory's sessions of the
+// task and of every task a stack links to it, and magnum's of their PRs,
+// the PR it published among them); and the sessions of c.PR
+// (app.PRSessions: the live registry and the factory's agents store). A
+// read that fails is the reader's error, which the gate never takes as
+// clear.
 func localWork(d Deps, c LocalCase) func(ctx context.Context) ([]agents.WorkSession, error) {
 	return func(ctx context.Context) ([]agents.WorkSession, error) {
 		var out []agents.WorkSession
@@ -598,21 +598,11 @@ func localWork(d Deps, c LocalCase) func(ctx context.Context) ([]agents.WorkSess
 			}
 			out = append(out, ws...)
 		case c.TaskID != 0:
-			ws, err := app.FactoryTaskSessions(ctx, d.Layout, c.TaskID)
+			ws, err := app.TaskSessions(ctx, d.Store, d.Layout, c.TaskID)
 			if err != nil {
 				return nil, err
 			}
 			out = append(out, ws...)
-			_, published, err := factoryread.TaskCodex(ctx, d.Layout.FactoryDB(), c.TaskID)
-			switch {
-			case errors.Is(err, factoryread.ErrNoRegistry), errors.Is(err, factoryread.ErrNoTask):
-			case err != nil:
-				return nil, err
-			case pr == 0:
-				if p, ok := prCase(published); ok {
-					repo, pr = p.Owner+"/"+p.Repo, p.Number
-				}
-			}
 		}
 		if pr <= 0 {
 			return out, nil

@@ -587,7 +587,7 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 // t's branch too, so Codex is refused to t at once, before the tick's mark
 // of it (markStacked marks it from a marked task one link away).
 func (e *Engine) taskRefs(ctx context.Context, t registry.Task) (refs []PRRef, marked []string, err error) {
-	prs, ts, err := stacklink.Refs(ctx, e.links(), linkTaskOf(t))
+	prs, ts, err := stacklink.Refs(ctx, e.links(), registry.LinkTask(t))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -62,7 +62,7 @@ func otherRegistry(t *testing.T, sid string, formers ...string) (*store.Store, s
 		t.Fatal(err)
 	}
 	if len(formers) > 0 {
-		if _, err := addFormer(ctx, st, s.ID, formers[0]); err != nil {
+		if _, err := addFormer(ctx, st, s.ID, formers[0], nil); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -166,3 +166,43 @@ func TestLinkedNamesThePRsAndMarksOfEveryLinkedTask(t *testing.T) {
 		t.Fatalf("a PR the factory did not publish: %+v, %v", l, err)
 	}
 }
+
+// The work of a task or a PR is every task and PR tied to it, either way
+// and however many steps away: a PR's tasks, a task's PRs, and every task
+// a stack links one to, each once; a task gone from the registry is walked
+// by its id, a PR the factory has no task of is its work alone, and a
+// link that cannot be read fails it all, never a shorter work.
+func TestTheWorkOfATaskOrAPRIsEveryTaskAndPRTiedToIt(t *testing.T) {
+	s := fiveTasks(t)
+	s.prs[1] = []PR{{"example/shop", 7}}
+	s.prs[2] = []PR{{"example/shop", 8}}
+	s.prs[5] = []PR{{"Example/Shop", 8}}
+	t4 := s.tasks[4]
+	t4.PRNumber = 9
+	s.tasks[4] = t4
+	sorted := func(ids []int64) []int64 { return slices.Sorted(slices.Values(ids)) }
+	for name, start := range map[string]struct {
+		tasks []int64
+		prs   []PR
+	}{"task 5, by the PR it shares with 2": {tasks: []int64{5}}, "PR #8": {prs: []PR{{"example/shop", 8}}}, "task 4": {tasks: []int64{4}}} {
+		tasks, prs, err := Work(t.Context(), s, start.tasks, start.prs)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Equal(sorted(tasks), []int64{1, 2, 3, 4, 5, 6}) || len(prs) != 3 ||
+			!slices.ContainsFunc(prs, PR{"example/shop", 7}.Same) || !slices.ContainsFunc(prs, PR{"example/shop", 9}.Same) ||
+			!slices.ContainsFunc(prs, PR{"example/shop", 8}.Same) {
+			t.Errorf("%s: Work = %v, %v; want tasks 1 to 6 and PRs #7, #8, #9", name, tasks, prs)
+		}
+	}
+	if tasks, prs, err := Work(t.Context(), s, []int64{6}, nil); err != nil || !slices.Equal(tasks, []int64{6}) || len(prs) != 0 {
+		t.Fatalf("a task gone from the registry: %v, %v, %v; want it walked by its id", tasks, prs, err)
+	}
+	if tasks, prs, err := Work(t.Context(), s, nil, []PR{{"example/shop", 70}}); err != nil || len(tasks) != 0 || len(prs) != 1 {
+		t.Fatalf("a PR the factory has no task of: %v, %v, %v; want the PR alone", tasks, prs, err)
+	}
+	s.file(t, 3, HeldFile, `[{"on": `)
+	if tasks, prs, err := Work(t.Context(), s, nil, []PR{{"example/shop", 8}}); err == nil {
+		t.Fatalf("Work over a held.json that cannot be read = %v, %v; want its error", tasks, prs)
+	}
+}
