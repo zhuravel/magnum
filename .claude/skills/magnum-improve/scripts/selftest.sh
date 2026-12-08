@@ -44,11 +44,12 @@
 #     the same, lens 13's stats command with the local date of the factory's since, and a since that is no real time
 #     and wrong arguments refused.
 #   - evidence.sh's crashes, from synthetic crash reports: the crashes of panes, agents and magnum grouped by app, signal
-#     and top frames, with the runs at work then (the review registry, the factory's agents store, a local review
-#     round, an eval replay), other processes, an old report, no crash and an unreadable one left out, nothing shown
-#     beyond app, signal, frames and times, launchd's denials counted from a fake log show cut at a day and at its time
-#     limit, and coredumpctl's core dumps on Linux, or a line without coredumpctl. No run reads the machine's crash
-#     reports, eval replays or unified log.
+#     and top frames, with the roles at work then (the review registry, the factory's agents store, a local review
+#     round, an eval replay), each with the crashes its runs cover, tied roles together, and a crash codex started
+#     counted only for codex's runs, other processes, an old report, no crash and an unreadable one left out, nothing
+#     shown beyond app, signal, frames and times, launchd's denials counted from a fake log show cut at a day and at
+#     its time limit, and coredumpctl's core dumps on Linux, or a line without coredumpctl. No run reads the machine's
+#     crash reports, eval replays or unified log. evidence.sh uses no flag of date, touch or stat that only macOS has.
 # git, make and sqlite3 are real. mise, go, log and bin/magnum are fakes on PATH.
 # It prints one line per check and stops at the first failure.
 set -euo pipefail
@@ -1282,8 +1283,11 @@ ok "evidence.sh masks a password in a URL, a joined env name, an npm token and a
 
 # 31. Crashes: evidence.sh groups the crash reports since the since of a process that ran in a pane, that an agent CLI or
 #     a shell started, or of magnum's own binaries. A group is one app, signal and set of top frames (the kernel's,
-#     pthread's and libc's skipped), with the magnum runs at work then from the review registry, the factory's agents
-#     store, a local review round and an eval replay. It leaves out other processes, a report older than the since, one
+#     pthread's and libc's skipped), with the roles at work then from the review registry, the factory's agents store, a
+#     local review round and an eval replay: each role with how many of the group's crashes its runs cover, roles with
+#     the same count together and none cut, and a crash that codex started counted only for runs of codex (a session's
+#     agent kind, or the CLI a shell role's line runs). A registry with no sessions table still reads. It leaves out
+#     other processes, a report older than the since, one
 #     that is no crash and one it cannot read. It shows nothing of a report beyond its app, signal, frames and times. It
 #     counts launchd's sandbox denials by requestor from a log show cut at a day and at a time limit. On Linux it lists
 #     coredumpctl's core dumps, or says it read none. Every report is synthetic: a header JSON line and a body JSON
@@ -1314,31 +1318,41 @@ TZ=UTC touch -t 202611010000 "$cr/reports/old-2026-11-01-000000.ips"
 echo '{"bug_type":"288","name":"stacks"}' >"$cr/reports/stacks-2026-12-07.ips"
 echo 'not json SECRET-PATH' >"$cr/reports/broken-2026-12-07.ips"
 echo 'Process: SECRET-PATH' >"$cr/reports/legacy-2026-12-07.crash"
-# The registries: a copy of the review registry with a codex-review run on example/app#2 from 10:00 to 10:20 and a
-# claude-review run that ended before the first crash, the columns the crash section reads added. The factory's agents
-# store has a writer of task 4 at work without an end. Then a local review round of task 7 and an eval replay.
+# The registries: a copy of the review registry with a codex-review run (a shell session whose line runs codex through
+# db-lock) on example/app#2 from 10:00 to 10:20, a claude-review run (a claude session) that ended before the first
+# crash and one from 10:05 to 10:25 beside the codex-review run, the columns the crash section reads added. The
+# factory's agents store has a writer of task 4 (a codex session) at work without an end. Then a local review round of
+# task 7 with a codex-review run, and an eval replay with a claude-review run and no sessions table.
 cp "$ev/magnum.db" "$cr/magnum.db"
 sqlite3 "$cr/magnum.db" <<'SQL'
 alter table runs add column verified_at text;
+alter table runs add column session_id integer;
 alter table prs add column url text;
-insert into runs (id, pr_id, round, role, kind, state, created_at, submitted_at, ended_at) values
-  ('cx1', 2, 3, 'codex-review', 'rereview', 'ended', '2026-12-07T09:59:50Z', '2026-12-07T10:00:00Z', '2026-12-07T10:20:00.123456789Z'),
-  ('cl1', 2, 3, 'claude-review', 'rereview', 'ended', '2026-12-07T09:00:00Z', '2026-12-07T09:00:05Z', '2026-12-07T09:30:00Z');
+create table sessions (id integer primary key, agent_kind text);
+insert into sessions values (1, 'shell'), (2, 'claude');
+insert into runs (id, pr_id, round, role, kind, state, created_at, submitted_at, ended_at, session_id, prompt_text) values
+  ('cx1', 2, 3, 'codex-review', 'rereview', 'ended', '2026-12-07T09:59:50Z', '2026-12-07T10:00:00Z', '2026-12-07T10:20:00.123456789Z', 1,
+   'printf ''\033]0;%s\007'' ''PR #2 codex-review - app''; set -o pipefail; { printf ''<!-- magnum:run=cx1 -->\n''; magnum db-lock --role codex-review --run cx1 -- codex review --base origin/main; } | tee /r/codex-review.md'),
+  ('cl1', 2, 3, 'claude-review', 'rereview', 'ended', '2026-12-07T09:00:00Z', '2026-12-07T09:00:05Z', '2026-12-07T09:30:00Z', 2, 'Review it.'),
+  ('cl2', 2, 4, 'claude-review', 'rereview', 'ended', '2026-12-07T10:04:50Z', '2026-12-07T10:05:00Z', '2026-12-07T10:25:00Z', 2, 'Run codex review.');
 SQL
 for f in "$cr/agents.db" "$cr/tasks/7/local-review/1-local-abc/magnum.db" "$cr/eval/20261207-120000/cases/miss-1/magnum.db"; do
     sqlite3 "$f" <<'SQL'
 create table repos (id integer primary key, owner text, name text);
 create table prs (id integer primary key, repo_id integer, number integer, url text);
 create table runs (id text primary key, pr_id integer, round integer, role text, kind text, outcome text, report_path text,
-  created_at text, submitted_at text, ended_at text, verified_at text, prompt_text text not null default '');
+  created_at text, submitted_at text, ended_at text, verified_at text, session_id integer, prompt_text text not null default '');
 insert into repos values (1, 'factory', 'app');
 insert into prs values (1, 1, 4, 'https://example.com/task/4');
 SQL
 done
-sqlite3 "$cr/agents.db" "insert into runs (id, pr_id, round, role, kind, created_at, submitted_at) values
-  ('w4', 1, 1, 'fx-writer', 'initial', '2026-12-07T12:00:00Z', '2026-12-07T12:00:01Z');"
-sqlite3 "$cr/tasks/7/local-review/1-local-abc/magnum.db" "insert into runs (id, pr_id, round, role, kind, created_at, submitted_at,
-  ended_at) values ('l7', 1, 1, 'codex-review', 'initial', '2026-12-07T12:50:00Z', '2026-12-07T12:50:01Z', '2026-12-07T13:10:00Z');"
+sqlite3 "$cr/agents.db" "create table sessions (id integer primary key, agent_kind text); insert into sessions values (1, 'codex');
+  insert into runs (id, pr_id, round, role, kind, created_at, submitted_at, session_id) values
+  ('w4', 1, 1, 'fx-writer', 'initial', '2026-12-07T12:00:00Z', '2026-12-07T12:00:01Z', 1);"
+sqlite3 "$cr/tasks/7/local-review/1-local-abc/magnum.db" "create table sessions (id integer primary key, agent_kind text);
+  insert into sessions values (1, 'shell');
+  insert into runs (id, pr_id, round, role, kind, created_at, submitted_at, ended_at, session_id, prompt_text) values ('l7', 1, 1,
+  'codex-review', 'initial', '2026-12-07T12:50:00Z', '2026-12-07T12:50:01Z', '2026-12-07T13:10:00Z', 1, 'set -o pipefail; codex review --base main');"
 sqlite3 "$cr/eval/20261207-120000/cases/miss-1/magnum.db" "insert into runs (id, pr_id, round, role, kind, created_at, submitted_at,
   ended_at) values ('e1', 1, 1, 'claude-review', 'initial', '2026-12-07T12:55:00Z', '2026-12-07T12:55:01Z', '2026-12-07T13:05:00Z');"
 cat >"$cr/log-show.txt" <<'LOG'
@@ -1354,10 +1368,10 @@ run env "${crash_env[@]}" FAKE_LOG_SHOW="$cr/log-show.txt" FAKE_LOG_ARGS="$cr/lo
 c_md=$cr/out/evidence.md
 [[ $rc == 0 ]] || fail "evidence.sh runs with crash reports (rc $rc)"
 csect() { sed -n '/^## Crashes/,/^## /p' "$1"; }
-csect "$c_md" | grep -Fxq '| Google Chrome | SIGABRT | _RegisterApplication < GetCurrentProcess < ChromeMain | agent, pane | 2 | 2026-12-07 10:06 | 2026-12-07 10:15 | 2 | codex-review example/app#2 (2) |' ||
-    fail "two Chrome aborts in one codex-review run are one group with its run: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
-csect "$c_md" | grep -Fxq '| firefox | SIGTRAP | Example Framework < XRE_main | agent | 1 | 2026-12-07 13:00 | 2026-12-07 13:00 | 1 | claude-review eval miss-1 (1), codex-review task 7 local review (1), fx-writer task 4 (1) |' ||
-    fail "a crash in the Retired folder is read, and its runs come from an eval replay, a local review round and the factory: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
+csect "$c_md" | grep -Fxq '| Google Chrome | SIGABRT | _RegisterApplication < GetCurrentProcess < ChromeMain | agent, pane | 2 | 2026-12-07 10:06 | 2026-12-07 10:15 | 2 | 2/2: codex-review. 1/2: claude-review |' ||
+    fail "two Chrome aborts are one group: codex started the first, so only codex-review covers it, and the claude-review run beside it covers the second alone: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
+csect "$c_md" | grep -Fxq '| firefox | SIGTRAP | Example Framework < XRE_main | agent | 1 | 2026-12-07 13:00 | 2026-12-07 13:00 | 1 | 1/1: codex-review (local review), fx-writer |' ||
+    fail "a crash in the Retired folder is read, two codex roles of a local review round and the factory that cover it are tied, and the eval replay's claude-review run is not counted for a crash codex started: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
 csect "$c_md" | grep -Fxq '| magnum | SIGKILL (Code Signature Invalid) | Example Framework < XRE_main | magnum | 1 | 2026-12-08 09:00 | 2026-12-08 09:00 | 0 | - |' ||
     fail "magnum's own crash is kept, in no run: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
 csect "$c_md" | grep -Fxq '7 reports read: 4 kept, 1 of other processes left out, 1 no crash, 0 from before the since, 1 unreadable.' &&
@@ -1366,7 +1380,7 @@ csect "$c_md" | grep -Fxq '7 reports read: 4 kept, 1 of other processes left out
     fail "the counts say what was kept and what was left out, and the mail app and the old report are not listed: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
 ! grep -Eq 'SECRET|hunter2|/Users/alice|__pthread_kill|pthread_kill|abort <' "$c_md" ||
     fail "a crash shows nothing beyond its app, signal, frames and times: $(grep -Eo '.{0,40}(SECRET|hunter2|/Users/alice|pthread_kill|abort <).{0,20}' "$c_md" | head -3 | tr '\n' ';')"
-ok "evidence.sh groups the crashes of panes, agents and magnum by app, signal and top frames, with the runs at work then"
+ok "evidence.sh groups the crashes of panes, agents and magnum by app, signal and top frames, with the roles at work then and a crash an agent CLI started counted only for its runs"
 csect "$c_md" | grep -Fxq '| zsh | com.apple.logd | 2 | 2026-12-08 16:03 |' &&
     csect "$c_md" | grep -Fxq '| Google Chrome | com.apple.windowserver.active | 1 | 2026-12-08 16:05 |' &&
     csect "$c_md" | grep -Fxq '3 denials of 2 requestor and service pairs.' && ! csect "$c_md" | grep -Fq 'com.example.other' &&
@@ -1393,7 +1407,7 @@ chmod +x "$cr/linux-bin/coredumpctl"
 crash_env[${#crash_env[@]} - 1]=MAGNUM_CRASH_OS=Linux
 run env PATH="$cr/linux-bin:$PATH" "${crash_env[@]}" FAKE_COREDUMP_ARGS="$cr/coredump-args" FAKE_LOG_ARGS="$cr/linux-log-args" \
     "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux"
-[[ $rc == 0 ]] && csect "$cr/linux/evidence.md" | grep -Fxq '| app-server | SIGSEGV | - | core dump | 2 | 2026-12-07 09:00 | 2026-12-07 09:10 | 1 | claude-review example/app#2 (1) |' &&
+[[ $rc == 0 ]] && csect "$cr/linux/evidence.md" | grep -Fxq '| app-server | SIGSEGV | - | core dump | 2 | 2026-12-07 09:00 | 2026-12-07 09:10 | 1 | 1/2: claude-review |' &&
     ! grep -Eq 'SECRET|/home/alice|^\| old ' "$cr/linux/evidence.md" && [[ ! -e $cr/linux-log-args ]] &&
     [[ $(tr '\n' ' ' <"$cr/coredump-args") == "--no-pager --json=short list --since 2026-12-01 00:00:00 UTC " ]] ||
     fail "on Linux the core dumps since the since are grouped by program and signal (rc $rc): $(cat "$cr/coredump-args" 2>/dev/null | tr '\n' ' '); $(csect "$cr/linux/evidence.md" | tr '\n' ';' | cut -c1-600)"
@@ -1401,5 +1415,13 @@ run env "${crash_env[@]}" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux
 [[ $rc == 0 ]] && grep -Fxq '(crash reports were not read: this machine runs Linux and coredumpctl is not on PATH)' "$cr/linux-none/evidence.md" ||
     fail "on Linux without coredumpctl evidence.sh says it read no crash report (rc $rc): $(csect "$cr/linux-none/evidence.md" | tr '\n' ';')"
 ok "evidence.sh lists coredumpctl's core dumps on Linux, and says it read none without coredumpctl"
+# 32. evidence.sh runs on Linux too (the server move): no BSD date (-j, -v, -r), touch -t or stat -f, whose flags GNU
+#     coreutils reads otherwise or refuses. Python reads and writes its times.
+bsd='(^|[^[:alnum:]_-])(date([[:space:]]+-[[:alnum:]]+)*[[:space:]]+-[[:alnum:]]*[jvr]|touch[[:space:]]+-t|stat[[:space:]]+-f)'
+! grep -nE "$bsd" "$scripts/evidence.sh" | grep -vE '^[0-9]+:[[:space:]]*#' ||
+    fail "evidence.sh uses a macOS-only flag of date, touch or stat: $(grep -nE "$bsd" "$scripts/evidence.sh" | head -3 | tr '\n' ';')"
+printf 'x=$(date -u -v-3d +%%s)\nTZ=UTC touch -t 202601010000 f\nstat -f %%m f\n' | grep -cE "$bsd" | grep -qx 3 ||
+    fail "the check of macOS-only flags finds date -v, touch -t and stat -f"
+ok "evidence.sh uses no flag of date, touch or stat that only macOS has"
 
 echo "selftest: $checks checks passed"

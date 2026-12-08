@@ -19,11 +19,12 @@
 # scrubbed by scrub.py in a process of its own, a note whose scrub takes over MAGNUM_SCRUB_TIMEOUT seconds left out:
 # a finite number above 0, else 30).
 # At its end evidence.md has the crashes: the crash reports macOS wrote since <since> of a process in a pane, one an agent
-# CLI or a shell started, or magnum's own, grouped by app, signal and top frames with the magnum runs at work then, and
+# CLI or a shell started, or magnum's own, grouped by app, signal and top frames with the roles at work then, and
 # launchd's sandbox denials of the last day at most (log show, cut at MAGNUM_CRASH_LOG_TIMEOUT seconds: a finite number
 # above 0, else 120). On Linux it has the core dumps coredumpctl lists. MAGNUM_CRASH_DIRS (folders separated by colons) and
 # MAGNUM_EVAL_DIR replace the crash folders and the eval replays' folder, and MAGNUM_CRASH_OS the system's name.
 # It reads the registries read-only (sqlite3 -readonly, and mode=ro in the crash section) and never writes to them.
+# It runs on macOS and on Linux: bash, sqlite3, git and python3 -I, which reads and writes every time.
 set -euo pipefail
 
 usage="usage: evidence.sh [--factory-since <since>] <since> <run-dir>"
@@ -49,21 +50,68 @@ adb=${MAGNUM_FACTORY_AGENTS_DB:-$(dirname "$fdb")/agents.db}
 ftasks=${MAGNUM_FACTORY_TASKS:-$HOME/.local/share/magnum/factory/tasks}
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 
+# The times are read and written by python3 -I, never by date, touch or stat, whose flags differ between macOS and
+# Linux: the script runs on both.
+#
 # when prints a since as an RFC 3339 UTC time: "<n>d" is n days ago, and anything else but such a time is refused,
-# since it goes into SQL and into touch -t as it is. The time must be a real one: date reads it and prints it back
-# unchanged (a month 13 does not parse, and a February 31 comes back as March 3).
+# since it goes into SQL as it is. The time must be a real one: Python reads it and prints it back unchanged (a month
+# 13, an hour 99 and a February 31 do not parse, and a count of days past any date overflows).
 when() {
-	local t=$1
-	if [[ $t =~ ^([0-9]+)d$ ]]; then
-		t=$(date -u -v-"${BASH_REMATCH[1]}"d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || t=
-	fi
-	if [[ $t =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ &&
-		$(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$t" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) == "$t" ]]; then
+	local t
+	if t=$(python3 -I -c '
+import re, sys
+from datetime import datetime, timedelta, timezone
+s, fmt = sys.argv[1], "%Y-%m-%dT%H:%M:%SZ"
+try:
+    m = re.fullmatch(r"([0-9]+)d", s)
+    if m:
+        print((datetime.now(timezone.utc) - timedelta(days=int(m.group(1)))).strftime(fmt))
+    elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", s) and \
+            datetime.strptime(s, fmt).strftime(fmt) == s:
+        print(s)
+    else:
+        sys.exit(2)
+except (ValueError, OverflowError):
+    sys.exit(2)
+' "$1" 2>/dev/null) && [[ -n $t ]]; then
 		echo "$t"
 	else
 		echo "evidence.sh: '$1' is not a since (an RFC 3339 UTC time such as 2026-10-04T00:00:00Z, or 3d); $usage" >&2
 		return 2
 	fi
+}
+
+# newer_dirs <root> <depth> <pattern> <since> prints the folders <depth> levels below <root> whose path matches the
+# glob <pattern> ("" for any) and that changed after <since>, newest first: no link followed, nothing for a <root>
+# that is not there.
+newer_dirs() {
+	python3 -I -c '
+import fnmatch, os, sys
+from datetime import datetime, timezone
+root, depth, pattern = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+since = datetime.strptime(sys.argv[4], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+found = []
+def walk(path, level):
+    try:
+        entries = list(os.scandir(path))
+    except OSError:
+        return
+    for e in entries:
+        try:
+            if not e.is_dir(follow_symlinks=False):
+                continue
+            if level + 1 < depth:
+                walk(e.path, level + 1)
+            elif not pattern or fnmatch.fnmatchcase(e.path, pattern):
+                mtime = e.stat(follow_symlinks=False).st_mtime
+                if mtime > since:
+                    found.append((int(mtime), e.path))
+        except OSError:
+            continue
+walk(root, 0)
+for _, path in sorted(found, reverse=True):
+    print(path)
+' "$@"
 }
 since=$(when "$since") || exit 2
 fsince=$(when "${fsince:-$since}") || exit 2
@@ -621,17 +669,11 @@ PY
 	   order by p.state, p.attempts desc"
 } >"$out"
 
-# Report directories touched since then, newest first. touch -t reads its time in the local zone, so it runs in UTC.
-stamp=$(mktemp "$dir/.since.XXXXXX")
-TZ=UTC touch -t "$(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$since" +%Y%m%d%H%M.%S)" "$stamp"
-find "$reviews" -mindepth 4 -maxdepth 4 -type d -newer "$stamp" -print 2>/dev/null |
-	xargs -I{} stat -f '%m %N' {} | sort -rn | cut -d' ' -f2- >"$dir/reports.txt" || true
+# Report directories touched since then, newest first.
+newer_dirs "$reviews" 4 "" "$since" >"$dir/reports.txt" || true
 # The factory's local review rounds keep the same report directories, under each task's folder, since the factory's
 # own since.
-TZ=UTC touch -t "$(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$fsince" +%Y%m%d%H%M.%S)" "$stamp"
-find "$ftasks" -mindepth 8 -maxdepth 8 -type d -path '*/local-review/*/reviews/*' -newer "$stamp" -print 2>/dev/null |
-	xargs -I{} stat -f '%m %N' {} | sort -rn | cut -d' ' -f2- >"$dir/factory-reports.txt" || true
-rm -f "$stamp"
+newer_dirs "$ftasks" 8 '*/local-review/*/reviews/*' "$fsince" >"$dir/factory-reports.txt" || true
 
 # Every reply to magnum's threads: the newest review-threads.json of each PR
 # reviewed since then. The class is magnum's keyword guess only, made when the
@@ -882,7 +924,11 @@ PY
 if [[ -f $fdb ]]; then
 	fq() { sqlite3 -readonly -header -markdown "$fdb" "$1"; }
 	# magnum factory stats --since takes no time of day: its local date starts at or before the factory's since.
-	fdate=$(date -r "$(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$fsince" +%s)" +%Y-%m-%d)
+	fdate=$(python3 -I -c '
+import sys
+from datetime import datetime, timezone
+print(datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d"))
+' "$fsince")
 	{
 		echo
 		echo "## Factory tasks (updated since $fsince)"
@@ -1215,7 +1261,8 @@ fi
 
 # Crashes (lens 5): the crash reports macOS wrote since <since> of a process that ran in a pane (its responsible process
 # is a pane host), that an agent CLI or a shell started (its parent), or of magnum's own binaries, grouped by app,
-# signal and the top frames of the crashed thread, with the magnum runs at work at those times. Then launchd's
+# signal and the top frames of the crashed thread, with the roles whose runs were at work at those times (a crash
+# that codex or claude started counts only that CLI's runs), roles with the same count together. Then launchd's
 # "Sandbox restriction" denials of the last day at most, by the process that asked. On Linux, the core dumps
 # coredumpctl lists. A crash shows its app, signal, frames and times and nothing else: no path, argument or
 # environment value. The run registries are read only when a crash is kept.
@@ -1244,7 +1291,11 @@ GRACE, NO_END = timedelta(minutes=2), timedelta(hours=2)
 DENIAL_MINUTES = 24 * 60
 DENIAL = re.compile(r"Sandbox restriction")
 REQUESTOR, SERVICE = re.compile(r"requestor = ([^\[,]+)"), re.compile(r"\bname = ([^,]+)")
-PAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)/pull/(\d+)$")
+# The agent CLIs a crash's parent can name. A crash one of them started counts only the runs of that CLI: a run's CLI
+# is its session's agent kind, or for a shell role (kind shell) the CLI its line runs, a command word after a ;, {,
+# |, & or db-lock's --.
+CLIS = {"codex", "claude"}
+SHELL_CLI = re.compile(r"(?:^|[;{(|&]|\s--)\s*(codex|claude)(?=\s|$)")
 LINUX_SIGNALS = {3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE", 9: "SIGKILL",
                  11: "SIGSEGV", 24: "SIGXCPU", 25: "SIGXFSZ", 31: "SIGSYS"}
 
@@ -1412,8 +1463,9 @@ def mac_crashes(groups):
         exc = body.get("exception") if isinstance(body.get("exception"), dict) else {}
         app = body.get("procName") or header.get("app_name") or header.get("name")
         key = (cell(app, 40), cell(exc.get("signal") or exc.get("type") or "-", 40), top_frames(body))
-        g = groups.setdefault(key, {"times": [], "via": Counter()})
+        g = groups.setdefault(key, {"times": [], "parents": [], "via": Counter()})
         g["times"].append(t)
+        g["parents"].append(str(body.get("parentProc") or "").lower())
         g["via"][why] += 1
         counts["kept"] += 1
     counts["capped"] = max(0, len(files) - MAX_FILES)
@@ -1448,8 +1500,9 @@ def linux_crashes(groups):
         sig = row.get("sig")
         key = (cell(os.path.basename(str(row.get("exe") or "?")), 40),
                LINUX_SIGNALS.get(sig, str(sig)) if isinstance(sig, int) else cell(sig or "-", 20), ())
-        g = groups.setdefault(key, {"times": [], "via": Counter()})
+        g = groups.setdefault(key, {"times": [], "parents": [], "via": Counter()})
         g["times"].append(t)
+        g["parents"].append("")
         g["via"]["core dump"] += 1
         counts["kept"] += 1
     return counts
@@ -1471,66 +1524,93 @@ def connect(path):
     raise last
 
 
-def pr_label(owner, name, number, url):
-    m = PAGE.match(url or "")
-    if m:
-        return "%s/%s#%s" % m.groups()
-    if owner == "factory":
-        return "task %s" % number
-    return "%s/%s#%s" % (owner, name, number) if owner and name else "-"
-
-
 def registries():
-    """(path, where) of each run registry: the review registry and the factory's agents store, which name each run's
-    PR, then the factory's local review rounds and the eval replays written since since, which name their task and
-    case (their PRs are stand-ins), newest first, MAX_DBS at most. Then how many local review rounds and eval replays
-    there are."""
+    """(path, where) of each run registry: the review registry and the factory's agents store, then the factory's
+    local review rounds and the eval replays written since since, newest first, MAX_DBS at most. Then how many local
+    review rounds and eval replays there are."""
     found = []
-    for pattern, where in ((os.path.join(glob.escape(ftasks), "*", "local-review", "*", "magnum.db"), "task %s local review"),
-                           (os.path.join(glob.escape(evaldir), "*", "cases", "*", "magnum.db"), "eval %s")):
+    for pattern, where in ((os.path.join(glob.escape(ftasks), "*", "local-review", "*", "magnum.db"), "local review"),
+                           (os.path.join(glob.escape(evaldir), "*", "cases", "*", "magnum.db"), "eval")):
         for path in glob.glob(pattern):
-            parts = path.split(os.sep)
-            label = where % (parts[-4] if "local review" in where else parts[-2])
             try:
                 mtime = max(os.stat(p).st_mtime for p in (path, path + "-wal") if os.path.exists(p))
             except (OSError, ValueError):
                 continue
             if mtime >= since.timestamp():
-                found.append((mtime, path, label))
+                found.append((mtime, path, where))
     found.sort(reverse=True)
-    rounds = [(path, label) for _, path, label in found[:MAX_DBS]]
-    return [(db, None), (adb, None)] + rounds, sum(1 for _, _, l in found if l.startswith("task")), \
-        sum(1 for _, _, l in found if l.startswith("eval"))
+    rounds = [(path, where) for _, path, where in found[:MAX_DBS]]
+    return [(db, None), (adb, None)] + rounds, sum(1 for _, _, w in found if w == "local review"), \
+        sum(1 for _, _, w in found if w == "eval")
+
+
+def run_cli(kind, line):
+    """The agent CLI of a run: its session's agent kind, or for a shell role the CLI its line runs; None when
+    neither says."""
+    kind = str(kind or "").lower()
+    if kind and kind != "shell":
+        return kind
+    m = SHELL_CLI.search(line or "")
+    return m.group(1) if m else None
+
+
+def run_query(con):
+    """The query of runs that a registry's schema can answer: the session's agent kind and a shell role's line only
+    where its tables have them."""
+    cols = {r[0] for r in con.execute("select name from pragma_table_info('runs')")}
+    sessions = "session_id" in cols and "agent_kind" in {
+        r[0] for r in con.execute("select name from pragma_table_info('sessions')")}
+    kind = "s.agent_kind" if sessions else "null"
+    shell = "coalesce(s.agent_kind, 'shell') = 'shell'" if sessions else "1"
+    line = "case when %s then r.prompt_text end" % shell if "prompt_text" in cols else "null"
+    return """select r.role, r.created_at, r.submitted_at, r.ended_at, r.verified_at, %s, %s
+              from runs r %s where r.created_at >= ? and r.created_at <= ?""" % (
+        kind, line, "left join sessions s on s.id = r.session_id" if sessions else "")
 
 
 def runs(paths, lo, hi):
-    """(start, end, label) of each run of the registries created from lo to hi, its end GRACE after it ended,
-    NO_END after its start when it has no end. Then the number of registries read and of those that could not be."""
+    """(start, end, role, cli) of each run of the registries created from lo to hi, its end GRACE after it ended,
+    NO_END after its start when it has no end. The role names a local review round's or an eval replay's run as such.
+    Then the number of registries read and of those that could not be."""
     out, read, bad = [], 0, 0
-    q = """select r.role, r.created_at, r.submitted_at, r.ended_at, r.verified_at, rp.owner, rp.name, p.number, p.url
-           from runs r left join prs p on p.id = r.pr_id left join repos rp on rp.id = p.repo_id
-           where r.created_at >= ? and r.created_at <= ?"""
     for path, where in paths:
         if not os.path.isfile(path):
             continue
         try:
             con = connect(path)
             try:
-                rows = con.execute(q, (lo, hi)).fetchall()
+                rows = con.execute(run_query(con), (lo, hi)).fetchall()
             finally:
                 con.close()
         except sqlite3.Error:
             bad += 1
             continue
         read += 1
-        for role, created, submitted, ended, verified, owner, name, number, url in rows:
+        for role, created, submitted, ended, verified, kind, line in rows:
             start = ts(submitted) or ts(created)
             if not start:
                 continue
             end = ts(ended) or ts(verified)
             end = max(start, end) + GRACE if end else start + NO_END
-            out.append((start, end, "%s %s" % (role or "-", where or pr_label(owner, name, number, url))))
+            out.append((start, end, "%s (%s)" % (role or "-", where) if where else role or "-", run_cli(kind, line)))
     return out, read, bad
+
+
+def coverage(g, spans):
+    """How many of a group's crashes fell inside a run, and the roles at work then: each role with how many of the
+    crashes its runs cover, roles with the same count together, most first. A crash whose parent is an agent CLI
+    counts only the runs of that CLI. Overlap says which roles could have caused a crash, not which did."""
+    seen, inside = Counter(), 0
+    for t, parent in zip(g["times"], g["parents"]):
+        roles = {role for start, end, role, cli in spans
+                 if start <= t <= end and (parent not in CLIS or cli == parent)}
+        inside += bool(roles)
+        seen.update(roles)
+    tied = {}
+    for role, n in seen.items():
+        tied.setdefault(n, []).append(role)
+    n = len(g["times"])
+    return inside, ". ".join("%d/%d: %s" % (k, n, ", ".join(sorted(tied[k]))) for k in sorted(tied, reverse=True))
 
 
 def denials():
@@ -1579,8 +1659,10 @@ if system == "Darwin":
         "a shell: via agent), or of magnum's own binaries (via magnum). A group is one app with one signal and the same "
         "top %d frames of its crashed thread, without the kernel's, pthread's and libc's. \"In a run\" counts the "
         "crashes inside a magnum run (from its prompt to %d minutes after its end, %d hours when it has none), and "
-        "\"runs then\" names the role and PR of those runs, with how many crashes each saw. Times are UTC. A crash "
-        "shows its app, signal, frames and times, nothing else." % (
+        "\"roles then\" gives each role at work then with how many of the group's crashes its runs cover (n/total), "
+        "roles with the same count together. A crash that codex or claude started counts only the runs of that CLI. "
+        "The roles of one round run side by side, so overlap says which roles could have caused a crash, not which "
+        "did. Times are UTC. A crash shows its app, signal, frames and times, nothing else." % (
             since_s, TOP, GRACE.seconds // 60, NO_END.seconds // 3600), 118))
 elif system == "Linux":
     counts = linux_crashes(groups)
@@ -1592,7 +1674,7 @@ elif system == "Linux":
         counts = None
     else:
         print("The core dumps coredumpctl lists since %s, by program and signal (coredumpctl names no parent and" % since_s)
-        print("no frames). \"In a run\" and \"runs then\" are as on macOS. Times are UTC.")
+        print("no frames). \"In a run\" and \"roles then\" are as on macOS. Times are UTC.")
 else:
     counts = None
     print("(crash reports were not read: evidence.sh reads them on macOS and Linux, and this machine runs %s)" % cell(system, 30))
@@ -1604,21 +1686,14 @@ if counts is not None:
         hi = (max(times) + GRACE).strftime("%Y-%m-%dT%H:%M:%SZ")
         paths, local, evals = registries()
         spans, read, bad = runs(paths, lo, hi)
-        print("\n| app | signal | top frames | via | n | first | last | in a run | runs then |")
+        print("\n| app | signal | top frames | via | n | first | last | in a run | roles then |")
         print("|---|---|---|---|---|---|---|---|---|")
         order = sorted(groups.items(), key=lambda kv: (-len(kv[1]["times"]), -max(kv[1]["times"]).timestamp(), kv[0]))
         for (app, sig, frames), g in order[:MAX_GROUPS]:
-            seen = Counter()
-            inside = 0
-            for t in g["times"]:
-                labels = {label for start, end, label in spans if start <= t <= end}
-                inside += bool(labels)
-                seen.update(labels)
-            top = sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))
-            then = ", ".join("%s (%d)" % kv for kv in top[:3]) + (", %d more" % (len(top) - 3) if len(top) > 3 else "")
+            inside, then = coverage(g, spans)
             print("| %s | %s | %s | %s | %d | %s | %s | %d | %s |" % (
                 app, sig, " < ".join(frames) or "-", ", ".join(sorted(g["via"])), len(g["times"]), utc(min(g["times"])),
-                utc(max(g["times"])), inside, cell(then or "-", 200)))
+                utc(max(g["times"])), inside, cell(then or "-", 400)))
         if len(order) > MAX_GROUPS:
             print("\n%d smaller groups left out." % (len(order) - MAX_GROUPS))
         print("\nRuns read from %s: the review registry, the factory's agents store, and the local review rounds (%d) and"

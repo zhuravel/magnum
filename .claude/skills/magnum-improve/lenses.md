@@ -110,12 +110,23 @@ cause in the code (file and line), how often it happened, and the smallest fix.
 
 The Crashes section of evidence.md is this lens's too. It groups the crash reports of processes in a pane, of
 processes an agent CLI or a shell started, and of magnum's own binaries. Each group has its app, signal and top
-frames, and the magnum runs (role and PR) at work at those times. It also counts launchd's sandbox denials. For each
-group that repeats, find what started the crash: a role's command, a skill or prompt that sends agents to a tool,
-the sandbox a role runs in, or a magnum step such as a rebuild under a live daemon. If one role's runs hold most of a
-group, the fix is that role's: its instructions, its sandbox setting or a shim for the tool. A crash of magnum's own
-binary is always a finding. Another group that no run holds is likely the operator's own work, and it is no finding.
-Compare the counts with the last run's evidence: if a group keeps growing after its fix landed, the fix did not work.
+frames, and the roles whose runs were at work at those times, each with how many of the group's crashes its runs
+cover. A crash that codex or claude started counts only that CLI's runs. It also counts launchd's sandbox denials.
+For each group that repeats, find what started the crash: a role's command, a skill or prompt that sends agents to a
+tool, the sandbox a role runs in, or a magnum step such as a rebuild under a live daemon. Overlap shows which roles
+could have caused a crash, not which did: the roles of one round run side by side and cover the same crashes. Before
+naming a role, find the command near the crash time in that role's transcripts: the Codex rollout's commands within
+seconds of the crash (`~/.codex/sessions`), or the Claude session log. A crash an agent's command caused is a finding
+with its fix: the role's instructions, its sandbox setting or a shim for the tool. A crash of magnum's own binary is
+always a finding. A group that no run covers, or whose parent is no agent CLI (a `go test` binary in your terminal),
+is likely the operator's own work, and it is no finding. Compare the counts with the last run's evidence: if a group
+keeps growing after its fix landed, the fix did not work.
+
+Count the database lock waits that ran out: `db-lock: waited <time> for <holder>; the check did not run` (exit 75) in
+the reports and transcripts, and codex-review runs that failed with status 75, by the role that held the lock. Since
+2026-12-09 codex-review runs without Codex's sandbox and holds the lock for its whole review, so it can run the
+Redis-backed specs, servers and browsers that used to fail fast. A rise after that date with codex-review as the
+holder means its hold grew past the other roles' 20-minute wait: the fix is a shorter hold, not a longer wait.
 
 ## 6. Code health
 

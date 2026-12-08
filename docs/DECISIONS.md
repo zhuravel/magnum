@@ -25406,11 +25406,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   signature, a machine failure the loop must see. A group is one app, one
   signal and the same top three frames of the crashed thread, with the frames of the kernel, pthread and libc left
   out, since an abort starts in them. Each group has its count, its first and last time, the crashes inside a magnum
-  run, and the runs at work then (role and PR). The runs come from the review registry, the factory's agents store,
-  and the local review rounds and eval replays written since the since. A run lasts from its prompt to two minutes
-  after its end, or two hours when it has no end. The section also counts launchd's "Sandbox restriction"
-  denials by requestor and service, from `log show` of the last day at most, cut at 120 s. A day took 53 s here. On
-  Linux it lists `coredumpctl --json=short list --since`, or says that it read no crash report.
+  run, and the roles at work then, each with how many of the group's crashes its runs cover. The runs come from the
+  review registry, the factory's agents store, and the local review rounds and eval replays written since the since.
+  A run lasts from its prompt to two minutes after its end, or two hours when it has no end. The section also counts
+  launchd's "Sandbox restriction" denials by requestor and service, from `log show` of the last day at most, cut at
+  120 s. A day took 53 s here. On Linux it lists `coredumpctl --json=short list --since`, or says that it read no
+  crash report.
+  - The roles, not the role and PR of each run. A round runs claude-review, codex-review and codex-judge on one PR at
+    once, so each of them covers every crash of the round. The first version counted each role and PR and showed the
+    top three: on this machine's reports since 2026-12-01, the 10 Firefox aborts that codex started overlapped 65
+    role and PR labels, none more than 3 times, and the ties sorted by name put three claude-review PRs first. The
+    incident the section was built for would have been laid on claude-review. Now a crash whose parent is codex or
+    claude counts only the runs of that CLI (a session's agent kind, or for a shell role the CLI its line runs after
+    db-lock's `--`), every role is shown, and roles with the same count stand together (`2/2: codex-review. 1/2:
+    claude-review`). Overlap still says only which roles could have caused a crash: lens 5 finds the command near
+    the crash time in the role's transcripts before it names one. A crash whose parent is no agent (46 bash SIGSEGVs
+    under magnum's own `go test` in the operator's terminal) can fall inside runs by chance, and lens 5 says so.
+  - It runs on Linux too, for the server move: Python reads and writes every time (the since, the report folders
+    newer than it, the local date of the factory's since), since BSD `date -j`/`-v`/`-r`, `touch -t` and `stat -f`
+    either fail or mean something else in GNU coreutils, and `when()` refused every since there.
   - A crash shows its app, signal, frames and times, nothing else: no path, argument, environment value or
     application-specific text. A frame is its symbol, or its image's name when it has none.
   - The report is parsed with `python3 -I`, the file opened without following a link and read up to 16 MiB. The
@@ -25419,8 +25433,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Rejected: listing every crash of the machine (the operator's own apps say nothing of magnum), and the parent
     and responsible process names as columns (the "via" word, pane, agent or magnum, says why a crash is kept).
   - `selftest.sh` checks it with synthetic reports (a header line and a body line, placeholder paths), a fake
-    `log` and a fake `coredumpctl`. Every evidence.sh run in it has empty crash and eval folders.
-    `MAGNUM_CRASH_DIRS`, `MAGNUM_EVAL_DIR`, `MAGNUM_CRASH_OS` and `MAGNUM_CRASH_LOG_TIMEOUT` are its seams.
+    `log` and a fake `coredumpctl`, with two roles that cover one crash and a claude run beside a crash codex
+    started. Every evidence.sh run in it has empty crash and eval folders. `MAGNUM_CRASH_DIRS`, `MAGNUM_EVAL_DIR`,
+    `MAGNUM_CRASH_OS` and `MAGNUM_CRASH_LOG_TIMEOUT` are its seams, and a check finds no macOS-only flag of `date`,
+    `touch` or `stat` in evidence.sh.
+  - Lens 5 also counts the database lock waits that ran out (exit 75), by the role that held the lock: codex-review
+    holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
+    roles' 20-minute wait.
   No migration, no new key, no new dependencies.
 
 ## The factory (2026-11-03)
