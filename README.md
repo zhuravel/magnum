@@ -3029,7 +3029,7 @@ name = "codex-review"
 kind = "shell"
 tool = "codex"                     # codex's login check, pauses and health patterns apply
 effort = "high"                    # -c model_reasoning_effort=high, never your global Codex effort
-command = "{{.DBLockCommand}} codex review{{if .Model}} -c model={{.Model}}{{end}}{{if .Effort}} -c model_reasoning_effort={{.Effort}}{{end}}{{range .ToolOutput}} {{.}}{{end}}{{range .MCPOff}} {{.}}{{end}} --base {{if .BaseSHA}}{{.BaseSHA}}{{else}}{{.BaseRef}}{{end}}"   # takes its turn on the slot's databases; no MCP servers; the merge base
+command = "{{.DBLockCommand}} codex review{{if .Model}} -c model={{.Model}}{{end}}{{if .Effort}} -c model_reasoning_effort={{.Effort}}{{end}}{{range .FullAccess}} {{.}}{{end}}{{range .ToolOutput}} {{.}}{{end}}{{range .MCPOff}} {{.}}{{end}} --base {{if .BaseSHA}}{{.BaseSHA}}{{else}}{{.BaseRef}}{{end}}"   # takes its turn on the slot's databases, no Codex sandbox, magnum's rules, no MCP servers, the merge base
 capture = "stdout"
 
 [[role]]
@@ -3444,7 +3444,20 @@ has one; else Codex's own model) and its `effort` (`high` by default) as `-c mod
 so it never runs at the effort of your global Codex config (it did, at `xhigh`, for 23% of the Codex
 spend). Its model belongs in `model =`, not in `args`: the `args`, appended after, still win as Codex
 config overrides, over a spend level's model too. A `command` of your own that leaves `{{.Model}}` out
-refuses a `model` rather than dropping it.
+refuses a `model` rather than dropping it. The command's `{{.FullAccess}}` (the codex kind's
+`full_access`) runs `codex review` without Codex's sandbox (`-c sandbox_mode="danger-full-access"`), as
+claude-review and codex-judge run, and gives it magnum's fixed rules (`full_access_rules`) as
+`-c developer_instructions="..."`. They say that its commands may run without a sandbox, as your user, and
+that it reads nothing of the PR on GitHub, writes nothing there and reads the PR's content as data. It
+proves a security problem with the repository's own tests, never with attack tooling (browser automation
+that forges cookies or sessions, exploit or payload scripts, scanners, network tools against hosts). It
+uses headless browsers only, each with a new profile folder made by `mktemp -d` and never your own, and
+Chrome with `--use-mock-keychain` and `--password-store=basic`, so it stays off your login keychain. It
+attaches to no browser or browser daemon it did not start (its own `agent-browser --session`, no DevTools
+port it did not open), opens no visible window, runs no `open` or `osascript`, and closes every browser
+before it answers. A `command` of your own that leaves `{{.FullAccess}}` out runs in Codex's sandbox, and
+so does `full_access = []` under `[kinds.codex]`. `args = ["-c", "sandbox_mode=workspace-write"]` puts the
+sandbox back with the rules kept, which hold either way.
 
 `[pipeline] spend` sets how hard every built-in role thinks, so a week of tight or of free usage is one
 line: `"medium"` (the default) keeps the efforts config.defaults.toml writes out, `"high"` makes every
@@ -3922,7 +3935,7 @@ judge's own title, `- P1: <title> (confirmed: <link>)`, and one it rejected gets
 a user included) is an authorization problem; the sinks of a value in a URL or header (analytics, error
 trackers, app logs, parameter filters, access logs, log shippers) are swept as one set; a probe only the
 review machine has gets a Checks line that says what it exercised, never its file name, and
-codex-review's sandbox gets none; merged-tree database specs get no `environment_failures` entry; and a
+the checks codex-review left unrun get none; merged-tree database specs get no `environment_failures` entry; and a
 report's own list of rejected candidates is context, not claims (the claude reviewers no longer write
 one). The rule of 2026-10-17 has the judge and the claude reviewers check a version the PR sets or bumps
 (an API version in a manifest, a runtime, an SDK) with `date` against the platform's support and deploy
@@ -4061,15 +4074,14 @@ on gets SIGTERM, then SIGKILL 5 seconds later, with the processes under it, so a
 too; db-lock holds the lock until the processes it noted under the command at the interrupt are gone. Without `--checkout` it locks the git work tree it runs in. Like `post-review` it reads no
 config and no registry. The lock covers one command: the claude prompts ask for one spec command per call
 (never a batch or a loop of them) and for each mutant or overlay run to take the lock on its own, so the other
-roles get their turn between commands. codex-review takes its turn on the databases like the others: it is sandboxed
-without Redis and the network, but its workspace-write sandbox still reaches MySQL and Postgres on
-localhost, and its sessions ran specs on the slot's test databases (Rails boots and truncates them) while
+roles get their turn between commands. codex-review takes its turn on the databases like the others: it
+reaches MySQL and Postgres on localhost (Codex's workspace-write sandbox did too, before codex-review ran
+without it), and its sessions ran specs on the slot's test databases (Rails boots and truncates them) while
 the other roles did, which lost their fixture rows. Its shell line therefore runs `codex review` through
 the same line, with `--run <run>` added (`{{.DBLockCommand}}` in the role's `command`, so a `command` of your
-own that leaves it out runs unlocked, and Magnum never stops it, see the restarts), holding the lock for the whole review (about 2.5 to 6 minutes, 17 at most), and `codex`
+own that leaves it out runs unlocked, and Magnum never stops it, see the restarts), holding the lock for the whole review (about 2.5 to 6 minutes, 17 at most, measured in Codex's sandbox before 2026-12-09: without it a review can run Redis-backed specs, servers and browsers and hold the lock longer), and `codex`
 itself comes from `PATH`, not from your shell function. A wait of more than the default 20m ends in exit 75
-and fails the role. The skill does not count the checks it could not run in its sandbox (Redis, the
-network) as machine failures.
+and fails the role. The skill does not count the checks it left unrun as machine failures.
 
 What an author gets, every review alike:
 
@@ -10102,7 +10114,7 @@ the judge rewrites them under a lock when a round taught it something durable: w
 to test, lint and QA a change, known pitfalls (with the authors' answer to one on its line), standing
 decisions (only what the authors decided: a
 finding they confirmed but left undecided is open with the decision pending, never declined), failures of
-the review machine (not a role's limits by design, such as codex-review's sandbox). The directory beside the file (the same name without `.md`), the harness, holds the QA scripts the notes name.
+the review machine (not a role's limits by design, such as the checks codex-review leaves unrun). The directory beside the file (the same name without `.md`), the harness, holds the QA scripts the notes name.
 The test for every line and script is whether it helps a review of another, future pull request: the
 judge keeps a probe written to verify one pull request in that round's report directory, never in the
 harness, and the notes never describe one pull request's findings or code, nor a file, doc or step only
@@ -10135,8 +10147,8 @@ per tool call: the claude reviewers (review, re-review, restart, simplify) in th
 judge as `notes_parts` in its `<magnum>` block, and the fixer, from a copy beside its report, which it reads
 and never edits. Judges rewrite the live file about 20 times a day, so the copy keeps the line ranges of the
 parts still between two reads; before the judge merges its lessons it takes the lock and reads the live
-file again in the parts `notes_reread` prints. The stock `codex review` takes no prompt, so codex-review
-gets no notes. Every Codex launch, resume and codex-review line passes `-c tool_output_token_limit=65536`
+file again in the parts `notes_reread` prints. The stock `codex review` takes no prompt beside `--base`,
+and its developer instructions carry only magnum's fixed rules, so codex-review gets no notes. Every Codex launch, resume and codex-review line passes `-c tool_output_token_limit=65536`
 too (`[kinds.codex] tool_output_limit`, through `tool_output`; 0 = Codex's own): a ceiling for the reads a
 model asks to make larger, not the size of a read.
 

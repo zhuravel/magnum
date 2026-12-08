@@ -164,6 +164,19 @@ type Kind struct {
 	// ["-c", "tool_output_token_limit={limit}"]; empty = the kind cannot
 	// set it, and tool_output_limit is ignored.
 	ToolOutput []string `toml:"tool_output"`
+	// FullAccess: args that run the CLI's commands without its sandbox and
+	// give it FullAccessRules, {rules} as a TOML basic string
+	// (FullAccessArgs). Only the line of a shell role whose tool is the kind
+	// gets them, as .FullAccess, where its command names it: codex-review's
+	// passes them after its effort, so its args still win. codex:
+	// ["-c", `sandbox_mode="danger-full-access"`, "-c",
+	// "developer_instructions={rules}"]. Empty = the line passes none, and
+	// the CLI's own config decides its sandbox.
+	FullAccess []string `toml:"full_access"`
+	// FullAccessRules: the text {rules} stands for in FullAccess, the rules
+	// of a review that runs outside the CLI's sandbox, magnum's own words
+	// and never a PR's. codex: CodexReviewRules.
+	FullAccessRules string `toml:"full_access_rules"`
 	// Name: args that name the session {title} at launch (claude --name).
 	Name []string `toml:"name"`
 	// Rename: a slash command typed while the agent works to (re)name its
@@ -512,6 +525,9 @@ func DefaultHealthPatterns() HealthPatterns {
 //     project_untrust ["-c","projects={projects}"], project_docs_off
 //     ["-c","project_doc_max_bytes=0"], project_mcp "off", tool_output_limit
 //     65536 with tool_output ["-c","tool_output_token_limit={limit}"],
+//     full_access ["-c",`sandbox_mode="danger-full-access"`,
+//     "-c","developer_instructions={rules}"] with full_access_rules
+//     CodexReviewRules (codex-review's line only),
 //     no_daemon ["--no-daemon"] (when `codex --help` and `codex resume
 //     --help` list it: Codex 0.173.0 does).
 //   - claude: args ["--dangerously-skip-permissions"],
@@ -607,6 +623,15 @@ func DefaultKinds() map[string]Kind {
 			// this is the ceiling of the reads a model asks to make larger.
 			ToolOutputLimit: DefaultCodexToolOutputLimit,
 			ToolOutput:      []string{"-c", "tool_output_token_limit=" + PlaceholderLimit},
+			// Codex 0.174 reads each -c value as TOML, and the highest
+			// config layer that names sandbox_mode decides: the -c layer
+			// ranks above the user's and a project's. `codex review` takes no
+			// --sandbox flag after the subcommand, and a root flag would beat
+			// every layer, the role's args too. Its review sub-agent keeps the
+			// sandbox and the developer instructions, with approvals at never
+			// (DECISIONS "codex-review runs without Codex's sandbox").
+			FullAccess:      []string{"-c", `sandbox_mode="danger-full-access"`, "-c", "developer_instructions=" + PlaceholderRules},
+			FullAccessRules: CodexReviewRules,
 			// Codex 0.173.0 attaches an interactive launch to one shared
 			// app-server daemon per CODEX_HOME (and starts it), unless the
 			// line carries --no-daemon, --search or a -c other than
@@ -796,6 +821,21 @@ func (k Kind) ToolOutputArgs() []string {
 	out := make([]string, len(k.ToolOutput))
 	for i, a := range k.ToolOutput {
 		out[i] = strings.ReplaceAll(a, PlaceholderLimit, limit)
+	}
+	return out
+}
+
+// FullAccessArgs are FullAccess with {rules} replaced by FullAccessRules as
+// a TOML basic string (TOMLString), which a Codex -c value decodes to the
+// text word for word; nil when the kind has no FullAccess.
+func (k Kind) FullAccessArgs() []string {
+	if len(k.FullAccess) == 0 {
+		return nil
+	}
+	rules := TOMLString(k.FullAccessRules)
+	out := make([]string, len(k.FullAccess))
+	for i, a := range k.FullAccess {
+		out[i] = strings.ReplaceAll(a, PlaceholderRules, rules)
 	}
 	return out
 }
@@ -1029,6 +1069,7 @@ func normalizeKinds(kinds map[string]Kind) {
 		k.MCPAllow, k.MCPDisable, k.ProjectUntrust = cloneOrNil(k.MCPAllow), cloneOrNil(k.MCPDisable), cloneOrNil(k.ProjectUntrust)
 		k.MCPDisableURL, k.MCPDisableCommand = cloneOrNil(k.MCPDisableURL), cloneOrNil(k.MCPDisableCommand)
 		k.ProjectDocsOff, k.ToolOutput = cloneOrNil(k.ProjectDocsOff), cloneOrNil(k.ToolOutput)
+		k.FullAccess = cloneOrNil(k.FullAccess)
 		k.MCPStrict = cloneOrNil(k.MCPStrict)
 		k.PluginDisable, k.PluginAllow = cloneOrNil(k.PluginDisable), cloneOrNil(k.PluginAllow)
 		k.ExitKeys = cloneOrNil(k.ExitKeys)

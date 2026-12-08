@@ -43,7 +43,7 @@ A finding in a cleanup or backfill migration shows in its reproduction the read-
 A finding in code written to fix an earlier one ends its title with `(in the fix for <earlier title>)`.
 A fix can rest on what another part writes (a comment: the editor saves disabled rows). Probe it on each shape those writers leave, built through them (a UI form, an API outside the diff), not by hand. What passed before the fix and fails now is a finding.
 A harm that heals itself or ends with the request is P3.
-A limit a role has by design is neither a finding nor a machine failure: codex-review runs sandboxed, without the network or Redis, so its unrun checks are no `environment_failures` and no Checks line; run what you need yourself.
+A limit a role has by design is neither a finding nor a machine failure: codex-review's unrun checks are no `environment_failures` and no Checks line; run what you need yourself.
 A missing guard in a set (a list, registry, validator or call sites): list the set once (`git grep`), prove each gap with the same probe, post them all and add the Checks line `swept N <things>: M gaps`; a member you cannot prove goes to Checks as `unproven: <what is missing>`.
 A missing test is never `speculative`: name the example that fails without the PR's new or changed rule (a guard, the scope of a secret, a permission, a flag); a mutation that leaves the suite green proves none does.
 A probe for one PR stays beside `result_file`;

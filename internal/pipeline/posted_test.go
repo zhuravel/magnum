@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -268,9 +269,24 @@ func TestCodexReviewFallsBackToTheBaseRef(t *testing.T) {
 	if _, err := e.r.RunRound(e.ctx, in); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.ag.codexCalls) != 1 || !strings.Contains(e.ag.codexCalls[0].Script, " -- codex review -c model_reasoning_effort=high -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base origin/master; } |") {
+	if len(e.ag.codexCalls) != 1 || !strings.Contains(e.ag.codexCalls[0].Script, " -- codex review -c model_reasoning_effort=high"+codexOpen()+" -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base origin/master; } |") {
 		t.Fatalf("codex calls = %+v", e.ag.codexCalls)
 	}
+}
+
+// codexOpen is codex-review's .FullAccess as its line types them: no Codex
+// sandbox and magnum's rules (the codex kind's full_access and
+// full_access_rules), each -c as it is and each value single-quoted, since
+// each holds a double quote.
+func codexOpen() string {
+	var b strings.Builder
+	for _, a := range config.DefaultKinds()[config.KindCodex].FullAccessArgs() {
+		if a != "-c" {
+			a = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+		b.WriteString(" " + a)
+	}
+	return b.String()
 }
 
 // codex-review's line carries its effort for the round: rereview_effort in
@@ -288,7 +304,7 @@ func TestCodexReviewRunsAtItsRereviewEffortInAReReview(t *testing.T) {
 	if _, err := e.r.RunRound(e.ctx, in); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.ag.codexCalls) != 1 || !strings.Contains(e.ag.codexCalls[0].Script, " -- codex review -c model_reasoning_effort=medium -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base ") {
+	if len(e.ag.codexCalls) != 1 || !strings.Contains(e.ag.codexCalls[0].Script, " -- codex review -c model_reasoning_effort=medium"+codexOpen()+" -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base ") {
 		t.Fatalf("codex calls = %+v", e.ag.codexCalls)
 	}
 }

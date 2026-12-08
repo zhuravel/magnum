@@ -290,20 +290,19 @@ func TestSkillRunsTheDatabaseLockAsGiven(t *testing.T) {
 	}, nil)
 }
 
-// codex-review is a static review by design (sandboxed, no network
-// services); its unrun checks were reported as machine failures in 6 of 43
-// environment events. Its sandbox does reach the slot's databases on
-// localhost, so since 2026-10-12 its command runs under the checkout's
-// db-lock: the skill names the network and Redis as its limits, not the
-// databases. Four reviews of 2026-10-12 to 10-14 still noted its sandbox
-// in Checks: its unrun checks get no Checks line either. Since 2026-10-21
-// the skill no longer says that its database runs take their turn under the
-// lock: that tells the judge nothing to do.
+// codex-review is a static review by design. Its unrun checks were
+// reported as machine failures in 6 of 43 environment events. Four reviews
+// of 2026-10-12 to 10-14 still noted its sandbox in Checks: its unrun checks
+// get no Checks line either. Since 2026-10-21 the skill no longer says that
+// its database runs take their turn under the lock: that tells the judge
+// nothing to do. Since 2026-12-09 codex-review runs without Codex's sandbox,
+// so the skill no longer names the network or Redis as its limits.
 func TestSkillKeepsByDesignLimitsOutOfMachineFailures(t *testing.T) {
 	skillSays(t, []string{
-		"A limit a role has by design is neither a finding nor a machine failure: codex-review runs sandboxed, without the network or Redis, " +
-			"so its unrun checks are no `environment_failures` and no Checks line; run what you need yourself.",
-	}, []string{"without Redis or databases", "are no `environment_failures`; run", "take their turn under the lock"})
+		"A limit a role has by design is neither a finding nor a machine failure: codex-review's unrun checks are no " +
+			"`environment_failures` and no Checks line; run what you need yourself.",
+	}, []string{"without Redis or databases", "are no `environment_failures`; run", "take their turn under the lock",
+		"codex-review runs sandboxed", "without the network or Redis"})
 }
 
 // A reply that confirmed a finding and left the decision open landed in a

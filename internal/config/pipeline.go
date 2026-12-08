@@ -769,6 +769,9 @@ const (
 	PlaceholderProjects = "{projects}"
 	// PlaceholderLimit is Kind.ToolOutputLimit in Kind.ToolOutput.
 	PlaceholderLimit = "{limit}"
+	// PlaceholderRules is Kind.FullAccessRules, as a TOML basic string, in
+	// Kind.FullAccess.
+	PlaceholderRules = "{rules}"
 )
 
 // DefaultSkill is the judge's default skill path ({{repo}} = magnum's home).

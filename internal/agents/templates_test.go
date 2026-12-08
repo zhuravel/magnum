@@ -896,11 +896,13 @@ func TestRenderGolden(t *testing.T) {
 		role   config.Role
 		data   ShellData
 	}{
+		// The codex kind's full access, as Manager.ShellLine fills it: the
+		// line runs without Codex's sandbox, with magnum's rules.
 		{"codex_review", codexReview, ShellData{BaseRef: "origin/master", Marker: DoneMarker("r-20261003T120000-8"),
 			ReportPath: "/Users/bohdan/Projects/magnum/state/reviews/talkable/talkable/11920/d4e5f6a/codex-review.md",
-			Checkout:   "/Users/bohdan/Projects/talkable.review3"}},
+			Checkout:   "/Users/bohdan/Projects/talkable.review3", FullAccess: codexFullAccessArgs()}},
 		{"codex_review_args", withArgs, ShellData{BaseRef: "origin/feature/base-pr", ReportPath: "/tmp/with space/codex-review.md",
-			Marker: DoneMarker("r-20261003T120000-9"), Checkout: "/Users/bohdan/Projects/talkable.review4"}},
+			Marker: DoneMarker("r-20261003T120000-9"), Checkout: "/Users/bohdan/Projects/talkable.review4", FullAccess: codexFullAccessArgs()}},
 	}
 	for _, tc := range shells {
 		t.Run(tc.golden, func(t *testing.T) {

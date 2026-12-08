@@ -1205,6 +1205,14 @@ type ShellData struct {
 	// its sessions get them; codex-review's command passes them after its
 	// effort. Manager.ShellLine fills it when nil.
 	ToolOutput []string
+	// FullAccess are the args that run the role's tool kind without its
+	// sandbox and give it the kind's rules (config.Kind.FullAccessArgs, its
+	// full_access and full_access_rules; codex: -c
+	// sandbox_mode="danger-full-access" and -c developer_instructions=<the
+	// rules>); codex-review's command passes them after its effort, and a
+	// command that leaves them out runs in the tool's own sandbox.
+	// Manager.ShellLine fills it when nil.
+	FullAccess []string
 
 	// RunID and ExtraArgs keep full-line templates written for the old
 	// codex_review.sh data working: RunID is Marker without its
@@ -1232,9 +1240,8 @@ type ShellData struct {
 	// from Magnum, Checkout, the role's name and RunID when empty:
 	// `magnum db-lock --checkout <slot> --role <role> --run <run> --`, the
 	// run token StopShell looks for): codex-review's command runs
-	// `{{.DBLockCommand}} codex review ...`, so its sandboxed specs take
-	// turns with the other roles'. It is a ready shell line: nothing quotes
-	// it again.
+	// `{{.DBLockCommand}} codex review ...`, so its specs take turns with
+	// the other roles'. It is a ready shell line: nothing quotes it again.
 	DBLockCommand string
 }
 
@@ -1339,6 +1346,7 @@ func (d ShellData) shellSafe() (ShellData, error) {
 		ReportPath: quoteNonEmpty(d.ReportPath), BaseRef: quoteNonEmpty(d.BaseRef), BaseSHA: quoteNonEmpty(d.BaseSHA),
 		HeadSHA: quoteNonEmpty(d.HeadSHA), URL: quoteNonEmpty(d.URL), Title: quoteNonEmpty(d.Title),
 		Model: quoteNonEmpty(d.Model), Effort: quoteNonEmpty(d.Effort), MCPOff: quoteAll(d.MCPOff), ToolOutput: quoteAll(d.ToolOutput),
+		FullAccess:    quoteAll(d.FullAccess),
 		DBLockCommand: d.DBLockCommand, // a quoted shell line already (DBLockLine)
 	}
 	return out, nil
@@ -1500,9 +1508,11 @@ func (m *Manager) shellProjectBase(ctx context.Context, prID int64, base string)
 // servers and plugins of the Codex home (codexOff) and the PR's project config in
 // d.Checkout (checkoutProject against d.BaseSHA, else d.BaseRef, or the
 // default branch for a stacked PR: shellProjectBase; a rendered line
-// records the decision for PR prID, recordProject), and d.ToolOutput,
+// records the decision for PR prID, recordProject), d.ToolOutput,
 // when nil, the kind's tool output ceiling (config.Kind.ToolOutputArgs), as
-// a session of the kind gets it. d.Magnum, when
+// a session of the kind gets it, and d.FullAccess, when nil, the kind's
+// args that run it without its sandbox and with its rules
+// (config.Kind.FullAccessArgs). d.Magnum, when
 // empty, is the daemon's own executable (the layout's), which d.DBLockCommand
 // runs for the checkout and the role.
 func (m *Manager) ShellLine(ctx context.Context, prID int64, role config.Role, d ShellData) (string, error) {
@@ -1516,6 +1526,9 @@ func (m *Manager) ShellLine(ctx context.Context, prID int64, role config.Role, d
 		}
 		if d.ToolOutput == nil {
 			d.ToolOutput = k.ToolOutputArgs()
+		}
+		if d.FullAccess == nil {
+			d.FullAccess = k.FullAccessArgs()
 		}
 	}
 	if d.Template == nil && role.IsShell() && role.Command == "" && d.Command == "" && role.Prompt != "" {

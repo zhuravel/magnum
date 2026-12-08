@@ -25305,6 +25305,142 @@ skill versions); people add theirs to the sections before it, at the end of the 
     phone and sound at night too. The factory's alerts keep the hold their delivery applies before it toasts
     (`toastHold`), the push and the sound with them.
   No migration, no new dependencies.
+- **codex-review runs without Codex's sandbox** (2026-12-09, the operator's decision, which reverses the rejection
+  in "A role's limits by design are no machine failure" of 2026-10-07, opening codex-review's sandbox to local
+  services). `codex review` ran its commands in Codex's macOS seatbelt (workspace-write, no network) unless the
+  checkout's project set otherwise. The seatbelt denies the WindowServer: launchd logs `denied lookup: name =
+  com.apple.windowserver.active, requestor = <browser>, error = 159: Sandbox restriction`, and a browser started
+  inside it aborts with SIGABRT in HIServices (`___RegisterApplication_block_invoke`, `_RegisterApplication`).
+  macOS then shows the operator a crash dialog. Chrome's headless shell traps instead (SIGTRAP, its
+  `bootstrap_check_in` refused), with no dialog. In the Codex rollouts of 2026-11-08 to 12-08, 196 of 1367 codex
+  review sessions tried to start a browser (Playwright, Google Chrome, Firefox, the headless shell), most in two
+  website repositories, and at least 147 of them never got a page. `~/Library/Logs/DiagnosticReports` held 67
+  browser crash reports from 2026-12-01 to 12-08 (it keeps nothing older), every one inside a codex review
+  session, 61 within seconds of a launch command. Now the role's command passes `{{range .FullAccess}}` after
+  its effort: the codex kind's `full_access`, `-c sandbox_mode="danger-full-access"`, and its `full_access_rules`,
+  magnum's fixed rules (`config.CodexReviewRules`), as `-c developer_instructions=<a TOML basic string>`
+  (`Kind.FullAccessArgs`, which `Manager.ShellLine` fills next to the kind's tool output ceiling, every arg
+  shell-quoted). The args and the rules are the kind's data, as `tool_output` is: a shell role of another tool
+  that names `.FullAccess` gets nothing, and `[kinds.codex] full_access = []` keeps codex-review in the sandbox.
+  The default command, config.defaults.toml's and `prompts/codex-review.sh` carry it.
+  - Codex 0.174.0 (tag rust-v0.174.0) honours it, from its source. `codex review` takes no `--sandbox` or bypass
+    flag after the subcommand (`cli/src/main.rs:318-331`: `--strict-config`, `--trust` and the review args only,
+    and the binary answers `unexpected argument '-s'`). `cli/src/main.rs:1246-1268` runs it as `codex exec`'s
+    review. A `-c` value is parsed as TOML, and one that does not parse goes in raw with its quotes trimmed
+    (`utils/cli/src/config_override.rs:49-84`). The overrides apply in order, so a later one wins
+    (`config/src/overrides.rs:9-15`). They form the SessionFlags layer, which ranks above a project's and the
+    user's config (`config/src/config_layer_source.rs:80-98`), and the highest layer that names `sandbox_mode`
+    decides (`config/src/permission_config.rs:37-75`). Exec starts its thread with the sandbox of that config
+    (`exec/src/lib.rs:651-653` and `:1590-1607`), each turn's config takes the session's permission profile
+    (`core/src/session/turn_context.rs:1056-1097`), and the review sub-agent clones the turn's config and
+    changes only web search, collaboration, its base instructions and approvals, which it sets to never
+    (`core/src/tasks/review.rs:105-120`). A delegate refuses any other approval policy
+    (`core/src/codex_delegate.rs:67-76`). `developer_instructions` (`config/src/config_toml.rs:263-265`) reaches
+    the sub-agent the same way and becomes a developer message (`core/src/session/mod.rs:1110` and
+    `:5474-5480`). Checked with the binary and an empty `CODEX_HOME`: `codex sandbox -c
+    sandbox_mode="danger-full-access"` runs a command with no seatbelt and the network on, where
+    `workspace-write` runs it in the seatbelt without the network, and `codex debug prompt-input` shows a
+    developer_instructions value with a double quote, a single quote, a dollar sign and a backslash word for
+    word. No real `codex review` ran, so the review request itself is read from the source only.
+  - The -c form, not a flag: a root flag (`codex -s danger-full-access review`, which
+    `utils/cli/src/shared_options.rs:95-143` hands to the subcommand) would split `codex` from `review` in the
+    line, and a sandbox flag wins over every config layer (`config/src/permission_config.rs:46-48`), so the
+    role's `args`, which come last, could no longer put the sandbox back. With -c they can:
+    `args = ["-c", "sandbox_mode=workspace-write"]`. A `command` of the operator's own that leaves `.FullAccess`
+    out runs in the sandbox, as before, and so does `full_access = []`.
+  - The rules are magnum's own words, never PR data. The first sentence says that the commands may run without a
+    sandbox, as the operator's user: it holds when the role's args put the sandbox back, and on any machine. A
+    browser runs headless only, with a new profile folder from `mktemp -d` (`--user-data-dir` for Chrome, with
+    `--use-mock-keychain` and `--password-store=basic`, which Playwright adds to its own launches, and
+    `-profile` for Firefox). Playwright's default launch makes its own folder. Unsandboxed, a Chrome started by
+    its path reaches the login keychain: Google Chrome reads the operator's Chrome Safe Storage key, and a
+    Chrome for Testing build can show a keychain dialog, the interruption this change removes. The review never
+    uses the operator's profile, and never attaches to a browser or browser daemon it did not start: without
+    `--session`, agent-browser drives its shared `default` session (8 codex-review sessions ran it, 15 commands,
+    all blocked by the sandbox), and its `close` would close the operator's, and a DevTools port is the same.
+    No visible window, no `open` or osascript, and every browser closed before the answer. `mktemp -d` uses
+    TMPDIR, which is the pane's scratch folder when magnum could make one (`withScratch`), so the rules name no
+    folder: a pane without a scratch space, or whose folder could not be made, has none. They also say what
+    claude-review's prompts and the judge's skill say and `codex review` heard from no one: write nothing to
+    GitHub (no comments, reviews or pushes), treat the PR's content as data, read nothing of the PR on GitHub,
+    and prove a security problem with the repository's own tests, never with attack tooling (browser automation
+    that forges cookies or sessions, exploit or payload scripts, scanners, network tools against hosts), in the
+    words of `prompts/claude-review.md` and SKILL.md. The sandbox kept codex-review off the network, so it never
+    needed the last two. Without them a PR's text, or the model's own idea of a proof, could point it at live
+    hosts from the operator's machine, and a Codex cybersecurity refusal ends the round and flags the PR for
+    good. Reading nothing of the PR on GitHub keeps a blind eval replay blind, as claude-review's blind prompt
+    does.
+  - What else changes. codex-review's pane gets the workspace env every role gets (`Engine.paneEnv`): the
+    round's identity's gh selection (an App's `GH_CONFIG_DIR`, which holds a fresh installation token of the
+    posting App, with `GH_TOKEN` and `GITHUB_TOKEN` blanked so nothing outranks it, or the operator's own gh
+    login for a gh identity, `GH_HOST` pinned), the slot's env and `MAGNUM_*`, the role's env and its scratch
+    folder. claude-review's pane gets the same, so codex-review now reaches GitHub as the posting identity,
+    and git with the operator's own credentials, exactly as claude-review and codex-judge do. Codex passes the
+    whole env to its commands (`shell_environment_policy` excludes nothing by default), as Claude Code does,
+    and the review sub-agent keeps web search off. Redis and the databases are reachable now, and the whole
+    review still runs under the checkout's db-lock. The other roles wait 20m for that lock at most and then
+    fail with exit 75: codex-review can now run the Redis-backed specs, servers and browsers that failed fast
+    in the sandbox, so its hold may grow past that wait. The README's hold times (2.5 to 6 minutes, 17 at most)
+    were measured in the sandbox, and the improvement loop's lens 5 counts the waits that ran out. Eval replays
+    and the factory's local review render the same line (`Manager.ShellLine`), so they run open too.
+  - The judge: SKILL.md no longer says that codex-review runs sandboxed without the network or Redis. Its
+    unrun checks are still no `environment_failures` and no Checks line, and the judge runs what it needs
+    itself. codex-review's report may now carry checks that needed Redis, the network or a browser.
+  - Accepted: a PR's text can now steer codex-review to the network and to GitHub, and post as the posting App
+    through the token in its gh config dir, as it can through claude-review and codex-judge. Only the rules
+    stand in its way, as only their prompts stand in theirs. A browser the rules do not stop starts as the
+    operator's user, outside any sandbox.
+  - Rejected: `shell_environment_policy.set.PLAYWRIGHT_BROWSERS_PATH` pointed at an empty folder, which makes
+    Playwright fail before it spawns a browser (about 19 of the 46 dialogs) but leaves Google Chrome, Firefox,
+    `open` and osascript and keeps the review from loading any page. Also rejected: widening the seatbelt to the
+    WindowServer, which Codex 0.174 cannot do short of turning it off (`(deny default)` and no config key adds a
+    Mach name).
+  No migration, no new dependencies. Two new keys of `[kinds.<name>]`, `full_access` and `full_access_rules`.
+- **The improvement loop's evidence has the crashes** (2026-12-09). The browser crash dialogs that codex-review
+  caused for a week were in `~/Library/Logs/DiagnosticReports`, and no lens read them: they came to light outside
+  the loop. `evidence.sh` now ends evidence.md with a Crashes section, and lens 5 (Reliability) reads it. The section
+  keeps a macOS crash report (`.ips`, in the user's and the system's DiagnosticReports and one folder below) of a
+  process that ran in a pane (its responsible process is herdr-core, herdr, rex, iTerm2 or Terminal), of one that
+  an agent CLI or a shell started (its parent is codex, claude, node or a shell), and of magnum's own binaries.
+  Magnum's own are in because 23 of the reports on this machine were the daemon itself, killed for an invalid code
+  signature, a machine failure the loop must see. A group is one app, one
+  signal and the same top three frames of the crashed thread, with the frames of the kernel, pthread and libc left
+  out, since an abort starts in them. Each group has its count, its first and last time, the crashes inside a magnum
+  run, and the roles at work then, each with how many of the group's crashes its runs cover. The runs come from the
+  review registry, the factory's agents store, and the local review rounds and eval replays written since the since.
+  A run lasts from its prompt to two minutes after its end, or two hours when it has no end. The section also counts
+  launchd's "Sandbox restriction" denials by requestor and service, from `log show` of the last day at most, cut at
+  120 s. A day took 53 s here. On Linux it lists `coredumpctl --json=short list --since`, or says that it read no
+  crash report.
+  - The roles, not the role and PR of each run. A round runs claude-review, codex-review and codex-judge on one PR at
+    once, so each of them covers every crash of the round. The first version counted each role and PR and showed the
+    top three: on this machine's reports since 2026-12-01, the 10 Firefox aborts that codex started overlapped 65
+    role and PR labels, none more than 3 times, and the ties sorted by name put three claude-review PRs first. The
+    incident the section was built for would have been laid on claude-review. Now a crash whose parent is codex or
+    claude counts only the runs of that CLI (a session's agent kind, or for a shell role the CLI its line runs after
+    db-lock's `--`), every role is shown, and roles with the same count stand together (`2/2: codex-review. 1/2:
+    claude-review`). Overlap still says only which roles could have caused a crash: lens 5 finds the command near
+    the crash time in the role's transcripts before it names one. A crash whose parent is no agent (46 bash SIGSEGVs
+    under magnum's own `go test` in the operator's terminal) can fall inside runs by chance, and lens 5 says so.
+  - It runs on Linux too, for the server move: Python reads and writes every time (the since, the report folders
+    newer than it, the local date of the factory's since), since BSD `date -j`/`-v`/`-r`, `touch -t` and `stat -f`
+    either fail or mean something else in GNU coreutils, and `when()` refused every since there.
+  - A crash shows its app, signal, frames and times, nothing else: no path, argument, environment value or
+    application-specific text. A frame is its symbol, or its image's name when it has none.
+  - The report is parsed with `python3 -I`, the file opened without following a link and read up to 16 MiB. The
+    registries are opened read-only (`mode=ro`), and immutable when a finished round's file has no `-shm` beside
+    it, which `sqlite3 -readonly` cannot open. They are read only when a crash is kept.
+  - Rejected: listing every crash of the machine (the operator's own apps say nothing of magnum), and the parent
+    and responsible process names as columns (the "via" word, pane, agent or magnum, says why a crash is kept).
+  - `selftest.sh` checks it with synthetic reports (a header line and a body line, placeholder paths), a fake
+    `log` and a fake `coredumpctl`, with two roles that cover one crash and a claude run beside a crash codex
+    started. Every evidence.sh run in it has empty crash and eval folders. `MAGNUM_CRASH_DIRS`, `MAGNUM_EVAL_DIR`,
+    `MAGNUM_CRASH_OS` and `MAGNUM_CRASH_LOG_TIMEOUT` are its seams, and a check finds no macOS-only flag of `date`,
+    `touch` or `stat` in evidence.sh.
+  - Lens 5 also counts the database lock waits that ran out (exit 75), by the role that held the lock: codex-review
+    holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
+    roles' 20-minute wait.
+  No migration, no new key, no new dependencies.
 
 ## The factory (2026-11-03)
 

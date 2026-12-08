@@ -197,7 +197,7 @@ func TestCodexRunsWithoutTheAppsConnector(t *testing.T) {
 	e := newEnv(t)
 	d := ShellData{BaseRef: "origin/master", ReportPath: "/r/codex.md", Marker: DoneMarker("r-1")}
 	role := e.spec(RoleCodexReview)
-	if got, err := e.m.ShellLine(e.ctx, e.pr.ID, role, d); err != nil || !strings.Contains(got, "review -c model_reasoning_effort=high -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base") {
+	if got, err := e.m.ShellLine(e.ctx, e.pr.ID, role, d); err != nil || !strings.Contains(got, "review -c model_reasoning_effort=high"+fullAccess()+" -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base") {
 		t.Fatalf("codex-review: line = %q, %v", got, err)
 	}
 	e.setKind(KindCodex, func(k *config.Kind) { k.MCPOff = false })
@@ -217,7 +217,7 @@ func TestCodexReviewRunsWithoutTheOperatorsMCPServers(t *testing.T) {
 	role := e.spec(RoleCodexReview)
 	sh := role
 	sh.Command, sh.Prompt = "", "codex-review.sh"
-	want := "-- codex review -c model_reasoning_effort=high -c tool_output_token_limit=65536 " + strings.Join(mcpOffArgs, " ") + " --base origin/master; } |"
+	want := "-- codex review -c model_reasoning_effort=high" + fullAccess() + " -c tool_output_token_limit=65536 " + strings.Join(mcpOffArgs, " ") + " --base origin/master; } |"
 	for name, r := range map[string]config.Role{"command": role, "codex-review.sh": sh} {
 		got, err := e.m.ShellLine(e.ctx, e.pr.ID, r, d)
 		if err != nil || !strings.Contains(got, want) {
@@ -225,11 +225,11 @@ func TestCodexReviewRunsWithoutTheOperatorsMCPServers(t *testing.T) {
 		}
 	}
 	e.setKind(KindCodex, func(k *config.Kind) { k.MCPAllow = []string{"browser", "docs"} })
-	if got, err := e.m.ShellLine(e.ctx, e.pr.ID, role, d); err != nil || !strings.Contains(got, "review -c model_reasoning_effort=high -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base") {
+	if got, err := e.m.ShellLine(e.ctx, e.pr.ID, role, d); err != nil || !strings.Contains(got, "review -c model_reasoning_effort=high"+fullAccess()+" -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --base") {
 		t.Fatalf("all allowed: line = %q, %v", got, err)
 	}
 	e.setKind(KindCodex, func(k *config.Kind) { k.MCPAllow, k.MCPOff = nil, false })
-	if got, err := e.m.ShellLine(e.ctx, e.pr.ID, role, d); err != nil || !strings.Contains(got, "review -c model_reasoning_effort=high -c tool_output_token_limit=65536 --base") {
+	if got, err := e.m.ShellLine(e.ctx, e.pr.ID, role, d); err != nil || !strings.Contains(got, "review -c model_reasoning_effort=high"+fullAccess()+" -c tool_output_token_limit=65536 --base") {
 		t.Fatalf("mcp_off false: line = %q, %v", got, err)
 	}
 }

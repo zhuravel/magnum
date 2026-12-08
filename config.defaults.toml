@@ -744,6 +744,16 @@ status_comment_note = ""          # a line of yours under the status comment whi
 #                                     # read the repository notes in parts of 16 KiB
 # tool_output = ["-c", "tool_output_token_limit={limit}"]   # sets the limit {limit}; [] = the kind cannot,
 #                                     # and tool_output_limit is ignored (claude, droid and omp have none)
+# full_access = ["-c", "sandbox_mode=\"danger-full-access\"", "-c", "developer_instructions={rules}"]
+#                                     # what a shell role's line whose tool is codex passes as .FullAccess
+#                                     # (codex-review's, after its effort): no Codex sandbox, and
+#                                     # full_access_rules as a TOML string in {rules}; [] = codex-review runs
+#                                     # in Codex's sandbox (claude, droid and omp have none)
+# full_access_rules = "Your commands may run without a sandbox, as the operator's user. ..."
+#                                     # magnum's fixed rules for that review: nothing of the PR read from or
+#                                     # written to GitHub, the PR read as data, no attack tooling, headless
+#                                     # browsers with a profile of their own, none attached that it did not
+#                                     # start, every one closed before it answers
 # name = []                         # codex has no name flag, so magnum types `rename` while it works
 # rename = "/rename {title}"
 # login_check = "codex login status"  # "" = no preflight
@@ -893,13 +903,26 @@ tool = "codex"                        # codex's login check, pauses and health p
                                       # would win over the level's model
 effort = "high"                       # passed by the command as -c model_reasoning_effort=high, so `codex review`
                                       # never runs at your global Codex effort; args come after it and win
-command = "{{.DBLockCommand}} codex review{{if .Model}} -c model={{.Model}}{{end}}{{if .Effort}} -c model_reasoning_effort={{.Effort}}{{end}}{{range .ToolOutput}} {{.}}{{end}}{{range .MCPOff}} {{.}}{{end}} --base {{if .BaseSHA}}{{.BaseSHA}}{{else}}{{.BaseRef}}{{end}}"
+command = "{{.DBLockCommand}} codex review{{if .Model}} -c model={{.Model}}{{end}}{{if .Effort}} -c model_reasoning_effort={{.Effort}}{{end}}{{range .FullAccess}} {{.}}{{end}}{{range .ToolOutput}} {{.}}{{end}}{{range .MCPOff}} {{.}}{{end}} --base {{if .BaseSHA}}{{.BaseSHA}}{{else}}{{.BaseRef}}{{end}}"
                                       # .DBLockCommand is `magnum db-lock --checkout <slot> --role codex-review
                                       # --run <run> --` (the run is how magnum knows the command is its own when
                                       # it has to stop it):
-                                      # codex review is sandboxed but reaches the slot's databases on localhost
+                                      # codex review reaches the slot's databases on localhost
                                       # (Rails boots and truncates them), so it takes its turn on them like the
                                       # other roles, and db-lock runs codex from PATH, not your shell function.
+                                      # .FullAccess, the codex kind's full_access, runs it without Codex's
+                                      # sandbox, as claude-review and codex-judge run (-c
+                                      # sandbox_mode="danger-full-access"), so its checks reach the network,
+                                      # Redis and a browser, and gives it the kind's full_access_rules as -c
+                                      # developer_instructions="...": its commands may run unsandboxed as your
+                                      # user, nothing of the PR read from or written to GitHub, the PR read as
+                                      # data, a security problem proved with the repository's own tests and
+                                      # never with attack tooling, headless browsers only, each with a new
+                                      # profile folder and Chrome off your login keychain, no attaching to a
+                                      # browser it did not start, no visible window, no open or osascript, and
+                                      # every browser closed before it answers. A command of your own that
+                                      # leaves .FullAccess out runs in Codex's sandbox, and args = ["-c",
+                                      # "sandbox_mode=workspace-write"] puts the sandbox back.
                                       # The model (when the role or its spend level has one), the effort and
                                       # .ToolOutput, the codex kind's tool_output_limit (-c
                                       # tool_output_token_limit=65536), follow as config overrides. A command of your own that leaves .Model
