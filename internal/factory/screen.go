@@ -608,14 +608,14 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 	var qa stagingQARecord // staging_qa.go: each env's staging QA, in its cell and a line of the card
 	if t.State == registry.TaskPublished && len(row.Stagings) > 0 {
 		qa = readStagingQA(s.l.FactoryTaskDir(t.ID))
-		row.Stagings = withStagingQA(row.Stagings, s.cfg, t, qa)
+		row.Stagings = withStagingQA(row.Stagings, s.cfg, t.Repo, qa)
 	}
 	row.JiraStatus = jiraStatusOf(s.tracking, t, s.down)
 	row.Help = s.help(v, row)
 	s.taskWhy(v, &row)
 	cards := tui.FactoryCards{Task: s.taskCard(v, row)}
 	cards.Task.Stagings, cards.Task.JiraStatus, cards.Task.JiraPlan = row.Stagings, row.JiraStatus, jiraPlanOf(s.cfg, s.plans, t)
-	cards.Task.StagingQA = stagingQALines(s.cfg, t, qa)
+	cards.Task.StagingQA = stagingQALines(s.cfg, t.Repo, qa)
 	if v.pr != nil && len(row.Stagings) > 0 { // why no deploy-first line asks yet (deployFirst)
 		cards.Task.StagingUnread = v.pr.unread
 	}

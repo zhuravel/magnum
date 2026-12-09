@@ -142,6 +142,13 @@ type Runtime interface {
 	// as it is (runtime ask_fix.go).
 	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
+	// AskWalk is AskFix for the staging walker of your own PR without a task
+	// (staging_qa_own.go): it makes the work's fix row first when the work
+	// has none (head, the PR's head). AskFixAgain nudges the live session
+	// AskFix or AskWalk started for role (that walker's verdict the factory
+	// refused).
+	AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
+	AskFixAgain(ctx context.Context, w registry.PRWork, role config.Role, text string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -936,18 +943,24 @@ type Engine struct {
 	// tests.
 	stg          stagingReads
 	stagingWrite func(path string, b []byte) error
-	// walks are the staging QA walks in flight (staging_qa.go), by task and
-	// env, behind walkMu: their preparation off the loop (the factory's
-	// browser and the sign-in) and the walker's ask. signInRun runs a
-	// sign-in command (nil: runSignIn), and stagingQAFix hands a run's bugs
-	// to the PR's fixer (nil: queueQAFix): seams of the tests. signInDrops
-	// are the walks (walkKey) whose sign-in outputs go once their records
-	// are written (dropEndedSignIns).
+	// walks are the staging QA walks in flight (staging_qa.go), by subject
+	// and env (qaSubject.walkKey), behind walkMu: their preparation off the
+	// loop (the factory's browser and the sign-in) and the walker's ask.
+	// signInRun runs a sign-in command (nil: runSignIn), stagingQAFix hands
+	// a run's bugs to the PR's fixer (nil: queueQAFix), and printPDF prints
+	// a walk's report (nil: the factory's headless Chrome, copySet.PrintPDF):
+	// seams of the tests. signInDrops are the paths of the sign-in outputs
+	// (signInOutOf) that go once their walks' records are written
+	// (dropEndedSignIns). ownQAErr is the failed read of your own PRs the
+	// staging QA last logged (ownQAPRs: "" after a read that worked), the
+	// loop's own.
 	walkMu       sync.Mutex
 	walks        map[string]*stagingWalk
 	signInDrops  []string
 	signInRun    func(ctx context.Context, argv, extra, unset []string, out string) (int, error)
 	stagingQAFix func(ctx context.Context, id int64, ref PRRef, env, head string, run int, bugs string) (string, error)
+	printPDF     func(ctx context.Context, htmlPath, pdfPath string) error
+	ownQAErr     string
 	// esc is the record of the escape checks that run off the loop
 	// (escapes.go); its mutex guards it. ciSeen is, per published task, the
 	// head and result of the PR's CI the follow last wrote to its checks,
@@ -1558,9 +1571,11 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	states := e.followPRs(ctx, tasks, refs) // its moves are compare-and-set from published: a request's stop since wins
 	e.followStacks(ctx, tasks)              // stack.go: a published stacked PR once the task below it merged (the next tick's read)
-	stagings := e.stagingPass(tasks, refs, states)
+	own, listed := e.ownQAPRs(ctx, tasks)   // staging_qa_own.go: your own PRs no task carries, which staging QA walks too
+	stagings, ownStagings := e.stagingPass(tasks, refs, states, own)
 	e.stagingQAPass(ctx, tasks, refs, states, stagings, herdrUp) // staging_qa.go: the walks of the live heads, none without herdr
-	e.takeTracking(ctx)                                          // the last batch's reads of the issues, which the status files carry
+	e.stagingQAOwnPass(ctx, own, listed, ownStagings, herdrUp)
+	e.takeTracking(ctx) // the last batch's reads of the issues, which the status files carry
 	e.writePRStatuses(ctx, tasks, states, stagings)
 
 	if advance {

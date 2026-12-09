@@ -194,6 +194,12 @@ type PromptData struct {
 	// QAMaxPages and QAMaxShots are the walk's, as the local walker's are.
 	StagingEnv, StagingURL, StagingHead, StagingSite      string
 	StagingData, StagingSkill, StagingNotes, StagingLocal string
+	// StagingPR is set for the walk of your own PR that no task carries
+	// (staging_qa_own.go): the PR (owner/name#N), whose walker writes the
+	// acceptance checks itself (Acceptance, in QARun) from the PR's issue
+	// (Ticket, in QARun, "" when the PR names none or it could not be read)
+	// and the PR's changed files; "" in a task's walk.
+	StagingPR string
 	// Recommend and Recommendations are, in the turn that forms the
 	// recommendations of the local review's product questions
 	// (RecommendPrompt), the questions it gets and the file it writes, in

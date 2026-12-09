@@ -171,6 +171,10 @@ type fakeRuntime struct {
 	endAskFixes  []string
 	endAskFixErr error
 	onAskFix     func(w registry.PRWork, role config.Role, prompt string)
+	// walkHeads are the heads of the AskWalk calls (each one an AskFix too),
+	// againFixes the AskFixAgain calls (the work's id as askCall's task).
+	walkHeads  []string
+	againFixes []askCall
 	// The hooks (hooks_test.go): hookSocket is UseHookSocket's path, wakes
 	// the Wake calls and wakeCtxs their contexts, observes the Observe
 	// calls, waitWakes the WaitWakes calls; order is the sequence of the
@@ -322,6 +326,23 @@ func (f *fakeRuntime) EndAskFix(_ context.Context, _ registry.PRWork, role strin
 	defer f.mu.Unlock()
 	f.endAskFixes = append(f.endAskFixes, role)
 	return f.endAskFixErr
+}
+
+// AskWalk records the ask as AskFix does, with the work's head in walkHeads.
+func (f *fakeRuntime) AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string,
+	env map[string]string) (string, error) {
+	f.mu.Lock()
+	f.walkHeads = append(f.walkHeads, head)
+	f.mu.Unlock()
+	return f.AskFix(ctx, w, role, prompt, dir, env)
+}
+
+// AskFixAgain records the nudge in againFixes (the work's id as its task).
+func (f *fakeRuntime) AskFixAgain(_ context.Context, w registry.PRWork, role config.Role, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.againFixes = append(f.againFixes, askCall{task: w.ID, role: role.Name, prompt: text})
+	return nil
 }
 
 // againCalls are the AskAgain calls so far.
