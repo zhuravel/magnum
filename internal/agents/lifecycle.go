@@ -60,10 +60,14 @@ func (m *Manager) Quit(ctx context.Context, s store.Session) error {
 // (QuitLookError.Digest) the hard quit may clear ("": a bare composer
 // only), and DraftDir the folder that text is saved to before (one file per
 // clear, 0600; paths.Layout.PRDrafts), whose parent the write is confined
-// to: a DraftDir that is a symlink gets nothing.
+// to: a DraftDir that is a symlink gets nothing. Draft is the file an
+// earlier hard quit saved that text to (its ForceOutcome.Draft): a look
+// that finds the text names that file and saves no other copy while it is
+// a regular file, and saves the text again otherwise.
 type ForceTerms struct {
 	Composer string
 	DraftDir string
+	Draft    string
 }
 
 // ForceOutcome is what QuitOrForce did past the plain quit: Forced, the
@@ -430,7 +434,9 @@ func quitBusy(s store.Session, waited error) error {
 // keys need its agent at rest at a bare composer: text typed during the
 // wait after the ctrl+c (a person's) would get /exit appended and go as a
 // prompt, then its pane closed. A refusal is its *QuitLookError, with no
-// exit keys and no close, the session unchanged.
+// exit keys and no close, the session unchanged; the text the hard quit
+// saved and may clear, still there (a ctrl+c does not clear a
+// placeholder), gets the close in place of the exit keys (exitKeysRelook).
 func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, waited error, keys *keyPlan) error {
 	switch gone, err := m.beforeKeys(ctx, s, pane); {
 	case err != nil:
@@ -439,30 +445,14 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		return m.retire(ctx, s)
 	}
 	if k, ok := m.kindSpec(m.sessionKind(s)); ok && len(k.ExitKeys) > 0 {
-		leader, quit, err := m.exitKeysLook(ctx, s, pane, keys.leader)
+		quit, still, err := m.forceExitKeys(ctx, s, pane, waited, keys, k.ExitKeys)
 		switch {
 		case err != nil:
-			return fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
+			return err
 		case quit:
 			return m.retire(ctx, s)
 		}
-		if quit, err := m.exitKeysRelook(ctx, keys); err != nil || quit {
-			if err != nil {
-				return err
-			}
-			return m.retire(ctx, s)
-		}
-		sent, timedOut, err := m.sendExitKeys(ctx, s, pane, k.ExitKeys, leader)
-		switch {
-		case err == nil && timedOut == nil:
-			return m.retire(ctx, s)
-		case err != nil && (sent || ctx.Err() != nil || errors.Is(err, ErrBusy)): // ErrBusy: no longer the proven agent's pane, nothing typed
-			return fmt.Errorf("agents: quit session %d: %w", s.ID, err)
-		case err != nil: // keys herdr refused (invalid_key, say): the close is all that is left
-			m.logErr(ctx, err, "agents: exit keys to %s pane %s of session %d: %v", s.Role, pane, s.ID, err)
-		default:
-			waited = timedOut
-		}
+		waited = still
 	}
 	if err := m.d.Herdr.PaneClose(ctx, pane); err != nil && !isGone(err) {
 		return fmt.Errorf("agents: quit session %d: %w: %w; close pane %s: %w", s.ID, ErrBusy, waited, pane, err)
@@ -476,13 +466,65 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 	return nil
 }
 
-// exitKeysRelook is keys.relook right before the hard quit's exit keys, a
-// bare composer needed (forceQuit); nothing to look at without one.
-func (m *Manager) exitKeysRelook(ctx context.Context, keys *keyPlan) (quit bool, err error) {
-	if keys.relook == nil {
-		return false, nil
+// forceExitKeys is forceQuit's exit keys, exit, for session s's pane,
+// whose wait after the ctrl+c timed out (waited): their looks first
+// (exitKeysLook, then exitKeysRelook), then the keys and the wait for an
+// idle shell (sendExitKeys). quit: the agent quit, by them or before; else
+// still is the timeout the close goes on from (a wait that ran out after
+// them, waited when they did not go), or err why neither may come.
+func (m *Manager) forceExitKeys(ctx context.Context, s store.Session, pane string, waited error, keys *keyPlan, exit []string) (quit bool, still, err error) {
+	leader, quit, err := m.exitKeysLook(ctx, s, pane, keys.leader)
+	switch {
+	case err != nil:
+		return false, nil, fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
+	case quit:
+		return true, nil, nil
 	}
-	return keys.relook(ctx, exitKeysWhen, "")
+	switch quit, kept, err := m.exitKeysRelook(ctx, s, waited, keys); {
+	case err != nil:
+		return false, nil, err
+	case quit:
+		return true, nil, nil
+	case kept: // saved text a ctrl+c left: the keys would append to it, so the close alone
+		return false, waited, nil
+	}
+	sent, timedOut, err := m.sendExitKeys(ctx, s, pane, exit, leader)
+	switch {
+	case err == nil && timedOut == nil:
+		return true, nil, nil
+	case err != nil && (sent || ctx.Err() != nil || errors.Is(err, ErrBusy)): // ErrBusy: no longer the proven agent's pane, nothing typed
+		return false, nil, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+	case err != nil: // keys herdr refused (invalid_key, say): the close is all that is left
+		m.logErr(ctx, err, "agents: exit keys to %s pane %s of session %d: %v", s.Role, pane, s.ID, err)
+		return false, waited, nil
+	}
+	return false, timedOut, nil
+}
+
+// exitKeysRelook is keys.relook right before the hard quit's exit keys, a
+// bare composer needed (forceQuit); nothing to look at without one. kept:
+// the composer still holds the text the hard quit was allowed to clear
+// (keys.allow, a digest), which its look saved before its first key and
+// which its ctrl+c did not clear (a placeholder, a suggestion the screen
+// shows as text): the exit keys would append to it, and the pane is closed
+// in their place. Any other text refuses them (LookComposer), a person's
+// typed since included. A look that cannot read the pane is a wait, as
+// exitKeysLook's: ErrBusy, with waited, the timeout of the wait after the
+// ctrl+c, in the chain.
+func (m *Manager) exitKeysRelook(ctx context.Context, s store.Session, waited error, keys *keyPlan) (quit, kept bool, err error) {
+	if keys.relook == nil {
+		return false, false, nil
+	}
+	quit, err = keys.relook(ctx, exitKeysWhen, "")
+	switch look, isLook := errors.AsType[*QuitLookError](err); {
+	case err == nil:
+		return quit, false, nil
+	case isLook && look.Cause == LookComposer && keys.allow != "" && look.Digest == keys.allow:
+		return false, true, nil
+	case isLook:
+		return false, false, err
+	}
+	return false, false, fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
 }
 
 // exitKeysLook is forceQuit's look at pane, session s's, right before its

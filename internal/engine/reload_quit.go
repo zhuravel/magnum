@@ -86,8 +86,10 @@ func kvPRReloadQuit(prID int64) string { return fmt.Sprintf("pr.%d.reload_quit",
 // reloadWait is the PR's wait for session Session's quit: since when it
 // failed (Begun), its class and since when and how many tries it has been
 // in it, for a composer that was not bare the digest of the text it showed
-// and since when it showed that text, and the file a hard quit saved that
-// text to (Draft), which the wait's words name from then on.
+// and since when it showed that text, and the file a hard quit saved a
+// composer's text to (Draft), which the wait's words name from then on, and
+// the digest of that text (DraftOf), whose next hard quit gets that file
+// (ForceTerms.Draft) and saves no other copy.
 type reloadWait struct {
 	Session       int64     `json:"session"`
 	Begun         time.Time `json:"begun"`
@@ -97,6 +99,7 @@ type reloadWait struct {
 	Composer      string    `json:"composer,omitempty"`
 	ComposerSince time.Time `json:"composer_since,omitzero"`
 	Draft         string    `json:"draft,omitempty"`
+	DraftOf       string    `json:"draft_of,omitempty"`
 }
 
 // saved is the words that name w's draft ("" none).
@@ -105,6 +108,15 @@ func (w reloadWait) saved() string {
 		return ""
 	}
 	return "; what its composer held is saved in " + w.Draft
+}
+
+// draftOf is the file w's hard quit saved the composer's text of digest to
+// ("" none, or a file of another text).
+func (w reloadWait) draftOf(digest string) string {
+	if digest == "" || w.DraftOf != digest {
+		return ""
+	}
+	return w.Draft
 }
 
 // composerStayed reports whether w's composer showed the same text for
@@ -218,7 +230,7 @@ func (e *Engine) decideReload(ctx context.Context, job *roundJob, s store.Sessio
 			return d
 		}
 		if composerStayed(d.w, now, e.cfg.Daemon.HumanCooldown.Duration) {
-			d.terms.Composer = d.w.Composer // the text that stayed, from an earlier look's refusal
+			d.terms.Composer, d.terms.Draft = d.w.Composer, d.w.draftOf(d.w.Composer) // the text that stayed, from an earlier look's refusal
 		}
 		d.why = "it was still its pane's foreground after its quit's keys"
 		return d
@@ -246,7 +258,7 @@ func (e *Engine) decideReload(ctx context.Context, job *roundJob, s store.Sessio
 		d.wait = e.reloadWaits(ctx, job, s, d.w, now, why, todo, err)
 		return d
 	}
-	d.terms.Composer = d.w.Composer
+	d.terms.Composer, d.terms.Draft = d.w.Composer, d.w.draftOf(d.w.Composer)
 	d.why = fmt.Sprintf("its look before the keys refused them for %s (%s)", humanDuration(now.Sub(d.w.Since)), err)
 	return d
 }
@@ -333,7 +345,7 @@ func (e *Engine) reloadHardRefused(ctx context.Context, job *roundJob, w reloadW
 func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Session, d reloadDecision, out agents.ForceOutcome, err error) error {
 	w, now := d.w, d.now
 	if out.Draft != "" {
-		w.Draft = out.Draft
+		w.Draft, w.DraftOf = out.Draft, d.terms.Composer // the text the look let through: of the digest it allowed
 		e.toastDraft(job, s, out.Draft)
 	}
 	switch look, isLook := errors.AsType[*agents.QuitLookError](err); {

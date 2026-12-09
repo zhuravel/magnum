@@ -583,3 +583,78 @@ func TestAHardQuitsExitKeysWaitForABareComposer(t *testing.T) {
 		})
 	}
 }
+
+// Composer text that a ctrl+c does not clear (a placeholder, a suggestion
+// the screen shows as text), which the hard quit was allowed to clear and
+// has saved, gets no exit keys appended at the look before them: the pane
+// is closed in their place, as when herdr refuses them, and the session
+// closed. The text is in one draft file: this try's, or the one an earlier
+// try saved when the caller names it (ForceTerms.Draft). Before, each try
+// saved another copy, refused its exit keys and tried again, until the
+// wait was charged.
+func TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves(t *testing.T) {
+	for _, on := range hintBackends {
+		for _, earlier := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, an earlier draft: %t", on.name, earlier), func(t *testing.T) {
+				e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+				screen := composerWith("half a thought")
+				show(b, pane, screen)
+				dir := filepath.Join(t.TempDir(), "drafts")
+				terms := ForceTerms{Composer: composerDigest(screen), DraftDir: dir}
+				if earlier {
+					terms.Draft = filepath.Join(dir, "claude-review-earlier.txt")
+					if err := os.MkdirAll(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(terms.Draft, []byte("half a thought\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) { return terms, true })
+				if err != nil || !out.Forced {
+					t.Fatalf("quit = %v (%+v), want the hard quit done", err, out)
+				}
+				if got := keysPressed(b, pane); len(got) < 2 || slices.ContainsFunc(got, func(k string) bool { return k != "ctrl+c" }) {
+					t.Fatalf("keys to the review's pane %q, want its ctrl+c alone, no exit keys", got)
+				}
+				if !paneClosed(b, pane) {
+					t.Fatal("the review's pane is open, want it closed in place of the exit keys")
+				}
+				if got, err := e.st.SessionByID(e.ctx, s.ID); err != nil || got.State != store.SessionClosed {
+					t.Fatalf("session %+v (%v), want closed", got, err)
+				}
+				if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+					t.Fatalf("drafts %v (%v), want one file", files, err)
+				}
+				if earlier && out.Draft != terms.Draft {
+					t.Fatalf("draft %q, want the earlier one %q", out.Draft, terms.Draft)
+				}
+			})
+		}
+	}
+}
+
+// A pane that cannot be read at the hard quit's look before its exit keys
+// (a backend's passing failure) is a wait, as exitKeysLook's own failures
+// are: ErrBusy with the wait's timeout in the chain, no exit keys and no
+// close. Before, that error came back alone, and the engine charged it.
+func TestAHardQuitsLookBeforeItsExitKeysThatCannotReadWaits(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			_, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				onCtrlC(b, pane, 2, func() { b.Fail("Get", errors.New("connection reset by peer")) })
+				return ForceTerms{DraftDir: t.TempDir()}, true
+			})
+			if !errors.Is(err, ErrBusy) || !herdr.IsTimeout(err) {
+				t.Fatalf("quit = %v, want a wait (ErrBusy) with the timeout of the wait after its ctrl+c", err)
+			}
+			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c", "ctrl+c", "ctrl+c"}) {
+				t.Fatalf("keys to the review's pane %q, want the four ctrl+c and no exit keys", got)
+			}
+			if paneClosed(b, pane) {
+				t.Fatal("the review's pane was closed, want it left open")
+			}
+		})
+	}
+}

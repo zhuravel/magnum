@@ -260,6 +260,39 @@ func TestADraftSavedByAHardQuitThatWaitedIsToasted(t *testing.T) {
 	}
 }
 
+// A hard quit that saved the composer's text and then could not go on
+// passes that file on to the next hard quit of the same text
+// (ForceTerms.Draft), so agents saves no second copy: one draft and one
+// toast per text, whatever the number of tries. Before, each try saved a
+// copy of its own.
+func TestAHardQuitPassesItsDraftOnToTheNextTryOfTheSameText(t *testing.T) {
+	held := &agents.QuitLookError{SessionID: 1, Cause: agents.LookComposer, What: "claude-review's composer is not bare",
+		When: "before its ctrl+c, no key sent", Digest: "d1"}
+	refused := fmt.Errorf("agents: quit session 1: pane p9 no longer shows claude-review's agent (pid 7311) leading its foreground at its ctrl+c, no key sent: %w; its pane showed no idle shell within 1s", agents.ErrBusy)
+	var draft string
+	h := reloadQuitPRSet(t, held, func(h *harness) {
+		draft = filepath.Join(draftsOf(h), "claude-review-"+fakeDraftAt+".txt")
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) {
+			return agents.ForceOutcome{Draft: draft}, refused
+		}
+	})
+	stay := h.cfg.Daemon.HumanCooldown.Duration
+	for range int(stay/busyRetry) + 4 {
+		if len(h.ag.terms()) >= 2 {
+			break
+		}
+		h.retryAfter(busyRetry)
+	}
+	terms := h.ag.terms()
+	if len(terms) < 2 || terms[0].Draft != "" || terms[1].Composer != "d1" || terms[1].Draft != draft {
+		t.Fatalf("hard quit terms %+v, want the second of d1 to name the first's draft %s", terms, draft)
+	}
+	h.flush()
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want one naming the draft %s", h.nh.shown(), draft)
+	}
+}
+
 // A hard quit whose look again before its second ctrl+c or its exit keys
 // refused (its agent at work after the first, a dialog, text typed in its
 // composer, another group leading the pane: agents' relookAt,

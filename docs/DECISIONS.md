@@ -8700,6 +8700,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: TestAHardQuitsExitKeysWaitForABareComposer (agents) and
     TestADraftSavedByAHardQuitThatWaitedIsToasted (engine). TestAHardQuitSavesTheComposersTextBeforeItClearsIt
     (agents) now has its Claude clear the composer at a ctrl+c, as Claude Code does.
+  - The review of dad0f8a1 found that the hard quit looped on composer text that a ctrl+c does not clear (a
+    placeholder, a suggestion that the screen shows as text). The look cannot tell such text from typed
+    text. Each try saved the text to a new draft and toasted it, and then the look before the exit keys
+    refused it, until the wait was charged after 45 minutes.
+  - Now, if the look before the exit keys finds the text whose digest the hard quit may clear
+    (`keyPlan.allow`, already saved), the exit keys do not go, because they would append to it. The pane is
+    closed in their place, as when herdr refuses the exit keys. Any other text keeps the refusal, so text that
+    a person typed since stays safe.
+  - The engine keeps the digest of the saved text with the wait (`reloadWait.DraftOf`). The next hard quit of
+    the same text gets that file (`agents.ForceTerms.Draft`), and the look saves no other copy while the file
+    is a regular file. That gives one draft file and one toast per text, whatever the number of tries.
+  - The look before the exit keys that cannot read the pane is a wait (ErrBusy, with the timeout of the wait
+    after the ctrl+c), as the other failures of `exitKeysLook` are. Before, that error came back alone, and the
+    engine charged a passing failure of the backend.
+  - Tests, failing first: TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves and
+    TestAHardQuitsLookBeforeItsExitKeysThatCannotReadWaits (agents),
+    TestAHardQuitPassesItsDraftOnToTheNextTryOfTheSameText (engine). The first also fails when the look
+    before the exit keys allows the saved text.
+  - New export: `agents.ForceTerms.Draft`.
 
 ## Screens and commands
 
