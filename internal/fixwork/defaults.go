@@ -160,7 +160,9 @@ func MergeLocalDefaults(defaults, found []LocalDefault) []LocalDefault {
 // LocalDefaultsWords names defaults, the defaults fixers took on local
 // findings, as information, with the reports that say the other options:
 // "1 default on a local finding: F1 P2 app/a.rb:19 (it holds nothing; the
-// fixer's report names the other option: <report>)"; "" for none.
+// fixer's report names the other option: <report>)"; "" for none. The words
+// count the reports, never the fixers: one role writes every cycle's report,
+// so two reports are "the reports".
 func LocalDefaultsWords(defaults []LocalDefault) string {
 	if len(defaults) == 0 {
 		return ""
@@ -176,7 +178,7 @@ func LocalDefaultsWords(defaults []LocalDefault) string {
 	s := fmt.Sprintf("%s: %s (%s nothing", textx.Count(len(defaults), "default on a local finding", "defaults on local findings"),
 		strings.Join(names, ", "), textx.Plural(len(defaults), "it holds", "they hold"))
 	if len(reports) > 0 {
-		s += fmt.Sprintf("; %s %s: %s", textx.Plural(len(reports), "the fixer's report names", "the fixers' reports name"),
+		s += fmt.Sprintf("; %s %s: %s", textx.Plural(len(reports), "the fixer's report names", "the reports name"),
 			textx.Plural(len(defaults), "the other option", "the other options"), strings.Join(reports, ", "))
 	}
 	return s + ")"

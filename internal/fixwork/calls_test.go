@@ -162,8 +162,10 @@ func TestTheDefaultsOnLocalFindingsAreNamedOnceEachWithTheirReports(t *testing.T
 		t.Fatalf("a settle run again records %+v, want the two defaults once", again)
 	}
 	all := MergeLocalDefaults(again, []LocalDefault{{ID: "F1", Priority: "P3", Place: "app/c.rb:8", Report: "/r/2.md"}})
-	want := "3 defaults on local findings: F2 app/b.rb:4, F1 P2 app/a.rb:19, F1 P3 app/c.rb:8 (they hold nothing; the fixers' reports " +
-		"name the other options: /r/1.md, /r/2.md)"
+	// Two reports are two cycles' reports, which one fixer can write: the
+	// words count the reports, never the fixers.
+	want := "3 defaults on local findings: F2 app/b.rb:4, F1 P2 app/a.rb:19, F1 P3 app/c.rb:8 (they hold nothing; the reports name " +
+		"the other options: /r/1.md, /r/2.md)"
 	if got := LocalDefaultsWords(all); got != want {
 		t.Errorf("LocalDefaultsWords = %q, want %q", got, want)
 	}

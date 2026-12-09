@@ -967,8 +967,9 @@ func TestATaskRowWithAPRCarriesItForTheFixKeys(t *testing.T) {
 
 // The defaults the factory's fixers took on a PR (fix_defaults.go) end its
 // row's long form as information, with their links and how you pick the
-// other option, whatever else the row waits on; a PR with none says nothing
-// of them.
+// other option, whatever else the row waits on, those on the local
+// review's findings after them, with the fixer's report; a PR with none
+// says nothing of them.
 func TestAPRRowListsTheDefaultsTheFixersTook(t *testing.T) {
 	r := newScreenRig(t)
 	r.withMagnum()
@@ -977,16 +978,19 @@ func TestAPRRowListsTheDefaultsTheFixersTook(t *testing.T) {
 	r.pr(4550, func(v *PRState) {
 		v.HasOpen, v.Open = true, verdict(engine.OpenIdle, "nothing to do")
 		v.Defaults = []fixwork.DefaultCall{{Thread: 4302867001, URL: link, Priority: "P2", Place: "app/models/offer.rb:42"}}
+		v.LocalDefaults = []fixwork.LocalDefault{{ID: "F1", Priority: "P2", Place: "app/models/offer.rb:19", Report: "/r/fx-fixer.md"}}
 	})
 	r.publishedTask("PR-12351", 4551)
 	r.pr(4551, func(v *PRState) { v.HasOpen, v.Open = true, verdict(engine.OpenIdle, "nothing to do") })
 	d := r.data(time.Time{})
 	want := "1 default taken (the fixer took the safer option of your call; `magnum fix example/talkable#4550 --decide <thread>=\"<your choice>\"` " +
 		"picks the other one): " + link
+	want += " · 1 default on a local finding: F1 P2 app/models/offer.rb:19 (it holds nothing; the fixer's report names the other option: " +
+		"/r/fx-fixer.md)"
 	if w := rowOf(t, d, "PR-12350").WaitsOn[0]; !strings.HasSuffix(w.Long, " · "+want) {
 		t.Errorf("the row's long form %q, want it to end with %q", w.Long, want)
 	}
-	if w := rowOf(t, d, "PR-12351").WaitsOn[0]; strings.Contains(w.Long, "default taken") {
+	if w := rowOf(t, d, "PR-12351").WaitsOn[0]; strings.Contains(w.Long, "default taken") || strings.Contains(w.Long, "local finding") {
 		t.Errorf("a row with no default says %q", w.Long)
 	}
 }

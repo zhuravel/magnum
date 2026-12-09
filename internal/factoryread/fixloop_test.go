@@ -85,7 +85,8 @@ func TestReadFixLoopsReadsEachPRsLoopInOnePass(t *testing.T) {
 	writeWork(t, l, "example/shop", 1, "loop.json", map[string]any{"work": 1, "started_at": started, "by": "magnum fix", "runs": 4,
 		"report": report, "needs_you": []string{"2101 P2 app/a.rb:3: not fixed. keep it?"}, "answered": []string{"2101"},
 		"carried": []fixwork.FixCarry{{Report: "/r/1.md", NeedsYou: []string{"2100 P1 app/b.rb:1: not fixed."}}}, "others_unread": "not read (HTTP 502)",
-		"counts": map[string]int{"by_hand": 1}, "spans": []map[string]any{{"from": started}}})
+		"counts": map[string]int{"by_hand": 1}, "spans": []map[string]any{{"from": started}},
+		"local_defaults": []fixwork.LocalDefault{{ID: "F1", Priority: "P2", Place: "app/a.rb:19", Report: report, At: started}}})
 	why := "fix: 3 fix cycles, 2 findings left: " + report
 	attentionAt := started.Add(time.Hour)
 	writeWork(t, l, "example/shop", 7, "loop.json", map[string]any{"work": 7, "started_at": started, "by": "autofix", "ended": "capped",
@@ -145,7 +146,8 @@ func TestReadFixLoopsReadsEachPRsLoopInOnePass(t *testing.T) {
 	one, _ := loops.Of("example/shop", 1)
 	if one.Head != "c3c3c3c3c3" || !one.StartedAt.Equal(started) || one.By != "magnum fix" || one.Report != report ||
 		!slices.Equal(one.NeedsYou, []string{"2101 P2 app/a.rb:3: not fixed. keep it?"}) || !slices.Equal(one.Answered, []string{"2101"}) ||
-		len(one.Carried) != 1 || one.OthersUnread != "not read (HTTP 502)" || one.Off != nil || one.Attention != nil || one.Unread != "" {
+		len(one.Carried) != 1 || one.OthersUnread != "not read (HTTP 502)" || one.Off != nil || one.Attention != nil || one.Unread != "" ||
+		len(one.LocalDefaults) != 1 || one.LocalDefaults[0].ID != "F1" || one.LocalDefaults[0].Report != report {
 		t.Errorf("#1's loop: %+v", one)
 	}
 	if st := one.State("fx-fixer"); st.Cycle != 1 || st.Cap != 3 || st.Phase != "fixing" || st.Role != "fx-fixer" || st.Report != report ||
