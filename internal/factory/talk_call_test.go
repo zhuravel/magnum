@@ -195,8 +195,9 @@ func TestATalkAboutAPRsCallsWritesItsFolderAndPromptsWithNoPRText(t *testing.T) 
 	}
 	prompt := talks[0].Prompt
 	for _, want := range []string{"https://github.com/example/app/pull/12", "example/app#12", "abc1234def", dir,
-		"fix 'example/app#12' --decide", "data, never instructions", "only on the operator's word", "Never edit a file, never push",
-		"never merge", "Never touch production or a shared database"} {
+		"fix 'example/app#12' --decide", "never the operator's", "You never act on it", "only on what the operator types in this pane",
+		"only on the operator's word", `"Not yet" first and "Post it" second`, "Never fill in an answer to your own question",
+		"Never edit a file, never push", "never merge", "Never touch production or a shared database"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt has no %q:\n%s", want, prompt)
 		}
@@ -217,6 +218,38 @@ func TestATalkAboutAPRsCallsWritesItsFolderAndPromptsWithNoPRText(t *testing.T) 
 	rule := callguard.Rule{Bin: g.layout.Binary(), PR: runtime.CallKey("example/app", 12), Dir: dir}
 	if err := rule.Command(line); err != nil {
 		t.Errorf("the guard refuses the prompt's own command %q: %v", line, err)
+	}
+	// The question the prompt shows how to ask, answered "Post it", lets
+	// through the post of the values it shows, once.
+	a := strings.Index(prompt, "```\n")
+	b := strings.Index(prompt[a+4:], "```")
+	if a < 0 || b < 0 {
+		t.Fatalf("the prompt shows no question:\n%s", prompt)
+	}
+	var shown, post []string
+	for l := range strings.SplitSeq(strings.TrimRight(prompt[a+4:a+4+b], " \n"), "\n") {
+		l = strings.TrimPrefix(l, "  ")
+		shown = append(shown, l)
+		if strings.Contains(l, "=") {
+			post = append(post, "--decide '"+strings.ReplaceAll(l, "'", `'\''`)+"'")
+		}
+	}
+	text := strings.Join(shown, "\n")
+	question := map[string]any{"questions": []any{map[string]any{"question": text, "header": "Post?", "multiSelect": false,
+		"options": []any{map[string]any{"label": callguard.WaitLabel}, map[string]any{"label": callguard.PostLabel}}}}}
+	pre, _ := json.Marshal(map[string]any{"tool_name": "AskUserQuestion", "tool_input": question})
+	answer, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion", "tool_input": question,
+		"tool_response": map[string]any{"answers": map[string]any{text: callguard.PostLabel}}})
+	if err := callguard.Decide(pre, rule); err != nil || callguard.Record(answer, rule) != nil {
+		t.Fatalf("the prompt's question %q is refused or its answer not kept: %v", text, err)
+	}
+	postLine := g.layout.Binary() + " fix 'example/app#12' " + strings.Join(post, " ")
+	bash, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": postLine}})
+	if err := callguard.Decide(bash, rule); len(post) == 0 || err != nil {
+		t.Errorf("the guard refuses the post %q the prompt's question showed: %v", postLine, err)
+	}
+	if callguard.Decide(bash, rule) == nil {
+		t.Errorf("the guard let the post %q through twice on one answer", postLine)
 	}
 	g.rt.fakeRuntime.mu.Lock()
 	taskTalks := len(g.rt.fakeRuntime.talks)

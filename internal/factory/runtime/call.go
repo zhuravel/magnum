@@ -1,7 +1,7 @@
 package runtime
 
-// The call liaison of a PR (DECISIONS "You talk with an agent about a PR's
-// call"): the agent you talk with about the calls a PR's fixer left you, one
+// The call liaison of a PR (DECISIONS "A PR's call liaison talks with you
+// about its calls and posts your decision alone"): the agent you talk with about the calls a PR's fixer left you, one
 // per PR, on a row of its own in the factory's agents store, apart from the
 // tasks' rows, their liaisons' and the fixers': repository
 // factory-call/<owner>.<name>, numbered by the PR's number (node id
@@ -13,8 +13,9 @@ package runtime
 // of its own named for the PR (callLabel), whose working directory is its
 // folder, never the PR's copy or checkout, with a PreToolUse hook of
 // Claude's (callGuard: `magnum factory call-guard`) that lets its shell run
-// nothing but `magnum fix <its PR> --decide`; its role's tools are reads,
-// its shell and the question dialog. TalkCall starts it or finds it, as Talk
+// nothing but `magnum fix <its PR> --decide`, a post only after you picked
+// "Post it" in a question that showed it (its PostToolUse hook keeps your
+// answer); its role's tools are reads, its shell and the question dialog. TalkCall starts it or finds it, as Talk
 // does a task's liaison; ParkCalls parks it once its PR's calls are
 // answered, the PR closed or merged, or it idled for its role's timeout.
 
@@ -23,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory/callguard"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -228,12 +231,16 @@ func (r *Runtime) TalkCall(ctx context.Context, c CallTalk) (string, error) {
 
 // startCall starts role, the call liaison of the PR key names, on its row
 // pr: its guard written to its folder dir (callGuard) and named to Claude
-// (--settings), its workspace in dir, its agent resumed from the role's
-// newest parked or lost conversation when it has one. It returns the live
-// session.
+// (--settings), your last answer to its questions voided (a started or
+// resumed agent posts on a new one alone), its workspace in dir, its agent
+// resumed from the role's newest parked or lost conversation when it has
+// one. It returns the live session.
 func (r *Runtime) startCall(ctx context.Context, key string, pr store.PR, role config.Role, dir string) (store.Session, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return store.Session{}, err
+	}
+	if err := os.Remove(filepath.Join(dir, callguard.AskedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return store.Session{}, fmt.Errorf("its last answer: %w", err)
 	}
 	guard, err := r.writeCallGuard(dir, key)
 	if err != nil {
@@ -260,38 +267,63 @@ func (r *Runtime) startCall(ctx context.Context, key string, pr store.PR, role c
 const CallGuardFile = ".call-guard.json"
 
 // CallGuardTimeout is how long Claude waits for the guard's answer (the
-// hook's timeout, in seconds): a check that does not answer lets the tool
-// call go on, as Claude's hooks do, so it is long enough for a slow disk.
+// hook's timeout, in seconds), long enough for a slow disk: a check that
+// does not answer within it refuses the tool call (the hook's onFailure
+// "block", Claude Code 2.1.295 or later).
 const CallGuardTimeout = 30
 
-// CallGuardCommand is the hook command of the call liaison of the PR key
-// names, whose folder is dir: `<magnum> factory call-guard --pr <key>
-// --bin <magnum> --dir <dir>`, its binary bin (the factory daemon's own
-// build), each value shell-quoted. Any failure of the check that is no
+// CallGuardCommand is the PreToolUse hook command of the call liaison of
+// the PR key names, whose folder is dir: `<magnum> factory call-guard --pr
+// <key> --bin <magnum> --dir <dir>`, its binary bin (the factory daemon's
+// own build), each value shell-quoted. Any failure of the check that is no
 // answer of its own (no binary, a crash) exits 2 too, which Claude takes as
 // a refusal: the guard fails closed.
 func CallGuardCommand(bin, key, dir string) string {
+	return guardCommand(bin, "", key, dir)
+}
+
+// CallRecordCommand is the PostToolUse hook command of the call liaison of
+// the PR key names after each of its questions: CallGuardCommand's with
+// --record, which keeps your answer in dir (callguard.Record) for the post
+// it lets through.
+func CallRecordCommand(bin, key, dir string) string {
+	return guardCommand(bin, "--record ", key, dir)
+}
+
+// guardCommand is the call guard's command line, flag (with its trailing
+// blank) before its rule.
+func guardCommand(bin, flag, key, dir string) string {
 	q := execx.ShellQuote(bin)
-	return q + " factory call-guard --pr " + execx.ShellQuote(key) + " --bin " + q + " --dir " + execx.ShellQuote(dir) + " || exit 2"
+	return q + " factory call-guard " + flag + "--pr " + execx.ShellQuote(key) + " --bin " + q + " --dir " + execx.ShellQuote(dir) +
+		" || exit 2"
 }
 
 // writeCallGuard writes the call liaison's guard to its folder dir
 // (CallGuardFile): Claude settings with one PreToolUse hook on every tool
 // ("*"), CallGuardCommand for the PR key names, which lets through the
 // reads of dir, the question dialog and, of the shell, only `magnum fix
-// <key> --decide` (internal/factory/callguard). It returns the file's path.
+// <key> --decide`, a post only on your answer (internal/factory/callguard),
+// and one PostToolUse hook on the question dialog, CallRecordCommand, which
+// keeps that answer. Both block when they fail or time out. It returns the
+// file's path.
 func (r *Runtime) writeCallGuard(dir, key string) (string, error) {
 	type hook struct {
-		Type    string `json:"type"`
-		Command string `json:"command"`
-		Timeout int    `json:"timeout"`
+		Type      string `json:"type"`
+		Command   string `json:"command"`
+		Timeout   int    `json:"timeout"`
+		OnFailure string `json:"onFailure"`
 	}
 	type matcher struct {
 		Matcher string `json:"matcher"`
 		Hooks   []hook `json:"hooks"`
 	}
-	settings := map[string]any{"hooks": map[string][]matcher{"PreToolUse": {{Matcher: "*", Hooks: []hook{{Type: "command",
-		Command: CallGuardCommand(r.binary(), key, dir), Timeout: CallGuardTimeout}}}}}}
+	bin := r.binary()
+	settings := map[string]any{"hooks": map[string][]matcher{
+		"PreToolUse": {{Matcher: "*", Hooks: []hook{{Type: "command", Command: CallGuardCommand(bin, key, dir),
+			Timeout: CallGuardTimeout, OnFailure: "block"}}}},
+		"PostToolUse": {{Matcher: "AskUserQuestion", Hooks: []hook{{Type: "command", Command: CallRecordCommand(bin, key, dir),
+			Timeout: CallGuardTimeout, OnFailure: "block"}}}},
+	}}
 	b, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return "", err

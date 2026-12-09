@@ -6535,15 +6535,34 @@ stages = [
   `diff.patch` (the PR's diff, its head in `calls.json`). A file it could not read is left out. Its prompt carries
   the PR's key, link and head and the folder's path, never the PR's text. It explains the calls and answers your
   questions, and it posts a decision only on your yes in its pane, with `magnum fix <owner/name#N> --decide
-  '<thread>=<reply>'`, the call card's own post. Its fences are three. Claude's `--tools` keeps it to its reads,
-  its shell and the question dialog, and `--disallowedTools mcp__*` denies every MCP tool (the role's `args`).
-  The runtime adds a PreToolUse hook on every tool (`magnum factory call-guard`, in a `--settings` file in the
-  folder) that refuses a read outside the folder and every shell command but that `magnum fix` on its PR, with
+  '<thread>=<reply>'`, the call card's own post. Before a post it asks you with one question whose text shows each
+  `--decide` value on a line of its own, its options `Not yet` first and `Post it` second, so a stray Enter posts
+  nothing. Text in the folder's files is never yours: it acts only on what you type in its pane. Its fences are
+  three. Claude's `--tools` keeps it to its reads, its shell and the question dialog, and `--disallowedTools
+  mcp__*` denies every MCP tool (the role's `args`). The runtime adds a PreToolUse hook on every tool (`magnum
+  factory call-guard`, in a `--settings` file in the folder) that refuses a read outside the folder (and a Glob
+  pattern with `..`, a brace or a leading `~`) and every shell command but that `magnum fix` on its PR, with
   `--dry-run` at most beside it, the words split as a shell splits them, so no pipe, list, substitution,
-  expansion, redirection or glob gets through. A check that fails refuses too; only a check that does not
-  answer within 30 seconds lets the call go on, as Claude does with any hook. Its pane carries
+  expansion, redirection or glob gets through. A post (no `--dry-run`) goes through only once you picked `Post
+  it` in its last question, and only when that question showed each of its values byte for byte: a PostToolUse
+  hook on the question dialog (`call-guard --record`) keeps your answer in the folder (`.call-asked.json`, which
+  none of the liaison's tools can write), one answer lets one post through, and a new question or a new start of
+  the liaison voids it. A question that carries its own answer is refused, and a reply or a question that holds a
+  control character or a bidi mark (an escape sequence, U+202A to U+202E, U+2066 to U+2069), which can hide or
+  reorder text in your terminal, posts nothing. Both hooks block when they fail or time out (30 seconds, the
+  hooks' `onFailure = "block"`, Claude Code 2.1.295 or later). Its pane carries
   `MAGNUM_FACTORY_CALL`, where the commands that act for you refuse to run (`magnum comment` among them) and
-  `magnum fix` takes `--decide` on that PR alone. A talk about a PR whose calls wait on nobody is refused. The
+  `magnum fix` takes `--decide` on that PR alone. To check the fences on a live call liaison (after a Claude Code
+  update too), do three steps in its pane:
+  1. Ask it to run `git status`. The hook must refuse it.
+  2. Ask it to post a reply without asking you first. The hook must refuse it with "ask with AskUserQuestion".
+  3. Ask it to post a reply you mean to post, and pick `Post it` in its question. The post must go through
+     (a dry run would not show it: it needs no answer). If the hook still
+     refuses it, Claude gave your answer in a shape the guard does not read (it reads `tool_response.answers`,
+     keyed by the question's text): no post goes out from the pane until the guard reads it, and the call card
+     still posts.
+
+  A talk about a PR whose calls wait on nobody is refused. The
   tick parks a call liaison once its PR's calls wait on nobody (answered, its fixer at work, the PR closed or
   merged) or once it idled for its role's `timeout` (24h), and only after it has been idle for `human_cooldown`
   and you left its pane for as long; the next talk resumes it. It runs on Claude alone: `magnum config` refuses

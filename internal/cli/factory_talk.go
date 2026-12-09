@@ -53,7 +53,8 @@ func newFactoryTalkCmd(c *Context) *cobra.Command {
 			"own, never the PR's copy, where the daemon writes the calls, the fixer's report, the calls' threads and "+
 			"the PR's diff as files. It explains the calls and answers your questions, and posts a decision only on "+
 			"your yes in its pane, with `magnum fix <pr> --decide`, the call card's own post: a hook refuses every "+
-			"other command, and reads outside its folder. A PR with no open call, or that closed or merged, is "+
+			"other command, reads outside its folder, and a post unless you picked \"Post it\" in its last question, "+
+			"which showed each reply. A PR with no open call, or that closed or merged, is "+
 			"refused. The factory parks it once the PR's calls are all answered, the PR closes or merges, or it "+
 			"idled for its role's timeout.",
 		func(pos []string) int { return runFactoryTalkCmd(c, pos) })

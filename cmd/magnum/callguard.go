@@ -12,7 +12,9 @@ import (
 // callGuardCmd is the hidden command a PR's call liaison's PreToolUse hook
 // runs before each of its tool calls (runtime.CallGuardCommand): `magnum
 // factory call-guard --pr <owner/name#N> --bin <magnum> --dir <its
-// folder>`, the hook's input on stdin.
+// folder>`, the hook's input on stdin. With --record first, it is its
+// PostToolUse hook after each of its questions (runtime.CallRecordCommand),
+// which keeps your answer.
 const callGuardCmd = "call-guard"
 
 // callGuardMax bounds the hook input the guard reads: a tool call past it
@@ -46,17 +48,22 @@ func guardedCallGuard(args []string, stdin io.Reader, stderr io.Writer) (code in
 }
 
 // callGuard checks the tool call on stdin against the rule args give
-// (callguard.Decide) and returns the exit code: 0 lets it through, 2
-// refuses it, why written to stderr.
+// (callguard.Decide), or with --record keeps the answer to a question
+// (callguard.Record), and returns the exit code: 0 lets it through, 2
+// refuses it (or says the answer was not kept), why written to stderr.
 func callGuard(args []string, stdin io.Reader, stderr io.Writer) int {
 	fs := flag.NewFlagSet(callGuardCmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var r callguard.Rule
+	var (
+		r      callguard.Rule
+		record bool
+	)
 	fs.StringVar(&r.PR, "pr", "", "")
 	fs.StringVar(&r.Bin, "bin", "", "")
 	fs.StringVar(&r.Dir, "dir", "", "")
+	fs.BoolVar(&record, "record", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "the call guard takes --pr <owner/name#N> --bin <magnum> --dir <folder>: refused")
+		fmt.Fprintln(stderr, "the call guard takes [--record] --pr <owner/name#N> --bin <magnum> --dir <folder>: refused")
 		return 2
 	}
 	raw, err := io.ReadAll(io.LimitReader(stdin, callGuardMax+1))
@@ -64,7 +71,11 @@ func callGuard(args []string, stdin io.Reader, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "the call guard cannot read this tool call: refused")
 		return 2
 	}
-	if err := callguard.Decide(raw, r); err != nil {
+	check := callguard.Decide
+	if record {
+		check = callguard.Record
+	}
+	if err := check(raw, r); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}

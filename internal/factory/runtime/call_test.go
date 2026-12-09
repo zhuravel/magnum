@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/factory/callguard"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -68,9 +69,11 @@ func (g *rig) endCallTurn(number int) {
 // workspace "factory call example/app#12" whose working directory is its
 // folder, never a checkout; the role's tools and its guard (--settings,
 // a PreToolUse hook on every tool that runs `magnum factory call-guard` for
-// the PR and fails closed) go on its start, and the prompt goes once, as
-// the conversation's first. A second talk finds the same liaison: no new
-// workspace, start or prompt. Another PR gets a liaison of its own.
+// the PR and fails closed, a timeout included, and a PostToolUse hook on
+// its questions that keeps your answer) go on its start, and the prompt
+// goes once, as the conversation's first. A second talk finds the same
+// liaison: no new workspace, start or prompt. Another PR gets a liaison of
+// its own.
 func TestTalkCallStartsOneLiaisonPerPRInItsFolder(t *testing.T) {
 	g := newRig(t)
 	dir := g.layout.FactoryCallDir("example/app", 12)
@@ -84,35 +87,7 @@ func TestTalkCallStartsOneLiaisonPerPRInItsFolder(t *testing.T) {
 	if len(starts) != 1 || starts[0].Name != g.callAgent(12) || starts[0].PaneID != pane {
 		t.Fatalf("agents started %+v, want the call liaison alone, in pane %s", starts, pane)
 	}
-	args := starts[0].Args
-	guard := filepath.Join(dir, CallGuardFile)
-	i := slices.Index(args, "--settings")
-	if i < 0 || i+1 >= len(args) || args[i+1] != guard || !slices.Contains(args, "Read,Glob,Grep,Bash,AskUserQuestion") ||
-		!slices.Contains(args, "mcp__*") {
-		t.Fatalf("the call liaison started with %q, want its tools, no MCP tool and --settings %s", args, guard)
-	}
-	raw, err := os.ReadFile(guard)
-	if err != nil {
-		t.Fatalf("its guard: %v", err)
-	}
-	var settings struct {
-		Hooks map[string][]struct {
-			Matcher string                           `json:"matcher"`
-			Hooks   []struct{ Type, Command string } `json:"hooks"`
-		} `json:"hooks"`
-	}
-	if err := json.Unmarshal(raw, &settings); err != nil {
-		t.Fatalf("its guard does not read as Claude settings: %v\n%s", err, raw)
-	}
-	pre := settings.Hooks["PreToolUse"]
-	if len(settings.Hooks) != 1 || len(pre) != 1 || pre[0].Matcher != "*" || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Type != "command" ||
-		pre[0].Hooks[0].Command != CallGuardCommand(g.r.binary(), "example/app#12", dir) {
-		t.Fatalf("its guard %s, want one PreToolUse hook on every tool running the call guard of example/app#12", raw)
-	}
-	if cmd := pre[0].Hooks[0].Command; !strings.Contains(cmd, " factory call-guard --pr 'example/app#12' ") ||
-		!strings.Contains(cmd, " --dir "+dir+" ") || !strings.HasSuffix(cmd, "|| exit 2") {
-		t.Fatalf("its guard's command %q, want the call guard of the PR, failing closed", cmd)
-	}
+	g.assertCallFences(starts[0].Args, dir)
 	s, err := CallLiaisonSession(g.ctx, g.st, "example/app", 12)
 	if err != nil || s.Role != CallLiaisonRole || store.Deref(s.Cwd) != dir || store.Deref(s.HerdrPaneID) != pane {
 		t.Fatalf("the call liaison's session %+v (%v), want fx-call-liaison live in pane %s of %s", s, err, pane, dir)
@@ -131,6 +106,64 @@ func TestTalkCallStartsOneLiaisonPerPRInItsFolder(t *testing.T) {
 
 	if other := g.talkCall(13); other == pane || len(g.h.startCalls()) != 2 {
 		t.Fatalf("a talk about another PR named pane %s after %d starts, want a liaison of its own", other, len(g.h.startCalls()))
+	}
+}
+
+// assertCallFences fails the test unless args, a call liaison's start,
+// carry its fences: the role's tools, no MCP tool, and --settings with its
+// guard in dir, which holds a PreToolUse hook on every tool that runs the
+// call guard of example/app#12 and fails closed, a timeout included
+// (onFailure "block"), and a PostToolUse hook on AskUserQuestion that runs
+// its record of your answer.
+func (g *rig) assertCallFences(args []string, dir string) {
+	g.t.Helper()
+	guard := filepath.Join(dir, CallGuardFile)
+	i := slices.Index(args, "--settings")
+	if i < 0 || i+1 >= len(args) || args[i+1] != guard || !slices.Contains(args, "Read,Glob,Grep,Bash,AskUserQuestion") ||
+		!slices.Contains(args, "mcp__*") {
+		g.t.Fatalf("the call liaison started with %q, want its tools, no MCP tool and --settings %s", args, guard)
+	}
+	if j := slices.Index(args, "--tools"); j < 0 || j+1 >= len(args) || args[j+1] != "Read,Glob,Grep,Bash,AskUserQuestion" {
+		g.t.Fatalf("the call liaison started with %q, want --tools Read,Glob,Grep,Bash,AskUserQuestion", args)
+	}
+	if j := slices.Index(args, "--disallowedTools"); j < 0 || j+1 >= len(args) || args[j+1] != "mcp__*" {
+		g.t.Fatalf("the call liaison started with %q, want --disallowedTools mcp__*", args)
+	}
+	raw, err := os.ReadFile(guard)
+	if err != nil {
+		g.t.Fatalf("its guard: %v", err)
+	}
+	type hook struct {
+		Type, Command, OnFailure string
+		Timeout                  int
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []hook `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		g.t.Fatalf("its guard does not read as Claude settings: %v\n%s", err, raw)
+	}
+	pre, post := settings.Hooks["PreToolUse"], settings.Hooks["PostToolUse"]
+	wantPre := hook{Type: "command", Command: CallGuardCommand(g.r.binary(), "example/app#12", dir), OnFailure: "block",
+		Timeout: CallGuardTimeout}
+	if len(settings.Hooks) != 2 || len(pre) != 1 || pre[0].Matcher != "*" || len(pre[0].Hooks) != 1 || pre[0].Hooks[0] != wantPre {
+		g.t.Fatalf("its guard %s, want one PreToolUse hook on every tool running the call guard of example/app#12, "+
+			"blocking when it fails", raw)
+	}
+	if cmd := pre[0].Hooks[0].Command; !strings.Contains(cmd, " factory call-guard --pr 'example/app#12' ") ||
+		!strings.Contains(cmd, " --dir "+dir+" ") || !strings.HasSuffix(cmd, "|| exit 2") {
+		g.t.Fatalf("its guard's command %q, want the call guard of the PR, failing closed", cmd)
+	}
+	wantPost := hook{Type: "command", Command: CallRecordCommand(g.r.binary(), "example/app#12", dir), OnFailure: "block",
+		Timeout: CallGuardTimeout}
+	if len(post) != 1 || post[0].Matcher != "AskUserQuestion" || len(post[0].Hooks) != 1 || post[0].Hooks[0] != wantPost {
+		g.t.Fatalf("its guard %s, want one PostToolUse hook on AskUserQuestion running the record of example/app#12", raw)
+	}
+	if cmd := post[0].Hooks[0].Command; !strings.Contains(cmd, " factory call-guard --record --pr 'example/app#12' ") {
+		g.t.Fatalf("its record's command %q, want the call guard's --record of the PR", cmd)
 	}
 }
 
@@ -168,9 +201,11 @@ func TestACallLiaisonsRowIsNoTasks(t *testing.T) {
 }
 
 // A talk about a PR whose call liaison was parked resumes the same
-// conversation in a new pane and sends no prompt again.
+// conversation in a new pane, with the same fences (its tools, its guard)
+// and no answer of yours from before its park, and sends no prompt again.
 func TestTalkCallResumesAParkedLiaison(t *testing.T) {
 	g := newRig(t)
+	dir := g.layout.FactoryCallDir("example/app", 12)
 	g.talkCall(12)
 	g.h.setSession(g.callAgent(12), "sid-call")
 	g.endCallTurn(12)
@@ -184,8 +219,21 @@ func TestTalkCallResumesAParkedLiaison(t *testing.T) {
 	if g.callLive(12) {
 		t.Fatal("the call liaison is live after its park")
 	}
+	asked := filepath.Join(dir, callguard.AskedFile)
+	if err := os.WriteFile(asked, []byte(`{"questions":[],"answers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	g.talkCall(12)
+
+	starts := g.h.startCalls()
+	if len(starts) != 2 || starts[1].Name != g.callAgent(12) {
+		t.Fatalf("agents started %+v, want the call liaison twice", starts)
+	}
+	g.assertCallFences(starts[1].Args, dir)
+	if _, err := os.Stat(asked); !os.IsNotExist(err) {
+		t.Fatalf("the answer from before the park after its resume: %v, want it gone", err)
+	}
 
 	s, err := CallLiaisonSession(g.ctx, g.st, "example/app", 12)
 	if err != nil || store.Deref(s.SessionID) != "sid-call" {

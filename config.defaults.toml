@@ -1362,7 +1362,8 @@ args = ["--tools", "Read,Glob,Grep,Bash,AskUserQuestion", "--disallowedTools", "
                                   # reads, its shell and the question dialog; no Write, Edit, web, agent or MCP tool. The
                                   # runtime adds a PreToolUse hook (`magnum factory call-guard`) that refuses a read
                                   # outside its folder and lets its shell run nothing but `magnum fix <its PR>
-                                  # --decide`, the call card's own post
+                                  # --decide`, the call card's own post, and that only after you picked "Post it" in
+                                  # a question that showed each reply (a PostToolUse hook keeps your answer)
 why = "talk with you about the calls a PR's fixer left you: explain them, post your decision on your word"
 doing = "talking with you about a call"
 

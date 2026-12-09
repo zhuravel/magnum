@@ -23,7 +23,9 @@ func tool(name string, input map[string]any) []byte {
 
 // The liaison's shell runs `magnum fix <the PR> --decide <thread>=<reply>`
 // alone, its PR by key or link, one or more --decide values (a thread's id
-// or link), a dry run of it, the values quoted as a shell quotes them.
+// or link), a dry run of it, the values quoted as a shell quotes them. A
+// post (no --dry-run) waits for the operator's "Post it" besides
+// (ask_test.go).
 func TestTheShellRunsTheDecisionOfItsPRAlone(t *testing.T) {
 	for _, line := range []string{
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Keep the retry, it covers the timeout.'`,
@@ -33,11 +35,14 @@ func TestTheShellRunsTheDecisionOfItsPRAlone(t *testing.T) {
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide 'https://github.com/example/app/pull/12#discussion_r1234=Yes, (a).'`,
 		`/opt/magnum/bin/magnum fix --decide '1234=Yes.' 'example/app#12'`,
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Yes.' --dry-run`,
-		"  /opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Two lines:\nthe second.'  ",
+		"  /opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Yes, (b).'  ",
 		`'/opt/magnum/bin/magnum' fix 'example/app#12' --decide '1234=Yes.'`,
 	} {
-		if err := Decide(bash(line), rule); err != nil {
-			t.Errorf("Decide(%q): %v, want it let through", line, err)
+		if err := rule.Command(line); err != nil {
+			t.Errorf("Command(%q): %v, want it let through", line, err)
+		}
+		if err := Decide(bash(line+" --dry-run"), ruleIn(t)); err != nil {
+			t.Errorf("Decide(%q --dry-run): %v, want it let through", line, err)
 		}
 	}
 }
@@ -96,6 +101,7 @@ func TestTheShellRefusesAnythingElse(t *testing.T) {
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Yes.`,
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide "1234=Yes.`,
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Yes.' \`,
+		"/opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Two lines:\nthe second.'",
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide "1234=Yes\" now"`,
 		`/opt/magnum/bin/magnum fix 'example/app#12' --decide "1234=Yes!"`,
 		`GH_TOKEN=x /opt/magnum/bin/magnum fix 'example/app#12' --decide '1234=Yes.'`,
@@ -112,9 +118,11 @@ func TestTheShellRefusesAnythingElse(t *testing.T) {
 
 // Its reads stay in its folder: Read of a file in it, Glob and Grep in it
 // (their path left out is the folder, where the liaison runs); a read
-// elsewhere, a way out with "..", and a Glob pattern that leaves it are
-// refused. Its question dialog goes through.
+// elsewhere, a way out with "..", and a Glob pattern that leaves it (with
+// "..", braces or a leading ~) are refused. Its question dialog goes
+// through.
 func TestItReadsItsFolderAndAsksYou(t *testing.T) {
+	rule := ruleIn(t)
 	ok := map[string][]byte{
 		"Read in the folder":   tool("Read", map[string]any{"file_path": rule.Dir + "/calls.json"}),
 		"Read with an offset":  tool("Read", map[string]any{"file_path": rule.Dir + "/diff.patch", "offset": 200, "limit": 100}),
@@ -141,6 +149,11 @@ func TestItReadsItsFolderAndAsksYou(t *testing.T) {
 		"Glob elsewhere":              tool("Glob", map[string]any{"pattern": "*", "path": "/Users/alice"}),
 		"Grep elsewhere":              tool("Grep", map[string]any{"pattern": "token", "path": "/Users/alice/.config"}),
 		"Grep with a glob out":        tool("Grep", map[string]any{"pattern": "token", "glob": "../../**"}),
+		"Glob with braces":            tool("Glob", map[string]any{"pattern": "{..,x}/**"}),
+		"Glob with a brace in it":     tool("Glob", map[string]any{"pattern": "x/{a,b}.json"}),
+		"Glob from home":              tool("Glob", map[string]any{"pattern": "~/.ssh/*"}),
+		"Grep with braces":            tool("Grep", map[string]any{"pattern": "token", "glob": "{..,x}/**"}),
+		"Grep from home":              tool("Grep", map[string]any{"pattern": "token", "glob": "~/.ssh/*"}),
 		"Write":                       tool("Write", map[string]any{"file_path": rule.Dir + "/x", "content": "y"}),
 		"Edit":                        tool("Edit", map[string]any{"file_path": rule.Dir + "/calls.json"}),
 		"WebFetch":                    tool("WebFetch", map[string]any{"url": "https://example.com"}),

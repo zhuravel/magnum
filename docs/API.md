@@ -48,7 +48,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [evalrun](#evalrun) | Package evalrun replays one case of an eval corpus (internal/eval) as a blind dry-run round and scores it: what `magnum eval run` does for each case, in a package the daemon can call too. |
 | [execx](#execx) | Package execx is the single choke point for every subprocess magnum runs (git, gh, mysql, mise exec, launchctl, osascript, codex/claude probes). |
 | [factory](#factory) | Package factory is the magnum factory: a second daemon, in the magnum binary and with a registry of its own, that takes a Jira key or a free prompt and does the work up to the final merge, which stays the operator's. |
-| [callguard](#callguard) | Package callguard is the guard of a PR's call liaison (stdlib only): the check its PreToolUse hook runs before each tool call of the agent (`magnum factory call-guard`), which lets through the reads of its folder, its question dialog and, of the shell, only `magnum fix <its PR> --decide <thread>=<reply>`, the one command that changes anything. |
+| [callguard](#callguard) | Package callguard is the guard of a PR's call liaison (stdlib only): the check its PreToolUse hook runs before each tool call of the agent (`magnum factory call-guard`), which lets through the reads of its folder, its question dialog and, of the shell, only `magnum fix <its PR> --decide <thread>=<reply>`, the one command that changes anything, and that only after you picked "Post it" in a question that showed each of its replies (Record, which its PostToolUse hook runs, keeps your answer). |
 | [registry](#registry) | Package registry is the factory's own SQLite registry: tasks, the stage attempts that run them, questions and the operator's decisions, the prompt ledger, external effects, the event log and the CLI's requests. |
 | [registrytest](#registrytest) | Package registrytest gives tests a factory registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
@@ -20928,14 +20928,41 @@ Package callguard is the guard of a PR's call liaison (stdlib only):
 the check its PreToolUse hook runs before each tool call of the agent (`magnum
 factory call-guard`), which lets through the reads of its folder, its question
 dialog and, of the shell, only `magnum fix <its PR> --decide <thread>=<reply>`,
-the one command that changes anything. It fails closed: a payload, a rule or a
-line it cannot read is refused.
+the one command that changes anything, and that only after you picked "Post it"
+in a question that showed each of its replies (Record, which its PostToolUse
+hook runs, keeps your answer). It fails closed: a payload, a rule or a line it
+cannot read is refused.
+
+CONSTANTS
+
+const (
+	// AskedFile is the record of the last question the liaison asked and
+	// the operator's answer, in its folder.
+	AskedFile = ".call-asked.json"
+	// PostLabel is the label of the option that posts, never the first
+	// option, so a stray Enter posts nothing.
+	PostLabel = "Post it"
+	// WaitLabel is the label of the option that posts nothing, the first.
+	WaitLabel = "Not yet"
+)
+    The answer the operator gives before a post: the question's options,
+    the one that posts, and the file of the last answer in the liaison's folder,
+    which the guard alone writes (Record) and spends (approved).
+
 
 FUNCTIONS
 
 func Decide(raw []byte, r Rule) error
     Decide reads raw, Claude's PreToolUse hook input, and returns nil when the
     tool call may run under r, else why not, in words the agent reads.
+
+func Record(raw []byte, r Rule) error
+    Record reads raw, Claude's PostToolUse hook input, and keeps the operator's
+    answer to the liaison's question in its folder (AskedFile), for its post
+    (approved). A tool call of another tool keeps nothing. An input that is no
+    answered question, a failed or cancelled one included, keeps nothing and is
+    the error, which Claude shows its agent: its post waits for a question the
+    operator answers.
 
 func Words(line string) ([]string, error)
     Words splits line as a POSIX shell (and zsh) splits a simple command,
@@ -20961,10 +20988,12 @@ type Rule struct {
     Rule is what one call liaison may do.
 
 func (r Rule) Command(line string) error
-    Command returns nil when the shell line may run under r: `<Bin> fix <PR>
-    --decide <thread>=<reply>...`, the PR by its key or its link (any case), one
-    --decide value or more (`--decide v` or `--decide=v`) and at most --dry-run
-    besides, the words split as a shell splits them (Words).
+    Command returns nil when the shell line has the one shape the liaison may
+    run under r: `<Bin> fix <PR> --decide <thread>=<reply>...`, the PR by its
+    key or its link (any case), one --decide value or more (`--decide v` or
+    `--decide=v`) and at most --dry-run besides, the words split as a shell
+    splits them (Words). Decide lets a post of that shape through only on your
+    answer besides (approved).
 
 ```
 
@@ -22719,9 +22748,10 @@ const CallGuardFile = ".call-guard.json"
     the Claude settings (--settings) that hold its PreToolUse hook.
 
 const CallGuardTimeout = 30
-    CallGuardTimeout is how long Claude waits for the guard's answer (the hook's
-    timeout, in seconds): a check that does not answer lets the tool call go on,
-    as Claude's hooks do, so it is long enough for a slow disk.
+    CallGuardTimeout is how long Claude waits for the guard's answer (the
+    hook's timeout, in seconds), long enough for a slow disk: a check that does
+    not answer within it refuses the tool call (the hook's onFailure "block",
+    Claude Code 2.1.295 or later).
 
 const CallLiaisonRole = config.FactoryCallLiaisonRole
     CallLiaisonRole is the factory role of a PR's call liaison
@@ -22843,12 +22873,12 @@ var RecoveryWaits = [MaxRecoveries]time.Duration{0, time.Minute, 5 * time.Minute
 FUNCTIONS
 
 func CallGuardCommand(bin, key, dir string) string
-    CallGuardCommand is the hook command of the call liaison of the PR key
-    names, whose folder is dir: `<magnum> factory call-guard --pr <key> --bin
-    <magnum> --dir <dir>`, its binary bin (the factory daemon's own build),
-    each value shell-quoted. Any failure of the check that is no answer of its
-    own (no binary, a crash) exits 2 too, which Claude takes as a refusal:
-    the guard fails closed.
+    CallGuardCommand is the PreToolUse hook command of the call liaison of
+    the PR key names, whose folder is dir: `<magnum> factory call-guard --pr
+    <key> --bin <magnum> --dir <dir>`, its binary bin (the factory daemon's
+    own build), each value shell-quoted. Any failure of the check that is no
+    answer of its own (no binary, a crash) exits 2 too, which Claude takes as a
+    refusal: the guard fails closed.
 
 func CallKey(repo string, number int) string
     CallKey is PR number of repo as the call liaisons name it: owner/name#N,
@@ -22866,6 +22896,12 @@ func CallPR(nodeID string) (repo string, number int, ok bool)
     CallPR is the PR a call liaison row's node id names (CallNode): its
     repository (owner/name, lower case) and number; false for a row that is no
     call liaison's.
+
+func CallRecordCommand(bin, key, dir string) string
+    CallRecordCommand is the PostToolUse hook command of the call liaison of the
+    PR key names after each of its questions: CallGuardCommand's with --record,
+    which keeps your answer in dir (callguard.Record) for the post it lets
+    through.
 
 func DeniedLine(volume, app string) string
     DeniedLine is what a task waits on you for once macOS still blocks the
