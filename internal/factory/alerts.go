@@ -322,13 +322,15 @@ func (e *Engine) holdAlerts(ctx context.Context, cause, why string) {
 }
 
 // dropStale drops each pending alert whose task no longer waits on you for
-// its kind of wait: it never fires. News (newsAlert), which never waited
-// on you, goes in silence once its task is no longer live.
+// its kind of wait, or a fix lane's whose PR magnum's registry reads merged
+// or closed (fixPRClosed: it merged in the 2 minutes the alert waited, or
+// under a hold): it never fires. News (newsAlert), which never waited on
+// you, goes in silence once its task is no longer live.
 func (e *Engine) dropStale(ctx context.Context, tasks []registry.Task) {
 	byID := tasksByID(tasks)
 	var gone []string
 	for _, p := range e.alerts.pending {
-		if p.settled || e.alertStands(ctx, byID, p.ev) {
+		if p.settled || e.alertStands(ctx, byID, p.ev) && !e.fixPRClosed(ctx, p.ev) {
 			continue
 		}
 		p.settled = true
@@ -378,59 +380,69 @@ func newsAlert(text string) bool {
 // cap, a step the factory took by itself), while its task is live. An
 // alert's text is kept scrubbed (Engine.event), so what it is compared
 // with is too. What goes on counting after an alert's toast is
-// alertCounts'.
+// alertCounts'. An alert whose stand cannot be read (a provisional
+// question's record) does not stand here: alertStanding says so.
 func (e *Engine) alertStands(ctx context.Context, byID map[int64]registry.Task, ev registry.Event) bool {
+	stands, _ := e.alertStanding(ctx, byID, ev)
+	return stands
+}
+
+// alertStanding is alertStands, and whether what the alert stands on could
+// not be read (unread: the record of the questions coding went on), which
+// alertCounts counts: one read that fails must not prune a wait for good.
+func (e *Engine) alertStanding(ctx context.Context, byID map[int64]registry.Task, ev registry.Event) (stands, unread bool) {
 	if a, ok := readFixAlert(ev.Text); ok { // fix_alerts.go: a PR's work, whatever its task
-		return e.fixAlertStands(ctx, a, ev)
+		return e.fixAlertStands(ctx, a, ev), false
 	}
 	line := alertLine(ev.Text)
 	same := func(text string) bool { return line == alertLine(scrub.Text(text)) }
 	if _, left := e.servers[ev.TaskID]; left && ev.TaskID != 0 && strings.Contains(ev.Text, serverLeftWords) {
-		return true
+		return true, false
 	}
 	if ev.TaskID == 0 && (serviceLiftAlert(ev.Text) || panesRestartAlert(ev.Text)) { // news of a service that answers again
-		return true // (services.go) or of a restart of the factory's own pane server (panes_restart.go): until it is shown
+		return true, false // (services.go) or of a restart of the factory's own pane server (panes_restart.go): until it is shown
 	}
 	if ev.TaskID == 0 {
 		return slices.ContainsFunc(slices.Collect(maps.Values(e.blockers)), func(b string) bool {
 			return same("factory: " + waitsYou + ": " + b)
-		})
+		}), false
 	}
 	t, ok := byID[ev.TaskID]
 	if !ok {
-		return false
+		return false, false
 	}
 	if heldAlert(ev.Text) { // stack_held.go: a held.json not what its stacks wrote, while it is not
-		return e.heldStillBad(t)
+		return e.heldStillBad(t), false
 	}
 	if rulePushAlertOf(ev.Text) { // ready_rule.go: the PR your standing rule pushed, while it is open or merged
-		return t.State == registry.TaskPublished || t.State == registry.TaskDone
+		return t.State == registry.TaskPublished || t.State == registry.TaskDone, false
 	}
 	if newsAlert(ev.Text) { // news of a task that went on without you: it stands while the task is at work
-		return isLive(t)
+		return isLive(t), false
 	}
 	key := TaskKey(t)
 	if waitsOnYou(t) && same(key+": "+waitsYou+": "+t.WaitsWhat) {
-		return true
+		return true, false
 	}
 	e.claimMu.Lock()
 	d := e.debts[t.ID]
 	e.claimMu.Unlock()
 	if d != nil && d.alerted && strings.Contains(ev.Text, " is still reserved for it, its release refused for ") {
-		return true
+		return true, false
 	}
 	k, kept := e.keptCopies[t.ID]
 	if kept && same(key+": "+k.what) {
-		return true
+		return true, false
 	}
 	if taskEnded(t) || !same(key+": "+waitsYou+": "+provisionalWhat(1)) {
-		return false
+		return false, false
 	}
 	open, err := e.provisionalOpen(ctx, t)
 	if err != nil {
 		e.log.Warn("read the questions coding went on", "task", t.ID, "err", err)
+		return false, true
 	}
-	return len(open) > 0
+	return len(open) > 0, false
 }
 
 // alertBackoff is the wait after fails toasts failed in a row: 1, 2, 4, 8,

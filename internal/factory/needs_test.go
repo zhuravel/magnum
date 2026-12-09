@@ -87,6 +87,25 @@ func TestAWaitOnAPRThatMergedOrClosedNoLongerCounts(t *testing.T) {
 	}
 }
 
+// A look's raise whose PR merges before its toast (in the 2 minutes it
+// waits for others, or under quiet hours) is dropped, with its event, and
+// never toasts "factory: nothing needs you" beside its line (the review of
+// the G4 fix round, its P3-a). An alert whose work cannot be read is still
+// delivered (TestAFixLaneAlertWhoseWorkCannotBeReadIsDelivered).
+func TestALooksRaiseWhosePRMergesBeforeItsToastIsDropped(t *testing.T) {
+	r := newFixAlertRig(t)
+	r.raiseLook()
+	r.tick()
+	r.clock.Add(time.Minute)
+	r.fixes.setCI(func(ci *FixCIPR) { ci.PR.GHState = store.GHMerged })
+	r.after(time.Minute)
+	r.wantToasts("after the 2 minutes")
+	if got := r.drops(0); len(got) != 1 || got[0] != "example/shop#7 items left: dropped, it no longer waits on you" {
+		t.Errorf("dropped %q, want the look's raise", got)
+	}
+	r.wantNeeds("after the drop")
+}
+
 // A PR's item is its held loop's call, whatever alert of it came first:
 // its line, short wait and words are the held alert's, and its report is
 // the fixer's whose loop holds it; since when it waits is its oldest

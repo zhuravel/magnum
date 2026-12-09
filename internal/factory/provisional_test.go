@@ -144,6 +144,35 @@ func TestAProvisionalAlertStandsOnlyWhileItsTaskIsNotDoneOrStopped(t *testing.T)
 	}
 }
 
+// A provisional.json that cannot be read says nothing of the question: the
+// alert goes on counting in what waits on you (a read error once pruned it
+// for good: the review of the G4 fix round, its P3-c), and counts as before
+// once the file reads again.
+func TestAProvisionalAlertWhoseRecordCannotBeReadStillCounts(t *testing.T) {
+	h := newHarness(t)
+	task := h.loneGate("PR-12404", "feature", criticQuestion)
+	h.tick()
+	alert := h.events(task.ID, "alert")[0]
+	byID := tasksByID([]registry.Task{h.reload(task.ID)})
+	path := filepath.Join(h.layout.FactoryTaskDir(task.ID), provisionalFile)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !h.e.alertCounts(h.ctx, byID, alert) {
+		t.Error("the alert does not count while its record cannot be read")
+	}
+	if err := os.WriteFile(path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !h.e.alertCounts(h.ctx, byID, alert) {
+		t.Error("the alert does not count once its record reads again")
+	}
+}
+
 // Your recommended answer closes a question coding went on: no amend, no
 // new turn, the alert no longer stands and the screen lets the task be.
 func TestTheRecommendedAnswerToAProvisionalQuestionClosesItWithNoNewTurn(t *testing.T) {

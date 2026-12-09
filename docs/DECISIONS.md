@@ -43655,6 +43655,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     for it.
   - No migration, no new configuration key, no new dependency. New export: `fixwork.AuthorsCallPattern`.
 
+- **A pending PR alert whose PR merged is dropped, and a wait whose record cannot be read goes on counting**
+  (2026-12-09, the review of the G4 fix round's P3-a and P3-c; amends "What waits on you counts only while you can
+  still act on it" above).
+  - Why (P3-a): a look's raise or a held loop's alert whose PR merged or closed before its toast (in the 2 minutes
+    it waits for others, or under quiet hours) still stood, so it was delivered under `factory: nothing needs you`.
+    `dropStale` now drops a pending fix-lane alert, news aside, whose PR magnum's registry reads merged or closed
+    (`fixPRClosed`), with its drop event. An alert whose work cannot be read is still delivered.
+  - Why (P3-c): when the record of the questions coding went on (provisional.json) could not be read, the
+    provisional alert read as not standing, and one read error pruned it from what waits on you for good.
+    `alertStanding` now says the stand could not be read, and `alertCounts` counts it. Delivery is unchanged: a
+    pending provisional alert whose record cannot be read is dropped, as before.
+  - No migration, no new configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

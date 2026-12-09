@@ -292,8 +292,10 @@ func (e *Engine) heldReport(ctx context.Context, repo string, number int) string
 // task's own wait can be acted on while the task has not ended
 // (alertStands: waitsOnYou, a provisional answer's open question); an
 // ended task's leftovers (a copy whose release was refused, a server left)
-// are what you act on, and count while they last. What counts goes on
-// counting until it stops, for up to alertOnce (standingAlerts).
+// are what you act on, and count while they last. An alert whose stand
+// cannot be read (alertStanding's unread) counts, since what stops
+// counting is pruned for good. What counts goes on counting until it
+// stops, for up to alertOnce (standingAlerts).
 func (e *Engine) alertCounts(ctx context.Context, byID map[int64]registry.Task, ev registry.Event) bool {
 	if newsAlert(ev.Text) {
 		return false
@@ -301,7 +303,8 @@ func (e *Engine) alertCounts(ctx context.Context, byID map[int64]registry.Task, 
 	if a, ok := readFixAlert(ev.Text); ok {
 		return e.fixAlertCounts(ctx, a, ev)
 	}
-	return e.alertStands(ctx, byID, ev)
+	stands, unread := e.alertStanding(ctx, byID, ev)
+	return stands || unread
 }
 
 // standingAlerts are the alerts that count now (alertCounts), of tasks:
