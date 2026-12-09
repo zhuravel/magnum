@@ -6892,7 +6892,8 @@ stages = [
   `sign_in` is the command that signs the factory's own browser in with the env's QA account: an absolute program
   (`~` expands) and its arguments, run with no shell and no `PATH` search, so the same line works on a Mac (a wrapper
   of Keychain's `security`) and on a Linux server (a wrapper of `secret-tool` or of a 0600 file); the command reads
-  the secret itself, so neither the secret nor where it lives is ever in magnum's config. `settle` (default `15m`, at
+  the secret itself, so neither the secret nor where it lives is ever in magnum's config. `magnum doctor` runs the
+  program once more with `--check` as its last argument (see [Staging QA](#staging-qa)). `settle` (default `15m`, at
   most `2h`) is how long after a deployment QA waits, and `data` one line on the test data the walker makes through
   the UI. A `qa` without `url` and `sign_in` (a config written before them) loads with QA off on that env, and so
   does one with only one of them: `magnum config` and `magnum doctor` say `staging QA is off on void: set url and
@@ -8579,6 +8580,7 @@ factory doctor` included, and a walk without it reaches no page.
 browser = ""                                   # the headless Chrome; "" = Google Chrome, else Chromium, in /Applications,
                                                # else (Linux) google-chrome, google-chrome-stable, chromium or
                                                # chromium-browser, the first on the PATH
+qa_reports_dir = "~/QA-reports"                # where each staging QA walk's PDF report is copied; "" = no copy
 
 [[factory.repo]]
 repo = "example/shop"
@@ -8790,7 +8792,7 @@ a PATH of its own), is past both the rules and the shims, as a pane may read you
 through the UI, in a QA site named after the
 task (`magnum-qa-pr-12345`), never in a console, and writes `verdict.json` under
 `<task>/staging-qa/<env>/<n>-<sha7>/`: its pages (each probed by the factory's script, on the env's own host over
-https alone) and one row per acceptance check, PASS, FAIL or BLOCKED with its cause, `harness` or `app`. A verdict
+https alone) and one row per acceptance check, PASS, FAIL or BLOCKED with its cause, `harness`, `app` or `role` (below). A verdict
 needs at least one page and one row, and a PASS or FAIL row names the page that shows it (a BLOCKED row may name
 none): a pass the factory never checked is none, with or without `acceptance.json`. An acceptance check with no row
 is refused too, never a silent pass. A verdict the factory refuses gets one nudge in the walker's conversation, then
@@ -8819,6 +8821,46 @@ yours) and the task card one STAGING QA line per env with why. Everything is in 
 restart keeps it: a walk the daemon's stop or a crash cut is walked afresh and counts toward nothing, but after 2
 cut walks at one head the env needs you (`2 walks at a1b2c3d were cut before their verdict`). The daemon's stop
 ends a walk's sign-in or ask first, then parks its walker and stops its browser.
+
+Your own PRs are walked too, also a PR that no factory task carries. Each tick the factory reads your open PRs from
+magnum's registry (not drafts, your logins, a watched repository) and walks each one that no task carries, in a
+repository with an env whose QA is on, as it walks a task's PR, with these differences. The PR gets a QA record the
+first time its head is on such an env (latest there, or pushed to it), in its work folder
+(`<factory>/pr-work/<owner>/<name>/pr-<n>/staging-qa.json`): a PR that never goes to a staging env leaves nothing.
+Its gate is the head live on the env, the deployment settled, and no fix loop at work on the PR. A review's findings
+or a red CI do not hold the walk. Its QA site is named after the PR's issue (`magnum-qa-ps-1234`, the key from the
+PR's title, else its branch, by the repository's trackers), else after its number (`magnum-qa-pr-77`). Its walker
+runs on the PR work's fix row, in the PR's work folder. The factory reads the PR's issue into the run's folder
+(`ticket.md`, the "QA notes" field included) after the sign-in, and the walker writes the run's `acceptance.json`
+from it: the verdict must have one row per check there. Its bugs go to the PR's fixer as a task's do, at most 2 per
+env. The fix lane refuses a PR that magnum still fixes: the env then shows the bugs with `hand it over first` and
+waits on you (`magnum fix --handover <owner/name#N>`). Its events and alerts are the factory's own, each one
+starting with the PR's key. `magnum factory retry <owner/name#N> --staging <env>` is your word on its QA. A walk
+of a PR that leaves the list (merged, closed, a draft again, carried by a task now) is cut and counts toward
+nothing.
+
+A check that needs a role the factory's account is not signed in as (a merchant's, a site owner's) is a BLOCKED
+row with the cause `role`, and its `why` names the role. The walker never tries to get the role. Such a row is no
+bug and no reason to walk again: the walk passes on its other checks, and its words name the rest
+(`passed at a1b2c3d · 7/9 checks · 2 checks need a role QA does not sign in as`). A walk whose every check needs a
+role checked nothing, and needs you.
+
+After each judged walk, the factory writes the walk's report off its loop: `report.html` and `report.pdf` in the
+run's folder. The report has one block per acceptance check (its words, PASS, FAIL or BLOCKED, the walker's note
+and its screenshot). The factory's own headless Chrome prints it, with a profile of its own that it removes after,
+in 60 seconds at most. When `[factory] qa_reports_dir` is set (an absolute path, or one that starts with `~/`),
+the factory also copies the PDF there as `<KEY>-QA-<env>-<YYYY-MM-DD>.pdf` (`PR-77` for a PR with no issue,
+`task-<id>` for a task of a free prompt), private, and never replaces a file (`-2`, `-3` for a second walk on one
+day). The folder is created private when it is missing. A report that cannot be written, printed or copied is
+logged, and the walk's outcome stands.
+
+`magnum doctor` checks each env whose QA is on before a walk needs it. It runs the env's `sign_in` program once
+more, with `--check` as its last argument, with `MAGNUM_STAGING_URL` and `MAGNUM_STAGING_ENV` as in a walk but no
+browser (no `MAGNUM_STAGING_CDP`), no shell, and a cap of 10 seconds. The program reads the secret as it does for a
+sign-in. If the secret is there, it exits 0. Otherwise it exits non-zero and prints one line on its standard output
+that names what is missing (a Keychain entry, a file), never the secret. Doctor shows the exit status and that first
+line (`staging sign-in example/shop bastion`), and a program that does not know `--check` fails the check. An env
+with QA off is not checked.
 
 ### Staging status
 

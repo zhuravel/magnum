@@ -44265,6 +44265,61 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new configuration key, no new key binding, no new dependency. New exports:
     `fixwork.CallDetailFor`, `fixwork.CallOption.Reply`.
 
+- **Staging QA walks your own PRs too, and leaves a PDF report per walk** (2026-12-10, the operator's plan for
+  staging QA of his own PRs, slice 1).
+  - Why: staging QA walked only a published factory task's PR. Most of the operator's PRs have no factory task, so
+    QA on void and bastion was his own work, and a walk left no report to attach to the issue. A team keeps its QA
+    steps in the issue's "QA notes" custom field, which magnum dropped (no requirement word in its name).
+  - Own PRs: each tick the factory reads the operator's open PRs (`Magnum.OwnPRs`: not drafts, his logins, a
+    watched repository) and walks each one that no task carries, in a repository with an env whose QA is on
+    (`staging_qa_own.go`). One code path walks both (`qaSubject`: a task's PR, or a PR with task 0). These are the
+    differences:
+    - The record is in the PR's work folder. A PR gets one only once its head is on a QA env, so a PR that never
+      goes to staging leaves nothing.
+    - The gate is live, settled and no fix loop at work. A red CI or a review's findings are what the operator works
+      on while he looks at the env, so they do not hold the walk.
+    - The walker hangs on the PR work's fix row, as the retake walker does. When the work has no row,
+      `Runtime.AskWalk` makes it as the copies' claim does.
+    - Events and alerts are task 0's. The alerts use the words that the fix lane's delivery reads as that PR's news.
+  - The operator's answers: bugs go to the PR's fixer like a task's, at most 2 per env. QA runs on void and bastion,
+    and bastion is `after` void. Each PR keeps its own site (`magnum-qa-<issue key>`, else `magnum-qa-pr-<n>`), with
+    no per-env site key.
+  - The acceptance checks of a PR without a task: no judge wrote them. After the sign-in, the factory reads the PR's
+    issue into the run's folder. The key comes from the title, else the branch, by the repository's trackers, as a
+    review round finds it. The walker writes the run's `acceptance.json` from the issue. The verdict must cover those
+    checks, as a task's verdict covers the judge's. The walker's own checks are data: the factory still decides from
+    the rows and its own checks of the pages.
+  - Not built: the fix lane refuses a PR that magnum still fixes ("hand it over first"). A handover by the factory
+    is a new write of the factory into magnum's registry (the owner row). So the env shows the bugs with that
+    refusal and waits on the operator: `magnum fix --handover` is his word.
+  - Roles: the factory signs in once per walk with the env's staff account. A check that needs a merchant's role is
+    a BLOCKED row with the new cause `role`, its why naming the role. It is no bug and no reason to walk again:
+    the walk passes on the rest and its words name the count. A walk whose every check needs a role checked
+    nothing, and needs the operator. Slice 2 walks once per role.
+  - The report: Chrome's one-shot `--print-to-pdf` prints `report.html`, a page that embeds the shots as PNG data
+    URIs and loads nothing. No DevTools client exists in the repository, and none is added. A one-shot Chrome with
+    a throwaway profile never touches the walk's signed-in session. `[factory] qa_reports_dir` names where the PDF
+    is copied, through an `os.Root`, never replacing a file. The report never fails a walk.
+  - The PR status file gets the env's QA result in fixed words and counts (`prstatus.StagingQA`, an optional field
+    under v=1), which the status comment shows as a "QA · <env>" row.
+  - `magnum doctor` runs each QA-on env's `sign_in` with `--check` appended, so a missing secret shows before a
+    walk needs it. magnum's config still never says where the secret lives: the program reads it and names what is
+    missing.
+  - "QA notes": `internal/jira` keeps a custom field whose name holds "qa notes" with the requirement fields, so a
+    task's ticket, a round's `ticket.md` and an own PR's walk read it. Comments stay unread.
+  - New tests: `TestYourOwnPRWithoutATaskIsWalkedOnItsLiveHead`, `TestYourOwnPRsWalkWaitsForItsFixLoop`,
+    `TestYourOwnPROnNoQAEnvLeavesNoRecord`, `TestATasksPRIsNeverWalkedAsYourOwn`, `TestYourOwnPRsBugsGoToItsFixer`,
+    `TestYourOwnPRsWalkEndsWhenThePRLeaves`, `TestAFailedReadOfYourPRsCutsNoWalk`,
+    `TestYourOwnPRsQASiteIsNamedAfterItsIssue`, `TestARoleBlockedRowPassesTheRestAndSaysSo`,
+    `TestAJudgedWalksReportIsPrintedAndCopied`, `TestAFailedPrintLeavesTheWalksOutcome`,
+    `TestAskWalkMakesTheFixRowAWorkLacks`, `TestAskFixAgainNudgesTheLiveWalkerOnly`,
+    `TestTheTicketKeepsTheQANotesFieldButNoComment`, the report's tests in `qa_pdf_test.go`, the sign-in check's
+    in `staging_qa_signin_check_test.go` and `doctor_staging_test.go`, and the status field's in
+    `prstatus_qa_test.go` and `status_comment_factory_qa_test.go`.
+  - No migration, no new dependency. New configuration key: `[factory] qa_reports_dir`. New exports:
+    `config.Factory.QAReportsDir`, `config.Factory.QAReportsPath`, `factory.CheckSignIn`, `factory.QACauseRole`,
+    `prstatus.StagingQA`, `prstatus.QAState` and its states.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
