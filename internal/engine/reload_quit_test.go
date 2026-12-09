@@ -169,20 +169,80 @@ func TestASessionRetiredBeforeItsHardQuitIsNoHardQuit(t *testing.T) {
 	}
 }
 
-// A hard quit that could not start because its session's row could not be
-// read again (ErrBusy, no key sent) waits uncharged, saying so, and the
-// next try goes on. Before, the failed read was charged.
+// A hard quit that could not start (ErrBusy, ForceOutcome.Forced false: its
+// session's row could not be read again, or another process group led its
+// pane at its first ctrl+c) waits uncharged in words that say no key went,
+// with no hard quit reported, and the next try goes on. Before, the failed
+// read was charged, and a first key that another group's lead refused was
+// told as a hard quit that went and did not take.
 func TestAHardQuitThatCouldNotStartWaitsUncharged(t *testing.T) {
+	storetest.Parallel(t)
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"its row could not be read again", fmt.Errorf("agents: quit session 1: read it again before its hard quit, no key sent: database is locked: %w", agents.ErrBusy)},
+		{"another group led its pane", fmt.Errorf("agents: quit session 1: pane p9 no longer shows claude-review's agent (pid 7311) leading its foreground at its ctrl+c, no key sent (process 7311 does not lead its foreground (8200 does)): %w; its pane showed no idle shell within 1s", agents.ErrBusy)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+				h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{}, c.err }
+			})
+			waitingUncharged(t, h, "magnum could not start its hard quit and sent no key")
+			if last := deref(h.pr(2).LastError); strings.Contains(last, "it did not quit the hard way either") {
+				t.Fatalf("last error %q tells a hard quit that went", last)
+			}
+			if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); len(evs) != 0 {
+				t.Fatalf("hard quit events = %+v, want none: no key went", evs)
+			}
+			h.ag.mu.Lock()
+			h.ag.hardOutcome = nil
+			h.ag.mu.Unlock()
+			h.retryAfter(busyRetry)
+			proceeded(t, h)
+		})
+	}
+}
+
+// A hard quit that could not start after a refused streak (a look that sent
+// no key, over reloadQuitHardAfter) keeps that streak, its start and its
+// tries: the next try goes on the hard way again. Before, the failed start
+// began a held streak of its own, and the hard quit came only once a new
+// refused streak lasted reloadQuitHardAfter again.
+func TestAHardQuitThatCouldNotStartKeepsTheRefusedStreak(t *testing.T) {
 	readFailed := fmt.Errorf("agents: quit session 1: read it again before its hard quit, no key sent: database is locked: %w", agents.ErrBusy)
-	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
-		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{}, readFailed }
-	})
-	waitingUncharged(t, h, "magnum could not start its hard quit")
-	h.ag.mu.Lock()
-	h.ag.hardOutcome = nil
-	h.ag.mu.Unlock()
+	h := reloadQuitPRSet(t, &agents.QuitLookError{SessionID: 1, Cause: agents.LookUnproven,
+		What: "pane p9 has no hook of claude-review's agent naming its conversation", When: "before its ctrl+c, no key sent"},
+		func(h *harness) {
+			h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{}, readFailed }
+		})
 	h.retryAfter(busyRetry)
-	proceeded(t, h)
+	h.retryAfter(busyRetry)
+	h.retryAfter(reloadQuitHardAfter - 2*busyRetry)
+	if n := len(h.ag.terms()); n != 1 {
+		t.Fatalf("hard quits = %d, want one once the refusal lasted %s", n, reloadQuitHardAfter)
+	}
+	waitingUncharged(t, h, "magnum could not start its hard quit and sent no key")
+	h.retryAfter(busyRetry)
+	if n := len(h.ag.terms()); n != 2 {
+		t.Fatalf("hard quits = %d, want the next try to go on the hard way again (last error %q)", n, deref(h.pr(2).LastError))
+	}
+}
+
+// A hard quit whose look again before its second ctrl+c refused (its agent
+// at work after the first, a dialog, another group leading the pane: agents'
+// relookAt, ForceOutcome.Forced true) waits uncharged in words that say its
+// first ctrl+c went and no more keys did. Before, no such look ran.
+func TestAHardQuitStoppedBeforeItsSecondCtrlCSaysItsFirstWent(t *testing.T) {
+	stopped := &agents.QuitLookError{SessionID: 1, Cause: agents.LookNotIdle, What: "claude-review is working",
+		When: "before its second ctrl+c, no more keys sent"}
+	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{Forced: true}, stopped }
+	})
+	waitingUncharged(t, h, "magnum looked again after the hard quit's first ctrl+c and sent no more keys")
+	if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); len(evs) != 0 {
+		t.Fatalf("hard quit events = %+v, want none: it did not take", evs)
+	}
 }
 
 // An agent still its pane's foreground after the quit's keys (two ctrl+c

@@ -1754,7 +1754,9 @@ const fakeDraftAt = "20261209T120000Z"
 // else it records quit_hard:<pr>:<role> and answers quitHardErr (the
 // session stays live), or parks the session as Quit does, the hard quit
 // Forced. A hard quit allowed to clear a composer's text names the draft it
-// saved, <DraftDir>/<role>-<fakeDraftAt>.txt (no file is written).
+// saved, <DraftDir>/<role>-<fakeDraftAt>.txt (no file is written). A
+// quitHardErr that is a *agents.QuitLookError is the look right before the
+// hard quit's first key: nothing forced, nothing saved.
 func (f *fakeAgents) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (agents.ForceOutcome, error) {
 	err := f.Quit(ctx, s)
 	if err == nil {
@@ -1772,6 +1774,9 @@ func (f *fakeAgents) QuitOrForce(ctx context.Context, s store.Session, decide fu
 		return outcome(s)
 	}
 	f.record(fmt.Sprintf("quit_hard:%d:%s", s.PRID, s.Role))
+	if _, look := errors.AsType[*agents.QuitLookError](hardErr); look {
+		return agents.ForceOutcome{}, hardErr
+	}
 	out := agents.ForceOutcome{Forced: true}
 	if terms.Composer != "" {
 		out.Draft = filepath.Join(terms.DraftDir, s.Role+"-"+fakeDraftAt+".txt")

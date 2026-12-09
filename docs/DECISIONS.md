@@ -8657,6 +8657,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (agents) holds the outcome of a retired session.
   - New exports: `agents.ForceOutcome` and `paths.Layout.PRDrafts`. `QuitOrForce` returns the outcome in
     place of the path of the draft.
+  - The review of 4e223c5c found four more gaps, fixed on the same branch.
+  - For a named session too, the keys of the hard quit (its ctrl+c and its exit keys) now need the group
+    that its look saw lead the pane (`exitKeysLook`'s `given`), not the group that the session's record
+    proves (`hardLeader`). The reason: `forceLook` asks for no proof of the conversation, and that is what
+    lets the hard quit take a `LookUnproven` refusal. There the record is the proof that failed, so the
+    group it names can be stale or none.
+  - `Forced` is true only once the first key of the hard quit was accepted (`keyPlan.sent`). An agent that
+    left between the look and the first key (its pane gone, or a shell alone where the leader check refused
+    the key) gives `Forced` false, no error, and no event. A first key that another group's lead refused
+    gives `Forced` false and `ErrBusy`. The engine then says "magnum could not start its hard quit and sent
+    no key". Before, it said "it did not quit the hard way either".
+  - The second ctrl+c of a quit goes only after a look again, one second after the first (`relookAt`), as
+    the early park looks again after its pause. This holds for the plain quit of an unnamed session and for
+    the hard quit. The look again needs the same agent at rest, with no dialog and a bare composer (or the
+    text that the hard quit may clear), and off herdr the same group leading the pane. Otherwise no second
+    ctrl+c goes, and the quit refuses with what the look found. An agent that quit at the first ctrl+c gets
+    no second key into its shell. The engine tells that refusal of the hard quit as "magnum looked again
+    after the hard quit's first ctrl+c and sent no more keys".
+  - A hard quit that could not start keeps the streak of its wait (its class, its start and its tries).
+    Before, it began a held streak, and the next hard quit came only after a new refused streak lasted 3
+    minutes again.
+  - Tests, failing first: TestAHardQuitsExitKeysNeedTheGroupItsLookSaw,
+    TestAnUnnamedSessionsCtrlCNeedTheGroupItsLookSaw, TestAHardQuitWhoseAgentLeftBeforeItsFirstKeyDidNothing,
+    TestAQuitLooksAgainBeforeItsSecondCtrlC and TestAHardQuitKeysOnlyTheGroupItsLookSaw's `Forced` (agents),
+    TestAHardQuitThatCouldNotStartKeepsTheRefusedStreak and
+    TestAHardQuitStoppedBeforeItsSecondCtrlCSaysItsFirstWent (engine). TestAHardQuitThatCouldNotStartWaitsUncharged
+    (engine) holds the words of a first key that another group's lead refused.
 
 ## Screens and commands
 

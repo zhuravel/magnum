@@ -1945,11 +1945,13 @@ type ForceOutcome struct {
 	Draft  string
 }
     ForceOutcome is what QuitOrForce did past the plain quit: Forced, the hard
-    quit ran (its look passed and its keys began), whatever it then returned;
-    false when the plain quit took, decide declined, or the session was out
-    of the way before the hard quit (retired since, its pane gone or an idle
-    shell), which is no hard quit to report. Draft is the file the composer's
-    text was saved to ("" none), also when the hard quit then failed.
+    quit ran (its look passed and its first key was accepted), whatever it then
+    returned; false when the plain quit took, decide declined, the session was
+    out of the way before the hard quit (retired since, its pane gone or an idle
+    shell), which is no hard quit to report, or no key of the hard quit went
+    (its agent left between the look and the key, or another process group led
+    the pane). Draft is the file the composer's text was saved to ("" none),
+    also when the hard quit then failed.
 
 type ForceTerms struct {
 	Composer string
@@ -2987,18 +2989,22 @@ func (m *Manager) Quit(ctx context.Context, s store.Session) error
     Quit stops a session's agent the way a human would: ctrl+c, 1 s, ctrl+c,
     then waits up to QuitIdleTimeout for the pane to be an idle shell again
     (ErrBusy otherwise, session unchanged, herdr's timeout in the chain).
-    An agent of a kind with exit keys that herdr lists for a session with a pane
-    is quit as the early park quits it (earlyQuit: one ctrl+c, then its exit
-    keys, each after the look at the session's own conversation idle at a bare
-    composer, which off herdr needs the record of its agent's own hooks from the
-    pane, ErrBusy with no key sent otherwise): two ctrl+c did not quit Claude
-    2.1.303 nor 2.1.311 at its idle prompt, and the quit before a checkout that
-    changed AGENTS.md failed every attempt. The session id is captured first
-    (RecordSessionID); the session becomes parked when it is resumable (an agent
-    session with a session id whose kind reports ids), else closed. A pane or
-    agent that is already gone counts as quit. For a shell role's pane this
-    interrupts the running command. A note Tell types to the session goes first,
-    whole, and none goes during the quit (turnAt).
+    An agent of a kind with exit keys that herdr lists for a session with a
+    pane is quit as the early park quits it (earlyQuit: one ctrl+c, then its
+    exit keys, each after the look at the session's own conversation idle at a
+    bare composer, which off herdr needs the record of its agent's own hooks
+    from the pane, ErrBusy with no key sent otherwise): two ctrl+c did not
+    quit Claude 2.1.303 nor 2.1.311 at its idle prompt, and the quit before a
+    checkout that changed AGENTS.md failed every attempt. Such an agent that
+    herdr lists in the session's pane with no conversation named gets its two
+    ctrl+c only after a look at the pane (its agent leading it, idle or done,
+    no dialog, a bare composer), and the second after that look again: anything
+    else is a *QuitLookError (ErrBusy), no key sent from then on. The session
+    id is captured first (RecordSessionID); the session becomes parked when it
+    is resumable (an agent session with a session id whose kind reports ids),
+    else closed. A pane or agent that is already gone counts as quit. For a
+    shell role's pane this interrupts the running command. A note Tell types to
+    the session goes first, whole, and none goes during the quit (turnAt).
 
 func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     QuitHard quits session s alone the way ParkHard quits each of a PR's agents:
@@ -3024,7 +3030,9 @@ func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(
     be read again is ErrBusy too, nothing typed (a wait, never a failure of the
     agent's), and a row no longer live ends it with nothing done (out.Forced
     false). The hard quit's ctrl+c and exit keys go only while the process group
-    the look saw leads the pane (off herdr; leaderKeys).
+    the look saw leads the pane (off herdr; leaderKeys), and its second ctrl+c
+    only after that look again (a *QuitLookError otherwise, out.Forced true:
+    its first ctrl+c went).
 
 func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
     ReadRecent returns the last lines of a session's pane output (unwrapped

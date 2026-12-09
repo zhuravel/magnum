@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -294,22 +296,23 @@ func TestAHardQuitThatCannotReadItsSessionAgainWaits(t *testing.T) {
 // The hard quit's ctrl+c go only to the process group its look right
 // before them saw lead the pane: a group that took the pane's foreground
 // after that look (another Claude started there, say) gets no key, and the
-// quit waits. Before, an unnamed session's hard quit read no leader and
-// sent its ctrl+c to whatever led the pane.
+// quit waits, no hard quit reported (Forced false: no key went). Before, an
+// unnamed session's hard quit read no leader and sent its ctrl+c to
+// whatever led the pane.
 func TestAHardQuitKeysOnlyTheGroupItsLookSaw(t *testing.T) {
 	for _, on := range hintBackends {
 		t.Run(on.name, func(t *testing.T) {
 			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
-			_, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
 				b.onRead = func(p string) { // the look's screen read, its last: another group leads from then on
 					if p == pane {
-						b.SetForeground(pane, terminal.Proc{PID: 8200, Name: "2.1.336", Argv: []string{"claude"}})
+						b.SetForeground(pane, otherClaude)
 					}
 				}
 				return ForceTerms{DraftDir: t.TempDir()}, true
 			})
-			if !errors.Is(err, ErrBusy) {
-				t.Fatalf("quit = %v, want a wait (ErrBusy)", err)
+			if !errors.Is(err, ErrBusy) || out.Forced {
+				t.Fatalf("quit = %v, %+v: want a wait (ErrBusy) with no key forced", err, out)
 			}
 			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
 				t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c alone", got)
@@ -371,5 +374,166 @@ func TestAHardQuitOfASessionRetiredSinceDoesNothing(t *testing.T) {
 	}
 	if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
 		t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c alone", got)
+	}
+}
+
+// onCtrlC has fn run after the n-th ctrl+c typed into pane from now on, in
+// place of the pane's other reactions to its input.
+func onCtrlC(b *shellBackend, pane string, n int, fn func()) {
+	var mu sync.Mutex
+	seen := 0
+	b.OnInput(func(p string, typed []string) {
+		for _, in := range typed {
+			if p != pane || in != "key:ctrl+c" {
+				continue
+			}
+			mu.Lock()
+			seen++
+			now := seen == n
+			mu.Unlock()
+			if now {
+				fn()
+			}
+		}
+	})
+}
+
+// otherClaude is another Claude Code process group than the fixture's,
+// started in the pane after a look.
+var otherClaude = terminal.Proc{PID: 8200, Name: "2.1.336", Argv: []string{"claude"}}
+
+// The hard quit's exit keys need the process group its look saw lead the
+// pane, as its ctrl+c do: a group that took the pane after both ctrl+c
+// went gets no /exit, and the quit waits (ErrBusy). Before, the exit keys'
+// look took whichever group led the pane then.
+func TestAHardQuitsExitKeysNeedTheGroupItsLookSaw(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			_, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				onCtrlC(b, pane, 2, func() { b.SetForeground(pane, otherClaude) })
+				return ForceTerms{DraftDir: t.TempDir()}, true
+			})
+			if !errors.Is(err, ErrBusy) {
+				t.Fatalf("quit = %v, want a wait (ErrBusy)", err)
+			}
+			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c", "ctrl+c", "ctrl+c"}) {
+				t.Fatalf("keys to the review's pane %q, want the four ctrl+c and no exit keys", got)
+			}
+		})
+	}
+}
+
+// The plain quit of a session that names no conversation keys only the
+// process group its look saw lead the pane: a group that took the pane
+// right after that look gets no ctrl+c, and the quit waits (ErrBusy).
+func TestAnUnnamedSessionsCtrlCNeedTheGroupItsLookSaw(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			b.onRead = func(p string) { // the look's screen read, its last: another group leads from then on
+				if p == pane {
+					b.SetForeground(pane, otherClaude)
+				}
+			}
+			if err := e.m.Quit(e.ctx, s); !errors.Is(err, ErrBusy) {
+				t.Fatalf("quit = %v, want a wait (ErrBusy)", err)
+			}
+			if got := keysPressed(b, pane); len(got) != 0 {
+				t.Fatalf("keys to the review's pane %q, want none", got)
+			}
+		})
+	}
+}
+
+// A hard quit whose agent left between its look and its first key (its
+// pane gone, or a shell alone where the key's group check refused it) did
+// nothing: ForceOutcome.Forced is false, with no error, and no key went
+// after the plain quit's. Before, Forced was set before any key went.
+func TestAHardQuitWhoseAgentLeftBeforeItsFirstKeyDidNothing(t *testing.T) {
+	for _, on := range hintBackends {
+		for _, c := range []struct {
+			name  string
+			leave func(b *shellBackend, pane string)
+		}{
+			{"a shell alone", func(b *shellBackend, pane string) {
+				b.onRead = func(p string) {
+					if p == pane {
+						b.SetForeground(pane)
+					}
+				}
+			}},
+			{"its pane gone", func(b *shellBackend, pane string) {
+				var read atomic.Bool
+				b.onRead = func(p string) { read.Store(p == pane) }
+				b.onList = func() {
+					if read.Swap(false) {
+						if err := b.Fake.ClosePane(context.Background(), pane); err != nil {
+							panic(err)
+						}
+					}
+				}
+			}},
+		} {
+			t.Run(on.name+", "+c.name, func(t *testing.T) {
+				e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+				out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+					c.leave(b, pane)
+					return ForceTerms{DraftDir: t.TempDir()}, true
+				})
+				if err != nil || out.Forced {
+					t.Fatalf("quit = %v, %+v: want nothing forced and no error", err, out)
+				}
+				if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
+					t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c alone", got)
+				}
+			})
+		}
+	}
+}
+
+// A quit's second ctrl+c comes only after a look again, a second after the
+// first, as the early park's exit keys do: the same agent at rest, with no
+// dialog, its group still leading the pane. Anything else stops the quit
+// there, with no second key, for the plain quit of a session that names no
+// conversation and for the hard quit alike. Before, the second ctrl+c went
+// with no look.
+func TestAQuitLooksAgainBeforeItsSecondCtrlC(t *testing.T) {
+	changes := []struct {
+		name  string
+		cause QuitLook
+		set   func(b *shellBackend, pane string)
+	}{
+		{"an agent at work", LookNotIdle, func(b *shellBackend, pane string) { b.SetStatus(pane, KindClaude, terminal.StatusWorking) }},
+		{"a dialog", LookDialog, func(b *shellBackend, pane string) { show(b, pane, claudeAsks) }},
+		{"another group", LookNoAgent, func(b *shellBackend, pane string) { b.SetForeground(pane, otherClaude) }},
+	}
+	for _, on := range hintBackends {
+		for _, c := range changes {
+			t.Run(on.name+", the plain quit, "+c.name, func(t *testing.T) {
+				e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+				onCtrlC(b, pane, 1, func() { c.set(b, pane) })
+				err := e.m.Quit(e.ctx, s)
+				if look, ok := errors.AsType[*QuitLookError](err); !ok || look.Cause != c.cause {
+					t.Fatalf("quit = %v, want the second look's refusal %q", err, c.cause)
+				}
+				if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c"}) {
+					t.Fatalf("keys to the review's pane %q, want one ctrl+c", got)
+				}
+			})
+			t.Run(on.name+", the hard quit, "+c.name, func(t *testing.T) {
+				e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+				out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+					onCtrlC(b, pane, 1, func() { c.set(b, pane) })
+					return ForceTerms{DraftDir: t.TempDir()}, true
+				})
+				if look, ok := errors.AsType[*QuitLookError](err); !ok || look.Cause != c.cause || !out.Forced {
+					t.Fatalf("quit = %v, %+v: want the second look's refusal %q after a forced first key", err, out, c.cause)
+				}
+				if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c", "ctrl+c"}) {
+					t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c and one of the hard quit's", got)
+				}
+			})
+		}
 	}
 }
