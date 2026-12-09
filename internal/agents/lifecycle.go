@@ -75,7 +75,7 @@ func (m *Manager) exitKeysAgent(ctx context.Context, s store.Session) (a herdr.A
 	}
 	snap, err := m.d.Herdr.Snapshot(ctx)
 	if err != nil {
-		return a, false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return a, false, fmt.Errorf("agents: quit session %d: read the panes before its quit: %w", s.ID, err)
 	}
 	a, ok = findAgent(snap, s)
 	named := store.Deref(s.SessionID) != "" || (a.AgentSession != nil && a.AgentSession.Value != "")
@@ -119,7 +119,7 @@ func (m *Manager) interrupt(ctx context.Context, s *store.Session, leader int) (
 	if pane := store.Deref(s.HerdrPaneID); pane != "" {
 		if _, err := m.d.Herdr.WaitIdleShell(ctx, pane, QuitIdleTimeout); err != nil && !isGone(err) {
 			if !herdr.IsTimeout(err) {
-				return nil, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+				return nil, fmt.Errorf("agents: quit session %d: wait for an idle shell after its ctrl+c: %w", s.ID, err)
 			}
 			return err, nil
 		}

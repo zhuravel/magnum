@@ -546,6 +546,14 @@ func TestTheSocketsFailuresSayWhetherInputMayHaveArrived(t *testing.T) {
 			t.Cleanup(cancel)
 			return cctx
 		}, []string{"ErrTimeout"}, context.DeadlineExceeded},
+		// The deadline passed but the context's timer has not fired yet (a
+		// wait's poll right at its end, a loaded machine): the dial fails
+		// with net's "i/o timeout" before the context says so. On
+		// 2026-12-09 that read as "herdr unavailable" and every quit whose
+		// wait for an idle shell ran out failed as an outage.
+		{"a dial past a deadline its context's timer has not marked yet", func() context.Context {
+			return timerLate{Context: ctx, deadline: time.Now().Add(-time.Second)}
+		}, []string{"ErrTimeout"}, context.DeadlineExceeded},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeCore(t)
@@ -1820,3 +1828,12 @@ func TestTheDefaultLookAsksTheSystem(t *testing.T) {
 		t.Fatalf("look at a sleep that ended = %v, want no process there", err)
 	}
 }
+
+// timerLate is a context whose deadline has passed while its timer has not
+// fired yet: Deadline is in the past, Err still nil.
+type timerLate struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c timerLate) Deadline() (time.Time, bool) { return c.deadline, true }
