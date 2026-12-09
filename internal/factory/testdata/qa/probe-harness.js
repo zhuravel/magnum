@@ -19,10 +19,12 @@
 //     FILTER_REJECT skips a node with its subtree, FILTER_SKIP the node alone;
 //   - a field's value is its current value, which can differ from its markup:
 //     a TEXTAREA's text and an INPUT's value attribute are only its default.
+// The fake lays nothing out: an element's box (getBoundingClientRect) is the
+// rect its page gives it, else an empty box at 0,0.
 // The page is a JSON tree: a node is a string (text) or {tag, attrs, style,
-// children, shadow, value}, value being a field's current value; the page has
-// url, status, title, scrollWidth, clientWidth, throw (createTreeWalker
-// throws) and html (the root element).
+// children, shadow, value, rect}, value being a field's current value and
+// rect {x, y, width, height}; the page has url, status, title, scrollWidth,
+// clientWidth, throw (createTreeWalker throws) and html (the root element).
 
 const fs = require("fs");
 const vm = require("vm");
@@ -75,13 +77,18 @@ class FakeFragment extends FakeNode {
 }
 
 class FakeElement extends FakeNode {
-  constructor(tag, attrs, style, value) {
+  constructor(tag, attrs, style, value, rect) {
     super(ELEMENT_NODE, tag.toUpperCase());
     this.attrs = { ...(attrs || {}) };
     this.style = { ...(style || {}) };
     this.shadowRoot = null;
     this.content = this.nodeName === "TEMPLATE" ? new FakeFragment(null) : undefined;
     this.currentValue = value;
+    this.rect = rect;
+  }
+  getBoundingClientRect() {
+    const { x = 0, y = 0, width = 0, height = 0 } = this.rect || {};
+    return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
   }
   get value() {
     if (this.currentValue !== undefined) return this.currentValue;
@@ -160,7 +167,7 @@ function visibilityOf(el) {
 
 function build(spec) {
   if (typeof spec === "string") return new FakeText(spec);
-  const e = new FakeElement(spec.tag, spec.attrs, spec.style, spec.value);
+  const e = new FakeElement(spec.tag, spec.attrs, spec.style, spec.value, spec.rect);
   for (const c of spec.children || []) (e.content || e).append(build(c));
   if (spec.shadow) {
     e.shadowRoot = new FakeFragment(e);
