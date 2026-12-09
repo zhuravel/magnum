@@ -325,6 +325,11 @@ func TestAtMostTwoLocalRoundsPerCycle(t *testing.T) {
 	if len(conts) != 1 || !strings.Contains(conts[0], "review-1.json") || !strings.Contains(conts[0], "push nothing, post no reply") {
 		t.Fatalf("after round 1 the cycle's later turns %q, want the held fix of its findings", conts)
 	}
+	// the format the settle reads a local entry by (fixwork.ReadLocalEntry), which the guard checks against the file
+	if !strings.Contains(conts[0], "In your reports name a finding of that file as `<id> <severity> <path>:<line>` (`F1 P2 "+
+		"app/models/offer.rb:19`), exactly as the file gives them") {
+		t.Fatalf("the held turn's prompt %q names no format of a local entry", conts[0])
+	}
 	_, run2 := r.turnOf(w.ID)
 	r.heldTurn(run2, headC)
 	calls := r.review.calls()

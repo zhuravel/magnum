@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -957,5 +958,38 @@ func TestAStillOpenLineThatAlsoLinksTheDefaultCountsOutNoDefault(t *testing.T) {
 	}
 	if evs := r.events(0, "fix.done"); len(evs) != 0 {
 		t.Errorf("fix.done %+v: the default was counted out", evs)
+	}
+}
+
+// Only one local round per cycle is handed today (fixLocalRounds = 2), but
+// the guard reads every handed round, the newest first, for a larger cap:
+// the newest handed round whose finding of the entry's id is at the entry's
+// place decides, so a non-call there is never passed over to an older
+// round's call at the same line; a newest round whose finding of that id is
+// elsewhere lets an older round prove it.
+func TestADefaultOnALocalFindingIsDecidedByTheNewestRoundAtItsPlace(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	rounds := func(newestLine int, newestBody string) {
+		t.Helper()
+		for n, it := range map[int]ReviewItem{1: {Line: 19, Body: localCallBody}, 2: {Line: newestLine, Body: newestBody}} {
+			it.ID, it.Severity, it.Path = "F1", "P2", "app/models/offer.rb"
+			if err := writeJSON(filepath.Join(r.e.workDir(w), reviewFile(n)), ReviewFile{Round: n, Head: headB, Findings: []ReviewItem{it}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	turn := fixerTurn{Local: &cycleLocal{Rounds: []localPass{{N: 1, Handed: true}, {N: 2, Handed: true}}}}
+	f, ok := fixwork.ReadLocalEntry(localDefault)
+	if !ok {
+		t.Fatalf("%q does not read as a local entry", localDefault)
+	}
+	rounds(19, localFixBody)
+	if why := r.e.localDefaultOf(w, turn, f); why != "F1 of review-2.json is no author's call" {
+		t.Errorf("a non-call at the entry's place in the newest round: %q, want it to hold on review-2.json", why)
+	}
+	rounds(42, localFixBody)
+	if why := r.e.localDefaultOf(w, turn, f); why != "" {
+		t.Errorf("the newest round's F1 elsewhere, the older round's F1 a call at the place: %q, want it proved", why)
 	}
 }

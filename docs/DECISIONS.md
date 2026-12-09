@@ -43946,6 +43946,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the entry only when a handed round holds a finding with the entry's id, at the entry's place and priority,
     whose body leaves the choice to the author (`fixwork.HasAuthorsCall`, either apostrophe). Each round numbers
     its findings from F1, so an older round can prove an id that the newest round gives to another finding.
+    Only one round per cycle is handed today (`fixLocalRounds = 2`: the second round's findings go to no fixer
+    turn), so the newest-first walk is there for a larger cap. The newest handed round whose finding of the id is
+    at the entry's place decides. A non-call there is never passed over to an older round's call at the same line.
   - Any other `F` entry holds as your call, as an unplaced thread default does, and `fix.defaults` says why:
     "the default on local finding F1 P2 app/models/offer.rb:19 holds as your call: F1 of review-1.json is no
     author's call". The other reasons are a priority or place that differs ("F1 of review-1.json is P2
@@ -43956,10 +43959,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     nothing; the fixer's report names the other option: <report>)". The words count the reports, never the fixers:
     with two reports they say "the reports name the other options". The factory screen's PR row ends its long form
     with the same words, after the threads' defaults (`factoryread.FixLoop.LocalDefaults`,
-    `PRState.LocalDefaults`). You reverse it from that report, since `magnum fix --decide` has no thread to take. A held end's alert and attention do not name it: their first line
-    is read for the calls and for the last report path on it (`attention.FixReport`), so the local default's
-    report there, which can be an earlier cycle's, would take the place of the calls' report. The end's
-    `fix.defaults` event comes right after the end's own.
+    `PRState.LocalDefaults`). You reverse it from that report, since `magnum fix --decide` has no thread to take.
+    A held end's alert and attention do not name it: their first line is read for the calls and for the last
+    report path on it (`attention.FixReport`), so the local default's report there, which can be an earlier
+    cycle's, would take the place of the calls' report. The end's `fix.defaults` event comes right after the
+    end's own.
   - What stays: a default in magnum's thread, or in another reviewer's thread the fixer was handed, keeps today's
     rules. An entry under `## Defaults taken` that is neither a thread's nor a local finding's (`1 entry magnum
     could not read`), and a local finding the fixer leaves under `## Needs you`, still hold. The next loop does not

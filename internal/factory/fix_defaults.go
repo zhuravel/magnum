@@ -144,10 +144,14 @@ func (e *Engine) settleDefaults(ctx context.Context, w registry.PRWork, t fixerT
 // local review that the turn's cycle handed its fixer (t.Local's rounds
 // marked Handed, each review-<n>.json in w's folder) has a finding of f's
 // id at f's place and priority whose body leaves the choice to the author
-// (fixwork.HasAuthorsCall). Each round numbers its findings from F1, so
-// every handed round is read, the newest first, and the newest that does
-// not prove f says why: its file does not read, or its finding of f's id is
-// elsewhere or no author's call; with none of them, no round handed f's id.
+// (fixwork.HasAuthorsCall). Only one round per cycle is handed today
+// (fixLocalRounds = 2: the second round's findings go to no fixer turn),
+// but the walk serves a larger cap. Each round numbers its findings from
+// F1, so the handed rounds are read the newest first. The newest whose
+// finding of f's id is at f's place decides, so a non-call there is never
+// passed over to an older round's call at the same line. A round whose
+// file does not read, or whose finding of f's id is elsewhere, says why and
+// lets an older round decide; with none of them, no round handed f's id.
 func (e *Engine) localDefaultOf(w registry.PRWork, t fixerTurn, f fixwork.LocalEntry) string {
 	if t.Local == nil || !slices.ContainsFunc(t.Local.Rounds, func(p localPass) bool { return p.Handed }) {
 		return "this cycle's local review handed the fixer no finding"
@@ -169,10 +173,12 @@ func (e *Engine) localDefaultOf(w registry.PRWork, t fixerTurn, f fixwork.LocalE
 		}
 		it := rf.Findings[i]
 		switch place := it.Path + ":" + strconv.Itoa(it.Line); {
-		case place != f.Place || it.Severity != f.Priority:
+		case place != f.Place:
 			why = cmp.Or(why, fmt.Sprintf("%s of %s is %s", f.ID, name, strings.TrimSpace(it.Severity+" "+place)))
+		case it.Severity != f.Priority:
+			return fmt.Sprintf("%s of %s is %s", f.ID, name, strings.TrimSpace(it.Severity+" "+place))
 		case !fixwork.HasAuthorsCall(it.Body):
-			why = cmp.Or(why, fmt.Sprintf("%s of %s is no author's call", f.ID, name))
+			return fmt.Sprintf("%s of %s is no author's call", f.ID, name)
 		default:
 			return ""
 		}
