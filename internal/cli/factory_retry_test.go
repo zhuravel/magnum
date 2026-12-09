@@ -184,6 +184,52 @@ func TestFactoryRetryStagingSendsYourWordOnTheEnvsQA(t *testing.T) {
 	}
 }
 
+// `magnum factory retry owner/name#N --staging <env>` (or the PR's URL)
+// sends your word on the staging QA of your own PR that no task carries,
+// naming the PR and no task: a walk again, with --accept-qa its bugs
+// accepted, with --skip the env skipped. A PR without --staging, or with
+// --accept-declined, is refused before any request.
+func TestFactoryRetryStagingOfYourOwnPRSendsThePR(t *testing.T) {
+	storetest.Serial(t)
+	var got factory.RetryPayload
+	sent := 0
+	dt := newFactoryStartTest(t, 250, func(q registry.Request) (string, string) {
+		sent++
+		got = factory.RetryPayload{}
+		if err := json.Unmarshal(q.Payload, &got); err != nil {
+			t.Error(err)
+		}
+		return registry.RequestDone, "example/shop#77: QA on void is skipped"
+	})
+	reg, err := registry.Open(dt.ctx.Layout.FactoryDB(), registry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Close()
+	pr := factory.RetryPayload{Surface: "cli", Staging: "void", Repo: "example/shop", Number: 77}
+	for _, tc := range []struct {
+		args []string
+		want func(p factory.RetryPayload) factory.RetryPayload
+	}{
+		{[]string{"example/shop#77", "--staging", "void"}, func(p factory.RetryPayload) factory.RetryPayload { return p }},
+		{[]string{"https://github.com/example/shop/pull/77", "--staging", "void"}, func(p factory.RetryPayload) factory.RetryPayload { return p }},
+		{[]string{"example/shop#77", "--staging", "void", "--accept-qa"}, func(p factory.RetryPayload) factory.RetryPayload { p.AcceptQA = true; return p }},
+		{[]string{"example/shop#77", "--staging", "void", "--skip"}, func(p factory.RetryPayload) factory.RetryPayload { p.Skip = true; return p }},
+	} {
+		if code := dt.run("factory", append([]string{"retry"}, tc.args...)...); code != 0 || got != tc.want(pr) {
+			t.Fatalf("%v: exit %d, payload %+v, stderr %s", tc.args, code, got, dt.stderr)
+		}
+		if !strings.Contains(dt.stdout.String(), "example/shop#77: QA on void is skipped") {
+			t.Fatalf("%v: stdout %q", tc.args, dt.stdout)
+		}
+	}
+	for _, bad := range [][]string{{"example/shop#77"}, {"example/shop#77", "--staging", "void", "--accept-declined"}, {"shop#77", "--staging", "void"}} {
+		if code := dt.run("factory", append([]string{"retry"}, bad...)...); code == 0 || sent != 4 {
+			t.Fatalf("%v: exit %d, %d requests; want it refused before any", bad, code, sent)
+		}
+	}
+}
+
 // `magnum factory retry --surface liaison` records the retry, and an accept
 // it carries, as the liaison's, as answer and decide do: an accept the
 // liaison runs on your word in its chat is never your input at the CLI. A

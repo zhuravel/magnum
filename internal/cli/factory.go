@@ -210,7 +210,8 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 			"of its own waits on the hold that stops every stage (herdr down, the machine's infrastructure hold): "+
 			"`held: MySQL does not answer (since 17:03)`. --json prints the same as "+
 			"JSON, with that hold as the task's `held_by`, and `needs_you`: what the running daemon's toast counts as "+
-			"\"N need you\", each item with its key (a task's id, a PR's owner/repo#N, factory: and a blocker's), "+
+			"\"N need you\", each item with its key (a task's id, a PR's owner/repo#N, owner/repo#N QA on <env> for your own "+
+			"PR's staging QA that waits on you, factory: and a blocker's), "+
 			"its kind, its line and short wait, its words, the fixer's report of a PR held for you, its repository, "+
 			"task and PR, and since when it waits (needs.json, the daemon's last list). It never creates the factory's registry, and it refuses to migrate one while a factory daemon "+
 			"of an older build runs on it.",
