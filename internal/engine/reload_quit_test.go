@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +25,17 @@ import (
 // the ticks up to the re-review's first setup, which tries the quit once.
 func reloadQuitPR(t *testing.T, err error) *harness {
 	t.Helper()
+	return reloadQuitPRHard(t, err, nil)
+}
+
+// reloadQuitPRHard is reloadQuitPR with each hard quit failing with hard
+// (nil: it takes).
+func reloadQuitPRHard(t *testing.T, err, hard error) *harness {
+	t.Helper()
 	h := newHarness(t)
+	h.ag.mu.Lock()
+	h.ag.quitHardErr = hard
+	h.ag.mu.Unlock()
 	h.reviewedPR(2, "b1")
 	reloadingClaude(h)
 	h.setQuitErr(err)
@@ -108,6 +119,14 @@ func proceeded(t *testing.T, h *harness) {
 	if v, ok := h.getKV(kvPRReloadQuit(h.pr(2).ID)); ok {
 		t.Fatalf("wait %s left behind", v)
 	}
+	if terms := h.ag.terms(); len(terms) != 1 || terms[0].DraftDir != draftsOf(h) {
+		t.Fatalf("hard quit terms %+v, want the drafts folder %s", terms, draftsOf(h))
+	}
+}
+
+// draftsOf is PR #2's drafts folder, in its report folder.
+func draftsOf(h *harness) string {
+	return filepath.Join(h.d.Layout.PRReviews("talkable", "talkable", 2), "drafts")
 }
 
 // An agent still its pane's foreground after the quit's keys (two ctrl+c
@@ -124,29 +143,27 @@ func TestAnAgentThatStayedAfterItsQuitIsQuitTheHardWayAtOnce(t *testing.T) {
 	if !strings.Contains(evs[0].Message, "still its pane's foreground after its quit's keys") {
 		t.Fatalf("event %q, want why the hard quit came", evs[0].Message)
 	}
+	if terms := h.ag.terms(); terms[0].Composer != "" {
+		t.Fatalf("hard quit terms %+v, want no composer text allowed", terms)
+	}
 }
 
 // A look before the quit's keys that sent none because nothing proves the
-// pane runs the session's agent and conversation (no hook of it named its
-// conversation, herdr no longer shows it, another agent in the pane) or
-// its screen cannot be read: the setup waits uncharged, and once that
-// lasted reloadQuitHardAfter over two tries the hard quit takes it and the
-// round goes on. Before, each try was charged.
+// pane runs the session's conversation (no hook of it named its
+// conversation, herdr no longer shows it), its agent at rest with no dialog
+// and a bare composer (agents' look reads all that first): the setup waits
+// uncharged, and once that lasted reloadQuitHardAfter over two tries the
+// hard quit takes it and the round goes on. Before, each try was charged.
 func TestALookThatSentNoKeyWaitsUnchargedThenTheHardQuitTakesIt(t *testing.T) {
 	storetest.Parallel(t)
-	for _, c := range []struct {
-		cause agents.QuitLook
-		what  string
-	}{
-		{agents.LookUnproven, "pane p9 has no hook of claude-review's agent naming its conversation"},
-		{agents.LookUnproven, "pane p9 no longer shows claude-review's conversation"},
-		{agents.LookNoAgent, "pane p9 runs no claude agent"},
-		{agents.LookUnreadable, "claude-review's screen is unreadable (herdr request timed out)"},
+	for _, what := range []string{
+		"pane p9 has no hook of claude-review's agent naming its conversation",
+		"pane p9 no longer shows claude-review's conversation",
 	} {
-		t.Run(c.what, func(t *testing.T) {
-			h := reloadQuitPR(t, &agents.QuitLookError{SessionID: 1, Cause: c.cause, What: c.what, When: "before its ctrl+c, no key sent"})
+		t.Run(what, func(t *testing.T) {
+			h := reloadQuitPR(t, &agents.QuitLookError{SessionID: 1, Cause: agents.LookUnproven, What: what, When: "before its ctrl+c, no key sent"})
 			waitingUncharged(t, h, "its look before the keys sent none")
-			waitingUncharged(t, h, c.what)
+			waitingUncharged(t, h, what)
 			h.retryAfter(busyRetry)
 			h.retryAfter(busyRetry)
 			waitingUncharged(t, h, "quits it the hard way once that lasted 3m")
@@ -178,6 +195,108 @@ func TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown(t *testing.T
 		t.Fatalf("the hard quit came %s after the text was first seen, want %s at least", took, stay)
 	}
 	proceeded(t, h)
+	if terms := h.ag.terms(); terms[0].Composer != "d1" {
+		t.Fatalf("hard quit terms %+v, want the text of digest d1 allowed", terms)
+	}
+	draft := filepath.Join(draftsOf(h), "claude-review-"+fakeDraftAt+".txt")
+	if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); !strings.Contains(evs[0].Message, draft) {
+		t.Fatalf("event %q, want it to name the draft %s", evs[0].Message, draft)
+	}
+	h.flush()
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want one naming the draft %s", h.nh.shown(), draft)
+	}
+}
+
+// Text the hard quit's own look found changed (another digest than the one
+// it was allowed to clear) is someone typing: nothing is cleared, and the
+// text must stay human_cooldown again from then, the setup waiting
+// uncharged.
+func TestAComposerThatChangedRightBeforeTheHardQuitWaitsAgain(t *testing.T) {
+	held := func(digest string) error {
+		return &agents.QuitLookError{SessionID: 1, Cause: agents.LookComposer, What: "claude-review's composer is not bare",
+			When: "before its ctrl+c, no key sent", Digest: digest}
+	}
+	h := reloadQuitPR(t, held("d1"))
+	h.ag.mu.Lock()
+	h.ag.quitHardErr = fmt.Errorf("agents: quit session 1: %w", &agents.QuitLookError{SessionID: 1, Cause: agents.LookComposer,
+		What: "claude-review's composer is not bare", When: "right before its hard quit, no key sent", Digest: "d2"})
+	h.ag.mu.Unlock()
+	stay := h.cfg.Daemon.HumanCooldown.Duration
+	for range int(stay/busyRetry) + 2 {
+		if h.quitCalls("quit_hard") > 0 {
+			break
+		}
+		h.retryAfter(busyRetry)
+	}
+	if n := h.quitCalls("quit_hard"); n != 1 {
+		t.Fatalf("hard quits = %d, want one once d1 stayed %s", n, stay)
+	}
+	changed := h.clock.Now()
+	h.setQuitErr(held("d2"))
+	for h.clock.Now().Sub(changed) < stay-busyRetry {
+		h.retryAfter(busyRetry)
+		if pr := h.pr(2); pr.Attempts != 0 || !strings.Contains(deref(pr.LastError), "its composer holds text, the same since") {
+			t.Fatalf("attempts %d, last error %q: want an uncharged wait for d2", pr.Attempts, deref(pr.LastError))
+		}
+	}
+	if n := h.quitCalls("quit_hard"); n != 1 {
+		t.Fatalf("hard quits = %d within %s of the change, want none after the first", n, stay)
+	}
+}
+
+// A hard quit whose own look, right before its first key, refused (a
+// person's program in the pane after the agent quit, an agent at work, a
+// dialog, a screen it cannot read) waits uncharged as a quit nothing
+// forces, in words that say magnum looked again; and when it already saved
+// the composer's text, every word of the wait names that file.
+func TestAHardQuitItsOwnLookRefusedWaitsAndNamesItsDraft(t *testing.T) {
+	storetest.Parallel(t)
+	stayed := fmt.Errorf("agents: quit session 1: %w: %w", agents.ErrBusy,
+		fmt.Errorf("herdr pane p9: shell not idle after 10s (foreground: 2.1.340): %w", herdr.ErrTimeout))
+	for _, c := range []struct {
+		name  string
+		quit  error // the plain quit's failure
+		hard  error // the hard quit's
+		draft bool  // whether the hard quit saved a draft
+		want  string
+	}{
+		{"a person's program", stayed, &agents.QuitLookError{SessionID: 1, Cause: agents.LookNoAgent,
+			What: "pane p9 runs no claude program in its foreground", When: "right before its hard quit, no key sent"}, false,
+			"magnum looked again right before the hard quit and sent no key"},
+		{"a dialog after the draft was saved", &agents.QuitLookError{SessionID: 1, Cause: agents.LookComposer,
+			What: "claude-review's composer is not bare", When: "before its ctrl+c, no key sent", Digest: "d1"},
+			fmt.Errorf("agents: quit session 1: %w: %w; claude-review shows a dialog at its exit keys, no exit keys sent", agents.ErrBusy, herdr.ErrTimeout),
+			true, "it did not quit the hard way either"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := reloadQuitPRHard(t, c.quit, c.hard)
+			for range 20 {
+				if h.quitCalls("quit_hard") > 0 {
+					break
+				}
+				h.retryAfter(busyRetry)
+			}
+			pr := h.pr(2)
+			if n := h.quitCalls("quit_hard"); n != 1 || pr.Attempts != 0 || !strings.Contains(deref(pr.LastError), c.want) {
+				t.Fatalf("hard quits %d, attempts %d, last error %q: want one, refused, uncharged, saying %q", n, pr.Attempts, deref(pr.LastError), c.want)
+			}
+			draft := filepath.Join(draftsOf(h), "claude-review-"+fakeDraftAt+".txt")
+			if named := strings.Contains(deref(pr.LastError), draft); named != c.draft {
+				t.Fatalf("last error %q names the draft: %t, want %t", deref(pr.LastError), named, c.draft)
+			}
+			if !c.draft {
+				return
+			}
+			begun := h.clock.Now()
+			for h.clock.Now().Sub(begun) < reloadQuitWaitFor {
+				h.retryAfter(5 * time.Minute)
+			}
+			if pr := h.pr(2); pr.Attempts == 0 || !strings.Contains(deref(pr.LastError), draft) {
+				t.Fatalf("attempts %d, last error %q: want a charged try that still names the draft %s", pr.Attempts, deref(pr.LastError), draft)
+			}
+		})
+	}
 }
 
 // Text that changes from one try to the next (someone typing, or a screen
@@ -215,10 +334,12 @@ func TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords(t
 	}
 }
 
-// Someone typing into the PR's panes keeps the hard quit away: a refusal
-// the hard quit would take after reloadQuitHardAfter waits instead, as
-// long as someone typed within human_cooldown.
-func TestSomeoneTypingKeepsTheHardQuitAway(t *testing.T) {
+// Someone who sent a prompt in the PR's panes keeps the hard quit away: a
+// refusal the hard quit would take after reloadQuitHardAfter waits
+// instead, as long as someone sent one within human_cooldown
+// (human_active_at, which a prompt magnum did not send sets; typing alone
+// does not).
+func TestSomeoneWhoSentAPromptKeepsTheHardQuitAway(t *testing.T) {
 	h := reloadQuitPR(t, &agents.QuitLookError{SessionID: 1, Cause: agents.LookUnproven,
 		What: "pane p9 has no hook of claude-review's agent naming its conversation", When: "before its ctrl+c, no key sent"})
 	h.ag.mu.Lock()
@@ -238,14 +359,16 @@ func TestSomeoneTypingKeepsTheHardQuitAway(t *testing.T) {
 	if n := h.quitCalls("quit"); n != 3 {
 		t.Fatalf("quits = %d, want 3", n)
 	}
-	waitingUncharged(t, h, "someone typed into this PR's panes within human_cooldown")
+	waitingUncharged(t, h, "someone sent a prompt in this PR's panes within human_cooldown")
 }
 
 // A look that found the agent not at rest (at work, blocked, a status
-// unknown) or a dialog on its screen, and a refusal that is no look's, is
-// never forced: the setup waits uncharged for reloadQuitWaitFor, then each
-// try is charged in plain words, and the PR needs attention after its
-// attempts, as before but no longer within three minutes.
+// unknown), no agent of the session's kind leading its pane (another
+// program, maybe a person's), a screen it cannot read or a dialog on it,
+// and a refusal that is no look's, is never forced: the setup waits
+// uncharged for reloadQuitWaitFor, then each try is charged in plain words,
+// and the PR needs attention after its attempts, as before but no longer
+// within three minutes.
 func TestARefusalNothingForcesWaitsThenEndsInAttentionInPlainWords(t *testing.T) {
 	storetest.Parallel(t)
 	for _, c := range []struct {
@@ -257,6 +380,11 @@ func TestARefusalNothingForcesWaitsThenEndsInAttentionInPlainWords(t *testing.T)
 			When: "before its ctrl+c, no key sent"}, "its agent is not at rest", "quit it in its pane"},
 		{"a dialog", &agents.QuitLookError{SessionID: 1, Cause: agents.LookDialog, What: "claude-review shows a dialog",
 			When: "before its ctrl+c, no key sent"}, "its screen shows a dialog", "answer its dialog or quit it in its pane"},
+		{"no agent of its kind", &agents.QuitLookError{SessionID: 1, Cause: agents.LookNoAgent, What: "pane p9 runs no claude agent",
+			When: "before its ctrl+c, no key sent"}, "its pane does not show its agent", "see what runs in its pane and quit it there"},
+		{"a screen it cannot read", &agents.QuitLookError{SessionID: 1, Cause: agents.LookUnreadable,
+			What: "claude-review's screen is unreadable (herdr request timed out)", When: "before its ctrl+c, no key sent"},
+			"its screen cannot be read", "quit it in its pane"},
 		{"another refusal", fmt.Errorf("agents: quit session 1: %w: herdr shows its agent in another pane", agents.ErrBusy),
 			"its quit was refused", "quit it in its pane"},
 	} {

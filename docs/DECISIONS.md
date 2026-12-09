@@ -8528,6 +8528,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: the case "a dial past a deadline its context's timer has not marked yet" of
     TestTheSocketsFailuresSayWhetherInputMayHaveArrived (hcterm), which gave the live words, and
     TestAWaitThatRanOutDuringAFailedPollIsItsTimeout (herdrshim).
+  - A pane that is gone in the last poll of a wait stays gone (`pane_not_found`, `terminal.ErrGone`). The waits
+    check that class first, so a quit reads it as an agent that quit, never as the timeout of the wait. The
+    review of 25478e7e found it. Test, failing first: TestAPaneGoneInAWaitsLastPollIsGoneNotItsTimeout
+    (herdrshim).
 - **A quit before a checkout moves waits uncharged and quits the hard way once that is safe** (2026-12-09): from
   2026-12-02 to 2026-12-09, 51 round setups failed on "quit <role> before the checkout moves" (`parkReloading`).
   Each failure was charged, and six PRs needed attention while the agent was idle.
@@ -8537,19 +8541,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Now a quit that does not take is a wait. Its error wraps `agents.ErrBusy`, so the setup tries again after a
     minute and charges no attempt. The engine keeps the wait per PR (`pr.<id>.reload_quit`).
   - A quit that takes, the start of a round, `magnum abort` and the PR leaving the round states delete the wait.
-  - When the agent is still the foreground of its pane after the keys (`ErrBusy` with the wait's timeout), the
-    hard quit takes it at once (`Agents.QuitHard`). The hard quit sends ctrl+c and then the exit keys (only
-    with no dialog on screen), and then closes the pane. The next try only sends the same keys again.
-  - The refusals of the look now say what the look found (`agents.QuitLookError.Cause`). Some refusals wait and
-    then go to the hard quit after 3 minutes over two tries at least.
-  - These refusals are: nothing proves that the pane runs the session's agent and conversation (`LookUnproven`,
-    `LookNoAgent`), or the screen cannot be read (`LookUnreadable`). A composer with text follows the rule of the
-    next entry.
+  - When the agent is still in its pane after the keys (`ErrBusy` with the wait's timeout), the hard quit
+    comes at once (`Agents.QuitOrForce`). The hard quit sends ctrl+c and then the exit keys (only with no
+    dialog on screen), and then closes the pane. The next try only sends the same keys again.
+  - The refusals of the look now say what the look found (`agents.QuitLookError.Cause`). The look reads the
+    status, the dialog and the composer first, and asks for the proof of the conversation last.
+  - One refusal waits and then goes to the hard quit after 3 minutes over two tries at least: nothing proves that
+    the pane runs the session's conversation (`LookUnproven`). Because of the order of the look, it always comes
+    from an agent at rest, with no dialog and a bare composer. A composer with text follows the rule of the next
+    entry.
   - The hard quit never takes an agent that is not at rest (`LookNotIdle`: at work, blocked, a status unknown).
-    It never takes a pane with a dialog on screen (`LookDialog`), because the dialog can be the operator's to
-    answer. Any other refusal also only waits.
-  - If someone typed into the PR's panes within `human_cooldown`, the hard quit never comes. The engine reads
-    the registry at that moment.
+    It never takes a pane that shows no agent of the session's kind (`LookNoAgent`), because a person's program
+    can run there. It never takes a screen that cannot be read (`LookUnreadable`) or a dialog on screen
+    (`LookDialog`), because the dialog can be the operator's to answer. Any other refusal also only waits.
+  - If someone sent a prompt in the PR's panes within `human_cooldown`, the hard quit never comes. The engine
+    reads `human_active_at` in the registry at that moment. A prompt that magnum did not send sets it, and the
+    factory's talk sets it. Typing alone sets nothing, so the rule of the next entry covers a composer's text.
+  - `QuitOrForce` holds the session's turn from the plain quit through the hard quit, so no note goes into the
+    pane between them. Before the first key of the hard quit, it reads the session's row again. An id that
+    `adoptProvenID` recorded since then parks the session as resumable.
+  - Right before that key, under the same turn, it looks at the pane again (`forceLook`). The session's agent of
+    its kind must be in the pane, and off herdr a program of that kind must lead its foreground. The agent must
+    be at rest, with no dialog, and the composer must be bare or hold the text the engine allowed by its digest.
+  - If that look fails, no key goes after the keys of the plain quit, and the session waits as a quit nothing
+    forces. Before, the hard quit looked at nothing. A person who started a program in the pane after the agent
+    quit got `/exit` and Enter in that program, and its pane closed (the review of 25478e7e).
   - The bounds: when the pane backend does not answer, the setup waits 10 minutes uncharged. Any other wait lasts
     45 minutes from the first failure of the quit. After that, each try is charged.
   - A charged try says in plain words what holds the checkout and what to do. For example, the error starts
@@ -8567,18 +8583,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: TestAnAgentThatStayedAfterItsQuitIsQuitTheHardWayAtOnce,
     TestALookThatSentNoKeyWaitsUnchargedThenTheHardQuitTakesIt,
     TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown,
-    TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords, TestSomeoneTypingKeepsTheHardQuitAway,
+    TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords,
+    TestSomeoneWhoSentAPromptKeepsTheHardQuitAway,
     TestARefusalNothingForcesWaitsThenEndsInAttentionInPlainWords (in place of
-    TestAQuitThatFailsIsChargedNotRetriedForGood), TestAPaneBackendThatDoesNotAnswerWaitsUnchargedThenIsCharged and
-    TestAHardQuitRefusedWaitsUnchargedThenIsCharged (engine).
+    TestAQuitThatFailsIsChargedNotRetriedForGood), TestAPaneBackendThatDoesNotAnswerWaitsUnchargedThenIsCharged,
+    TestAHardQuitRefusedWaitsUnchargedThenIsCharged, TestAComposerThatChangedRightBeforeTheHardQuitWaitsAgain and
+    TestAHardQuitItsOwnLookRefusedWaitsAndNamesItsDraft (engine).
   - TestAnEarlyParkSendsTheExitKeysOnlyToItsAgentsIdlePrompt (agents) now holds the cause of each refusal.
+    TestTheLookRefusesWhatThePaneShowsBeforeItAsksForTheProof, TestAHardQuitLooksAgainRightBeforeItsFirstKey,
+    TestAHardQuitSavesTheComposersTextBeforeItClearsIt and TestAHardQuitReadsItsSessionAgainForAnIDRecordedSince
+    (agents, on Rex and herdr-core) hold the review's findings.
   - No migration, no new configuration key. New exports: `agents.QuitLookError`, `agents.QuitLook` and its six
-    values, `agents.SessionIDFromTranscript`, and `QuitHard` in the engine's `Agents` interface.
+    values, `agents.SessionIDFromTranscript`, `agents.ForceTerms`, `agents.Manager.QuitOrForce`, and
+    `QuitOrForce` in the engine's `Agents` interface.
 - **A quit before a checkout clears a composer only once its text stayed** (2026-12-09): the ctrl+c of the hard
   quit clears the composer, so the text in it is lost. There were two possible rules.
   - Rule (a): if the text is magnum's own by its digest (`PromptDigest`), clear the composer.
-  - Rule (b): if no one typed into the PR's panes for `human_cooldown` and the composer showed the same text
-    through that time, clear it.
+  - Rule (b): if the composer showed the same text for `max(human_cooldown, 3m)` and no one sent a prompt in the
+    PR's panes within `human_cooldown`, clear it.
   - Rule (b) is the rule. Rule (a) cannot work. A screen read shows a long paste as a `[Pasted text #N]`
     placeholder and wraps a long line at the width of the pane. No digest of the screen equals the digest of a
     prompt.
@@ -8586,13 +8608,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     never the text. The status lines under the composer do not count.
   - The wait keeps the digest and the time the engine first saw it. When the text changes, the time starts again.
     When the screen shows no composer to compare, the engine never clears it.
-  - If the same digest stayed for `max(human_cooldown, 3m)` and no one typed within `human_cooldown`, the hard
-    quit takes the session.
+  - If the same digest stayed for `max(human_cooldown, 3m)` and no one sent a prompt within `human_cooldown`, the
+    hard quit takes the session. The engine allows the hard quit to clear only the text of that digest
+    (`agents.ForceTerms.Composer`).
   - Text that keeps changing is someone's draft. The engine never clears it. After 45 minutes the PR's tries are
     charged, and the error says "clear its composer or quit it in its pane".
-  - Tests: TestTheComposersDigestTellsTextLeftThereFromTextTyped (agents),
-    TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown and
-    TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords (engine).
+  - `human_active_at` does not see typing, only a prompt that was sent. So the same text for that long is the
+    only sign that no one is at the keyboard.
+  - Before the hard quit clears the text, it saves what the screen shows of the composer to a file in the PR's
+    report folder, `drafts/<role>-<time>.txt`, mode 0600. The text is never logged or sent anywhere.
+  - The event `round.project_reload_quit_hard`, a toast and every error of the wait name that file, so a
+    person's draft is never lost. If the file cannot be saved, no key goes and the composer keeps its text.
+  - If the look right before the hard quit finds other text than the digest allowed, no key goes. The text
+    counts as typing, and its wait starts again.
+  - Tests: TestTheComposersDigestTellsTextLeftThereFromTextTyped and
+    TestAHardQuitSavesTheComposersTextBeforeItClearsIt (agents),
+    TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown,
+    TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords and
+    TestAComposerThatChangedRightBeforeTheHardQuitWaitsAgain (engine).
 
 ## Screens and commands
 

@@ -160,11 +160,14 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
-	// QuitHard quits one session the way ParkHard quits each agent: when
-	// ctrl+c leaves the agent in its pane, its exit keys, then the pane
-	// closed (a session parkReloading's plain quit did not take out of the
+	// QuitOrForce quits one session as Quit does and, when that fails and
+	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
+	// keys, then the pane closed), holding the session's turn throughout
+	// and looking at its pane again right before the hard quit's first key;
+	// draft is the file the composer's text the terms allowed was saved to
+	// before it was cleared (a session parkReloading takes out of the
 	// checkout's way, reload_quit.go).
-	QuitHard(ctx context.Context, s store.Session) error
+	QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (draft string, err error)
 	// ReloadsProject reports whether a session's agent reloads the
 	// checkout's project config it loaded while it runs (parkReloading).
 	ReloadsProject(ctx context.Context, s store.Session) bool
