@@ -25363,6 +25363,13 @@ const AttentionLifted = "the attention is lifted"
     done as well. The factory's look forgets its raise only on these words
     (fix_open_needs.go).
 
+const AuthorsCallPattern = `the author['` + typographicApostrophe + `]s call`
+    AuthorsCallPattern is the fixed words of an author's call in a regular
+    expression, its apostrophe typed or typographic ("the author's call",
+    "the author’s call"; no case flag of its own): the fixer's entries
+    (needsYouEntryRe, AuthorsChoice) and the factory screen's call card read
+    them so.
+
 const CIFixMax = 3
     CIFixMax is how many CI fixes a PR gets across its heads.
 
@@ -25502,8 +25509,9 @@ func AttentionWhy(kind string) string
     "needs your attention (fix)".
 
 func AuthorsChoice(words string) string
-    AuthorsChoice is words after their "The author's call" and the colon or stop
-    after it; "" when they have none.
+    AuthorsChoice is words after their "The author's call" and the colon or
+    stop after it; "" when they have none. The words after are the fixer's own,
+    apostrophes and all.
 
 func BaseOnGitHub(ctx context.Context, git AncestorGit, dir string, read BaseRead, b Conflict, head string) (tip, refused string)
     BaseOnGitHub checks b, the commit of the PR's base a merge into head merges,
@@ -25583,8 +25591,9 @@ func CIRunNow(runs []github.WorkflowRun, c CIFailedCheck) (github.WorkflowRun, b
 
 func CallBody(body, priority string) bool
     CallBody reports whether body, a comment of magnum's, is a finding at
-    priority (P0 to P3) whose Fix ends with the author's call, as a default in
-    magnum's thread must be.
+    priority (P0 to P3) whose Fix ends with the author's call (HasAuthorsCall:
+    its apostrophe typed or typographic), as a default in magnum's thread must
+    be.
 
 func CallEntry(c attention.FixCall) (string, bool)
     CallEntry is a "## Needs you" entry that makes c, a decision call in

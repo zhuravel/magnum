@@ -184,10 +184,22 @@ func AnsweredOf(entries []string, answered map[string]bool) []string {
 // are the author's to choose between (skills/magnum-review/SKILL.md).
 const authorsCallSentence = "This is the author's call."
 
-// typedApostrophes is s with each typographic apostrophe ("’", U+2019) as
-// the typed one: a reviewer's model writes either, so every check of the
-// author's call (HasAuthorsCall, EndsAuthorsCall) reads s through it.
-func typedApostrophes(s string) string { return strings.ReplaceAll(s, "’", "'") }
+// typographicApostrophe is the apostrophe ("’", U+2019) a reviewer's or a
+// fixer's model may write for the typed one: every reader of the author's
+// call takes either (typedApostrophes, AuthorsCallPattern).
+const typographicApostrophe = "’"
+
+// AuthorsCallPattern is the fixed words of an author's call in a regular
+// expression, its apostrophe typed or typographic ("the author's call",
+// "the author’s call"; no case flag of its own): the fixer's entries
+// (needsYouEntryRe, AuthorsChoice) and the factory screen's call card read
+// them so.
+const AuthorsCallPattern = `the author['` + typographicApostrophe + `]s call`
+
+// typedApostrophes is s with each typographic apostrophe as the typed one,
+// as every check of the author's call sentence reads s (HasAuthorsCall,
+// EndsAuthorsCall).
+func typedApostrophes(s string) string { return strings.ReplaceAll(s, typographicApostrophe, "'") }
 
 // HasAuthorsCall reports whether text holds the author's call ("This is
 // the author's call."), its apostrophe typed or typographic.

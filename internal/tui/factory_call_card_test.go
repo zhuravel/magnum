@@ -76,6 +76,19 @@ func callCardWith(qs ...CardQuestion) QuestionCard {
 // text wrapped over lines reads whole in them.
 func joinedWords(frame string) string { return strings.Join(strings.Fields(frame), " ") }
 
+// The card reads an author's call in the fixer's words whatever its
+// apostrophe, typed or typographic ("The author’s call", U+2019, as a fixer
+// may write it): it lays out the options either way.
+func TestACallReadsTheAuthorsCallInEitherApostrophe(t *testing.T) {
+	for _, words := range []string{"The author's call", "The author’s call"} {
+		q := CardQuestion{Context: "claude-fix: not fixed. " + words + ": " + partsOptionWords[0] + ", or " + partsOptionWords[1] + ".",
+			Options: []CardOption{{Label: partsOptionWords[0]}, {Label: partsOptionWords[1]}}}
+		if r := readCall("claude-fix", q); !r.authors || r.status != "not fixed" {
+			t.Errorf("%s: read %+v, want an author's call, not fixed", words, r)
+		}
+	}
+}
+
 // A call whose fixer wrote its parts draws them: the question after the
 // priority chip, the contrast, who the examples are about, a box per option
 // (side by side at 140, one under the other at 100), the fixer's pick with

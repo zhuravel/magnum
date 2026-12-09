@@ -43642,6 +43642,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new configuration key, no new dependency. New exports: `fixwork.HasAuthorsCall`,
     `fixwork.EndsAuthorsCall`.
 
+- **Every reader of the author's call takes either apostrophe** (2026-12-09, the review of the G4 fix round's P3-b;
+  extends the entry above).
+  - Why: `fixwork.CallBody` compared the ASCII apostrophe alone, so a default the fixer took in magnum's thread,
+    whose comment ends "This is the author’s call." (U+2019), was not placed and stayed your call. The readers of
+    the fixer's own entries had the same gap for a fixer that writes U+2019: `needsYouEntryRe`'s "The author's
+    call" (the entry then read as no author's call), `AuthorsChoice` (no options offered), and the factory
+    screen's call card (`authorsCallRe`: the options not laid out).
+  - The rule: `CallBody` checks through `HasAuthorsCall`. The fixer's words are read through one pattern,
+    `fixwork.AuthorsCallPattern` (`the author['’]s call`), in `needsYouEntryRe`, `AuthorsChoice` (now a
+    regular expression on the fixer's words, which stay as written) and the call card, which now imports fixwork
+    for it.
+  - No migration, no new configuration key, no new dependency. New export: `fixwork.AuthorsCallPattern`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

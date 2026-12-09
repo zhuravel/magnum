@@ -93,6 +93,24 @@ func TestEndsAuthorsCallReadsEitherApostrophe(t *testing.T) {
 	}
 }
 
+// A default the fixer took in magnum's thread is placed only on a comment
+// of magnum's whose Fix ends with the author's call, its apostrophe typed or
+// typographic: one ending "author’s call." stayed your call.
+func TestCallBodyReadsEitherApostrophe(t *testing.T) {
+	const p2 = "**[P2] The cap is checked after the discount**\n\nA second coupon passes the cap.\n\n" +
+		"**Fix**: (a) check the cap first. (b) Check it on the total."
+	for body, want := range map[string]bool{
+		p2 + " This is the author's call.": true,
+		p2 + " This is the author’s call.": true,
+		p2:                                 false,
+		strings.Replace(p2, "[P2]", "[P1]", 1) + " This is the author’s call.": false,
+	} {
+		if got := CallBody(body, "P2"); got != want {
+			t.Errorf("CallBody(%q, P2) = %v, want %v", body, got, want)
+		}
+	}
+}
+
 // Only a P3 at a path and line, with its thread's id, can be an optional
 // call; any other entry under Optional calls holds as Needs you does.
 func TestOnlyAP3AtAPlaceCanBeAnOptionalCall(t *testing.T) {
