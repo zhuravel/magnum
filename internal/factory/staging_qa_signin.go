@@ -56,14 +56,6 @@ func (e *Engine) signInOut(id int64, env string) string {
 	return filepath.Join(e.signInDir(), strconv.FormatInt(id, 10)+"-"+env+".out")
 }
 
-// dropSignIn removes task id's sign-in output on env: its walk ended
-// (passed, failed, disturbed or cut), and nothing reads it.
-func (e *Engine) dropSignIn(id int64, env string) {
-	if err := os.Remove(e.signInOut(id, env)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		e.log.Warn("staging QA: remove the sign-in's output", "task", id, "env", env, "err", startWhy(err))
-	}
-}
-
 // sweepSignIns removes every sign-in output at the factory's start: no
 // walk runs then, so each is one a crash left.
 func (e *Engine) sweepSignIns() {
