@@ -506,6 +506,41 @@ func TestTheScreensTalkSendsTheTalkRequestAndStepsIntoTheLiaison(t *testing.T) {
 	}
 }
 
+// The screen's T on a call card sends a talk about the card's PR
+// (TalkPayload.PR, from the screen) and steps into the PR's call liaison.
+func TestTheScreensCallTalkSendsThePRsTalkAndStepsIntoItsCallLiaison(t *testing.T) {
+	storetest.Serial(t)
+	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
+		return registry.RequestDone, "the call liaison of example/app#12 talks in pane p_c of the factory's herdr session"
+	})
+	at.registry(t)
+	ctx := t.Context()
+	var focused []string
+	at.act.focusPane = func(_ context.Context, target string) error {
+		focused = append(focused, target)
+		return nil
+	}
+	at.act.revealSession = func(context.Context) (string, error) { return "brought the terminal to the front", nil }
+	seedCallLiaison(t, at.ctx.Layout, "example/app", 12, "factory-call/example.app-12-fx-call-liaison", "p_c")
+
+	res, err := at.act.TalkPR(ctx, "example/app#12")
+
+	if err != nil || !slices.Equal(focused, []string{"factory-call/example.app-12-fx-call-liaison"}) {
+		t.Fatalf("talk: %+v, %v; focused %q, want the call liaison's agent", res, err, focused)
+	}
+	if len(at.seen) != 1 || at.seen[0].Kind != factory.ReqTalk ||
+		payloadOf[factory.TalkPayload](t, at.seen[0]) != (factory.TalkPayload{PR: "example/app#12", Surface: "screen"}) {
+		t.Fatalf("requests %+v, want one talk about example/app#12 from the screen", at.seen)
+	}
+	if want := "the call liaison of example/app#12 talks in pane p_c of the factory's herdr session\nyou're in the pane of the call " +
+		"liaison; brought the terminal to the front"; res.Text != want {
+		t.Errorf("talk answered\n%q\nwant\n%q", res.Text, want)
+	}
+	if _, err := at.act.TalkPR(ctx, "12"); err == nil || len(at.seen) != 1 {
+		t.Errorf("a talk about no PR: %v, %d requests; want refused with nothing sent", err, len(at.seen))
+	}
+}
+
 // A talk the factory daemon has not answered within the wait, and one
 // queued with no factory daemon running, step into nothing, not even with
 // the liaison live in the agents store, and fail saying so: never a done

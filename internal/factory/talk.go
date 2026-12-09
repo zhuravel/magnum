@@ -42,6 +42,10 @@ func (e *Engine) talkRequest(ctx context.Context, q registry.Request) {
 		e.complete(ctx, q, err, "")
 		return
 	}
+	if p.PR != "" { // a talk about a PR's calls (talk_call.go)
+		e.talkPRRequest(ctx, q, p)
+		return
+	}
 	if e.drainsHeld() || !e.beginTalk(p.TaskID) { // a pause lets your talk run (control.go)
 		return
 	}
@@ -81,22 +85,27 @@ func (e *Engine) endTalk(id int64) {
 	delete(e.talking, id)
 }
 
-// runTalk is the talk of request q on the engine's context: it completes q
-// with the talk's answer, or fails it. A Talk the daemon's stop cut leaves q
-// pending, and a panic in it fails q, never the daemon.
+// runTalk is the talk of request q on the engine's context, a task's
+// (talkTask) or about a PR's calls (talkPR): it completes q with the talk's
+// answer, or fails it. A Talk the daemon's stop cut leaves q pending, and a
+// panic in it fails q, never the daemon.
 func (e *Engine) runTalk(q registry.Request, p TalkPayload) {
 	ctx := e.bgCtx
 	defer func() {
 		if r := recover(); r != nil {
 			msg := textx.Clip(strings.Join(strings.Fields(scrub.Secrets(fmt.Sprint(r))), " "), panicRunes)
-			e.log.Error("panic in a talk; the daemon goes on", "request", q.ID, "task", p.TaskID, "panic", msg,
+			e.log.Error("panic in a talk; the daemon goes on", "request", q.ID, "task", p.TaskID, "pr", p.PR, "panic", msg,
 				"stack", execx.Redact(string(debug.Stack())))
 			e.complete(context.WithoutCancel(ctx), q, fmt.Errorf("the factory daemon failed on this request: %s", msg), "")
 		}
 	}()
-	res, err := e.talkTask(ctx, p)
+	talk := e.talkTask
+	if p.PR != "" {
+		talk = e.talkPR
+	}
+	res, err := talk(ctx, p)
 	if ctx.Err() != nil {
-		e.log.Info("the daemon stopped a talk; its request stays pending for the next daemon", "request", q.ID, "task", p.TaskID)
+		e.log.Info("the daemon stopped a talk; its request stays pending for the next daemon", "request", q.ID, "task", p.TaskID, "pr", p.PR)
 		return
 	}
 	e.complete(ctx, q, err, res)

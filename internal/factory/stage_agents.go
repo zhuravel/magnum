@@ -213,6 +213,13 @@ type PromptData struct {
 	// the sign-in, data and skill are the walk's, as the local walker's are;
 	// Copy is the fix copy whose server QAURL names.
 	RetakeFile, RetakeNotes string
+	// The call liaison's talk (factory-call-liaison.md, talk_call.go), each
+	// "" in any other: CallPR is the PR whose calls it talks about
+	// (owner/name#N), CallURL its page, CallHead the head the calls were
+	// read at and CallDir its folder, where the factory wrote the calls,
+	// the fixer's report, the calls' threads and the PR's diff. All are
+	// keys, links and paths: the PR's text reaches it only as those files.
+	CallPR, CallURL, CallHead, CallDir string
 }
 
 // agentsRun is what the loop knows of a task's agents stage attempt.
@@ -2784,7 +2791,8 @@ func checkData(role config.Role) PromptData {
 		Recommend: dir + "/" + recommendInFile, Recommendations: dir + "/" + recommendOutFile,
 		StagingEnv: "void", StagingURL: "https://void.example.com", StagingHead: "abc1234abcde", StagingSite: "magnum-qa-pr-1",
 		StagingData: "a QA site named after the task", StagingSkill: "example:qa", StagingNotes: dir + "/staging-qa/void/1-abc1234/verdict.json",
-		StagingLocal: dir + "/" + qaSummaryFile, RetakeFile: qaRun + "/retake.json", RetakeNotes: dir + "/retake/1/verdict.json"}
+		StagingLocal: dir + "/" + qaSummaryFile, RetakeFile: qaRun + "/retake.json", RetakeNotes: dir + "/retake/1/verdict.json",
+		CallPR: "example/app#12", CallURL: "https://github.com/example/app/pull/12", CallHead: "abc1234abcde", CallDir: "/factory/calls/example/app/12"}
 }
 
 // lostAnswered reports whether role r of attempt a has a lost or a loop

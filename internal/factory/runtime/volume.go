@@ -913,12 +913,16 @@ func (r *Runtime) paneWhose(ctx context.Context, id string) string {
 		if tid, ok := LiaisonTask(pr.NodeID); ok {
 			return r.keyOf(ctx, tid) + "'s liaison's pane " + id
 		}
+		if repo, number, ok := CallPR(pr.NodeID); ok {
+			return "the call liaison of " + CallKey(repo, number) + "'s pane " + id
+		}
 	}
 	return "a pane of yours, " + id + ","
 }
 
 // whose names live session s by its task: "<key> <role>" for a task's
-// row, "<key>'s liaison" for a liaison's, else fallback.
+// row, "<key>'s liaison" for a liaison's, "the call liaison of
+// <owner/name#N>" for a PR's call liaison's, else fallback.
 func (r *Runtime) whose(ctx context.Context, s store.Session, fallback string) string {
 	pr, err := r.st.PRByID(ctx, s.PRID)
 	if err != nil {
@@ -929,6 +933,9 @@ func (r *Runtime) whose(ctx context.Context, s store.Session, fallback string) s
 	}
 	if id, ok := LiaisonTask(pr.NodeID); ok {
 		return r.keyOf(ctx, id) + "'s liaison"
+	}
+	if repo, number, ok := CallPR(pr.NodeID); ok {
+		return "the call liaison of " + CallKey(repo, number)
 	}
 	return fallback
 }

@@ -250,9 +250,10 @@ type Runtime struct {
 
 	mu        sync.Mutex
 	lastStart time.Time
-	keys      map[int64]string      // task id -> its key, the owner name in titles
-	talkTasks map[int64]*sync.Mutex // task id -> its Talk's lock (talkLock)
-	fixAsks   map[int64]*sync.Mutex // PR work id -> its AskFix's lock (fixAskLock)
+	keys      map[int64]string       // task id -> its key, the owner name in titles
+	talkTasks map[int64]*sync.Mutex  // task id -> its Talk's lock (talkLock)
+	talkCalls map[string]*sync.Mutex // PR key -> its TalkCall's lock (callLock)
+	fixAsks   map[int64]*sync.Mutex  // PR work id -> its AskFix's lock (fixAskLock)
 	roles     map[roleKey]*roleState
 	voids     []*roleState // waits a due event said that voidDue ended: flushVoids writes their "due void"
 	loops     map[loopKey]*loopState

@@ -66,7 +66,7 @@ func (r *Runtime) ParkForMove(ctx context.Context) (held string, err error) {
 }
 
 // parkRowForMove parks row pr's sessions for a move and says why it did not
-// ("" = parked): a talk at work on a liaison's row (talkLock: Park does not
+// ("" = parked): a talk at work on a liaison's row (talkLock, callLock: Park does not
 // wait for a Talk), you in one of its panes, or what the recovery, the park
 // or the close of its retired panes refused, whose error it returns too.
 func (r *Runtime) parkRowForMove(ctx context.Context, pr store.PR) (string, error) {
@@ -76,6 +76,13 @@ func (r *Runtime) parkRowForMove(ctx context.Context, pr store.PR) (string, erro
 			return "a talk is at work in its pane", nil
 		}
 		defer tl.Unlock()
+	}
+	if repo, number, ok := CallPR(pr.NodeID); ok {
+		cl := r.callLock(CallKey(repo, number))
+		if !cl.TryLock() {
+			return "a talk is at work in its pane", nil
+		}
+		defer cl.Unlock()
 	}
 	sessions, err := r.st.SessionsByPR(ctx, pr.ID)
 	if err != nil {
@@ -100,7 +107,8 @@ func (r *Runtime) parkRowForMove(ctx context.Context, pr store.PR) (string, erro
 }
 
 // rowWhose names row pr in a move's words: its task's key for a task's
-// row, "<key>'s liaison", "the fixer of <owner/name#N>", else its node id.
+// row, "<key>'s liaison", "the fixer of <owner/name#N>", "the call
+// liaison of <owner/name#N>", else its node id.
 func (r *Runtime) rowWhose(ctx context.Context, pr store.PR) string {
 	if id, ok := OwnerTask(pr.NodeID); ok {
 		return r.keyOf(ctx, id)
@@ -110,6 +118,9 @@ func (r *Runtime) rowWhose(ctx context.Context, pr store.PR) string {
 	}
 	if _, ok := FixWorkOf(pr.NodeID); ok && store.Deref(pr.Title) != "" {
 		return "the fixer of " + store.Deref(pr.Title)
+	}
+	if repo, number, ok := CallPR(pr.NodeID); ok {
+		return "the call liaison of " + CallKey(repo, number)
 	}
 	return pr.NodeID
 }

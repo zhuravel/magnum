@@ -393,11 +393,12 @@ func (p *cardPainter) factsLine(first string, rest ...string) string {
 // the last one, which stays.
 func (p *cardPainter) hintsLine(hs []hint) string { return p.hintsLineDropping(hs) }
 
-// callHintsLine is a call card's hints line: "j k move" gives way first,
-// then the report's key and the thread's, so d and esc stay on a narrow
-// pane (the review of 05fdddab, P3-5).
+// callHintsLine is a call card's hints line: "T talk" gives way first
+// (the help lists it), then "j k move", then the report's key and the
+// thread's, so d and esc stay on a narrow pane (the review of 05fdddab,
+// P3-5).
 func (p *cardPainter) callHintsLine(hs []hint) string {
-	return p.hintsLineDropping(hs, "j k", reportKey, "b")
+	return p.hintsLineDropping(hs, "T", "j k", reportKey, "b")
 }
 
 // hintsLineDropping is hintsLine, but when hs do not fit, the hints of the

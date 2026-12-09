@@ -48,6 +48,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [evalrun](#evalrun) | Package evalrun replays one case of an eval corpus (internal/eval) as a blind dry-run round and scores it: what `magnum eval run` does for each case, in a package the daemon can call too. |
 | [execx](#execx) | Package execx is the single choke point for every subprocess magnum runs (git, gh, mysql, mise exec, launchctl, osascript, codex/claude probes). |
 | [factory](#factory) | Package factory is the magnum factory: a second daemon, in the magnum binary and with a registry of its own, that takes a Jira key or a free prompt and does the work up to the final merge, which stays the operator's. |
+| [callguard](#callguard) | Package callguard is the guard of a PR's call liaison (stdlib only): the check its PreToolUse hook runs before each tool call of the agent (`magnum factory call-guard`), which lets through the reads of its folder, its question dialog and, of the shell, only `magnum fix <its PR> --decide <thread>=<reply>`, the one command that changes anything, and that only after you picked "Post it" in a question that showed each of its replies (Record, which its PostToolUse hook runs, keeps your answer). |
 | [registry](#registry) | Package registry is the factory's own SQLite registry: tasks, the stage attempts that run them, questions and the operator's decisions, the prompt ledger, external effects, the event log and the CLI's requests. |
 | [registrytest](#registrytest) | Package registrytest gives tests a factory registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
@@ -6524,6 +6525,13 @@ const AutofixMaxLoopsMax = 20
 const BuiltinDefaults = "built-in defaults (config.defaults.toml)"
     BuiltinDefaults names the embedded base in messages and Sources.
 
+const CallLiaisonTools = "Read,Glob,Grep,Bash,AskUserQuestion"
+    CallLiaisonTools are the built-in tools of the call liaison (Claude's
+    --tools): reads, its shell (which its hook keeps to `magnum fix <its PR>
+    --decide`) and the question dialog; no Write, Edit, web or agent tool.
+    Its role denies every MCP tool too (--disallowedTools mcp__*), which --tools
+    does not reach.
+
 const CandidateSkill = "skills/magnum-review/SKILL.md"
     CandidateSkill is where a candidate directory holds the judge skill,
     as magnum's checkout does.
@@ -6739,6 +6747,15 @@ const FactoryAnswererRole = "fx-answerer"
     with the Read and Write tools only; its prompt keeps it to the two files the
     factory writes for it and the one it writes, and nothing else does (those
     tools reach any path).
+
+const FactoryCallLiaisonRole = "fx-call-liaison"
+    FactoryCallLiaisonRole is the call liaison ([[factory.role]]
+    fx-call-liaison): the agent you talk with about the calls a PR's fixer left
+    you, one per PR, in a folder of its own, never in the PR's copy (`magnum
+    factory talk <owner/repo#N>`, T on a call card). It runs on Claude alone,
+    with CallLiaisonTools, and the factory's runtime gives it a PreToolUse
+    hook that lets its shell run nothing but `magnum fix <its PR> --decide`,
+    the path the call card's own post takes.
 
 const FactoryFixerRole = "fx-fixer"
     FactoryFixerRole is the factory's fixer ([[factory.role]] fx-fixer):
@@ -20029,6 +20046,13 @@ type PromptData struct {
 	// the sign-in, data and skill are the walk's, as the local walker's are;
 	// Copy is the fix copy whose server QAURL names.
 	RetakeFile, RetakeNotes string
+	// The call liaison's talk (factory-call-liaison.md, talk_call.go), each
+	// "" in any other: CallPR is the PR whose calls it talks about
+	// (owner/name#N), CallURL its page, CallHead the head the calls were
+	// read at and CallDir its folder, where the factory wrote the calls,
+	// the fixer's report, the calls' threads and the PR's diff. All are
+	// keys, links and paths: the PR's text reaches it only as those files.
+	CallPR, CallURL, CallHead, CallDir string
 }
     PromptData is what a factory prompt (factory-*.md, with the blocks of
     factory-shared.md) renders with: paths, keys and commands, never the
@@ -20780,10 +20804,13 @@ type SummaryGitHub interface {
 
 type TalkPayload struct {
 	TaskID  int64
+	PR      string `json:",omitempty"`
 	Surface string
 }
-    TalkPayload is a ReqTalk: you want to talk with the liaison of task TaskID.
-    Surface is where you asked, for the record.
+    TalkPayload is a ReqTalk: you want to talk with the liaison of task TaskID,
+    or, with PR set (owner/name#N), about the calls that PR's fixer left you
+    with its call liaison (talk_call.go). Surface is where you asked, for the
+    record.
 
 type ThreadClients struct {
 	// Has unexported fields.
@@ -20889,6 +20916,84 @@ type WorkRecord struct {
 func ReadWork(l paths.Layout) (WorkRecord, bool, error)
     ReadWork reads the record the factory daemon of layout l keeps; ok is false
     when there is none (no daemon of this build runs, or it stopped).
+
+```
+
+## callguard
+
+```text
+package callguard // import "github.com/zhuravel/magnum/internal/factory/callguard"
+
+Package callguard is the guard of a PR's call liaison (stdlib only):
+the check its PreToolUse hook runs before each tool call of the agent (`magnum
+factory call-guard`), which lets through the reads of its folder, its question
+dialog and, of the shell, only `magnum fix <its PR> --decide <thread>=<reply>`,
+the one command that changes anything, and that only after you picked "Post it"
+in a question that showed each of its replies (Record, which its PostToolUse
+hook runs, keeps your answer). It fails closed: a payload, a rule or a line it
+cannot read is refused.
+
+CONSTANTS
+
+const (
+	// AskedFile is the record of the last question the liaison asked and
+	// the operator's answer, in its folder.
+	AskedFile = ".call-asked.json"
+	// PostLabel is the label of the option that posts, never the first
+	// option, so a stray Enter posts nothing.
+	PostLabel = "Post it"
+	// WaitLabel is the label of the option that posts nothing, the first.
+	WaitLabel = "Not yet"
+)
+    The answer the operator gives before a post: the question's options,
+    the one that posts, and the file of the last answer in the liaison's folder,
+    which the guard alone writes (Record) and spends (approved).
+
+
+FUNCTIONS
+
+func Decide(raw []byte, r Rule) error
+    Decide reads raw, Claude's PreToolUse hook input, and returns nil when the
+    tool call may run under r, else why not, in words the agent reads.
+
+func Record(raw []byte, r Rule) error
+    Record reads raw, Claude's PostToolUse hook input, and keeps the operator's
+    answer to the liaison's question in its folder (AskedFile), for its post
+    (approved). A tool call of another tool keeps nothing. An input that is no
+    answered question, a failed or cancelled one included, keeps nothing and is
+    the error, which Claude shows its agent: its post waits for a question the
+    operator answers.
+
+func Words(line string) ([]string, error)
+    Words splits line as a POSIX shell (and zsh) splits a simple command,
+    and refuses any line a shell would make more of: words split on blanks;
+    single quotes keep everything; double quotes keep everything but $, `, \ and
+    !, which they refuse; a backslash outside quotes keeps the next character
+    (not a newline); unquoted, only letters, digits and -_./:@+,%= stand,
+    = and # not first in a word. So no list, pipe, substitution, expansion,
+    redirection, glob, comment or subshell gets through.
+
+
+TYPES
+
+type Rule struct {
+	// Bin is the magnum binary its shell runs --decide with, an absolute
+	// path: the factory daemon's own build.
+	Bin string
+	// PR is the PR whose calls it talks about, owner/name#N.
+	PR string
+	// Dir is its folder, an absolute path: its reads stay in it.
+	Dir string
+}
+    Rule is what one call liaison may do.
+
+func (r Rule) Command(line string) error
+    Command returns nil when the shell line has the one shape the liaison may
+    run under r: `<Bin> fix <PR> --decide <thread>=<reply>...`, the PR by its
+    key or its link (any case), one --decide value or more (`--decide v` or
+    `--decide=v`) and at most --dry-run besides, the words split as a shell
+    splits them (Words). Decide lets a post of that shape through only on your
+    answer besides (approved).
 
 ```
 
@@ -22593,6 +22698,13 @@ before the runtime itself exists.
 CONSTANTS
 
 const (
+	CallRowOwner   = "factory-call"
+	CallNodePrefix = "factory:call:"
+)
+    The call liaisons' rows: their repositories' owner and the node id prefix of
+    a row (CallNode).
+
+const (
 	FixRowOwner   = "factory-fix"
 	FixRowName    = "fix"
 	FixNodePrefix = "factory:fix:"
@@ -22630,6 +22742,20 @@ const (
 	SameFailures    = 3
 )
     The runtime's timing and budgets (spec sections 5 and 10.1).
+
+const CallGuardFile = ".call-guard.json"
+    CallGuardFile is the name of the call liaison's guard in its folder:
+    the Claude settings (--settings) that hold its PreToolUse hook.
+
+const CallGuardTimeout = 30
+    CallGuardTimeout is how long Claude waits for the guard's answer (the
+    hook's timeout, in seconds), long enough for a slow disk: a check that does
+    not answer within it refuses the tool call (the hook's onFailure "block",
+    Claude Code 2.1.295 or later).
+
+const CallLiaisonRole = config.FactoryCallLiaisonRole
+    CallLiaisonRole is the factory role of a PR's call liaison
+    (config.FactoryCallLiaisonRole); no stage names it.
 
 const CodexOverruleRemedy = "`magnum resume --tool codex` overrules a stale reading"
     CodexOverruleRemedy names the command that overrules a stale Codex reading,
@@ -22746,6 +22872,37 @@ var RecoveryWaits = [MaxRecoveries]time.Duration{0, time.Minute, 5 * time.Minute
 
 FUNCTIONS
 
+func CallGuardCommand(bin, key, dir string) string
+    CallGuardCommand is the PreToolUse hook command of the call liaison of
+    the PR key names, whose folder is dir: `<magnum> factory call-guard --pr
+    <key> --bin <magnum> --dir <dir>`, its binary bin (the factory daemon's
+    own build), each value shell-quoted. Any failure of the check that is no
+    answer of its own (no binary, a crash) exits 2 too, which Claude takes as a
+    refusal: the guard fails closed.
+
+func CallKey(repo string, number int) string
+    CallKey is PR number of repo as the call liaisons name it: owner/name#N,
+    the repository in lower case.
+
+func CallLiaisonSession(ctx context.Context, st *store.Store, repo string, number int) (store.Session, error)
+    CallLiaisonSession is the live session of the call liaison of PR number of
+    repo in st, the agent you step into after a talk: store.ErrNotFound before
+    the PR's first talk and once its liaison is parked.
+
+func CallNode(repo string, number int) string
+    CallNode is the node id of the call liaison row of PR number of repo.
+
+func CallPR(nodeID string) (repo string, number int, ok bool)
+    CallPR is the PR a call liaison row's node id names (CallNode): its
+    repository (owner/name, lower case) and number; false for a row that is no
+    call liaison's.
+
+func CallRecordCommand(bin, key, dir string) string
+    CallRecordCommand is the PostToolUse hook command of the call liaison of the
+    PR key names after each of its questions: CallGuardCommand's with --record,
+    which keeps your answer in dir (callguard.Record) for the post it lets
+    through.
+
 func DeniedLine(volume, app string) string
     DeniedLine is what a task waits on you for once macOS still blocks the
     factory's herdr server from reading volume after its one heal: whom to
@@ -22839,6 +22996,16 @@ type AskGuard func(ctx context.Context, t registry.Task, role config.Role) error
     flag"): nil when role may work on the task, a *WaitError while that cannot
     be read (nothing starts), and any other error when role's kind is off the
     task or a PR it is tied to (nothing starts, and the error says why).
+
+type CallTalk struct {
+	Repo   string
+	Number int
+	Dir    string
+	Prompt string
+}
+    CallTalk is a talk about a PR's calls as the engine hands it to TalkCall:
+    the PR (Repo, owner/name, and Number), the liaison's folder (Dir, where the
+    engine wrote the PR's files) and its first prompt.
 
 type CodexOverrule struct {
 	Read func(ctx context.Context) (time.Time, error)
@@ -23152,6 +23319,16 @@ type FixerTurn struct {
     StartFixer parked first acted as another identity than the turn's (its
     pane's gh selection or its commits' author: fixRenewKeys).
 
+type LiveCall struct {
+	Repo   string
+	Number int
+}
+    LiveCall is a PR whose call liaison is live: its repository (owner/name,
+    lower case) and number.
+
+func (c LiveCall) Key() string
+    Key is the PR's key (CallKey).
+
 type Orphan struct {
 	Workspace, Label, Attempt string
 	TaskID                    int64
@@ -23406,6 +23583,10 @@ func (r *Runtime) LiveAgents(ctx context.Context, t registry.Task) (bool, error)
     live), its liaison's included: the drain for a reboot parks only such a
     task. A task never launched, and never talked about, has none.
 
+func (r *Runtime) LiveCalls(ctx context.Context) ([]LiveCall, error)
+    LiveCalls are the PRs whose call liaison has a live session, by key:
+    the ones ParkCalls may park.
+
 func (r *Runtime) MadeProgress(t registry.Task, a registry.Attempt, role string)
     MadeProgress starts the loop ladder of role in attempt a of task t over,
     as a verified run's progress or your retry does: the writer's go-on at
@@ -23449,6 +23630,18 @@ func (r *Runtime) Park(ctx context.Context, t registry.Task) error
     (parkLiaison): their conversations stay resumable, their panes are released.
     A run in flight or an agent at work on the task's row refuses with
     agents.ErrBusy; the liaison never stops the task's own park.
+
+func (r *Runtime) ParkCalls(ctx context.Context, owed func(LiveCall) bool) []LiveCall
+    ParkCalls parks the live call liaisons that are owed a park: one whose PR
+    owed says it is (its calls all answered, the PR closed or merged: the engine
+    reads that), and one that idled for its role's timeout (the liaison's,
+    24h by default). Either is parked only once it has been idle for the human
+    cooldown (liaisonIdleSince: what you asked it last, and the decide it ran,
+    end in its turn), and never while a talk of its PR works on it (callLock),
+    you are in its pane (operatorOn) or herdr shows its agent at work
+    (agents.ErrBusy): such a liaison stays live, and a later call tries again.
+    It returns the PRs whose liaison it parked; a park that fails is logged once
+    per PR and daemon start.
 
 func (r *Runtime) ParkFixer(ctx context.Context, id int64) error
     ParkFixer parks the fixer of PR work id (its live sessions: a stop of its
@@ -23725,6 +23918,20 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
     liaison alone (parkLiaison; the engine parks it again when the task ended
     while Talk ran, and an observe pass once it may: parkLeftLiaisons).
 
+func (r *Runtime) TalkCall(ctx context.Context, c CallTalk) (string, error)
+    TalkCall starts or finds the call liaison of PR c (CallLiaisonRole, on a row
+    of its own: callRow) and returns its pane, as Talk does a task's liaison:
+    a live liaison herdr shows in its pane is kept, a row herdr does not show so
+    is reconciled first (agents.Manager.Recover), and otherwise the liaison gets
+    a workspace of its own in the factory's session (callLabel) whose working
+    directory is c.Dir, with its guard (callGuard) and the env of callEnv,
+    and resumes the role's newest parked or lost conversation. Either way the
+    conversation gets c.Prompt once, as its first (store.RunInitial), while no
+    prompt of it ever went out; a conversation that had one gets nothing, and
+    the talk is you in its pane (the row's human_active_at). A prompt that fails
+    leaves the liaison live: the pane comes back with the error, and the next
+    talk sends it. The role must be of the claude kind: its fences are Claude's.
+
 func (r *Runtime) TellFixer(ctx context.Context, id, text string) error
     TellFixer types text into the turn of the fixer's run id (the time-up line),
     as part of that turn.
@@ -23746,9 +23953,9 @@ func (r *Runtime) TouchedSince(ctx context.Context, t registry.Task, since time.
 func (r *Runtime) TurnsInFlight(ctx context.Context) ([]TurnInFlight, error)
     TurnsInFlight are the turns of every agent of the factory that a reboot
     would cut, oldest first: each run the agents store keeps pending, submitted
-    or working, on a task's row or its liaison's. A run whose turn ended (ended,
-    verified, failed, abandoned) is idle; a state the store cannot place counts
-    as a turn in flight.
+    or working, on a task's row or its liaison's, or a PR's call liaison's.
+    A run whose turn ended (ended, verified, failed, abandoned) is idle; a state
+    the store cannot place counts as a turn in flight.
 
 func (r *Runtime) UseHookSocket(path string)
     UseHookSocket has every pane the runtime makes from now on carry
@@ -23846,11 +24053,13 @@ type Turn struct {
 type TurnInFlight struct {
 	TaskID  int64
 	Liaison bool
+	Call    string
 	Role    string
 	Since   time.Time
 }
-    TurnInFlight is an agent's turn in flight: the task it works for (0 when
-    the store's row names none), whether it is the task's liaison, its role and
+    TurnInFlight is an agent's turn in flight: the task it works for (0 when the
+    store's row names none), whether it is the task's liaison, the PR whose call
+    liaison it is (Call, owner/name#N: CallKey; "" for any other), its role and
     since when (the prompt's submit, else the run's creation).
 
 type WaitError struct {
@@ -35784,6 +35993,13 @@ func (l Layout) FactoryBaseline() string
     FactoryBaseline is baseline.json, the counts of the operator's messages
     per ticket before the factory, frozen once before its first task (`magnum
     factory baseline`), beside FactoryDB.
+
+func (l Layout) FactoryCallDir(repo string, number int) string
+    FactoryCallDir is the folder of the call liaison of PR number of repo
+    (owner/name, as magnum names it, in lower case), <owner>/<name>/pr-<number>
+    under factory/calls, nested as FactoryCheckout is: its working directory,
+    where the factory writes the PR's open calls, the fixer's report, the calls'
+    threads and the PR's diff for it to read.
 
 func (l Layout) FactoryCheckout(repo string, number int) string
     FactoryCheckout is the per-PR checkout of PR number of repo (owner/name) in
@@ -48801,6 +49017,12 @@ type FactoryActions interface {
 	// (the same request and wait, then the step in as Open's). The screen
 	// asked y/N first.
 	Talk(ctx context.Context, taskID int64) (ActionResult, error)
+	// TalkPR starts the call liaison of the PR ref names (owner/name#N),
+	// the agent that explains the calls its fixer left you and posts your
+	// decision on your word, or finds it, and steps into its pane: T on a
+	// call card, as `magnum factory talk <owner/name#N>` (the same request
+	// and wait, then the step in as Talk's). The screen asked y/N first.
+	TalkPR(ctx context.Context, ref string) (ActionResult, error)
 }
     FactoryActions are the screen's requests to the factory. Each runs from a
     command on the screen's context; the ones that change something return what

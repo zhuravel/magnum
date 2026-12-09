@@ -443,6 +443,17 @@ func (g ghClient) PRBody(ctx context.Context, repo string, number int) (string, 
 	return *p.Body, nil
 }
 
+// PRDiff reads PR number of repo's diff as it is now (`gh pr diff <n>`), as
+// you: a read the call liaison's folder keeps (talk_call.go).
+func (g ghClient) PRDiff(ctx context.Context, repo string, number int) (string, error) {
+	res, err := g.gh(ctx, repo, fmt.Sprintf("gh pr diff %s#%d", repo, number), false,
+		"pr", "diff", strconv.Itoa(number), "--repo", repo, "--color", "never")
+	if err != nil {
+		return "", err
+	}
+	return string(res.Stdout), nil
+}
+
 // ViewPR reads PR number of repo back.
 func (g ghClient) ViewPR(ctx context.Context, repo string, number int) (PRView, error) {
 	res, err := g.gh(ctx, repo, fmt.Sprintf("gh pr view %s#%d", repo, number), false,

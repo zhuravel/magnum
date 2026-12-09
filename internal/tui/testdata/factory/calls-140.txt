@@ -15,4 +15,4 @@
    3  Type your own answer
    4  Won't fix (say why)
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- 1-4 pick · j k move · enter take · b thread · e claude-fix.md · d done on GitHub · esc back
+ 1-4 pick · j k move · enter take · b thread · e claude-fix.md · T talk · d done on GitHub · esc back

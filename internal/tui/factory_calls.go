@@ -10,8 +10,10 @@ package tui
 // whose words go up as the y/N, and y posts the replies, bound to that plan
 // (factory_actions.go's DecideAsked). b opens a call's thread and e the
 // fixer's report, asking nothing; d marks what the fixer left done on
-// GitHub, as the board's d. Nothing of the fixer's words is acted on: the
-// screen draws them, and only the reply you picked or typed goes out.
+// GitHub, as the board's d; T talks about the calls with the PR's call
+// liaison, which posts a reply only on your yes in its pane. Nothing of the
+// fixer's words is acted on: the screen draws them, and only the reply you
+// picked or typed goes out.
 
 import (
 	"cmp"
@@ -80,7 +82,8 @@ func (m *factoryModel) openThread(q CardQuestion) tea.Cmd {
 
 // callHints are the key hints of call card c's question q: the options,
 // the mark, the files view of a call drawn in parts, the thread, the
-// fixer's report (its name, the fixer's), done on GitHub and back.
+// fixer's report (its name, the fixer's), the talk, done on GitHub and
+// back.
 func callHints(c QuestionCard, q CardQuestion) []hint {
 	var hs []hint
 	switch n := len(q.Options); {
@@ -99,7 +102,7 @@ func callHints(c QuestionCard, q CardQuestion) []hint {
 	if c.Calls != nil && c.Calls.Fixer != "" {
 		hs = append(hs, hint{reportKey, c.Calls.Fixer + ".md"})
 	}
-	return append(hs, hint{"d", "done on GitHub"}, hint{"esc", "back"})
+	return append(hs, hint{"T", "talk"}, hint{"d", "done on GitHub"}, hint{"esc", "back"})
 }
 
 // callRecapHints are the key hints of a call card's recap of n calls.
@@ -108,7 +111,31 @@ func callRecapHints(n int) []hint {
 	if n > 1 {
 		pick = fmt.Sprintf("1-%d", n)
 	}
-	return []hint{{"enter", "plans the post"}, {pick, "change a reply"}, {"d", "done on GitHub"}, {"esc", "back"}}
+	return []hint{{"enter", "plans the post"}, {pick, "change a reply"}, {"T", "talk"}, {"d", "done on GitHub"}, {"esc", "back"}}
+}
+
+// callTalkKey is T on call card c and its recap: talk about the calls of
+// its PR with the PR's call liaison (y/N), as `magnum factory talk
+// <owner/name#N>`; y starts it or finds it and steps into its pane. The
+// card stays, its replies kept: the liaison posts a reply only on your yes
+// in its own pane.
+func (m *factoryModel) callTalkKey(c QuestionCard) tea.Cmd {
+	switch {
+	case c.Calls == nil || c.Calls.Ref == "":
+		return m.note("T talks about a PR's calls: this card names no PR")
+	case m.act == nil:
+		return m.note(noActions)
+	}
+	act, ref, task := m.act, c.Calls.Ref, m.task
+	was := m.bar.asking
+	cmd := m.ask(&factoryFollow{kind: followTask, task: task}, onRow(task, "talk"),
+		"Talk about the calls of "+ref+"? It starts one Claude agent for this PR in the factory's session, or finds the one "+
+			"already there; it posts a reply only on your yes in its pane",
+		func(ctx context.Context) (ActionResult, error) { return act.TalkPR(ctx, ref) })
+	if q := m.bar.asking; was == nil && q != nil {
+		q.label, q.wrap = "Talk about the calls of "+ref, true
+	}
+	return cmd
 }
 
 // callWhere is the title line's words of call cur of card c: the call

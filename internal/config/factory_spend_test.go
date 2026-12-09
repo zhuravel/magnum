@@ -32,6 +32,7 @@ var builtinFactoryModels = map[string][2]string{
 	"fx-qa-staging":    {"", "high"},
 	"fx-qa-retake":     {"", "high"},
 	"fx-liaison":       {"", "high"},
+	"fx-call-liaison":  {"", "high"},
 	"fx-answerer":      {"", "high"},
 	"fx-fixer":         {"opus", "high"},
 }

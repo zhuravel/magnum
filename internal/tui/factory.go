@@ -326,6 +326,12 @@ type FactoryActions interface {
 	// (the same request and wait, then the step in as Open's). The screen
 	// asked y/N first.
 	Talk(ctx context.Context, taskID int64) (ActionResult, error)
+	// TalkPR starts the call liaison of the PR ref names (owner/name#N),
+	// the agent that explains the calls its fixer left you and posts your
+	// decision on your word, or finds it, and steps into its pane: T on a
+	// call card, as `magnum factory talk <owner/name#N>` (the same request
+	// and wait, then the step in as Talk's). The screen asked y/N first.
+	TalkPR(ctx context.Context, ref string) (ActionResult, error)
 }
 
 // FactoryOptions tune the factory screen.

@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	// MAGNUM_STAGING_RESOLVE the staging resolver's, where the commands that
 	// act for the operator refuse to run (refuseInAgentPane).
 	for _, k := range []string{"MAGNUM_CONFIG", "MAGNUM_HOME", "MAGNUM_MYSQL_DSN", "MAGNUM_PICK_QUERY", "MAGNUM_BIN",
-		"MAGNUM_REPORT_DIR", "MAGNUM_PR_URL", "MAGNUM_STAGING_RESOLVE",
+		"MAGNUM_REPORT_DIR", "MAGNUM_PR_URL", "MAGNUM_STAGING_RESOLVE", "MAGNUM_FACTORY_CALL",
 		"CODEX_HOME", "CLAUDE_CONFIG_DIR", // `magnum hooks` and doctor: never the user's own agent homes
 		"HERDR_SOCKET_PATH", "HERDR_BIN_PATH", "HERDR_PLUGIN_ID", "HERDR_PLUGIN_CONTEXT_JSON", "HERDR_ENV"} {
 		os.Unsetenv(k)

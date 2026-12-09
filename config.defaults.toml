@@ -1351,6 +1351,23 @@ why = "talk with you about the task: ask its questions, explain, act on your wor
 doing = "talking with you"
 
 [[factory.role]]
+name = "fx-call-liaison"          # talks with you about the calls a PR's fixer left you (T on a call card, `magnum
+kind = "claude"                   # factory talk <owner/repo#N>`): one per PR, in a folder of its own, never the PR's
+effort = "high"                   # copy; no stage names it. Claude only: no codex_fallback entry, and `magnum config`
+prompt = "factory-call-liaison.md"   # refuses another kind
+timeout = "24h"                   # also how long it may idle before the tick parks it (it parks sooner once the
+                                  # PR's calls wait on nobody: answered, a fixer at work, the PR closed or merged)
+on_permission_prompt = "wait"     # it asks you itself (AskUserQuestion): magnum never answers its dialogs
+args = ["--tools", "Read,Glob,Grep,Bash,AskUserQuestion", "--disallowedTools", "mcp__*"]
+                                  # reads, its shell and the question dialog; no Write, Edit, web, agent or MCP tool. The
+                                  # runtime adds a PreToolUse hook (`magnum factory call-guard`) that refuses a read
+                                  # outside its folder and lets its shell run nothing but `magnum fix <its PR>
+                                  # --decide`, the call card's own post, and that only after you picked "Post it" in
+                                  # a question that showed each reply (a PostToolUse hook keeps your answer)
+why = "talk with you about the calls a PR's fixer left you: explain them, post your decision on your word"
+doing = "talking with you about a call"
+
+[[factory.role]]
 name = "fx-answerer"              # answers a question of the questions gate from your past answers ([factory]
 kind = "claude"                   # past_answers); no stage names it, the gate asks it one turn in the task's folder,
 effort = "high"                   # never the copy. Claude only: no codex_fallback entry, and `magnum config` refuses

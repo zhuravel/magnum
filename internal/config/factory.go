@@ -811,6 +811,22 @@ const (
 // tools reach any path).
 const FactoryAnswererRole = "fx-answerer"
 
+// FactoryCallLiaisonRole is the call liaison ([[factory.role]]
+// fx-call-liaison): the agent you talk with about the calls a PR's fixer
+// left you, one per PR, in a folder of its own, never in the PR's copy
+// (`magnum factory talk <owner/repo#N>`, T on a call card). It runs on
+// Claude alone, with CallLiaisonTools, and the factory's runtime gives it a
+// PreToolUse hook that lets its shell run nothing but `magnum fix <its PR>
+// --decide`, the path the call card's own post takes.
+const FactoryCallLiaisonRole = "fx-call-liaison"
+
+// CallLiaisonTools are the built-in tools of the call liaison (Claude's
+// --tools): reads, its shell (which its hook keeps to `magnum fix <its PR>
+// --decide`) and the question dialog; no Write, Edit, web or agent tool.
+// Its role denies every MCP tool too (--disallowedTools mcp__*), which
+// --tools does not reach.
+const CallLiaisonTools = "Read,Glob,Grep,Bash,AskUserQuestion"
+
 // DefaultFixMaxActive is [factory] fix_max_active's default: 2 fix loops at
 // once on the first day of the factory's fixes, raised after a clean day.
 const DefaultFixMaxActive = 2
@@ -969,6 +985,13 @@ func DefaultFactoryRoles() []Role {
 		{Name: "fx-liaison", Kind: KindClaude, Effort: "high", Prompt: "factory-liaison.md", Timeout: Duration{24 * time.Hour},
 			OnPermissionPrompt: PermissionWait,
 			Why:                "talk with you about the task: ask its questions, explain, act on your word", Doing: "talking with you"},
+		// The call liaison (FactoryCallLiaisonRole) talks with you about the calls a PR's fixer left you; no stage
+		// names it. Claude alone: its fences are Claude's, the tools below and the PreToolUse hook the runtime gives
+		// it (`magnum factory call-guard`), which lets its shell run nothing but `magnum fix <its PR> --decide`.
+		{Name: FactoryCallLiaisonRole, Kind: KindClaude, Effort: "high", Prompt: "factory-call-liaison.md", Timeout: Duration{24 * time.Hour},
+			OnPermissionPrompt: PermissionWait, Args: []string{"--tools", CallLiaisonTools, "--disallowedTools", "mcp__*"},
+			Why:   "talk with you about the calls a PR's fixer left you: explain them, post your decision on your word",
+			Doing: "talking with you about a call"},
 		// The answerer of the questions gate from your past answers (FactoryAnswererRole): no stage names it, the
 		// gate asks it one short turn in the task's folder, never the copy, with Read and Write alone.
 		{Name: FactoryAnswererRole, Kind: KindClaude, Effort: "high", Prompt: "factory-answer.md", Timeout: Duration{5 * time.Minute},
@@ -1343,7 +1366,26 @@ func (c *Config) validateFactory() []error {
 	errs = append(errs, c.validateFactoryFix()...)
 	errs = append(errs, c.validatePastAnswers()...)
 	errs = append(errs, c.validateWalkers()...)
+	errs = append(errs, c.validateCallLiaison()...)
 	return errs
+}
+
+// validateCallLiaison checks the call liaison (FactoryCallLiaisonRole):
+// a role of the claude kind, whose fences (--tools, the PreToolUse hook the
+// runtime gives it) are Claude's, with no codex_fallback entry, which would
+// say it may run elsewhere, unfenced. A config without the role loads: T on
+// a call card then says the factory has none.
+func (c *Config) validateCallLiaison() []error {
+	r, ok := c.FactoryRole(FactoryCallLiaisonRole)
+	switch {
+	case ok && r.AgentKind() != KindClaude:
+		return []error{fmt.Errorf("factory role %s must be of the %s kind, not %s: its fences (--tools, its PreToolUse hook) are Claude's",
+			FactoryCallLiaisonRole, KindClaude, r.AgentKind())}
+	case c.Factory.CodexFallback[FactoryCallLiaisonRole] != "":
+		return []error{fmt.Errorf("factory.codex_fallback names %s: the call liaison runs on Claude alone and has no fallback",
+			FactoryCallLiaisonRole)}
+	}
+	return nil
 }
 
 // walkerRoles are the walkers whose fences are Claude's flags (--no-chrome,

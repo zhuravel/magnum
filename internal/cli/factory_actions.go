@@ -328,7 +328,25 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 // the liaison's pane shown through the factory's backend (showLiaison), and
 // the answer says where it is.
 func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResult, error) {
-	q, running, err := a.request(ctx, factory.ReqTalk, factory.TalkPayload{TaskID: taskID, Surface: screenSurface}, factoryTalkWait)
+	return a.talk(ctx, factory.TalkPayload{TaskID: taskID, Surface: screenSurface}, liaisonOf{task: taskID})
+}
+
+// TalkPR is the screen's T on a call card, as `magnum factory talk
+// <owner/name#N>`: Talk's request and step, for the call liaison of the PR
+// ref names (TalkPayload.PR).
+func (a *factoryActions) TalkPR(ctx context.Context, ref string) (tui.ActionResult, error) {
+	repo, number, ok := talkPRRef(ref)
+	if !ok {
+		return tui.ActionResult{}, fmt.Errorf("%q names no PR (owner/name#N): nothing to talk about", ref)
+	}
+	return a.talk(ctx, factory.TalkPayload{PR: fmt.Sprintf("%s#%d", repo, number), Surface: screenSurface},
+		liaisonOf{repo: repo, number: number})
+}
+
+// talk sends talk request p and, once the daemon answered, steps into the
+// pane of l, the liaison it is about (Talk, TalkPR).
+func (a *factoryActions) talk(ctx context.Context, p factory.TalkPayload, l liaisonOf) (tui.ActionResult, error) {
+	q, running, err := a.request(ctx, factory.ReqTalk, p, factoryTalkWait)
 	if err != nil {
 		return tui.ActionResult{}, err
 	}
@@ -338,37 +356,38 @@ func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResu
 		return res, err
 	case !running: // queued for a daemon to start: no liaison to step into
 		return tui.ActionResult{}, fmt.Errorf("queued as request %d, but no factory daemon runs: `magnum factory install` loads it, "+
-			"and it starts the liaison if it runs within 30 minutes; nothing to step into", q.ID)
+			"and it starts %s if it runs within 30 minutes; nothing to step into", q.ID, l.who())
 	case q.State != registry.RequestDone: // the daemon is still starting it: no pane to step into yet
-		return tui.ActionResult{}, fmt.Errorf("the factory daemon has not answered request %d within %s: the liaison may still start, "+
-			"and T on its row steps into it then; nothing to step into yet", q.ID, factoryTalkWait)
+		return tui.ActionResult{}, fmt.Errorf("the factory daemon has not answered request %d within %s: %s may still start, "+
+			"and T steps into it then; nothing to step into yet", q.ID, factoryTalkWait, l.who())
 	}
 	if fb, off := a.factoryOffHerdr(ctx); off {
 		// A step that fails is said in the answer: the liaison talks all the same.
 		var line string
-		if shown, err := showLiaison(ctx, a.c, fb, taskID, a.showPane); err != nil {
+		if shown, err := showLiaison(ctx, a.c, fb, l, a.showPane); err != nil {
 			line = err.Error()
 		} else {
-			line = withHint(steppedInto("the liaison", shown), hintOnce(&a.hinted, shown))
+			line = withHint(steppedInto(l.who(), shown), hintOnce(&a.hinted, shown))
 		}
 		res.Text += "\n" + line
 		return res, nil
 	}
-	target, err := liaisonTarget(ctx, a.c, taskID)
+	target, err := liaisonTarget(ctx, a.c, l)
 	if err == nil {
 		err = a.focusPane(ctx, target)
 	}
 	if err != nil {
-		res.Text += fmt.Sprintf("\ncould not focus the liaison's pane in the %s herdr session: %v", factoryHerdrNow(ctx, a.c.Config, a.c.Layout).Name, err)
+		res.Text += fmt.Sprintf("\ncould not focus %s's pane in the %s herdr session: %v", l.who(),
+			factoryHerdrNow(ctx, a.c.Config, a.c.Layout).Name, err)
 	}
 	out, rerr := a.revealSession(ctx)
 	switch {
 	case rerr != nil:
 		res.Text += fmt.Sprintf("\nbringing the terminal to the front failed: %v (fix [terminal] in config.toml)", rerr)
 	case err == nil && out != "":
-		res.Text += "\nyou're in the pane of the liaison; " + out
+		res.Text += "\nyou're in the pane of " + l.who() + "; " + out
 	case err == nil:
-		res.Text += "\nyou're in the pane of the liaison"
+		res.Text += "\nyou're in the pane of " + l.who()
 	}
 	return res, nil
 }

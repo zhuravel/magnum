@@ -84,7 +84,7 @@ func newCommentHarness(t *testing.T, edit func(*config.Config)) *commentHarness 
 	t.Helper()
 	storetest.Serial(t)
 	t.Setenv("MAGNUM_CONFIG", "")
-	for _, k := range []string{"MAGNUM_REPORT_DIR", "MAGNUM_PR_URL", "MAGNUM_STAGING_RESOLVE", "MAGNUM_FACTORY_TASK"} {
+	for _, k := range []string{"MAGNUM_REPORT_DIR", "MAGNUM_PR_URL", "MAGNUM_STAGING_RESOLVE", "MAGNUM_FACTORY_TASK", "MAGNUM_FACTORY_CALL"} {
 		t.Setenv(k, "")
 	}
 	home := t.TempDir()
@@ -374,7 +374,7 @@ func TestCommentRefusesARepositoryMagnumDoesNotWatch(t *testing.T) {
 // a PR's or a ticket's text, which may steer them: magnum comment refuses
 // to post from them (the fixer has fix-reply, the judge post-review).
 func TestCommentRefusesInAReviewAgentsPane(t *testing.T) {
-	for _, k := range []string{"MAGNUM_PR_URL", "MAGNUM_REPORT_DIR", "MAGNUM_STAGING_RESOLVE", "MAGNUM_FACTORY_TASK"} {
+	for _, k := range []string{"MAGNUM_PR_URL", "MAGNUM_REPORT_DIR", "MAGNUM_STAGING_RESOLVE", "MAGNUM_FACTORY_TASK", "MAGNUM_FACTORY_CALL"} {
 		t.Run(k, func(t *testing.T) {
 			h := newCommentHarness(t, nil)
 			t.Setenv(k, "x")

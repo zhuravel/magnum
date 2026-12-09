@@ -171,7 +171,8 @@ type fakeFactoryActions struct {
 	rateText      string                  // Rate's answer; empty: a default one
 	started       func(text, kind string) // the source learns of the new task
 	talks         []int64                 // the tasks Talk was asked for
-	talkErr       error                   // Talk's refusal, when set
+	talkErr       error                   // Talk's and TalkPR's refusal, when set
+	prTalks       []string                // the PRs TalkPR was asked for
 }
 
 func (a *fakeFactoryActions) Talk(_ context.Context, task int64) (ActionResult, error) {
@@ -182,6 +183,24 @@ func (a *fakeFactoryActions) Talk(_ context.Context, task int64) (ActionResult, 
 		return ActionResult{}, a.talkErr
 	}
 	return ActionResult{Text: "the liaison talks in pane p_9 of the factory's herdr session\nyou're in the pane of the liaison"}, nil
+}
+
+func (a *fakeFactoryActions) TalkPR(_ context.Context, ref string) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.prTalks = append(a.prTalks, ref)
+	if a.talkErr != nil {
+		return ActionResult{}, a.talkErr
+	}
+	return ActionResult{Text: "the call liaison of " + ref + " talks in pane p_10 of the factory's herdr session\n" +
+		"you're in the pane of the call liaison"}, nil
+}
+
+// prTalked is the PRs TalkPR was asked for, in order.
+func (a *fakeFactoryActions) prTalked() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.prTalks)
 }
 
 // talked is the tasks Talk was asked for, in order.
