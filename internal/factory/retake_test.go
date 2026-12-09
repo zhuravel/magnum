@@ -1202,6 +1202,11 @@ func TestAWalkerWhoseAskHangsIsCappedFromItsRunsStart(t *testing.T) {
 	if got, want := r.body(), strings.Replace(shopBody, loginShot, upload(1), 1); got != want || len(r.askFixes()) != 2 {
 		t.Errorf("asks %d, the description:\n%q\nwant two asks and:\n%q", len(r.askFixes()), got, want)
 	}
+	for i, a := range r.askFixes() { // the re-review's P3-f: an ask that hangs ends by the cap, its turn on the pane with it
+		if a.deadline.IsZero() {
+			t.Errorf("ask %d has no deadline, want one at the walk's cap", i+1)
+		}
+	}
 }
 
 // The review of G6's P3-2 and P3-3: a walker that may not start now (a
@@ -1336,5 +1341,171 @@ func TestARetakeWhoseRecordDoesNotWriteIsTheFactorysAlert(t *testing.T) {
 	}
 	if r.released(w) != 1 || len(r.askFixes()) != 0 {
 		t.Errorf("the copy released %d times, the walker asked %d: want the copy let go and no walk", r.released(w), len(r.askFixes()))
+	}
+}
+
+// The re-review of G6's fix round 1, P2-1: a repository whose
+// [factory.repo.qa] went away while its retake waited for its next pass (a
+// config edit and a restart) fails the retake with the factory's alert,
+// which names the configuration to add, and lets the copy go; the walk
+// never reads the missing block. Mutant: the session's start dereferenced
+// the nil block and crashed the daemon's loop on every tick.
+func TestARetakeWhoseRepositoryLostItsQABlockFailsWithItsAlert(t *testing.T) {
+	r := newRetakeRig(t)
+	r.mu.Lock()
+	r.down = true
+	r.mu.Unlock()
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	r.endsClean(w)
+	if !r.tickUntil(6, func() bool { return r.retake(w).Passes == 1 }) {
+		t.Fatalf("the retake %+v, want its first pass failed", r.retake(w))
+	}
+	before := r.released(w)
+	r.shopRepo().QA = nil
+	r.restart()
+	r.seams()
+	r.clock.Add(16 * time.Minute)
+	r.fixTick()
+	if rec := r.retake(w); rec.Step != retakeFailed {
+		t.Fatalf("the retake %+v, want it failed", rec)
+	}
+	want := workKey(w) + ": " + retakeFailedLead + "1 screenshot its fix made stale: example/shop has no [factory.repo.qa]: add one " +
+		"(and fix_copies) to its [[factory.repo]]"
+	if alerts := r.alertsOf(w); len(alerts) != 1 || alerts[0].Text != want {
+		t.Fatalf("the alerts %+v, want: %s", alerts, want)
+	}
+	if r.released(w) <= before {
+		t.Errorf("the copy released %d times (%d before the restart), want it let go", r.released(w), before)
+	}
+}
+
+// The re-review of G6's fix round 1: a bot that writes the old images back
+// after every swap is swapped again only retakeSettles times; the settle
+// after the third swap fails the retake with the factory's alert, and no
+// fourth swap is made. Mutant: the settles had no cap, so the retake and
+// the bot took turns without end.
+func TestABotThatWritesTheOldImagesBackAfterEverySwapFailsTheRetake(t *testing.T) {
+	r := newRetakeRig(t)
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	r.endsClean(w)
+	swaps := func() int {
+		r.gh.mu.Lock()
+		defer r.gh.mu.Unlock()
+		n := 0
+		for _, b := range r.gh.bodies {
+			if strings.Contains(b, `src="`+upload(1)) {
+				n++
+			}
+		}
+		return n
+	}
+	for i := range retakeSettles + 2 {
+		if !r.tickUntil(4, func() bool { s := r.retake(w).Step; return s == retakeSettle || s == retakeFailed }) {
+			t.Fatalf("round %d: the retake %+v, want it settling or failed", i, r.retake(w))
+		}
+		if r.retake(w).Step == retakeFailed {
+			break
+		}
+		r.setBody(shopBody) // the bot writes its own description back, the old images in it
+		r.clock.Add(retakeSettleWait)
+		r.fixTick()
+	}
+	rec := r.retake(w)
+	if rec.Step != retakeFailed || rec.Settles != retakeSettles+1 || swaps() != retakeSettles+1 {
+		t.Fatalf("the retake %+v after %d swaps, want failed after %d", rec, swaps(), retakeSettles+1)
+	}
+	want := workKey(w) + ": " + retakeFailedLead + "1 screenshot its fix made stale: the description was written over again after " +
+		"each of 3 swaps (a bot or a person writes the old images back)"
+	if alerts := r.alertsOf(w); len(alerts) != 1 || alerts[0].Text != want {
+		t.Errorf("the alerts %+v, want: %s", alerts, want)
+	}
+	if a := r.attaches(); len(a) != 1 {
+		t.Errorf("the uploads %+v, want one", a)
+	}
+}
+
+// The re-review of G6's fix round 1: an upload at head B went up but its
+// swap failed, so its line stayed in the description; then the head moved
+// to C, and the walk at C uploads with the same tokens. The move drops B's
+// line in one edit; and when that edit fails too, the attach at C that
+// fails is never read from B's line (a URL counts only from a line this
+// attach added). B's image is never swapped in as C's. Mutant: the move
+// left B's line, or the upload at C took B's URL from it.
+func TestAMovedHeadNeverSwapsInTheOldHeadsUpload(t *testing.T) {
+	for name, fails := range map[string]int{"the drop goes through": 1, "the drop fails too": 2} {
+		t.Run(name, func(t *testing.T) {
+			r := newRetakeRig(t)
+			w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+			r.endsClean(w)
+			r.gh.mu.Lock()
+			r.gh.bodyFails = fails
+			r.gh.mu.Unlock()
+			if !r.tickUntil(4, func() bool { return r.retake(w).Uploads == 1 }) {
+				t.Fatalf("the retake %+v, want its swap at %s failed", r.retake(w), headB[:7])
+			}
+			token := r.token(w, 0)
+			if !strings.Contains(r.body(), "!["+token+"]("+upload(1)+")") {
+				t.Fatalf("the description %q, want the upload's line at %s in it", r.body(), headB[:7])
+			}
+			r.setPRHead(headC, nil)
+			r.gh.mu.Lock()
+			r.gh.failAttach = map[string]bool{token: true}
+			r.gh.mu.Unlock()
+			r.clock.Add(time.Minute)
+			r.fixTick()
+			if rec := r.retake(w); rec.Head != headC || rec.Moves != 1 {
+				t.Fatalf("the retake %+v, want it walking again at %s", rec, headC[:7])
+			}
+			if fails == 1 {
+				r.noAttachLine("after the move")
+			}
+			if !r.tickUntil(6, func() bool { return r.retake(w).Uploads == 1 }) {
+				t.Fatalf("the retake %+v, want its upload at %s failed", r.retake(w), headC[:7])
+			}
+			if rec := r.retake(w); rec.Shots[0].New != "" {
+				t.Fatalf("the image's new URL %q after a failed upload at %s, want none", rec.Shots[0].New, headC[:7])
+			}
+			r.gh.mu.Lock()
+			r.gh.failAttach = nil
+			r.gh.mu.Unlock()
+			r.clock.Add(time.Minute)
+			if !r.doneBy(w, 6) {
+				t.Fatalf("the retake %+v, want done at %s", r.retake(w), headC[:7])
+			}
+			r.gh.mu.Lock()
+			bodies := slices.Clone(r.gh.bodies)
+			r.gh.mu.Unlock()
+			for _, b := range bodies {
+				if strings.Contains(b, `src="`+upload(1)) {
+					t.Fatalf("an edit swapped in the upload at %s:\n%q", headB[:7], b)
+				}
+			}
+			if got, want := r.body(), strings.Replace(shopBody, loginShot, upload(2), 1); got != want {
+				t.Errorf("the description:\n%q\nwant the upload at %s swapped in, no line left:\n%q", got, headC[:7], want)
+			}
+		})
+	}
+}
+
+// The re-review of G6's fix round 1, P3-e: the page check reads both
+// sides as text, so an image's page with a letter outside ASCII matches
+// the probe's URL, which the browser escapes, either way round; a query,
+// a fragment or a trailing slash is no other page, and another path is.
+// Mutant: "/café" never matched the probe's "/caf%C3%A9".
+func TestARetakesPageCheckReadsEscapedPathsAsText(t *testing.T) {
+	for _, c := range []struct {
+		page, probe string
+		same        bool
+	}{
+		{"/café", "http://app.example.localhost:3001/caf%C3%A9", true},
+		{"/caf%C3%A9", "http://app.example.localhost:3001/café", true},
+		{"/login/", "http://app.example.localhost:3001/login?next=%2F#top", true},
+		{"/", "http://app.example.localhost:3001", true},
+		{"/login", "http://app.example.localhost:3001/sign-in", false},
+	} {
+		got, ok := retakePagePath(c.probe)
+		if same := ok && got == retakePagePathOf(c.page); same != c.same {
+			t.Errorf("page %q, probe %q: the probe reads %q, same %v, want %v", c.page, c.probe, got, same, c.same)
+		}
 	}
 }

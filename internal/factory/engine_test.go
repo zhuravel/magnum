@@ -293,18 +293,22 @@ func (f *fakeRuntime) AskAgain(_ context.Context, t registry.Task, role config.R
 }
 
 // askFixCall is an AskFix the engine made: the PR work's id, the role, the
-// prompt, the folder the pane works in and the env AskFix added to the pane.
+// prompt, the folder the pane works in, the env AskFix added to the pane
+// and its context's deadline (zero for none).
 type askFixCall struct {
 	work         int64
 	role, prompt string
 	dir          string
 	env          map[string]string
+	deadline     time.Time
 }
 
-func (f *fakeRuntime) AskFix(_ context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (string, error) {
+func (f *fakeRuntime) AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (string, error) {
 	f.mu.Lock()
 	on := f.onAskFix
-	f.askFixes = append(f.askFixes, askFixCall{work: w.ID, role: role.Name, prompt: prompt, dir: dir, env: maps.Clone(env)})
+	deadline, _ := ctx.Deadline()
+	f.askFixes = append(f.askFixes, askFixCall{work: w.ID, role: role.Name, prompt: prompt, dir: dir, env: maps.Clone(env),
+		deadline: deadline})
 	err := f.askFixErr
 	f.mu.Unlock()
 	if on != nil && err == nil {

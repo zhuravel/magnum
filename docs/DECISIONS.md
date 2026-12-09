@@ -44062,6 +44062,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
       in an earlier walker's pane, is a wait of 5 minutes, never a failed walk.
     - The upload and the swap write begin, ok and fail events. A retake whose record does not write is the
       factory's alert.
+  - The re-review's fix round 2:
+    - A repository whose `[factory.repo.qa]` or `fix_copies` went away in a config edit while its retake waited
+      fails the retake when its walk would start: the factory's alert names the configuration to add, and the copy
+      goes. Before, the walk's boot read the missing block and crashed the daemon's loop on every tick. The boot and
+      the prompt now return an error for a missing block too.
+    - A head that moves after an upload went up drops the upload's lines before the walk at the new head, which
+      reuses their tokens. When that edit fails, the check that a URL comes from a line of this attach still keeps
+      the old head's image out.
+    - The page check reads both paths as text, their escapes undone, so a page such as `/café` matches the probe's
+      `/caf%C3%A9`. The walker's prompt and the fixer's skill say that the page is the path the browser shows in
+      that state, after any redirect.
+    - The walker's ask ends by the walk's cap, so a pane that never takes its prompt holds the runtime's turn no
+      longer.
   - Slice 2: `magnum factory retake <repo#N>`, to try again after a configuration fix.
   - No migration, no new dependency. A new configuration key, `[factory.repo.qa] attach`, and a new role,
     `fx-qa-retake`. New exports: `config.FactoryQA.Attach` and `AttachArgs`, `config.FactoryRetakeWalkerRole`,

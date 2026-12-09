@@ -18,18 +18,21 @@ package factory
 //     release the end intended waits for its walk. A repository with no
 //     [factory.repo.qa], or whose fixes run in per-PR checkouts (no
 //     fix_copies: no server), gets the factory's alert at once, which names
-//     the configuration to add.
+//     the configuration to add; one that lost it in a config edit since
+//     the retake began gets the same alert when its walk would start.
 //   - The walk: in the fix copy at the PR's head, the copy's server boots
 //     (one more boot in the pass, then two more passes, after 15 minutes
 //     and an hour), the factory's Chrome starts, and fx-qa-retake captures
 //     each image's page and state on the fix row (Runtime.AskFix) from
 //     images.json, the factory's file of ids, paths and states, never PR
 //     text. Its verdict is the QA verdict, one page per image by its token;
-//     a page counts only when its probe shows the image's page, and its PNG
+//     a page counts only when its probe shows the image's page (both paths
+//     read as text, their escapes undone), and its PNG
 //     (opened inside the run's folder) is copied to retake/shots, which the
 //     upload reads. The images it could not capture walk once more, with
 //     that verdict as notes. A walk whose ask has not come back is capped
-//     from its run's start, as one at work is. A hold of launches (memory,
+//     from its run's start, as one at work is, and the ask itself ends by
+//     the cap. A hold of launches (memory,
 //     a drain) or you in an earlier walker's pane is a wait of 5 minutes,
 //     never a failed walk. The walk ends with the browser, the server and
 //     the fix copy let go; while it runs, the release sweep of idle copies
@@ -64,7 +67,8 @@ package factory
 //     uploads appended, in one more edit at most, with its events.
 //   - A PR that merged or closed ends its retake quietly. One whose head
 //     moved walks again at the new head while no loop is queued, three
-//     times at most; else it ends, and the end of its next loop retakes its
+//     times at most, the lines its uploads at the old head appended
+//     dropped first; else it ends, and the end of its next loop retakes its
 //     images at that head (Carry). A new loop of the PR waits behind a walk that
 //     runs (startFix); one that begins while the retake waits (for the QA
 //     lock, a heavy slot or its next pass) goes first, and its end takes
@@ -556,9 +560,10 @@ func (e *Engine) endRetake(ctx context.Context, w registry.PRWork, rec *retakeRe
 // retakeMovedHead takes the move of PR work w's head to head during its
 // retake (rec): the images it captured or uploaded show the old head, so it
 // walks again at the new one, its walk's session and the fix copy let go
-// (the next claim checks out the new head), at most retakeMoves times. A
-// loop of the PR that waits (queued) takes the images on at its end
-// instead, as does a head that keeps moving.
+// (the next claim checks out the new head), and the lines its uploads at
+// the old head appended dropped (the walk again reuses their tokens), at
+// most retakeMoves times. A loop of the PR that waits (queued) takes the
+// images on at its end instead, as does a head that keeps moving.
 func (e *Engine) retakeMovedHead(ctx context.Context, w registry.PRWork, rec *retakeRecord, head string) {
 	moved := fmt.Sprintf("%s from %s to %s", retakeHeadMoved, textx.ShortSHA(rec.Head), textx.ShortSHA(head))
 	if w.Phase == registry.PRWorkQueued || rec.Moves >= retakeMoves {
@@ -566,6 +571,9 @@ func (e *Engine) retakeMovedHead(ctx context.Context, w registry.PRWork, rec *re
 		return
 	}
 	e.endRetakeSession(ctx, w, rec.Step == retakeWalk)
+	if rec.Step != retakeWalk {
+		e.dropRetakeLines(ctx, w, rec)
+	}
 	rec.Moves++
 	rec.Head, rec.Step, rec.Run, rec.Next, rec.Notes = head, retakeWalk, nil, time.Time{}, ""
 	rec.Boots, rec.Walks, rec.Uploads, rec.Passes = 0, 0, 0, 0
@@ -645,8 +653,15 @@ func (e *Engine) retakeAskHeld(ctx context.Context, w registry.PRWork, rec *reta
 // and its fixer is parked, the fix copy (claimFix: the one the loop held,
 // or a claim at the PR's head), the machine's QA lock and a heavy slot,
 // then the copy's server and its boot, off the loop. Each wait is said once
-// (fixNote) and tried again on the next tick.
+// (fixNote) and tried again on the next tick. A repository that can no
+// longer run a retake (its [factory.repo.qa] or fix_copies gone in a config
+// edit since the retake began) fails it, with the copy let go.
 func (e *Engine) startRetakeSession(ctx context.Context, w registry.PRWork, rec *retakeRecord) {
+	if why := e.retakeUnrunnable(w); why != "" {
+		e.releaseFix(ctx, w, "", "its retake cannot run there")
+		e.failRetake(ctx, w, rec, why)
+		return
+	}
 	if who, what, ok := e.qaGoesOn(); !ok {
 		e.fixNote(ctx, w, "retake: "+who, "the retake waits: "+who+": "+what)
 		return
@@ -711,18 +726,22 @@ func (e *Engine) retakeHold(w registry.PRWork) (*retakeSession, string) {
 // off the loop: a port another server answers, or a server that does not
 // start, is a boot that failed.
 func (e *Engine) bootRetake(ctx context.Context, w registry.PRWork, rec *retakeRecord, sess *retakeSession) {
-	repo, _ := e.cfg.FactoryRepo(w.Repo)
-	q := *repo.QA
-	ready, boot := cmp.Or(q.Ready, config.DefaultQAReady), cmp.Or(q.Boot.Duration, config.DefaultQABoot)
-	sess.cap = cmp.Or(q.Cap.Duration, config.DefaultQACap)
-	base := strings.TrimSuffix(q.PageURL(sess.server.Port, ""), "/")
-	probe, host := qaProbeURL(qaRun{URL: base, Ready: ready})
 	fail := func(why string) { // sess.ready stays false
 		e.retakeMu.Lock()
 		sess.err = errors.New(why)
 		e.retakeMu.Unlock()
 		close(sess.done)
 	}
+	repo, ok := e.cfg.FactoryRepo(w.Repo)
+	if !ok || repo.QA == nil { // startRetakeSession fails such a retake first: never dereferenced
+		fail(w.Repo + " has no [factory.repo.qa]")
+		return
+	}
+	q := *repo.QA
+	ready, boot := cmp.Or(q.Ready, config.DefaultQAReady), cmp.Or(q.Boot.Duration, config.DefaultQABoot)
+	sess.cap = cmp.Or(q.Cap.Duration, config.DefaultQACap)
+	base := strings.TrimSuffix(q.PageURL(sess.server.Port, ""), "/")
+	probe, host := qaProbeURL(qaRun{URL: base, Ready: ready})
 	if sess.server.Port <= 0 {
 		fail(sess.server.Name + " has no port: its env names no PORT")
 		return
@@ -846,8 +865,11 @@ func (e *Engine) retakeAsk(ctx context.Context, w registry.PRWork, rec *retakeRe
 	e.retakeMu.Unlock()
 	e.retakeNote(ctx, w, registry.PhaseOK, fmt.Sprintf("walk %d: the copy's server answers and the factory's Chrome runs: %s captures %s",
 		run.N, role.Name, textx.Count(len(openShots(rec.Shots)), "image", "images")))
-	actx := context.WithoutCancel(ctx)
+	// The ask ends by the walk's cap (the walk is failed then): a pane that
+	// never takes its prompt holds the runtime's turn no longer.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(sess.cap, config.DefaultQACap))
 	e.bg.Go(func() {
+		defer cancel()
 		_, err := e.d.Runtime.AskFix(actx, w, role, prompt, sess.server.Path, env)
 		e.retakeMu.Lock()
 		if sess.askN == n { // a walk the cap ended while its ask ran is not this one
@@ -913,7 +935,10 @@ func (e *Engine) retakePrompt(w registry.PRWork, rec *retakeRecord, run retakeRu
 	if err != nil {
 		return "", err
 	}
-	repo, _ := e.cfg.FactoryRepo(w.Repo)
+	repo, ok := e.cfg.FactoryRepo(w.Repo)
+	if !ok || repo.QA == nil {
+		return "", errors.New(w.Repo + " has no [factory.repo.qa]")
+	}
 	q := *repo.QA
 	work, dir := e.workDir(w), filepath.Join(e.workDir(w), filepath.FromSlash(run.Dir))
 	d := PromptData{Repo: w.Repo, Copy: sess.server.Path, TaskDir: work, QARun: dir, QAURL: strings.TrimSuffix(q.PageURL(run.Port, ""), "/"),
@@ -1023,8 +1048,9 @@ func (e *Engine) keepRetakeShot(w registry.PRWork, run retakeRun, s retakeShot, 
 	return rel, ""
 }
 
-// retakePagePath is the path of raw, a URL the probe saw, a trailing slash
-// aside ("/" for none); ok is false when raw does not parse.
+// retakePagePath is the path of raw, a URL the probe saw, as text (its
+// escapes undone: retakePagePathOf), a trailing slash aside ("/" for
+// none); ok is false when raw does not parse.
 func retakePagePath(raw string) (string, bool) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -1033,11 +1059,15 @@ func retakePagePath(raw string) (string, bool) {
 	return retakePagePathOf(u.EscapedPath()), true
 }
 
-// retakePagePathOf is page's path alone (its query and fragment off), a
-// trailing slash aside, "/" for none.
+// retakePagePathOf is page's path alone (its query and fragment off), as
+// text (its escapes undone, so "/caf%C3%A9" reads "/café" on either side),
+// a trailing slash aside, "/" for none.
 func retakePagePathOf(page string) string {
 	p, _, _ := strings.Cut(page, "?")
 	p, _, _ = strings.Cut(p, "#")
+	if text, err := url.PathUnescape(p); err == nil {
+		p = text
+	}
 	return cmp.Or(strings.TrimSuffix(p, "/"), "/")
 }
 
