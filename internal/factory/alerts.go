@@ -8,7 +8,9 @@ package factory
 //   - a toast through magnum's notify, an urgent notify.Batcher: the alerts
 //     within alertMerge of the first merge into one toast, in spec 9.F's
 //     words ("factory: 3 need you · PR-12345 questions · PR-12360 ready to
-//     push"), whose count is everything that waits on you when it fires;
+//     push"), whose count is everything that waits on you when it fires
+//     (needs.go: needsOf), and which names what of it no line of its own
+//     names ("+1 from before (PR-12340 questions)");
 //   - the sidebar token of the task's workspaces in the factory's herdr
 //     session (notify.Notifier.Sidebar), silent and persistent: it always
 //     says whether the task waits on you, through every hold.
@@ -130,6 +132,11 @@ type alertDelivery struct {
 	through, read  int64
 	history        time.Time
 	pending        []*pendingAlert // read, not yet behind through, oldest first
+	// shown are the alerts the delivery settled that stood then and wait on
+	// someone (news aside), oldest first: they count while they stand
+	// (needs.go: standingAlerts prunes them, seedShown takes them again after
+	// a start).
+	shown []*pendingAlert
 	// fails counts the toasts in a row that failed; retryAt is when the
 	// next may be tried.
 	fails   int
@@ -179,18 +186,26 @@ func (e *Engine) newAlertDelivery(n *notify.Notifier) alertDelivery {
 
 // deliverAlerts is the tick's delivery over the tasks the tick read last:
 // the sidebar tokens, then the alerts written since, each held, dropped or
-// merged into a toast once due. A due toast reads the tasks again: what it
-// counts and what still stands is what is true when it fires.
+// merged into a toast once due (toastAlerts), then what waits on you in
+// needs.json (saveNeeds). A due toast reads the tasks again: what it counts
+// and what still stands is what is true when it fires.
 func (e *Engine) deliverAlerts(ctx context.Context, tasks []registry.Task) {
 	if ctx.Err() != nil {
 		return
 	}
 	now := e.now()
 	e.sidebarTokens(ctx, now, tasks)
-	a := &e.alerts
-	if a.batch == nil {
-		return
+	if e.alerts.batch != nil {
+		e.toastAlerts(ctx, now, tasks)
 	}
+	e.saveNeeds(ctx)
+}
+
+// toastAlerts is deliverAlerts' delivery of the alerts (no notifier, no
+// toast: then no alert is read, and what waits on you counts the tasks and
+// the blockers alone).
+func (e *Engine) toastAlerts(ctx context.Context, now time.Time, tasks []registry.Task) {
+	a := &e.alerts
 	e.readAlerts(ctx, now, tasks)
 	if !slices.ContainsFunc(a.pending, func(p *pendingAlert) bool { return !p.settled }) {
 		return
@@ -232,6 +247,7 @@ func (e *Engine) readAlerts(ctx context.Context, now time.Time, tasks []registry
 			a.history = now.Add(-alertHistory)
 		}
 		a.through, a.read = through, through
+		e.seedShown(ctx, now, tasks, through) // needs.go: what the last daemon delivered still counts while it stands
 	}
 	byID := tasksByID(tasks)
 	for range alertReads {
@@ -242,7 +258,7 @@ func (e *Engine) readAlerts(ctx context.Context, now time.Time, tasks []registry
 		}
 		for _, ev := range evs {
 			a.read = ev.ID
-			p := &pendingAlert{ev: ev, key: fmt.Sprintf("factory-alert:%d:%d", ev.ID, ev.At.Unix()), line: alertLine(ev.Text)}
+			p := &pendingAlert{ev: ev, key: alertKey(ev), line: alertLine(ev.Text)}
 			old := !a.history.IsZero() && ev.At.Before(a.history)
 			if p.settled = old && !e.alertStands(ctx, byID, ev); !p.settled {
 				a.batch.Add(notify.Item{Key: p.key, Title: p.line, Line: p.line, Window: alertOnce})
@@ -255,6 +271,11 @@ func (e *Engine) readAlerts(ctx context.Context, now time.Time, tasks []registry
 		}
 	}
 	e.seedHolds(ctx)
+}
+
+// alertKey is alert ev's dedupe key, its item's in the toasts' batch.
+func alertKey(ev registry.Event) string {
+	return fmt.Sprintf("factory-alert:%d:%d", ev.ID, ev.At.Unix())
 }
 
 // seedHolds takes, once after a start, the hold each pending alert's
@@ -415,9 +436,10 @@ func alertBackoff(fails int) time.Duration {
 const alertBackoffShifts = 4
 
 // flushAlerts sends the due toast of the alerts that stand, counting what
-// waits on you now, and records what became of each: toasted, held as
-// sent by the dedupe store, or not shown (toasts off, herdr declining). A
-// toast that fails keeps them for a later try, after a backoff.
+// waits on you now (needsOf) and naming what of it no alert of the toast
+// names, and records what became of each: toasted, held as sent by the
+// dedupe store, or not shown (toasts off, herdr declining). A toast that
+// fails keeps them for a later try, after a backoff.
 func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registry.Task) {
 	a := &e.alerts
 	var standing []*pendingAlert
@@ -426,8 +448,9 @@ func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registr
 			standing = append(standing, p)
 		}
 	}
-	count := e.needYou(tasks, standing)
-	a.batch.Compose = func(items []notify.Item) (string, string) { return alertToastText(count, items) }
+	needs := e.needsOf(ctx, tasks, e.standingAlerts(ctx, tasks))
+	named := e.namedNeeds(standing)
+	a.batch.Compose = func(items []notify.Item) (string, string) { return alertToastText(needs, items, named) }
 	tctx, cancel := context.WithTimeout(ctx, alertToastTimeout)
 	defer cancel()
 	res, err := a.batch.FlushDueResult(tctx)
@@ -441,7 +464,7 @@ func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registr
 		for _, p := range standing {
 			if shown[p.key] {
 				e.event(ctx, p.ev.TaskID, alertToast, registry.PhaseInfo, "toast of "+p.line+" taken as sent before the restart")
-				p.settled = true
+				e.settleShown(p)
 			}
 		}
 		a.fails++
@@ -456,13 +479,13 @@ func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registr
 		if shown[p.key] {
 			e.event(ctx, p.ev.TaskID, alertToast, registry.PhaseInfo, "toast of "+p.line+" taken as sent before the restart")
 		} else {
-			lines = append(lines, notify.Item{Line: p.line})
+			lines = append(lines, notify.Item{Key: p.key, Line: p.line})
 		}
-		p.settled = true
+		e.settleShown(p)
 	}
 	switch {
 	case res.Off:
-		title, body := alertToastText(count, lines)
+		title, body := alertToastText(needs, lines, named)
 		e.event(ctx, 0, alertToast, registry.PhaseInfo, "no toast, [herdr] notify is off: "+title+" · "+body)
 	case res.Title == "": // each was taken as sent, above
 	case res.Sent:
@@ -472,13 +495,19 @@ func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registr
 	}
 }
 
-// alertToastText is the toast of items, counting count: "factory: N need
-// you" ("factory: nothing needs you" for a toast of news alone: a go-on at
-// the cap, a step the factory took by itself) and the alerts' lines, each
-// once.
-func alertToastText(count int, items []notify.Item) (title, body string) {
+// alertToastText is the toast of items (each an alert's key and line),
+// counting needs, what waits on you as it fires (needsOf): "factory: N
+// need you" ("factory: nothing needs you" for a toast of news alone: a
+// go-on at the cap, a step the factory took by itself), the alerts' lines,
+// each once, up to alertLines of them ("+N more"), then what of needs no
+// alert of the toast names by its key (named: the need's key of each
+// alert's, namedNeeds), from before ("+1 from before (PR-12345
+// questions)"): a toast of one new wait says the other that still waits.
+func alertToastText(needs []NeedItem, items []notify.Item, named map[string]string) (title, body string) {
 	var lines []string
+	said := map[string]bool{}
 	for _, it := range items {
+		said[named[it.Key]] = true
 		if !slices.Contains(lines, it.Line) { // two alerts of one reason say it once
 			lines = append(lines, it.Line)
 		}
@@ -486,8 +515,12 @@ func alertToastText(count int, items []notify.Item) (title, body string) {
 	if len(lines) > alertLines {
 		lines = append(lines[:alertLines], fmt.Sprintf("+%d more", len(lines)-alertLines))
 	}
-	title = fmt.Sprintf("factory: %d need you", count)
-	switch count {
+	before := slices.DeleteFunc(slices.Clone(needs), func(n NeedItem) bool { return said[n.Key] })
+	if w := beforeWords(before); w != "" {
+		lines = append(lines, w)
+	}
+	title = fmt.Sprintf("factory: %d need you", len(needs))
+	switch len(needs) {
 	case 0:
 		title = "factory: nothing needs you"
 	case 1:
@@ -496,30 +529,16 @@ func alertToastText(count int, items []notify.Item) (title, body string) {
 	return title, strings.Join(lines, " · ")
 }
 
-// needYou counts what waits on you: every task that does, the tasks of
-// the alerts that stand (an ended task's leftovers; never news, a go-on at
-// the cap or a step the factory took by itself, which waits on nobody), the
-// PRs of the fix lane's alerts that stand, news aside, each once by its key
-// whatever its task, and the factory's own blockers.
-func (e *Engine) needYou(tasks []registry.Task, standing []*pendingAlert) int {
-	ids, prs := map[int64]bool{}, map[string]bool{}
-	for _, t := range tasks {
-		if waitsOnYou(t) {
-			ids[t.ID] = true
+// namedNeeds are the keys of what waits on you that alerts name, by the
+// alert's dedupe key (alertNeedKey; news names none).
+func (e *Engine) namedNeeds(alerts []*pendingAlert) map[string]string {
+	out := make(map[string]string, len(alerts))
+	for _, p := range alerts {
+		if k := e.alertNeedKey(p.ev); k != "" {
+			out[p.key] = k
 		}
 	}
-	for _, p := range standing {
-		if a, ok := readFixAlert(p.ev.Text); ok {
-			if !a.news() {
-				prs[a.key] = true
-			}
-			continue
-		}
-		if p.ev.TaskID != 0 && !newsAlert(p.ev.Text) {
-			ids[p.ev.TaskID] = true
-		}
-	}
-	return len(ids) + len(prs) + len(e.blockers)
+	return out
 }
 
 // settleAlerts moves through past the settled alerts at the head of the

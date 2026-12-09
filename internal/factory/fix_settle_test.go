@@ -860,7 +860,7 @@ func TestARaiseMagnumRefusedOnARowNotReviewedIsAskedAgainOnceItIs(t *testing.T) 
 	call := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change"
 	for _, tc := range []struct {
 		name, refusal, refused string // refused: the row's state while magnum refuses
-		again                         bool
+		again                  bool
 	}{
 		{"a row that was claiming", claiming, store.PRClaiming, true},
 		{"an attention of magnum's own", own, store.PRNeedsAttention, true},

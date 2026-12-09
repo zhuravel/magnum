@@ -273,7 +273,7 @@ func TestAnAlertIsKeptScrubbedAndStandsWhileItsWaitHolds(t *testing.T) {
 
 // Alerts within 2 minutes of the first merge into one toast; its count is
 // every task that waits on you when it fires, one a toast before already
-// named among them.
+// named among them, and the toast names that one from before.
 func TestAlertsWithinTwoMinutesMergeIntoOneToast(t *testing.T) {
 	r := newAlertRig(t)
 	r.needsYou("PR-12340", "the factory failed twice on this task")
@@ -293,10 +293,10 @@ func TestAlertsWithinTwoMinutesMergeIntoOneToast(t *testing.T) {
 	r.after(9 * time.Second)
 	r.wantToasts("a second before the 2 minutes", first)
 	r.after(time.Second)
-	r.wantToasts("the merged toast", first,
-		shownToast{"factory: 4 need you", "PR-12345 questions · PR-12346 questions · PR-12360 ready to push"})
-	if got := r.texts(0, alertToast); len(got) != 2 ||
-		got[1] != "toast: factory: 4 need you · PR-12345 questions · PR-12346 questions · PR-12360 ready to push" {
+	r.wantToasts("the merged toast", first, shownToast{"factory: 4 need you",
+		"PR-12345 questions · PR-12346 questions · PR-12360 ready to push · +1 from before (PR-12340 the factory failed twice on this task)"})
+	if got := r.texts(0, alertToast); len(got) != 2 || got[1] != "toast: factory: 4 need you · PR-12345 questions · PR-12346 questions · "+
+		"PR-12360 ready to push · +1 from before (PR-12340 the factory failed twice on this task)" {
 		t.Fatalf("toast events %q", got)
 	}
 }
@@ -414,7 +414,7 @@ func TestAHeldAlertFiresTwoMinutesAfterYouLeave(t *testing.T) {
 	r.after(time.Minute + 59*time.Second)
 	r.wantToasts("a second before 2 minutes after you left the pane", one)
 	r.after(time.Second)
-	two := shownToast{"factory: 2 need you", "PR-12346 questions"}
+	two := shownToast{"factory: 2 need you", "PR-12346 questions · +1 from before (PR-12345 questions)"}
 	r.wantToasts("2 minutes after you left the pane", one, two)
 
 	r.focus(true, pid)
@@ -426,7 +426,7 @@ func TestAHeldAlertFiresTwoMinutesAfterYouLeave(t *testing.T) {
 	r.after(time.Minute + 59*time.Second)
 	r.wantToasts("a second before 2 minutes after the screen was seen gone", one, two)
 	r.after(time.Second)
-	r.wantToasts("2 minutes after the screen was seen gone", one, two, shownToast{"factory: 3 need you", "PR-12347 questions"})
+	r.wantToasts("2 minutes after the screen was seen gone", one, two, shownToast{"factory: 3 need you", "PR-12347 questions · +2 from before (PR-12345 questions, PR-12346 questions)"})
 }
 
 // A held alert of a task that no longer waits on you for its reason never
@@ -509,7 +509,7 @@ func TestADaemonRestartDeliversEachAlertOnce(t *testing.T) {
 	r.restart()
 	r.tick()
 	r.after(2 * time.Minute)
-	two := shownToast{"factory: 2 need you", "PR-12346 questions"}
+	two := shownToast{"factory: 2 need you", "PR-12346 questions · +1 from before (PR-12345 questions)"}
 	r.wantToasts("the alert pending at the restart", one, two)
 
 	before, err := os.ReadFile(r.layout.FactoryAlerts())
@@ -519,7 +519,7 @@ func TestADaemonRestartDeliversEachAlertOnce(t *testing.T) {
 	r.needsYou("PR-12347", "4 questions before coding")
 	r.tick()
 	r.after(2 * time.Minute)
-	three := shownToast{"factory: 3 need you", "PR-12347 questions"}
+	three := shownToast{"factory: 3 need you", "PR-12347 questions · +2 from before (PR-12345 questions, PR-12346 questions)"}
 	r.wantToasts("the third alert", one, two, three)
 	if err := os.WriteFile(r.layout.FactoryAlerts(), before, 0o600); err != nil { // as if it stopped before the record
 		t.Fatal(err)
@@ -753,7 +753,8 @@ func TestAnUnreadableAlertsFileLosesNoPendingAlert(t *testing.T) {
 	r.restart()
 	r.focus(false, pid)
 	r.after(2 * time.Minute)
-	r.wantToasts("after a restart on an unreadable alerts.json", first, shownToast{"factory: 2 need you", "PR-12345 questions"})
+	r.wantToasts("after a restart on an unreadable alerts.json", first,
+		shownToast{"factory: 2 need you", "PR-12345 questions · +1 from before (PR-12340 the factory failed twice on this task)"})
 }
 
 // A held alert of a task that still waits on you for the same kind of

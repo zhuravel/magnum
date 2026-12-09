@@ -43531,6 +43531,66 @@ skill versions); people add theirs to the sections before it, at the end of the 
     it since, the fix-5 review's W13; see the T9 entry).
   - No migration, no new configuration key, no new dependency, no new export.
 
+- **A local review's finding in a fixer's report is named, not counted as an entry magnum could not read**
+  (2026-12-09, agent-UX G4 item 3).
+  - Why: a fix loop ended with "1 entry magnum could not read". The entry was under the report's `## Defaults
+    taken`: `F1 P2 app/…:19 …`, a local review's finding. A fix cycle whose push waited for the factory's local
+    review hands the fixer that round's findings by local ids (F1, F2, …), and such a finding has no GitHub thread.
+    `fixwork.ReadNeedsYouEntry` reads numeric thread ids only, so the settle kept the default as a call and could
+    not name it. The first guess, an optional call counted as your call, was not the cause: the report's optional
+    call on a thread was read as optional.
+  - The rule: `fixwork.ReadLocalEntry` reads `F<n>`, an optional `P0` to `P3` and a plain `path:line`.
+    `NeedsYouNames` names such an entry `local finding F1 P2 app/a.rb:19`, and `FixNeedsAsked` keeps it by those
+    words, or by an older message's count. Whether it holds does not change: a default that no reply placed still
+    holds as Needs you (`settleDefaults`). An entry that is neither form is still counted as one magnum could not
+    read.
+  - What stays: an optional call on a P3 of magnum's whose comment does not end "This is the author's call." still
+    holds as your call, by the operator's rule of 2026-11-08 (`settleOptional`).
+  - No migration, no new configuration key, no new dependency. New exports: `fixwork.LocalEntry`,
+    `fixwork.ReadLocalEntry`.
+
+- **A raise magnum refused on a PR row that was not reviewed is asked again once the row reads reviewed**
+  (2026-12-09, agent-UX G4 item 4).
+  - Why: a fix loop ended needing you while magnum claimed a slot for the full pass that its approval waits on.
+    magnum refused the factory's raise of the PR's attention ("is claiming: the factory raises the attention of a
+    reviewed PR alone"). The factory recorded the refusal and never asked again, so the toast said the PR needed
+    you but the board never showed it.
+  - The rule: `tendAttention` reads magnum's row of the PR (`heldCI`) for an answered raise whose refusal names
+    `fixwork.RaiseNeedsReviewed`. When the row is reviewed and the PR is open, it clears the answer and asks again,
+    with its event. It asks once for each row (`loopAttention.Row`: the head and the row's `updated_at`), so a
+    refusal in the same words waits for the row to change. A refusal for another reason is never asked again by
+    itself. The engine's two refusals keep their words, now built from the shared constant.
+  - No migration, no new configuration key, no new dependency. New exports: `fixwork.RaiseNeedsReviewed`,
+    `fixwork.RaiseWaitsReviewed`.
+
+- **The factory's "N need you" is a list, and its toast names what waits from before** (2026-12-09, agent-UX G4
+  items 1 and 2).
+  - Why: a toast said `factory: 2 need you` and named one PR. The other was a task whose questions an earlier toast
+    named. Nothing listed the two, so neither you nor the agent inbox could tell what the count held.
+  - The list: one function, `needsOf` (`internal/factory/needs.go`), builds what waits on you. The toast's count is
+    its length, and `factory/needs.json` holds it. Its items are each task that waits on you (by its id), each
+    task whose alert stands though the task waits on nothing (an ended task's leftovers), each PR of the fix lane
+    whose alert stands, news aside (by `owner/repo#N`), and each of the factory's blockers. A blocker's key is
+    `factory:` and its hold's key, scrubbed as its words are, because a service's hold names its host. Each item
+    has its line and short wait as the toast says them, its alert's scrubbed words, the fixer's report of a PR
+    held for you, its repository, task and PR, and since when it waits: its oldest standing alert of the same
+    wait, else the task's last change, else the hold's start.
+  - The count: before, an alert counted only until its toast, so a PR toasted earlier did not count in the next
+    toast. Now an alert counts while it stands (`alertStands`), up to `alertOnce` (30 days) after it was raised,
+    which is what the README always said ("everything that waits on you when it fires"). The delivery keeps the
+    alerts it settled that stood (`alertDelivery.shown`) and prunes them each tick. After a restart it takes them
+    again from the newest 256 alerts up to alerts.json's `through` (`seedShown`).
+  - The toast: the new alerts' lines come first, up to 5 (`+N more`). Then `+N from before (…)` names, up to 5,
+    the items that no new line names by its key: `factory: 2 need you · example/shop#7 your call · +1 from before
+    (PR-12345 questions)`.
+  - needs.json: the daemon writes it each tick in which the list changed (the time is left out of the compare),
+    with its pid and the time. The CLI reads it as it reads work.json, only while that pid runs: `magnum factory
+    status --json` prints it as `needs_you` (`at`, `count`, `items`). A daemon with no notifier reads no alert, so
+    its list has the tasks and the blockers alone. The daemon always wires one.
+  - No migration, no new configuration key, no new dependency. New exports: `factory.NeedItem`,
+    `factory.NeedsRecord`, `factory.ReadNeeds`, `factory.NeedTask`, `factory.NeedPR`, `factory.NeedFactory` and
+    `paths.Layout.FactoryNeeds`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

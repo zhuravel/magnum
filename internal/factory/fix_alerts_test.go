@@ -1,8 +1,10 @@
 package factory
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -196,6 +198,77 @@ func TestAToastCountsAPRThatWaitsOnYouOnceBesideTheTasks(t *testing.T) {
 	r.tick()
 	r.after(2 * time.Minute)
 	r.wantToasts("after the 2 minutes", shownToast{"factory: 2 need you", "PR-12345 questions · example/shop#7 your call · example/shop#7 review late"})
+}
+
+// The live case of 2026-12-09: a toast counted 2 and named only the new
+// one. A toast names what waits from before beside its new lines ("+1 from
+// before (PR-12345 questions)"), and needs.json lists the very items it
+// counts: the task by its id and the PR by its key, each with its line,
+// short wait, words, the fixer's report of the held PR and since when it
+// waits. A restart keeps the PR toasted before among them, and a wait that
+// no longer stands leaves the list.
+func TestAToastNamesWhatWaitsFromBeforeAndNeedsJSONListsWhatItCounts(t *testing.T) {
+	r := newFixAlertRig(t)
+	task := r.needsYou("PR-12345", "3 questions before coding")
+	r.tick()
+	r.after(2 * time.Minute)
+	first := shownToast{"factory: 1 needs you", "PR-12345 questions"}
+	r.wantToasts("the task's questions", first)
+
+	w := r.shop()
+	l := r.e.loopOf(w)
+	l.Report = "/reports/fx-fixer.md"
+	if err := r.e.writeLoop(w, l); err != nil {
+		t.Fatal(err)
+	}
+	r.e.raiseAgain(r.ctx, w, shopCall)
+	r.tick()
+	r.after(2 * time.Minute)
+	second := shownToast{"factory: 2 need you", "example/shop#7 your call · +1 from before (PR-12345 questions)"}
+	r.wantToasts("the PR's call", first, second)
+
+	wantNeeds := func(why string, keys ...string) []NeedItem {
+		t.Helper()
+		rec, ok, err := ReadNeeds(r.layout)
+		if err != nil || !ok || rec.PID != os.Getpid() || rec.At.IsZero() {
+			t.Fatalf("%s: needs.json %+v (%v, %v), want this daemon's record", why, rec, ok, err)
+		}
+		var got []string
+		for _, it := range rec.Items {
+			got = append(got, it.Key)
+		}
+		if !slices.Equal(got, keys) {
+			t.Fatalf("%s: needs.json's keys %q, want %q", why, got, keys)
+		}
+		return rec.Items
+	}
+	taskKey := strconv.FormatInt(task.ID, 10)
+	items := wantNeeds("after the toasts", taskKey, "example/shop#7")
+	if it := items[0]; it.Kind != NeedTask || it.Line != "PR-12345 questions" || it.Wait != "questions" ||
+		it.Words != "PR-12345: you: 3 questions before coding" || it.Task != task.ID || it.Repo != task.Repo || it.Report != "" ||
+		it.Since.IsZero() || it.Since.After(items[1].Since) {
+		t.Fatalf("the task's item %+v", it)
+	}
+	if it := items[1]; it.Kind != NeedPR || it.Line != "example/shop#7 your call" || it.Wait != "your call" ||
+		it.Words != "example/shop#7 needs you: "+shopCall || it.Report != "/reports/fx-fixer.md" || it.Repo != "example/shop" ||
+		it.PR != 7 || it.Task != 0 || it.Since.IsZero() {
+		t.Fatalf("the PR's item %+v", it)
+	}
+
+	r.restart()
+	r.tick()
+	wantNeeds("after a restart", taskKey, "example/shop#7")
+	r.needsYou("PR-12346", "1 question before coding")
+	r.tick()
+	r.after(2 * time.Minute)
+	r.wantToasts("a new wait after the restart", first, second,
+		shownToast{"factory: 3 need you", "PR-12346 questions · +2 from before (PR-12345 questions, example/shop#7 your call)"})
+
+	r.e.liftHeld(r.ctx, r.shop())
+	r.tick()
+	if items := wantNeeds("after the PR's call was lifted", taskKey, strconv.FormatInt(task.ID+1, 10)); items[1].Line != "PR-12346 questions" {
+		t.Fatalf("the new task's item %+v", items[1])
+	}
 }
 
 // News of the fix lane (the merge of the parent, a loop that ended before
