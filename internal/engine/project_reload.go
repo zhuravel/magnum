@@ -30,9 +30,10 @@ import (
 // running session, and each one's next start, a resume, decides with the
 // new head whether the config loads. An agent that works or is blocked
 // cannot be quit safely, so that is an error wrapping agents.ErrBusy (the
-// round retries uncharged); one Quit cannot stop fails the round's setup
-// (charged: it backs off and asks for attention after its attempts), as the
-// checkout must not move under it either. It returns the roles it quit, which a
+// round retries uncharged); an idle one Quit cannot stop waits uncharged
+// and is quit the hard way once that is safe, a cause that lasts charged
+// only after its bound (quitReloading, reload_quit.go), as the checkout
+// must not move under it either. It returns the roles it quit, which a
 // round.project_reload_parked event names, and the head it fetched for the
 // decision (headProbe), which the checkout then checks out without fetching
 // again ("" = none fetched).
@@ -54,17 +55,13 @@ func (e *Engine) parkReloading(ctx context.Context, job *roundJob) ([]string, st
 		case herdr.StatusWorking, herdr.StatusBlocked:
 			return quit, probe.fetched, fmt.Errorf("%s is %s and reloads the checkout's project config, so the checkout waits: %w", s.Role, st, agents.ErrBusy)
 		}
-		if err := e.d.Agents.Quit(ctx, s); err != nil {
-			// Not agents.ErrBusy: the agent was idle, so a quit that does not
-			// stop it (its MCP servers still in the pane's foreground) will not
-			// stop it on the next tick either. Charged, the round backs off and
-			// the PR needs attention after its attempts instead of retrying
-			// every tick for good.
-			return quit, probe.fetched, fmt.Errorf("quit %s before the checkout moves: %s", s.Role, err)
+		if err := e.quitReloading(ctx, job, s); err != nil { // reload_quit.go: a wait, the hard quit, or charged
+			return quit, probe.fetched, err
 		}
 		quit = append(quit, s.Role)
 	}
 	if len(quit) > 0 {
+		e.delKV(ctx, kvPRReloadQuit(job.pr.ID))
 		e.event(ctx, "info", prSubject(job.repo, job.pr.Number), "round.project_reload_parked",
 			strings.Join(quit, ", ")+" parked before the checkout moves: its agent reloads the checkout's project config while it runs, "+
 				"so it resumes on the new head with what that head allows", map[string]any{"roles": quit})

@@ -358,12 +358,16 @@ func TestAFixLoopInFlightIsNeverForced(t *testing.T) {
 // TestAbortForcesTheParkOnItsLastTry: `magnum abort` tries the park three
 // times while an agent does not quit, the last one in the hard mode, so a
 // stop hands the PR back even when an agent would not leave its pane; the
-// fresh park's busy count goes with the abort.
+// fresh park's busy count and the wait for a quit before a checkout go with
+// the abort.
 func TestAbortForcesTheParkOnItsLastTry(t *testing.T) {
 	h := newHarness(t)
 	pr := h.runningRound(7, "h7", false)
 	h.failParks(quitTimedOut(7))
 	if err := h.st.SetKV(h.ctx, kvPRFreshParkBusy(pr.ID), "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SetKV(h.ctx, kvPRReloadQuit(pr.ID), `{"session":1}`); err != nil {
 		t.Fatal(err)
 	}
 	before := len(h.ag.all())
@@ -387,6 +391,9 @@ func TestAbortForcesTheParkOnItsLastTry(t *testing.T) {
 	}
 	if v := freshParkBusy(h, 7); v != "" {
 		t.Fatalf("busy count after the abort = %q, want none", v)
+	}
+	if v, ok := h.getKV(kvPRReloadQuit(pr.ID)); ok {
+		t.Fatalf("wait for a quit after the abort = %q, want none", v)
 	}
 }
 
@@ -430,7 +437,8 @@ func TestTheBusyRetryLabelAdvances(t *testing.T) {
 // belongs to the round that waits; a PR no longer waiting for one (here
 // reviewed, its request served some other way) loses it at the next tick,
 // so a later fresh start begins with the plain park, while a PR still in
-// line keeps its count.
+// line keeps its count. The wait for a quit before a checkout
+// (kvPRReloadQuit) goes the same way.
 func TestAFreshParkCountGoesWhenThePRLeavesTheRoundStates(t *testing.T) {
 	h := newHarness(t)
 	reviewed := h.reviewedPR(2, "b1")
@@ -441,6 +449,9 @@ func TestAFreshParkCountGoesWhenThePRLeavesTheRoundStates(t *testing.T) {
 		if err := h.st.SetKV(h.ctx, kvPRFreshParkBusy(pr.ID), "1"); err != nil {
 			t.Fatal(err)
 		}
+		if err := h.st.SetKV(h.ctx, kvPRReloadQuit(pr.ID), `{"session":1}`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h.tick()
 	if v := freshParkBusy(h, 2); v != "" {
@@ -448,5 +459,11 @@ func TestAFreshParkCountGoesWhenThePRLeavesTheRoundStates(t *testing.T) {
 	}
 	if v := freshParkBusy(h, 3); v != "1" {
 		t.Fatalf("queued PR's busy count = %q, want it kept", v)
+	}
+	if v, ok := h.getKV(kvPRReloadQuit(reviewed.ID)); ok {
+		t.Fatalf("reviewed PR's wait for a quit = %q, want none", v)
+	}
+	if _, ok := h.getKV(kvPRReloadQuit(queued.ID)); !ok {
+		t.Fatal("queued PR's wait for a quit is gone, want it kept")
 	}
 }

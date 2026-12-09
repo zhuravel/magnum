@@ -1210,6 +1210,8 @@ type fakeAgents struct {
 	onQuit func(store.Session)
 	// quitErr, when set, is what Quit returns after onQuit (the session stays live).
 	quitErr error
+	// quitHardErr, when set, is what QuitHard returns (the session stays live).
+	quitHardErr error
 	// clearLaunch, when set, is what ClearDeadLaunch does with the session
 	// whose quit agent herdr kept listing, and whether it cleared it.
 	clearLaunch func(store.Session) bool
@@ -1731,6 +1733,19 @@ func (f *fakeAgents) Quit(ctx context.Context, s store.Session) error {
 	}
 	if quitErr != nil {
 		return quitErr
+	}
+	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
+}
+
+// QuitHard records quit_hard:<pr>:<role> and answers quitHardErr (the
+// session stays live), else parks the session as Quit does.
+func (f *fakeAgents) QuitHard(ctx context.Context, s store.Session) error {
+	f.record(fmt.Sprintf("quit_hard:%d:%s", s.PRID, s.Role))
+	f.mu.Lock()
+	err := f.quitHardErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
 	}
 	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
 }

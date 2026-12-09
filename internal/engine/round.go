@@ -293,7 +293,7 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 		return pipeline.RoundInput{}, ws, serr
 	}
 	e.finalizeStaleRuns(ctx, pr.ID)
-	e.delKV(ctx, kvPRFreshParkBusy(pr.ID)) // the round started: its fresh park's busy tries are over
+	e.delKV(ctx, kvPRFreshParkBusy(pr.ID), kvPRReloadQuit(pr.ID)) // the round started: its fresh park's busy tries and its wait for a quit are over
 	if rs.kind != kindContinue {
 		e.noteDeltaCheckRound(ctx, pr.ID, rs.delta, rs.target) // a continue keeps the paused round's
 		e.noteFullPassRound(ctx, pr.ID, rs.fullPass)

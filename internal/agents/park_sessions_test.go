@@ -515,8 +515,37 @@ func TestAnEarlyParkOfAKindWithoutExitKeysSendsTwoCtrlC(t *testing.T) {
 // or is unknown; another agent, conversation or terminal; a command in the
 // pane's foreground) or the screen read last shows text in the composer, a
 // dialog, or cannot be read. The session stays live with ErrBusy (never a
-// timeout, which would make the PR's park hard), nothing closed.
+// timeout, which would make the PR's park hard), nothing closed, and the
+// refusal says what the look found (QuitLookError.Cause), which the quit
+// before a checkout moves decides by; a composer's refusal carries the
+// digest of its text.
 func TestAnEarlyParkSendsTheExitKeysOnlyToItsAgentsIdlePrompt(t *testing.T) {
+	causes := map[string]QuitLook{
+		"an unknown status before the ctrl+c":          LookNotIdle,
+		"a composer with text before the ctrl+c":       LookComposer,
+		"a dialog before the ctrl+c":                   LookDialog,
+		"a screen herdr cannot read before the ctrl+c": LookUnreadable,
+		"an agent at work after the ctrl+c":            LookNotIdle,
+		"a blocked agent after the ctrl+c":             LookNotIdle,
+		"an unknown status after the ctrl+c":           LookNotIdle,
+		"another agent in the pane":                    LookNoAgent,
+		"a command in the pane's foreground":           LookNoAgent,
+		"another conversation in the pane":             LookUnproven,
+		"another terminal in the pane":                 LookUnproven,
+		"a composer with text after the ctrl+c":        LookComposer,
+		"a dialog after the ctrl+c":                    LookDialog,
+		"a screen herdr cannot read after the ctrl+c":  LookUnreadable,
+	}
+	lookCause := func(t *testing.T, name string, err error) {
+		t.Helper()
+		look, ok := errors.AsType[*QuitLookError](err)
+		if !ok || look.Cause != causes[name] {
+			t.Fatalf("err = %v (%+v), want the look's refusal %q", err, look, causes[name])
+		}
+		if (look.Cause == LookComposer) != (look.Digest != "") {
+			t.Fatalf("refusal %+v: want a digest on a composer's refusal alone", look)
+		}
+	}
 	for _, status := range []herdr.Status{herdr.StatusWorking, herdr.StatusBlocked} {
 		t.Run("an agent "+string(status)+" before the ctrl+c", func(t *testing.T) {
 			e, ws := parkSessionsEnv(t)
@@ -561,6 +590,7 @@ func TestAnEarlyParkSendsTheExitKeysOnlyToItsAgentsIdlePrompt(t *testing.T) {
 			if !errors.Is(err, ErrBusy) || herdr.IsTimeout(err) {
 				t.Fatalf("err = %v, want ErrBusy without a timeout", err)
 			}
+			lookCause(t, name, err)
 			if len(e.h.keys) != 0 {
 				t.Fatalf("keys = %+v, want none: the screen was not bare before the ctrl+c", e.h.keys)
 			}
@@ -618,6 +648,7 @@ func TestAnEarlyParkSendsTheExitKeysOnlyToItsAgentsIdlePrompt(t *testing.T) {
 			if !errors.Is(err, ErrBusy) || herdr.IsTimeout(err) {
 				t.Fatalf("err = %v, want ErrBusy without a timeout", err)
 			}
+			lookCause(t, name, err)
 			if got := e.keysTo(pane); !slices.EqualFunc(got, [][]string{{"ctrl+c"}}, slices.Equal) {
 				t.Fatalf("keys to the claude pane = %q, want the ctrl+c alone: no exit keys", got)
 			}

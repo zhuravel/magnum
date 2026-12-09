@@ -160,6 +160,11 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
+	// QuitHard quits one session the way ParkHard quits each agent: when
+	// ctrl+c leaves the agent in its pane, its exit keys, then the pane
+	// closed (a session parkReloading's plain quit did not take out of the
+	// checkout's way, reload_quit.go).
+	QuitHard(ctx context.Context, s store.Session) error
 	// ReloadsProject reports whether a session's agent reloads the
 	// checkout's project config it loaded while it runs (parkReloading).
 	ReloadsProject(ctx context.Context, s store.Session) bool

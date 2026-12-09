@@ -397,7 +397,7 @@ func (e *Engine) holdFlagged(ctx context.Context, pr store.PR, f CodexFlag) bool
 		e.log.Info("hold a flagged PR", "pr", pr.ID, "err", err)
 		return false
 	}
-	e.delKV(ctx, store.KVPRDryRun(pr.ID), store.KVPRFresh(pr.ID), kvPRFreshParkBusy(pr.ID), kvPRRedecide(pr.ID), store.KVPRGate(pr.ID),
+	e.delKV(ctx, store.KVPRDryRun(pr.ID), store.KVPRFresh(pr.ID), kvPRFreshParkBusy(pr.ID), kvPRReloadQuit(pr.ID), kvPRRedecide(pr.ID), store.KVPRGate(pr.ID),
 		kvPRGateReason(pr.ID), KVPRWait(pr.ID))
 	e.clearRequested(ctx, pr.ID)
 	repo, _ := e.st.RepoByID(ctx, pr.RepoID)

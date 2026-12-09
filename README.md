@@ -3787,8 +3787,14 @@ Magnum moves the checkout to a new head that changes it, at a round's start and 
 and resumed once the new head is checked out; one that works or is blocked holds the round instead. The quit
 works as the early park's does. It sends one ctrl+c and a second later the kind's `exit_keys` (Claude:
 `/exit`), each after the same look at a bare prompt, which on Rex and herdr-core needs the same proof of
-the session's own conversation from the agent's hooks. Claude ignores two ctrl+c at its idle prompt. The
-checkout's fetch runs first, and the head it fetched decides, against the base the session compared its
+the session's own conversation from the agent's hooks. Claude ignores two ctrl+c at its idle prompt. A quit
+that does not take is a wait that charges no attempt. If the agent stays in its pane after the keys, Magnum
+quits it the hard way at once (ctrl+c, its exit keys, then its pane closed). If the look finds no proof of the
+session's conversation or cannot read the screen, the hard quit comes after 3 minutes. If the composer holds
+text, the hard quit comes only after the same text stayed for `human_cooldown`. An agent at work or a dialog on
+screen is never forced, and no hard quit comes while someone typed into the PR's panes within `human_cooldown`.
+After 45 minutes (10 for a pane backend that does not answer), each try is charged, and the PR's error says what
+holds the checkout and what to do. The checkout's fetch runs first, and the head it fetched decides, against the base the session compared its
 config with: by the PR's file list when the list is complete, of that head and of the PR's own base branch
 (a list past the Details' first 100 files counts once the poll read it whole),
 else (a PR of more files than GitHub lists, a stacked or retargeted PR, whose session compared with

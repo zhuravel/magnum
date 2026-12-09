@@ -8477,6 +8477,122 @@ skill versions); people add theirs to the sections before it, at the end of the 
   which is as strict as before or stricter (the T9 review's probe of a linked row that records no kind); and
   `RefusedError.Own` is false for them, so a refusal there names no run of the reviewed PR, where the round's
   restart (`restartRefused`) gave a linked session whose role has a name of this round that role's run before.
+- **A Claude prompt that came as a paste is read as it was typed** (2026-12-09): since Claude Code 2.1.333 the
+  transcript records a pasted text (every text magnum types) inside a block. The block is
+  `\n\n<pasted_content id="X">\n`, the text, then `\n</pasted_content id="X">\n`. A long paste that came in
+  several reads of 1022 bytes is one block per read. A blank line separates the blocks, and a short last part can
+  come plain. The queue's enqueue record wraps the same way.
+  - The readers compared the wrapped text with the digest of the typed text. So no Claude delivery record settled
+    by its transcript. Each record waited `DeliveryWait` and then held the next text. The turn's end and the turn
+    watch never matched the prompt, and `FindPrompt` did not find a queued prompt.
+  - Now one function (`claudeTyped`) takes off the wrapping. Each block that its own closing tag closes gives its
+    text, and the blank lines around the blocks go. A block with no closing tag stays as it is.
+  - Every reader of a Claude prompt goes through it: `claudeUserTurnsFrom`, `claudeQueuedTurnsFrom`,
+    `claudeTurnEnd` and the turn watch (`bgWatch`). The factory reads through the same calls.
+  - Tests, failing first: TestClaudeTypedTakesOffThePasteWrapping, TestAPastedPromptIsProvenByItsTranscript,
+    TestAPastedQueuedPromptIsFound, TestATurnOfAPastedPromptEnds. Every fixture is placeholder text in the exact
+    wrapping, never the text of a real transcript.
+- **A proof that finds a session's conversation records it as the session's id** (2026-12-09): if the SessionStart
+  hook of a Claude session does not reach magnum, the session gets no id. The transcript in its project folder proved its
+  texts (`provenInFolder`). But only the delivery record kept the conversation that the proof found.
+  - So the session did not resume, and its quit sent the plain two ctrl+c, which an idle Claude ignores. On
+    2026-12-09 that quit failed three times before a re-review, and the PR needed attention.
+  - Now `reconcileDelivery` records that conversation as the session's id (`adoptProvenID`). The write is
+    compare-and-set on a live row with no id. It never replaces an id and never takes an id that another session
+    holds (`SessionIDHeld`).
+  - The id must have the shape of a Claude or Codex id. One `EventSessionID` of source `transcript`
+    (`SessionIDFromTranscript`) records the change.
+  - What it heals: off herdr, the other hooks of a session (Stop, UserPromptSubmit) leave the record that the
+    early quit's look needs. With the id, the quit of such a session is the early quit (one ctrl+c, then its exit
+    keys).
+  - What it does not heal: when no hook of the session reached magnum, the look still refuses with "has no hook
+    of its agent naming its conversation". The engine now waits on that refusal and then quits the hard way. See
+    "A quit before a checkout moves waits uncharged and quits the hard way once that is safe".
+  - Tests, failing first: TestAProvenConversationBecomesTheSessionsID, TestAProvenConversationNeverReplacesAnID.
+    TestAnUnnamedClaudeIsQuitByItsExitKeysOnceAProofNamesItsConversation holds both cases above, on Rex and on
+    herdr-core.
+- **A wait that ran out during a failed poll is its timeout** (2026-12-09): two of the three failed quits on
+  2026-12-09 read "herdr unavailable (hc terminal.get: dial unix ...: i/o timeout)", but herdr-core was up.
+  - The quit's wait for an idle shell (`WaitIdleShell`, 10 s) made its last poll at its deadline. Go's dialer
+    fails a dial after its deadline with its own timeout error, before the timer of the context fires.
+  - That error is `context.DeadlineExceeded`, not `os.ErrDeadlineExceeded`. So herdr-core's adapter called it
+    unavailable. The wait passed through every error that was not a timeout, and the quit failed as an outage.
+  - Now herdr-core's adapter reads a `context.DeadlineExceeded` after the deadline as the end of the context
+    (`ctxErr`). When their bound is over, the waits of the shim (`WaitIdleShell`, `PaneWaitOutput`) return
+    their own timeout, whatever error the poll gave. They do not poll again after a sleep that reached the bound.
+  - The failure at 12:24:06, after the agent quit, came from the same wait. No other call on the quit's path
+    fails with those words. The code does not show why herdr-core did not report the idle shell during those 10 s.
+  - The quit's errors now name the step that failed: "wait for an idle shell after its ctrl+c", "after its exit
+    keys", "read the panes before its quit", "the look at its pane". The wait's timeout names the last foreground
+    it saw.
+  - Tests, failing first: the case "a dial past a deadline its context's timer has not marked yet" of
+    TestTheSocketsFailuresSayWhetherInputMayHaveArrived (hcterm), which gave the live words, and
+    TestAWaitThatRanOutDuringAFailedPollIsItsTimeout (herdrshim).
+- **A quit before a checkout moves waits uncharged and quits the hard way once that is safe** (2026-12-09): from
+  2026-12-02 to 2026-12-09, 51 round setups failed on "quit <role> before the checkout moves" (`parkReloading`).
+  Each failure was charged, and six PRs needed attention while the agent was idle.
+  - The causes: the look of the early quit sent no key 45 times (18 composers with text, 15 panes with no hook
+    that named the conversation, 12 panes that no longer showed it). One agent stayed after its keys, and five
+    waits read as an outage (the previous entry).
+  - Now a quit that does not take is a wait. Its error wraps `agents.ErrBusy`, so the setup tries again after a
+    minute and charges no attempt. The engine keeps the wait per PR (`pr.<id>.reload_quit`).
+  - A quit that takes, the start of a round, `magnum abort` and the PR leaving the round states delete the wait.
+  - When the agent is still the foreground of its pane after the keys (`ErrBusy` with the wait's timeout), the
+    hard quit takes it at once (`Agents.QuitHard`). The hard quit sends ctrl+c and then the exit keys (only
+    with no dialog on screen), and then closes the pane. The next try only sends the same keys again.
+  - The refusals of the look now say what the look found (`agents.QuitLookError.Cause`). Some refusals wait and
+    then go to the hard quit after 3 minutes over two tries at least.
+  - These refusals are: nothing proves that the pane runs the session's agent and conversation (`LookUnproven`,
+    `LookNoAgent`), or the screen cannot be read (`LookUnreadable`). A composer with text follows the rule of the
+    next entry.
+  - The hard quit never takes an agent that is not at rest (`LookNotIdle`: at work, blocked, a status unknown).
+    It never takes a pane with a dialog on screen (`LookDialog`), because the dialog can be the operator's to
+    answer. Any other refusal also only waits.
+  - If someone typed into the PR's panes within `human_cooldown`, the hard quit never comes. The engine reads
+    the registry at that moment.
+  - The bounds: when the pane backend does not answer, the setup waits 10 minutes uncharged. Any other wait lasts
+    45 minutes from the first failure of the quit. After that, each try is charged.
+  - A charged try says in plain words what holds the checkout and what to do. For example, the error starts
+    "claude-review has not quit for 45m, so the checkout cannot move: its screen shows a dialog, which magnum
+    leaves for you to answer", and then says "answer its dialog or quit it in its pane". A cause that lasts still ends in
+    needs_attention after the PR's attempts.
+  - The plain quit sends no exit keys to an unnamed Claude session, because the screen alone does not prove whose
+    conversation the pane runs. The hard quit sends them, as before, after its ctrl+c did not quit the agent and
+    no dialog shows.
+  - Not built: a quit at the round's end of the sessions whose runs ended by a timeout or an interrupt with no
+    conversation recorded. The previous entry records the id from the first proven text. When a checkout needs it,
+    this entry quits the remaining sessions.
+  - A quit at the round's end also races the fix loop and the whiteboard, which use those sessions again. It
+    changes the park too, so it is not a small change.
+  - Tests, failing first: TestAnAgentThatStayedAfterItsQuitIsQuitTheHardWayAtOnce,
+    TestALookThatSentNoKeyWaitsUnchargedThenTheHardQuitTakesIt,
+    TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown,
+    TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords, TestSomeoneTypingKeepsTheHardQuitAway,
+    TestARefusalNothingForcesWaitsThenEndsInAttentionInPlainWords (in place of
+    TestAQuitThatFailsIsChargedNotRetriedForGood), TestAPaneBackendThatDoesNotAnswerWaitsUnchargedThenIsCharged and
+    TestAHardQuitRefusedWaitsUnchargedThenIsCharged (engine).
+  - TestAnEarlyParkSendsTheExitKeysOnlyToItsAgentsIdlePrompt (agents) now holds the cause of each refusal.
+  - No migration, no new configuration key. New exports: `agents.QuitLookError`, `agents.QuitLook` and its six
+    values, `agents.SessionIDFromTranscript`, and `QuitHard` in the engine's `Agents` interface.
+- **A quit before a checkout clears a composer only once its text stayed** (2026-12-09): the ctrl+c of the hard
+  quit clears the composer, so the text in it is lost. There were two possible rules.
+  - Rule (a): if the text is magnum's own by its digest (`PromptDigest`), clear the composer.
+  - Rule (b): if no one typed into the PR's panes for `human_cooldown` and the composer showed the same text
+    through that time, clear it.
+  - Rule (b) is the rule. Rule (a) cannot work. A screen read shows a long paste as a `[Pasted text #N]`
+    placeholder and wraps a long line at the width of the pane. No digest of the screen equals the digest of a
+    prompt.
+  - The refusal of the look carries the digest of the composer's lines between its two rules (`composerDigest`),
+    never the text. The status lines under the composer do not count.
+  - The wait keeps the digest and the time the engine first saw it. When the text changes, the time starts again.
+    When the screen shows no composer to compare, the engine never clears it.
+  - If the same digest stayed for `max(human_cooldown, 3m)` and no one typed within `human_cooldown`, the hard
+    quit takes the session.
+  - Text that keeps changing is someone's draft. The engine never clears it. After 45 minutes the PR's tries are
+    charged, and the error says "clear its composer or quit it in its pane".
+  - Tests: TestTheComposersDigestTellsTextLeftThereFromTextTyped (agents),
+    TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown and
+    TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords (engine).
 
 ## Screens and commands
 

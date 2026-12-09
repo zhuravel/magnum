@@ -433,30 +433,6 @@ func btoi(b bool) int {
 	return 0
 }
 
-// An idle session whose quit fails (its agent did not stop: MCP servers
-// still in the pane's foreground) keeps the checkout where it is, but the
-// failure is charged, not retried every tick for good: the PR's attempts
-// count it and it backs off.
-func TestAQuitThatFailsIsChargedNotRetriedForGood(t *testing.T) {
-	h := newHarness(t)
-	h.reviewedPR(2, "b1")
-	reloadingClaude(h)
-	h.ag.mu.Lock()
-	h.ag.quitErr = fmt.Errorf("agents: quit session 1: %w: shell not idle after 10s", agents.ErrBusy)
-	h.ag.mu.Unlock()
-	h.advance(30 * time.Minute)
-	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"})
-	h.tick()
-	h.advance(5 * time.Minute)
-	h.tick()
-	if n := len(h.rd.all()); n != 1 {
-		t.Fatalf("rounds = %d, want none on b2", n)
-	}
-	if pr := h.pr(2); pr.Attempts != 1 {
-		t.Fatalf("attempts = %d, want the failed quit charged once", pr.Attempts)
-	}
-}
-
 // A stacked PR's sessions compare the project config with the default
 // branch (agents.ProjectBase), since its base branch is another PR's head:
 // a new head that merges what that branch's own .claude/ changes lists

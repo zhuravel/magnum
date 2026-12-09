@@ -11,6 +11,8 @@ package agents
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -232,7 +234,7 @@ func (m *Manager) earlyQuit(ctx context.Context, s *store.Session, a herdr.Agent
 	case err != nil && !sent:
 		return false, nil, fmt.Errorf("agents: quit session %d: exit keys: %w", s.ID, err)
 	case err != nil:
-		return false, nil, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return false, nil, fmt.Errorf("agents: quit session %d: wait for an idle shell after its exit keys: %w", s.ID, err)
 	}
 	return waited == nil, waited, nil
 }
@@ -257,7 +259,7 @@ func (m *Manager) idlePrompt(ctx context.Context, s store.Session, pane string, 
 	case isGone(err):
 		return 0, true, nil
 	case err != nil:
-		return 0, false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return 0, false, fmt.Errorf("agents: quit session %d: the look at its pane %s: %w", s.ID, when, err)
 	case herdr.IdleShell(pi):
 		return 0, true, nil
 	}
@@ -266,26 +268,30 @@ func (m *Manager) idlePrompt(ctx context.Context, s store.Session, pane string, 
 	case isGone(err):
 		return 0, true, nil
 	case err != nil:
-		return 0, false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return 0, false, fmt.Errorf("agents: quit session %d: the look at its pane %s: %w", s.ID, when, err)
 	}
 	label := Role(s.Role).Label()
+	refuse := func(cause QuitLook, what string) (int, bool, error) {
+		return 0, false, &QuitLookError{SessionID: s.ID, Cause: cause, What: what, When: when}
+	}
 	if a.Agent == "" || p.Agent != a.Agent {
-		return 0, false, fmt.Errorf("agents: quit session %d: pane %s runs no %s agent %s: %w", s.ID, pane, a.Agent, when, ErrBusy)
+		return refuse(LookNoAgent, fmt.Sprintf("pane %s runs no %s agent", pane, a.Agent))
 	}
 	if gap := m.conversationGap(ctx, s, pane, a, p, pi, conv); gap != "" {
-		return 0, false, fmt.Errorf("agents: quit session %d: pane %s %s %s: %w", s.ID, pane, gap, when, ErrBusy)
+		return refuse(LookUnproven, fmt.Sprintf("pane %s %s", pane, gap))
 	}
 	if !idleStatus(p.AgentStatus) {
-		return 0, false, fmt.Errorf("agents: quit session %d: %s is %s %s: %w", s.ID, label, p.AgentStatus, when, ErrBusy)
+		return refuse(LookNotIdle, fmt.Sprintf("%s is %s", label, p.AgentStatus))
 	}
 	text, err := m.readVisible(ctx, paneRef{pane: pane})
 	switch {
 	case err != nil: // its text alone: a read's timeout is no agent that did not quit (the PR's park stays plain)
-		return 0, false, fmt.Errorf("agents: quit session %d: %s's screen is unreadable (%s) %s: %w", s.ID, label, err.Error(), when, ErrBusy)
+		return refuse(LookUnreadable, fmt.Sprintf("%s's screen is unreadable (%s)", label, err.Error()))
 	case dialogShown(text):
-		return 0, false, fmt.Errorf("agents: quit session %d: %s shows a dialog %s: %w", s.ID, label, when, ErrBusy)
+		return refuse(LookDialog, label+" shows a dialog")
 	case !bareComposer(text):
-		return 0, false, fmt.Errorf("agents: quit session %d: %s's composer is not bare %s: %w", s.ID, label, when, ErrBusy)
+		e := &QuitLookError{SessionID: s.ID, Cause: LookComposer, What: label + "'s composer is not bare", When: when, Digest: composerDigest(text)}
+		return 0, false, e
 	}
 	if m.hintAt(pane) != "" {
 		leader = pi.ForegroundPGID // the process the record proved (conversationGap)
@@ -329,6 +335,14 @@ const (
 // pasted block, a continuation line of any kind, a typed box or rule
 // character, an empty region or no two rules is not bare.
 func bareComposer(text string) bool {
+	region, ok := composerRegion(text)
+	return ok && len(region) == 1 && barePrompt.MatchString(region[0])
+}
+
+// composerRegion is the lines of the composer the screen's visible text
+// shows, between its top and bottom rules as bareComposer finds them; false
+// when it shows no two such rules (or a prompt mark under the bottom one).
+func composerRegion(text string) ([]string, bool) {
 	lines := strings.Split(screenText(text), "\n")
 	for i, l := range lines {
 		lines[i] = strings.TrimRightFunc(l, unicode.IsSpace)
@@ -341,10 +355,10 @@ func bareComposer(text string) bool {
 			bottom = i
 		case l == "":
 		case promptStart.MatchString(l):
-			return false
+			return nil, false
 		default:
 			if status++; status > composerStatusMax {
-				return false
+				return nil, false
 			}
 		}
 	}
@@ -354,8 +368,63 @@ func bareComposer(text string) bool {
 			top = i
 		}
 	}
-	return bottom > 0 && top >= 0 && bottom-top == 2 && barePrompt.MatchString(lines[top+1])
+	if bottom <= 0 || top < 0 {
+		return nil, false
+	}
+	return lines[top+1 : bottom], true
 }
+
+// composerDigest is the SHA-256, in hex, of the composer's lines the
+// screen's visible text shows (composerRegion), never the text itself: the
+// same text shows the same digest from one look to the next, so a caller
+// can tell text left there from text someone is typing. "" when the screen
+// shows no composer to read.
+func composerDigest(text string) string {
+	region, ok := composerRegion(text)
+	if !ok {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(strings.Join(region, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// QuitLook is what a quit's look before its keys (earlyQuit's idlePrompt)
+// found that kept them back (QuitLookError.Cause).
+type QuitLook string
+
+// The look's refusals.
+const (
+	LookNoAgent    QuitLook = "no agent"   // the pane runs no agent of the session's kind
+	LookUnproven   QuitLook = "unproven"   // nothing proves the pane still runs the session's conversation
+	LookNotIdle    QuitLook = "not idle"   // the agent's status is not idle or done (at work, blocked, unknown)
+	LookUnreadable QuitLook = "unreadable" // its screen could not be read
+	LookDialog     QuitLook = "dialog"     // its screen shows a dialog
+	LookComposer   QuitLook = "composer"   // its composer is not bare
+)
+
+// QuitLookError is the refusal of a quit's look before its keys (earlyQuit's
+// idlePrompt): nothing was typed, and it is ErrBusy. Cause says what the
+// look found, What says it in words, When says when the look was ("before
+// its ctrl+c, no key sent"). For a composer that is not bare (a draft, a
+// paste, a prompt an interrupt put back, a placeholder), Digest is
+// composerDigest of the screen the look read ("" when it shows no composer
+// to read): the same text left there shows the same digest from one quit to
+// the next, which is how a caller tells it from text someone is typing (the
+// engine's quit before a checkout moves, reload_quit.go).
+type QuitLookError struct {
+	SessionID int64
+	Cause     QuitLook
+	What      string
+	When      string
+	Digest    string
+}
+
+func (e *QuitLookError) Error() string {
+	return fmt.Sprintf("agents: quit session %d: %s %s: %v", e.SessionID, e.What, e.When, ErrBusy)
+}
+
+// Unwrap is ErrBusy: nothing was typed.
+func (e *QuitLookError) Unwrap() error { return ErrBusy }
 
 // dialogShown reports whether a pane's visible text shows a dialog magnum
 // knows (a trust dialog, a permission prompt, the hooks review, the model
