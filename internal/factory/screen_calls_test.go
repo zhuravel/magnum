@@ -422,7 +422,7 @@ func TestACarriedCallTakesItsWordsFromTheLoopsRecord(t *testing.T) {
 // their labels, then your own answer, then won't fix, which takes your
 // reason after "Won't fix: ".
 func TestACallCardOffersTheFixersLetteredOptionsThenYourWordsAndWontFix(t *testing.T) {
-	words, opts := callWords(authorsEntry)
+	words, opts, _ := callWords(authorsEntry)
 	if words != authorsWords {
 		t.Errorf("the fixer's words %q, want its entry after its place", words)
 	}
@@ -442,10 +442,10 @@ func TestACallCardOffersTheFixersLetteredOptionsThenYourWordsAndWontFix(t *testi
 // finding's reason with markers is the fixer's case for its decline, and
 // an entry without the author's call names none either.
 func TestOnlyAnAuthorsCallOffersOptionsOnACard(t *testing.T) {
-	if _, opts := callWords(declinedEntry); opts != nil {
+	if _, opts, _ := callWords(declinedEntry); opts != nil {
 		t.Errorf("a declined finding offers %q, want none", opts)
 	}
-	if _, opts := callWords(authorsThread + " P2 app/a.rb:1: not fixed. it needs (a) a migration and (b) a new API"); opts != nil {
+	if _, opts, _ := callWords(authorsThread + " P2 app/a.rb:1: not fixed. it needs (a) a migration and (b) a new API"); opts != nil {
 		t.Errorf("an entry without the author's call offers %q, want none", opts)
 	}
 }
@@ -628,11 +628,11 @@ func TestAStalematePRWhoseFixWaitsInLineWaitsOnTheFixer(t *testing.T) {
 // token-shaped text is masked, and the card keeps 1200 runes of them.
 func TestTheFixersWordsOnACallCardAreCleanedAndCut(t *testing.T) {
 	token := "ghp_" + strings.Repeat("A", 36)
-	words, _ := callWords(authorsThread + " P2 app/a.rb:1: not fixed. keep\x1b]52;c;cm0gLXJmIH4=\x07 it with " + token)
+	words, _, _ := callWords(authorsThread + " P2 app/a.rb:1: not fixed. keep\x1b]52;c;cm0gLXJmIH4=\x07 it with " + token)
 	if want := "not fixed. keep ]52;c;cm0gLXJmIH4=  it with <redacted>"; words != want {
 		t.Errorf("the words %q, want %q", words, want)
 	}
-	words, _ = callWords(authorsThread + " P2 app/a.rb:1: not fixed. " + strings.Repeat("y", 1300))
+	words, _, _ = callWords(authorsThread + " P2 app/a.rb:1: not fixed. " + strings.Repeat("y", 1300))
 	if n := len([]rune(words)); n != 1200 || !strings.HasSuffix(words, "…") {
 		t.Errorf("the words keep %d runes, want 1200 with the cut marked", n)
 	}

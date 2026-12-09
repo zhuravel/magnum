@@ -161,26 +161,26 @@ func TestACallsDetailsThatBreakABoundAreNone(t *testing.T) {
 	}
 	for name, edit := range map[string]func([]string) []string{
 		"no question":                 drop(0),
-		"a long question":             set(0, "question: "+long(201)),
+		"a long question":             set(0, "question: "+long(readBound(detailQuestionMax)+1)),
 		"the question twice":          add(1, "question: Again?"),
 		"four contrasts":              add(3, "contrast: a | b", "contrast: c | d"),
 		"a contrast without a text":   set(1, "contrast: today"),
-		"a long contrast label":       set(1, "contrast: "+long(21)+" | text"),
+		"a long contrast label":       set(1, "contrast: "+long(readBound(detailLabelMax)+1)+" | text"),
 		"no person":                   func(l []string) []string { return slices.Delete(l, 3, 5) },
 		"four people":                 add(5, "person: Carol | a guest", "person: Dan | a guest"),
 		"a name that is no name":      set(3, "person: alice smith | a merchant"),
 		"a name that is a label":      set(4, "person: Effect | on staff"),
 		"one name twice":              set(4, "person: Alice | on staff"),
 		"no role":                     set(4, "person: Bob"),
-		"a long role":                 set(4, "person: Bob | "+long(41)),
+		"a long role":                 set(4, "person: Bob | "+long(readBound(detailRoleMax)+1)),
 		"a person after an option":    add(6, "person: Carol | a guest"),
 		"one option":                  func(l []string) []string { return slices.Concat(l[:13], l[20:]) },
 		"an option out of order":      set(13, "option 3: Keep field choices"),
 		"an option's line before one": add(5, "effect: early"),
-		"a long title":                set(5, "option 1: "+long(61)),
+		"a long title":                set(5, "option 1: "+long(readBound(detailTitleMax)+1)),
 		"no line for a person":        drop(7),
 		"a person's line twice":       add(8, "Bob: again"),
-		"a long person's line":        set(6, "Alice: "+long(241)),
+		"a long person's line":        set(6, "Alice: "+long(readBound(detailLineMax)+1)),
 		"no effect":                   drop(8),
 		"no size":                     drop(9),
 		"a size of XL":                set(9, "size: XL"),
@@ -188,14 +188,14 @@ func TestACallsDetailsThatBreakABoundAreNone(t *testing.T) {
 		"a spec count of words":       set(10, "specs: one"),
 		"a hundred specs":             set(10, "specs: 100"),
 		"thirteen files":              add(12, files(11)...),
-		"a long file":                 set(11, "file: "+long(201)),
+		"a long file":                 set(11, "file: "+long(readBound(detailFileMax)+1)),
 		"a pick past the options":     set(20, "pick: 3 | why"),
 		"a pick without why":          set(20, "pick: 1"),
 		"a pick of words":             set(20, "pick: the first | why"),
-		"a long pick reason":          set(20, "pick: 1 | "+long(241)),
+		"a long pick reason":          set(20, "pick: 1 | "+long(readBound(detailLineMax)+1)),
 		"no reason it is yours":       func(l []string) []string { return l[:21] },
 		"five reasons":                add(21, "why you: a", "why you: b", "why you: c"),
-		"a long reason":               set(21, "why you: "+long(241)),
+		"a long reason":               set(21, "why you: "+long(readBound(detailLineMax)+1)),
 		"a line with no label":        add(1, "a wrapped line of the question"),
 		"too many lines":              add(1, slices.Repeat([]string{"mood: calm"}, detailLinesMax-len(detailLines())+1)...),
 	} {
@@ -206,12 +206,35 @@ func TestACallsDetailsThatBreakABoundAreNone(t *testing.T) {
 	}
 	// Bounds the edits above reach from below still read.
 	ok := detailLines()
-	ok[0] = "question: " + long(200)
-	ok[5] = "option 1: " + long(60)
+	ok[0] = "question: " + long(readBound(detailQuestionMax))
+	ok[5] = "option 1: " + long(readBound(detailTitleMax))
 	ok[20] = "pick: none"
-	ok = slices.Insert(ok, 21, "why you: "+long(240))
+	ok = slices.Insert(ok, 21, "why you: "+long(readBound(detailLineMax)))
 	if got := ReadCallDetails(strings.Split(detailBlock("7", ok), "\n")); got == nil || got["7"].Pick != 0 {
 		t.Errorf("details at their bounds = %+v, want them read with no pick", got)
+	}
+}
+
+// The skill's asks are targets a model counts loosely: the blocks fixers
+// wrote before 2026-12-09 each broke one by a character (a role of 41
+// runes against 40, a title of 61 against 60), and no card drew in parts.
+// The parse holds each text to a fourth more than its ask, so those blocks
+// read, whole.
+func TestABlockACharacterPastTheSkillsAskStillReads(t *testing.T) {
+	lines := detailLines()
+	role := "a visitor who follows an old link from mail"                      // 43 runes, past the ask of 40
+	title := "Add both short forms of the partner pages to the main path rule" // 63 runes, past the ask of 60
+	lines[4] = "person: Bob | " + role
+	lines[5] = "option 1: " + title
+	got, ok := ReadCallDetails(strings.Split(detailBlock("7", lines), "\n"))["7"]
+	if !ok || got.People[1].Role != role || got.Options[0].Title != title {
+		t.Errorf("a role of %d runes and a title of %d: details %+v (%v), want them read whole", len(role), len(title), got, ok)
+	}
+	for n, want := range map[int]bool{50: true, 51: false} { // the role's ask is 40: a fourth more is 50
+		lines[4] = "person: Bob | " + strings.Repeat("r", n)
+		if _, ok := ReadCallDetails(strings.Split(detailBlock("7", lines), "\n"))["7"]; ok != want {
+			t.Errorf("a role of %d runes reads: %v, want %v", n, ok, want)
+		}
 	}
 }
 
@@ -263,6 +286,82 @@ func TestACallsDetailsAreItsOnlyWhenTheirOptionsAreTheEntrys(t *testing.T) {
 	}
 	if got := DetailsOf(details, []string{"5 P2 a.rb:1: not fixed. x"}); got != nil {
 		t.Errorf("DetailsOf of no detailed entry = %v, want nil", got)
+	}
+}
+
+// A block that holds its bounds stands on its own for an author's call
+// whose entry names no options the parse can read: CallDetailFor gives the
+// block, and each option replies its own title and its own effect, both
+// from that option of that block, so no reply pairs one option's title
+// with another option's words. An entry with options still needs its
+// block tied to them (DetailFor), and an entry that is no author's call,
+// a block that breaks a bound and a missing block give none.
+func TestAValidBlockStandsOnItsOwnForACallWithoutOptions(t *testing.T) {
+	details := map[string]CallDetail{"4322458360": detailWant()}
+	d, ok := CallDetailFor(details, "4322458360", aloneWords, nil, true)
+	if !ok || !reflect.DeepEqual(d, detailWant()) {
+		t.Fatalf("an author's call without options: %+v, %v; want its block", d, ok)
+	}
+	want := []string{"Decide a renamed record as a whole: One rule for every rename; field choices go.",
+		"Keep field choices, show every conflict: The merge screen grows a column per field."}
+	for i, o := range d.Options {
+		if got := o.Reply(); got != want[i] {
+			t.Errorf("option %d replies %q, want %q", i+1, got, want[i])
+		}
+	}
+	if _, ok := CallDetailFor(details, "4322458360", detailEntry, EntryOptions(detailEntry), true); !ok {
+		t.Error("an entry with options its block ties to: want its block")
+	}
+	if _, ok := CallDetailFor(details, "4322458360", detailEntry, []string{"(a) drop it", "(b) move it"}, true); ok {
+		t.Error("an entry with options its block does not tie to: want none")
+	}
+	one := detailWant()
+	one.Options = one.Options[:1]
+	for name, tc := range map[string]struct {
+		details map[string]CallDetail
+		authors bool
+	}{
+		"no author's call":      {details, false},
+		"a block of one option": {map[string]CallDetail{"4322458360": one}, true},
+		"no block":              {map[string]CallDetail{"9": detailWant()}, true},
+	} {
+		if d, ok := CallDetailFor(tc.details, "4322458360", aloneWords, nil, tc.authors); ok {
+			t.Errorf("%s: %+v, want none", name, d)
+		}
+	}
+}
+
+// aloneWords are the words of an author's call that name its two options
+// in words the parse does not read as options, in the words of
+// detailWant's titles.
+const aloneWords = "not fixed. The author's call: option one decides a renamed record as a whole. Option two keeps field " +
+	"choices and shows every conflict."
+
+// A block alone stands for the words of its own call only (the review of
+// 977e8965, P3-3): a block the fixer wrote under another call's id, whose
+// titles share no word with these words, and a block with another count
+// of options than the words name (by their distinct markers, or the
+// highest option they name by its number) are none, so the card draws the
+// words. A block whose count the words do not contradict and whose titles
+// share a word with them stands.
+func TestABlockAloneStandsOnlyForItsOwnWords(t *testing.T) {
+	details := map[string]CallDetail{"7": detailWant()}
+	for name, tc := range map[string]struct {
+		words string
+		want  bool
+	}{
+		"its own words": {aloneWords, true},
+		"another call's words, the blocks swapped": {"not fixed. The author's call: option one adds a cache in front of the " +
+			"queue. Option two moves the job to the night run.", false},
+		"three markers, a gap the parse refuses": {"not fixed. The author's call: (1) decide a renamed record as a whole, or " +
+			"(2) keep field choices, or (4) ask the owner?", false},
+		"two markers, a gap the parse refuses": {"not fixed. The author's call: (1) decide a renamed record as a whole, or " +
+			"(3) keep field choices?", true},
+		"a third option named by its number": {aloneWords + " Option three asks the owner about the record.", false},
+	} {
+		if _, ok := CallDetailFor(details, "7", tc.words, nil, true); ok != tc.want {
+			t.Errorf("%s: the block stands: %v, want %v", name, ok, tc.want)
+		}
 	}
 }
 
@@ -318,6 +417,7 @@ func TestTheFixSkillsCallDetailsReadAsTheCardReadsThem(t *testing.T) {
 	for _, want := range []string{
 		"ask which of its options to take, naming each. Then write its details in the report's last section, `## Call details` " +
 			"(section 7), never under its entry.",
+		"Write the options as `(1) … (2) …`, with no joining word such as `Or` before a marker.",
 		"never under `## Needs you`. Such a call gets no block under `## Call details`.",
 		"add a seventh section after `## Other reviewers`: `## Call details`, with one block per such call.",
 		"The call's entry under `## Needs you` stays one line, as above, and names its options in the same order as the block.",

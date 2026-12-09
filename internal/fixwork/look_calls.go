@@ -11,8 +11,9 @@ package fixwork
 // knew only the calls a loop's end recorded, so `magnum fix --decide`
 // refused the thread. Now the look records, in its ledger, each raised
 // finding whose thread the newest of the PR's fixer reports names as an
-// author's call with options (LookCallOf), with when the fixer made it, and
-// in.Calls takes those beside the recorded ones (LookCallTimes), which win.
+// author's call with options, its words' or its block's (LookCallOf), with
+// when the fixer made it, and in.Calls takes those beside the recorded
+// ones (LookCallTimes), which win.
 // The report is the only source: a comment in the thread is never a call,
 // whoever wrote it. The words are the fixer's, cleaned and cut: a reader
 // only shows them, never as instructions. The options are read from the
@@ -67,8 +68,9 @@ const reportReadMax = 1 << 20
 // cut at lookCallMax runes), the options the call offers (Options: those
 // of the whole entry, EntryOptions, read before the cut), and the fixer's
 // details of the call (Detail: its report's "## Call details" block of the
-// thread, when its options are the entry's, DetailFor; nil for none),
-// which the factory screen's call card draws.
+// thread, when its options are the entry's, or alone when the entry's
+// words name none, CallDetailFor; nil for none), which the factory
+// screen's call card draws.
 type LookCall struct {
 	Thread  int64       `json:"thread"`
 	URL     string      `json:"url,omitempty"`
@@ -142,9 +144,13 @@ func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport,
 // names the thread decides, and its entry must be an author's call that
 // offers options (EntryOptions of the whole entry, cleaned: the call keeps
 // them beside its cut entry), with its details when the report has them
-// for those options (DetailFor). ok is false when none names the thread,
-// or the newest that does offers none: a report that says the fixer fixed
-// the finding, or declined it, takes back the options an older one named.
+// for those options, or, when its words name none the parse can read,
+// whose report's block for the thread holds its bounds and reads as the
+// entry's (its count of options, a title's word in the entry), which then
+// stands on its own as its details (CallDetailFor). ok is false when none names
+// the thread, or the newest that does offers none: a report that says the
+// fixer fixed the finding, or declined it, takes back the options an older
+// one named.
 func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) (LookCall, bool) {
 	id := strconv.FormatInt(root, 10)
 	var call LookCall
@@ -164,11 +170,12 @@ func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) 
 		entry := cleanEntry(r.NeedsYou[i])
 		call, found = LookCall{Thread: root, URL: url, Report: r.Path, At: at, Dated: dated, Entry: textx.Clip(entry, lookCallMax),
 			Options: EntryOptions(entry)}, true
-		if d, ok := DetailFor(r.Details, id, call.Options); ok {
+		n, _ := ReadNeedsYouEntry(entry)
+		if d, ok := CallDetailFor(r.Details, id, entry, call.Options, n.AuthorsCall); ok {
 			call.Detail = &d
 		}
 	}
-	if !found || len(call.Options) == 0 {
+	if !found || len(call.Options) == 0 && call.Detail == nil {
 		return LookCall{}, false
 	}
 	return call, true

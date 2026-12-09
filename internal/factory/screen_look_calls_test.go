@@ -155,3 +155,29 @@ func TestALookCallsCardOffersTheOptionsItsRecordKeeps(t *testing.T) {
 		})
 	}
 }
+
+// A look call recorded from its block alone (its entry's words name no
+// options the parse can read: fixwork.LookCallOf) draws in parts on its
+// card: each option labelled by its title and replying its title and its
+// effect.
+func TestALookCallFromItsBlockAloneDrawsInParts(t *testing.T) {
+	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	l, st := magnumLayout(t)
+	report := reportOf(l, 9)
+	ledger, msg := lookRaisedLedger(9, report, at)
+	d := authorsDetail(t)
+	ledger.LookCalls[0].Entry = "4302866800 P2 app/jobs/import.rb:12: not fixed. The author's call: option one decides a renamed " +
+		"record as a whole. Option two keeps the field choices."
+	ledger.LookCalls[0].Detail = &d
+	fixAttention(t, st, 9, attention.KindFix, msg)
+	pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)
+	setKV(t, st, fixRecordKey(pr.ID, "fix_seen"), ledger)
+	c := callsData(t, l).Cards[-pr.ID].Question
+	if c == nil || len(c.Questions) != 1 || c.Questions[0].Detail == nil {
+		t.Fatalf("the card: %+v, want the call in parts", c)
+	}
+	want := []tui.CardOption{{Label: d.Options[0].Title, Send: d.Options[0].Reply()}, {Label: d.Options[1].Title, Send: d.Options[1].Reply()}}
+	if got := c.Questions[0].Options; !slices.Equal(got[:2], want) || !slices.Equal(got[2:], ownOptions) {
+		t.Errorf("the options %+v, want each title replying its title and its effect, then yours", got)
+	}
+}

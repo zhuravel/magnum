@@ -180,3 +180,86 @@ func TestABlockInAnotherOrderDrawsItsCallFromItsWords(t *testing.T) {
 		t.Errorf("a block in another order: %+v, want the call's own options and no parts", q)
 	}
 }
+
+// The live call of 2026-12-09, in words of the test's own: its second
+// option joined by "Or" at its sentence's start, and a block whose role
+// runs a character past the skill's ask. Before, its words gave no option
+// and its block did not read, so the card drew the fixer's words as a
+// paragraph and your own two answers alone. Now the call draws in parts:
+// its options tied to the block's titles, the fixer's pick marked.
+func TestAJoinedCallWithALooseBlockDrawsInParts(t *testing.T) {
+	l, st := magnumLayout(t)
+	report := reportOf(l, 9)
+	entry := authorsThread + " P2 app/models/merger.rb:287: not fixed. The author's call: (1) decide a renamed record as a whole. " +
+		"Then the merge keeps one side. Or (2) keep field choices and show every conflicting setting. Each field shows its two values. " +
+		"Option 1 drops the field choices, so I took no default."
+	lines := slices.Clone(authorsDetailLines)
+	lines[2] = "person: Alice | a merchant who renames her offers every week" // past the skill's ask of 40 runes
+	writeCallReport(t, report, bothMagnums, entry)
+	writeReport(t, report, reportText("r-calls", entry)+detailsSection(map[string][]string{authorsThread: lines}))
+	fixAttention(t, st, 9, "fix", callsMsg(report, 9, nil, entry))
+	pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)
+
+	c := callsData(t, l).Cards[-pr.ID].Question
+	if c == nil || len(c.Questions) != 1 {
+		t.Fatalf("the card: %+v", c)
+	}
+	q := c.Questions[0]
+	if q.Detail == nil || q.Detail.Pick != 1 || q.Detail.People[0].Text != "a merchant who renames her offers every week" {
+		t.Fatalf("the call's parts: %+v, want the block with its pick", q.Detail)
+	}
+	want := []tui.CardOption{
+		{Label: "Decide a renamed record as a whole",
+			Send: "Decide a renamed record as a whole: (1) decide a renamed record as a whole. Then the merge keeps one side"},
+		{Label: "Keep field choices, show every conflict",
+			Send: "Keep field choices, show every conflict: (2) keep field choices and show every conflicting setting. " +
+				"Each field shows its two values"},
+	}
+	if !slices.Equal(q.Options[:2], want) || !slices.Equal(q.Options[2:], ownOptions) {
+		t.Errorf("the options %+v, want each title replying its option's words whole, then yours", q.Options)
+	}
+}
+
+// A call whose words name no options the parse can read ("option one …
+// Option two …") draws in parts from its block alone when the block holds
+// its bounds: each option labelled by its title and replying its title and
+// its effect, both of that option, and the card's revision follows the
+// effects its replies name. A declined finding's block draws nothing.
+func TestACallWithoutOptionsDrawsFromItsBlockAlone(t *testing.T) {
+	l, st := magnumLayout(t)
+	report := reportOf(l, 9)
+	entry := authorsThread + " P2 app/models/merger.rb:287: not fixed. The author's call: option one decides a renamed record as a whole. " +
+		"Option two keeps the field choices."
+	writeCallReport(t, report, bothMagnums, entry, declinedEntry)
+	writeReport(t, report, reportText("r-calls", entry, declinedEntry)+
+		detailsSection(map[string][]string{authorsThread: authorsDetailLines, declinedThread: authorsDetailLines}))
+	fixAttention(t, st, 9, "fix", callsMsg(report, 9, nil, entry, declinedEntry))
+	pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)
+
+	c := callsData(t, l).Cards[-pr.ID].Question
+	if c == nil || len(c.Questions) != 2 {
+		t.Fatalf("the card: %+v, want both calls", c)
+	}
+	q := c.Questions[0]
+	if q.Detail == nil || q.Detail.Pick != 1 || len(q.Detail.Options) != 2 {
+		t.Fatalf("the call's parts: %+v, want its block", q.Detail)
+	}
+	want := []tui.CardOption{
+		{Label: "Decide a renamed record as a whole", Send: "Decide a renamed record as a whole: One rule for every rename."},
+		{Label: "Keep field choices, show every conflict", Send: "Keep field choices, show every conflict: The merge screen grows a column per field."},
+	}
+	if !slices.Equal(q.Options[:2], want) || !slices.Equal(q.Options[2:], ownOptions) {
+		t.Errorf("the options %+v, want each title replying its title and its effect, then yours", q.Options)
+	}
+	if q := c.Questions[1]; q.Detail != nil || !slices.Equal(q.Options, ownOptions) {
+		t.Errorf("the declined finding with a block: %+v, want no parts and your own answers alone", q)
+	}
+
+	d := authorsDetail(t)
+	base := callRevision(prHead, []FixerCall{{Thread: 4322458360, Detail: &d}})
+	changed := d.Clone()
+	changed.Options[1].Effect = "The merge screen grows a row per field."
+	if callRevision(prHead, []FixerCall{{Thread: 4322458360, Detail: &changed}}) == base {
+		t.Error("an effect its reply names written anew keeps the revision")
+	}
+}

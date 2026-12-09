@@ -16,7 +16,7 @@
  │ change  S · 2 files · 1 spec                                                                 │
  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ╭─ 2  Sum the lines, then round once ──────────────────────────────────── ★ claude-fix's pick ─╮
+ ╭─ 2  Sum the lines, then round once ────────────────────────────────────────── ★ recommended ─╮
  │ Alice   Alice's line amounts can differ from her total by a cent                             │
  │ Bob     Bob's ledger matches the charge exactly                                              │
  │                                                                                              │
@@ -29,7 +29,7 @@
              option 1 and option 2 both pass the specs
 
    1  Round each line, then sum
-   2  Sum the lines, then round once                                        ★ claude-fix's pick
+   2  Sum the lines, then round once                                              ★ recommended
    3  Type your own answer
    4  Won't fix (say why)
 ────────────────────────────────────────────────────────────────────────────────────────────────────
