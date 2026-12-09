@@ -396,6 +396,35 @@ func (g ghClient) EditPRBody(ctx context.Context, repo string, number int, bodyF
 	return err
 }
 
+// AttachPRFiles uploads files, each "<path>#<token>", to the description of
+// PR number of repo as your login (asOperator): argv, a repository's
+// [factory.repo.qa] attach rendered (config.FactoryQA.AttachArgs), run in
+// dir, or else `gh pr edit <n> --repo <repo> --attach <file>...`. Each
+// upload appends "![<token>](<URL>)" to the description, which the retake
+// reads back (retake.go); when it fails, some files may have gone up.
+func (g ghClient) AttachPRFiles(ctx context.Context, repo string, number int, dir string, argv, files []string) error {
+	label := fmt.Sprintf("attach %d images to %s#%d", len(files), repo, number)
+	id, err := operatorIdentity(g.cfg, repo)
+	if err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	env, unset, err := asOperator(ctx, g.cfg, id, g.run)
+	if err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	cmd := execx.Cmd{Name: "gh", Args: []string{"pr", "edit", strconv.Itoa(number), "--repo", repo}, Dir: dir, Env: env, Unset: unset,
+		Timeout: retakeAttachTimeout, Mutates: true, Label: label + " (as " + id.Login + ")"}
+	if len(argv) > 0 {
+		cmd.Name, cmd.Args = argv[0], argv[1:]
+	} else {
+		for _, f := range files {
+			cmd.Args = append(cmd.Args, "--attach", f)
+		}
+	}
+	_, err = g.run.Run(ctx, cmd)
+	return err
+}
+
 // PRBody reads the body of PR number of repo, as your login (`gh pr view
 // <n> --json body`): "" for a PR with none, an error for an answer with no
 // body.

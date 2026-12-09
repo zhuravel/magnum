@@ -162,3 +162,28 @@ closed local port, so nothing could reach GitHub. `gh api --method GET --include
 2. **A placeholder GH_TOKEN starts gh, and the explicit header wins over it.** That dir has no login, and gh
    refuses to start without one (probe 15), so a JWT call's `GH_TOKEN` is a placeholder, never sent: probe 15's
    reliance on the user's gh login is gone.
+
+## 2026-12-09 — probe S1: `gh pr edit --attach` on a description's `<img src>` (gh 2.106.1, a throwaway sandbox PR)
+
+A draft PR on the maintainer's sandbox repository, closed and its branch deleted when the probe ended. Its
+description held an `<img width="480" alt="..." src="./retake-01.png">` tag, a markdown image and an `<img
+src="./retake-03.png" ... />` tag, src first and self-closing. The question: can the fix lane's retake swap a stale
+screenshot's URL in one `gh pr edit --body-file <f> --attach <png>` (G6, DECISIONS "A stale screenshot is the
+factory's to retake")?
+
+1. **`--attach` rewrites only markdown images.** `![alt](./f.png)` becomes
+   `![alt](https://github.com/user-attachments/assets/<uuid>)` with its alt kept. Both `<img src="./f.png">` tags
+   stayed as they were, and gh appended their files at the end of the description, each as
+   `![<file name>](https://github.com/user-attachments/assets/<uuid>)`, a blank line before each.
+2. **`--attach './f.png#token'` sets the appended line's alt to the token:** `![magnum-retake-02](<URL>)`. So the
+   factory maps each upload to its image by a token of its own, never by a file name.
+3. **gh trims the end of the description before it appends.** A description that ended with a line break came back
+   without it, then `\n\n![<token>](<URL>)`.
+4. **A second plain `gh pr edit --body-file`, which swaps the URLs into the original tags and drops the appended
+   lines, works:** the tags keep their width and alt.
+5. **A missing file fails before any upload:** exit 1, `./missing.png: no such file or directory`, the description
+   unchanged.
+
+So the retake takes the two-edit path: upload with `--attach <png>#<token>`, read the description back for each
+token's URL, then one edit that swaps only the stale `src` values and drops the appended lines (with the line ends
+gh trimmed put back).

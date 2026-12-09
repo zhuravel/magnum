@@ -91,6 +91,10 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.fixNote(ctx, w, "launch: "+who, "the fix waits: "+who+": "+what)
 		return false
 	}
+	if e.retakeAtWork(w) { // retake.go: the screenshots its last loop made stale go first
+		e.fixNote(ctx, w, "retake", "the fix waits for the retake of the screenshots its last loop made stale")
+		return false
+	}
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil {
 		e.dropQueued(ctx, w, "no [[watch]] covers "+w.Repo)

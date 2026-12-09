@@ -232,6 +232,10 @@ func (f *fakeGitHub) EditPRBase(_ context.Context, _ string, number int, base, b
 	return fmt.Errorf("no PR #%d", number)
 }
 
+func (*fakeGitHub) AttachPRFiles(context.Context, string, int, string, []string, []string) error {
+	return errors.New("a task's PR uploads no image")
+}
+
 // EditPRBody sets PR number's body to bodyFile's text.
 func (f *fakeGitHub) EditPRBody(_ context.Context, _ string, number int, bodyFile string) error {
 	b, err := os.ReadFile(bodyFile)

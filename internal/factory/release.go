@@ -224,7 +224,8 @@ func (e *Engine) payFixDebts(ctx context.Context) {
 }
 
 // fixEnded is the PR work among res whose fix ended, by id: its row is
-// gone, its work went back to idle for good (fixIdleEnd), or the PR merged
+// gone, its work went back to idle for good (fixIdleEnd) and no retake
+// holds its copy (retakeHoldsCopy), or the PR merged
 // or closed, as magnum's registry says (Magnum.PRStates; a failed read
 // says nothing of it). Work the registry cannot read now is left for the
 // next tick.
@@ -244,7 +245,7 @@ func (e *Engine) fixEnded(ctx context.Context, res []FixReservation) map[int64]f
 		case err != nil:
 			e.log.Warn("read the PR work of a fix checkout", "work", r.WorkID, "err", err)
 			continue
-		case w.Phase == registry.PRWorkIdle && !now.Before(w.PhaseAt.Add(fixIdleEnd)):
+		case w.Phase == registry.PRWorkIdle && !now.Before(w.PhaseAt.Add(fixIdleEnd)) && !e.retakeHoldsCopy(w): // retake.go: its walk keeps the copy
 			out[w.ID] = fixEnd{w: w, why: "its fix work went back to idle"}
 			continue
 		}

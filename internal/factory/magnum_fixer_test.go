@@ -316,3 +316,32 @@ func TestPRStatesCarryTheAttentionTheFactoryKept(t *testing.T) {
 		t.Errorf("#25, magnum's row needs you: kept %q, want none", v.KeptAttention)
 	}
 }
+
+// The defaults the factory's fixers took on a PR it fixes, in threads and on
+// the local review's findings, reach the PR's view from its loop's record
+// (loop.json's defaults and local_defaults), where the row's long form
+// names them. Mutant: either copy left out.
+func TestPRStatesCarryTheDefaultsTheFactorysFixersTook(t *testing.T) {
+	l, st := magnumLayout(t)
+	reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+	pr := magnumPR(t, st, 26, strings.Repeat("ab", 20), nil)
+	setKV(t, st, fixwork.KVPRFixOwner(pr.ID), fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Hour)})
+	factoryWork(t, reg, 26, registry.PRWorkHeld, 1, nil)
+	thread := fixwork.DefaultCall{Thread: 4302867001, URL: "https://github.com/example/shop/pull/26#discussion_r4302867001", Priority: "P2",
+		Place: "app/models/offer.rb:42"}
+	local := fixwork.LocalDefault{ID: "F1", Priority: "P2", Place: "app/models/offer.rb:19", Report: "/r/fx-fixer.md"}
+	writeWorkFile(t, l, 26, "loop.json", map[string]any{"work": 26, "defaults": []fixwork.DefaultCall{thread},
+		"local_defaults": []fixwork.LocalDefault{local}})
+	ref := PRRef{"example/shop", 26}
+	views, err := NewMagnum(l, selfConfig()).PRStates(t.Context(), []PRRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := views[ref]
+	if len(v.Defaults) != 1 || v.Defaults[0].Thread != thread.Thread {
+		t.Errorf("the view's defaults %+v, want the loop's thread default", v.Defaults)
+	}
+	if len(v.LocalDefaults) != 1 || v.LocalDefaults[0] != local {
+		t.Errorf("the view's local defaults %+v, want the loop's %+v", v.LocalDefaults, local)
+	}
+}

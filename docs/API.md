@@ -1915,6 +1915,10 @@ type FixPromptInput struct {
 	// HoldPush: the run's push waits for the factory's local review of its
 	// commits (RoleData.HoldPush).
 	HoldPush bool
+	// RetakeShots: the factory retakes the screenshots of the PR's
+	// description that the run's commits made untrue, which the fixer lists
+	// as stale (RoleData.RetakeShots).
+	RetakeShots bool
 }
     FixPromptInput is what the fix job knows beyond the PR, the role and the
     run that FixPrompt reads: the PR's branch (HeadRef), the review it fixes
@@ -4116,6 +4120,13 @@ type RoleData struct {
 	// edits the description in a later turn of the cycle, which names the
 	// push line then. false = today's prompt.
 	HoldPush bool
+	// RetakeShots is the fix prompt's too: the factory retakes the
+	// screenshots of the PR's description that the fixer's commits made
+	// untrue, so the prompt tells the fixer to list each under "## Stale
+	// screenshots" (the fix skill's sections 5 and 7), never under Needs you,
+	// and to leave its line in the description as it is. false = today's
+	// prompt, whose skill leaves such a line to the author.
+	RetakeShots bool
 	// NoFindings is the fix prompt's too: the review found nothing and left
 	// nothing open, so the fixer handles ExternalFile's unanswered items
 	// alone, and merges the base when the PR conflicts with it (the fix job
@@ -6734,6 +6745,12 @@ const FactoryFixerRole = "fx-fixer"
     a fix role (Role.Fix), the only factory role that may carry an identity.
     It acts as the fix identity of the PR's watch (FactoryFixerFor).
 
+const FactoryRetakeWalkerRole = "fx-qa-retake"
+    FactoryRetakeWalkerRole is the retake walker: the local walker's twin,
+    which the fix lane asks, at the end of a fix loop, to capture the pages
+    of the images in a PR description that the fixer's commits made stale,
+    on the copy's own server (internal/factory's retake). No stage names it.
+
 const FactorySharedPrompt = prompts.FactoryShared
     FactorySharedPrompt is the factory prompts' partials file
     (prompts.FactoryShared), as SharedPrompt is the judge prompts': the blocks
@@ -8357,12 +8374,38 @@ type FactoryQA struct {
 	// at most MaxQAFixes).
 	MaxPages int `toml:"max_pages"`
 	Fixes    int `toml:"fixes"`
+	// Attach is the command that uploads the images of a retake (the fix
+	// lane's new screenshots of a PR description's stale ones) for a
+	// repository whose uploads need a command of their own: an argv list,
+	// never a shell line (the factory runs it with no shell), in the PR's
+	// retake folder of the factory's state, not in a checkout (the fix copy
+	// is let go once the walk ends): name the program by an absolute path,
+	// ~/..., or a name on PATH. Unset (the default) means the factory runs
+	// `gh pr edit <number> --repo <repo> --attach <path>#<token> ...` as your
+	// login. Its contract:
+	//   - an element {repo} or {number} inside an argument is replaced by
+	//     owner/repo and the PR's number;
+	//   - an element that is exactly {files} expands to one argument per
+	//     image, each <path>#<token>, and no other placeholder is known;
+	//   - the command uploads each file and appends to the PR description
+	//     one line `![<token>](<uploaded URL>)` per file, as gh's --attach
+	//     does when no body flag is given;
+	//   - exit 0 means every file uploaded. The factory reads the
+	//     description back either way and swaps the URLs in itself.
+	Attach []string `toml:"attach"`
 }
     FactoryQA is [factory.repo.qa]: what a qa stage needs to walk the pages a
     change shows. The factory starts the copy's server (the repository's Server,
     on the PORT of its Env), waits until URL answers Ready, and has the fx-qa
     walker look at the pages through the factory's own headless browser,
     for at most Cap.
+
+func (q FactoryQA) AttachArgs(repo string, number int, files []string) []string
+    AttachArgs renders Attach for the PR numbered number of repo (owner/repo):
+    {repo} and {number} replaced inside each argument, each element of exactly
+    {files} one argument per file, in order (files are the caller's own
+    arguments, each <path>#<token>). It returns nil when Attach is unset,
+    and never changes Attach.
 
 func (q FactoryQA) PageURL(port int, path string) string
     PageURL is the page at path of the copy whose server listens on port:
@@ -19014,6 +19057,7 @@ type GitHub interface {
 	PRBody(ctx context.Context, repo string, number int) (string, error)
 	EditPRBase(ctx context.Context, repo string, number int, base, bodyFile string) error
 	EditPRBody(ctx context.Context, repo string, number int, bodyFile string) error
+	AttachPRFiles(ctx context.Context, repo string, number int, dir string, argv, files []string) error
 	ActiveLogin(ctx context.Context, repo string) (string, error)
 	MergeMethods(ctx context.Context, repo string) (MergeMethods, error)
 	BranchSHA(ctx context.Context, repo, branch string) (string, error)
@@ -19451,7 +19495,8 @@ type NeedItem struct {
     NeedItem is one thing that waits on you, as the toast counts it and
     needs.json lists it: its stable key (a task's id, "13"; a PR's key,
     "example/shop#7"; "factory:" and a blocker's hold key, scrubbed), its kind
-    (NeedTask, NeedPR, NeedFactory), its line in a toast ("PR-12345 questions",
+    (NeedTask, NeedPR, NeedFactory: a blocker, or a PR whose retake of its stale
+    screenshots failed, retake.go), its line in a toast ("PR-12345 questions",
     "example/shop#7 your call"), its short wait ("questions", "your call"),
     its full words as its alert's text has them (scrubbed: "PR-12345: you:
     3 questions before coding", "example/shop#7 needs you: fix: …"), the report
@@ -19975,6 +20020,15 @@ type PromptData struct {
 	// your past answers it may cite and the file it writes, in TaskDir; ""
 	// in any other turn. The answerer reads those two files alone.
 	PastQuestions, PastAnswers, PastDecisions string
+	// The retake walker's turn (factory-qa-retake.md, the fix lane's retake of
+	// a PR description's stale screenshots), each "" in any other: RetakeFile
+	// is the factory's JSON file of the images to capture again, an array of
+	// {"id", "path", "state"}, and RetakeNotes the verdict of the try before,
+	// whose harness causes a walk again avoids ("" for a first try). QARun,
+	// QAURL, QACDP, QASession, QAProbe, QAVerdict, QAMaxPages, QAMaxShots and
+	// the sign-in, data and skill are the walk's, as the local walker's are;
+	// Copy is the fix copy whose server QAURL names.
+	RetakeFile, RetakeNotes string
 }
     PromptData is what a factory prompt (factory-*.md, with the blocks of
     factory-shared.md) renders with: paths, keys and commands, never the
@@ -20503,6 +20557,14 @@ type Runtime interface {
 	// AskAgain nudges the live session Ask started for role (a staging
 	// walker whose verdict the factory refused: staging_qa.go).
 	AskAgain(ctx context.Context, t registry.Task, role config.Role, text string) error
+	// AskFix asks role for one turn on PR work w's fix row, in a pane whose
+	// working directory is dir (the fix copy), with env added to its pane's
+	// env (the retake walker's browser and shims); EndAskFix parks the
+	// session AskFix started, or, while you are in its pane, parks nothing
+	// and says so (agents.ErrHumanActive). Beside the fixer, which it leaves
+	// as it is (runtime ask_fix.go).
+	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
+	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -23150,6 +23212,31 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
     as Ask's; a role with no live session gets nothing and the error says so.
     Asks and talks take turns (talkLock).
 
+func (r *Runtime) AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (string, error)
+    AskFix asks role for one turn on PR work w's fix row, in a pane whose
+    working directory is dir (the fix copy) and whose env has env added
+    to the pane's own when AskFix starts it (the walker's browser and the
+    factory's shims first on its PATH; env's keys are all of it, as the fixer's
+    env belongs to the fixer alone). The work's fix row must be there (the
+    copies' claim makes it): none is store.ErrNotFound, and AskFix makes none.
+    The engine's check comes first (askFixMay), then, before a pane is made,
+    the holds of a start (mayStart: the drain, the engine's holds, a pause
+    of the role's kind, critical memory, a logged-out CLI), as the fixer's
+    own start has them. The role starts in a fresh session (no conversation
+    of it is resumed) in the work's workspace of the factory's herdr session
+    (FixerLabel): when dir is the checkout the fixer works in, that is the
+    fixer's own workspace, which the role joins with a pane of its own and the
+    fixer's session stays as it is; else EnsureWorkspace moves the row as it
+    does for the fixer (a fixer at work is agents.ErrBusy, nothing changed).
+    A work with no workspace yet gets one, labeled for it. The role gets prompt
+    as its first, once (firstPromptDue): a live session whose prompt went
+    out gets nothing. It returns the pane. Asks take turns (talkMu with the
+    liaisons' starts, and the work's fixAskLock), and the role's turn is an
+    event of the fix work's like the fixer's (Event.Work), which the fix lane
+    reads for a dialog or a refusal alone. EndAskFix parks the session after,
+    which waits for every run of the row, the fixer's too (agents.ErrBusy):
+    a caller asks between the fixer's turns.
+
 func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (string, error)
     AskIn is Ask with env added to the env of the role's pane when Ask starts
     it (the liaison's, env's keys winning): the staging walker's pane gets
@@ -23211,6 +23298,15 @@ func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) erro
     the session stays live, and its caller parks it once you left, so no later
     Ask of the role meets a live session whose prompt went out (Ask sends a
     session's first prompt once) and sends it nothing.
+
+func (r *Runtime) EndAskFix(ctx context.Context, w registry.PRWork, role string) error
+    EndAskFix parks the session of role that AskFix started for PR work w:
+    no fix row, or no live session of the role on it, is nothing to park.
+    The fixer's own session on the row is left as it is. While you are in the
+    pane it parks nothing and says so (an error wrapping agents.ErrHumanActive),
+    as EndAsk does: the session stays live, and its caller parks it once you
+    left, so no later AskFix of the role meets a live session whose prompt went
+    out (AskFix sends a session's first prompt once) and sends it nothing.
 
 func (r *Runtime) Ended() <-chan struct{}
     Ended is the agents manager's Ended: a channel that closes once a pass,
@@ -25595,6 +25691,16 @@ func AnswerOf(replies []agents.ThreadReply) string
 func AnsweredOf(entries []string, answered map[string]bool) []string
     AnsweredOf are the comment ids of entries that answered holds, sorted.
 
+func AttachedTokens(body, prefix string) []string
+    AttachedTokens are the tokens of the lines `![<token>](<attachment URL>)`,
+    alone on their lines, whose token starts with prefix, each once, in the
+    order they come: the attach lines a retake of the factory's left.
+
+func AttachmentURL(u string) bool
+    AttachmentURL reports whether u is a GitHub attachment: the user-attachments
+    assets URL followed by an id with no spaces or quotes (nor any other
+    character that would end a URL in markup).
+
 func AttentionKept(why string) bool
     AttentionKept reports whether magnum keeps why whole as the PR's message
     (AttentionMessage clips none of it): the factory's look names the calls
@@ -25851,9 +25957,23 @@ func DefaultsWords(calls []DefaultCall, ref string) string
     fix example/shop#7 --decide <thread>="<your choice>"` picks the other one):
     <link>"; "" for none.
 
+func DescriptionImages(body string) []string
+    DescriptionImages are the image URLs of a PR description in the order they
+    come, each once: the src of an <img> tag (any case, any attribute order,
+    single or double quotes) and the destination of a markdown image
+    `![alt](URL)` or `![alt](URL "title")`. What a fenced code block, an inline
+    code span or an HTML comment holds shows no image and is left out.
+
 func DetailsOf(details map[string]CallDetail, entries []string) map[string]CallDetail
     DetailsOf are the details of details whose comment ids entries name (nil for
     none): a group carries the details of its own entries alone.
+
+func DropAttached(body string, tokens []string) string
+    DropAttached is body without the lines ReadAttached reads for tokens,
+    and without the blank lines directly above them that only separated them
+    from what comes before, every other byte as it was. A body that ends in the
+    last dropped line, without a line break, ends again without one where the
+    kept text now stops.
 
 func EndsAuthorsCall(fix string) bool
     EndsAuthorsCall reports whether fix, a finding's Fix, ends with the author's
@@ -26281,6 +26401,12 @@ func RaiseWaitsReviewed(refused string) bool
     RaiseWaitsReviewed reports whether refused, magnum's words of a raise it
     refused, says the raise needs a reviewed row (RaiseNeedsReviewed).
 
+func ReadAttached(body string, tokens []string) map[string]string
+    ReadAttached maps each of tokens to the URL of the line
+    `![<token>](<attachment URL>)`, alone on its line, that gh's --attach
+    appended for it; a token with no such line is absent, and the last line of a
+    token wins.
+
 func ReadCIFailures(ctx context.Context, gh CIReadClient, owner, name string, pr store.PR, checks []CIFailedCheck,
 	now time.Time) (CIFailRead, CIFailures, error)
     ReadCIFailures reads why checks, the failed required checks of pr's head
@@ -26430,6 +26556,15 @@ func StartingCycle(why string, cycle, cycles int) string
 func StartingWords(why string) string
     StartingWords is a loop that waits to start in words: "starting: <why>",
     or "starting" when no reason is known yet.
+
+func SwapImages(body string, swap map[string]string) (swapped string, n int)
+    SwapImages is body with the URL of each image that is a key of swap replaced
+    by its value, only where it is an image's URL (DescriptionImages' places:
+    an <img> tag's src, a markdown image's destination, outside code and
+    comments), every other byte as it was; n counts the replacements. A value
+    that is empty, equal to its key, or no plain URL (white space, a quote,
+    a backtick, an angle bracket or a parenthesis would end the markup early) is
+    no replacement.
 
 func ThreadKey(root, latest int64) string
     ThreadKey is the key of another reviewer's thread: its first comment and its
@@ -27507,6 +27642,13 @@ type FixReport struct {
 	// "- ", in the shape of a Needs you entry (DefaultEntry); none for
 	// "none" or a report without the section.
 	Defaults []string
+	// Stale are the screenshots of the PR description that the fixer's
+	// commits made untrue, which the factory retakes (the fix skill's
+	// section 5 and 7), one entry per line of "## Stale screenshots" without
+	// its "- " (`<image URL> <page path> <state>: <what the commit changed
+	// on it>`, ReadStaleShot); none for "none" or a report without the
+	// section, which only a fixer whose prompt says so writes.
+	Stale []string
 	// Others are the lines of "## Other reviewers" without their "- ":
 	// what the fixer did with each item of the external file, in its own
 	// words but for the fixed ones magnum reads (JudgedReviews); none for a
@@ -27526,15 +27668,16 @@ func ParseFixReport(text string, runID string) (FixReport, error)
     The first line must be the run's marker (agents.ReportMarker),
     else the error is ErrFixReportMarker. The three sections must all follow,
     in order, each with something under its heading, else the error is
-    ErrFixReportPartial; text before the first heading is ignored. An empty "##
-    Needs you" followed by every later heading (tailHeadings: the fixer finished
-    writing) reads as "none"; an empty "## Pushed" or "## Replied" never does,
-    as a commit list or a count left out may hide what the fixer did. The first
-    two sections run to the next heading. "## Needs you" runs to the next
-    heading or, after a blank line, to the first line that is not a "- " entry,
-    so a loose list (a blank line between entries) keeps all of its entries and
-    a closing remark after the sections is ignored. Any other line that does not
-    fit its section is an error that quotes the line (not a sentinel).
+    ErrFixReportPartial; text before the first heading is ignored. An empty
+    "## Needs you" followed by every later heading but the stale screenshots'
+    (tailHeadings: the fixer finished writing) reads as "none"; an empty "##
+    Pushed" or "## Replied" never does, as a commit list or a count left out may
+    hide what the fixer did. The first two sections run to the next heading.
+    "## Needs you" runs to the next heading or, after a blank line, to the
+    first line that is not a "- " entry, so a loose list (a blank line between
+    entries) keeps all of its entries and a closing remark after the sections
+    is ignored. Any other line that does not fit its section is an error that
+    quotes the line (not a sentinel).
 
 type FixReportLineError struct {
 	Heading, Line string
@@ -28669,6 +28812,25 @@ func (s Spell) Next(pr store.PR, quiet, gap time.Duration, now time.Time, loopin
     daemon slept, and the PR may have been quiet in between: the caller's gap is
     at least quiet, and longer than looks a few poll intervals apart); else s,
     seen now.
+
+type StaleShot struct {
+	URL   string // https, no spaces: the image as the description holds it
+	Page  string // the page's path, from its "/"
+	State string // the words after the path, up to the first ": " (clipped)
+	Why   string // what the commit changed on the page (clipped)
+}
+    StaleShot is a screenshot of the PR description that the fixer's commits
+    made untrue, as the fixer listed it: the image, the page it shows, the
+    page's state and what the commit changed on it.
+
+func ReadStaleShot(entry string) (StaleShot, bool)
+    ReadStaleShot reads entry, one of a fixer's "## Stale screenshots": `<image
+    URL> <page path> <state>: <what the commit changed on it>`. The URL is https
+    and has no spaces or markup of a quoted attribute, the path starts with "/"
+    and has at most maxStalePageRunes, the state is the words after the path
+    up to the first ": " and the reason is the rest. ok is false when a part is
+    missing or the URL or the path does not fit. Runs of white space are one
+    space, and the state and the reason are clipped to a sane length.
 
 type StartFail struct {
 	Head  string    `json:"head"`
@@ -35663,6 +35825,9 @@ func (l Layout) FactoryPRWorkSaves(repo string, number int) string
     FactoryPRWorkSaves is where the saves of the fix checkouts of PR number of
     repo go (savesDir in FactoryPRWork): what their trees held before a claim's
     switch, a release or a removal discarded it.
+
+func (l Layout) FactoryPRWorks() string
+    FactoryPRWorks is the folder of every PR work's folder (FactoryPRWork).
 
 func (l Layout) FactoryPause() string
     FactoryPause is pause.json, the pause `magnum pause` asks of the factory

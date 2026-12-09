@@ -43946,6 +43946,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the entry only when a handed round holds a finding with the entry's id, at the entry's place and priority,
     whose body leaves the choice to the author (`fixwork.HasAuthorsCall`, either apostrophe). Each round numbers
     its findings from F1, so an older round can prove an id that the newest round gives to another finding.
+    Only one round per cycle is handed today (`fixLocalRounds = 2`: the second round's findings go to no fixer
+    turn), so the newest-first walk is there for a larger cap. The newest handed round whose finding of the id is
+    at the entry's place decides. A non-call there is never passed over to an older round's call at the same line.
   - Any other `F` entry holds as your call, as an unplaced thread default does, and `fix.defaults` says why:
     "the default on local finding F1 P2 app/models/offer.rb:19 holds as your call: F1 of review-1.json is no
     author's call". The other reasons are a priority or place that differs ("F1 of review-1.json is P2
@@ -43956,10 +43959,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     nothing; the fixer's report names the other option: <report>)". The words count the reports, never the fixers:
     with two reports they say "the reports name the other options". The factory screen's PR row ends its long form
     with the same words, after the threads' defaults (`factoryread.FixLoop.LocalDefaults`,
-    `PRState.LocalDefaults`). You reverse it from that report, since `magnum fix --decide` has no thread to take. A held end's alert and attention do not name it: their first line
-    is read for the calls and for the last report path on it (`attention.FixReport`), so the local default's
-    report there, which can be an earlier cycle's, would take the place of the calls' report. The end's
-    `fix.defaults` event comes right after the end's own.
+    `PRState.LocalDefaults`). You reverse it from that report, since `magnum fix --decide` has no thread to take.
+    A held end's alert and attention do not name it: their first line is read for the calls and for the last
+    report path on it (`attention.FixReport`), so the local default's report there, which can be an earlier
+    cycle's, would take the place of the calls' report. The end's `fix.defaults` event comes right after the
+    end's own.
   - What stays: a default in magnum's thread, or in another reviewer's thread the fixer was handed, keeps today's
     rules. An entry under `## Defaults taken` that is neither a thread's nor a local finding's (`1 entry magnum
     could not read`), and a local finding the fixer leaves under `## Needs you`, still hold. The next loop does not
@@ -43991,6 +43995,92 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `readAlerts` already reads, and the flush needs only that one bit.
   - No migration, no new configuration key, no new dependency. New exports: `notify.Item.News`,
     `notify.FlushResult.Urgent`.
+
+- **A stale screenshot is the factory's to retake** (2026-12-09, agent-UX G6; amends the magnum-fix skill's "the
+  PR description stays the author's" for screenshots).
+  - Why: on the operator's own PR in the fix lane, a review finding changed the words of a pop-up and a page whose
+    screenshots the description held. The fixer put the retake under `## Needs you`: "New screenshots are yours to
+    take." The operator's rule, in the operator's words: "factory does screenshots, why am I to retake them". A
+    screenshot that a fix made untrue is agent work, never the operator's. The factory already runs visual QA
+    before a publish.
+  - Who finds them: the fixer, which knows the UI words its commits changed. The factory's fix prompt sets
+    `RetakeShots` (magnum's engine fix job does not, so its wording stays), and the skill (sections 5 and 7) has the
+    fixer list each such image under `## Stale screenshots`, one line `<image URL> <page path> <state>: <what
+    changed>`, never under `## Needs you`, and leave the description's line alone. A QA pass that compares every
+    image with the head was rejected: about an hour per loop, and it still guesses which image is which page.
+  - The settle of a pushed turn keeps an entry that reads (`fixwork.ReadStaleShot`) and names an image of the
+    description now (`fixwork.DescriptionImages`), each image once, at most the repository's QA `max_pages`, in the
+    loop (`fixLoop.Shots`). It drops any other with a `fix.retake` event that names its page. Nothing of it is ever
+    "yours".
+  - When: at the loop's end, at the PR's final head, in the fix copy the loop held (`retake.json` in the PR work's
+    folder). The release that the end intended waits for the walk. A new loop of the PR waits behind a walk that
+    runs. A loop that begins while the retake waits (for the machine's QA lock, a heavy slot or its next pass) goes
+    first, and its end takes the retake's images on. A PR whose head moved walks again at the new head while no loop
+    is queued, three moves at most. Otherwise the retake ends, and the end of its next loop retakes the images at
+    that head. A merged or closed PR ends it. A daemon stop cuts the walk (the walker
+    parked, the browser and the server stopped, the lock and the slot let go), and the next start walks again in a
+    run folder of its own.
+  - The walk reuses visual QA: the copy's server and `bootQA` (one more boot in the pass, then two more passes,
+    after 15 minutes and an hour), the factory's Chrome, the walker's copy with its shims, the probe and
+    `readQAVerdict`. A new built-in role, `fx-qa-retake` (Claude, high, 35 minutes, `prompts/factory-qa-retake.md`),
+    which no stage names, reads `images.json` (ids, paths and states, the factory's words, never PR text) and
+    writes the QA verdict, one page per image by its id. It runs on the fix row (`Runtime.AskFix`, beside the
+    fixer's workspace). An image it could not reach walks once more with that verdict as notes; then it is left.
+  - The upload (probe S1 in docs/spikes.md): gh 2.106.1's `--attach` rewrites only markdown images and appends
+    `![<token>](<URL>)` for an `<img src>`. So the factory uploads with `gh pr edit <n> --repo <repo> --attach
+    <png>#<token>` as your login, reads the description back for each token's URL, and in a second edit swaps only
+    the stale images' URLs (tags, widths and alt texts kept) and drops the appended lines. gh trims the end of the
+    description before it appends, so the swap puts the line ends back. A repository can set `[factory.repo.qa]
+    attach`, an argv list with `{repo}`, `{number}` and `{files}`, run in the PR's retake folder with no shell. The
+    description is read back after either way: exit 0 proves nothing. A partial upload swaps what went up and tries
+    the rest. A bot that writes the description over right after the swap is caught by the read-back: the next try
+    reads the description again and swaps again, with no new upload. One that writes it a minute or two later (a PR
+    agent that publishes a full body after a PR event) is caught by the settle: 5 minutes after the swap the factory
+    reads the description once more and swaps again what was written over, at most twice, before the news goes out.
+    The first try and three more, after 1, 5 and 15 minutes. An image gone from the description is dropped.
+  - The end: one news alert names the pages ("example/shop#7: the factory retook 2 screenshots its fix made stale,
+    and the description shows them now: /login, /password/reset"). A failure is one factory alert whose words
+    name the cause ("the factory could not retake 1 screenshot its fix made stale: ..."), `NeedFactory` in what
+    waits on you while the record says failed, never your call. A repository with no `[factory.repo.qa]`, or whose
+    fixes run in per-PR checkouts, gets that alert at the loop's end, naming the configuration to add (the
+    operator's answer: the alert only, no copy for the retake alone).
+  - Where this differs from the approved note: the alert names pages, not links, because the factory's events
+    scrub hosts (a link would read `https://<host>/...`). The attach contract has no `{body}` placeholder: the
+    command appends its lines, and the factory swaps. The factory never writes back the description it read before:
+    that could undo an edit made in between, so it reads and swaps again. The attach command runs in the PR's
+    retake folder, not in the fix copy, which the walk's end lets go before the upload.
+  - The review's fix round 1 (the G6 review's P1s, P2s and P3s):
+    - The fix copy stays the walk's. The release sweep of idle copies leaves a copy the retake holds
+      (`retakeHoldsCopy`). A loop that ends held for your call retakes as an idle one does, and its settle waits
+      while the walk runs. Your stop of a queued loop ends the walk's session before the copy goes.
+    - A token is the retake's own (`magnum-retake-<6 hex>-NN`), and a token's URL counts only from a line that
+      this attach added. A line that an earlier retake left is never swapped in. Every end before the swap held (a
+      failure, a merge, a moved head) drops the lines its uploads appended, in one best-effort edit with its events.
+    - A shot counts only when its probe shows the image's page. Its PNG, opened inside the run's folder, is copied
+      to the PR work's `retake/shots` (10 MB at most), and the upload reads that copy.
+    - A walk whose ask never came back is capped from its run's start. A hold of launches (memory, a drain), or you
+      in an earlier walker's pane, is a wait of 5 minutes, never a failed walk.
+    - The upload and the swap write begin, ok and fail events. A retake whose record does not write is the
+      factory's alert.
+  - The re-review's fix round 2:
+    - A repository whose `[factory.repo.qa]` or `fix_copies` went away in a config edit while its retake waited
+      fails the retake when its walk would start: the factory's alert names the configuration to add, and the copy
+      goes. Before, the walk's boot read the missing block and crashed the daemon's loop on every tick. The boot and
+      the prompt now return an error for a missing block too.
+    - A head that moves after an upload went up drops the upload's lines before the walk at the new head, which
+      reuses their tokens. When that edit fails, the check that a URL comes from a line of this attach still keeps
+      the old head's image out.
+    - The page check reads both paths as text, their escapes undone, so a page such as `/café` matches the probe's
+      `/caf%C3%A9`. The walker's prompt and the fixer's skill say that the page is the path the browser shows in
+      that state, after any redirect.
+    - The walker's ask ends by the walk's cap, so a pane that never takes its prompt holds the runtime's turn no
+      longer.
+  - Slice 2: `magnum factory retake <repo#N>`, to try again after a configuration fix.
+  - No migration, no new dependency. A new configuration key, `[factory.repo.qa] attach`, and a new role,
+    `fx-qa-retake`. New exports: `config.FactoryQA.Attach` and `AttachArgs`, `config.FactoryRetakeWalkerRole`,
+    `runtime.Runtime.AskFix` and `EndAskFix`, `fixwork.FixReport.Stale`, `fixwork.StaleShot` and its readers,
+    `agents.FixPromptInput.RetakeShots`, `paths.Layout.FactoryPRWorks`, the retake's `PromptData` fields,
+    `fixwork.AttachedTokens`.
 
 ## Learned rules
 

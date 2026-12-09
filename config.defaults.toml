@@ -1328,6 +1328,19 @@ why = "walk the change on a staging environment, each acceptance check a row"
 doing = "walking a staging"
 
 [[factory.role]]
+name = "fx-qa-retake"             # the retake walker: the local walker's twin, which the fix lane asks, at a fix loop's
+kind = "claude"                   # end, to capture the pages of a PR description's stale screenshots on the fix copy's
+effort = "high"                   # server; no stage names it, and it never reads the PR's text. Claude only, as the
+prompt = "factory-qa-retake.md"   # staging walker: no codex_fallback entry, and `magnum config` refuses another kind
+timeout = "35m"
+args = ["--no-chrome", "--disallowedTools=mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*)"]
+                                  # the factory's Chrome alone, through the agent-browser CLI, with fx-qa's fences: no
+                                  # Claude in Chrome and no MCP tool; open and osascript blocked as bare commands and by
+                                  # their /usr/bin paths (the factory's shims refuse them inside `sh -c`)
+why = "capture the pages of a PR description's stale screenshots again, in the states they show"
+doing = "retaking screenshots"
+
+[[factory.role]]
 name = "fx-liaison"               # talks with you about one task; no stage names it, so no stage launches it
 kind = "claude"
 effort = "high"
