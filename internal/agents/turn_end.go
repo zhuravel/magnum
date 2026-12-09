@@ -161,8 +161,7 @@ func claudeTurnEnd(path string, from int64, since time.Time, digest string) (end
 				begins = false
 			}
 		} else if _, taken := e.takenIn(); taken {
-			a, _ := e.Attachment.(map[string]any)
-			text, begins = str(a["prompt"]), true
+			text, begins = e.queuedPrompt(), true
 		}
 		if begins {
 			if !e.Timestamp.Before(since) && PromptDigest(text) == digest {
