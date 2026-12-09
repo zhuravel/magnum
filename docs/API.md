@@ -48225,6 +48225,13 @@ type CIInfo struct {
 }
     CIInfo is the head commit's CI as the board shows it.
 
+func (ci CIInfo) ShownState() string
+    ShownState is the state the CI column draws, folded to lower case: with
+    required checks, the worst one's (failed, missing: it never ran on the head,
+    skipped, pending, passed), else the head's (State: passed, failed, pending,
+    skipped or none). A CI of an older commit than the head (Stale) keeps its
+    required checks pending (prview.CI), and the column adds ⟳.
+
 type CallDetail struct {
 	Question string
 	Contrast []CallLine
@@ -48827,13 +48834,18 @@ type FactoryAlert struct {
 type FactoryApprovals struct {
 	Approved, Changes, Stale int
 	Decision                 string
+	Wanted                   int
+	RulesRead                bool
 }
     FactoryApprovals is what the people's reviews of a PR say, as GitHub's merge
     gate counts them: Approved and Changes count the reviewers whose latest
     opinion is an approval or a changes request, Stale the approvals of an
     older commit than the head; Decision is GitHub's review decision (APPROVED,
     CHANGES_REQUESTED, REVIEW_REQUIRED; "" when the base branch requires no
-    review).
+    review). Wanted is how many approvals the base branch's rules ask for,
+    as magnum last read them (waits.RulesFacts.Approvals), and RulesRead whether
+    it read them (false: Wanted is not known): the APPR cell draws neither,
+    the status JSON says them.
 
 type FactoryAsk struct {
 	// Daemon is who holds it (AskMagnum, AskFactory) and ID its id there.
@@ -48943,6 +48955,10 @@ const (
 	// GroupDone holds the tasks that finished today.
 	GroupDone
 )
+func (g FactoryGroup) Word() string
+    Word is the group's word for readers of the status JSON ("needs_you",
+    "waits_on_others", "left_alone", "done_today"); "" for no group.
+
 type FactoryJiraPlan struct {
 	Milestone, Mode, Outcome string
 	From, To, Transition     string
@@ -49004,6 +49020,10 @@ const (
 	// MarkDone marks a task that finished.
 	MarkDone
 )
+func (m FactoryMark) Word() string
+    Word is the mark's word for readers of the status JSON ("needs_you",
+    "working": an agent works on the row, "waits", "done"); "" for no mark.
+
 type FactoryOptions struct {
 	Icons   IconMode // the symbols: unicode (default), nerd or ascii
 	NoMouse bool     // start with mouse support off ([terminal] mouse = false); m turns it on and off
@@ -49207,6 +49227,16 @@ type FactoryRow struct {
     the painter draws the form that fits the screen and falls back to the plain
     one when a form is empty.
 
+func HomeRows(d FactoryData) []FactoryRow
+    HomeRows are the rows of d that home draws, in its order and with their
+    text cleaned as its painter draws them (homeOrder): `magnum factory status
+    --json` lists them, so its rows are the screen's.
+
+func (r FactoryRow) ShownWaited() time.Time
+    ShownWaited is since when the WAITED cell counts r (Waited); zero on a row
+    in LEFT ALONE, on which nothing waits (spec rule 3: no since), and on a row
+    without a time.
+
 func (r FactoryRow) Waited() time.Time
     Waited is since when r has waited, as WAITED counts it and a group orders
     its rows: its onset (Began), else its Since; zero when it has neither.
@@ -49246,6 +49276,21 @@ type FindingsInfo struct {
 	Held bool
 }
     FindingsInfo is what magnum's latest posted review of a PR concluded.
+
+func (f FindingsInfo) ShownCounts() [4]int
+    ShownCounts are the findings the FINDINGS cell counts by priority, P0 to P3,
+    as its short form picks its worst ("✗ P1"): those the review posted and the
+    earlier ones it keeps open (OpenCounts), together.
+
+func (f FindingsInfo) ShownOpen() int
+    ShownOpen is how many earlier findings stay open that the cell counts
+    without a priority ("3 open", "+3 open"): Open when OpenCounts gives none of
+    them a priority, else 0 (ShownCounts has them).
+
+func (f FindingsInfo) ShownVerdict() string
+    ShownVerdict is the cell's word for what the review concluded: blocking
+    or non_blocking (its glyph's), else clean, which a review that held its
+    approval says as held.
 
 type FormLink struct{ Kind, URL, Offer string }
     FormLink is a link in the new task text. Kind is "jira" (a Jira link is its
@@ -50690,6 +50735,10 @@ type StagingCell struct {
     cell ("12/41", "4/9"), and the bugs of a "qa-fail" cell ("2"). Seen is when
     the factory's read first saw its state: a wide screen and the task card show
     its age, how long the state has stood as the reads tell it.
+
+func (c StagingCell) ShownFacts() *waits.EnvFacts
+    ShownFacts are the facts the cell draws in internal/waits' words: nil for a
+    cell drawn from its State alone, a staging QA overlay among them.
 
 type StagingDeploy struct {
 	Effect, Env, Head, Step, Phase, State, Why, Text, RunURL string

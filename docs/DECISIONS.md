@@ -44082,6 +44082,54 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `agents.FixPromptInput.RetakeShots`, `paths.Layout.FactoryPRWorks`, the retake's `PromptData` fields,
     `fixwork.AttachedTokens`.
 
+- **`magnum factory status --json` lists the screen's rows** (2026-12-09, agent-UX G9).
+  - Why: a Herdr panel is to show the factory, and it reads `magnum factory status --json`. That JSON gave each
+    task only its state, its stage and its PR number. The factory screen computes far more per row, with no call
+    to GitHub: the group, the mark, what it waits on, the PR's CI, findings and approvals, the staging cells and
+    since when it waits.
+  - The rule: the JSON adds `rows`, one object per row of the screen's home, in its order. The command makes the
+    read one frame of the screen makes (`factory.ScreenData` over the factory's registry, its agents store, the
+    tasks' directories and magnum's registry, read only, with no time you last saw home, so no digest takes a done
+    row's place) and lists the rows as the painter draws them (`tui.HomeRows`: by group, each group in the data's
+    order, the text cleaned). The words are the screen's. Nothing new is read: no GitHub or Jira call, no query
+    the screen does not make. It does not open magnum's registry a second time for the keys' facts, the asks and
+    the stalled envs (`factoryScreenSource.prFacts`), which no row field here needs.
+  - The shape, as the panel asked for it: `group` and `mark` are stable lowercase words
+    (`tui.FactoryGroup.Word`, `tui.FactoryMark.Word`), `at_work` says the mark is `working`, `ci` has a state and
+    the counts, `findings` is an object by priority (`p0` to `p3`), `approvals` has `got` and `wanted`, and a
+    field without a value is left out.
+  - What the cells draw, not the raw data: a reader must not see a PR as clean or green where the screen does
+    not. A review of the first head found two places where the raw values differ from the cells. The CI's rollup
+    is not the column's state: with required checks the column draws the worst one, and a CI of an older commit
+    keeps them pending (after a push the rollup still says passed 5 of 5, and an optional check that failed makes
+    the rollup failed while the column draws ✓). The posted counts are not the findings column either: a
+    re-review that found nothing new while a P1 stays open has zero counts, and the cell says ✗ P1. So `ci.state`
+    is `tui.CIInfo.ShownState` (the code the CI cell uses to pick its check) with `stale` for the ⟳, the
+    findings are `tui.FindingsInfo.ShownCounts` (the posted and the still open together, which the short cell
+    picks its worst from), `ShownOpen` (the cell's "3 open" without priorities) and `ShownVerdict` (blocking,
+    non_blocking, clean, or held), and `since` is `tui.FactoryRow.ShownWaited` (none on a LEFT ALONE row, which
+    draws no WAITED cell). The cells call the same methods, so the two cannot drift.
+  - Scope: the JSON lists every owner's and every repository's rows. The screen opens in the owner scope it keeps
+    with the board, and `--repo` narrows it: a reader that wants one owner filters by `repo`.
+  - `wanted` is the approvals the base branch's rules ask for, from the merge
+    facts the screen already reads for the merge's words (`waits.RulesFacts.Approvals`): `approvalsOf` puts it on
+    `tui.FactoryApprovals` beside the cell's counts (`Wanted`, `RulesRead`), and the APPR cell does not draw it.
+    The staging cells say `waits.KindOf` and `waits.EnvWord` (wide) for a cell of the review daemon's facts, and
+    the cell's own state and count for one drawn from its state alone (a staging QA overlay), as the painter
+    does (`tui.StagingCell.ShownFacts`).
+  - Old readers: every field the JSON had keeps its name and value. `rows` is empty when home has no row and
+    left out, with a warning on stderr, when the config or the read fails. The plain `magnum factory status`
+    does not change, and only `--json` loads the config, after the old fields are read, so they read as before.
+  - Speed: the panel polls every 15 s. The read is the one the screen makes for each frame: about 20 ms for 80
+    rows with magnum's registry faked, and about 0.1 s for the whole command with 40 published tasks and magnum's
+    real registry, in the tests on this machine.
+  - The painter's order and `tui.HomeRows` share one function (`homeOrder`), so the JSON cannot drift from the
+    screen.
+  - No migration, no new configuration key, no new dependency. New exports: `tui.HomeRows`,
+    `tui.FactoryGroup.Word`, `tui.FactoryMark.Word`, `tui.StagingCell.ShownFacts`, `tui.FactoryApprovals.Wanted`,
+    `tui.FactoryApprovals.RulesRead`, `tui.CIInfo.ShownState`, `tui.FindingsInfo.ShownCounts`,
+    `tui.FindingsInfo.ShownOpen`, `tui.FindingsInfo.ShownVerdict`, `tui.FactoryRow.ShownWaited`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

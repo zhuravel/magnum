@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // own adds to magnum's registry an own open PR of example/talkable,
@@ -508,6 +509,31 @@ func TestPRRowsCarryCIFindingsAndApprovals(t *testing.T) {
 	}
 	if row := rowOf(t, d, "PR-12330"); row.CI != nil || row.Findings != nil || row.Approvals != nil {
 		t.Errorf("a task without a PR: CI %+v, findings %+v, approvals %+v", row.CI, row.Findings, row.Approvals)
+	}
+}
+
+// A row's approvals say how many the base branch's rules want, from the
+// merge facts the row's merge words read (`magnum factory status --json`
+// says them as wanted); a PR whose rules magnum has not read says it does
+// not know.
+func TestPRRowsApprovalsSayWhatTheRulesWant(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.own(71, 4601, func(v *PRState) {
+		v.HasOpen, v.Open = true, verdict(engine.OpenWaits, "CI at a1b2c3d")
+		prData(v)
+		v.Merge.Rules = &waits.RulesFacts{Approvals: 2}
+	})
+	r.own(72, 4602, func(v *PRState) {
+		v.HasOpen, v.Open = true, verdict(engine.OpenWaits, "CI at a1b2c3d")
+		prData(v)
+	})
+	d := r.data(time.Time{})
+	if a := rowOf(t, d, "#4601").Approvals; a == nil || a.Wanted != 2 || !a.RulesRead || a.Approved != 2 {
+		t.Errorf("#4601: approvals %+v, want 2 wanted by the rules read", a)
+	}
+	if a := rowOf(t, d, "#4602").Approvals; a == nil || a.Wanted != 0 || a.RulesRead {
+		t.Errorf("#4602: approvals %+v, want the rules not read", a)
 	}
 }
 

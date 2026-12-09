@@ -43,6 +43,50 @@ type FindingsInfo struct {
 	Held bool
 }
 
+// ShownCounts are the findings the FINDINGS cell counts by priority, P0 to
+// P3, as its short form picks its worst ("✗ P1"): those the review posted
+// and the earlier ones it keeps open (OpenCounts), together.
+func (f FindingsInfo) ShownCounts() [4]int {
+	n := f.Counts
+	if f.OpenCounts != nil {
+		for i, o := range f.OpenCounts {
+			n[i] += o
+		}
+	}
+	return n
+}
+
+// ShownOpen is how many earlier findings stay open that the cell counts
+// without a priority ("3 open", "+3 open"): Open when OpenCounts gives none
+// of them a priority, else 0 (ShownCounts has them).
+func (f FindingsInfo) ShownOpen() int {
+	if f.OpenCounts != nil && slices.ContainsFunc(f.OpenCounts[:], func(n int) bool { return n > 0 }) {
+		return 0
+	}
+	return max(f.Open, 0)
+}
+
+// ShownVerdict is the cell's word for what the review concluded: blocking
+// or non_blocking (its glyph's), else clean, which a review that held its
+// approval says as held.
+func (f FindingsInfo) ShownVerdict() string {
+	switch v := findingsVerdictWord(f.Verdict); {
+	case v == "clean" && f.Held:
+		return "held"
+	default:
+		return v
+	}
+}
+
+// findingsVerdictWord is the verdict a review's glyph draws: blocking,
+// non_blocking, or clean for any other.
+func findingsVerdictWord(v string) string {
+	if v == "blocking" || v == "non_blocking" {
+		return v
+	}
+	return "clean"
+}
+
 // CIInfo is the head commit's CI as the board shows it.
 type CIInfo struct {
 	// State is "passed" | "failed" | "pending" | "skipped" (every check
@@ -70,6 +114,27 @@ type CIInfo struct {
 	// the merge: Completion failed"); "" when GitHub does not, has not said
 	// or said it of an older commit than the head.
 	Blocked string
+}
+
+// ShownState is the state the CI column draws, folded to lower case: with
+// required checks, the worst one's (failed, missing: it never ran on the
+// head, skipped, pending, passed), else the head's (State: passed, failed,
+// pending, skipped or none). A CI of an older commit than the head (Stale)
+// keeps its required checks pending (prview.CI), and the column adds ⟳.
+func (ci CIInfo) ShownState() string {
+	if w, ok := ci.worstRequired(); ok {
+		return normCI(w.State)
+	}
+	return normCI(ci.State)
+}
+
+// worstRequired is the required check the column draws: the worst first
+// (ciRank); false without required checks.
+func (ci CIInfo) worstRequired() (CheckState, bool) {
+	if len(ci.Required) == 0 {
+		return CheckState{}, false
+	}
+	return slices.MinFunc(ci.Required, func(a, b CheckState) int { return cmp.Compare(ciRank(a.State), ciRank(b.State)) }), true
 }
 
 // CheckLink is a check's page: Name as CIInfo.Failing names the check,
