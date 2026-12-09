@@ -143,7 +143,8 @@ const (
 // reviewer asked; the look's own waits (settling, a step that moves by
 // itself); the merge judge's classes, its block by cause (behind the base,
 // a merge state not read at the head, a draft, a rule magnum cannot read);
-// and the staging deploy before the merge, or under way.
+// the staging deploy before the merge, or under way; and the factory's
+// staging QA of your own PR that waits on you.
 const (
 	ClassUnread    Class = "registry_unread"
 	ClassNotPicked Class = "not_picked_up"
@@ -206,6 +207,8 @@ const (
 
 	ClassDeployFirst Class = "deploy_first"
 	ClassDeploying   Class = "deploying"
+
+	ClassStagingQA Class = "staging_qa"
 )
 
 // The words several classes share.
@@ -440,6 +443,10 @@ var classTable = []struct {
 		After: "magnum deploys the head; once a staging ran its migrations, the merge is yours"}},
 	{ClassDeploying, ClassInfo{Actor: ActorMagnum, Now: "magnum deploys the head to a staging",
 		After: "the merge is yours once a staging ran its migrations"}},
+
+	{ClassStagingQA, ClassInfo{Actor: ActorYou,
+		NotAuto: "staging QA stops for you when a walk could not finish or judge the PR, or its bugs outlast its fixes or reach no fixer",
+		After:   "QA walks the env again, or what you accepted or skipped lets the next env go on"}},
 }
 
 // Classes are every class of the table, in its order.
