@@ -51,7 +51,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
@@ -189,7 +188,7 @@ type reloadDecision struct {
 // other error is charged.
 func (e *Engine) quitReloading(ctx context.Context, job *roundJob, s store.Session) error {
 	var d reloadDecision
-	draft, err := e.d.Agents.QuitOrForce(ctx, s, func(err error) (agents.ForceTerms, bool) {
+	out, err := e.d.Agents.QuitOrForce(ctx, s, func(err error) (agents.ForceTerms, bool) {
 		d = e.decideReload(ctx, job, s, err)
 		return d.terms, d.wait == nil
 	})
@@ -199,7 +198,7 @@ func (e *Engine) quitReloading(ctx context.Context, job *roundJob, s store.Sessi
 	case d.wait != nil:
 		return d.wait
 	}
-	return e.forcedReloading(ctx, job, s, d, draft, err)
+	return e.forcedReloading(ctx, job, s, d, out, err)
 }
 
 // decideReload is what quitReloading does about session s's plain quit
@@ -209,7 +208,7 @@ func (e *Engine) quitReloading(ctx context.Context, job *roundJob, s store.Sessi
 func (e *Engine) decideReload(ctx context.Context, job *roundJob, s store.Session, err error) reloadDecision {
 	now := e.now()
 	d := reloadDecision{now: now, w: e.reloadWaitOf(ctx, job.pr.ID, s.ID, now),
-		terms: agents.ForceTerms{DraftDir: filepath.Join(e.d.Layout.PRReviews(job.repo.Owner, job.repo.Name, job.pr.Number), "drafts")}}
+		terms: agents.ForceTerms{DraftDir: e.d.Layout.PRDrafts(job.repo.Owner, job.repo.Name, job.pr.Number)}}
 	switch {
 	case agentStayed(err):
 		if why := e.personActive(ctx, job, now); why != "" {
@@ -313,28 +312,36 @@ func (e *Engine) reloadHardRefused(ctx context.Context, job *roundJob, w reloadW
 }
 
 // forcedReloading answers the hard quit of session s that decision d let
-// go on: err is its result and draft the file its composer's text was
-// saved to ("" none), which the wait's words name from then on
-// (reloadWait.Draft). The wait ends when it takes, and a toast names the
-// draft; a backend that does not answer waits as an outage; the look right
-// before its first key refusing the composer's text (text that changed
-// since d, or text d did not allow) goes on with the composer's wait, a
-// new text starting it again; any other refusal (ErrBusy: its look, a
-// dialog at its exit keys, a pane it may not close) waits as a quit
-// nothing forces; any other failure is charged.
-func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Session, d reloadDecision, draft string, err error) error {
+// go on: err is its result, out what QuitOrForce did, and out.Draft the
+// file its composer's text was saved to ("" none), which the wait's words
+// name from then on (reloadWait.Draft). A session out of the way before the
+// hard quit (out.Forced false, no error: retired since, its agent quit)
+// ends the wait with no event, as no hard quit ran. The wait ends when the
+// hard quit takes, and an event (and a toast for a draft) says so; a
+// backend that does not answer waits as an outage; the look right before
+// its first key refusing the composer's text (text that changed since d,
+// or text d did not allow) goes on with the composer's wait, a new text
+// starting it again; any other refusal of that look waits as a quit
+// nothing forces; a hard quit that could not start (ErrBusy, out.Forced
+// false: its session's row could not be read again) waits to try again;
+// any other refusal (ErrBusy: a dialog at its exit keys, a pane it may not
+// close) waits as a quit nothing forces; any other failure is charged.
+func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Session, d reloadDecision, out agents.ForceOutcome, err error) error {
 	w, now := d.w, d.now
-	if draft != "" {
-		w.Draft = draft
+	if out.Draft != "" {
+		w.Draft = out.Draft
 	}
 	switch look, isLook := errors.AsType[*agents.QuitLookError](err); {
+	case err == nil && !out.Forced:
+		e.delKV(ctx, kvPRReloadQuit(job.pr.ID)) // out of the way already: no hard quit to report
+		return nil
 	case err == nil:
 		e.delKV(ctx, kvPRReloadQuit(job.pr.ID))
 		e.event(ctx, "info", prSubject(job.repo, job.pr.Number), "round.project_reload_quit_hard",
 			fmt.Sprintf("%s quit the hard way before the checkout moves: %s%s", s.Role, d.why, w.saved()),
-			map[string]any{"role": s.Role, "draft": draft})
-		if draft != "" {
-			e.toastDraft(job, s, draft)
+			map[string]any{"role": s.Role, "draft": out.Draft})
+		if out.Draft != "" {
+			e.toastDraft(job, s, out.Draft)
 		}
 		return nil
 	case backendDown(err):
@@ -352,6 +359,9 @@ func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Ses
 		why, todo := reloadUnforced(look, true)
 		return e.reloadWaits(ctx, job, s, w, now, "magnum looked again right before the hard quit and sent no key: "+
 			cmp.Or(why, look.What), cmp.Or(todo, reloadTodoQuit), err)
+	case !out.Forced:
+		w.note(reloadHeld, now)
+		return e.reloadWaits(ctx, job, s, w, now, "magnum could not start its hard quit and sent no key, so it tries again", reloadTodoQuit, err)
 	}
 	w.note(reloadHeld, now)
 	w.composer("", false, now)

@@ -1,7 +1,9 @@
 package agents
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -141,8 +143,8 @@ func TestAHardQuitLooksAgainRightBeforeItsFirstKey(t *testing.T) {
 // A hard quit that may clear the composer's text (ForceTerms.Composer, its
 // digest) first saves what the screen shows of it to a file of its own in
 // ForceTerms.DraftDir, 0600, and names that file, so a person's draft is
-// never lost. Text that cannot be saved is not cleared: no key goes after
-// the plain quit's, and the session stays live.
+// never lost. Text that cannot be saved is not cleared: no key goes (the
+// plain quit's look refused that text too), and the session stays live.
 func TestAHardQuitSavesTheComposersTextBeforeItClearsIt(t *testing.T) {
 	for _, on := range hintBackends {
 		t.Run(on.name+", saved", func(t *testing.T) {
@@ -150,12 +152,13 @@ func TestAHardQuitSavesTheComposersTextBeforeItClearsIt(t *testing.T) {
 			screen := composerWith("half a thought")
 			show(b, pane, screen)
 			dir := filepath.Join(t.TempDir(), "drafts")
-			draft, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
 				return ForceTerms{Composer: composerDigest(screen), DraftDir: dir}, true
 			})
-			if err != nil {
-				t.Fatalf("quit = %v, want the hard quit done", err)
+			if err != nil || !out.Forced {
+				t.Fatalf("quit = %v (%+v), want the hard quit done", err, out)
 			}
+			draft := out.Draft
 			if filepath.Dir(draft) != dir || !strings.HasPrefix(filepath.Base(draft), "claude-review-") || filepath.Ext(draft) != ".txt" {
 				t.Fatalf("draft %q, want %s/claude-review-<time>.txt", draft, dir)
 			}
@@ -177,15 +180,15 @@ func TestAHardQuitSavesTheComposersTextBeforeItClearsIt(t *testing.T) {
 			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
 			screen := composerWith("half a thought")
 			show(b, pane, screen)
-			draft, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
 				return ForceTerms{Composer: composerDigest(screen)}, true
 			})
 			look, ok := errors.AsType[*QuitLookError](err)
-			if !ok || look.Cause != LookComposer || draft != "" {
-				t.Fatalf("quit = %v (%+v), draft %q: want the composer's refusal and no draft", err, look, draft)
+			if !ok || look.Cause != LookComposer || out.Draft != "" || out.Forced {
+				t.Fatalf("quit = %v (%+v), %+v: want the composer's refusal, no draft and no hard quit", err, look, out)
 			}
-			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
-				t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c alone", got)
+			if got := keysPressed(b, pane); len(got) != 0 {
+				t.Fatalf("keys to the review's pane %q, want none", got)
 			}
 			if got, _ := e.st.SessionByID(e.ctx, s.ID); got.State != store.SessionLive {
 				t.Fatalf("session %s, want it live", got.State)
@@ -217,5 +220,156 @@ func TestAHardQuitReadsItsSessionAgainForAnIDRecordedSince(t *testing.T) {
 				t.Fatalf("session %s with id %q, want it parked with %q", got.State, store.Deref(got.SessionID), proofSID)
 			}
 		})
+	}
+}
+
+// A draft is written only inside the PR's report folder: a drafts folder
+// that is a symlink (to a folder outside, here) gets nothing through it and
+// the save fails, so the composer keeps its text; a symlink planted at the
+// draft's own name is replaced by the draft, never followed. Before, the
+// save created and opened the drafts folder by its path, symlink and all.
+func TestADraftIsNeverWrittenThroughASymlink(t *testing.T) {
+	s := store.Session{ID: 7, Role: string(RoleClaude)}
+	t.Run("a symlinked drafts folder", func(t *testing.T) {
+		e := newEnv(t)
+		reports, outside := t.TempDir(), t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(reports, "drafts")); err != nil {
+			t.Fatal(err)
+		}
+		draft, err := e.m.saveDraft(s, filepath.Join(reports, "drafts"), []string{"❯ half a thought"})
+		if err == nil {
+			t.Fatalf("saved to %s, want the symlinked drafts folder refused", draft)
+		}
+		if es, _ := os.ReadDir(outside); len(es) != 0 {
+			t.Fatalf("the symlink's target holds %v, want nothing", es)
+		}
+	})
+	t.Run("a symlink at the draft's name", func(t *testing.T) {
+		e := newEnv(t)
+		dir := filepath.Join(t.TempDir(), "drafts")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(t.TempDir(), "elsewhere.txt")
+		if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("%s-%s.txt", s.Role, e.m.now().UTC().Format("20060102T150405Z"))
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+		draft, err := e.m.saveDraft(s, dir, []string{"❯ half a thought"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, _ := os.ReadFile(target); string(data) != "keep" {
+			t.Fatalf("the symlink's target holds %q, want it untouched", data)
+		}
+		if fi, err := os.Lstat(draft); err != nil || !fi.Mode().IsRegular() {
+			t.Fatalf("draft %s: %v, %v; want a file of its own", draft, fi, err)
+		}
+	})
+}
+
+// A hard quit whose re-read of the row fails (the store, here a context
+// that ended) waits: ErrBusy, which the engine retries uncharged, with no
+// key after the plain quit's. Before, the failure was charged.
+func TestAHardQuitThatCannotReadItsSessionAgainWaits(t *testing.T) {
+	on := hintBackends[0]
+	e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	_, err := e.m.QuitOrForce(ctx, s, func(error) (ForceTerms, bool) {
+		cancel() // the row's read fails
+		return ForceTerms{DraftDir: t.TempDir()}, true
+	})
+	if !errors.Is(err, ErrBusy) {
+		t.Fatalf("quit = %v, want a wait (ErrBusy)", err)
+	}
+	if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
+		t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c alone", got)
+	}
+}
+
+// The hard quit's ctrl+c go only to the process group its look right
+// before them saw lead the pane: a group that took the pane's foreground
+// after that look (another Claude started there, say) gets no key, and the
+// quit waits. Before, an unnamed session's hard quit read no leader and
+// sent its ctrl+c to whatever led the pane.
+func TestAHardQuitKeysOnlyTheGroupItsLookSaw(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			_, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				b.onRead = func(p string) { // the look's screen read, its last: another group leads from then on
+					if p == pane {
+						b.SetForeground(pane, terminal.Proc{PID: 8200, Name: "2.1.336", Argv: []string{"claude"}})
+					}
+				}
+				return ForceTerms{DraftDir: t.TempDir()}, true
+			})
+			if !errors.Is(err, ErrBusy) {
+				t.Fatalf("quit = %v, want a wait (ErrBusy)", err)
+			}
+			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
+				t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c alone", got)
+			}
+		})
+	}
+}
+
+// The plain quit of a session that names no conversation looks at its pane
+// first as the hard quit does (restLook): its agent of its kind leading the
+// pane, at rest, with no dialog and a bare composer. Anything else gets no
+// ctrl+c and refuses with what the look found. Before, such a session got
+// two ctrl+c with no look, which clear a composer's draft.
+func TestAnUnnamedSessionsPlainQuitLooksBeforeItsCtrlC(t *testing.T) {
+	for _, on := range hintBackends {
+		for _, c := range []struct {
+			name  string
+			cause QuitLook
+			set   func(b *shellBackend, pane string)
+		}{
+			{"a composer with text", LookComposer, func(b *shellBackend, pane string) { show(b, pane, composerWith("half a thought")) }},
+			{"an agent at work", LookNotIdle, func(b *shellBackend, pane string) { b.SetStatus(pane, KindClaude, terminal.StatusWorking) }},
+			{"a dialog", LookDialog, func(b *shellBackend, pane string) { show(b, pane, claudeAsks) }},
+			{"a person's program", LookNoAgent, func(b *shellBackend, pane string) {
+				b.SetForeground(pane, terminal.Proc{PID: 8100, Name: "vim", Argv: []string{"vim", "notes.txt"}})
+			}},
+		} {
+			t.Run(on.name+", "+c.name, func(t *testing.T) {
+				e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+				c.set(b, pane)
+				err := e.m.Quit(e.ctx, s)
+				look, ok := errors.AsType[*QuitLookError](err)
+				if !ok || look.Cause != c.cause {
+					t.Fatalf("quit = %v (%+v), want the look's refusal %q", err, look, c.cause)
+				}
+				if got := keysPressed(b, pane); len(got) != 0 {
+					t.Fatalf("keys to the review's pane %q, want none", got)
+				}
+			})
+		}
+	}
+}
+
+// A hard quit whose session was retired by the time it reads the row again
+// (another quit, a park) ends with nothing done: no key after the plain
+// quit's, no error, and no hard quit reported (ForceOutcome.Forced false),
+// so the engine claims none.
+func TestAHardQuitOfASessionRetiredSinceDoesNothing(t *testing.T) {
+	on := hintBackends[0]
+	e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+	out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+		if err := e.st.TransitionSession(e.ctx, s.ID, []string{store.SessionLive}, store.SessionClosed, nil); err != nil {
+			t.Error(err)
+		}
+		return ForceTerms{DraftDir: t.TempDir()}, true
+	})
+	if err != nil || out.Forced || out.Draft != "" {
+		t.Fatalf("quit = %v, %+v: want nothing done and no hard quit reported", err, out)
+	}
+	if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
+		t.Fatalf("keys to the review's pane %q, want the plain quit's two ctrl+c alone", got)
 	}
 }

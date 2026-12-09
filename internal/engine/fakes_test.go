@@ -1216,6 +1216,10 @@ type fakeAgents struct {
 	// forceTerms are the terms each hard quit QuitOrForce went on to came
 	// with.
 	forceTerms []agents.ForceTerms
+	// hardOutcome, when set, is what QuitOrForce answers once decide let it
+	// go on (in place of its hard quit): a session retired since, a row it
+	// could not read again.
+	hardOutcome func(s store.Session) (agents.ForceOutcome, error)
 	// clearLaunch, when set, is what ClearDeadLaunch does with the session
 	// whose quit agent herdr kept listing, and whether it cleared it.
 	clearLaunch func(store.Session) bool
@@ -1746,32 +1750,36 @@ func (f *fakeAgents) Quit(ctx context.Context, s store.Session) error {
 const fakeDraftAt = "20261209T120000Z"
 
 // QuitOrForce quits as Quit does and, when that fails, asks decide; when
-// decide goes on it records quit_hard:<pr>:<role> and the terms, and
-// answers quitHardErr (the session stays live), else parks the session as
-// Quit does. A hard quit allowed to clear a composer's text names the
-// draft it saved, <DraftDir>/<role>-<fakeDraftAt>.txt (no file is written).
-func (f *fakeAgents) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (string, error) {
+// decide goes on it records the terms and answers hardOutcome when set;
+// else it records quit_hard:<pr>:<role> and answers quitHardErr (the
+// session stays live), or parks the session as Quit does, the hard quit
+// Forced. A hard quit allowed to clear a composer's text names the draft it
+// saved, <DraftDir>/<role>-<fakeDraftAt>.txt (no file is written).
+func (f *fakeAgents) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (agents.ForceOutcome, error) {
 	err := f.Quit(ctx, s)
 	if err == nil {
-		return "", nil
+		return agents.ForceOutcome{}, nil
 	}
 	terms, ok := decide(err)
 	if !ok {
-		return "", err
+		return agents.ForceOutcome{}, err
+	}
+	f.mu.Lock()
+	f.forceTerms = append(f.forceTerms, terms)
+	outcome, hardErr := f.hardOutcome, f.quitHardErr
+	f.mu.Unlock()
+	if outcome != nil {
+		return outcome(s)
 	}
 	f.record(fmt.Sprintf("quit_hard:%d:%s", s.PRID, s.Role))
-	f.mu.Lock()
-	err = f.quitHardErr
-	f.forceTerms = append(f.forceTerms, terms)
-	f.mu.Unlock()
-	draft := ""
+	out := agents.ForceOutcome{Forced: true}
 	if terms.Composer != "" {
-		draft = filepath.Join(terms.DraftDir, s.Role+"-"+fakeDraftAt+".txt")
+		out.Draft = filepath.Join(terms.DraftDir, s.Role+"-"+fakeDraftAt+".txt")
 	}
-	if err != nil {
-		return draft, err
+	if hardErr != nil {
+		return out, hardErr
 	}
-	return draft, f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
+	return out, f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
 }
 
 // terms is the terms of the hard quits QuitOrForce went on to.

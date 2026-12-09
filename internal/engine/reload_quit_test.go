@@ -32,9 +32,16 @@ func reloadQuitPR(t *testing.T, err error) *harness {
 // (nil: it takes).
 func reloadQuitPRHard(t *testing.T, err, hard error) *harness {
 	t.Helper()
+	return reloadQuitPRSet(t, err, func(h *harness) { h.ag.quitHardErr = hard })
+}
+
+// reloadQuitPRSet is reloadQuitPR with set run on the fake agents first,
+// under their lock.
+func reloadQuitPRSet(t *testing.T, err error, set func(h *harness)) *harness {
+	t.Helper()
 	h := newHarness(t)
 	h.ag.mu.Lock()
-	h.ag.quitHardErr = hard
+	set(h)
 	h.ag.mu.Unlock()
 	h.reviewedPR(2, "b1")
 	reloadingClaude(h)
@@ -119,7 +126,8 @@ func proceeded(t *testing.T, h *harness) {
 	if v, ok := h.getKV(kvPRReloadQuit(h.pr(2).ID)); ok {
 		t.Fatalf("wait %s left behind", v)
 	}
-	if terms := h.ag.terms(); len(terms) != 1 || terms[0].DraftDir != draftsOf(h) {
+	terms := h.ag.terms()
+	if len(terms) == 0 || slices.ContainsFunc(terms, func(t agents.ForceTerms) bool { return t.DraftDir != draftsOf(h) }) {
 		t.Fatalf("hard quit terms %+v, want the drafts folder %s", terms, draftsOf(h))
 	}
 }
@@ -127,6 +135,54 @@ func proceeded(t *testing.T, h *harness) {
 // draftsOf is PR #2's drafts folder, in its report folder.
 func draftsOf(h *harness) string {
 	return filepath.Join(h.d.Layout.PRReviews("talkable", "talkable", 2), "drafts")
+}
+
+// stayedAfterKeys is the plain quit of an agent still in its pane after its
+// keys, which the hard quit takes at once.
+func stayedAfterKeys() error {
+	return fmt.Errorf("agents: quit session 1: %w: %w", agents.ErrBusy,
+		fmt.Errorf("herdr pane p9: shell not idle after 10s (foreground: 2.1.340): %w", herdr.ErrTimeout))
+}
+
+// A session that was out of the way by the time the hard quit read its row
+// again (retired since: ForceOutcome.Forced false, nothing done) is no hard
+// quit: the round goes on uncharged, the wait ends, and no
+// round.project_reload_quit_hard event claims one. Before, that event said
+// the session quit the hard way.
+func TestASessionRetiredBeforeItsHardQuitIsNoHardQuit(t *testing.T) {
+	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+		h.ag.hardOutcome = func(s store.Session) (agents.ForceOutcome, error) { // another path retired it
+			return agents.ForceOutcome{}, h.st.TransitionSession(h.ctx, s.ID, []string{store.SessionLive}, store.SessionParked, nil)
+		}
+	})
+	if n := len(h.rd.all()); n != 2 {
+		t.Fatalf("rounds = %d, want the re-review on b2", n)
+	}
+	if pr := h.pr(2); pr.Attempts != 0 {
+		t.Fatalf("attempts = %d, want none charged", pr.Attempts)
+	}
+	if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); len(evs) != 0 {
+		t.Fatalf("hard quit events = %+v, want none: no hard quit ran", evs)
+	}
+	if v, ok := h.getKV(kvPRReloadQuit(h.pr(2).ID)); ok {
+		t.Fatalf("wait %s left behind", v)
+	}
+}
+
+// A hard quit that could not start because its session's row could not be
+// read again (ErrBusy, no key sent) waits uncharged, saying so, and the
+// next try goes on. Before, the failed read was charged.
+func TestAHardQuitThatCouldNotStartWaitsUncharged(t *testing.T) {
+	readFailed := fmt.Errorf("agents: quit session 1: read it again before its hard quit, no key sent: database is locked: %w", agents.ErrBusy)
+	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{}, readFailed }
+	})
+	waitingUncharged(t, h, "magnum could not start its hard quit")
+	h.ag.mu.Lock()
+	h.ag.hardOutcome = nil
+	h.ag.mu.Unlock()
+	h.retryAfter(busyRetry)
+	proceeded(t, h)
 }
 
 // An agent still its pane's foreground after the quit's keys (two ctrl+c

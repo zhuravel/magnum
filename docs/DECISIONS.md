@@ -8626,6 +8626,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown,
     TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords and
     TestAComposerThatChangedRightBeforeTheHardQuitWaitsAgain (engine).
+- **The hard quit before a checkout keys only what its look saw, and an unnamed agent's quit looks first**
+  (2026-12-09): the review of the self-heal (18df0607) found five smaller gaps in the hard quit of the two
+  entries above.
+  - The drafts folder is `paths.Layout.PRDrafts` (`<PR report folder>/drafts`). The write is confined to the
+    PR's report folder with `os.Root`. A `drafts` that is a symlink gets nothing, and the save fails, so the
+    composer keeps its text. A symlink at the name of the draft is replaced by the draft, never followed.
+  - `QuitOrForce` returns `agents.ForceOutcome`. `Forced` is true only when the hard quit ran. A session that
+    another path retired before the hard quit read its row again is no hard quit. The engine ends the wait with
+    no `round.project_reload_quit_hard` event. Before, that event said the session quit the hard way.
+  - A failed read of the row before the hard quit (`SessionByID`) wraps `agents.ErrBusy`, and no key goes. The
+    engine waits uncharged and says "magnum could not start its hard quit". Before, the failed read was
+    charged.
+  - Off herdr, the look right before the hard quit keeps the process group that it saw lead the pane. The
+    ctrl+c and the exit keys of the hard quit go only while that group leads the pane (`leaderKeys`). Another
+    group that took the pane after the look gets no key, and the quit waits. Before, an unnamed session's hard
+    quit read no leader and keyed whatever led the pane.
+  - The plain quit of a session whose kind has exit keys and whose agent names no conversation now looks at
+    the pane first (`restLook`, with the kind). The agent of that kind must lead the pane, at rest, with no
+    dialog and a bare composer. Otherwise no ctrl+c goes, and the quit refuses with what the look found. Its
+    ctrl+c then go only while the group of that look leads the pane. Before, such a session got two ctrl+c
+    with no look, and those clear a composer's draft.
+  - A kind with no exit keys (Codex by default) keeps two ctrl+c with no look. That is how its quit interrupts
+    a turn that hangs, and its quit is no part of the hard quit before a checkout.
+  - Tests, failing first: TestADraftIsNeverWrittenThroughASymlink (its symlinked folder; the symlink at the
+    name passed before and guards the rename), TestAHardQuitThatCannotReadItsSessionAgainWaits,
+    TestAHardQuitKeysOnlyTheGroupItsLookSaw, TestAnUnnamedSessionsPlainQuitLooksBeforeItsCtrlC (agents),
+    TestPRDraftsLiveInThePRsReportFolder (paths), TestASessionRetiredBeforeItsHardQuitIsNoHardQuit and
+    TestAHardQuitThatCouldNotStartWaitsUncharged (engine). TestAHardQuitOfASessionRetiredSinceDoesNothing
+    (agents) holds the outcome of a retired session.
+  - New exports: `agents.ForceOutcome` and `paths.Layout.PRDrafts`. `QuitOrForce` returns the outcome in
+    place of the path of the draft.
 
 ## Screens and commands
 

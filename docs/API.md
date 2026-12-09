@@ -1940,6 +1940,17 @@ type FixPromptInput struct {
     magnum fetched (ConflictSHA; "" = no conflict, or magnum could not check)
     and the conflicting paths (ConflictPaths, as git names them).
 
+type ForceOutcome struct {
+	Forced bool
+	Draft  string
+}
+    ForceOutcome is what QuitOrForce did past the plain quit: Forced, the hard
+    quit ran (its look passed and its keys began), whatever it then returned;
+    false when the plain quit took, decide declined, or the session was out
+    of the way before the hard quit (retired since, its pane gone or an idle
+    shell), which is no hard quit to report. Draft is the file the composer's
+    text was saved to ("" none), also when the hard quit then failed.
+
 type ForceTerms struct {
 	Composer string
 	DraftDir string
@@ -1948,7 +1959,8 @@ type ForceTerms struct {
     where it keeps it first: Composer is the digest of the composer's text
     (QuitLookError.Digest) the hard quit may clear ("": a bare composer only),
     and DraftDir the folder that text is saved to before (one file per clear,
-    0600).
+    0600; paths.Layout.PRDrafts), whose parent the write is confined to:
+    a DraftDir that is a symlink gets nothing.
 
 type Health struct {
 	Kind    HealthKind
@@ -2998,7 +3010,7 @@ func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     first). The session becomes parked when it is resumable and quit before the
     close, else closed. It takes the session's turn as Quit does.
 
-func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (ForceTerms, bool)) (draft string, err error)
+func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (ForceTerms, bool)) (out ForceOutcome, err error)
     QuitOrForce quits session s as Quit does and, when that fails, asks decide
     (with the failure) whether to go on the hard way and on what terms; false
     leaves the failure as it is. It holds the session's turn from the plain quit
@@ -3008,8 +3020,11 @@ func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(
     (forceLook): the session's agent of its kind must lead it, at rest, with no
     dialog on its screen and a bare composer, or the text terms.Composer names,
     which is saved to terms.DraftDir first; anything else is a *QuitLookError
-    (ErrBusy) with nothing typed after the plain quit's keys. draft is the file
-    that text went to ("" none), also when the hard quit then failed.
+    (ErrBusy) with nothing typed after the plain quit's keys. A row that cannot
+    be read again is ErrBusy too, nothing typed (a wait, never a failure of the
+    agent's), and a row no longer live ends it with nothing done (out.Forced
+    false). The hard quit's ctrl+c and exit keys go only while the process group
+    the look saw leads the pane (off herdr; leaderKeys).
 
 func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
     ReadRecent returns the last lines of a session's pane output (unwrapped
@@ -12619,10 +12634,10 @@ type Agents interface {
 	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
 	// keys, then the pane closed), holding the session's turn throughout
 	// and looking at its pane again right before the hard quit's first key;
-	// draft is the file the composer's text the terms allowed was saved to
-	// before it was cleared (a session parkReloading takes out of the
-	// checkout's way, reload_quit.go).
-	QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (draft string, err error)
+	// out says whether the hard quit ran and names the file the composer's
+	// text the terms allowed was saved to before it was cleared (a session
+	// parkReloading takes out of the checkout's way, reload_quit.go).
+	QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (out agents.ForceOutcome, err error)
 	// ReloadsProject reports whether a session's agent reloads the
 	// checkout's project config it loaded while it runs (parkReloading).
 	ReloadsProject(ctx context.Context, s store.Session) bool
@@ -35761,6 +35776,12 @@ func (l Layout) Notes() string
 func (l Layout) OpsLock() string
     OpsLock is the lock a CLI command takes before Lock for in-process work,
     so a daemon that starts meanwhile can tell the command from a daemon.
+
+func (l Layout) PRDrafts(owner, repo string, number int) string
+    PRDrafts is where the drafts of one PR go (in PRReviews, beside its saves):
+    what a composer of one of its agents held when a hard quit before a checkout
+    cleared it, one file per clear (agents.ForceTerms.DraftDir). The report
+    folders' sweep leaves it alone (it is no head's folder).
 
 func (l Layout) PRReviews(owner, repo string, number int) string
     PRReviews is the root of one PR's review reports: its per-head directories
