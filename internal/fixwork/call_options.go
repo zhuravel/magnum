@@ -18,18 +18,20 @@ import (
 	"unicode/utf8"
 )
 
-// authorsCallWords start the fix skill's words of an author's call after
-// "not fixed." (needsYouEntryRe reads them in any case).
-const authorsCallWords = "the author's call"
+// authorsCallWordsRe finds the fix skill's words of an author's call after
+// "not fixed.", in any case and either apostrophe (AuthorsCallPattern, as
+// needsYouEntryRe reads them).
+var authorsCallWordsRe = regexp.MustCompile(`(?i)` + AuthorsCallPattern)
 
 // AuthorsChoice is words after their "The author's call" and the colon or
-// stop after it; "" when they have none.
+// stop after it; "" when they have none. The words after are the fixer's
+// own, apostrophes and all.
 func AuthorsChoice(words string) string {
-	i := strings.Index(strings.ToLower(words), authorsCallWords)
-	if i < 0 {
+	loc := authorsCallWordsRe.FindStringIndex(words)
+	if loc == nil {
 		return ""
 	}
-	return strings.TrimLeft(words[i+len(authorsCallWords):], ":.; ")
+	return strings.TrimLeft(words[loc[1]:], ":.; ")
 }
 
 // The bounds of an author's call's options (ChoiceOptions): at least two

@@ -564,3 +564,73 @@ func TestFactoryStatusJSONKeepsTheRepositoryOfAHold(t *testing.T) {
 		t.Fatalf("the disk hold %+v names a repository", got.Daemon.Holds[1])
 	}
 }
+
+// `magnum factory status --json` lists what waits on you as the running
+// factory daemon last listed it (needs_you): its count, and each item with
+// its key, kind, line, short wait, words, report, repository, task, PR and
+// start; a record another daemon's pid wrote is not the running one's, and
+// prints none.
+func TestFactoryStatusJSONListsWhatNeedsYou(t *testing.T) {
+	dt, _ := factoryInstallTest(t)
+	l := dt.ctx.Layout
+	writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Work: []factory.WorkItem{}})
+	at := time.Date(2026, 12, 9, 9, 30, 0, 0, time.UTC)
+	writeNeeds := func(pid int) {
+		t.Helper()
+		b, err := json.Marshal(factory.NeedsRecord{PID: pid, At: at, Items: []factory.NeedItem{
+			{Key: "7", Kind: factory.NeedTask, Line: "PR-12345 questions", Wait: "questions", Words: "PR-12345: you: 2 questions before coding",
+				Repo: "example/shop", Task: 7, Since: at.Add(-time.Hour)},
+			{Key: "example/shop#41", Kind: factory.NeedPR, Line: "example/shop#41 your call", Wait: "your call",
+				Words:  "example/shop#41 needs you: fix: 1 finding needs your call (4100000002 description): /reports/fix/1/report.md",
+				Report: "/reports/fix/1/report.md", Repo: "example/shop", PR: 41, Since: at.Add(-time.Minute)},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fsx.WriteFileAtomic(l.FactoryNeeds(), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type needs struct {
+		At    time.Time        `json:"at"`
+		Count int              `json:"count"`
+		Items []map[string]any `json:"items"`
+	}
+	read := func() *needs {
+		t.Helper()
+		dt.stdout.Reset()
+		if code := dt.run("factory", "status", "--json"); code != 0 {
+			t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+		}
+		var got struct {
+			NeedsYou *needs `json:"needs_you"`
+		}
+		if err := json.Unmarshal(dt.stdout.Bytes(), &got); err != nil {
+			t.Fatalf("%v: %s", err, dt.stdout)
+		}
+		return got.NeedsYou
+	}
+
+	writeNeeds(250)
+	got := read()
+	if got == nil || !got.At.Equal(at) || got.Count != 2 || len(got.Items) != 2 {
+		t.Fatalf("needs_you %+v, want the running daemon's 2 items", got)
+	}
+	task, pr := got.Items[0], got.Items[1]
+	if task["key"] != "7" || task["kind"] != "task" || task["wait"] != "questions" || task["task"] != float64(7) ||
+		task["repo"] != "example/shop" || task["since"] != "2026-12-09T08:30:00Z" {
+		t.Fatalf("the task's item %v", task)
+	}
+	if _, ok := task["report"]; ok {
+		t.Fatalf("the task's item %v names a report", task)
+	}
+	if pr["key"] != "example/shop#41" || pr["kind"] != "pr" || pr["line"] != "example/shop#41 your call" || pr["pr"] != float64(41) ||
+		pr["report"] != "/reports/fix/1/report.md" || !strings.Contains(pr["words"].(string), "needs your call (4100000002 description)") {
+		t.Fatalf("the PR's item %v", pr)
+	}
+
+	writeNeeds(999)
+	if got := read(); got != nil {
+		t.Fatalf("needs_you %+v from another daemon's record, want none", got)
+	}
+}

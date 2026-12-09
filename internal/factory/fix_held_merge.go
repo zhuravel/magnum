@@ -295,7 +295,7 @@ func (e *Engine) raiseAgain(ctx context.Context, w registry.PRWork, msg string) 
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a new attention", "work", w.ID, "err", err)
 	}
-	e.raiseAttention(ctx, w, l, false)
+	e.raiseAttention(ctx, w, l, "")
 	e.alert(ctx, w.TaskID, workKey(w)+fixNeedsYouWords+msg)
 }
 

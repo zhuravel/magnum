@@ -209,7 +209,10 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 			"`task <id>` for a free prompt), kind, state, stage and what it waits on. An active task that names no wait "+
 			"of its own waits on the hold that stops every stage (herdr down, the machine's infrastructure hold): "+
 			"`held: MySQL does not answer (since 17:03)`. --json prints the same as "+
-			"JSON, with that hold as the task's `held_by`. It never creates the factory's registry, and it refuses to migrate one while a factory daemon "+
+			"JSON, with that hold as the task's `held_by`, and `needs_you`: what the running daemon's toast counts as "+
+			"\"N need you\", each item with its key (a task's id, a PR's owner/repo#N, factory: and a blocker's), "+
+			"its kind, its line and short wait, its words, the fixer's report of a PR held for you, its repository, "+
+			"task and PR, and since when it waits (needs.json, the daemon's last list). It never creates the factory's registry, and it refuses to migrate one while a factory daemon "+
 			"of an older build runs on it.",
 		func(pos []string) int { return runFactoryStatusCmd(c, asJSON, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -227,6 +230,36 @@ type factoryStatusJSON struct {
 	Tasks      []factoryTaskJSON `json:"tasks"`
 	CodexFlags []string          `json:"codex_flags,omitempty"`
 	Fixes      []string          `json:"fixes,omitempty"`
+	// NeedsYou is what waits on you as the running factory daemon last
+	// listed it (needs.json): the very items its toast's "N need you"
+	// counts; nil when no daemon runs or the record is another pid's.
+	NeedsYou *factoryNeedsJSON `json:"needs_you,omitempty"`
+}
+
+// factoryNeedsJSON is factoryStatusJSON's needs_you: when the daemon
+// listed what waits on you, how many there are and each of them, the
+// oldest wait first.
+type factoryNeedsJSON struct {
+	At    time.Time          `json:"at"`
+	Count int                `json:"count"`
+	Items []factory.NeedItem `json:"items"`
+}
+
+// factoryNeeds is what waits on you as the factory daemon pid last listed
+// it; nil for no daemon, no record or another pid's (a daemon that stopped
+// left it), with a warning for a record that cannot be read.
+func factoryNeeds(c *Context, pid int) *factoryNeedsJSON {
+	if pid <= 0 {
+		return nil
+	}
+	rec, ok, err := factory.ReadNeeds(c.Layout)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum factory status: warning: %v\n", err)
+	}
+	if !ok || rec.PID != pid {
+		return nil
+	}
+	return &factoryNeedsJSON{At: rec.At, Count: len(rec.Items), Items: rec.Items}
 }
 
 type factoryDaemonJSON struct {
@@ -361,7 +394,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	shell := factoryShellPATH(c, pid)
 	if asJSON {
 		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid, ShellPATH: shell}, Daemons: daemons, Tasks: []factoryTaskJSON{},
-			CodexFlags: flags, Fixes: fixes}
+			CodexFlags: flags, Fixes: fixes, NeedsYou: factoryNeeds(c, pid)}
 		for _, h := range holds {
 			out.Daemon.Holds = append(out.Daemon.Holds, factoryHoldJSON{Kind: h.Kind, Repo: h.Repo, Reason: h.Reason, Since: h.Since})
 		}

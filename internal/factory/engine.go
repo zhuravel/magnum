@@ -621,6 +621,9 @@ type Engine struct {
 	// screen (saveHolds), holdsSaved whether it saved them yet.
 	holdsWritten []byte
 	holdsSaved   bool
+	// needsSaved is what waits on you as this daemon last wrote it to
+	// needs.json (saveNeeds), its time left out; nil before the first write.
+	needsSaved []byte
 	// pruned is when the screen's own requests were last pruned
 	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves),
 	// keptPruned the fixers' kept commits (pruneKept), deliveriesPruned the

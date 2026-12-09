@@ -141,7 +141,8 @@ func TestACallsOptionsAsSentencesRunToTheNextMarkerThatStartsASentence(t *testin
 }
 
 // An entry offers options only as an author's call, from its words after
-// "The author's call": the live shape whole, and none for a declined
+// "The author's call" (its apostrophe typed or typographic, as a fixer may
+// write it): the live shape whole, and none for a declined
 // finding with markers, an author's call with no markers, or an entry
 // magnum cannot read.
 func TestAnEntryOffersOptionsOnlyAsAnAuthorsCall(t *testing.T) {
@@ -150,6 +151,9 @@ func TestAnEntryOffersOptionsOnlyAsAnAuthorsCall(t *testing.T) {
 		want        []string
 	}{
 		{"the live shape", "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: " + fixerChoice, []string{
+			"(a) Keep the nightly import as the one source. It runs at two and holds the lock. The hourly job then reads its table",
+			"(b) Move the import into the hourly job. The nightly one goes"}},
+		{"the live shape, typographic", "5000 P2 app/jobs/import.rb:12: not fixed. The author’s call: " + fixerChoice, []string{
 			"(a) Keep the nightly import as the one source. It runs at two and holds the lock. The hourly job then reads its table",
 			"(b) Move the import into the hourly job. The nightly one goes"}},
 		{"a declined finding", "5000 P2 app/jobs/import.rb:12: not fixed. it needs (a) a migration and (b) a new API", nil},

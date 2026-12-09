@@ -107,6 +107,42 @@ func TestEventsAfterReadsTheNewerEventsOfItsKindsOldestFirst(t *testing.T) {
 	}
 }
 
+// EventsSince reads the events of its kinds written at or after a time, of
+// every task and of the daemon, oldest first: the alerts' delivery reads
+// the alerts of its dedupe window so after a start.
+func TestEventsSinceReadsTheEventsOfItsKindsFromATime(t *testing.T) {
+	t.Parallel()
+	r, clk := openAt(t)
+	ctx := t.Context()
+	task := createTask(t, r, "PR-12301")
+	var from time.Time
+	for i, e := range []struct {
+		task       int64
+		kind, text string
+	}{{task.ID, "alert", "a1"}, {0, "alert", "a2"}, {0, "stage", "not one"}, {task.ID, "alert", "a3"}, {task.ID, "alert_held", "h1"}} {
+		if i == 1 {
+			from = clk.Now()
+		}
+		if err := r.AppendEvent(ctx, e.task, e.kind, registry.PhaseInfo, e.text); err != nil {
+			t.Fatal(err)
+		}
+		clk.Add(time.Minute)
+	}
+	got, err := r.EventsSince(ctx, from, "alert")
+	if err != nil || len(got) != 2 || got[0].Text != "a2" || got[0].TaskID != 0 || got[1].Text != "a3" || !got[0].At.Equal(from) {
+		t.Fatalf("EventsSince = %+v, %v; want a2 (at the time itself) and a3", got, err)
+	}
+	if got, _ := r.EventsSince(ctx, from, "alert", "alert_held"); len(got) != 3 || got[2].Kind != "alert_held" {
+		t.Errorf("EventsSince of two kinds = %+v, want a2, a3 and h1", got)
+	}
+	if got, _ := r.EventsSince(ctx, clk.Now(), "alert"); len(got) != 0 {
+		t.Errorf("EventsSince now = %+v, want none", got)
+	}
+	if got, err := r.EventsSince(ctx, from); err != nil || len(got) != 0 {
+		t.Errorf("EventsSince of no kind = %+v, %v; want none", got, err)
+	}
+}
+
 // TaskEvents reads one task's events of one kind, oldest first, at most the
 // newest limit of them: the screen's per-card read and the engine's checks
 // of a task's own stage events stay bounded however long the task's log

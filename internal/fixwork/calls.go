@@ -24,8 +24,9 @@ import (
 // fixer aborted has no comment id: "conflict: app/a.rb, db/schema.rb:
 // <the decision it needs>" (group 4: the paths, plain path characters
 // joined by ", ", up to the colon). After "not fixed." the skill's fixed
-// words "The author's call" (group 7) mark a finding whose Fix left the
-// choice to the author. A CI fix's job it could not fix has the job's id
+// words "The author's call" (group 7, its apostrophe typed or typographic:
+// AuthorsCallPattern) mark a finding whose Fix left the choice to the
+// author. A CI fix's job it could not fix has the job's id
 // and the place `ci` ("129341926468 ci: not fixed. flaky: <reason>"), and
 // after "not fixed." its class word (group 8: flaky, infra, secret, config,
 // base or unfixed; skills/magnum-fix/SKILL.md, section 8). The reason is
@@ -33,7 +34,7 @@ import (
 var needsYouEntryRe = regexp.MustCompile(`^(?:(\d{1,20}) +(?:(P[0-3]) +)?([A-Za-z0-9._/@+-]+:\d{1,9}|description|review|comment|` + CIPlace + `)(?::|\s|$)` +
 	`|` + ConflictPlace + `: +([A-Za-z0-9._/@+-]+(?:, *[A-Za-z0-9._/@+-]+)*)(?::|$))` +
 	`(?:\s*(?i:fixed in ([0-9a-f]{7,40})|(not fixed))(?:[.,;:]|\s|$)` +
-	`(?:\s*(?:(?i:(the author's call))|(flaky|infra|secret|config|base|unfixed))(?:[.,;:]|\s|$))?)?`)
+	`(?:\s*(?:(?i:(` + AuthorsCallPattern + `))|(flaky|infra|secret|config|base|unfixed))(?:[.,;:]|\s|$))?)?`)
 
 // CIPlace is the place of a "## Needs you" entry for a CI fix's job
 // (needsYouEntryRe).
@@ -91,6 +92,38 @@ func (n NeedsYouEntry) Name() string {
 	return n.ID + " " + n.Priority + " " + n.Place
 }
 
+// localEntryRe reads an entry of a finding of the factory's local review,
+// which a fix cycle's held turn hands the fixer by its local id (F1, F2,
+// ...: the factory's localItems) and which has no thread on GitHub: its id,
+// its priority when it has one and its place, in the plain path characters
+// needsYouEntryRe takes (a fixer's "F1 P2 app/a.rb:19: took ...", under
+// "## Defaults taken" or "## Needs you"). The reason is never read.
+var localEntryRe = regexp.MustCompile(`^(F\d{1,4}) +(?:(P[0-3]) +)?([A-Za-z0-9._/@+-]+:\d{1,9})(?::|\s|$)`)
+
+// LocalEntry is what magnum reads of an entry of a local review's finding
+// (localEntryRe): its local id, its priority ("" for none) and its place.
+type LocalEntry struct{ ID, Priority, Place string }
+
+// ReadLocalEntry reads entry as a local review's finding's; ok is false for
+// any other entry. ReadNeedsYouEntry reads none of them (no thread, no
+// call): such an entry holds as one magnum cannot read, and is named by
+// what this reads of it.
+func ReadLocalEntry(entry string) (LocalEntry, bool) {
+	m := localEntryRe.FindStringSubmatch(strings.TrimSpace(entry))
+	if m == nil {
+		return LocalEntry{}, false
+	}
+	return LocalEntry{ID: m[1], Priority: m[2], Place: m[3]}, true
+}
+
+// Name is the entry in the older words: "local finding F1 P2 app/a.rb:19".
+func (l LocalEntry) Name() string {
+	if l.Priority == "" {
+		return "local finding " + l.ID + " " + l.Place
+	}
+	return "local finding " + l.ID + " " + l.Priority + " " + l.Place
+}
+
 // Asks reports whether n says what the fixer did in a thread: fixed in a
 // commit or not fixed, of a finding with a thread (not the description, nor
 // another reviewer's review body or comment, nor a conflict of the base
@@ -116,7 +149,8 @@ var fixCountRe = regexp.MustCompile(`\b(\d+) (?:findings?|conflicts?)(?: and (\d
 // entries whose magnum thread is resolved or that the fixer answered
 // (freshNeedsYou, dropFixerAnswered) before they write the message, and its
 // first line names each one left: by its call's link or its comment id in
-// the older words (needsYouNames), a conflict by its paths, and the entries
+// the older words (needsYouNames), a conflict by its paths, a local review's
+// finding by its local id and place (LocalEntry.Name), and the entries
 // magnum cannot read by their count, whatever the loop's own words before
 // them. A message that only counts them keeps all of entries when it counts
 // them all and none otherwise, since it cannot say which went; one that
@@ -140,7 +174,8 @@ func FixNeedsAsked(msg string, entries []string) []string {
 		var named bool
 		switch {
 		case !ok:
-			named = strings.Contains(line, " magnum could not read")
+			l, local := ReadLocalEntry(entry) // a local review's finding: named, or counted by an older message
+			named = local && namesLocal(line, l.Name()) || strings.Contains(line, " magnum could not read")
 		case n.Place == ConflictPlace:
 			named = strings.Contains(line, "conflict in "+strings.Join(n.Paths[:min(len(n.Paths), maxNamedConflictPaths)], ", "))
 		default:
@@ -156,6 +191,22 @@ func FixNeedsAsked(msg string, entries []string) []string {
 // maxNamedConflictPaths is how many paths of a conflict both its call
 // (attention.ConflictCall) and the older words name at least.
 const maxNamedConflictPaths = 20
+
+// namesLocal reports whether line, a fix job's message, names the local
+// review's finding whose name is name (LocalEntry.Name): its place is
+// whole, not followed by a digit, so "app/a.rb:190" names no finding at
+// "app/a.rb:19" (namesNeedsYouID's rule for a call's link).
+func namesLocal(line, name string) bool {
+	for rest := line; ; {
+		i := strings.Index(rest, name)
+		if i < 0 {
+			return false
+		}
+		if rest = rest[i+len(name):]; rest == "" || rest[0] < '0' || rest[0] > '9' {
+			return true
+		}
+	}
+}
 
 // namesNeedsYouID reports whether line, a fix job's message, names the
 // entry whose comment id is id: in a call's link ("#discussion_r<id>", not

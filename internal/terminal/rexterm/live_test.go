@@ -133,11 +133,15 @@ func startLiveServer(t *testing.T, bin string) *liveServer {
 // The live test's server is stopped when the test ends even when it never
 // answered (a start that timed out): nothing of the test keeps running. A
 // rex whose server never listens stands in for one that starts too slowly.
+// Its stop waits up to 5 s for the server's pid file: on a loaded machine
+// the start's 300 ms can end before `server run` wrote it, and a stop that
+// killed nothing then failed the test 10 s later.
 func TestALiveServerThatNeverAnswersIsStopped(t *testing.T) {
 	dir := t.TempDir()
 	pidFile, bin := filepath.Join(dir, "pid"), filepath.Join(dir, "rex")
 	script := "#!/bin/sh\ncase \"$*\" in\n*'server run'*) echo $$ > '" + pidFile + "'; exec sleep 60 ;;\n" +
-		"*'server stop'*) kill \"$(cat '" + pidFile + "')\"; exit 0 ;;\nesac\nexit 4\n"
+		"*'server stop'*) i=0; while [ ! -s '" + pidFile + "' ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done\n" +
+		"kill \"$(cat '" + pidFile + "')\"; exit 0 ;;\nesac\nexit 4\n"
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

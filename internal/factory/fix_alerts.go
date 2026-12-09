@@ -28,9 +28,11 @@ package factory
 //     it goes in silence.
 //
 // An alert whose work cannot be read (a key the scrub masked, a read that
-// failed) is delivered, never dropped. A toast counts each PR whose alert
-// stands, news aside, once by its key, and names it by its key and its
-// short wait ("example/shop#7 merge ready").
+// failed) is delivered, never dropped. What waits on you (needs.go) counts
+// each PR whose alert stands, news aside, once by its key, while the alert
+// can still be acted on (fixAlertCounts): its work exists, and magnum's
+// registry does not read its PR merged or closed. A toast names it by its
+// key and its short wait ("example/shop#7 merge ready").
 
 import (
 	"context"
@@ -176,6 +178,57 @@ func (e *Engine) fixAlertStands(ctx context.Context, a fixAlert, ev registry.Eve
 		}
 		return true
 	}
+	return e.fixAlertStandsOn(ctx, a, ev, w)
+}
+
+// fixAlertCounts reports whether a, the fix lane's alert ev, counts as a
+// wait on you (alertCounts): it stands on its PR's work (fixAlertStandsOn),
+// that work exists, and magnum's registry does not read the PR merged or
+// closed (fixAlertPR). An alert of no work (a key the scrub masked) is
+// delivered but counts for nothing, since nothing says when it ends; an
+// alert on a PR that merged or closed waits on nothing you can do, though
+// no step of the lane lifts the look's raise then (a held loop's work goes
+// back to idle, healClosedHeld, unless a held merge's record or a settle
+// keeps it held). A read that fails counts: what stops counting is pruned
+// for good (standingAlerts).
+func (e *Engine) fixAlertCounts(ctx context.Context, a fixAlert, ev registry.Event) bool {
+	w, err := e.reg.PRWorkOf(ctx, a.repo, a.number)
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		return false
+	case err != nil:
+		e.log.Warn("what waits on you: read the PR work of a fix lane's alert", "pr", a.key, "err", err)
+		return true
+	case !e.fixAlertStandsOn(ctx, a, ev, w):
+		return false
+	case a.kind == fixAlertLate: // its stand read the PR open
+		return true
+	}
+	_, open, known := e.fixAlertPR(ctx, w)
+	return !known || open
+}
+
+// fixPRClosed reports whether ev is a fix lane's alert, news aside, whose
+// PR magnum's registry reads merged or closed: dropStale drops such a
+// pending alert, which waits on nothing you can do. One whose work cannot
+// be read (a key the scrub masked) is on no PR it can tell, and is
+// delivered.
+func (e *Engine) fixPRClosed(ctx context.Context, ev registry.Event) bool {
+	a, ok := readFixAlert(ev.Text)
+	if !ok || a.news() {
+		return false
+	}
+	w, err := e.reg.PRWorkOf(ctx, a.repo, a.number)
+	if err != nil {
+		return false
+	}
+	_, open, known := e.fixAlertPR(ctx, w)
+	return known && !open
+}
+
+// fixAlertStandsOn reports whether a, the fix lane's alert ev, still stands
+// on its PR's work w (fixAlertStands).
+func (e *Engine) fixAlertStandsOn(ctx context.Context, a fixAlert, ev registry.Event, w registry.PRWork) bool {
 	switch a.kind {
 	case fixAlertHeld:
 		l, ok, err := e.readLoop(w)

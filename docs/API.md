@@ -17190,6 +17190,13 @@ const (
     The kinds of Hold.
 
 const (
+	NeedTask    = "task"
+	NeedPR      = "pr"
+	NeedFactory = "factory"
+)
+    The kinds of what waits on you (NeedItem.Kind).
+
+const (
 	QAEscapedMarkup = "escaped_markup"
 	QARawI18nKey    = "raw_i18n_key"
 	QAErrorPage     = "error_page"
@@ -19327,6 +19334,42 @@ func (f MigrationFlag) Problems() []string
 func (f MigrationFlag) String() string
     String is f in one line: its file, its gh-ost environments, its tables,
     its problems and, when the precheck does not run it, why.
+
+type NeedItem struct {
+	Key    string    `json:"key"`
+	Kind   string    `json:"kind"`
+	Line   string    `json:"line"`
+	Wait   string    `json:"wait"`
+	Words  string    `json:"words"`
+	Report string    `json:"report,omitempty"`
+	Repo   string    `json:"repo,omitempty"`
+	Task   int64     `json:"task,omitempty"`
+	PR     int       `json:"pr,omitempty"`
+	Since  time.Time `json:"since,omitzero"`
+}
+    NeedItem is one thing that waits on you, as the toast counts it and
+    needs.json lists it: its stable key (a task's id, "13"; a PR's key,
+    "example/shop#7"; "factory:" and a blocker's hold key, scrubbed), its kind
+    (NeedTask, NeedPR, NeedFactory), its line in a toast ("PR-12345 questions",
+    "example/shop#7 your call"), its short wait ("questions", "your call"),
+    its full words as its alert's text has them (scrubbed: "PR-12345: you:
+    3 questions before coding", "example/shop#7 needs you: fix: …"), the report
+    of the fixer whose loop holds a PR for you (Report, none for any other),
+    its repository, its task's id and PR number when it has them, and since when
+    it waits (zero when unknown).
+
+type NeedsRecord struct {
+	PID   int        `json:"pid"`
+	At    time.Time  `json:"at"`
+	Items []NeedItem `json:"items"`
+}
+    NeedsRecord is needs.json (paths.Layout.FactoryNeeds): what waits on you
+    as the daemon of pid PID listed it at At, the last time the list changed,
+    oldest wait first.
+
+func ReadNeeds(l paths.Layout) (NeedsRecord, bool, error)
+    ReadNeeds reads needs.json in layout l; ok is false when there is none.
+    The record is the running daemon's only when its PID is.
 
 type OldGuard struct {
 	Path string
@@ -21752,6 +21795,10 @@ func (r *Registry) EventsAfter(ctx context.Context, after int64, limit int, kind
     EventsAfter returns the events of the given kinds written after event
     after (an id; 0: from the first), of every task and of the daemon itself,
     oldest first, at most limit of them (limit <= 0: all). No kind is no event.
+
+func (r *Registry) EventsSince(ctx context.Context, since time.Time, kinds ...string) ([]Event, error)
+    EventsSince returns the events of the given kinds written at or after since,
+    of every task and of the daemon itself, oldest first. No kind is no event.
 
 func (r *Registry) Findings(ctx context.Context, taskID int64) ([]Finding, error)
     Findings returns a task's findings in the order they were first seen.
@@ -25316,6 +25363,13 @@ const AttentionLifted = "the attention is lifted"
     done as well. The factory's look forgets its raise only on these words
     (fix_open_needs.go).
 
+const AuthorsCallPattern = `the author['` + typographicApostrophe + `]s call`
+    AuthorsCallPattern is the fixed words of an author's call in a regular
+    expression, its apostrophe typed or typographic ("the author's call",
+    "the author’s call"; no case flag of its own): the fixer's entries
+    (needsYouEntryRe, AuthorsChoice) and the factory screen's call card read
+    them so.
+
 const CIFixMax = 3
     CIFixMax is how many CI fixes a PR gets across its heads.
 
@@ -25379,6 +25433,14 @@ const OpenStalePolls = 4
     a verdict's reader) make it behind: the run loop waits a whole interval
     after each tick ends, so ticks start an interval plus a tick's length apart,
     and one failed poll puts the last good one two such spans back.
+
+const RaiseNeedsReviewed = "the factory raises the attention of a reviewed PR"
+    RaiseNeedsReviewed is in magnum's refusal of a raise of the factory's
+    attention on a PR whose row is not reviewed ("example/shop#7 is claiming:
+    the factory raises the attention of a reviewed PR alone"), or that needs you
+    for an attention of magnum's own: the factory asks again once magnum's row
+    of the PR reads reviewed (fix_loop.go's tendAttention), and only on these
+    words.
 
 const ReqFixAttention = "fix_attention"
     ReqFixAttention raises or lifts a PR's attention for the factory
@@ -25447,8 +25509,9 @@ func AttentionWhy(kind string) string
     "needs your attention (fix)".
 
 func AuthorsChoice(words string) string
-    AuthorsChoice is words after their "The author's call" and the colon or stop
-    after it; "" when they have none.
+    AuthorsChoice is words after their "The author's call" and the colon or
+    stop after it; "" when they have none. The words after are the fixer's own,
+    apostrophes and all.
 
 func BaseOnGitHub(ctx context.Context, git AncestorGit, dir string, read BaseRead, b Conflict, head string) (tip, refused string)
     BaseOnGitHub checks b, the commit of the PR's base a merge into head merges,
@@ -25528,8 +25591,9 @@ func CIRunNow(runs []github.WorkflowRun, c CIFailedCheck) (github.WorkflowRun, b
 
 func CallBody(body, priority string) bool
     CallBody reports whether body, a comment of magnum's, is a finding at
-    priority (P0 to P3) whose Fix ends with the author's call, as a default in
-    magnum's thread must be.
+    priority (P0 to P3) whose Fix ends with the author's call (HasAuthorsCall:
+    its apostrophe typed or typographic), as a default in magnum's thread must
+    be.
 
 func CallEntry(c attention.FixCall) (string, bool)
     CallEntry is a "## Needs you" entry that makes c, a decision call in
@@ -25684,6 +25748,11 @@ func DetailsOf(details map[string]CallDetail, entries []string) map[string]CallD
     DetailsOf are the details of details whose comment ids entries name (nil for
     none): a group carries the details of its own entries alone.
 
+func EndsAuthorsCall(fix string) bool
+    EndsAuthorsCall reports whether fix, a finding's Fix, ends with the author's
+    call, its apostrophe typed or typographic: the factory's local review reads
+    a judge's Fix so (review_question.go's fixRecommendation).
+
 func EnforcedMissing(pr store.PR, g store.GitHubRequiredChecks) []string
     EnforcedMissing are the checks g, GitHub's list of what its rulesets or
     branch protection require on g.Branch, names that have no run at pr's head,
@@ -25754,8 +25823,9 @@ func FixNeedsAsked(msg string, entries []string) []string
     msg still asks the author for. The settle and the loop's end leave out
     the entries whose magnum thread is resolved or that the fixer answered
     (freshNeedsYou, dropFixerAnswered) before they write the message, and its
-    first line names each one left: by its call's link or its comment id in the
-    older words (needsYouNames), a conflict by its paths, and the entries magnum
+    first line names each one left: by its call's link or its comment id in
+    the older words (needsYouNames), a conflict by its paths, a local review's
+    finding by its local id and place (LocalEntry.Name), and the entries magnum
     cannot read by their count, whatever the loop's own words before them.
     A message that only counts them keeps all of entries when it counts them
     all and none otherwise, since it cannot say which went; one that asks for no
@@ -25820,6 +25890,10 @@ func HandedMergeOf(commits []gitx.CommitIdentity, head, email string) (string, b
     the merge) is none: the daemon's Workflows token carries the merge alone.
     Whether it changes workflow files, and whether the commit it merges is on
     the base as GitHub has it, are the caller's.
+
+func HasAuthorsCall(text string) bool
+    HasAuthorsCall reports whether text holds the author's call ("This is the
+    author's call."), its apostrophe typed or typographic.
 
 func HeadRead(pr store.PR) bool
     HeadRead reports whether pr's stored checks are its head's, every one
@@ -25972,7 +26046,8 @@ func NeedsYouCallsOf(entries []string, answered map[string]bool, report, prURL, 
 
 func NeedsYouNames(entries []string) []string
     NeedsYouNames names the entries by what magnum can read of them (their id,
-    priority and place), and counts the others ("1 entry magnum could not
+    priority and place; a local review's finding by its local id: "local finding
+    F1 P2 app/a.rb:19"), and counts the others ("1 entry magnum could not
     read").
 
 func NeedsYouText(entries []string, answered map[string]bool, report, prURL, ref string, named bool) string
@@ -25990,7 +26065,8 @@ func NeedsYourCall(entries []string, report string) string
     its report is: "2 findings need your call (2101 P1 app/a.rb:42, 2102 P2
     app/b.rb:7): <report>". Each entry is named by its comment id, priority
     and place alone, a conflict of the base merge by its paths ("1 finding and
-    1 conflict need your call (conflict in app/a.rb, 2101 P1 app/b.rb:3)");
+    1 conflict need your call (conflict in app/a.rb, 2101 P1 app/b.rb:3)"), a
+    local review's finding by its local id ("local finding F1 P2 app/c.rb:19");
     an entry magnum cannot read so is only counted ("1 entry magnum could not
     read").
 
@@ -26025,8 +26101,9 @@ func OpenP3(sum store.ReviewSummary) int
     number of open findings (OpenProblems counts them all then).
 
 func OptionalBody(body string) bool
-    OptionalBody reports whether body, a comment of magnum's, is a P3 whose Fix
-    ends with the author's call.
+    OptionalBody reports whether body, a comment of magnum's, is a P3 whose
+    Fix ends with the author's call (HasAuthorsCall: its apostrophe typed or
+    typographic).
 
 func OptionalCallsWords(links []string) string
     OptionalCallsWords names the optional calls whose links are links,
@@ -26084,6 +26161,10 @@ func QuietOf(in ExternalInput) map[int64]bool
 
 func RFC3339(t time.Time) string
     RFC3339 is t in UTC ("" for the zero time).
+
+func RaiseWaitsReviewed(refused string) bool
+    RaiseWaitsReviewed reports whether refused, magnum's words of a raise it
+    refused, says the raise needs a reviewed row (RaiseNeedsReviewed).
 
 func ReadCIFailures(ctx context.Context, gh CIReadClient, owner, name string, pr store.PR, checks []CIFailedCheck,
 	now time.Time) (CIFailRead, CIFailures, error)
@@ -27852,6 +27933,19 @@ type LedgerRead struct {
     (openPrint), when it read, at which head, what GitHub cut short, the other
     reviewers' items and magnum's threads it found, and when a read failed last
     (zero: the last read did not fail).
+
+type LocalEntry struct{ ID, Priority, Place string }
+    LocalEntry is what magnum reads of an entry of a local review's finding
+    (localEntryRe): its local id, its priority ("" for none) and its place.
+
+func ReadLocalEntry(entry string) (LocalEntry, bool)
+    ReadLocalEntry reads entry as a local review's finding's; ok is false for
+    any other entry. ReadNeedsYouEntry reads none of them (no thread, no call):
+    such an entry holds as one magnum cannot read, and is named by what this
+    reads of it.
+
+func (l LocalEntry) Name() string
+    Name is the entry in the older words: "local finding F1 P2 app/a.rb:19".
 
 type LocalRound struct {
 	Cycle      int64  `json:"cycle,omitempty"`
@@ -35399,6 +35493,11 @@ func (l Layout) FactoryLook() string
     FactoryLook is look.json, when the factory daemon's look at the PRs it
     fixes last ran, beside FactoryDB: its verdicts (open.json in each PR work's
     folder) are stale by it, as magnum's are by its last tick.
+
+func (l Layout) FactoryNeeds() string
+    FactoryNeeds is needs.json, what waits on you as the factory daemon last
+    listed it (its pid, the time, each item: `magnum factory status --json`
+    reads it as needs_you), beside FactoryDB.
 
 func (l Layout) FactoryPRStatus() string
     FactoryPRStatus is the root of the status files the factory daemon writes

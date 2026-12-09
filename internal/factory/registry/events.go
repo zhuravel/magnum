@@ -151,6 +151,29 @@ func (r *Registry) EventsAfter(ctx context.Context, after int64, limit int, kind
 	return evs, nil
 }
 
+// EventsSince returns the events of the given kinds written at or after
+// since, of every task and of the daemon itself, oldest first. No kind is
+// no event.
+func (r *Registry) EventsSince(ctx context.Context, since time.Time, kinds ...string) ([]Event, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(kinds)+1)
+	for _, k := range kinds {
+		args = append(args, k)
+	}
+	q := "SELECT id, at, task_id, kind, phase, text FROM events WHERE kind IN (" + placeholders(len(kinds)) + ") AND at >= ? ORDER BY id"
+	rows, err := r.db.QueryContext(ctx, q, append(args, store.FormatTime(since))...)
+	if err != nil {
+		return nil, fmt.Errorf("events since %s: %w", store.FormatTime(since), err)
+	}
+	evs, err := collect(rows, scanEvent)
+	if err != nil {
+		return nil, fmt.Errorf("events since %s: %w", store.FormatTime(since), err)
+	}
+	return evs, nil
+}
+
 func scanEvent(sc scanner) (Event, error) {
 	var e Event
 	var tid *int64

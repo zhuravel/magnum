@@ -43531,6 +43531,143 @@ skill versions); people add theirs to the sections before it, at the end of the 
     it since, the fix-5 review's W13; see the T9 entry).
   - No migration, no new configuration key, no new dependency, no new export.
 
+- **A local review's finding in a fixer's report is named, not counted as an entry magnum could not read**
+  (2026-12-09, agent-UX G4 item 3).
+  - Why: a fix loop ended with "1 entry magnum could not read". The entry was under the report's `## Defaults
+    taken`: `F1 P2 app/…:19 …`, a local review's finding. A fix cycle whose push waited for the factory's local
+    review hands the fixer that round's findings by local ids (F1, F2, …), and such a finding has no GitHub thread.
+    `fixwork.ReadNeedsYouEntry` reads numeric thread ids only, so the settle kept the default as a call and could
+    not name it. The first guess, an optional call counted as your call, was not the cause: the report's optional
+    call on a thread was read as optional.
+  - The rule: `fixwork.ReadLocalEntry` reads `F<n>`, an optional `P0` to `P3` and a plain `path:line`.
+    `NeedsYouNames` names such an entry `local finding F1 P2 app/a.rb:19`, and `FixNeedsAsked` keeps it by those
+    words, or by an older message's count. Whether it holds does not change: a default that no reply placed still
+    holds as Needs you (`settleDefaults`). An entry that is neither form is still counted as one magnum could not
+    read.
+  - What stays: an optional call on a P3 of magnum's whose comment does not end "This is the author's call." still
+    holds as your call, by the operator's rule of 2026-11-08 (`settleOptional`).
+  - No migration, no new configuration key, no new dependency. New exports: `fixwork.LocalEntry`,
+    `fixwork.ReadLocalEntry`.
+
+- **A raise magnum refused on a PR row that was not reviewed is asked again once the row reads reviewed**
+  (2026-12-09, agent-UX G4 item 4).
+  - Why: a fix loop ended needing you while magnum claimed a slot for the full pass that its approval waits on.
+    magnum refused the factory's raise of the PR's attention ("is claiming: the factory raises the attention of a
+    reviewed PR alone"). The factory recorded the refusal and never asked again, so the toast said the PR needed
+    you but the board never showed it.
+  - The rule: `tendAttention` reads magnum's row of the PR (`heldCI`) for an answered raise whose refusal names
+    `fixwork.RaiseNeedsReviewed`. When the row is reviewed and the PR is open, it clears the answer and asks again,
+    with its event. It asks once for each row (`loopAttention.Row`: the head and the row's `updated_at`), so a
+    refusal in the same words waits for the row to change. A refusal for another reason is never asked again by
+    itself. The engine's two refusals keep their words, now built from the shared constant.
+  - No migration, no new configuration key, no new dependency. New exports: `fixwork.RaiseNeedsReviewed`,
+    `fixwork.RaiseWaitsReviewed`.
+
+- **The factory's "N need you" is a list, and its toast names what waits from before** (2026-12-09, agent-UX G4
+  items 1 and 2).
+  - Why: a toast said `factory: 2 need you` and named one PR. The other was a task whose questions an earlier toast
+    named. Nothing listed the two, so neither you nor the agent inbox could tell what the count held.
+  - The list: one function, `needsOf` (`internal/factory/needs.go`), builds what waits on you. The toast's count is
+    its length, and `factory/needs.json` holds it. Its items are each task that waits on you (by its id), each
+    task whose alert stands though the task waits on nothing (an ended task's leftovers), each PR of the fix lane
+    whose alert stands, news aside (by `owner/repo#N`), and each of the factory's blockers. A blocker's key is
+    `factory:` and its hold's key, scrubbed as its words are, because a service's hold names its host. Each item
+    has its line and short wait as the toast says them, its alert's scrubbed words, the fixer's report of a PR
+    held for you, its repository, task and PR, and since when it waits: its oldest standing alert of the same
+    wait, else the task's last change, else the hold's start.
+  - The count: before, an alert counted only until its toast, so a PR toasted earlier did not count in the next
+    toast. Now an alert counts while it stands (`alertStands`), up to `alertOnce` (30 days) after it was raised,
+    which is what the README always said ("everything that waits on you when it fires"). The delivery keeps the
+    alerts it settled that stood (`alertDelivery.shown`) and prunes them each tick. After a restart it takes them
+    again from the newest 256 alerts up to alerts.json's `through` (`seedShown`).
+  - The toast: the new alerts' lines come first, up to 5 (`+N more`). Then `+N from before (…)` names, up to 5,
+    the items that no new line names by its key: `factory: 2 need you · example/shop#7 your call · +1 from before
+    (PR-12345 questions)`.
+  - needs.json: the daemon writes it each tick in which the list changed (the time is left out of the compare),
+    with its pid and the time. The CLI reads it as it reads work.json, only while that pid runs: `magnum factory
+    status --json` prints it as `needs_you` (`at`, `count`, `items`). A daemon with no notifier reads no alert, so
+    its list has the tasks and the blockers alone. The daemon always wires one.
+  - No migration, no new configuration key, no new dependency. New exports: `factory.NeedItem`,
+    `factory.NeedsRecord`, `factory.ReadNeeds`, `factory.NeedTask`, `factory.NeedPR`, `factory.NeedFactory` and
+    `paths.Layout.FactoryNeeds`.
+
+- **A P3 whose Fix ends the author's call with a typographic apostrophe is an optional call, and a local finding is
+  named by its whole place** (2026-12-09, the G4 fix round's items 4 and 8; amends the G4 item 3 entry above).
+  - Why: the G4 entry said the optional call was not the cause of "your call". One was: magnum's own P3 ended
+    "This is the author’s call." with U+2019, and `fixwork.OptionalBody` compared the ASCII apostrophe alone, so
+    `optionalFinding` did not read it as one and the settle held it as your call, against the rule of 2026-11-08.
+  - The rule: `OptionalBody` reads either apostrophe. A P3 without the sentence, or a P2 with it, still holds.
+  - `FixNeedsAsked` keeps a local finding only when the message names its whole place: "app/a.rb:190" no longer
+    names the finding at "app/a.rb:19" (`namesLocal`, as `namesNeedsYouID` treats a call's link).
+  - No migration, no new configuration key, no new dependency, no new export.
+
+- **What waits on you counts only while you can still act on it** (2026-12-09, the G4 fix round's items 1, 2, 5, 6,
+  7 and 10; amends "The factory's "N need you" is a list" above).
+  - Why: the G4 change made an alert count while it stands (`alertStands`), for up to `alertOnce` (30 days).
+    `alertStands` was written to decide whether a pending alert fires once, and some of its stands never end: the
+    look's raise of what loops left you stands while the look's record keeps it raised, and nothing prunes that
+    record when the PR merges or closes; an alert whose PR work cannot be found (a key the scrub masked) stands
+    so it is delivered; the alert that coding went on a question's recommended answer stands while the question
+    is open, also for a task that is done or stopped. Each would count in every toast and in needs.json for 30
+    days.
+  - The rule (`alertCounts`, which `standingAlerts` and `seedShown` use; `alertStands` still decides alone whether a
+    pending alert fires): an alert counts while it stands and can still be acted on. A task's own wait counts while
+    the task is not done or stopped (`waitsOnYou`; the provisional answer's alert now stands only then, so it
+    neither toasts nor counts for an ended task). An ended task's leftovers (a copy whose release was refused, a
+    server left, a copy kept) are what you act on, and count while they last. A fix lane's alert counts while its
+    PR work exists and magnum's registry does not read the PR merged or closed (`fixAlertCounts`); a read that
+    fails counts, since what stops counting is pruned for good. An alert whose work cannot be found is still
+    delivered, never dropped, and counts for nothing: its toast says `factory: nothing needs you` beside its line.
+    Rejected: clearing the look's record in `lookCand`'s closed branch alone, which would fix the look's raise
+    but not a held loop's attention or an alert of no work.
+  - Since when: a wait counts from the newest standing alert of the same line (the older of it and a task's row's
+    last change), so an older alert of a wait that came back, which a restart takes again, does not date it
+    earlier; a PR counts from the oldest of its lines, each from its newest alert.
+  - A PR's item takes its words, line and short wait from its held loop's alert when that alert counts, whatever
+    alert came first, and its report from the loop that holds it (held, its attention not lifted), whichever.
+  - After a start, `seedShown` reads the alerts of the last `alertOnce` (`registry.EventsSince`) up to
+    alerts.json's `through`, not the newest 256, and takes the newest of each task's alerts in the same words. A
+    read that fails is tried again at a later tick (`alertDelivery.seedFrom`). A wait lifted before a restart is
+    not taken again.
+  - No migration, no new configuration key, no new dependency. New export: `registry.Registry.EventsSince`.
+
+- **The local review reads the author's call with a typographic apostrophe too** (2026-12-09, after the G4 fix
+  round; extends the entry on `OptionalBody` above).
+  - Why: `fixRecommendation` (`internal/factory/review_question.go`) checked that a judge's Fix ends "This is the
+    author's call." with the ASCII apostrophe alone. A Fix ending "author’s" (U+2019) was read as one change, and
+    its question recommended "change it" where the judge left the choice to the author.
+  - The rule: one normalizer in fixwork (`typedApostrophes`) is behind both checks of the sentence:
+    `fixwork.HasAuthorsCall` (magnum's own P3 comment, `OptionalBody`) and `fixwork.EndsAuthorsCall` (the local
+    review's Fix). The factory's own copy of the sentence is gone, so the two cannot drift.
+  - No migration, no new configuration key, no new dependency. New exports: `fixwork.HasAuthorsCall`,
+    `fixwork.EndsAuthorsCall`.
+
+- **Every reader of the author's call takes either apostrophe** (2026-12-09, the review of the G4 fix round's P3-b;
+  extends the entry above).
+  - Why: `fixwork.CallBody` compared the ASCII apostrophe alone, so a default the fixer took in magnum's thread,
+    whose comment ends "This is the author’s call." (U+2019), was not placed and stayed your call. The readers of
+    the fixer's own entries had the same gap for a fixer that writes U+2019: `needsYouEntryRe`'s "The author's
+    call" (the entry then read as no author's call), `AuthorsChoice` (no options offered), and the factory
+    screen's call card (`authorsCallRe`: the options not laid out).
+  - The rule: `CallBody` checks through `HasAuthorsCall`. The fixer's words are read through one pattern,
+    `fixwork.AuthorsCallPattern` (`the author['’]s call`), in `needsYouEntryRe`, `AuthorsChoice` (now a
+    regular expression on the fixer's words, which stay as written) and the call card, which now imports fixwork
+    for it.
+  - No migration, no new configuration key, no new dependency. New export: `fixwork.AuthorsCallPattern`.
+
+- **A pending PR alert whose PR merged is dropped, and a wait whose record cannot be read goes on counting**
+  (2026-12-09, the review of the G4 fix round's P3-a and P3-c; amends "What waits on you counts only while you can
+  still act on it" above).
+  - Why (P3-a): a look's raise or a held loop's alert whose PR merged or closed before its toast (in the 2 minutes
+    it waits for others, or under quiet hours) still stood, so it was delivered under `factory: nothing needs you`.
+    `dropStale` now drops a pending fix-lane alert, news aside, whose PR magnum's registry reads merged or closed
+    (`fixPRClosed`), with its drop event. An alert whose work cannot be read is still delivered.
+  - Why (P3-c): when the record of the questions coding went on (provisional.json) could not be read, the
+    provisional alert read as not standing, and one read error pruned it from what waits on you for good.
+    `alertStanding` now says the stand could not be read, and `alertCounts` counts it. Delivery is unchanged: a
+    pending provisional alert whose record cannot be read is dropped, as before.
+  - No migration, no new configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

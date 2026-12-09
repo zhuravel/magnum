@@ -521,7 +521,10 @@ type fixReReview struct {
 // kept the attention itself and asked magnum for none: magnum's row of an
 // ineligible PR of a manual repository takes no attention of the factory's
 // (fix_manual.go: keptHead), so the look's verdict says it instead
-// (keptAttention).
+// (keptAttention). Row is magnum's row of the PR, as reviewedRow prints
+// it, on which the factory last asked again a raise magnum refused on a row
+// that was not reviewed (raiseWhenReviewed): it asks again once per such
+// row.
 type loopAttention struct {
 	Why      string    `json:"why"`
 	Cause    string    `json:"cause"`
@@ -531,6 +534,7 @@ type loopAttention struct {
 	Answered time.Time `json:"answered,omitzero"`
 	Refused  string    `json:"refused,omitempty"`
 	Kept     string    `json:"kept,omitempty"`
+	Row      string    `json:"row,omitempty"`
 }
 
 // state is the loop as fixwork's loop row has it, for its calls
@@ -940,7 +944,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	e.event(ctx, w.TaskID, end.kind, phase, workKey(w)+": "+end.msg)
 	e.defaultsAtEnd(ctx, w, l) // fix_defaults.go: the defaults its fixers took, as information
 	if end.cause != "" {
-		e.raiseAttention(ctx, w, l, false)
+		e.raiseAttention(ctx, w, l, "")
 		e.alert(ctx, w.TaskID, workKey(w)+fixNeedsYouWords+end.msg)
 	}
 }
@@ -958,12 +962,13 @@ func unreadWords(unread, ref string) string {
 // recorded at its end (l.Attention) on its PR row, silently: the factory
 // alerts you itself. Its request's id goes in the loop's record; a request
 // that cannot be written is said in the work's events (once while it fails,
-// again: a later tick's resend) and is sent again (tendAttention). An
-// ineligible PR of a manual repository, whose row magnum raises no
-// attention of the factory's on, is asked nothing: the factory keeps the
-// attention (Kept: keptHead, fix_manual.go), which its look's verdict, the
-// end's event and its alert say.
-func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoop, again bool) {
+// again: a later tick's resend) and is sent again (tendAttention). again is
+// why a later tick asks again, which its event says after the cause ("" for
+// the loop's end's own ask). An ineligible PR of a manual repository, whose
+// row magnum raises no attention of the factory's on, is asked nothing: the
+// factory keeps the attention (Kept: keptHead, fix_manual.go), which its
+// look's verdict, the end's event and its alert say.
+func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoop, again string) {
 	a := l.Attention
 	if a.Kept != "" {
 		return
@@ -980,7 +985,7 @@ func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoo
 	if err != nil {
 		what := fmt.Sprintf("%s: magnum could not be asked to raise the PR's attention (%s): %v; the factory asks again at its next ticks",
 			workKey(w), a.Cause, err)
-		if again {
+		if again != "" {
 			e.fixNote(ctx, w, "attention", what)
 			return
 		}
@@ -991,17 +996,29 @@ func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoo
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record the attention's request", "work", w.ID, "err", err)
 	}
-	if again {
+	if again != "" {
 		delete(e.fixNotes, w.ID)
 		e.event(ctx, w.TaskID, "fix.attention", registry.PhaseInfo, fmt.Sprintf("%s: magnum was asked again to raise the PR's attention (%s), "+
-			"which its requests table did not take at the loop's end (magnum request %d)", workKey(w), a.Cause, id))
+			"%s (magnum request %d)", workKey(w), a.Cause, again, id))
 	}
 }
 
+// The words of tendAttention's asks again (raiseAttention's again).
+const (
+	// untakenAgain: magnum's requests table did not take the end's raise.
+	untakenAgain = "which its requests table did not take at the loop's end"
+	// reviewedAgain: magnum refused the raise while its row of the PR was
+	// not reviewed (fixwork.RaiseWaitsReviewed), and the row reads reviewed
+	// now.
+	reviewedAgain = "now that magnum's row of the PR is reviewed: it refused it on a row that was not"
+)
+
 // tendAttention sends again the attention raise of PR work w's loop that
 // magnum's requests table did not take at the loop's end (the review of
-// T4a.2, its P3-6), and reads magnum's answer to one it took
-// (attentionAnswer), bounded as the reviewer's B6 on T4a.2b says: only
+// T4a.2, its P3-6), reads magnum's answer to one it took
+// (attentionAnswer), and asks again, once magnum's row of the PR reads
+// reviewed, a raise magnum refused on a row that was not
+// (raiseWhenReviewed), bounded as the reviewer's B6 on T4a.2b says: only
 // while the loop is held with that attention not lifted, so a new loop's
 // start (beginLoop writes a record with none) or `magnum fix --done` (idle,
 // lifted) drops it, and no late raise lands over a newer state.
@@ -1013,11 +1030,46 @@ func (e *Engine) tendAttention(ctx context.Context, w registry.PRWork) {
 	if err != nil || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero() {
 		return
 	}
-	if l.Attention.Request != 0 {
+	switch a := l.Attention; {
+	case a.Request == 0:
+		e.raiseAttention(ctx, w, l, untakenAgain)
+	case a.Answered.IsZero():
 		e.attentionAnswer(ctx, w, l)
+	case fixwork.RaiseWaitsReviewed(a.Refused):
+		e.raiseWhenReviewed(ctx, w, l)
+	}
+}
+
+// raiseWhenReviewed asks magnum again to raise the attention of PR work w's
+// held loop l, which magnum refused while its row of the PR was not
+// reviewed (fixwork.RaiseWaitsReviewed: a round claimed or ran, or an
+// attention of magnum's own stood; a live loop on 2026-12-09 ended while
+// magnum claimed a slot for a full pass, and the board never showed what
+// it held for you), once magnum's row of the open PR reads reviewed: the
+// board then shows it. It asks once per row (Row: reviewedRow), so a raise
+// magnum refuses again on the row it read reviewed (it moved on meanwhile)
+// waits for the row to change. The loop's record forgets the refusal only
+// with the new request's id (raiseAttention), so a request that cannot be
+// written is asked again at a later tick; a read of magnum's row that
+// fails, or a row that is not reviewed yet, waits for one too. A refusal
+// for any other reason is never asked again by itself.
+func (e *Engine) raiseWhenReviewed(ctx context.Context, w registry.PRWork, l fixLoop) {
+	ci, err := e.heldCI(ctx, PRRef{Repo: w.Repo, Number: w.Number})
+	if err != nil || !ci.Found || ci.PR.State != store.PRReviewed || ci.PR.GHState != store.GHOpen {
 		return
 	}
-	e.raiseAttention(ctx, w, l, true)
+	a, row := l.Attention, reviewedRow(ci.PR)
+	if a.Row == row {
+		return // asked again on this row already, and refused
+	}
+	a.Request, a.Answered, a.Refused, a.Row = 0, time.Time{}, "", row
+	e.raiseAttention(ctx, w, l, reviewedAgain)
+}
+
+// reviewedRow prints magnum's row pr as raiseWhenReviewed tells its rows
+// apart: its head and when the row last changed.
+func reviewedRow(pr store.PR) string {
+	return pr.HeadSHA + "|" + pr.UpdatedAt.UTC().Format(time.RFC3339Nano)
 }
 
 // attentionAnswer reads magnum's answer to the raise of the attention PR

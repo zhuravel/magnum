@@ -2,6 +2,7 @@ package fixwork
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -51,6 +52,62 @@ func TestAResolvedThreadDropsItsEntryAndAnAnsweredOneAsksOnlyToResolve(t *testin
 	kept, answered, resolved := FreshEntries(entries, mine, threads, answers)
 	if !slices.Equal(kept, entries[1:]) || len(answered) != 1 || !answered["2"] || resolved != 1 {
 		t.Errorf("kept %q, answered %v, resolved %d; want the last three, 2 answered, 1 resolved", kept, answered, resolved)
+	}
+}
+
+// magnum's own P3 may end its Fix with a typographic apostrophe ("This is
+// the author’s call.", U+2019): a live one did on 2026-12-09, and its
+// optional call held the PR as your call. Either apostrophe makes the P3
+// optional; a P3 without the sentence, or a P2 with it, is not.
+func TestAP3WhoseFixEndsTheAuthorsCallWithEitherApostropheIsOptional(t *testing.T) {
+	const p3 = "**[P3] The banner covers the close button on small screens (optional, no reply needed)**\n\n" +
+		"Below 400 px the close button sits under the banner.\n\n" +
+		"**Fix**: (a) move the banner down (`top: 3rem`). (b) Hide it on small screens."
+	for body, want := range map[string]bool{
+		p3 + " This is the author's call.": true,
+		p3 + " This is the author’s call.": true,
+		p3:                                 false,
+		strings.Replace(p3, "[P3]", "[P2]", 1) + " This is the author’s call.": false,
+	} {
+		if got := OptionalBody(body); got != want {
+			t.Errorf("OptionalBody(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
+// The local review's judge ends a Fix that leaves the choice to the author
+// with the same sentence, and reads it through the same apostrophes as
+// OptionalBody: a Fix that ends with it in either, after trailing space, and
+// none that only holds it before more words.
+func TestEndsAuthorsCallReadsEitherApostrophe(t *testing.T) {
+	for fix, want := range map[string]bool{
+		"Show a note, or hide the page. This is the author's call.":   true,
+		"Show a note, or hide the page. This is the author’s call.  ": true,
+		"This is the author’s call. Show a note above the table.":     false,
+		"Show a note, or hide the page. This is the authors call.":    false,
+		"Show a note above the table while collection is off.":        false,
+	} {
+		if got := EndsAuthorsCall(fix); got != want {
+			t.Errorf("EndsAuthorsCall(%q) = %v, want %v", fix, got, want)
+		}
+	}
+}
+
+// A default the fixer took in magnum's thread is placed only on a comment
+// of magnum's whose Fix ends with the author's call, its apostrophe typed or
+// typographic: one ending "author’s call." stayed your call.
+func TestCallBodyReadsEitherApostrophe(t *testing.T) {
+	const p2 = "**[P2] The cap is checked after the discount**\n\nA second coupon passes the cap.\n\n" +
+		"**Fix**: (a) check the cap first. (b) Check it on the total."
+	for body, want := range map[string]bool{
+		p2 + " This is the author's call.": true,
+		p2 + " This is the author’s call.": true,
+		p2:                                 false,
+		strings.Replace(p2, "[P2]", "[P1]", 1) + " This is the author’s call.": false,
+	} {
+		if got := CallBody(body, "P2"); got != want {
+			t.Errorf("CallBody(%q, P2) = %v, want %v", body, got, want)
+		}
 	}
 }
 

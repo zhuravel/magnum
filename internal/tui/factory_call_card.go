@@ -28,6 +28,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/zhuravel/magnum/internal/fixwork"
 )
 
 const (
@@ -182,8 +184,10 @@ type callReading struct {
 // callStatusRe reads what the fixer did at the head of its words.
 var callStatusRe = regexp.MustCompile(`^(?i)(not fixed|fixed in [0-9a-f]{7,40})[.,;:]?\s*`)
 
-// authorsCallRe finds the fixed words of an author's call.
-var authorsCallRe = regexp.MustCompile(`(?i)the author's call[:.;]?\s*`)
+// authorsCallRe finds the fixed words of an author's call, its apostrophe
+// typed or typographic (fixwork.AuthorsCallPattern, as the fixer's entries
+// are read).
+var authorsCallRe = regexp.MustCompile(`(?i)` + fixwork.AuthorsCallPattern + `[:.;]?\s*`)
 
 // noDefaultRe finds the words that say the fixer took no default.
 var noDefaultRe = regexp.MustCompile(`(?i)^no default taken[:.;]?\s*`)

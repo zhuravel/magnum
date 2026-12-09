@@ -60,10 +60,11 @@ func DefaultEntry(entry string) (n NeedsYouEntry, id int64, ok bool) {
 }
 
 // CallBody reports whether body, a comment of magnum's, is a finding at
-// priority (P0 to P3) whose Fix ends with the author's call, as a default
-// in magnum's thread must be.
+// priority (P0 to P3) whose Fix ends with the author's call
+// (HasAuthorsCall: its apostrophe typed or typographic), as a default in
+// magnum's thread must be.
 func CallBody(body, priority string) bool {
-	return priority != "" && strings.HasPrefix(strings.TrimSpace(body), "**["+priority+"]") && strings.Contains(body, authorsCallSentence)
+	return priority != "" && strings.HasPrefix(strings.TrimSpace(body), "**["+priority+"]") && HasAuthorsCall(body)
 }
 
 // MergeDefaults is calls with found added, by thread: a later default in a

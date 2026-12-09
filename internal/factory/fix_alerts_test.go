@@ -3,6 +3,7 @@ package factory
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -174,13 +175,18 @@ func TestAFixLaneAlertToastsOnceAcrossARestart(t *testing.T) {
 }
 
 // An alert of the fix lane whose words name no work the factory can read
-// (here a key the scrub masked as a host) is delivered, never dropped.
+// (here a key the scrub masked as a host) is delivered, never dropped. It
+// counts as no wait on you (the review of G4, its P2-a): nothing can tell
+// when it ends, and what counts goes on counting for 30 days, so neither
+// the toast's count nor needs.json has it.
 func TestAFixLaneAlertWhoseWorkCannotBeReadIsDelivered(t *testing.T) {
 	r := newFixAlertRig(t)
 	r.e.alert(r.ctx, 0, "example/shop.io#7 needs you: "+shopMergeReady)
 	r.tick()
+	r.wantNeeds("before its toast")
 	r.after(2 * time.Minute)
-	r.wantToasts("after the 2 minutes", shownToast{"factory: 1 needs you", "example/<host>#7 merge ready"})
+	r.wantToasts("after the 2 minutes", shownToast{"factory: nothing needs you", "example/<host>#7 merge ready"})
+	r.wantNeeds("after its toast")
 }
 
 // The toast counts each PR that waits on you once, by its key, beside the
@@ -196,6 +202,62 @@ func TestAToastCountsAPRThatWaitsOnYouOnceBesideTheTasks(t *testing.T) {
 	r.tick()
 	r.after(2 * time.Minute)
 	r.wantToasts("after the 2 minutes", shownToast{"factory: 2 need you", "PR-12345 questions · example/shop#7 your call · example/shop#7 review late"})
+}
+
+// The live case of 2026-12-09: a toast counted 2 and named only the new
+// one. A toast names what waits from before beside its new lines ("+1 from
+// before (PR-12345 questions)"), and needs.json lists the very items it
+// counts: the task by its id and the PR by its key, each with its line,
+// short wait, words, the fixer's report of the held PR and since when it
+// waits. A restart keeps the PR toasted before among them, and a wait that
+// no longer stands leaves the list.
+func TestAToastNamesWhatWaitsFromBeforeAndNeedsJSONListsWhatItCounts(t *testing.T) {
+	r := newFixAlertRig(t)
+	task := r.needsYou("PR-12345", "3 questions before coding")
+	r.tick()
+	r.after(2 * time.Minute)
+	first := shownToast{"factory: 1 needs you", "PR-12345 questions"}
+	r.wantToasts("the task's questions", first)
+
+	w := r.shop()
+	l := r.e.loopOf(w)
+	l.Report = "/reports/fx-fixer.md"
+	if err := r.e.writeLoop(w, l); err != nil {
+		t.Fatal(err)
+	}
+	r.e.raiseAgain(r.ctx, w, shopCall)
+	r.tick()
+	r.after(2 * time.Minute)
+	second := shownToast{"factory: 2 need you", "example/shop#7 your call · +1 from before (PR-12345 questions)"}
+	r.wantToasts("the PR's call", first, second)
+
+	taskKey := strconv.FormatInt(task.ID, 10)
+	items := r.wantNeeds("after the toasts", taskKey, "example/shop#7")
+	if it := items[0]; it.Kind != NeedTask || it.Line != "PR-12345 questions" || it.Wait != "questions" ||
+		it.Words != "PR-12345: you: 3 questions before coding" || it.Task != task.ID || it.Repo != task.Repo || it.Report != "" ||
+		it.Since.IsZero() || it.Since.After(items[1].Since) {
+		t.Fatalf("the task's item %+v", it)
+	}
+	if it := items[1]; it.Kind != NeedPR || it.Line != "example/shop#7 your call" || it.Wait != "your call" ||
+		it.Words != "example/shop#7 needs you: "+shopCall || it.Report != "/reports/fx-fixer.md" || it.Repo != "example/shop" ||
+		it.PR != 7 || it.Task != 0 || it.Since.IsZero() {
+		t.Fatalf("the PR's item %+v", it)
+	}
+
+	r.restart()
+	r.tick()
+	r.wantNeeds("after a restart", taskKey, "example/shop#7")
+	r.needsYou("PR-12346", "1 question before coding")
+	r.tick()
+	r.after(2 * time.Minute)
+	r.wantToasts("a new wait after the restart", first, second,
+		shownToast{"factory: 3 need you", "PR-12346 questions · +2 from before (PR-12345 questions, example/shop#7 your call)"})
+
+	r.e.liftHeld(r.ctx, r.shop())
+	r.tick()
+	if items := r.wantNeeds("after the PR's call was lifted", taskKey, strconv.FormatInt(task.ID+1, 10)); items[1].Line != "PR-12346 questions" {
+		t.Fatalf("the new task's item %+v", items[1])
+	}
 }
 
 // News of the fix lane (the merge of the parent, a loop that ended before

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -347,9 +348,21 @@ func TestTheFactorysToastAndStatusSayTheServiceNeedsYou(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("alerts %+v", r.events(0, "alert"))
 	}
-	title, body := alertToastText(r.e.needYou(tasks, []*pendingAlert{{ev: evs[0]}}), nil)
+	title, body := alertToastText(r.e.needsOf(r.ctx, tasks, []*pendingAlert{{ev: evs[0]}}), nil, nil)
 	if title != "factory: 1 needs you" {
 		t.Fatalf("the toast's title %q (%q), want the service counted", title, body)
+	}
+	rec, ok, err := ReadNeeds(r.layout)
+	if err != nil || !ok || len(rec.Items) != 1 {
+		t.Fatalf("needs.json %+v (%v, %v), want the service's blocker alone", rec, ok, err)
+	}
+	if it := rec.Items[0]; it.Kind != NeedFactory || !strings.HasPrefix(it.Key, NeedFactory+":") || it.Since.IsZero() ||
+		!strings.HasPrefix(it.Words, "factory: you: MySQL on ") || !strings.HasSuffix(it.Words, "wait for it") ||
+		!strings.HasPrefix(it.Line, "factory MySQL") {
+		t.Fatalf("needs.json's item %+v, want the blocker's key, words and start", it)
+	}
+	if b, err := os.ReadFile(r.layout.FactoryNeeds()); err != nil || strings.Contains(string(b), "127.0.0.1") {
+		t.Fatalf("needs.json %s (%v) names the service's host, want it scrubbed as the alert's words are", b, err)
 	}
 }
 

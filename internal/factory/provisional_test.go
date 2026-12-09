@@ -120,6 +120,59 @@ func TestALoneQuestionAfterABatchYouAnsweredStartsCodingOnItsRecommendation(t *t
 	}
 }
 
+// The alert that coding went on a question's recommended answer stands
+// while the question is open, and only while its task can still act on
+// your answer: a task that is done or stopped asks nothing of you, so its
+// alert neither toasts nor counts in what waits on you (the review of G4,
+// its P2-a: it counted for 30 days).
+func TestAProvisionalAlertStandsOnlyWhileItsTaskIsNotDoneOrStopped(t *testing.T) {
+	h := newHarness(t)
+	task := h.loneGate("PR-12403", "feature", criticQuestion)
+	h.tick()
+	alert := h.events(task.ID, "alert")[0]
+	for state, want := range map[string]bool{registry.TaskActive: true, registry.TaskPublished: true, registry.TaskDone: false,
+		registry.TaskStopped: false} {
+		row := h.reload(task.ID)
+		row.State = state
+		byID := tasksByID([]registry.Task{row})
+		if got := h.e.alertStands(h.ctx, byID, alert); got != want {
+			t.Errorf("%s: the alert stands: %v, want %v", state, got, want)
+		}
+		if got := h.e.alertCounts(h.ctx, byID, alert); got != want {
+			t.Errorf("%s: the alert counts: %v, want %v", state, got, want)
+		}
+	}
+}
+
+// A provisional.json that cannot be read says nothing of the question: the
+// alert goes on counting in what waits on you (a read error once pruned it
+// for good: the review of the G4 fix round, its P3-c), and counts as before
+// once the file reads again.
+func TestAProvisionalAlertWhoseRecordCannotBeReadStillCounts(t *testing.T) {
+	h := newHarness(t)
+	task := h.loneGate("PR-12404", "feature", criticQuestion)
+	h.tick()
+	alert := h.events(task.ID, "alert")[0]
+	byID := tasksByID([]registry.Task{h.reload(task.ID)})
+	path := filepath.Join(h.layout.FactoryTaskDir(task.ID), provisionalFile)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !h.e.alertCounts(h.ctx, byID, alert) {
+		t.Error("the alert does not count while its record cannot be read")
+	}
+	if err := os.WriteFile(path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !h.e.alertCounts(h.ctx, byID, alert) {
+		t.Error("the alert does not count once its record reads again")
+	}
+}
+
 // Your recommended answer closes a question coding went on: no amend, no
 // new turn, the alert no longer stands and the screen lets the task be.
 func TestTheRecommendedAnswerToAProvisionalQuestionClosesItWithNoNewTurn(t *testing.T) {

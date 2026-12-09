@@ -234,8 +234,9 @@ func NeedsYouText(entries []string, answered map[string]bool, report, prURL, ref
 // app/b.rb:7): <report>". Each entry is named by its comment id, priority
 // and place alone, a conflict of the base merge by its paths ("1 finding
 // and 1 conflict need your call (conflict in app/a.rb, 2101 P1
-// app/b.rb:3)"); an entry magnum cannot read so is only counted ("1 entry
-// magnum could not read").
+// app/b.rb:3)"), a local review's finding by its local id ("local finding
+// F1 P2 app/c.rb:19"); an entry magnum cannot read so is only counted ("1
+// entry magnum could not read").
 func NeedsYourCall(entries []string, report string) string {
 	s := NeedYourCall(entries)
 	if names := NeedsYouNames(entries); len(names) > 0 {
@@ -269,18 +270,22 @@ func NeedYourCall(entries []string) string {
 }
 
 // NeedsYouNames names the entries by what magnum can read of them (their
-// id, priority and place), and counts the others ("1 entry magnum could not
-// read").
+// id, priority and place; a local review's finding by its local id:
+// "local finding F1 P2 app/a.rb:19"), and counts the others ("1 entry
+// magnum could not read").
 func NeedsYouNames(entries []string) []string {
 	var names []string
 	other := 0
 	for _, entry := range entries {
 		n, ok := ReadNeedsYouEntry(entry)
-		if !ok {
+		switch l, local := ReadLocalEntry(entry); {
+		case ok:
+			names = append(names, n.Name())
+		case local:
+			names = append(names, l.Name())
+		default:
 			other++
-			continue
 		}
-		names = append(names, n.Name())
 	}
 	if other > 0 {
 		names = append(names, textx.Count(other, "entry", "entries")+" magnum could not read")
