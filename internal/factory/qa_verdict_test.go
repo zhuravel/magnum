@@ -738,6 +738,68 @@ func TestTheProbeLeavesOutHiddenTextCodeAndEditors(t *testing.T) {
 	}
 }
 
+// A field's highlight mirror is the field's own value shown again, not
+// text the page shows: an editor draws the HTML source a TEXTAREA holds in
+// a DIV beside it, split around a MARK that shows a variable's preview
+// value. The probe leaves out each of its text nodes that is part of the
+// value, as the field's current value reads (not its markup), white space
+// squashed and character references decoded (a mirror may write the value
+// as HTML, so &nbsp; shows as a space). The same holds beside an INPUT of
+// a text type and an editable element, and for a text node deeper in the
+// sibling. The field may be see-through (opacity 0, under its mirror). The
+// preview value stays, as no field holds it. Nothing on such a page is a
+// defect.
+func TestTheProbeLeavesOutAFieldsHighlightMirror(t *testing.T) {
+	p := runQAProbe(t, "field-mirror.dom.json")
+	for _, want := range []string{"Sign-up form copy", "Agreement text", "Alice", "Offer line", "Bob", "Save to publish the copy."} {
+		if !strings.Contains(p.Text, want) {
+			t.Errorf("the probe's text lacks %q:\n%s", want, p.Text)
+		}
+	}
+	for _, gone := range []string{"js-toggle", "you agree to the", "<strong>", "off,", "{{ friend }}", "<em>", "</em>"} {
+		if strings.Contains(p.Text, gone) {
+			t.Errorf("the probe's text holds %q:\n%s", gone, p.Text)
+		}
+	}
+	if ds := detectQA(QAPage{ID: "P1", Path: "/admin/copy/7/edit"}, p, nil); len(ds) != 0 {
+		t.Errorf("the page got %v: %+v", qaDefectClasses(ds), ds)
+	}
+}
+
+// The mirror rule hides no real defect: on the same page, a tooltip beside
+// the TEXTAREA that shows raw HTML no field holds (the earlier real case
+// of escaped markup) is still one escaped_markup defect, quoting it.
+func TestRawHTMLBesideAFieldsMirrorIsStillADefect(t *testing.T) {
+	p := runQAProbe(t, "field-mirror-tooltip.dom.json")
+	d := wantOneQADefect(t, detectQA(QAPage{ID: "P1", Path: "/admin/copy/7/edit"}, p, nil), QAEscapedMarkup, "P2")
+	if !strings.Contains(d.Quote, "tooltip-long") {
+		t.Errorf("quote = %q, want the tooltip span", d.Quote)
+	}
+	if strings.Contains(p.Text, "js-toggle") {
+		t.Errorf("the probe's text holds the mirror:\n%s", p.Text)
+	}
+}
+
+// Text beside a field is left out only when it is the value of a field
+// that shows: a DIV whose raw HTML the INPUT beside it does not hold, and
+// the mirror of a TEXTAREA that is not shown (display none, so no input
+// the user sees), are text the page shows, and each is an escaped_markup
+// defect.
+func TestTextBesideAFieldThatIsNotItsShownValueIsADefect(t *testing.T) {
+	for page, quote := range map[string]string{
+		"field-mirror-differs.dom.json": `<span class="note">Hello</span>`,
+		"field-mirror-hidden.dom.json":  "</b> is on",
+	} {
+		t.Run(page, func(t *testing.T) {
+			p := runQAProbe(t, page)
+			d := wantOneQADefect(t, detectQA(QAPage{ID: "P1", Path: "/admin/copy"}, p, nil), QAEscapedMarkup, "P2")
+			if !strings.Contains(d.Quote, quote) {
+				t.Errorf("quote = %q, want %q", d.Quote, quote)
+			}
+		})
+	}
+}
+
 // A tool that evaluates the probe as a function body (`return <script>`)
 // gets the probe's JSON, not undefined: the script starts with its
 // expression, not with a comment.

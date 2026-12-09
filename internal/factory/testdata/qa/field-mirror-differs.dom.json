@@ -1,0 +1,19 @@
+{
+  "url": "http://app.example.localhost:3001/admin/copy/8/edit",
+  "status": 200,
+  "title": "Edit copy · Example Shop",
+  "html": {"tag": "html", "children": [
+    {"tag": "head", "children": [
+      {"tag": "title", "children": ["Edit copy · Example Shop"]}
+    ]},
+    {"tag": "body", "children": [
+      {"tag": "div", "attrs": {"class": "field"}, "children": [
+        {"tag": "input", "attrs": {"type": "text"}, "value": "Hello {{ name }}"},
+        {"tag": "div", "children": [
+          "<span class=\"note\">Hello</span> ",
+          {"tag": "mark", "children": ["Alice"]}
+        ]}
+      ]}
+    ]}
+  ]}
+}

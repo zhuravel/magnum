@@ -11,14 +11,18 @@
 //   - checkVisibility() is false for an element without a box: display none on
 //     it or an ancestor, or display contents on it alone (WPT
 //     css/cssom-view/checkVisibility.html); with visibilityProperty, also for a
-//     computed visibility other than visible;
+//     computed visibility other than visible; with opacityProperty, also for
+//     an opacity of 0 on it or an ancestor;
 //   - a Range over a text node has client rects unless an ancestor has
 //     display none;
 //   - visibility inherits; a TreeWalker never enters a shadow root, and
-//     FILTER_REJECT skips a node with its subtree, FILTER_SKIP the node alone.
+//     FILTER_REJECT skips a node with its subtree, FILTER_SKIP the node alone;
+//   - a field's value is its current value, which can differ from its markup:
+//     a TEXTAREA's text and an INPUT's value attribute are only its default.
 // The page is a JSON tree: a node is a string (text) or {tag, attrs, style,
-// children, shadow}; the page has url, status, title, scrollWidth,
-// clientWidth, throw (createTreeWalker throws) and html (the root element).
+// children, shadow, value}, value being a field's current value; the page has
+// url, status, title, scrollWidth, clientWidth, throw (createTreeWalker
+// throws) and html (the root element).
 
 const fs = require("fs");
 const vm = require("vm");
@@ -71,12 +75,23 @@ class FakeFragment extends FakeNode {
 }
 
 class FakeElement extends FakeNode {
-  constructor(tag, attrs, style) {
+  constructor(tag, attrs, style, value) {
     super(ELEMENT_NODE, tag.toUpperCase());
     this.attrs = { ...(attrs || {}) };
     this.style = { ...(style || {}) };
     this.shadowRoot = null;
     this.content = this.nodeName === "TEMPLATE" ? new FakeFragment(null) : undefined;
+    this.currentValue = value;
+  }
+  get value() {
+    if (this.currentValue !== undefined) return this.currentValue;
+    return this.nodeName === "TEXTAREA" ? this.textContent : this.attrs.value || "";
+  }
+  get type() {
+    return (this.attrs.type || "text").toLowerCase();
+  }
+  get textContent() {
+    return this.childNodes.map((c) => (c.nodeType === TEXT_NODE ? c.nodeValue : c.textContent)).join("");
   }
   get isContentEditable() {
     for (let e = this; e; e = flatParent(e)) {
@@ -118,6 +133,9 @@ class FakeElement extends FakeNode {
     if (this.style.display === "contents") return false;
     const o = options || {};
     if ((o.visibilityProperty || o.checkVisibilityCSS) && visibilityOf(this) !== "visible") return false;
+    if (o.opacityProperty || o.checkOpacity) {
+      for (let e = this; e; e = flatParent(e)) if (e.style && String(e.style.opacity) === "0") return false;
+    }
     return true;
   }
   get outerHTML() {
@@ -142,7 +160,7 @@ function visibilityOf(el) {
 
 function build(spec) {
   if (typeof spec === "string") return new FakeText(spec);
-  const e = new FakeElement(spec.tag, spec.attrs, spec.style);
+  const e = new FakeElement(spec.tag, spec.attrs, spec.style, spec.value);
   for (const c of spec.children || []) (e.content || e).append(build(c));
   if (spec.shadow) {
     e.shadowRoot = new FakeFragment(e);

@@ -1,0 +1,40 @@
+{
+  "url": "http://app.example.localhost:3001/admin/copy/7/edit",
+  "status": 200,
+  "title": "Edit copy · Example Shop",
+  "html": {"tag": "html", "children": [
+    {"tag": "head", "children": [
+      {"tag": "title", "children": ["Edit copy · Example Shop"]}
+    ]},
+    {"tag": "body", "children": [
+      {"tag": "h1", "children": ["Sign-up form copy"]},
+      {"tag": "div", "attrs": {"class": "field"}, "children": [
+        {"tag": "label", "children": ["Agreement text"]},
+        {"tag": "div", "attrs": {"class": "field-body"}, "children": [
+          {"tag": "textarea", "style": {"opacity": "0"},
+           "value": "By signing up\n  you agree to the\n  <button class=\"js-toggle\">Terms</button>,\n  {{ name }}.",
+           "children": ["By signing up you agree to the Terms."]},
+          {"tag": "div", "children": [
+            "By signing up\n  you agree to the\n  <button class=\"js-toggle\">Terms</button>,\n  ",
+            {"tag": "mark", "attrs": {"title": "{{ name }}"}, "children": ["Alice"]},
+            ".\n\n"
+          ]},
+          {"tag": "span", "attrs": {"class": "help"}, "children": ["Added <span data-toggle=\"tooltip\" class=\"tooltip-long\">2 days ago</span>"]}
+        ]}
+      ]},
+      {"tag": "div", "attrs": {"class": "field"}, "children": [
+        {"tag": "label", "children": ["Offer line"]},
+        {"tag": "input", "attrs": {"type": "text"}, "value": "Get&nbsp;<strong>$5</strong>&#160;off, {{ friend }}"},
+        {"tag": "span", "children": [
+          {"tag": "span", "children": ["Get <strong>$5</strong> off, "]},
+          {"tag": "mark", "children": ["{{ friend }}"]}
+        ]}
+      ]},
+      {"tag": "div", "attrs": {"class": "field"}, "children": [
+        {"tag": "div", "attrs": {"contenteditable": "true"}, "children": ["Hi <em>{{ name }}</em>"]},
+        {"tag": "div", "children": ["Hi <em>", {"tag": "mark", "children": ["Bob"]}, "</em>"]}
+      ]},
+      {"tag": "p", "children": ["Save to publish the copy."]}
+    ]}
+  ]}
+}

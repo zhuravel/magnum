@@ -44130,6 +44130,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `tui.FactoryApprovals.RulesRead`, `tui.CIInfo.ShownState`, `tui.FindingsInfo.ShownCounts`,
     `tui.FindingsInfo.ShownOpen`, `tui.FindingsInfo.ShownVerdict`, `tui.FactoryRow.ShownWaited`.
 
+- **Visual QA leaves out a field's highlight mirror, its own value shown again** (2026-12-09, a declined QA defect
+  that came to the operator, G8).
+  - Why: visual QA found an `escaped_markup` defect (P2) on an admin editor page. The page edits a piece of copy in a
+    TEXTAREA that holds its HTML source. Beside it, a sibling under one wrapper, a DIV shows the same text again, with
+    its template variables (`{{ name }}`) in MARK elements, some of them showing a preview value. The app escapes
+    that text on purpose: the DIV is a highlight mirror of the field. The probe left out the TEXTAREA but read the
+    mirror as text the page shows, so `escapedMarkup` reported the HTML source. The writer declined the defect, and
+    was right to, and the decline came to the operator as a decision. A field's highlight mirror is input shown
+    again, not text the page shows.
+  - The rule: the probe (`qa_probe.js`) leaves out a text node that is a sibling of a field that shows, or that sits
+    in a sibling's subtree, when its text is part of the field's value. A field is a TEXTAREA, an INPUT of a text
+    type (text, search, url, email, tel) or an editable element, and its value is `.value`, or the text of an
+    editable element. Each text node counts on its own, as the MARK elements and their preview values split the
+    mirror: no field holds a preview value, so it stays in the text.
+  - The shape: the field must show. It has a box and its visibility is visible (`checkVisibility`). A field the user
+    does not see is no input, so text built from its value stays the page's own: a hidden TEXTAREA whose HTML a
+    DIV should render but shows as source is still a defect. Opacity does not count: the real mirror lies over its
+    field, which stays see-through (opacity 0) until the pointer is on it. The match squashes white space on both
+    sides, and also tries the value with its common character references decoded (the five of XML, `&nbsp;`, a few
+    typographic ones and the numeric ones). A mirror that writes the value as HTML shows `&nbsp;` as a space, so a
+    text node with a tag and such a space would otherwise stay a false defect. The probe decodes them itself, never
+    through `innerHTML`, which a page with Trusted Types would refuse and report.
+  - What stays a defect: raw HTML that no field holds, also beside a field (a tooltip next to the TEXTAREA, as in
+    the earlier real case), a mirror whose markup the INPUT beside it does not hold, and the mirror of a field that
+    does not show. The risk left: a live preview that is a direct sibling of its field and shows the field's source
+    without rendering it looks the same as a mirror in the page, so it is left out too.
+  - Tests: `TestTheProbeLeavesOutAFieldsHighlightMirror`, `TestRawHTMLBesideAFieldsMirrorIsStillADefect` and
+    `TestTextBesideAFieldThatIsNotItsShownValueIsADefect`. The fake DOM (`testdata/qa/probe-harness.js`) now gives a
+    field its current value (`value` in a page's JSON), an INPUT its type, an element its text, and
+    `checkVisibility` its opacity option. On the real case's saved page in headless Chrome, the old probe found the
+    9 tags of the defect and the new one found none; the 42 lines it left out were all mirrors of the page's
+    TEXTAREAs.
+  - No migration, no new configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
