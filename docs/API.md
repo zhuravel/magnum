@@ -25739,6 +25739,11 @@ func DetailsOf(details map[string]CallDetail, entries []string) map[string]CallD
     DetailsOf are the details of details whose comment ids entries name (nil for
     none): a group carries the details of its own entries alone.
 
+func EndsAuthorsCall(fix string) bool
+    EndsAuthorsCall reports whether fix, a finding's Fix, ends with the author's
+    call, its apostrophe typed or typographic: the factory's local review reads
+    a judge's Fix so (review_question.go's fixRecommendation).
+
 func EnforcedMissing(pr store.PR, g store.GitHubRequiredChecks) []string
     EnforcedMissing are the checks g, GitHub's list of what its rulesets or
     branch protection require on g.Branch, names that have no run at pr's head,
@@ -25876,6 +25881,10 @@ func HandedMergeOf(commits []gitx.CommitIdentity, head, email string) (string, b
     the merge) is none: the daemon's Workflows token carries the merge alone.
     Whether it changes workflow files, and whether the commit it merges is on
     the base as GitHub has it, are the caller's.
+
+func HasAuthorsCall(text string) bool
+    HasAuthorsCall reports whether text holds the author's call ("This is the
+    author's call."), its apostrophe typed or typographic.
 
 func HeadRead(pr store.PR) bool
     HeadRead reports whether pr's stored checks are its head's, every one
@@ -26084,8 +26093,8 @@ func OpenP3(sum store.ReviewSummary) int
 
 func OptionalBody(body string) bool
     OptionalBody reports whether body, a comment of magnum's, is a P3 whose
-    Fix ends with the author's call, its apostrophe typed or typographic
-    ("author’s", U+2019: a reviewer's model writes either).
+    Fix ends with the author's call (HasAuthorsCall: its apostrophe typed or
+    typographic).
 
 func OptionalCallsWords(links []string) string
     OptionalCallsWords names the optional calls whose links are links,

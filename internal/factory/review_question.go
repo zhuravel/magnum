@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 )
 
 // questionContextMax bounds the context of a question raised from a
@@ -29,10 +30,6 @@ const questionContextMax = 16 << 10
 // keepIt is the answer to a product question of the local review that
 // keeps the code as it is (its option's label).
 const keepIt = "keep it"
-
-// authorsCall is how the judge's Fix ends when it names options and leaves
-// the choice to the PR's author: no recommendation follows from it.
-const authorsCall = "This is the author's call."
 
 // reviewQuestion is finding q of round `round` (cycle number n) as a
 // question of the review stage: its title the text; its place on a line of
@@ -100,15 +97,17 @@ var (
 )
 
 // fixRecommendation is the recommendation a finding's body gives through
-// its Fix: one that names a change and does not leave it to the author
-// (authorsCall) recommends "change it", and why is the Fix's first sentence
-// on one line. ok is false for none, and why then says why there is none.
+// its Fix: one that names a change and does not leave it to the PR's author
+// (a Fix that names options ends "This is the author's call.", its
+// apostrophe typed or typographic: fixwork.EndsAuthorsCall) recommends
+// "change it", and why is the Fix's first sentence on one line. ok is
+// false for none, and why then says why there is none.
 func fixRecommendation(body string) (why string, ok bool) {
 	fix := findingFix(body)
 	switch {
 	case fix == "":
 		return "the review names no fix to recommend", false
-	case strings.HasSuffix(fix, authorsCall):
+	case fixwork.EndsAuthorsCall(fix):
 		return "the review's fix leaves the choice to the author", false
 	}
 	if i := strings.Index(fix, ". "); i > 0 {

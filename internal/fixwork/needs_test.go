@@ -75,6 +75,24 @@ func TestAP3WhoseFixEndsTheAuthorsCallWithEitherApostropheIsOptional(t *testing.
 	}
 }
 
+// The local review's judge ends a Fix that leaves the choice to the author
+// with the same sentence, and reads it through the same apostrophes as
+// OptionalBody: a Fix that ends with it in either, after trailing space, and
+// none that only holds it before more words.
+func TestEndsAuthorsCallReadsEitherApostrophe(t *testing.T) {
+	for fix, want := range map[string]bool{
+		"Show a note, or hide the page. This is the author's call.":   true,
+		"Show a note, or hide the page. This is the author’s call.  ": true,
+		"This is the author’s call. Show a note above the table.":     false,
+		"Show a note, or hide the page. This is the authors call.":    false,
+		"Show a note above the table while collection is off.":        false,
+	} {
+		if got := EndsAuthorsCall(fix); got != want {
+			t.Errorf("EndsAuthorsCall(%q) = %v, want %v", fix, got, want)
+		}
+	}
+}
+
 // Only a P3 at a path and line, with its thread's id, can be an optional
 // call; any other entry under Optional calls holds as Needs you does.
 func TestOnlyAP3AtAPlaceCanBeAnOptionalCall(t *testing.T) {

@@ -51,8 +51,10 @@ func TestAQuestionFromAFindingKeepsTheWholeFinding(t *testing.T) {
 
 // A finding whose Fix names one change, leaving nothing to the author,
 // recommends "change it", its why the Fix's first sentence on one line; one
-// whose Fix ends with the author's call, or that has none, recommends
-// nothing and says why once, never "no recommendation:" again.
+// whose Fix ends with the author's call, its apostrophe typed or
+// typographic ("author’s", U+2019, as a judge may write it), or that has
+// none, recommends nothing and says why once, never "no recommendation:"
+// again.
 func TestAFindingsFixRecommendsChangeIt(t *testing.T) {
 	got := reviewQuestion(logQuestion("Show a note above the table while\ncollection is off. Keep the table as it is."), 1, 1)
 	if got.Recommended == nil || got.Options[*got.Recommended].Label != changeIt || got.Why != "Show a note above the table while collection is off." {
@@ -60,6 +62,7 @@ func TestAFindingsFixRecommendsChangeIt(t *testing.T) {
 	}
 	for fix, why := range map[string]string{
 		"Show a note, or hide the page. This is the author's call.": "the review's fix leaves the choice to the author",
+		"Show a note, or hide the page. This is the author’s call.": "the review's fix leaves the choice to the author",
 		"": "the review names no fix to recommend",
 	} {
 		q := logQuestion(fix)

@@ -43631,6 +43631,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     not taken again.
   - No migration, no new configuration key, no new dependency. New export: `registry.Registry.EventsSince`.
 
+- **The local review reads the author's call with a typographic apostrophe too** (2026-12-09, after the G4 fix
+  round; extends the entry on `OptionalBody` above).
+  - Why: `fixRecommendation` (`internal/factory/review_question.go`) checked that a judge's Fix ends "This is the
+    author's call." with the ASCII apostrophe alone. A Fix ending "author’s" (U+2019) was read as one change, and
+    its question recommended "change it" where the judge left the choice to the author.
+  - The rule: one normalizer in fixwork (`typedApostrophes`) is behind both checks of the sentence:
+    `fixwork.HasAuthorsCall` (magnum's own P3 comment, `OptionalBody`) and `fixwork.EndsAuthorsCall` (the local
+    review's Fix). The factory's own copy of the sentence is gone, so the two cannot drift.
+  - No migration, no new configuration key, no new dependency. New exports: `fixwork.HasAuthorsCall`,
+    `fixwork.EndsAuthorsCall`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

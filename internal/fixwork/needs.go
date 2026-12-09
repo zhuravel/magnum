@@ -184,11 +184,29 @@ func AnsweredOf(entries []string, answered map[string]bool) []string {
 // are the author's to choose between (skills/magnum-review/SKILL.md).
 const authorsCallSentence = "This is the author's call."
 
+// typedApostrophes is s with each typographic apostrophe ("’", U+2019) as
+// the typed one: a reviewer's model writes either, so every check of the
+// author's call (HasAuthorsCall, EndsAuthorsCall) reads s through it.
+func typedApostrophes(s string) string { return strings.ReplaceAll(s, "’", "'") }
+
+// HasAuthorsCall reports whether text holds the author's call ("This is
+// the author's call."), its apostrophe typed or typographic.
+func HasAuthorsCall(text string) bool {
+	return strings.Contains(typedApostrophes(text), authorsCallSentence)
+}
+
+// EndsAuthorsCall reports whether fix, a finding's Fix, ends with the
+// author's call, its apostrophe typed or typographic: the factory's local
+// review reads a judge's Fix so (review_question.go's fixRecommendation).
+func EndsAuthorsCall(fix string) bool {
+	return strings.HasSuffix(typedApostrophes(strings.TrimSpace(fix)), authorsCallSentence)
+}
+
 // OptionalBody reports whether body, a comment of magnum's, is a P3 whose
-// Fix ends with the author's call, its apostrophe typed or typographic
-// ("author’s", U+2019: a reviewer's model writes either).
+// Fix ends with the author's call (HasAuthorsCall: its apostrophe typed or
+// typographic).
 func OptionalBody(body string) bool {
-	return strings.HasPrefix(strings.TrimSpace(body), "**[P3]") && strings.Contains(strings.ReplaceAll(body, "’", "'"), authorsCallSentence)
+	return strings.HasPrefix(strings.TrimSpace(body), "**[P3]") && HasAuthorsCall(body)
 }
 
 // OptionalEntry reads entry, one of a fixer's "## Optional calls", as an
