@@ -189,9 +189,9 @@ type stagingQAFixed struct {
 // the probe's nonce, why it walks again (harness, disturbed: "" for a first
 // walk), when it started, when its walker was asked, whether its verdict was
 // nudged (and the hash of the one refused), when it ended, how and why, what
-// cut an interrupted one, its rows' counts and its bugs, and its report
-// (Report: report.pdf in its folder, "" until written; Copied: the copy's
-// path in [factory] qa_reports_dir). Role counts the BLOCKED rows that need a
+// cut an interrupted one, its rows' counts and its bugs (its report.pdf is
+// printed into its folder off the loop, staging_qa_report.go, and recorded
+// nowhere here). Role counts the BLOCKED rows that need a
 // role the walk is not signed in as (QACauseRole), apart from Blocked: they
 // neither fail the walk nor walk it again, and its words name them.
 type stagingQARun struct {
@@ -217,8 +217,6 @@ type stagingQARun struct {
 	Role     int       `json:"role,omitempty"`
 	Bugs     int       `json:"bugs,omitempty"`
 	BugsFile string    `json:"bugs_file,omitempty"`
-	Report   string    `json:"report,omitempty"`
-	Copied   string    `json:"copied,omitempty"`
 }
 
 // stagingBugs is qa-bugs.json in a run's folder: the env, the head, the run

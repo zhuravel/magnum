@@ -44302,6 +44302,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     is copied, through an `os.Root`, never replacing a file. The report never fails a walk.
   - The PR status file gets the env's QA result in fixed words and counts (`prstatus.StagingQA`, an optional field
     under v=1), which the status comment shows as a "QA · <env>" row.
+  - Where an own PR's QA shows: its row and card on the factory screen show it as a task's do, read from its record
+    once per frame. An env whose QA needs the operator, or whose bugs the fix lane refused, puts the row in NEEDS
+    YOU with the new class `staging_qa`, whatever magnum's look says of the PR. QA is the factory's work, not
+    magnum's review. The same wait is one item per PR and env in `needs.json` (`owner/repo#N QA on <env>`), so the
+    screen, the toast and `factory status --json` agree. It counts while magnum's registry reads the PR open and not
+    a draft. `magnum factory retry <owner/name#N> --staging <env>` is his word on it. The request carries the PR's
+    repository and number in place of a task.
   - `magnum doctor` runs each QA-on env's `sign_in` with `--check` appended, so a missing secret shows before a
     walk needs it. magnum's config still never says where the secret lives: the program reads it and names what is
     missing.
@@ -44313,12 +44320,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestYourOwnPRsQASiteIsNamedAfterItsIssue`, `TestARoleBlockedRowPassesTheRestAndSaysSo`,
     `TestAJudgedWalksReportIsPrintedAndCopied`, `TestAFailedPrintLeavesTheWalksOutcome`,
     `TestAskWalkMakesTheFixRowAWorkLacks`, `TestAskFixAgainNudgesTheLiveWalkerOnly`,
-    `TestTheTicketKeepsTheQANotesFieldButNoComment`, the report's tests in `qa_pdf_test.go`, the sign-in check's
+    `TestTheTicketKeepsTheQANotesFieldButNoComment`, `TestYourOwnPRsRowShowsItsStagingQAAsATasksDoes`,
+    `TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth`, `TestYourOwnPRsQAWaitCountsWhileYouCanActOnIt`,
+    `TestThePRStatusFileCarriesEachEnvsQA`, `TestYourWordOnYourOwnPRsStagingQA`,
+    `TestFactoryRetryStagingOfYourOwnPRSendsThePR`, the report's tests in `qa_pdf_test.go`, the sign-in check's
     in `staging_qa_signin_check_test.go` and `doctor_staging_test.go`, and the status field's in
     `prstatus_qa_test.go` and `status_comment_factory_qa_test.go`.
   - No migration, no new dependency. New configuration key: `[factory] qa_reports_dir`. New exports:
     `config.Factory.QAReportsDir`, `config.Factory.QAReportsPath`, `factory.CheckSignIn`, `factory.QACauseRole`,
-    `prstatus.StagingQA`, `prstatus.QAState` and its states.
+    `prstatus.StagingQA`, `prstatus.QAState` and its states, `factory.RetryPayload.Repo` and `.Number`,
+    `waits.ClassStagingQA`.
 
 ## Learned rules
 
