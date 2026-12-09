@@ -43601,6 +43601,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     names the finding at "app/a.rb:19" (`namesLocal`, as `namesNeedsYouID` treats a call's link).
   - No migration, no new configuration key, no new dependency, no new export.
 
+- **What waits on you counts only while you can still act on it** (2026-12-09, the G4 fix round's items 1, 2, 5, 6,
+  7 and 10; amends "The factory's "N need you" is a list" above).
+  - Why: the G4 change made an alert count while it stands (`alertStands`), for up to `alertOnce` (30 days).
+    `alertStands` was written to decide whether a pending alert fires once, and some of its stands never end: the
+    look's raise of what loops left you stands while the look's record keeps it raised, and nothing prunes that
+    record when the PR merges or closes; an alert whose PR work cannot be found (a key the scrub masked) stands
+    so it is delivered; the alert that coding went on a question's recommended answer stands while the question
+    is open, also for a task that is done or stopped. Each would count in every toast and in needs.json for 30
+    days.
+  - The rule (`alertCounts`, which `standingAlerts` and `seedShown` use; `alertStands` still decides alone whether a
+    pending alert fires): an alert counts while it stands and can still be acted on. A task's own wait counts while
+    the task is not done or stopped (`waitsOnYou`; the provisional answer's alert now stands only then, so it
+    neither toasts nor counts for an ended task). An ended task's leftovers (a copy whose release was refused, a
+    server left, a copy kept) are what you act on, and count while they last. A fix lane's alert counts while its
+    PR work exists and magnum's registry does not read the PR merged or closed (`fixAlertCounts`); a read that
+    fails counts, since what stops counting is pruned for good. An alert whose work cannot be found is still
+    delivered, never dropped, and counts for nothing: its toast says `factory: nothing needs you` beside its line.
+    Rejected: clearing the look's record in `lookCand`'s closed branch alone, which would fix the look's raise
+    but not a held loop's attention or an alert of no work.
+  - Since when: a wait counts from the newest standing alert of the same line (the older of it and a task's row's
+    last change), so an older alert of a wait that came back, which a restart takes again, does not date it
+    earlier; a PR counts from the oldest of its lines, each from its newest alert.
+  - A PR's item takes its words, line and short wait from its held loop's alert when that alert counts, whatever
+    alert came first, and its report from the loop that holds it (held, its attention not lifted), whichever.
+  - After a start, `seedShown` reads the alerts of the last `alertOnce` (`registry.EventsSince`) up to
+    alerts.json's `through`, not the newest 256, and takes the newest of each task's alerts in the same words. A
+    read that fails is tried again at a later tick (`alertDelivery.seedFrom`). A wait lifted before a restart is
+    not taken again.
+  - No migration, no new configuration key, no new dependency. New export: `registry.Registry.EventsSince`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

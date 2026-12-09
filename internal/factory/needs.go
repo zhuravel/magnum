@@ -7,21 +7,26 @@ package factory
 // count and the list never differ:
 //
 //   - every task that waits on you, by its id, in its wait's words, since
-//     the oldest of its row's last change and its standing alerts of the
-//     same wait;
+//     the older of its row's last change and the newest standing alert of
+//     the same wait (an older one stands again when the wait came back);
 //   - every task whose alert stands though it waits on nothing (an ended
 //     task's leftovers: a copy's release refused, a server left), by its id;
 //   - every PR the fix lane alerted on whose alert stands, news aside, by
-//     its key ("example/shop#7"), with the report of its loop held for you;
+//     its key ("example/shop#7"): in its held loop's words when that alert
+//     stands, with the report of the fixer whose loop holds it, since the
+//     oldest of its waits (each from its newest standing alert);
 //   - the factory's own blockers, by "factory:" and the hold's key,
 //     scrubbed (blockerKeys).
 //
-// An alert stands as alertStands says, toasted or not: the delivery keeps
-// the alerts it settled that stood (alertDelivery.shown), prunes them each
-// tick, and after a restart takes them again from the newest alerts it had
-// settled (seedShown). The daemon writes the list each tick it changed
-// (saveNeeds), with its pid and the time; the CLI reads it only while that
-// pid runs (ReadNeeds), as it reads work.json.
+// An alert counts as alertCounts says, toasted or not: while it stands and
+// can still be acted on (a task's own wait not ended, a PR's work there and
+// its PR not merged or closed). The delivery keeps the alerts it settled
+// that stood (alertDelivery.shown), prunes them each tick, and after a
+// restart takes them again from the alerts it had settled within alertOnce
+// (seedShown, tried again at a later tick when its read fails). The daemon
+// writes the list each tick it changed (saveNeeds), with its pid and the
+// time; the CLI reads it only while that pid runs (ReadNeeds), as it reads
+// work.json.
 
 import (
 	"bytes"
@@ -105,52 +110,37 @@ func ReadNeeds(l paths.Layout) (NeedsRecord, bool, error) {
 }
 
 // needsOf is what waits on you (the file's doc), of tasks and the alerts
-// that stand (standingAlerts), oldest wait first; the toast's count is its
+// that count (standingAlerts), oldest wait first; the toast's count is its
 // length.
 func (e *Engine) needsOf(ctx context.Context, tasks []registry.Task, standing []*pendingAlert) []NeedItem {
 	byKey := map[string]*NeedItem{}
-	add := func(it NeedItem) { // a key once: a task since its oldest alert of the same wait, a PR since its oldest that stands
-		cur, ok := byKey[it.Key]
-		switch {
-		case !ok:
-			byKey[it.Key] = &it
-		case it.Since.IsZero() || cur.Kind == NeedTask && it.Line != cur.Line:
-		case cur.Since.IsZero() || it.Since.Before(cur.Since):
-			cur.Since = it.Since
-		}
-	}
-	byID := tasksByID(tasks)
 	for _, t := range tasks {
 		if waitsOnYou(t) {
 			words := scrub.Text(TaskKey(t) + ": " + waitsYou + ": " + t.WaitsWhat)
-			add(taskNeed(t, words, alertLine(words), t.Updated))
+			it := taskNeed(t, words, alertLine(words), t.Updated)
+			byKey[it.Key] = &it
 		}
 	}
-	for _, p := range standing {
-		key := e.alertNeedKey(p.ev)
-		switch a, fix := readFixAlert(p.ev.Text); {
-		case key == "" || strings.HasPrefix(key, NeedFactory+":"): // news; a blocker's, which the blockers below list
-		case fix:
-			add(NeedItem{Key: key, Kind: NeedPR, Line: a.line(), Wait: a.short, Words: p.ev.Text, Report: e.heldReport(ctx, a),
-				Repo: a.repo, PR: a.number, Since: p.ev.At})
-		default:
-			t, ok := byID[p.ev.TaskID]
-			if !ok {
-				t = registry.Task{ID: p.ev.TaskID}
-			}
-			add(taskNeed(t, p.ev.Text, p.line, p.ev.At))
+	newest := e.needAlerts(standing, tasksByID(tasks), byKey)
+	for _, b := range e.blockerNeeds() {
+		if _, ok := byKey[b.Key]; !ok {
+			byKey[b.Key] = &b
 		}
-	}
-	for k, key := range e.blockerKeys() {
-		words := scrub.Text("factory: " + waitsYou + ": " + e.blockers[k])
-		it := NeedItem{Key: key, Kind: NeedFactory, Line: alertLine(words), Wait: needWait(words), Words: words}
-		if h := e.holds[k]; h != nil {
-			it.Since = h.Since.UTC()
-		}
-		add(it)
 	}
 	out := make([]NeedItem, 0, len(byKey))
-	for _, it := range byKey {
+	for key, it := range byKey {
+		var at time.Time // the oldest of its waits' newest alerts: a task's own wait's alone
+		for line, t := range newest[key] {
+			if (it.Kind != NeedTask || line == it.Line) && (at.IsZero() || t.Before(at)) {
+				at = t
+			}
+		}
+		if !at.IsZero() && (it.Since.IsZero() || at.Before(it.Since)) {
+			it.Since = at.UTC()
+		}
+		if it.Kind == NeedPR {
+			it.Report = e.heldReport(ctx, it.Repo, it.PR)
+		}
 		out = append(out, *it)
 	}
 	slices.SortFunc(out, func(a, b NeedItem) int { // the oldest wait first, one of no known start last
@@ -162,6 +152,61 @@ func (e *Engine) needsOf(ctx context.Context, tasks []registry.Task, standing []
 		}
 		return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(a.Key, b.Key))
 	})
+	return out
+}
+
+// needAlerts adds to byKey what the alerts that count wait on you for,
+// each key once (a task's row first, else its first alert; a PR's in its
+// held loop's alert's words when one counts, else its first's), and
+// returns, by key and by line, when the newest of those alerts was raised.
+// The factory's own alerts are its blockers' (blockerNeeds), and news
+// waits on nobody.
+func (e *Engine) needAlerts(standing []*pendingAlert, byID map[int64]registry.Task, byKey map[string]*NeedItem) map[string]map[string]time.Time {
+	newest := map[string]map[string]time.Time{}
+	held := map[string]bool{} // a PR's item has its held loop's words
+	for _, p := range standing {
+		key := e.alertNeedKey(p.ev)
+		if key == "" || strings.HasPrefix(key, NeedFactory+":") {
+			continue
+		}
+		it := NeedItem{Key: key}
+		if a, fix := readFixAlert(p.ev.Text); fix {
+			it = NeedItem{Key: key, Kind: NeedPR, Line: a.line(), Wait: a.short, Words: p.ev.Text, Repo: a.repo, PR: a.number}
+			if _, ok := byKey[key]; !ok || a.kind == fixAlertHeld && !held[key] {
+				byKey[key], held[key] = &it, a.kind == fixAlertHeld
+			}
+		} else if _, ok := byKey[key]; !ok {
+			t, ok := byID[p.ev.TaskID]
+			if !ok {
+				t = registry.Task{ID: p.ev.TaskID}
+			}
+			it = taskNeed(t, p.ev.Text, p.line, time.Time{})
+			byKey[key] = &it
+		} else {
+			it.Line = p.line
+		}
+		if newest[key] == nil {
+			newest[key] = map[string]time.Time{}
+		}
+		if p.ev.At.After(newest[key][it.Line]) {
+			newest[key][it.Line] = p.ev.At
+		}
+	}
+	return newest
+}
+
+// blockerNeeds are the factory's blockers as what waits on you, by their
+// keys (blockerKeys), each since its hold began when the hold is known.
+func (e *Engine) blockerNeeds() []NeedItem {
+	var out []NeedItem
+	for k, key := range e.blockerKeys() {
+		words := scrub.Text("factory: " + waitsYou + ": " + e.blockers[k])
+		it := NeedItem{Key: key, Kind: NeedFactory, Line: alertLine(words), Wait: needWait(words), Words: words}
+		if h := e.holds[k]; h != nil {
+			it.Since = h.Since.UTC()
+		}
+		out = append(out, it)
+	}
 	return out
 }
 
@@ -223,38 +268,56 @@ func (e *Engine) blockerKeys() map[string]string {
 	return out
 }
 
-// heldReport is the report of the fixer whose loop holds a's PR for you (a
-// fix lane's alert of a held loop's attention); "" for any other alert, or
-// a record that cannot be read.
-func (e *Engine) heldReport(ctx context.Context, a fixAlert) string {
-	if a.kind != fixAlertHeld {
-		return ""
-	}
-	w, err := e.reg.PRWorkOf(ctx, a.repo, a.number)
-	if err != nil {
+// heldReport is the report of the fixer whose loop holds PR repo#number
+// for you: its work is held, and its loop's attention stands (not lifted),
+// whichever of the PR's alerts came first; "" for none, or a record that
+// cannot be read.
+func (e *Engine) heldReport(ctx context.Context, repo string, number int) string {
+	w, err := e.reg.PRWorkOf(ctx, repo, number)
+	if err != nil || w.Phase != registry.PRWorkHeld {
 		return ""
 	}
 	l, ok, err := e.readLoop(w)
-	if err != nil || !ok {
+	if err != nil || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero() {
 		return ""
 	}
 	return l.Report
 }
 
-// standingAlerts are the alerts that stand now and wait on someone (news
-// aside), of tasks: the pending ones not settled yet, and the ones the
-// delivery settled that stood then (shown), which it prunes of those that
-// no longer stand or are alertOnce old (the dedupe store's window, the one
-// seedShown reads within).
+// alertCounts reports whether alert ev counts as a wait on you now (what
+// waits on you: the toast's count, needs.json): it waits on someone (news
+// aside), it stands (alertStands, which alone decides whether a pending
+// alert fires), and it can still be acted on, which a fix lane's says
+// (fixAlertCounts: its work exists, its PR is not merged or closed). A
+// task's own wait can be acted on while the task has not ended
+// (alertStands: waitsOnYou, a provisional answer's open question); an
+// ended task's leftovers (a copy whose release was refused, a server left)
+// are what you act on, and count while they last. What counts goes on
+// counting until it stops, for up to alertOnce (standingAlerts).
+func (e *Engine) alertCounts(ctx context.Context, byID map[int64]registry.Task, ev registry.Event) bool {
+	if newsAlert(ev.Text) {
+		return false
+	}
+	if a, ok := readFixAlert(ev.Text); ok {
+		return e.fixAlertCounts(ctx, a, ev)
+	}
+	return e.alertStands(ctx, byID, ev)
+}
+
+// standingAlerts are the alerts that count now (alertCounts), of tasks:
+// the pending ones not settled yet, and the ones the delivery settled that
+// stood then (shown), which it prunes of those that no longer count or are
+// alertOnce old (the dedupe store's window, the one seedShown reads
+// within).
 func (e *Engine) standingAlerts(ctx context.Context, tasks []registry.Task) []*pendingAlert {
 	a, now := &e.alerts, e.now()
 	byID := tasksByID(tasks)
 	a.shown = slices.DeleteFunc(a.shown, func(p *pendingAlert) bool {
-		return now.Sub(p.ev.At) >= alertOnce || !e.alertStands(ctx, byID, p.ev)
+		return now.Sub(p.ev.At) >= alertOnce || !e.alertCounts(ctx, byID, p.ev)
 	})
 	var out []*pendingAlert
 	for _, p := range a.pending {
-		if !p.settled && !newsAlert(p.ev.Text) && e.alertStands(ctx, byID, p.ev) {
+		if !p.settled && e.alertCounts(ctx, byID, p.ev) {
 			out = append(out, p)
 		}
 	}
@@ -270,29 +333,39 @@ func (e *Engine) settleShown(p *pendingAlert) {
 	}
 }
 
-// needsSeed bounds the alerts seedShown reads after a start.
-const needsSeed = 256
-
-// seedShown takes, once after a start, the alerts the last daemon settled
-// (through and before) that still stand and wait on someone, from the
-// newest needsSeed alerts within alertOnce of now: a wait toasted before
-// the restart still counts.
-func (e *Engine) seedShown(ctx context.Context, now time.Time, tasks []registry.Task, through int64) {
-	if through == 0 {
-		return
-	}
-	evs, err := e.reg.RecentEvents(ctx, needsSeed, "alert")
+// seedShown takes, after a start, the alerts the last daemon settled
+// (through and before) within alertOnce of now that still count
+// (alertCounts), before the ones this daemon settled since: a wait toasted
+// before the restart still counts. Of alerts of one task in the same words
+// it takes the newest alone (they count alike, and the newest says when
+// the wait last began). It reports whether the read worked: one that failed
+// is tried again at a later tick (readAlerts).
+func (e *Engine) seedShown(ctx context.Context, now time.Time, tasks []registry.Task, through int64) bool {
+	evs, err := e.reg.EventsSince(ctx, now.Add(-alertOnce), "alert")
 	if err != nil {
-		e.log.Warn("the alerts' delivery: read the alerts that may still stand", "err", err)
-		return
+		e.log.Warn("the alerts' delivery: read the alerts that may still stand; tried again on the next tick", "err", err)
+		return false
 	}
 	byID := tasksByID(tasks)
+	type same struct {
+		task int64
+		text string
+	}
+	seen := map[same]bool{}
+	var seeded []*pendingAlert
 	for _, ev := range slices.Backward(evs) {
-		if ev.ID > through || now.Sub(ev.At) >= alertOnce || newsAlert(ev.Text) || !e.alertStands(ctx, byID, ev) {
+		k := same{ev.TaskID, ev.Text}
+		if ev.ID > through || seen[k] {
 			continue
 		}
-		e.alerts.shown = append(e.alerts.shown, &pendingAlert{ev: ev, key: alertKey(ev), line: alertLine(ev.Text), settled: true})
+		if seen[k] = true; !e.alertCounts(ctx, byID, ev) {
+			continue
+		}
+		seeded = append(seeded, &pendingAlert{ev: ev, key: alertKey(ev), line: alertLine(ev.Text), settled: true})
 	}
+	slices.Reverse(seeded)
+	e.alerts.shown = append(seeded, e.alerts.shown...)
+	return true
 }
 
 // saveNeeds writes needs.json when what waits on you changed since its last

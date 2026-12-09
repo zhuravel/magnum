@@ -21796,6 +21796,10 @@ func (r *Registry) EventsAfter(ctx context.Context, after int64, limit int, kind
     after (an id; 0: from the first), of every task and of the daemon itself,
     oldest first, at most limit of them (limit <= 0: all). No kind is no event.
 
+func (r *Registry) EventsSince(ctx context.Context, since time.Time, kinds ...string) ([]Event, error)
+    EventsSince returns the events of the given kinds written at or after since,
+    of every task and of the daemon itself, oldest first. No kind is no event.
+
 func (r *Registry) Findings(ctx context.Context, taskID int64) ([]Finding, error)
     Findings returns a task's findings in the order they were first seen.
 
@@ -26079,8 +26083,9 @@ func OpenP3(sum store.ReviewSummary) int
     number of open findings (OpenProblems counts them all then).
 
 func OptionalBody(body string) bool
-    OptionalBody reports whether body, a comment of magnum's, is a P3 whose Fix
-    ends with the author's call.
+    OptionalBody reports whether body, a comment of magnum's, is a P3 whose
+    Fix ends with the author's call, its apostrophe typed or typographic
+    ("author’s", U+2019: a reviewer's model writes either).
 
 func OptionalCallsWords(links []string) string
     OptionalCallsWords names the optional calls whose links are links,

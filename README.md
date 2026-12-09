@@ -7192,12 +7192,17 @@ notification through osascript when herdr cannot show it), the alerts within 2 m
 one, `factory: 3 need you · PR-12345 questions · PR-12360 ready to push`, whose count is everything that waits on
 you when it fires, the factory's own blockers included. The toast's lines name what is new. What else waits on you
 (a wait that a toast before named and that still stands, a task that waits with no alert of its own) follows them,
-up to 5 by name: `factory: 2 need you · example/shop#7 your call · +1 from before (PR-12345 questions)`. The
+up to 5 by name: `factory: 2 need you · example/shop#7 your call · +1 from before (PR-12345 questions)`. A wait
+counts only while you can still act on it: a task's own wait while the task is not done or stopped, a PR's while
+the fix lane has its work and magnum's registry does not read the PR merged or closed (a PR alert whose words name
+no work the factory can read is still shown, and counts for nothing). An ended task's leftovers, such as a copy
+whose release was refused, count while they last. The
 daemon keeps the same items in `factory/needs.json` beside `factory.db`, with its pid and the time, and writes
 the file again each time they change: each item's `key` (a task's id, a PR's `owner/repo#N`, `factory:` and a
 blocker's hold), `kind` (`task`, `pr`, `factory`), its `line` and short `wait` as the toast says them, its
-`words` as its alert has them (scrubbed), the fixer's `report` of a PR held for you, its `repo`, `task`, `pr`, and
-`since`, when it began to wait. `magnum factory status --json` prints it as `needs_you`. A task's workspaces in the factory's herdr session also
+`words` as its alert has them (scrubbed; a PR's are its held loop's when that alert stands), the fixer's `report`
+of a PR whose loop holds it for you, its `repo`, `task`, `pr`, and `since`, when it began to wait (a wait that came
+back counts from its newest alert). `magnum factory status --json` prints it as `needs_you`. A task's workspaces in the factory's herdr session also
 carry its sidebar token, `needs you: <task>: <what>` while it waits on you (`needs you: PR-12345: 1 product
 question`, `needs you: PR-12345: 3 questions`: the task and its wait as home's narrow row says it, beside herdr's own
 status of the workspace's agent, which may read `blocked` while it idles) and empty once it does not, sent again every

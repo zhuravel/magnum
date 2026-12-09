@@ -135,8 +135,10 @@ type alertDelivery struct {
 	// shown are the alerts the delivery settled that stood then and wait on
 	// someone (news aside), oldest first: they count while they stand
 	// (needs.go: standingAlerts prunes them, seedShown takes them again after
-	// a start).
-	shown []*pendingAlert
+	// a start). seedFrom is the start's through while seedShown has yet to
+	// read the alerts up to it (0: done, or nothing to take).
+	shown    []*pendingAlert
+	seedFrom int64
 	// fails counts the toasts in a row that failed; retryAt is when the
 	// next may be tried.
 	fails   int
@@ -233,7 +235,9 @@ func (e *Engine) toastAlerts(ctx context.Context, now time.Time, tasks []registr
 // says how far the delivery went, on the first) into the batch. With no
 // readable alerts.json, an alert older than alertHistory that no longer
 // stands is settled in silence; one that stands is delivered as any. The
-// first read after a start takes the holds the alerts' events named.
+// first read after a start takes the holds the alerts' events named, and
+// the alerts the last daemon settled that still count (seedShown: until a
+// read of them works).
 func (e *Engine) readAlerts(ctx context.Context, now time.Time, tasks []registry.Task) {
 	a := &e.alerts
 	if !a.loaded {
@@ -246,8 +250,10 @@ func (e *Engine) readAlerts(ctx context.Context, now time.Time, tasks []registry
 		if !ok {
 			a.history = now.Add(-alertHistory)
 		}
-		a.through, a.read = through, through
-		e.seedShown(ctx, now, tasks, through) // needs.go: what the last daemon delivered still counts while it stands
+		a.through, a.read, a.seedFrom = through, through, through
+	}
+	if a.seedFrom != 0 && e.seedShown(ctx, now, tasks, a.seedFrom) { // needs.go: what the last daemon delivered still counts
+		a.seedFrom = 0
 	}
 	byID := tasksByID(tasks)
 	for range alertReads {
@@ -367,9 +373,12 @@ func newsAlert(text string) bool {
 // (its copy's release refused, what a base run left in its copy), while
 // they last; a server a QA teardown failed to stop, while it is left; a
 // question coding went on the recommended answer of (provisionalWhat),
-// while one is open; news (newsAlert: a go-on at the local review's cap, a
-// step the factory took by itself), while its task is live. An alert's text is kept scrubbed (Engine.event), so
-// what it is compared with is too.
+// while one is open and its task has not ended (taskEnded: your answer
+// changes nothing then); news (newsAlert: a go-on at the local review's
+// cap, a step the factory took by itself), while its task is live. An
+// alert's text is kept scrubbed (Engine.event), so what it is compared
+// with is too. What goes on counting after an alert's toast is
+// alertCounts'.
 func (e *Engine) alertStands(ctx context.Context, byID map[int64]registry.Task, ev registry.Event) bool {
 	if a, ok := readFixAlert(ev.Text); ok { // fix_alerts.go: a PR's work, whatever its task
 		return e.fixAlertStands(ctx, a, ev)
@@ -414,7 +423,7 @@ func (e *Engine) alertStands(ctx context.Context, byID map[int64]registry.Task, 
 	if kept && same(key+": "+k.what) {
 		return true
 	}
-	if !same(key + ": " + waitsYou + ": " + provisionalWhat(1)) {
+	if taskEnded(t) || !same(key+": "+waitsYou+": "+provisionalWhat(1)) {
 		return false
 	}
 	open, err := e.provisionalOpen(ctx, t)

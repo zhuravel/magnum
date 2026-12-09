@@ -120,6 +120,30 @@ func TestALoneQuestionAfterABatchYouAnsweredStartsCodingOnItsRecommendation(t *t
 	}
 }
 
+// The alert that coding went on a question's recommended answer stands
+// while the question is open, and only while its task can still act on
+// your answer: a task that is done or stopped asks nothing of you, so its
+// alert neither toasts nor counts in what waits on you (the review of G4,
+// its P2-a: it counted for 30 days).
+func TestAProvisionalAlertStandsOnlyWhileItsTaskIsNotDoneOrStopped(t *testing.T) {
+	h := newHarness(t)
+	task := h.loneGate("PR-12403", "feature", criticQuestion)
+	h.tick()
+	alert := h.events(task.ID, "alert")[0]
+	for state, want := range map[string]bool{registry.TaskActive: true, registry.TaskPublished: true, registry.TaskDone: false,
+		registry.TaskStopped: false} {
+		row := h.reload(task.ID)
+		row.State = state
+		byID := tasksByID([]registry.Task{row})
+		if got := h.e.alertStands(h.ctx, byID, alert); got != want {
+			t.Errorf("%s: the alert stands: %v, want %v", state, got, want)
+		}
+		if got := h.e.alertCounts(h.ctx, byID, alert); got != want {
+			t.Errorf("%s: the alert counts: %v, want %v", state, got, want)
+		}
+	}
+}
+
 // Your recommended answer closes a question coding went on: no amend, no
 // new turn, the alert no longer stands and the screen lets the task be.
 func TestTheRecommendedAnswerToAProvisionalQuestionClosesItWithNoNewTurn(t *testing.T) {

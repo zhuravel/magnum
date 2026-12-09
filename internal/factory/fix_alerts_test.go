@@ -1,7 +1,6 @@
 package factory
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -176,13 +175,18 @@ func TestAFixLaneAlertToastsOnceAcrossARestart(t *testing.T) {
 }
 
 // An alert of the fix lane whose words name no work the factory can read
-// (here a key the scrub masked as a host) is delivered, never dropped.
+// (here a key the scrub masked as a host) is delivered, never dropped. It
+// counts as no wait on you (the review of G4, its P2-a): nothing can tell
+// when it ends, and what counts goes on counting for 30 days, so neither
+// the toast's count nor needs.json has it.
 func TestAFixLaneAlertWhoseWorkCannotBeReadIsDelivered(t *testing.T) {
 	r := newFixAlertRig(t)
 	r.e.alert(r.ctx, 0, "example/shop.io#7 needs you: "+shopMergeReady)
 	r.tick()
+	r.wantNeeds("before its toast")
 	r.after(2 * time.Minute)
-	r.wantToasts("after the 2 minutes", shownToast{"factory: 1 needs you", "example/<host>#7 merge ready"})
+	r.wantToasts("after the 2 minutes", shownToast{"factory: nothing needs you", "example/<host>#7 merge ready"})
+	r.wantNeeds("after its toast")
 }
 
 // The toast counts each PR that waits on you once, by its key, beside the
@@ -227,23 +231,8 @@ func TestAToastNamesWhatWaitsFromBeforeAndNeedsJSONListsWhatItCounts(t *testing.
 	second := shownToast{"factory: 2 need you", "example/shop#7 your call · +1 from before (PR-12345 questions)"}
 	r.wantToasts("the PR's call", first, second)
 
-	wantNeeds := func(why string, keys ...string) []NeedItem {
-		t.Helper()
-		rec, ok, err := ReadNeeds(r.layout)
-		if err != nil || !ok || rec.PID != os.Getpid() || rec.At.IsZero() {
-			t.Fatalf("%s: needs.json %+v (%v, %v), want this daemon's record", why, rec, ok, err)
-		}
-		var got []string
-		for _, it := range rec.Items {
-			got = append(got, it.Key)
-		}
-		if !slices.Equal(got, keys) {
-			t.Fatalf("%s: needs.json's keys %q, want %q", why, got, keys)
-		}
-		return rec.Items
-	}
 	taskKey := strconv.FormatInt(task.ID, 10)
-	items := wantNeeds("after the toasts", taskKey, "example/shop#7")
+	items := r.wantNeeds("after the toasts", taskKey, "example/shop#7")
 	if it := items[0]; it.Kind != NeedTask || it.Line != "PR-12345 questions" || it.Wait != "questions" ||
 		it.Words != "PR-12345: you: 3 questions before coding" || it.Task != task.ID || it.Repo != task.Repo || it.Report != "" ||
 		it.Since.IsZero() || it.Since.After(items[1].Since) {
@@ -257,7 +246,7 @@ func TestAToastNamesWhatWaitsFromBeforeAndNeedsJSONListsWhatItCounts(t *testing.
 
 	r.restart()
 	r.tick()
-	wantNeeds("after a restart", taskKey, "example/shop#7")
+	r.wantNeeds("after a restart", taskKey, "example/shop#7")
 	r.needsYou("PR-12346", "1 question before coding")
 	r.tick()
 	r.after(2 * time.Minute)
@@ -266,7 +255,7 @@ func TestAToastNamesWhatWaitsFromBeforeAndNeedsJSONListsWhatItCounts(t *testing.
 
 	r.e.liftHeld(r.ctx, r.shop())
 	r.tick()
-	if items := wantNeeds("after the PR's call was lifted", taskKey, strconv.FormatInt(task.ID+1, 10)); items[1].Line != "PR-12346 questions" {
+	if items := r.wantNeeds("after the PR's call was lifted", taskKey, strconv.FormatInt(task.ID+1, 10)); items[1].Line != "PR-12346 questions" {
 		t.Fatalf("the new task's item %+v", items[1])
 	}
 }
