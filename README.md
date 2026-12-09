@@ -4804,7 +4804,10 @@ a `fix.optional` event names their links, and Magnum keeps them as the PR's opti
 `pr.<id>.optional_calls`; an entry that Magnum's own comment does not show to be a P3 whose Fix ends with the
 author's call, or that Magnum cannot read, listed there holds as under `Needs you`), `Defaults taken` (`none` from
 Magnum's fixer, whose prompt grants no default; the factory's fixer lists the calls whose safer option it took
-there) and `Other reviewers` (one line per item of `external-threads.json`; Magnum's loop does not read it). A
+there) and `Other reviewers` (one line per item of `external-threads.json`; Magnum's loop does not read it). The
+factory's fixer adds `Stale screenshots` after `Defaults taken`: one line `<image URL> <page path> <state>: <what
+changed>` for each image of the PR description that its commits made untrue, which the factory retakes at the loop's
+end (The retake walker and `attach`, under Factory) and never asks of you. A
 seventh section, `Call details`, follows them when `Needs you` lists an author's call: a block per such call, by
 its comment id, with the call's question, what clashes, the people its examples are about (placeholder first names
 and their roles, never real people), each option's title, what it means for each of them, its effect, its size
@@ -8540,6 +8543,7 @@ boot = "5m"                                    # the server must answer ready wi
 cap = "50m"                                    # one run in all, the boot included (default 50m, at most 3h)
 max_pages = 12                                 # pages the walker captures at most (default 12, at most 30)
 fixes = 2                                      # the writer's turns for QA's defects, per task (default 2, 1 to 5)
+attach = ["~/bin/upload-image", "{repo}", "{number}", "{files}"]   # optional: an argv list that uploads a retake's images (below)
 ```
 
 - **The stage.** The built-in kinds run a `qa` stage (`type = "qa"`, `end = "qa"`) after `local_review`, with
@@ -8662,6 +8666,28 @@ fixes = 2                                      # the writer's turns for QA's def
   and the steps it did not reach, each of the walker's words a code span with no control, bidi or
   line-separator character, and each list at most 20 items (`and N more in the run's report`). A change with
   no user-facing file says so; a repository without `[factory.repo.qa]` gets no section.
+- **The retake walker and `attach`.** The fix lane retakes the screenshots in a PR description that the fixer's
+  commits made stale, at the end of a fix loop, with a walker of its own, `fx-qa-retake` (the local walker's twin:
+  Claude at high effort, 35 minutes, the same fences; no stage names it, and like `fx-qa-staging` it must be a Claude
+  role, the config refusing another kind or a `codex_fallback` for it). It reads the factory's file of the stale
+  images (`id`, the page's `path` and the `state` to reach) and never the PR's text, captures each page on the fix
+  copy's server and writes a verdict with one page for each image it captured (its `id` the image's) and one `blocked`
+  entry, with its cause (`harness` or `app`), for each it could not bring to its state. The factory uploads the new
+  PNGs as your login with `gh pr edit <number> --repo <repo> --attach <path>#<token> ...` and swaps their URLs into the
+  description. A repository whose uploads need a command of their own sets `attach`, an argv list (never a shell
+  line; its first element is the program, `~` in it expanded) that runs in the PR's retake folder of the factory's
+  state, not in a checkout, so it names the program by an absolute path, `~/...` or a name on the `PATH`: `{repo}` and
+  `{number}` inside an argument become `owner/repo` and the PR's number, and the element that is exactly `{files}`
+  becomes one argument for each image, `<path>#<token>` (no other `{...}` is known, and `{files}` is never part of a
+  longer element); the command uploads each file and appends to the description one line `![<token>](<uploaded URL>)`
+  for each, as `gh`'s `--attach` does when no body flag is given, and exit 0 means every file uploaded. The factory
+  reads the description back either way and swaps the URLs in itself. Unset (the default) means the `gh` command.
+  The retake runs at the loop's end, in the fix copy at the PR's final head, and the copy's release waits for it: a
+  boot that fails gets one more in the pass, and two more passes come after 15 minutes and an hour; an image the
+  walker could not reach walks once more. The upload reads the description back after each edit, so a bot's edit
+  in between is swapped again, and tries again after 1, 5 and 15 minutes. One news alert names the pages the
+  description shows now. A failure, and a repository with no `[factory.repo.qa]` or no `fix_copies`, is one factory
+  alert that names its cause and counts as the factory's own wait, never as yours.
 
 Slice 1 captures the after side only: the before pass and the PR attachments come later. An edit of the prompts
 or a factory update reaches the daemon only after `make build && bin/magnum factory install`.

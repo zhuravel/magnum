@@ -893,6 +893,13 @@ type RoleData struct {
 	// edits the description in a later turn of the cycle, which names the
 	// push line then. false = today's prompt.
 	HoldPush bool
+	// RetakeShots is the fix prompt's too: the factory retakes the
+	// screenshots of the PR's description that the fixer's commits made
+	// untrue, so the prompt tells the fixer to list each under "## Stale
+	// screenshots" (the fix skill's sections 5 and 7), never under Needs you,
+	// and to leave its line in the description as it is. false = today's
+	// prompt, whose skill leaves such a line to the author.
+	RetakeShots bool
 	// NoFindings is the fix prompt's too: the review found nothing and left
 	// nothing open, so the fixer handles ExternalFile's unanswered items
 	// alone, and merges the base when the PR conflicts with it (the fix job
@@ -1075,6 +1082,10 @@ type FixPromptInput struct {
 	// HoldPush: the run's push waits for the factory's local review of its
 	// commits (RoleData.HoldPush).
 	HoldPush bool
+	// RetakeShots: the factory retakes the screenshots of the PR's
+	// description that the run's commits made untrue, which the fixer lists
+	// as stale (RoleData.RetakeShots).
+	RetakeShots bool
 }
 
 // maxConflictPaths bounds the conflicting paths the fix prompt names: the
@@ -1119,7 +1130,7 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
 		DBLockCommand: in.DBLockCommand, FixReplyCommand: in.FixReplyCommand, SkillPath: m.d.Config.SkillFile(config.RoleSkillPath(spec, m.d.Layout)),
 		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, NoReview: in.NoReview,
 		NotesParts: in.NotesParts, OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile, HoldPush: in.HoldPush,
-		TakeDefaults: in.TakeDefaults, QAOnly: in.QAOnly && in.QAFile != "", QAFile: in.QAFile, QAEnv: in.QAEnv,
+		RetakeShots: in.RetakeShots, TakeDefaults: in.TakeDefaults, QAOnly: in.QAOnly && in.QAFile != "", QAFile: in.QAFile, QAEnv: in.QAEnv,
 	}
 	if in.MergedSHA != "" {
 		d.MergedBase, d.MergedSHA = in.MergedBase, in.MergedSHA

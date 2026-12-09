@@ -204,6 +204,15 @@ type PromptData struct {
 	// your past answers it may cite and the file it writes, in TaskDir; ""
 	// in any other turn. The answerer reads those two files alone.
 	PastQuestions, PastAnswers, PastDecisions string
+	// The retake walker's turn (factory-qa-retake.md, the fix lane's retake of
+	// a PR description's stale screenshots), each "" in any other: RetakeFile
+	// is the factory's JSON file of the images to capture again, an array of
+	// {"id", "path", "state"}, and RetakeNotes the verdict of the try before,
+	// whose harness causes a walk again avoids ("" for a first try). QARun,
+	// QAURL, QACDP, QASession, QAProbe, QAVerdict, QAMaxPages, QAMaxShots and
+	// the sign-in, data and skill are the walk's, as the local walker's are;
+	// Copy is the fix copy whose server QAURL names.
+	RetakeFile, RetakeNotes string
 }
 
 // agentsRun is what the loop knows of a task's agents stage attempt.
@@ -2775,7 +2784,7 @@ func checkData(role config.Role) PromptData {
 		Recommend: dir + "/" + recommendInFile, Recommendations: dir + "/" + recommendOutFile,
 		StagingEnv: "void", StagingURL: "https://void.example.com", StagingHead: "abc1234abcde", StagingSite: "magnum-qa-pr-1",
 		StagingData: "a QA site named after the task", StagingSkill: "example:qa", StagingNotes: dir + "/staging-qa/void/1-abc1234/verdict.json",
-		StagingLocal: dir + "/" + qaSummaryFile}
+		StagingLocal: dir + "/" + qaSummaryFile, RetakeFile: qaRun + "/retake.json", RetakeNotes: dir + "/retake/1/verdict.json"}
 }
 
 // lostAnswered reports whether role r of attempt a has a lost or a loop

@@ -162,6 +162,13 @@ type fakeRuntime struct {
 	againAsks []askCall
 	onAsk     func(t registry.Task, role config.Role, prompt string)
 	askWait   func(ctx context.Context)
+	// askFixes are the AskFix calls in order (askFixCall), askFixErr what
+	// AskFix answers, endAskFixes the EndAskFix calls (the role's name),
+	// onAskFix runs at each AskFix that answers no error (with f.mu free).
+	askFixes    []askFixCall
+	askFixErr   error
+	endAskFixes []string
+	onAskFix    func(w registry.PRWork, role config.Role, prompt string)
 	// The hooks (hooks_test.go): hookSocket is UseHookSocket's path, wakes
 	// the Wake calls and wakeCtxs their contexts, observes the Observe
 	// calls, waitWakes the WaitWakes calls; order is the sequence of the
@@ -280,6 +287,34 @@ func (f *fakeRuntime) AskAgain(_ context.Context, t registry.Task, role config.R
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.againAsks = append(f.againAsks, askCall{task: t.ID, role: role.Name, prompt: text})
+	return nil
+}
+
+// askFixCall is an AskFix the engine made: the PR work's id, the role, the
+// prompt, the folder the pane works in and the env AskFix added to the pane.
+type askFixCall struct {
+	work         int64
+	role, prompt string
+	dir          string
+	env          map[string]string
+}
+
+func (f *fakeRuntime) AskFix(_ context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (string, error) {
+	f.mu.Lock()
+	on := f.onAskFix
+	f.askFixes = append(f.askFixes, askFixCall{work: w.ID, role: role.Name, prompt: prompt, dir: dir, env: maps.Clone(env)})
+	err := f.askFixErr
+	f.mu.Unlock()
+	if on != nil && err == nil {
+		on(w, role, prompt)
+	}
+	return "p_askfix", err
+}
+
+func (f *fakeRuntime) EndAskFix(_ context.Context, _ registry.PRWork, role string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endAskFixes = append(f.endAskFixes, role)
 	return nil
 }
 

@@ -112,6 +112,7 @@ func (e *Engine) fixLane(ctx context.Context) {
 	for _, w := range held {
 		e.tendHeld(ctx, w)
 	}
+	e.tendRetakes(ctx) // retake.go: the screenshots the ended loops' fixes made stale
 	e.importFixes(ctx)
 	e.lookOpen(ctx)   // fix_open.go: after the import, before the starts; its fixes queued under autofix = "open"
 	e.autofixOwn(ctx) // fix_autofix.go: autofix = "own"'s, on magnum's reviews with findings

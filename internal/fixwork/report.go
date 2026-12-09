@@ -38,16 +38,28 @@ package fixwork
 //	                              or "none"; an author's call whose clearly
 //	                              smaller and safer option the fixer took
 //	                              by default (DefaultCall): it holds nothing
+//	## Stale screenshots
+//	- <image URL> <page path> <state>: <what the commit changed on it>
+//	                              or "none"; a screenshot of the PR
+//	                              description that the fixer's commits made
+//	                              untrue, which the factory retakes
+//	                              (ReadStaleShot); only a fixer whose prompt
+//	                              says so writes it
 //
 // The optional calls and the defaults taken may be left out: a report from
 // before them is still whole. A "## Needs you" with nothing under it reads
 // as "none" once every later heading (the optional calls, the defaults
 // taken, the other reviewers) follows it, since the fixer then finished
-// writing; before them it is a report still being written. A last section,
-// "## Other reviewers", follows: one line per item of the external file
-// (fix_external.go) and what the fixer did with it. Magnum reads only the
-// fixer's judgment of a review body there (JudgedReviews), and a report
-// without it (one from before the external file) is still whole.
+// writing; before them it is a report still being written. The stale
+// screenshots (after the defaults taken, before the other reviewers) are
+// no such heading: a fixer that is not told to list them (every report from
+// before them, and magnum's engine fix job) never writes the section, so
+// its absence never keeps a report from being whole, and its presence
+// never makes one whole. A last section, "## Other reviewers", follows: one
+// line per item of the external file (fix_external.go) and what the fixer
+// did with it. Magnum reads only the fixer's judgment of a review body
+// there (JudgedReviews), and a report without it (one from before the
+// external file) is still whole.
 //
 // "## Call details" (call_details.go) may come anywhere after "## Needs
 // you", the skill's place for it the end: one fenced block per author's
@@ -115,6 +127,13 @@ type FixReport struct {
 	// "- ", in the shape of a Needs you entry (DefaultEntry); none for
 	// "none" or a report without the section.
 	Defaults []string
+	// Stale are the screenshots of the PR description that the fixer's
+	// commits made untrue, which the factory retakes (the fix skill's
+	// section 5 and 7), one entry per line of "## Stale screenshots" without
+	// its "- " (`<image URL> <page path> <state>: <what the commit changed
+	// on it>`, ReadStaleShot); none for "none" or a report without the
+	// section, which only a fixer whose prompt says so writes.
+	Stale []string
 	// Others are the lines of "## Other reviewers" without their "- ":
 	// what the fixer did with each item of the external file, in its own
 	// words but for the fixed ones magnum reads (JudgedReviews); none for a
@@ -151,8 +170,8 @@ const maxQuotedFixLine = 120
 // error is ErrFixReportMarker. The three sections must all follow, in order,
 // each with something under its heading, else the error is
 // ErrFixReportPartial; text before the first heading is ignored. An empty
-// "## Needs you" followed by every later heading (tailHeadings: the fixer
-// finished writing) reads as "none"; an empty "## Pushed" or "## Replied"
+// "## Needs you" followed by every later heading but the stale screenshots'
+// (tailHeadings: the fixer finished writing) reads as "none"; an empty "## Pushed" or "## Replied"
 // never does, as a commit list or a count left out may hide what the fixer
 // did. The first two sections run to the next heading. "## Needs you" runs
 // to the next heading or, after a blank line, to the first line that is not
@@ -187,6 +206,9 @@ func ParseFixReport(text string, runID string) (FixReport, error) {
 	if rep.Defaults, err = readEntries(defaultsHeading, tail[tailDefaults]); err != nil {
 		return FixReport{}, err
 	}
+	if rep.Stale, err = readEntries(staleHeading, tail[tailStale]); err != nil {
+		return FixReport{}, err
+	}
 	for _, line := range tail[tailOthers] {
 		if entry, ok := strings.CutPrefix(line, "- "); ok && strings.TrimSpace(entry) != "" {
 			rep.Others = append(rep.Others, strings.TrimSpace(entry))
@@ -202,6 +224,9 @@ const (
 	// defaultsHeading starts the section of the defaults the fixer took,
 	// which may follow them (FixReport.Defaults).
 	defaultsHeading = "## Defaults taken"
+	// staleHeading starts the section of the stale screenshots, which may
+	// follow them (FixReport.Stale).
+	staleHeading = "## Stale screenshots"
 	// othersHeading starts the section of the other reviewers' items, which
 	// may follow them (FixReport.Others).
 	othersHeading = "## Other reviewers"
@@ -211,19 +236,26 @@ const (
 const (
 	tailOptional = iota
 	tailDefaults
+	tailStale
 	tailOthers
 	tailSections
 )
 
-var tailHeadings = [tailSections]string{optionalHeading, defaultsHeading, othersHeading}
+var tailHeadings = [tailSections]string{optionalHeading, defaultsHeading, staleHeading, othersHeading}
+
+// tailRequired reports whether the fixer finished writing only once the
+// heading of tail section i came: every one but the stale screenshots, which
+// a fixer writes only when its prompt says the factory retakes them.
+func tailRequired(i int) bool { return i != tailStale }
 
 // fixSectionBodies splits the report after its marker into the non-blank
 // lines (trimmed) under each heading, and checks that every heading came
 // once, in order, with something under it, but for "## Needs you" when
-// every heading of tailHeadings came after it (whole: the fixer finished
-// writing, and an empty Needs you reads as "none"). tail are the lines
-// under each section that may follow "## Needs you" (tailHeadings: the
-// optional calls, the defaults taken, the other reviewers), each read when
+// every heading of tailHeadings but the stale screenshots' (tailRequired)
+// came after it (whole: the fixer finished writing, and an empty Needs you
+// reads as "none"). tail are the lines under each section that may follow
+// "## Needs you" (tailHeadings: the optional calls, the defaults taken,
+// the stale screenshots, the other reviewers), each read when
 // its heading comes after the ones before it, by the same rule as Needs
 // you's (nil for one that does not come). details are the lines of "##
 // Call details" (detailsSection), wherever it comes after Needs you: the
@@ -283,7 +315,10 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSect
 	if next < fixSections {
 		return bodies, tail, nil, fmt.Errorf("%w: no %s", ErrFixReportPartial, fixHeadings[next])
 	}
-	whole := !slices.Contains(came[:], false) // the fixer finished writing
+	whole := true // the fixer finished writing: every heading it is always asked for came
+	for i, c := range came {
+		whole = whole && (c || !tailRequired(i))
+	}
 	for i, b := range bodies {
 		if len(b) == 0 && (i != fixSectionNeedsYou || !whole) {
 			return bodies, tail, nil, fmt.Errorf("%w: %s is empty", ErrFixReportPartial, fixHeadings[i])

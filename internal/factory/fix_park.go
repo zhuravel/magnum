@@ -180,7 +180,7 @@ func (e *Engine) payFixParks(ctx context.Context) {
 		}
 		e.clearParkDebt(w)
 		released := ""
-		if w.Phase != registry.PRWorkQueued && e.releaseFix(ctx, w, "", "its fix loop ended") {
+		if w.Phase != registry.PRWorkQueued && !e.retakeHoldsCopy(w) && e.releaseFix(ctx, w, "", "its fix loop ended") {
 			released = ", and its checkout let go"
 		}
 		e.event(ctx, w.TaskID, "fix.park_paid", registry.PhaseInfo, fmt.Sprintf("%s: the fixer its loop's end could not park is parked now%s",

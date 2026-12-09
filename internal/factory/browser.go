@@ -73,9 +73,9 @@ func browserArgs(profile string) []string {
 // never writes it is
 // stopped and forgotten, and the error names its log.
 func (c *copySet) StartBrowser(ctx context.Context, cp Copy, dir string) (string, error) {
-	if !c.taskFolder(dir) {
-		return "", fmt.Errorf("start the factory's Chrome for %s: its profile goes in a QA run's folder under %s, never in %q",
-			cp.Name, c.cfg.Layout.FactoryTasks(), dir)
+	if !c.runFolder(dir) {
+		return "", fmt.Errorf("start the factory's Chrome for %s: its profile goes in a QA run's folder under %s or a retake's under %s, "+
+			"never in %q", cp.Name, c.cfg.Layout.FactoryTasks(), c.cfg.Layout.FactoryPRWorks(), dir)
 	}
 	bin, err := c.browserBinary()
 	if err != nil {
@@ -218,7 +218,7 @@ func (c *copySet) endBrowser(ctx context.Context, name string, rec serverRecord)
 			return true, err
 		}
 	}
-	if c.taskFolder(rec.Path) { // a record's folder elsewhere is never deleted
+	if c.runFolder(rec.Path) { // a record's folder elsewhere is never deleted
 		if err := os.RemoveAll(filepath.Join(rec.Path, browserProfile)); err != nil {
 			return ran, err
 		}
@@ -247,11 +247,17 @@ func (c *copySet) reconcileBrowsers(ctx context.Context) []error {
 	return errs
 }
 
-// taskFolder reports whether dir is a folder below the factory's tasks
-// directory (a task's, or one of a task's runs), as an absolute path.
-func (c *copySet) taskFolder(dir string) bool {
-	tasks := c.cfg.Layout.FactoryTasks()
-	return filepath.IsAbs(dir) && filepath.Clean(dir) != filepath.Clean(tasks) && inDir(filepath.Clean(dir), tasks)
+// runFolder reports whether dir is a folder below the factory's tasks
+// directory (a task's, or one of a task's runs) or below its PR works'
+// (a retake's run, retake.go), as an absolute path.
+func (c *copySet) runFolder(dir string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	dir = filepath.Clean(dir)
+	return slices.ContainsFunc([]string{c.cfg.Layout.FactoryTasks(), c.cfg.Layout.FactoryPRWorks()}, func(root string) bool {
+		return dir != filepath.Clean(root) && inDir(dir, root)
+	})
 }
 
 // browserBinary is the Chrome QA starts: [factory] browser, else the first

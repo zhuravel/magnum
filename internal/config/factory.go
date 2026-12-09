@@ -428,6 +428,88 @@ type FactoryQA struct {
 	// at most MaxQAFixes).
 	MaxPages int `toml:"max_pages"`
 	Fixes    int `toml:"fixes"`
+	// Attach is the command that uploads the images of a retake (the fix
+	// lane's new screenshots of a PR description's stale ones) for a
+	// repository whose uploads need a command of their own: an argv list,
+	// never a shell line (the factory runs it with no shell), in the PR's
+	// retake folder of the factory's state, not in a checkout (the fix copy
+	// is let go once the walk ends): name the program by an absolute path,
+	// ~/..., or a name on PATH. Unset (the default) means the factory runs
+	// `gh pr edit <number> --repo <repo> --attach <path>#<token> ...` as your
+	// login. Its contract:
+	//   - an element {repo} or {number} inside an argument is replaced by
+	//     owner/repo and the PR's number;
+	//   - an element that is exactly {files} expands to one argument per
+	//     image, each <path>#<token>, and no other placeholder is known;
+	//   - the command uploads each file and appends to the PR description
+	//     one line `![<token>](<uploaded URL>)` per file, as gh's --attach
+	//     does when no body flag is given;
+	//   - exit 0 means every file uploaded. The factory reads the
+	//     description back either way and swaps the URLs in itself.
+	Attach []string `toml:"attach"`
+}
+
+// The placeholders of FactoryQA.Attach: {repo} and {number} in an argument,
+// and {files} as an element of its own.
+const (
+	attachRepo   = "{repo}"
+	attachNumber = "{number}"
+	attachFiles  = "{files}"
+)
+
+// attachPlaceholderRe finds a {placeholder} in an attach element: any
+// braces with no brace inside.
+var attachPlaceholderRe = regexp.MustCompile(`\{[^{}]*\}`)
+
+// AttachArgs renders Attach for the PR numbered number of repo (owner/repo):
+// {repo} and {number} replaced inside each argument, each element of exactly
+// {files} one argument per file, in order (files are the caller's own
+// arguments, each <path>#<token>). It returns nil when Attach is unset, and
+// never changes Attach.
+func (q FactoryQA) AttachArgs(repo string, number int, files []string) []string {
+	if len(q.Attach) == 0 {
+		return nil
+	}
+	fill := strings.NewReplacer(attachRepo, repo, attachNumber, strconv.Itoa(number))
+	out := make([]string, 0, len(q.Attach)+len(files))
+	for _, a := range q.Attach {
+		if a == attachFiles {
+			out = append(out, files...)
+			continue
+		}
+		out = append(out, fill.Replace(a))
+	}
+	return out
+}
+
+// attachProblem is what is wrong with an Attach list ("" for nothing: an
+// unset or empty list is fine): the first problem only, in this order. The
+// program, its first element, is a word of its own; every placeholder is
+// {repo}, {number} or {files}; {files} is an element of its own; and one
+// element is exactly {files}.
+func attachProblem(attach []string) string {
+	if len(attach) == 0 {
+		return ""
+	}
+	if first := attach[0]; first == "" || strings.ContainsFunc(first, unicode.IsSpace) {
+		return fmt.Sprintf("qa.attach is an argv list, not a shell line: its first element %q must be the program alone, one word (one element for each argument after it)", first)
+	}
+	for _, a := range attach {
+		for _, p := range attachPlaceholderRe.FindAllString(a, -1) {
+			if p != attachRepo && p != attachNumber && p != attachFiles {
+				return fmt.Sprintf("qa.attach element %q holds the placeholder %s: only %s, %s and %s are known", a, p, attachRepo, attachNumber, attachFiles)
+			}
+		}
+	}
+	for _, a := range attach {
+		if a != attachFiles && strings.Contains(a, attachFiles) {
+			return fmt.Sprintf("qa.attach element %q holds %s in a longer element: %s must be an element of its own", a, attachFiles, attachFiles)
+		}
+	}
+	if !slices.Contains(attach, attachFiles) {
+		return fmt.Sprintf("qa.attach has no %s element: the uploader gets the images as that one element (an argument for each image, <path>#<token>)", attachFiles)
+	}
+	return ""
 }
 
 // PageURL is the page at path of the copy whose server listens on port: URL
@@ -744,6 +826,12 @@ const FactoryFixerRole = "fx-fixer"
 // staging_qa.go). No stage names it.
 const FactoryStagingWalkerRole = "fx-qa-staging"
 
+// FactoryRetakeWalkerRole is the retake walker: the local walker's twin,
+// which the fix lane asks, at the end of a fix loop, to capture the pages of
+// the images in a PR description that the fixer's commits made stale, on the
+// copy's own server (internal/factory's retake). No stage names it.
+const FactoryRetakeWalkerRole = "fx-qa-retake"
+
 // stagingWalkerDenied are the tools the staging walker's role is denied:
 // every MCP tool, open and osascript (bare and by their paths), and
 // Keychain's security and Linux's secret-tool, so the walker reaches no
@@ -871,6 +959,11 @@ func DefaultFactoryRoles() []Role {
 		{Name: FactoryStagingWalkerRole, Kind: KindClaude, Effort: "high", Prompt: "factory-qa-staging.md", Timeout: Duration{50 * time.Minute},
 			Args: []string{"--no-chrome", "--disallowedTools=" + stagingWalkerDenied},
 			Why:  "walk the change on a staging environment, each acceptance check a row", Doing: "walking a staging"},
+		// The retake walker (FactoryRetakeWalkerRole): the local walker's twin and its fences, for the fix lane's retake of a
+		// PR description's screenshots on the fix copy's server; no stage names it, and it never reads the PR's text.
+		{Name: FactoryRetakeWalkerRole, Kind: KindClaude, Effort: "high", Prompt: "factory-qa-retake.md", Timeout: Duration{35 * time.Minute},
+			Args: []string{"--no-chrome", "--disallowedTools=mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*)"},
+			Why:  "capture the pages of a PR description's stale screenshots again, in the states they show", Doing: "retaking screenshots"},
 		// The liaison talks with you about a task; no stage names it. It asks you itself (AskUserQuestion), so
 		// magnum leaves its dialogs to you.
 		{Name: "fx-liaison", Kind: KindClaude, Effort: "high", Prompt: "factory-liaison.md", Timeout: Duration{24 * time.Hour},
@@ -1164,10 +1257,14 @@ func (c *Config) expandFactory() {
 	}
 }
 
-// expand fills the defaults of the keys a [factory.repo.qa] leaves out and
-// trims the skill.
+// expand fills the defaults of the keys a [factory.repo.qa] leaves out,
+// trims the skill and expands the home of attach's program.
 func (q *FactoryQA) expand() {
 	q.Skill = strings.TrimSpace(q.Skill)
+	if len(q.Attach) > 0 { // the program takes your home, as a staging sign_in's does; a layer's list stays as decoded
+		q.Attach = slices.Clone(q.Attach)
+		q.Attach[0] = paths.Expand(q.Attach[0])
+	}
 	if q.Ready == "" {
 		q.Ready = DefaultQAReady
 	}
@@ -1245,24 +1342,36 @@ func (c *Config) validateFactory() []error {
 	errs = append(errs, c.validateFactoryRepos()...)
 	errs = append(errs, c.validateFactoryFix()...)
 	errs = append(errs, c.validatePastAnswers()...)
-	errs = append(errs, c.validateStagingWalker()...)
+	errs = append(errs, c.validateWalkers()...)
 	return errs
 }
 
-// validateStagingWalker checks the staging walker (FactoryStagingWalkerRole):
-// a role of the claude kind, its fences being Claude's flags (--no-chrome,
-// --disallowedTools), with no codex_fallback entry, which would say it may
-// run elsewhere, unfenced.
-func (c *Config) validateStagingWalker() []error {
-	r, ok := c.FactoryRole(FactoryStagingWalkerRole)
-	switch {
-	case ok && r.AgentKind() != KindClaude:
-		return []error{fmt.Errorf("factory role %s must be of the %s kind, not %s: its fences (--no-chrome, --disallowedTools) are Claude's flags",
-			FactoryStagingWalkerRole, KindClaude, r.AgentKind())}
-	case c.Factory.CodexFallback[FactoryStagingWalkerRole] != "":
-		return []error{fmt.Errorf("factory.codex_fallback names %s: the staging walker runs on Claude alone and has no fallback", FactoryStagingWalkerRole)}
+// walkerRoles are the walkers whose fences are Claude's flags (--no-chrome,
+// --disallowedTools): the staging walker and the retake walker, each with
+// the word its refusals call it by.
+var walkerRoles = []struct{ role, label string }{
+	{FactoryStagingWalkerRole, "staging"},
+	{FactoryRetakeWalkerRole, "retake"},
+}
+
+// validateWalkers checks the staging walker (FactoryStagingWalkerRole) and
+// the retake walker (FactoryRetakeWalkerRole): each a role of the claude
+// kind, its fences being Claude's flags (--no-chrome, --disallowedTools),
+// with no codex_fallback entry, which would say it may run elsewhere,
+// unfenced.
+func (c *Config) validateWalkers() []error {
+	var errs []error
+	for _, w := range walkerRoles {
+		r, ok := c.FactoryRole(w.role)
+		switch {
+		case ok && r.AgentKind() != KindClaude:
+			errs = append(errs, fmt.Errorf("factory role %s must be of the %s kind, not %s: its fences (--no-chrome, --disallowedTools) are Claude's flags",
+				w.role, KindClaude, r.AgentKind()))
+		case c.Factory.CodexFallback[w.role] != "":
+			errs = append(errs, fmt.Errorf("factory.codex_fallback names %s: the %s walker runs on Claude alone and has no fallback", w.role, w.label))
+		}
 	}
-	return nil
+	return errs
 }
 
 // validatePastAnswers checks [factory] past_answers: on, shadow or off;
@@ -1846,7 +1955,8 @@ func (c *Config) validateFactoryJira(where string, r FactoryRepo) []error {
 
 // validateFactoryQA checks a repository's [factory.repo.qa]: a when command;
 // a url on this Mac whose port is {port}, with no login, query or fragment;
-// a ready path; a skill of one word and a sign-in of one line; a boot within
+// a ready path; a skill of one word and a sign-in of one line; an attach that
+// is an argv list with {files} (attachProblem); a boot within
 // the cap and the cap, the pages and the fix turns within their limits; and
 // the server and the copy's PORT that QA starts and walks.
 func validateFactoryQA(where string, r FactoryRepo) []error {
@@ -1879,6 +1989,9 @@ func validateFactoryQA(where string, r FactoryRepo) []error {
 	}
 	if strings.ContainsAny(q.Data, "\r\n") {
 		bad("qa.data must be one line")
+	}
+	if why := attachProblem(q.Attach); why != "" {
+		bad("%s", why)
 	}
 	switch boot, limit := q.Boot.Duration, q.Cap.Duration; {
 	case boot <= 0:

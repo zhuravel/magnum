@@ -352,3 +352,104 @@ func TestParseFixReportReadsTheDefaultsTakenAndTheOtherReviewers(t *testing.T) {
 		t.Error("a default that is no entry was read")
 	}
 }
+
+// The fixer lists a screenshot of the PR description that its commits made
+// untrue under "## Stale screenshots" (skills/magnum-fix/SKILL.md, section 7)
+// when the prompt says the factory retakes them: never under "## Needs you",
+// which asks the author. The section comes after "## Defaults taken" and
+// before "## Other reviewers", and reads like the defaults: bullets or
+// "none".
+func TestTheReportReadsStaleScreenshots(t *testing.T) {
+	const shot = "https://github.com/user-attachments/assets/0f1e2d3c-1111-4222-8333-444455556666 /login with the passkey button shown: the button's label changed"
+	text := fixReportText("1a2b3c4 Rename the passkey button", "1 thread (1 fixed, 0 already fixed, 0 not a bug, 0 won't fix)",
+		"- 2102 P2 app/lib/x.rb:7: not fixed. The author's call: a column or a flag") +
+		"## Optional calls\nnone\n## Defaults taken\nnone\n" +
+		"## Stale screenshots\n- " + shot + "\n- https://github.com/user-attachments/assets/aaaabbbb-1111-4222-8333-444455556666 /offers an empty list: the list's title changed\n" +
+		"## Other reviewers\n- 4100000007 alice review: no reply: asks for nothing\n"
+	got, err := ParseFixReport(text, fixRun)
+	if err != nil {
+		t.Fatalf("ParseFixReport: %v", err)
+	}
+	if len(got.Stale) != 2 || got.Stale[0] != shot {
+		t.Errorf("Stale = %q, want the two entries without their bullets", got.Stale)
+	}
+	if len(got.NeedsYou) != 1 || len(got.Others) != 1 || len(got.Defaults) != 0 {
+		t.Errorf("report = %+v, want the call, the other reviewer and no default beside the stale screenshots", got)
+	}
+	if s, ok := ReadStaleShot(got.Stale[0]); !ok || s.Page != "/login" || s.State != "with the passkey button shown" {
+		t.Errorf("ReadStaleShot(%q) = %+v, %v", got.Stale[0], s, ok)
+	}
+	none, err := ParseFixReport(fixReportText("nothing", "0 threads", "none")+"## Stale screenshots\nnone\n", fixRun)
+	if err != nil || len(none.Stale) != 0 {
+		t.Errorf("a section that says none: %+v, %v", none, err)
+	}
+}
+
+// Old reports and magnum's engine fix job never write the new section: a
+// report without it reads exactly as before, and its absence never keeps an
+// empty "## Needs you" from reading as "none" (whole): the heading is not one
+// the fixer must write to have finished.
+func TestAReportWithoutTheStaleSectionStillReadsWholeWithAnEmptyNeedsYou(t *testing.T) {
+	marker := agents.ReportMarker(fixRun)
+	head := marker + "\n## Pushed\nb2b2b2b Keep blank names out of the export\n## Replied\n1 thread (1 fixed, 0 already fixed, 0 not a bug, 0 won't fix)\n## Needs you\n\n"
+	cases := map[string]string{
+		"the tail as before": head + wholeTail,
+		"the section out of its place, after the tail, is not read": head + wholeTail + "## Stale screenshots\n- https://github.com/user-attachments/assets/0f1e2d3c-1111-4222-8333-444455556666 /login a state: a label changed\n",
+		"the section in its place":                                  head + "## Optional calls\nnone\n## Defaults taken\nnone\n## Stale screenshots\nnone\n## Other reviewers\nnone\n",
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := ParseFixReport(text, fixRun)
+			if err != nil {
+				t.Fatalf("ParseFixReport: %v", err)
+			}
+			if len(got.NeedsYou) != 0 || len(got.Pushed) != 1 {
+				t.Errorf("report = %+v, want the push and no Needs you entry", got)
+			}
+		})
+	}
+	// a report from before the section is the same report it was
+	old, err := ParseFixReport(head+wholeTail, fixRun)
+	if err != nil || old.Stale != nil {
+		t.Errorf("a report without the section: Stale = %q, %v; want nil", old.Stale, err)
+	}
+}
+
+// The new heading is not required, but the old ones still are: an empty
+// "## Needs you" whose tail was cut, with or without the stale section,
+// stays a report still being written, as before.
+func TestAnEmptyNeedsYouStaysPartialWhenTheTailIsCutWhateverTheStaleSection(t *testing.T) {
+	marker := agents.ReportMarker(fixRun)
+	head := marker + "\n## Pushed\nnothing\n## Replied\n0 threads\n## Needs you\n"
+	cases := map[string]string{
+		"cut after the stale screenshots":          head + "## Optional calls\nnone\n## Defaults taken\nnone\n## Stale screenshots\nnone\n",
+		"the stale section alone":                  head + "## Stale screenshots\nnone\n",
+		"the defaults left out, the section there": head + "## Optional calls\nnone\n## Stale screenshots\nnone\n## Other reviewers\nnone\n",
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseFixReport(text, fixRun); !errors.Is(err, ErrFixReportPartial) {
+				t.Errorf("err = %v, want ErrFixReportPartial", err)
+			}
+		})
+	}
+}
+
+// A line of the stale section that is no bullet and no "none" is a line
+// that does not fit its section, as under the defaults: the error quotes it.
+func TestAStaleScreenshotsLineThatIsNoBulletIsAMalformedLine(t *testing.T) {
+	base := fixReportText("nothing", "0 threads", "none")
+	for name, body := range map[string]string{
+		"a bare line":         "/login: the label changed",
+		"none next to a line": "none\n- https://github.com/user-attachments/assets/0f1e2d3c-1111-4222-8333-444455556666 /login a: b",
+		"an empty bullet":     "-",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseFixReport(base+"## Stale screenshots\n"+body+"\n", fixRun)
+			var line *FixReportLineError
+			if !errors.As(err, &line) || line.Heading != "## Stale screenshots" {
+				t.Errorf("err = %v, want a FixReportLineError under ## Stale screenshots", err)
+			}
+		})
+	}
+}

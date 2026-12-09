@@ -134,6 +134,14 @@ type Runtime interface {
 	// AskAgain nudges the live session Ask started for role (a staging
 	// walker whose verdict the factory refused: staging_qa.go).
 	AskAgain(ctx context.Context, t registry.Task, role config.Role, text string) error
+	// AskFix asks role for one turn on PR work w's fix row, in a pane whose
+	// working directory is dir (the fix copy), with env added to its pane's
+	// env (the retake walker's browser and shims); EndAskFix parks the
+	// session AskFix started, or, while you are in its pane, parks nothing
+	// and says so (agents.ErrHumanActive). Beside the fixer, which it leaves
+	// as it is (runtime ask_fix.go).
+	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
+	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -288,6 +296,7 @@ type GitHub interface {
 	PRBody(ctx context.Context, repo string, number int) (string, error)
 	EditPRBase(ctx context.Context, repo string, number int, base, bodyFile string) error
 	EditPRBody(ctx context.Context, repo string, number int, bodyFile string) error
+	AttachPRFiles(ctx context.Context, repo string, number int, dir string, argv, files []string) error
 	ActiveLogin(ctx context.Context, repo string) (string, error)
 	MergeMethods(ctx context.Context, repo string) (MergeMethods, error)
 	BranchSHA(ctx context.Context, repo, branch string) (string, error)
@@ -802,6 +811,12 @@ type Engine struct {
 	qaMu       sync.Mutex
 	qaSessions map[int64]*qaSession
 	qaProbe    func(ctx context.Context, url, host string) (status int, err error)
+	// retakes are the walks of the fix lane's retakes that hold the Mac, by
+	// PR work (retake.go): the loop's own but for each boot's and ask's
+	// answer, which their goroutines write under retakeMu, which guards the
+	// map too.
+	retakeMu sync.Mutex
+	retakes  map[int64]*retakeSession
 	// qaReloadWaits are the QA runs whose reload of their copy's databases
 	// the copy's guard held, by task: the next try after a backoff
 	// (qa_schema.go). qaSchemaRepairs are the tasks QA stopped on a copy
@@ -1054,6 +1069,7 @@ func New(d Deps) *Engine {
 		ciSeen:        map[int64]string{},
 		agentRuns:     map[int64]*agentsRun{},
 		qaSessions:    map[int64]*qaSession{},
+		retakes:       map[int64]*retakeSession{},
 		qaReloadWaits: map[int64]qaReloadWait{},
 		stackWaits:    map[int64]qaReloadWait{},
 		heldAlerts:    map[int64]string{},
@@ -1230,6 +1246,9 @@ func (e *Engine) RunLocked(ctx context.Context) error {
 	// A QA run's server and browser stop with the daemon, a drain's or a
 	// signal's, on a context of their own (it runs before stopBackground).
 	defer e.stopQASessions(context.WithoutCancel(ctx))
+	// A retake's walk stops with it the same way (retake.go): its record
+	// keeps the walk, and the next start walks again.
+	defer e.stopRetakes(context.WithoutCancel(ctx))
 	// So does a staging walk's browser and walker (staging_qa.go): the walk
 	// is interrupted by the stop, uncounted, and the next daemon walks again.
 	defer e.stopStagingWalks(context.WithoutCancel(ctx))

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,19 +23,60 @@ import (
 // which EditPRBase retargets and records (edits: "#<n> <base>"), and its
 // body (PRBody), which an edit with a body file sets (bodies: each such
 // edit's file text), and a body-only edit (EditPRBody: edits "#<n> body";
-// bodyErr fails each, bodyTries counts them).
+// bodyErr fails each, bodyTries counts them; afterEdit, when set, writes
+// the body over after an edit, as a bot does). AttachPRFiles uploads as gh's
+// --attach does (attaches: each call's argv and files): an
+// "![<token>](<URL>)" line appended for each file whose token is not in
+// failAttach, which fails the call; attachSilent has it exit 0 and append
+// nothing, as a command that broke its contract does.
 type fixGitHub struct {
-	mu        sync.Mutex
-	head      string
-	headErr   error
-	views     int
-	onView    func() // runs at each read, without the lock
-	base      string
-	edits     []string
-	body      string
-	bodies    []string
-	bodyErr   error
-	bodyTries int
+	mu         sync.Mutex
+	head       string
+	headErr    error
+	views      int
+	onView     func() // runs at each read, without the lock
+	base       string
+	edits      []string
+	body       string
+	bodies     []string
+	bodyErr    error
+	bodyTries  int
+	afterEdit  func(body string) string
+	attaches   []fixAttach
+	uploads    int
+	failAttach map[string]bool
+	// attachSilent: see the type's doc.
+	attachSilent bool
+}
+
+// fixAttach is one AttachPRFiles call: its folder, argv and files.
+type fixAttach struct {
+	dir         string
+	argv, files []string
+}
+
+func (g *fixGitHub) AttachPRFiles(_ context.Context, _ string, _ int, dir string, argv, files []string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.attaches = append(g.attaches, fixAttach{dir: dir, argv: slices.Clone(argv), files: slices.Clone(files)})
+	if g.attachSilent {
+		return nil
+	}
+	var failed []string
+	for _, f := range files {
+		_, token, _ := strings.Cut(f, "#")
+		if g.failAttach[token] {
+			failed = append(failed, token)
+			continue
+		}
+		g.uploads++
+		g.body = strings.TrimRight(g.body, " \t\r\n") + fmt.Sprintf("\n\n![%s](https://github.com/user-attachments/assets/0000-%04d)", token,
+			g.uploads)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("upload of %s failed: HTTP 502", strings.Join(failed, ", "))
+	}
+	return nil
 }
 
 func (g *fixGitHub) EditPRBase(_ context.Context, _ string, number int, base, bodyFile string) error {
@@ -65,6 +107,9 @@ func (g *fixGitHub) EditPRBody(_ context.Context, _ string, number int, bodyFile
 	}
 	g.body, g.bodies = string(b), append(g.bodies, string(b))
 	g.edits = append(g.edits, fmt.Sprintf("#%d body", number))
+	if g.afterEdit != nil {
+		g.body = g.afterEdit(g.body)
+	}
 	return nil
 }
 

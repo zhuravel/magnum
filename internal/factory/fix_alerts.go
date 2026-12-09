@@ -85,6 +85,9 @@ const (
 	fixAlertLook
 	fixAlertLate
 	fixAlertDialog
+	// fixAlertRetake is a retake that failed (retake.go): the factory's own
+	// wait, never your call.
+	fixAlertRetake
 )
 
 // fixAlert is a fix lane's alert as its words read: its PR (key, repo,
@@ -130,6 +133,8 @@ func readFixAlert(text string) (fixAlert, bool) {
 		a.kind, a.short = fixAlertLook, "items left"
 	case m[4] == fixNeedsYouWords:
 		a.kind, a.short = fixAlertHeld, fixWaitShort(rest)
+	case m[4] != fixNeedsYouWords && strings.HasPrefix(rest, retakeFailedLead):
+		a.kind, a.short = fixAlertRetake, "retake failed"
 	case strings.HasPrefix(rest, ciFixEndsLead):
 		a.short = "CI fix ended"
 	case strings.HasPrefix(rest, endedEarlyLead):
@@ -247,6 +252,9 @@ func (e *Engine) fixAlertStandsOn(ctx context.Context, a fixAlert, ev registry.E
 		return !known || ok && strings.HasPrefix(strings.ToLower(pr.HeadSHA), strings.ToLower(a.head)) && store.Deref(pr.ReviewedSHA) != pr.HeadSHA
 	case fixAlertDialog:
 		return e.dialogStands(ctx, w, a.run)
+	case fixAlertRetake: // retake.go: until a later retake of the PR begins or ends well
+		rec, ok, err := e.readRetake(w)
+		return err != nil || ok && rec.Step == retakeFailed
 	}
 	if l, ok, err := e.readLoop(w); err == nil && ok && l.StartedAt.After(ev.At) {
 		return false // a loop began on the work since: the news is behind it

@@ -60,7 +60,8 @@ const (
 // NeedItem is one thing that waits on you, as the toast counts it and
 // needs.json lists it: its stable key (a task's id, "13"; a PR's key,
 // "example/shop#7"; "factory:" and a blocker's hold key, scrubbed), its kind
-// (NeedTask, NeedPR, NeedFactory), its line in a toast ("PR-12345
+// (NeedTask, NeedPR, NeedFactory: a blocker, or a PR whose retake of its
+// stale screenshots failed, retake.go), its line in a toast ("PR-12345
 // questions", "example/shop#7 your call"), its short wait ("questions",
 // "your call"), its full words as its alert's text has them (scrubbed:
 // "PR-12345: you: 3 questions before coding", "example/shop#7 needs you:
@@ -172,6 +173,9 @@ func (e *Engine) needAlerts(standing []*pendingAlert, byID map[int64]registry.Ta
 		it := NeedItem{Key: key}
 		if a, fix := readFixAlert(p.ev.Text); fix {
 			it = NeedItem{Key: key, Kind: NeedPR, Line: a.line(), Wait: a.short, Words: p.ev.Text, Repo: a.repo, PR: a.number}
+			if a.kind == fixAlertRetake { // retake.go: the factory's own wait on the PR, never your call
+				it.Kind = NeedFactory
+			}
 			if _, ok := byKey[key]; !ok || a.kind == fixAlertHeld && !held[key] {
 				byKey[key], held[key] = &it, a.kind == fixAlertHeld
 			}

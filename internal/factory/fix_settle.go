@@ -338,6 +338,9 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	}
 	l.Defaults = fixwork.MergeDefaults(l.Defaults, defaults.threads)
 	l.LocalDefaults = fixwork.MergeLocalDefaults(l.LocalDefaults, defaults.local)
+	if pushed { // retake.go: a screenshot its pushed commits made stale is the factory's to retake, never yours
+		l.Shots = e.settleShots(ctx, w, l.Shots, rep.Stale)
+	}
 	l.Judged = judgedNow(l.Judged, rep.Others, x, handed, now) // fix_summary.go: what the fixer judged of a review body
 	l.takeCalls(needs, now)
 	t.State, t.Settled = turnSettled, now

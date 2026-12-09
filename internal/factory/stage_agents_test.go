@@ -129,7 +129,8 @@ func fullPromptData() PromptData {
 		QARun: dir + "/qa/1-abc1234", QAURL: "http://app.example.localhost:3001", QACDP: "http://127.0.0.1:9222",
 		QAProbe: dir + "/qa/1-abc1234/probe.js", QAVerdict: dir + "/qa/1-abc1234/verdict.json", QAChanged: dir + "/qa/1-abc1234/changed.txt",
 		QASignIn: "/dev/sign-in?as=qa@example.com", QAData: "the first seeded shop has demo orders", QASkill: "example:qa",
-		QASession: "magnum-qa-7-1", QAMaxPages: 12, QAMaxShots: 30, SatOut: dir + "/findings-fx-points-codex.md", Checks: []string{"bin/lint {files}", "bin/rubocop {files}", "pnpm jest --findRelatedTests {files}"}}
+		QASession: "magnum-qa-7-1", QAMaxPages: 12, QAMaxShots: 30, SatOut: dir + "/findings-fx-points-codex.md", Checks: []string{"bin/lint {files}", "bin/rubocop {files}", "pnpm jest --findRelatedTests {files}"},
+		RetakeFile: dir + "/qa/1-abc1234/retake.json", RetakeNotes: dir + "/retake/1/verdict.json"}
 }
 
 // The QA walker's prompt names the browser it drives, the probe it runs on
@@ -675,6 +676,9 @@ func TestEveryFactoryPromptNamesTheIssueByItsTracker(t *testing.T) {
 	prompt := fullPromptData()
 	prompt.Key = ""
 	for _, name := range factoryPrompts() {
+		if name == retakeWalkerPrompt { // a PR's retake of its description's screenshots, which the fix lane asks: it has no task, so its prompt names the repository alone
+			continue
+		}
 		if text := renderFactory(t, cfg, name, fullPromptData()); !strings.Contains(text, "on the Jira issue PR-12345,") {
 			t.Errorf("%s does not name the Jira issue:\n%s", name, text)
 		}

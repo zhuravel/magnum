@@ -579,6 +579,7 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 	}
 	in.CIOnly = ci
 	in.TakeDefaults = !ci // fix_defaults.go: the loop reads the fixer's "## Defaults taken"
+	in.RetakeShots = true // retake.go: the loop retakes the screenshots its fixer lists stale, never you
 	// fix_parent.go: the cycle's merge of the parent, a conflict the fixer
 	// merges or the daemon's merge it starts from, and a merge by request
 	// alone, with no review (fix_parent_request.go)

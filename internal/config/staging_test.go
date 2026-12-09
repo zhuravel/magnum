@@ -391,3 +391,37 @@ func TestTheStagingWalkerRunsOnClaudeAlone(t *testing.T) {
 		}
 	}
 }
+
+// The retake walker (fx-qa-retake) runs on Claude alone, as the staging walker
+// does: its fences (--no-chrome, --disallowedTools) are Claude's flags, so a
+// role of another kind, or a codex_fallback entry for it, is refused. It is
+// the local walker's twin: the same fences, a prompt of its own, and no stage
+// names it.
+func TestTheRetakeWalkerRunsOnClaudeAlone(t *testing.T) {
+	cfg := mustLoadDefaults(t)
+	r, ok := cfg.FactoryRole(FactoryRetakeWalkerRole)
+	if !ok || r.AgentKind() != KindClaude || r.Prompt != "factory-qa-retake.md" || r.Effort != "high" {
+		t.Fatalf("the built-in retake walker %+v (found %v), want a Claude role at high effort with factory-qa-retake.md", r, ok)
+	}
+	local, _ := cfg.FactoryRole("fx-qa")
+	if !slices.Equal(r.Args, local.Args) || r.Timeout != local.Timeout {
+		t.Errorf("the retake walker has args %q and timeout %s, want the local walker's: %q and %s", r.Args, r.Timeout, local.Args, local.Timeout)
+	}
+	for _, k := range cfg.Factory.Kinds {
+		for _, st := range k.Stages {
+			if slices.Contains(st.Roles, FactoryRetakeWalkerRole) {
+				t.Errorf("stage %s names %s: the fix lane's retake starts it, no stage does", st.Name, FactoryRetakeWalkerRole)
+			}
+		}
+	}
+	for name, c := range map[string]struct{ body, want string }{
+		"a Codex walker": {"[[factory.role]]\nname = \"fx-qa-retake\"\nkind = \"codex\"\n",
+			"factory role fx-qa-retake must be of the claude kind, not codex: its fences (--no-chrome, --disallowedTools) are Claude's flags"},
+		"a fallback for it": {"[factory]\ncodex_fallback = { fx-qa-retake = \"fx-judge\" }\n",
+			"factory.codex_fallback names fx-qa-retake: the retake walker runs on Claude alone and has no fallback"},
+	} {
+		if _, _, err := loadUser(t, minimalConfig+c.body); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}

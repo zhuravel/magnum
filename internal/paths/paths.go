@@ -379,8 +379,11 @@ func (l Layout) FactoryTaskSaves(id int64) string {
 // merged.
 func (l Layout) FactoryPRWork(repo string, number int) string {
 	owner, name, _ := strings.Cut(repo, "/")
-	return filepath.Join(l.factoryDir(), "pr-work", owner, name, "pr-"+strconv.Itoa(number))
+	return filepath.Join(l.FactoryPRWorks(), owner, name, "pr-"+strconv.Itoa(number))
 }
+
+// FactoryPRWorks is the folder of every PR work's folder (FactoryPRWork).
+func (l Layout) FactoryPRWorks() string { return filepath.Join(l.factoryDir(), "pr-work") }
 
 // FactoryPRWorkSaves is where the saves of the fix checkouts of PR number
 // of repo go (savesDir in FactoryPRWork): what their trees held before a

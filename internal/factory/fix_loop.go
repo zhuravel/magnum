@@ -95,6 +95,11 @@ type fixLoop struct {
 	// names those it took as information; the next loop does not carry
 	// them, as no --decide takes them.
 	LocalDefaults []fixwork.LocalDefault `json:"local_defaults,omitempty"`
+	// Shots are the screenshots of the PR's description that the loop's
+	// pushed commits made stale, as its fixers listed them (retake.go,
+	// settleShots): the factory retakes them at the loop's end, never you.
+	// The next loop does not carry them: the retake's record does.
+	Shots []fixwork.StaleShot `json:"shots,omitempty"`
 	// Judged are the people's review bodies a fixer of the PR judged to
 	// ask for nothing beyond their review's inline threads (fix_summary.go),
 	// carried by the next loop: the look answers such a body once every
@@ -938,8 +943,11 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	e.liftStartTrouble(ctx, w, false)
 	e.ciLoopEnd(ctx, w, l, ciOutcomeOf(end), "", "") // fix_ci.go: a CI fix's end, unless its settle said it
 	e.releaseLease(ctx, w)
-	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go
-	e.releaseFix(ctx, w, "", "its fix loop ended")
+	e.stopFixRound(ctx, w)             // fix_local.go: no local round runs on in a checkout let go
+	retake := e.beginRetake(ctx, w, l) // retake.go: the screenshots its fixes made stale, its walk in the fix copy
+	if !retake.holds {
+		e.releaseFix(ctx, w, "", "its fix loop ended")
+	}
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
 	e.dropCompaction(w.ID)
@@ -953,6 +961,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		e.raiseAttention(ctx, w, l, "")
 		e.alert(ctx, w.TaskID, workKey(w)+fixNeedsYouWords+end.msg)
 	}
+	retake.say(ctx) // after the end's own words
 }
 
 // unreadWords says, after an end's or a reply's words, what the fixer of PR
