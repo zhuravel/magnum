@@ -31,6 +31,20 @@ const (
 	GroupDone
 )
 
+// factoryGroupWords are the groups' words in the JSON of `magnum factory
+// status --json`, by group: stable lowercase words that readers key on, as
+// the headings name the groups (factoryGroupLabels).
+var factoryGroupWords = [...]string{"needs_you", "waits_on_others", "left_alone", "done_today"}
+
+// Word is the group's word for readers of the status JSON ("needs_you",
+// "waits_on_others", "left_alone", "done_today"); "" for no group.
+func (g FactoryGroup) Word() string {
+	if g < 0 || int(g) >= len(factoryGroupWords) {
+		return ""
+	}
+	return factoryGroupWords[g]
+}
+
 // WaitsOnYou is the Who of a blocker that is the operator: the one word the
 // painter draws in yellow ("you:"), and the word the data writes for it
 // (the factory's own wait on you is this constant).
@@ -54,6 +68,18 @@ const (
 	// MarkDone marks a task that finished.
 	MarkDone
 )
+
+// factoryMarkWords are the marks' words in the status JSON, by mark.
+var factoryMarkWords = [...]string{"needs_you", "working", "waits", "done"}
+
+// Word is the mark's word for readers of the status JSON ("needs_you",
+// "working": an agent works on the row, "waits", "done"); "" for no mark.
+func (m FactoryMark) Word() string {
+	if m < 0 || int(m) >= len(factoryMarkWords) {
+		return ""
+	}
+	return factoryMarkWords[m]
+}
 
 // FactoryRow is one task on the home list, one line.
 //
@@ -284,10 +310,15 @@ type FactoryPRFacts struct {
 // latest opinion is an approval or a changes request, Stale the approvals
 // of an older commit than the head; Decision is GitHub's review decision
 // (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED; "" when the base branch
-// requires no review).
+// requires no review). Wanted is how many approvals the base branch's rules
+// ask for, as magnum last read them (waits.RulesFacts.Approvals), and
+// RulesRead whether it read them (false: Wanted is not known): the APPR
+// cell draws neither, the status JSON says them.
 type FactoryApprovals struct {
 	Approved, Changes, Stale int
 	Decision                 string
+	Wanted                   int
+	RulesRead                bool
 }
 
 // Digest is what happened while the operator was away, shown until the next
@@ -361,6 +392,10 @@ type StagingCell struct {
 	// draws ages and clocks from its own.
 	Facts *waits.EnvFacts
 }
+
+// ShownFacts are the facts the cell draws in internal/waits' words: nil
+// for a cell drawn from its State alone, a staging QA overlay among them.
+func (c StagingCell) ShownFacts() *waits.EnvFacts { return factsOf(c) }
 
 // FactoryJiraStatus is where a task's Jira issue stands, as the factory
 // daemon's last read of it that worked says it (its tracking row): the

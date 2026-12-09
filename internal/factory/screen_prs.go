@@ -123,13 +123,17 @@ func cellsOf(st PRState) prCells {
 }
 
 // approvalsOf counts st's people's reviews as GitHub's merge gate does
-// (its latest opinion per reviewer with write access); nil before magnum
-// read the gate.
+// (its latest opinion per reviewer with write access), with the approvals
+// the base branch's rules want as magnum last read them (st.Merge.Rules,
+// which the merge judge reads); nil before magnum read the gate.
 func approvalsOf(st PRState) *tui.FactoryApprovals {
 	if st.Gate == nil {
 		return nil
 	}
 	a := &tui.FactoryApprovals{Decision: st.Gate.Decision}
+	if r := st.Merge.Rules; r != nil {
+		a.Wanted, a.RulesRead = r.Approvals, true
+	}
 	for _, o := range st.Gate.Opinions {
 		switch o.State {
 		case "APPROVED":

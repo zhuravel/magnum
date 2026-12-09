@@ -234,6 +234,10 @@ type factoryStatusJSON struct {
 	// listed it (needs.json): the very items its toast's "N need you"
 	// counts; nil when no daemon runs or the record is another pid's.
 	NeedsYou *factoryNeedsJSON `json:"needs_you,omitempty"`
+	// Rows are the rows of the factory screen's home, in its order
+	// (factoryStatusRows): empty when it has none, left out when they could
+	// not be read.
+	Rows []factoryRowJSON `json:"rows,omitzero"`
 }
 
 // factoryNeedsJSON is factoryStatusJSON's needs_you: when the daemon
@@ -362,14 +366,15 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		holds, work = factoryDaemonState(c, pid)
 	}
 	var tasks []registry.Task
+	var reg *registry.Registry // kept open for the rows of --json
 	if fsx.Exists(c.Layout.FactoryDB()) {
-		reg, err := openFactoryRegistry(c.Layout)
-		if err != nil {
+		var err error
+		if reg, err = openFactoryRegistry(c.Layout); err != nil {
 			fmt.Fprintf(c.Stderr, "magnum factory status: %v\n", err)
 			return 1
 		}
+		defer reg.Close()
 		tasks, err = reg.Tasks(context.Background())
-		reg.Close()
 		if err != nil {
 			fmt.Fprintf(c.Stderr, "magnum factory status: %v\n", err)
 			return 1
@@ -411,6 +416,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 			}
 			out.Tasks = append(out.Tasks, j)
 		}
+		out.Rows = factoryStatusRows(c, reg, pid, now) // factory_status_rows.go: the screen's home
 		if err := writeJSON(c.Stdout, out); err != nil {
 			fmt.Fprintf(c.Stderr, "magnum factory status: %v\n", err)
 			return 1

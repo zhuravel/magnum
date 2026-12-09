@@ -254,15 +254,7 @@ func newFactoryPainter(f factoryFrame, width int, st styles, g glyphs, now time.
 	if d := f.Digest; d != nil {
 		p.f.Digest = &Digest{Since: d.Since, Done: cleanAll(d.Done), Chip: cleanText(d.Chip)}
 	}
-	order := make([]int, len(f.Rows))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return int(f.Rows[a].Group) - int(f.Rows[b].Group) })
-	for _, i := range order {
-		if f.Rows[i].Group == GroupDone && p.digestLists(cleanText(f.Rows[i].Key)) {
-			continue // the digest's line stands for the task
-		}
+	for _, i := range homeOrder(f.Rows, p.f.Digest) {
 		if i == f.Cursor {
 			p.cursor = len(p.rows)
 		}
@@ -395,14 +387,47 @@ func (p *factoryPainter) digestDone() bool { return p.f.Digest != nil && len(p.f
 // digestLists is true when a line of the digest names the task key: its
 // row gives way to that line, so the task has one line (spec 9.A.1). A done
 // task the digest does not name keeps its row under DONE TODAY.
-func (p *factoryPainter) digestLists(key string) bool {
-	if p.f.Digest == nil || key == "" {
+func (p *factoryPainter) digestLists(key string) bool { return digestNames(p.f.Digest, key) }
+
+// digestNames is true when a line of the digest dig names the task key.
+func digestNames(dig *Digest, key string) bool {
+	if dig == nil || key == "" {
 		return false
 	}
-	return slices.ContainsFunc(p.f.Digest.Done, func(d string) bool {
+	return slices.ContainsFunc(dig.Done, func(d string) bool {
 		first, _, _ := strings.Cut(d, " ")
 		return first == key
 	})
+}
+
+// HomeRows are the rows of d that home draws, in its order and with their
+// text cleaned as its painter draws them (homeOrder): `magnum factory
+// status --json` lists them, so its rows are the screen's.
+func HomeRows(d FactoryData) []FactoryRow {
+	var dig *Digest
+	if d.Digest != nil {
+		dig = &Digest{Since: d.Digest.Since, Done: cleanAll(d.Digest.Done)}
+	}
+	order := homeOrder(d.Rows, dig)
+	out := make([]FactoryRow, 0, len(order))
+	for _, i := range order {
+		out = append(out, cleanFactoryRow(d.Rows[i]))
+	}
+	return out
+}
+
+// homeOrder is the order home draws rows in, as indexes of rows: by group,
+// each group in rows' order, without a done row whose task a line of the
+// digest dig names (its lines cleaned): that line stands for the task.
+func homeOrder(rows []FactoryRow, dig *Digest) []int {
+	order := make([]int, 0, len(rows))
+	for i, r := range rows {
+		if r.Group != GroupDone || !digestNames(dig, cleanText(r.Key)) {
+			order = append(order, i)
+		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return int(rows[a].Group) - int(rows[b].Group) })
+	return order
 }
 
 func cleanFactoryRow(r FactoryRow) FactoryRow {

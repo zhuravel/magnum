@@ -48827,13 +48827,18 @@ type FactoryAlert struct {
 type FactoryApprovals struct {
 	Approved, Changes, Stale int
 	Decision                 string
+	Wanted                   int
+	RulesRead                bool
 }
     FactoryApprovals is what the people's reviews of a PR say, as GitHub's merge
     gate counts them: Approved and Changes count the reviewers whose latest
     opinion is an approval or a changes request, Stale the approvals of an
     older commit than the head; Decision is GitHub's review decision (APPROVED,
     CHANGES_REQUESTED, REVIEW_REQUIRED; "" when the base branch requires no
-    review).
+    review). Wanted is how many approvals the base branch's rules ask for,
+    as magnum last read them (waits.RulesFacts.Approvals), and RulesRead whether
+    it read them (false: Wanted is not known): the APPR cell draws neither,
+    the status JSON says them.
 
 type FactoryAsk struct {
 	// Daemon is who holds it (AskMagnum, AskFactory) and ID its id there.
@@ -48943,6 +48948,10 @@ const (
 	// GroupDone holds the tasks that finished today.
 	GroupDone
 )
+func (g FactoryGroup) Word() string
+    Word is the group's word for readers of the status JSON ("needs_you",
+    "waits_on_others", "left_alone", "done_today"); "" for no group.
+
 type FactoryJiraPlan struct {
 	Milestone, Mode, Outcome string
 	From, To, Transition     string
@@ -49004,6 +49013,10 @@ const (
 	// MarkDone marks a task that finished.
 	MarkDone
 )
+func (m FactoryMark) Word() string
+    Word is the mark's word for readers of the status JSON ("needs_you",
+    "working": an agent works on the row, "waits", "done"); "" for no mark.
+
 type FactoryOptions struct {
 	Icons   IconMode // the symbols: unicode (default), nerd or ascii
 	NoMouse bool     // start with mouse support off ([terminal] mouse = false); m turns it on and off
@@ -49206,6 +49219,11 @@ type FactoryRow struct {
     The fields after Help are optional extra forms of the text before them:
     the painter draws the form that fits the screen and falls back to the plain
     one when a form is empty.
+
+func HomeRows(d FactoryData) []FactoryRow
+    HomeRows are the rows of d that home draws, in its order and with their
+    text cleaned as its painter draws them (homeOrder): `magnum factory status
+    --json` lists them, so its rows are the screen's.
 
 func (r FactoryRow) Waited() time.Time
     Waited is since when r has waited, as WAITED counts it and a group orders
@@ -50690,6 +50708,10 @@ type StagingCell struct {
     cell ("12/41", "4/9"), and the bugs of a "qa-fail" cell ("2"). Seen is when
     the factory's read first saw its state: a wide screen and the task card show
     its age, how long the state has stood as the reads tell it.
+
+func (c StagingCell) ShownFacts() *waits.EnvFacts
+    ShownFacts are the facts the cell draws in internal/waits' words: nil for a
+    cell drawn from its State alone, a staging QA overlay among them.
 
 type StagingDeploy struct {
 	Effect, Env, Head, Step, Phase, State, Why, Text, RunURL string
