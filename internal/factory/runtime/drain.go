@@ -18,18 +18,21 @@ import (
 )
 
 // TurnInFlight is an agent's turn in flight: the task it works for (0 when the
-// store's row names none), whether it is the task's liaison, its role and
-// since when (the prompt's submit, else the run's creation).
+// store's row names none), whether it is the task's liaison, the PR whose
+// call liaison it is (Call, owner/name#N: CallKey; "" for any other), its
+// role and since when (the prompt's submit, else the run's creation).
 type TurnInFlight struct {
 	TaskID  int64
 	Liaison bool
+	Call    string
 	Role    string
 	Since   time.Time
 }
 
 // TurnsInFlight are the turns of every agent of the factory that a reboot
 // would cut, oldest first: each run the agents store keeps pending,
-// submitted or working, on a task's row or its liaison's. A run whose turn
+// submitted or working, on a task's row or its liaison's, or a PR's call
+// liaison's. A run whose turn
 // ended (ended, verified, failed, abandoned) is idle; a state the store
 // cannot place counts as a turn in flight.
 func (r *Runtime) TurnsInFlight(ctx context.Context) ([]TurnInFlight, error) {
@@ -52,6 +55,8 @@ func (r *Runtime) TurnsInFlight(ctx context.Context) ([]TurnInFlight, error) {
 				t.TaskID, t.Liaison = id, true
 			} else if id, ok := OwnerTask(pr.NodeID); ok {
 				t.TaskID = id
+			} else if repo, number, ok := CallPR(pr.NodeID); ok {
+				t.Call = CallKey(repo, number)
 			}
 		}
 		out = append(out, t)

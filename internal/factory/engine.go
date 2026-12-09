@@ -779,9 +779,14 @@ type Engine struct {
 	look lookState
 
 	// talking are the tasks whose talk request runs off the loop
-	// (talkRequest); talkMu guards the set.
-	talkMu  sync.Mutex
-	talking map[int64]bool
+	// (talkRequest), and talkingCalls the PRs, by runtime.CallKey, whose
+	// talk about their calls does (talkPRRequest); talkMu guards both.
+	talkMu       sync.Mutex
+	talking      map[int64]bool
+	talkingCalls map[string]bool
+	// callsParked is when the tick last asked which call liaisons may
+	// park (parkCalls).
+	callsParked time.Time
 	// askFails are the Ask calls of a recommendation turn that failed, by
 	// task (recommend.go), and asking the tasks whose Ask runs; talkMu
 	// guards both.
@@ -1545,7 +1550,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.repairQAWalks(ctx, tasks)
 	e.handleRequests(ctx)
 	if herdrUp {
-		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests
+		e.fixLane(ctx)   // fix_lane.go: the fixes of your PRs, after their requests
+		e.parkCalls(ctx) // talk_call.go: the call liaisons whose PR's calls wait on nobody now, or that idled
 	}
 	e.pruneScreenRequests(ctx, now)
 	e.pruneSaves(now)           // saves_prune.go

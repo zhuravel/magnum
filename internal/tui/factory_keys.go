@@ -1262,6 +1262,8 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		switch k {
 		case "b":
 			return m.openThread(q), true
+		case "T":
+			return m.callTalkKey(*c), true
 		case "d":
 			r, _ := m.row(m.task)
 			return m.doneKey(r, followDone), true
@@ -1474,6 +1476,8 @@ func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 	case c.Calls != nil && k == "d":
 		r, _ := m.row(m.task)
 		return m.doneKey(r, followDone), true
+	case c.Calls != nil && k == "T":
+		return m.callTalkKey(*c), true
 	}
 	if ch := m.q.changed; ch != nil {
 		switch k {

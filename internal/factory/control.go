@@ -634,6 +634,10 @@ func (e *Engine) rebootDrainWork(ctx context.Context, tasks []registry.Task) []s
 		keys[t.ID] = TaskKey(t)
 	}
 	for _, tu := range turns {
+		if tu.Call != "" { // a PR's call liaison: no task's
+			out = append(out, "call liaison turn of "+tu.Call)
+			continue
+		}
 		key := keys[tu.TaskID]
 		if key == "" {
 			key = fmt.Sprintf("task %d", tu.TaskID)

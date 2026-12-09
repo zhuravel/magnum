@@ -37,11 +37,12 @@ const commentUsage = "comment <owner/repo#N|PR URL> [--reply-to ID] [--request-r
 const commentPostedKind = "comment.posted"
 
 // commentPaneEnv are the variables of the panes magnum comment refuses to
-// run in: the review agents' and the staging resolver's (agentPaneEnv) and
-// the factory's agents' (MAGNUM_FACTORY_TASK, factory/runtime's paneEnv).
-// Their agents read a PR's or a ticket's text, which may steer them; the
-// fixer posts with fix-reply and the judge with post-review.
-var commentPaneEnv = append(append([]string{}, agentPaneEnv...), "MAGNUM_FACTORY_TASK")
+// run in: the review agents' and the staging resolver's (agentPaneEnv), the
+// factory's agents' (MAGNUM_FACTORY_TASK, factory/runtime's paneEnv) and a
+// PR's call liaison's (callPaneEnv). Their agents read a PR's or a ticket's
+// text, which may steer them; the fixer posts with fix-reply and the judge
+// with post-review.
+var commentPaneEnv = append(append([]string{}, agentPaneEnv...), "MAGNUM_FACTORY_TASK", callPaneEnv)
 
 // commentRunner runs gh for magnum comment, commentStdin is where it reads
 // the comment, commentStdinTTY says whether that is a terminal, and

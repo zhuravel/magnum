@@ -252,10 +252,13 @@ func ownerRowIn(ctx context.Context, st *store.Store, id int64) (store.PR, error
 
 // ownerName names an owner row in its agents' titles and pane labels: its
 // task's key ("PR-12345", "task 12"), from the last Owner call (the row's
-// number otherwise).
+// number otherwise); a fixer's and a call liaison's their PR's key.
 func (r *Runtime) ownerName(pr store.PR) string {
 	if _, ok := FixWorkOf(pr.NodeID); ok { // a PR's fixer: its PR, owner/name#N (the row's title), never a task's key
 		return "fix " + store.Deref(pr.Title)
+	}
+	if _, _, ok := CallPR(pr.NodeID); ok { // a PR's call liaison: its PR's key (the row's title)
+		return "call " + store.Deref(pr.Title)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -265,21 +268,24 @@ func (r *Runtime) ownerName(pr store.PR) string {
 	return "task " + strconv.Itoa(pr.Number)
 }
 
-// errLiaisonRow is ownerOf on a liaison's row (liaisonRow): its number is
-// its task's id, but its sessions are no role of the task's attempts, so
-// what they show (a dialog, a turn that ended, a lost pane) is no event of
-// the task's roles. The callers drop it as they drop a row of no task.
+// errLiaisonRow is ownerOf on a liaison's row: a task's (liaisonRow), whose
+// number is its task's id, or a PR's call liaison's (callRow, call.go),
+// whose number is the PR's. Their sessions are no role of a task's
+// attempts, so what they show (a dialog, a turn that ended, a lost pane) is
+// no event of a task's roles. The callers drop it as they drop a row of no
+// task.
 var errLiaisonRow = errors.New("the liaison's row: no role of the task's")
 
 // ownerOf is the task and the current attempt of owner row prID (its
-// number, its head); errLiaisonRow for a liaison's row, errFixRow, with the
-// row, for a PR's fix work's (fixer.go).
+// number, its head); errLiaisonRow for a liaison's row (a task's or a PR's
+// call liaison's), errFixRow, with the row, for a PR's fix work's
+// (fixer.go).
 func (r *Runtime) ownerOf(ctx context.Context, prID int64) (registry.Task, store.PR, error) {
 	pr, err := r.st.PRByID(ctx, prID)
 	if err != nil {
 		return registry.Task{}, store.PR{}, err
 	}
-	if _, ok := LiaisonTask(pr.NodeID); ok {
+	if liaisonNodeOf(pr.NodeID) {
 		return registry.Task{}, pr, errLiaisonRow
 	}
 	if _, ok := FixWorkOf(pr.NodeID); ok {

@@ -8,4 +8,4 @@
 
  When you send: 2 replies go out as you in their threads, and claude-fix builds them: the fix, or the won't-fix reply you chose.
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- enter plans the post · 1-2 change a reply · d done on GitHub · esc back
+ enter plans the post · 1-2 change a reply · T talk · d done on GitHub · esc back

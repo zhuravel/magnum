@@ -125,9 +125,12 @@ type RetryPayload struct {
 }
 
 // TalkPayload is a ReqTalk: you want to talk with the liaison of task
-// TaskID. Surface is where you asked, for the record.
+// TaskID, or, with PR set (owner/name#N), about the calls that PR's fixer
+// left you with its call liaison (talk_call.go). Surface is where you
+// asked, for the record.
 type TalkPayload struct {
 	TaskID  int64
+	PR      string `json:",omitempty"`
 	Surface string
 }
 

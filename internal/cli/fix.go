@@ -204,6 +204,9 @@ func (o fixOpts) usage() string {
 }
 
 func runFix(c *Context, o fixOpts, pos []string) int {
+	if code, refused := refuseCallPaneFix(c, o, pos); refused { // a PR's call liaison: --decide on its PR alone
+		return code
+	}
 	switch {
 	case o.drained:
 		return runFixDrained(c, o, pos)

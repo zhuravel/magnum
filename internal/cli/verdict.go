@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -123,7 +125,51 @@ func refuseInAgentPane(c *Context, name string) (code int, refused bool) {
 			return cmdFail(c, name, fmt.Errorf("run this from your own terminal: a review agent's shell cannot act for the operator (%s is set)", k)), true
 		}
 	}
+	if name != "fix" && os.Getenv(callPaneEnv) != "" { // fix checks its own (refuseCallPaneFix)
+		return cmdFail(c, name, callPaneRefusal()), true
+	}
 	return 0, false
+}
+
+// callPaneEnv is the variable the factory sets in a PR's call liaison's
+// pane (factory/runtime's callEnv): the PR, owner/name#N. The commands that
+// act for the operator refuse that pane as they refuse agentPaneEnv's, and
+// so does magnum comment, but for `magnum fix <its PR> --decide`, the
+// liaison's one command and the call card's own post (refuseCallPaneFix).
+// Its PreToolUse hook (`magnum factory call-guard`) refuses every other
+// command before it runs; this is the fence behind the hook.
+const callPaneEnv = "MAGNUM_FACTORY_CALL"
+
+// callPaneRefusal is what a command says in a call liaison's pane.
+func callPaneRefusal() error {
+	return fmt.Errorf("run this from your own terminal: a PR's call liaison runs `magnum fix <its PR> --decide` alone (%s is set)", callPaneEnv)
+}
+
+// refuseCallPaneFix refuses (exit 1), in a PR's call liaison's pane
+// (callPaneEnv), every fix but --decide on that PR, with --dry-run at most
+// beside it; anywhere else it refuses nothing.
+func refuseCallPaneFix(c *Context, o fixOpts, pos []string) (code int, refused bool) {
+	key := os.Getenv(callPaneEnv)
+	if key == "" {
+		return 0, false
+	}
+	ok := len(o.decide) > 0 && !o.off && !o.on && !o.done && !o.ci && !o.dropPush && !o.wait && !o.drained && !o.merge &&
+		!o.drop && o.handover == "" && len(pos) == 1 && samePRRef(pos[0], key)
+	if !ok {
+		return cmdFail(c, "fix", callPaneRefusal()), true
+	}
+	return 0, false
+}
+
+// samePRRef reports whether refs a and b name one PR (owner/name#N or its
+// link, any case).
+func samePRRef(a, b string) bool {
+	ao, an, anum, err := github.ParseRef(a, "")
+	if err != nil {
+		return false
+	}
+	bo, bn, bnum, err := github.ParseRef(b, "")
+	return err == nil && anum == bnum && strings.EqualFold(ao, bo) && strings.EqualFold(an, bn)
 }
 
 // verdictMain resolves the PR and hands the verdict to the daemon.

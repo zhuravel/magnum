@@ -209,10 +209,14 @@ func (r *Runtime) refusedSession(ctx context.Context, s store.Session, h agents.
 		return nil
 	}
 	ev := Event{Role: s.Role, Kind: EventRefused, Reason: refusedReason(kind, h)}
+	_, _, call := CallPR(pr.NodeID)
 	switch id, liaison := LiaisonTask(pr.NodeID); {
 	case liaison:
 		r.calm("", s.Role, id, kind, true)
 		ev.TaskID, ev.Surface = id, SurfaceLiaison
+	case call: // a PR's call liaison runs on Claude alone: no task's, no work's refusal
+		r.quitRefused(ctx, s)
+		return nil
 	default:
 		work, fix := FixWorkOf(pr.NodeID)
 		if fix {

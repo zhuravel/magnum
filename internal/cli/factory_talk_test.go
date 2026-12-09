@@ -283,3 +283,83 @@ func TestTheLiaisonsCommandsLoadNoConfig(t *testing.T) {
 		}
 	}
 }
+
+// seedCallLiaison puts the call liaison of PR number of repo in the
+// factory's agents store of layout: its live session named name in pane,
+// on the row Runtime.TalkCall keeps for the PR.
+func seedCallLiaison(t *testing.T, layout paths.Layout, repo string, number int, name, pane string) {
+	t.Helper()
+	ctx := context.Background()
+	storetest.Seed(t, layout.FactoryAgentsDB())
+	st, err := store.Open(layout.FactoryAgentsDB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r, err := st.UpsertRepo(ctx, store.Repo{NodeID: "factory-call:example.app", Owner: runtime.CallRowOwner, Name: "example.app",
+		WatchOwner: repo, Mode: store.RepoModePerPR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := runtime.CallKey(repo, number)
+	up, err := st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: r.ID, NodeID: runtime.CallNode(repo, number), Number: number,
+		URL: "file:///x", HeadSHA: "c1", Title: &key, GHState: store.GHOpen, InitialState: store.PRClaiming, Identity: "factory"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateSession(ctx, store.Session{PRID: up.PR.ID, Role: runtime.CallLiaisonRole, State: store.SessionLive, AgentName: &name,
+		HerdrPaneID: &pane}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// `magnum factory talk <owner/name#N>` (or the PR's link) queues a talk
+// about that PR's calls (TalkPayload.PR, the surface cli), prints the
+// daemon's answer and steps into the PR's call liaison, as the task's talk
+// steps into its liaison. The daemon's refusal (a PR with no open call) is
+// the command's error, and steps into nothing. A bare number stays a
+// task's id.
+func TestFactoryTalkAboutAPRsCallsQueuesItsTalkAndStepsIntoItsLiaison(t *testing.T) {
+	storetest.Serial(t)
+	var got factory.TalkPayload
+	refuse := false
+	tt := newFactoryTalkTest(t, func(q registry.Request) (string, string) {
+		if err := json.Unmarshal(q.Payload, &got); err != nil {
+			t.Error(err)
+		}
+		if refuse {
+			return registry.RequestFailed, "example/app#12 has no open call of its fixer's: nothing to talk about"
+		}
+		return registry.RequestDone, "the call liaison of example/app#12 talks in pane p_c of the factory's herdr session"
+	})
+	seedCallLiaison(t, tt.ctx.Layout, "example/app", 12, "factory-call/example.app-12-fx-call-liaison", "p_c")
+
+	if code := tt.run("factory", "talk", "example/app#12"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, tt.stderr)
+	}
+	if got != (factory.TalkPayload{PR: "example/app#12", Surface: "cli"}) {
+		t.Fatalf("payload %+v, want example/app#12 from the cli", got)
+	}
+	if len(tt.focused) != 1 || tt.focused[0] != "factory-call/example.app-12-fx-call-liaison" {
+		t.Fatalf("herdr focused %q, want the call liaison's agent", tt.focused)
+	}
+	if out := tt.stdout.String(); !strings.Contains(out, "the call liaison of example/app#12 talks in pane p_c") ||
+		!strings.Contains(out, "you're in the pane of the call liaison") {
+		t.Fatalf("stdout %q, want the answer and that you are in the call liaison's pane", out)
+	}
+
+	got = factory.TalkPayload{}
+	if code := tt.run("factory", "talk", "https://github.com/Example/App/pull/12"); code != 0 || got.PR != "Example/App#12" {
+		t.Fatalf("talk by link: exit %d, payload %+v, stderr %s", code, got, tt.stderr)
+	}
+
+	refuse = true
+	tt.stderr.Reset()
+	focused := len(tt.focused)
+	if code := tt.run("factory", "talk", "example/app#12"); code != 1 || !strings.Contains(tt.stderr.String(), "has no open call") {
+		t.Fatalf("a refused talk: exit %d, stderr %s", code, tt.stderr)
+	}
+	if len(tt.focused) != focused {
+		t.Fatalf("a refused talk focused %q", tt.focused[focused:])
+	}
+}

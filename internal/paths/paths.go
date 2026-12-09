@@ -382,6 +382,16 @@ func (l Layout) FactoryPRWork(repo string, number int) string {
 	return filepath.Join(l.FactoryPRWorks(), owner, name, "pr-"+strconv.Itoa(number))
 }
 
+// FactoryCallDir is the folder of the call liaison of PR number of repo
+// (owner/name, as magnum names it, in lower case), <owner>/<name>/pr-<number>
+// under factory/calls, nested as FactoryCheckout is: its working
+// directory, where the factory writes the PR's open calls, the fixer's
+// report, the calls' threads and the PR's diff for it to read.
+func (l Layout) FactoryCallDir(repo string, number int) string {
+	owner, name, _ := strings.Cut(strings.ToLower(repo), "/")
+	return filepath.Join(l.factoryDir(), "calls", owner, name, "pr-"+strconv.Itoa(number))
+}
+
 // FactoryPRWorks is the folder of every PR work's folder (FactoryPRWork).
 func (l Layout) FactoryPRWorks() string { return filepath.Join(l.factoryDir(), "pr-work") }
 

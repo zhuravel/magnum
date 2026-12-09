@@ -155,6 +155,9 @@ var factoryKeyHelp = []struct {
 			"(j k, the wheel) scroll it, f or esc back to the call"},
 		{"b", "the call's thread on GitHub (asks nothing)"}, {reportKey, "the fixer's report in the pager (asks nothing)"},
 		{"d", "you did what the fixer left on GitHub: the board's d, back to reviewed, no review (y/N)"},
+		{"T", "talk about the calls with the PR's call liaison, as magnum factory talk <owner/name#N> (y/N): the daemon starts " +
+			"it or finds it, then you step into its pane; it explains the calls and posts a reply only on your yes there " +
+			"(also on the recap; the replies here stay)"},
 		{"esc", "back, the replies kept"},
 		{"recap", "each reply as it goes out, as you, in its thread: enter asks the PR's daemon for its plan, " +
 			"whose words are the y/N; y posts the replies and the fixer builds them; 1-9 change a reply. A recap longer than " +

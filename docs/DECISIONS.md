@@ -44264,6 +44264,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     characters reads, 51 does not).
   - No migration, no new configuration key, no new key binding, no new dependency. New exports:
     `fixwork.CallDetailFor`, `fixwork.CallOption.Reply`.
+- **A PR's call liaison talks with you about its calls and posts your decision alone** (2026-12-10, agent-UX G11).
+  - Why: a call card shows the options of a decision a PR's fixer left you, but you could not ask about them
+    before you picked one. The task liaison (`fx-liaison`) talks about a task, and the calls of a PR are not a
+    task's: a PR the fixer works on may have no task at all.
+  - The rule: `T` on a call card, or on its recap, asks y/N, and `y` sends a talk about the PR
+    (`TalkPayload.PR`) and steps into its pane, as a task's `T` does. `magnum factory talk <owner/name#N>`, or
+    the PR's link, sends the same talk, and a bare number stays a task's id. The factory daemon starts one Claude
+    agent per PR (`fx-call-liaison`, `prompts/factory-call-liaison.md`) on a row of its own in the agents store
+    (owner `factory-call`, node `factory:call:<owner/name#N>`), in the factory's herdr session, in a workspace
+    `factory call <owner/name#N>` and in a folder of its own (`paths.FactoryCallDir`:
+    `factory/calls/<owner>/<name>/pr-<N>` under magnum's data folder), never the PR's copy. The next talk finds
+    the same agent, resumed if it was parked. Two talks about one PR take turns (a busy mark per PR).
+  - The PR's data reaches it as files alone. Before each talk the daemon writes `calls.json` (the open calls, each
+    option with the exact reply it posts, the call details blocks, the PR's head and the diff's head),
+    `report.md` (the fixer's report), `threads.json` (the calls' threads, read as the watch's poll identity, each
+    body through `execx.Redact`) and `diff.patch` (`gh pr diff`). Each read is bounded to 4 MiB, and a file the
+    daemon could not read is removed, so no old file stays. The prompt carries the PR's key, link and head, the
+    folder's path and the magnum binary's path, never the PR's text, and a test holds it to that.
+  - When it may talk: only while the card shows the calls (`callsWait`, the screen's test for a fixer's wait).
+    The PR is in magnum's registry and open, its fixer is not at work, no fix is in line, it needs you and the
+    fixer's report holds an open call. Else the talk is refused, and the answer says why.
+  - Its permissions. The task liaison runs with every tool (the operator's choice of 2026-11-06), so it can act
+    on GitHub through magnum and gh. The call liaison reads text that a PR's author or a reviewer wrote, which
+    may steer it, so its one action on GitHub is the call card's own post, `magnum fix <its PR> --decide`. Three
+    fences hold it there:
+    1. The role's `args`: `--tools Read,Glob,Grep,Bash,AskUserQuestion` and `--disallowedTools mcp__*`. It has
+       no Write, Edit, web, agent or MCP tool. `magnum config` refuses the role of another kind than claude and
+       a `codex_fallback` entry for it. A role whose `args` leave these out keeps the hook below, which refuses
+       the same tools.
+    2. A PreToolUse hook on every tool (matcher `*`), in a `--settings` file the runtime writes to the folder
+       (`.call-guard.json`). The hook runs `magnum factory call-guard`, which the binary answers before its CLI
+       starts (`internal/factory/callguard`). It lets Read, Glob and Grep reach the folder alone, lets
+       AskUserQuestion through and refuses every other tool. Bash runs one command alone: the magnum binary by
+       its full path, `fix`, the liaison's own PR (its key or its link), one or more `--decide <thread>=<reply>`
+       and `--dry-run` at most. The guard splits the command as a shell does, and it refuses every operator,
+       substitution, expansion, redirection, glob and escaped newline. The fence is a hook, not Claude's
+       permission rules, because the operator's `claude` wrapper starts Claude in bypass mode, where the rules
+       ask nothing, but a hook that exits 2 still blocks. The guard fails closed: a bad input, a parse error or
+       a panic exits 2, and so does a guard that cannot start (`|| exit 2`).
+    3. The pane carries `MAGNUM_FACTORY_CALL` (its PR). There every command that refuses in a review agent's
+       pane refuses too, `magnum comment` refuses, and `magnum fix` runs only as `--decide` on that PR, with
+       `--dry-run` at most (`refuseCallPaneFix`). This is the fence behind the hook.
+  - Parking: the tick, at most once a minute, parks a call liaison whose PR's calls wait on nobody (all
+    answered, its fixer at work, the PR closed or merged) or that idled for its role's `timeout` (24h). It parks
+    one only once it has been idle for `human_cooldown` and you have not typed in its pane for as long.
+  - Known limits:
+    - Claude lets a tool call go on when a hook does not answer within its timeout (30 s here), so a guard that
+      hangs fails open. The third fence still holds for magnum's commands, but not for others, such as gh.
+    - The commands that refuse in no agent's pane (`magnum review`, for example) are fenced by the hook alone.
+    - The diff is the PR's diff when the folder was written, not the diff at the call's head. `calls.json`
+      gives both heads, and the prompt asks the agent to say so when they differ.
+    - It reads its folder alone, so it cannot read the repository's code beyond the diff.
+  - No migration: the rows live in the agents store, as the task liaison's do, and the talk's payload gains a
+    field that old requests leave out. New configuration: the `fx-call-liaison` role in the defaults. New key
+    binding: `T` on a call card and on its recap. No new dependency. New exports: the package
+    `internal/factory/callguard` (`Rule`, `Rule.Command`, `Decide`, `Words`), `runtime.CallLiaisonRole`,
+    `runtime.CallRowOwner`, `runtime.CallNodePrefix`, `runtime.CallKey`, `runtime.CallNode`, `runtime.CallPR`,
+    `runtime.CallLiaisonSession`, `runtime.CallTalk`, `runtime.Runtime.TalkCall`, `runtime.LiveCall`,
+    `runtime.Runtime.LiveCalls`, `runtime.Runtime.ParkCalls`, `runtime.CallGuardFile`, `runtime.CallGuardTimeout`,
+    `runtime.CallGuardCommand`, `runtime.TurnInFlight.Call`, `factory.TalkPayload.PR`, `factory.PromptData`'s
+    `CallPR`, `CallURL`, `CallHead` and `CallDir`, `config.FactoryCallLiaisonRole`, `config.CallLiaisonTools`,
+    `paths.Layout.FactoryCallDir` and `tui.FactoryActions.TalkPR`.
 
 ## Learned rules
 

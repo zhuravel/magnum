@@ -676,7 +676,7 @@ func TestEveryFactoryPromptNamesTheIssueByItsTracker(t *testing.T) {
 	prompt := fullPromptData()
 	prompt.Key = ""
 	for _, name := range factoryPrompts() {
-		if name == retakeWalkerPrompt { // a PR's retake of its description's screenshots, which the fix lane asks: it has no task, so its prompt names the repository alone
+		if name == retakeWalkerPrompt || name == callLiaisonPrompt { // a PR's retake of its description's screenshots, which the fix lane asks, and a PR's call liaison: neither has a task, so each names the PR or its repository alone
 			continue
 		}
 		if text := renderFactory(t, cfg, name, fullPromptData()); !strings.Contains(text, "on the Jira issue PR-12345,") {
@@ -695,7 +695,7 @@ func TestEveryFactoryPromptCarriesTheFactoryModeRules(t *testing.T) {
 	cfg := config.Defaults()
 	d := fullPromptData()
 	for _, name := range factoryPrompts() {
-		if name == liaisonPrompt || name == AnswerPrompt || name == StagingQAPrompt { // each works in no copy (the liaison asks you itself): its own test pins its rules
+		if name == liaisonPrompt || name == callLiaisonPrompt || name == AnswerPrompt || name == StagingQAPrompt { // each works in no copy (the liaisons ask you themselves): its own test pins its rules
 			continue
 		}
 		text := renderFactory(t, cfg, name, d)
@@ -816,6 +816,10 @@ func TestAStageRunsItsRoleWithItsOwnPrompt(t *testing.T) {
 // about a task (fx-liaison): the one factory prompt that asks you questions
 // itself and works in the task's folder, never in its copy.
 const liaisonPrompt = "factory-liaison.md"
+
+// callLiaisonPrompt is the prompt of a PR's call liaison
+// (runtime.CallLiaisonRole's).
+const callLiaisonPrompt = "factory-call-liaison.md"
 
 // The liaison's prompt names the task's folder and what is in it, the three
 // commands it records your word with and the flags that carry the surface
