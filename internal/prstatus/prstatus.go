@@ -9,8 +9,9 @@
 //     the status comment it already keeps on the PR. A missing file is no
 //     factory part; a file Read refuses counts as missing.
 //   - Fixed words only: counts, enums, times, the task id, the Jira key and
-//     the staging environment's slug, never free text from a PR, a ticket, a
-//     question or an agent. Every enum is a string type whose Valid lists
+//     the staging environment's slug (its QA result is a state and counts),
+//     never free text from a PR, a ticket, a question or an agent, and never
+//     a link or a path. Every enum is a string type whose Valid lists
 //     its words, and Read refuses any other word.
 //   - Version rule: v is Version, and Read refuses any other. A field that
 //     changes its meaning or its type, or goes away, bumps it. A new field or
@@ -102,7 +103,8 @@ type Status struct {
 	Staging Staging `json:"staging"`
 	// Stagings are the change's deploys to each staging environment of its
 	// repository, in the config's order; none (no key) for a repository
-	// without one. A field added under v=1: a reader before it ignores it.
+	// without one, each with its QA result when it has one. A field added under
+	// v=1: a reader before it ignores it.
 	Stagings []Staging `json:"stagings,omitempty"`
 	// Now is who the PR waits on, and the task's stage.
 	Now Now `json:"now"`
@@ -162,9 +164,56 @@ type FixLoop struct {
 // ([a-z0-9-]{1,32}), else "".
 // The config takes any name that is not blank, and Write refuses a whole
 // status whose Env is not a slug, so the writer sets Env with StagingEnv.
+//
+// QA is the environment's staging QA result at the change's head, or nil
+// when QA has nothing to say there (a repository or an environment without
+// QA, or a writer from before it): a field added under v=1, so a reader
+// before it ignores it.
 type Staging struct {
 	Env   string       `json:"env"`
 	State StagingState `json:"state"`
+	QA    *StagingQA   `json:"qa,omitempty"`
+}
+
+// StagingQA is the result of the QA of one staging environment: its state
+// and counts only, never a check's name, a bug's text, a link or a path.
+// Checks is the checks the walks planned, Pass, Fail and Blocked the ones
+// that passed, failed or could not run, and Bugs the bugs found. Every count
+// is 0 or more, and a Checks above 0 is at least Pass, Fail and Blocked
+// together (a Checks of 0 says the checks are not counted). A count of 0 is
+// left out of the file.
+type StagingQA struct {
+	State   QAState `json:"state"`
+	Checks  int     `json:"checks,omitempty"`
+	Pass    int     `json:"pass,omitempty"`
+	Fail    int     `json:"fail,omitempty"`
+	Blocked int     `json:"blocked,omitempty"`
+	Bugs    int     `json:"bugs,omitempty"`
+}
+
+// invalid is the name of the first field of q that holds no word or count the
+// contract takes ("state", "checks", "pass", "fail", "blocked" or "bugs"), or
+// "" when q is nil or sound.
+func (q *StagingQA) invalid() string {
+	switch {
+	case q == nil:
+		return ""
+	case !q.State.Valid():
+		return "state"
+	case q.Checks < 0:
+		return "checks"
+	case q.Pass < 0:
+		return "pass"
+	case q.Fail < 0:
+		return "fail"
+	case q.Blocked < 0:
+		return "blocked"
+	case q.Bugs < 0:
+		return "bugs"
+	case q.Checks > 0 && (q.Pass > q.Checks || q.Fail > q.Checks-q.Pass || q.Blocked > q.Checks-q.Pass-q.Fail):
+		return "checks" // more passed, failed and blocked than planned
+	}
+	return ""
 }
 
 // StagingEnv is the Env of the configured staging environment name: the
@@ -324,6 +373,25 @@ const (
 // Valid reports whether s is one of the staging deploy's states.
 func (s StagingState) Valid() bool {
 	return oneOf(s, StagingNone, StagingDeploying, StagingDeployed, StagingFailed)
+}
+
+// QAState is the staging QA's state at the change's head.
+type QAState string
+
+// The staging QA's states.
+const (
+	QAWaiting  QAState = "waiting"  // QA waits: the head is not settled or live on the environment yet
+	QAWalking  QAState = "walking"  // a walk runs
+	QAPassed   QAState = "passed"   // the newest walk at the head found no bug
+	QAFailed   QAState = "failed"   // the newest walk at the head found bugs
+	QABlocked  QAState = "blocked"  // the environment's QA needs the operator: a walk could not finish, a sign-in failed, or the bugs passed the cap
+	QAAccepted QAState = "accepted" // the operator accepted what QA left at the head
+	QASkipped  QAState = "skipped"  // QA does not run for this change
+)
+
+// Valid reports whether s is one of the staging QA's states.
+func (s QAState) Valid() bool {
+	return oneOf(s, QAWaiting, QAWalking, QAPassed, QAFailed, QABlocked, QAAccepted, QASkipped)
 }
 
 // Who is who the PR waits on.
@@ -537,6 +605,7 @@ func digest(obj map[string]any) (string, error) {
 // fields; the error names the first wrong one, never its value.
 func (s Status) validate() error {
 	jiraNone := s.Jira.Key == ""
+	firstQA := s.Staging.QA.invalid()
 	for _, c := range []struct {
 		ok    bool
 		field string
@@ -561,6 +630,7 @@ func (s Status) validate() error {
 		{s.FixLoop.Waits.Valid(), "fix_loop.waits"},
 		{s.Staging.Env == "" || envRe.MatchString(s.Staging.Env), "staging.env"},
 		{s.Staging.State.Valid(), "staging.state"},
+		{firstQA == "", "staging.qa." + firstQA},
 		{s.Now.Who.Valid(), "now.who"},
 		{s.Now.Stage.Valid(), "now.stage"},
 	} {
@@ -574,6 +644,8 @@ func (s Status) validate() error {
 			return fmt.Errorf("%w: stagings[%d].env", ErrInvalid, i)
 		case !st.State.Valid():
 			return fmt.Errorf("%w: stagings[%d].state", ErrInvalid, i)
+		case st.QA.invalid() != "":
+			return fmt.Errorf("%w: stagings[%d].qa.%s", ErrInvalid, i, st.QA.invalid())
 		}
 	}
 	return nil

@@ -610,6 +610,7 @@ func TestEveryEnumAcceptsItsWordsOnly(t *testing.T) {
 		"Verdict":      {VerdictNone, VerdictClean, VerdictFindings, VerdictFailed},
 		"FixState":     {FixNone, FixRunning, FixNeedsYou, FixDone, FixOff},
 		"StagingState": {StagingNone, StagingDeploying, StagingDeployed, StagingFailed},
+		"QAState":      {QAWaiting, QAWalking, QAPassed, QAFailed, QABlocked, QAAccepted, QASkipped},
 		"Who":          {WhoYou, WhoMagnum, WhoReviewers, WhoCI, WhoFactory, WhoNone},
 		"Stage":        {StagePlan, StageCode, StageReview, StageReady, StagePublished, StageDone, StageStopped, StageFailed},
 	}
@@ -619,6 +620,7 @@ func TestEveryEnumAcceptsItsWordsOnly(t *testing.T) {
 		"Verdict":      {Verdict(""), Verdict("approved")},
 		"FixState":     {FixState(""), FixState("paused")},
 		"StagingState": {StagingState(""), StagingState("up")},
+		"QAState":      {QAState(""), QAState("PASSED"), QAState("done")},
 		"Who":          {Who(""), Who("someone")},
 		"Stage":        {Stage(""), Stage("investigate"), Stage("coding")},
 	}

@@ -4,8 +4,8 @@ package engine
 // the factory daemon keeps a status file (internal/prstatus: counts, enums,
 // times, the staging environments' slugs and the Jira key, never free
 // text), and the comment renders it below magnum's lines, as a short
-// heading, the table of the factory's steps (a Staging row per staging env)
-// and a Now line. Every word it posts comes
+// heading, the table of the factory's steps (a Staging row per staging env,
+// and a QA row after it for an env that has a QA result) and a Now line. Every word it posts comes
 // from the word maps below, a number or a time; the strings the file may
 // carry, the envs' slugs and the Jira key, are checked again before they
 // post. A row with nothing to say reads "none". The comment's last edit
@@ -86,6 +86,17 @@ var (
 		prstatus.StagingDeploying: "deploying",
 		prstatus.StagingDeployed:  "deployed",
 		prstatus.StagingFailed:    "failed",
+	}
+	// factoryQAWords are the words of a staging env's QA state alone;
+	// factoryQA adds the counts to them.
+	factoryQAWords = map[prstatus.QAState]string{
+		prstatus.QAWaiting:  "waiting",
+		prstatus.QAWalking:  "walking",
+		prstatus.QAPassed:   "passed",
+		prstatus.QAFailed:   "failed",
+		prstatus.QABlocked:  "needs the operator",
+		prstatus.QAAccepted: "accepted by the operator",
+		prstatus.QASkipped:  "skipped",
 	}
 	factoryWhoWords = map[prstatus.Who]string{
 		prstatus.WhoYou:       "waits on the operator",
@@ -255,22 +266,71 @@ func factoryFix(f prstatus.FixLoop) string {
 // factoryStagingRows are the Staging rows of s: one per entry of Stagings,
 // in their order (the config's), "Staging · <env>" with that env's deploy
 // state (the env's name only when it is a slug, prstatus.StagingEnv,
-// checked again here; "Staging" alone otherwise), or, for a status without
-// Stagings (a writer from before them, a repository without staging envs),
-// the one row of its Staging field (factoryStaging).
+// checked again here; "Staging" alone otherwise), each followed by the
+// env's "QA · <env>" row when the env has a QA result (factoryQA), or, for a
+// status without Stagings (a writer from before them, a repository without
+// staging envs), the one row of its Staging field (factoryStaging).
 func factoryStagingRows(s prstatus.Status) [][2]string {
 	if len(s.Stagings) == 0 {
 		return [][2]string{{"Staging", factoryStaging(s.Staging)}}
 	}
 	rows := make([][2]string, 0, len(s.Stagings))
 	for _, st := range s.Stagings {
-		step := "Staging"
+		name := ""
 		if env := prstatus.StagingEnv(st.Env); env != "" {
-			step += " · " + env
+			name = " · " + env
 		}
-		rows = append(rows, [2]string{step, factoryWord(factoryStagingWords, st.State)})
+		rows = append(rows, [2]string{"Staging" + name, factoryWord(factoryStagingWords, st.State)})
+		if st.QA != nil {
+			rows = append(rows, [2]string{"QA" + name, factoryQA(*st.QA)})
+		}
 	}
 	return rows
+}
+
+// factoryQA is a staging env's QA row: the state's words, with the counts
+// that matter to it, never a check's name or a bug's text. A passed result
+// says its checks ("passed 9/9 checks"); a failed one the checks that failed
+// and the bugs found ("failed: 2 of 9 checks, 3 bugs"), a blocked one that it
+// needs the operator and the checks it could not run ("needs the operator,
+// 2 of 9 checks blocked"); every other state its words alone. A count of 0 is
+// left out, and a state outside the words is "not known" alone.
+func factoryQA(q prstatus.StagingQA) string {
+	words, ok := factoryQAWords[q.State]
+	if !ok {
+		return factoryUnknown
+	}
+	switch q.State {
+	case prstatus.QAPassed:
+		if q.Checks > 0 {
+			return words + " " + strconv.Itoa(q.Pass) + "/" + textx.Count(q.Checks, "check", "checks")
+		}
+	case prstatus.QAFailed:
+		var parts []string
+		if q.Fail > 0 {
+			parts = append(parts, factoryChecksOf(q.Fail, q.Checks))
+		}
+		if q.Bugs > 0 {
+			parts = append(parts, textx.Count(q.Bugs, "bug", "bugs"))
+		}
+		if len(parts) > 0 {
+			return words + ": " + strings.Join(parts, ", ")
+		}
+	case prstatus.QABlocked:
+		if q.Blocked > 0 {
+			return words + ", " + factoryChecksOf(q.Blocked, q.Checks) + " blocked"
+		}
+	}
+	return words
+}
+
+// factoryChecksOf is n checks of total, "2 of 9 checks", or "2 checks" when
+// the total is not counted (0).
+func factoryChecksOf(n, total int) string {
+	if total > 0 {
+		return strconv.Itoa(n) + " of " + textx.Count(total, "check", "checks")
+	}
+	return textx.Count(n, "check", "checks")
 }
 
 // factoryStaging is the Staging row of a status without Stagings: the
