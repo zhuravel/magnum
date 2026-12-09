@@ -25972,6 +25972,12 @@ func KeepDecisions(old, msg string, open func(thread string) bool) string
     fixer's last word on them (the decisions it did not build went back under
     them), and stays as it is.
 
+func LocalDefaultsWords(defaults []LocalDefault) string
+    LocalDefaultsWords names defaults, the defaults fixers took on local
+    findings, as information, with the reports that say the other options:
+    "1 default on a local finding: F1 P2 app/a.rb:19 (it holds nothing;
+    the fixer's report names the other option: <report>)"; "" for none.
+
 func LookKeysID(keys []string) string
     LookKeysID names a set of raised keys (sorted, as Ledger.Raised keeps them)
     in Ledger.Alerted: the first twelve hex digits of the SHA-256 of the keys,
@@ -27933,6 +27939,28 @@ type LedgerRead struct {
     (openPrint), when it read, at which head, what GitHub cut short, the other
     reviewers' items and magnum's threads it found, and when a read failed last
     (zero: the last read did not fail).
+
+type LocalDefault struct {
+	ID       string    `json:"id"`
+	Priority string    `json:"priority,omitempty"`
+	Place    string    `json:"place"`
+	Report   string    `json:"report,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+}
+    LocalDefault is a default a fixer took on a finding of the factory's local
+    review (an entry under "## Defaults taken" that ReadLocalEntry reads: F1,
+    F2, ... of the round a held turn handed it): its local id, priority (""
+    for none) and place, the fixer's report (Report), and when the settle took
+    it (At). No thread on GitHub carries it, so only that report says what the
+    fixer took and the other option, and `magnum fix --decide` has no thread to
+    take. It holds nothing all the same (the operator's decision of 2026-12-09):
+    the loop goes on, and its words name it as information (LocalDefaultsWords),
+    so that you can reverse it.
+
+func MergeLocalDefaults(defaults, found []LocalDefault) []LocalDefault
+    MergeLocalDefaults is defaults with found added: a later default of the
+    same local id in the same report (a settle run again) takes the place of the
+    earlier one; the same id in another cycle's report is another finding.
 
 type LocalEntry struct{ ID, Priority, Place string }
     LocalEntry is what magnum reads of an entry of a local review's finding

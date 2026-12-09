@@ -117,6 +117,71 @@ func DefaultCalls(calls []DefaultCall, ref string) []attention.FixCall {
 	return out
 }
 
+// LocalDefault is a default a fixer took on a finding of the factory's
+// local review (an entry under "## Defaults taken" that ReadLocalEntry
+// reads: F1, F2, ... of the round a held turn handed it): its local id,
+// priority ("" for none) and place, the fixer's report (Report), and when
+// the settle took it (At). No thread on GitHub carries it, so only that
+// report says what the fixer took and the other option, and `magnum fix
+// --decide` has no thread to take. It holds nothing all the same (the
+// operator's decision of 2026-12-09): the loop goes on, and its words name
+// it as information (LocalDefaultsWords), so that you can reverse it.
+type LocalDefault struct {
+	ID       string    `json:"id"`
+	Priority string    `json:"priority,omitempty"`
+	Place    string    `json:"place"`
+	Report   string    `json:"report,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+}
+
+// name is the default's finding: "F1 P2 app/a.rb:19".
+func (d LocalDefault) name() string {
+	if d.Priority == "" {
+		return d.ID + " " + d.Place
+	}
+	return d.ID + " " + d.Priority + " " + d.Place
+}
+
+// MergeLocalDefaults is defaults with found added: a later default of the
+// same local id in the same report (a settle run again) takes the place of
+// the earlier one; the same id in another cycle's report is another
+// finding.
+func MergeLocalDefaults(defaults, found []LocalDefault) []LocalDefault {
+	same := func(a, b LocalDefault) bool { return a.ID == b.ID && a.Report == b.Report }
+	out := make([]LocalDefault, 0, len(defaults)+len(found))
+	for _, d := range defaults {
+		if !slices.ContainsFunc(found, func(f LocalDefault) bool { return same(f, d) }) {
+			out = append(out, d)
+		}
+	}
+	return append(out, found...)
+}
+
+// LocalDefaultsWords names defaults, the defaults fixers took on local
+// findings, as information, with the reports that say the other options:
+// "1 default on a local finding: F1 P2 app/a.rb:19 (it holds nothing; the
+// fixer's report names the other option: <report>)"; "" for none.
+func LocalDefaultsWords(defaults []LocalDefault) string {
+	if len(defaults) == 0 {
+		return ""
+	}
+	names := make([]string, len(defaults))
+	var reports []string
+	for i, d := range defaults {
+		names[i] = d.name()
+		if d.Report != "" && !slices.Contains(reports, d.Report) {
+			reports = append(reports, d.Report)
+		}
+	}
+	s := fmt.Sprintf("%s: %s (%s nothing", textx.Count(len(defaults), "default on a local finding", "defaults on local findings"),
+		strings.Join(names, ", "), textx.Plural(len(defaults), "it holds", "they hold"))
+	if len(reports) > 0 {
+		s += fmt.Sprintf("; %s %s: %s", textx.Plural(len(reports), "the fixer's report names", "the fixers' reports name"),
+			textx.Plural(len(defaults), "the other option", "the other options"), strings.Join(reports, ", "))
+	}
+	return s + ")"
+}
+
 // judgedRe reads a fixer's "## Other reviewers" line of a review body: its
 // id (group 1) and what it did (group 2), after its author and the place
 // "review" (skills/magnum-fix/SKILL.md, section 7).

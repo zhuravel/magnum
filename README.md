@@ -6330,9 +6330,14 @@ stages = [
   ways (a held thread among them), and any call it is unsure of. A default holds nothing: the loop goes on and ends
   as its other work says, `fix.defaults` names the defaults by link at the settle and at the loop's end, `magnum
   status` lists each ("default taken at <link>: … `magnum fix <pr> --decide <thread>="<your choice>"` picks the
-  other one") and the factory screen's long form ends with them. Magnum's re-review reads the reply as the author's
-  side's answer (a `won't fix` its judge honours unless it proves the reason wrong, or a fix it checks); a default
-  it keeps open anyway is no work for another cycle, and a change request made for such defaults alone starts none.
+  other one") and the factory screen's long form ends with them. A default on a finding of the factory's local
+  review (`F1 P2 app/models/offer.rb:19`: a finding of the round a cycle's push waited for, with no GitHub thread)
+  holds nothing either: `fix.defaults` names it at the settle and at the loop's end with the fixer's report, which
+  names the other option ("1 default on a local finding: F1 P2 app/models/offer.rb:19 (it holds nothing; the
+  fixer's report names the other option: <report>)"), and no `--decide` takes it. Magnum's re-review reads the
+  reply as the author's side's answer (a `won't fix` its judge honours unless it proves the reason wrong, or a fix
+  it checks); a default it keeps open anyway is no work for another cycle, and a change request made for such
+  defaults alone starts none.
   The re-review keeps a default open by its thread: its judge's rebuttal there after the default, or the thread's
   link in the review's body on a line, or in a list under a heading, that says "still open", "remain open" or
   "remains open" and no other outcome (an unchanged open finding it only counts, and that one stays work). A

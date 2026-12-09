@@ -19,7 +19,13 @@ package factory
 //     (a reversal, fix_reversal.go). It holds nothing: it is no call of the
 //     loop's (Calls, Carried, NeedsYou), and the loop goes on and ends as
 //     its other work says. An entry the settle cannot place holds as a
-//     Needs you entry does, as an optional call's does.
+//     Needs you entry does, as an optional call's does, but for one on a
+//     finding of the factory's local review (F1 P2 app/a.rb:19: the round a
+//     held turn handed the fixer), which no thread carries: it holds
+//     nothing either (the operator's decision of 2026-12-09), the loop
+//     records it apart (fixLoop.LocalDefaults), and the settle's and the
+//     end's words name it with the fixer's report, which says the other
+//     option, so that you can reverse it.
 //   - The loop records it (fixLoop.Defaults, carried by the next loop as
 //     the optional calls are), with when the settle took it: your own word
 //     in its thread after that is a decision on it (fixerCalls), so `magnum
@@ -80,21 +86,29 @@ import (
 )
 
 // settleDefaults is needs, the fixer's "## Needs you", with the entries of
-// its "## Defaults taken" (entries) that are no default, and the defaults
-// the others are (the file's doc): an entry that is not a thread's at a
-// place, one in a thread loop l holds, and one whose thread the turn's
-// files and read (the settle's one read of the PR's threads) do not place
-// as an author's call of magnum's or another reviewer's item the fixer was
-// handed hold as a Needs you entry does.
+// its "## Defaults taken" (entries) that are no default, the defaults in
+// threads the others are (the file's doc), and those on the local review's
+// findings (local): an entry of a local finding (F1 P2 app/a.rb:19, no
+// thread) holds nothing (the operator's decision of 2026-12-09); any other
+// entry that is not a thread's at a place, one in a thread loop l holds,
+// and one whose thread the turn's files and read (the settle's one read of
+// the PR's threads) do not place as an author's call of magnum's or
+// another reviewer's item the fixer was handed hold as a Needs you entry
+// does.
 func (e *Engine) settleDefaults(ctx context.Context, w registry.PRWork, t fixerTurn, entries, needs []string, l fixLoop, prURL string,
-	read func() ([]github.Thread, error)) ([]string, []fixwork.DefaultCall) {
+	read func() ([]github.Thread, error)) ([]string, []fixwork.DefaultCall, []fixwork.LocalDefault) {
 	if len(entries) == 0 {
-		return needs, nil
+		return needs, nil, nil
 	}
 	dir := filepath.Dir(t.Report)
 	owners := fixwork.ReadThreadOwners(dir)
 	var found []fixwork.DefaultCall
+	var local []fixwork.LocalDefault
 	for _, entry := range entries {
+		if f, ok := fixwork.ReadLocalEntry(entry); ok {
+			local = append(local, fixwork.LocalDefault{ID: f.ID, Priority: f.Priority, Place: f.Place, Report: t.Report, At: e.now().UTC()})
+			continue
+		}
 		n, id, ok := fixwork.DefaultEntry(entry)
 		held := slices.ContainsFunc(l.Holds, func(h fixwork.HeldThread) bool { return h.CommentID == id })
 		if !ok || prURL == "" || held || !e.defaultPlaced(ctx, w, owners, n, id, read) {
@@ -104,7 +118,7 @@ func (e *Engine) settleDefaults(ctx context.Context, w registry.PRWork, t fixerT
 		found = append(found, fixwork.DefaultCall{Thread: id, URL: prURL + "#discussion_r" + n.ID, Priority: n.Priority, Place: n.Place,
 			At: e.now().UTC()})
 	}
-	return needs, found
+	return needs, found, local
 }
 
 // defaultPlaced reports whether n, a default the fixer took in thread id,
@@ -158,9 +172,14 @@ func builtDefaults(calls []fixwork.DefaultCall, x fixwork.ExternalItems) []fixwo
 }
 
 // defaultsSaid says, at a settle of PR work w, the defaults its fixer took
-// (fix.defaults): their count and links, and how you pick the other option
-// once the loop ended. Never the fixer's words.
-func (e *Engine) defaultsSaid(ctx context.Context, w registry.PRWork, found []fixwork.DefaultCall) {
+// (fix.defaults): in threads (found) their count and links, and how you
+// pick the other option once the loop ended; on the local review's
+// findings (local) their ids, priorities and places, with the report that
+// names the other options. Never the fixer's words.
+func (e *Engine) defaultsSaid(ctx context.Context, w registry.PRWork, found []fixwork.DefaultCall, local []fixwork.LocalDefault) {
+	if len(local) > 0 {
+		e.event(ctx, w.TaskID, "fix.defaults", registry.PhaseInfo, workKey(w)+": "+fixwork.LocalDefaultsWords(local))
+	}
 	if len(found) == 0 {
 		return
 	}
@@ -173,14 +192,19 @@ func (e *Engine) defaultsSaid(ctx context.Context, w registry.PRWork, found []fi
 // defaultsAtEnd lists, at the end of PR work w's loop l, the defaults its
 // fixers took in it as information (fix.defaults), after the end's own
 // words: they are no call of the end's, and --decide takes their threads
-// now. A default an earlier loop took was listed at that loop's end.
+// now; those on the local review's findings follow, with their reports. A
+// default an earlier loop took was listed at that loop's end.
 func (e *Engine) defaultsAtEnd(ctx context.Context, w registry.PRWork, l fixLoop) {
 	taken := slices.DeleteFunc(slices.Clone(l.Defaults), func(c fixwork.DefaultCall) bool { return c.At.Before(l.StartedAt) })
-	if len(taken) == 0 {
-		return
+	if len(taken) > 0 {
+		e.event(ctx, w.TaskID, "fix.defaults", registry.PhaseInfo, workKey(w)+": the loop's end lists, as information, "+
+			fixwork.DefaultsWords(taken, workKey(w)))
 	}
-	e.event(ctx, w.TaskID, "fix.defaults", registry.PhaseInfo, workKey(w)+": the loop's end lists, as information, "+
-		fixwork.DefaultsWords(taken, workKey(w)))
+	local := slices.DeleteFunc(slices.Clone(l.LocalDefaults), func(d fixwork.LocalDefault) bool { return d.At.Before(l.StartedAt) })
+	if len(local) > 0 {
+		e.event(ctx, w.TaskID, "fix.defaults", registry.PhaseInfo, workKey(w)+": the loop's end lists, as information, "+
+			fixwork.LocalDefaultsWords(local))
+	}
 }
 
 // reviewLeft is the work magnum's posted re-review leaves a loop

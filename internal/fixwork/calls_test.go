@@ -60,17 +60,19 @@ func TestFixNeedsAskedKeepsWhatTheAttentionStillAsks(t *testing.T) {
 // A fix cycle whose push waited for the factory's local review hands the
 // fixer that round's findings by their local ids (F1, F2, ...), and a fixer
 // may take the safer option of one by default. Such a finding has no thread
-// on GitHub, so the settle cannot place the default and keeps it as a call
-// (fix_defaults.go), carried to the loop's end. A live loop on 2026-12-09
-// named it "1 entry magnum could not read" beside the description and an
-// optional-looking P3 that magnum's comment does not make optional: its
-// message names it by its local id, priority and place instead, and
-// FixNeedsAsked keeps it by those words (an older message's count still
-// keeps it). The factory screen asks FixNeedsAsked of the report's "## Needs
-// you" alone (magnum.go's fixNeeds), so a default under "## Defaults taken"
-// is in the message and never on the screen's list. The fixer's words after
-// the place stay unread, backticks and parentheses included.
-func TestALocalFindingTheFixerTookADefaultOnIsNamedNotCountedUnread(t *testing.T) {
+// on GitHub, so no reply carries the default: it holds nothing all the same
+// (the operator's decision of 2026-12-09, fix_defaults.go), and the loop's
+// words name it as information by its local id, priority and place, with
+// the fixer's report, which says the other option. A live loop on
+// 2026-12-09 had named it "1 entry magnum could not read", as a call,
+// beside the description and an optional-looking P3 that magnum's comment
+// does not make optional. A local finding the fixer leaves under "## Needs
+// you" still holds: its message names it by the same words, and
+// FixNeedsAsked keeps it by them (an older message's count still keeps
+// it). The factory screen asks FixNeedsAsked of the report's "## Needs you"
+// alone (magnum.go's fixNeeds). The fixer's words after the place stay
+// unread, backticks and parentheses included.
+func TestADefaultOnALocalFindingIsInformationNamedByItsPlace(t *testing.T) {
 	const report = "/state/reviews/factory-fix/fix/39/a1a1a1a1a1a1/fx-fixer.md"
 	text := fixReportText("1a2b3c4 Keep the coupon's cap in the cart's total (review comment 4100000001)",
 		"1 threads (1 fixed, 0 already fixed, 0 not a bug, 0 won't fix)",
@@ -98,12 +100,22 @@ func TestALocalFindingTheFixerTookADefaultOnIsNamedNotCountedUnread(t *testing.T
 	if _, _, ok := DefaultEntry(rep.Defaults[0]); ok {
 		t.Fatalf("DefaultEntry(%q) placed a default with no thread", rep.Defaults[0])
 	}
+	l, ok := ReadLocalEntry(rep.Defaults[0])
+	if !ok {
+		t.Fatalf("ReadLocalEntry(%q) cannot read the default on a local finding", rep.Defaults[0])
+	}
+	taken := LocalDefault{ID: l.ID, Priority: l.Priority, Place: l.Place, Report: report}
+	if got, want := LocalDefaultsWords([]LocalDefault{taken}), "1 default on a local finding: F1 P2 app/models/offer.rb:19 (it holds "+
+		"nothing; the fixer's report names the other option: "+report+")"; got != want {
+		t.Errorf("LocalDefaultsWords = %q, want %q", got, want)
+	}
 	// The settle's needs: the Needs you entry, the P3 magnum's comment does
-	// not show to be optional, and the default it cannot place.
-	needs := append(slices.Clone(rep.NeedsYou), rep.Optional[1], rep.Defaults[0])
+	// not show to be optional, and a local finding the fixer left there.
+	left := "F2 P1 app/models/cart.rb:7: not fixed. (a) cap the total in `Cart#total`, or (b) in `Offer#apply` (1a2b3c4)"
+	needs := append(slices.Clone(rep.NeedsYou), rep.Optional[1], left)
 	got := NeedsYourCall(needs, report)
 	want := "3 findings need your call (4100000002 description, 4100000004 P3 config/initializers/coupons.rb:26, " +
-		"local finding F1 P2 app/models/offer.rb:19): " + report
+		"local finding F2 P1 app/models/cart.rb:7): " + report
 	if got != want {
 		t.Errorf("NeedsYourCall = %q, want %q", got, want)
 	}
@@ -136,6 +148,27 @@ func TestALocalFindingIsNamedOnlyByItsWholePlace(t *testing.T) {
 		if kept := FixNeedsAsked(msg, entry); (len(kept) == 1) != want {
 			t.Errorf("FixNeedsAsked(%q) keeps %q, want it kept: %v", msg, kept, want)
 		}
+	}
+}
+
+// The defaults on local findings of a loop's cycles: a settle run again
+// over the same report records its defaults once (the same id in the same
+// report is the same finding), while F1 of a later cycle's report is
+// another finding; their words name each, and each report once.
+func TestTheDefaultsOnLocalFindingsAreNamedOnceEachWithTheirReports(t *testing.T) {
+	first := []LocalDefault{{ID: "F1", Priority: "P2", Place: "app/a.rb:19", Report: "/r/1.md"}, {ID: "F2", Place: "app/b.rb:4", Report: "/r/1.md"}}
+	again := MergeLocalDefaults(first, []LocalDefault{{ID: "F1", Priority: "P2", Place: "app/a.rb:19", Report: "/r/1.md"}})
+	if len(again) != 2 {
+		t.Fatalf("a settle run again records %+v, want the two defaults once", again)
+	}
+	all := MergeLocalDefaults(again, []LocalDefault{{ID: "F1", Priority: "P3", Place: "app/c.rb:8", Report: "/r/2.md"}})
+	want := "3 defaults on local findings: F2 app/b.rb:4, F1 P2 app/a.rb:19, F1 P3 app/c.rb:8 (they hold nothing; the fixers' reports " +
+		"name the other options: /r/1.md, /r/2.md)"
+	if got := LocalDefaultsWords(all); got != want {
+		t.Errorf("LocalDefaultsWords = %q, want %q", got, want)
+	}
+	if got := LocalDefaultsWords(nil); got != "" {
+		t.Errorf("LocalDefaultsWords(nil) = %q, want none", got)
 	}
 }
 

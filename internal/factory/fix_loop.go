@@ -89,6 +89,12 @@ type fixLoop struct {
 	// call, from its At, is one `magnum fix --decide` takes once the loop
 	// ended (fixerCalls).
 	Defaults []fixwork.DefaultCall `json:"defaults,omitempty"`
+	// LocalDefaults are the findings of the factory's local review whose
+	// safer option the loop's fixers took by default (fix_defaults.go): no
+	// thread carries them, and they hold nothing either. The loop's end
+	// names those it took as information; the next loop does not carry
+	// them, as no --decide takes them.
+	LocalDefaults []fixwork.LocalDefault `json:"local_defaults,omitempty"`
 	// Judged are the people's review bodies a fixer of the PR judged to
 	// ask for nothing beyond their review's inline threads (fix_summary.go),
 	// carried by the next loop: the look answers such a body once every

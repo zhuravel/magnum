@@ -156,6 +156,87 @@ func TestADefaultOnAFindingThatIsNoCallHoldsAsACall(t *testing.T) {
 	}
 }
 
+// localDefault is a fixer's "## Defaults taken" entry of a finding of the
+// factory's local review (F1, which a held turn handed it): no thread on
+// GitHub carries the default, so the fixer's report alone says the other
+// option. localDefaultWords name it as information.
+const (
+	localDefault = "F1 P2 app/models/offer.rb:19: took the cap before the discount in `Offer#apply` (1a2b3c4): the cap stays a " +
+		"limit on its own; the other option: drop the cap. The local review has no GitHub thread, so no reply carries it."
+	localDefaultWords = "1 default on a local finding: F1 P2 app/models/offer.rb:19 (it holds nothing; the fixer's report names the other option: "
+)
+
+// wantLocalDefault checks that loop l of PR work w recorded the default
+// on F1 of the fixer's report of run, apart from the threads' defaults,
+// and that fix.defaults named it with that report at the settle and at the
+// loop's end.
+func (r *settleRig) wantLocalDefault(w registry.PRWork, l fixLoop, run string) {
+	r.t.Helper()
+	report := r.reportOf(run)
+	if len(l.Defaults) != 0 || len(l.LocalDefaults) != 1 {
+		r.t.Fatalf("the loop's defaults %+v and local defaults %+v, want F1 alone, apart", l.Defaults, l.LocalDefaults)
+	}
+	if d := l.LocalDefaults[0]; d.ID != "F1" || d.Priority != "P2" || d.Place != "app/models/offer.rb:19" || d.Report != report || d.At.IsZero() {
+		r.t.Fatalf("the loop's local default %+v, want F1 P2 app/models/offer.rb:19 of %s, dated", d, report)
+	}
+	if evs := r.eventsWith("fix.defaults", workKey(w)+": "+localDefaultWords+report+")"); len(evs) != 1 {
+		r.t.Errorf("fix.defaults at the settle %+v, want F1 named with the report", r.events(0, "fix.defaults"))
+	}
+	if evs := r.eventsWith("fix.defaults", "the loop's end lists, as information, "+localDefaultWords+report+")"); len(evs) != 1 {
+		r.t.Errorf("fix.defaults at the end %+v, want F1 named with the report", r.events(0, "fix.defaults"))
+	}
+}
+
+// A fixer that took the safer option of a local review's finding by
+// default (F1: no GitHub thread), with nothing pushed and nothing else
+// left: the default holds nothing (the operator's decision of 2026-12-09),
+// so the loop ends idle with nothing raised, no fix.needs_you and no
+// alert; the loop's words name it with the fixer's report, so you can
+// reverse it. Mutant: the settle before, which kept it as a Needs you
+// entry the loop ended held on ("1 finding needs your call (local finding
+// F1 P2 app/models/offer.rb:19)").
+func TestADefaultOnALocalFindingHoldsNothing(t *testing.T) {
+	r := newSettleRig(t)
+	w, run := r.defaultTurn(nil, nil, localDefault)
+	r.fixTick()
+	l := r.loop(w.ID)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle || len(l.NeedsYou) != 0 || l.Attention != nil {
+		t.Fatalf("the loop is %s with needs %q and attention %+v, want idle: a default on a local finding holds nothing", got.Phase,
+			l.NeedsYou, l.Attention)
+	}
+	if evs := r.events(0, "fix.needs_you"); len(evs) != 0 {
+		t.Fatalf("fix.needs_you %+v: a default on a local finding needs no word of yours", evs)
+	}
+	for _, a := range r.reqs.attentions(t) {
+		if a.Raise {
+			t.Fatalf("an attention was raised: %+v", a)
+		}
+	}
+	if alerts := r.alertsOf(w); len(alerts) != 0 {
+		t.Fatalf("alerts %+v, want none", alerts)
+	}
+	r.wantLocalDefault(w, l, run)
+}
+
+// The same default beside rev-ann's product choice: the loop ends needing
+// you on rev-ann's call alone, its words ask nothing of F1, and the loop's
+// words still name F1 as information. Mutant: F1 kept as a call beside
+// rev-ann's (2 findings need your call).
+func TestADefaultOnALocalFindingIsNoCallBesideACall(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, decideRoot())
+	w, run := r.defaultTurn(nil, []string{leftDecision}, localDefault)
+	r.fixTick()
+	l := r.loop(w.ID)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || l.Attention == nil || !strings.Contains(l.Attention.Why, decideCall) {
+		t.Fatalf("the loop is %s with attention %+v, want held on rev-ann's call", got.Phase, l.Attention)
+	}
+	if strings.Contains(l.Attention.Why, "F1") || !slices.Equal(l.NeedsYou, []string{leftDecision}) {
+		t.Fatalf("the end asks %q (needs %q): the default on F1 is no call", l.Attention.Why, l.NeedsYou)
+	}
+	r.wantLocalDefault(w, l, run)
+}
+
 // rebutsDefault has magnum's re-review say in the default's thread, now,
 // that the finding stays open (its judge's rebuttal of the decline).
 func (r *settleRig) rebutsDefault() {
