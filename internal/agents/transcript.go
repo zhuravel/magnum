@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -127,6 +128,70 @@ func claudeUserTurnsFrom(path string, from int64, since time.Time) ([]UserTurn, 
 	return out, nil
 }
 
+// pastedOpen opens a block Claude Code writes in a user entry for text that
+// came as a paste (claudeTyped): `<pasted_content id="2772">` and a line
+// break, its id a short hex string that its closing tag repeats.
+var pastedOpen = regexp.MustCompile(`<pasted_content id="([0-9A-Za-z]+)">\n`)
+
+// pastedGap is how many line breaks Claude Code puts on either side of a
+// pasted block of its own (claudeTyped).
+const pastedGap = 2
+
+// claudeTyped is the text typed into a Claude Code pane, as its transcript
+// records a user turn's (text), with Claude Code's own wrapping of a paste
+// taken off: since 2.1.333 or so a prompt that came as a paste (every text
+// magnum types is one) is recorded as
+// "\n\n<pasted_content id=\"X\">\n" + the text + "\n</pasted_content id=\"X\">\n",
+// and one whose bytes reached it in several reads of the terminal (1022
+// bytes each, over herdr-core) as one such block per read, "\n\n\n" between
+// two, and a last part too short for a block of its own after "\n\n", plain.
+// Each block whose closing tag (a line break, then `</pasted_content
+// id="X">`) repeats its opening's id becomes its content, and up to
+// pastedGap line breaks right before its opening and right after its
+// closing tag go with it, so the parts join as they were typed. A block
+// that is not closed, or whose closing tag names another id, stays as it is,
+// and so does text with no block. Every reader that compares a user turn
+// with a text magnum typed (the delivery proof's FindPrompt, the run's
+// TurnEnd) or tells magnum's turn from a person's (the turn watch) reads the
+// turn through it, as ClaudeUserTurns and ClaudeQueuedTurns return it.
+func claudeTyped(text string) string {
+	if !strings.Contains(text, "<pasted_content id=") {
+		return text
+	}
+	var b strings.Builder
+	rest := text
+	for {
+		loc := pastedOpen.FindStringSubmatchIndex(rest)
+		if loc == nil {
+			break
+		}
+		closing := "\n</pasted_content id=\"" + rest[loc[2]:loc[3]] + "\">"
+		end := strings.Index(rest[loc[1]:], closing)
+		if end < 0 { // not closed with its own id: no block
+			b.WriteString(rest[:loc[1]])
+			rest = rest[loc[1]:]
+			continue
+		}
+		b.WriteString(trimNewlines(rest[:loc[0]], pastedGap, strings.HasSuffix, strings.TrimSuffix))
+		b.WriteString(rest[loc[1] : loc[1]+end])
+		rest = trimNewlines(rest[loc[1]+end+len(closing):], pastedGap, strings.HasPrefix, strings.TrimPrefix)
+	}
+	b.WriteString(rest)
+	return b.String()
+}
+
+// trimNewlines takes up to n line breaks off s at the end has and trim
+// look at (strings.HasSuffix and TrimSuffix, or HasPrefix and TrimPrefix).
+func trimNewlines(s string, n int, has func(string, string) bool, trim func(string, string) string) string {
+	for range n {
+		if !has(s, "\n") {
+			break
+		}
+		s = trim(s, "\n")
+	}
+	return s
+}
+
 // cliOutputTags open the user entries Claude Code writes itself as a
 // command's output: a slash command's (its stdout and stderr, and the caveat
 // before them) and a bash-mode command's (its stdout and stderr).
@@ -231,13 +296,12 @@ func claudeQueuedTurnsFrom(path string, from int64, since time.Time) ([]UserTurn
 		switch {
 		case e.Type == "queue-operation" && e.Operation == "enqueue":
 			text, _ = e.Content.(string)
-			if notTyped("", nil, "", text) {
+			if text = claudeTyped(text); notTyped("", nil, "", text) {
 				text = ""
 			}
 		case e.Type == "attachment":
 			if _, ok := e.takenIn(); ok {
-				a, _ := e.Attachment.(map[string]any)
-				text = str(a["prompt"])
+				text = e.queuedPrompt()
 			}
 		}
 		if text != "" {

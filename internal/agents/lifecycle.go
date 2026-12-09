@@ -48,6 +48,64 @@ func (m *Manager) Quit(ctx context.Context, s store.Session) error {
 		return fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 	}
 	defer release()
+	return m.quitPlain(ctx, s)
+}
+
+// ForceTerms is what a caller of QuitOrForce lets the hard quit clear and
+// where it keeps it first: Composer is the digest of the composer's text
+// (QuitLookError.Digest) the hard quit may clear ("": a bare composer
+// only), and DraftDir the folder that text is saved to before (one file per
+// clear, 0600).
+type ForceTerms struct {
+	Composer string
+	DraftDir string
+}
+
+// QuitOrForce quits session s as Quit does and, when that fails, asks
+// decide (with the failure) whether to go on the hard way and on what
+// terms; false leaves the failure as it is. It holds the session's turn
+// from the plain quit through the hard one, so no note Tell types goes in
+// between. Before the hard quit's first key it reads the session's row
+// again (an id recorded since the caller read it parks the session as
+// resumable) and looks at its pane (forceLook): the session's agent of its
+// kind must lead it, at rest, with no dialog on its screen and a bare
+// composer, or the text terms.Composer names, which is saved to
+// terms.DraftDir first; anything else is a *QuitLookError (ErrBusy) with
+// nothing typed after the plain quit's keys. draft is the file that text
+// went to ("" none), also when the hard quit then failed.
+func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (ForceTerms, bool)) (draft string, err error) {
+	release, err := m.turnAt(ctx, s.ID)
+	if err != nil {
+		return "", fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+	}
+	defer release()
+	err = m.quitPlain(ctx, s)
+	if err == nil {
+		return "", nil
+	}
+	terms, ok := decide(err)
+	if !ok {
+		return "", err
+	}
+	fresh, err := m.d.Store.SessionByID(ctx, s.ID)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("agents: quit session %d: read it again before its hard quit: %w", s.ID, err)
+	case !isLive(fresh):
+		return "", nil // retired since: out of the way
+	}
+	gone, draft, err := m.forceLook(ctx, fresh, terms)
+	switch {
+	case err != nil:
+		return draft, err
+	case gone:
+		return draft, m.retire(ctx, fresh)
+	}
+	return draft, m.quit(ctx, fresh, true)
+}
+
+// quitPlain is Quit within the session's turn.
+func (m *Manager) quitPlain(ctx context.Context, s store.Session) error {
 	a, ok, err := m.exitKeysAgent(ctx, s)
 	switch {
 	case err != nil:
@@ -75,7 +133,7 @@ func (m *Manager) exitKeysAgent(ctx context.Context, s store.Session) (a herdr.A
 	}
 	snap, err := m.d.Herdr.Snapshot(ctx)
 	if err != nil {
-		return a, false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return a, false, fmt.Errorf("agents: quit session %d: read the panes before its quit: %w", s.ID, err)
 	}
 	a, ok = findAgent(snap, s)
 	named := store.Deref(s.SessionID) != "" || (a.AgentSession != nil && a.AgentSession.Value != "")
@@ -119,7 +177,7 @@ func (m *Manager) interrupt(ctx context.Context, s *store.Session, leader int) (
 	if pane := store.Deref(s.HerdrPaneID); pane != "" {
 		if _, err := m.d.Herdr.WaitIdleShell(ctx, pane, QuitIdleTimeout); err != nil && !isGone(err) {
 			if !herdr.IsTimeout(err) {
-				return nil, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+				return nil, fmt.Errorf("agents: quit session %d: wait for an idle shell after its ctrl+c: %w", s.ID, err)
 			}
 			return err, nil
 		}

@@ -1210,6 +1210,12 @@ type fakeAgents struct {
 	onQuit func(store.Session)
 	// quitErr, when set, is what Quit returns after onQuit (the session stays live).
 	quitErr error
+	// quitHardErr, when set, is what QuitOrForce's hard quit returns (the
+	// session stays live).
+	quitHardErr error
+	// forceTerms are the terms each hard quit QuitOrForce went on to came
+	// with.
+	forceTerms []agents.ForceTerms
 	// clearLaunch, when set, is what ClearDeadLaunch does with the session
 	// whose quit agent herdr kept listing, and whether it cleared it.
 	clearLaunch func(store.Session) bool
@@ -1733,6 +1739,46 @@ func (f *fakeAgents) Quit(ctx context.Context, s store.Session) error {
 		return quitErr
 	}
 	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
+}
+
+// fakeDraftAt is the time in the name of a draft the fake's hard quit
+// saves.
+const fakeDraftAt = "20261209T120000Z"
+
+// QuitOrForce quits as Quit does and, when that fails, asks decide; when
+// decide goes on it records quit_hard:<pr>:<role> and the terms, and
+// answers quitHardErr (the session stays live), else parks the session as
+// Quit does. A hard quit allowed to clear a composer's text names the
+// draft it saved, <DraftDir>/<role>-<fakeDraftAt>.txt (no file is written).
+func (f *fakeAgents) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (string, error) {
+	err := f.Quit(ctx, s)
+	if err == nil {
+		return "", nil
+	}
+	terms, ok := decide(err)
+	if !ok {
+		return "", err
+	}
+	f.record(fmt.Sprintf("quit_hard:%d:%s", s.PRID, s.Role))
+	f.mu.Lock()
+	err = f.quitHardErr
+	f.forceTerms = append(f.forceTerms, terms)
+	f.mu.Unlock()
+	draft := ""
+	if terms.Composer != "" {
+		draft = filepath.Join(terms.DraftDir, s.Role+"-"+fakeDraftAt+".txt")
+	}
+	if err != nil {
+		return draft, err
+	}
+	return draft, f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
+}
+
+// terms is the terms of the hard quits QuitOrForce went on to.
+func (f *fakeAgents) terms() []agents.ForceTerms {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.forceTerms)
 }
 
 // CloseRetiredPanes records the close; the fake's sessions have no panes.

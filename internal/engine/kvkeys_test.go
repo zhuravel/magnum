@@ -137,6 +137,7 @@ func TestEveryKVKeyTheEngineWritesKeepsItsString(t *testing.T) {
 		{"kvPRApprovalHoldRound", kvPRApprovalHoldRound(id), "pr.7.approval_hold_round"},
 		{"kvPRJudgeApprovalRefused", kvPRJudgeApprovalRefused(id), "pr.7.judge_approval_refused"},
 		{"kvPRFreshParkBusy", kvPRFreshParkBusy(id), "pr.7.fresh_park_busy"},
+		{"kvPRReloadQuit", kvPRReloadQuit(id), "pr.7.reload_quit"},
 		{"kvPROverloadShared", kvPROverloadShared(id), "pr.7.overload_shared"},
 		{"KVPRSkippedBaseline", KVPRSkippedBaseline(id), "pr.7.skipped_baseline"},
 		{"KVPRFormerIdentities", KVPRFormerIdentities(id), "pr.7.former_identities"},

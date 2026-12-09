@@ -1078,12 +1078,13 @@ func (e *tEntry) endsTurn() bool {
 // into the pane or a task notification, as a string or a first text block
 // (not a tool result, not text Claude Code adds itself, not the line esc
 // writes into the turn it ends, not the summary a compaction leaves, which
-// an auto-compaction writes in the middle of magnum's own turn).
+// an auto-compaction writes in the middle of magnum's own turn), as it was
+// typed (claudeTyped: a paste's wrapping taken off).
 func (e *tEntry) prompt(blocks []tBlock) (string, bool) {
 	if e.Type != "user" || e.IsMeta || e.IsCompactSummary || len(blocks) == 0 || blocks[0].Type != "text" || e.interruption(blocks[0].Text) {
 		return "", false
 	}
-	return blocks[0].Text, true
+	return claudeTyped(blocks[0].Text), true
 }
 
 // interruption reports whether text, a user entry's, is the line Claude
@@ -1138,10 +1139,17 @@ func relayed(text string) bool {
 func (e *tEntry) takenIn() (time.Time, bool) {
 	a, _ := e.Attachment.(map[string]any)
 	if e.Type != "attachment" || str(a["type"]) != "queued_command" ||
-		notTyped("", a["origin"], str(a["commandMode"]), str(a["prompt"])) {
+		notTyped("", a["origin"], str(a["commandMode"]), e.queuedPrompt()) {
 		return time.Time{}, false
 	}
 	return e.Timestamp, true
+}
+
+// queuedPrompt is the prompt of an attachment entry's queued command, as it
+// was typed (claudeTyped); "" for none.
+func (e *tEntry) queuedPrompt() string {
+	a, _ := e.Attachment.(map[string]any)
+	return claudeTyped(str(a["prompt"]))
 }
 
 // apply reads one transcript line into w. Entries stamped before w.since,
@@ -1208,6 +1216,7 @@ func (w *bgWatch) apply(line []byte) {
 		}
 	case "queue-operation":
 		text, ok := e.Content.(string)
+		text = claudeTyped(text) // as prompt reads the user entry it becomes
 		switch {
 		case e.Operation == "popAll": // the queue went back into the input box
 			clear(w.queued)

@@ -304,13 +304,18 @@ func sent(ctx context.Context, method string, input bool, err error) error {
 }
 
 // ctxErr is the context's error when the context ended the call: ctx.Err(),
-// or its deadline's when the connection reached that deadline (it is the
-// connection's) before the context said so. Else nil.
+// or its deadline's when the call reached that deadline before the context
+// said so: the connection's (os.ErrDeadlineExceeded), or the dial's, which
+// net fails with its own "i/o timeout" (errors.Is context.DeadlineExceeded)
+// once the deadline has passed even while the context's timer has not fired
+// yet (a wait's last poll right at its end; on 2026-12-09 that read as
+// herdr-core unavailable). Else nil.
 func ctxErr(ctx context.Context, err error) error {
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr
 	}
-	if dl, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(dl) {
+	if dl, ok := ctx.Deadline(); ok && (errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)) &&
+		!time.Now().Before(dl) {
 		return context.DeadlineExceeded
 	}
 	return nil

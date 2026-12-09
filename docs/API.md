@@ -866,6 +866,11 @@ const SessionIDFromSameAgent = "same_agent"
     its earlier hooks proved, at the same depth below the pane's leader), its
     source a /clear or a /resume typed in its pane (noteConversation's move).
 
+const SessionIDFromTranscript = "transcript"
+    SessionIDFromTranscript is EventSessionID's source of an id a delivery's
+    proof found: the transcript in the session's project folder that holds a
+    text magnum typed to it (adoptProvenID).
+
 const SessionIDWindow = 24 * time.Hour
     SessionIDWindow is how far back doctor and the daemon read the session ids
     of a kind's sessions (RecentSessionIDs).
@@ -1935,6 +1940,16 @@ type FixPromptInput struct {
     magnum fetched (ConflictSHA; "" = no conflict, or magnum could not check)
     and the conflicting paths (ConflictPaths, as git names them).
 
+type ForceTerms struct {
+	Composer string
+	DraftDir string
+}
+    ForceTerms is what a caller of QuitOrForce lets the hard quit clear and
+    where it keeps it first: Composer is the digest of the composer's text
+    (QuitLookError.Digest) the hard quit may clear ("": a bare composer only),
+    and DraftDir the folder that text is saved to before (one file per clear,
+    0600).
+
 type Health struct {
 	Kind    HealthKind
 	ResetAt *time.Time // usage_limit and model_limit, when the text names a reset time
@@ -2983,6 +2998,19 @@ func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     first). The session becomes parked when it is resumable and quit before the
     close, else closed. It takes the session's turn as Quit does.
 
+func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (ForceTerms, bool)) (draft string, err error)
+    QuitOrForce quits session s as Quit does and, when that fails, asks decide
+    (with the failure) whether to go on the hard way and on what terms; false
+    leaves the failure as it is. It holds the session's turn from the plain quit
+    through the hard one, so no note Tell types goes in between. Before the hard
+    quit's first key it reads the session's row again (an id recorded since
+    the caller read it parks the session as resumable) and looks at its pane
+    (forceLook): the session's agent of its kind must lead it, at rest, with no
+    dialog on its screen and a bare composer, or the text terms.Composer names,
+    which is saved to terms.DraftDir first; anything else is a *QuitLookError
+    (ErrBusy) with nothing typed after the plain quit's keys. draft is the file
+    that text went to ("" none), also when the hard quit then failed.
+
 func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
     ReadRecent returns the last lines of a session's pane output (unwrapped
     text): agent.read by agent name, falling back to pane.read (shell panes,
@@ -3751,6 +3779,42 @@ func ProjectDeclined(ctx context.Context, st *store.Store, prID int64, kind stri
     ProjectDeclined reads the PR's record of a session of kind launched without
     the checkout's project configuration; false when there is none (or it cannot
     be read).
+
+type QuitLook string
+    QuitLook is what a quit's look before its keys (earlyQuit's idlePrompt)
+    found that kept them back (QuitLookError.Cause).
+
+const (
+	LookNoAgent    QuitLook = "no agent"   // the pane runs no agent of the session's kind
+	LookUnproven   QuitLook = "unproven"   // nothing proves the pane still runs the session's conversation
+	LookNotIdle    QuitLook = "not idle"   // the agent's status is not idle or done (at work, blocked, unknown)
+	LookUnreadable QuitLook = "unreadable" // its screen could not be read
+	LookDialog     QuitLook = "dialog"     // its screen shows a dialog
+	LookComposer   QuitLook = "composer"   // its composer is not bare
+)
+    The look's refusals.
+
+type QuitLookError struct {
+	SessionID int64
+	Cause     QuitLook
+	What      string
+	When      string
+	Digest    string
+}
+    QuitLookError is the refusal of a quit's look before its keys (earlyQuit's
+    idlePrompt): nothing was typed, and it is ErrBusy. Cause says what the
+    look found, What says it in words, When says when the look was ("before its
+    ctrl+c, no key sent"). For a composer that is not bare (a draft, a paste,
+    a prompt an interrupt put back, a placeholder), Digest is composerDigest
+    of the screen the look read ("" when it shows no composer to read):
+    the same text left there shows the same digest from one quit to the next,
+    which is how a caller tells it from text someone is typing (the engine's
+    quit before a checkout moves, reload_quit.go).
+
+func (e *QuitLookError) Error() string
+
+func (e *QuitLookError) Unwrap() error
+    Unwrap is ErrBusy: nothing was typed.
 
 type Readiness struct {
 	Checks []ReadinessCheck
@@ -12551,6 +12615,14 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
+	// QuitOrForce quits one session as Quit does and, when that fails and
+	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
+	// keys, then the pane closed), holding the session's turn throughout
+	// and looking at its pane again right before the hard quit's first key;
+	// draft is the file the composer's text the terms allowed was saved to
+	// before it was cleared (a session parkReloading takes out of the
+	// checkout's way, reload_quit.go).
+	QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (draft string, err error)
 	// ReloadsProject reports whether a session's agent reloads the
 	// checkout's project config it loaded while it runs (parkReloading).
 	ReloadsProject(ctx context.Context, s store.Session) bool
@@ -46788,8 +46860,10 @@ func (s *Shim) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOu
     recent) and its last o.Lines lines. A pattern that does not compile, or a
     source the contract has no word for, is refused before the backend is called
     (invalid_request). o.Timeout bounds the wait (zero: until ctx is done);
-    running out of it is herdr's own timeout code. MatchedLine is the whole line
-    the match starts on.
+    running out of it is herdr's own timeout code, and so is a read that fails
+    once it has run out (the caller's context still live), whatever its error's
+    class but a pane gone (pane_not_found), as WaitIdleShell's. MatchedLine is
+    the whole line the match starts on.
 
 func (s *Shim) Restarts() Restart
     Restarts is every restart of the backend's server the shim and its copies
@@ -46824,9 +46898,15 @@ func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Du
     WaitIdleShell polls the pane's Process every Options.Poll until it is an
     idle shell (herdr.IdleShell) or timeout elapses, as herdr's client does:
     the timeout bounds the whole wait, each poll too, and a non-positive one
-    expires at once, before any call. Its timeout is herdr.ErrTimeout naming the
-    foreground of the last poll that answered; it returns the last process info
-    seen.
+    expires at once, before any call. Its timeout is herdr.ErrTimeout naming
+    the foreground of the last poll that answered; it returns the last process
+    info seen. A poll that fails once the wait's own bound has run out (the
+    caller's context still live) is that timeout, whatever its error's class:
+    a dial at the wait's end fails in the backend's words ("i/o timeout",
+    which herdr-core's adapter once classed unavailable), and a quit whose
+    agent stayed in its pane must read as one, not as an outage. A pane gone
+    (pane_not_found) is the exception, checked first: it stays gone, which a
+    quit reads as its agent quit. No poll starts once the bound has run out.
 
 func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error
     WorkspaceClose closes a group and its panes (CloseGroup): their going is no

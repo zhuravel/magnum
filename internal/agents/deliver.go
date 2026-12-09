@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -460,6 +461,7 @@ func (m *Manager) reconcileDelivery(ctx context.Context, d store.Delivery) bool 
 		if conv, ok := m.provenByTranscript(s, d); ok {
 			m.settleDelivery(ctx, d.ID, store.DeliveryYes, store.ProofTranscript, conv)
 			m.forgetLooks(nil, d.ID)
+			m.adoptProvenID(ctx, s, conv)
 			return true
 		}
 	}
@@ -472,6 +474,44 @@ func (m *Manager) reconcileDelivery(ctx context.Context, d store.Delivery) bool 
 		m.settleDelivery(ctx, d.ID, store.DeliveryUnknown, "", "")
 	}
 	return m.holdsDeliveriesOf(s) && m.settledByLook(ctx, s, d)
+}
+
+// SessionIDFromTranscript is EventSessionID's source of an id a delivery's
+// proof found: the transcript in the session's project folder that holds a
+// text magnum typed to it (adoptProvenID).
+const SessionIDFromTranscript = "transcript"
+
+// adoptProvenID records conv, the conversation whose transcript proved a
+// text typed to session s (provenByTranscript), as s's session id when s
+// has none: a Claude session whose SessionStart hook never reported (on
+// 2026-12-09 the one of some 220 since 2026-12-05) otherwise keeps no id
+// for good, so it is never resumed, its next texts' records are proven only
+// through its folder, and the idle park keeps it until the PR's park. The
+// write is the hook's (adoptHookID): compare-and-set on a live row that still
+// has no id, never an id another session holds, with one EventSessionID
+// (source SessionIDFromTranscript). A row with an id keeps it.
+func (m *Manager) adoptProvenID(ctx context.Context, s store.Session, conv string) {
+	if conv == "" || store.Deref(s.SessionID) != "" || !agentID.MatchString(conv) || !isLive(s) {
+		return
+	}
+	if held, err := m.d.Store.SessionIDHeld(ctx, conv, s.ID); err != nil || held {
+		m.logAt(slog.LevelInfo, "agents: %s (session %d): its transcript %s proved a text typed to it, but its id is not recorded: another session holds it (%v)",
+			s.Role, s.ID, conv, err)
+		return
+	}
+	err := m.d.Store.TransitionSession(ctx, s.ID, liveStates, "", func(u *store.SessionUpdate) {
+		u.Where("session_id", nil)
+		u.Set("session_id", conv)
+	})
+	if err != nil {
+		if !errors.Is(err, store.ErrConflict) {
+			m.logErr(ctx, err, "agents: %s (session %d): record the session id its transcript proved: %v", s.Role, s.ID, err)
+		}
+		return
+	}
+	m.event(ctx, m.prSubject(ctx, s.PRID), "info", EventSessionID,
+		fmt.Sprintf("%s: session id %s from the transcript that proved a text typed to it; its SessionStart hook gave none", s.Role, conv),
+		map[string]any{"role": s.Role, "session": s.ID, "session_id": conv, "source": SessionIDFromTranscript})
 }
 
 // settledByLook settles open record d of session s where the records

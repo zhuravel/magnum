@@ -94,15 +94,24 @@ func (e *Engine) busyTries(ctx context.Context, pr store.PR) int {
 // sweepFreshParkBusy deletes the busy counts of the PRs no longer in a
 // round state (closed, ignored, in needs_attention, reviewed) or gone: the
 // count belongs to the round that waits, and a later one starts with the
-// plain park.
+// plain park. The waits for a quit before a checkout (kvPRReloadQuit) go
+// the same way.
 func (e *Engine) sweepFreshParkBusy(ctx context.Context) {
-	keys, err := e.st.KVKeys(ctx, "pr.*.fresh_park_busy")
+	for _, suffix := range []string{".fresh_park_busy", ".reload_quit"} {
+		e.sweepRoundKV(ctx, suffix)
+	}
+}
+
+// sweepRoundKV deletes the keys pr.<id><suffix> of the PRs no longer in a
+// round state, or gone.
+func (e *Engine) sweepRoundKV(ctx context.Context, suffix string) {
+	keys, err := e.st.KVKeys(ctx, "pr.*"+suffix)
 	if err != nil {
-		e.warnUnlessStopped(ctx, err, "fresh park counts")
+		e.warnUnlessStopped(ctx, err, "round keys", "suffix", suffix)
 		return
 	}
 	for _, key := range keys {
-		id, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(key, "pr."), ".fresh_park_busy"), 10, 64)
+		id, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(key, "pr."), suffix), 10, 64)
 		if err != nil {
 			continue
 		}

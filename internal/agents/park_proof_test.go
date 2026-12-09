@@ -1700,3 +1700,68 @@ func TestOffHerdrAKeyTheLeaderCheckRefusedWaitsBrieflyForTheShell(t *testing.T) 
 		}
 	}
 }
+
+// A Claude session off herdr whose SessionStart hook never reached magnum
+// has no id, so its quit before a checkout took the plain ctrl+c (two
+// ctrl+c, which an idle Claude ignores) and failed with its agent still in
+// its pane, however many of its other hooks named its conversation from
+// the pane. Once a proof of a text typed to it names that conversation
+// (adoptProvenID, the transcript's proof), the quit is the early quit, and
+// the record its hooks left lets its keys go: one ctrl+c, its exit keys,
+// the session parked with that conversation. With no hook of it at all,
+// the look still refuses (LookUnproven, no key sent), which the engine
+// waits on and then quits the hard way (reload_quit.go).
+func TestAnUnnamedClaudeIsQuitByItsExitKeysOnceAProofNamesItsConversation(t *testing.T) {
+	for _, on := range hintBackends {
+		for _, hooked := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, hooks named it %t", on.name, hooked), func(t *testing.T) {
+				e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
+				if err := e.st.UpdateSession(e.ctx, s.ID, func(u *store.SessionUpdate) { u.Set("session_id", nil) }); err != nil {
+					t.Fatal(err)
+				}
+				s = e.session(RoleClaude)
+				if hooked {
+					e.wake(ownEvent(e, s, agenthooks.NameStop, proofSID)) // no SessionStart: no id from the hooks
+				}
+				if got := e.session(RoleClaude); store.Deref(got.SessionID) != "" {
+					t.Fatalf("session id %q before the proof, want none", store.Deref(got.SessionID))
+				}
+				// Before the proof: two ctrl+c, and the agent stays (the
+				// 2026-12-09 failure's "shell not idle after 10s").
+				if err := e.m.Quit(e.ctx, s); !errors.Is(err, ErrBusy) || !herdr.IsTimeout(err) {
+					t.Fatalf("quit before the proof = %v, want the agent still in its pane", err)
+				}
+				before := len(keysPressed(b, pane))
+				if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c"}) {
+					t.Fatalf("keys before the proof %q, want two ctrl+c", got)
+				}
+				e.m.adoptProvenID(e.ctx, s, proofSID)
+				s = e.session(RoleClaude)
+				if store.Deref(s.SessionID) != proofSID {
+					t.Fatalf("session id %q, want %s from the proof", store.Deref(s.SessionID), proofSID)
+				}
+				err := e.m.Quit(e.ctx, s)
+				after := keysPressed(b, pane)[before:]
+				if !hooked {
+					look, ok := errors.AsType[*QuitLookError](err)
+					if !ok || look.Cause != LookUnproven || !strings.Contains(err.Error(), noHook) {
+						t.Fatalf("quit = %v, want the look's refusal: %s", err, noHook)
+					}
+					if len(after) != 0 {
+						t.Fatalf("keys to the review's pane %q, want none", after)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("quit: %v", err)
+				}
+				if want := append([]string{"ctrl+c"}, e.exitKeys(KindClaude)...); !slices.Equal(after, want) {
+					t.Fatalf("keys to the review's pane %q, want %q", after, want)
+				}
+				if got, _ := e.st.SessionByID(e.ctx, s.ID); got.State != store.SessionParked || store.Deref(got.SessionID) != proofSID {
+					t.Fatalf("session %+v, want parked with its conversation", got)
+				}
+			})
+		}
+	}
+}
