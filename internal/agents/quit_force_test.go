@@ -155,10 +155,24 @@ func TestAHardQuitSavesTheComposersTextBeforeItClearsIt(t *testing.T) {
 			show(b, pane, screen)
 			dir := filepath.Join(t.TempDir(), "drafts")
 			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				b.OnInput(func(p string, typed []string) { // Claude clears its composer at a ctrl+c and quits at its /exit
+					for _, in := range typed {
+						switch {
+						case p != pane:
+						case in == "key:ctrl+c":
+							show(b, pane, composerWith(""))
+						case in == "key:enter":
+							b.SetForeground(pane)
+						}
+					}
+				})
 				return ForceTerms{Composer: composerDigest(screen), DraftDir: dir}, true
 			})
 			if err != nil || !out.Forced {
 				t.Fatalf("quit = %v (%+v), want the hard quit done", err, out)
+			}
+			if paneClosed(b, pane) {
+				t.Fatal("the review's pane was closed, want its exit keys to quit it")
 			}
 			draft := out.Draft
 			if filepath.Dir(draft) != dir || !strings.HasPrefix(filepath.Base(draft), "claude-review-") || filepath.Ext(draft) != ".txt" {
@@ -535,5 +549,37 @@ func TestAQuitLooksAgainBeforeItsSecondCtrlC(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The hard quit's exit keys go only after its look again, right before
+// them, finds its agent at rest at a bare composer, as before its second
+// ctrl+c: text typed in the wait after its ctrl+c (a person's half a
+// thought) gets no /exit appended and no Enter, and the pane is not
+// closed. The quit refuses with LookComposer after its ctrl+c went
+// (Forced), the session still live. Before, the exit keys went into that
+// text and sent it as a prompt, and the pane closed with the text never
+// saved.
+func TestAHardQuitsExitKeysWaitForABareComposer(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				onCtrlC(b, pane, 2, func() { show(b, pane, composerWith("half a thought")) })
+				return ForceTerms{DraftDir: t.TempDir()}, true
+			})
+			if look, ok := errors.AsType[*QuitLookError](err); !ok || look.Cause != LookComposer || !out.Forced {
+				t.Fatalf("quit = %v, %+v: want the look before the exit keys to refuse the composer's text after a forced ctrl+c", err, out)
+			}
+			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c", "ctrl+c", "ctrl+c"}) {
+				t.Fatalf("keys to the review's pane %q, want the four ctrl+c and no exit keys", got)
+			}
+			if paneClosed(b, pane) {
+				t.Fatal("the review's pane was closed, want it left with its text")
+			}
+			if got := e.session(RoleClaude); got.State != store.SessionLive {
+				t.Fatalf("session %s, want still live", got.State)
+			}
+		})
 	}
 }

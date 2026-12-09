@@ -8674,7 +8674,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     text that the hard quit may clear), and off herdr the same group leading the pane. Otherwise no second
     ctrl+c goes, and the quit refuses with what the look found. An agent that quit at the first ctrl+c gets
     no second key into its shell. The engine tells that refusal of the hard quit as "magnum looked again
-    after the hard quit's first ctrl+c and sent no more keys".
+    after the hard quit's ctrl+c and sent no more keys".
   - A hard quit that could not start keeps the streak of its wait (its class, its start and its tries).
     Before, it began a held streak, and the next hard quit came only after a new refused streak lasted 3
     minutes again.
@@ -8684,6 +8684,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAHardQuitThatCouldNotStartKeepsTheRefusedStreak and
     TestAHardQuitStoppedBeforeItsSecondCtrlCSaysItsFirstWent (engine). TestAHardQuitThatCouldNotStartWaitsUncharged
     (engine) holds the words of a first key that another group's lead refused.
+  - The re-review of 16c82008 found two older gaps that lose a person's text.
+  - The exit keys of the hard quit before a checkout (`QuitOrForce`) go only after the same look once more,
+    last, right before them (`forceQuit`, `exitKeysWhen`). It needs the agent at rest at a bare composer,
+    and off herdr the same group leading the pane. Text that a person typed during the wait of up to
+    `QuitIdleTimeout` after the ctrl+c gets no `/exit` and no Enter, and the pane is not closed. The quit
+    refuses with `LookComposer`, `Forced` true, and the engine waits with the composer's rules. Before, the
+    exit keys made "half a thought/exit" a prompt, and the pane closed 10 seconds later with that text
+    never saved. `QuitHard` and `ParkHard` keep their keys with no such look, because they are for turns
+    that hang.
+  - The toast that names a draft comes whenever the hard quit saved one, whatever the try then returned.
+    Before, only a try that saved a draft and took showed it. A hard quit whose first ctrl+c cleared saved
+    text and whose look again then refused left that file with no toast, though the README says one comes.
+    The toast's key is the file's path, so the toast shows once.
+  - Tests, failing first: TestAHardQuitsExitKeysWaitForABareComposer (agents) and
+    TestADraftSavedByAHardQuitThatWaitedIsToasted (engine). TestAHardQuitSavesTheComposersTextBeforeItClearsIt
+    (agents) now has its Claude clear the composer at a ctrl+c, as Claude Code does.
 
 ## Screens and commands
 

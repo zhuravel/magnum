@@ -94,8 +94,10 @@ type ForceOutcome struct {
 // agent's), and a row no longer live ends it with nothing done
 // (out.Forced false). The hard quit's ctrl+c and exit keys go only while
 // the process group the look saw leads the pane (off herdr; leaderKeys),
-// and its second ctrl+c only after that look again (a *QuitLookError
-// otherwise, out.Forced true: its first ctrl+c went).
+// its second ctrl+c only after that look again, and its exit keys only
+// after that look once more finds a bare composer (a *QuitLookError
+// otherwise, out.Forced true: its first ctrl+c went), so text typed during
+// its wait gets no /exit appended and its pane is not closed.
 func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (ForceTerms, bool)) (out ForceOutcome, err error) {
 	release, err := m.turnAt(ctx, s.ID)
 	if err != nil {
@@ -125,7 +127,7 @@ func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(
 	case look.gone:
 		return out, m.retire(ctx, fresh)
 	}
-	keys := keyPlan{leader: look.leader, relook: m.relookAt(fresh, look.agent, terms.Composer, look.leader)}
+	keys := keyPlan{leader: look.leader, relook: m.relookAt(fresh, look.agent, look.leader), allow: terms.Composer}
 	err = m.quitFrom(ctx, fresh, true, &keys)
 	out.Forced = keys.sent
 	return out, err
@@ -152,7 +154,7 @@ func (m *Manager) quitPlain(ctx context.Context, s store.Session) error {
 			return m.retire(ctx, s)
 		}
 		leader := m.lookLeader(store.Deref(s.HerdrPaneID), look)
-		return m.quitFrom(ctx, s, false, &keyPlan{leader: leader, relook: m.relookAt(s, a, "", leader)})
+		return m.quitFrom(ctx, s, false, &keyPlan{leader: leader, relook: m.relookAt(s, a, leader)})
 	case !ok:
 		return m.quit(ctx, s, false)
 	}
@@ -209,50 +211,56 @@ func (m *Manager) quit(ctx context.Context, s store.Session, hard bool) error {
 	return m.quitFrom(ctx, s, hard, &keyPlan{leader: leader})
 }
 
-// keyPlan is how a quit's ctrl+c go (ctrlC): with leader over 0 (off
-// herdr) each only while that process group leads the pane's foreground
-// (leaderKeys), and each after the first only once relook, when set, found
-// the pane as the look before the first did (relookAt). sent: a ctrl+c was
-// accepted.
+// keyPlan is how a quit's keys go: with leader over 0 (off herdr) each
+// only while that process group leads the pane's foreground (leaderKeys);
+// with relook set, each ctrl+c after the first only once it found the pane
+// as the look before the first did, the composer bare or holding the text
+// allow names (ctrlC), and the hard quit's exit keys only once it found the
+// composer bare (forceQuit). sent: a ctrl+c was accepted.
 type keyPlan struct {
 	leader int
-	relook func(context.Context) (quit bool, err error)
+	relook func(ctx context.Context, when, allow string) (quit bool, err error)
+	allow  string
 	sent   bool
 }
 
-// relookAt is the look again at session s's pane before a quit's second
-// ctrl+c (keyPlan.relook), as the early park's look after its pause: quit
-// when the pane is an idle shell or gone; else, as the look before the
-// first, a's agent of the session's kind at rest with no dialog and a bare
+// The looks again of keyPlan.relook, for their refusals' words.
+const (
+	secondCtrlCWhen = "before its second ctrl+c, no more keys sent"
+	exitKeysWhen    = "before its exit keys, no exit keys sent"
+)
+
+// relookAt is the look again at session s's pane before a quit's next key
+// (keyPlan.relook), as the early park's look after its pause: quit when
+// the pane is an idle shell or gone; else, as the look before the first
+// key, a's agent of the session's kind at rest with no dialog and a bare
 // composer, or the text allow names (restLook), and off herdr the group
 // leader, when over 0, still leading its foreground; a *QuitLookError
-// otherwise, and no more keys go.
-func (m *Manager) relookAt(s store.Session, a herdr.AgentInfo, allow string, leader int) func(context.Context) (bool, error) {
-	const when = "before its second ctrl+c, no more keys sent"
+// (when says when) otherwise, and no more keys go.
+func (m *Manager) relookAt(s store.Session, a herdr.AgentInfo, leader int) func(ctx context.Context, when, allow string) (bool, error) {
 	pane, kind := store.Deref(s.HerdrPaneID), m.sessionKind(s)
-	return func(ctx context.Context) (bool, error) {
+	return func(ctx context.Context, when, allow string) (bool, error) {
 		look, quit, err := m.restLook(ctx, s, pane, a, when, allow, kind)
 		switch {
 		case err != nil || quit:
 			return quit, err
 		case leader > 0 && look.proc.ForegroundPGID != leader:
 			return false, &QuitLookError{SessionID: s.ID, Cause: LookNoAgent, When: when,
-				What: fmt.Sprintf("pane %s shows process group %d leading its foreground, not %d, which the look before its first saw", pane, look.proc.ForegroundPGID, leader)}
+				What: fmt.Sprintf("pane %s shows process group %d leading its foreground, not %d, which the look before its first key saw", pane, look.proc.ForegroundPGID, leader)}
 		}
 		return false, nil
 	}
 }
 
-// quitFrom is quit with its ctrl+c's plan known (keys), and with hard the
-// exit keys' leader too (forceQuit: keys.leader over 0 is the group they
-// need, never read again).
+// quitFrom is quit with its keys' plan known, the exit keys' with hard too
+// (forceQuit: keys.leader over 0 is the group they need, never read again).
 func (m *Manager) quitFrom(ctx context.Context, s store.Session, hard bool, keys *keyPlan) error {
 	waited, err := m.interrupt(ctx, &s, keys)
 	switch {
 	case err != nil:
 		return err
 	case waited != nil && hard:
-		return m.forceQuit(ctx, s, store.Deref(s.HerdrPaneID), waited, keys.leader)
+		return m.forceQuit(ctx, s, store.Deref(s.HerdrPaneID), waited, keys)
 	case waited != nil:
 		return quitBusy(s, waited)
 	}
@@ -317,7 +325,7 @@ func (m *Manager) ctrlC(ctx context.Context, s *store.Session, n int, keys *keyP
 				return false, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 			}
 			if keys.relook != nil {
-				if quit, err := keys.relook(ctx); err != nil || quit {
+				if quit, err := keys.relook(ctx, secondCtrlCWhen, keys.allow); err != nil || quit {
 					return quit, err
 				}
 			}
@@ -415,9 +423,15 @@ func quitBusy(s store.Session, waited error) error {
 // names the pane and the shell it runs and is neither ended nor void, as
 // for the ctrl+c before them (hardLeader), else the leader the look saw; a
 // pane that process no longer leads gets none, the quit failing the same
-// way. A leader over 0 (the ctrl+c's) is the one they need, as is: the
-// group the hard quit's look saw (QuitOrForce) stays the target.
-func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, waited error, leader int) error {
+// way. A keys.leader over 0 (the ctrl+c's) is the one they need, as is:
+// the group the hard quit's look saw (QuitOrForce) stays the target. With
+// keys.relook set (QuitOrForce's hard quit alone: QuitHard and ParkHard
+// are for turns that hang), that look runs once more, last, and the exit
+// keys need its agent at rest at a bare composer: text typed during the
+// wait after the ctrl+c (a person's) would get /exit appended and go as a
+// prompt, then its pane closed. A refusal is its *QuitLookError, with no
+// exit keys and no close, the session unchanged.
+func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, waited error, keys *keyPlan) error {
 	switch gone, err := m.beforeKeys(ctx, s, pane); {
 	case err != nil:
 		return fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
@@ -425,11 +439,17 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		return m.retire(ctx, s)
 	}
 	if k, ok := m.kindSpec(m.sessionKind(s)); ok && len(k.ExitKeys) > 0 {
-		leader, quit, err := m.exitKeysLook(ctx, s, pane, leader)
+		leader, quit, err := m.exitKeysLook(ctx, s, pane, keys.leader)
 		switch {
 		case err != nil:
 			return fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
 		case quit:
+			return m.retire(ctx, s)
+		}
+		if quit, err := m.exitKeysRelook(ctx, keys); err != nil || quit {
+			if err != nil {
+				return err
+			}
 			return m.retire(ctx, s)
 		}
 		sent, timedOut, err := m.sendExitKeys(ctx, s, pane, k.ExitKeys, leader)
@@ -454,6 +474,15 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		fmt.Sprintf("%s did not quit: %s (pane %s)", s.Role, parkForcedCause, pane),
 		map[string]any{"role": s.Role, "pane": pane, "cause": parkForcedCause})
 	return nil
+}
+
+// exitKeysRelook is keys.relook right before the hard quit's exit keys, a
+// bare composer needed (forceQuit); nothing to look at without one.
+func (m *Manager) exitKeysRelook(ctx context.Context, keys *keyPlan) (quit bool, err error) {
+	if keys.relook == nil {
+		return false, nil
+	}
+	return keys.relook(ctx, exitKeysWhen, "")
 }
 
 // exitKeysLook is forceQuit's look at pane, session s's, right before its

@@ -3797,8 +3797,9 @@ only after the same text stayed for `max(human_cooldown, 3m)`, and Magnum first 
 file. Right before its first key, the hard quit looks at the pane again: the session's agent must lead the pane,
 at rest, with no dialog and nothing in the composer but the text that stayed. On Rex and herdr-core, its keys
 then go only to the process group that this look saw lead the pane. On herdr itself, the keys go with no check
-of what leads the pane. Its second ctrl+c goes only after that look again. An agent at work, a dialog, a
-screen that cannot be read or a pane that runs another program is never forced. No hard quit comes while someone
+of what leads the pane. Its second ctrl+c goes only after that look again. Its exit keys go only after that look
+once more finds a bare composer, so text that someone typed meanwhile gets no `/exit` and its pane stays open.
+An agent at work, a dialog, a screen that cannot be read or a pane that runs another program is never forced. No hard quit comes while someone
 sent a prompt in the PR's panes within `human_cooldown`. After 45 minutes (10 for a pane backend that does not
 answer), each try is charged, and the PR's error says what holds the checkout and what to do. The checkout's fetch runs first, and the head it fetched decides, against the base the session compared its
 config with: by the PR's file list when the list is complete, of that head and of the PR's own base branch

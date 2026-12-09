@@ -3030,9 +3030,11 @@ func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(
     be read again is ErrBusy too, nothing typed (a wait, never a failure of the
     agent's), and a row no longer live ends it with nothing done (out.Forced
     false). The hard quit's ctrl+c and exit keys go only while the process group
-    the look saw leads the pane (off herdr; leaderKeys), and its second ctrl+c
-    only after that look again (a *QuitLookError otherwise, out.Forced true:
-    its first ctrl+c went).
+    the look saw leads the pane (off herdr; leaderKeys), its second ctrl+c
+    only after that look again, and its exit keys only after that look once
+    more finds a bare composer (a *QuitLookError otherwise, out.Forced true:
+    its first ctrl+c went), so text typed during its wait gets no /exit appended
+    and its pane is not closed.
 
 func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
     ReadRecent returns the last lines of a session's pane output (unwrapped

@@ -314,12 +314,14 @@ func (e *Engine) reloadHardRefused(ctx context.Context, job *roundJob, w reloadW
 // forcedReloading answers the hard quit of session s that decision d let
 // go on: err is its result, out what QuitOrForce did, and out.Draft the
 // file its composer's text was saved to ("" none), which the wait's words
-// name from then on (reloadWait.Draft). A session out of the way before the
-// hard quit (out.Forced false, no error: retired since, its agent quit)
-// ends the wait with no event, as no hard quit ran. The wait ends when the
-// hard quit takes, and an event (and a toast for a draft) says so; a
-// backend that does not answer waits as an outage; the look right before
-// its first key, or again before its second ctrl+c (out.Forced: the first
+// name from then on (reloadWait.Draft) and a toast names, whatever err is:
+// the text is in that file from then on, and a later try saves no other
+// (the toast's key is the file's, so it shows once). A session out of the
+// way before the hard quit (out.Forced false, no error: retired since, its
+// agent quit) ends the wait with no event, as no hard quit ran. The wait
+// ends when the hard quit takes, and an event says so; a backend that does
+// not answer waits as an outage; the look right before its first key, or
+// again before its second ctrl+c or its exit keys (out.Forced: its ctrl+c
 // went), refusing the composer's text (text that changed since d, or text
 // d did not allow) goes on with the composer's wait, a new text starting
 // it again; any other refusal of those looks waits as a quit nothing
@@ -332,6 +334,7 @@ func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Ses
 	w, now := d.w, d.now
 	if out.Draft != "" {
 		w.Draft = out.Draft
+		e.toastDraft(job, s, out.Draft)
 	}
 	switch look, isLook := errors.AsType[*agents.QuitLookError](err); {
 	case err == nil && !out.Forced:
@@ -342,9 +345,6 @@ func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Ses
 		e.event(ctx, "info", prSubject(job.repo, job.pr.Number), "round.project_reload_quit_hard",
 			fmt.Sprintf("%s quit the hard way before the checkout moves: %s%s", s.Role, d.why, w.saved()),
 			map[string]any{"role": s.Role, "draft": out.Draft})
-		if out.Draft != "" {
-			e.toastDraft(job, s, out.Draft)
-		}
 		return nil
 	case backendDown(err):
 		return e.reloadBackendDown(ctx, job, s, &w, now, err)
@@ -371,10 +371,11 @@ func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Ses
 
 // hardLookWords is how forcedReloading tells a hard quit whose look
 // refused, by what out says went: no key (its look right before the first)
-// or its first ctrl+c (out.Forced: its look again before the second).
+// or its ctrl+c (out.Forced: its look again before its second ctrl+c or
+// its exit keys).
 func hardLookWords(out agents.ForceOutcome) string {
 	if out.Forced {
-		return "magnum looked again after the hard quit's first ctrl+c and sent no more keys: "
+		return "magnum looked again after the hard quit's ctrl+c and sent no more keys: "
 	}
 	return "magnum looked again right before the hard quit and sent no key: "
 }

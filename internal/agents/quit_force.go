@@ -29,10 +29,10 @@ const forceWhen = "right before its hard quit, no key sent"
 
 // forced is what forceLook found: gone, the pane is gone or an idle shell
 // (its agent quit); agent, the session's agent the snapshot listed in the
-// pane, which the look before the second ctrl+c looks for again; leader,
-// off herdr, the process group the look saw lead the pane (0 on herdr),
-// which the hard quit's keys then need; draft, the file the composer's
-// text went to ("" none).
+// pane, which the looks before the hard quit's next keys look for again;
+// leader, off herdr, the process group the look saw lead the pane (0 on
+// herdr), which the hard quit's keys then need; draft, the file the
+// composer's text went to ("" none).
 type forced struct {
 	gone   bool
 	agent  herdr.AgentInfo

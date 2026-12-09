@@ -229,17 +229,49 @@ func TestAHardQuitThatCouldNotStartKeepsTheRefusedStreak(t *testing.T) {
 	}
 }
 
-// A hard quit whose look again before its second ctrl+c refused (its agent
-// at work after the first, a dialog, another group leading the pane: agents'
-// relookAt, ForceOutcome.Forced true) waits uncharged in words that say its
-// first ctrl+c went and no more keys did. Before, no such look ran.
+// A draft the hard quit saved is toasted whatever its try then returned:
+// its first ctrl+c cleared the text, its look again refused the next key,
+// and the try waits; the next try takes with no draft of its own, and the
+// toast stays one. Before, only a try that saved a draft and took toasted,
+// so that file was never toasted, though the README says it is.
+func TestADraftSavedByAHardQuitThatWaitedIsToasted(t *testing.T) {
+	stopped := &agents.QuitLookError{SessionID: 1, Cause: agents.LookNotIdle, What: "claude-review is working",
+		When: "before its second ctrl+c, no more keys sent"}
+	var draft string
+	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+		draft = filepath.Join(draftsOf(h), "claude-review-"+fakeDraftAt+".txt")
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) {
+			return agents.ForceOutcome{Forced: true, Draft: draft}, stopped
+		}
+	})
+	waitingUncharged(t, h, draft)
+	h.flush()
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want one naming the draft %s while the quit waits", h.nh.shown(), draft)
+	}
+	h.ag.mu.Lock()
+	h.ag.hardOutcome = nil
+	h.ag.mu.Unlock()
+	h.retryAfter(busyRetry)
+	proceeded(t, h)
+	h.flush()
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want still one naming the draft %s", h.nh.shown(), draft)
+	}
+}
+
+// A hard quit whose look again before its second ctrl+c or its exit keys
+// refused (its agent at work after the first, a dialog, text typed in its
+// composer, another group leading the pane: agents' relookAt,
+// ForceOutcome.Forced true) waits uncharged in words that say its ctrl+c
+// went and no more keys did. Before, no such look ran.
 func TestAHardQuitStoppedBeforeItsSecondCtrlCSaysItsFirstWent(t *testing.T) {
 	stopped := &agents.QuitLookError{SessionID: 1, Cause: agents.LookNotIdle, What: "claude-review is working",
 		When: "before its second ctrl+c, no more keys sent"}
 	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
 		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{Forced: true}, stopped }
 	})
-	waitingUncharged(t, h, "magnum looked again after the hard quit's first ctrl+c and sent no more keys")
+	waitingUncharged(t, h, "magnum looked again after the hard quit's ctrl+c and sent no more keys")
 	if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); len(evs) != 0 {
 		t.Fatalf("hard quit events = %+v, want none: it did not take", evs)
 	}
