@@ -654,9 +654,10 @@ func TestTheProbeScriptCarriesTheNonceAndSkipsCode(t *testing.T) {
 }
 
 // runQAProbe runs the probe of nonce n0nce in Node against the fake DOM of
-// testdata/qa/<page> (probe-harness.js, which follows the browser's rules
-// the probe relies on), and reads what it returns as the factory reads a
-// probe's file. Without node on PATH the test is skipped: no browser runs.
+// testdata/qa/<page>, or of page when it is an absolute path
+// (probe-harness.js, which follows the browser's rules the probe relies
+// on), and reads what it returns as the factory reads a probe's file.
+// Without node on PATH the test is skipped: no browser runs.
 func runQAProbe(t *testing.T, page string, args ...string) QAProbe {
 	t.Helper()
 	node, err := exec.LookPath("node")
@@ -672,7 +673,11 @@ func runQAProbe(t *testing.T, page string, args ...string) QAProbe {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, append([]string{harness, script, filepath.Join("testdata", "qa", page)}, args...)...)
+	path := page
+	if !filepath.IsAbs(page) {
+		path = filepath.Join("testdata", "qa", page)
+	}
+	cmd := exec.CommandContext(t.Context(), node, append([]string{harness, script, path}, args...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -735,6 +740,130 @@ func TestTheProbeLeavesOutHiddenTextCodeAndEditors(t *testing.T) {
 	}
 	if ds := detectQA(QAPage{ID: "P1", Path: "/help/templates"}, p, nil); len(ds) != 0 {
 		t.Errorf("the page got %v: %+v", qaDefectClasses(ds), ds)
+	}
+}
+
+// A field's highlight mirror is the field's own value shown again, not
+// text the page shows: an editor lays a DIV over the TEXTAREA that holds a
+// copy's HTML source, a sibling of it that shows the same text split
+// around a MARK with a variable's preview value. The probe leaves out each
+// of the mirror's text nodes that is part of the value, as the field's
+// current value reads (not its markup), white space squashed and character
+// references decoded (a mirror may write the value as HTML, so &nbsp;
+// shows as a space). The mirror may be shorter than its field (it
+// collapses the line breaks the field keeps), and the field see-through
+// (opacity 0, under its mirror). The same holds over an INPUT of a text
+// type and an editable element, and for a text node deeper in the mirror.
+// The preview value stays, as no field holds it. Nothing on such a page is
+// a defect.
+func TestTheProbeLeavesOutAFieldsHighlightMirror(t *testing.T) {
+	p := runQAProbe(t, "field-mirror.dom.json")
+	for _, want := range []string{"Sign-up form copy", "Agreement text", "Alice", "Offer line", "Bob", "Save to publish the copy."} {
+		if !strings.Contains(p.Text, want) {
+			t.Errorf("the probe's text lacks %q:\n%s", want, p.Text)
+		}
+	}
+	for _, gone := range []string{"js-toggle", "you agree to the", "<strong>", "off,", "{{ friend }}", "<em>", "</em>"} {
+		if strings.Contains(p.Text, gone) {
+			t.Errorf("the probe's text holds %q:\n%s", gone, p.Text)
+		}
+	}
+	if ds := detectQA(QAPage{ID: "P1", Path: "/admin/copy/7/edit"}, p, nil); len(ds) != 0 {
+		t.Errorf("the page got %v: %+v", qaDefectClasses(ds), ds)
+	}
+}
+
+// The mirror rule hides no real defect: on the same page, a tooltip beside
+// the TEXTAREA that shows raw HTML no field holds (the earlier real case
+// of escaped markup) is still one escaped_markup defect, quoting it.
+func TestRawHTMLBesideAFieldsMirrorIsStillADefect(t *testing.T) {
+	p := runQAProbe(t, "field-mirror-tooltip.dom.json")
+	d := wantOneQADefect(t, detectQA(QAPage{ID: "P1", Path: "/admin/copy/7/edit"}, p, nil), QAEscapedMarkup, "P2")
+	if !strings.Contains(d.Quote, "tooltip-long") {
+		t.Errorf("quote = %q, want the tooltip span", d.Quote)
+	}
+	if strings.Contains(p.Text, "js-toggle") {
+		t.Errorf("the probe's text holds the mirror:\n%s", p.Text)
+	}
+}
+
+// Text near a field stays the page's text unless it lies over a field
+// that shows and is part of its value. Each case of the page is a sibling
+// of a field that holds its text (but the first), and each stays in the
+// probe's text, so the page is an escaped_markup defect:
+//   - differs: the DIV over an INPUT shows raw HTML the INPUT does not hold;
+//   - display none, visibility hidden: the field does not show, so it is no
+//     input the user sees;
+//   - checkbox: an INPUT that is not of a text type is no text field;
+//   - a preview beside the TEXTAREA, a preview nested below it (a section
+//     beside the field, the text two levels down), a see-through field
+//     beside its display, a field of 1px (sr-only) inside the display's
+//     box, a field off screen: none lies over the field, so none is a
+//     mirror, whatever text it shows;
+//   - help beside a TEXTAREA whose value holds <br>: its lone "<br>" text
+//     node stays, while the mirror laid over that TEXTAREA is left out.
+func TestTextThatIsNoOverlayOfAShownFieldsValueStaysText(t *testing.T) {
+	p := runQAProbe(t, "field-not-mirror.dom.json")
+	for c, want := range map[string]string{
+		"differs":            `<span class="note">Hello</span>`,
+		"display none":       "</b> is on",
+		"visibility hidden":  `<u class="vis">`,
+		"checkbox":           "<s>{{ flag }}</s>",
+		"preview beside":     "<p>Spring <b>sale</b></p>",
+		"preview below":      "<h2>Summer <em>deal</em></h2>",
+		"see-through beside": "<em>Fall</em> offer",
+		"sr-only field":      "<strong>Winter</strong> deal",
+		"offscreen field":    "<small>Last</small> call",
+	} {
+		if !strings.Contains(p.Text, want) {
+			t.Errorf("%s: the probe's text lacks %q:\n%s", c, want, p.Text)
+		}
+	}
+	if !slices.Contains(strings.Split(p.Text, "\n"), "<br>") {
+		t.Errorf("help beside: the probe's text lacks the help's lone <br>:\n%s", p.Text)
+	}
+	if strings.Contains(p.Text, "Line one") {
+		t.Errorf("help beside: the probe's text holds the mirror:\n%s", p.Text)
+	}
+	wantOneQADefect(t, detectQA(QAPage{ID: "P1", Path: "/admin/copy/8/edit"}, p, nil), QAEscapedMarkup, "P2")
+}
+
+// A field's value longer than the probe's text cap (200000) is not
+// searched, as that would cost too much on a page of many text nodes: the
+// text of a mirror laid over such a field stays the page's text, while the
+// same mirror over a short value is left out.
+func TestTheProbeDoesNotSearchAFieldValueOverItsTextCap(t *testing.T) {
+	for name, c := range map[string]struct {
+		value string
+		kept  bool
+	}{
+		"short": {strings.Repeat("x", 100) + " <b>long</b>", false},
+		"long":  {strings.Repeat("x", 200000) + " <b>long</b>", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			box := map[string]int{"x": 0, "y": 0, "width": 400, "height": 40}
+			page := map[string]any{"url": "http://app.example.localhost:3001/admin/copy/9/edit", "status": 200, "title": "Edit copy",
+				"html": map[string]any{"tag": "html", "children": []any{
+					map[string]any{"tag": "body", "children": []any{
+						map[string]any{"tag": "div", "children": []any{
+							map[string]any{"tag": "textarea", "rect": box, "value": c.value},
+							map[string]any{"tag": "div", "rect": box, "children": []any{"<b>long</b>"}},
+						}},
+					}},
+				}}}
+			raw, err := json.Marshal(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "long-value.dom.json")
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			p := runQAProbe(t, path)
+			if kept := strings.Contains(p.Text, "<b>long</b>"); kept != c.kept {
+				t.Errorf("the mirror's text kept = %v, want %v:\n%s", kept, c.kept, p.Text)
+			}
+		})
 	}
 }
 

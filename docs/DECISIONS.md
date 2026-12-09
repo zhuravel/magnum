@@ -44130,6 +44130,58 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `tui.FactoryApprovals.RulesRead`, `tui.CIInfo.ShownState`, `tui.FindingsInfo.ShownCounts`,
     `tui.FindingsInfo.ShownOpen`, `tui.FindingsInfo.ShownVerdict`, `tui.FactoryRow.ShownWaited`.
 
+- **Visual QA leaves out a field's highlight mirror, its own value shown again** (2026-12-09, a declined QA defect
+  that came to the operator, G8).
+  - Why: visual QA found an `escaped_markup` defect (P2) on an admin editor page. The page edits a piece of copy in a
+    TEXTAREA that holds its HTML source. A DIV laid over the TEXTAREA, its sibling under one wrapper, shows the same
+    text again, with its template variables (`{{ name }}`) in MARK elements, some of them showing a preview value.
+    The TEXTAREA stays see-through (opacity 0) under it until the pointer is on it. The app escapes that text on
+    purpose: the DIV is a highlight mirror of the field. The probe left out the TEXTAREA but read the mirror as text
+    the page shows, so `escapedMarkup` reported the HTML source. The writer declined the defect, and was right to,
+    and the decline came to the operator as a decision. A field's highlight mirror is input shown again, not text
+    the page shows.
+  - The rule: the probe (`qa_probe.js`) leaves out a text node when an element it sits in lies over a field that
+    shows, the element and the field being siblings, and the text is part of the field's value. A field is a
+    TEXTAREA, an INPUT of a text type (text, search, url, email, tel) or an editable element, and its value is
+    `.value`, or the text of an editable element. Each text node counts on its own, as the MARK elements and their
+    preview values split the mirror: no field holds a preview value, so it stays in the text. A preview or a display
+    beside the field is not an overlay, so its text stays, whatever it shows.
+  - Lies over: the two boxes (`getBoundingClientRect`) overlap across at least half the width of the wider one and at
+    least half the height of the shorter one. A mirror copies its field's box, but not always its height. On the
+    real page the agreement field's TEXTAREA keeps the source's line breaks (425 by 340 pixels, its autosize
+    height), while its mirror collapses them (425 by 160). So a rule of half the larger box (0.47 there) would keep
+    the false defect. A preview beside or below its field, a field of 1 pixel (sr-only) inside a display's box,
+    and a field off screen do not overlap so. A text node right beside a field, with no element of its own, is
+    no overlay.
+  - The field must show: it has a box and its visibility is visible (`checkVisibility`). A field the user does not
+    see is no input, so text built from its value stays the page's own. Opacity does not count, as the real mirror's
+    field is see-through. A value longer than the text cap (200,000) is not searched: on a page of many text nodes
+    that would cost too much, so such a mirror stays text, as before this rule.
+  - The match squashes white space on both sides, and also tries the value with its common character references
+    decoded (the five of XML, `&nbsp;`, a few typographic ones and the numeric ones). A mirror that writes the value
+    as HTML shows `&nbsp;` as a space, so a text node with a tag and such a space would otherwise stay a false defect.
+    The probe decodes them itself, never through `innerHTML`, which a page with Trusted Types would refuse and
+    report.
+  - What stays a defect: raw HTML that no field holds, also beside a field (a tooltip next to the TEXTAREA, as in
+    the earlier real case); an overlay whose markup its INPUT does not hold; the overlay of a field with display none
+    or visibility hidden, or of an INPUT that is no text field (a checkbox); a preview beside its field or nested
+    below it; the display beside a see-through field; the display around a field of 1 pixel; and the display of a
+    field off screen. Help text beside a TEXTAREA whose value holds `<br>` keeps its lone `<br>`. The risk left: an
+    element that lies over its field and shows the field's own source is taken for a mirror, even when the app
+    meant to render it.
+  - The QA walkers' prompts (`factory-qa.md`, `factory-qa-staging.md`) say the same in one sentence: text inside a
+    form field, or in a highlight overlay laid over a field that repeats its value, is input, not `escaped_markup`,
+    and a preview or display beside the field is not an overlay.
+  - Tests: `TestTheProbeLeavesOutAFieldsHighlightMirror`, `TestRawHTMLBesideAFieldsMirrorIsStillADefect`,
+    `TestTextThatIsNoOverlayOfAShownFieldsValueStaysText` and `TestTheProbeDoesNotSearchAFieldValueOverItsTextCap`.
+    Each part of the rule (the overlap, its measure, the visibility, the text types, the cap, the decoding, opacity
+    left out) fails one of them when it is taken out or changed. The fake DOM (`testdata/qa/probe-harness.js`)
+    now gives a field its current value (`value` in a page's JSON), an element its box (`rect`), an INPUT its type,
+    an element its text, and `checkVisibility` its opacity option. On the real case's saved page in headless
+    Chrome, with the app's field styles, the old probe found the 9 tags of the defect and the new one found none;
+    the lines it left out were all mirrors of the page's TEXTAREAs, each lying over its field.
+  - No migration, no new configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

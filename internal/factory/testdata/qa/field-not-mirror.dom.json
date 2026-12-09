@@ -1,0 +1,71 @@
+{
+  "url": "http://app.example.localhost:3001/admin/copy/8/edit",
+  "status": 200,
+  "title": "Edit copy · Example Shop",
+  "html": {"tag": "html", "children": [
+    {"tag": "head", "children": [
+      {"tag": "title", "children": ["Edit copy · Example Shop"]}
+    ]},
+    {"tag": "body", "rect": {"x": 0, "y": 0, "width": 800, "height": 900}, "children": [
+      {"tag": "div", "attrs": {"class": "differs"}, "rect": {"x": 0, "y": 0, "width": 400, "height": 40}, "children": [
+        {"tag": "input", "attrs": {"type": "text"}, "rect": {"x": 0, "y": 0, "width": 400, "height": 40}, "value": "Hello {{ name }}"},
+        {"tag": "div", "rect": {"x": 0, "y": 0, "width": 400, "height": 40}, "children": [
+          "<span class=\"note\">Hello</span> ",
+          {"tag": "mark", "children": ["Alice"]}
+        ]}
+      ]},
+      {"tag": "div", "attrs": {"class": "display-none"}, "rect": {"x": 0, "y": 60, "width": 400, "height": 40}, "children": [
+        {"tag": "textarea", "style": {"display": "none"}, "rect": {"x": 0, "y": 60, "width": 400, "height": 40}, "value": "<b>{{ title }}</b> is on"},
+        {"tag": "div", "rect": {"x": 0, "y": 60, "width": 400, "height": 40}, "children": [
+          "<b>",
+          {"tag": "mark", "children": ["Spring sale"]},
+          "</b> is on"
+        ]}
+      ]},
+      {"tag": "div", "attrs": {"class": "visibility-hidden"}, "rect": {"x": 0, "y": 120, "width": 400, "height": 40}, "children": [
+        {"tag": "textarea", "style": {"visibility": "hidden"}, "rect": {"x": 0, "y": 120, "width": 400, "height": 40},
+         "value": "<u class=\"vis\">{{ note }}</u>"},
+        {"tag": "div", "rect": {"x": 0, "y": 120, "width": 400, "height": 40}, "children": [
+          "<u class=\"vis\">",
+          {"tag": "mark", "children": ["Hi"]},
+          "</u>"
+        ]}
+      ]},
+      {"tag": "div", "attrs": {"class": "checkbox"}, "rect": {"x": 0, "y": 180, "width": 20, "height": 20}, "children": [
+        {"tag": "input", "attrs": {"type": "checkbox"}, "rect": {"x": 0, "y": 180, "width": 20, "height": 20}, "value": "<s>{{ flag }}</s>"},
+        {"tag": "span", "rect": {"x": 0, "y": 180, "width": 20, "height": 20}, "children": ["<s>{{ flag }}</s>"]}
+      ]},
+      {"tag": "div", "attrs": {"class": "editor"}, "rect": {"x": 0, "y": 220, "width": 800, "height": 100}, "children": [
+        {"tag": "textarea", "rect": {"x": 0, "y": 220, "width": 400, "height": 100}, "value": "<p>Spring <b>sale</b></p>"},
+        {"tag": "div", "attrs": {"class": "preview"}, "rect": {"x": 410, "y": 220, "width": 390, "height": 100}, "children": [
+          "<p>Spring <b>sale</b></p>"
+        ]}
+      ]},
+      {"tag": "div", "attrs": {"class": "panes"}, "rect": {"x": 0, "y": 340, "width": 400, "height": 210}, "children": [
+        {"tag": "textarea", "rect": {"x": 0, "y": 340, "width": 400, "height": 100}, "value": "<h2>Summer <em>deal</em></h2>"},
+        {"tag": "section", "rect": {"x": 0, "y": 450, "width": 400, "height": 100}, "children": [
+          {"tag": "div", "rect": {"x": 0, "y": 450, "width": 400, "height": 100}, "children": ["<h2>Summer <em>deal</em></h2>"]}
+        ]}
+      ]},
+      {"tag": "div", "attrs": {"class": "see-through-beside"}, "rect": {"x": 0, "y": 570, "width": 800, "height": 40}, "children": [
+        {"tag": "textarea", "style": {"opacity": "0"}, "rect": {"x": 0, "y": 570, "width": 400, "height": 40}, "value": "<em>Fall</em> offer"},
+        {"tag": "div", "rect": {"x": 410, "y": 570, "width": 390, "height": 40}, "children": ["<em>Fall</em> offer"]}
+      ]},
+      {"tag": "div", "attrs": {"class": "sr-only-field"}, "rect": {"x": 0, "y": 630, "width": 400, "height": 40}, "children": [
+        {"tag": "textarea", "attrs": {"class": "sr-only"}, "rect": {"x": 0, "y": 630, "width": 1, "height": 1}, "value": "<strong>Winter</strong> deal"},
+        {"tag": "div", "rect": {"x": 0, "y": 630, "width": 400, "height": 40}, "children": ["<strong>Winter</strong> deal"]}
+      ]},
+      {"tag": "div", "attrs": {"class": "offscreen-field"}, "rect": {"x": 0, "y": 690, "width": 400, "height": 40}, "children": [
+        {"tag": "textarea", "rect": {"x": -9999, "y": 690, "width": 400, "height": 40}, "value": "<small>Last</small> call"},
+        {"tag": "div", "rect": {"x": 0, "y": 690, "width": 400, "height": 40}, "children": ["<small>Last</small> call"]}
+      ]},
+      {"tag": "div", "attrs": {"class": "help-beside"}, "rect": {"x": 0, "y": 750, "width": 400, "height": 90}, "children": [
+        {"tag": "textarea", "rect": {"x": 0, "y": 750, "width": 400, "height": 60}, "value": "Line one<br>Line two"},
+        {"tag": "div", "rect": {"x": 0, "y": 750, "width": 400, "height": 60}, "children": ["Line one<br>Line two"]},
+        {"tag": "p", "attrs": {"class": "help"}, "rect": {"x": 0, "y": 820, "width": 400, "height": 20}, "children": [
+          "Type ", {"tag": "b", "children": ["<br>"]}, " for a new line."
+        ]}
+      ]}
+    ]}
+  ]}
+}

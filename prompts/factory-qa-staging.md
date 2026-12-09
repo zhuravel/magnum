@@ -18,7 +18,7 @@ Each page: save a full-page PNG to {{.QARun}}/pages/NN-<page>-<state>.png (NN co
 
 Rows: one per acceptance check of {{.Acceptance}}: PASS when a page shows the check holds, FAIL when it shows it does not, BLOCKED (with its cause) when you could not tell. A PASS or a FAIL row names, in `page`, the saved page that shows it; a BLOCKED row may name none. A FAIL row is a bug: say what the page shows against what the check says. If the task has no acceptance checks, write one row per change you walked, with the ids C1, C2 and so on.
 
-Defects: the classes are `escaped_markup`, `raw_i18n_key`, `error_page`, `server_error` (a 5xx), `broken_layout`, `console_error` and `flow`. Severity: P1 for Critical, P2 for Major, P3 for the rest. Give each defect its page and the code paths you suspect.
+Defects: the classes are `escaped_markup`, `raw_i18n_key`, `error_page`, `server_error` (a 5xx), `broken_layout`, `console_error` and `flow`. Text inside a form field, or in a highlight overlay laid over a field that repeats its value, is input, not `escaped_markup`. A preview or display beside the field is not an overlay. Severity: P1 for Critical, P2 for Major, P3 for the rest. Give each defect its page and the code paths you suspect.
 {{with .StagingSkill}}
 The skill: read the skill `{{.}}` for this repository's page conventions and test data only. Never run its steps that ask questions, sign in, post anywhere, edit a PR, deploy or open a console.
 {{end}}
