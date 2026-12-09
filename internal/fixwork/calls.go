@@ -174,7 +174,7 @@ func FixNeedsAsked(msg string, entries []string) []string {
 		switch {
 		case !ok:
 			l, local := ReadLocalEntry(entry) // a local review's finding: named, or counted by an older message
-			named = local && strings.Contains(line, l.Name()) || strings.Contains(line, " magnum could not read")
+			named = local && namesLocal(line, l.Name()) || strings.Contains(line, " magnum could not read")
 		case n.Place == ConflictPlace:
 			named = strings.Contains(line, "conflict in "+strings.Join(n.Paths[:min(len(n.Paths), maxNamedConflictPaths)], ", "))
 		default:
@@ -190,6 +190,22 @@ func FixNeedsAsked(msg string, entries []string) []string {
 // maxNamedConflictPaths is how many paths of a conflict both its call
 // (attention.ConflictCall) and the older words name at least.
 const maxNamedConflictPaths = 20
+
+// namesLocal reports whether line, a fix job's message, names the local
+// review's finding whose name is name (LocalEntry.Name): its place is
+// whole, not followed by a digit, so "app/a.rb:190" names no finding at
+// "app/a.rb:19" (namesNeedsYouID's rule for a call's link).
+func namesLocal(line, name string) bool {
+	for rest := line; ; {
+		i := strings.Index(rest, name)
+		if i < 0 {
+			return false
+		}
+		if rest = rest[i+len(name):]; rest == "" || rest[0] < '0' || rest[0] > '9' {
+			return true
+		}
+	}
+}
 
 // namesNeedsYouID reports whether line, a fix job's message, names the
 // entry whose comment id is id: in a call's link ("#discussion_r<id>", not
