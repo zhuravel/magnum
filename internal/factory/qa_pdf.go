@@ -322,7 +322,7 @@ func (s *qaShots) read(rel string) qaShot {
 	case !bytes.HasPrefix(b, []byte(pngSignature)):
 		return qaShot{reason: "the file is not a PNG"}
 	}
-	return qaShot{uri: template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(b))}
+	return qaShot{uri: template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(b))} //nolint:gosec // G203: a data: URI of the PNG bytes alone, base64, no text of the page
 }
 
 // pngSignature is the eight bytes every PNG file starts with.
@@ -477,7 +477,7 @@ func (p pdfPrinter) printFile(ctx context.Context, htmlPath, pdfPath string) err
 		return fmt.Errorf("print the QA report: %q and %q must be absolute paths", htmlPath, pdfPath)
 	}
 	if fi, err := os.Stat(htmlPath); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("print the QA report: %s is not a file the print can read (%v)", htmlPath, err)
+		return fmt.Errorf("print the QA report: %s is not a file the print can read (%w)", htmlPath, err)
 	}
 	if err := os.Remove(pdfPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("print the QA report: %w", err)

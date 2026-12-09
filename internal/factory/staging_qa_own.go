@@ -219,7 +219,7 @@ func (e *Engine) ownTicketRead(q *qaSubject, runPath string) func(context.Contex
 	return func(ctx context.Context) {
 		tk, err := r.read(ctx, key)
 		if err == nil {
-			err = fsx.WriteFileAtomic(filepath.Join(runPath, ticketFile), []byte(tk.Markdown()), 0o600)
+			err = fsx.WriteFileAtomic(filepath.Join(runPath, ticketFile), tk.Markdown(), 0o600)
 		}
 		if err != nil {
 			e.log.Warn("staging QA: read your PR's issue", "pr", label, "key", key, "err", textx.FirstLine(execx.Redact(err.Error())))
