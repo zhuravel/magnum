@@ -1963,10 +1963,10 @@ type ForceTerms struct {
     (QuitLookError.Digest) the hard quit may clear ("": a bare composer only),
     and DraftDir the folder that text is saved to before (one file per clear,
     0600; paths.Layout.PRDrafts), whose parent the write is confined to:
-    a DraftDir that is a symlink gets nothing. Draft is the file an earlier
-    hard quit saved that text to (its ForceOutcome.Draft): a look that finds
-    the text names that file and saves no other copy while it is a regular file,
-    and saves the text again otherwise.
+    a DraftDir that is a symlink gets nothing. Draft is the file an earlier hard
+    quit saved that text to (its ForceOutcome.Draft): a look that finds the
+    text names that file and saves no other copy while it is a regular file in
+    DraftDir itself, and saves the text again otherwise.
 
 type Health struct {
 	Kind    HealthKind

@@ -8719,6 +8719,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAHardQuitPassesItsDraftOnToTheNextTryOfTheSameText (engine). The first also fails when the look
     before the exit keys allows the saved text.
   - New export: `agents.ForceTerms.Draft`.
+  - The review of 3565a5eb found five smaller gaps, fixed on `quit-force-p3b`.
+  - The close in place of the exit keys needs the group that the look of the hard quit saw still leading the
+    pane. `relookAt` now compares the group before it returns a refusal of the composer too. Another group
+    gets no close, and the quit refuses with `LookNoAgent`. Before, the refusal of the composer came first,
+    and a pane that another group led was closed.
+  - A screen that shows no composer (no digest) never counts as the saved text, when the hard quit was
+    allowed no text (`keys.allow` ""). It keeps the refusal. The guard was there, but no test held it.
+  - A draft that a later try reuses is toasted once. A try whose draft the wait names already shows no toast.
+    Before, each try toasted it again once the toasts' dedupe window of 10 minutes had passed.
+  - The `pr.park_forced` event of the close in place of the exit keys has its own cause: "its composer kept
+    the text the hard quit saved, so no exit keys; pane closed". Before, it said that the exit keys went.
+  - `forceLook` reuses `ForceTerms.Draft` only when that file is in `ForceTerms.DraftDir` itself. A path
+    elsewhere gets a fresh copy of the text. This is defence in depth: the engine passes only files that it
+    saved there.
+  - Tests, failing first: TestAHardQuitClosesNoPaneAnotherGroupLeads, TestAHardQuitReusesNoDraftOutsideItsFolder
+    and the cause in TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves (agents), TestAReusedDraftIsToastedOnce
+    (engine). TestAHardQuitWithNoTextToClearRefusesAScreenWithNoComposer (agents) fails without the guard.
 
 ## Screens and commands
 

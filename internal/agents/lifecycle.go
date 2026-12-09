@@ -23,8 +23,13 @@ import (
 // never the pane's text.
 const EventParkForced = "pr.park_forced"
 
-// parkForcedCause is the cause EventParkForced records.
-const parkForcedCause = "no idle shell after ctrl+c and the exit keys; pane closed"
+// The causes EventParkForced records: parkForcedCause after the exit keys,
+// parkKeptCause for a pane closed in their place, whose composer kept the
+// text the hard quit saved (exitKeysRelook).
+const (
+	parkForcedCause = "no idle shell after ctrl+c and the exit keys; pane closed"
+	parkKeptCause   = "its composer kept the text the hard quit saved, so no exit keys; pane closed"
+)
 
 // Quit stops a session's agent the way a human would: ctrl+c, 1 s, ctrl+c,
 // then waits up to QuitIdleTimeout for the pane to be an idle shell again
@@ -63,7 +68,7 @@ func (m *Manager) Quit(ctx context.Context, s store.Session) error {
 // to: a DraftDir that is a symlink gets nothing. Draft is the file an
 // earlier hard quit saved that text to (its ForceOutcome.Draft): a look
 // that finds the text names that file and saves no other copy while it is
-// a regular file, and saves the text again otherwise.
+// a regular file in DraftDir itself, and saves the text again otherwise.
 type ForceTerms struct {
 	Composer string
 	DraftDir string
@@ -239,20 +244,24 @@ const (
 // the pane is an idle shell or gone; else, as the look before the first
 // key, a's agent of the session's kind at rest with no dialog and a bare
 // composer, or the text allow names (restLook), and off herdr the group
-// leader, when over 0, still leading its foreground; a *QuitLookError
-// (when says when) otherwise, and no more keys go.
+// leader, when over 0, still leading its foreground, checked before a
+// composer's refusal too; a *QuitLookError (when says when) otherwise, and
+// no more keys go.
 func (m *Manager) relookAt(s store.Session, a herdr.AgentInfo, leader int) func(ctx context.Context, when, allow string) (bool, error) {
 	pane, kind := store.Deref(s.HerdrPaneID), m.sessionKind(s)
 	return func(ctx context.Context, when, allow string) (bool, error) {
 		look, quit, err := m.restLook(ctx, s, pane, a, when, allow, kind)
+		refused, isLook := errors.AsType[*QuitLookError](err)
 		switch {
-		case err != nil || quit:
-			return quit, err
+		case quit:
+			return true, nil
+		case err != nil && (!isLook || refused.Cause != LookComposer): // a composer's refusal read the foreground first, and may close the pane (exitKeysRelook)
+			return false, err
 		case leader > 0 && look.proc.ForegroundPGID != leader:
 			return false, &QuitLookError{SessionID: s.ID, Cause: LookNoAgent, When: when,
 				What: fmt.Sprintf("pane %s shows process group %d leading its foreground, not %d, which the look before its first key saw", pane, look.proc.ForegroundPGID, leader)}
 		}
-		return false, nil
+		return false, err
 	}
 }
 
@@ -444,15 +453,16 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 	case gone:
 		return m.retire(ctx, s)
 	}
+	cause := parkForcedCause
 	if k, ok := m.kindSpec(m.sessionKind(s)); ok && len(k.ExitKeys) > 0 {
-		quit, still, err := m.forceExitKeys(ctx, s, pane, waited, keys, k.ExitKeys)
+		quit, still, why, err := m.forceExitKeys(ctx, s, pane, waited, keys, k.ExitKeys)
 		switch {
 		case err != nil:
 			return err
 		case quit:
 			return m.retire(ctx, s)
 		}
-		waited = still
+		waited, cause = still, why
 	}
 	if err := m.d.Herdr.PaneClose(ctx, pane); err != nil && !isGone(err) {
 		return fmt.Errorf("agents: quit session %d: %w: %w; close pane %s: %w", s.ID, ErrBusy, waited, pane, err)
@@ -461,8 +471,8 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 		return err
 	}
 	m.event(ctx, m.prSubject(ctx, s.PRID), "info", EventParkForced,
-		fmt.Sprintf("%s did not quit: %s (pane %s)", s.Role, parkForcedCause, pane),
-		map[string]any{"role": s.Role, "pane": pane, "cause": parkForcedCause})
+		fmt.Sprintf("%s did not quit: %s (pane %s)", s.Role, cause, pane),
+		map[string]any{"role": s.Role, "pane": pane, "cause": cause})
 	return nil
 }
 
@@ -471,34 +481,36 @@ func (m *Manager) forceQuit(ctx context.Context, s store.Session, pane string, w
 // (exitKeysLook, then exitKeysRelook), then the keys and the wait for an
 // idle shell (sendExitKeys). quit: the agent quit, by them or before; else
 // still is the timeout the close goes on from (a wait that ran out after
-// them, waited when they did not go), or err why neither may come.
-func (m *Manager) forceExitKeys(ctx context.Context, s store.Session, pane string, waited error, keys *keyPlan, exit []string) (quit bool, still, err error) {
+// them, waited when they did not go) and cause the close's words
+// (parkKeptCause when they did not go for the saved text the composer
+// kept), or err why neither may come.
+func (m *Manager) forceExitKeys(ctx context.Context, s store.Session, pane string, waited error, keys *keyPlan, exit []string) (quit bool, still error, cause string, err error) {
 	leader, quit, err := m.exitKeysLook(ctx, s, pane, keys.leader)
 	switch {
 	case err != nil:
-		return false, nil, fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
+		return false, nil, "", fmt.Errorf("agents: quit session %d: %w: %w; %w", s.ID, ErrBusy, waited, err)
 	case quit:
-		return true, nil, nil
+		return true, nil, "", nil
 	}
 	switch quit, kept, err := m.exitKeysRelook(ctx, s, waited, keys); {
 	case err != nil:
-		return false, nil, err
+		return false, nil, "", err
 	case quit:
-		return true, nil, nil
+		return true, nil, "", nil
 	case kept: // saved text a ctrl+c left: the keys would append to it, so the close alone
-		return false, waited, nil
+		return false, waited, parkKeptCause, nil
 	}
 	sent, timedOut, err := m.sendExitKeys(ctx, s, pane, exit, leader)
 	switch {
 	case err == nil && timedOut == nil:
-		return true, nil, nil
+		return true, nil, "", nil
 	case err != nil && (sent || ctx.Err() != nil || errors.Is(err, ErrBusy)): // ErrBusy: no longer the proven agent's pane, nothing typed
-		return false, nil, fmt.Errorf("agents: quit session %d: %w", s.ID, err)
+		return false, nil, "", fmt.Errorf("agents: quit session %d: %w", s.ID, err)
 	case err != nil: // keys herdr refused (invalid_key, say): the close is all that is left
 		m.logErr(ctx, err, "agents: exit keys to %s pane %s of session %d: %v", s.Role, pane, s.ID, err)
-		return false, waited, nil
+		return false, waited, parkForcedCause, nil
 	}
-	return false, timedOut, nil
+	return false, timedOut, parkForcedCause, nil
 }
 
 // exitKeysRelook is keys.relook right before the hard quit's exit keys, a
@@ -507,8 +519,10 @@ func (m *Manager) forceExitKeys(ctx context.Context, s store.Session, pane strin
 // (keys.allow, a digest), which its look saved before its first key and
 // which its ctrl+c did not clear (a placeholder, a suggestion the screen
 // shows as text): the exit keys would append to it, and the pane is closed
-// in their place. Any other text refuses them (LookComposer), a person's
-// typed since included. A look that cannot read the pane is a wait, as
+// in their place, once the look found the group it needs still leading the
+// pane (relookAt: LookNoAgent otherwise, no close). Any other text refuses
+// them (LookComposer), a person's typed since included, and so does a
+// screen that shows no composer (no digest) where none was allowed. A look that cannot read the pane is a wait, as
 // exitKeysLook's: ErrBusy, with waited, the timeout of the wait after the
 // ctrl+c, in the chain.
 func (m *Manager) exitKeysRelook(ctx context.Context, s store.Session, waited error, keys *keyPlan) (quit, kept bool, err error) {
