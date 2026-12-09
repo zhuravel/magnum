@@ -57,6 +57,69 @@ func TestFixNeedsAskedKeepsWhatTheAttentionStillAsks(t *testing.T) {
 	}
 }
 
+// A fix cycle whose push waited for the factory's local review hands the
+// fixer that round's findings by their local ids (F1, F2, ...), and a fixer
+// may take the safer option of one by default. Such a finding has no thread
+// on GitHub, so the settle cannot place the default and keeps it as a call
+// (fix_defaults.go), carried to the loop's end. A live loop on 2026-12-09
+// named it "1 entry magnum could not read" beside the description and an
+// optional-looking P3 that magnum's comment does not make optional: its
+// message names it by its local id, priority and place instead, and the
+// screen's filter keeps it by those words (an older message's count still
+// keeps it). The fixer's words after the place stay unread, backticks and
+// parentheses included.
+func TestALocalFindingTheFixerTookADefaultOnIsNamedNotCountedUnread(t *testing.T) {
+	const report = "/state/reviews/factory-fix/fix/39/a1a1a1a1a1a1/fx-fixer.md"
+	text := fixReportText("6049c58 Stop counting a social login as a recent sign-in (review comment 4100000001)",
+		"1 threads (1 fixed, 0 already fixed, 0 not a bug, 0 won't fix)",
+		`- 4100000002 description: the "Confirm it's you" screenshots show the old text "Sign in again." and no "Forgot your password?". `+
+			`New screenshots are yours to take.`) +
+		"## Optional calls\n" +
+		"- 4100000003 P3 app/javascript/components/reminder_modal.tsx:49: (a) the reminder waits for the setup, as the other reminder " +
+		"does (`setup_created`, `unPreventShowing`). (b) The reminder marks its own overlay (`classNameOverlay`) and skips the close.\n" +
+		"- 4100000004 P3 config/initializers/oauth.rb:26: (a) keep the 1 KiB URL limit and tell the user to restart the request. " +
+		"(b) Keep an expiring reference to the consent request.\n" +
+		"## Defaults taken\n" +
+		"- F1 P2 app/controllers/concerns/recent_sign_in.rb:19: took a recent sign-in before the round trip in " +
+		"`Internal::LinksController#prepare` (8654709): the password stays a proof on its own; the other option: drop the round trip, " +
+		`and update "Proof first" in ` + "`docs/wiki/sign-in.md`" + `. The local review has no GitHub thread, so no reply carries it.` + "\n" +
+		"## Other reviewers\nnone\n"
+	rep, err := ParseFixReport(text, fixRun)
+	if err != nil {
+		t.Fatalf("ParseFixReport: %v", err)
+	}
+	for _, entry := range rep.Optional {
+		if _, _, ok := OptionalEntry(entry); !ok {
+			t.Errorf("OptionalEntry(%q) cannot read an optional call with backticks and parentheses", entry)
+		}
+	}
+	if _, _, ok := DefaultEntry(rep.Defaults[0]); ok {
+		t.Fatalf("DefaultEntry(%q) placed a default with no thread", rep.Defaults[0])
+	}
+	// The settle's needs: the Needs you entry, the P3 magnum's comment does
+	// not show to be optional, and the default it cannot place.
+	needs := append(slices.Clone(rep.NeedsYou), rep.Optional[1], rep.Defaults[0])
+	got := NeedsYourCall(needs, report)
+	want := "3 findings need your call (4100000002 description, 4100000004 P3 config/initializers/oauth.rb:26, " +
+		"local finding F1 P2 app/controllers/concerns/recent_sign_in.rb:19): " + report
+	if got != want {
+		t.Errorf("NeedsYourCall = %q, want %q", got, want)
+	}
+	if kept := FixNeedsAsked("fix: "+got, needs); !slices.Equal(kept, needs) {
+		t.Errorf("FixNeedsAsked over the named message keeps %q, want all three", kept)
+	}
+	older := "fix: 3 findings need your call (4100000002 description, 4100000004 P3 config/initializers/oauth.rb:26, " +
+		"1 entry magnum could not read): " + report
+	if kept := FixNeedsAsked(older, needs); !slices.Equal(kept, needs) {
+		t.Errorf("FixNeedsAsked over an older message keeps %q, want all three", kept)
+	}
+	for _, bad := range []string{"F1 P2 my file.rb:3: spaces", "F12345 P2 app/a.rb:3: too long an id", "F1 P2 app/\x1b]8;;x\x1b\\a.rb:3: escapes"} {
+		if names := NeedsYouNames([]string{bad}); !slices.Equal(names, []string{"1 entry magnum could not read"}) {
+			t.Errorf("NeedsYouNames(%q) = %q, want it counted unread", bad, names)
+		}
+	}
+}
+
 // The fixer's ci entries under Needs you name the job and one class word:
 // the settle reads only that word, never the reason.
 func TestNeedsYouEntryReadsACIEntryAndItsClass(t *testing.T) {
