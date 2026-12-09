@@ -22,7 +22,7 @@
 //
 // A Ticket keeps the issue's key, URL, summary, status, type, priority,
 // labels, parent, its description (cut at MaxDescription), the custom
-// fields whose name speaks of requirements (cut at MaxField) and the
+// fields whose name speaks of requirements or QA notes (cut at MaxField) and the
 // reporter's display name (the factory offers to ask them; ticket.md never
 // has it): never a comment, another person (assignee, watchers), an email
 // or an attachment. A
@@ -179,8 +179,12 @@ var keyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-[0-9]+$`)
 // it before the key goes anywhere near a request.
 func IsKey(s string) bool { return keyPattern.MatchString(s) }
 
-// requirementWords pick the custom fields a ticket keeps, by name in any case.
-var requirementWords = []string{"acceptance", "criteria", "requirement", "definition of done", "scope"}
+// requirementWords pick the custom fields a ticket keeps, by name in any
+// case: the requirements, and the QA notes a team keeps in a field of its
+// own (a "QA Notes" field), which the factory's staging walker and a
+// review round's ticket.md read. The list is a fixed default, no key of the
+// config.
+var requirementWords = []string{"acceptance", "criteria", "requirement", "definition of done", "scope", "qa notes"}
 
 // Ticket reads the issue key ("PS-123") from the site.
 func (c *Client) Ticket(ctx context.Context, key string) (Ticket, error) {
