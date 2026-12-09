@@ -43668,6 +43668,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pending provisional alert whose record cannot be read is dropped, as before.
   - No migration, no new configuration key, no new dependency, no new export.
 
+- **A default on a local review's finding holds nothing** (2026-12-09, the operator's decision, agent-UX G5; amends
+  "A local review's finding in a fixer's report is named, not counted as an entry magnum could not read" above).
+  - Why: a fix cycle whose push waited for the factory's local review hands the fixer that round's findings by local
+    ids (F1, F2, …). A fixer that took the safer option of one lists it under `## Defaults taken`, for example
+    `F1 P2 app/models/offer.rb:19: took …`. Such a finding has no GitHub thread, so `settleDefaults` could not place
+    the default and kept it as a call: the loop ended holding the PR as "your call" for a choice the fixer had
+    already made by the same rule as a default in magnum's thread. The operator decided that it is information
+    only.
+  - The rule: `settleDefaults` reads such an entry with `fixwork.ReadLocalEntry`. When the factory proves it (the
+    guard below), the entry does not go into the cycle's needs. The loop records it apart from the threads'
+    defaults (`fixLoop.LocalDefaults`, a `fixwork.LocalDefault` with the local id, priority, place, the fixer's
+    report and the settle's time; a settle run again records it once, `fixwork.MergeLocalDefaults`). The loop goes
+    on, and ends as its other work says.
+  - The guard: the 2026-11-08 rule stays, so a person's decision never closes on the fixer's word alone. The proof is
+    the round that the cycle handed the fixer, as `defaultPlaced` is for a thread. `localDefaultOf` reads the
+    `review-<n>.json` of each round of the cycle marked handed, in the PR work's folder, the newest first. It takes
+    the entry only when a handed round holds a finding with the entry's id, at the entry's place and priority,
+    whose body leaves the choice to the author (`fixwork.HasAuthorsCall`, either apostrophe). Each round numbers
+    its findings from F1, so an older round can prove an id that the newest round gives to another finding.
+  - Any other `F` entry holds as your call, as an unplaced thread default does, and `fix.defaults` says why:
+    "the default on local finding F1 P2 app/models/offer.rb:19 holds as your call: F1 of review-1.json is no
+    author's call". The other reasons are a priority or place that differs ("F1 of review-1.json is P2
+    app/models/offer.rb:42"), an id that no handed round holds ("no local round of this cycle handed F2"), a review
+    file that does not read, and a cycle whose local review handed the fixer nothing.
+  - What you see: the fixer's report keeps the entry. `fix.defaults` names it at the settle and again at the loop's
+    end (`fixwork.LocalDefaultsWords`): "1 default on a local finding: F1 P2 app/models/offer.rb:19 (it holds
+    nothing; the fixer's report names the other option: <report>)". The words count the reports, never the fixers:
+    with two reports they say "the reports name the other options". The factory screen's PR row ends its long form
+    with the same words, after the threads' defaults (`factoryread.FixLoop.LocalDefaults`,
+    `PRState.LocalDefaults`). You reverse it from that report, since `magnum fix --decide` has no thread to take. A held end's alert and attention do not name it: their first line
+    is read for the calls and for the last report path on it (`attention.FixReport`), so the local default's
+    report there, which can be an earlier cycle's, would take the place of the calls' report. The end's
+    `fix.defaults` event comes right after the end's own.
+  - What stays: a default in magnum's thread, or in another reviewer's thread the fixer was handed, keeps today's
+    rules. An entry under `## Defaults taken` that is neither a thread's nor a local finding's (`1 entry magnum
+    could not read`), and a local finding the fixer leaves under `## Needs you`, still hold. The next loop does not
+    carry the local defaults: no `--decide` takes them, and the loop that took them named them at its end. So the
+    screen shows them until the next loop of the PR starts.
+  - No migration, no new configuration key, no new dependency. New exports: `fixwork.LocalDefault`,
+    `fixwork.MergeLocalDefaults`, `fixwork.LocalDefaultsWords`, `factoryread.FixLoop.LocalDefaults`,
+    `factory.PRState.LocalDefaults`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

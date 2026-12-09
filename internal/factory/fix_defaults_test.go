@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
@@ -154,6 +155,188 @@ func TestADefaultOnAFindingThatIsNoCallHoldsAsACall(t *testing.T) {
 	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || len(l.Defaults) != 0 || len(l.NeedsYou) != 1 {
 		t.Fatalf("the loop is %s with defaults %+v and needs %q, want the entry held as a call", got.Phase, l.Defaults, l.NeedsYou)
 	}
+}
+
+// localDefault is a fixer's "## Defaults taken" entry of a finding of the
+// factory's local review (F1, which a held turn handed it): no thread on
+// GitHub carries the default, so the fixer's report alone says the other
+// option. localDefaultWords name it as information.
+const (
+	localDefault = "F1 P2 app/models/offer.rb:19: took the cap before the discount in `Offer#apply` (1a2b3c4): the cap stays a " +
+		"limit on its own; the other option: drop the cap. The local review has no GitHub thread, so no reply carries it."
+	localDefaultWords = "1 default on a local finding: F1 P2 app/models/offer.rb:19 (it holds nothing; the fixer's report names the other option: "
+)
+
+// The bodies of a local round's finding: one whose Fix leaves the choice to
+// the author (localCallBody, its apostrophe typographic, as a judge may
+// write it), and one that names a change (localFixBody).
+const (
+	localCallBody = "The cap applies after the discount.\n\n**Fix**: (a) cap the total before the discount, or (b) drop the cap. " +
+		"This is the author\u2019s call."
+	localFixBody = "The cap applies after the discount.\n\n**Fix**: cap the total before the discount."
+)
+
+// findingRound is a blocking local round with one finding of severity sev at
+// app/models/offer.rb:line whose body is body: the factory hands it to the
+// fixer as F1 of review-1.json.
+func findingRound(sev string, line int, body string) func(evalrun.LocalCase) evalrun.LocalResult {
+	return func(c evalrun.LocalCase) evalrun.LocalResult {
+		res := blockingRound(sev, line, store.VerdictNonBlocking)(c)
+		res.Findings[0].Body = body
+		return res
+	}
+}
+
+// localDefaultCycle runs PR work's first cycle on shopPR through a local
+// round with F1 (round, handed to the fixer's held turn), a clean round and
+// the push turn of headC, whose report leaves needs under Needs you and
+// lists defaults under Defaults taken; it returns the work and the push
+// turn's run.
+func localDefaultCycle(t *testing.T, round func(evalrun.LocalCase) evalrun.LocalResult, needs []string,
+	defaults ...string) (*localFixRig, registry.PRWork, string) {
+	t.Helper()
+	r := newLocalFixRig(t, round, cleanRound)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	_, run2 := r.turnOf(w.ID)
+	r.heldTurn(run2, headC)
+	_, run3 := r.turnOf(w.ID)
+	r.report(run3, []string{headC[:7]}, needs...)
+	withDefaults(t, r.reportOf(run3), defaults...)
+	r.setPRHead(headC, nil)
+	r.rt.endFixer(run3, store.RunEnded, "", false)
+	r.fixTick()
+	settled := r.work(w.ID)
+	return r, settled, run3
+}
+
+// wantLocalDefault checks that loop l of PR work w recorded the default
+// on F1 of the fixer's report of run, apart from the threads' defaults and
+// out of the cycle's calls, and that fix.defaults named it with that report
+// at the settle.
+func (r *settleRig) wantLocalDefault(w registry.PRWork, l fixLoop, run string) {
+	r.t.Helper()
+	report := r.reportOf(run)
+	if len(l.Defaults) != 0 || len(l.LocalDefaults) != 1 || slices.Contains(l.NeedsYou, localDefault) {
+		r.t.Fatalf("the loop's defaults %+v, local defaults %+v and needs %q, want F1 alone, apart, no call", l.Defaults, l.LocalDefaults,
+			l.NeedsYou)
+	}
+	if d := l.LocalDefaults[0]; d.ID != "F1" || d.Priority != "P2" || d.Place != "app/models/offer.rb:19" || d.Report != report || d.At.IsZero() {
+		r.t.Fatalf("the loop's local default %+v, want F1 P2 app/models/offer.rb:19 of %s, dated", d, report)
+	}
+	if evs := r.eventsWith("fix.defaults", workKey(w)+": "+localDefaultWords+report+")"); len(evs) != 1 {
+		r.t.Errorf("fix.defaults at the settle %+v, want F1 named with the report", r.events(0, "fix.defaults"))
+	}
+}
+
+// wantLocalDefaultHolds checks that the default on F1 of loop l of PR work w
+// holds as your call, as an unplaced thread default does, and that
+// fix.defaults says why (why).
+func (r *settleRig) wantLocalDefaultHolds(w registry.PRWork, l fixLoop, why string) {
+	r.t.Helper()
+	if len(l.LocalDefaults) != 0 || !slices.Contains(l.NeedsYou, localDefault) {
+		r.t.Fatalf("the loop's local defaults %+v and needs %q, want F1 held as a call", l.LocalDefaults, l.NeedsYou)
+	}
+	want := workKey(w) + ": the default on local finding F1 P2 app/models/offer.rb:19 holds as your call: " + why
+	if evs := r.eventsWith("fix.defaults", want); len(evs) != 1 {
+		r.t.Errorf("fix.defaults %+v, want %q", r.events(0, "fix.defaults"), want)
+	}
+}
+
+// A fixer that took the safer option of a local review's finding by
+// default (F1, which the cycle's first local round handed it: an author's
+// call at its place and priority, no GitHub thread), then pushed: the
+// default holds nothing (the operator's decision of 2026-12-09), and once
+// magnum's re-review finds nothing the loop ends idle with nothing raised,
+// no fix.needs_you and no alert; the settle's and the end's words name it
+// with the fixer's report, so you can reverse it. Mutant: the settle
+// before, which kept it as a Needs you entry the loop ended held on ("1
+// finding needs your call (local finding F1 P2 app/models/offer.rb:19)").
+func TestADefaultOnALocalFindingHoldsNothing(t *testing.T) {
+	r, w, run := localDefaultCycle(t, findingRound("P2", 19, localCallBody), nil, localDefault)
+	r.wantLocalDefault(w, r.loop(w.ID), run)
+	r.reReviewed(w, headC)
+	l := r.loop(w.ID)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle || len(l.NeedsYou) != 0 || l.Attention != nil {
+		t.Fatalf("the loop is %s with needs %q and attention %+v, want idle: a default on a local finding holds nothing", got.Phase,
+			l.NeedsYou, l.Attention)
+	}
+	if evs := r.events(0, "fix.needs_you"); len(evs) != 0 {
+		t.Fatalf("fix.needs_you %+v: a default on a local finding needs no word of yours", evs)
+	}
+	for _, a := range r.reqs.attentions(t) {
+		if a.Raise {
+			t.Fatalf("an attention was raised: %+v", a)
+		}
+	}
+	if alerts := r.alertsOf(w); len(alerts) != 0 {
+		t.Fatalf("alerts %+v, want none", alerts)
+	}
+	if evs := r.eventsWith("fix.defaults", "the loop's end lists, as information, "+localDefaultWords+r.reportOf(run)+")"); len(evs) != 1 {
+		t.Errorf("fix.defaults at the end %+v, want F1 named with the report", r.events(0, "fix.defaults"))
+	}
+}
+
+// The same default beside rev-ann's product choice: the cycle's calls are
+// rev-ann's alone, and the loop's words still name F1 as information.
+// Mutant: F1 kept as a call beside rev-ann's (2 findings need your call).
+func TestADefaultOnALocalFindingIsNoCallBesideACall(t *testing.T) {
+	r, w, run := localDefaultCycle(t, findingRound("P2", 19, localCallBody), []string{leftDecision}, localDefault)
+	l := r.loop(w.ID)
+	if !slices.Equal(l.NeedsYou, []string{leftDecision}) {
+		t.Fatalf("the cycle's calls %q, want rev-ann's alone", l.NeedsYou)
+	}
+	r.wantLocalDefault(w, l, run)
+}
+
+// A default on a local finding holds nothing only where the factory proves
+// it, as a thread's default holds nothing only where magnum's comment is an
+// author's call (defaultPlaced; DECISIONS 2026-11-08: a person's decision
+// never closes on the fixer's word alone): F1 must be a finding of a round
+// the cycle handed the fixer, at the entry's place and priority, whose body
+// leaves the choice to the author. Any other entry holds as your call, and
+// fix.defaults says why. Mutants: the fixer's word alone (each case holds
+// nothing), the id alone (the place and priority cases hold nothing), no
+// check of the body (the fix case holds nothing).
+func TestADefaultOnALocalFindingTheFactoryCannotProveHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		round func(evalrun.LocalCase) evalrun.LocalResult
+		entry string
+		why   string
+	}{
+		{"no author's call", findingRound("P2", 19, localFixBody), localDefault, "F1 of review-1.json is no author's call"},
+		{"another place", findingRound("P2", 42, localCallBody), localDefault, "F1 of review-1.json is P2 app/models/offer.rb:42"},
+		{"another priority", findingRound("P1", 19, localCallBody), localDefault, "F1 of review-1.json is P1 app/models/offer.rb:19"},
+		{"an id no round handed", findingRound("P2", 19, localCallBody), strings.Replace(localDefault, "F1 ", "F2 ", 1),
+			"no local round of this cycle handed F2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, w, _ := localDefaultCycle(t, tc.round, nil, tc.entry)
+			l := r.loop(w.ID)
+			if tc.entry != localDefault { // F2: its own words
+				if len(l.LocalDefaults) != 0 || !slices.Contains(l.NeedsYou, tc.entry) {
+					t.Fatalf("the loop's local defaults %+v and needs %q, want F2 held as a call", l.LocalDefaults, l.NeedsYou)
+				}
+				want := workKey(w) + ": the default on local finding F2 P2 app/models/offer.rb:19 holds as your call: " + tc.why
+				if evs := r.eventsWith("fix.defaults", want); len(evs) != 1 {
+					t.Errorf("fix.defaults %+v, want %q", r.events(0, "fix.defaults"), want)
+				}
+				return
+			}
+			r.wantLocalDefaultHolds(w, l, tc.why)
+		})
+	}
+}
+
+// A cycle whose local review handed its fixer nothing (no local round ran:
+// the review is off) proves no default on a local finding: the entry holds
+// as your call, and fix.defaults says why. Mutant: the fixer's word alone.
+func TestADefaultOnALocalFindingNoRoundHandedHolds(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.defaultTurn(nil, nil, localDefault)
+	r.fixTick()
+	r.wantLocalDefaultHolds(w, r.loop(w.ID), "this cycle's local review handed the fixer no finding")
 }
 
 // rebutsDefault has magnum's re-review say in the default's thread, now,

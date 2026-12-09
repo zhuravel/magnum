@@ -19466,6 +19466,10 @@ type PRState struct {
 	// a PR the factory fixes: information the row's long form names with
 	// their links, no call of yours.
 	Defaults []fixwork.DefaultCall
+	// LocalDefaults are the defaults those fixers took on the local
+	// review's findings (factoryread's FixLoop): information the row's long
+	// form names after Defaults, with the fixer's report, no call of yours.
+	LocalDefaults []fixwork.LocalDefault
 	// KeptAttention is the attention the factory's loop of a PR it fixes
 	// kept for you itself (factoryread.FixLoop.KeptAttention), when
 	// magnum's row of the PR holds none (an ineligible PR of a manual
@@ -24703,30 +24707,31 @@ func FixJobs(ctx context.Context, l paths.Layout) ([]FixJob, error)
     one that cannot be read is an error.
 
 type FixLoop struct {
-	PR           PR
-	Work         int64
-	Phase        string
-	PhaseAt      time.Time
-	Head         string
-	Cycle, Cap   int
-	Off          *fixwork.FixOff
-	StartedAt    time.Time
-	By, Report   string
-	NeedsYou     []string
-	Answered     []string
-	Carried      []fixwork.FixCarry
-	Holds        []fixwork.HeldThread
-	Defaults     []fixwork.DefaultCall
-	OthersUnread string
-	Ended        string
-	Attention    *FixAttention
-	Context      string
-	Confirm      *fixwork.FixConfirm
-	Verdict      *fixwork.OpenVerdict
-	HeldMerge    *fixwork.HeldMerge
-	HeldDiff     string
-	Unread       string
-	Look         fixwork.Ledger
+	PR            PR
+	Work          int64
+	Phase         string
+	PhaseAt       time.Time
+	Head          string
+	Cycle, Cap    int
+	Off           *fixwork.FixOff
+	StartedAt     time.Time
+	By, Report    string
+	NeedsYou      []string
+	Answered      []string
+	Carried       []fixwork.FixCarry
+	Holds         []fixwork.HeldThread
+	Defaults      []fixwork.DefaultCall
+	LocalDefaults []fixwork.LocalDefault
+	OthersUnread  string
+	Ended         string
+	Attention     *FixAttention
+	Context       string
+	Confirm       *fixwork.FixConfirm
+	Verdict       *fixwork.OpenVerdict
+	HeldMerge     *fixwork.HeldMerge
+	HeldDiff      string
+	Unread        string
+	Look          fixwork.Ledger
 	// Unstarted says the loop has sent no turn yet (its record's unstarted),
 	// and StartWait is why it waits to start (fixwork.StartWait*), as its
 	// record says.
@@ -24772,7 +24777,8 @@ type FixLoop struct {
     only once the loop ended (fixwork.WhileHeld says so while it runs). Defaults
     are the author's calls whose safer option the PR's fixers took by default:
     information, no call, whose threads `magnum fix --decide` takes once the
-    loop ended.
+    loop ended. LocalDefaults are the defaults the fixers took on the local
+    review's findings, information as well, which no thread carries.
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -25971,6 +25977,14 @@ func KeepDecisions(old, msg string, open func(thread string) bool) string
     the fixer built is done and goes. A message with calls of its own is the
     fixer's last word on them (the decisions it did not build went back under
     them), and stays as it is.
+
+func LocalDefaultsWords(defaults []LocalDefault) string
+    LocalDefaultsWords names defaults, the defaults fixers took on local
+    findings, as information, with the reports that say the other options:
+    "1 default on a local finding: F1 P2 app/a.rb:19 (it holds nothing; the
+    fixer's report names the other option: <report>)"; "" for none. The words
+    count the reports, never the fixers: one role writes every cycle's report,
+    so two reports are "the reports".
 
 func LookKeysID(keys []string) string
     LookKeysID names a set of raised keys (sorted, as Ledger.Raised keeps them)
@@ -27933,6 +27947,28 @@ type LedgerRead struct {
     (openPrint), when it read, at which head, what GitHub cut short, the other
     reviewers' items and magnum's threads it found, and when a read failed last
     (zero: the last read did not fail).
+
+type LocalDefault struct {
+	ID       string    `json:"id"`
+	Priority string    `json:"priority,omitempty"`
+	Place    string    `json:"place"`
+	Report   string    `json:"report,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+}
+    LocalDefault is a default a fixer took on a finding of the factory's local
+    review (an entry under "## Defaults taken" that ReadLocalEntry reads: F1,
+    F2, ... of the round a held turn handed it): its local id, priority (""
+    for none) and place, the fixer's report (Report), and when the settle took
+    it (At). No thread on GitHub carries it, so only that report says what the
+    fixer took and the other option, and `magnum fix --decide` has no thread to
+    take. It holds nothing all the same (the operator's decision of 2026-12-09):
+    the loop goes on, and its words name it as information (LocalDefaultsWords),
+    so that you can reverse it.
+
+func MergeLocalDefaults(defaults, found []LocalDefault) []LocalDefault
+    MergeLocalDefaults is defaults with found added: a later default of the
+    same local id in the same report (a settle run again) takes the place of the
+    earlier one; the same id in another cycle's report is another finding.
 
 type LocalEntry struct{ ID, Priority, Place string }
     LocalEntry is what magnum reads of an entry of a local review's finding

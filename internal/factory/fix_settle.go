@@ -307,7 +307,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		ciClass, _, rep.NeedsYou = fixwork.CICannotOf(rep.NeedsYou)
 	}
 	needs, optional := e.settleOptional(ctx, w, t, rep.Optional, slices.Clone(rep.NeedsYou), prURL, read)
-	// fix_defaults.go: a default holds nothing
+	// fix_defaults.go: a default holds nothing, also one on a local review's finding
 	needs, defaults := e.settleDefaults(ctx, w, t, rep.Defaults, needs, l, prURL, read)
 	needs, built := e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
 	if pushed {
@@ -336,7 +336,8 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	if handed { // fix_defaults.go: a default you decided is the fixer's to build now
 		l.Defaults = builtDefaults(l.Defaults, x)
 	}
-	l.Defaults = fixwork.MergeDefaults(l.Defaults, defaults)
+	l.Defaults = fixwork.MergeDefaults(l.Defaults, defaults.threads)
+	l.LocalDefaults = fixwork.MergeLocalDefaults(l.LocalDefaults, defaults.local)
 	l.Judged = judgedNow(l.Judged, rep.Others, x, handed, now) // fix_summary.go: what the fixer judged of a review body
 	l.takeCalls(needs, now)
 	t.State, t.Settled = turnSettled, now

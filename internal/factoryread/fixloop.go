@@ -99,31 +99,34 @@ type FixAttention struct {
 // (fixwork.WhileHeld says so while it runs). Defaults are the author's
 // calls whose safer option the PR's fixers took by default: information,
 // no call, whose threads `magnum fix --decide` takes once the loop ended.
+// LocalDefaults are the defaults the fixers took on the local review's
+// findings, information as well, which no thread carries.
 type FixLoop struct {
-	PR           PR
-	Work         int64
-	Phase        string
-	PhaseAt      time.Time
-	Head         string
-	Cycle, Cap   int
-	Off          *fixwork.FixOff
-	StartedAt    time.Time
-	By, Report   string
-	NeedsYou     []string
-	Answered     []string
-	Carried      []fixwork.FixCarry
-	Holds        []fixwork.HeldThread
-	Defaults     []fixwork.DefaultCall
-	OthersUnread string
-	Ended        string
-	Attention    *FixAttention
-	Context      string
-	Confirm      *fixwork.FixConfirm
-	Verdict      *fixwork.OpenVerdict
-	HeldMerge    *fixwork.HeldMerge
-	HeldDiff     string
-	Unread       string
-	Look         fixwork.Ledger
+	PR            PR
+	Work          int64
+	Phase         string
+	PhaseAt       time.Time
+	Head          string
+	Cycle, Cap    int
+	Off           *fixwork.FixOff
+	StartedAt     time.Time
+	By, Report    string
+	NeedsYou      []string
+	Answered      []string
+	Carried       []fixwork.FixCarry
+	Holds         []fixwork.HeldThread
+	Defaults      []fixwork.DefaultCall
+	LocalDefaults []fixwork.LocalDefault
+	OthersUnread  string
+	Ended         string
+	Attention     *FixAttention
+	Context       string
+	Confirm       *fixwork.FixConfirm
+	Verdict       *fixwork.OpenVerdict
+	HeldMerge     *fixwork.HeldMerge
+	HeldDiff      string
+	Unread        string
+	Look          fixwork.Ledger
 	// Unstarted says the loop has sent no turn yet (its record's unstarted),
 	// and StartWait is why it waits to start (fixwork.StartWait*), as its
 	// record says.
@@ -467,19 +470,20 @@ func lookRaise(raw string) fixwork.Ledger {
 // loopFile is what ReadFixLoops reads of a loop's record (the factory's
 // fix_loop.go writes it, loop.json), by the record's JSON names.
 type loopFile struct {
-	StartedAt    time.Time             `json:"started_at"`
-	By           string                `json:"by"`
-	Report       string                `json:"report"`
-	NeedsYou     []string              `json:"needs_you"`
-	Answered     []string              `json:"answered"`
-	Carried      []fixwork.FixCarry    `json:"carried"`
-	Holds        []fixwork.HeldThread  `json:"holds"`
-	Defaults     []fixwork.DefaultCall `json:"defaults"`
-	OthersUnread string                `json:"others_unread"`
-	Ended        string                `json:"ended"`
-	Unstarted    bool                  `json:"unstarted"`
-	StartWait    string                `json:"start_wait"`
-	Attention    *struct {
+	StartedAt     time.Time              `json:"started_at"`
+	By            string                 `json:"by"`
+	Report        string                 `json:"report"`
+	NeedsYou      []string               `json:"needs_you"`
+	Answered      []string               `json:"answered"`
+	Carried       []fixwork.FixCarry     `json:"carried"`
+	Holds         []fixwork.HeldThread   `json:"holds"`
+	Defaults      []fixwork.DefaultCall  `json:"defaults"`
+	LocalDefaults []fixwork.LocalDefault `json:"local_defaults"`
+	OthersUnread  string                 `json:"others_unread"`
+	Ended         string                 `json:"ended"`
+	Unstarted     bool                   `json:"unstarted"`
+	StartWait     string                 `json:"start_wait"`
+	Attention     *struct {
 		Why      string    `json:"why"`
 		Cause    string    `json:"cause"`
 		At       time.Time `json:"at"`
@@ -536,7 +540,7 @@ func readWork(l paths.Layout, fl *FixLoop) {
 		}
 		fl.StartedAt, fl.By, fl.Report, fl.NeedsYou, fl.Answered = rec.StartedAt, rec.By, rec.Report, rec.NeedsYou, rec.Answered
 		fl.Carried, fl.Holds, fl.OthersUnread, fl.Ended = rec.Carried, rec.Holds, rec.OthersUnread, rec.Ended
-		fl.Defaults = rec.Defaults
+		fl.Defaults, fl.LocalDefaults = rec.Defaults, rec.LocalDefaults
 		fl.Unstarted, fl.StartWait = rec.Unstarted, rec.StartWait
 		if a := rec.Attention; a != nil {
 			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused,

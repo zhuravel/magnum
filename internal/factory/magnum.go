@@ -295,6 +295,10 @@ type PRState struct {
 	// a PR the factory fixes: information the row's long form names with
 	// their links, no call of yours.
 	Defaults []fixwork.DefaultCall
+	// LocalDefaults are the defaults those fixers took on the local
+	// review's findings (factoryread's FixLoop): information the row's long
+	// form names after Defaults, with the fixer's report, no call of yours.
+	LocalDefaults []fixwork.LocalDefault
 	// KeptAttention is the attention the factory's loop of a PR it fixes
 	// kept for you itself (factoryread.FixLoop.KeptAttention), when
 	// magnum's row of the PR holds none (an ineligible PR of a manual
@@ -946,6 +950,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 		}
 		loop, _ := loops.Of(v.Ref.Repo, v.Ref.Number)
 		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Starts(), loop.Defaults
+		v.LocalDefaults = loop.LocalDefaults
 		if v.State != store.PRNeedsAttention { // magnum's row holds none: the screens' d lifts the one the factory kept
 			v.KeptAttention = loop.KeptAttention()
 		}
