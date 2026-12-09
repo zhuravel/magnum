@@ -43591,6 +43591,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `factory.NeedsRecord`, `factory.ReadNeeds`, `factory.NeedTask`, `factory.NeedPR`, `factory.NeedFactory` and
     `paths.Layout.FactoryNeeds`.
 
+- **A P3 whose Fix ends the author's call with a typographic apostrophe is an optional call, and a local finding is
+  named by its whole place** (2026-12-09, the G4 fix round's items 4 and 8; amends the G4 item 3 entry above).
+  - Why: the G4 entry said the optional call was not the cause of "your call". One was: magnum's own P3 ended
+    "This is the author’s call." with U+2019, and `fixwork.OptionalBody` compared the ASCII apostrophe alone, so
+    `optionalFinding` did not read it as one and the settle held it as your call, against the rule of 2026-11-08.
+  - The rule: `OptionalBody` reads either apostrophe. A P3 without the sentence, or a P2 with it, still holds.
+  - `FixNeedsAsked` keeps a local finding only when the message names its whole place: "app/a.rb:190" no longer
+    names the finding at "app/a.rb:19" (`namesLocal`, as `namesNeedsYouID` treats a call's link).
+  - No migration, no new configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

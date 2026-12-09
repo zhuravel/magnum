@@ -2,6 +2,7 @@ package fixwork
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -51,6 +52,26 @@ func TestAResolvedThreadDropsItsEntryAndAnAnsweredOneAsksOnlyToResolve(t *testin
 	kept, answered, resolved := FreshEntries(entries, mine, threads, answers)
 	if !slices.Equal(kept, entries[1:]) || len(answered) != 1 || !answered["2"] || resolved != 1 {
 		t.Errorf("kept %q, answered %v, resolved %d; want the last three, 2 answered, 1 resolved", kept, answered, resolved)
+	}
+}
+
+// magnum's own P3 may end its Fix with a typographic apostrophe ("This is
+// the author’s call.", U+2019): a live one did on 2026-12-09, and its
+// optional call held the PR as your call. Either apostrophe makes the P3
+// optional; a P3 without the sentence, or a P2 with it, is not.
+func TestAP3WhoseFixEndsTheAuthorsCallWithEitherApostropheIsOptional(t *testing.T) {
+	const p3 = "**[P3] The banner covers the close button on small screens (optional, no reply needed)**\n\n" +
+		"Below 400 px the close button sits under the banner.\n\n" +
+		"**Fix**: (a) move the banner down (`top: 3rem`). (b) Hide it on small screens."
+	for body, want := range map[string]bool{
+		p3 + " This is the author's call.": true,
+		p3 + " This is the author’s call.": true,
+		p3:                                 false,
+		strings.Replace(p3, "[P3]", "[P2]", 1) + " This is the author’s call.": false,
+	} {
+		if got := OptionalBody(body); got != want {
+			t.Errorf("OptionalBody(%q) = %v, want %v", body, got, want)
+		}
 	}
 }
 

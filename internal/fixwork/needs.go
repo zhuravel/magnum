@@ -185,9 +185,10 @@ func AnsweredOf(entries []string, answered map[string]bool) []string {
 const authorsCallSentence = "This is the author's call."
 
 // OptionalBody reports whether body, a comment of magnum's, is a P3 whose
-// Fix ends with the author's call.
+// Fix ends with the author's call, its apostrophe typed or typographic
+// ("author’s", U+2019: a reviewer's model writes either).
 func OptionalBody(body string) bool {
-	return strings.HasPrefix(strings.TrimSpace(body), "**[P3]") && strings.Contains(body, authorsCallSentence)
+	return strings.HasPrefix(strings.TrimSpace(body), "**[P3]") && strings.Contains(strings.ReplaceAll(body, "’", "'"), authorsCallSentence)
 }
 
 // OptionalEntry reads entry, one of a fixer's "## Optional calls", as an
