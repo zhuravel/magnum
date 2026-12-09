@@ -110,6 +110,40 @@ func TestAJoinedCallDrawsInPartsAtEveryWidth(t *testing.T) {
 	}
 }
 
+// On a pane too narrow for "★ recommended" inside a box (20 columns and
+// less), the pick is marked by its star alone, and every line of a box ends
+// at its border: a label whose text has no room beside it stands on a line
+// of its own, its text under it. The pick list keeps the whole tag while it
+// fits under the title (20 columns), and the star alone below (18) (the
+// review of 977e8965, P3-6).
+func TestABoxKeepsItsBorderOnAVeryNarrowPane(t *testing.T) {
+	for _, w := range []int{18, 20} {
+		frame := plainCard(drawQuestion(joinedCard()), w)
+		in, edge, boxes := false, 0, 0
+		for i, l := range strings.Split(frame, "\n") {
+			row := strings.TrimSpace(l)
+			if strings.HasPrefix(row, "╭") {
+				in, edge, boxes = true, ansi.StringWidth(l), boxes+1
+			}
+			if !in {
+				continue
+			}
+			if lw := ansi.StringWidth(l); lw != edge || !strings.HasSuffix(l, "│") && !strings.HasSuffix(l, "╮") && !strings.HasSuffix(l, "╯") {
+				t.Errorf("at %d line %d of a box is %d cells, not %d, or does not end at its border: %q", w, i+1, lw, edge, l)
+			}
+			in = !strings.HasPrefix(row, "╰")
+		}
+		if boxes != 2 {
+			t.Errorf("at %d %d boxes, want 2:\n%s", w, boxes, frame)
+		}
+		mustContain(t, frame, "│ ★ ")
+		mustNotContain(t, frame, "│ ★ recommended", "recomme…")
+		if pick := strings.Count(frame, "      ★ recommended") == 1; pick != (w == 20) {
+			t.Errorf("at %d the pick list has the whole tag: %v\n%s", w, pick, frame)
+		}
+	}
+}
+
 // The card opens with its mark on the fixer's pick, and the pick's reply
 // and the other's go out whole: in the files view at 40 columns, which
 // names the pick as the fixer's, and in the recap.
@@ -141,6 +175,27 @@ func TestAJoinedCallOpensOnItsPickAndShowsEachReplyWhole(t *testing.T) {
 	mustContain(t, joinedWords(h.view()), joinedWords(fixtureJoinedCall().Options[0].Send))
 }
 
+// A call whose fixer took no pick opens with no option marked, and j marks
+// the first (setQuestion; the README and DECISIONS say so since the review
+// of 977e8965, P3-5).
+func TestACallWithoutAPickOpensWithNothingMarked(t *testing.T) {
+	h, _ := testCalls(t, 70, 40)
+	h.src.change(func(d *FactoryData) {
+		own := joinedCard()
+		own.Questions[0].Detail.Pick, own.Questions[0].Detail.PickWhy = 0, ""
+		d.Cards[-72] = FactoryCards{Task: d.Cards[-72].Task, Question: &own}
+	})
+	h.press("ctrl+r")
+	h.open("#4602")
+	if h.m.q.cursor != -1 {
+		t.Fatalf("the mark is on %d, want none", h.m.q.cursor+1)
+	}
+	h.press("j")
+	if h.m.q.cursor != 0 {
+		t.Errorf("after j the mark is on %d, want the first", h.m.q.cursor+1)
+	}
+}
+
 // fixtureBareCall is an author's call whose words name no options the card
 // can read and that has no parts: the fixer's words alone.
 func fixtureBareCall() CardQuestion {
@@ -160,6 +215,25 @@ func TestACallWithoutOptionsDrawsItsWordsASentenceALine(t *testing.T) {
 		"· Option two adds a rule per form", "! Option 1 adds a second redirect, so I took no default", "YOUR REPLY · pick one")
 	declined := callCardWith(fixtureCallCard().Questions[1])
 	mustContain(t, plainCard(drawQuestion(declined), 100), "THE FIXER'S WORDS", "· It needs a migration this PR does not have")
+}
+
+// A declined finding whose reason names the author's call inside a
+// sentence is no author's call: the card reads the words "The author's
+// call" only where the fix skill writes them, right after what the fixer
+// did, so the reason keeps all its words under the fixer's heading (the
+// review of 977e8965, P2-1).
+func TestADeclinedReasonThatNamesTheAuthorsCallKeepsItsWords(t *testing.T) {
+	q := CardQuestion{Text: "magnum's P2 at app/money.rb:12", Thread: 5500, Place: "P2 app/money.rb:12", Recommended: -1,
+		Context: "claude-fix: not fixed. Not a bug: the rounding mode is the author's call per the ADR, and the spec covers " +
+			"half-up rounding.",
+		Options: slices.Clone(callOwnOptions)}
+	frame := plainCard(drawQuestion(callCardWith(q)), 140)
+	mustContain(t, frame, "THE FIXER'S WORDS", "· Not a bug: the rounding mode is the author's call per the ADR, and the spec covers")
+	mustNotContain(t, frame, "THE AUTHOR'S CALL", "· Per the ADR")
+	r := readCall("claude-fix", q)
+	if r.authorsWords || r.authors {
+		t.Errorf("the declined reason reads as an author's call: %+v", r)
+	}
 }
 
 // Every form of a call card has the colors of the card in parts: the

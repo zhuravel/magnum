@@ -44094,12 +44094,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     when a joining word starts its sentence ("Or", "Or else", "And", "Otherwise", "Alternatively" or "Else", with a
     comma or without one), or when it reads "Option (2): …" at the start of a sentence. The joining word is part of
     neither option, and the label stays in its option's words. The last option ends at the first later sentence
-    that is the fixer's reason: a sentence that names an option ("Option 1 adds …"), the options together ("Either
-    way", "Neither option", "Both options") or the default ("I took no default"). Before, that reason was a part of
-    the last option's reply. The promise stays: a marker inside a sentence, a marker out of order and a label
-    without its colon give no option, never a wrong one. The survey after the change: 4 of 16 calls give no
-    options. Two of them have a block that now reads, so they draw in parts. The other two name their options in
-    words only ("option one is to …", or two clauses joined by "; or"), and they draw the bare form below.
+    that is the fixer's reason: a sentence that names an option by its marker or number ("Option 1 adds …",
+    "Option (b) changes …"), the options together ("Either way", "Neither option", "Both options") or the default
+    in the skill's words ("I took no default", "So I took no default", "No default taken"). Before, that reason was
+    a part of the last option's reply. Any other sentence stays the option's own, for example "No default is set,
+    so the backfill must run first" or "Options for the split are per account or per day": a reason left in an
+    option goes out with your reply, and the fixer reads it, but an option's own words cut off would change your
+    reply. The promise stays: a marker inside a sentence, a marker out of order and a label without its colon give
+    no option, never a wrong one. A marker that the read skips inside an option gives none too when it repeats that
+    option's own marker or follows a joining word: `(1) Keep the text "Try again. Or (2) call us." (2) Drop the
+    text.` (a quote that holds a joined marker) and "Or (2) raise it to 50, or (3) drop it" (a list that runs on in
+    one sentence). A marker that an option names as its text stays its text, as before ("unlike (a)", "Then (c) the
+    docs change too"). The survey after the change: 4 of 16 calls give no options. Two of them have a block that
+    now reads, so they draw in parts. The other two name their options in words only ("option one is to …", or two
+    clauses joined by "; or"), and they draw the bare form below. The narrower reason and the skip rule change no
+    option of the other 12 calls.
   - The bounds (`fixwork.readBound`). The skill's asks stay as they are. The parse holds each text to a fourth more
     than its ask: a role that the skill asks to keep to 40 characters reads up to 50. A model counts characters
     loosely, and the card wraps a long text, never cuts it, so the slack loses nothing. The counts (options,
@@ -44111,24 +44120,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
     call in parts from the block. Each option replies "<title>: <effect>", whole. This is safe because the title
     and the effect come from the same option of the same block. So the reply cannot pair the title of one option
     with the words of another, which is what the title tie of `DetailFor` protects against when the words give
-    options. A declined finding's block offers nothing. The look records such a call too (`LookCallOf`), so
-    `magnum fix --decide` and the screen know it. For such a call, the card's revision includes each option's
-    effect, so the screen drops a reply to a call whose effect changed.
+    options. Nothing ties such a block to its words, so a light check stands in (`aloneFits`): the block has as
+    many options as the words have distinct markers, when they have any, and no fewer than the highest option the
+    words name by its number ("Option 3"), and one of its titles shares a word of four letters or more with the
+    words, common words aside. A block written under another call's id, or one that leaves out an option, is then
+    none, and the card draws the words. A declined finding's block offers nothing. The look records such a call
+    too (`LookCallOf`), so `magnum fix --decide` and the screen know it. For such a call, the card's revision
+    includes each option's effect, so the screen drops a reply to a call whose effect changed.
   - The pick. The fixer's pick is "★ recommended", in its box and in the pick list. The files view (`f`) names it
-    "★ <fixer>'s pick". The cursor opens on the pick, and on the first option when the fixer took no pick.
+    "★ <fixer>'s pick". The mark opens on the pick. When the fixer took no pick, no option is marked, and `j` marks
+    the first.
   - The colors. Every form of the call card has the colors of the card in parts: the priority chip, the colored
     headings, "!" before a reason that names an option, quiet text in bright black, each option's number in its
     color. The numbers of your own answers are in the keys' color, and their labels are bold. The change words
     in a box ("2 files · 1 spec") are quiet. Only the fixer's words are plain. A call that offers no options (the
     bare form) draws its words under the heading "THE AUTHOR'S CALL · the fixer's words", or "THE FIXER'S WORDS"
     for a declined finding, one sentence a line, with "!" before a sentence that names an option of an author's
-    call.
+    call. The card reads "The author's call" only at the head of the words after what the fixer did, where the
+    skill writes it and the factory reads it (`fixwork.ReadNeedsYouEntry`). The same words inside a declined
+    finding's reason ("the rounding mode is the author's call per the ADR") are the fixer's reason, and the reason
+    keeps all its words.
   - Narrow panes. Two boxes stand side by side from 120 columns only when each title fits the head of its box.
     Else they stack. When the title and the tag do not fit the head together, the tag moves to the first line of
     the box. When the title alone does not fit, it wraps inside the box. A title in the pick list that leaves no
     room for the tag beside it wraps, and the tag goes under it. Text wraps at its spaces, and only the screen's
     own head line cuts, with an ellipsis. A word longer than its line (a long path) breaks across lines, and
-    nothing of it is lost.
+    nothing of it is lost. On a pane too narrow for the tag inside a box, or under a title in the pick list, the
+    star alone marks the pick. A label in a box whose text has less than 8 cells beside it stands on a line of its
+    own, with its text under it, so every line of a box ends at its border down to a pane of 18 columns.
   - The skill (step 6) now asks the fixer to write the options as `(1) … (2) …`, with no joining word such as `Or`
     before a marker. The parse still reads the older shapes.
   - New tests: `TestAMarkerThatASentencesFirstWordsJoinStartsASentence`,
@@ -44137,7 +44156,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestACallWithoutOptionsDrawsFromItsBlockAlone`, `TestALookCallFromItsBlockAloneDrawsInParts`,
     `TestAJoinedCallDrawsInPartsAtEveryWidth` (golden frames at 40 and 70 columns),
     `TestAJoinedCallOpensOnItsPickAndShowsEachReplyWhole`, `TestACallWithoutOptionsDrawsItsWordsASentenceALine`,
-    `TestEveryFormOfACallCardHasItsColors`.
+    `TestEveryFormOfACallCardHasItsColors`. From the review of 977e8965: `TestABlockAloneStandsOnlyForItsOwnWords`,
+    `TestADeclinedReasonThatNamesTheAuthorsCallKeepsItsWords`, `TestABoxKeepsItsBorderOnAVeryNarrowPane`,
+    `TestACallWithoutAPickOpensWithNothingMarked`, and new cases in
+    `TestAMarkerThatASentencesFirstWordsJoinStartsASentence` (one per kept kind of reason, the two sentences that
+    stay an option's, the skipped markers) and in `TestABlockACharacterPastTheSkillsAskStillReads` (a role of 50
+    characters reads, 51 does not).
   - No migration, no new configuration key, no new key binding, no new dependency. New exports:
     `fixwork.CallDetailFor`, `fixwork.CallOption.Reply`.
 

@@ -74,9 +74,10 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 //     option runs over its sentences to the sentence of the next marker
 //     that starts one, and the last one to the end of the words or to the
 //     first later sentence that is the fixer's reason (remarkRe: it names
-//     an option, the options together or the default), without the stop
-//     that ends it; a marker inside a sentence is the option's text, not
-//     an option.
+//     an option, the options together or, in the skill's words, the
+//     default), without the stop that ends it; a marker inside a sentence
+//     is the option's text, not an option, unless it repeats its option's
+//     own marker or follows a joining word (skippedInside): then none.
 //
 // Either way every marker read must be the next one, two to seven of them,
 // and every option whole (wholeOptions): fewer than two, a marker out of
@@ -99,9 +100,9 @@ func ChoiceOptions(words string) []string {
 
 // optionAt is where an option stands in its words: cut, where the option
 // before it ends (the start of its sentence, when a joining word or its
-// label starts the sentence), and text, where its own words start (its
-// marker, or its label).
-type optionAt struct{ cut, text int }
+// label starts the sentence), text, where its own words start (its marker,
+// or its label), and mark, its marker's "(".
+type optionAt struct{ cut, text, mark int }
 
 // joinRe is a sentence's first words that join its marker to the option
 // before it, at the end of the words before the marker: "Or", "Or else",
@@ -113,11 +114,15 @@ var joinRe = regexp.MustCompile(`(?i)(?:^|\s)((?:or(?:\s+else)?|and|otherwise|al
 var labelRe = regexp.MustCompile(`(?i)(?:^|\s)(option\s+)$`)
 
 // remarkRe starts a sentence that is the fixer's reason, not an option's
-// words: one that names an option ("Option 1 adds…", "Option (b)
-// changes…"), the options together ("Either way", "Neither option", "Both
-// options") or the default ("I took no default", "No default taken").
-var remarkRe = regexp.MustCompile(`(?i)^(?:option\s+(?:\([a-z1-9]\)|[a-g1-7]\b)|options\b|either\s+(?:way|option|one)\b|` +
-	`neither\s+(?:option|one)\b|both\s+options\b|i\s+took\s+no\s+default\b|no\s+default\b)`)
+// words: one that names an option by its marker or number ("Option 1
+// adds…", "Option (b) changes…"), the options together ("Either way",
+// "Neither option", "Both options") or the default in the skill's words
+// ("I took no default", "So I took no default", "No default taken"). Any
+// other sentence is the option's own ("No default is set…", "Options for
+// the split…"): a reason left in an option is posted with it, which the
+// fixer reads, but an option's words cut off would change your reply.
+var remarkRe = regexp.MustCompile(`(?i)^(?:option\s+(?:\([a-z1-9]\)|[a-g1-7]\b)|either\s+way\b|neither\s+option\b|` +
+	`both\s+options\b|(?:so\s+)?i\s+took\s+no\s+default\b|no\s+default\s+taken\b)`)
 
 // sentenceStopRe ends a sentence inside the words: a stop, a question mark
 // or an exclamation mark, and the spaces after it.
@@ -154,12 +159,12 @@ func optionStart(words string, l []int) (optionAt, bool) {
 	m := joinRe.FindStringSubmatchIndex(words[:at])
 	switch {
 	case startsSentence(words, at):
-		return optionAt{at, at}, true
+		return optionAt{at, at, at}, true
 	case m != nil && startsSentence(words, m[2]):
-		return optionAt{m[2], at}, true
+		return optionAt{m[2], at, at}, true
 	}
 	if from := labelStart(words, l); from >= 0 {
-		return optionAt{from, from}, true
+		return optionAt{from, from, at}, true
 	}
 	return optionAt{}, false
 }
@@ -167,10 +172,11 @@ func optionStart(words string, l []int) (optionAt, bool) {
 // firstAt is where the first option stands, marker l: from its label when
 // it has one (labelStart), else from its marker.
 func firstAt(words string, l []int) optionAt {
+	at := l[2] - 1
 	if from := labelStart(words, l); from >= 0 {
-		return optionAt{from, from}
+		return optionAt{from, from, at}
 	}
-	return optionAt{l[2] - 1, l[2] - 1}
+	return optionAt{at, at, at}
 }
 
 // markerRun are where the options of marks (callMarkerRe's, the first one
@@ -206,7 +212,7 @@ func inlineOptions(words string, marks [][]int) []string {
 	sentence := optionsSentence(words, marks[0][2]-1)
 	starts, ok := markerRun(words, marks, func(l []int) (optionAt, bool) {
 		at := l[2] - 1
-		return optionAt{at, at}, at < len(sentence) // past the sentence: not read
+		return optionAt{at, at, at}, at < len(sentence) // past the sentence: not read
 	})
 	if !ok || len(starts) < callOptionsMin {
 		return nil
@@ -232,15 +238,48 @@ func sentenceOptions(words string, marks [][]int) []string {
 	if !ok || len(starts) < callOptionsMin {
 		return nil
 	}
+	ends := make([]int, len(starts))
+	for k := range starts {
+		ends[k] = reasonAfter(words, starts[k].text)
+		if k+1 < len(starts) {
+			ends[k] = starts[k+1].cut
+		}
+	}
+	if skippedInside(words, marks, starts, ends) {
+		return nil
+	}
 	out := make([]string, len(starts))
 	for k, at := range starts {
-		end := reasonAfter(words, at.text)
-		if k+1 < len(starts) {
-			end = starts[k+1].cut
-		}
-		out[k] = strings.TrimSuffix(trimOption(words[at.text:end]), ".")
+		out[k] = strings.TrimSuffix(trimOption(words[at.text:ends[k]]), ".")
 	}
 	return wholeOptions(out)
+}
+
+// skippedInside reports whether a marker of marks that the read skipped
+// lies inside option k (starts[k] to ends[k]) as one more option would:
+// its own marker again (a quote that holds a joined marker, `(1) Keep the
+// text "Try again. Or (2) call us." (2) Drop the text.`, read up to its
+// quote), or any marker after a joining word (a list the option runs on in
+// one sentence, "Or (2) raise it to 50, or (3) drop it"). Either way no
+// option is sure. A marker the option names as its text ("unlike (a)",
+// "Then (c) the docs change too") is no such sign.
+func skippedInside(words string, marks [][]int, starts []optionAt, ends []int) bool {
+	for _, l := range marks {
+		at := l[2] - 1
+		if slices.ContainsFunc(starts, func(s optionAt) bool { return s.mark == at }) {
+			continue
+		}
+		for k, s := range starts {
+			if at < s.text || at >= ends[k] {
+				continue
+			}
+			mark, own := words[l[2]:l[3]], words[s.mark+1:s.mark+2]
+			if mark == own || joinRe.MatchString(words[:at]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // reasonAfter is where the last option, whose words start at from, ends:

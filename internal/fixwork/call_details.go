@@ -436,22 +436,87 @@ func DetailFor(details map[string]CallDetail, id string, options []string) (Call
 }
 
 // CallDetailFor is the detail of the call whose comment id is id among
-// details, for its entry's options (options, ChoiceOptions) and whether
-// the entry is an author's call (authors): with options, the block tied to
-// them (DetailFor); without them, for an author's call alone, its block
+// details, for its entry's words (words: the entry, or its words after its
+// place), their options (options, ChoiceOptions) and whether the entry is
+// an author's call (authors): with options, the block tied to them
+// (DetailFor); without them, for an author's call alone, its block
 // standing on its own when it holds its bounds (Valid: two to seven
-// options), each option then replying its own title and effect (Reply).
-// ok is false for none: a declined finding's block offers nothing.
-func CallDetailFor(details map[string]CallDetail, id string, options []string, authors bool) (CallDetail, bool) {
+// options) and reads as these words' block (aloneFits), each option then
+// replying its own title and effect (Reply). ok is false for none: a
+// declined finding's block offers nothing.
+func CallDetailFor(details map[string]CallDetail, id, words string, options []string, authors bool) (CallDetail, bool) {
 	if len(options) > 0 {
 		return DetailFor(details, id, options)
 	}
 	d, ok := details[id]
-	if !authors || !ok || !d.Valid() {
+	if !authors || !ok || !d.Valid() || !aloneFits(d, words) {
 		return CallDetail{}, false
 	}
 	return d, true
 }
+
+// aloneFits reports whether block d, which no option of the words ties to,
+// reads as the block of the words' call (their words after "The author's
+// call", AuthorsChoice, or all of them when they have none): it has as
+// many options as the words' distinct markers when they have any, no
+// fewer than the highest option they name by its number ("Option 3"),
+// and a title of it shares a word with them (contentWords). So a block the
+// fixer wrote under another call's id, or one that leaves out an option
+// its words name, is none, and the card draws the words.
+func aloneFits(d CallDetail, words string) bool {
+	if choice := AuthorsChoice(words); choice != "" {
+		words = choice
+	}
+	marks := map[string]bool{}
+	for _, m := range callMarkerRe.FindAllStringSubmatch(words, -1) {
+		marks[m[1]] = true
+	}
+	if len(marks) > 0 && len(marks) != len(d.Options) || highestOption(words) > len(d.Options) {
+		return false
+	}
+	own := contentWords(words)
+	return slices.ContainsFunc(d.Options, func(o CallOption) bool { return sharedWords(contentWords(o.Title), own) > 0 })
+}
+
+// optionNumberRe is an option words name by its number: "option 3",
+// "Option (c)", "option three".
+var optionNumberRe = regexp.MustCompile(`(?i)\boption\s+(?:\(([a-g1-7])\)|([1-7])\b|(one|two|three|four|five|six|seven)\b)`)
+
+// highestOption is the highest option words name by its number
+// (optionNumberRe); 0 for none.
+func highestOption(words string) int {
+	n := 0
+	for _, m := range optionNumberRe.FindAllStringSubmatch(words, -1) {
+		switch k := strings.ToLower(m[1] + m[2] + m[3]); {
+		case len(k) == 1 && k >= "a" && k <= "g":
+			n = max(n, int(k[0]-'a')+1)
+		case len(k) == 1:
+			n = max(n, int(k[0]-'0'))
+		default:
+			n = max(n, slices.Index([]string{"one", "two", "three", "four", "five", "six", "seven"}, k)+1)
+		}
+	}
+	return n
+}
+
+// contentWords are the words of s that say something of a call
+// (optionWords): four letters or more, and none of the few such words
+// that any call's words hold.
+func contentWords(s string) map[string]bool {
+	out := optionWords(s)
+	for w := range out {
+		if utf8.RuneCountInString(w) < 4 || slices.Contains(commonWords, w) {
+			delete(out, w)
+		}
+	}
+	return out
+}
+
+// commonWords are words of four letters or more that any call's words or
+// titles hold, after optionWords trims a plural's "s".
+var commonWords = []string{"option", "that", "this", "with", "from", "into", "then", "than", "when", "what", "which", "both",
+	"each", "only", "also", "will", "have", "doe", "they", "them", "their", "there", "these", "those", "some", "more", "other",
+	"keep", "make", "take", "same", "your", "about"}
 
 // Reply is what picking option o of a call drawn from its block alone
 // posts (CallDetailFor without options): its title and its effect,

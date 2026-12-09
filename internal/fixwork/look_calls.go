@@ -145,8 +145,9 @@ func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport,
 // offers options (EntryOptions of the whole entry, cleaned: the call keeps
 // them beside its cut entry), with its details when the report has them
 // for those options, or, when its words name none the parse can read,
-// whose report's block for the thread holds its bounds, which then stands
-// on its own as its details (CallDetailFor). ok is false when none names
+// whose report's block for the thread holds its bounds and reads as the
+// entry's (its count of options, a title's word in the entry), which then
+// stands on its own as its details (CallDetailFor). ok is false when none names
 // the thread, or the newest that does offers none: a report that says the
 // fixer fixed the finding, or declined it, takes back the options an older
 // one named.
@@ -170,7 +171,7 @@ func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) 
 		call, found = LookCall{Thread: root, URL: url, Report: r.Path, At: at, Dated: dated, Entry: textx.Clip(entry, lookCallMax),
 			Options: EntryOptions(entry)}, true
 		n, _ := ReadNeedsYouEntry(entry)
-		if d, ok := CallDetailFor(r.Details, id, call.Options, n.AuthorsCall); ok {
+		if d, ok := CallDetailFor(r.Details, id, entry, call.Options, n.AuthorsCall); ok {
 			call.Detail = &d
 		}
 	}

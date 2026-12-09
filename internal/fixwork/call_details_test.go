@@ -230,6 +230,12 @@ func TestABlockACharacterPastTheSkillsAskStillReads(t *testing.T) {
 	if !ok || got.People[1].Role != role || got.Options[0].Title != title {
 		t.Errorf("a role of %d runes and a title of %d: details %+v (%v), want them read whole", len(role), len(title), got, ok)
 	}
+	for n, want := range map[int]bool{50: true, 51: false} { // the role's ask is 40: a fourth more is 50
+		lines[4] = "person: Bob | " + strings.Repeat("r", n)
+		if _, ok := ReadCallDetails(strings.Split(detailBlock("7", lines), "\n"))["7"]; ok != want {
+			t.Errorf("a role of %d runes reads: %v, want %v", n, ok, want)
+		}
+	}
 }
 
 // The blocks of a section: read by their ids, lines outside a block not
@@ -292,7 +298,7 @@ func TestACallsDetailsAreItsOnlyWhenTheirOptionsAreTheEntrys(t *testing.T) {
 // a block that breaks a bound and a missing block give none.
 func TestAValidBlockStandsOnItsOwnForACallWithoutOptions(t *testing.T) {
 	details := map[string]CallDetail{"4322458360": detailWant()}
-	d, ok := CallDetailFor(details, "4322458360", nil, true)
+	d, ok := CallDetailFor(details, "4322458360", aloneWords, nil, true)
 	if !ok || !reflect.DeepEqual(d, detailWant()) {
 		t.Fatalf("an author's call without options: %+v, %v; want its block", d, ok)
 	}
@@ -303,10 +309,10 @@ func TestAValidBlockStandsOnItsOwnForACallWithoutOptions(t *testing.T) {
 			t.Errorf("option %d replies %q, want %q", i+1, got, want[i])
 		}
 	}
-	if _, ok := CallDetailFor(details, "4322458360", EntryOptions(detailEntry), true); !ok {
+	if _, ok := CallDetailFor(details, "4322458360", detailEntry, EntryOptions(detailEntry), true); !ok {
 		t.Error("an entry with options its block ties to: want its block")
 	}
-	if _, ok := CallDetailFor(details, "4322458360", []string{"(a) drop it", "(b) move it"}, true); ok {
+	if _, ok := CallDetailFor(details, "4322458360", detailEntry, []string{"(a) drop it", "(b) move it"}, true); ok {
 		t.Error("an entry with options its block does not tie to: want none")
 	}
 	one := detailWant()
@@ -319,8 +325,42 @@ func TestAValidBlockStandsOnItsOwnForACallWithoutOptions(t *testing.T) {
 		"a block of one option": {map[string]CallDetail{"4322458360": one}, true},
 		"no block":              {map[string]CallDetail{"9": detailWant()}, true},
 	} {
-		if d, ok := CallDetailFor(tc.details, "4322458360", nil, tc.authors); ok {
+		if d, ok := CallDetailFor(tc.details, "4322458360", aloneWords, nil, tc.authors); ok {
 			t.Errorf("%s: %+v, want none", name, d)
+		}
+	}
+}
+
+// aloneWords are the words of an author's call that name its two options
+// in words the parse does not read as options, in the words of
+// detailWant's titles.
+const aloneWords = "not fixed. The author's call: option one decides a renamed record as a whole. Option two keeps field " +
+	"choices and shows every conflict."
+
+// A block alone stands for the words of its own call only (the review of
+// 977e8965, P3-3): a block the fixer wrote under another call's id, whose
+// titles share no word with these words, and a block with another count
+// of options than the words name (by their distinct markers, or the
+// highest option they name by its number) are none, so the card draws the
+// words. A block whose count the words do not contradict and whose titles
+// share a word with them stands.
+func TestABlockAloneStandsOnlyForItsOwnWords(t *testing.T) {
+	details := map[string]CallDetail{"7": detailWant()}
+	for name, tc := range map[string]struct {
+		words string
+		want  bool
+	}{
+		"its own words": {aloneWords, true},
+		"another call's words, the blocks swapped": {"not fixed. The author's call: option one adds a cache in front of the " +
+			"queue. Option two moves the job to the night run.", false},
+		"three markers, a gap the parse refuses": {"not fixed. The author's call: (1) decide a renamed record as a whole, or " +
+			"(2) keep field choices, or (4) ask the owner?", false},
+		"two markers, a gap the parse refuses": {"not fixed. The author's call: (1) decide a renamed record as a whole, or " +
+			"(3) keep field choices?", true},
+		"a third option named by its number": {aloneWords + " Option three asks the owner about the record.", false},
+	} {
+		if _, ok := CallDetailFor(details, "7", tc.words, nil, true); ok != tc.want {
+			t.Errorf("%s: the block stands: %v, want %v", name, ok, tc.want)
 		}
 	}
 }

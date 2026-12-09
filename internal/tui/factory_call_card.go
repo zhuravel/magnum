@@ -39,6 +39,7 @@ import (
 )
 
 const (
+	wrapMin        = 8   // the least width wrapSegs wraps at
 	callProseEdge  = 104 // the column the card's prose ends by, also on a wide screen
 	callSideBySide = 120 // the width from which two option boxes stand side by side
 	callTextX      = 8   // the question's column, after the priority chip
@@ -191,10 +192,13 @@ type callReading struct {
 // callStatusRe reads what the fixer did at the head of its words.
 var callStatusRe = regexp.MustCompile(`^(?i)(not fixed|fixed in [0-9a-f]{7,40})[.,;:]?\s*`)
 
-// authorsCallRe finds the fixed words of an author's call, its apostrophe
-// typed or typographic (fixwork.AuthorsCallPattern, as the fixer's entries
-// are read).
-var authorsCallRe = regexp.MustCompile(`(?i)` + fixwork.AuthorsCallPattern + `[:.;]?\s*`)
+// authorsCallRe reads the fixed words of an author's call at the head of
+// the words after what the fixer did, where the fix skill writes them and
+// the fixer's entries are read (fixwork.ReadNeedsYouEntry), its apostrophe
+// typed or typographic (fixwork.AuthorsCallPattern). The same words inside
+// a sentence are the fixer's reason, a declined finding's too, never an
+// author's call.
+var authorsCallRe = regexp.MustCompile(`(?i)^` + fixwork.AuthorsCallPattern + `[:.;]?\s*`)
 
 // noDefaultRe finds the words that say the fixer took no default.
 var noDefaultRe = regexp.MustCompile(`(?i)^no default taken[:.;]?\s*`)
@@ -378,7 +382,7 @@ func pathSegs(text string, base lipgloss.Style, cs callStyles) []seg {
 // wrapSegs wraps runs of styled text to width cells at their spaces: a
 // word wider than the width is broken in it, and nothing is cut.
 func wrapSegs(segs []seg, width int) []cell {
-	width = max(width, 8)
+	width = max(width, wrapMin)
 	var words []cell
 	var word cell
 	for _, s := range segs {
@@ -732,6 +736,16 @@ func (p *cardPainter) star() string {
 // pickTag is the tag of the fixer's pick on the card: "★ recommended".
 func (p *cardPainter) pickTag() string { return p.star() + " recommended" }
 
+// fitTag is tag, or the star alone when tag is wider than w cells: a pane
+// too narrow for "★ recommended" still marks the pick, and no line grows
+// past its box or its pane.
+func (p *cardPainter) fitTag(tag string, w int) string {
+	if ansi.StringWidth(tag) > w {
+		return p.star()
+	}
+	return tag
+}
+
 // fixerPickTag is the tag of the fixer's pick in the files view, which
 // names whose pick it is: "★ fx-fixer's pick".
 func (p *cardPainter) fixerPickTag(fixer string) string {
@@ -794,8 +808,10 @@ func (p *cardPainter) boxHeadFits(title, tag string, w int) bool {
 // cells: its number and title in the head with the pick's tag; the tag on
 // the box's first line when the head holds the title alone, and the title
 // wrapped on its first lines, the tag under it, when the head holds
-// neither; then what it means for each person, a blank, its effect and its
-// change (size, files, specs).
+// neither (the star alone when the box is too narrow for the tag, fitTag);
+// then what it means for each person, a blank, its effect and its change
+// (size, files, specs), each after its label, or under it when the box
+// leaves the text beside it less than wrapSegs' least width.
 func (p *cardPainter) optionBox(cs callStyles, d *CallDetail, i, w int) []string {
 	o := d.Options[i]
 	bd, opt := cs.border(i), cs.option(i)
@@ -816,11 +832,11 @@ func (p *cardPainter) optionBox(cs callStyles, d *CallDetail, i, w int) []string
 		head = append(head, seg{"  " + o.Title, opt})
 	case p.boxHeadFits(o.Title, "", w):
 		head = append(head, seg{"  " + o.Title, opt})
-		inside, tag = append(inside, cell{{tag, cs.pick}}), ""
+		inside, tag = append(inside, cell{{p.fitTag(tag, w-4), cs.pick}}), ""
 	default:
 		inside = append(inside, wrapSegs([]seg{{o.Title, opt}}, w-4)...)
 		if tag != "" {
-			inside = append(inside, cell{{tag, cs.pick}})
+			inside = append(inside, cell{{p.fitTag(tag, w-4), cs.pick}})
 		}
 		tag = ""
 	}
@@ -837,6 +853,11 @@ func (p *cardPainter) optionBox(cs callStyles, d *CallDetail, i, w int) []string
 	}
 	lw += 2
 	labelled := func(label seg, text []seg) {
+		if w-4-lw < wrapMin { // too narrow beside its label: the label on a line of its own, the text under it
+			inside = append(inside, cell{label})
+			inside = append(inside, wrapSegs(text, w-4)...)
+			return
+		}
 		for k, c := range wrapSegs(text, w-4-lw) {
 			lead := seg{spaces(lw), noStyle}
 			if k == 0 {
@@ -915,7 +936,7 @@ func (p *cardPainter) pickList(cs callStyles, c QuestionCard, q CardQuestion) []
 		lines[0] = p.line(ps...)
 		out = append(out, lines...)
 		if tag != "" {
-			out = append(out, p.line(at(x, p.width-x, seg{tag, cs.pick})))
+			out = append(out, p.line(at(x, p.width-x, seg{p.fitTag(tag, p.width-x-1), cs.pick})))
 		}
 	}
 	return out

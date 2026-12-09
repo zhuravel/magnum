@@ -97,8 +97,8 @@ func TestALookCallComesFromTheNewestReportThatNamesTheThread(t *testing.T) {
 // an author's call without a block, record none.
 func TestALookCallWithoutOptionsStandsOnItsBlock(t *testing.T) {
 	raised := callAt.Add(time.Hour)
-	words := "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: option one keeps the import. Option two moves it."
-	declined := "5000 P2 app/jobs/import.rb:12: not fixed. it needs a migration"
+	words := "5000 P2 app/models/merger.rb:287: " + aloneWords
+	declined := "5000 P2 app/models/merger.rb:287: not fixed. it needs a migration"
 	details := map[string]CallDetail{"5000": detailWant()}
 	r := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{words}, Details: details}
 	got, ok := LookCallOf(callThread, callURL, []CallReport{r}, raised)

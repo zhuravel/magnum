@@ -166,7 +166,8 @@ func TestALookCallFromItsBlockAloneDrawsInParts(t *testing.T) {
 	report := reportOf(l, 9)
 	ledger, msg := lookRaisedLedger(9, report, at)
 	d := authorsDetail(t)
-	ledger.LookCalls[0].Entry = "4302866800 P2 app/jobs/import.rb:12: not fixed. The author's call: option one keeps it. Option two moves it."
+	ledger.LookCalls[0].Entry = "4302866800 P2 app/jobs/import.rb:12: not fixed. The author's call: option one decides a renamed " +
+		"record as a whole. Option two keeps the field choices."
 	ledger.LookCalls[0].Detail = &d
 	fixAttention(t, st, 9, attention.KindFix, msg)
 	pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)

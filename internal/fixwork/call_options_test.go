@@ -154,10 +154,16 @@ const joinedChoice = "(1) add both short forms to the main path rule (rule-12). 
 // way is read as sentences of their own, where the one-sentence rule read
 // its first sentence alone, found one marker and offered none (the card
 // then drew no option at all). The last option ends before a sentence that
-// names an option or the options together, or says no default was taken:
-// that sentence is the fixer's reason, not the option's words. A joining
-// word inside a sentence, a marker it repeats, a label without its colon,
-// and a gap still give none.
+// names an option by its marker or number, the options together ("Either
+// way", "Neither option", "Both options") or says in the skill's words that
+// no default was taken: that sentence is the fixer's reason, not the
+// option's words. Any other sentence stays the last option's, one that
+// says "No default is set" or starts with "Options" too (the review of
+// 977e8965, P3-1). A joining word inside a sentence, a marker it repeats,
+// a label without its colon, and a gap still give none, and so does a
+// marker the read skips inside an option when it repeats that option's
+// own or follows a joining word: a quote that holds a joined marker, or a
+// list the option runs on in one sentence (P3-4).
 func TestAMarkerThatASentencesFirstWordsJoinStartsASentence(t *testing.T) {
 	for _, tc := range []struct {
 		name, words string
@@ -183,6 +189,19 @@ func TestAMarkerThatASentencesFirstWordsJoinStartsASentence(t *testing.T) {
 			[]string{"(a) Keep it. Option 2 costs more", "(b) drop it"}},
 		{"neither option", "(a) Keep it. Or (b) drop it. Neither option is smaller.", []string{"(a) Keep it", "(b) drop it"}},
 		{"no default taken", "(a) Keep it. Or (b) drop it. No default taken: both change the export.", []string{"(a) Keep it", "(b) drop it"}},
+		{"i took no default", "(a) Keep it. Or (b) drop it. I took no default: both change the export.", []string{"(a) Keep it", "(b) drop it"}},
+		{"so i took no default", "(a) Keep it. Or (b) drop it. So I took no default.", []string{"(a) Keep it", "(b) drop it"}},
+		{"both options", "(a) Keep it. Or (b) drop it. Both options change the export.", []string{"(a) Keep it", "(b) drop it"}},
+		{"a sentence on a default is the option's", "(1) Keep the column nullable. Or (2) add it as NOT NULL. No default is set, so " +
+			"the backfill must run first.", []string{"(1) Keep the column nullable",
+			"(2) add it as NOT NULL. No default is set, so the backfill must run first"}},
+		{"a sentence on options is the option's", "(1) Keep one job. Or (2) split the job. Options for the split are per account " +
+			"or per day.", []string{"(1) Keep one job", "(2) split the job. Options for the split are per account or per day"}},
+		{"an earlier option's marker inside one is text", "(a) Keep it. Or (b) drop it, unlike (a).",
+			[]string{"(a) Keep it", "(b) drop it, unlike (a)"}},
+		{"a quote that holds a joined marker", `(1) Keep the text "Try again. Or (2) call us." (2) Drop the text.`, nil},
+		{"a list the option runs on", "(1) Keep the limit. Or (2) raise it to 50, or (3) drop it.", nil},
+		{"an earlier marker after a joining word", "(a) Keep it. Or (b) drop it, or (a) as a fallback.", nil},
 		{"a joining word inside a sentence", "(a) Keep it. It is cheap, or (b) is worse.", nil},
 		{"a repeated marker after a joining word", "(a) Keep it. Or (b) drop it. And (a) costs more.", nil},
 		{"a label without its colon", "(a) Keep it. Option (b) drop it.", nil},

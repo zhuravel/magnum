@@ -25884,8 +25884,10 @@ func ChoiceOptions(words string) []string
         option runs over its sentences to the sentence of the next marker that
         starts one, and the last one to the end of the words or to the first
         later sentence that is the fixer's reason (remarkRe: it names an option,
-        the options together or the default), without the stop that ends it;
-        a marker inside a sentence is the option's text, not an option.
+        the options together or, in the skill's words, the default), without
+        the stop that ends it; a marker inside a sentence is the option's text,
+        not an option, unless it repeats its option's own marker or follows a
+        joining word (skippedInside): then none.
 
     Either way every marker read must be the next one, two to seven of them,
     and every option whole (wholeOptions): fewer than two, a marker out of order
@@ -27077,14 +27079,15 @@ type CallDetail struct {
     author's, one reason a line (WhyYou). All of it is the fixer's words: drawn,
     never acted on.
 
-func CallDetailFor(details map[string]CallDetail, id string, options []string, authors bool) (CallDetail, bool)
+func CallDetailFor(details map[string]CallDetail, id, words string, options []string, authors bool) (CallDetail, bool)
     CallDetailFor is the detail of the call whose comment id is id among
-    details, for its entry's options (options, ChoiceOptions) and whether the
-    entry is an author's call (authors): with options, the block tied to them
-    (DetailFor); without them, for an author's call alone, its block standing
-    on its own when it holds its bounds (Valid: two to seven options), each
-    option then replying its own title and effect (Reply). ok is false for none:
-    a declined finding's block offers nothing.
+    details, for its entry's words (words: the entry, or its words after its
+    place), their options (options, ChoiceOptions) and whether the entry is an
+    author's call (authors): with options, the block tied to them (DetailFor);
+    without them, for an author's call alone, its block standing on its own
+    when it holds its bounds (Valid: two to seven options) and reads as these
+    words' block (aloneFits), each option then replying its own title and effect
+    (Reply). ok is false for none: a declined finding's block offers nothing.
 
 func DetailFor(details map[string]CallDetail, id string, options []string) (CallDetail, bool)
     DetailFor is the detail of details whose comment id is id, when its options
@@ -28332,7 +28335,8 @@ func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) 
     (EntryOptions of the whole entry, cleaned: the call keeps them beside its
     cut entry), with its details when the report has them for those options,
     or, when its words name none the parse can read, whose report's block for
-    the thread holds its bounds, which then stands on its own as its details
+    the thread holds its bounds and reads as the entry's (its count of options,
+    a title's word in the entry), which then stands on its own as its details
     (CallDetailFor). ok is false when none names the thread, or the newest
     that does offers none: a report that says the fixer fixed the finding,
     or declined it, takes back the options an older one named.

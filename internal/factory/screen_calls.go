@@ -106,7 +106,7 @@ func fixerCalls(msg string, asked []string, details map[string]fixwork.CallDetai
 		if ok {
 			var authors bool
 			call.Words, call.Options, authors = callWords(entry)
-			call.Detail = callDetail(of, c.Thread, call.Options, authors)
+			call.Detail = callDetail(of, c.Thread, call.Words, call.Options, authors)
 		}
 		out = append(out, call)
 	}
@@ -139,15 +139,16 @@ func carriedEntry(thread string, carried []fixwork.FixCarry) (string, map[string
 }
 
 // callDetail is the fixer's details of the call in thread among details,
-// options its words' options and authors whether it is an author's call
-// (fixwork.CallDetailFor): the details of its options, one for one, each
-// title tied to its own option's words, so a reply never pairs one
-// option's title with another's words; or, for an author's call whose
-// words name none, its block alone when it holds its bounds, each option
-// replying its own title and effect. nil for none, and the card draws the
-// call from its words.
-func callDetail(details map[string]fixwork.CallDetail, thread string, options []string, authors bool) *fixwork.CallDetail {
-	d, ok := fixwork.CallDetailFor(details, thread, options, authors)
+// words its words, options their options and authors whether it is an
+// author's call (fixwork.CallDetailFor): the details of its options, one
+// for one, each title tied to its own option's words, so a reply never
+// pairs one option's title with another's words; or, for an author's call
+// whose words name none, its block alone when it holds its bounds and
+// reads as these words' block (its count of options, a title's word in
+// them), each option replying its own title and effect. nil for none, and
+// the card draws the call from its words.
+func callDetail(details map[string]fixwork.CallDetail, thread, words string, options []string, authors bool) *fixwork.CallDetail {
+	d, ok := fixwork.CallDetailFor(details, thread, words, options, authors)
 	if !ok {
 		return nil
 	}
@@ -220,7 +221,7 @@ func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *
 		call := FixerCall{Thread: c.Thread, URL: c.URL, Priority: n.Priority, Place: n.Place, Magnums: true, Words: words,
 			Options: options, At: c.At}
 		if c.Detail != nil {
-			call.Detail = callDetail(map[string]fixwork.CallDetail{n.ID: *c.Detail}, n.ID, options, authors)
+			call.Detail = callDetail(map[string]fixwork.CallDetail{n.ID: *c.Detail}, n.ID, words, options, authors)
 		}
 		out = append(out, call)
 		needs = append(needs, textx.Clip(execx.Redact(fixerText(c.Entry)), fixNeedMax))
