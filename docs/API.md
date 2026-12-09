@@ -25691,6 +25691,11 @@ func AnswerOf(replies []agents.ThreadReply) string
 func AnsweredOf(entries []string, answered map[string]bool) []string
     AnsweredOf are the comment ids of entries that answered holds, sorted.
 
+func AttachedTokens(body, prefix string) []string
+    AttachedTokens are the tokens of the lines `![<token>](<attachment URL>)`,
+    alone on their lines, whose token starts with prefix, each once, in the
+    order they come: the attach lines a retake of the factory's left.
+
 func AttachmentURL(u string) bool
     AttachmentURL reports whether u is a GitHub attachment: the user-attachments
     assets URL followed by an id with no spaces or quotes (nor any other

@@ -204,6 +204,21 @@ func TestReadAttachedMapsEachTokenToItsUpload(t *testing.T) {
 	}
 }
 
+func TestAttachedTokensAreThoseOfAPrefixOnTheirOwnLinesEachOnce(t *testing.T) {
+	body := description(shotA, shotB, shotC, shotF, shotD) + appended(
+		"![magnum-retake-a1b2c3-01]("+newShot+")",
+		"![Settings page]("+shotG+")",
+		"![magnum-retake-01]("+shotE+")",
+		"see ![magnum-retake-02]("+shotE+") inline",
+		"![magnum-retake-a1b2c3-01]("+shotG+")",
+		"![magnum-retake-03](https://example.com/x.png)",
+	)
+	got := AttachedTokens(body, "magnum-retake-")
+	if want := []string{"magnum-retake-a1b2c3-01", "magnum-retake-01"}; !slices.Equal(got, want) {
+		t.Errorf("AttachedTokens = %q, want %q (an inline image, another alt or a link off GitHub's uploads is none)", got, want)
+	}
+}
+
 func TestReadAttachedTakesTheLastLineOfATokenAndOnlyALineAloneThatIsAnUpload(t *testing.T) {
 	body := "intro\n" +
 		"![t1](" + shotA + ")\n" + // an older line of the same token

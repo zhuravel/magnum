@@ -25,13 +25,23 @@ package factory
 //     each image's page and state on the fix row (Runtime.AskFix) from
 //     images.json, the factory's file of ids, paths and states, never PR
 //     text. Its verdict is the QA verdict, one page per image by its token;
-//     the images it could not capture walk once more, with that verdict as
-//     notes. The walk ends with the browser, the server and the fix copy
-//     let go.
+//     a page counts only when its probe shows the image's page, and its PNG
+//     (opened inside the run's folder) is copied to retake/shots, which the
+//     upload reads. The images it could not capture walk once more, with
+//     that verdict as notes. A walk whose ask has not come back is capped
+//     from its run's start, as one at work is. A hold of launches (memory,
+//     a drain) or you in an earlier walker's pane is a wait of 5 minutes,
+//     never a failed walk. The walk ends with the browser, the server and
+//     the fix copy let go; while it runs, the release sweep of idle copies
+//     and a held loop's settle leave the copy to it (retakeHoldsCopy,
+//     retakeAtWork), and a held loop's retake walks as an idle one's does.
 //   - The upload: the new PNGs go up as your login (`gh pr edit --attach
 //     <png>#<token>`, which appends "![<token>](<URL>)" to the description,
 //     or the repository's [factory.repo.qa] attach), and the description is
 //     read back for each token's URL: a partial upload keeps what went up.
+//     A token is the retake's own (magnum-retake-<6 hex>-NN), and a URL
+//     counts only from a line this attach added, so a line an earlier
+//     retake left is never swapped in.
 //     Then the factory swaps each stale image's URL for its new one and
 //     drops the appended lines in one edit (gh's --attach rewrites no
 //     <img src>: docs/spikes.md, S1), with the line ends gh trims off the
@@ -40,15 +50,22 @@ package factory
 //     is read and swapped again. The first try and three more, after 1, 5
 //     and 15 minutes. An image no longer in the description is dropped.
 //     The factory never writes back an older description: that could undo
-//     an edit someone made in between.
+//     an edit someone made in between. The upload and the swap write begin,
+//     ok and fail events.
+//   - The settle: 5 minutes after the swap the description is read again
+//     (a PR agent may publish its own a minute or two later), and a swap
+//     written over is made again with the URLs it has, at most twice.
 //   - The end: one news alert names the pages of the images the description
 //     shows now (by path: the factory's events scrub hosts, links too). A
 //     retake that failed is the factory's alert (retakeFailedLead), which
 //     counts as the factory's wait (NeedFactory) while the record says it
-//     failed, never as your call, and names its cause.
+//     failed, never as your call, and names its cause. Every end before the
+//     swap held (a failure, a merge, a moved head) drops the lines its
+//     uploads appended, in one more edit at most, with its events.
 //   - A PR that merged or closed ends its retake quietly. One whose head
-//     moved ends it too, and the end of its next loop retakes its images at
-//     the new head (Carry). A new loop of the PR waits behind a walk that
+//     moved walks again at the new head while no loop is queued, three
+//     times at most; else it ends, and the end of its next loop retakes its
+//     images at that head (Carry). A new loop of the PR waits behind a walk that
 //     runs (startFix); one that begins while the retake waits (for the QA
 //     lock, a heavy slot or its next pass) goes first, and its end takes
 //     the retake's images on (carriedShots). A daemon stop cuts the walk
@@ -62,8 +79,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -76,6 +95,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
@@ -96,6 +116,7 @@ const (
 	// The steps of a retake (retakeRecord.Step).
 	retakeWalk   = "walk"
 	retakeUpload = "upload"
+	retakeSettle = "settle"
 	retakeDone   = "done"
 	retakeFailed = "failed"
 	// retakeBoots are the boots of one pass (QA's: qaBootMore more),
@@ -116,6 +137,21 @@ const (
 	retakeSpace = " \t\r\n"
 	// retakeAttachTimeout bounds one upload command.
 	retakeAttachTimeout = 5 * time.Minute
+	// retakeSettleWait is how long after a swap the retake reads the
+	// description again before it says the description shows the images: a
+	// PR agent publishes its description a minute or two after a PR event.
+	retakeSettleWait = 5 * time.Minute
+	// retakeSettles are the swaps a retake makes again after the settle read
+	// the description written over.
+	retakeSettles = 2
+	// retakeMoves are the moves of a PR's head a retake walks again at.
+	retakeMoves = 3
+	// retakeShotBytes is the largest PNG a retake uploads: GitHub takes
+	// images up to 10 MB.
+	retakeShotBytes = 10 << 20
+	// retakeHoldWait is how long a walk that a hold of starts stopped waits
+	// before it starts again.
+	retakeHoldWait = 5 * time.Minute
 )
 
 var (
@@ -132,9 +168,10 @@ var (
 // passes, boots of the pass, walks, runs and failed uploads, when its next
 // try is due, the walk at work, the notes of a walk again (its verdict,
 // relative to the work's folder), the description's line ends before the
-// first upload (Tail), whether the end of the PR's next loop takes its
-// images on (Carry: its head moved), and the failure's or the quiet end's
-// words.
+// first upload (Tail), the swaps made again after the settle's read
+// (Settles), the head's moves it walked again at (Moves), whether the end
+// of the PR's next loop takes its images on (Carry: its head moved), and
+// the failure's or the quiet end's words.
 type retakeRecord struct {
 	Loop    time.Time    `json:"loop"`
 	Head    string       `json:"head,omitempty"`
@@ -145,6 +182,8 @@ type retakeRecord struct {
 	Walks   int          `json:"walks,omitempty"`
 	Runs    int          `json:"runs,omitempty"`
 	Uploads int          `json:"uploads,omitempty"`
+	Settles int          `json:"settles,omitempty"`
+	Moves   int          `json:"moves,omitempty"`
 	Next    time.Time    `json:"next,omitzero"`
 	Run     *retakeRun   `json:"run,omitempty"`
 	Notes   string       `json:"notes,omitempty"`
@@ -186,8 +225,9 @@ type retakeRun struct {
 // the fix copy its server runs in, the walker's copy, its cap, its boot (a
 // goroutine: done closes when it ends, ready and err its outcome), its
 // browser and its ask (asked once the walker was asked, askErr its
-// failure), and what it releases: the QA lock, the heavy slot, the drain's
-// work item.
+// failure, askN the ask's number: an ask that returns after its walk ended
+// sets neither), and what it releases: the QA lock, the heavy slot, the
+// drain's work item.
 type retakeSession struct {
 	server, walker Copy
 	cap            time.Duration
@@ -196,6 +236,7 @@ type retakeSession struct {
 	browser        bool
 	asked          bool
 	askErr         error
+	askN           int
 	cancel         func()
 	done           chan struct{}
 	release        func()
@@ -246,12 +287,23 @@ func (e *Engine) retakeAtWork(w registry.PRWork) bool {
 }
 
 // retakeHoldsCopy reports whether PR work w's retake holds its fix copy:
-// from its loop's end until its walk ends or a pass fails (the next pass
-// claims it again), while no new loop began. No park's release lets it go
-// (payFixParks).
+// its walk runs, or from its loop's end until its walk ends or a pass
+// fails (the next pass claims it again), while no new loop began. Neither
+// a park's release (payFixParks) nor the release sweep of an idle work
+// (fixEnded) lets it go.
 func (e *Engine) retakeHoldsCopy(w registry.PRWork) bool {
+	if e.retakeSessionOf(w.ID) != nil {
+		return true
+	}
 	rec, ok, err := e.readRetake(w)
-	return err == nil && ok && rec.Step == retakeWalk && w.Phase == registry.PRWorkIdle && !e.now().Before(rec.Next)
+	return err == nil && ok && rec.Step == retakeWalk && retakeTends(w) && !e.now().Before(rec.Next)
+}
+
+// retakeTends reports whether PR work w's retake may walk now: no loop of
+// the PR runs or waits to (idle), or the one it ended waits for your call
+// (held), which runs nothing in the copy.
+func retakeTends(w registry.PRWork) bool {
+	return w.Phase == registry.PRWorkIdle || w.Phase == registry.PRWorkHeld
 }
 
 // retakeNote says what a retake did or waits on, as a fix.retake event.
@@ -341,8 +393,11 @@ func (e *Engine) beginRetake(ctx context.Context, w registry.PRWork, l fixLoop) 
 	if v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number); err == nil {
 		rec.Head = v.HeadSHA // else the walk reads it
 	}
+	id := make([]byte, 3) // the retake's own tokens: no line an earlier retake left is ever read for one of its images
+	_, _ = rand.Read(id)
 	for i, s := range shots {
-		rec.Shots = append(rec.Shots, retakeShot{URL: s.URL, Page: s.Page, State: s.State, Token: fmt.Sprintf("%s%02d", retakeTokenPrefix, i+1)})
+		rec.Shots = append(rec.Shots, retakeShot{URL: s.URL, Page: s.Page, State: s.State,
+			Token: fmt.Sprintf("%s%s-%02d", retakeTokenPrefix, hex.EncodeToString(id), i+1)})
 	}
 	n := textx.Count(len(rec.Shots), "screenshot", "screenshots")
 	if why := e.retakeUnrunnable(w); why != "" {
@@ -353,8 +408,10 @@ func (e *Engine) beginRetake(ctx context.Context, w registry.PRWork, l fixLoop) 
 	if err := e.writeRetake(w, &rec); err != nil {
 		e.log.Warn("fix lane: begin a retake", "work", w.ID, "err", err)
 		return retakeStart{say: func(ctx context.Context) {
-			e.retakeNote(ctx, w, registry.PhaseFail, fmt.Sprintf("the retake of %s its fix made stale cannot be recorded (%s): "+
-				"retaken by no one", n, textx.Clip(err.Error(), retakeWhyRunes)))
+			msg := fmt.Sprintf("%s%s its fix made stale: its record cannot be written (%s)", retakeFailedLead, n,
+				textx.Clip(err.Error(), retakeWhyRunes))
+			e.retakeNote(ctx, w, registry.PhaseFail, msg)
+			e.alert(ctx, w.TaskID, retakeKey(w)+": "+msg)
 		}}
 	}
 	return retakeStart{holds: true, say: func(ctx context.Context) {
@@ -395,10 +452,10 @@ func (e *Engine) retakeUnrunnable(w registry.PRWork) string {
 }
 
 // tendRetakes tends each retake at work (the lane's pass with the key on)
-// of a PR with no loop (idle), or whose walk runs (a new loop waits behind
-// it, queued); one whose PR has a loop again waits for its end, which takes
-// its images on. It ends each walk's session whose work has none at work
-// any more.
+// of a PR with no loop or a loop held for your call (retakeTends), or whose
+// walk runs (a new loop waits behind it, queued); one whose PR has a loop
+// again waits for its end, which takes its images on. It ends each walk's
+// session whose work has none at work any more.
 func (e *Engine) tendRetakes(ctx context.Context) {
 	rows, err := e.reg.PRWorkIn(ctx, registry.PRWorkIdle, registry.PRWorkHeld, registry.PRWorkQueued)
 	if err != nil {
@@ -412,7 +469,7 @@ func (e *Engine) tendRetakes(ctx context.Context) {
 			e.log.Warn("fix lane: read a retake", "work", w.ID, "err", err)
 			continue
 		}
-		if !ok || (rec.Step != retakeWalk && rec.Step != retakeUpload) || w.Phase != registry.PRWorkIdle && e.retakeSessionOf(w.ID) == nil {
+		if !ok || !slices.Contains([]string{retakeWalk, retakeUpload, retakeSettle}, rec.Step) || !retakeTends(w) && e.retakeSessionOf(w.ID) == nil {
 			continue
 		}
 		tended[w.ID] = true
@@ -429,20 +486,21 @@ func (e *Engine) tendRetakes(ctx context.Context) {
 }
 
 // tendRetake moves PR work w's retake (rec) on by a step, once its next try
-// is due: a PR that moved on ends it quietly.
+// is due: a PR that merged or closed ends it quietly, and one whose head
+// moved walks again there (retakeMovedHead).
 func (e *Engine) tendRetake(ctx context.Context, w registry.PRWork, rec retakeRecord) {
 	if e.now().Before(rec.Next) {
 		return
 	}
-	why, wait := e.retakeMoot(ctx, w, &rec)
+	why, head, wait := e.retakeMoot(ctx, w, &rec)
 	switch {
 	case wait:
 		return
 	case why != "":
-		e.endRetakeSession(ctx, w, rec.Step == retakeWalk)
-		rec.Step, rec.Why, rec.Run, rec.Carry = retakeDone, why, nil, strings.HasPrefix(why, retakeHeadMoved)
-		e.saveRetake(w, &rec)
-		e.retakeNote(ctx, w, registry.PhaseInfo, "the retake ends: "+why)
+		e.endRetake(ctx, w, &rec, why, false)
+		return
+	case head != "":
+		e.retakeMovedHead(ctx, w, &rec, head)
 		return
 	}
 	switch rec.Step {
@@ -450,32 +508,74 @@ func (e *Engine) tendRetake(ctx context.Context, w registry.PRWork, rec retakeRe
 		e.retakeWalkStep(ctx, w, &rec)
 	case retakeUpload:
 		e.retakeUploadStep(ctx, w, &rec)
+	case retakeSettle:
+		e.retakeSettleStep(ctx, w, &rec)
 	}
 }
 
 // retakeMoot says why PR work w's retake has nothing left to do (magnum's
-// registry reads its PR merged or closed, or its head moved: the next
-// loop's end retakes at the new one); wait when GitHub does not tell the
-// head now. A record with no head takes the PR's.
-func (e *Engine) retakeMoot(ctx context.Context, w registry.PRWork, rec *retakeRecord) (why string, wait bool) {
+// registry reads its PR merged or closed), or the head its PR moved to
+// while it walked or uploaded (a settle's swap is made: it reads no head);
+// wait when GitHub does not tell the head now. A record with no head takes
+// the PR's.
+func (e *Engine) retakeMoot(ctx context.Context, w registry.PRWork, rec *retakeRecord) (why, head string, wait bool) {
 	if e.d.Fixes != nil {
 		if ci, err := e.heldCI(ctx, PRRef{Repo: w.Repo, Number: w.Number}); err == nil && ci.Found && ci.PR.GHState != store.GHOpen {
-			return "the PR merged or closed", false
+			return "the PR merged or closed", "", false
 		}
+	}
+	if rec.Step == retakeSettle {
+		return "", "", false
 	}
 	v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number)
 	if err != nil {
 		e.fixNote(ctx, w, "retake: head", "the retake waits to read the PR's head: "+textx.Clip(textx.FirstLine(err.Error()), retakeWhyRunes))
-		return "", true
+		return "", "", true
 	}
 	if rec.Head == "" {
 		rec.Head = v.HeadSHA
 	}
 	if !strings.EqualFold(v.HeadSHA, rec.Head) {
-		return fmt.Sprintf("%s from %s to %s: the end of its next loop retakes at its head", retakeHeadMoved, textx.ShortSHA(rec.Head),
-			textx.ShortSHA(v.HeadSHA)), false
+		return "", v.HeadSHA, false
 	}
-	return "", false
+	return "", "", false
+}
+
+// endRetake ends PR work w's retake (rec) quietly (why): its walk's session
+// and the fix copy it held go, the lines its uploads appended leave the
+// description, and with carry the end of the PR's next loop takes its
+// images on.
+func (e *Engine) endRetake(ctx context.Context, w registry.PRWork, rec *retakeRecord, why string, carry bool) {
+	e.endRetakeSession(ctx, w, rec.Step == retakeWalk)
+	rec.Step, rec.Why, rec.Run, rec.Next, rec.Carry = retakeDone, why, nil, time.Time{}, carry
+	e.saveRetake(w, rec)
+	e.retakeNote(ctx, w, registry.PhaseInfo, "the retake ends: "+why)
+	e.dropRetakeLines(ctx, w, rec)
+}
+
+// retakeMovedHead takes the move of PR work w's head to head during its
+// retake (rec): the images it captured or uploaded show the old head, so it
+// walks again at the new one, its walk's session and the fix copy let go
+// (the next claim checks out the new head), at most retakeMoves times. A
+// loop of the PR that waits (queued) takes the images on at its end
+// instead, as does a head that keeps moving.
+func (e *Engine) retakeMovedHead(ctx context.Context, w registry.PRWork, rec *retakeRecord, head string) {
+	moved := fmt.Sprintf("%s from %s to %s", retakeHeadMoved, textx.ShortSHA(rec.Head), textx.ShortSHA(head))
+	if w.Phase == registry.PRWorkQueued || rec.Moves >= retakeMoves {
+		e.endRetake(ctx, w, rec, moved+": the end of its next loop retakes at its head", true)
+		return
+	}
+	e.endRetakeSession(ctx, w, rec.Step == retakeWalk)
+	rec.Moves++
+	rec.Head, rec.Step, rec.Run, rec.Next, rec.Notes = head, retakeWalk, nil, time.Time{}, ""
+	rec.Boots, rec.Walks, rec.Uploads, rec.Passes = 0, 0, 0, 0
+	for i := range rec.Shots {
+		if s := &rec.Shots[i]; s.open() {
+			s.Shot, s.New = "", ""
+		}
+	}
+	e.saveRetake(w, rec)
+	e.retakeNote(ctx, w, registry.PhaseInfo, fmt.Sprintf("%s: it walks again at %s", moved, textx.ShortSHA(head)))
 }
 
 // retakeSessionOf is PR work id's walk session, nil for none.
@@ -508,11 +608,37 @@ func (e *Engine) retakeWalkStep(ctx context.Context, w registry.PRWork, rec *ret
 		e.retakeBootFailed(ctx, w, rec, sess, berr)
 	case !browser:
 		e.retakeAsk(ctx, w, rec, sess)
+	case askErr != nil && retakeAskWaits(askErr):
+		e.retakeAskHeld(ctx, w, rec, askErr)
 	case askErr != nil:
 		e.retakeWalkFailed(ctx, w, rec, sess, "the walker did not start: "+textx.Clip(textx.FirstLine(scrub.Text(askErr.Error())), retakeWhyRunes), "")
 	case asked:
 		e.retakeVerdict(ctx, w, rec, sess)
+	case rec.Run != nil && e.now().Sub(rec.Run.Began) > sess.cap: // its ask still runs
+		e.retakeWalkFailed(ctx, w, rec, sess, fmt.Sprintf("the walker did not start within %s", textx.DurationWords(sess.cap)), "")
 	}
+}
+
+// retakeAskWaits reports whether err, an ask of the retake's walker that
+// failed, is a hold of starts rather than a failure of the walk: the
+// daemon's drain or a hold of the engine's, a pause of the role's kind,
+// the Mac's memory, a logged-out CLI (runtime.WaitError), or a pane you
+// are in or whose agent is at work.
+func retakeAskWaits(err error) bool {
+	_, wait := errors.AsType[*runtime.WaitError](err)
+	return wait || errors.Is(err, runtime.ErrDraining) || errors.Is(err, agents.ErrHumanActive) || errors.Is(err, agents.ErrBusy)
+}
+
+// retakeAskHeld takes an ask of PR work w's walker that a hold of starts
+// stopped (why): no walk counts, the session (its server, browser, QA lock
+// and heavy slot) goes while the fix copy stays, and the walk starts again
+// after retakeHoldWait, said once.
+func (e *Engine) retakeAskHeld(ctx context.Context, w registry.PRWork, rec *retakeRecord, why error) {
+	e.endRetakeSession(ctx, w, false)
+	rec.Run, rec.Boots, rec.Next = nil, 0, e.now().Add(retakeHoldWait).UTC()
+	e.saveRetake(w, rec)
+	e.fixNote(ctx, w, "retake: held: "+why.Error(), "the retake's walk waits: "+textx.Clip(textx.FirstLine(scrub.Text(why.Error())),
+		retakeWhyRunes))
 }
 
 // startRetakeSession starts PR work w's walk: once no hold stops launches
@@ -680,6 +806,17 @@ func (e *Engine) retakeAsk(ctx context.Context, w registry.PRWork, rec *retakeRe
 		e.failRetake(ctx, w, rec, "no factory role "+config.FactoryRetakeWalkerRole)
 		return
 	}
+	// A walker an earlier walk left live would take no prompt (AskFix sends
+	// a session's first prompt once): it is parked first, and while you are
+	// in its pane the walk waits for you to leave.
+	if err := e.d.Runtime.EndAskFix(context.WithoutCancel(ctx), w, role.Name); err != nil {
+		if retakeAskWaits(err) {
+			e.fixNote(ctx, w, "retake: park: "+err.Error(), "the retake waits to park its earlier walker: "+
+				textx.Clip(textx.FirstLine(scrub.Text(err.Error())), retakeWhyRunes))
+			return
+		}
+		e.log.Warn("fix lane: park a retake's earlier walker", "work", w.ID, "err", err)
+	}
 	run, err := e.newRetakeRun(w, rec, sess)
 	if err != nil {
 		e.retakeWalkFailed(ctx, w, rec, sess, "its run folder: "+textx.Clip(err.Error(), retakeWhyRunes), "")
@@ -704,6 +841,8 @@ func (e *Engine) retakeAsk(ctx context.Context, w registry.PRWork, rec *retakeRe
 	e.saveRetake(w, rec)
 	e.retakeMu.Lock()
 	sess.browser, sess.asked, sess.askErr = true, false, nil
+	sess.askN++
+	n := sess.askN
 	e.retakeMu.Unlock()
 	e.retakeNote(ctx, w, registry.PhaseOK, fmt.Sprintf("walk %d: the copy's server answers and the factory's Chrome runs: %s captures %s",
 		run.N, role.Name, textx.Count(len(openShots(rec.Shots)), "image", "images")))
@@ -711,7 +850,9 @@ func (e *Engine) retakeAsk(ctx context.Context, w registry.PRWork, rec *retakeRe
 	e.bg.Go(func() {
 		_, err := e.d.Runtime.AskFix(actx, w, role, prompt, sess.server.Path, env)
 		e.retakeMu.Lock()
-		sess.asked, sess.askErr = err == nil, err
+		if sess.askN == n { // a walk the cap ended while its ask ran is not this one
+			sess.asked, sess.askErr = err == nil, err
+		}
 		e.retakeMu.Unlock()
 	})
 }
@@ -822,17 +963,82 @@ func (e *Engine) retakeVerdict(ctx context.Context, w registry.PRWork, rec *reta
 		if s.Left != "" || s.Shot != "" {
 			continue
 		}
+		why := cmp.Or(textx.Clip(scrub.Text(blocked[s.Token]), retakeWhyRunes), "the walker named it nowhere")
 		if p, ok := pages[s.Token]; ok {
-			s.Shot = path.Join(run.Dir, p.Shot)
-			continue
+			shot, refused := e.keepRetakeShot(w, *run, *s, p)
+			if refused == "" {
+				s.Shot = shot
+				continue
+			}
+			why = refused
 		}
-		left = append(left, s.Page+" ("+s.State+"): "+cmp.Or(textx.Clip(scrub.Text(blocked[s.Token]), retakeWhyRunes), "the walker named it nowhere"))
+		left = append(left, s.Page+" ("+s.State+"): "+why)
 	}
 	if len(left) > 0 {
 		e.retakeWalkFailed(ctx, w, rec, sess, "it did not retake "+strings.Join(left, "; "), file)
 		return
 	}
 	e.endRetakeWalk(ctx, w, rec)
+}
+
+// retakeShotsDir is the folder, in a PR work's, of the PNGs a retake
+// uploads: the factory's copies of the walker's shots.
+const retakeShotsDir = "retake/shots"
+
+// keepRetakeShot keeps page p of walk run, image s's, that readQAVerdict
+// took: its probe must show the image's page (its path, a trailing slash
+// aside), and its PNG, opened inside the run's folder (openInRun: never a
+// link out of it), is copied to the work's retakeShotsDir, which the upload
+// reads. It returns the copy (relative to the work's folder), or why the
+// page is refused.
+func (e *Engine) keepRetakeShot(w registry.PRWork, run retakeRun, s retakeShot, p QAPage) (shot, refused string) {
+	runPath := filepath.Join(e.workDir(w), filepath.FromSlash(run.Dir))
+	probe, err := readQAProbe(runPath, p.Probe)
+	if err != nil {
+		return "", "its probe: " + qaFileWhy(p.Probe, err)
+	}
+	if got, ok := retakePagePath(probe.URL); !ok || got != retakePagePathOf(s.Page) {
+		return "", fmt.Sprintf("its probe shows %s, not the image's page", textx.Clip(cmp.Or(got, "no page of the server"), retakeWhyRunes))
+	}
+	f, err := openInRun(runPath, p.Shot)
+	if err != nil {
+		return "", "its shot: " + qaFileWhy(p.Shot, err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, retakeShotBytes+1))
+	switch {
+	case err != nil:
+		return "", "its shot does not read: " + textx.Clip(err.Error(), retakeWhyRunes)
+	case len(b) > retakeShotBytes:
+		return "", fmt.Sprintf("its shot is over %d MB, more than GitHub takes", retakeShotBytes>>20)
+	}
+	rel := path.Join(retakeShotsDir, s.Token+".png")
+	file := filepath.Join(e.workDir(w), filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return "", "its copy: " + err.Error()
+	}
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		return "", "its copy: " + err.Error()
+	}
+	return rel, ""
+}
+
+// retakePagePath is the path of raw, a URL the probe saw, a trailing slash
+// aside ("/" for none); ok is false when raw does not parse.
+func retakePagePath(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	return retakePagePathOf(u.EscapedPath()), true
+}
+
+// retakePagePathOf is page's path alone (its query and fragment off), a
+// trailing slash aside, "/" for none.
+func retakePagePathOf(page string) string {
+	p, _, _ := strings.Cut(page, "?")
+	p, _, _ = strings.Cut(p, "#")
+	return cmp.Or(strings.TrimSuffix(p, "/"), "/")
 }
 
 // retakeWalkFailed takes a walk of PR work w that failed or left images
@@ -934,15 +1140,17 @@ func (e *Engine) stopRetakes(ctx context.Context) {
 
 // retakeUploadStep uploads the PNGs of PR work w's retake that are not up
 // yet and swaps the uploaded ones into the description, read fresh each
-// time; a try that falls short waits for the next, and the last ends the
-// retake with what it could not do.
+// time (what went up is swapped in even when the rest did not); a try that
+// falls short waits for the next, and the last ends the retake with what
+// it could not do. Once every image is swapped or left, the retake settles
+// (retakeSettleStep) before it says so.
 func (e *Engine) retakeUploadStep(ctx context.Context, w registry.PRWork, rec *retakeRecord) {
 	why := e.uploadShots(ctx, w, rec)
-	if swap := e.swapShots(ctx, w, rec); why == "" { // what went up is swapped in even when the rest did not
+	if swap := e.swapShots(ctx, w, rec); why == "" {
 		why = swap
 	}
 	if why == "" && !slices.ContainsFunc(rec.Shots, func(s retakeShot) bool { return s.open() }) {
-		e.finishRetake(ctx, w, rec)
+		e.settleRetake(ctx, w, rec)
 		return
 	}
 	rec.Uploads++
@@ -953,13 +1161,85 @@ func (e *Engine) retakeUploadStep(ctx context.Context, w registry.PRWork, rec *r
 	wait := retakeUploadWaits[rec.Uploads-1]
 	rec.Next = e.now().Add(wait).UTC()
 	e.saveRetake(w, rec)
-	e.retakeNote(ctx, w, registry.PhaseFail, fmt.Sprintf("upload try %d: %s; it tries again in %s", rec.Uploads, why, textx.DurationWords(wait)))
+	e.retakeNote(ctx, w, registry.PhaseInfo, fmt.Sprintf("upload try %d: %s; it tries again in %s", rec.Uploads, why, textx.DurationWords(wait)))
+}
+
+// settleRetake has PR work w's retake, swapped, read the description again
+// after retakeSettleWait (retakeSettleStep), or ends it at once when it
+// swapped nothing.
+func (e *Engine) settleRetake(ctx context.Context, w registry.PRWork, rec *retakeRecord) {
+	if !slices.ContainsFunc(rec.Shots, func(s retakeShot) bool { return s.Swapped }) {
+		e.finishRetake(ctx, w, rec)
+		return
+	}
+	rec.Step, rec.Next = retakeSettle, e.now().Add(retakeSettleWait).UTC()
+	e.saveRetake(w, rec)
+}
+
+// retakeSettleStep reads the description of PR work w again, its retake's
+// settle wait past: the swap held, and the retake ends well; or a bot or a
+// person wrote it over (an old URL back, its new one gone), and the retake
+// swaps those images again with the URLs it has, at most retakeSettles
+// times, then fails. An image the description no longer shows is left.
+func (e *Engine) retakeSettleStep(ctx context.Context, w registry.PRWork, rec *retakeRecord) {
+	body, err := e.d.GitHub.PRBody(ctx, w.Repo, w.Number)
+	if err != nil {
+		rec.Next = e.now().Add(time.Minute).UTC()
+		e.saveRetake(w, rec)
+		e.fixNote(ctx, w, "retake: settle", "the retake waits to read the PR's description again: "+
+			textx.Clip(textx.FirstLine(err.Error()), retakeWhyRunes))
+		return
+	}
+	images := fixwork.DescriptionImages(body)
+	lost := 0
+	for i := range rec.Shots {
+		s := &rec.Shots[i]
+		switch {
+		case !s.Swapped || slices.Contains(images, s.New) && !slices.Contains(images, s.URL):
+		case !slices.Contains(images, s.New) && !slices.Contains(images, s.URL):
+			s.Swapped, s.Left = false, retakeGone
+			e.retakeNote(ctx, w, registry.PhaseInfo, "the image of "+s.Page+" is no longer in the PR's description: dropped")
+		default:
+			s.Swapped = false
+			lost++
+		}
+	}
+	if lost == 0 {
+		e.finishRetake(ctx, w, rec)
+		return
+	}
+	rec.Settles++
+	if rec.Settles > retakeSettles {
+		e.failRetake(ctx, w, rec, fmt.Sprintf("the description was written over again after each of %d swaps (a bot or a person "+
+			"writes the old images back)", rec.Settles))
+		return
+	}
+	e.retakeNote(ctx, w, registry.PhaseInfo, fmt.Sprintf("the description shows the old URL of %s again (written over after the "+
+		"swap): it swaps them again", textx.Count(lost, "image", "images")))
+	rec.Step, rec.Uploads, rec.Next = retakeUpload, 0, time.Time{}
+	e.retakeUploadStep(ctx, w, rec)
+}
+
+// retakeTokens are the tokens whose appended lines a swap or an end of PR
+// work w's retake (rec) drops from body: its own, and those any earlier
+// retake of the factory's left (retakeTokenPrefix: never a line of anyone
+// else's).
+func retakeTokens(rec *retakeRecord, body string) []string {
+	tokens := fixwork.AttachedTokens(body, retakeTokenPrefix)
+	for _, s := range rec.Shots {
+		if !slices.Contains(tokens, s.Token) {
+			tokens = append(tokens, s.Token)
+		}
+	}
+	return tokens
 }
 
 // uploadShots uploads each captured image of rec with no upload yet (an
 // image no longer in the description is left), and reads the description
-// back for their URLs: why names what fell short ("" when every one went
-// up).
+// back for their URLs: a token's URL counts only from a line this upload
+// added (one the description held before it, an earlier try's or
+// retake's, never). why names what fell short ("" when every one went
+// up). Its begin and its end are fix.retake events.
 func (e *Engine) uploadShots(ctx context.Context, w registry.PRWork, rec *retakeRecord) string {
 	body, err := e.d.GitHub.PRBody(ctx, w.Repo, w.Number)
 	if err != nil {
@@ -976,38 +1256,54 @@ func (e *Engine) uploadShots(ctx context.Context, w registry.PRWork, rec *retake
 	if len(files) == 0 {
 		return ""
 	}
-	repo, _ := e.cfg.FactoryRepo(w.Repo)
-	var argv []string
-	if repo.QA != nil {
-		argv = repo.QA.AttachArgs(w.Repo, w.Number, files)
-	}
 	if rec.Tail == "" {
 		rec.Tail = body[len(strings.TrimRight(body, retakeSpace)):]
 	}
+	repo, _ := e.cfg.FactoryRepo(w.Repo)
+	var argv []string
+	how := "gh pr edit --attach, as your login"
+	if repo.QA != nil {
+		if argv = repo.QA.AttachArgs(w.Repo, w.Number, files); argv != nil {
+			how = "the repository's attach command"
+		}
+	}
+	e.retakeNote(ctx, w, registry.PhaseBegin, fmt.Sprintf("uploads %s (%s)", textx.Count(len(files), "image", "images"), how))
+	before := fixwork.ReadAttached(body, tokens)
 	dir := filepath.Join(e.workDir(w), "retake")
 	aerr := e.d.GitHub.AttachPRFiles(ctx, w.Repo, w.Number, dir, argv, files)
 	after, err := e.d.GitHub.PRBody(ctx, w.Repo, w.Number)
 	if err != nil {
-		return "the description does not read after the upload: " + textx.Clip(textx.FirstLine(err.Error()), retakeWhyRunes)
+		why := "the description does not read after the upload: " + textx.Clip(textx.FirstLine(err.Error()), retakeWhyRunes)
+		e.retakeNote(ctx, w, registry.PhaseFail, "the upload: "+why)
+		return why
 	}
 	got := fixwork.ReadAttached(after, tokens)
 	missing := 0
 	for i := range rec.Shots {
 		s := &rec.Shots[i]
-		if u, ok := got[s.Token]; ok && s.New == "" {
-			s.New = u
-		} else if slices.Contains(tokens, s.Token) {
-			missing++
+		if !slices.Contains(tokens, s.Token) {
+			continue
 		}
+		if u, ok := got[s.Token]; ok && u != before[s.Token] {
+			s.New = u
+			continue
+		}
+		missing++
 	}
 	e.saveRetake(w, rec)
+	var why string
 	switch {
 	case missing > 0 && aerr != nil:
-		return fmt.Sprintf("%s did not go up: %s", textx.Count(missing, "image", "images"),
+		why = fmt.Sprintf("%s did not go up: %s", textx.Count(missing, "image", "images"),
 			textx.Clip(textx.FirstLine(scrub.Text(aerr.Error())), retakeWhyRunes))
 	case missing > 0:
-		return fmt.Sprintf("%s did not show in the description after the upload", textx.Count(missing, "image", "images"))
+		why = fmt.Sprintf("%s did not show in the description after the upload", textx.Count(missing, "image", "images"))
 	}
+	if why != "" {
+		e.retakeNote(ctx, w, registry.PhaseFail, "the upload: "+why)
+		return why
+	}
+	e.retakeNote(ctx, w, registry.PhaseOK, fmt.Sprintf("%s went up", textx.Count(len(files), "image", "images")))
 	return ""
 }
 
@@ -1024,49 +1320,33 @@ func (e *Engine) leaveGone(ctx context.Context, w registry.PRWork, rec *retakeRe
 }
 
 // swapShots swaps each uploaded image of rec into the description, read
-// fresh (an appended line whose upload's read-back failed gives its URL
-// here), in one edit that also drops the lines the uploads appended (and
+// fresh, in one edit that also drops the lines the uploads appended (and
 // gives the description back the line ends gh's --attach trims off its
-// end before it appends them: rec.Tail), and reads it back: each image whose new URL it shows, its old one gone, is
-// swapped. why names what fell short ("" when all are in): an edit that
-// failed, or a description written over in between (the swap gone), which
-// the next try reads and swaps again.
+// end before it appends them: rec.Tail), and reads it back: each image
+// whose new URL it shows, its old one gone, is swapped. why names what
+// fell short ("" when all are in): an edit that failed, or a description
+// written over in between (the swap gone), which the next try reads and
+// swaps again. The edit's begin and end are fix.retake events.
 func (e *Engine) swapShots(ctx context.Context, w registry.PRWork, rec *retakeRecord) string {
 	body, err := e.d.GitHub.PRBody(ctx, w.Repo, w.Number)
 	if err != nil {
 		return "the description does not read: " + textx.Clip(textx.FirstLine(err.Error()), retakeWhyRunes)
 	}
 	e.leaveGone(ctx, w, rec, body)
-	tokens := make([]string, 0, len(rec.Shots))
-	for _, s := range rec.Shots {
-		tokens = append(tokens, s.Token)
-	}
-	up := fixwork.ReadAttached(body, tokens) // an upload whose read-back failed
 	swap := map[string]string{}
-	for i := range rec.Shots {
-		s := &rec.Shots[i]
-		if u, ok := up[s.Token]; ok && s.New == "" && s.Shot != "" {
-			s.New = u
-		}
+	for _, s := range rec.Shots {
 		if s.open() && s.New != "" {
 			swap[s.URL] = s.New
 		}
 	}
 	swapped, _ := fixwork.SwapImages(body, swap)
-	out := fixwork.DropAttached(swapped, tokens)
-	if out != swapped && strings.TrimRight(out, retakeSpace) == out {
-		out += rec.Tail
-	}
+	out := dropLines(rec, swapped)
 	if out != body {
-		file := filepath.Join(e.workDir(w), "retake", retakeBodyFile)
-		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-			return "the description's file: " + err.Error()
-		}
-		if err := os.WriteFile(file, []byte(out), 0o600); err != nil {
-			return "the description's file: " + err.Error()
-		}
-		if err := e.d.GitHub.EditPRBody(ctx, w.Repo, w.Number, file); err != nil {
-			return "the description's edit failed: " + textx.Clip(textx.FirstLine(scrub.Text(err.Error())), retakeWhyRunes)
+		e.retakeNote(ctx, w, registry.PhaseBegin, fmt.Sprintf("edits the PR's description: swaps in %s", textx.Count(len(swap), "new image",
+			"new images")))
+		if why := e.editRetakeBody(ctx, w, out); why != "" {
+			e.retakeNote(ctx, w, registry.PhaseFail, "the swap: "+why)
+			return why
 		}
 	}
 	back, err := e.d.GitHub.PRBody(ctx, w.Repo, w.Number)
@@ -1074,22 +1354,79 @@ func (e *Engine) swapShots(ctx context.Context, w registry.PRWork, rec *retakeRe
 		return "the description does not read after the swap: " + textx.Clip(textx.FirstLine(err.Error()), retakeWhyRunes)
 	}
 	images := fixwork.DescriptionImages(back)
-	lost := 0
+	kept, lost := 0, 0
 	for i := range rec.Shots {
 		s := &rec.Shots[i]
 		switch {
 		case !s.open() || s.New == "":
 		case slices.Contains(images, s.New) && !slices.Contains(images, s.URL):
 			s.Swapped = true
+			kept++
 		default:
 			lost++
 		}
 	}
 	e.saveRetake(w, rec)
 	if lost > 0 {
-		return fmt.Sprintf("the description did not keep the swap of %s (written over in between)", textx.Count(lost, "image", "images"))
+		why := fmt.Sprintf("the description did not keep the swap of %s (written over in between)", textx.Count(lost, "image", "images"))
+		e.retakeNote(ctx, w, registry.PhaseFail, "the swap: "+why)
+		return why
+	}
+	if out != body {
+		e.retakeNote(ctx, w, registry.PhaseOK, fmt.Sprintf("the description shows %s; it reads it again in %s", textx.Count(kept,
+			"new image", "new images"), textx.DurationWords(retakeSettleWait)))
 	}
 	return ""
+}
+
+// dropLines is body without the lines the uploads of the retake (rec), or
+// of an earlier one, appended (retakeTokens), and with the line ends gh's
+// --attach trimmed off its end before it appended them given back.
+func dropLines(rec *retakeRecord, body string) string {
+	out := fixwork.DropAttached(body, retakeTokens(rec, body))
+	if out != body && strings.TrimRight(out, retakeSpace) == out {
+		out += rec.Tail
+	}
+	return out
+}
+
+// editRetakeBody writes body as PR work w's description (as your login,
+// from the work's retake folder); why says what failed ("" for nothing).
+func (e *Engine) editRetakeBody(ctx context.Context, w registry.PRWork, body string) string {
+	file := filepath.Join(e.workDir(w), "retake", retakeBodyFile)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return "the description's file: " + err.Error()
+	}
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		return "the description's file: " + err.Error()
+	}
+	if err := e.d.GitHub.EditPRBody(ctx, w.Repo, w.Number, file); err != nil {
+		return "the description's edit failed: " + textx.Clip(textx.FirstLine(scrub.Text(err.Error())), retakeWhyRunes)
+	}
+	return ""
+}
+
+// dropRetakeLines drops, at an early end of PR work w's retake (rec), the
+// lines its uploads (or an earlier retake's) appended to the description,
+// in one edit, best effort: an edit that fails is said, and the next
+// retake's swap drops them.
+func (e *Engine) dropRetakeLines(ctx context.Context, w registry.PRWork, rec *retakeRecord) {
+	body, err := e.d.GitHub.PRBody(ctx, w.Repo, w.Number)
+	if err != nil {
+		e.retakeNote(ctx, w, registry.PhaseFail, "the description does not read, so the lines its uploads appended stay: "+
+			textx.Clip(textx.FirstLine(err.Error()), retakeWhyRunes))
+		return
+	}
+	out := dropLines(rec, body)
+	if out == body {
+		return
+	}
+	e.retakeNote(ctx, w, registry.PhaseBegin, "drops the lines its uploads appended to the PR's description")
+	if why := e.editRetakeBody(ctx, w, out); why != "" {
+		e.retakeNote(ctx, w, registry.PhaseFail, "the lines its uploads appended stay in the description: "+why)
+		return
+	}
+	e.retakeNote(ctx, w, registry.PhaseOK, "dropped the lines its uploads appended to the PR's description")
 }
 
 // finishRetake ends PR work w's retake: one news alert names the pages of
@@ -1121,10 +1458,12 @@ func (e *Engine) finishRetake(ctx context.Context, w registry.PRWork, rec *retak
 		textx.Count(len(pages), "screenshot", "screenshots"), textx.Plural(len(pages), "it", "them"), strings.Join(pages, ", ")))
 }
 
-// failRetake ends PR work w's retake as failed (why) and alerts it.
+// failRetake ends PR work w's retake as failed (why), drops the lines its
+// uploads appended, and alerts it.
 func (e *Engine) failRetake(ctx context.Context, w registry.PRWork, rec *retakeRecord, why string) {
 	rec.Step, rec.Why, rec.Next, rec.Run = retakeFailed, why, time.Time{}, nil
 	e.saveRetake(w, rec)
+	e.dropRetakeLines(ctx, w, rec)
 	e.retakeAlert(ctx, w, *rec)
 }
 

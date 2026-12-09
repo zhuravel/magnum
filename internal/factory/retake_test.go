@@ -9,12 +9,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -48,13 +51,16 @@ func upload(n int) string {
 // server probe that answers once fix1's server runs (unless down), the PR
 // open in magnum's registry, and
 // the retake walker's turn (walk): it captures each image of its run's
-// images.json, or blocks the ones blocks names for the walk's number.
+// images.json, or blocks the ones blocks names (by their page) for the
+// walk's number; lands, when set, is the page its probe of an image's page
+// landed on (a redirect) in a walk.
 type retakeRig struct {
 	*settleRig
 	mu     sync.Mutex
 	down   bool
 	walks  int
-	blocks func(walk int, id string) string
+	blocks func(walk int, page string) string
+	lands  func(walk int, page string) string
 	prompt []string
 }
 
@@ -120,7 +126,7 @@ type retakeImage struct {
 func (r *retakeRig) walk(w registry.PRWork, role config.Role, prompt string) {
 	r.mu.Lock()
 	r.walks++
-	n, blocks := r.walks, r.blocks
+	n, blocks, lands := r.walks, r.blocks, r.lands
 	r.prompt = append(r.prompt, prompt)
 	r.mu.Unlock()
 	if role.Name != config.FactoryRetakeWalkerRole {
@@ -145,14 +151,17 @@ func (r *retakeRig) walk(w registry.PRWork, role config.Role, prompt string) {
 	v := QAVerdict{Version: QAVerdictVersion, Head: rec.Head, Summary: "retaken"}
 	for i, img := range images {
 		if blocks != nil {
-			if why := blocks(n, img.ID); why != "" {
+			if why := blocks(n, img.Path); why != "" {
 				v.Blocked = append(v.Blocked, QABlocked{What: img.ID, Why: why})
 				continue
 			}
 		}
-		base := fmt.Sprintf("pages/%02d", i+1)
-		files := map[string]string{base + ".png": pngMagic + "the page", base + ".json": strings.Replace(string(probe), `"n0nce"`,
-			`"`+rec.Run.Nonce+`"`, 1), fmt.Sprintf("console/%02d.log", i+1): ""}
+		base, at := fmt.Sprintf("pages/%02d", i+1), img.Path
+		if lands != nil {
+			at = lands(n, img.Path)
+		}
+		page := strings.NewReplacer(`"n0nce"`, `"`+rec.Run.Nonce+`"`, `:3001/settings/security"`, `:3001`+at+`"`).Replace(string(probe))
+		files := map[string]string{base + ".png": pngMagic + "the page", base + ".json": page, fmt.Sprintf("console/%02d.log", i+1): ""}
 		for name, text := range files {
 			err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700)
 			if err == nil {
@@ -295,9 +304,7 @@ func TestAStaleScreenshotIsRetakenAtTheLoopsEndNotAskedOfYou(t *testing.T) {
 	if r.released(w) != 0 {
 		t.Fatalf("the loop's end let the fix copy go before the retake's walk")
 	}
-	for range 3 {
-		r.fixTick()
-	}
+	r.finished(w, 8)
 	rec := r.retake(w)
 	if rec.Step != retakeDone {
 		t.Fatalf("the retake is %s (%s), want done", rec.Step, rec.Why)
@@ -326,6 +333,16 @@ func TestAStaleScreenshotIsRetakenAtTheLoopsEndNotAskedOfYou(t *testing.T) {
 	}
 	if items := r.needItems(); len(items) != 0 {
 		t.Errorf("what waits on you %+v, want nothing", items)
+	}
+	for _, want := range []struct{ phase, text string }{
+		{registry.PhaseBegin, "uploads 2 images (gh pr edit --attach, as your login)"},
+		{registry.PhaseOK, "2 images went up"},
+		{registry.PhaseBegin, "edits the PR's description: swaps in 2 new images"},
+		{registry.PhaseOK, "the description shows 2 new images; it reads it again in 5 minutes"},
+	} {
+		if evs := r.retakeEvents(want.text); len(evs) != 1 || evs[0].Phase != want.phase {
+			t.Errorf("the events of %q: %+v, want one %s", want.text, evs, want.phase)
+		}
 	}
 }
 
@@ -489,32 +506,33 @@ func TestARetakeWhoseServerDoesNotStartTriesAgainThenAlerts(t *testing.T) {
 // uploaded both again, or the first image waited for the second.
 func TestAPartialUploadKeepsWhatUploadedAndTriesTheRest(t *testing.T) {
 	r := newRetakeRig(t)
-	r.gh.mu.Lock()
-	r.gh.failAttach = map[string]bool{retakeTokenPrefix + "02": true}
-	r.gh.mu.Unlock()
 	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"), staleEntry(resetShot, "/password/reset", "the form open"))
 	r.endsClean(w)
+	reset := r.token(w, 1)
+	r.gh.mu.Lock()
+	r.gh.failAttach = map[string]bool{reset: true}
+	r.gh.mu.Unlock()
 	if !r.tickUntil(4, func() bool { return r.retake(w).Uploads == 1 }) {
 		t.Fatalf("the retake %+v, want its first upload try failed", r.retake(w))
 	}
 	if got, want := r.body(), strings.Replace(shopBody, loginShot, upload(1), 1); got != want {
 		t.Fatalf("the description after the partial upload:\n%q\nwant the login image swapped alone:\n%q", got, want)
 	}
-	if evs := r.retakeEvents("upload try 1: 1 image did not go up: upload of magnum-retake-02 failed: HTTP 502; it tries again in 1 minute"); len(evs) != 1 {
+	if evs := r.retakeEvents("upload try 1: 1 image did not go up: upload of " + reset + " failed: HTTP 502; it tries again in 1 minute"); len(evs) != 1 {
 		t.Fatalf("the first try's words: %+v", r.eventsWith("fix.retake", "example/shop#7"))
 	}
 	r.gh.mu.Lock()
 	r.gh.failAttach = nil
 	r.gh.mu.Unlock()
 	r.clock.Add(time.Minute)
-	if !r.tickUntil(2, r.stepIs(w, retakeDone)) {
+	if !r.doneBy(w, 6) {
 		t.Fatalf("the retake %+v, want done", r.retake(w))
 	}
 	want := strings.NewReplacer(loginShot, upload(1), resetShot, upload(2)).Replace(shopBody)
 	if got := r.body(); got != want {
 		t.Fatalf("the description:\n%q\nwant both swapped:\n%q", got, want)
 	}
-	if a := r.attaches(); len(a) != 2 || len(a[1].files) != 1 || !strings.HasSuffix(a[1].files[0], "#"+retakeTokenPrefix+"02") {
+	if a := r.attaches(); len(a) != 2 || len(a[1].files) != 1 || !strings.HasSuffix(a[1].files[0], "#"+reset) {
 		t.Errorf("the uploads %+v, want the second try to upload the reset image alone", a)
 	}
 	if alerts := r.alertsOf(w); len(alerts) != 1 || !strings.HasSuffix(alerts[0].Text, "shows them now: /login, /password/reset") {
@@ -552,7 +570,7 @@ func TestABodyEditedDuringTheRetakeIsReadAgain(t *testing.T) {
 			t.Fatalf("the first try's words: %+v", r.eventsWith("fix.retake", "example/shop#7"))
 		}
 		r.clock.Add(time.Minute)
-		if !r.tickUntil(2, r.stepIs(w, retakeDone)) {
+		if !r.doneBy(w, 6) {
 			t.Fatalf("the retake %+v, want done", r.retake(w))
 		}
 		want := strings.NewReplacer(loginShot, upload(1), resetShot, upload(2)).Replace(bot)
@@ -574,7 +592,7 @@ func TestABodyEditedDuringTheRetakeIsReadAgain(t *testing.T) {
 		r.rt.mu.Unlock()
 		w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"), staleEntry(resetShot, "/password/reset", "the form open"))
 		r.endsClean(w)
-		if !r.tickUntil(4, r.stepIs(w, retakeDone)) {
+		if !r.doneBy(w, 8) {
 			t.Fatalf("the retake %+v, want done", r.retake(w))
 		}
 		if got, want := r.body(), strings.Replace(gone, loginShot, upload(1), 1); got != want {
@@ -620,8 +638,9 @@ func TestTheReleaseWaitsForTheRetakeAndANewLoopWaitsBehindIt(t *testing.T) {
 	if !r.tickUntil(3, func() bool { return len(r.rt.fixerStarts()) > starts }) {
 		t.Fatalf("the new loop did not start after the walk (retake %+v)", r.retake(w))
 	}
-	if rec := r.retake(w); rec.Step != retakeDone || r.released(w) != 1 {
-		t.Errorf("the retake is %s and the copy released %d times, want done and let go once before the new loop", rec.Step, r.released(w))
+	if rec := r.retake(w); rec.Step == retakeWalk || r.released(w) != 1 {
+		t.Errorf("the retake is at %s and the copy released %d times, want the walk over and the copy let go once before the new loop",
+			rec.Step, r.released(w))
 	}
 }
 
@@ -657,7 +676,7 @@ func TestARetakeWaitingForItsNextPassLetsANewLoopGoFirst(t *testing.T) {
 	}
 	r.report(run, nil)
 	r.rt.endFixer(run, store.RunEnded, "", false)
-	if !r.tickUntil(6, r.stepIs(w, retakeDone)) {
+	if !r.doneBy(w, 10) {
 		t.Fatalf("the retake %+v, want done after the loop's end", r.retake(w))
 	}
 	if rec := r.retake(w); len(rec.Shots) != 2 || !rec.Shots[0].Swapped || !rec.Shots[1].Swapped {
@@ -668,10 +687,12 @@ func TestARetakeWaitingForItsNextPassLetsANewLoopGoFirst(t *testing.T) {
 	}
 }
 
-// A PR whose head moved during the retake's wait ends it quietly (said),
-// and the end of the PR's next loop retakes its images at the new head.
-// Mutant: the images were lost with the moved head.
-func TestAMovedHeadHandsTheImagesToTheNextLoopsEnd(t *testing.T) {
+// A PR whose head moved during the retake's wait, with no loop queued,
+// walks again at its new head (said), with its passes counted afresh.
+// Once its moves are used up, the next move ends it quietly and the end of
+// the PR's next loop retakes its images at that head. Mutant: the walk
+// went on at the old head, or the images were lost with the moved head.
+func TestAMovedHeadWalksAgainThenHandsTheImagesToTheNextLoopsEnd(t *testing.T) {
 	r := newRetakeRig(t)
 	r.mu.Lock()
 	r.down = true
@@ -684,25 +705,46 @@ func TestAMovedHeadHandsTheImagesToTheNextLoopsEnd(t *testing.T) {
 	r.setPRHead(headC, nil)
 	r.clock.Add(20 * time.Minute)
 	r.fixTick()
+	if rec := r.retake(w); rec.Step != retakeWalk || rec.Head != headC || rec.Moves != 1 || rec.Passes != 0 || rec.Carry {
+		t.Fatalf("the retake %+v, want it walking again at %s", rec, headC[:7])
+	}
+	if evs := r.retakeEvents("the PR's head moved from bbbbbbb to ccccccc: it walks again at ccccccc"); len(evs) != 1 {
+		t.Fatalf("the move's words: %+v", r.eventsWith("fix.retake", "example/shop#7"))
+	}
+	if !r.tickUntil(6, func() bool { return r.retake(w).Passes == 1 }) {
+		t.Fatalf("the retake %+v, want its first pass at %s failed", r.retake(w), headC[:7])
+	}
+	rec := r.retake(w)
+	rec.Moves = retakeMoves
+	r.e.saveRetake(w, &rec)
+	r.setPRHead(headD, nil)
+	r.clock.Add(20 * time.Minute)
+	r.fixTick()
 	if rec := r.retake(w); rec.Step != retakeDone || !rec.Carry {
 		t.Fatalf("the retake %+v, want ended for its next loop", rec)
 	}
-	if evs := r.retakeEvents("the retake ends: the PR's head moved from bbbbbbb to ccccccc: the end of its next loop retakes at its head"); len(evs) != 1 {
+	if evs := r.retakeEvents("the PR's head moved from ccccccc to ddddddd: the end of its next loop retakes at its head"); len(evs) != 1 {
 		t.Fatalf("the end's words: %+v", r.eventsWith("fix.retake", "example/shop#7"))
 	}
 	r.mu.Lock()
 	r.down = false
 	r.mu.Unlock()
-	r.magnumReviews(headC, [4]int{0, 1, 0, 0})
+	r.magnumReviews(headD, [4]int{0, 1, 0, 0})
 	r.nextLoop()
 	_, run := r.turnOf(w.ID)
 	r.report(run, nil)
 	r.rt.endFixer(run, store.RunEnded, "", false)
-	if !r.tickUntil(6, func() bool { rec := r.retake(w); return rec.Step == retakeDone && !rec.Carry }) {
+	if !r.tickUntil(10, func() bool {
+		rec := r.retake(w)
+		if rec.Step == retakeSettle {
+			r.clock.Add(retakeSettleWait)
+		}
+		return rec.Step == retakeDone && !rec.Carry
+	}) {
 		t.Fatalf("the retake %+v, want the next loop's done", r.retake(w))
 	}
-	if rec := r.retake(w); rec.Head != headC || len(rec.Shots) != 1 || !rec.Shots[0].Swapped {
-		t.Fatalf("the retake %+v, want the login image swapped at %s", rec, headC[:7])
+	if rec := r.retake(w); rec.Head != headD || len(rec.Shots) != 1 || !rec.Shots[0].Swapped {
+		t.Fatalf("the retake %+v, want the login image swapped at %s", rec, headD[:7])
 	}
 }
 
@@ -737,7 +779,7 @@ func TestADaemonStopCutsTheRetakeAndTheStartRunsItAgain(t *testing.T) {
 	}
 	r.restart()
 	r.seams()
-	if !r.tickUntil(4, r.stepIs(w, retakeDone)) {
+	if !r.doneBy(w, 8) {
 		t.Fatalf("the retake %+v after the start, want done", r.retake(w))
 	}
 	asks := r.askFixes()
@@ -769,7 +811,7 @@ func TestAnAttachCommandIsArgvAndItsBodyIsCheckedBack(t *testing.T) {
 	a := r.attaches()
 	if len(a) != 1 || a[0].dir != filepath.Join(r.e.workDir(w), "retake") || len(a[0].argv) != 5 ||
 		!slices.Equal(a[0].argv[:3], []string{"/opt/bin/attach-shots", "--pr", "example/shop#7"}) ||
-		!strings.HasSuffix(a[0].argv[3], ".png#"+retakeTokenPrefix+"01") || !strings.HasSuffix(a[0].argv[4], ".png#"+retakeTokenPrefix+"02") {
+		!strings.HasSuffix(a[0].argv[3], ".png#"+r.token(w, 0)) || !strings.HasSuffix(a[0].argv[4], ".png#"+r.token(w, 1)) {
 		t.Fatalf("the attach calls %+v, want the argv with one argument per image, in the retake folder", a)
 	}
 	if evs := r.retakeEvents("upload try 1: 2 images did not show in the description after the upload"); len(evs) != 1 || r.body() != shopBody {
@@ -779,7 +821,7 @@ func TestAnAttachCommandIsArgvAndItsBodyIsCheckedBack(t *testing.T) {
 	r.gh.attachSilent = false
 	r.gh.mu.Unlock()
 	r.clock.Add(time.Minute)
-	if !r.tickUntil(2, r.stepIs(w, retakeDone)) {
+	if !r.doneBy(w, 6) {
 		t.Fatalf("the retake %+v, want done", r.retake(w))
 	}
 	if got, want := r.body(), strings.NewReplacer(loginShot, upload(1), resetShot, upload(2)).Replace(shopBody); got != want {
@@ -797,15 +839,15 @@ func TestAnImageTheWalkerCouldNotReachWalksOnceMoreThenAlerts(t *testing.T) {
 	for _, second := range []bool{true, false} {
 		t.Run(fmt.Sprintf("reached the second time %v", second), func(t *testing.T) {
 			r := newRetakeRig(t)
-			r.blocks = func(walk int, id string) string {
-				if id == retakeTokenPrefix+"02" && (walk == 1 || !second) {
+			r.blocks = func(walk int, page string) string {
+				if page == "/password/reset" && (walk == 1 || !second) {
 					return "app: the reset form needs a mailed link"
 				}
 				return ""
 			}
 			w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"), staleEntry(resetShot, "/password/reset", "the form open"))
 			r.endsClean(w)
-			if !r.tickUntil(6, func() bool { s := r.retake(w).Step; return s == retakeDone || s == retakeFailed }) {
+			if !r.finished(w, 10) {
 				t.Fatalf("the retake %+v, want it ended", r.retake(w))
 			}
 			r.mu.Lock()
@@ -874,5 +916,425 @@ func TestAStaleScreenshotOffTheDescriptionIsDropped(t *testing.T) {
 	}
 	if evs := r.events(0, "fix.needs_you"); len(evs) != 0 {
 		t.Errorf("fix.needs_you %+v, want none", evs)
+	}
+}
+
+// reserved has the fake copies say that PR work w's fix copy fix1 is
+// reserved, as the release sweep (payFixDebts) reads it.
+func (r *retakeRig) reserved(w registry.PRWork) {
+	r.copies.mu.Lock()
+	defer r.copies.mu.Unlock()
+	r.copies.fix.reserved = []FixReservation{{WorkID: w.ID, Checkout: "fix1", Repo: w.Repo, Number: w.Number}}
+}
+
+// The review of G6's P1-1: the release sweep lets go an idle work's copy 10
+// minutes after its loop's end (fixIdleEnd). The retake's walk holds the
+// copy longer (a walker at work, a boot, a wait for the QA lock), so the
+// sweep leaves a copy the retake holds: no release, no release failure,
+// and the walk ends as before. Mutant: the sweep took the copy from under
+// the walk.
+func TestTheReleaseSweepLeavesTheCopyTheRetakeHolds(t *testing.T) {
+	r := newRetakeRig(t)
+	r.walkerAway()
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	r.reserved(w)
+	r.endsClean(w)
+	r.fixTick()
+	r.clock.Add(11 * time.Minute)
+	r.fixTick()
+	if n := r.released(w); n != 0 {
+		t.Fatalf("the sweep released the copy %d times while the walk held it", n)
+	}
+	if evs := r.events(0, "fix.release"); len(evs) != 0 {
+		t.Fatalf("release events %+v, want none while the walk holds the copy", evs)
+	}
+	r.walk(w, config.Role{Name: config.FactoryRetakeWalkerRole}, "")
+	if !r.tickUntil(3, r.stepIs(w, retakeSettle)) || r.released(w) == 0 {
+		t.Fatalf("the retake %+v, the copy released %d times: want the walk ended and the copy let go", r.retake(w), r.released(w))
+	}
+}
+
+// The review of G6's P1-2: a loop that ends held for your call (a cycle
+// that pushed, listed a stale screenshot and left you a decision) retakes
+// at once, as an idle one does: no loop runs while it is held. The copy
+// goes once the walk ends, not when you answer. Mutant: the held work's
+// retake waited for your answer with the copy kept.
+func TestALoopThatEndsHeldRetakesWithoutWaitingForYou(t *testing.T) {
+	r := newRetakeRig(t)
+	r.threads.set(7, decideRoot())
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	path := r.report(run, []string{headB[:7]}, leftDecision)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(b, []byte("## Stale screenshots\n- "+staleEntry(loginShot, "/login", "signed out")+"\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.setPRHead(headB, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	ref := r.inReview(w)
+	r.reviewSays(7002, "talkable", reReviewBody())
+	r.reReviewKeeps(ref, 7002, "APPROVE", [4]int{}, [4]int{})
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld {
+		t.Fatalf("the loop is %s, want held for your call", got.Phase)
+	}
+	if !r.tickUntil(4, r.stepIs(w, retakeSettle)) {
+		t.Fatalf("the held work's retake %+v, want it walked and swapped", r.retake(w))
+	}
+	if r.released(w) != 1 || len(r.askFixes()) != 1 || r.body() != strings.Replace(shopBody, loginShot, upload(1), 1) {
+		t.Errorf("released %d, asks %d, description %q: want the walk in the copy, the copy let go and the image swapped", r.released(w),
+			len(r.askFixes()), r.body())
+	}
+}
+
+// token is the token of image i (from 0) of PR work w's retake.
+func (r *retakeRig) token(w registry.PRWork, i int) string {
+	r.t.Helper()
+	return r.retake(w).Shots[i].Token
+}
+
+// doneBy reports whether PR work w's retake is done within n ticks
+// (finished).
+func (r *retakeRig) doneBy(w registry.PRWork, n int) bool {
+	r.t.Helper()
+	return r.finished(w, n) && r.retake(w).Step == retakeDone
+}
+
+// finished runs the fix lane's ticks until PR work w's retake is done or
+// failed, at most n, moving the clock past each settle's wait.
+func (r *retakeRig) finished(w registry.PRWork, n int) bool {
+	r.t.Helper()
+	over := func() bool { s := r.retake(w).Step; return s == retakeDone || s == retakeFailed }
+	for range n {
+		if over() {
+			return true
+		}
+		if r.retake(w).Step == retakeSettle {
+			r.clock.Add(retakeSettleWait)
+		}
+		r.fixTick()
+	}
+	return over()
+}
+
+// noAttachLine fails when the description holds a line a retake's upload
+// appended.
+func (r *retakeRig) noAttachLine(why string) {
+	r.t.Helper()
+	if body := r.body(); strings.Contains(body, "!["+retakeTokenPrefix) {
+		r.t.Errorf("%s: the description holds an upload's line:\n%q", why, body)
+	}
+}
+
+// The review of G6's P2-1: a retake that ends early (its edits keep
+// failing, or its PR merged) drops the lines its uploads appended to the
+// description in one more edit at its end, said by an event, so the PR
+// shows no stray image at its bottom. Mutant: the failure left the lines.
+func TestARetakeThatEndsEarlyDropsItsUploadLines(t *testing.T) {
+	t.Run("the edits fail", func(t *testing.T) {
+		r := newRetakeRig(t)
+		r.gh.mu.Lock()
+		r.gh.bodyFails = 4
+		r.gh.mu.Unlock()
+		w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+		r.endsClean(w)
+		for _, wait := range []time.Duration{0, time.Minute, 5 * time.Minute, 15 * time.Minute} {
+			r.clock.Add(wait)
+			r.tickUntil(3, func() bool { return r.retake(w).Step == retakeFailed })
+		}
+		if rec := r.retake(w); rec.Step != retakeFailed || !strings.Contains(rec.Why, "the description's edit failed: HTTP 502") {
+			t.Fatalf("the retake %+v, want failed on the edits", rec)
+		}
+		if got := r.body(); got != shopBody {
+			t.Errorf("the description at the end:\n%q\nwant it as it was:\n%q", got, shopBody)
+		}
+		if evs := r.retakeEvents("drops the lines its uploads appended"); len(evs) == 0 {
+			t.Errorf("no event says the drop: %+v", r.eventsWith("fix.retake", "example/shop#7"))
+		}
+	})
+	t.Run("the PR merged", func(t *testing.T) {
+		r := newRetakeRig(t)
+		r.gh.mu.Lock()
+		r.gh.bodyFails = 1
+		r.gh.mu.Unlock()
+		w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+		r.endsClean(w)
+		if !r.tickUntil(4, func() bool { return r.retake(w).Uploads == 1 }) {
+			t.Fatalf("the retake %+v, want its first edit failed", r.retake(w))
+		}
+		r.fixes.setCI(func(ci *FixCIPR) { ci.PR.GHState = store.GHMerged })
+		r.clock.Add(time.Minute)
+		r.fixTick()
+		if rec := r.retake(w); rec.Step != retakeDone || rec.Why != "the PR merged or closed" {
+			t.Fatalf("the retake %+v, want ended for the merge", rec)
+		}
+		r.noAttachLine("after the merge")
+	})
+}
+
+// The review of G6's P2-1: the lines `![<token>](<URL>)` an earlier retake
+// left in the description (its end's edit failed, or an older build's) are
+// never taken for this retake's uploads: each retake's tokens are its own,
+// a token's URL counts only from a line this retake's upload added, and
+// the swap drops the old lines too. Mutant: a failed upload took the old
+// line's URL, another page's shot, and the read-back confirmed it.
+func TestALeftoverUploadLineIsNeverSwappedIn(t *testing.T) {
+	const leftover = "https://github.com/user-attachments/assets/9999-leftover"
+	r := newRetakeRig(t)
+	r.setBody(shopBody + "\n![magnum-retake-01](" + leftover + ")\n")
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	r.endsClean(w)
+	r.gh.mu.Lock()
+	r.gh.failAttach = map[string]bool{r.token(w, 0): true}
+	r.gh.mu.Unlock()
+	if !r.tickUntil(4, func() bool { return r.retake(w).Uploads == 1 }) {
+		t.Fatalf("the retake %+v, want its first upload failed", r.retake(w))
+	}
+	r.gh.mu.Lock()
+	r.gh.failAttach = nil
+	r.gh.mu.Unlock()
+	r.clock.Add(time.Minute)
+	if !r.finished(w, 4) || r.retake(w).Step != retakeDone {
+		t.Fatalf("the retake %+v, want done", r.retake(w))
+	}
+	r.gh.mu.Lock()
+	bodies := slices.Clone(r.gh.bodies)
+	r.gh.mu.Unlock()
+	for _, b := range bodies {
+		if strings.Contains(b, `src="`+leftover) {
+			t.Fatalf("an edit swapped the leftover upload in:\n%q", b)
+		}
+	}
+	if got, want := r.body(), strings.Replace(shopBody, loginShot, upload(1), 1); got != want {
+		t.Errorf("the description:\n%q\nwant the new upload swapped in and the old line gone:\n%q", got, want)
+	}
+}
+
+// The review of G6's P2-2: a PR agent that publishes its description a
+// minute or two after the swap (not inside the edit) writes the old images
+// back. The retake reads the description again retakeSettleWait after the
+// swap, before it says the description shows them, swaps again with the
+// URLs it has (no new upload), and says it once the swap held. Mutant: the
+// news went out at the swap, and the later overwrite was never seen.
+func TestABotThatWritesTheDescriptionOverLaterIsCaught(t *testing.T) {
+	r := newRetakeRig(t)
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"), staleEntry(resetShot, "/password/reset", "the form open"))
+	r.endsClean(w)
+	if !r.tickUntil(4, r.stepIs(w, retakeSettle)) {
+		t.Fatalf("the retake %+v, want swapped and settling", r.retake(w))
+	}
+	if alerts := r.alertsOf(w); len(alerts) != 0 {
+		t.Fatalf("alerts %+v before the swap settled, want none", alerts)
+	}
+	bot := "## Summary by the PR agent\n\nAdds passkeys.\n\n" + shopBody
+	r.setBody(bot)
+	r.clock.Add(retakeSettleWait)
+	r.fixTick()
+	if rec := r.retake(w); rec.Step != retakeSettle || rec.Settles != 1 {
+		t.Fatalf("the retake %+v, want the swap made again and settling", rec)
+	}
+	want := strings.NewReplacer(loginShot, upload(1), resetShot, upload(2)).Replace(bot)
+	if got := r.body(); got != want {
+		t.Fatalf("the description:\n%q\nwant the bot's with both swapped again:\n%q", got, want)
+	}
+	if !r.finished(w, 2) || r.retake(w).Step != retakeDone {
+		t.Fatalf("the retake %+v, want done", r.retake(w))
+	}
+	if a := r.attaches(); len(a) != 1 {
+		t.Errorf("the uploads %+v, want one", a)
+	}
+	if alerts := r.alertsOf(w); len(alerts) != 1 || !strings.HasSuffix(alerts[0].Text, "shows them now: /login, /password/reset") {
+		t.Errorf("the alerts %+v, want one news alert once the swap held", alerts)
+	}
+}
+
+// The review of G6's P3-1: a walker whose ask never comes back (its pane
+// hangs before its first turn) is capped from its run's start, as a walk
+// at work is: the walk fails at the cap and walks once more, and the late
+// answer of the first ask is not taken for the second's. Mutant: the walk
+// waited for the ask without end.
+func TestAWalkerWhoseAskHangsIsCappedFromItsRunsStart(t *testing.T) {
+	r := newRetakeRig(t)
+	started, hold := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var asks atomic.Int32
+	t.Cleanup(func() { once.Do(func() { close(hold) }) })
+	r.rt.mu.Lock()
+	r.rt.onAskFix = func(w registry.PRWork, role config.Role, prompt string) {
+		if asks.Add(1) == 1 {
+			close(started)
+			<-hold
+			return
+		}
+		r.walk(w, role, prompt)
+	}
+	r.rt.mu.Unlock()
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	r.endsClean(w)
+	for range 6 { // a tick that asked leaves the ask in flight: no wait for the engine's work off the loop
+		if r.retake(w).Run != nil {
+			break
+		}
+		r.tick()
+		if r.retake(w).Run == nil {
+			r.e.waitBackground()
+		}
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the walker was never asked (retake %+v)", r.retake(w))
+	}
+	r.clock.Add(31 * time.Minute)
+	r.tick()
+	if rec := r.retake(w); rec.Walks != 1 || rec.Run != nil {
+		t.Fatalf("the retake %+v, want its first walk failed at the cap", rec)
+	}
+	if evs := r.retakeEvents("walk 1: the walker did not start within 30 minutes: it walks once more"); len(evs) != 1 {
+		t.Fatalf("the cap's words: %+v", r.eventsWith("fix.retake", "example/shop#7"))
+	}
+	once.Do(func() { close(hold) })
+	if !r.doneBy(w, 8) {
+		t.Fatalf("the retake %+v, want done by its second walk", r.retake(w))
+	}
+	if got, want := r.body(), strings.Replace(shopBody, loginShot, upload(1), 1); got != want || len(r.askFixes()) != 2 {
+		t.Errorf("asks %d, the description:\n%q\nwant two asks and:\n%q", len(r.askFixes()), got, want)
+	}
+}
+
+// The review of G6's P3-2 and P3-3: a walker that may not start now (a
+// launch hold: memory, a drain) or an earlier walker you are typing in is
+// a wait, never a failed walk: the walk waits, said once, and goes on
+// after the hold. Mutant: the hold counted as a failed walk, or the walk
+// typed into a pane you were in.
+func TestAWalkerHeldBeforeItsStartWaitsAndIsNoFailedWalk(t *testing.T) {
+	t.Run("a launch hold", func(t *testing.T) {
+		r := newRetakeRig(t)
+		r.rt.mu.Lock()
+		r.rt.askFixErr = &runtime.WaitError{Who: "memory", What: "the machine's memory is short"}
+		r.rt.mu.Unlock()
+		w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+		r.endsClean(w)
+		if !r.tickUntil(4, func() bool { return !r.retake(w).Next.IsZero() }) {
+			t.Fatalf("the retake %+v, want its walk held", r.retake(w))
+		}
+		if rec := r.retake(w); rec.Walks != 0 || rec.Step != retakeWalk || r.e.retakeSessionOf(w.ID) != nil {
+			t.Fatalf("the retake %+v, want the walk waiting with no failed walk and no session", rec)
+		}
+		if evs := r.eventsWith("fix.waits", "the retake's walk waits: memory: the machine's memory is short"); len(evs) != 1 {
+			t.Fatalf("the hold's words %+v, want them once", evs)
+		}
+		r.rt.mu.Lock()
+		r.rt.askFixErr = nil
+		r.rt.mu.Unlock()
+		r.clock.Add(retakeHoldWait)
+		if !r.doneBy(w, 8) {
+			t.Fatalf("the retake %+v, want done after the hold", r.retake(w))
+		}
+		if rec := r.retake(w); rec.Walks != 0 || len(r.askFixes()) != 2 {
+			t.Errorf("failed walks %d, asks %d: want none failed and the walk asked again", rec.Walks, len(r.askFixes()))
+		}
+	})
+	t.Run("you are in the walker's pane", func(t *testing.T) {
+		r := newRetakeRig(t)
+		r.rt.mu.Lock()
+		r.rt.endAskFixErr = agents.ErrHumanActive
+		r.rt.mu.Unlock()
+		w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+		r.endsClean(w)
+		r.fixTick()
+		r.fixTick()
+		if len(r.askFixes()) != 0 || r.retake(w).Walks != 0 {
+			t.Fatalf("asks %d, failed walks %d: want no ask while you are in the walker's pane", len(r.askFixes()), r.retake(w).Walks)
+		}
+		if evs := r.eventsWith("fix.waits", "the retake waits to park its earlier walker"); len(evs) != 1 {
+			t.Fatalf("the wait's words %+v, want them once", evs)
+		}
+		r.rt.mu.Lock()
+		r.rt.endAskFixErr = nil
+		r.rt.mu.Unlock()
+		if !r.doneBy(w, 8) {
+			t.Fatalf("the retake %+v, want done once you left", r.retake(w))
+		}
+	})
+}
+
+// The review of G6's P3-4: your stop of a loop queued behind a walk ends
+// the walk's session before the fix copy goes (its walker parked, its
+// browser and server stopped), so nothing runs on in a copy let go; the
+// retake walks again later. Mutant: the stop let the copy go under a
+// running server.
+func TestAStopOfALoopQueuedBehindAWalkEndsTheWalkFirst(t *testing.T) {
+	r := newRetakeRig(t)
+	r.walkerAway()
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	r.endsClean(w)
+	r.fixTick()
+	if len(r.askFixes()) != 1 || r.e.retakeSessionOf(w.ID) == nil {
+		t.Fatalf("the walker asked %d times, want the walk at work", len(r.askFixes()))
+	}
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.nextLoop()
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkQueued {
+		t.Fatalf("the new loop is %s, want queued behind the walk", got)
+	}
+	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	r.rt.mu.Lock()
+	parked := slices.Clone(r.rt.endAskFixes)
+	r.rt.mu.Unlock()
+	if r.e.retakeSessionOf(w.ID) != nil || !slices.Contains(r.stoppedServers(), "fix1") ||
+		!slices.Contains(parked, config.FactoryRetakeWalkerRole) {
+		t.Fatalf("after the stop: servers stopped %v, walkers parked %v, want the walk's session ended", r.stoppedServers(), parked)
+	}
+	r.rt.mu.Lock()
+	r.rt.onAskFix = r.walk
+	r.rt.mu.Unlock()
+	if !r.doneBy(w, 8) {
+		t.Fatalf("the retake %+v, want it walked again and done", r.retake(w))
+	}
+}
+
+// The review of G6's P3-6: a shot whose probe shows another page than the
+// image's (a redirect to the sign-in page) is not the image's page: it is
+// refused, walks once more, and is left with that cause, never uploaded.
+// Mutant: the sign-in page's shot was swapped in for the login page's.
+func TestAShotOfAnotherPageIsRefused(t *testing.T) {
+	r := newRetakeRig(t)
+	r.lands = func(int, string) string { return "/sign-in" }
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	r.endsClean(w)
+	if !r.finished(w, 10) || r.retake(w).Step != retakeFailed {
+		t.Fatalf("the retake %+v, want it failed", r.retake(w))
+	}
+	if a := r.attaches(); len(a) != 0 || r.body() != shopBody {
+		t.Fatalf("uploads %+v, the description %q: want nothing uploaded or swapped", a, r.body())
+	}
+	if alerts := r.alertsOf(w); len(alerts) != 1 || !strings.Contains(alerts[0].Text, "/login (signed out): its probe shows /sign-in, not the image's page") {
+		t.Errorf("the alerts %+v, want the refusal's cause", alerts)
+	}
+}
+
+// The review of G6's P3-5: a retake whose record cannot be written at the
+// loop's end is the factory's alert, with its cause, and the copy goes as
+// the end intended. Mutant: the failure was only logged.
+func TestARetakeWhoseRecordDoesNotWriteIsTheFactorysAlert(t *testing.T) {
+	r := newRetakeRig(t)
+	w := r.staleTurn(staleEntry(loginShot, "/login", "signed out"))
+	if err := os.MkdirAll(filepath.Join(r.e.workDir(w), retakeRecordFile, "in-the-way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.endsClean(w)
+	alerts := r.alertsOf(w)
+	if len(alerts) != 1 || !strings.HasPrefix(alerts[0].Text, workKey(w)+": "+retakeFailedLead+
+		"1 screenshot its fix made stale: its record cannot be written (") {
+		t.Fatalf("the alerts %+v, want the factory's alert that the record does not write", alerts)
+	}
+	if r.released(w) != 1 || len(r.askFixes()) != 0 {
+		t.Errorf("the copy released %d times, the walker asked %d: want the copy let go and no walk", r.released(w), len(r.askFixes()))
 	}
 }

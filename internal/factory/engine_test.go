@@ -163,12 +163,14 @@ type fakeRuntime struct {
 	onAsk     func(t registry.Task, role config.Role, prompt string)
 	askWait   func(ctx context.Context)
 	// askFixes are the AskFix calls in order (askFixCall), askFixErr what
-	// AskFix answers, endAskFixes the EndAskFix calls (the role's name),
-	// onAskFix runs at each AskFix that answers no error (with f.mu free).
-	askFixes    []askFixCall
-	askFixErr   error
-	endAskFixes []string
-	onAskFix    func(w registry.PRWork, role config.Role, prompt string)
+	// AskFix answers, endAskFixes the EndAskFix calls (the role's name) and
+	// endAskFixErr what they answer, onAskFix runs at each AskFix that
+	// answers no error (with f.mu free).
+	askFixes     []askFixCall
+	askFixErr    error
+	endAskFixes  []string
+	endAskFixErr error
+	onAskFix     func(w registry.PRWork, role config.Role, prompt string)
 	// The hooks (hooks_test.go): hookSocket is UseHookSocket's path, wakes
 	// the Wake calls and wakeCtxs their contexts, observes the Observe
 	// calls, waitWakes the WaitWakes calls; order is the sequence of the
@@ -315,7 +317,7 @@ func (f *fakeRuntime) EndAskFix(_ context.Context, _ registry.PRWork, role strin
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.endAskFixes = append(f.endAskFixes, role)
-	return nil
+	return f.endAskFixErr
 }
 
 // againCalls are the AskAgain calls so far.

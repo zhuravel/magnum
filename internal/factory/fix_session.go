@@ -853,8 +853,12 @@ func (e *Engine) endTurn(ctx context.Context, w registry.PRWork, t fixerTurn, st
 // (held): a turn T4a.1's build left waiting for its settle (settle_pending)
 // settles now, under the lease and a fresh read of the owner row, as a
 // start (the fixer side fails closed); a push the settle could not confirm
-// is watched for its late settle (lateSettle). Anything else waits for you.
+// is watched for its late settle (lateSettle). Anything else waits for you,
+// and all of it waits while the work's retake walks in its copy.
 func (e *Engine) tendHeld(ctx context.Context, w registry.PRWork) {
+	if e.retakeAtWork(w) { // retake.go: no settle starts a fixer in the copy the walk's server runs in
+		return
+	}
 	t, ok, err := e.readTurn(w)
 	if err != nil || !ok || t.Cycle != w.Cycle || t.Run == "" {
 		return

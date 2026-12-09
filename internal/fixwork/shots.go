@@ -332,6 +332,19 @@ func ReadAttached(body string, tokens []string) map[string]string {
 	return out
 }
 
+// AttachedTokens are the tokens of the lines `![<token>](<attachment URL>)`,
+// alone on their lines, whose token starts with prefix, each once, in the
+// order they come: the attach lines a retake of the factory's left.
+func AttachedTokens(body, prefix string) []string {
+	var out []string
+	for line := range strings.Lines(body) {
+		if token, _, ok := attachLine(line); ok && strings.HasPrefix(token, prefix) && !slices.Contains(out, token) {
+			out = append(out, token)
+		}
+	}
+	return out
+}
+
 // DropAttached is body without the lines ReadAttached reads for tokens, and
 // without the blank lines directly above them that only separated them from
 // what comes before, every other byte as it was. A body that ends in the

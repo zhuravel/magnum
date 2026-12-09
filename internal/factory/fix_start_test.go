@@ -23,7 +23,8 @@ import (
 // which EditPRBase retargets and records (edits: "#<n> <base>"), and its
 // body (PRBody), which an edit with a body file sets (bodies: each such
 // edit's file text), and a body-only edit (EditPRBody: edits "#<n> body";
-// bodyErr fails each, bodyTries counts them; afterEdit, when set, writes
+// bodyErr fails each, bodyFails the next that many, bodyTries counts them;
+// afterEdit, when set, writes
 // the body over after an edit, as a bot does). AttachPRFiles uploads as gh's
 // --attach does (attaches: each call's argv and files): an
 // "![<token>](<URL>)" line appended for each file whose token is not in
@@ -41,6 +42,7 @@ type fixGitHub struct {
 	bodies     []string
 	bodyErr    error
 	bodyTries  int
+	bodyFails  int
 	afterEdit  func(body string) string
 	attaches   []fixAttach
 	uploads    int
@@ -104,6 +106,10 @@ func (g *fixGitHub) EditPRBody(_ context.Context, _ string, number int, bodyFile
 	g.bodyTries++
 	if g.bodyErr != nil {
 		return g.bodyErr
+	}
+	if g.bodyFails > 0 {
+		g.bodyFails--
+		return errors.New("HTTP 502: the edit failed")
 	}
 	g.body, g.bodies = string(b), append(g.bodies, string(b))
 	g.edits = append(g.edits, fmt.Sprintf("#%d body", number))

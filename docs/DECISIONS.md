@@ -44015,8 +44015,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - When: at the loop's end, at the PR's final head, in the fix copy the loop held (`retake.json` in the PR work's
     folder). The release that the end intended waits for the walk. A new loop of the PR waits behind a walk that
     runs. A loop that begins while the retake waits (for the machine's QA lock, a heavy slot or its next pass) goes
-    first, and its end takes the retake's images on. A PR whose head moved ends the retake, and the end of its next
-    loop retakes the images at the new head. A merged or closed PR ends it. A daemon stop cuts the walk (the walker
+    first, and its end takes the retake's images on. A PR whose head moved walks again at the new head while no loop
+    is queued, three moves at most. Otherwise the retake ends, and the end of its next loop retakes the images at
+    that head. A merged or closed PR ends it. A daemon stop cuts the walk (the walker
     parked, the browser and the server stopped, the lock and the slot let go), and the next start walks again in a
     run folder of its own.
   - The walk reuses visual QA: the copy's server and `bootQA` (one more boot in the pass, then two more passes,
@@ -44032,10 +44033,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     description before it appends, so the swap puts the line ends back. A repository can set `[factory.repo.qa]
     attach`, an argv list with `{repo}`, `{number}` and `{files}`, run in the PR's retake folder with no shell. The
     description is read back after either way: exit 0 proves nothing. A partial upload swaps what went up and tries
-    the rest. A bot that writes the description over after the swap (a PR agent that publishes a full body a
-    minute or two after a PR event) is caught by the read-back: the next try reads the description again and swaps
-    again, with no new upload. The first try and three more, after 1, 5 and 15 minutes. An image gone from the
-    description is dropped.
+    the rest. A bot that writes the description over right after the swap is caught by the read-back: the next try
+    reads the description again and swaps again, with no new upload. One that writes it a minute or two later (a PR
+    agent that publishes a full body after a PR event) is caught by the settle: 5 minutes after the swap the factory
+    reads the description once more and swaps again what was written over, at most twice, before the news goes out.
+    The first try and three more, after 1, 5 and 15 minutes. An image gone from the description is dropped.
   - The end: one news alert names the pages ("example/shop#7: the factory retook 2 screenshots its fix made stale,
     and the description shows them now: /login, /password/reset"). A failure is one factory alert whose words
     name the cause ("the factory could not retake 1 screenshot its fix made stale: ..."), `NeedFactory` in what
@@ -44047,11 +44049,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     command appends its lines, and the factory swaps. The factory never writes back the description it read before:
     that could undo an edit made in between, so it reads and swaps again. The attach command runs in the PR's
     retake folder, not in the fix copy, which the walk's end lets go before the upload.
+  - The review's fix round 1 (the G6 review's P1s, P2s and P3s):
+    - The fix copy stays the walk's. The release sweep of idle copies leaves a copy the retake holds
+      (`retakeHoldsCopy`). A loop that ends held for your call retakes as an idle one does, and its settle waits
+      while the walk runs. Your stop of a queued loop ends the walk's session before the copy goes.
+    - A token is the retake's own (`magnum-retake-<6 hex>-NN`), and a token's URL counts only from a line that
+      this attach added. A line that an earlier retake left is never swapped in. Every end before the swap held (a
+      failure, a merge, a moved head) drops the lines its uploads appended, in one best-effort edit with its events.
+    - A shot counts only when its probe shows the image's page. Its PNG, opened inside the run's folder, is copied
+      to the PR work's `retake/shots` (10 MB at most), and the upload reads that copy.
+    - A walk whose ask never came back is capped from its run's start. A hold of launches (memory, a drain), or you
+      in an earlier walker's pane, is a wait of 5 minutes, never a failed walk.
+    - The upload and the swap write begin, ok and fail events. A retake whose record does not write is the
+      factory's alert.
   - Slice 2: `magnum factory retake <repo#N>`, to try again after a configuration fix.
   - No migration, no new dependency. A new configuration key, `[factory.repo.qa] attach`, and a new role,
     `fx-qa-retake`. New exports: `config.FactoryQA.Attach` and `AttachArgs`, `config.FactoryRetakeWalkerRole`,
     `runtime.Runtime.AskFix` and `EndAskFix`, `fixwork.FixReport.Stale`, `fixwork.StaleShot` and its readers,
-    `agents.FixPromptInput.RetakeShots`, `paths.Layout.FactoryPRWorks`, the retake's `PromptData` fields.
+    `agents.FixPromptInput.RetakeShots`, `paths.Layout.FactoryPRWorks`, the retake's `PromptData` fields,
+    `fixwork.AttachedTokens`.
 
 ## Learned rules
 

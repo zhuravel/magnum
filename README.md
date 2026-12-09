@@ -8684,9 +8684,11 @@ attach = ["~/bin/upload-image", "{repo}", "{number}", "{files}"]   # optional: a
   reads the description back either way and swaps the URLs in itself. Unset (the default) means the `gh` command.
   The retake runs at the loop's end, in the fix copy at the PR's final head, and the copy's release waits for it: a
   boot that fails gets one more in the pass, and two more passes come after 15 minutes and an hour; an image the
-  walker could not reach walks once more. The upload reads the description back after each edit, so a bot's edit
-  in between is swapped again, and tries again after 1, 5 and 15 minutes. One news alert names the pages the
-  description shows now. A failure, and a repository with no `[factory.repo.qa]` or no `fix_copies`, is one factory
+  walker could not reach walks once more, and a head that moves during the retake gets a walk at the new head. The
+  upload reads the description back after each edit, so a bot's edit in between is swapped again, and tries again
+  after 1, 5 and 15 minutes. Five minutes after the swap it reads the description once more and swaps again what a
+  later edit wrote over. A retake that ends early removes the lines its uploads appended. One news alert names the
+  pages the description shows now. A failure, and a repository with no `[factory.repo.qa]` or no `fix_copies`, is one factory
   alert that names its cause and counts as the factory's own wait, never as yours.
 
 Slice 1 captures the after side only: the before pass and the PR attachments come later. An edit of the prompts
