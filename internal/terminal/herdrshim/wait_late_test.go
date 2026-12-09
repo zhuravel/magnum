@@ -67,3 +67,33 @@ func TestAWaitThatRanOutDuringAFailedPollIsItsTimeout(t *testing.T) {
 		t.Fatalf("WaitIdleShell in an outage = %v, want herdr unavailable", err)
 	}
 }
+
+// A pane that went away in the poll that ended past a wait's bound is gone,
+// never the wait's timeout: a quit reads a pane gone as its agent quit and
+// parks the session, where a timeout went on to the hard quit, which then
+// closed the session (EventParkForced) instead of parking it.
+func TestAPaneGoneInAWaitsLastPollIsGoneNotItsTimeout(t *testing.T) {
+	r := newRig(t)
+	_, p := r.open("talkable-1", 1)
+	r.runs(p[0], "claude", 4001, terminal.StatusIdle)
+	gone := fmt.Errorf("hc terminal.get: no terminal %s: %w", p[0], terminal.ErrGone)
+	polls := 0
+	late := lateBackend{Fake: r.fake, hook: func() {
+		if polls++; polls == 3 {
+			r.clock.advance(2 * time.Second) // the poll ends past the wait's end
+			r.fake.Fail("Process", gone)
+			r.fake.Fail("Read", gone)
+		}
+	}}
+	shim := herdrshim.New(late, herdrshim.Options{Programs: programs, Clock: r.clock})
+	if _, err := shim.WaitIdleShell(r.ctx, p[0], time.Second); herdr.IsTimeout(err) || !herdr.IsCode(err, herdr.CodePaneNotFound) {
+		t.Fatalf("WaitIdleShell = %v, want the pane gone", err)
+	}
+	r.fake.Fail("Process", nil)
+	r.fake.Fail("Read", nil)
+	polls = 0
+	if _, err := shim.PaneWaitOutput(r.ctx, p[0], herdr.WaitOutputOptions{Match: "never", Timeout: time.Second}); herdr.IsCode(err, herdr.CodeTimeout) ||
+		!herdr.IsCode(err, herdr.CodePaneNotFound) {
+		t.Fatalf("PaneWaitOutput = %v, want the pane gone", err)
+	}
+}

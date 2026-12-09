@@ -3,12 +3,14 @@ package herdrshim
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // WaitIdleShell polls the pane's Process every Options.Poll until it is an
@@ -21,7 +23,9 @@ import (
 // error's class: a dial at the wait's end fails in the backend's words
 // ("i/o timeout", which herdr-core's adapter once classed unavailable), and
 // a quit whose agent stayed in its pane must read as one, not as an outage.
-// No poll starts once the bound has run out.
+// A pane gone (pane_not_found) is the exception, checked first: it stays
+// gone, which a quit reads as its agent quit. No poll starts once the bound
+// has run out.
 func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Duration) (herdr.ProcessInfo, error) {
 	var last herdr.ProcessInfo
 	if timeout <= 0 {
@@ -39,7 +43,7 @@ func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Du
 	for {
 		pi, err := s.PaneProcessInfo(ctx, paneID)
 		if err != nil {
-			if expired() {
+			if !herdr.IsCode(err, herdr.CodePaneNotFound) && expired() { // a pane gone stays gone: its agent quit
 				return last, idleTimeoutErr(paneID, timeout, last)
 			}
 			return last, err
@@ -84,7 +88,8 @@ func idleTimeoutErr(paneID string, timeout time.Duration, pi herdr.ProcessInfo) 
 // before the backend is called (invalid_request). o.Timeout bounds the
 // wait (zero: until ctx is done); running out of it is herdr's own timeout
 // code, and so is a read that fails once it has run out (the caller's
-// context still live), whatever its error's class, as WaitIdleShell's.
+// context still live), whatever its error's class but a pane gone
+// (pane_not_found), as WaitIdleShell's.
 // MatchedLine is the whole line the match starts on.
 func (s *Shim) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOutputOptions) (herdr.OutputMatch, error) {
 	src := cmp.Or(o.Source, herdr.SourceRecent)
@@ -115,7 +120,7 @@ func (s *Shim) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOu
 		switch {
 		case err != nil && parent.Err() != nil:
 			return herdr.OutputMatch{}, ctxError(mWaitOutput, parent.Err())
-		case err != nil && over():
+		case err != nil && !errors.Is(err, terminal.ErrGone) && over(): // a pane gone stays gone
 			return herdr.OutputMatch{}, timedOut()
 		case err != nil:
 			return herdr.OutputMatch{}, herdrError(onPane(mWaitOutput), err)
