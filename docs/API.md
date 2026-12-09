@@ -1940,15 +1940,33 @@ type FixPromptInput struct {
     magnum fetched (ConflictSHA; "" = no conflict, or magnum could not check)
     and the conflicting paths (ConflictPaths, as git names them).
 
+type ForceOutcome struct {
+	Forced bool
+	Draft  string
+}
+    ForceOutcome is what QuitOrForce did past the plain quit: Forced, the hard
+    quit ran (its look passed and its first key was accepted), whatever it then
+    returned; false when the plain quit took, decide declined, the session was
+    out of the way before the hard quit (retired since, its pane gone or an idle
+    shell), which is no hard quit to report, or no key of the hard quit went
+    (its agent left between the look and the key, or another process group led
+    the pane). Draft is the file the composer's text was saved to ("" none),
+    also when the hard quit then failed.
+
 type ForceTerms struct {
 	Composer string
 	DraftDir string
+	Draft    string
 }
     ForceTerms is what a caller of QuitOrForce lets the hard quit clear and
     where it keeps it first: Composer is the digest of the composer's text
     (QuitLookError.Digest) the hard quit may clear ("": a bare composer only),
     and DraftDir the folder that text is saved to before (one file per clear,
-    0600).
+    0600; paths.Layout.PRDrafts), whose parent the write is confined to:
+    a DraftDir that is a symlink gets nothing. Draft is the file an earlier
+    hard quit saved that text to (its ForceOutcome.Draft): a look that finds
+    the text names that file and saves no other copy while it is a regular file,
+    and saves the text again otherwise.
 
 type Health struct {
 	Kind    HealthKind
@@ -2975,18 +2993,22 @@ func (m *Manager) Quit(ctx context.Context, s store.Session) error
     Quit stops a session's agent the way a human would: ctrl+c, 1 s, ctrl+c,
     then waits up to QuitIdleTimeout for the pane to be an idle shell again
     (ErrBusy otherwise, session unchanged, herdr's timeout in the chain).
-    An agent of a kind with exit keys that herdr lists for a session with a pane
-    is quit as the early park quits it (earlyQuit: one ctrl+c, then its exit
-    keys, each after the look at the session's own conversation idle at a bare
-    composer, which off herdr needs the record of its agent's own hooks from the
-    pane, ErrBusy with no key sent otherwise): two ctrl+c did not quit Claude
-    2.1.303 nor 2.1.311 at its idle prompt, and the quit before a checkout that
-    changed AGENTS.md failed every attempt. The session id is captured first
-    (RecordSessionID); the session becomes parked when it is resumable (an agent
-    session with a session id whose kind reports ids), else closed. A pane or
-    agent that is already gone counts as quit. For a shell role's pane this
-    interrupts the running command. A note Tell types to the session goes first,
-    whole, and none goes during the quit (turnAt).
+    An agent of a kind with exit keys that herdr lists for a session with a
+    pane is quit as the early park quits it (earlyQuit: one ctrl+c, then its
+    exit keys, each after the look at the session's own conversation idle at a
+    bare composer, which off herdr needs the record of its agent's own hooks
+    from the pane, ErrBusy with no key sent otherwise): two ctrl+c did not
+    quit Claude 2.1.303 nor 2.1.311 at its idle prompt, and the quit before a
+    checkout that changed AGENTS.md failed every attempt. Such an agent that
+    herdr lists in the session's pane with no conversation named gets its two
+    ctrl+c only after a look at the pane (its agent leading it, idle or done,
+    no dialog, a bare composer), and the second after that look again: anything
+    else is a *QuitLookError (ErrBusy), no key sent from then on. The session
+    id is captured first (RecordSessionID); the session becomes parked when it
+    is resumable (an agent session with a session id whose kind reports ids),
+    else closed. A pane or agent that is already gone counts as quit. For a
+    shell role's pane this interrupts the running command. A note Tell types to
+    the session goes first, whole, and none goes during the quit (turnAt).
 
 func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     QuitHard quits session s alone the way ParkHard quits each of a PR's agents:
@@ -2998,7 +3020,7 @@ func (m *Manager) QuitHard(ctx context.Context, s store.Session) error
     first). The session becomes parked when it is resumable and quit before the
     close, else closed. It takes the session's turn as Quit does.
 
-func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (ForceTerms, bool)) (draft string, err error)
+func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(error) (ForceTerms, bool)) (out ForceOutcome, err error)
     QuitOrForce quits session s as Quit does and, when that fails, asks decide
     (with the failure) whether to go on the hard way and on what terms; false
     leaves the failure as it is. It holds the session's turn from the plain quit
@@ -3008,8 +3030,15 @@ func (m *Manager) QuitOrForce(ctx context.Context, s store.Session, decide func(
     (forceLook): the session's agent of its kind must lead it, at rest, with no
     dialog on its screen and a bare composer, or the text terms.Composer names,
     which is saved to terms.DraftDir first; anything else is a *QuitLookError
-    (ErrBusy) with nothing typed after the plain quit's keys. draft is the file
-    that text went to ("" none), also when the hard quit then failed.
+    (ErrBusy) with nothing typed after the plain quit's keys. A row that cannot
+    be read again is ErrBusy too, nothing typed (a wait, never a failure of the
+    agent's), and a row no longer live ends it with nothing done (out.Forced
+    false). The hard quit's ctrl+c and exit keys go only while the process group
+    the look saw leads the pane (off herdr; leaderKeys), its second ctrl+c
+    only after that look again, and its exit keys only after that look once
+    more finds a bare composer (a *QuitLookError otherwise, out.Forced true:
+    its first ctrl+c went), so text typed during its wait gets no /exit appended
+    and its pane is not closed.
 
 func (m *Manager) ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
     ReadRecent returns the last lines of a session's pane output (unwrapped
@@ -12619,10 +12648,10 @@ type Agents interface {
 	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
 	// keys, then the pane closed), holding the session's turn throughout
 	// and looking at its pane again right before the hard quit's first key;
-	// draft is the file the composer's text the terms allowed was saved to
-	// before it was cleared (a session parkReloading takes out of the
-	// checkout's way, reload_quit.go).
-	QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (draft string, err error)
+	// out says whether the hard quit ran and names the file the composer's
+	// text the terms allowed was saved to before it was cleared (a session
+	// parkReloading takes out of the checkout's way, reload_quit.go).
+	QuitOrForce(ctx context.Context, s store.Session, decide func(error) (agents.ForceTerms, bool)) (out agents.ForceOutcome, err error)
 	// ReloadsProject reports whether a session's agent reloads the
 	// checkout's project config it loaded while it runs (parkReloading).
 	ReloadsProject(ctx context.Context, s store.Session) bool
@@ -35761,6 +35790,12 @@ func (l Layout) Notes() string
 func (l Layout) OpsLock() string
     OpsLock is the lock a CLI command takes before Lock for in-process work,
     so a daemon that starts meanwhile can tell the command from a daemon.
+
+func (l Layout) PRDrafts(owner, repo string, number int) string
+    PRDrafts is where the drafts of one PR go (in PRReviews, beside its saves):
+    what a composer of one of its agents held when a hard quit before a checkout
+    cleared it, one file per clear (agents.ForceTerms.DraftDir). The report
+    folders' sweep leaves it alone (it is no head's folder).
 
 func (l Layout) PRReviews(owner, repo string, number int) string
     PRReviews is the root of one PR's review reports: its per-head directories

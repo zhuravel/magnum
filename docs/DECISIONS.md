@@ -8626,6 +8626,99 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAComposerThatHoldsTheSameTextIsClearedOnlyAfterTheCooldown,
     TestAComposerWhoseTextChangesIsNeverClearedAndEndsInAttentionInPlainWords and
     TestAComposerThatChangedRightBeforeTheHardQuitWaitsAgain (engine).
+- **The hard quit before a checkout keys only what its look saw, and an unnamed agent's quit looks first**
+  (2026-12-09): the review of the self-heal (18df0607) found five smaller gaps in the hard quit of the two
+  entries above.
+  - The drafts folder is `paths.Layout.PRDrafts` (`<PR report folder>/drafts`). The write is confined to the
+    PR's report folder with `os.Root`. A `drafts` that is a symlink gets nothing, and the save fails, so the
+    composer keeps its text. A symlink at the name of the draft is replaced by the draft, never followed.
+  - `QuitOrForce` returns `agents.ForceOutcome`. `Forced` is true only when the hard quit ran. A session that
+    another path retired before the hard quit read its row again is no hard quit. The engine ends the wait with
+    no `round.project_reload_quit_hard` event. Before, that event said the session quit the hard way.
+  - A failed read of the row before the hard quit (`SessionByID`) wraps `agents.ErrBusy`, and no key goes. The
+    engine waits uncharged and says "magnum could not start its hard quit". Before, the failed read was
+    charged.
+  - Off herdr, the look right before the hard quit keeps the process group that it saw lead the pane. The
+    ctrl+c and the exit keys of the hard quit go only while that group leads the pane (`leaderKeys`). Another
+    group that took the pane after the look gets no key, and the quit waits. Before, an unnamed session's hard
+    quit read no leader and keyed whatever led the pane.
+  - The plain quit of a session whose kind has exit keys and whose agent names no conversation now looks at
+    the pane first (`restLook`, with the kind). The agent of that kind must lead the pane, at rest, with no
+    dialog and a bare composer. Otherwise no ctrl+c goes, and the quit refuses with what the look found. Its
+    ctrl+c then go only while the group of that look leads the pane. Before, such a session got two ctrl+c
+    with no look, and those clear a composer's draft.
+  - A kind with no exit keys (Codex by default) keeps two ctrl+c with no look. That is how its quit interrupts
+    a turn that hangs, and its quit is no part of the hard quit before a checkout.
+  - Tests, failing first: TestADraftIsNeverWrittenThroughASymlink (its symlinked folder; the symlink at the
+    name passed before and guards the rename), TestAHardQuitThatCannotReadItsSessionAgainWaits,
+    TestAHardQuitKeysOnlyTheGroupItsLookSaw, TestAnUnnamedSessionsPlainQuitLooksBeforeItsCtrlC (agents),
+    TestPRDraftsLiveInThePRsReportFolder (paths), TestASessionRetiredBeforeItsHardQuitIsNoHardQuit and
+    TestAHardQuitThatCouldNotStartWaitsUncharged (engine). TestAHardQuitOfASessionRetiredSinceDoesNothing
+    (agents) holds the outcome of a retired session.
+  - New exports: `agents.ForceOutcome` and `paths.Layout.PRDrafts`. `QuitOrForce` returns the outcome in
+    place of the path of the draft.
+  - The review of 4e223c5c found four more gaps, fixed on the same branch.
+  - For a named session too, the keys of the hard quit (its ctrl+c and its exit keys) now need the group
+    that its look saw lead the pane (`exitKeysLook`'s `given`), not the group that the session's record
+    proves (`hardLeader`). The reason: `forceLook` asks for no proof of the conversation, and that is what
+    lets the hard quit take a `LookUnproven` refusal. There the record is the proof that failed, so the
+    group it names can be stale or none.
+  - `Forced` is true only once the first key of the hard quit was accepted (`keyPlan.sent`). An agent that
+    left between the look and the first key (its pane gone, or a shell alone where the leader check refused
+    the key) gives `Forced` false, no error, and no event. A first key that another group's lead refused
+    gives `Forced` false and `ErrBusy`. The engine then says "magnum could not start its hard quit and sent
+    no key". Before, it said "it did not quit the hard way either".
+  - The second ctrl+c of a quit goes only after a look again, one second after the first (`relookAt`), as
+    the early park looks again after its pause. This holds for the plain quit of an unnamed session and for
+    the hard quit. The look again needs the same agent at rest, with no dialog and a bare composer (or the
+    text that the hard quit may clear), and off herdr the same group leading the pane. Otherwise no second
+    ctrl+c goes, and the quit refuses with what the look found. An agent that quit at the first ctrl+c gets
+    no second key into its shell. The engine tells that refusal of the hard quit as "magnum looked again
+    after the hard quit's ctrl+c and sent no more keys".
+  - A hard quit that could not start keeps the streak of its wait (its class, its start and its tries).
+    Before, it began a held streak, and the next hard quit came only after a new refused streak lasted 3
+    minutes again.
+  - Tests, failing first: TestAHardQuitsExitKeysNeedTheGroupItsLookSaw,
+    TestAnUnnamedSessionsCtrlCNeedTheGroupItsLookSaw, TestAHardQuitWhoseAgentLeftBeforeItsFirstKeyDidNothing,
+    TestAQuitLooksAgainBeforeItsSecondCtrlC and TestAHardQuitKeysOnlyTheGroupItsLookSaw's `Forced` (agents),
+    TestAHardQuitThatCouldNotStartKeepsTheRefusedStreak and
+    TestAHardQuitStoppedBeforeItsSecondCtrlCSaysItsFirstWent (engine). TestAHardQuitThatCouldNotStartWaitsUncharged
+    (engine) holds the words of a first key that another group's lead refused.
+  - The re-review of 16c82008 found two older gaps that lose a person's text.
+  - The exit keys of the hard quit before a checkout (`QuitOrForce`) go only after the same look once more,
+    last, right before them (`forceQuit`, `exitKeysWhen`). It needs the agent at rest at a bare composer,
+    and off herdr the same group leading the pane. Text that a person typed during the wait of up to
+    `QuitIdleTimeout` after the ctrl+c gets no `/exit` and no Enter, and the pane is not closed. The quit
+    refuses with `LookComposer`, `Forced` true, and the engine waits with the composer's rules. Before, the
+    exit keys made "half a thought/exit" a prompt, and the pane closed 10 seconds later with that text
+    never saved. `QuitHard` and `ParkHard` keep their keys with no such look, because they are for turns
+    that hang.
+  - The toast that names a draft comes whenever the hard quit saved one, whatever the try then returned.
+    Before, only a try that saved a draft and took showed it. A hard quit whose first ctrl+c cleared saved
+    text and whose look again then refused left that file with no toast, though the README says one comes.
+    The toast's key is the file's path, so the toast shows once.
+  - Tests, failing first: TestAHardQuitsExitKeysWaitForABareComposer (agents) and
+    TestADraftSavedByAHardQuitThatWaitedIsToasted (engine). TestAHardQuitSavesTheComposersTextBeforeItClearsIt
+    (agents) now has its Claude clear the composer at a ctrl+c, as Claude Code does.
+  - The review of dad0f8a1 found that the hard quit looped on composer text that a ctrl+c does not clear (a
+    placeholder, a suggestion that the screen shows as text). The look cannot tell such text from typed
+    text. Each try saved the text to a new draft and toasted it, and then the look before the exit keys
+    refused it, until the wait was charged after 45 minutes.
+  - Now, if the look before the exit keys finds the text whose digest the hard quit may clear
+    (`keyPlan.allow`, already saved), the exit keys do not go, because they would append to it. The pane is
+    closed in their place, as when herdr refuses the exit keys. Any other text keeps the refusal, so text that
+    a person typed since stays safe.
+  - The engine keeps the digest of the saved text with the wait (`reloadWait.DraftOf`). The next hard quit of
+    the same text gets that file (`agents.ForceTerms.Draft`), and the look saves no other copy while the file
+    is a regular file. That gives one draft file and one toast per text, whatever the number of tries.
+  - The look before the exit keys that cannot read the pane is a wait (ErrBusy, with the timeout of the wait
+    after the ctrl+c), as the other failures of `exitKeysLook` are. Before, that error came back alone, and the
+    engine charged a passing failure of the backend.
+  - Tests, failing first: TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves and
+    TestAHardQuitsLookBeforeItsExitKeysThatCannotReadWaits (agents),
+    TestAHardQuitPassesItsDraftOnToTheNextTryOfTheSameText (engine). The first also fails when the look
+    before the exit keys allows the saved text.
+  - New export: `agents.ForceTerms.Draft`.
 
 ## Screens and commands
 

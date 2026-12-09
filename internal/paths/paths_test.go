@@ -493,3 +493,12 @@ func TestCheckSocketPathRefuses104Bytes(t *testing.T) {
 		t.Error("CheckSocketPath(\"\") = no error")
 	}
 }
+
+// A PR's drafts (the composer's text a hard quit saved before it cleared
+// it) live in the PR's report folder, beside its saves, under no head.
+func TestPRDraftsLiveInThePRsReportFolder(t *testing.T) {
+	l := Layout{Home: "/mh"}
+	if got, want := l.PRDrafts("talkable", "talkable", 2), filepath.Join(l.PRReviews("talkable", "talkable", 2), "drafts"); got != want {
+		t.Fatalf("PRDrafts = %s, want %s", got, want)
+	}
+}

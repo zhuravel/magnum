@@ -3787,15 +3787,21 @@ Magnum moves the checkout to a new head that changes it, at a round's start and 
 and resumed once the new head is checked out; one that works or is blocked holds the round instead. The quit
 works as the early park's does. It sends one ctrl+c and a second later the kind's `exit_keys` (Claude:
 `/exit`), each after the same look at a bare prompt, which on Rex and herdr-core needs the same proof of
-the session's own conversation from the agent's hooks. Claude ignores two ctrl+c at its idle prompt. A quit
-that does not take is a wait that charges no attempt. If the agent stays in its pane after the keys, Magnum
+the session's own conversation from the agent's hooks. Claude ignores two ctrl+c at its idle prompt. A Claude
+session that names no conversation gets two ctrl+c instead, and only after the same look at its pane at rest
+(no proof asked). The second ctrl+c goes only after that look again, one second after the first. A quit that does not take is a wait that charges no attempt. If the agent stays in its pane after the keys, Magnum
 quits it the hard way at once (ctrl+c, its exit keys, then its pane closed). If the look finds no proof of the
 session's conversation, the hard quit comes after 3 minutes. If the composer holds text, the hard quit comes
 only after the same text stayed for `max(human_cooldown, 3m)`, and Magnum first saves that text to
-`drafts/<role>-<time>.txt` in the PR's report folder (mode 0600). The event, a toast and the PR's error name that
-file. Right before its first key, the hard quit looks at the pane again: the session's agent must lead the pane,
-at rest, with no dialog and nothing in the composer but the text that stayed. An agent at work, a dialog, a
-screen that cannot be read or a pane that runs another program is never forced. No hard quit comes while someone
+`drafts/<role>-<time>.txt` in the PR's report folder (mode 0600), one file per text however many tries it takes.
+The event, a toast and the PR's error name that file. Right before its first key, the hard quit looks at the pane again: the session's agent must lead the pane,
+at rest, with no dialog and nothing in the composer but the text that stayed. On Rex and herdr-core, its keys
+then go only to the process group that this look saw lead the pane. On herdr itself, the keys go with no check
+of what leads the pane. Its second ctrl+c goes only after that look again. Its exit keys go only after that look
+once more finds a bare composer, so text that someone typed meanwhile gets no `/exit` and its pane stays open.
+If that look finds the saved text still there (a placeholder that ctrl+c does not clear), the pane is closed
+without the exit keys.
+An agent at work, a dialog, a screen that cannot be read or a pane that runs another program is never forced. No hard quit comes while someone
 sent a prompt in the PR's panes within `human_cooldown`. After 45 minutes (10 for a pane backend that does not
 answer), each try is charged, and the PR's error says what holds the checkout and what to do. The checkout's fetch runs first, and the head it fetched decides, against the base the session compared its
 config with: by the PR's file list when the list is complete, of that head and of the PR's own base branch

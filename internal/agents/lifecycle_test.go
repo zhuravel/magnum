@@ -112,13 +112,37 @@ func TestQuitQuitsClaudeWithItsExitKeys(t *testing.T) {
 		ws := e.started()
 		pane := ws.Panes[RoleClaude]
 		e.atPrompt(pane)
-		e.h.onKeys = quitsOnCtrlC
+		ctrlC := 0
+		e.h.onKeys = func(f *fakeHerdr, target string, keys []string) { // Claude at its prompt quits at its second ctrl+c
+			if target == pane && slices.Contains(keys, "ctrl+c") {
+				if ctrlC++; ctrlC == 2 {
+					quitsOnCtrlC(f, target, keys)
+				}
+			}
+		}
 		claude := e.session(RoleClaude)
 		if err := e.m.Quit(e.ctx, claude); err != nil {
 			t.Fatal(err)
 		}
 		if got, want := e.keysTo(pane), [][]string{{"ctrl+c"}, {"ctrl+c"}}; !slices.EqualFunc(got, want, slices.Equal) {
 			t.Fatalf("keys to the claude pane = %q, want %q: the look has no conversation to find", got, want)
+		}
+		if got, _ := e.st.SessionByID(e.ctx, claude.ID); got.State != store.SessionClosed {
+			t.Fatalf("state = %s, want closed: nothing to resume", got.State)
+		}
+	})
+	t.Run("no conversation named, quit at its first ctrl+c", func(t *testing.T) {
+		e := newEnv(t)
+		ws := e.started()
+		pane := ws.Panes[RoleClaude]
+		e.atPrompt(pane)
+		e.h.onKeys = quitsOnCtrlC
+		claude := e.session(RoleClaude)
+		if err := e.m.Quit(e.ctx, claude); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := e.keysTo(pane), [][]string{{"ctrl+c"}}; !slices.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("keys to the claude pane = %q, want %q: the look again before the second finds its shell", got, want)
 		}
 		if got, _ := e.st.SessionByID(e.ctx, claude.ID); got.State != store.SessionClosed {
 			t.Fatalf("state = %s, want closed: nothing to resume", got.State)

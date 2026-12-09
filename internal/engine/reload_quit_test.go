@@ -32,9 +32,16 @@ func reloadQuitPR(t *testing.T, err error) *harness {
 // (nil: it takes).
 func reloadQuitPRHard(t *testing.T, err, hard error) *harness {
 	t.Helper()
+	return reloadQuitPRSet(t, err, func(h *harness) { h.ag.quitHardErr = hard })
+}
+
+// reloadQuitPRSet is reloadQuitPR with set run on the fake agents first,
+// under their lock.
+func reloadQuitPRSet(t *testing.T, err error, set func(h *harness)) *harness {
+	t.Helper()
 	h := newHarness(t)
 	h.ag.mu.Lock()
-	h.ag.quitHardErr = hard
+	set(h)
 	h.ag.mu.Unlock()
 	h.reviewedPR(2, "b1")
 	reloadingClaude(h)
@@ -119,7 +126,8 @@ func proceeded(t *testing.T, h *harness) {
 	if v, ok := h.getKV(kvPRReloadQuit(h.pr(2).ID)); ok {
 		t.Fatalf("wait %s left behind", v)
 	}
-	if terms := h.ag.terms(); len(terms) != 1 || terms[0].DraftDir != draftsOf(h) {
+	terms := h.ag.terms()
+	if len(terms) == 0 || slices.ContainsFunc(terms, func(t agents.ForceTerms) bool { return t.DraftDir != draftsOf(h) }) {
 		t.Fatalf("hard quit terms %+v, want the drafts folder %s", terms, draftsOf(h))
 	}
 }
@@ -127,6 +135,179 @@ func proceeded(t *testing.T, h *harness) {
 // draftsOf is PR #2's drafts folder, in its report folder.
 func draftsOf(h *harness) string {
 	return filepath.Join(h.d.Layout.PRReviews("talkable", "talkable", 2), "drafts")
+}
+
+// stayedAfterKeys is the plain quit of an agent still in its pane after its
+// keys, which the hard quit takes at once.
+func stayedAfterKeys() error {
+	return fmt.Errorf("agents: quit session 1: %w: %w", agents.ErrBusy,
+		fmt.Errorf("herdr pane p9: shell not idle after 10s (foreground: 2.1.340): %w", herdr.ErrTimeout))
+}
+
+// A session that was out of the way by the time the hard quit read its row
+// again (retired since: ForceOutcome.Forced false, nothing done) is no hard
+// quit: the round goes on uncharged, the wait ends, and no
+// round.project_reload_quit_hard event claims one. Before, that event said
+// the session quit the hard way.
+func TestASessionRetiredBeforeItsHardQuitIsNoHardQuit(t *testing.T) {
+	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+		h.ag.hardOutcome = func(s store.Session) (agents.ForceOutcome, error) { // another path retired it
+			return agents.ForceOutcome{}, h.st.TransitionSession(h.ctx, s.ID, []string{store.SessionLive}, store.SessionParked, nil)
+		}
+	})
+	if n := len(h.rd.all()); n != 2 {
+		t.Fatalf("rounds = %d, want the re-review on b2", n)
+	}
+	if pr := h.pr(2); pr.Attempts != 0 {
+		t.Fatalf("attempts = %d, want none charged", pr.Attempts)
+	}
+	if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); len(evs) != 0 {
+		t.Fatalf("hard quit events = %+v, want none: no hard quit ran", evs)
+	}
+	if v, ok := h.getKV(kvPRReloadQuit(h.pr(2).ID)); ok {
+		t.Fatalf("wait %s left behind", v)
+	}
+}
+
+// A hard quit that could not start (ErrBusy, ForceOutcome.Forced false: its
+// session's row could not be read again, or another process group led its
+// pane at its first ctrl+c) waits uncharged in words that say no key went,
+// with no hard quit reported, and the next try goes on. Before, the failed
+// read was charged, and a first key that another group's lead refused was
+// told as a hard quit that went and did not take.
+func TestAHardQuitThatCouldNotStartWaitsUncharged(t *testing.T) {
+	storetest.Parallel(t)
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"its row could not be read again", fmt.Errorf("agents: quit session 1: read it again before its hard quit, no key sent: database is locked: %w", agents.ErrBusy)},
+		{"another group led its pane", fmt.Errorf("agents: quit session 1: pane p9 no longer shows claude-review's agent (pid 7311) leading its foreground at its ctrl+c, no key sent (process 7311 does not lead its foreground (8200 does)): %w; its pane showed no idle shell within 1s", agents.ErrBusy)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+				h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{}, c.err }
+			})
+			waitingUncharged(t, h, "magnum could not start its hard quit and sent no key")
+			if last := deref(h.pr(2).LastError); strings.Contains(last, "it did not quit the hard way either") {
+				t.Fatalf("last error %q tells a hard quit that went", last)
+			}
+			if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); len(evs) != 0 {
+				t.Fatalf("hard quit events = %+v, want none: no key went", evs)
+			}
+			h.ag.mu.Lock()
+			h.ag.hardOutcome = nil
+			h.ag.mu.Unlock()
+			h.retryAfter(busyRetry)
+			proceeded(t, h)
+		})
+	}
+}
+
+// A hard quit that could not start after a refused streak (a look that sent
+// no key, over reloadQuitHardAfter) keeps that streak, its start and its
+// tries: the next try goes on the hard way again. Before, the failed start
+// began a held streak of its own, and the hard quit came only once a new
+// refused streak lasted reloadQuitHardAfter again.
+func TestAHardQuitThatCouldNotStartKeepsTheRefusedStreak(t *testing.T) {
+	readFailed := fmt.Errorf("agents: quit session 1: read it again before its hard quit, no key sent: database is locked: %w", agents.ErrBusy)
+	h := reloadQuitPRSet(t, &agents.QuitLookError{SessionID: 1, Cause: agents.LookUnproven,
+		What: "pane p9 has no hook of claude-review's agent naming its conversation", When: "before its ctrl+c, no key sent"},
+		func(h *harness) {
+			h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{}, readFailed }
+		})
+	h.retryAfter(busyRetry)
+	h.retryAfter(busyRetry)
+	h.retryAfter(reloadQuitHardAfter - 2*busyRetry)
+	if n := len(h.ag.terms()); n != 1 {
+		t.Fatalf("hard quits = %d, want one once the refusal lasted %s", n, reloadQuitHardAfter)
+	}
+	waitingUncharged(t, h, "magnum could not start its hard quit and sent no key")
+	h.retryAfter(busyRetry)
+	if n := len(h.ag.terms()); n != 2 {
+		t.Fatalf("hard quits = %d, want the next try to go on the hard way again (last error %q)", n, deref(h.pr(2).LastError))
+	}
+}
+
+// A draft the hard quit saved is toasted whatever its try then returned:
+// its first ctrl+c cleared the text, its look again refused the next key,
+// and the try waits; the next try takes with no draft of its own, and the
+// toast stays one. Before, only a try that saved a draft and took toasted,
+// so that file was never toasted, though the README says it is.
+func TestADraftSavedByAHardQuitThatWaitedIsToasted(t *testing.T) {
+	stopped := &agents.QuitLookError{SessionID: 1, Cause: agents.LookNotIdle, What: "claude-review is working",
+		When: "before its second ctrl+c, no more keys sent"}
+	var draft string
+	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+		draft = filepath.Join(draftsOf(h), "claude-review-"+fakeDraftAt+".txt")
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) {
+			return agents.ForceOutcome{Forced: true, Draft: draft}, stopped
+		}
+	})
+	waitingUncharged(t, h, draft)
+	h.flush()
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want one naming the draft %s while the quit waits", h.nh.shown(), draft)
+	}
+	h.ag.mu.Lock()
+	h.ag.hardOutcome = nil
+	h.ag.mu.Unlock()
+	h.retryAfter(busyRetry)
+	proceeded(t, h)
+	h.flush()
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want still one naming the draft %s", h.nh.shown(), draft)
+	}
+}
+
+// A hard quit that saved the composer's text and then could not go on
+// passes that file on to the next hard quit of the same text
+// (ForceTerms.Draft), so agents saves no second copy: one draft and one
+// toast per text, whatever the number of tries. Before, each try saved a
+// copy of its own.
+func TestAHardQuitPassesItsDraftOnToTheNextTryOfTheSameText(t *testing.T) {
+	held := &agents.QuitLookError{SessionID: 1, Cause: agents.LookComposer, What: "claude-review's composer is not bare",
+		When: "before its ctrl+c, no key sent", Digest: "d1"}
+	refused := fmt.Errorf("agents: quit session 1: pane p9 no longer shows claude-review's agent (pid 7311) leading its foreground at its ctrl+c, no key sent: %w; its pane showed no idle shell within 1s", agents.ErrBusy)
+	var draft string
+	h := reloadQuitPRSet(t, held, func(h *harness) {
+		draft = filepath.Join(draftsOf(h), "claude-review-"+fakeDraftAt+".txt")
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) {
+			return agents.ForceOutcome{Draft: draft}, refused
+		}
+	})
+	stay := h.cfg.Daemon.HumanCooldown.Duration
+	for range int(stay/busyRetry) + 4 {
+		if len(h.ag.terms()) >= 2 {
+			break
+		}
+		h.retryAfter(busyRetry)
+	}
+	terms := h.ag.terms()
+	if len(terms) < 2 || terms[0].Draft != "" || terms[1].Composer != "d1" || terms[1].Draft != draft {
+		t.Fatalf("hard quit terms %+v, want the second of d1 to name the first's draft %s", terms, draft)
+	}
+	h.flush()
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want one naming the draft %s", h.nh.shown(), draft)
+	}
+}
+
+// A hard quit whose look again before its second ctrl+c or its exit keys
+// refused (its agent at work after the first, a dialog, text typed in its
+// composer, another group leading the pane: agents' relookAt,
+// ForceOutcome.Forced true) waits uncharged in words that say its ctrl+c
+// went and no more keys did. Before, no such look ran.
+func TestAHardQuitStoppedBeforeItsSecondCtrlCSaysItsFirstWent(t *testing.T) {
+	stopped := &agents.QuitLookError{SessionID: 1, Cause: agents.LookNotIdle, What: "claude-review is working",
+		When: "before its second ctrl+c, no more keys sent"}
+	h := reloadQuitPRSet(t, stayedAfterKeys(), func(h *harness) {
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) { return agents.ForceOutcome{Forced: true}, stopped }
+	})
+	waitingUncharged(t, h, "magnum looked again after the hard quit's ctrl+c and sent no more keys")
+	if evs := approvalEvents(t, h, 2, "round.project_reload_quit_hard"); len(evs) != 0 {
+		t.Fatalf("hard quit events = %+v, want none: it did not take", evs)
+	}
 }
 
 // An agent still its pane's foreground after the quit's keys (two ctrl+c

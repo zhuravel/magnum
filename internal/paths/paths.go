@@ -396,6 +396,14 @@ func (l Layout) PRSaves(owner, repo string, number int) string {
 	return filepath.Join(l.PRReviews(owner, repo, number), savesDir)
 }
 
+// PRDrafts is where the drafts of one PR go (in PRReviews, beside its
+// saves): what a composer of one of its agents held when a hard quit before
+// a checkout cleared it, one file per clear (agents.ForceTerms.DraftDir).
+// The report folders' sweep leaves it alone (it is no head's folder).
+func (l Layout) PRDrafts(owner, repo string, number int) string {
+	return filepath.Join(l.PRReviews(owner, repo, number), "drafts")
+}
+
 // SlotSaves is where the saves of a checkout that holds no PR go, by its
 // name (a single path element): savesDir/<slot> in the data directory.
 func (l Layout) SlotSaves(slot string) string { return filepath.Join(l.data(), savesDir, slot) }
