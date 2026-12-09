@@ -92,6 +92,18 @@ type AttentionPayload struct {
 // only on these words (fix_open_needs.go).
 const AttentionLifted = "the attention is lifted"
 
+// RaiseNeedsReviewed is in magnum's refusal of a raise of the factory's
+// attention on a PR whose row is not reviewed ("example/shop#7 is
+// claiming: the factory raises the attention of a reviewed PR alone"), or
+// that needs you for an attention of magnum's own: the factory asks again
+// once magnum's row of the PR reads reviewed (fix_loop.go's tendAttention),
+// and only on these words.
+const RaiseNeedsReviewed = "the factory raises the attention of a reviewed PR"
+
+// RaiseWaitsReviewed reports whether refused, magnum's words of a raise it
+// refused, says the raise needs a reviewed row (RaiseNeedsReviewed).
+func RaiseWaitsReviewed(refused string) bool { return strings.Contains(refused, RaiseNeedsReviewed) }
+
 // attentionWhyRunes is how many runes of a ReqFixAttention's Why magnum
 // keeps in the PR's message.
 const attentionWhyRunes = 500

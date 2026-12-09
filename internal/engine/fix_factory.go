@@ -530,7 +530,7 @@ func (e *Engine) raiseFactoryAttention(ctx context.Context, repo store.Repo, pr 
 		return e.replaceFactoryAttention(ctx, repo, pr, msg, p)
 	}
 	if !already && pr.State != store.PRReviewed {
-		return "", fmt.Errorf("%s is %s: the factory raises the attention of a reviewed PR alone", label, pr.State)
+		return "", fmt.Errorf("%s is %s: %s alone", label, pr.State, fixwork.RaiseNeedsReviewed)
 	}
 	if err := e.markFactoryAttention(ctx, pr.ID, msg, p.Cause); err != nil {
 		return "", fmt.Errorf("%s: the factory's mark of its attention cannot be written (%w): nothing changed", label, err)
@@ -572,8 +572,8 @@ func (e *Engine) replaceFactoryAttention(ctx context.Context, repo store.Repo, p
 	case err != nil:
 		return "", fmt.Errorf("%s needs you, and whether the factory raised it cannot be read (%w): nothing changed", label, err)
 	case !ok || by.By != attentionByFactory || by.Message != was:
-		return "", fmt.Errorf("%s needs you for an attention of magnum's own: the factory raises the attention of a reviewed PR, or "+
-			"replaces its own, alone; nothing changed", label)
+		return "", fmt.Errorf("%s needs you for an attention of magnum's own: %s, or replaces its own, alone; nothing changed", label,
+			fixwork.RaiseNeedsReviewed)
 	}
 	if err := e.markFactoryAttention(ctx, pr.ID, msg, p.Cause); err != nil {
 		return "", fmt.Errorf("%s: the factory's mark of its attention cannot be written (%w): nothing changed", label, err)

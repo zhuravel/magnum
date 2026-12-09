@@ -277,6 +277,7 @@ func TestAHoldThatFailsLeavesNothingAndNeedsYouAsBefore(t *testing.T) {
 // held for P.
 func TestAHeldMergeOnAPRMagnumNeverReviewedToastsMergeReady(t *testing.T) {
 	r := merging(t)
+	r.fixes.setCI(func(c *FixCIPR) { c.PR.State = store.PRBaseline }) // as magnum's refusal says: the factory asks no second time
 	r.reqs.attention = func(fixwork.AttentionPayload) (string, string) {
 		return store.RequestFailed, "example/shop#7 is baseline: the factory raises the attention of a reviewed PR alone"
 	}

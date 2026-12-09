@@ -843,6 +843,126 @@ func TestARaiseMagnumRefusedIsSaidOnce(t *testing.T) {
 	}
 }
 
+// A raise magnum refused because its row of the PR was not reviewed (a
+// live loop on 2026-12-09 ended while magnum claimed a slot for the full
+// pass its approval waits on: "is claiming: the factory raises the
+// attention of a reviewed PR alone") is asked again once magnum's row reads
+// reviewed, once, so the board shows what the loop held for you; while the
+// row is not reviewed it asks nothing more. An attention of magnum's own
+// refuses in the same words: asked again once that one is gone and the row
+// reads reviewed. A refusal for another reason (the factory's mark could
+// not be written) is never asked again by itself.
+func TestARaiseMagnumRefusedOnARowNotReviewedIsAskedAgainOnceItIs(t *testing.T) {
+	const claiming = "example/shop#7 is claiming: the factory raises the attention of a reviewed PR alone"
+	const own = "example/shop#7 needs you for an attention of magnum's own: the factory raises the attention of a reviewed PR, or " +
+		"replaces its own, alone; nothing changed"
+	const mark = "example/shop#7: the factory's mark of its attention cannot be written (disk I/O error): nothing changed"
+	call := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change"
+	for _, tc := range []struct {
+		name, refusal, refused string // refused: the row's state while magnum refuses
+		again                         bool
+	}{
+		{"a row that was claiming", claiming, store.PRClaiming, true},
+		{"an attention of magnum's own", own, store.PRNeedsAttention, true},
+		{"a mark that could not be written", mark, store.PRReviewed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixes.setCI(func(c *FixCIPR) {
+				c.Found, c.PR = true, store.PR{Number: 7, State: tc.refused, GHState: store.GHOpen}
+			})
+			refuse := true
+			r.reqs.mu.Lock()
+			r.reqs.attention = func(fixwork.AttentionPayload) (string, string) {
+				if refuse {
+					return store.RequestFailed, tc.refusal
+				}
+				return store.RequestDone, "example/shop#7 needs you: fix: …"
+			}
+			r.reqs.mu.Unlock()
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, call)
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			for range 3 {
+				r.clock.Add(time.Minute)
+				r.fixTick()
+			}
+			if n := len(r.reqs.attentions(t)); n != 1 {
+				t.Fatalf("%d attention requests while magnum's row is %s, want the end's raise alone", n, tc.refused)
+			}
+			if a := r.loop(w.ID).Attention; a == nil || a.Refused != tc.refusal {
+				t.Fatalf("the loop's record of its attention %+v, want magnum's refusal", a)
+			}
+			refuse = false
+			r.fixes.setCI(func(c *FixCIPR) { c.PR.State = store.PRReviewed })
+			for i := range 4 {
+				if i == 2 {
+					r.restart()
+				}
+				r.clock.Add(time.Minute)
+				r.fixTick()
+			}
+			raises := r.reqs.attentions(t)
+			if !tc.again {
+				if len(raises) != 1 {
+					t.Fatalf("%d attention requests after a refusal of another reason, want none asked again", len(raises))
+				}
+				return
+			}
+			if len(raises) != 2 || raises[1].Why != raises[0].Why || raises[1].Cause != causeNeedsYou || !raises[1].Raise {
+				t.Fatalf("attention requests %+v, want the end's raise asked again once, in its words", raises)
+			}
+			a := r.loop(w.ID).Attention
+			if a == nil || a.Refused != "" || a.Answered.IsZero() || a.Request == 0 || !a.Lifted.IsZero() {
+				t.Errorf("the loop's record of its attention %+v, want the second raise taken", a)
+			}
+			if evs := r.eventsWith("fix.attention", "asked again to raise the PR's attention"); len(evs) != 1 ||
+				!strings.Contains(evs[0].Text, "now that magnum's row of the PR is reviewed") {
+				t.Errorf("fix.attention %+v, want the second ask said once", r.events(0, "fix.attention"))
+			}
+			if evs := r.eventsWith("alert", "example/shop#7 needs you"); len(evs) != 1 {
+				t.Errorf("alerts %+v, want the end's alone", r.events(0, "alert"))
+			}
+		})
+	}
+}
+
+// The factory asks again once per row of magnum's: a raise magnum refuses
+// again on the row the factory read reviewed (it moved on meanwhile) waits
+// for the row to change, and is asked again then.
+func TestARaiseRefusedAgainOnTheSameReviewedRowWaitsForTheRowToChange(t *testing.T) {
+	const claiming = "example/shop#7 is claiming: the factory raises the attention of a reviewed PR alone"
+	r := newSettleRig(t)
+	r.fixes.setCI(func(c *FixCIPR) {
+		c.Found, c.PR = true, store.PR{Number: 7, HeadSHA: headB, State: store.PRReviewed, GHState: store.GHOpen, UpdatedAt: r.clock.Now()}
+	})
+	r.reqs.mu.Lock()
+	r.reqs.attention = func(fixwork.AttentionPayload) (string, string) { return store.RequestFailed, claiming }
+	r.reqs.mu.Unlock()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change")
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	for range 6 {
+		r.clock.Add(time.Minute)
+		r.fixTick()
+	}
+	if n := len(r.reqs.attentions(t)); n != 2 {
+		t.Fatalf("%d attention requests over one reviewed row magnum refuses on, want the end's and one asked again", n)
+	}
+	r.fixes.setCI(func(c *FixCIPR) { c.PR.UpdatedAt = r.clock.Now() }) // the row changed: a round came and went
+	for range 3 {
+		r.clock.Add(time.Minute)
+		r.fixTick()
+	}
+	if n := len(r.reqs.attentions(t)); n != 3 {
+		t.Errorf("%d attention requests after the row changed, want one more", n)
+	}
+	if a := r.loop(w.ID).Attention; a == nil || a.Refused != claiming || a.Row == "" {
+		t.Errorf("the loop's record of its attention %+v, want the refusal and the row it was asked on", a)
+	}
+}
+
 // reReviewPosts makes magnum's re-review of head on PR work w post, with
 // counts its findings by priority, and runs the ticks that read it.
 func (r *settleRig) reReviewPosts(w registry.PRWork, head string, counts [4]int) {
