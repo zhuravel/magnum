@@ -13,7 +13,8 @@
 //     (`<prog> notify ...`, a phone push), beside the banner.
 //   - Batcher coalesces informational toasts (reviews posted, new
 //     repositories) into one summary per minute; an urgent one (the
-//     factory's alerts) flushes through ToastUrgent.
+//     factory's alerts) flushes through ToastUrgent, unless it sends news
+//     alone (Item.News), which goes through Toast.
 //   - Sidebar publishes display-only tokens for a workspace under the source
 //     "magnum" with a 24 h TTL, so stale tokens disappear on their own.
 //

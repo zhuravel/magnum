@@ -43710,6 +43710,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `fixwork.MergeLocalDefaults`, `fixwork.LocalDefaultsWords`, `factoryread.FixLoop.LocalDefaults`,
     `factory.PRState.LocalDefaults`.
 
+- **A factory toast of news alone is quiet, never a phone push** (2026-12-09, the operator's report, agent-UX G7).
+  - Why: the operator got a phone push of news alone, `factory: nothing needs you · PR-12345 went on by itself at the
+    cap`. It asked nothing of him. The alerts' batch was urgent for every flush (`notify.Batcher.Urgent`), so every
+    factory toast went through `ToastUrgent`: the retries through herdr's rate limit, the banner's sound and, with
+    `[herdr] urgent_push` set, the phone push. A phone push and a sound are for what needs you. News is a quiet
+    banner.
+  - The rule: `notify.Item.News` marks an item that tells you something and asks nothing of you. An `Urgent`
+    batch's flush goes through `ToastUrgent` only when an item it sends is not news. The items are the ones it
+    sends, after the dedupe store dropped those announced within their window. News alone goes through `Toast`.
+    `readAlerts` sets the flag from `newsAlert`: a go-on or a pass at the local review's cap, a step the factory
+    took by itself, the runtime's recovery of a lost pane, a service that answers again, a restart of the pane
+    server, the push of your standing rule, the fix lane's news. The `+1 from before` line does not count: it
+    names waits that already had their own urgent toast.
+  - What you see: such a toast is herdr's toast, or a silent osascript banner when herdr has no client, with no
+    sound and no push. Its event says `quiet toast (news alone): <title> · <body>` (`notify.FlushResult.Urgent`
+    tells the two apart). herdr's decline of it (its rate limit) is final, as for any plain toast: its alerts are
+    settled, nothing tries it again, and nothing holds back the next alert. The factory daemon's stall toast stays
+    urgent: it does not go through the batch.
+  - The shape: a flag on the item, not a callback per flush. News is a fact of the alert's text, which
+    `readAlerts` already reads, and the flush needs only that one bit.
+  - No migration, no new configuration key, no new dependency. New exports: `notify.Item.News`,
+    `notify.FlushResult.Urgent`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -10,7 +10,9 @@ package factory
 //     words ("factory: 3 need you · PR-12345 questions · PR-12360 ready to
 //     push"), whose count is everything that waits on you when it fires
 //     (needs.go: needsOf), and which names what of it no line of its own
-//     names ("+1 from before (PR-12340 questions)");
+//     names ("+1 from before (PR-12340 questions)"); a toast whose alerts
+//     are news alone (newsAlert) is a plain one, with no sound and no
+//     phone push ([herdr] urgent_push), whatever it names from before;
 //   - the sidebar token of the task's workspaces in the factory's herdr
 //     session (notify.Notifier.Sidebar), silent and persistent: it always
 //     says whether the task waits on you, through every hold.
@@ -267,7 +269,7 @@ func (e *Engine) readAlerts(ctx context.Context, now time.Time, tasks []registry
 			p := &pendingAlert{ev: ev, key: alertKey(ev), line: alertLine(ev.Text)}
 			old := !a.history.IsZero() && ev.At.Before(a.history)
 			if p.settled = old && !e.alertStands(ctx, byID, ev); !p.settled {
-				a.batch.Add(notify.Item{Key: p.key, Title: p.line, Line: p.line, Window: alertOnce})
+				a.batch.Add(notify.Item{Key: p.key, Title: p.line, Line: p.line, Window: alertOnce, News: newsAlert(ev.Text)})
 			}
 			a.pending = append(a.pending, p)
 		}
@@ -458,9 +460,11 @@ const alertBackoffShifts = 4
 
 // flushAlerts sends the due toast of the alerts that stand, counting what
 // waits on you now (needsOf) and naming what of it no alert of the toast
-// names, and records what became of each: toasted, held as sent by the
-// dedupe store, or not shown (toasts off, herdr declining). A toast that
-// fails keeps them for a later try, after a backoff.
+// names, and records what became of each: toasted (a quiet toast when its
+// alerts are news alone: herdr's decline of one is final, as of any toast),
+// held as sent by the dedupe store, or not shown (toasts off, herdr
+// declining). A toast that fails keeps them for a later try, after a
+// backoff.
 func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registry.Task) {
 	a := &e.alerts
 	var standing []*pendingAlert
@@ -509,6 +513,8 @@ func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registr
 		title, body := alertToastText(needs, lines, named)
 		e.event(ctx, 0, alertToast, registry.PhaseInfo, "no toast, [herdr] notify is off: "+title+" · "+body)
 	case res.Title == "": // each was taken as sent, above
+	case res.Sent && !res.Urgent:
+		e.event(ctx, 0, alertToast, registry.PhaseOK, "quiet toast (news alone): "+res.Title+" · "+res.Body)
 	case res.Sent:
 		e.event(ctx, 0, alertToast, registry.PhaseOK, "toast: "+res.Title+" · "+res.Body)
 	default:

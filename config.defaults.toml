@@ -140,7 +140,9 @@ toast_every_review = false        # also toast every automatic review posted
 urgent_push = ""                  # "" = none; else a program's name on PATH or an absolute path (~ expands) that
                                   # every urgent toast (an identity leak, the factory's "N need you") also runs, beside
                                   # its banner, as `<prog> notify --source magnum --title <title> -- <message>`, with
-                                  # no shell: a phone push, such as "moshi-hook". A failure is only logged
+                                  # no shell: a phone push, such as "moshi-hook". A failure is only logged. A factory
+                                  # toast of news alone (a go-on at the cap, a step it took by itself) is a plain
+                                  # toast: it never pushes and plays no sound
 
 [terminal]
 app = "Terminal"                  # Terminal | iTerm2 | Ghostty | WezTerm | custom | any other app name (only brought

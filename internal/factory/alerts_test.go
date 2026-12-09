@@ -908,3 +908,127 @@ func TestAStepTheFactoryTookByItselfIsNewsNeverAWaitOnYou(t *testing.T) {
 		}
 	}
 }
+
+// newPushRig is the alert rig with [herdr] urgent_push set to a program of
+// the test's own (never run: the rig's fake runner answers for it and for
+// osascript); it returns that runner and the program's path too.
+func newPushRig(t *testing.T) (*alertRig, *execx.Fake, string) {
+	t.Helper()
+	prog := filepath.Join(t.TempDir(), "phone-push")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"/usr/bin/osascript"}}, {Prefix: []string{prog}}}}
+	return newAlertRig(t, func(n *notify.Notifier) { n.Runner, n.UrgentPush = run, prog }), run, prog
+}
+
+// pushedTitles are the titles the urgent_push program prog ran with.
+func pushedTitles(run *execx.Fake, prog string) []string {
+	var out []string
+	for _, c := range run.CallsWithPrefix(prog) {
+		if i := slices.Index(c.Args, "--title"); i >= 0 && i+1 < len(c.Args) {
+			out = append(out, c.Args[i+1])
+		}
+	}
+	return out
+}
+
+// goOnAtTheCap writes the alert of task key's go-on at the local review's
+// cap: news, which asks nothing of you.
+func (r *alertRig) goOnAtTheCap(key string) registry.Task {
+	r.t.Helper()
+	task := r.task(key, registry.TaskActive, "local_review")
+	r.e.alert(r.ctx, task.ID, key+": "+fmt.Sprintf(goOnLine, 1, 2)+": 3 P2 findings to the writer")
+	return task
+}
+
+// A toast of news alone (a go-on at the cap) asks nothing of you: it is a
+// plain toast, never an urgent one, so it plays no sound and runs no phone
+// push, and its event says it was quiet.
+func TestAToastOfNewsAloneIsQuietAndNeverAPhonePush(t *testing.T) {
+	r, run, prog := newPushRig(t)
+	r.goOnAtTheCap("PR-12507")
+	r.tick()
+	r.after(2 * time.Minute)
+	r.wantToasts("after the 2 minutes", shownToast{"factory: nothing needs you", "PR-12507 went on by itself at the cap"})
+	if got := pushedTitles(run, prog); len(got) != 0 {
+		t.Errorf("a toast of news alone pushed %q", got)
+	}
+	if got := r.texts(0, alertToast); !slices.Equal(got, []string{
+		"quiet toast (news alone): factory: nothing needs you · PR-12507 went on by itself at the cap"}) {
+		t.Errorf("toast events %q", got)
+	}
+}
+
+// A toast with a wait on you beside the news is urgent: it pushes once,
+// with the toast's title.
+func TestAToastWithAWaitOnYouBesideNewsIsUrgentAndPushes(t *testing.T) {
+	r, run, prog := newPushRig(t)
+	r.goOnAtTheCap("PR-12507")
+	r.needsYou("PR-12345", "3 questions before coding")
+	r.tick()
+	r.after(2 * time.Minute)
+	want := shownToast{"factory: 1 needs you", "PR-12507 went on by itself at the cap · PR-12345 questions"}
+	r.wantToasts("after the 2 minutes", want)
+	if got := pushedTitles(run, prog); !slices.Equal(got, []string{want.Title}) {
+		t.Errorf("pushes %q, want one of %q", got, want.Title)
+	}
+	if got := r.texts(0, alertToast); !slices.Equal(got, []string{"toast: " + want.Title + " · " + want.Body}) {
+		t.Errorf("toast events %q", got)
+	}
+}
+
+// A toast of news alone stays quiet while a wait from before still stands:
+// the "+1 from before" line names a wait whose own toast was urgent and
+// pushed, and it pushes no second time.
+func TestNewsBesideAWaitFromBeforeStaysQuiet(t *testing.T) {
+	r, run, prog := newPushRig(t)
+	r.needsYou("PR-12340", "the factory failed twice on this task")
+	r.tick()
+	r.after(2 * time.Minute)
+	first := shownToast{"factory: 1 needs you", "PR-12340 the factory failed twice on this task"}
+	r.wantToasts("the wait's toast", first)
+
+	r.goOnAtTheCap("PR-12507")
+	r.tick()
+	r.after(2 * time.Minute)
+	r.wantToasts("the news' toast", first, shownToast{"factory: 1 needs you",
+		"PR-12507 went on by itself at the cap · +1 from before (PR-12340 the factory failed twice on this task)"})
+	if got := pushedTitles(run, prog); !slices.Equal(got, []string{first.Title}) {
+		t.Errorf("pushes %q, want the wait's alone", got)
+	}
+}
+
+// herdr's decline of a quiet toast (its rate limit) is final: no wait
+// through the limit, no osascript, no try on a later tick, and the next
+// wait on you still has its urgent toast and push.
+func TestAQuietToastHerdrDeclinesIsNotTriedAgainAndHoldsNoLaterAlert(t *testing.T) {
+	r, run, prog := newPushRig(t)
+	r.toasts.declined = "rate_limited"
+	r.goOnAtTheCap("PR-12507")
+	r.tick()
+	r.after(2 * time.Minute)
+	if n := r.toasts.callCount(); n != 1 {
+		t.Fatalf("toasts asked for %d, want one try", n)
+	}
+	if calls := run.CallsWithPrefix("/usr/bin/osascript"); len(calls) != 0 {
+		t.Fatalf("osascript ran %v for news herdr declined", calls)
+	}
+	if got := r.texts(0, alertToast); !slices.Equal(got, []string{
+		"no toast, herdr declined it: factory: nothing needs you · PR-12507 went on by itself at the cap"}) {
+		t.Fatalf("toast events %q", got)
+	}
+	r.after(10 * time.Minute)
+	if n := r.toasts.callCount(); n != 1 {
+		t.Fatalf("toasts asked for %d after 10 more minutes, want the one try", n)
+	}
+
+	r.toasts.declined = ""
+	r.needsYou("PR-12345", "3 questions before coding")
+	r.tick()
+	r.after(2 * time.Minute)
+	r.wantToasts("the wait's toast", shownToast{"factory: 1 needs you", "PR-12345 questions"})
+	if got := pushedTitles(run, prog); !slices.Equal(got, []string{"factory: 1 needs you"}) {
+		t.Errorf("pushes %q, want the wait's", got)
+	}
+}
