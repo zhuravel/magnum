@@ -189,3 +189,69 @@ func TestNoUrgentPushRunsUnlessAnUrgentToastIsDelivered(t *testing.T) {
 		t.Errorf("a suppressed urgent toast ran %v", held.Calls)
 	}
 }
+
+// An urgent batch's flush is urgent only when an item it sends is not News:
+// news alone is a plain toast (its banner silent, no push), and one alert
+// that asks something of you beside it makes the flush urgent (the banner's
+// sound and the push).
+func TestAnUrgentBatchOfNewsAloneIsQuietAndOneWithAnAlertPushes(t *testing.T) {
+	prog := pushProgram(t, t.TempDir())
+	news := Item{Key: "news", Line: "PR-1 went on by itself", News: true}
+	alert := Item{Key: "alert", Line: "PR-2 questions"}
+	for name, c := range map[string]struct {
+		items  []Item
+		urgent bool
+		script string
+	}{
+		"news alone":        {[]Item{news}, false, `display notification "B" with title "T"`},
+		"news and an alert": {[]Item{news, alert}, true, `display notification "B" with title "T" sound name "Glass"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := pushFake(prog, nil)
+			n := &Notifier{Runner: r, Enabled: true, UrgentPush: prog} // no herdr: straight to osascript
+			b := &Batcher{Notifier: n, Urgent: true, Compose: func([]Item) (string, string) { return "T", "B" }}
+			for _, it := range c.items {
+				b.Add(it)
+			}
+			res, err := b.flush(context.Background())
+			if err != nil || !res.Sent || res.Urgent != c.urgent {
+				t.Fatalf("flush = %+v, %v; want it sent, urgent %v", res, err, c.urgent)
+			}
+			assertOsascript(t, r, c.script)
+			if calls := r.CallsWithPrefix(prog); !c.urgent && len(calls) != 0 {
+				t.Errorf("a flush of news alone pushed: %v", calls)
+			}
+			if c.urgent {
+				assertPush(t, r, prog, "T", "B")
+			}
+		})
+	}
+}
+
+// What makes a flush urgent is the items it sends: an alert the dedupe
+// store holds as announced within its Window is not sent again, and the
+// news beside it goes out as a plain toast, with no push.
+func TestAnUrgentBatchIsUrgentOnlyForTheItemsItSends(t *testing.T) {
+	prog := pushProgram(t, t.TempDir())
+	c := newClock()
+	st := realStore(t, c)
+	ctx := context.Background()
+	alert := Item{Key: "factory-alert:2", Line: "PR-2 questions", Window: time.Hour}
+	if ok, err := st.ShouldSend(ctx, alert.Key, time.Hour); err != nil || !ok {
+		t.Fatalf("reserve the alert's key: %v, %v", ok, err)
+	}
+	r := pushFake(prog, nil)
+	n := &Notifier{Store: st, Runner: r, Enabled: true, UrgentPush: prog}
+	b := &Batcher{Notifier: n, Urgent: true, Now: c.Now}
+	b.Add(Item{Key: "factory-alert:1", Title: "PR-1 went on by itself", Window: time.Hour, News: true})
+	b.Add(alert)
+
+	res, err := b.flush(ctx)
+	if err != nil || !res.Sent || res.Urgent || len(res.Suppressed) != 1 || res.Suppressed[0].Key != alert.Key {
+		t.Fatalf("flush = %+v, %v; want the news sent quiet and the alert suppressed", res, err)
+	}
+	assertOsascript(t, r, `display notification "" with title "PR-1 went on by itself"`)
+	if calls := r.CallsWithPrefix(prog); len(calls) != 0 {
+		t.Errorf("the news alone pushed: %v", calls)
+	}
+}

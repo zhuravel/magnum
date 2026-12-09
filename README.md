@@ -7224,8 +7224,12 @@ alert stands while the PR's work still waits on you for it (a loop held for you 
 push that pushed nothing while the merge stays held, the look's raise, magnum's late review of a head that is
 still the PR's, a fixer's dialog while its pane is blocked). Its news (the parent's merge, a CI fix's end, a loop
 that ended before its fixer's turn) toasts while the PR is open and no loop began since, and counts as nothing;
-an alert whose PR's work cannot be read is shown. `[herdr] notify = false` turns the factory's toasts off too (each alert is
-still recorded). `!` lists every alert, toast, hold and drop with its time. `factory/alerts.json` beside
+an alert whose PR's work cannot be read is shown. A toast is urgent (its macOS banner plays a sound, and it runs the
+`[herdr] urgent_push` program) only when one of its alerts waits on you. A toast of news alone (a go-on at the cap, a
+step the factory took by itself, the fix lane's news) is a quiet banner with no sound and no push, even beside a
+`+1 from before` line, since those waits had their own urgent toast; its event says `quiet toast (news alone)`.
+`[herdr] notify = false` turns the factory's toasts off too (each alert is still recorded). `!` lists every alert,
+toast, hold and drop with its time. `factory/alerts.json` beside
 `factory.db` keeps how far the delivery went, and the agents store each toast's dedupe key, so a restart neither
 repeats an alert nor loses one; with no readable `alerts.json` (a first start), an alert older than a day that no
 longer stands is settled in silence, and one that stands is delivered. A toast that fails is tried again after 1
@@ -10394,7 +10398,9 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   default) names a program, by its name on `PATH` or by its absolute path, that every urgent toast (an
   identity leak, a paused agent kind, the factory's "N need you") also runs beside its banner, never in its
   place, as `<prog> notify --source magnum --title <title> -- <message>`, with no shell and a 45 s timeout:
-  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. `magnum
+  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. A factory toast
+  of news alone (`factory: nothing needs you · PR-12345 went on by itself at the cap`) is not urgent: it never
+  pushes and plays no sound. `magnum
   install` prints a tab-bar entry for herdr's config that shows the daemon's status line ("magnum · 1
   reviewing · paused 19h · 6 requests held"), or "magnum down" once the daemon stopped writing it for three
   poll intervals.

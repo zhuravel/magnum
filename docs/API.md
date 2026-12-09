@@ -35081,7 +35081,8 @@ tokens. The tab-bar file is the engine's (engine.WriteTabBarFile).
     a phone push), beside the banner.
   - Batcher coalesces informational toasts (reviews posted, new repositories)
     into one summary per minute; an urgent one (the factory's alerts) flushes
-    through ToastUrgent.
+    through ToastUrgent, unless it sends news alone (Item.News), which goes
+    through Toast.
   - Sidebar publishes display-only tokens for a workspace under the source
     "magnum" with a 24 h TTL, so stale tokens disappear on their own.
 
@@ -35156,7 +35157,11 @@ type Batcher struct {
 	// Urgent flushes through ToastUrgent rather than Toast, for alerts that
 	// must not be lost: herdr's rate limit is waited out, osascript shows
 	// what herdr cannot, and a toast not shown before the flush's context
-	// ends fails the flush, so its items stay queued for the next one.
+	// ends fails the flush, so its items stay queued for the next one. A
+	// flush whose items are all News is not urgent: it goes through Toast,
+	// a quiet banner with no sound and no push (UrgentPush). Its items are
+	// the ones it sends, after the dedupe store dropped those announced
+	// within their Window.
 	Urgent bool
 
 	// Has unexported fields.
@@ -35205,16 +35210,17 @@ type DedupeStore interface {
     was never delivered.
 
 type FlushResult struct {
-	Sent        bool
-	Title, Body string
-	Suppressed  []Item
-	Off         bool
+	Sent, Urgent bool
+	Title, Body  string
+	Suppressed   []Item
+	Off          bool
 }
     FlushResult is what a flush did. Title and Body are the toast it composed
     ("" when it composed none: nothing was pending, every item was suppressed,
-    or notifications are off), Sent whether it was shown, Suppressed the items
-    the dedupe store dropped as announced within their Window, and Off that
-    notifications are disabled and the batch was dropped.
+    or notifications are off), Sent whether it was shown, Urgent whether it went
+    through ToastUrgent (an Urgent batch that sent an item that is not News),
+    Suppressed the items the dedupe store dropped as announced within their
+    Window, and Off that notifications are disabled and the batch was dropped.
 
 type HerdrClient interface {
 	NotificationShow(ctx context.Context, title, body string) (herdr.NotificationResult, error)
@@ -35242,6 +35248,10 @@ type Item struct {
 	// the dedupe key it had as a direct Toast), drops items whose key is
 	// still reserved, and releases the reservations when delivery fails.
 	Window time.Duration
+	// News marks an item that tells you something and asks nothing of you.
+	// An Urgent batch whose flush sends news alone sends it as a plain
+	// Toast: no sound, no push. A batch that is not Urgent ignores it.
+	News bool
 }
     Item is one event to announce, for example one posted review.
 
