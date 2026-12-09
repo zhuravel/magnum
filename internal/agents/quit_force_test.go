@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -629,6 +630,12 @@ func TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves(t *testing.T) {
 				if earlier && out.Draft != terms.Draft {
 					t.Fatalf("draft %q, want the earlier one %q", out.Draft, terms.Draft)
 				}
+				evs := e.eventsOf(EventParkForced)
+				var data map[string]string
+				if len(evs) != 1 || json.Unmarshal(evs[0].Data, &data) != nil ||
+					data["cause"] != "its composer kept the text the hard quit saved, so no exit keys; pane closed" {
+					t.Fatalf("%s events %+v, want one whose cause says no exit keys went", EventParkForced, evs)
+				}
 			})
 		}
 	}
@@ -654,6 +661,95 @@ func TestAHardQuitsLookBeforeItsExitKeysThatCannotReadWaits(t *testing.T) {
 			}
 			if paneClosed(b, pane) {
 				t.Fatal("the review's pane was closed, want it left open")
+			}
+		})
+	}
+}
+
+// claudeNoComposer is Claude Code's screen with no composer to read (no
+// rules around a prompt): its digest is "".
+const claudeNoComposer = "⏺ Review written.\n\n  some output with no composer under it\n"
+
+// A hard quit allowed only a bare composer (no text to clear) whose look
+// before its exit keys finds no composer at all (no digest) refuses them
+// and closes nothing: only text the hard quit was allowed to clear, and
+// saved, gets the close in their place. A digest "" is never that text.
+func TestAHardQuitWithNoTextToClearRefusesAScreenWithNoComposer(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				onCtrlC(b, pane, 2, func() { show(b, pane, claudeNoComposer) })
+				return ForceTerms{DraftDir: t.TempDir()}, true
+			})
+			if look, ok := errors.AsType[*QuitLookError](err); !ok || look.Cause != LookComposer || look.Digest != "" || !out.Forced {
+				t.Fatalf("quit = %v, %+v: want the look before the exit keys to refuse a screen with no composer", err, out)
+			}
+			if got := keysPressed(b, pane); !slices.Equal(got, []string{"ctrl+c", "ctrl+c", "ctrl+c", "ctrl+c"}) {
+				t.Fatalf("keys to the review's pane %q, want the four ctrl+c and no exit keys", got)
+			}
+			if paneClosed(b, pane) {
+				t.Fatal("the review's pane was closed, want it left open")
+			}
+		})
+	}
+}
+
+// The close in place of the exit keys, for the saved text a ctrl+c left,
+// needs the process group the hard quit's look saw still leading the pane,
+// as the keys do: another group (another Claude started there, its
+// composer showing the same text) gets no close, and the quit refuses
+// (LookNoAgent), the session still live. Before, the composer's refusal
+// came before the group's check, and the pane closed.
+func TestAHardQuitClosesNoPaneAnotherGroupLeads(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			screen := composerWith("half a thought")
+			show(b, pane, screen)
+			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				onCtrlC(b, pane, 2, func() { b.SetForeground(pane, otherClaude) })
+				return ForceTerms{Composer: composerDigest(screen), DraftDir: filepath.Join(t.TempDir(), "drafts")}, true
+			})
+			if look, ok := errors.AsType[*QuitLookError](err); !ok || look.Cause != LookNoAgent || !out.Forced {
+				t.Fatalf("quit = %v, %+v: want the look before the exit keys to refuse another group", err, out)
+			}
+			if paneClosed(b, pane) {
+				t.Fatal("the review's pane was closed, want it left to the group that leads it")
+			}
+			if got, err := e.st.SessionByID(e.ctx, s.ID); err != nil || got.State != store.SessionLive {
+				t.Fatalf("session %+v (%v), want still live", got, err)
+			}
+		})
+	}
+}
+
+// A draft the caller names (ForceTerms.Draft) is reused only when it is a
+// file of ForceTerms.DraftDir itself: a path elsewhere gets a fresh copy
+// of the text in DraftDir, and that copy is the one named. Before, any
+// regular file was reused.
+func TestAHardQuitReusesNoDraftOutsideItsFolder(t *testing.T) {
+	for _, on := range hintBackends {
+		t.Run(on.name, func(t *testing.T) {
+			e, b, pane, s := unnamedStayingClaude(t, on.backend, on.traits)
+			screen := composerWith("half a thought")
+			show(b, pane, screen)
+			dir := filepath.Join(t.TempDir(), "drafts")
+			elsewhere := filepath.Join(t.TempDir(), "claude-review-earlier.txt")
+			if err := os.WriteFile(elsewhere, []byte("half a thought\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := e.m.QuitOrForce(e.ctx, s, func(error) (ForceTerms, bool) {
+				return ForceTerms{Composer: composerDigest(screen), DraftDir: dir, Draft: elsewhere}, true
+			})
+			if err != nil || !out.Forced {
+				t.Fatalf("quit = %v (%+v), want the hard quit done", err, out)
+			}
+			if filepath.Dir(out.Draft) != dir {
+				t.Fatalf("draft %q, want a fresh copy in %s", out.Draft, dir)
+			}
+			if data, err := os.ReadFile(out.Draft); err != nil || !strings.Contains(string(data), "half a thought") {
+				t.Fatalf("draft holds %q (%v), want the composer's text", data, err)
 			}
 		})
 	}

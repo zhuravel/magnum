@@ -50,8 +50,9 @@ type forced struct {
 // done, a screen that can be read, no dialog, a bare composer or the text
 // terms.Composer names). That text is saved to terms.DraftDir first
 // (saveDraft), and draft names the file, or terms.Draft when it is a
-// regular file already (an earlier hard quit saved that text there); a
-// text that cannot be saved is not cleared. No proof of the conversation is asked for: that is what the
+// regular file of terms.DraftDir already (an earlier hard quit saved that
+// text there; a path elsewhere gets a fresh copy); a text that cannot be
+// saved is not cleared. No proof of the conversation is asked for: that is what the
 // hard quit goes on without. leader is the group the look saw lead the
 // pane (off herdr), the hard quit's target from then on.
 func (m *Manager) forceLook(ctx context.Context, s store.Session, terms ForceTerms) (forced, error) {
@@ -85,7 +86,7 @@ func (m *Manager) forceLook(ctx context.Context, s store.Session, terms ForceTer
 	switch fi, err := os.Lstat(terms.Draft); {
 	case look.composer == nil:
 		return out, nil
-	case terms.Draft != "" && err == nil && fi.Mode().IsRegular(): // the text that file holds: the composer passed only with terms.Composer's digest
+	case terms.Draft != "" && err == nil && fi.Mode().IsRegular() && filepath.Dir(terms.Draft) == filepath.Clean(terms.DraftDir): // the text that file holds: the composer passed only with terms.Composer's digest
 		out.draft = terms.Draft
 		return out, nil
 	}

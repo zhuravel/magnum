@@ -293,6 +293,41 @@ func TestAHardQuitPassesItsDraftOnToTheNextTryOfTheSameText(t *testing.T) {
 	}
 }
 
+// A draft that the next hard quit of the same text reuses is toasted once:
+// a try whose draft is the one the wait already names shows no toast again.
+// Before, each try toasted it again, shown again once the toasts' dedupe
+// window (10 minutes) passed.
+func TestAReusedDraftIsToastedOnce(t *testing.T) {
+	held := &agents.QuitLookError{SessionID: 1, Cause: agents.LookComposer, What: "claude-review's composer is not bare",
+		When: "before its ctrl+c, no key sent", Digest: "d1"}
+	refused := fmt.Errorf("agents: quit session 1: pane p9 no longer shows claude-review's agent (pid 7311) leading its foreground at its ctrl+c, no key sent: %w; its pane showed no idle shell within 1s", agents.ErrBusy)
+	var draft string
+	h := reloadQuitPRSet(t, held, func(h *harness) {
+		draft = filepath.Join(draftsOf(h), "claude-review-"+fakeDraftAt+".txt")
+		h.ag.hardOutcome = func(store.Session) (agents.ForceOutcome, error) {
+			return agents.ForceOutcome{Draft: draft}, refused
+		}
+	})
+	stay := h.cfg.Daemon.HumanCooldown.Duration
+	for range int(stay/busyRetry) + 2 {
+		if len(h.ag.terms()) > 0 {
+			break
+		}
+		h.retryAfter(busyRetry)
+	}
+	h.flush()
+	for range 2 {
+		h.retryAfter(11 * time.Minute) // past the toasts' dedupe window
+		h.flush()
+	}
+	if n := len(h.ag.terms()); n < 3 {
+		t.Fatalf("hard quits = %d, want 3 or more", n)
+	}
+	if toasts := toastsWith(h, draft); len(toasts) != 1 {
+		t.Fatalf("toasts %q, want one naming the draft %s", h.nh.shown(), draft)
+	}
+}
+
 // A hard quit whose look again before its second ctrl+c or its exit keys
 // refused (its agent at work after the first, a dialog, text typed in its
 // composer, another group leading the pane: agents' relookAt,

@@ -326,9 +326,9 @@ func (e *Engine) reloadHardRefused(ctx context.Context, job *roundJob, w reloadW
 // forcedReloading answers the hard quit of session s that decision d let
 // go on: err is its result, out what QuitOrForce did, and out.Draft the
 // file its composer's text was saved to ("" none), which the wait's words
-// name from then on (reloadWait.Draft) and a toast names, whatever err is:
-// the text is in that file from then on, and a later try saves no other
-// (the toast's key is the file's, so it shows once). A session out of the
+// name from then on (reloadWait.Draft) and a toast names, whatever err is,
+// once: the text is in that file from then on, a later try of the same
+// text reuses it, and a try whose draft the wait names already shows none. A session out of the
 // way before the hard quit (out.Forced false, no error: retired since, its
 // agent quit) ends the wait with no event, as no hard quit ran. The wait
 // ends when the hard quit takes, and an event says so; a backend that does
@@ -345,8 +345,10 @@ func (e *Engine) reloadHardRefused(ctx context.Context, job *roundJob, w reloadW
 func (e *Engine) forcedReloading(ctx context.Context, job *roundJob, s store.Session, d reloadDecision, out agents.ForceOutcome, err error) error {
 	w, now := d.w, d.now
 	if out.Draft != "" {
+		if out.Draft != w.Draft { // a draft the wait names already was toasted when it was saved
+			e.toastDraft(job, s, out.Draft)
+		}
 		w.Draft, w.DraftOf = out.Draft, d.terms.Composer // the text the look let through: of the digest it allowed
-		e.toastDraft(job, s, out.Draft)
 	}
 	switch look, isLook := errors.AsType[*agents.QuitLookError](err); {
 	case err == nil && !out.Forced:
