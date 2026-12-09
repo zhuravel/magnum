@@ -10,7 +10,7 @@
      app/models/discount.rb :142 :158
      spec/models/discount_spec.rb :40
 
-  2  Sum the lines, then round once · M · 3 files · 2 specs
+  2  Sum the lines, then round once · M · 3 files · 2 specs · ★ claude-fix's pick
      reply  Sum the lines, then round once: (b) sum the lines, then round once
      app/models/discount.rb :142
      app/views/receipts/_lines.html.erb :12

@@ -90,6 +90,31 @@ func TestALookCallComesFromTheNewestReportThatNamesTheThread(t *testing.T) {
 	}
 }
 
+// An author's call whose entry names no options the parse can read is a
+// look call when its report's block for the thread holds its bounds: the
+// block stands on its own (CallDetailFor), and the call keeps it as its
+// detail with no options of its entry's. A declined finding's block, and
+// an author's call without a block, record none.
+func TestALookCallWithoutOptionsStandsOnItsBlock(t *testing.T) {
+	raised := callAt.Add(time.Hour)
+	words := "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: option one keeps the import. Option two moves it."
+	declined := "5000 P2 app/jobs/import.rb:12: not fixed. it needs a migration"
+	details := map[string]CallDetail{"5000": detailWant()}
+	r := CallReport{Path: "/r/call.md", Ended: callAt, NeedsYou: []string{words}, Details: details}
+	got, ok := LookCallOf(callThread, callURL, []CallReport{r}, raised)
+	if !ok || got.Detail == nil || !reflect.DeepEqual(*got.Detail, detailWant()) || got.Options != nil || got.Offers() != nil {
+		t.Errorf("an author's call without options, its block whole: %+v, %v; want it with its block and no options", got, ok)
+	}
+	for name, r := range map[string]CallReport{
+		"a declined finding with a block": {Path: "/r/call.md", Ended: callAt, NeedsYou: []string{declined}, Details: details},
+		"no block":                        {Path: "/r/call.md", Ended: callAt, NeedsYou: []string{words}},
+	} {
+		if got, ok := LookCallOf(callThread, callURL, []CallReport{r}, raised); ok {
+			t.Errorf("%s: %+v, want none", name, got)
+		}
+	}
+}
+
 // A look call whose entry runs past its cut keeps its options whole: they
 // are read from the whole entry, before the cut, and kept beside it
 // (LookCall.Options), so the look records the call (the review of

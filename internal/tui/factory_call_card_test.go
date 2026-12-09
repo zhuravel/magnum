@@ -102,7 +102,7 @@ func TestACallWithItsPartsDrawsThem(t *testing.T) {
 		mustContain(t, frame, "P2   Should a split discount round each line or the total?",
 			"discount.rb:142 · claude-fix: not fixed, no default taken", "today", "the clash",
 			"WHAT EACH OPTION MEANS · In the examples Alice is a merchant and Bob is on staff.",
-			"╭─ 1  Round each line, then sum", "2  Sum the lines, then round once", "★ claude-fix's pick",
+			"╭─ 1  Round each line, then sum", "2  Sum the lines, then round once", "★ recommended",
 			"S · 2 files · 1 spec", "M · 3 files · 2 specs", "★ why 2", "! why you", "f files")
 		mustNotContain(t, frame, "…", "spec/models/discount_spec.rb", "THE AUTHOR'S CALL")
 		words := joinedWords(frame)
@@ -249,7 +249,8 @@ func TestAPartsCallsReplyIsItsTitleAndItsWords(t *testing.T) {
 func TestCallCardsFitTheirWidth(t *testing.T) {
 	files := callCardWith(fixturePartsCall())
 	files.files = true
-	draws := map[string]QuestionCard{"parts": callCardWith(fixturePartsCall()), "words": callCardWith(fixtureWordsCall()), "files": files}
+	draws := map[string]QuestionCard{"parts": callCardWith(fixturePartsCall()), "words": callCardWith(fixtureWordsCall()), "files": files,
+		"joined": joinedCard(), "without options": callCardWith(fixtureBareCall())}
 	for _, w := range factoryWidths(40) {
 		for name, c := range draws {
 			for _, mode := range []IconMode{IconsUnicode, IconsASCII} {

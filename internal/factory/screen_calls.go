@@ -104,8 +104,9 @@ func fixerCalls(msg string, asked []string, details map[string]fixwork.CallDetai
 			entry, of, ok = carriedEntry(c.Thread, carried)
 		}
 		if ok {
-			call.Words, call.Options = callWords(entry)
-			call.Detail = callDetail(of, c.Thread, call.Options)
+			var authors bool
+			call.Words, call.Options, authors = callWords(entry)
+			call.Detail = callDetail(of, c.Thread, call.Options, authors)
 		}
 		out = append(out, call)
 	}
@@ -138,12 +139,15 @@ func carriedEntry(thread string, carried []fixwork.FixCarry) (string, map[string
 }
 
 // callDetail is the fixer's details of the call in thread among details,
-// when they are the details of its options (fixwork.DetailFor: one for
-// one, each title tied to its own option's words, so a reply never pairs
-// one option's title with another's words); nil for none, and the card
-// draws the call from its words.
-func callDetail(details map[string]fixwork.CallDetail, thread string, options []string) *fixwork.CallDetail {
-	d, ok := fixwork.DetailFor(details, thread, options)
+// options its words' options and authors whether it is an author's call
+// (fixwork.CallDetailFor): the details of its options, one for one, each
+// title tied to its own option's words, so a reply never pairs one
+// option's title with another's words; or, for an author's call whose
+// words name none, its block alone when it holds its bounds, each option
+// replying its own title and effect. nil for none, and the card draws the
+// call from its words.
+func callDetail(details map[string]fixwork.CallDetail, thread string, options []string, authors bool) *fixwork.CallDetail {
+	d, ok := fixwork.CallDetailFor(details, thread, options, authors)
 	if !ok {
 		return nil
 	}
@@ -152,23 +156,24 @@ func callDetail(details map[string]fixwork.CallDetail, thread string, options []
 
 // callWords are the fixer's words of entry after its place, cleaned as
 // fixerReport cleans an entry (fixerText, execx.Redact) and cut at
-// fixCallMax runes, and, for an author's call alone
-// (fixwork.NeedsYouEntry.AuthorsCall), the options its words after "The
-// author's call" name (fixwork.ChoiceOptions of fixwork.AuthorsChoice): a
-// declined finding's reason is the fixer's case for its decline, whose
-// markers are no choices.
-func callWords(entry string) (words string, options []string) {
+// fixCallMax runes, whether it is an author's call
+// (fixwork.NeedsYouEntry.AuthorsCall), and, for an author's call alone,
+// the options its words after "The author's call" name
+// (fixwork.ChoiceOptions of fixwork.AuthorsChoice): a declined finding's
+// reason is the fixer's case for its decline, whose markers are no
+// choices.
+func callWords(entry string) (words string, options []string, authors bool) {
 	entry = strings.TrimSpace(entry)
 	n, ok := fixwork.ReadNeedsYouEntry(entry)
 	i := strings.Index(entry, n.Place)
 	if !ok || n.Place == "" || i < 0 {
-		return "", nil
+		return "", nil, false
 	}
 	clean := strings.TrimSpace(execx.Redact(fixerText(strings.TrimLeft(entry[i+len(n.Place):], ": "))))
 	if n.AuthorsCall {
 		options = fixwork.ChoiceOptions(fixwork.AuthorsChoice(clean))
 	}
-	return textx.Clip(clean, fixCallMax), options
+	return textx.Clip(clean, fixCallMax), options, n.AuthorsCall
 }
 
 // magnumLookCalls are the calls the look's raise names on pr (magnum's open
@@ -210,12 +215,12 @@ func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *
 		if !ok {
 			continue
 		}
-		words, _ := callWords(c.Entry)
+		words, _, authors := callWords(c.Entry)
 		options := c.Offers() // read from its whole entry, before the record's cut
 		call := FixerCall{Thread: c.Thread, URL: c.URL, Priority: n.Priority, Place: n.Place, Magnums: true, Words: words,
 			Options: options, At: c.At}
 		if c.Detail != nil {
-			call.Detail = callDetail(map[string]fixwork.CallDetail{n.ID: *c.Detail}, n.ID, options)
+			call.Detail = callDetail(map[string]fixwork.CallDetail{n.ID: *c.Detail}, n.ID, options, authors)
 		}
 		out = append(out, call)
 		needs = append(needs, textx.Clip(execx.Redact(fixerText(c.Entry)), fixNeedMax))
@@ -281,8 +286,9 @@ const (
 // order (the finding's title, the fixer's words after its name, its
 // options, then your own words and won't fix with your reason; a call
 // with the fixer's details has them, each of its options labelled by its
-// title and answered by detailReply), asked when
-// the fixer left the newest of them (callsLeft; never magnum's row's
+// title and answered by detailReply, or, drawn from its block alone, by
+// its title and its effect, fixwork.CallOption.Reply), asked when the
+// fixer left the newest of them (callsLeft; never magnum's row's
 // updated_at, which any change to the row moves), its revision bound to
 // the PR's head, the calls' threads and their options (callRevision). The
 // caller names the card (TaskKey); nil without calls.
@@ -305,6 +311,11 @@ func callCard(st PRState, fixer string) *tui.QuestionCard {
 				opt = tui.CardOption{Label: q.Detail.Options[i].Title, Send: detailReply(q.Detail.Options[i].Title, o)}
 			}
 			q.Options = append(q.Options, opt)
+		}
+		if len(call.Options) == 0 && call.Detail != nil { // the block alone: each option replies its title and effect
+			for _, o := range call.Detail.Options {
+				q.Options = append(q.Options, tui.CardOption{Label: o.Title, Send: o.Reply()})
+			}
 		}
 		q.Options = append(q.Options, tui.CardOption{Label: callOwnAnswer, Own: true},
 			tui.CardOption{Label: callWontFix, Own: true, Lead: callWontLead})
@@ -362,8 +373,9 @@ func callsLeft(calls []FixerCall) time.Time {
 
 // callRevision is the revision of a call card: an fnv-32a of the PR's head,
 // its calls' threads in order of their ids, and each call's options and
-// their titles (its details'), so the screen drops a reply to a call that
-// changed (a new head, a call gone or new, options parsed anew, a title
+// their titles (its details'), with their effects for a call drawn from
+// its block alone, so the screen drops a reply to a call that changed (a
+// new head, a call gone or new, options parsed anew, a title or an effect
 // its reply names written anew) rather than send it.
 func callRevision(head string, calls []FixerCall) int {
 	sorted := slices.Clone(calls)
@@ -381,6 +393,10 @@ func callRevision(head string, calls []FixerCall) int {
 			for _, o := range c.Detail.Options {
 				h.Write([]byte{2})
 				h.Write([]byte(o.Title))
+				if len(c.Options) == 0 { // the block alone: its reply names the effect too
+					h.Write([]byte{3})
+					h.Write([]byte(o.Effect))
+				}
 			}
 		}
 	}

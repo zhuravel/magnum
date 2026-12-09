@@ -44082,6 +44082,65 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `agents.FixPromptInput.RetakeShots`, `paths.Layout.FactoryPRWorks`, the retake's `PromptData` fields,
     `fixwork.AttachedTokens`.
 
+- **A call card always shows its options, the recommended one and its colors** (2026-12-09, the operator's report of
+  a call card that showed one plain paragraph. It extends "The fixer's call card draws its call in parts".)
+  - Why: a fixer's author's call reached the operator as one monochrome paragraph, with only "Type your own answer"
+    and "Won't fix" to pick. The fixer wrote its two options as sentences and started the second one with
+    "Or (2) …". `fixwork.ChoiceOptions` read a marker as the start of a sentence only right after a stop, so it read
+    no options. The call's `## Call details` block did not read either: its person's role had 41 characters, and
+    the skill asks for 40. So the card had neither options nor parts. A survey of the fixer reports on this machine
+    found the same: 10 of 16 author's calls gave no options, and every block broke one ask by one character.
+  - The parse (`fixwork.ChoiceOptions`). A marker starts an option written as sentences when it starts a sentence,
+    when a joining word starts its sentence ("Or", "Or else", "And", "Otherwise", "Alternatively" or "Else", with a
+    comma or without one), or when it reads "Option (2): …" at the start of a sentence. The joining word is part of
+    neither option, and the label stays in its option's words. The last option ends at the first later sentence
+    that is the fixer's reason: a sentence that names an option ("Option 1 adds …"), the options together ("Either
+    way", "Neither option", "Both options") or the default ("I took no default"). Before, that reason was a part of
+    the last option's reply. The promise stays: a marker inside a sentence, a marker out of order and a label
+    without its colon give no option, never a wrong one. The survey after the change: 4 of 16 calls give no
+    options. Two of them have a block that now reads, so they draw in parts. The other two name their options in
+    words only ("option one is to …", or two clauses joined by "; or"), and they draw the bare form below.
+  - The bounds (`fixwork.readBound`). The skill's asks stay as they are. The parse holds each text to a fourth more
+    than its ask: a role that the skill asks to keep to 40 characters reads up to 50. A model counts characters
+    loosely, and the card wraps a long text, never cuts it, so the slack loses nothing. The counts (options,
+    people, lines) keep their exact bounds. The review of 05fdddab (P3-3) made the skill's bounds the parser's.
+    For the characters of a text, the two now differ by this slack. `TestTheFixSkillsBoundsAreTheParsers` still
+    holds the skill's words to the constants.
+  - The block alone (`fixwork.CallDetailFor`, `fixwork.CallOption.Reply`). When the words of an author's call name
+    no options that the parse can read, and its block holds its bounds (two to seven options), the card draws the
+    call in parts from the block. Each option replies "<title>: <effect>", whole. This is safe because the title
+    and the effect come from the same option of the same block. So the reply cannot pair the title of one option
+    with the words of another, which is what the title tie of `DetailFor` protects against when the words give
+    options. A declined finding's block offers nothing. The look records such a call too (`LookCallOf`), so
+    `magnum fix --decide` and the screen know it. For such a call, the card's revision includes each option's
+    effect, so the screen drops a reply to a call whose effect changed.
+  - The pick. The fixer's pick is "★ recommended", in its box and in the pick list. The files view (`f`) names it
+    "★ <fixer>'s pick". The cursor opens on the pick, and on the first option when the fixer took no pick.
+  - The colors. Every form of the call card has the colors of the card in parts: the priority chip, the colored
+    headings, "!" before a reason that names an option, quiet text in bright black, each option's number in its
+    color. The numbers of your own answers are in the keys' color, and their labels are bold. The change words
+    in a box ("2 files · 1 spec") are quiet. Only the fixer's words are plain. A call that offers no options (the
+    bare form) draws its words under the heading "THE AUTHOR'S CALL · the fixer's words", or "THE FIXER'S WORDS"
+    for a declined finding, one sentence a line, with "!" before a sentence that names an option of an author's
+    call.
+  - Narrow panes. Two boxes stand side by side from 120 columns only when each title fits the head of its box.
+    Else they stack. When the title and the tag do not fit the head together, the tag moves to the first line of
+    the box. When the title alone does not fit, it wraps inside the box. A title in the pick list that leaves no
+    room for the tag beside it wraps, and the tag goes under it. Text wraps at its spaces, and only the screen's
+    own head line cuts, with an ellipsis. A word longer than its line (a long path) breaks across lines, and
+    nothing of it is lost.
+  - The skill (step 6) now asks the fixer to write the options as `(1) … (2) …`, with no joining word such as `Or`
+    before a marker. The parse still reads the older shapes.
+  - New tests: `TestAMarkerThatASentencesFirstWordsJoinStartsASentence`,
+    `TestABlockACharacterPastTheSkillsAskStillReads`, `TestAValidBlockStandsOnItsOwnForACallWithoutOptions`,
+    `TestALookCallWithoutOptionsStandsOnItsBlock`, `TestAJoinedCallWithALooseBlockDrawsInParts`,
+    `TestACallWithoutOptionsDrawsFromItsBlockAlone`, `TestALookCallFromItsBlockAloneDrawsInParts`,
+    `TestAJoinedCallDrawsInPartsAtEveryWidth` (golden frames at 40 and 70 columns),
+    `TestAJoinedCallOpensOnItsPickAndShowsEachReplyWhole`, `TestACallWithoutOptionsDrawsItsWordsASentenceALine`,
+    `TestEveryFormOfACallCardHasItsColors`.
+  - No migration, no new configuration key, no new key binding, no new dependency. New exports:
+    `fixwork.CallDetailFor`, `fixwork.CallOption.Reply`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -34,9 +34,11 @@ package fixwork
 // spaces, token-shaped text masked) and held to its bounds (CallDetail.Valid),
 // never acted on. A block ties to its entry only when each option's title
 // reads as its own option's words (DetailFor), since picking an option
-// posts its title and its entry's words. A block that does not read,
-// breaks a bound or ties to no entry is no detail, and the card draws the
-// call from its entry alone.
+// posts its title and its entry's words. An author's call whose words name
+// no options the parse can read takes its block alone (CallDetailFor), and
+// picking an option posts its title and its effect, both of that option. A
+// block that does not read, breaks a bound or ties to no entry that names
+// options is no detail, and the card draws the call from its entry alone.
 
 import (
 	"regexp"
@@ -55,7 +57,9 @@ import (
 const detailsHeading = "## Call details"
 
 // The bounds of a call's details (CallDetail.Valid), in runes but for the
-// counts. A block past them is no detail: nothing in it is cut.
+// counts: the skill asks for them, and the parse holds each text to a
+// fourth more (readBound). A block past them is no detail: nothing in it
+// is cut.
 const (
 	detailsBlocksMax = 20 // the blocks read of one report
 	// detailLinesMax bounds the lines of one block, blank lines aside: the
@@ -349,10 +353,18 @@ func detailText(s string) string {
 	return strings.TrimSpace(execx.Redact(s))
 }
 
-// within reports whether s has between 1 and n runes.
+// readBound is the bound the parse holds a text to whose skill's ask is n
+// runes: a fourth more. A model counts characters loosely: each block the
+// fixer wrote before this slack broke one ask by a character (a role of
+// 41, a title of 61), so none was drawn in parts. The text is drawn, and
+// wrapped, never cut.
+func readBound(n int) int { return n + n/4 }
+
+// within reports whether s has at least 1 rune and at most the read bound
+// of an ask of n (readBound).
 func within(s string, n int) bool {
 	k := utf8.RuneCountInString(s)
-	return k >= 1 && k <= n
+	return k >= 1 && k <= readBound(n)
 }
 
 // Valid reports whether d holds its bounds, as the parse reads it and as a
@@ -362,13 +374,13 @@ func within(s string, n int) bool {
 // markers), each with a title, a line for each person, an effect, a size
 // of S, M or L, a spec count and up to twelve files; a pick of one of
 // them, with why, or none; one to four reasons the call is yours. Every
-// text within its rune bound.
+// text within the read bound of its ask (within).
 func (d CallDetail) Valid() bool {
 	if !within(d.Question, detailQuestionMax) || len(d.Contrast) > detailContrastsMax ||
 		len(d.People) == 0 || len(d.People) > detailPeopleMax ||
 		len(d.Options) < callOptionsMin || len(d.Options) > callOptionsMax ||
 		len(d.WhyYou) == 0 || len(d.WhyYou) > detailWhyMax ||
-		d.Pick < 0 || d.Pick > len(d.Options) || (d.Pick > 0 && d.PickWhy == "") || len([]rune(d.PickWhy)) > detailLineMax {
+		d.Pick < 0 || d.Pick > len(d.Options) || (d.Pick > 0 && d.PickWhy == "") || len([]rune(d.PickWhy)) > readBound(detailLineMax) {
 		return false
 	}
 	for _, c := range d.Contrast {
@@ -422,6 +434,31 @@ func DetailFor(details map[string]CallDetail, id string, options []string) (Call
 	}
 	return d, true
 }
+
+// CallDetailFor is the detail of the call whose comment id is id among
+// details, for its entry's options (options, ChoiceOptions) and whether
+// the entry is an author's call (authors): with options, the block tied to
+// them (DetailFor); without them, for an author's call alone, its block
+// standing on its own when it holds its bounds (Valid: two to seven
+// options), each option then replying its own title and effect (Reply).
+// ok is false for none: a declined finding's block offers nothing.
+func CallDetailFor(details map[string]CallDetail, id string, options []string, authors bool) (CallDetail, bool) {
+	if len(options) > 0 {
+		return DetailFor(details, id, options)
+	}
+	d, ok := details[id]
+	if !authors || !ok || !d.Valid() {
+		return CallDetail{}, false
+	}
+	return d, true
+}
+
+// Reply is what picking option o of a call drawn from its block alone
+// posts (CallDetailFor without options): its title and its effect,
+// "<title>: <effect>", whole. Both are that option's own words in the
+// block, so the reply never pairs one option's title with another
+// option's words.
+func (o CallOption) Reply() string { return o.Title + ": " + o.Effect }
 
 // tiedTo reports whether d's options are options, one for one, by their
 // words: each title shares more of its words with its own option than with

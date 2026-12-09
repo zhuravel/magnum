@@ -6,7 +6,8 @@ package fixwork
 // its reason, "The author's call:" naming each option, is the only place
 // the options are, so they are read from its words as data. The factory
 // screen's call card offers them, and the look records a call it raised
-// only when its entry offers them (LookCallOf). An option you pick is
+// only when its entry offers them, or its block does when the entry names
+// none the parse can read (LookCallOf, CallDetailFor). An option you pick is
 // posted as your reply word for word, so a rule that cannot be sure gives
 // none, never a wrong one.
 
@@ -55,7 +56,10 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 // ChoiceOptions are the options words name (the words of an author's call
 // after "The author's call": AuthorsChoice), as data: markers (a), (b),
 // (c)… or (1), (2), (3)…, each at the start or after a space, from the
-// first (a) or (1). The second marker says how the options are written:
+// first (a) or (1). An option's words start at its marker, or at the label
+// "Option" right before it when they read "Option (b): …" at the start of
+// the words or of a sentence (labelStart). The second marker says how the
+// options are written:
 //
 //   - in one sentence (inline: the second marker sits in the first
 //     marker's sentence), they are read from that sentence alone, from the
@@ -64,11 +68,15 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 //     its text up to the next marker, without the words that join it to
 //     the next one (trimOption); the last ends where the sentence does,
 //     without a stop that ends the words;
-//   - as sentences of their own (the second marker starts a sentence: it
-//     follows ". ", "? " or "! "), each option runs over its sentences to
-//     the next marker that starts a sentence, and the last one to the end
-//     of the words, without the stop that ends it; a marker inside a
-//     sentence is the option's text, not an option.
+//   - as sentences of their own (the second marker starts a sentence,
+//     optionStart: it follows ". ", "? " or "! ", or a joining word that
+//     starts its sentence, "Or (2) …", or it reads "Option (2): …"), each
+//     option runs over its sentences to the sentence of the next marker
+//     that starts one, and the last one to the end of the words or to the
+//     first later sentence that is the fixer's reason (remarkRe: it names
+//     an option, the options together or the default), without the stop
+//     that ends it; a marker inside a sentence is the option's text, not
+//     an option.
 //
 // Either way every marker read must be the next one, two to seven of them,
 // and every option whole (wholeOptions): fewer than two, a marker out of
@@ -81,28 +89,102 @@ func ChoiceOptions(words string) []string {
 		return nil
 	}
 	marks = marks[first:]
-	if len(marks) > 1 && startsSentence(words, marks[1][2]-1) {
-		return sentenceOptions(words, marks)
+	if len(marks) > 1 {
+		if _, ok := optionStart(words, marks[1]); ok {
+			return sentenceOptions(words, marks)
+		}
 	}
 	return inlineOptions(words, marks)
 }
 
-// startsSentence reports whether the marker whose "(" is at at starts a
-// sentence: the words before it, without the spaces, end with a stop, a
-// question mark or an exclamation mark.
+// optionAt is where an option stands in its words: cut, where the option
+// before it ends (the start of its sentence, when a joining word or its
+// label starts the sentence), and text, where its own words start (its
+// marker, or its label).
+type optionAt struct{ cut, text int }
+
+// joinRe is a sentence's first words that join its marker to the option
+// before it, at the end of the words before the marker: "Or", "Or else",
+// "And", "Otherwise", "Alternatively" or "Else", a comma after them or not.
+var joinRe = regexp.MustCompile(`(?i)(?:^|\s)((?:or(?:\s+else)?|and|otherwise|alternatively|else),?\s+)$`)
+
+// labelRe is the label "Option" right before a marker, at the end of the
+// words before it.
+var labelRe = regexp.MustCompile(`(?i)(?:^|\s)(option\s+)$`)
+
+// remarkRe starts a sentence that is the fixer's reason, not an option's
+// words: one that names an option ("Option 1 adds…", "Option (b)
+// changes…"), the options together ("Either way", "Neither option", "Both
+// options") or the default ("I took no default", "No default taken").
+var remarkRe = regexp.MustCompile(`(?i)^(?:option\s+(?:\([a-z1-9]\)|[a-g1-7]\b)|options\b|either\s+(?:way|option|one)\b|` +
+	`neither\s+(?:option|one)\b|both\s+options\b|i\s+took\s+no\s+default\b|no\s+default\b)`)
+
+// sentenceStopRe ends a sentence inside the words: a stop, a question mark
+// or an exclamation mark, and the spaces after it.
+var sentenceStopRe = regexp.MustCompile(`[.?!]\s+`)
+
+// startsSentence reports whether the words from at on start a sentence:
+// the words before them, without the spaces, end with a stop, a question
+// mark or an exclamation mark.
 func startsSentence(words string, at int) bool {
 	before := strings.TrimRightFunc(words[:at], unicode.IsSpace)
 	return before != "" && before != words[:at] && strings.ContainsAny(before[len(before)-1:], ".?!")
 }
 
-// markerRun are the "(" of each marker of marks (callMarkerRe's, the first
-// one (a) or (1)) that take reads, each the next one; ok false for a marker
-// out of order or after a gap, or more than callOptionsMax of them.
-func markerRun(words string, marks [][]int, take func(at int) bool) (starts []int, ok bool) {
+// labelStart is where the label of marker l (callMarkerRe's) starts:
+// "Option" right before it, at the start of the words or of a sentence,
+// with a colon right after the marker ("Option (b): …"); -1 for none.
+func labelStart(words string, l []int) int {
+	m := labelRe.FindStringSubmatchIndex(words[:l[2]-1])
+	if m == nil || !strings.HasPrefix(words[l[3]:], "):") {
+		return -1
+	}
+	if strings.TrimSpace(words[:m[2]]) != "" && !startsSentence(words, m[2]) {
+		return -1
+	}
+	return m[2]
+}
+
+// optionStart reads marker l (callMarkerRe's) as the start of an option
+// written as sentences of their own: ok when it starts a sentence, right
+// after a stop, after a joining word that starts its sentence (joinRe: "Or
+// (2) …"), or with its label ("Option (2): …", labelStart).
+func optionStart(words string, l []int) (optionAt, bool) {
+	at := l[2] - 1
+	m := joinRe.FindStringSubmatchIndex(words[:at])
+	switch {
+	case startsSentence(words, at):
+		return optionAt{at, at}, true
+	case m != nil && startsSentence(words, m[2]):
+		return optionAt{m[2], at}, true
+	}
+	if from := labelStart(words, l); from >= 0 {
+		return optionAt{from, from}, true
+	}
+	return optionAt{}, false
+}
+
+// firstAt is where the first option stands, marker l: from its label when
+// it has one (labelStart), else from its marker.
+func firstAt(words string, l []int) optionAt {
+	if from := labelStart(words, l); from >= 0 {
+		return optionAt{from, from}
+	}
+	return optionAt{l[2] - 1, l[2] - 1}
+}
+
+// markerRun are where the options of marks (callMarkerRe's, the first one
+// (a) or (1)) stand: the first (firstAt), and each later marker that take
+// reads, each the next one; ok false for a marker out of order or after a
+// gap, or more than callOptionsMax of them.
+func markerRun(words string, marks [][]int, take func(l []int) (optionAt, bool)) (starts []optionAt, ok bool) {
 	next := "" // the marker that comes next; "" before the first, (a) or (1)
-	for _, l := range marks {
-		at := l[2] - 1
-		if !take(at) {
+	for k, l := range marks {
+		at, read := firstAt(words, l), true
+		if k > 0 {
+			at, read = take(l)
+		}
+		if !read {
 			continue
 		}
 		mark := words[l[2]:l[3]]
@@ -122,10 +204,9 @@ func markerRun(words string, marks [][]int, take func(at int) bool) (starts []in
 // (ChoiceOptions), marks its markers from the first.
 func inlineOptions(words string, marks [][]int) []string {
 	sentence := optionsSentence(words, marks[0][2]-1)
-	past := false
-	starts, ok := markerRun(words, marks, func(at int) bool {
-		past = past || at >= len(sentence) // past the sentence: not read
-		return !past
+	starts, ok := markerRun(words, marks, func(l []int) (optionAt, bool) {
+		at := l[2] - 1
+		return optionAt{at, at}, at < len(sentence) // past the sentence: not read
 	})
 	if !ok || len(starts) < callOptionsMin {
 		return nil
@@ -134,9 +215,9 @@ func inlineOptions(words string, marks [][]int) []string {
 	for k, at := range starts {
 		var text string
 		if k+1 < len(starts) {
-			text = sentence[at:starts[k+1]]
+			text = sentence[at.text:starts[k+1].cut]
 		} else {
-			text = lastOption(sentence[at:])
+			text = lastOption(sentence[at.text:])
 		}
 		out[k] = trimOption(text)
 	}
@@ -145,21 +226,33 @@ func inlineOptions(words string, marks [][]int) []string {
 
 // sentenceOptions are the options of words written as sentences of their
 // own (ChoiceOptions), marks its markers from the first: the first, and
-// each later one that starts a sentence.
+// each later one that starts a sentence (optionStart).
 func sentenceOptions(words string, marks [][]int) []string {
-	starts, ok := markerRun(words, marks, func(at int) bool { return at == marks[0][2]-1 || startsSentence(words, at) })
+	starts, ok := markerRun(words, marks, func(l []int) (optionAt, bool) { return optionStart(words, l) })
 	if !ok || len(starts) < callOptionsMin {
 		return nil
 	}
 	out := make([]string, len(starts))
 	for k, at := range starts {
-		end := len(words)
+		end := reasonAfter(words, at.text)
 		if k+1 < len(starts) {
-			end = starts[k+1]
+			end = starts[k+1].cut
 		}
-		out[k] = strings.TrimSuffix(trimOption(words[at:end]), ".")
+		out[k] = strings.TrimSuffix(trimOption(words[at.text:end]), ".")
 	}
 	return wholeOptions(out)
+}
+
+// reasonAfter is where the last option, whose words start at from, ends:
+// at the first later sentence that is the fixer's reason (remarkRe), else
+// at the end of the words.
+func reasonAfter(words string, from int) int {
+	for _, m := range sentenceStopRe.FindAllStringIndex(words[from:], -1) {
+		if at := from + m[1]; remarkRe.MatchString(words[at:]) {
+			return at
+		}
+	}
+	return len(words)
 }
 
 // wholeOptions are options when each is whole, as your reply posts it:

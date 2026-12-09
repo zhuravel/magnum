@@ -1,0 +1,83 @@
+ magnum factory · #4602 · the… esc back 
+ Coupon rounding · left 28m ago · fx-fi…
+
+   P2   How should the two old short
+        links reach their pages, which
+        the main host serves only
+        without the last slash?
+        rules.tf:540 · fx-fixer: not
+        fixed, no default taken
+
+      ┃ today    the old host has no
+      ┃          DNS record, so these
+      ┃          links do not resolve
+      ┃ this PR  both slash links get
+      ┃          one redirect to the
+      ┃          same path on the main
+      ┃          host, which answers
+      ┃          404
+
+  WHAT EACH OPTION MEANS · In the
+  examples Alice is a visitor who
+  follows an old partner link and Bob
+  is on staff, keeps the load balancer
+  rules.
+ ╭─ 1 ──────────────────────────────╮
+ │ Add both slash forms to the main │
+ │ path rule                        │
+ │ ★ recommended                    │
+ │ Alice   two redirects (old host  │
+ │         to main, then main drops │
+ │         the slash), then the     │
+ │         page loads               │
+ │ Bob     two more paths in one    │
+ │         rule; the main host's    │
+ │         slash links start to     │
+ │         work too                 │
+ │                                  │
+ │ effect  rule-12 also sends both  │
+ │         slash paths on the main  │
+ │         host to the site pods    │
+ │ change  S · 2 files · 1 spec     │
+ ╰──────────────────────────────────╯
+
+ ╭─ 2 ──────────────────────────────╮
+ │ Give both forms their own rules  │
+ │ Alice   one redirect straight to │
+ │         the page without the     │
+ │         slash, the query kept    │
+ │ Bob     four more rules (two     │
+ │         paths on two listeners), │
+ │         and the catch-all rules  │
+ │         move to a later priority │
+ │                                  │
+ │ effect  new rules on ports 443   │
+ │         and 80 send each slash   │
+ │         form to its URL without  │
+ │         the slash                │
+ │ change  M · 3 files · 2 specs    │
+ ╰──────────────────────────────────╯
+
+  ★ why 1    smaller, and it also
+             fixes the two slash links
+             on the main host; the
+             extra hop reaches only
+             two rare links
+  ! why you  the PR's goal is one
+             redirect per link, and
+             option 1 gives these two
+             links a second hop
+             option 2 moves the
+             priority of a rule
+             another PR deletes, so
+             the two PRs clash on more
+             lines
+
+   1  Add both slash forms to the main
+      path rule
+      ★ recommended
+   2  Give both forms their own rules
+   3  Type your own answer
+   4  Won't fix (say why)
+────────────────────────────────────────
+ 1-4 pick · enter take · esc back

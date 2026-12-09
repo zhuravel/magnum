@@ -25866,9 +25866,11 @@ func CheckResult(c github.Check) store.CheckResult
 
 func ChoiceOptions(words string) []string
     ChoiceOptions are the options words name (the words of an author's call
-    after "The author's call": AuthorsChoice), as data: markers (a), (b),
-    (c)… or (1), (2), (3)…, each at the start or after a space, from the first
-    (a) or (1). The second marker says how the options are written:
+    after "The author's call": AuthorsChoice), as data: markers (a), (b), (c)…
+    or (1), (2), (3)…, each at the start or after a space, from the first (a) or
+    (1). An option's words start at its marker, or at the label "Option" right
+    before it when they read "Option (b): …" at the start of the words or of a
+    sentence (labelStart). The second marker says how the options are written:
 
       - in one sentence (inline: the second marker sits in the first marker's
         sentence), they are read from that sentence alone, from the first marker
@@ -25876,11 +25878,14 @@ func ChoiceOptions(words string) []string
         it is not read): each option is its marker and its text up to the next
         marker, without the words that join it to the next one (trimOption); the
         last ends where the sentence does, without a stop that ends the words;
-      - as sentences of their own (the second marker starts a sentence:
-        it follows ". ", "? " or "! "), each option runs over its sentences to
-        the next marker that starts a sentence, and the last one to the end of
-        the words, without the stop that ends it; a marker inside a sentence is
-        the option's text, not an option.
+      - as sentences of their own (the second marker starts a sentence,
+        optionStart: it follows ". ", "? " or "! ", or a joining word that
+        starts its sentence, "Or (2) …", or it reads "Option (2): …"), each
+        option runs over its sentences to the sentence of the next marker that
+        starts one, and the last one to the end of the words or to the first
+        later sentence that is the fixer's reason (remarkRe: it names an option,
+        the options together or the default), without the stop that ends it;
+        a marker inside a sentence is the option's text, not an option.
 
     Either way every marker read must be the next one, two to seven of them,
     and every option whole (wholeOptions): fewer than two, a marker out of order
@@ -27072,6 +27077,15 @@ type CallDetail struct {
     author's, one reason a line (WhyYou). All of it is the fixer's words: drawn,
     never acted on.
 
+func CallDetailFor(details map[string]CallDetail, id string, options []string, authors bool) (CallDetail, bool)
+    CallDetailFor is the detail of the call whose comment id is id among
+    details, for its entry's options (options, ChoiceOptions) and whether the
+    entry is an author's call (authors): with options, the block tied to them
+    (DetailFor); without them, for an author's call alone, its block standing
+    on its own when it holds its bounds (Valid: two to seven options), each
+    option then replying its own title and effect (Reply). ok is false for none:
+    a declined finding's block offers nothing.
+
 func DetailFor(details map[string]CallDetail, id string, options []string) (CallDetail, bool)
     DetailFor is the detail of details whose comment id is id, when its options
     are options (the entry's, ChoiceOptions), one for one (tiedTo): another
@@ -27086,9 +27100,10 @@ func (d CallDetail) Valid() bool
     record carries it: a question; up to three contrast lines, each a label and
     a text; one to three people, each a plain first name, once, that is no label
     of the block, and a role; two to seven options (as an entry's markers),
-    each with a title, a line for each person, an effect, a size of S, M or L, a
-    spec count and up to twelve files; a pick of one of them, with why, or none;
-    one to four reasons the call is yours. Every text within its rune bound.
+    each with a title, a line for each person, an effect, a size of S, M or L,
+    a spec count and up to twelve files; a pick of one of them, with why,
+    or none; one to four reasons the call is yours. Every text within the read
+    bound of its ask (within).
 
 type CallOption struct {
 	Title  string   `json:"title"`
@@ -27102,6 +27117,12 @@ type CallOption struct {
     for each person of the call (Means, in the order of People), its effect in
     a line, its size (S, M or L), the specs it adds and the files it touches,
     each with its line refs.
+
+func (o CallOption) Reply() string
+    Reply is what picking option o of a call drawn from its block alone posts
+    (CallDetailFor without options): its title and its effect, "<title>:
+    <effect>", whole. Both are that option's own words in the block, so the
+    reply never pairs one option's title with another option's words.
 
 type CallPerson struct {
 	Name string `json:"name"`
@@ -28300,7 +28321,8 @@ type LookCall struct {
     the call offers (Options: those of the whole entry, EntryOptions, read
     before the cut), and the fixer's details of the call (Detail: its report's
     "## Call details" block of the thread, when its options are the entry's,
-    DetailFor; nil for none), which the factory screen's call card draws.
+    or alone when the entry's words name none, CallDetailFor; nil for none),
+    which the factory screen's call card draws.
 
 func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) (LookCall, bool)
     LookCallOf is the fixer's open call in magnum's thread root (url its link)
@@ -28308,10 +28330,12 @@ func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) 
     (its run's end, else its file's time) whose "## Needs you" names the
     thread decides, and its entry must be an author's call that offers options
     (EntryOptions of the whole entry, cleaned: the call keeps them beside its
-    cut entry), with its details when the report has them for those options
-    (DetailFor). ok is false when none names the thread, or the newest that does
-    offers none: a report that says the fixer fixed the finding, or declined it,
-    takes back the options an older one named.
+    cut entry), with its details when the report has them for those options,
+    or, when its words name none the parse can read, whose report's block for
+    the thread holds its bounds, which then stands on its own as its details
+    (CallDetailFor). ok is false when none names the thread, or the newest
+    that does offers none: a report that says the fixer fixed the finding,
+    or declined it, takes back the options an older one named.
 
 func (c LookCall) Offers() []string
     Offers are the options c offers you: those it keeps (Options). A call
