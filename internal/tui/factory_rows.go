@@ -215,6 +215,16 @@ func (r FactoryRow) yourPR() bool { return r.PR != nil && r.ID < 0 }
 // neither.
 func (r FactoryRow) Waited() time.Time { return cmp.Or(r.Began, r.Since) }
 
+// ShownWaited is since when the WAITED cell counts r (Waited); zero on a
+// row in LEFT ALONE, on which nothing waits (spec rule 3: no since), and on
+// a row without a time.
+func (r FactoryRow) ShownWaited() time.Time {
+	if r.Group == GroupYours {
+		return time.Time{}
+	}
+	return r.Waited()
+}
+
 // FactoryPR is a row's open PR on the factory screen (your own PR's, or a
 // task's), as magnum's registry tells it: what the row's keys go by.
 type FactoryPR struct {

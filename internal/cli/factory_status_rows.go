@@ -51,8 +51,9 @@ type factoryRowJSON struct {
 	Findings  *factoryRowFindingsJSON  `json:"findings,omitempty"`
 	Approvals *factoryRowApprovalsJSON `json:"approvals,omitempty"`
 	Stagings  []factoryRowStagingJSON  `json:"stagings,omitempty"`
-	// Since is since when the row waits as it does (WAITED's start: the
-	// wait's onset, else when it began to wait so).
+	// Since is since when the row waits as it does, as the WAITED cell
+	// counts it (tui.FactoryRow.ShownWaited: the wait's onset, else when it
+	// began to wait so); none on a row in LEFT ALONE, on which nothing waits.
 	Since time.Time `json:"since,omitzero"`
 }
 
@@ -64,23 +65,33 @@ type factoryRowWaitJSON struct {
 	OnYou bool   `json:"on_you,omitempty"`
 }
 
-// factoryRowCIJSON is the head's CI as the CI column says it: its state
-// (passed, failed, pending, skipped or none) and its checks' counts.
+// factoryRowCIJSON is the head's CI: State is the state the CI column draws
+// (tui.CIInfo.ShownState: the worst required check's, else the head's:
+// passed, failed, pending, skipped, missing for a required check that never
+// ran on the head, or none), Stale says it is the CI of an older commit than
+// the head (the column's ⟳), and the counts are those of every check.
 type factoryRowCIJSON struct {
 	State   string `json:"state"`
+	Stale   bool   `json:"stale,omitempty"`
 	Passed  int    `json:"passed"`
 	Total   int    `json:"total"`
 	Failed  int    `json:"failed"`
 	Pending int    `json:"pending"`
 }
 
-// factoryRowFindingsJSON counts the findings magnum's last posted review
-// posted, by priority, as the FINDINGS column does.
+// factoryRowFindingsJSON is magnum's last posted review as the FINDINGS
+// column counts it: the findings by priority, those it posted and the
+// earlier ones it keeps open together (tui.FindingsInfo.ShownCounts), the
+// earlier ones open without a priority (Open, the column's "3 open"; left
+// out at zero), and its verdict in the column's word (blocking,
+// non_blocking, clean, or held for a review that held its approval).
 type factoryRowFindingsJSON struct {
-	P0 int `json:"p0"`
-	P1 int `json:"p1"`
-	P2 int `json:"p2"`
-	P3 int `json:"p3"`
+	P0      int    `json:"p0"`
+	P1      int    `json:"p1"`
+	P2      int    `json:"p2"`
+	P3      int    `json:"p3"`
+	Open    int    `json:"open,omitempty"`
+	Verdict string `json:"verdict"`
 }
 
 // factoryRowApprovalsJSON is what the people's reviews say: the approvals
@@ -152,7 +163,7 @@ func factoryStatusRows(c *Context, reg *registry.Registry, pid int, now time.Tim
 // page (its task card's).
 func factoryRowOf(r tui.FactoryRow, url string) factoryRowJSON {
 	j := factoryRowJSON{Group: r.Group.Word(), Mark: r.Mark.Word(), AtWork: r.Mark == tui.MarkWorking, Key: r.Key, Title: r.Title,
-		Repo: r.Repo, PRNumber: rowPRNumber(r), Since: r.Waited()}
+		Repo: r.Repo, PRNumber: rowPRNumber(r), Since: r.ShownWaited()}
 	if r.ID > 0 {
 		j.TaskID = r.ID
 	}
@@ -163,10 +174,12 @@ func factoryRowOf(r tui.FactoryRow, url string) factoryRowJSON {
 		j.WaitsOn = append(j.WaitsOn, factoryRowWaitJSON{Who: w.Who, What: w.What, OnYou: w.OnYou})
 	}
 	if ci := r.CI; ci != nil {
-		j.CI = &factoryRowCIJSON{State: ci.State, Passed: ci.Passed, Total: ci.Total, Failed: ci.Failed, Pending: ci.Pending}
+		j.CI = &factoryRowCIJSON{State: ci.ShownState(), Stale: ci.Stale, Passed: ci.Passed, Total: ci.Total, Failed: ci.Failed,
+			Pending: ci.Pending}
 	}
 	if f := r.Findings; f != nil {
-		j.Findings = &factoryRowFindingsJSON{P0: f.Counts[0], P1: f.Counts[1], P2: f.Counts[2], P3: f.Counts[3]}
+		n := f.ShownCounts()
+		j.Findings = &factoryRowFindingsJSON{P0: n[0], P1: n[1], P2: n[2], P3: n[3], Open: f.ShownOpen(), Verdict: f.ShownVerdict()}
 	}
 	if a := r.Approvals; a != nil {
 		j.Approvals = &factoryRowApprovalsJSON{Got: a.Approved, Changes: a.Changes, Stale: a.Stale, Decision: a.Decision}

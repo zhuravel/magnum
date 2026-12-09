@@ -1016,8 +1016,8 @@ func stagingNamed(r FactoryRow, name string) (StagingCell, bool) {
 // onset, else its since), right-aligned in its column; nothing for a row in
 // LEFT ALONE, on which nothing waits (spec rule 3: no since).
 func (p *factoryPainter) waitedCell(r FactoryRow) cell {
-	since := r.Waited()
-	if since.IsZero() || r.Group == GroupYours {
+	since := r.ShownWaited()
+	if since.IsZero() {
 		return nil
 	}
 	d := max(p.now.Sub(since), 0)
@@ -1040,12 +1040,8 @@ func (p *factoryPainter) ciText(r FactoryRow, form factoryForm) cell {
 	case form != formShort:
 		return p.base.ciCell(ci)
 	}
-	state := ci.State
-	if len(ci.Required) > 0 {
-		state = slices.MinFunc(ci.Required, func(a, b CheckState) int { return ciRank(a.State) - ciRank(b.State) }).State
-	}
 	c := p.base.dash()
-	if l := p.base.ciLook(state); l.glyph != "" {
+	if l := p.base.ciLook(ci.ShownState()); l.glyph != "" {
 		c = cell{{l.glyph, l.glyphSt}}
 	}
 	if ci.Stale {
@@ -1064,8 +1060,8 @@ func (p *factoryPainter) findingsText(r FactoryRow, form factoryForm) cell {
 		return nil
 	}
 	if form == formShort {
-		for i := range f.Counts {
-			if f.Counts[i] > 0 || f.OpenCounts != nil && f.OpenCounts[i] > 0 {
+		for i, n := range f.ShownCounts() {
+			if n > 0 {
 				glyph, vst := p.base.findingsVerdict(f.Verdict)
 				return cell{{glyph + " ", vst}, {"P" + strconv.Itoa(i), p.base.priorityStyle(i)}}
 			}

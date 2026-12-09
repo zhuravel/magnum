@@ -1217,7 +1217,7 @@ func (p *prbPainter) findingsCell(f *FindingsInfo) cell {
 // findingsVerdict is the glyph and the color of what a review concluded:
 // blocking, non-blocking or clean.
 func (p *prbPainter) findingsVerdict(v string) (string, lipgloss.Style) {
-	switch v {
+	switch findingsVerdictWord(v) {
 	case "blocking":
 		return p.g.changes, p.pal.red
 	case "non_blocking":
@@ -1260,8 +1260,7 @@ func (p *prbPainter) ciCell(ci *CIInfo) cell {
 		return p.dash()
 	}
 	var c cell
-	if len(ci.Required) > 0 {
-		worst := slices.MinFunc(ci.Required, func(a, b CheckState) int { return cmp.Compare(ciRank(a.State), ciRank(b.State)) })
+	if worst, ok := ci.worstRequired(); ok {
 		l := p.ciLook(worst.State)
 		c = cell{{marked(l.glyph, ""), l.glyphSt}, {orDash(cmp.Or(worst.Label, worst.Name)), l.textSt}}
 		if s := normCI(worst.State); s == "missing" || s == "skipped" {

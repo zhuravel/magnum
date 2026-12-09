@@ -44095,9 +44095,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the screen does not make. It does not open magnum's registry a second time for the keys' facts, the asks and
     the stalled envs (`factoryScreenSource.prFacts`), which no row field here needs.
   - The shape, as the panel asked for it: `group` and `mark` are stable lowercase words
-    (`tui.FactoryGroup.Word`, `tui.FactoryMark.Word`), `at_work` says the mark is `working`, `ci` is the CI cell's
-    state and counts, `findings` an object by priority (`p0` to `p3`), `approvals` has `got` and `wanted`, and a
-    field without a value is left out. `wanted` is the approvals the base branch's rules ask for, from the merge
+    (`tui.FactoryGroup.Word`, `tui.FactoryMark.Word`), `at_work` says the mark is `working`, `ci` has a state and
+    the counts, `findings` is an object by priority (`p0` to `p3`), `approvals` has `got` and `wanted`, and a
+    field without a value is left out.
+  - What the cells draw, not the raw data: a reader must not see a PR as clean or green where the screen does
+    not. A review of the first head found two places where the raw values differ from the cells. The CI's rollup
+    is not the column's state: with required checks the column draws the worst one, and a CI of an older commit
+    keeps them pending (after a push the rollup still says passed 5 of 5, and an optional check that failed makes
+    the rollup failed while the column draws ✓). The posted counts are not the findings column either: a
+    re-review that found nothing new while a P1 stays open has zero counts, and the cell says ✗ P1. So `ci.state`
+    is `tui.CIInfo.ShownState` (the code the CI cell uses to pick its check) with `stale` for the ⟳, the
+    findings are `tui.FindingsInfo.ShownCounts` (the posted and the still open together, which the short cell
+    picks its worst from), `ShownOpen` (the cell's "3 open" without priorities) and `ShownVerdict` (blocking,
+    non_blocking, clean, or held), and `since` is `tui.FactoryRow.ShownWaited` (none on a LEFT ALONE row, which
+    draws no WAITED cell). The cells call the same methods, so the two cannot drift.
+  - Scope: the JSON lists every owner's and every repository's rows. The screen opens in the owner scope it keeps
+    with the board, and `--repo` narrows it: a reader that wants one owner filters by `repo`.
+  - `wanted` is the approvals the base branch's rules ask for, from the merge
     facts the screen already reads for the merge's words (`waits.RulesFacts.Approvals`): `approvalsOf` puts it on
     `tui.FactoryApprovals` beside the cell's counts (`Wanted`, `RulesRead`), and the APPR cell does not draw it.
     The staging cells say `waits.KindOf` and `waits.EnvWord` (wide) for a cell of the review daemon's facts, and
@@ -44113,7 +44127,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     screen.
   - No migration, no new configuration key, no new dependency. New exports: `tui.HomeRows`,
     `tui.FactoryGroup.Word`, `tui.FactoryMark.Word`, `tui.StagingCell.ShownFacts`, `tui.FactoryApprovals.Wanted`,
-    `tui.FactoryApprovals.RulesRead`.
+    `tui.FactoryApprovals.RulesRead`, `tui.CIInfo.ShownState`, `tui.FindingsInfo.ShownCounts`,
+    `tui.FindingsInfo.ShownOpen`, `tui.FindingsInfo.ShownVerdict`, `tui.FactoryRow.ShownWaited`.
 
 ## Learned rules
 

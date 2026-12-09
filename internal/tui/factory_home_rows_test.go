@@ -3,6 +3,9 @@ package tui
 import (
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // HomeRows are the rows home draws, in its order and cleaned as its
@@ -54,5 +57,72 @@ func TestTheFactoryGroupsAndMarksHaveStableWords(t *testing.T) {
 	}
 	if want := []string{"needs_you", "working", "waits", "done"}; !slices.Equal(marks, want) {
 		t.Errorf("marks %q, want %q", marks, want)
+	}
+}
+
+// What the status JSON says of a row's CI and findings is what their cells
+// draw, by the same code: the CI's state is the worst required check's (a
+// CI of an older commit keeps them pending, and ⟳ follows), not the
+// rollup, and the findings count the earlier ones still open with those
+// the review posted, in the verdict's word.
+func TestTheShownCIAndFindingsAreWhatTheCellsDraw(t *testing.T) {
+	p := newFactoryPainter(factoryFrame{Cursor: -1}, factoryDefaultW, newStyles(true), newGlyphs(IconsUnicode), factoryNow)
+	for _, tc := range []struct {
+		name, want, cell string
+		ci               CIInfo
+	}{
+		{"a push magnum has not read the checks of", "pending", "◌ ⟳",
+			CIInfo{State: "passed", Total: 5, Passed: 5, Stale: true, Required: []CheckState{{Name: "Completion", State: "pending"}}}},
+		{"an optional check failed, the required ones passed", "passed", "✓",
+			CIInfo{State: "failed", Total: 5, Passed: 4, Failed: 1, Required: []CheckState{{Name: "Completion", State: "passed"}}}},
+		{"no required checks", "failed", "✗", CIInfo{State: "failed", Total: 5, Passed: 4, Failed: 1}},
+	} {
+		if got := tc.ci.ShownState(); got != tc.want {
+			t.Errorf("%s: shown %q, want %q", tc.name, got, tc.want)
+		}
+		if got := ansi.Strip(p.ciText(FactoryRow{CI: &tc.ci}, formShort).render(nil)); got != tc.cell {
+			t.Errorf("%s: the short cell %q, want %q", tc.name, got, tc.cell)
+		}
+	}
+	open := [4]int{0, 1, 0, 0}
+	for _, tc := range []struct {
+		name    string
+		f       FindingsInfo
+		counts  [4]int
+		open    int
+		verdict string
+		cell    string
+	}{
+		{"a re-review found nothing new, a P1 stays open", FindingsInfo{Verdict: "blocking", Open: 1, OpenCounts: &open},
+			[4]int{0, 1, 0, 0}, 0, "blocking", "✗ P1"},
+		{"earlier findings open without priorities", FindingsInfo{Verdict: "blocking", Open: 3}, [4]int{}, 3, "blocking", "✗ 3 open"},
+		{"new and open findings", FindingsInfo{Verdict: "non_blocking", Counts: [4]int{0, 0, 2, 0}, Open: 1, OpenCounts: &open},
+			[4]int{0, 1, 2, 0}, 0, "non_blocking", "● P1"},
+		{"a review that held its approval", FindingsInfo{Verdict: "clean", Held: true}, [4]int{}, 0, "held", "✔ held"},
+	} {
+		if got := tc.f.ShownCounts(); got != tc.counts {
+			t.Errorf("%s: counts %v, want %v", tc.name, got, tc.counts)
+		}
+		if got := tc.f.ShownOpen(); got != tc.open {
+			t.Errorf("%s: open %d, want %d", tc.name, got, tc.open)
+		}
+		if got := tc.f.ShownVerdict(); got != tc.verdict {
+			t.Errorf("%s: verdict %q, want %q", tc.name, got, tc.verdict)
+		}
+		if got := ansi.Strip(p.findingsText(FactoryRow{Findings: &tc.f}, formShort).render(nil)); got != tc.cell {
+			t.Errorf("%s: the short cell %q, want %q", tc.name, got, tc.cell)
+		}
+	}
+}
+
+// A row in LEFT ALONE waits on nothing: no WAITED cell, and no since in the
+// status JSON; any other row with a time has both.
+func TestALeftAloneRowShowsNoWait(t *testing.T) {
+	since := factoryNow.Add(-time.Hour)
+	if got := (FactoryRow{Group: GroupYours, Since: since}).ShownWaited(); !got.IsZero() {
+		t.Errorf("LEFT ALONE: since %v, want none", got)
+	}
+	if got := (FactoryRow{Group: GroupWaits, Since: since}).ShownWaited(); !got.Equal(since) {
+		t.Errorf("WAITS ON OTHERS: since %v, want %v", got, since)
 	}
 }

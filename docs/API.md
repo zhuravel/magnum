@@ -48225,6 +48225,13 @@ type CIInfo struct {
 }
     CIInfo is the head commit's CI as the board shows it.
 
+func (ci CIInfo) ShownState() string
+    ShownState is the state the CI column draws, folded to lower case: with
+    required checks, the worst one's (failed, missing: it never ran on the head,
+    skipped, pending, passed), else the head's (State: passed, failed, pending,
+    skipped or none). A CI of an older commit than the head (Stale) keeps its
+    required checks pending (prview.CI), and the column adds ⟳.
+
 type CallDetail struct {
 	Question string
 	Contrast []CallLine
@@ -49225,6 +49232,11 @@ func HomeRows(d FactoryData) []FactoryRow
     text cleaned as its painter draws them (homeOrder): `magnum factory status
     --json` lists them, so its rows are the screen's.
 
+func (r FactoryRow) ShownWaited() time.Time
+    ShownWaited is since when the WAITED cell counts r (Waited); zero on a row
+    in LEFT ALONE, on which nothing waits (spec rule 3: no since), and on a row
+    without a time.
+
 func (r FactoryRow) Waited() time.Time
     Waited is since when r has waited, as WAITED counts it and a group orders
     its rows: its onset (Began), else its Since; zero when it has neither.
@@ -49264,6 +49276,21 @@ type FindingsInfo struct {
 	Held bool
 }
     FindingsInfo is what magnum's latest posted review of a PR concluded.
+
+func (f FindingsInfo) ShownCounts() [4]int
+    ShownCounts are the findings the FINDINGS cell counts by priority, P0 to P3,
+    as its short form picks its worst ("✗ P1"): those the review posted and the
+    earlier ones it keeps open (OpenCounts), together.
+
+func (f FindingsInfo) ShownOpen() int
+    ShownOpen is how many earlier findings stay open that the cell counts
+    without a priority ("3 open", "+3 open"): Open when OpenCounts gives none of
+    them a priority, else 0 (ShownCounts has them).
+
+func (f FindingsInfo) ShownVerdict() string
+    ShownVerdict is the cell's word for what the review concluded: blocking
+    or non_blocking (its glyph's), else clean, which a review that held its
+    approval says as held.
 
 type FormLink struct{ Kind, URL, Offer string }
     FormLink is a link in the new task text. Kind is "jira" (a Jira link is its
