@@ -265,11 +265,11 @@ func (r *settleRig) pushedTurn(needs ...string) (registry.PRWork, string) {
 }
 
 // loop is PR work id's loop record.
-func (r *settleRig) loop(id int64) fixLoop {
-	r.t.Helper()
-	l, ok, err := r.e.readLoop(r.work(id))
+func (h *harness) loop(id int64) fixLoop {
+	h.t.Helper()
+	l, ok, err := h.e.readLoop(h.work(id))
 	if err != nil || !ok {
-		r.t.Fatalf("PR work %d has no loop record: %v, %v", id, ok, err)
+		h.t.Fatalf("PR work %d has no loop record: %v, %v", id, ok, err)
 	}
 	return l
 }

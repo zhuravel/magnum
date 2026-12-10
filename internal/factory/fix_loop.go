@@ -1193,19 +1193,8 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 		}
 		return fmt.Sprintf("dry run: would have magnum lift the attention of %s: you did what the fixer left, with no new round", label), nil
 	}
-	now := e.now().UTC()
-	if !kept {
-		if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: causeNeedsYou,
-			Why: l.Attention.Why, At: now}); err != nil {
-			return "", fmt.Errorf("magnum could not be asked to lift the attention of %s (%w): nothing changed", label, err)
-		}
-	}
-	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkIdle, nil); err != nil {
+	if err := e.liftLoop(ctx, w, l, !kept); err != nil {
 		return "", err
-	}
-	l.Attention.Lifted = now
-	if err := e.writeLoop(w, l); err != nil {
-		e.log.Warn("fix lane: record a lifted attention", "work", w.ID, "err", err)
 	}
 	by := "magnum fix --done"
 	if p.Surface != "" {
@@ -1219,6 +1208,29 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 	e.event(ctx, w.TaskID, "fix.acknowledged", registry.PhaseInfo, fmt.Sprintf("%s: you did what the fixer left (%s): magnum lifts the PR's "+
 		"attention", workKey(w), by))
 	return fmt.Sprintf("you did what the fixer left on %s: magnum lifts its attention, with no new round", label), nil
+}
+
+// liftLoop lifts the attention of PR work w's held loop l and puts the work
+// back to idle (doneFix on your word, the heartbeat on a cause it proved
+// gone): magnum is asked to lift it with the same why (Raise false) while
+// its row holds it (ask; not one the factory kept, which magnum's row does
+// not hold), and the loop's record says when (Lifted).
+func (e *Engine) liftLoop(ctx context.Context, w registry.PRWork, l fixLoop, ask bool) error {
+	now := e.now().UTC()
+	if ask {
+		if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: l.Attention.Cause,
+			Why: l.Attention.Why, At: now}); err != nil {
+			return fmt.Errorf("magnum could not be asked to lift the attention of %s (%w): nothing changed", workKey(w), err)
+		}
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkIdle, nil); err != nil {
+		return err
+	}
+	l.Attention.Lifted = now
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record a lifted attention", "work", w.ID, "err", err)
+	}
+	return nil
 }
 
 // doneRefusal is doneFix's refusal of `magnum fix --done` (p) on PR work w,

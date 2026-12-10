@@ -90,6 +90,10 @@ type OpenVerdict struct {
 	// verdict names (fix_optional.go): P3s whose Fix leaves the choice to
 	// the operator, which hold nothing and wait for them at the merge.
 	Optional []string `json:"optional,omitempty"`
+	// Behind are the links of a person's review work (threads and review
+	// bodies of another reviewer who is no bot) that rule 2's attention
+	// holds the start of, which the factory's heartbeat asks you about.
+	Behind []string `json:"behind,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required

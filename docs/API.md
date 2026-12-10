@@ -6182,6 +6182,26 @@ const (
     Built-in critic values.
 
 const (
+	// BeatDeadLease frees the lease of a fix loop at work that a factory
+	// daemon which no longer runs holds.
+	BeatDeadLease = "dead_lease"
+	// BeatRereviewPosted lifts the hold of a loop that ended because
+	// magnum's re-review did not post, once that re-review posted.
+	BeatRereviewPosted = "rereview_posted"
+	// BeatDefaultProven lifts the hold of a loop held for you only on
+	// defaults the fixer took on a local review's findings, once the round
+	// it was handed proves them the author's call.
+	BeatDefaultProven = "default_proven"
+	// BeatMovedOn lifts the hold of a loop whose PR's head moved on and
+	// whose attention magnum's row no longer holds.
+	BeatMovedOn = "moved_on"
+	// BeatReviewWaits asks you once about a person's review work that
+	// waits behind the PR's attention.
+	BeatReviewWaits = "review_waits"
+)
+    The heartbeat's rules ([factory.heartbeat] off takes their names).
+
+const (
 	JiraOff    = "off"
 	JiraShadow = "shadow"
 )
@@ -6892,6 +6912,9 @@ var ErrSharedPrompt = errors.New("holds the blocks its prompts share and is not 
 var FactorySecondJudges = []string{FactorySecondJudgeWide, FactorySecondJudgeAlways, FactorySecondJudgeNever}
     FactorySecondJudges are the values of [factory.local_review] second_judge,
     in the order the docs give.
+
+var HeartbeatRules = []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits}
+    HeartbeatRules are the heartbeat's rules, in the order it runs them.
 
 var JiraDoneNames = []string{"Done", "Closed", "Resolved", "Released"}
     JiraDoneNames are the status names a move's target may never have: the ones
@@ -8194,6 +8217,9 @@ type Factory struct {
 
 	// LocalReview is magnum's review loop on the change before the PR.
 	LocalReview FactoryLocalReview `toml:"local_review"`
+	// Heartbeat is the daemon's recheck, each tick, of what holds the fix
+	// loops ([factory.heartbeat]).
+	Heartbeat FactoryHeartbeat `toml:"heartbeat"`
 	// Repos are the repositories the factory writes code in
 	// ([[factory.repo]]), appended from every layer. A repository needs a
 	// [[watch]] that covers it: the first local round runs the review roles
@@ -8251,6 +8277,20 @@ func (f Factory) QAReportsPath(home string) (string, bool)
     copied to ([factory] qa_reports_dir), a leading ~/ expanded to home; false
     for none: the key is empty, or it starts with ~/ and home is not absolute (a
     path validation refuses is never one either).
+
+type FactoryHeartbeat struct {
+	// Enabled runs the heartbeat (on by default).
+	Enabled bool `toml:"enabled"`
+	// Off names the rules it skips (HeartbeatRules).
+	Off []string `toml:"off"`
+}
+    FactoryHeartbeat is [factory.heartbeat]: each tick the factory's daemon
+    rechecks what holds its fix loops by the rules of a registry (the factory's
+    heartbeat.go), with no agent, and lifts a hold whose cause is gone, frees
+    what it can, or asks you once.
+
+func (h FactoryHeartbeat) On(rule string) bool
+    On reports whether the heartbeat runs rule.
 
 type FactoryInstall struct {
 	Lock string `toml:"lock"`
@@ -17576,6 +17616,10 @@ const ReqFinishReview = "finish_review"
     ReqFinishReview is your request to end a task's local review now
     (FinishReviewPayload).
 
+const ReqHeartbeat = "heartbeat"
+    ReqHeartbeat asks the daemon for a sweep of the heartbeat now: what it does,
+    or with DryRun what it would do.
+
 const ReqOverride = "override"
     ReqOverride is the request of your override (OverridePayload).
 
@@ -19163,6 +19207,12 @@ type HandoffPayload struct {
     HandoffPayload is a ReqHandoff: hand the PR to its reviewer, answer the
     brief and who it goes to (DryRun), or assign it bound to what its y/N asked
     about (Asked, which a hand-off needs: it assigns a person).
+
+type HeartbeatPayload struct {
+	DryRun  bool
+	Surface string
+}
+    HeartbeatPayload is a ReqHeartbeat. Surface is where you asked.
 
 type Hold struct {
 	Kind, Reason string
@@ -28964,6 +29014,10 @@ type OpenVerdict struct {
 	// verdict names (fix_optional.go): P3s whose Fix leaves the choice to
 	// the operator, which hold nothing and wait for them at the merge.
 	Optional []string `json:"optional,omitempty"`
+	// Behind are the links of a person's review work (threads and review
+	// bodies of another reviewer who is no bot) that rule 2's attention
+	// holds the start of, which the factory's heartbeat asks you about.
+	Behind []string `json:"behind,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required

@@ -133,3 +133,21 @@ func TestWhatALoopLeftIsNamedWhileThePersonsWorkWaits(t *testing.T) {
 		t.Errorf("work = %v, want the person's review and magnum's", work)
 	}
 }
+
+// Where rule 2 holds the start, the verdict names the person's review work
+// that waits behind the attention (Behind: the links of their threads and
+// review bodies), which the factory's heartbeat asks you about once; a
+// bot's thread is none of it.
+func TestRule2NamesThePersonsReviewWorkBehindTheAttention(t *testing.T) {
+	review := colleagueReview(9001)
+	f := leftFacts([]string{"4400000911 P2 app/models/offer.rb:43: not fixed. The author's call."}, review, botThread(4100))
+	v, _, _ := DecideOpen(f)
+	wantVerdict(t, v, OpenNeedsYou, "needs your attention (fix)")
+	if len(v.Behind) != 1 || v.Behind[0] != review.URL {
+		t.Errorf("Behind = %v, want the person's review alone", v.Behind)
+	}
+	f.Items = []Item{botThread(4100)}
+	if v, _, _ := DecideOpen(f); len(v.Behind) != 0 {
+		t.Errorf("Behind = %v behind a bot's thread alone", v.Behind)
+	}
+}

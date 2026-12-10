@@ -20,7 +20,8 @@ package fixwork
 //     to a new loop's fixer again (left.go): the rules below then decide
 //     without the attention, and a loop's start on the work or what holds
 //     it stands, naming what the held loop left; any other verdict is this
-//     rule's;
+//     rule's, and names the person's review work open behind the attention
+//     (Behind, which the factory's heartbeat asks you about);
 //  3. a running fix loop is fixing; a held one waits; an unreadable one
 //     needs you (`magnum abort` clears it);
 //  4. a stalemate needs you;
@@ -259,6 +260,11 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 		work, needs := openWorkOf(f)
 		v.Open, v.Needs = len(work)+len(needs), openNeeds(needs)
 		v.Verdict, v.Why = OpenNeedsYou, AttentionWhy(f.Attention)
+		for _, it := range work { // a person's review work waits behind the attention
+			if personsReview(it) {
+				v.Behind = append(v.Behind, it.URL)
+			}
+		}
 		return v, nil, needs
 	}
 	v, work, needs, _ := decideOn(f, v)

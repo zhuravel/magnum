@@ -1175,6 +1175,12 @@ left_blocks = false               # true: the P3 defects a round leaves open (no
                                   # P3s left for the card. false: they are listed under KNOWN on the ready card, and its
                                   # w sends them to the writer. Must be true or false
 
+[factory.heartbeat]               # each tick the daemon rechecks what holds its fix loops, with no agent: it lifts a
+                                  # hold whose cause is gone, frees a dead daemon's lease, or asks you once
+enabled = true                    # false turns it off; `magnum heartbeat --dry-run` says what its next sweep would do
+# off = ["moved_on"]              # rules it skips (none by default): "dead_lease", "rereview_posted", "default_proven",
+                                  # "moved_on", "review_waits"
+
 [factory.kind_words]              # the words of a free prompt that suggest a kind of task (you can change it before the start)
 bug = ["bug", "fix", "broken", "crash", "error", "regression", "fails"]
 feature = ["add", "feature", "implement", "support", "new"]

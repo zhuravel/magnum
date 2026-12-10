@@ -25,6 +25,9 @@ package factory
 //     ledger still has the run of the alert's class at its head waiting on
 //     you (fixwork.StartFail.OnYou), and you did not take the PR out of the
 //     factory's fixes;
+//   - the heartbeat's ask about a person's review work behind the PR's
+//     attention (heartbeat.go): the look's verdict still names the same
+//     review work behind it;
 //   - news (the parent's merge, a loop that ended before its fixer's turn,
 //     the CI fix's end, a held push that dropped the merge, a fix that did
 //     not start): its PR is open in magnum's registry and no loop began on
@@ -96,6 +99,9 @@ const (
 	// fixAlertStartFails is failed starts of one class that wait on you
 	// (fix_start_trouble.go: startFailsText).
 	fixAlertStartFails
+	// fixAlertBehind is the heartbeat's ask about a person's review work
+	// behind the PR's attention (heartbeat.go).
+	fixAlertBehind
 )
 
 // startFailsShort is the short wait of failed starts that wait on you: a
@@ -151,6 +157,8 @@ func readFixAlert(text string) (fixAlert, bool) {
 		a.head, _, _ = strings.Cut(strings.TrimPrefix(rest, lateLead), lateWords)
 	case m[4] == fixNeedsYouWords && attention.LookRaise(rest):
 		a.kind, a.short = fixAlertLook, "items left"
+	case m[4] == fixNeedsYouWords && strings.HasPrefix(rest, behindLead):
+		a.kind, a.short = fixAlertBehind, "review waits"
 	case m[4] == fixNeedsYouWords:
 		a.kind, a.short = fixAlertHeld, fixWaitShort(rest)
 	case m[4] != fixNeedsYouWords && strings.HasPrefix(rest, retakeFailedLead):
@@ -275,6 +283,8 @@ func (e *Engine) fixAlertStandsOn(ctx context.Context, a fixAlert, ev registry.E
 	case fixAlertStartFails: // fix_start_trouble.go: until a turn goes out, the head moves, your fix, fix off, or the PR leaves autofix
 		f := e.startFailWaits(ctx, w)
 		return f != nil && f.Cause == a.cause && strings.HasPrefix(f.Head, a.head)
+	case fixAlertBehind:
+		return e.behindStands(ctx, w, ev) // heartbeat.go
 	case fixAlertRetake: // retake.go: until a later retake of the PR begins or ends well
 		rec, ok, err := e.readRetake(w)
 		return err != nil || ok && rec.Step == retakeFailed
