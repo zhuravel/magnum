@@ -72,7 +72,11 @@ func (e *Engine) recreatePlan(ctx context.Context, pr PRRef) (string, error) {
 // recreateFix takes your ask to recreate the fix copy's databases of PR pr
 // (recreateWork's refusals first): the ask in the look's ledger, bound to
 // the head the failed starts wait on you at, then your fix (fixQueue). A
-// fix that is not queued drops the ask with it.
+// fix that is not queued drops the ask with it. The answer says the claim
+// recreates the databases only while the queued fix's head still carries
+// the ask: fixQueue reads magnum's head again, and a push between the two
+// reads queues the fix at the new head, whose claim recreates nothing (the
+// reviewer's P3-2 on e6316b30).
 func (e *Engine) recreateFix(ctx context.Context, pr PRRef) (string, error) {
 	w, head, err := e.recreateWork(ctx, pr)
 	if err != nil {
@@ -87,7 +91,29 @@ func (e *Engine) recreateFix(ctx context.Context, pr PRRef) (string, error) {
 		e.takeRecreate(ctx, w.ID, &ask)
 		return "", err
 	}
-	return answer + "; its claim first recreates the databases of the fix copy it takes, then loads the schema", nil
+	switch queued, ok := e.recreateCarried(ctx, w.ID, ask); {
+	case ok:
+		return answer + "; its claim first recreates the databases of the fix copy it takes, then loads the schema", nil
+	case queued == "":
+		e.takeRecreate(ctx, w.ID, &ask)
+		return answer + "; your ask to recreate the fix copy's databases is dropped: the queued fix could not be read back", nil
+	default:
+		e.takeRecreate(ctx, w.ID, &ask)
+		return answer + fmt.Sprintf("; your ask to recreate the fix copy's databases is dropped: the PR moved to %s since its failed "+
+			"starts at %s, so its claim recreates nothing", textx.ShortSHA(queued), textx.ShortSHA(head)), nil
+	}
+}
+
+// recreateCarried is the head PR work id's fix is queued at, and whether
+// it carries ask: the ledger keeps ask, made at that head. A work that
+// cannot be read carries none ("", logged).
+func (e *Engine) recreateCarried(ctx context.Context, id int64, ask fixwork.RecreateAsk) (head string, ok bool) {
+	cur, err := e.reg.PRWorkByID(ctx, id)
+	if err != nil {
+		e.log.Warn("fix lane: read back the fix that carries your ask to recreate the fix copy's databases", "work", id, "err", err)
+		return "", false
+	}
+	return cur.Head, cur.Ledger.Recreate.For(cur.Head) && cur.Ledger.Recreate.At.Equal(ask.At)
 }
 
 // setRecreate records ask in the look's ledger of PR work id.

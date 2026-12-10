@@ -524,4 +524,16 @@ func TestTheLineOfAFailedStartLeavesOutPathsAndValues(t *testing.T) {
 			t.Errorf("startFailLine(%q) = %q, want %q", c.why, got, c.want)
 		}
 	}
+	// A URL's password goes too (the reviewer's P2 on e6316b30): the scrub
+	// reads the URL before the path pass cuts it.
+	for _, c := range []struct{ why, secret string }{
+		{"reset_db: Access denied for mysql2://root:s3cretpw@localhost:3306/shop_dev", "s3cretpw"},
+		{"could not connect to postgres://app:pgs3cret@db.internal:5432/shop", "pgs3cret"},
+		{"fetch https://user:token@host/x failed", "token"},
+		{"redis://:r3dispw@cache:6379 refused the connection", "r3dispw"},
+	} {
+		if got := startFailLine(c.why); strings.Contains(got, c.secret) {
+			t.Errorf("startFailLine(%q) = %q, which names the secret %q", c.why, got, c.secret)
+		}
+	}
 }

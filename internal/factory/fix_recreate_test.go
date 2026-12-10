@@ -216,6 +216,40 @@ func TestYourAskToRecreateEndsWithTheWaitItAnswered(t *testing.T) {
 		r.fixTick()
 		noRecreate(t, r, "after a push")
 	})
+	t.Run("a start refused for good", func(t *testing.T) { // the reviewer's P3-1 on e6316b30
+		r := asked(t)
+		before := len(r.claimRecreates())
+		r.fixes.mu.Lock()
+		fp := r.fixes.prs[shopPR]
+		fp.HasReview = false
+		r.fixes.prs[shopPR] = fp
+		r.fixes.mu.Unlock()
+		r.fixTick()
+		if evs := r.eventsWith("fix.refused", "magnum has posted no review of the PR"); len(evs) == 0 {
+			t.Fatalf("fix.refused %+v, want your fix's start refused for good", r.events(0, "fix.refused"))
+		}
+		if got := r.claimRecreates()[before:]; slices.Contains(got, true) {
+			t.Fatalf("claims after the refusal carried %v, want no recreation", got)
+		}
+		noRecreate(t, r, "after a start refused for good")
+	})
+	t.Run("a push between the ask's read and its fix's", func(t *testing.T) { // the reviewer's P3-2 on e6316b30
+		r := newStartFailsRig(t)
+		r.failStarts(errResetFails, 3)
+		r.fixes.mu.Lock()
+		fp := r.fixes.prs[shopPR] // magnum's registry read again by the fix: the PR at a push its review reviewed
+		fp.Head, fp.Review.SHA = headB, headB
+		r.fixes.prs[shopPR] = fp
+		r.fixes.mu.Unlock()
+		q := r.ask(ReqFix, FixPayload{PRRef: shopPR, RecreateDBs: true})
+		if q.State != registry.RequestDone || strings.Contains(q.Result, "its claim first recreates") ||
+			!strings.Contains(q.Result, "your ask to recreate the fix copy's databases is dropped") {
+			t.Fatalf("the ask: %s %q; want the fix queued, saying the ask is dropped and not that its claim recreates", q.State, q.Result)
+		}
+		if a := r.ledger().Recreate; a != nil {
+			t.Fatalf("the ask %+v after the push, want none", a)
+		}
+	})
 	t.Run("an ask after a push", func(t *testing.T) {
 		r := newStartFailsRig(t)
 		r.failStarts(errResetFails, 3)

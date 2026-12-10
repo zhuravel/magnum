@@ -259,14 +259,16 @@ var (
 
 // startFailLine is the first line of a failed start's why as its wait on
 // you names it, the class's lead left out (the class names it): scrubbed
-// (secrets, emails and hosts: scrub.Text), each path cut to "…" (the copy
-// is named by its name, never its folder) and each variable's value too,
-// clipped to startFailLineRunes.
+// first (secrets, a URL's password among them, emails and hosts:
+// scrub.Text, which must read a URL whole, before the path pass cuts it),
+// then each variable's value and each path cut to "…" (the copy is named
+// by its name, never its folder), clipped to startFailLineRunes.
 func startFailLine(why string) string {
 	line := textx.FirstLine(why)
 	for _, lead := range []string{failClaimLead, failStartLead} {
 		line = strings.TrimPrefix(line, lead)
 	}
+	line = scrub.Text(line)
 	line = startFailEnvRe.ReplaceAllStringFunc(line, func(m string) string {
 		quote := ""
 		if m[0] == '\'' || m[0] == '"' {
@@ -276,7 +278,7 @@ func startFailLine(why string) string {
 		return quote + name + "=…" + quote
 	})
 	line = startFailPathRe.ReplaceAllString(line, "$1…")
-	return textx.Clip(scrub.Text(line), startFailLineRunes)
+	return textx.Clip(line, startFailLineRunes)
 }
 
 // The leads of failFix's whys that name a class (startFailCause).

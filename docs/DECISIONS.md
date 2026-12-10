@@ -44579,10 +44579,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     at the run's head. A registry read that fails says nothing against it. The look that no longer looks at a PR
     (autofix not `open`, merged or closed, handed back to magnum) also ends its backoff (`lookLeaves`). So a PR
     that left the factory leaves no stale "fix won't start" in `needs.json`, the toasts' counts or NEEDS YOU.
-  - The line: its first line, without the claim and start leads, then each `NAME=value` as `NAME=…` (a quoted
-    `'NAME=a b'` whole) and each absolute or home path as `…` (a `/` after any character that is not a word
-    character or a dot: `bin/rails` and `./bin/setup` stay), then `scrub.Text`, at most 240 runes. The copy's name
-    stays: it says where to look. The 1st failure's alert names the same line, never the raw error.
+  - The line: its first line, without the claim and start leads, then `scrub.Text`, then each `NAME=value` as
+    `NAME=…` (a quoted `'NAME=a b'` whole) and each absolute or home path as `…` (a `/` after any character that is
+    not a word character or a dot: `bin/rails` and `./bin/setup` stay), at most 240 runes. The scrub goes first
+    because it reads a URL whole: a path pass before it cut `mysql2://root:pw@host` at its `://`, and the scrub then
+    left the password (a reviewer's P2). The copy's name stays: it says where to look. The 1st failure's alert names
+    the same line, never the raw error.
   - Alerts: the run alerts at its 1st failure (the backoff's own alert of the head and cause, as before), at its
     3rd (`StartFail.AlertDue`), then at most once an hour while it lasts (`StartFailsAlertEvery`), each with the
     running count. The record keeps the count and the time of its last alert (`Alerted`, `AlertedAt`), so a restart
@@ -44612,9 +44614,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     without `--off`, `--on`, `--done`, `--ci`, `--decide` and `--drop-push`.
   - The ask lives only as long as the wait it answered (a reviewer's P2 found an ask that outlived it). Your stop
     (`holdAutofix`, `stopIdle`), fix off, a turn that goes out (`endStartFail`), your fix at another head
-    (`endAutofixHolds`), a new head (`Ledger.DropStaleHolds`) and the look leaving the PR (`lookLeaves`) each drop
-    it. Your fix ends the backoff when it queues, so a claim cannot check that a reset failure still waits. The
-    head and these ends stand for that check: no claim days later, on a new head, recreates the databases.
+    (`endAutofixHolds`), a new head (`Ledger.DropStaleHolds`), the look leaving the PR (`lookLeaves`), and the fix
+    it queued refused or dropped for good (`refuseStart` without retry, `dropStart`, `dropQueued`) each drop it.
+    Your fix ends the backoff when it queues, so a claim cannot check that a reset failure still waits. The head
+    and these ends stand for that check: no claim days later, on a new head, recreates the databases, and no
+    autofix claim at the same head after your fix was refused does either. The answer says that the claim
+    recreates only while the queued fix's head still carries the ask: `fixQueue` reads magnum's head again, and a
+    push between the two reads queues the fix at the new head, so the answer says that the ask is dropped.
   - Tests: `TestThreeFailedStartsOfOneClassWaitOnYouInNeeds`, `TestADifferentClassStartsTheRunOfFailedStartsAgain`,
     `TestFailedStartsAlertAtTheFirstAndTheThirdThenHourly`,
     `TestAutofixBackoffGoesOnWhileFailedStartsWaitOnYouAndATurnEndsTheWait`, `TestFixOffEndsTheWaitOfFailedStarts`,

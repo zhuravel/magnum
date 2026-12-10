@@ -6327,7 +6327,7 @@ stages = [
   autofix (handed back to Magnum, or its watch's autofix no longer `open`) end the wait. The row stays in NEEDS YOU
   while autofix tries the loop again. `D` is bound to the head the failures wait on you at: a push since refuses
   it, and only a claim at that head recreates the databases. Your stop, fix off, a turn that goes out and a new
-  head drop the ask before a claim takes it.
+  head drop the ask before a claim takes it, and so does a refusal of the fix it queued.
   A start the fix lane refuses as
   nothing to fix needs you until the PR changes; any other refusal waits and is asked again 5 minutes later. The
   factory's pause and `[daemon] quiet_hours` hold the look's starts (the pause also holds one queued before it), and
