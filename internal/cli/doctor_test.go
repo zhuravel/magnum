@@ -200,6 +200,15 @@ func TestDoctorWarnsWhenAnAgentBillsAnAPIKey(t *testing.T) {
 		t.Fatalf("claude billing under an apiKeyHelper = %+v", c)
 	}
 
+	// A key /login made with an Anthropic Console account bills per token too,
+	// and no environment variable holds it: the fix is a new login.
+	status(`{"loggedIn": true, "authMethod": "api_key", "apiKeySource": "/login managed key"}`)
+	if c := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; c.Status != doctorWarn ||
+		!strings.Contains(c.Detail, "(/login managed key)") || strings.Contains(c.Fix, "environment") ||
+		!strings.Contains(c.Fix, "/logout") || !strings.Contains(c.Fix, "claude.ai subscription") {
+		t.Fatalf("claude billing under a Console login's key = %+v", c)
+	}
+
 	status(`{"loggedIn": true, "authMethod": "third_party", "apiProvider": "bedrock"}`)
 	if c := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; c.Status != doctorWarn ||
 		!strings.Contains(c.Detail, "claude bills the bedrock provider") {

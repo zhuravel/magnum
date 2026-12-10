@@ -1801,7 +1801,8 @@ A login that bills per token is no subscription login. Claude Code takes `ANTHRO
 to that cloud account, so a key left in the environment the panes start with bills every agent per token, and
 no usage limit comes to pause the kind, magnum's one brake on Claude's spend (or each start asks whether to use
 the key, a dialog magnum never answers). `magnum doctor` reads the login check's JSON and, after a passing `claude login`
-line, adds a `claude billing` warning that names the key's source or the provider and where to remove it; a
+line, adds a `claude billing` warning that names the key's source or the provider and where to remove it (a key
+that `/login` made with a Console account needs a new login with your subscription account); a
 subscription login (a `CLAUDE_CODE_OAUTH_TOKEN` too) and a check that prints no JSON add no line; an OAuth
 token while `ANTHROPIC_AUTH_TOKEN` is set in doctor's environment is a gateway's bearer token and warns. The check runs in doctor's own
 environment, which a pane's shell startup files can change.

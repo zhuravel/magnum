@@ -8737,7 +8737,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and the cause in TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves (agents), TestAReusedDraftIsToastedOnce
     (engine). TestAHardQuitWithNoTextToClearRefusesAScreenWithNoComposer (agents) fails without the guard.
 
-- **2026-12-10: doctor warns when an agent CLI bills an API key or a cloud provider.** Claude Code's
+- **2026-12-10: doctor warns when Claude Code bills an API key or a cloud provider.** Claude Code's
   authentication order puts `ANTHROPIC_API_KEY` and an `apiKeyHelper` (and the Bedrock and Vertex switches) before
   the claude.ai login, and `claude auth status` says so (`authMethod: api_key` with `apiKeySource`, or an
   `apiProvider` other than `firstParty`). Magnum's one brake on Claude's spend is the subscription's usage limit,
@@ -8747,7 +8747,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   no extra process): a user who pays per token or uses a gateway on purpose keeps working. `authMethod:
   oauth_token` is shared by a subscription's `CLAUDE_CODE_OAUTH_TOKEN` and a gateway's `ANTHROPIC_AUTH_TOKEN`
   (which Claude Code takes first), so for it doctor reads whether `ANTHROPIC_AUTH_TOKEN` is set in its own
-  environment, never its value. Rejected: unsetting the variables in every
+  environment, never its value. A key that `/login` made with a Console account (`apiKeySource: /login managed
+  key`) lives in no variable, so its fix is a new login with the subscription account. Rejected: unsetting the variables in every
   launch line (the pane's shell startup files run after the pane's env, so only an `env -u` prefix on all three
   pane backends would hold, and it would break a deliberate API-key or gateway setup without a config key).
 

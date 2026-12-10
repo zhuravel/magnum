@@ -267,9 +267,9 @@ func doctorLogin(ctx context.Context, d doctorDeps, kind string, k config.Kind, 
 }
 
 // doctorBilling is the "<kind> billing" warning of a login check whose
-// output, Claude Code's `auth status` JSON, says the CLI bills an API key
-// (authMethod api_key, apiKeySource naming ANTHROPIC_API_KEY or an
-// apiKeyHelper) or a provider other than Anthropic's own (apiProvider, such
+// output, Claude Code's `auth status` JSON, says Claude Code bills an API key
+// (authMethod api_key, apiKeySource naming ANTHROPIC_API_KEY, an
+// apiKeyHelper, or the "/login managed key" of a Console account) or a provider other than Anthropic's own (apiProvider, such
 // as bedrock or vertex), rather than the subscription login whose usage
 // limit pauses the kind. Claude Code takes such a key before its claude.ai
 // login, so a key in the environment the panes start with bills every agent
@@ -301,8 +301,11 @@ func doctorBilling(kind, check, stdout string, getenv func(string) string) (doct
 		source := cmp.Or(st.APIKeySource, "a key")
 		fix := "remove " + source + " from the environment your panes start with (your shell's startup files, herdr's environment), " +
 			"or ignore this when you mean to pay per token"
-		if source == "apiKeyHelper" {
+		switch source {
+		case "apiKeyHelper":
 			fix = "remove apiKeyHelper from your Claude Code settings, or ignore this when you mean to pay per token"
+		case "/login managed key":
+			fix = "run `claude /logout`, then `/login` with your claude.ai subscription account, or ignore this when you mean to pay per token"
 		}
 		return doctorWarned(name, fmt.Sprintf("%s bills an API key (%s), not your subscription (`%s` in doctor's environment): %s",
 			kind, source, check, why), fix), true
