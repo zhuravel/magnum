@@ -277,17 +277,62 @@ func TestYourOwnPRsWalkEndsWhenThePRLeaves(t *testing.T) {
 	}
 }
 
-// A list of your PRs that cannot be read cuts no walk of them.
+// A list of your PRs that cannot be read cuts no walk of them, and leaves
+// none alone: a walk in flight is tended from its record, its PR and its
+// work (tendOwnWalks), so its verdict is judged and its cap ends a walker
+// that wrote none, its browser stopped.
 func TestAFailedReadOfYourPRsCutsNoWalk(t *testing.T) {
-	r := newOwnQARig(t)
-	r.ownToWalk("void")
-	r.magnum.mu.Lock()
-	r.magnum.ownErr = os.ErrDeadlineExceeded
-	r.magnum.mu.Unlock()
-	r.step()
-	if got := r.ownEnv("void"); len(got.Runs) != 1 || !got.Runs[0].Ended.IsZero() {
-		t.Fatalf("void: %+v, want its walk still in flight", got)
+	unread := func(r *ownQARig) {
+		r.magnum.mu.Lock()
+		r.magnum.ownErr = os.ErrDeadlineExceeded
+		r.magnum.mu.Unlock()
 	}
+	t.Run("its walk goes on and its verdict is judged", func(t *testing.T) {
+		r := newOwnQARig(t)
+		run := r.ownToWalk("void")
+		unread(r)
+		r.step()
+		if got := r.ownEnv("void"); len(got.Runs) != 1 || !got.Runs[0].Ended.IsZero() {
+			t.Fatalf("void: %+v, want its walk still in flight", got)
+		}
+		r.ownVerdict(run, passRow)
+		r.step()
+		if got := r.ownEnv("void"); got.State != StagingQAPassed || len(got.Runs) != 1 || got.Runs[0].Outcome != walkPassed {
+			t.Fatalf("void after its verdict while your PRs cannot be read: %s %q, want it judged", got.State, got.Why)
+		}
+	})
+	t.Run("its cap ends a walker that wrote no verdict", func(t *testing.T) {
+		r := newOwnQARig(t)
+		r.ownToWalk("void")
+		unread(r)
+		r.clock.Add(stagingWalkCap)
+		r.step()
+		got := r.ownEnv("void")
+		if len(got.Runs) != 1 || got.Runs[0].Outcome != walkUnavailable || !strings.Contains(got.Runs[0].Why, "no verdict within") {
+			t.Fatalf("void past the cap while your PRs cannot be read: %+v", got.Runs)
+		}
+		q := &qaSubject{pr: ownRef}
+		if b := r.copies.log().stoppedBrowsers; !slices.Contains(b, stagingBrowser(q.name(), "void").Name) {
+			t.Fatalf("stopped browsers %v, want your PR's void browser", b)
+		}
+	})
+	t.Run("its cap ends a verdict it cannot judge", func(t *testing.T) {
+		r := newOwnQARig(t)
+		run := r.ownToWalk("void")
+		unread(r)
+		r.stg.set("void", staging.EnvStatus{State: staging.StateUnknown, Why: "the mirror is not mounted"})
+		r.ownVerdict(run, passRow)
+		r.step()
+		if got := r.ownEnv("void"); !got.Runs[0].Ended.IsZero() {
+			t.Fatalf("void before the cap: %+v, want its verdict waiting for the env's status", got.Runs)
+		}
+		r.clock.Add(stagingWalkCap)
+		r.step()
+		got := r.ownEnv("void")
+		if got.Runs[0].Outcome != walkUnavailable || !strings.Contains(got.Runs[0].Why, "could not be read to judge the walker's verdict") {
+			t.Fatalf("void past the cap with its env unread: %+v", got.Runs)
+		}
+	})
 }
 
 // The QA site of your own PR is named after its issue's key, lowercased,

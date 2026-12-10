@@ -147,6 +147,23 @@ func (q *qaSubject) noOpenPR() string {
 	return "magnum's registry has no open PR of the task's"
 }
 
+// rowWords name the row q's walker hangs on: your own PR's fix row, or
+// the task's.
+func (q *qaSubject) rowWords() string {
+	if q.taskless() {
+		return "the PR's fix row"
+	}
+	return "the task's row"
+}
+
+// walkAskWaits reports whether err, a walker's ask that failed, is a wait
+// rather than a walk that needs you: its row in use (a turn at work,
+// agents.ErrBusy; you in a pane, agents.ErrHumanActive: the ask moved
+// nothing) or a hold of starts (the drain, a hold of the engine's, a
+// pause of the role's kind, the Mac's memory, a logged-out CLI), as the
+// retake's walker takes them (retakeAskWaits).
+func walkAskWaits(err error) bool { return retakeAskWaits(err) }
+
 // qaDir is q's QA folder, where its record and its runs are: a task's
 // folder, or your own PR's work folder.
 func (e *Engine) qaDir(q *qaSubject) string {
@@ -186,7 +203,8 @@ func (e *Engine) dropSignInAt(path string) {
 // settledWhyOf is why st's head is not settled for q's QA, "" when it is:
 // a task's as settledWhy reads it; for your own PR, only a fix loop at work
 // on it (magnum's, or the factory's work row busy, queued or waiting on its
-// re-review) holds it, never its CI or its review.
+// re-review) or its retake's walk (which uses the PR's fix row in the fix
+// copy) holds it, never its CI or its review.
 func (e *Engine) settledWhyOf(ctx context.Context, q *qaSubject, st PRState) string {
 	if !q.taskless() {
 		return e.settledWhy(ctx, q.t, st)
@@ -194,9 +212,13 @@ func (e *Engine) settledWhyOf(ctx context.Context, q *qaSubject, st PRState) str
 	if st.Fixing || st.FixHeld != "" {
 		return "a fix loop works on the PR"
 	}
-	if w, err := e.reg.PRWorkOf(ctx, q.pr.Repo, q.pr.Number); err == nil &&
-		(registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkQueued || w.Phase == registry.PRWorkReviewing) {
+	w, err := e.reg.PRWorkOf(ctx, q.pr.Repo, q.pr.Number)
+	switch {
+	case err != nil:
+	case registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkQueued || w.Phase == registry.PRWorkReviewing:
 		return "a fix loop works on the PR (" + w.Phase + ")"
+	case e.retakeAtWork(w):
+		return "the PR's retake walks its pages on the PR's fix row: the walk starts once it ends"
 	}
 	return ""
 }
@@ -306,11 +328,14 @@ func (e *Engine) anyQAOn() bool {
 // stagings (stagingPass): the walks of PRs no longer listed are cut first
 // (endLeftOwnWalks), then each PR's QA steps as a task's does
 // (stagingQASubject). A PR with no record yet gets one only once its head
-// is on an env with QA on (onQAEnv).
+// is on an env with QA on (onQAEnv). While the list cannot be read, the
+// walks in flight go on from their records (tendOwnWalks).
 func (e *Engine) stagingQAOwnPass(ctx context.Context, own []PRState, listed bool, stagings map[PRRef]taskStaging, mayStart bool) {
-	if listed {
-		e.endLeftOwnWalks(ctx, own)
+	if !listed {
+		e.tendOwnWalks(ctx)
+		return
 	}
+	e.endLeftOwnWalks(ctx, own)
 	for _, st := range own {
 		repo, _ := e.cfg.FactoryRepo(st.Ref.Repo)
 		ts := stagings[st.Ref]
@@ -350,7 +375,7 @@ func (e *Engine) endLeftOwnWalks(ctx context.Context, own []PRState) {
 		if w.task != 0 {
 			continue
 		}
-		q := &qaSubject{pr: w.pr, work: w.work, jira: w.jira}
+		q := ownSubjectOf(w)
 		_, on := e.stagingEnvOf(w.pr.Repo, w.env)
 		switch {
 		case !slices.ContainsFunc(own, func(st PRState) bool { return strings.EqualFold(prLabel(st.Ref), prLabel(w.pr)) }):
@@ -359,6 +384,54 @@ func (e *Engine) endLeftOwnWalks(ctx context.Context, own []PRState) {
 			e.cutWalk(ctx, q, w, "QA on "+w.env+" is off now: its walk ends", qaCutTask)
 		}
 	}
+}
+
+// ownSubjectOf is the subject of walk w of your own PR, from what the walk
+// keeps of it: the PR, its issue's key, its title and its work.
+func ownSubjectOf(w *stagingWalk) *qaSubject {
+	return &qaSubject{pr: w.pr, work: w.work, jira: w.jira, tt: w.title}
+}
+
+// tendOwnWalks tends each walk of your own PR in flight while magnum's
+// registry cannot list your PRs (stagingQAOwnPass with listed false): no
+// walk starts or is cut then, but each one in flight goes on from its
+// record in the PR's work folder and what the walk keeps (ownSubjectOf),
+// with the env's status as the staging client last read it for the walk's
+// base. So its walker's start is seen to, its verdict is read and judged,
+// and its cap ends a walker that wrote none, its browser stopped.
+func (e *Engine) tendOwnWalks(ctx context.Context) {
+	e.walkMu.Lock()
+	walks := slices.Collect(maps.Values(e.walks))
+	e.walkMu.Unlock()
+	for _, w := range walks {
+		if w.task != 0 {
+			continue
+		}
+		repo, ok := e.cfg.FactoryRepo(w.pr.Repo)
+		env, on := e.stagingEnvOf(w.pr.Repo, w.env)
+		if !ok || !on { // QA off now: the cut waits for a tick that lists your PRs (endLeftOwnWalks)
+			continue
+		}
+		q := ownSubjectOf(w)
+		dir := e.qaDir(q)
+		f := readStagingQA(dir)
+		rec := f.env(w.env)
+		run := rec.inFlight()
+		if run == nil {
+			continue
+		}
+		var s staging.EnvStatus
+		sok := false
+		if e.d.Staging != nil {
+			pr := staging.PR{Repo: repo.Repo, Number: w.pr.Number, Base: cmp.Or(w.base, repo.Base)}
+			s, sok = envStatusOf(taskStaging{ref: w.pr, envs: e.d.Staging.Status(pr, stagingEnvs(repo.Staging))}, w.env)
+		}
+		e.tendWalk(ctx, q, s, sok, env, rec, run)
+		if err := writeStagingQA(dir, f); err != nil {
+			e.log.Warn("staging QA: write its record", "pr", prLabel(q.pr), "err", err)
+		}
+	}
+	e.dropEndedSignIns()
 }
 
 // ownStagings are the staging statuses of your own PRs own this tick (the

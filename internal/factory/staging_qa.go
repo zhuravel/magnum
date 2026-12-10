@@ -111,7 +111,16 @@ const (
 	// sign-in, its ask) to end before it parks the walker.
 	stagingCutMax  = 2
 	stagingCutWait = 10 * time.Second
+	// stagingHeldWait is how long a walk whose walker's ask met its row in
+	// use (stagingCutHeld: a turn at work, you in a pane, a hold of starts)
+	// waits before the next walk at its head starts.
+	stagingHeldWait = 5 * time.Minute
 )
+
+// stagingCutHeld is the cut of a run whose walker's ask met its row in use
+// or a hold of starts (walkAskWaits): uncounted, a wait of the next tick's,
+// never a walk that needs you.
+const stagingCutHeld = "held"
 
 // The states of an env's staging QA (stagingQAEnv.State).
 const (
@@ -248,15 +257,18 @@ type stagingBug struct {
 
 // stagingWalk is a walk in flight in the daemon's memory: its subject's
 // key in the walks (qaSubject.mem), its task (0 for your own PR without
-// one, whose PR, Jira key and work it keeps), env, repository and run, its phase, the
-// result of the phase's goroutine (written before done closes), and the
-// cancel of the context its goroutines run on (a cut ends the goroutine
-// before it parks the walker: cutWalk).
+// one, whose PR, Jira key, title, base branch and work it keeps, so a tick
+// that cannot list your PRs still tends it: tendOwnWalks), env, repository
+// and run, its phase, the result of the phase's goroutine (written before
+// done closes), and the cancel of the context its goroutines run on (a cut
+// ends the goroutine before it parks the walker: cutWalk).
 type stagingWalk struct {
 	key    string
 	task   int64
 	pr     PRRef
 	jira   string
+	title  string
+	base   string
 	work   registry.PRWork
 	env    string
 	repo   string
@@ -828,7 +840,38 @@ func (e *Engine) stagingQAWait(ctx context.Context, q *qaSubject, st PRState, s 
 	if who, what, ok := e.mayLaunch(); !ok {
 		return "the walk waits: " + cmp.Or(what, who), ""
 	}
-	return "", ""
+	return e.walkRowWhy(ctx, q, f.env(env.Name), head), ""
+}
+
+// walkRowWhy is why the walk of env rec at head waits for its walker's row,
+// "" when it may start: the last walk there met the row in use or a hold
+// of starts (stagingCutHeld) less than stagingHeldWait ago, or, for your
+// own PR, another role is at work on the PR's fix row or you are in a pane
+// of it (Runtime.FixAtWork; the walker's ask would move the row's
+// workspace and park them). A row that cannot be read waits too.
+func (e *Engine) walkRowWhy(ctx context.Context, q *qaSubject, rec *stagingQAEnv, head string) string {
+	for _, r := range slices.Backward(rec.Runs) {
+		if r.Head != head || r.Ended.IsZero() {
+			continue
+		}
+		if at := r.Ended.Add(stagingHeldWait); r.Cut == stagingCutHeld && e.now().Before(at) {
+			return fmt.Sprintf("the walker's ask met %s in use at %s; QA walks again at %s", q.rowWords(), clock(r.Ended), clock(at))
+		}
+		break
+	}
+	if !q.taskless() || q.work.ID == 0 || e.d.Runtime == nil {
+		return ""
+	}
+	role, you, err := e.d.Runtime.FixAtWork(ctx, q.work.ID)
+	switch {
+	case err != nil:
+		return "the PR's fix row cannot be read (" + textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200) + "): the walk waits"
+	case you:
+		return "you are in the " + role + " pane of the PR's fix row: the walk starts once you leave it"
+	case role != "" && role != config.FactoryStagingWalkerRole:
+		return role + " is at work on the PR's fix row: the walk starts once its turn ends"
+	}
+	return ""
 }
 
 // settledWhy is why st's head is not settled for QA, "" when it is: no
@@ -1017,8 +1060,8 @@ func (e *Engine) beginWalk(ctx context.Context, q *qaSubject, st PRState, s stag
 	r.CDP = cdp
 	wctx, cancel := context.WithCancel(e.bgCtx) // a cut ends the sign-in (cutWalk)
 	done := make(chan struct{})
-	w := &stagingWalk{key: q.mem(), task: q.t.ID, pr: q.pr, jira: q.jira, work: q.work, env: env.Name, repo: q.repo(), n: n, phase: phaseSignIn, done: done,
-		cancel: cancel}
+	w := &stagingWalk{key: q.mem(), task: q.t.ID, pr: q.pr, jira: q.jira, title: q.tt, base: st.BaseRef, work: q.work, env: env.Name, repo: q.repo(), n: n,
+		phase: phaseSignIn, done: done, cancel: cancel}
 	e.walkMu.Lock()
 	e.walks[q.walkKey(env.Name)] = w
 	e.walkMu.Unlock()
@@ -1082,6 +1125,12 @@ func (e *Engine) tendWalk(ctx context.Context, q *qaSubject, s staging.EnvStatus
 		// outside the walker's reach, until its walk's record is written.
 		e.dropSignInAt(e.signInOutOf(q, env.Name))
 		e.askWalker(ctx, q, env, rec, run, w)
+		return
+	case w.phase == phaseAsk && w.err != nil && walkAskWaits(w.err):
+		// The row in use (a turn at work, you in a pane: the ask parked
+		// nothing) or a hold of starts: a wait, uncounted, never yours.
+		e.endRun(ctx, q, env, rec, run, walkInterrupted, "the walker's ask met "+q.rowWords()+" in use ("+
+			textx.Clip(textx.FirstLine(execx.Redact(w.err.Error())), 200)+")", stagingCutHeld)
 		return
 	case w.phase == phaseAsk && w.err != nil:
 		e.endRun(ctx, q, env, rec, run, walkUnavailable, "the walker did not start: "+textx.Clip(textx.FirstLine(execx.Redact(w.err.Error())), 200), "")
@@ -1325,6 +1374,10 @@ func (e *Engine) checkWalk(ctx context.Context, q *qaSubject, s staging.EnvStatu
 		return
 	}
 	if !sok || s.State == staging.StateUnknown { // the disturbed rule reads the env's newest deployment at the end
+		if e.now().Sub(run.Started) >= stagingWalkCap { // the cap holds for a verdict it cannot judge too: the browser goes
+			e.endRun(ctx, q, env, rec, run, walkUnavailable, "the env's deployments could not be read to judge the walker's verdict within "+
+				shortAge(stagingWalkCap), "")
+		}
 		return
 	}
 	outcome, why := e.judgeWalk(dir, env, run, v, s)
@@ -1544,7 +1597,7 @@ func (e *Engine) stopStagingWalks(ctx context.Context) {
 	e.walkMu.Unlock()
 	for _, w := range walks {
 		if w.task == 0 {
-			e.cutWalk(ctx, &qaSubject{pr: w.pr, work: w.work, jira: w.jira}, w, "the daemon stopped", qaCutDrain)
+			e.cutWalk(ctx, ownSubjectOf(w), w, "the daemon stopped", qaCutDrain)
 			continue
 		}
 		t, err := e.reg.TaskByID(ctx, w.task)
