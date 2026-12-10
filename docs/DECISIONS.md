@@ -8737,6 +8737,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and the cause in TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves (agents), TestAReusedDraftIsToastedOnce
     (engine). TestAHardQuitWithNoTextToClearRefusesAScreenWithNoComposer (agents) fails without the guard.
 
+- **2026-12-10: doctor warns when Claude Code bills an API key or a cloud provider.** Claude Code's
+  authentication order puts `ANTHROPIC_API_KEY` and an `apiKeyHelper` (and the Bedrock and Vertex switches) before
+  the claude.ai login, and `claude auth status` says so (`authMethod: api_key` with `apiKeySource`, or an
+  `apiProvider` other than `firstParty`). Magnum's one brake on Claude's spend is the subscription's usage limit,
+  which pauses the kind; a key has none, so it would bill every review per token unchecked, or block each
+  interactive start on the key's approval dialog, which magnum never answers. Another factory strips both variables from every session for this reason. Magnum warns instead
+  (`claude billing` in `magnum doctor`, after a passing login line, parsed from the login check's own output, so
+  no extra process): a user who pays per token or uses a gateway on purpose keeps working. `authMethod:
+  oauth_token` is shared by a subscription's `CLAUDE_CODE_OAUTH_TOKEN` and a gateway's `ANTHROPIC_AUTH_TOKEN`
+  (which Claude Code takes first), so for it doctor reads whether `ANTHROPIC_AUTH_TOKEN` is set in its own
+  environment, never its value. A key that `/login` made with a Console account (`apiKeySource: /login managed
+  key`) lives in no variable, so its fix is a new login with the subscription account. Rejected: unsetting the variables in every
+  launch line (the pane's shell startup files run after the pane's env, so only an `env -u` prefix on all three
+  pane backends would hold, and it would break a deliberate API-key or gateway setup without a config key).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
@@ -25700,6 +25715,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
+
+- **2026-12-10: the improvement loop's evidence lists the skills and subagents of the Claude agents.** Another
+  factory found that its sessions loaded the operator's personal chat setup (a plugin that caps lists at five items,
+  a short output style) and turned it off for its steps, whose reader is no person in a chat. Magnum's Claude roles
+  load the operator's user settings and CLAUDE.md too. Over 14 days of this machine's transcripts, 193 of 194
+  claude-simplify sessions loaded a personal "delegate to cheaper subagents" skill and started 2,018 Sonnet subagents,
+  and status-block and QA skills of the operator's own loaded in the reviewers, the fixer and the staging walker; no
+  evidence showed it. `evidence.sh` now prints, per role, the skills the sessions loaded (starred where magnum's
+  prompts, skills or default config invoke them: a slash command, or the name next to the word "skill") and the
+  subagent calls by model, from the transcripts of the sessions the registries started since the run's since; lens
+  11 reads it. A resumed session keeps its id and its transcript, so it counts once, under its newest row's role. Whether a role should load such a skill stays the
+  operator's call: the loop reports it and never edits the operator's files. Rejected: turning the operator's plugins
+  off in every launch (a decision for each operator; `[kinds.claude] args` can pass `--settings` already) and a
+  `magnum stats` column (the loop is where such a drift is judged).
 
 ## The factory (2026-11-03)
 
