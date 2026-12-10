@@ -8737,6 +8737,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and the cause in TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves (agents), TestAReusedDraftIsToastedOnce
     (engine). TestAHardQuitWithNoTextToClearRefusesAScreenWithNoComposer (agents) fails without the guard.
 
+- **The idle park quits hard an agent stuck on a dialog after magnum's own command** (2026-12-10). After a
+  round ended, the early park typed claude-simplify's `/exit` while 6 background tasks it had started still ran.
+  The agent did not quit, a later look found its composer not bare, and 4 minutes later it waited on a dialog
+  (herdr-core: blocked). Nothing ended it for more than 6 hours:
+  - the `/exit`'s delivery record stayed open. A command is proven only by a look at an agent at rest, never by
+    a transcript, and the record belongs to no run, so only the session's end abandons it. `magnum status`
+    said "a command typed at 14:52 is not proven yet; its next prompt waits";
+  - the idle park takes nothing of a PR while an agent works or is blocked (planPark, and Park refuses a
+    blocked agent too), so the PR's other two agents and its slot stayed held;
+  - the "needs you" toast of the blocked agent came back every 30 minutes.
+  Now an agent blocked for an hour (`stuckBlockAfter`) since a command of magnum's own that nothing proved (the
+  session's open record is a command written before the block began) is quit hard and alone
+  (`Agents.QuitHard`: ctrl+c, the exit keys, then the pane closed), under every other condition of the idle
+  park (no round, fix or whiteboard job, no person within human_cooldown, no pinned or held slot), with one
+  `pr.park_stuck` warning. The PR's other agents park at a later tick as usual; a failed quit backs off as a
+  failed park does. parkIdle no longer skips a PR by the tick's `busyPR`: that is the same read of the live
+  sessions that planPark refuses an agent at work or blocked on, so only the exception passes.
+  - Why it is safe: such a dialog follows magnum's own key, no run waits for its answer, and the toast asked
+    the operator for an hour. A dialog with no such command before it (a turn's permission prompt with
+    `on_permission_prompt = "wait"`, the agent's own question, a command typed after the dialog came up) stays
+    the operator's, and the hard quit's own look still refuses the exit keys on a dialog it knows.
+  - Rejected: settling the command's record after a bound (a text typed next could follow an `/exit` still in
+    the composer, the very case the record guards); making Park take blocked agents in general.
+  - Tests: TestIdleParkQuitsHardAnAgentBlockedAfterItsOwnCommand and
+    TestIdleParkLeavesAnAgentBlockedWithoutItsOwnCommand (engine), each failing without its guard.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

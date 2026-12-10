@@ -1979,7 +1979,13 @@ covers a reviewed PR, an ineligible one (a draft, a mute or a skip after its rev
 or re-review waits behind `magnum pause`, a drain, the daily cap, or anything else that ends more than
 `park_idle_after` from now. A PR that needs attention keeps its agents, since its pane shows what went
 wrong, and so do pinned or held slots and PRs you typed into within `human_cooldown`; nothing parks while a
-round, a fix job or a whiteboard job holds the PR, or while one of its agents works or is blocked.
+round, a fix job or a whiteboard job holds the PR, or while one of its agents works or is blocked. One
+exception has a bound: an agent that has waited on a dialog for an hour since a command of magnum's own that
+nothing proved (the open delivery record of a command typed before the dialog came up: a park's `/exit`, say,
+typed while the agent's background work still ran) is quit hard, alone, as `magnum` quits a hung turn
+(ctrl+c, its exit keys, then its pane closed), with a `pr.park_stuck` warning that says why; the PR's other
+agents then park as usual. A dialog with no such command before it (a turn's permission prompt, the agent's
+own question) stays yours to answer.
 The fixer's session is parked with the others; the next fix job resumes its conversation. A park closes the
 panes it parked (see below), and a resume starts the conversation in a new pane; `o` and `magnum open` open
 what is live, so a role whose pane is gone focuses a live agent pane of the PR, the judge's first. A park that
