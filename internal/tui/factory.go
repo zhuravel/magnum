@@ -59,6 +59,8 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/zhuravel/magnum/internal/needyou"
 )
 
 // FactorySource reads what the factory screen shows. The screen calls Frame
@@ -111,6 +113,12 @@ type FactoryData struct {
 	// their branch takes pushes: home's blocker line flags each once, and
 	// ! says it.
 	StalledEnvs []StalledEnv
+	// Needs is what waits on you from both daemons (needyou.List): the
+	// waits line under the title on every view counts it and names its
+	// oldest, the window's title and the chips count it, and a walks it
+	// oldest first. nil (a source that reads none) draws no waits line and
+	// counts the rows in NEEDS YOU.
+	Needs *needyou.List
 }
 
 // StalledEnv is a staging env of a repository that has recorded no GitHub
@@ -1373,10 +1381,15 @@ func (m factoryModel) needsYou() int {
 	return n
 }
 
-// windowTitle says how many tasks need the operator (spec 9.F); it never
-// looks like the marker reveal puts on herdr's client.
+// windowTitle says how many things need the operator (spec 9.F): the
+// waits line's count (Needs) when the screen has it, else its rows in NEEDS
+// YOU; it never looks like the marker reveal puts on herdr's client.
 func (m factoryModel) windowTitle() string {
-	switch n := m.needsYou(); n {
+	n := m.needsYou()
+	if l := m.data.Needs; l != nil {
+		n = l.Len()
+	}
+	switch n {
 	case 0:
 		return "factory · nothing waits on you"
 	case 1:
@@ -1407,13 +1420,14 @@ type factoryFrameKey struct {
 	menu          ctxMenu
 	clock         int64
 	data          uint64
+	waits         string // the waits line as drawn (factory_needs.go)
 }
 
 func (m factoryModel) frameKey() factoryFrameKey {
 	return factoryFrameKey{view: m.view, width: m.width, height: m.height, dark: m.st.dark,
 		question: m.bar.question(), choose: m.bar.choose.key(), held: m.bar.heldMarker(), note: m.bar.flash, noteKind: m.bar.flashKind, busy: m.bar.busy,
 		logGen: m.bar.log.generation(), mouseOn: m.mouseOn, menu: m.menu, clock: clockKey(m.opts.Now),
-		data: fingerprint(m.payload())}
+		data: fingerprint(m.payload()), waits: m.waitsLine(m.viewWidth())}
 }
 
 // View draws the screen, or the last frame when nothing it shows changed.
@@ -1424,8 +1438,14 @@ func (m factoryModel) View() tea.View {
 	return withMouse(v, m.mouseOn)
 }
 
-func (m factoryModel) viewWidth() int  { return cmp.Or(m.width, factoryDefaultW) }
-func (m factoryModel) viewHeight() int { return cmp.Or(m.height, 40) }
+func (m factoryModel) viewWidth() int { return cmp.Or(m.width, factoryDefaultW) }
+
+// viewHeight is the height a view's painter draws in: the screen's, less
+// the waits line render puts under the title (factory_needs.go).
+func (m factoryModel) viewHeight() int { return m.screenHeight() - needsLines(m.data.Needs) }
+
+// screenHeight is the screen's whole height.
+func (m factoryModel) screenHeight() int { return cmp.Or(m.height, 40) }
 
 // payload is what the painter of the current view draws.
 func (m factoryModel) payload() any {
@@ -1473,6 +1493,8 @@ func (m factoryModel) render() string {
 	default:
 		frame = m.boxScreen(w, h)
 	}
+	frame = withLineUnder(frame, m.waitsLine(w), m.data.Needs != nil) // what waits on you, on every view
+	h = m.screenHeight()
 	if m.menu.open {
 		lines := strings.Split(frame, "\n")
 		for len(lines) < h {
@@ -1511,7 +1533,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 	f := factoryFrame{Repos: d.Repos, Rows: rows, Blocking: append(slices.Clone(d.Blocking), short...),
 		BlockingLong: append(slices.Clone(wide), long...), RuleChip: d.RuleChip, Flash: d.Flash, FlashFailed: d.FlashFailed, FlashExpired: d.FlashExpired,
 		Decisions: d.Decisions, Next: d.Next, Digest: m.digest(), Spinner: m.anim, Cursor: -1,
-		repo: m.repo(), owner: m.owner, owners: len(owners) > 1}
+		repo: m.repo(), owner: m.owner, owners: len(owners) > 1, waitsLine: d.Needs != nil}
 	if m.narrowed() {
 		f.all, f.filter, f.ownerNext = d.Rows, strings.TrimSpace(cleanInput(m.filter.Value())), ownerAfter(owners, m.owner)
 		f.hidden = len(m.orderOf(false)) - len(m.order())

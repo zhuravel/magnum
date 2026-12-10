@@ -97,6 +97,10 @@ type factoryFrame struct {
 	input                          *typedText
 	owners                         bool
 	hidden                         int
+	// waitsLine: the screen draws the waits line above this frame
+	// (FactoryData.Needs), which counts what waits on you: the chips leave
+	// their own count of it out.
+	waitsLine bool
 	// marks are the rows' marks (the screen's own actions on them, what the
 	// daemons hold of them), by FactoryRow.ID, one each (factory_marks.go),
 	// drawn first in WAITS ON; plans counts the plans that wait for your y
@@ -1581,7 +1585,11 @@ func (p *factoryPainter) chipLine() string {
 		}
 	}
 	var parts []string
-	if needs := tasks + prs; needs > 0 {
+	if p.f.waitsLine { // the waits line above counts what waits on you: the decisions alone stay
+		if p.f.Decisions > 0 {
+			parts = append(parts, st.Warn.Render(factoryPlural(p.f.Decisions, "decision", "decisions")+" owed"))
+		}
+	} else if needs := tasks + prs; needs > 0 {
 		verb := "need"
 		if needs == 1 {
 			verb = "needs"

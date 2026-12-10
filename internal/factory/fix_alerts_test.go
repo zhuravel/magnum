@@ -208,8 +208,8 @@ func TestAToastCountsAPRThatWaitsOnYouOnceBesideTheTasks(t *testing.T) {
 // one. A toast names what waits from before beside its new lines ("+1 from
 // before (PR-12345 questions)"), and needs.json lists the very items it
 // counts: the task by its id and the PR by its key, each with its line,
-// short wait, words, the fixer's report of the held PR and since when it
-// waits. A restart keeps the PR toasted before among them, and a wait that
+// short wait, words, the fixer's report of the held PR, since when it
+// waits, and the task's topic (its title without its tracker key). A restart keeps the PR toasted before among them, and a wait that
 // no longer stands leaves the list.
 func TestAToastNamesWhatWaitsFromBeforeAndNeedsJSONListsWhatItCounts(t *testing.T) {
 	r := newFixAlertRig(t)
@@ -235,7 +235,7 @@ func TestAToastNamesWhatWaitsFromBeforeAndNeedsJSONListsWhatItCounts(t *testing.
 	items := r.wantNeeds("after the toasts", taskKey, "example/shop#7")
 	if it := items[0]; it.Kind != NeedTask || it.Line != "PR-12345 questions" || it.Wait != "questions" ||
 		it.Words != "PR-12345: you: 3 questions before coding" || it.Task != task.ID || it.Repo != task.Repo || it.Report != "" ||
-		it.Since.IsZero() || it.Since.After(items[1].Since) {
+		it.Since.IsZero() || it.Since.After(items[1].Since) || it.Topic != "title" { // its title, "PR-12345 title", without the key
 		t.Fatalf("the task's item %+v", it)
 	}
 	if it := items[1]; it.Kind != NeedPR || it.Line != "example/shop#7 your call" || it.Wait != "your call" ||

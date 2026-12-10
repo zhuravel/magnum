@@ -67,6 +67,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [learn](#learn) | Package learn is the deterministic half of the retro (DECISIONS "Learning loop: daily retro"): after a pull request magnum reviewed closes, Build turns what other reviewers said about it into candidates for a classifier, after dropping what cannot be a miss (the author's and magnum's own comments, short approvals, comments on code magnum never saw, findings magnum already posted or dropped as a duplicate of the comment), and ParseOutput reads the classifier's answer back, refusing anything off schema and any lesson that retells the pull request instead of teaching (ScrubLesson). |
 | [linear](#linear) | Package linear reads the Linear issue a key names, as internal/jira reads a Jira ticket: the factory's start of a key of a Linear tracker and a review round's ticket.md (DECISIONS "Magnum reads Linear issues"). |
 | [mysqlx](#mysqlx) | Package mysqlx inventories and drops the per-worktree MySQL databases that Talkable's bin/worktree-setup creates (talkable_<env>[_<role>]__<slug>) on the local DBngin server. |
+| [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
@@ -17362,11 +17363,11 @@ const (
     The kinds of Hold.
 
 const (
-	NeedTask    = "task"
-	NeedPR      = "pr"
-	NeedFactory = "factory"
+	NeedTask    = needyou.KindTask
+	NeedPR      = needyou.KindPR
+	NeedFactory = needyou.KindFactory
 )
-    The kinds of what waits on you (NeedItem.Kind).
+    The kinds of what waits on you (NeedItem.Kind), needyou's.
 
 const (
 	QAEscapedMarkup = "escaped_markup"
@@ -19526,30 +19527,14 @@ func (f MigrationFlag) String() string
     String is f in one line: its file, its gh-ost environments, its tables,
     its problems and, when the precheck does not run it, why.
 
-type NeedItem struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Line   string    `json:"line"`
-	Wait   string    `json:"wait"`
-	Words  string    `json:"words"`
-	Report string    `json:"report,omitempty"`
-	Repo   string    `json:"repo,omitempty"`
-	Task   int64     `json:"task,omitempty"`
-	PR     int       `json:"pr,omitempty"`
-	Since  time.Time `json:"since,omitzero"`
-}
+type NeedItem = needyou.Item
     NeedItem is one thing that waits on you, as the toast counts it and
-    needs.json lists it: its stable key (a task's id, "13"; a PR's key,
-    "example/shop#7"; a PR's key and a staging env whose QA of your own PR waits
-    on you, "example/shop#7 QA on void"; "factory:" and a blocker's hold key,
-    scrubbed), its kind (NeedTask, NeedPR, NeedFactory: a blocker, or a PR
-    whose retake of its stale screenshots failed, retake.go), its line in a
-    toast ("PR-12345 questions", "example/shop#7 your call"), its short wait
-    ("questions", "your call"), its full words as its alert's text has them
-    (scrubbed: "PR-12345: you: 3 questions before coding", "example/shop#7
-    needs you: fix: …"), the report of the fixer whose loop holds a PR for you
-    (Report, none for any other), its repository, its task's id and PR number
-    when it has them, and since when it waits (zero when unknown).
+    needs.json lists it (needyou.Item: its key, kind, line, short wait,
+    full words, the report of the fixer whose loop holds a PR for you, its
+    repository, task and PR, and since when it waits). Its NeedFactory items are
+    a blocker, or a PR whose retake of its stale screenshots failed (retake.go).
+    The factory leaves its Daemon out: needyou.Merge sets it when it joins the
+    review daemon's.
 
 type NeedsRecord struct {
 	PID   int        `json:"pid"`
@@ -34988,6 +34973,137 @@ func (g Guard) Check(name string) error
 
 ```
 
+## needyou
+
+```text
+package needyou // import "github.com/zhuravel/magnum/internal/needyou"
+
+Package needyou is the one list of what waits on you, from both daemons: the
+factory daemon's (its needs.json, which its toast's "N need you" counts) and the
+review daemon's (the PRs its registry says wait on you: an attention, magnum's
+approval that needs yours, your own PR's verdict or its staging deploy before
+the merge, a thread magnum stopped arguing in). Merge joins the two, a PR once,
+the oldest wait first; the waits line at the top of the PR board and of the
+factory screen, the factory screen's count, `magnum needs` and `magnum factory
+status --json`'s needs_you all read the same List, so their counts agree.
+
+It imports the standard library only, so the screens, both daemons and the CLI
+can all import it.
+
+CONSTANTS
+
+const (
+	KindTask    = "task"
+	KindPR      = "pr"
+	KindFactory = "factory"
+)
+    The kinds of what waits on you (Item.Kind): a factory task, a PR, the
+    factory's own blocker.
+
+const (
+	DaemonFactory = "factory"
+	DaemonReview  = "review"
+)
+    The daemons an item comes from (Item.Daemon).
+
+const TopicRunes = 40
+    TopicRunes is about how long a topic is: Topic cuts a longer title on a word
+    boundary at or before it.
+
+
+FUNCTIONS
+
+func PRKey(repo string, number int) string
+    PRKey is PR repo#number as Item.PRKey says it.
+
+func Sort(items []Item)
+    Sort orders items oldest wait first, one of no known start last, ties by
+    key, as the factory's needs.json is.
+
+func Topic(title string) string
+    Topic is what a PR's title or a ticket's summary is about, short enough to
+    sit beside a key on one line: the title on one line, its leading tags and
+    tracker keys removed ("[PR-28013] Add Tailwind tokens" is "Add Tailwind
+    tokens"), cut on a word boundary to TopicRunes runes with an ellipsis;
+    "" for a title that says nothing more.
+
+
+TYPES
+
+type Item struct {
+	Key    string    `json:"key"`
+	Kind   string    `json:"kind"`
+	Line   string    `json:"line"`
+	Wait   string    `json:"wait"`
+	Words  string    `json:"words"`
+	Report string    `json:"report,omitempty"`
+	Repo   string    `json:"repo,omitempty"`
+	Task   int64     `json:"task,omitempty"`
+	PR     int       `json:"pr,omitempty"`
+	Since  time.Time `json:"since,omitzero"`
+	Daemon string    `json:"daemon,omitempty"`
+	Topic  string    `json:"topic,omitempty"`
+}
+    Item is one thing that waits on you: its stable key (a task's id, "13";
+    a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of
+    your own PR waits on you, "example/shop#7 QA on void"; "factory:" and a
+    blocker's hold key, scrubbed), its kind (KindTask, KindPR, KindFactory),
+    its line in a toast ("PR-12345 questions", "example/shop#7 your call"),
+    its short wait ("questions", "your call"), its full words ("PR-12345:
+    you: 3 questions before coding", "example/shop#7 needs you: fix: …"),
+    the report of the fixer whose loop holds a PR for you (Report, none for
+    any other), its repository, its task's id and PR number when it has them,
+    since when it waits (zero when unknown), the daemon it comes from (Daemon:
+    set by Merge; the factory's needs.json leaves it out), and what it is about
+    (Topic: its PR's title or its task's ticket summary as Topic shortens it,
+    "" when neither is known), which every surface shows beside its key, since a
+    key alone does not say which of many tasks it is.
+
+func Merge(factory, review []Item) []Item
+    Merge is the factory's items and the review daemon's as one list,
+    each marked with its daemon: every factory item as its daemon listed it
+    (its list is already one item per wait), and each review item of a PR no
+    factory item is of (the factory's words of the PR carry the fixer's report),
+    the factory's item then waiting since the older of the two; the oldest wait
+    first, one of no known start last, ties by key.
+
+func (it Item) Lane() string
+    Lane names where the item's wait comes from, for a line that names it
+    beside its own words: "fix" for a PR the factory's fix lane holds for you,
+    "review" for one the review daemon's registry says waits on you; "" for a
+    task or a blocker, whose line names it already.
+
+func (it Item) PRKey() string
+    PRKey is the PR the item is of, as "owner/name#N" with the repository in
+    lower case, which a PR's key in another daemon's list matches; "" for an
+    item of no PR (a task without one, a blocker).
+
+func (it Item) Parts() (name, wait string)
+    Parts are the item's name and its short wait as a line shows them apart:
+    "PR-12345" and "questions" of "PR-12345 questions", "example/shop#7" and
+    "your call" of "example/shop#7 your call"; the whole line and no wait when
+    the line does not end in its wait (the key when it has no line).
+
+type List struct {
+	At      time.Time `json:"at"`
+	Factory bool      `json:"factory"`
+	Review  bool      `json:"review"`
+	Items   []Item    `json:"items"`
+}
+    List is what waits on you at At, oldest first (Merge). Factory says the
+    running factory daemon's list was read: false while no factory daemon runs
+    (its waits are then not in Items); Review says the review daemon's registry
+    was read.
+
+func (l List) Len() int
+    Len is how many things wait on you: the count every surface shows.
+
+func (l List) Oldest() (Item, bool)
+    Oldest is the item that has waited longest (the list's first); ok is false
+    for an empty list.
+
+```
+
 ## notes
 
 ```text
@@ -43413,6 +43529,7 @@ type BoardRow struct {
 	GHState            string         `json:"gh_state"`
 	UpdatedAt          time.Time      `json:"updated_at"`  // GitHub's updatedAt (prs.gh_updated_at)
 	ActivityAt         time.Time      `json:"activity_at"` // the last activity (PR.Activity): prs.activity_at, else UpdatedAt
+	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at): when a needs_attention began
 	HeadSHA            string         `json:"head_sha"`
 	ReviewedSHA        string         `json:"reviewed_sha"`
 	LastReviewEvent    string         `json:"last_review_event"`
@@ -48370,6 +48487,17 @@ func RenderPRBoard(rows []PRBoardRow, width int, opts PRBoardOptions) string
     largest first), fitted to width (0 = no limit). It uses the dark palette and
     no cursor; ages count from opts.Now.
 
+func ReviewNeeds(rows []PRBoardRow) []needyou.Item
+    ReviewNeeds is what the review daemon's registry says waits on you,
+    of the board's rows (all of them: the source's, before any scope), one item
+    per open PR, the first of: an attention no fixer works on (since magnum
+    changed its row), a thread magnum stopped arguing in that no fixer works on
+    (likewise), your own PR's fresh verdict that needs you (since the verdict
+    began), its staging deploy before the merge (DeployNeedsYou: likewise), and
+    magnum's approval that needs yours on GitHub (the state cell's "needs you",
+    needsMeShown: since magnum's review), each about its title (needyou.Topic);
+    a start the row does not know is its last activity.
+
 func RunDashboard(ctx context.Context, src DashboardSource, act DashboardActions, opts DashboardOptions) error
     RunDashboard shows the live status dashboard until the user quits or
     ctx ends. act may be nil (the action keys then say so). It returns
@@ -49310,6 +49438,12 @@ type FactoryData struct {
 	// their branch takes pushes: home's blocker line flags each once, and
 	// ! says it.
 	StalledEnvs []StalledEnv
+	// Needs is what waits on you from both daemons (needyou.List): the
+	// waits line under the title on every view counts it and names its
+	// oldest, the window's title and the chips count it, and a walks it
+	// oldest first. nil (a source that reads none) draws no waits line and
+	// counts the rows in NEEDS YOU.
+	Needs *needyou.List
 }
     FactoryData is one read of the factory: home's rows and chips and every
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
@@ -49871,6 +50005,11 @@ type PRBoardOptions struct {
 	// Settings, when set, lets `,` open the settings screen over the board;
 	// esc there comes back to the board as it was left.
 	Settings *SettingsScreen
+	// Needs, when set, reads what waits on you from both daemons
+	// (needyou.List) with every load, after the rows: the waits line under
+	// the title says it, and n jumps to the oldest of it on the board. nil
+	// draws no waits line.
+	Needs func(ctx context.Context) needyou.List
 }
     PRBoardOptions tune the PR board.
 
@@ -49908,8 +50047,12 @@ type PRBoardRow struct {
 	// reviewer never sees (a project field, a resolved thread); tui --json
 	// only.
 	GitHubUpdatedAt time.Time
-	HeadSHA         string
-	LastReview      *ReviewInfo // the latest review magnum knows of; nil when none
+	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's):
+	// an attention or a stalemate waits on you since then (ReviewNeeds), as
+	// the factory screen's row of your own PR says it.
+	ChangedAt  time.Time
+	HeadSHA    string
+	LastReview *ReviewInfo // the latest review magnum knows of; nil when none
 	// Replies counts the replies on magnum's review its judge has not
 	// re-decided yet: LAST REVIEW shows "↩N" and r re-decides them now (the
 	// judge alone) while the head is the reviewed one.
@@ -50257,6 +50400,9 @@ type PROpen struct {
 	// judge says (engine.OpenApproved): the merge step, where a staging
 	// deploy comes first.
 	Merge, Approved bool
+	// Since is since when the verdict has said the same (OpenVerdict.Since,
+	// else its At): what waits on you of the PR waits since then (ReviewNeeds).
+	Since time.Time
 }
     PROpen is autofix = "open"'s verdict on your own PR as the board shows it:
     fixing, waits, needs_you, idle, unknown or off, why in magnum's plain

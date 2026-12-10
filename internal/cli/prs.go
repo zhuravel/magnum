@@ -61,7 +61,8 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"PR in the browser and t its issue in the tracker; every one of them but o, p, u, *, b and t asks y/N "+
 			"first, and only y confirms. Starred PRs (✪ before the title) lead their section, the open PRs or the "+
 			"recently closed ones, newest update first whatever the sort. a jumps to "+
-			"what needs you, ! shows the action log, ctrl+r or F5 refreshes now, tab switches to the status "+
+			"the pane that needs you, n to the oldest wait on you the view shows (again: the next one, oldest first), "+
+			"! shows the action log, ctrl+r or F5 refreshes now, tab switches to the status "+
 			"dashboard (and back), `,` opens the settings screen (esc comes back), ? lists every key and q quits. With the mouse ([terminal] mouse, on by default; "+
 			"m toggles it) the wheel scrolls, a "+
 			"click selects and a double click opens the card, a click on a heading sorts by it (again reverses), "+
@@ -80,6 +81,9 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"first, the title counts them and --needs-me shows only them, and your own PRs whose merge is yours but must "+
 			"wait for a staging deploy (deploy-first in the printed rows; deploy_before_merge and open.deploy in the JSON), "+
 			"and the PRs where magnum stopped arguing after two rebuttals that you have not decided yet (stalemate). "+
+			"A red line under the title counts what waits on you from both daemons (the same list as `magnum needs`: the "+
+			"factory's tasks, fix calls and blockers, and the PRs above, attentions and your own PRs' verdicts that need you "+
+			"too) and names the oldest with what it is about; dim, it says nothing waits. "+
 			"Your own open PRs carry autofix = \"open\"'s verdict as a tag before the title (open: needs you, open: waits, "+
 			"open: none for nothing open, open: looking while the verdict no longer tells the PR's state) and on the card "+
 			"(verdict: ...; open in the JSON); with [board] own_prs = \"factory\" they are left out (your drafts and closed PRs "+
@@ -292,7 +296,13 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 	// One source: its timings cache survives tab. ownHidden counts your
 	// open PRs it leaves to the factory screen (own_prs).
 	var ownHidden atomic.Int64
-	src := ownPRsSource(d.Config, po.source(prsSource(d.Store, d.Config, po.filter(), prsSelfLogins(d.Config), c.Layout)), &ownHidden)
+	base := prsSource(d.Store, d.Config, po.filter(), prsSelfLogins(d.Config), c.Layout)
+	var tap *rowsTap // needs.go: a board of every repository reads what waits on you from its own load's rows
+	if po.Repo == "" {
+		tap = &rowsTap{}
+		base = tap.wrap(base)
+	}
+	src := ownPRsSource(d.Config, po.source(base), &ownHidden)
 	hide := false // h: kept in the registry, so the board opens the way it was left
 	if d.Store != nil {
 		if v, ok, err := d.Store.GetKV(ctx, kvBoardHideSkipped); err == nil && ok {
@@ -306,6 +316,7 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 		o := prsBoardOptions(d.Config, po)
 		o.NoMouse, o.MouseToggled, o.Widths, o.Log, o.Settings = !mouse, toggled, widths, log, settings
 		o.Facts = func(ctx context.Context) tui.DaemonFacts { return screenFacts(ctx, d) }
+		o.Needs = boardNeeds(c, d, tap) // needs.go: the waits line
 		o.ViewChanged = func(v tui.PRView) { po.View = v }
 		o.OwnerChanged = func(owner string) {
 			po.Owner = owner // the tab round-trip's, whatever the registry keeps
@@ -674,7 +685,7 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 			continue
 		}
 		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
-		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head,
+		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head, Since: cmp.Or(v.Since, v.At),
 			Stale:    v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
 			Merge:    v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now)),
 			Approved: v.Verdict == engine.OpenIdle && engine.OpenApproved(pr.ReviewGate)}
@@ -1060,7 +1071,7 @@ func prsBoardRow(b store.BoardRow, self []string) tui.PRBoardRow {
 		Ref: b.Ref, Owner: b.Owner, Repo: b.Name, Number: b.Number,
 		Title: b.Title, Author: b.Author, URL: b.URL, Draft: b.Draft,
 		Labels: b.Labels, Assignees: b.Assignees,
-		State: prsRowState(b), GHState: b.GHState, ActivityAt: b.ActivityAt, GitHubUpdatedAt: b.UpdatedAt, HeadSHA: b.HeadSHA,
+		State: prsRowState(b), GHState: b.GHState, ActivityAt: b.ActivityAt, GitHubUpdatedAt: b.UpdatedAt, ChangedAt: b.ChangedAt, HeadSHA: b.HeadSHA,
 		Slot: b.Slot, SlotHold: b.SlotHold, Pinned: b.Pinned, Muted: b.Muted, NextEligibleAt: b.NextEligibleAt,
 		LastError: b.LastError, RoundsToday: b.RoundsToday, SkipReason: b.SkipReason,
 		ClosedAt: cmp.Or(b.MergedAt, b.ClosedAt), MergedUnreviewed: b.MergedUnreviewed, FlagDismissed: b.FlagDismissed,

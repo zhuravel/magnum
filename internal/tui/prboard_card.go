@@ -21,7 +21,8 @@ import (
 func boardNavHints() []hint {
 	return []hint{
 		{"j/k ↑/↓", "move"}, {"g / G", "first / last PR"}, {"pgup/pgdn", "a page up / down"},
-		{"enter / a", "details card / jump to what needs you"}, {"s / S", "next sort / reverse it"}, {"/", "filter (fuzzy)"},
+		{"enter / a", "details card / jump to what needs you"}, {boardWaitsKey, "oldest wait on you (red line), then next"},
+		{"s / S", "next sort / reverse it"}, {"/", "filter (fuzzy)"},
 		{"v / O", "next view / next owner (all, then each)"},
 		{"esc", "back, clear the filter, quit"}, {"ctrl+r / F5", "refresh now"}, {"tab", "status dashboard"},
 		{settingsKey, "settings (esc comes back here)"},

@@ -262,7 +262,13 @@ func (s *factoryScreenSource) Frame(ctx context.Context) (tui.FactoryData, error
 	}
 	d.OwnUnread = own != nil && own.failed
 	s.cards.Store(&cards)
-	s.prFacts(ctx, &d, reg)
+	st := openMagnumQuery(s.c.Layout) // magnum's registry, read only, once per frame
+	if st != nil {
+		defer st.Close()
+	}
+	s.prFacts(ctx, &d, reg, st)
+	needs := s.needs(ctx, st, fpid) // needs.go: what waits on you, from both daemons
+	d.Needs = &needs
 	if short, long := factoryScreenControlLines(ctx, s.c, fpid, s.now()); len(short) > 0 { // status_daemons.go: first, the most pressing
 		d.Blocking, d.BlockingLong = append(short, d.Blocking...), append(long, d.BlockingLong...)
 	}
@@ -307,19 +313,10 @@ func (w *ownReadWatch) OwnPRs(ctx context.Context) ([]factory.PRState, error) {
 // (stalledEnvs). In
 // the same opening, and from reg (the factory's registry, nil when there
 // is none), every row gets the requests the daemons hold of it and d the
-// count of those they have not answered (daemonAsks).
-func (s *factoryScreenSource) prFacts(ctx context.Context, d *tui.FactoryData, reg *registry.Registry) {
+// count of those they have not answered (daemonAsks). st is magnum's
+// registry as the frame opened it (openMagnumQuery), nil when it did not.
+func (s *factoryScreenSource) prFacts(ctx context.Context, d *tui.FactoryData, reg *registry.Registry, st *store.Store) {
 	rows := d.Rows
-	var st *store.Store
-	if fsx.Exists(s.c.Layout.DB()) {
-		opened, err := store.OpenWith(s.c.Layout.DB(), store.Options{QueryOnly: true, BeforeMigrate: func(from, to int) error {
-			return fmt.Errorf("magnum's registry is at schema %d and this build reads %d", from, to)
-		}})
-		if err == nil {
-			st = opened
-			defer st.Close()
-		}
-	}
 	s.daemonAsks(ctx, st, reg, d)
 	d.StalledEnvs = stalledEnvs(ctx, st, s.c.Config, s.now()) // factory_screen_stagings.go
 	if !slices.ContainsFunc(rows, func(r tui.FactoryRow) bool { return r.PR != nil }) {

@@ -202,8 +202,12 @@ type PRBoardRow struct {
 	// reviewer never sees (a project field, a resolved thread); tui --json
 	// only.
 	GitHubUpdatedAt time.Time
-	HeadSHA         string
-	LastReview      *ReviewInfo // the latest review magnum knows of; nil when none
+	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's):
+	// an attention or a stalemate waits on you since then (ReviewNeeds), as
+	// the factory screen's row of your own PR says it.
+	ChangedAt  time.Time
+	HeadSHA    string
+	LastReview *ReviewInfo // the latest review magnum knows of; nil when none
 	// Replies counts the replies on magnum's review its judge has not
 	// re-decided yet: LAST REVIEW shows "↩N" and r re-decides them now (the
 	// judge alone) while the head is the reviewed one.
@@ -616,6 +620,9 @@ type PROpen struct {
 	// judge says (engine.OpenApproved): the merge step, where a staging
 	// deploy comes first.
 	Merge, Approved bool
+	// Since is since when the verdict has said the same (OpenVerdict.Since,
+	// else its At): what waits on you of the PR waits since then (ReviewNeeds).
+	Since time.Time
 }
 
 // openWord is r's verdict as the board says it: "needs you" while its

@@ -36,6 +36,7 @@ type prsJSONRow struct {
 	GHState          string            `json:"gh_state"`                   // GitHub's: OPEN, CLOSED, MERGED
 	ActivityAt       time.Time         `json:"activity_at,omitzero"`       // the last activity (UPDATED); GitHub's updatedAt until magnum read it
 	GitHubUpdatedAt  time.Time         `json:"github_updated_at,omitzero"` // GitHub's updatedAt, which also moves for what a reviewer never sees
+	ChangedAt        time.Time         `json:"changed_at,omitzero"`        // magnum's last write of the PR's row: since when an attention or a stalemate waits on you
 	HeadSHA          string            `json:"head_sha"`
 	LastReview       *prsJSONReview    `json:"last_review"`
 	PendingReplies   int               `json:"pending_replies"`   // replies on magnum's review its judge has not re-decided yet
@@ -233,12 +234,13 @@ func prsJSONStagingOf(s tui.StagingInfo) prsJSONStaging {
 // verdict whose merge is yours, tui.PROpen.Merge, on a PR whose
 // deploy_before_merge says the deploy comes first).
 type prsJSONOpen struct {
-	Verdict  string `json:"verdict"`
-	Why      string `json:"why"`
-	Head     string `json:"head"`
-	Stale    bool   `json:"stale"`
-	Approved bool   `json:"approved"` // idle at the merge step: GitHub's review gate allows the merge, whatever the merge judge says
-	Deploy   bool   `json:"deploy"`
+	Verdict  string    `json:"verdict"`
+	Why      string    `json:"why"`
+	Head     string    `json:"head"`
+	Stale    bool      `json:"stale"`
+	Approved bool      `json:"approved"` // idle at the merge step: GitHub's review gate allows the merge, whatever the merge judge says
+	Deploy   bool      `json:"deploy"`
+	Since    time.Time `json:"since,omitzero"` // since when the verdict says what it says (the review daemon's since, else its write)
 }
 
 type prsJSONApproveAs struct {
@@ -443,7 +445,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		Ref: r.Ref, Owner: r.Owner, Repo: r.Repo, Number: r.Number, Title: r.Title, Author: r.Author, URL: r.URL,
 		Issue: r.Issue, IssueURL: r.IssueURL, Draft: r.Draft, Labels: listOf(r.Labels), Assignees: listOf(r.Assignees),
 		State: r.State, SkipReason: r.SkipReason, Manual: r.Manual, Badges: mapList(r.Badges, prsJSONBadgeOf), GHState: r.GHState,
-		ActivityAt: r.ActivityAt, GitHubUpdatedAt: r.GitHubUpdatedAt, HeadSHA: r.HeadSHA, LastReview: mapPtr(r.LastReview, prsJSONReviewOf),
+		ActivityAt: r.ActivityAt, GitHubUpdatedAt: r.GitHubUpdatedAt, ChangedAt: r.ChangedAt, HeadSHA: r.HeadSHA, LastReview: mapPtr(r.LastReview, prsJSONReviewOf),
 		PendingReplies: r.Replies, StalemateThreads: listOf(r.Stalemate),
 		Findings: mapPtr(r.Findings, prsJSONFindingsOf), CI: mapPtr(r.CI, prsJSONCIOf),
 		Reviewers: mapList(r.Reviewers, prsJSONReviewerOf), SinceReview: mapPtr(r.SinceReview, prsJSONDeltaOf),
@@ -467,7 +469,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 			return prsJSONApproveAs{Identity: a.Identity, Login: a.Login, Refusal: a.Refusal}
 		}),
 		Open: mapPtr(r.Open, func(o tui.PROpen) prsJSONOpen {
-			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Approved: o.Approved, Deploy: r.DeployNeedsYou()}
+			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Approved: o.Approved, Deploy: r.DeployNeedsYou(), Since: o.Since}
 		}),
 		Stagings:          mapList(r.Stagings, prsJSONStagingOf),
 		StagingDeploys:    mapList(r.StagingDeploys, prsJSONStagingDeployOf),

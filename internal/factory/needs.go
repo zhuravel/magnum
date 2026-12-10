@@ -34,7 +34,6 @@ package factory
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,42 +49,26 @@ import (
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/scrub"
 )
 
-// The kinds of what waits on you (NeedItem.Kind).
+// The kinds of what waits on you (NeedItem.Kind), needyou's.
 const (
-	NeedTask    = "task"
-	NeedPR      = "pr"
-	NeedFactory = "factory"
+	NeedTask    = needyou.KindTask
+	NeedPR      = needyou.KindPR
+	NeedFactory = needyou.KindFactory
 )
 
 // NeedItem is one thing that waits on you, as the toast counts it and
-// needs.json lists it: its stable key (a task's id, "13"; a PR's key,
-// "example/shop#7"; a PR's key and a staging env whose QA of your own PR
-// waits on you, "example/shop#7 QA on void"; "factory:" and a blocker's
-// hold key, scrubbed), its kind
-// (NeedTask, NeedPR, NeedFactory: a blocker, or a PR whose retake of its
-// stale screenshots failed, retake.go), its line in a toast ("PR-12345
-// questions", "example/shop#7 your call"), its short wait ("questions",
-// "your call"), its full words as its alert's text has them (scrubbed:
-// "PR-12345: you: 3 questions before coding", "example/shop#7 needs you:
-// fix: …"), the report of the fixer whose loop holds a PR for you (Report,
-// none for any other), its repository, its task's id and PR number when it
-// has them, and since when it waits (zero when unknown).
-type NeedItem struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Line   string    `json:"line"`
-	Wait   string    `json:"wait"`
-	Words  string    `json:"words"`
-	Report string    `json:"report,omitempty"`
-	Repo   string    `json:"repo,omitempty"`
-	Task   int64     `json:"task,omitempty"`
-	PR     int       `json:"pr,omitempty"`
-	Since  time.Time `json:"since,omitzero"`
-}
+// needs.json lists it (needyou.Item: its key, kind, line, short wait, full
+// words, the report of the fixer whose loop holds a PR for you, its
+// repository, task and PR, and since when it waits). Its NeedFactory items
+// are a blocker, or a PR whose retake of its stale screenshots failed
+// (retake.go). The factory leaves its Daemon out: needyou.Merge sets it
+// when it joins the review daemon's.
+type NeedItem = needyou.Item
 
 // NeedsRecord is needs.json (paths.Layout.FactoryNeeds): what waits on you
 // as the daemon of pid PID listed it at At, the last time the list changed,
@@ -155,15 +138,7 @@ func (e *Engine) needsOf(ctx context.Context, tasks []registry.Task, standing []
 			out = append(out, it)
 		}
 	}
-	slices.SortFunc(out, func(a, b NeedItem) int { // the oldest wait first, one of no known start last
-		switch az, bz := a.Since.IsZero(), b.Since.IsZero(); {
-		case az && !bz:
-			return 1
-		case bz && !az:
-			return -1
-		}
-		return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(a.Key, b.Key))
-	})
+	needyou.Sort(out) // the oldest wait first, one of no known start last
 	return out
 }
 
@@ -225,10 +200,11 @@ func (e *Engine) blockerNeeds() []NeedItem {
 	return out
 }
 
-// taskNeed is task t's need in words (its line line), since since.
+// taskNeed is task t's need in words (its line line), since since, about
+// its title (needyou.Topic: its ticket's summary, or its prompt's title).
 func taskNeed(t registry.Task, words, line string, since time.Time) NeedItem {
 	return NeedItem{Key: strconv.FormatInt(t.ID, 10), Kind: NeedTask, Line: line, Wait: needWait(words),
-		Words: words, Repo: t.Repo, Task: t.ID, PR: t.PRNumber, Since: since.UTC()}
+		Words: words, Repo: t.Repo, Task: t.ID, PR: t.PRNumber, Since: since.UTC(), Topic: needyou.Topic(scrub.Text(t.Title))}
 }
 
 // needWait is the short wait of an alert's words (scrubbed, as Engine.event

@@ -20,6 +20,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 )
 
@@ -245,14 +246,17 @@ type factoryStatusJSON struct {
 // listed what waits on you, how many there are and each of them, the
 // oldest wait first.
 type factoryNeedsJSON struct {
-	At    time.Time          `json:"at"`
-	Count int                `json:"count"`
-	Items []factory.NeedItem `json:"items"`
+	At    time.Time      `json:"at"`
+	Count int            `json:"count"`
+	Items []needyou.Item `json:"items"`
 }
 
-// factoryNeeds is what waits on you as the factory daemon pid last listed
-// it; nil for no daemon, no record or another pid's (a daemon that stopped
-// left it), with a warning for a record that cannot be read.
+// factoryNeeds is what waits on you while the factory daemon pid runs: the
+// list it last listed joined with what magnum's registry says waits on you
+// (needs.go: the one list the screens' waits lines and `magnum needs`
+// count), at the time the daemon listed it; nil for no daemon, no record or
+// another pid's (a daemon that stopped left it), with a warning for a record
+// that cannot be read.
 func factoryNeeds(c *Context, pid int) *factoryNeedsJSON {
 	if pid <= 0 {
 		return nil
@@ -264,7 +268,16 @@ func factoryNeeds(c *Context, pid int) *factoryNeedsJSON {
 	if !ok || rec.PID != pid {
 		return nil
 	}
-	return &factoryNeedsJSON{At: rec.At, Count: len(rec.Items), Items: rec.Items}
+	st := openMagnumQuery(c.Layout)
+	if st != nil {
+		defer st.Close()
+	}
+	rows, rok := reviewRows(context.Background(), st, c.Config, c.Layout)
+	l := needsOf(rec.Items, true, rows, rok, inspNow())
+	if l.Items == nil {
+		l.Items = []needyou.Item{}
+	}
+	return &factoryNeedsJSON{At: rec.At, Count: l.Len(), Items: l.Items}
 }
 
 type factoryDaemonJSON struct {

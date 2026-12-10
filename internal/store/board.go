@@ -48,6 +48,7 @@ type BoardRow struct {
 	GHState            string         `json:"gh_state"`
 	UpdatedAt          time.Time      `json:"updated_at"`  // GitHub's updatedAt (prs.gh_updated_at)
 	ActivityAt         time.Time      `json:"activity_at"` // the last activity (PR.Activity): prs.activity_at, else UpdatedAt
+	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at): when a needs_attention began
 	HeadSHA            string         `json:"head_sha"`
 	ReviewedSHA        string         `json:"reviewed_sha"`
 	LastReviewEvent    string         `json:"last_review_event"`
@@ -172,7 +173,7 @@ func (s *Store) Board(ctx context.Context, f BoardFilter) ([]BoardRow, error) {
   p.reviewed_at, p.last_review_login, p.identity, sl.name, sl.path, sl.hold_reason, p.pinned, p.muted, p.next_eligible_at,
   p.last_error, p.rounds_today, p.rounds_day, p.ci_state, p.ci_json, p.review_requests_json,
   p.prev_state, p.merged_at, p.closed_at, p.forced, COALESCE(p.activity_at, p.gh_updated_at), p.review_gate_json,
-  p.replies_json, p.replies_read_at, p.release_after
+  p.replies_json, p.replies_read_at, p.release_after, p.updated_at
 FROM prs p
 JOIN repos r ON r.id = p.repo_id
 LEFT JOIN slots sl ON sl.pr_id = p.id AND sl.state <> ?`
@@ -202,7 +203,7 @@ func scanBoardRow(sc scanner, today string) (BoardRow, error) {
 		title, author, skip, reviewed, event, login, slot, path, lastE *string
 		hold, roundsDay, ciState, prev                                 *string
 		updated, reviewedAt, nextAt, mergedAt, closedAt, activity      *time.Time
-		readAt, releaseAfter                                           *time.Time
+		readAt, releaseAfter, changed                                  *time.Time
 		replies                                                        []Reply
 		forced                                                         bool
 	)
@@ -212,7 +213,7 @@ func scanBoardRow(sc scanner, today string) (BoardRow, error) {
 		nullTime(&reviewedAt), &login, &b.Identity, &slot, &path, &hold, &b.Pinned, &b.Muted, nullTime(&nextAt),
 		&lastE, &b.RoundsToday, &roundsDay, &ciState, jsonCol(&b.CI), jsonCol(&b.ReviewRequests),
 		&prev, nullTime(&mergedAt), nullTime(&closedAt), &forced, nullTime(&activity), jsonCol(&b.ReviewGate),
-		jsonCol(&replies), nullTime(&readAt), nullTime(&releaseAfter))
+		jsonCol(&replies), nullTime(&readAt), nullTime(&releaseAfter), nullTime(&changed))
 	if err != nil {
 		return BoardRow{}, err
 	}
@@ -222,7 +223,7 @@ func scanBoardRow(sc scanner, today string) (BoardRow, error) {
 	b.ReviewedSHA, b.LastReviewEvent, b.LastReviewLogin = Deref(reviewed), Deref(event), Deref(login)
 	b.Slot, b.SlotPath, b.SlotHold, b.LastError = Deref(slot), Deref(path), Deref(hold), Deref(lastE)
 	b.UpdatedAt, b.ActivityAt, b.LastReviewAt, b.NextEligibleAt = Deref(updated), Deref(activity), Deref(reviewedAt), Deref(nextAt)
-	b.CIState = Deref(ciState)
+	b.CIState, b.ChangedAt = Deref(ciState), Deref(changed)
 	b.PrevState, b.MergedAt, b.ClosedAt, b.ReleaseAfter = Deref(prev), Deref(mergedAt), Deref(closedAt), Deref(releaseAfter)
 	b.MergedUnreviewed = IsMergedUnreviewed(b.GHState, b.PrevState, b.HeadSHA, b.ReviewedSHA, b.Muted, forced)
 	b.FlagDismissed = IsFlagDismissed(b.GHState, b.PrevState, b.HeadSHA, b.ReviewedSHA, b.Muted, forced)
