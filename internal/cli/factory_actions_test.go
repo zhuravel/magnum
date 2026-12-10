@@ -456,7 +456,7 @@ func TestTheScreensTalkSendsTheTalkRequestAndStepsIntoTheLiaison(t *testing.T) {
 	refuse := false
 	at := newScreenActionsTest(t, 250, func(q registry.Request) (string, string) {
 		if refuse {
-			return registry.RequestFailed, "PR-12345 is done: a task that ended has no liaison to talk with"
+			return registry.RequestFailed, "the liaison of PR-12345: no factory role fx-liaison"
 		}
 		return registry.RequestDone, "the liaison of PR-12345 talks in pane p_9 of the factory's herdr session"
 	})
@@ -498,7 +498,7 @@ func TestTheScreensTalkSendsTheTalkRequestAndStepsIntoTheLiaison(t *testing.T) {
 	}
 
 	refuse = true
-	if _, err := at.act.Talk(ctx, task.ID); err == nil || err.Error() != "PR-12345 is done: a task that ended has no liaison to talk with" {
+	if _, err := at.act.Talk(ctx, task.ID); err == nil || err.Error() != "the liaison of PR-12345: no factory role fx-liaison" {
 		t.Errorf("a refused talk: %v", err)
 	}
 	if len(focused) != 1 || revealed != 2 {

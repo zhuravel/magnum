@@ -47,7 +47,9 @@ func newFactoryTalkCmd(c *Context) *cobra.Command {
 			"`decide` and `retry`. Talking again finds the same liaison and its conversation, resumed if it was "+
 			"parked. When you typed into its pane a moment before, its first prompt waits and the next talk sends "+
 			"it. Then herdr focuses its pane and the terminal on the factory's session comes to the front. A task "+
-			"that is done, stopped or failed is refused.\n\n"+
+			"that is done, stopped or failed is talked about too: its liaison explains why it ended and what it left, "+
+			"and records nothing. Each talk first writes the task's newest events into its folder as timeline.md, "+
+			"for the liaison to say what happened.\n\n"+
 			"Given a PR (owner/name#N or its link), it talks about the decision calls the PR's fixer left you, as T "+
 			"on the factory screen's call card does: the call liaison is one Claude agent per PR, in a folder of its "+
 			"own, never the PR's copy, where the daemon writes the calls, the fixer's report, the calls' threads and "+

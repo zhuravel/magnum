@@ -122,7 +122,7 @@ func TestFactoryTalkQueuesATalkRequest(t *testing.T) {
 	refuse := false
 	tt := newFactoryTalkTest(t, func(q registry.Request) (string, string) {
 		if refuse {
-			return registry.RequestFailed, "PR-12345 is stopped: a task that ended has no liaison to talk with"
+			return registry.RequestFailed, "the liaison of PR-12345: no factory role fx-liaison"
 		}
 		return talked(t, &got, "p_9")(q)
 	})
@@ -155,7 +155,7 @@ func TestFactoryTalkQueuesATalkRequest(t *testing.T) {
 
 	refuse = true
 	tt.stderr.Reset()
-	if code := tt.run("factory", "talk", "PR-12345"); code != 1 || !strings.Contains(tt.stderr.String(), "PR-12345 is stopped") {
+	if code := tt.run("factory", "talk", "PR-12345"); code != 1 || !strings.Contains(tt.stderr.String(), "no factory role fx-liaison") {
 		t.Fatalf("a refused talk: exit %d, stderr %s", code, tt.stderr)
 	}
 	for _, bad := range [][]string{{}, {"PR-12345", "PR-12346"}} {
@@ -208,7 +208,7 @@ func TestFactoryTalkStepsIntoNothingWithoutAnAnswerAndSaysWhatFailed(t *testing.
 	refuse := false
 	tt := newFactoryTalkTest(t, func(q registry.Request) (string, string) {
 		if refuse {
-			return registry.RequestFailed, "PR-12345 is stopped: a task that ended has no liaison to talk with"
+			return registry.RequestFailed, "the liaison of PR-12345: no factory role fx-liaison"
 		}
 		return talked(t, &got, "p_9")(q)
 	})

@@ -1810,8 +1810,9 @@ func (r *Runtime) liaisonIdleSince(ctx context.Context, pr store.PR, s store.Ses
 
 // liaisonOwesPark reports whether s, task t's live liaison, is owed the
 // park its task's end or publish came with: any of a task that ended
-// (done, stopped, failed: a talk refuses such a task, so its liaison was
-// live before the end, or a talk the end raced started it), and of a
+// (done, stopped, failed: live since before the end, started by a talk the
+// end raced, or by a talk about the ended task, which parks once it idled
+// past the cooldown like the others), and of a
 // published task one that started before the task was published, never
 // one a talk started since (you talk with a published task's liaison, and
 // it does not park by itself).

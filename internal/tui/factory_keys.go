@@ -640,24 +640,27 @@ func prFixOffVerb(pr FactoryPR) string {
 // talkKey is T on task id's row (home's) or its task card: its liaison, as
 // `magnum factory talk <task>` (FactoryActions.Talk: the daemon starts the
 // liaison or finds it, then the screen steps into its pane), behind y/N.
-// A done task is refused with the command's words before anything is
-// asked (the daemon refuses a stopped or failed one, which home does not
-// tell apart); a row of your PR has no task, and no liaison.
+// A done task's question says the talk is about how it ended: its liaison
+// explains and records nothing (the daemon gives a stopped or failed one,
+// which home does not tell apart, the same liaison); a row of your PR has
+// no task, and no liaison.
 func (m *factoryModel) talkKey(id int64) tea.Cmd {
 	r, onHome := m.row(id)
 	key := m.taskKey(id)
 	switch {
 	case id <= 0 || r.yourPR():
 		return m.note("T talks with a task's liaison: " + key + " is a PR with no task")
-	case onHome && r.Group == GroupDone:
-		return m.note(key + " is done: a task that ended has no liaison to talk with")
 	case m.act == nil:
 		return m.note(noActions)
 	}
+	ask := "Talk with " + key + "'s liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there"
+	if onHome && r.Group == GroupDone {
+		ask = "Talk with " + key + "'s liaison about how it ended? It starts one Claude agent for this task in the factory's session, " +
+			"or finds the one already there; it explains and records nothing"
+	}
 	act := m.act
 	was := m.bar.asking
-	cmd := m.ask(&factoryFollow{kind: followTask, task: id}, onRow(id, "talk"),
-		"Talk with "+key+"'s liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there",
+	cmd := m.ask(&factoryFollow{kind: followTask, task: id}, onRow(id, "talk"), ask,
 		func(ctx context.Context) (ActionResult, error) { return act.Talk(ctx, id) })
 	if q := m.bar.asking; was == nil && q != nil {
 		q.label, q.wrap = "Talk with "+key+"'s liaison", true
@@ -1846,8 +1849,8 @@ func (m factoryModel) taskCard() TaskCard {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"K", "stop magnum"})
 	}
 	c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), m.undoHints(r, !c.Retry)...) // before esc and ?
-	// T talks with the task's liaison, which a task that ended has none of (talkKey).
-	if m.act != nil && r.Group != GroupDone {
+	// T talks with the task's liaison, about how it ended on a done task's card (talkKey).
+	if m.act != nil {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"T", "talk"})
 	}
 	if deployFirst {

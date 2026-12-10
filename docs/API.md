@@ -20016,6 +20016,12 @@ type PromptData struct {
 	// `magnum factory` commands with it, so they reach the daemon's build,
 	// never whatever magnum the PATH finds first.
 	Magnum string
+	// Ended is, in the liaison's prompt of a task that ended, its state
+	// (done, stopped, failed): the liaison explains what happened and
+	// records nothing, since the factory refuses an answer, a decision or a
+	// retry of such a task. Empty for a task that goes on, and in every
+	// other role's prompt.
+	Ended string
 	// Tracker names the tracker of Key when it is not Jira's ("linear.app"):
 	// the prompts call the key the issue of that tracker, never a Jira
 	// issue. Empty for a Jira key, and for a task of a free prompt.

@@ -132,7 +132,7 @@ var factoryKeyHelp = []struct {
 		{"z", "on a row with a PR: snooze its automatic reviews for 2h, or lift the snooze (y/N)"},
 		{"M U", "on a row with a PR: mute its automatic reviews, unmute them (y/N); a task's PR's question says what it does to its fix loop"},
 		{"T", "on a task's row: talk with its liaison, the agent that explains the task and acts on your word, as magnum factory talk " +
-			"(y/N): the daemon starts it or finds it, then you step into its pane; not on a done task, nor on your PR's row"},
+			"(y/N): the daemon starts it or finds it, then you step into its pane; on a task that ended it explains how and records nothing; not on your PR's row"},
 		{"/", "filter the rows by key, title, repository or PR number as you type: enter keeps it, esc clears it"},
 		{"O", "the owner scope, the board's O: every owner, each one alone (daemon.default_repo's first), every one again; both screens open in the one you left (the walk a ignores it and the filter)"},
 		{reportKey, "the fixer's report (claude-fix.md) in the pager, on a row whose fix loop left you items, else QA's summary.md (asks nothing); " +

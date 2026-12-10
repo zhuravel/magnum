@@ -9,8 +9,8 @@ import (
 // T on a task's row (home's) and on its task card talks with the task's
 // liaison, as `magnum factory talk`: y/N first, y sends the talk and steps
 // into the liaison's pane, any other key sends nothing. A done task is
-// refused with the command's words, and a row of your PR has no task: no T
-// there. Before, the liaison was reachable only through the command, and
+// talked about too (why it ended, what it left), and a row of your PR has
+// no task: no T there. Before, the liaison was reachable only through the command, and
 // the screen never said it exists.
 
 const talkAsk = "Talk with PR-12371's liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there"
@@ -52,21 +52,30 @@ func TestTOnATaskRowAsksThenTalksWithItsLiaison(t *testing.T) {
 	}
 }
 
-// T on a done task's row is refused with the command's words, before any
-// question: a task that ended has no liaison.
-func TestTRefusesADoneTask(t *testing.T) {
+// T on a done task's row asks about how it ended, and y talks with its
+// liaison, which explains what happened and records nothing; the done
+// task's card offers T too. Before, T refused a task that ended: the one
+// time you ask "why did this fail?" had no agent to ask.
+func TestTOnADoneTaskTalksAboutHowItEnded(t *testing.T) {
 	h := testFactory(t, 140, 40)
 	h.press("g")
 	h.selectRow("PR-12302")
+	id := h.m.selID
 	h.press("T")
-	if q := h.m.bar.question(); q != "" {
-		t.Fatalf("T on a done task asks %q", q)
+	want := "Talk with PR-12302's liaison about how it ended? It starts one Claude agent for this task in the factory's session, " +
+		"or finds the one already there; it explains and records nothing"
+	if got := h.m.bar.question(); got != want {
+		t.Fatalf("T on a done task asks %q, want %q", got, want)
 	}
-	mustContain(t, h.view(), "PR-12302 is done: a task that ended has no liaison to talk with")
 	h.press("y")
-	if got := h.act.talked(); len(got) != 0 {
-		t.Errorf("a done task talked: %v", got)
+	if got := h.act.talked(); !slices.Equal(got, []int64{id}) {
+		t.Fatalf("y talked with %v, want task %d", got, id)
 	}
+	h.press("enter")
+	if h.m.view != fvTask {
+		t.Fatalf("view %v, want PR-12302's task card", h.m.view)
+	}
+	mustContain(t, h.hintLine(), "T talk")
 }
 
 // A row of your PR has no task: T asks nothing and sends nothing there,

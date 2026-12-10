@@ -44852,6 +44852,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     internal/fixwork; `TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing` in
     internal/factory. No migration, no new configuration key, no new dependency, no new export.
 
+- **You talk about a task that ended too, and every talk gives the liaison the task's timeline** (2026-12-10, the
+  comparison with another factory's "discuss with Claude", which opens on any ticket in any state; amends
+  "`magnum factory talk <task>` starts the task's liaison", which refused a task that is done, stopped or failed).
+  - Why. The talk you need most is "why did this fail?", and T refused exactly that task: the screen before anything
+    was asked, the daemon for a stopped or failed one. The liaison also read only the folder's files, which say what
+    the agents found and planned, never what the factory did with them: the stage that failed, the checks' fail
+    lines, the waits. Those are in the registry's events, which no agent reads.
+  - The rule. A talk about a task that ended starts (or finds) its liaison as any talk does, with the prompt's ended
+    variant (`PromptData.Ended`, its state): it explains why the task ended and what it left, and offers no `answer`,
+    `decide` or `retry`, which the factory refuses for such a task; for the work done after all it names `factory
+    start` and never runs it. The daemon parks nothing after such a talk: the observe pass parks the liaison of a
+    task that ended once it idled past `human_cooldown`, as before. A task that ends while its talk runs is still
+    parked after it and the talk fails, as before. Before each talk the daemon writes the task's newest 60 events
+    into its folder as `timeline.md` (oldest first, UTC, one line each, the text on one line; the events were
+    scrubbed when written), and the prompt lists it first. A write that fails is logged and the talk goes on.
+  - T keeps its y/N on a done task (every action key asks; T starts an agent), with a question that says the talk is
+    about how the task ended and that the liaison records nothing.
+  - Tests, failing first: `TestTalkAboutAnEndedTask` and `TestTalkWritesTheTasksTimeline` in internal/factory;
+    `TestTOnADoneTaskTalksAboutHowItEnded` in internal/tui. No migration, no new configuration key, no new
+    dependency; one new exported field (`factory.PromptData.Ended`).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

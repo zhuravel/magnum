@@ -17,14 +17,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -111,7 +115,8 @@ func (e *Engine) runTalk(q registry.Request, p TalkPayload) {
 	e.complete(ctx, q, err, res)
 }
 
-// talkEnded reports whether t has ended: it has no liaison to talk with.
+// talkEnded reports whether t has ended (done, stopped, failed): its
+// liaison explains what happened and records nothing (liaisonPrompt).
 func talkEnded(t registry.Task) bool {
 	return t.State == registry.TaskDone || t.State == registry.TaskStopped || t.State == registry.TaskFailed
 }
@@ -119,7 +124,12 @@ func talkEnded(t registry.Task) bool {
 // talkTask is your talk (ReqTalk): the liaison of task p.TaskID, started or
 // found, with the liaison prompt rendered for the task as the stages render
 // theirs (liaisonPrompt), handed to Runtime.Talk. It answers where you find
-// the liaison. A task that ended is refused, naming its state.
+// the liaison. A task that ended (done, stopped, failed) is talked about
+// too, with the prompt that explains and records nothing, and is not parked
+// after the talk: its liaison parks once it idled past human_cooldown, as
+// any liaison of a task that ended does (Runtime.Observe). Before the
+// liaison starts, the task's newest events go into its folder as
+// timeline.md (writeTimeline), for it to say what happened.
 //
 // A Talk that errs with a pane is no failure: the liaison is live in the
 // pane, only its first prompt waits (you typed into its pane within the
@@ -135,11 +145,12 @@ func (e *Engine) talkTask(ctx context.Context, p TalkPayload) (string, error) {
 		return "", err
 	}
 	key := TaskKey(t)
-	if talkEnded(t) {
-		return "", fmt.Errorf("%s is %s: a task that ended has no liaison to talk with", key, t.State)
-	}
+	ended := talkEnded(t)
 	if e.d.Runtime == nil {
 		return "", errors.New("this factory daemon runs no agents")
+	}
+	if err := e.writeTimeline(ctx, t); err != nil {
+		e.log.Warn("write a task's timeline for its liaison; the talk goes on without it", "task", t.ID, "err", err)
 	}
 	prompt, err := e.liaisonPrompt(ctx, t)
 	if err != nil {
@@ -154,7 +165,7 @@ func (e *Engine) talkTask(ctx context.Context, p TalkPayload) (string, error) {
 	switch {
 	case err != nil:
 		e.log.Warn("read a task again after its talk; an observe pass parks its liaison if the task ended", "task", t.ID, "err", err)
-	case talkEnded(now):
+	case !ended && talkEnded(now):
 		if err := e.d.Runtime.Park(bg, now); err != nil {
 			e.event(bg, t.ID, "park", registry.PhaseFail, "the liaison of a task that ended while it started: "+err.Error())
 		}
@@ -187,7 +198,44 @@ func (e *Engine) liaisonPrompt(ctx context.Context, t registry.Task) (string, er
 	if err != nil {
 		return "", fmt.Errorf("the liaison of %s: %w", TaskKey(t), err)
 	}
-	return e.renderRole(ctx, t, config.FactoryStage{}, spec, runAs, e.copyOfTask(t))
+	d := e.promptData(ctx, t, config.FactoryStage{}, spec, runAs, e.copyOfTask(t))
+	if talkEnded(t) {
+		d.Ended = t.State
+	}
+	p, err := e.cfg.ResolvePrompt(runAs.Prompt)
+	if err != nil {
+		return "", fmt.Errorf("the %s prompt: %w", runAs.Name, err)
+	}
+	return agents.RenderPrompt(p, d)
+}
+
+// timelineFile is the file in a task's folder that holds its newest events
+// for its liaison (writeTimeline), timelineEvents how many it keeps.
+const (
+	timelineFile   = "timeline.md"
+	timelineEvents = 60
+)
+
+// writeTimeline writes task t's newest events into its folder as
+// timelineFile, oldest first, one line each: the time in UTC, the kind, the
+// phase and the text on one line. The events' text was scrubbed when it
+// was written (AppendEvent).
+func (e *Engine) writeTimeline(ctx context.Context, t registry.Task) error {
+	evs, err := e.reg.Events(ctx, t.ID, timelineEvents)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# What happened to %s\n\nThe factory's newest %d events of the task, oldest first, times in UTC.\n\n",
+		TaskKey(t), timelineEvents)
+	for _, ev := range evs {
+		fmt.Fprintf(&b, "- %s  %s %s  %s\n", ev.At.UTC().Format(time.RFC3339), ev.Kind, ev.Phase, strings.Join(strings.Fields(ev.Text), " "))
+	}
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(filepath.Join(dir, timelineFile), []byte(b.String()), 0o600)
 }
 
 // copyOfTask is the copy task t holds: the one the engine holds for it (a
