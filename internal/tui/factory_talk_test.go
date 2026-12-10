@@ -152,3 +152,18 @@ func TestHomesMenuOffersNoTalkOnYourPR(t *testing.T) {
 	}
 	mustNotContain(t, h.hintLine(), "T talk")
 }
+
+// The task card offers o in home's words for its task (the pane it steps
+// into, or the output it follows), beside T: the two keys that reach an
+// agent of the task. Before, the card took o but its hints left it out.
+func TestTheTaskCardOffersO(t *testing.T) {
+	h := testFactory(t, 160, 40)
+	h.press("g")
+	h.selectRow("PR-12371")
+	mustContain(t, h.hintLine(), "o pane finding the cause")
+	h.press("enter")
+	if h.m.view != fvTask {
+		t.Fatalf("view %v, want PR-12371's task card", h.m.view)
+	}
+	mustContain(t, h.hintLine(), "o pane finding the cause", "T talk")
+}

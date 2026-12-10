@@ -1863,7 +1863,13 @@ func (m factoryModel) taskCard() TaskCard {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"K", "stop magnum"})
 	}
 	c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), m.undoHints(r, !c.Retry)...) // before esc and ?
-	// T talks with the task's liaison, about how it ended on a done task's card (talkKey).
+	// o in home's words (the pane it steps into, the output it follows), then T, which talks with the task's
+	// liaison, about how it ended on a done task's card (talkKey).
+	if follow := m.followHint(r); follow != "" {
+		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"o", follow})
+	} else if pane := m.paneHint(r); m.act != nil && pane != "" {
+		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"o", pane})
+	}
 	if m.act != nil {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"T", "talk"})
 	}

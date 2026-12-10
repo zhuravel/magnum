@@ -9690,8 +9690,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The rule. Home's hints offer `T talk` after `o` on a task's row (never on your PR's row, which has no task), and
     its menu `talk with its liaison`. The question card and the ready card take `T` (the y/N and the talk of home's),
     offer it before `esc`, and list it in their menus; the task card's menu lists it too. A call card's `T` stays its
-    call liaison's.
-  - Tests, failing first: `TestTIsOfferedWhereverATaskShows` and `TestHomesMenuOffersNoTalkOnYourPR` in internal/tui;
+    call liaison's. The task card's hints also offer `o` in home's words (`o pane finding the cause`, `o follow
+    live.log`), which the card took but did not name.
+  - Tests, failing first: `TestTIsOfferedWhereverATaskShows`, `TestHomesMenuOffersNoTalkOnYourPR` and
+    `TestTheTaskCardOffersO` in internal/tui;
     the approved frames' hints and `held-140.txt` gain `T talk`.
 
 - **The factory screen's answers not sent yet outlive it** (2026-12-10, the comparison with another factory, which
