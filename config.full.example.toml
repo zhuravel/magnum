@@ -282,6 +282,9 @@ databases = [
 # installs = [                             # run when the lock file differs from the copy's last install
 #   { lock = "Gemfile.lock", run = "bundle install --jobs 4" },
 #   { lock = "pnpm-lock.yaml", run = "pnpm install --frozen-lockfile" },
+#   { paths = ["app/javascript/packs/", "config/webpack/"], run = "pnpm exec webpack" },   # paths instead of a
+#                                          # lock: runs when the files they match at the copy's head differ from its
+#                                          # last run's (a build the code reads, after the installs)
 # ]
 # server = "bin/worktree-run"              # starts the copy's local server, in the foreground (a shell line: steps
 #                                          # joined by && run first, as a seed or an asset build); a QA boot whose

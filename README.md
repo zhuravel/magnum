@@ -6636,7 +6636,10 @@ stages = [
   (default `max_active`) and `min_free_disk_gb` (default `[daemon]`'s) have defaults. `copy_name` and `copies`
   must not render a name or path a `[[pool]]` renders. `setup`, `teardown`, `post_checkout`, `reset_db`,
   `copy_files`, `strip_env`, `env` and `databases` are a pool's keys; `installs` runs its `run` when its
-  `lock` file differs from the copy's last install; `server` starts the copy's local server, a shell line that
+  `lock` file differs from the copy's last install, or, for an entry with `paths` instead (pathspecs, such as
+  `["app/javascript/packs/", "config/webpack/"]`), when the files they match at the copy's head differ from its
+  last run's (a build the code reads, such as webpack's manifest of its entry points, after the installs; none
+  matching runs nothing); `server` starts the copy's local server, a shell line that
   stays in the foreground (steps joined by `&&` before it, such as a seed or an asset build, run first, within
   QA's `boot`). `reviewer` is a
   GitHub login. `error_skill` (the read-only error-tracker skill), `pr_body_skill` (the skill that lays out

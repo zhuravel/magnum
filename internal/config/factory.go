@@ -252,7 +252,7 @@ type FactoryRepo struct {
 	PostCheckout []string `toml:"post_checkout"`
 	ResetDB      []string `toml:"reset_db"`
 	// Installs run Run when Lock differs from the one the copy last
-	// installed.
+	// installed, or when the files Paths match differ from its last run's.
 	Installs []FactoryInstall `toml:"installs"`
 	// Server is the command that starts a copy's local server.
 	Server string `toml:"server"`
@@ -541,10 +541,23 @@ func LocalHost(host string) bool {
 }
 
 // FactoryInstall is an `installs` entry of a repository: Run runs when the
-// file Lock differs from the copy's last install.
+// file Lock differs from the copy's last install, or, for an entry with
+// Paths instead (pathspecs, a pool's schema_paths' rules), when the files
+// they match at the copy's HEAD differ from its last run's: a build the
+// code reads, such as webpack's manifest of its entry points.
 type FactoryInstall struct {
-	Lock string `toml:"lock"`
-	Run  string `toml:"run"`
+	Lock  string   `toml:"lock"`
+	Paths []string `toml:"paths"`
+	Run   string   `toml:"run"`
+}
+
+// Name is how the entry is known in its record and its step: its Lock, or
+// "paths " and its Paths joined by commas.
+func (in FactoryInstall) Name() string {
+	if len(in.Paths) > 0 {
+		return "paths " + strings.Join(in.Paths, ",")
+	}
+	return in.Lock
 }
 
 // FactoryPrecheck is [factory.repo.precheck]: what runs after the writer's
@@ -1905,8 +1918,11 @@ func (c *Config) validateFactoryRepos() []error {
 			}
 		}
 		for _, in := range r.Installs {
-			if strings.TrimSpace(in.Lock) == "" || strings.TrimSpace(in.Run) == "" {
-				bad("an installs entry needs lock and run, got %+v", in)
+			if (strings.TrimSpace(in.Lock) == "") == (len(in.Paths) == 0) || strings.TrimSpace(in.Run) == "" {
+				bad("an installs entry needs run and either lock or paths, got %+v", in)
+			}
+			if slices.ContainsFunc(in.Paths, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+				bad("an installs entry's paths has a blank entry, got %+v", in)
 			}
 		}
 		if r.Reviewer != "" {

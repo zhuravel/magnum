@@ -44871,6 +44871,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestTheAuthorsCallIsReadInAnyCase` and `TestALoopsEndNamesTheReportThatHoldsItsEntries` in
     internal/fixwork; `TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing` in
     internal/factory. No migration, no new configuration key, no new dependency, no new export.
+- **A factory installs entry may name paths instead of a lock** (2026-12-10). A copy's webpack packs were
+  what its setup or its last QA boot built, and its specs read their manifest of entry points: after the base
+  added a pack entry, 3 of the 5 copies lacked it, and a fix loop's local review ran into the same
+  missing entry the review slots did ("post_checkout_paths" above). `installs` ran a command only when a
+  lockfile changed. Now an entry may give `paths` (pathspecs) instead of `lock`: its `run` runs at a claim
+  when the files they match at the copy's HEAD (gitx.TreeFiles' lines, hashed) differ from its last run's,
+  recorded under FactoryInstall.Name ("paths " and the pathspecs), so a lock entry keeps its key and no copy
+  reruns an install at the build that brings this. None matching runs nothing. The precheck's heal runs it
+  with the other installs, so a spec that failed on a stale build runs again after the build. Validation
+  wants run and exactly one of lock or paths, and no blank path. Rejected: the pool's post_checkout_paths
+  shape here (the factory runs no post_checkout at a claim; installs are its per-claim commands). Tests,
+  failing first: TestClaimRunsAPathsInstallOnlyWhenItsFilesDiffer (an entry with paths was refused as a lock
+  of ""; mutant: an empty match hashed, and the entry whose paths match nothing runs) and
+  TestFactoryChecksTheRepositoryBlock's three install cases (mutants: lock and paths both allowed, a blank path
+  allowed).
 
 ## Learned rules
 

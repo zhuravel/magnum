@@ -8253,11 +8253,19 @@ func (f Factory) QAReportsPath(home string) (string, bool)
     path validation refuses is never one either).
 
 type FactoryInstall struct {
-	Lock string `toml:"lock"`
-	Run  string `toml:"run"`
+	Lock  string   `toml:"lock"`
+	Paths []string `toml:"paths"`
+	Run   string   `toml:"run"`
 }
     FactoryInstall is an `installs` entry of a repository: Run runs when the
-    file Lock differs from the copy's last install.
+    file Lock differs from the copy's last install, or, for an entry with Paths
+    instead (pathspecs, a pool's schema_paths' rules), when the files they match
+    at the copy's HEAD differ from its last run's: a build the code reads,
+    such as webpack's manifest of its entry points.
+
+func (in FactoryInstall) Name() string
+    Name is how the entry is known in its record and its step: its Lock,
+    or "paths " and its Paths joined by commas.
 
 type FactoryJiraMove struct {
 	To   string   `toml:"to"`
@@ -8472,7 +8480,7 @@ type FactoryRepo struct {
 	PostCheckout []string `toml:"post_checkout"`
 	ResetDB      []string `toml:"reset_db"`
 	// Installs run Run when Lock differs from the one the copy last
-	// installed.
+	// installed, or when the files Paths match differ from its last run's.
 	Installs []FactoryInstall `toml:"installs"`
 	// Server is the command that starts a copy's local server.
 	Server string `toml:"server"`
