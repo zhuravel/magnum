@@ -73,19 +73,30 @@ func TestAFailedStartsRunAlertsAtItsThirdThenHourly(t *testing.T) {
 
 // The words of a run that waits on you name the count, the head, since
 // when, the class, the error's line and the next try, and start with the
-// lead the factory's alert is read by.
+// lead the factory's alert is read by. While your stop holds autofix off
+// the run's head, they say so in place of a next try, which autofix makes
+// then on no head (the reviewer's P3-3 on 8ef4cf3f); a stop of another
+// head says nothing.
 func TestTheWordsOfFailedStartsThatWaitOnYou(t *testing.T) {
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.Local)
 	f := &StartFail{Head: "a1b2c3d4e5", Run: 3, Cause: "its checkout could not be claimed", Since: now.Add(-30 * time.Minute),
 		Next: now.Add(20 * time.Minute), Line: "claim factory4: exit status 1"}
-	got := f.OnYouWords(now)
+	got := f.OnYouWords(now, nil)
 	want := StartFailsLead + "3 times in a row at a1b2c3d since " + now.Add(-30*time.Minute).Format("15:04") +
 		" (its checkout could not be claimed): claim factory4: exit status 1; autofix tries again at " + WaitClock(f.Next, now)
 	if got != want {
 		t.Fatalf("words %q, want %q", got, want)
 	}
+	if got := f.OnYouWords(now, &StopHold{Head: "f0f0f0f0f0", At: now}); got != want {
+		t.Fatalf("words with a stop of another head %q, want %q", got, want)
+	}
+	stopped := f.OnYouWords(now, &StopHold{Head: f.Head, At: now.Add(-time.Minute)})
+	if !strings.Contains(stopped, "exit status 1; your stop holds autofix off a1b2c3d: it tries again only when the head moves, "+
+		"magnum reviews it again, or you ask for a fix") || strings.Contains(stopped, "tries again at") {
+		t.Fatalf("words while your stop holds %q", stopped)
+	}
 	f.Line = ""
-	if got := f.OnYouWords(now); !strings.Contains(got, "(its checkout could not be claimed); autofix tries again") {
+	if got := f.OnYouWords(now, nil); !strings.Contains(got, "(its checkout could not be claimed); autofix tries again") {
 		t.Fatalf("words without a line %q", got)
 	}
 }

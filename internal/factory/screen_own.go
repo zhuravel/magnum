@@ -197,9 +197,11 @@ func screenPR(st PRState, c prClock) *tui.FactoryPR {
 
 // recreateDBs reports whether failed starts of PR st's fix that wait on you
 // are of the reset class, for which D recreates the fix copy's databases
-// (fix_recreate.go): the moves of the row say it (startFailWait).
+// (fix_recreate.go): the moves of the row say it (startFailWait). While a
+// claim of the loop runs (st.Fixing) the factory refuses it, so the row
+// offers no D then.
 func recreateDBs(st PRState) bool {
-	return !st.FixOff && st.StartFail.OnYou(st.Head) && st.StartFail.Cause == startCauseResetDB
+	return !st.FixOff && !st.Fixing && st.StartFail.OnYou(st.Head) && st.StartFail.Cause == startCauseResetDB
 }
 
 // offOf is why magnum's look leaves PR st alone at c, as its row says it:

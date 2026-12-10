@@ -19672,6 +19672,12 @@ type PRState struct {
 	// (fixwork.StartFail.OnYou: startFailWait); nil for none, with fix off,
 	// and for a PR magnum fixes.
 	StartFail *fixwork.StartFail
+	// StopHold is your stop of the factory's fix loop on a PR it fixes
+	// (factoryread's FixLoop.Look.Stopped), which holds autofix off the
+	// head it was made at: the wait of failed starts says it in place of
+	// a next try (fixwork.StartFail.OnYouWords); nil for none, with fix off,
+	// and for a PR magnum fixes.
+	StopHold *fixwork.StopHold
 	// KeptAttention is the attention the factory's loop of a PR it fixes
 	// kept for you itself (factoryread.FixLoop.KeptAttention), when
 	// magnum's row of the PR holds none (an ineligible PR of a manual
@@ -25260,15 +25266,16 @@ type FixLoop struct {
     ("" when all of it read): the rest still reads. Look is the look's raise of
     the PR's open ledger (pr_work.ledger_json): its raised keys, the message
     magnum stores for it and the calls it names (fixwork.Ledger.LookCalls),
-    and the backoff after its failed starts (fixwork.Ledger.StartFail),
-    the rest of the ledger left out; zero when the ledger does not read.
-    Holds are magnum's own threads the loop holds for you (the reversals it goes
-    on beside: their calls are among Carried), which `magnum fix --decide` takes
-    only once the loop ended (fixwork.WhileHeld says so while it runs). Defaults
-    are the author's calls whose safer option the PR's fixers took by default:
-    information, no call, whose threads `magnum fix --decide` takes once the
-    loop ended. LocalDefaults are the defaults the fixers took on the local
-    review's findings, information as well, which no thread carries.
+    the backoff after its failed starts (fixwork.Ledger.StartFail) and your
+    stop's hold of autofix (fixwork.Ledger.Stopped), the rest of the ledger
+    left out; zero when the ledger does not read. Holds are magnum's own threads
+    the loop holds for you (the reversals it goes on beside: their calls are
+    among Carried), which `magnum fix --decide` takes only once the loop ended
+    (fixwork.WhileHeld says so while it runs). Defaults are the author's calls
+    whose safer option the PR's fixers took by default: information, no call,
+    whose threads `magnum fix --decide` takes once the loop ended. LocalDefaults
+    are the defaults the fixers took on the local review's findings, information
+    as well, which no thread carries.
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -29237,12 +29244,15 @@ func (f *StartFail) OnYou(head string) bool
     Autofix still starts the loop again after each backoff meanwhile: the wait
     never stops it. A nil backoff waits on nobody.
 
-func (f *StartFail) OnYouWords(now time.Time) string
-    OnYouWords are the failed starts that wait on you, at now, in words:
-    how many in a row at which head since when, their class, the last one's
-    error line, and when autofix tries again ("its fix loop failed to start 3
-    times in a row at a1b2c3d since 14:05 (its checkout could not be claimed):
-    …; autofix tries again at 14:45").
+func (f *StartFail) OnYouWords(now time.Time, stop *StopHold) string
+    OnYouWords are the failed starts that wait on you, at now, in words: how
+    many in a row at which head since when, their class, the last one's error
+    line, and when autofix tries again ("its fix loop failed to start 3 times in
+    a row at a1b2c3d since 14:05 (its checkout could not be claimed): …; autofix
+    tries again at 14:45"). While your stop holds autofix off the run's head
+    (stop, the ledger's; the look drops it once magnum reviews the PR again),
+    autofix tries it on no clock, so they say your stop and its ends in place of
+    the next try.
 
 func (f *StartFail) Words(now time.Time) string
     Words are the backoff in the verdict's words, with its end.
@@ -49539,9 +49549,10 @@ type FactoryPR struct {
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
 	// RecreateDBs says the factory's fix of it failed to start 3 times in a
-	// row because its fix copy's databases could not be reset: D asks the
-	// factory to recreate them and retry (`magnum fix --recreate-dbs`);
-	// on any other row D says why it does nothing.
+	// row because its fix copy's databases could not be reset, and no
+	// claim of its fix runs now: D asks the factory to recreate them and
+	// retry (`magnum fix --recreate-dbs`); on any other row D says why it
+	// does nothing.
 	RecreateDBs bool
 	// KeptAttention is the attention the factory's fix loop of the PR kept
 	// for you itself, which magnum's row of it does not hold (an ineligible

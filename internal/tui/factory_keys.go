@@ -367,7 +367,7 @@ func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {
 		})
 	case k == "D" && !pr.RecreateDBs:
 		return m.note(fmt.Sprintf("D recreates a fix copy's databases only once the fix of %s failed to start %d times in a row because "+
-			"they could not be reset", key, fixwork.StartFailsOnYou))
+			"they could not be reset, and while no claim of its fix runs", key, fixwork.StartFailsOnYou))
 	case k == "D":
 		return m.ask(f, onRow(r.ID, "recreate dbs"), "Recreate the databases of the fix copy of "+key+" (that copy's alone), then retry its fix?",
 			func(ctx context.Context) (ActionResult, error) { return act.FixRecreate(ctx, pr.Ref) })

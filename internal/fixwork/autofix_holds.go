@@ -149,12 +149,19 @@ const StartFailsLead = "its fix loop failed to start "
 // many in a row at which head since when, their class, the last one's
 // error line, and when autofix tries again ("its fix loop failed to start
 // 3 times in a row at a1b2c3d since 14:05 (its checkout could not be
-// claimed): …; autofix tries again at 14:45").
-func (f *StartFail) OnYouWords(now time.Time) string {
+// claimed): …; autofix tries again at 14:45"). While your stop holds
+// autofix off the run's head (stop, the ledger's; the look drops it once
+// magnum reviews the PR again), autofix tries it on no clock, so they say
+// your stop and its ends in place of the next try.
+func (f *StartFail) OnYouWords(now time.Time, stop *StopHold) string {
 	s := fmt.Sprintf("%s%s in a row at %s since %s (%s)", StartFailsLead, textx.Count(f.Run, "time", "times"), textx.ShortSHA(f.Head),
 		sinceClock(f.Since, now), f.Cause)
 	if f.Line != "" {
 		s += ": " + f.Line
+	}
+	if stop.Holds(f.Head, time.Time{}) {
+		return s + "; your stop holds autofix off " + textx.ShortSHA(f.Head) + ": it tries again only when the head moves, " +
+			"magnum reviews it again, or you ask for a fix"
 	}
 	return s + "; autofix tries again at " + WaitClock(f.Next, now)
 }

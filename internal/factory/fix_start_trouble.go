@@ -219,22 +219,33 @@ const (
 	startCauseOther          = "its start failed"
 )
 
+// startFailResetStepRe is a claim's failed step that resets the copy's
+// databases, as the steps' errors name it ("step <subject> <name>"):
+// reset_db, its load, the recreate after MySQL's 3730, or the recreate you
+// asked (recreateAskedStep).
+var startFailResetStepRe = regexp.MustCompile(`\bstep \S+ (?:reset_db|reset_db_load|recreate_dbs|` + recreateAskedStep + `)\b`)
+
 // startFailCause is the class of a failed start's why, in fixed words, by
 // which its trouble is said once (startTrouble's cause), the backoff names
 // it, and its run in a row waits on you (fixwork.StartFail.Run). A claim
-// that failed in reset_db (its step, the schema's load, or MySQL's 3730) is
-// a reset of the copy's databases, which recreating them may cure
-// (startFailOptions); a refused connection is the machine's, which it
-// never does.
+// whose failed step resets the copy's databases (startFailResetStepRe,
+// whatever script reset_db runs) or that MySQL refused with 3730 is a reset
+// of the copy's databases, which recreating them may cure
+// (startFailOptions); words such as db:schema:load in another step's error
+// are not. MySQL that refuses or cannot be reached (a refused connection,
+// "can't connect", its socket, "access denied") is the machine's, which a
+// recreate never cures, in reset_db too.
 func startFailCause(why string) string {
 	low := strings.ToLower(why)
 	switch {
 	case strings.Contains(low, "connection refused") && (strings.Contains(low, "3306") || strings.Contains(low, "mysql") ||
-		strings.Contains(low, "schema") || strings.Contains(low, "database")):
+		strings.Contains(low, "schema") || strings.Contains(low, "database")),
+		strings.Contains(low, "can't connect to mysql server"), strings.Contains(low, "can't connect to local mysql server"),
+		strings.Contains(low, "access denied for user"):
 		return startCauseDBRefuses
 	case strings.Contains(low, "connection refused"):
 		return startCauseServiceRefuses
-	case strings.HasPrefix(why, failClaimLead) && (strings.Contains(low, "reset_db") || strings.Contains(low, "db:schema:load") ||
+	case strings.HasPrefix(why, failClaimLead) && (startFailResetStepRe.MatchString(why) ||
 		strings.Contains(why, slots.Refused3730) || slots.ForeignKeyDropRefused(why)):
 		return startCauseResetDB
 	case strings.HasPrefix(why, failClaimLead):
@@ -257,19 +268,34 @@ var (
 	startFailEnvRe  = regexp.MustCompile(`'[A-Z][A-Z0-9_]+=[^']*'|"[A-Z][A-Z0-9_]+=[^"]*"|\b[A-Z][A-Z0-9_]+=(?:"[^"]*"|'[^']*'|[^\s,;()]+)`)
 )
 
-// startFailLine is the first line of a failed start's why as its wait on
-// you names it, the class's lead left out (the class names it): scrubbed
-// first (secrets, a URL's password among them, emails and hosts:
+// The credentials a failed start's text may hold that scrub.Text does not
+// read (startFailRedact), each password cut to "<redacted>": a URL's
+// userinfo whose password holds a '#' or a '/' or that has no scheme
+// before its "//" (url=//root:pw@host), a user:password@host with no "//"
+// at all (root:pw@localhost, a Go DSN's root:pw@tcp(…)), --password's value
+// with or without '=', and the value of any name, of any case, that holds
+// secret, password, passwd, pwd, token, api_key or credential.
+var (
+	startFailURLPasswordRe  = regexp.MustCompile(`(//[^\s/@:'"]*):[^\s@]+@`)
+	startFailBarePasswordRe = regexp.MustCompile(`(^|[\s'"(=,;\[{<])([\w.%+-]+):[^\s@/'"]+@`)
+	startFailFlagPasswordRe = regexp.MustCompile(`(--password(?:=|\s+))[^\s'"]+`)
+	startFailSecretNameRe   = regexp.MustCompile(`(?i)\b([a-z0-9_]*(?:secret|passw(?:or)?d|pwd|token|api_?key|credential)[a-z0-9_]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;()]+)`)
+)
+
+// startFailRedact is a failed start's text as the factory keeps and shows
+// it (the wait's line, its fix.failed and fix.claim events, its alert):
+// scrubbed first (secrets, a URL's password among them, emails and hosts:
 // scrub.Text, which must read a URL whole, before the path pass cuts it),
-// then each variable's value and each path cut to "…" (the copy is named
-// by its name, never its folder), clipped to startFailLineRunes.
-func startFailLine(why string) string {
-	line := textx.FirstLine(why)
-	for _, lead := range []string{failClaimLead, failStartLead} {
-		line = strings.TrimPrefix(line, lead)
-	}
-	line = scrub.Text(line)
-	line = startFailEnvRe.ReplaceAllStringFunc(line, func(m string) string {
+// then the credentials scrub.Text does not read, then each variable's
+// value and each absolute or home path cut to "…" (the copy is named by its
+// name, never its folder).
+func startFailRedact(text string) string {
+	text = scrub.Text(text)
+	text = startFailURLPasswordRe.ReplaceAllString(text, "$1:"+redactedWord+"@")
+	text = startFailBarePasswordRe.ReplaceAllString(text, "$1$2:"+redactedWord+"@")
+	text = startFailFlagPasswordRe.ReplaceAllString(text, "$1"+redactedWord)
+	text = startFailSecretNameRe.ReplaceAllString(text, "$1$2"+redactedWord)
+	text = startFailEnvRe.ReplaceAllStringFunc(text, func(m string) string {
 		quote := ""
 		if m[0] == '\'' || m[0] == '"' {
 			quote = m[:1]
@@ -277,8 +303,21 @@ func startFailLine(why string) string {
 		name, _, _ := strings.Cut(strings.TrimPrefix(m, quote), "=")
 		return quote + name + "=…" + quote
 	})
-	line = startFailPathRe.ReplaceAllString(line, "$1…")
-	return textx.Clip(line, startFailLineRunes)
+	return startFailPathRe.ReplaceAllString(text, "$1…")
+}
+
+// redactedWord stands for a password startFailRedact cuts.
+const redactedWord = "<redacted>"
+
+// startFailLine is the first line of a failed start's why as its wait on
+// you names it, the class's lead left out (the class names it), redacted
+// (startFailRedact) and clipped to startFailLineRunes.
+func startFailLine(why string) string {
+	line := textx.FirstLine(why)
+	for _, lead := range []string{failClaimLead, failStartLead} {
+		line = strings.TrimPrefix(line, lead)
+	}
+	return textx.Clip(startFailRedact(line), startFailLineRunes)
 }
 
 // The leads of failFix's whys that name a class (startFailCause).
@@ -319,21 +358,23 @@ func (e *Engine) failedStart(ctx context.Context, w registry.PRWork, why string)
 	e.startTrouble(ctx, w, w.Head, cause, fmt.Sprintf("%s%s (%s): autofix starts it again at %s", endedEarlyLead, startFailLine(why),
 		cause, fixwork.WaitClock(fail.Next, now)), false)
 	if due && err == nil {
-		e.alert(ctx, w.TaskID, startFailsText(workKey(w), fail, now))
+		e.alert(ctx, w.TaskID, startFailsText(workKey(w), fail, cur.Ledger.Stopped, now))
 	}
 }
 
 // startFailsText is the wait on you of PR key's failed starts f at now
 // (fixwork.StartFail.OnYou), as its alert and what waits on you say it:
-// "<key> needs you: " and the run in words (fixwork.StartFail.OnYouWords),
-// then your moves, the one the factory picks first (startFailOptions).
-func startFailsText(key string, f fixwork.StartFail, now time.Time) string {
+// "<key> needs you: " and the run in words (fixwork.StartFail.OnYouWords,
+// which say your stop, the ledger's, in place of the next try while it
+// holds autofix off the run's head), then your moves, the one the factory
+// picks first (startFailOptions).
+func startFailsText(key string, f fixwork.StartFail, stop *fixwork.StopHold, now time.Time) string {
 	opts, pick := startFailOptions(f.Cause)
 	moves := make([]string, 0, len(opts))
 	for _, o := range opts {
 		moves = append(moves, fmt.Sprintf("(%d) %s: `%s`", o.n, o.what, fmt.Sprintf(o.command, key)))
 	}
-	return key + fixNeedsYouWords + f.OnYouWords(now) + fmt.Sprintf("; the factory picks (%d); ", pick) + strings.Join(moves, ", ")
+	return key + fixNeedsYouWords + f.OnYouWords(now, stop) + fmt.Sprintf("; the factory picks (%d); ", pick) + strings.Join(moves, ", ")
 }
 
 // startFailOption is one of your moves on failed starts that wait on you:
@@ -390,7 +431,9 @@ func (e *Engine) endStartFail(ctx context.Context, w registry.PRWork) {
 
 // startFailWaits is PR work w's failed starts while they wait on you
 // (nil: they do not): fixwork.StartFail.OnYou at the head the ledger keeps,
-// while you did not take the PR out of the factory's fixes, its watch's
+// while the factory's fixes are on ([factory] fix: off refuses every move
+// of the card, and the look clears the ledger then), you did not take the
+// PR out of the factory's fixes, its watch's
 // autofix is "open" (the backoff it says is autofix's), magnum's owner row
 // names the factory with the flip w's records were imported with (a PR
 // handed back to magnum is the factory's no more), and magnum's registry
@@ -400,7 +443,7 @@ func (e *Engine) endStartFail(ctx context.Context, w registry.PRWork) {
 // the alert (fixAlertStandsOn) read it alike.
 func (e *Engine) startFailWaits(ctx context.Context, w registry.PRWork) *fixwork.StartFail {
 	f := w.Ledger.StartFail
-	if w.FixOff != nil || f == nil || !f.OnYou(f.Head) {
+	if w.FixOff != nil || f == nil || !f.OnYou(f.Head) || !e.cfg.Factory.Fixes() {
 		return nil
 	}
 	if watch := e.cfg.WatchFor(w.Repo); watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
@@ -441,7 +484,7 @@ func (e *Engine) startFailNeeds(ctx context.Context) []NeedItem {
 		}
 		key := workKey(w)
 		out = append(out, NeedItem{Key: key, Kind: NeedPR, Line: key + " " + startFailsShort, Wait: startFailsShort,
-			Words: scrub.Text(startFailsText(key, *f, now)), Repo: w.Repo, PR: w.Number, Since: f.Since.UTC()})
+			Words: scrub.Text(startFailsText(key, *f, w.Ledger.Stopped, now)), Repo: w.Repo, PR: w.Number, Since: f.Since.UTC()})
 	}
 	return out
 }

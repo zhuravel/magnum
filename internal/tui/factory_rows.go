@@ -243,9 +243,10 @@ type FactoryPR struct {
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
 	// RecreateDBs says the factory's fix of it failed to start 3 times in a
-	// row because its fix copy's databases could not be reset: D asks the
-	// factory to recreate them and retry (`magnum fix --recreate-dbs`);
-	// on any other row D says why it does nothing.
+	// row because its fix copy's databases could not be reset, and no
+	// claim of its fix runs now: D asks the factory to recreate them and
+	// retry (`magnum fix --recreate-dbs`); on any other row D says why it
+	// does nothing.
 	RecreateDBs bool
 	// KeptAttention is the attention the factory's fix loop of the PR kept
 	// for you itself, which magnum's row of it does not hold (an ineligible

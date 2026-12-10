@@ -165,7 +165,7 @@ func newFixCmd(c *Context) *cobra.Command {
 			"fix copy's databases could not be reset (its NEEDS YOU row says so), it queues the fix and has its claim recreate the "+
 			"databases of the fix copy it takes (that copy's own list, through its pool's drop guard) and load the schema on them "+
 			"first; it goes alone (no --off, --on, --done, --ci, --decide or --drop-push), and the factory refuses it otherwise, "+
-			"as the CLI does for a PR magnum fixes.\n\n"+
+			"as the CLI does for a PR magnum fixes. Without a terminal to ask y/N on it needs --yes, as --ci does.\n\n"+
 			"The factory takes the fix loop over (the handover): --handover <pr> hands one own PR's fixes to the factory, at "+
 			"once when none of magnum's fix work is in flight on it, else once that ends (magnum starts no new loop on it "+
 			"meanwhile, and a loop in flight ends at its cycle boundary, with no next cycle); --handover all does so for every "+
@@ -327,7 +327,9 @@ func fixProgress(c *Context, o fixOpts) io.Writer { return reviewProgress(c, rev
 // The screens call it with yes set, the board and the dashboard having asked.
 // A merge of the parent without a terminal to ask on (an agent's shell, a
 // pipe, a script) needs --yes, as a staging deploy does: it never starts on
-// nobody's word; so does its drop (merge-parent --drop), which says so.
+// nobody's word; so does its drop (merge-parent --drop), which says so,
+// a CI fix (--ci), and a recreate of the fix copy's databases
+// (--recreate-dbs).
 func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts) int {
 	if o.drop && !o.dryRun && !o.yes && (!d.StdinTTY || !d.StdoutTTY) {
 		return actUsage(c, o.verb(), "a drop of the held merge asks y/N on a terminal, and there is none: pass --yes to drop it without asking, "+
@@ -340,6 +342,10 @@ func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts)
 	if o.ci && !o.dryRun && !o.yes && (!d.StdinTTY || !d.StdoutTTY) {
 		return actUsage(c, o.verb(), "a CI fix asks y/N on a terminal, and there is none: pass --yes to start it without asking, "+
 			"or --dry-run to see the plan; nothing queued", o.usage())
+	}
+	if o.recreateDBs && !o.dryRun && !o.yes && (!d.StdinTTY || !d.StdoutTTY) {
+		return actUsage(c, o.verb(), "a recreate of the fix copy's databases asks y/N on a terminal, and there is none: pass --yes to "+
+			"recreate them without asking, or --dry-run to see what it does; nothing queued", o.usage())
 	}
 	t, err := d.resolveRef(ctx, ref)
 	if err != nil {

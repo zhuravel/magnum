@@ -1249,13 +1249,21 @@ func rereviewRuns(st PRState) bool {
 // since the run's first failure; its move the factory's pick
 // (startFailOptions: D recreates the copy's databases for a reset of them
 // that failed, else f retries now), and its card your moves with their keys
-// and the pick (options).
+// and the pick (options). Your stop's hold of autofix off the run's head
+// (st.StopHold) takes the next try's place in the words. While autofix's
+// own claim of the loop runs (st.Fixing: queued, claiming), the factory
+// refuses D and your fix waits for that claim, so the move is the pick
+// after it (moveShort "wait") and the card's first option says so
+// (startFailClaimRuns); recreateDBs offers no D then.
 func startFailWait(st PRState, n int, c prClock) prWait {
 	f := st.StartFail
 	what := fmt.Sprintf("fix of #%d failed to start %s in a row (%s)", n, textx.Count(f.Run, "time", "times"), f.Cause)
-	long := f.OnYouWords(c.now)
+	long := f.OnYouWords(c.now, st.StopHold)
 	w := youWait(waits.ClassFixStartFails, what, startFailsShort, long)
 	w.card, w.since = long, f.Since
+	if st.Fixing {
+		w.options = append(w.options, startFailClaimRuns)
+	}
 	opts, pick := startFailOptions(f.Cause)
 	for _, o := range opts {
 		w.options = append(w.options, fmt.Sprintf("(%d) %s %s", o.n, o.key, o.what))
@@ -1263,9 +1271,16 @@ func startFailWait(st PRState, n int, c prClock) prWait {
 			w.move, w.moveShort = o.key+" "+o.does, o.key
 		}
 	}
+	if st.Fixing {
+		w.move, w.moveShort = w.move+" after the claim autofix runs now", "wait"
+	}
 	w.options = append(w.options, fmt.Sprintf("the factory picks (%d): %s", pick, startFailPickWhy(f.Cause)))
 	return w
 }
+
+// startFailClaimRuns is the first option on the card of failed starts that
+// wait on you while autofix's own claim of the loop runs (startFailWait).
+const startFailClaimRuns = "autofix's claim runs now: f and D wait until it ends, F and K act at once"
 
 // heldFixWait is PR #n that needs your attention, or where magnum stopped
 // arguing, while the fix asked of it waits in line (st.FixHeld: magnum's

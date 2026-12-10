@@ -305,6 +305,12 @@ type PRState struct {
 	// (fixwork.StartFail.OnYou: startFailWait); nil for none, with fix off,
 	// and for a PR magnum fixes.
 	StartFail *fixwork.StartFail
+	// StopHold is your stop of the factory's fix loop on a PR it fixes
+	// (factoryread's FixLoop.Look.Stopped), which holds autofix off the
+	// head it was made at: the wait of failed starts says it in place of
+	// a next try (fixwork.StartFail.OnYouWords); nil for none, with fix off,
+	// and for a PR magnum fixes.
+	StopHold *fixwork.StopHold
 	// KeptAttention is the attention the factory's loop of a PR it fixes
 	// kept for you itself (factoryread.FixLoop.KeptAttention), when
 	// magnum's row of the PR holds none (an ineligible PR of a manual
@@ -926,7 +932,8 @@ func (m *magnumRegistry) loopsOf(ctx context.Context, prs []factoryread.PR) (*fa
 // fix it holds in line starts (FixHeld: factoryread.FixLoop.Starts), and
 // the merge it holds for your y (HeldMerge, which e opens first while the
 // PR needs you for it: FixReport, with no items), the backoff after its
-// failed starts while fix is on (StartFail), as the factory's verdict
+// failed starts and your stop's hold while fix is on (StartFail, StopHold),
+// as the factory's verdict
 // is read in fillOpen. A registry that cannot be read says so on each such
 // view (FixUnread: factoryread.Unreadable), and what of a loop's record does
 // not read on its own; magnum's rows of such a PR fill nothing
@@ -959,7 +966,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Starts(), loop.Defaults
 		v.LocalDefaults = loop.LocalDefaults
 		if loop.Off == nil { // fix_start_trouble.go: failed starts whose run may wait on you
-			v.StartFail = loop.Look.StartFail
+			v.StartFail, v.StopHold = loop.Look.StartFail, loop.Look.Stopped
 		}
 		if v.State != store.PRNeedsAttention { // magnum's row holds none: the screens' d lifts the one the factory kept
 			v.KeptAttention = loop.KeptAttention()

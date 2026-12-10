@@ -9,6 +9,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -480,6 +481,8 @@ func TestTheWaitOfFailedStartsEndsWhenThePRLeavesTheFactorysAutofix(t *testing.T
 			r.fixes.mu.Unlock()
 		}, true},
 		{"autofix no longer open", func(r *lookRig) { r.cfg.Pipeline.Autofix = config.AutofixOwn }, true},
+		// the reviewer's P3-3 on 8ef4cf3f: with the key off the factory refuses every move of the card
+		{"the factory's fixes key off", func(r *lookRig) { r.cfg.Factory.Fix = config.FactoryFixOff }, true},
 		{"a push", func(r *lookRig) { r.fixes.setCI(func(c *FixCIPR) { c.PR.HeadSHA = headB }) }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -502,6 +505,74 @@ func TestTheWaitOfFailedStartsEndsWhenThePRLeavesTheFactorysAutofix(t *testing.T
 				t.Fatalf("the backoff %+v after the look left the PR, want it ended", w.Ledger.StartFail)
 			}
 		})
+	}
+}
+
+// Your stop (K) of autofix's retry, while its claim waits, holds autofix off
+// the head: the wait stands, and what waits on you says your stop holds
+// autofix, never a next try that will not come (the reviewer's P3-3 on
+// 8ef4cf3f).
+func TestTheWaitOfFailedStartsSaysYourStopInPlaceOfANextTry(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 3)
+	r.clock.Add(r.ledger().StartFail.Next.Sub(r.clock.Now()))
+	r.busyClaims(true)
+	r.fixTick()
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("the stop: %s %q", q.State, q.Result)
+	}
+	r.fixTick()
+	n, ok := r.startFailsNeed()
+	if !ok || !strings.Contains(n.Words, "your stop holds autofix off aaaaaaa") || strings.Contains(n.Words, "autofix tries again at") {
+		t.Fatalf("needs %+v, want the wait naming your stop and no next try", r.needsNow())
+	}
+}
+
+// The class of a failed start comes from the claim's step that failed, not
+// from words an error may hold anywhere (the reviewer's P3-4 on 8ef4cf3f):
+// a failure in reset_db, its load, or the recreate you asked is a reset of
+// the copy's databases, whatever script reset_db runs; MySQL's refusal
+// (connection refused, can't connect, a socket, access denied) is the
+// machine's database, which a recreate never cures, in reset_db too; a
+// failure of another step that names db:schema:load is the claim's.
+func TestTheClassOfAFailedStartComesFromItsStep(t *testing.T) {
+	step := func(name, rest string) string {
+		return failClaimLead + "claim factory4 for example/shop#7: step slot:factory4:fix:1:aaaaaaa " + name + ": " + rest
+	}
+	for _, c := range []struct{ why, want string }{
+		{failClaimLead + errResetFails.Error(), startCauseResetDB},
+		{step("reset_db", "bin/setup-db in factory4: exit status 1"), startCauseResetDB},
+		{step(recreateAskedStep, "recreate talkable_test__factory4: exit status 1"), startCauseResetDB},
+		{step("guard", "MySQL refused with 3730: "+slots.Refused3730), startCauseResetDB},
+		{step("reset_db", "Mysql2::Error::ConnectionError: Can't connect to MySQL server on '127.0.0.1' (61)"), startCauseDBRefuses},
+		{step("reset_db", "Can't connect to local MySQL server through socket '/tmp/mysql.sock' (2)"), startCauseDBRefuses},
+		{step("reset_db", "Mysql2::Error: Access denied for user 'root'@'localhost'"), startCauseDBRefuses},
+		{step("readiness", "the copy is behind: run bin/rails db:schema:load"), startCauseClaim},
+		{failClaimLead + "claim factory4: reset_db is not configured", startCauseClaim},
+	} {
+		if got := startFailCause(c.why); got != c.want {
+			t.Errorf("startFailCause(%q) = %q, want %q", c.why, got, c.want)
+		}
+	}
+}
+
+// The events of a failed start (fix.failed, and fix.claim's failure) leave
+// out the paths and the variables' values the wait leaves out (the
+// reviewer's P3-6 on 8ef4cf3f): `magnum logs` and the screens' event views
+// show them.
+func TestTheEventsOfAFailedStartLeaveOutPathsAndValues(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 1)
+	for _, kind := range []string{"fix.failed", "fix.claim"} {
+		evs := r.eventsWith(kind, "reset_db_load")
+		if len(evs) == 0 {
+			t.Fatalf("%s %+v, want the failed start's", kind, r.events(0, kind))
+		}
+		for _, ev := range evs {
+			if strings.Contains(ev.Text, "/Volumes") || strings.Contains(ev.Text, "development") {
+				t.Errorf("%s says %q: a path or a variable's value", kind, ev.Text)
+			}
+		}
 	}
 }
 
@@ -531,6 +602,17 @@ func TestTheLineOfAFailedStartLeavesOutPathsAndValues(t *testing.T) {
 		{"could not connect to postgres://app:pgs3cret@db.internal:5432/shop", "pgs3cret"},
 		{"fetch https://user:token@host/x failed", "token"},
 		{"redis://:r3dispw@cache:6379 refused the connection", "r3dispw"},
+		// the reviewer's P3-1 on 8ef4cf3f: credentials the scrub does not read
+		{"connect root:hunter2@localhost failed", "hunter2"},
+		{"dsn root:hunter3@tcp(127.0.0.1:3306)/shop", "hunter3"},
+		{"url=//root:hunter4@host/db", "hunter4"},
+		{"mysql2://root:p#ss5@127.0.0.1/shop", "p#ss5"},
+		{"mysql2://root:p/ss6@db/shop", "p/ss6"},
+		{"bin/db --password hunter7 refused", "hunter7"},
+		{"bin/db --password=hunter8 refused", "hunter8"},
+		{"my_secret_value=hunter9 refused", "hunter9"},
+		{"api_token_key: 'tok en10' refused", "en10"},
+		{"db_password_file=hunter11 refused", "hunter11"},
 	} {
 		if got := startFailLine(c.why); strings.Contains(got, c.secret) {
 			t.Errorf("startFailLine(%q) = %q, which names the secret %q", c.why, got, c.secret)

@@ -690,7 +690,8 @@ func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRu
 				workKey(w), h.Reason))
 			return FixCheckout{}, serviceWait(*h, e.now())
 		}
-		e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, err.Error())
+		// fix_start_trouble.go: no path and no variable's value, as the wait of failed starts names the error
+		e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, startFailRedact(err.Error()))
 		e.takeRecreate(ctx, w.ID, run.work.Ledger.Recreate) // fix_recreate.go: the claim that tried what you asked failed
 		return FixCheckout{}, err
 	}

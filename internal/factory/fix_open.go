@@ -300,10 +300,17 @@ func (e *Engine) lookOpen(ctx context.Context) {
 // magnum's registry that fails gives the PR no look in this tick. A PR the
 // look leaves (autofix not "open", merged or closed, handed back to magnum)
 // leaves autofix's backoff after failed starts too, with the wait on you it
-// may make and your ask to recreate the copy's databases (lookLeaves).
+// may make and your ask to recreate the copy's databases (lookLeaves), and
+// so does every PR while the factory's fixes are off ([factory] fix), which
+// the look still covers: autofix starts nothing then, and the factory
+// refuses each move of the wait's card (the reviewer's P3-3 on 8ef4cf3f).
 func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, bool) {
 	if w.ImportedAt.IsZero() {
 		return openCand{}, false
+	}
+	if !e.cfg.Factory.Fixes() {
+		e.lookLeaves(ctx, w)
+		w.Ledger.StartFail, w.Ledger.Recreate = nil, nil
 	}
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {

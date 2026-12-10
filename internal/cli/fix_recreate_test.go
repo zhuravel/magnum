@@ -39,6 +39,19 @@ func TestFixRecreateDBsGoesAloneAndToTheFactoryOnly(t *testing.T) {
 		t.Fatalf("the factory's %v and magnum's %+v after a refusal, want nothing sent", freqKinds(freqs), mreqs)
 	}
 
+	// Without a terminal to ask on (an agent's shell, a script) it needs
+	// --yes, as --ci does: it never recreates databases on nobody's word
+	// (the reviewer's P3-5 on 8ef4cf3f).
+	fh.d.StdinTTY, fh.d.StdoutTTY = false, false
+	fh.errb.Reset()
+	if code := fh.cmd("fix", shopRef, "--recreate-dbs"); code != 2 {
+		t.Fatalf("no terminal, no --yes: exit %d, want 2: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.errb.String(), "a recreate of the fix copy's databases asks y/N on a terminal, and there is none: pass --yes")
+	if freqs, mreqs := fh.freqs(), fh.requests(); len(freqs) != 0 || len(mreqs) != 0 {
+		t.Fatalf("the factory's %v and magnum's %+v without --yes, want nothing sent", freqKinds(freqs), mreqs)
+	}
+
 	fh.errb.Reset()
 	if code := fh.cmd("fix", shopRef, "--recreate-dbs", "--yes"); code != 0 {
 		t.Fatalf("exit %d: %s", code, fh.errb.String())

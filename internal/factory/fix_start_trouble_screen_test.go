@@ -64,7 +64,7 @@ func TestFailedStartsThatWaitOnYouPutTheRowInNeedsYouWithItsMoves(t *testing.T) 
 	}
 	card := d.Cards[-81].Task
 	f := startFailOf(startCauseResetDB, 3)
-	if card.WaitingFor != f.OnYouWords(screenNow) || !strings.Contains(card.WaitingFor, "reset_db failed") ||
+	if card.WaitingFor != f.OnYouWords(screenNow, nil) || !strings.Contains(card.WaitingFor, "reset_db failed") ||
 		!strings.Contains(card.WaitingFor, "autofix tries again at "+fixwork.WaitClock(f.Next, screenNow)) {
 		t.Errorf("its card waits for %q", card.WaitingFor)
 	}
@@ -94,7 +94,10 @@ func TestFailedStartsThatWaitOnYouPutTheRowInNeedsYouWithItsMoves(t *testing.T) 
 // While autofix tries the loop again (its fix queued and claiming), the
 // row of failed starts that wait on you stays in NEEDS YOU, as needs.json
 // keeps it (the reviewer's P3 on W0.5): the loop at work does not move it
-// to the fixer's group for the minutes its claim takes.
+// to the fixer's group for the minutes its claim takes. Its move waits for
+// that claim, and it offers no D, which the factory refuses while a loop
+// is at work (the reviewer's P3-2 on 8ef4cf3f); its card says that f and
+// D wait for the claim, and F and K act at once.
 func TestFailedStartsThatWaitOnYouKeepTheRowInNeedsYouWhileAutofixRetries(t *testing.T) {
 	r := newScreenRig(t)
 	r.withMagnum()
@@ -104,8 +107,33 @@ func TestFailedStartsThatWaitOnYouKeepTheRowInNeedsYouWhileAutofixRetries(t *tes
 		v.Fixing, v.Fix = true, engine.FixState{Cycle: 1, Cap: 3, Phase: "queued", Head: prHead}
 	})
 	d := r.data(time.Time{})
-	if row := rowOf(t, d, "#4610"); row.Group != tui.GroupNeedsYou || row.Class != string(waits.ClassFixStartFails) || row.MoveShort != "D" {
-		t.Errorf("the row while autofix retries: group %v, class %q, move %q; want NEEDS YOU, %s, D", row.Group, row.Class, row.MoveShort,
-			waits.ClassFixStartFails)
+	row := rowOf(t, d, "#4610")
+	switch {
+	case row.Group != tui.GroupNeedsYou || row.Class != string(waits.ClassFixStartFails):
+		t.Errorf("the row while autofix retries: group %v, class %q; want NEEDS YOU, %s", row.Group, row.Class, waits.ClassFixStartFails)
+	case row.MoveShort != "wait" || !strings.Contains(row.Move, "after the claim autofix runs now"):
+		t.Errorf("its move %q (%q), want a wait for the claim", row.Move, row.MoveShort)
+	case row.PR == nil || row.PR.RecreateDBs:
+		t.Errorf("its PR %+v, want no D while the claim runs", row.PR)
+	}
+	if opts := d.Cards[-81].Task.Options; len(opts) == 0 || opts[0] != startFailClaimRuns {
+		t.Errorf("its card's options %q, want first that f and D wait for the claim", opts)
+	}
+}
+
+// While your stop holds autofix off the head its starts failed at, the
+// wait's words say so in place of a next try (the reviewer's P3-3 on
+// 8ef4cf3f), on the card as in needs.json.
+func TestFailedStartsThatWaitOnYouSayYourStop(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	backoff := verdict(engine.OpenWaits, "the fix loop's start failed at a1b2c3d (…; 3 failures in a row): autofix starts it again at 09:25")
+	r.own(81, 4610, func(v *PRState) {
+		v.HasOpen, v.Open, v.StartFail = true, backoff, startFailOf(startCauseResetDB, 3)
+		v.StopHold = &fixwork.StopHold{Head: prHead, At: screenNow.Add(-time.Minute)}
+	})
+	d := r.data(time.Time{})
+	if card := d.Cards[-81].Task; !strings.Contains(card.WaitingFor, "your stop holds autofix off") || strings.Contains(card.WaitingFor, "tries again at") {
+		t.Errorf("its card waits for %q, want your stop named and no next try", card.WaitingFor)
 	}
 }
