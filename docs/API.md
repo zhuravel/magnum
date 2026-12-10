@@ -36115,7 +36115,7 @@ const (
 
 const MaxNotes = 5
     MaxNotes is how many notifications one line posts at most: a summary of more
-    due items posts the oldest ones.
+    due items posts those that went longest without one, so they take turns.
 
 
 FUNCTIONS
@@ -36150,12 +36150,15 @@ type Entry struct {
 	Last   time.Time `json:"last,omitzero"`
 	Times  int       `json:"times,omitempty"`
 	Alerts int       `json:"alerts,omitempty"`
+	Noted  int       `json:"noted,omitempty"`
 	Daemon string    `json:"daemon,omitempty"`
+	PR     string    `json:"pr,omitempty"`
 }
     Entry is what the planner knows of one item it heard: when it first heard
     it, when it last named it in a line (zero while a hold kept it from being
-    said), how many lines named it, how many notifications went out for it,
-    and the daemon whose list names it (needyou.Item.Daemon).
+    said), how many lines named it, how many notifications went out for it
+    and the turn of its last one (State.Notes), the daemon whose list names it
+    (needyou.Item.Daemon) and its PR (needyou.Item.PRKey).
 
 type Line struct {
 	Text  string
@@ -36170,14 +36173,15 @@ type Line struct {
 
 func Plan(s Settings, st *State, p Pass) (Line, bool)
     Plan is what pass p says, at most one line, and the state after it. Every
-    listed item st does not know is heard now, and every item st knows that
-    left the list is forgotten. A hold (Hold) says nothing and marks st held.
-    The first free pass after a hold, or the first pass after the start while
-    some item is new to st, says one summary of everything listed. Otherwise
-    one new item is said at once with its opener, several new ones in one line,
-    and the items whose reminder is due (next) as a reminder of one or a summary
-    of several. Each line notes every item it names and that is due, at most
-    MaxNotes, the oldest first.
+    listed item st does not know is heard now (but one that takes over the PR of
+    an item that left the list, which goes on with its schedule), and every item
+    st knows that left the list is forgotten. A hold (Hold) says nothing and
+    marks st held. The first free pass after a hold, or the first pass after the
+    start while some item is new to st, says one summary of everything listed.
+    Otherwise one new item is said at once with its opener, several new ones in
+    one line, and the items whose reminder is due (next) as a reminder of one or
+    a summary of several. Each line notes every item it names and that is due,
+    at most MaxNotes, those that went longest without one first.
 
 type Note struct {
 	Key     string
@@ -36251,12 +36255,14 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
 type State struct {
 	Items  map[string]Entry `json:"items"`
 	Opener int              `json:"opener,omitempty"`
+	Notes  int              `json:"notes,omitempty"`
 	Held   bool             `json:"held,omitempty"`
 }
     State is what the planner keeps between passes, which `magnum nudge run`
     saves so that a restart does not say everything again: each listed item's
-    Entry by its key, the next opener's index, and whether a hold kept a pass
-    silent (the next free pass then says one summary).
+    Entry by its key, the next opener's index, how many notifications went out
+    (each one's turn, Entry.Noted), and whether a hold kept a pass silent (the
+    next free pass then says one summary).
 
 func (st *State) Clone() *State
     Clone is a copy of st that shares nothing with it.
@@ -43381,6 +43387,11 @@ var ErrNoRegistry = errors.New("the registry does not exist")
 
 var ErrNotFound = errors.New("store: not found")
     ErrNotFound is returned (wrapped) when a looked-up row does not exist.
+
+var ErrSchemaNewer = errors.New("store: schema newer than this binary")
+    ErrSchemaNewer is in the error of an open of a database whose schema is
+    newer than this binary knows: a newer build migrated it, so a long-lived
+    reader of an older build must run on that build to read it again.
 
 var InFlightStates = []string{PRClaiming, PRReviewing, PRVerifying}
     InFlightStates are the PR states of a review round being prepared or

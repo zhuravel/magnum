@@ -9794,6 +9794,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestNudgeValidateRefusesWhatItCannotRun, TestBoardZSnoozesTheNudgesAfterYes, TestFactoryZSnoozesTheNudgesAfterYes
   and TestWaitsLineSaysTheNudgesSnoozeAfterTheHint.
 
+- **The nudges follow a new build, and a PR's wait that moves between the daemons is not said again**
+  (2026-12-10). A review of the nudges found two faults. First, after a landing with a migration, the long-lived
+  `magnum nudge run` of the old build could not read the registry (its schema newer than the build), so the
+  review daemon's waits went silent for good, and nothing said so. The store now marks that refusal
+  (`store.ErrSchemaNewer`). When the binary launchd runs is another build than the one the loop started on, the
+  loop exits with status 1, and launchd's KeepAlive (SuccessfulExit false) starts the new build. While the build on
+  disk is the old one, it goes on with the factory's waits and logs the cause once an hour: exiting then would
+  only restart the same build every 10 s. `daemon-restart` and `factory install` kickstart the nudges' agent too
+  (only with `[nudge]` on, so the restarts look up no other job otherwise). A daemon's list unread for 5 minutes
+  is logged once an hour, and `nudge status` says since when. Second, needyou.Merge shows a PR once, the
+  factory's task of it hiding the review daemon's item. While the factory daemon restarts, its kept task hid
+  nothing, and the review item was said as new, with a sound, several times a day. An entry now keeps its PR, and
+  a listed item that takes over the PR of an entry that left the list, or that is kept for an unread daemon, goes
+  on with that entry's schedule. That also covers the nudges starting before the factory writes needs.json.
+
+  Smaller fixes from the same review: a click runs in LaunchServices' environment, so its command line sets
+  `MAGNUM_HOME` and `MAGNUM_CONFIG` when the agent has them and ends the flags with `--`; the spoken line drops
+  square brackets, since `say` reads `[[slnc 59000]]` in a PR title as a minute of silence; a line that the
+  shutdown cut short is not saved as said; only the session on the console counts for a locked screen (fast user
+  switching); a time in the state after now (the clock jumped back) counts as now; and with more than 5 due the
+  notifications take turns, each entry keeping the turn of its last one (`Entry.Noted`, from `State.Notes`), so
+  every item gets one. Tests: TestOpenRefusesNewerSchema, TestAPRsWaitMovingBetweenTheDaemonsIsNotSaidAsNew,
+  TestTimesInTheFutureCountAsNow, TestMoreThanFiveDueTakeTurnsForTheNotifications,
+  TestSaysEmbeddedCommandsInATitleAreNotSpoken, TestNudgeScreenLockedReadsOnlyTheSessionOnTheConsole,
+  TestAClickRunsGotoWithTheNudgesHomeAndConfig, TestALineCutByTheShutdownIsSaidByTheNextRun,
+  TestANewerRegistryRestartsTheNudgesOnTheNewBuild, TestAnUnreadListIsLoggedAndStatusSaysSinceWhen,
+  TestAPRsWaitIsNotSaidAgainWhenTheFactorysListComesAndGoes, TestDaemonRestartRestartsTheNudges and
+  TestFactoryInstallRestartsTheNudges.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

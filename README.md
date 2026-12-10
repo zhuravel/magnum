@@ -9562,17 +9562,28 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   word of `openers`, in turn.
 - Nothing is said or posted in the quiet hours (`quiet_hours`, local time, `22:00-08:00` by default), on a quiet
   day (`quiet_days`), while the nudges are snoozed, or while the screen is locked (macOS's `ioreg`:
-  `IOConsoleLocked`, or the console user's `CGSSessionScreenIsLocked`). Nothing piles up: when such a hold ends,
-  one summary line says what still waits.
+  `IOConsoleLocked`, or `CGSSessionScreenIsLocked` of the session on the console; another user's session in the
+  background does not count). Nothing piles up: when such a hold ends, one summary line says what still waits.
 - The first pass after a start says one summary of what is new since the last run. What it said is kept in
-  `nudge.json` in the state directory, so a restart does not say everything again. While a daemon's list is not
-  read (the factory daemon restarts), its items are kept, so they are not new again when it is back.
+  `nudge.json` in the state directory, so a restart does not say everything again, and a line that a shutdown cut
+  short is said by the next run. While a daemon's list is not read (the factory daemon restarts), its items are
+  kept, so they are not new again when it is back. The factory's task of a PR hides the review daemon's item of
+  the same PR, so a PR's wait moves between the two while the factory's list comes and goes: it goes on with its
+  schedule and is not said again.
+- A daemon's list that stays unread for 5 minutes is logged once an hour, and `magnum nudge status` says since
+  when (`review list unread since 14:02`). A registry that a newer build migrated cannot be read by this one:
+  once the new build is installed in place of this one, `magnum nudge run` exits with status 1 and launchd starts
+  it on the new build. `magnum daemon-restart` and `magnum factory install` restart its LaunchAgent too, when
+  `[nudge]` is on.
 
-Each line posts one notification per item it names (at most 5 for a summary, the oldest first, and only the
-items that are due): the title is the item's name and topic (`talkable #12363 Upgrade Alpine`), the message its
-words and how long it has waited. A newer notification of the same wait replaces the older one (`-group <key>`),
-the first one of an item plays the default sound, and a click on it runs `magnum goto <key>`, which opens the pane
-where you act on it. The notifications go out first, then the voice speaks. With `voice = false` only the
+Each line posts one notification per item it names (at most 5 for a summary, and only the items that are due;
+those that went longest without one go first, so with more than 5 they take turns): the title is the item's
+name and topic (`talkable #12363 Upgrade Alpine`), the message its words and how long it has waited. A newer
+notification of the same wait replaces the older one (`-group <key>`), the first one of an item plays the default
+sound, and a click on it runs `magnum goto -- <key>`, which opens the pane where you act on it. The click runs in
+the environment of macOS's LaunchServices, so its command line sets the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`
+when they are set. A title or a wait may hold `say`'s embedded commands (`[[slnc 59000]]`): the voice gets the
+line without square brackets. The notifications go out first, then the voice speaks. With `voice = false` only the
 notifications go out. A `sounds` entry plays a sound file of yours (with `player`, `afplay` by default) before a
 line about an item of that kind (`pr`, `task`, `factory`); none ships with magnum.
 
