@@ -119,6 +119,9 @@ type FactoryData struct {
 	// oldest first. nil (a source that reads none) draws no waits line and
 	// counts the rows in NEEDS YOU.
 	Needs *needyou.List
+	// NudgeSnoozed is until when the nudges (`magnum nudge`) are snoozed,
+	// zero when they are not: the waits line says till when.
+	NudgeSnoozed time.Time
 }
 
 // StalledEnv is a staging env of a repository that has recorded no GitHub
@@ -365,6 +368,10 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// SnoozeNudges, when set, is Z on every view: after y/N it snoozes the
+	// nudges (`magnum nudge`) for NudgeSnoozeFor and says till when; nil
+	// says Z is not available.
+	SnoozeNudges func(ctx context.Context) (time.Time, error)
 }
 
 // RunFactory shows the factory screen until the operator quits or ctx ends.

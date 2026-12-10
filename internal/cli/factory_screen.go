@@ -74,6 +74,7 @@ func runFactoryScreen(c *Context, f factoryScreenFlags) int {
 		Settings: &tui.SettingsScreen{Source: newSettingsSource(c, acts), Runtime: screenRuntime{acts}},
 		Repo:     repo, DefaultRepo: defaultRepo(c.Config), DefaultOwner: owner,
 		OwnerChanged: func(owner string) { keepScreenOwner(ctx, kv, owner) }}
+	_, opts.SnoozeNudges = screenNudges(c) // nudge.go: Z
 	err = tuiFactory(ctx, src, newFactoryActions(c, src, acts), opts)
 	if fsx.Exists(c.Layout.FactoryDB()) { // a factory with no task has nothing you saw
 		if serr := factory.SaveSeen(c.Layout, inspNow()); serr != nil {
@@ -269,6 +270,7 @@ func (s *factoryScreenSource) Frame(ctx context.Context) (tui.FactoryData, error
 	s.prFacts(ctx, &d, reg, st)
 	needs := s.needs(ctx, st, fpid) // needs.go: what waits on you, from both daemons
 	d.Needs = &needs
+	d.NudgeSnoozed = nudgeSnoozedUntil(s.c.Layout, s.now()) // nudge.go: the waits line says till when
 	if short, long := factoryScreenControlLines(ctx, s.c, fpid, s.now()); len(short) > 0 { // status_daemons.go: first, the most pressing
 		d.Blocking, d.BlockingLong = append(short, d.Blocking...), append(long, d.BlockingLong...)
 	}

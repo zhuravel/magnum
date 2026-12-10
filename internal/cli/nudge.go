@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 const (
@@ -378,6 +379,16 @@ func runNudgeUninstall(c *Context, dry bool, pos []string) int {
 	}
 	fmt.Fprintf(c.Stdout, "launchd: unloaded gui/%d/%s and removed %s (kept %s)\n", uid, nudgeLabel, path, c.Layout.NudgeState())
 	return 0
+}
+
+// screenNudges are the screens' reader of the nudges' snooze (for the
+// waits line) and their Z: a snooze of tui.NudgeSnoozeFor from now.
+func screenNudges(c *Context) (snoozed func() time.Time, snooze func(context.Context) (time.Time, error)) {
+	snoozed = func() time.Time { return nudgeSnoozedUntil(c.Layout, nudgeSys.now()) }
+	snooze = func(context.Context) (time.Time, error) {
+		return snoozeNudges(c.Layout, nudgeSys.now(), tui.NudgeSnoozeFor)
+	}
+	return snoozed, snooze
 }
 
 // nudgeSnoozedUntil is until when the nudges are snoozed, for the screens'

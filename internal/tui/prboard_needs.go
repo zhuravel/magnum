@@ -18,7 +18,7 @@ func (m prBoardModel) waitsLine(w int) string {
 	if m.needs == nil {
 		return ""
 	}
-	return waitsLine(m.st, m.g, *m.needs, m.opts.Now(), w, m.waitsHint())
+	return waitsLineWith(m.st, m.g, *m.needs, m.opts.Now(), w, m.waitsHint(), nudgeSnoozeText(m.nudgeSnoozed, m.opts.Now()))
 }
 
 // waitsHint is what the waits line says of the oldest wait on the board:

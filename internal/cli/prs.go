@@ -47,7 +47,7 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"On a terminal this opens the live board, refreshed every 5s: j/k move (g/G to the first and last PR), enter "+
 			"shows the PR card (with the last round's stage timings), / filters (fuzzy words plus state:<s>, "+
 			"assignee:<login>, author:<login> and review:requested; @me means you), v cycles the views and O the "+
-			"owners (the factory screen's O too: both open in the owner you left), s cycles the sort and S reverses it, h hides ignored and skipped PRs. On the selected PR: r "+
+			"owners (the factory screen's O too: both open in the owner you left), Z snoozes the nudges (`magnum nudge`: y/N) for 1h, s cycles the sort and S reverses it, h hides ignored and skipped PRs. On the selected PR: r "+
 			"reviews (R fresh, i with /simplify), K kills its running or queued review, I ignores it (kill, mute, free "+
 			"its slot), A/C approve and request changes (on a row that needs you, A approves as you), D withdraws "+
 			"the approval magnum posted as you, z snoozes it for 2h (or lifts its snooze), f fixes its findings as the fixer's login "+
@@ -317,6 +317,7 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 		o.NoMouse, o.MouseToggled, o.Widths, o.Log, o.Settings = !mouse, toggled, widths, log, settings
 		o.Facts = func(ctx context.Context) tui.DaemonFacts { return screenFacts(ctx, d) }
 		o.Needs = boardNeeds(c, d, tap) // needs.go: the waits line
+		o.NudgeSnoozed, o.SnoozeNudges = screenNudges(c) // nudge.go: Z and the snooze on the waits line
 		o.ViewChanged = func(v tui.PRView) { po.View = v }
 		o.OwnerChanged = func(owner string) {
 			po.Owner = owner // the tab round-trip's, whatever the registry keeps
