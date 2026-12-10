@@ -210,12 +210,14 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 			"`task <id>` for a free prompt), kind, state, stage and what it waits on. An active task that names no wait "+
 			"of its own waits on the hold that stops every stage (herdr down, the machine's infrastructure hold): "+
 			"`held: MySQL does not answer (since 17:03)`. --json prints the same as "+
-			"JSON, with that hold as the task's `held_by`, and `needs_you`: what the running daemon's toast counts as "+
-			"\"N need you\", each item with its key (a task's id, a PR's owner/repo#N, owner/repo#N QA on <env> for your own "+
-			"PR's staging QA that waits on you, factory: and a blocker's), "+
-			"its kind, its line and short wait, its words, the fixer's report of a PR held for you, its repository, "+
-			"task and PR, and since when it waits (needs.json, the daemon's last list). It never creates the factory's registry, and it refuses to migrate one while a factory daemon "+
-			"of an older build runs on it.",
+			"JSON, with that hold as the task's `held_by`, and `needs_you` while the daemon runs: the list `magnum needs --json` "+
+			"prints, what the daemon's toast counts as \"N need you\" (needs.json, its last list), the rows its screen's home "+
+			"puts in NEEDS YOU and the open PRs magnum's registry says wait on you, one item per PR, oldest first, each with "+
+			"its key (a task's id, a PR's owner/repo#N, owner/repo#N QA on <env> for your own PR's staging QA that waits on "+
+			"you, factory: and a blocker's), its kind, daemon, line and short wait (each wait of a PR in waits), its words, "+
+			"its topic, the fixer's report of a PR held for you, its repository, task and PR, and since when it waits. It "+
+			"never creates the factory's registry, and it refuses to migrate one while a factory daemon of an older build "+
+			"runs on it.",
 		func(pos []string) int { return runFactoryStatusCmd(c, asJSON, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
@@ -232,9 +234,11 @@ type factoryStatusJSON struct {
 	Tasks      []factoryTaskJSON `json:"tasks"`
 	CodexFlags []string          `json:"codex_flags,omitempty"`
 	Fixes      []string          `json:"fixes,omitempty"`
-	// NeedsYou is what waits on you as the running factory daemon last
-	// listed it (needs.json): the very items its toast's "N need you"
-	// counts; nil when no daemon runs or the record is another pid's.
+	// NeedsYou is what waits on you while the factory daemon runs, the
+	// list `magnum needs` prints (factoryNeeds): the items it last listed
+	// (needs.json, which its toast's "N need you" counts), its home's rows
+	// in NEEDS YOU and the open PRs magnum's registry says wait on you; nil
+	// when no daemon runs or the record is another pid's.
 	NeedsYou *factoryNeedsJSON `json:"needs_you,omitempty"`
 	// Rows are the rows of the factory screen's home, in its order
 	// (factoryStatusRows): empty when it has none, left out when they could
@@ -252,12 +256,13 @@ type factoryNeedsJSON struct {
 }
 
 // factoryNeeds is what waits on you while the factory daemon pid runs: the
-// list it last listed joined with what magnum's registry says waits on you
-// (needs.go: the one list the screens' waits lines and `magnum needs`
-// count), at the time the daemon listed it; nil for no daemon, no record or
-// another pid's (a daemon that stopped left it), with a warning for a record
-// that cannot be read.
-func factoryNeeds(c *Context, pid int) *factoryNeedsJSON {
+// list it last listed joined with the rows its screen's home puts in NEEDS
+// YOU (home: tui.HomeNeeds of the status's own read of home) and with what
+// magnum's registry says waits on you (needs.go: the one list the screens'
+// waits lines and `magnum needs` count), at the time the daemon listed it;
+// nil for no daemon, no record or another pid's (a daemon that stopped
+// left it), with a warning for a record that cannot be read.
+func factoryNeeds(c *Context, pid int, home []needyou.Item) *factoryNeedsJSON {
 	if pid <= 0 {
 		return nil
 	}
@@ -268,12 +273,10 @@ func factoryNeeds(c *Context, pid int) *factoryNeedsJSON {
 	if !ok || rec.PID != pid {
 		return nil
 	}
-	st := openMagnumQuery(c.Layout)
-	if st != nil {
-		defer st.Close()
-	}
-	rows, rok := reviewRows(context.Background(), st, c.Config, c.Layout)
-	l := needsOf(rec.Items, true, rows, rok, inspNow())
+	review := newReviewNeedsRows(c, nil)
+	defer review.close()
+	rows, rok := review.read(context.Background(), inspNow())
+	l := needsOf(rec.Items, true, home, rows, rok, inspNow())
 	if l.Items == nil {
 		l.Items = []needyou.Item{}
 	}
@@ -413,7 +416,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	shell := factoryShellPATH(c, pid)
 	if asJSON {
 		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid, ShellPATH: shell}, Daemons: daemons, Tasks: []factoryTaskJSON{},
-			CodexFlags: flags, Fixes: fixes, NeedsYou: factoryNeeds(c, pid)}
+			CodexFlags: flags, Fixes: fixes}
 		for _, h := range holds {
 			out.Daemon.Holds = append(out.Daemon.Holds, factoryHoldJSON{Kind: h.Kind, Repo: h.Repo, Reason: h.Reason, Since: h.Since})
 		}
@@ -430,7 +433,9 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 			}
 			out.Tasks = append(out.Tasks, j)
 		}
-		out.Rows = factoryStatusRows(c, reg, pid, now) // factory_status_rows.go: the screen's home
+		var home []needyou.Item
+		out.Rows, home = factoryStatusRows(c, reg, pid, now) // factory_status_rows.go: the screen's home
+		out.NeedsYou = factoryNeeds(c, pid, home)
 		if err := writeJSON(c.Stdout, out); err != nil {
 			fmt.Fprintf(c.Stderr, "magnum factory status: %v\n", err)
 			return 1

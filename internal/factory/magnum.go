@@ -213,8 +213,11 @@ type PRRef struct {
 // PR's state (OpenVerdict.Stale: magnum's last tick long ago or its daemon
 // down, another head, a row changed since). Fix is the fix loop that runs
 // (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing in a
-// thread; Attention is why magnum parked the PR in needs_attention (its
-// kind) and AttentionMsg its summary in magnum's words, never the PR's text.
+// thread, since StalemateSince (engine.Stalemate.Since; zero in a flag
+// written before it was kept); Attention is why magnum parked the PR in
+// needs_attention (its kind) and AttentionMsg its summary in magnum's
+// words, never the PR's text, raised at AttentionSince (its raise's event,
+// store.AttentionRaisedAt; zero when no event records it).
 // FixReport is the fixer's report a fix job's attention names (readable
 // under magnum's reviews directory, where the factory's fixer writes its
 // report too; "" for any other attention), or the held-merge.diff of a
@@ -282,6 +285,7 @@ type PRState struct {
 	Fixing, Stalemate, FixOff             bool
 	FixHeld                               string
 	Attention, AttentionMsg               string
+	AttentionSince, StalemateSince        time.Time
 	FixReport                             string
 	FixNeeds                              []string
 	// Calls are the decision calls the fixer left you (FixerCall,
@@ -783,9 +787,14 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	if err != nil {
 		return err
 	}
-	_, v.Stalemate = engine.ParseStalemate(s)
+	var flag engine.Stalemate
+	flag, v.Stalemate = engine.ParseStalemate(s)
+	v.StalemateSince = flag.Since
 	if pr.State == store.PRNeedsAttention {
 		if v.Attention, err = kv(engine.KVPRAttention(pr.ID)); err != nil {
+			return err
+		}
+		if v.AttentionSince, err = st.AttentionRaisedAt(ctx, pr.ID); err != nil {
 			return err
 		}
 		ref := fmt.Sprintf("%s#%d", repo.Name, pr.Number)

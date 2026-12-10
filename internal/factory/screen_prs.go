@@ -983,19 +983,21 @@ func later(a, b time.Time) time.Time {
 }
 
 // attentionWait is the wait on you of PR #n that magnum's row (st) says
-// needs you: its attention, in magnum's words, else its stalemate (magnum
-// stopped arguing in a thread), since the row last changed; its move is the
-// reason's (reasonMove).
+// needs you: its attention, in magnum's words, since it went up, else its
+// stalemate (magnum stopped arguing in a thread), since magnum flagged it;
+// since the row last changed when no record says when either began. Its
+// move is the reason's (reasonMove).
 func attentionWait(st PRState, n int) prWait {
 	var w prWait
 	if st.State == store.PRNeedsAttention {
 		msg := cmp.Or(st.AttentionMsg, st.Attention, "needs attention")
 		w = fixerWait(st, youWait(waits.ClassAttention, "magnum: "+msg, "magnum: "+firstClause(msg), ""))
+		w.since = cmp.Or(st.AttentionSince, st.UpdatedAt)
 	} else {
 		what := fmt.Sprintf("magnum stopped arguing on #%d: the thread is yours", n)
 		w = youWait(waits.ClassStalemate, what, clauseShort(what), "")
+		w.since = cmp.Or(st.StalemateSince, st.UpdatedAt)
 	}
-	w.since = st.UpdatedAt
 	return reasonWait(st, w)
 }
 

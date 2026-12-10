@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 	"github.com/zhuravel/magnum/internal/waits"
@@ -128,13 +129,14 @@ type factoryRowStagingJSON struct {
 // no digest stands for a done row. The config, the agents store and the read
 // that fail are warnings on stderr: the status goes on without the rows
 // (nil), or, for the agents store, without the agents, as the screen draws.
-func factoryStatusRows(c *Context, reg *registry.Registry, pid int, now time.Time) []factoryRowJSON {
+// home is what the rows put in NEEDS YOU (tui.HomeNeeds), for needs_you.
+func factoryStatusRows(c *Context, reg *registry.Registry, pid int, now time.Time) (rows []factoryRowJSON, home []needyou.Item) {
 	warn := func(format string, a ...any) {
 		fmt.Fprintf(c.Stderr, "magnum factory status: warning: "+format+"\n", a...)
 	}
 	if err := c.LoadConfig(); err != nil {
 		warn("the screen's rows not read: %v", err)
-		return nil
+		return nil, nil
 	}
 	var agents *store.Store
 	if fsx.Exists(c.Layout.FactoryAgentsDB()) {
@@ -150,13 +152,13 @@ func factoryStatusRows(c *Context, reg *registry.Registry, pid int, now time.Tim
 		Layout: c.Layout, DaemonDown: pid == 0, DaemonPID: pid, Magnum: factoryStatusMagnum(c.Layout, c.Config)})
 	if err != nil {
 		warn("the screen's rows not read: %v", err)
-		return nil
+		return nil, nil
 	}
-	rows := []factoryRowJSON{}
+	rows = []factoryRowJSON{}
 	for _, r := range tui.HomeRows(d) {
 		rows = append(rows, factoryRowOf(r, d.Cards[r.ID].Task.PRURL))
 	}
-	return rows
+	return rows, tui.HomeNeeds(d.Rows)
 }
 
 // factoryRowOf is home's row r as the status JSON says it, url its PR's

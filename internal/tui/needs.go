@@ -21,17 +21,21 @@ import (
 
 // ReviewNeeds is what the review daemon's registry says waits on you, of
 // the board's rows (all of them: the source's, before any scope), one item
-// per open PR, the first of: an attention no fixer works on (since magnum
-// changed its row), a thread magnum stopped arguing in that no fixer works
-// on (likewise), your own PR's fresh verdict that needs you (since the
-// verdict began), its staging deploy before the merge (DeployNeedsYou:
-// likewise), and magnum's approval that needs yours on GitHub (the state
-// cell's "needs you", needsMeShown: since magnum's review), each about its
-// title (needyou.Topic); a start the row does not know is its last activity.
+// per open PR for what the board marks on it as needing you
+// (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem holds them together), the
+// first of: an attention no fixer works on or has in line (since magnum
+// raised it), a stalemate the board shows (arguedShown) that no fixer works
+// on or has in line (since magnum flagged it), your own PR's fresh verdict
+// that needs you (since the verdict began), its staging deploy before the
+// merge (DeployNeedsYou: likewise), and magnum's approval that needs yours
+// (the state cell's "needs you", needsMeShown: since magnum's review), each
+// about its title without its tracker key (needyou.Topic, the board's
+// issue key named); a start the row does not know is its last write's or
+// its last activity.
 func ReviewNeeds(rows []PRBoardRow) []needyou.Item {
 	var out []needyou.Item
 	for _, r := range rows {
-		if !strings.EqualFold(r.GHState, "OPEN") || r.Draft {
+		if !strings.EqualFold(r.GHState, "OPEN") {
 			continue
 		}
 		wait, words, since, ok := reviewWait(r)
@@ -45,27 +49,32 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item {
 		key := fmt.Sprintf("%s#%d", repo, r.Number)
 		out = append(out, needyou.Item{Key: key, Kind: needyou.KindPR, Line: key + " " + wait, Wait: wait,
 			Words: key + " needs you: " + words, Repo: repo, PR: r.Number, Since: cmp.Or(since, r.ActivityAt).UTC(),
-			Topic: needyou.Topic(r.Title)})
+			Topic: needyou.Topic(r.Title, r.Issue)})
 	}
 	return out
 }
 
-// reviewWait is what of row r waits on you (ReviewNeeds): its short wait,
-// its words and since when; ok is false when nothing does.
+// reviewWait is what of row r waits on you (ReviewNeeds), as the board's
+// state cell and its open tag mark it: its short wait, its words and since
+// when; ok is false when nothing does. A fixer at work shows its pill in
+// place of the state's, and one in line takes the attention or the
+// stalemate (the factory screen's heldFixWait), so neither waits on you.
 func reviewWait(r PRBoardRow) (wait, words string, since time.Time, ok bool) {
 	fresh := r.Open != nil && !r.Open.Stale
+	taken := fixingShown(r) || r.FixHeld != ""
+	pill := !fixingShown(r) && !flagShown(r) // the state cell shows the PR's own state or needs-you pill
 	switch {
-	case normState(r.State) == "needs_attention" && r.Fixing == "":
-		return "needs attention", "magnum: " + cmp.Or(r.LastError, "needs attention"), r.ChangedAt, true
-	case len(r.Stalemate) > 0 && r.Fixing == "":
-		return "stalemate", StalemateWhat(r.Stalemate), r.ChangedAt, true
+	case pill && normState(rowState(r)) == "needs_attention" && !taken:
+		return "needs attention", "magnum: " + cmp.Or(r.LastError, "needs attention"), cmp.Or(r.AttentionSince, r.ChangedAt), true
+	case pill && arguedShown(r) && !needsMeShown(r) && !taken:
+		return "stalemate", StalemateWhat(r.Stalemate), cmp.Or(r.StalemateSince, r.ChangedAt), true
 	case fresh && r.Open.Verdict == "needs_you":
 		return "your move", cmp.Or(r.Open.Why, "your own PR needs you"), r.Open.Since, true
 	case r.DeployNeedsYou():
 		return "deploy first", r.DeployFirst, r.Open.Since, true
-	case needsMeShown(r) && r.NeedsMe == NeedsMeLift:
+	case pill && needsMeShown(r) && r.NeedsMe == NeedsMeLift:
 		return "lift your ✗", "magnum approved; only your changes request blocks it", reviewedAt(r), true
-	case needsMeShown(r):
+	case pill && needsMeShown(r):
 		return "your approval", cmp.Or(r.NeedsMeReason, "magnum approved; GitHub needs your approval"), reviewedAt(r), true
 	}
 	return "", "", time.Time{}, false

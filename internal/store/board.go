@@ -8,6 +8,38 @@ import (
 	"time"
 )
 
+// The events that raise a PR's needs_attention, at level "warn": magnum's
+// own (the round's or the fix loop's end, engine needsAttentionKeyed) and
+// the factory's raise or replacement of its own (engine fix_factory.go). The
+// factory's lift is the same kind at level "info".
+const (
+	EventPRNeedsAttention = "pr.needs_attention"
+	EventFactoryAttention = "fix.factory_attention"
+)
+
+// attentionRaisedSQL is the time of the newest event that raised the
+// attention of the PR p of the repo r, the PR's audit subject
+// ("pr:owner/name#N"), NULL when none: its args are EventPRNeedsAttention
+// and EventFactoryAttention. The events are written in order, so the
+// newest by id is the last raise, read backwards along events_subject_id.
+const attentionRaisedSQL = `(SELECT e.at FROM events e
+    WHERE e.subject = 'pr:' || r.owner || '/' || r.name || '#' || p.number AND e.level = 'warn' AND e.kind IN (?, ?)
+    ORDER BY e.id DESC LIMIT 1)`
+
+// AttentionRaisedAt is when the attention of the PR prID went up, as
+// BoardRow.AttentionSince: zero when the PR is in another state or no event
+// records the raise.
+func (s *Store) AttentionRaisedAt(ctx context.Context, prID int64) (time.Time, error) {
+	var at *time.Time
+	err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN p.state = ? THEN `+attentionRaisedSQL+` END
+FROM prs p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?`,
+		PRNeedsAttention, EventPRNeedsAttention, EventFactoryAttention, prID).Scan(nullTime(&at))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("attention raised at %d: %w", prID, err)
+	}
+	return Deref(at), nil
+}
+
 // BoardFilter selects the rows of Board. The zero value lists every open PR.
 type BoardFilter struct {
 	Repo string // "owner/name" or "name", case-insensitive; "" = every repository
@@ -48,7 +80,7 @@ type BoardRow struct {
 	GHState            string         `json:"gh_state"`
 	UpdatedAt          time.Time      `json:"updated_at"`  // GitHub's updatedAt (prs.gh_updated_at)
 	ActivityAt         time.Time      `json:"activity_at"` // the last activity (PR.Activity): prs.activity_at, else UpdatedAt
-	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at): when a needs_attention began
+	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at), which any write moves
 	HeadSHA            string         `json:"head_sha"`
 	ReviewedSHA        string         `json:"reviewed_sha"`
 	LastReviewEvent    string         `json:"last_review_event"`
@@ -63,6 +95,10 @@ type BoardRow struct {
 	NextEligibleAt     time.Time      `json:"next_eligible_at"`
 	LastError          string         `json:"last_error"`
 	RoundsToday        int            `json:"rounds_today"` // 0 when the stored count is from an earlier day
+	// AttentionSince is when the PR's needs_attention went up: its newest
+	// event that raised one (attentionRaisedSQL), zero in another state or
+	// when no event records it.
+	AttentionSince time.Time `json:"attention_since"`
 	// CIState is the head's check rollup as last seen (prs.ci_state; "" =
 	// none or not seen yet) and CI the last Details' checks (nil until
 	// fetched). CI.SHA differs from HeadSHA until the Details of a new head
@@ -173,11 +209,12 @@ func (s *Store) Board(ctx context.Context, f BoardFilter) ([]BoardRow, error) {
   p.reviewed_at, p.last_review_login, p.identity, sl.name, sl.path, sl.hold_reason, p.pinned, p.muted, p.next_eligible_at,
   p.last_error, p.rounds_today, p.rounds_day, p.ci_state, p.ci_json, p.review_requests_json,
   p.prev_state, p.merged_at, p.closed_at, p.forced, COALESCE(p.activity_at, p.gh_updated_at), p.review_gate_json,
-  p.replies_json, p.replies_read_at, p.release_after, p.updated_at
+  p.replies_json, p.replies_read_at, p.release_after, p.updated_at,
+  CASE WHEN p.state = ? THEN ` + attentionRaisedSQL + ` END
 FROM prs p
 JOIN repos r ON r.id = p.repo_id
 LEFT JOIN slots sl ON sl.pr_id = p.id AND sl.state <> ?`
-	args = append([]any{SlotRemoved}, args...)
+	args = append([]any{PRNeedsAttention, EventPRNeedsAttention, EventFactoryAttention, SlotRemoved}, args...)
 	if len(where) > 0 {
 		q += "\nWHERE " + strings.Join(where, " AND ")
 	}
@@ -203,7 +240,7 @@ func scanBoardRow(sc scanner, today string) (BoardRow, error) {
 		title, author, skip, reviewed, event, login, slot, path, lastE *string
 		hold, roundsDay, ciState, prev                                 *string
 		updated, reviewedAt, nextAt, mergedAt, closedAt, activity      *time.Time
-		readAt, releaseAfter, changed                                  *time.Time
+		readAt, releaseAfter, changed, raised                          *time.Time
 		replies                                                        []Reply
 		forced                                                         bool
 	)
@@ -213,7 +250,7 @@ func scanBoardRow(sc scanner, today string) (BoardRow, error) {
 		nullTime(&reviewedAt), &login, &b.Identity, &slot, &path, &hold, &b.Pinned, &b.Muted, nullTime(&nextAt),
 		&lastE, &b.RoundsToday, &roundsDay, &ciState, jsonCol(&b.CI), jsonCol(&b.ReviewRequests),
 		&prev, nullTime(&mergedAt), nullTime(&closedAt), &forced, nullTime(&activity), jsonCol(&b.ReviewGate),
-		jsonCol(&replies), nullTime(&readAt), nullTime(&releaseAfter), nullTime(&changed))
+		jsonCol(&replies), nullTime(&readAt), nullTime(&releaseAfter), nullTime(&changed), nullTime(&raised))
 	if err != nil {
 		return BoardRow{}, err
 	}
@@ -223,7 +260,7 @@ func scanBoardRow(sc scanner, today string) (BoardRow, error) {
 	b.ReviewedSHA, b.LastReviewEvent, b.LastReviewLogin = Deref(reviewed), Deref(event), Deref(login)
 	b.Slot, b.SlotPath, b.SlotHold, b.LastError = Deref(slot), Deref(path), Deref(hold), Deref(lastE)
 	b.UpdatedAt, b.ActivityAt, b.LastReviewAt, b.NextEligibleAt = Deref(updated), Deref(activity), Deref(reviewedAt), Deref(nextAt)
-	b.CIState, b.ChangedAt = Deref(ciState), Deref(changed)
+	b.CIState, b.ChangedAt, b.AttentionSince = Deref(ciState), Deref(changed), Deref(raised)
 	b.PrevState, b.MergedAt, b.ClosedAt, b.ReleaseAfter = Deref(prev), Deref(mergedAt), Deref(closedAt), Deref(releaseAfter)
 	b.MergedUnreviewed = IsMergedUnreviewed(b.GHState, b.PrevState, b.HeadSHA, b.ReviewedSHA, b.Muted, forced)
 	b.FlagDismissed = IsFlagDismissed(b.GHState, b.PrevState, b.HeadSHA, b.ReviewedSHA, b.Muted, forced)

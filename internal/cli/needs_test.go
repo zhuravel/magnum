@@ -4,17 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 // needsPID is the fake factory daemon's pid in these tests.
@@ -125,20 +129,16 @@ func TestNeedsListsWhatWaitsOnYouFromBothDaemons(t *testing.T) {
 	}
 
 	c := loaded(t, f.Ctx)
-	status := factoryNeeds(c, needsPID)
+	status := factoryNeeds(c, needsPID, nil)
 	if status == nil || status.Count != got.Count || !slices.Equal(needKeys(status.Items), want) {
 		t.Fatalf("factory status's needs_you = %+v, want the same %d items", status, got.Count)
 	}
-	st := openMagnumQuery(c.Layout)
-	if st == nil {
-		t.Fatal("magnum's registry does not open for a read")
-	}
-	defer st.Close()
 	src := &factoryScreenSource{c: c, now: inspNow}
-	if l := src.needs(context.Background(), st, needsPID); l.Len() != got.Count || !slices.Equal(needKeys(l.Items), want) {
+	defer src.close()
+	if l := src.needs(context.Background(), needsPID, nil); l.Len() != got.Count || !slices.Equal(needKeys(l.Items), want) {
 		t.Fatalf("the factory screen's list = %v, want %v", needKeys(l.Items), want)
 	}
-	if l := src.needs(context.Background(), st, 0); l.Factory || slices.Contains(needKeys(l.Items), "7") {
+	if l := src.needs(context.Background(), 0, nil); l.Factory || slices.Contains(needKeys(l.Items), "7") {
 		t.Fatalf("with no factory daemon the list still has its items: %+v", l)
 	}
 }
@@ -160,9 +160,246 @@ func TestBoardNeedsReadTheBoardsOwnRows(t *testing.T) {
 	if _, err := src(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	kept := boardNeeds(c, d, tap)(context.Background())
-	own := boardNeeds(c, d, nil)(context.Background())
+	withTap, withoutTap := newBoardNeeds(c, d, tap), newBoardNeeds(c, d, nil)
+	defer withTap.close()
+	defer withoutTap.close()
+	kept := withTap.list(context.Background())
+	own := withoutTap.list(context.Background())
 	if kept.Len() != 5 || !slices.Equal(needKeys(kept.Items), needKeys(own.Items)) {
 		t.Fatalf("from the load's rows %v, from its own read %v", needKeys(kept.Items), needKeys(own.Items))
+	}
+}
+
+// An attention that a fix waiting in line will take is not yours yet: the
+// board's row says when that fix starts (FixHeld: magnum's held fix,
+// engine.KVPRFixHeld, in engine.HeldFixStarts' words; the first cycle the
+// factory holds in line on a PR it fixes, factoryread.FixLoop.Starts), and
+// what waits on you leaves the PR out, as the factory screen's home does
+// (heldFixWait). An attention with no fix in line is listed.
+func TestAnAttentionAFixInLineTakesIsNotListed(t *testing.T) {
+	storetest.Serial(t)
+	_, st, d, now := statusFixture(t)
+	f := newFixFactory(t, st, d.Layout)
+	held := needsYou(t, st, trialRepo, 1)
+	f.kv(engine.KVPRFixHeld(held.ID), map[string]any{"at": now, "head": held.HeadSHA, "by": "magnum fix", "why": "github_budget"})
+	queued := needsYou(t, st, trialRepo, 2)
+	f.own(queued)
+	f.work(trialRepo, 2, registry.PRWorkQueued, 1, nil)
+	needsYou(t, st, trialRepo, 3)
+	rows := boardAt(t, d, now, trialRepo)
+	if rows[1].FixHeld != "when the GitHub budget recovers" || rows[2].FixHeld == "" || rows[3].FixHeld != "" {
+		t.Fatalf("FixHeld: #1 %q, #2 %q, #3 %q; want magnum's held fix's start, the factory's queued one's, none",
+			rows[1].FixHeld, rows[2].FixHeld, rows[3].FixHeld)
+	}
+	items := tui.ReviewNeeds([]tui.PRBoardRow{rows[1], rows[2], rows[3]})
+	if keys := needKeys(items); !slices.Equal(keys, []string{trialRepo + "#3"}) {
+		t.Fatalf("listed %v, want the attention no fix takes alone", keys)
+	}
+}
+
+// The board's rows say since when an attention and a stalemate wait on you
+// (AttentionSince: the event that raised the attention; StalemateSince:
+// the flag's own time), which a later write of the PR's row leaves where
+// they were, and the list counts from there.
+func TestTheBoardsRowsSayWhenTheAttentionAndTheStalemateBegan(t *testing.T) {
+	storetest.Serial(t)
+	_, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	raised, flagged := now.Add(-72*time.Hour), now.Add(-30*time.Hour)
+	needsYou(t, st, trialRepo, 1)
+	if _, err := st.AppendEvent(ctx, store.Event{At: raised, Level: "warn", Subject: new("pr:" + trialRepo + "#1"),
+		Kind: store.EventPRNeedsAttention, Message: "needs attention"}); err != nil {
+		t.Fatal(err)
+	}
+	_, argued := inspSeedPR(t, st, trialRepo, 2, store.PRReviewed, func(u *store.PRUpdate) { u.Set("reviewed_sha", "h2") })
+	b, err := json.Marshal(engine.Stalemate{Since: flagged, Threads: []engine.StalemateThread{{ID: "T1", URL: "https://github.com/" + trialRepo + "/pull/2#r1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV(ctx, engine.KVPRStalemate(argued.ID), string(b)); err != nil {
+		t.Fatal(err)
+	}
+	rows := boardAt(t, d, now, trialRepo)
+	if r := rows[1]; !r.AttentionSince.Equal(raised) {
+		t.Errorf("#1's attention since %v (row changed %v), want %v", r.AttentionSince, r.ChangedAt, raised)
+	}
+	if r := rows[2]; !r.StalemateSince.Equal(flagged) || len(r.Stalemate) != 1 {
+		t.Errorf("#2's stalemate %v since %v, want since %v", r.Stalemate, r.StalemateSince, flagged)
+	}
+}
+
+// countingMagnum is ownOnlyMagnum counting its reads of your own PRs.
+type countingMagnum struct {
+	ownOnlyMagnum
+	reads *atomic.Int64
+}
+
+func (m countingMagnum) OwnPRs(ctx context.Context) ([]factory.PRState, error) {
+	m.reads.Add(1)
+	return m.ownOnlyMagnum.OwnPRs(ctx)
+}
+
+// mergeIsYours is your own open PR example/widget#12 that magnum approved
+// and whose merge is yours, as magnum's registry tells it since 3h before
+// now.
+func mergeIsYours(now time.Time) factory.PRState {
+	head := strings.Repeat("a1", 20)
+	return factory.PRState{Ref: factory.PRRef{Repo: "example/widget", Number: 12}, ID: 5, Title: "[PR-28100] Coupon rounding",
+		URL: "https://github.com/example/widget/pull/12", Found: true, DaemonUp: true, Watched: true, OpenWatch: true,
+		GHState: store.GHOpen, State: store.PRReviewed, AuthorLogin: "zhuravel", Head: head, UpdatedAt: now.Add(-3 * time.Hour),
+		HasOpen: true, Open: engine.OpenVerdict{Verdict: engine.OpenIdle, Why: "nothing open at a1a1a1a · approved, merge is yours",
+			Head: head, At: now.Add(-3 * time.Hour)},
+		Approved: true, Gate: &store.ReviewGate{Decision: "APPROVED"}}
+}
+
+// What the factory screen's home puts in NEEDS YOU is in every list of what
+// waits on you: a task's questions the factory's registry holds (whether or
+// not its daemon listed them) and your own PR whose merge is yours, which
+// only home's builders name. `magnum needs`, the PR board's line, the
+// factory screen's and `magnum factory status --json`'s needs_you list the
+// same items. Before, they joined only the factory daemon's list and the
+// board's rows, so a PR in NEEDS YOU could sit there while the line said
+// nothing waited.
+func TestEveryListHasWhatHomePutsInNeedsYou(t *testing.T) {
+	f, now := needsFixture(t)
+	needs, _, _ := seedStatusTasks(t, f.Ctx.Layout)
+	m := ownOnlyMagnum{own: []factory.PRState{mergeIsYours(now)}}
+	withStatusMagnum(t, m)
+	task, pr := strconv.FormatInt(needs.ID, 10), "example/widget#12"
+
+	if code := f.run("needs", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.Err.String())
+	}
+	var got needsJSON
+	if err := json.Unmarshal(f.Out.Bytes(), &got); err != nil {
+		t.Fatalf("%v\n%s", err, f.Out.String())
+	}
+	keys := needKeys(got.Items)
+	if !slices.Contains(keys, task) || !slices.Contains(keys, pr) || got.Count != 7 {
+		t.Fatalf("magnum needs lists %v, want the 5 of both daemons and home's task %s and PR %s", keys, task, pr)
+	}
+	for _, it := range got.Items {
+		switch it.Key {
+		case pr:
+			if it.Wait != "approved, merge is yours" || it.Topic != "Coupon rounding" || !it.Since.Equal(now.Add(-3*time.Hour)) {
+				t.Errorf("your PR's item %+v", it)
+			}
+		case task:
+			if it.Topic != "Points vanish" || it.Kind != needyou.KindTask {
+				t.Errorf("the task's item %+v", it)
+			}
+		}
+	}
+
+	c := loaded(t, f.Ctx)
+	st := openMagnumQuery(c.Layout)
+	if st == nil {
+		t.Fatal("magnum's registry does not open for a read")
+	}
+	defer st.Close()
+	board := newBoardNeeds(c, statusDeps{Store: st, Config: c.Config}, nil)
+	defer board.close()
+	if l := board.list(context.Background()); !slices.Equal(needKeys(l.Items), keys) {
+		t.Errorf("the board's list %v, want %v", needKeys(l.Items), keys)
+	}
+	src := &factoryScreenSource{c: c, now: inspNow, magnum: m}
+	defer src.close()
+	frame, err := src.Frame(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frame.Needs == nil || !slices.Equal(needKeys(frame.Needs.Items), keys) {
+		t.Errorf("the factory screen's list %+v, want %v", frame.Needs, keys)
+	}
+	reg, err := registry.Open(c.Layout.FactoryDB(), registry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	_, home := factoryStatusRows(c, reg, needsPID, now)
+	if status := factoryNeeds(c, needsPID, home); status == nil || !slices.Equal(needKeys(status.Items), keys) {
+		t.Errorf("factory status's needs_you %+v, want %v", status, keys)
+	}
+}
+
+// The parts of what waits on you a screen's own frame does not read are
+// read at most once per needsRefresh, with one board source on one opening
+// of magnum's registry for the screen's life (the factory screen's review
+// rows) and one reader of home for the board's: a PR that needs you since
+// shows once five seconds passed, not on every frame.
+func TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds(t *testing.T) {
+	f, now := needsFixture(t)
+	c := loaded(t, f.Ctx)
+	ctx := context.Background()
+	review := newReviewNeedsRows(c, nil)
+	defer review.close()
+	first, ok := review.read(ctx, now)
+	opened := review.st
+	if !ok || opened == nil {
+		t.Fatalf("the first read: ok %v, registry %v", ok, opened)
+	}
+	w, err := store.Open(c.Layout.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspSeedPR(t, w, "talkable/talkable", 11980, store.PRNeedsAttention, func(u *store.PRUpdate) { u.Set("last_error", "setup failed") })
+	w.Close()
+	if rows, _ := review.read(ctx, now.Add(needsRefresh-time.Second)); len(rows) != len(first) || review.st != opened {
+		t.Errorf("within %v: %d rows (opened again: %v), want the %d read before", needsRefresh, len(rows), review.st != opened, len(first))
+	}
+	if rows, _ := review.read(ctx, now.Add(needsRefresh)); len(rows) != len(first)+1 || review.st != opened {
+		t.Errorf("after %v: %d rows (opened again: %v), want the new PR too", needsRefresh, len(rows), review.st != opened)
+	}
+
+	reads := &atomic.Int64{}
+	withStatusMagnum(t, countingMagnum{ownOnlyMagnum{own: []factory.PRState{mergeIsYours(now)}}, reads})
+	home := newHomeNeedsRows(c)
+	defer home.close()
+	at := now
+	home.src.now = func() time.Time { return at }
+	for _, step := range []time.Duration{0, time.Second, needsRefresh - time.Second, needsRefresh} {
+		at = now.Add(step)
+		if items := home.read(ctx, needsPID); len(items) != 1 {
+			t.Fatalf("home's items at +%v: %+v, want your PR", step, items)
+		}
+	}
+	if n := reads.Load(); n != 2 {
+		t.Errorf("home read %d times in %v, want twice", n, needsRefresh)
+	}
+}
+
+// `magnum factory status --help` says what its needs_you is: the list
+// `magnum needs` prints, with home's rows in NEEDS YOU and magnum's open
+// PRs, one item per PR. Before, it said needs_you was the daemon's own list.
+func TestFactoryStatusHelpSaysNeedsYouIsTheOneList(t *testing.T) {
+	c, out, _ := bareContext(t)
+	if code := execute(c, []string{"factory", "status", "--help"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	help := strings.Join(strings.Fields(out.String()), " ")
+	for _, want := range []string{"the list `magnum needs --json` prints", "NEEDS YOU", "one item per PR"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("factory status --help lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// The PR board and `magnum needs` read home's rows without migrating the
+// factory's registry, even with no factory daemon to refuse it: one of an
+// older schema than this build's gives no rows and stays as it was. Only
+// the factory's own commands migrate it.
+func TestHomesRowsForTheListNeverMigrateTheFactorysRegistry(t *testing.T) {
+	f, _ := needsFixture(t)
+	c := loaded(t, f.Ctx)
+	db := c.Layout.FactoryDB()
+	writeFactoryRegistryAt(t, db, 1)
+	withStatusMagnum(t, ownOnlyMagnum{})
+	home := newHomeNeedsRows(c)
+	defer home.close()
+	if items := home.read(context.Background(), 0); len(items) != 0 {
+		t.Errorf("home's items from a registry of another schema: %+v", items)
+	}
+	if v := factorySchema(t, db); v != 1 {
+		t.Fatalf("user_version %d after the list's read, want 1 (untouched)", v)
 	}
 }

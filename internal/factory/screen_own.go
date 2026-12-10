@@ -109,7 +109,8 @@ func prKey(r PRRef) string { return fmt.Sprintf("%s#%d", strings.ToLower(r.Repo)
 
 // ownRow is your own PR st's row on home and its card (for b: its page),
 // with its CI, FINDINGS and APPR cells, waiting since its wait began (the
-// verdict's Since, a loop's start, an attention's row change), else since
+// verdict's Since, a loop's start, an attention's raise or a stalemate's
+// flag: attentionWait), else since
 // its last activity on GitHub, never magnum's last write of its row. It
 // is magnumWait's wait, as a published task's row says it: in NEEDS YOU
 // when it is on you, in WAITS ON OTHERS when it waits on others, and dim

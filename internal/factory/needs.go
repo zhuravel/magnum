@@ -204,7 +204,7 @@ func (e *Engine) blockerNeeds() []NeedItem {
 // its title (needyou.Topic: its ticket's summary, or its prompt's title).
 func taskNeed(t registry.Task, words, line string, since time.Time) NeedItem {
 	return NeedItem{Key: strconv.FormatInt(t.ID, 10), Kind: NeedTask, Line: line, Wait: needWait(words),
-		Words: words, Repo: t.Repo, Task: t.ID, PR: t.PRNumber, Since: since.UTC(), Topic: needyou.Topic(scrub.Text(t.Title))}
+		Words: words, Repo: t.Repo, Task: t.ID, PR: t.PRNumber, Since: since.UTC(), Topic: needyou.Topic(scrub.Text(t.Title), t.JiraKey)}
 }
 
 // needWait is the short wait of an alert's words (scrubbed, as Engine.event

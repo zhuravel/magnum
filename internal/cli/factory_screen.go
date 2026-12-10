@@ -123,6 +123,7 @@ type factoryScreenSource struct {
 	mu     sync.Mutex
 	reg    *registry.Registry
 	agents *store.Store
+	review *reviewNeedsRows // needs.go: the review daemon's rows for what waits on you
 
 	// cards are the ready cards the last frame drew, by task.
 	cards atomic.Pointer[map[int64]factory.ReadyCardFile]
@@ -185,9 +186,32 @@ func openFactoryAgentsStore(l paths.Layout) (*store.Store, error) {
 	}})
 }
 
+// hasRegistry reports whether the source holds the factory's registry.
+func (s *factoryScreenSource) hasRegistry() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reg != nil
+}
+
+// setRegistry has the source read reg, which close closes; a registry it
+// holds already stays, and reg is closed.
+func (s *factoryScreenSource) setRegistry(reg *registry.Registry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reg != nil {
+		reg.Close()
+		return
+	}
+	s.reg = reg
+}
+
 func (s *factoryScreenSource) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.review != nil {
+		s.review.close()
+		s.review = nil
+	}
 	if s.reg != nil {
 		s.reg.Close()
 		s.reg = nil
@@ -267,7 +291,7 @@ func (s *factoryScreenSource) Frame(ctx context.Context) (tui.FactoryData, error
 		defer st.Close()
 	}
 	s.prFacts(ctx, &d, reg, st)
-	needs := s.needs(ctx, st, fpid) // needs.go: what waits on you, from both daemons
+	needs := s.needs(ctx, fpid, tui.HomeNeeds(d.Rows)) // needs.go: what waits on you, from both daemons and home
 	d.Needs = &needs
 	if short, long := factoryScreenControlLines(ctx, s.c, fpid, s.now()); len(short) > 0 { // status_daemons.go: first, the most pressing
 		d.Blocking, d.BlockingLong = append(short, d.Blocking...), append(long, d.BlockingLong...)

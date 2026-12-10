@@ -255,6 +255,48 @@ func openWatchConfig() *config.Config {
 	return cfg
 }
 
+// A PR's attention and stalemate wait on you since they went up (the event
+// that raised the attention, the stalemate's own Since), which a later
+// write of magnum's row leaves where they were: the screens count their
+// wait from there, never from the row's last write.
+func TestPRStatesReadWhenTheAttentionAndTheStalemateBegan(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	head := strings.Repeat("ab", 20)
+	argued := magnumPR(t, st, 7, head, nil)
+	attn := magnumPR(t, st, 9, head, nil)
+	if err := st.TransitionPR(ctx, attn.ID, nil, store.PRNeedsAttention, func(u *store.PRUpdate) {
+		u.Set("last_error", "judge reported a blocker: the slot's database is gone")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raised, flagged := now.Add(-72*time.Hour), now.Add(-30*time.Hour)
+	if _, err := st.AppendEvent(ctx, store.Event{At: raised, Level: "warn", Subject: new("pr:example/shop#9"), Kind: store.EventPRNeedsAttention,
+		Message: "needs attention"}); err != nil {
+		t.Fatal(err)
+	}
+	setKV(t, st, engine.KVPRAttention(attn.ID), "blocked")
+	setKV(t, st, engine.KVPRStalemate(argued.ID), engine.Stalemate{Since: flagged,
+		Threads: []engine.StalemateThread{{ID: "T1", URL: "https://github.com/example/shop/pull/7#r1"}}})
+	for _, pr := range []store.PR{argued, attn} { // a later poll's write of the rows
+		if err := st.UpdatePR(ctx, pr.ID, func(u *store.PRUpdate) { u.Set("activity_at", now) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := []PRRef{{"example/shop", 7}, {"example/shop", 9}}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[refs[0]]; !v.Stalemate || !v.StalemateSince.Equal(flagged) {
+		t.Errorf("#7's stalemate %v since %v, want since %v", v.Stalemate, v.StalemateSince, flagged)
+	}
+	if v := views[refs[1]]; v.State != store.PRNeedsAttention || !v.AttentionSince.Equal(raised) {
+		t.Errorf("#9's attention since %v (row written %v), want %v", v.AttentionSince, v.UpdatedAt, raised)
+	}
+}
+
 // The factory reads magnum's registry for its PRs and never migrates it:
 // one a migration behind this build (magnum's daemon still runs the build
 // before) or one ahead of it (a newer magnum) is an error, and the file is

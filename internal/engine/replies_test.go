@@ -565,6 +565,47 @@ func TestAThreadMagnumStoppedArguingInFlagsThePRUntilTheOperatorActs(t *testing.
 	}
 }
 
+// A stalemate waits on the operator since the round that raised it
+// (Stalemate.Since, which the screens and the list of what waits on you
+// show): a later round that flags another thread too keeps that time, and
+// any other write of the PR leaves it; once the flag is gone, the next one
+// starts at its own round. Before, the screens took magnum's last write of
+// the PR row, which every poll moves.
+func TestAStalemateKeepsTheTimeItWasRaised(t *testing.T) {
+	h := newHarness(t)
+	h.reviewedPR(2, "b1")
+	a := pipeline.StopThread{ID: "PRRT_A", URL: "https://github.com/talkable/talkable/pull/2#discussion_r1", LastReply: 206}
+	b := pipeline.StopThread{ID: "PRRT_B", URL: "https://github.com/talkable/talkable/pull/2#discussion_r2", LastReply: 306}
+	round := func(stops ...pipeline.StopThread) (Stalemate, time.Time) {
+		t.Helper()
+		repliedRounds(h, stops...)
+		h.advance(3 * time.Hour)
+		reqPoll(h, prSpec{n: 2, head: "b1", remarks: []github.Remark{threadReply(h, "alice")}})
+		h.advance(3 * time.Minute)
+		at := h.clock.Now()
+		h.tick()
+		pr := h.wantState(2, store.PRReviewed)
+		v, _ := kvValue(h, KVPRStalemate(pr.ID))
+		st, _ := ParseStalemate(v)
+		return st, at
+	}
+	first, raised := round(a)
+	if len(first.Threads) != 1 || first.Since.Before(raised) || first.Since.After(h.clock.Now()) {
+		t.Fatalf("the first flag %+v: want its round's time (%v)", first, raised)
+	}
+	grown, _ := round(a, b)
+	if len(grown.Threads) != 2 || !grown.Since.Equal(first.Since) {
+		t.Fatalf("a second thread: flag %+v, want the first's time %v", grown, first.Since)
+	}
+	if cleared, _ := round(); len(cleared.Threads) != 0 {
+		t.Fatalf("the judge settled both: flag %+v", cleared)
+	}
+	again, at := round(a)
+	if len(again.Threads) != 1 || again.Since.Before(at) {
+		t.Fatalf("a flag after none: %+v, want its own round's time (%v)", again, at)
+	}
+}
+
 // A round whose judge settles a stopped thread (pipeline.RoundResult.Stops
 // leaves it out: the judge accepted the answer) clears the flag an earlier
 // round raised, and marks nothing seen: when a later round's judge holds the

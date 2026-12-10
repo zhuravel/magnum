@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -36,8 +37,12 @@ func KVPRStalemate(prID int64) string { return fmt.Sprintf("pr.%d.stalemate", pr
 func kvPRStalemateSeen(prID int64) string { return fmt.Sprintf("pr.%d.stalemate_seen", prID) }
 
 // Stalemate is the threads where magnum stopped arguing (KVPRStalemate).
+// Since is when the flag went up: the round that raised it, which later
+// rounds that flag more threads keep (zero in a flag written before it was
+// recorded).
 type Stalemate struct {
 	Threads []StalemateThread `json:"threads"`
+	Since   time.Time         `json:"since,omitzero"`
 }
 
 // StalemateThread is one of them.
@@ -82,10 +87,14 @@ func (e *Engine) noteStalemates(ctx context.Context, repo store.Repo, pr store.P
 		}
 	}
 	prevRaw, _ := e.getKV(ctx, KVPRStalemate(pr.ID))
-	prev, _ := ParseStalemate(prevRaw)
+	prev, flagged := ParseStalemate(prevRaw)
 	if len(cur.Threads) == 0 {
 		e.delKV(ctx, KVPRStalemate(pr.ID))
 		return
+	}
+	cur.Since = prev.Since
+	if !flagged {
+		cur.Since = e.now()
 	}
 	b, err := json.Marshal(cur)
 	if err != nil || string(b) == prevRaw {
