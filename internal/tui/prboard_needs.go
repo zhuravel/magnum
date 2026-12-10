@@ -23,8 +23,9 @@ func (m prBoardModel) waitsLine(w int) string {
 
 // waitsHint is what the waits line says of the oldest wait on the board:
 // that n jumps to it while its PR is in view, else that n jumps to the
-// oldest one in view, else where it is (the factory's own on the factory
-// screen; the review daemon's PR outside this view).
+// oldest one in view, else where it is (the factory's own, and your own PR
+// the board leaves to the factory screen, on the factory screen; another
+// PR of the review daemon outside this view).
 func (m prBoardModel) waitsHint() string {
 	items := m.needs.Items
 	switch {
@@ -34,10 +35,21 @@ func (m prBoardModel) waitsHint() string {
 		return boardWaitsKey + " jumps to it"
 	case slices.ContainsFunc(items[1:], func(it needyou.Item) bool { return m.waitRow(it) >= 0 }):
 		return boardWaitsKey + " jumps to the oldest here"
-	case items[0].Daemon == needyou.DaemonReview:
-		return "not in this view"
+	case m.onFactory(items[0]):
+		return "on the factory screen"
 	}
-	return "on the factory screen"
+	return "not in this view"
+}
+
+// onFactory reports whether wait it is on the factory screen rather than
+// the board: the factory's own, or your own PR the board leaves there
+// (PRBoardOptions.OwnOnFactory).
+func (m prBoardModel) onFactory(it needyou.Item) bool {
+	if it.Daemon != needyou.DaemonReview {
+		return true
+	}
+	k := it.PRKey()
+	return k != "" && m.opts.OwnOnFactory != nil && m.opts.OwnOnFactory(k)
 }
 
 // waitRow is the index in view of the row of item it's PR, -1 when the
@@ -83,7 +95,7 @@ func (m prBoardModel) jumpWait() (prBoardModel, tea.Cmd) {
 		}
 	}
 	text := "Nothing that waits on you is in this view."
-	if items[0].Daemon == needyou.DaemonFactory {
+	if m.onFactory(items[0]) {
 		text = "Nothing that waits on you is in this view: the oldest is on the factory screen."
 	}
 	cmd := m.note(text)

@@ -96,8 +96,9 @@ type BoardRow struct {
 	LastError          string         `json:"last_error"`
 	RoundsToday        int            `json:"rounds_today"` // 0 when the stored count is from an earlier day
 	// AttentionSince is when the PR's needs_attention went up: its newest
-	// event that raised one (attentionRaisedSQL), zero in another state or
-	// when no event records it.
+	// event that raised one (attentionRaisedSQL), which Prune keeps while the
+	// PR stays there; zero in another state, or when no event records it (a
+	// prune of a build before that took it).
 	AttentionSince time.Time `json:"attention_since"`
 	// CIState is the head's check rollup as last seen (prs.ci_state; "" =
 	// none or not seen yet) and CI the last Details' checks (nil until

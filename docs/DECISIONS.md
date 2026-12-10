@@ -9745,8 +9745,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
   it: its newest `pr.needs_attention` or `fix.factory_attention` event at level warn (the factory's lift is
   the same kind at level info). The events table already held these, so this needs no migration
   (`store.AttentionRaisedAt`, and a subquery of the board's query for a PR in needs_attention). A stalemate
-  waits since magnum first flagged its threads: `engine.Stalemate.Since`, which later rounds keep. A row
-  without either time falls back to its last write.
+  waits since magnum first flagged its threads: `engine.Stalemate.Since`, which later rounds keep. Neither
+  time ever falls back to the row's last write. A second review found two gaps. First, `store.Prune` removed
+  the raise event after `[daemon] keep_events`, so an attention older than 30 days lost its start. The prune
+  now keeps the newest raise event of every PR that is still in needs_attention, as it keeps the step rows. This
+  needs no migration and also covers every attention raised within the window before this build. Second, a
+  flag that an earlier build wrote has no `Since`. At its start, the review daemon gives such a flag the oldest
+  time that the registry proves (`dateStalemates`). Each of its threads holds its answer since the newest
+  `pr.stalemate` event that names it, so the flag stood since the oldest of those. With no such event left,
+  the time is the start itself, and the flag keeps it. An attention whose raise event a prune of an earlier
+  build removed has no provable start. It shows no age and comes last, which is honest, and that set only
+  shrinks.
 
   An attention that a fix waiting in line will take is not yours yet. The board's row now carries `FixHeld`
   (magnum's held fix, `engine.KVPRFixHeld`, and the factory's first cycle in line, `FixLoop.Starts`), and
@@ -9760,15 +9769,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   should be. Each screen reads the part that its frame does not read at most every 5 seconds, with one reader
   for its life: the factory screen keeps one board source on one read-only opening of magnum's registry, and
   the board keeps one reader of home. This replaces the "not done" note of the entry above. The board and
-  `magnum needs` read home without migrating the factory's registry: a registry of another schema gives no
-  rows, and only the factory's own commands migrate it.
+  `magnum needs` read home without migrating the factory's registry, and only the factory's own commands
+  migrate it.
+
+  A part of the list that was not read must never look like nothing waits. A factory registry of another
+  schema (a new factory migration, while the factory daemon still runs the build before) first dropped all of
+  home's rows, your own PRs too. Now home reads your own PRs from magnum's registry without the factory's, and
+  the list says that home was not read in full (`needyou.List.HomeUnread`, `home_unread` in JSON). A failed read
+  of your own PRs sets it too. The red line says `the factory's home not read` right after the count, or beside
+  `nothing waits on you`, and `magnum needs` says it in its note. We made the flag negative so that a zero
+  `List`, as every older test and caller builds it, still reads as complete. `magnum needs` also opens magnum's
+  registry for a query only (`openMagnumQuery`): it no longer creates a missing registry or migrates an old one.
+
+  Two smaller points. A muted PR in needs_attention keeps its attention pill on the board, and home keeps your
+  own such PR in NEEDS YOU (`offOf` reads the attention before the mute), so the list keeps it too. The second
+  review thought that home put it in LEFT ALONE, but the code and a test case show NEEDS YOU. With `[board]
+  own_prs = "factory"`, the board's hint for a wait of your own PR says `on the factory screen`, not `not in
+  this view` (`PRBoardOptions.OwnOnFactory`, from home's own PRs and the rows that the board leaves out).
 
   Tests: TestEveryHomeRowInNeedsYouHasAnItem, TestEveryRowTheBoardMarksAsNeedingYouHasAnItem,
   TestEveryListHasWhatHomePutsInNeedsYou, TestAnAttentionWaitsSinceItWasRaised,
   TestAStalemateKeepsTheTimeItWasRaised, TestPRStatesReadWhenTheAttentionAndTheStalemateBegan,
   TestAnOwnPRsAttentionAndStalemateWaitSinceTheyWentUp, TestTheBoardsRowsSayWhenTheAttentionAndTheStalemateBegan,
   TestAnAttentionAFixInLineTakesIsNotListed, TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds,
-  TestHomesRowsForTheListNeverMigrateTheFactorysRegistry, TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestMergeListsEachPROnceOldestFirst and
+  TestAnUnreadableHomeStillListsYourPRsAndSaysSo, TestTheWaitsLineSaysWhenHomeWasNotRead,
+  TestNeedsCreatesNoRegistryAndMigratesNone, TestPruneKeepsTheRaiseOfAnAttentionThatStillWaits,
+  TestAStalemateFlaggedBeforeItsTimeWasKeptTakesTheTimeItsEventsProve,
+  TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen, TestTheBoardKnowsWhichWaitsAreYourOwnPRsOnTheFactoryScreen,
+  TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestMergeListsEachPROnceOldestFirst and
   TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
 
 ## Operations

@@ -29,10 +29,14 @@ func reviewRow(n int, title string) PRBoardRow {
 // fresh verdict that needs you or its staging deploy before the merge
 // (since the verdict began), and magnum's approval that needs yours (since
 // magnum's review); each about its title without its tracker key (the
-// issue key the board found too), a start the row does not know being its
-// last activity. A PR a fixer works on or has in line (magnum's held fix,
-// the factory's first cycle in line), a closed PR, one whose verdict is
-// stale and one whose round is due wait on nobody.
+// issue key the board found too). An attention or a stalemate whose start
+// no record keeps has no start (it sorts last), never the row's last
+// write, which every poll moves; another start the row does not know is
+// its last activity. A muted PR whose attention pill shows waits on you,
+// as the factory screen's home says of your own. A PR a fixer works on or
+// has in line (magnum's held fix, the factory's first cycle in line), a
+// closed PR, one whose verdict is stale and one whose round is due wait on
+// nobody.
 func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 	raised, changed, verdict, reviewed := boardNow.Add(-72*time.Hour), boardNow.Add(-2*time.Minute), boardNow.Add(-2*time.Hour), boardNow.Add(-90*time.Minute)
 	attention := reviewRow(1, "[PR-28013] Add Tailwind tokens to the theme")
@@ -64,9 +68,13 @@ func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 	queuedArgued.State, queuedArgued.Stalemate = "queued", []string{"https://github.com/example/shop/pull/14#discussion_r1"}
 	attentionUnknown := reviewRow(15, "Raised before the record")
 	attentionUnknown.State, attentionUnknown.ChangedAt = "needs_attention", changed
+	stalemateUnknown := reviewRow(16, "Flagged before the record")
+	stalemateUnknown.Stalemate, stalemateUnknown.ChangedAt = []string{"https://github.com/example/shop/pull/16#discussion_r1"}, changed
+	muted := reviewRow(17, "Muted while it needed you")
+	muted.State, muted.Muted, muted.AttentionSince = "needs_attention", true, raised
 
 	got := ReviewNeeds([]PRBoardRow{attention, fixing, stalemate, yours, stale, deploy, approve, lift, due, closed, held, heldArgued,
-		queuedArgued, attentionUnknown})
+		queuedArgued, attentionUnknown, stalemateUnknown, muted})
 	type want struct {
 		key, wait, topic string
 		since            time.Time
@@ -78,7 +86,9 @@ func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 		{"example/shop#6", "deploy first", "Deploy first", verdict},
 		{"example/shop#7", "your approval", "", reviewed},
 		{"example/shop#8", "lift your ✗", "Lift", boardNow.Add(-24 * time.Hour)},
-		{"example/shop#15", "needs attention", "Raised before the record", changed},
+		{"example/shop#15", "needs attention", "Raised before the record", time.Time{}},
+		{"example/shop#16", "stalemate", "Flagged before the record", time.Time{}},
+		{"example/shop#17", "needs attention", "Muted while it needed you", raised},
 	}
 	if len(got) != len(wants) {
 		t.Fatalf("ReviewNeeds = %+v, want %d items", got, len(wants))
@@ -99,7 +109,7 @@ func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 // daemon's part of the list, and no other row has one: over every mix of
 // what a row can carry (its state, a stalemate, your own PR's verdict and
 // staging deploy, magnum's approval that needs yours, a fixer at work or
-// in line, a Codex flag, a draft, a PR GitHub closed, as the board's
+// in line, a Codex flag, a draft, a mute, a PR GitHub closed, as the board's
 // source fills them: magnum's approval of an open PR that is not a draft,
 // a verdict and a stalemate of an open one), the board's own
 // painter says what the row shows (its state cell: the needs-you pill,
@@ -120,7 +130,7 @@ func TestEveryRowTheBoardMarksAsNeedingYouHasAnItem(t *testing.T) {
 				for _, deploy := range []string{"", "deploy to a staging before the merge"} {
 					for _, needsMe := range []string{"", NeedsMeApprove, NeedsMeLift} {
 						for _, fix := range [][2]string{{"", ""}, {"fixing 1/3 · claude-fix", ""}, {"", "after the restart"}} {
-							for _, other := range []string{"", "draft", "merged", "flag"} {
+							for _, other := range []string{"", "draft", "merged", "flag", "muted"} {
 								n++
 								r := reviewRow(n, "Row "+strconv.Itoa(n))
 								r.State, r.DeployFirst, r.NeedsMe, r.Fixing, r.FixHeld = state, deploy, needsMe, fix[0], fix[1]
@@ -138,6 +148,8 @@ func TestEveryRowTheBoardMarksAsNeedingYouHasAnItem(t *testing.T) {
 									r.GHState, r.NeedsMe, r.Stalemate, r.Open = "MERGED", "", nil, nil
 								case "flag":
 									r.CodexFlag = "codex flagged"
+								case "muted":
+									r.Muted = true
 								}
 								rows = append(rows, r)
 							}
@@ -162,9 +174,9 @@ func TestEveryRowTheBoardMarksAsNeedingYouHasAnItem(t *testing.T) {
 		key := "example/shop#" + strconv.Itoa(r.Number)
 		if want := marked && !inLine; want != listed[key] && bad < 10 {
 			bad++
-			t.Errorf("%s (state %s, argued %v, open %+v, deploy %q, needs me %q, fixing %q, held %q, draft %v, %s, flag %q): "+
+			t.Errorf("%s (state %s, argued %v, open %+v, deploy %q, needs me %q, fixing %q, held %q, draft %v, %s, flag %q, muted %v): "+
 				"the board shows %q %q, listed %v", key, r.State, len(r.Stalemate) > 0, r.Open, r.DeployFirst, r.NeedsMe, r.Fixing, r.FixHeld,
-				r.Draft, r.GHState, r.CodexFlag, cell, tag, listed[key])
+				r.Draft, r.GHState, r.CodexFlag, r.Muted, cell, tag, listed[key])
 		}
 	}
 }
@@ -248,6 +260,50 @@ func TestBoardWaitsLineSaysWhatWaitsOnYouInRedUnderTheTitle(t *testing.T) {
 		v, _ := send(t, m, keyMsg(k))
 		mustContain(t, frameLine(viewOf(v), 1), "▲ 4 WAIT ON YOU · oldest 7h12m")
 	}
+}
+
+// When the factory's home was not read in full (needyou.List.HomeUnread:
+// its registry is of another schema than this build's, or the read of your
+// own PRs failed), the waits line says so: beside "nothing waits on you",
+// and in the red line right after the count, which may then miss home's
+// waits. So the line never says that nothing waits while it could not
+// look.
+func TestTheWaitsLineSaysWhenHomeWasNotRead(t *testing.T) {
+	st, g := newStyles(true), newGlyphs(IconsUnicode)
+	none := needyou.List{Factory: true, Review: true, HomeUnread: true}
+	if got := ansi.Strip(waitsLine(st, g, none, boardNow, 200, "")); got != " nothing waits on you · the factory's home not read" {
+		t.Errorf("nothing read of home: line = %q", got)
+	}
+	l := waitsList(boardNow, 1)
+	l.HomeUnread = true
+	want := " ▲ 1 WAITS ON YOU (the factory's home not read) · for 7h12m: talkable/talkable#11920 Fix referral widget alignment on mobile… · " +
+		"your call (fix) · n jumps to it"
+	if got := ansi.Strip(waitsLine(st, g, l, boardNow, 200, "n jumps to it")); got != want {
+		t.Errorf("line = %q\nwant   %q", got, want)
+	}
+	if got := ansi.Strip(waitsLine(st, g, l, boardNow, 80, "n jumps to it")); !strings.HasPrefix(got, " ▲ 1 WAITS ON YOU (the factory's home not read) · for 7h12m: ") {
+		t.Errorf("80 columns: line = %q", got)
+	}
+}
+
+// With [board] own_prs = "factory" the board leaves your own PRs to the
+// factory screen (PRBoardOptions.OwnOnFactory): when the oldest wait is
+// one of them, the line says that it is on the factory screen, and so does
+// n, never that it is not in this view. A board that shows your PRs says
+// that one it does not show is not in this view.
+func TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen(t *testing.T) {
+	own := needyou.Item{Key: "example/widget#12", Kind: needyou.KindPR, Line: "example/widget#12 merge is yours", Wait: "merge is yours",
+		Repo: "example/widget", PR: 12, Since: boardNow.Add(-9 * time.Hour), Daemon: needyou.DaemonReview, Topic: "Coupon rounding"}
+	l := needyou.List{Factory: true, Review: true, Items: []needyou.Item{own}}
+	m, _, _ := newBoard(t, 200, 24, PRBoardOptions{Needs: func(context.Context) needyou.List { return l },
+		OwnOnFactory: func(pr string) bool { return pr == "example/widget#12" }})
+	m, _ = send(t, m, m.loadCmd()())
+	mustContain(t, frameLine(viewOf(m), 1), "Coupon rounding · merge is yours (review) · on the factory screen")
+	m, _ = send(t, m, keyMsg(boardWaitsKey))
+	mustContain(t, viewOf(m), "Nothing that waits on you is in this view: the oldest is on the factory screen.")
+
+	plain := boardWithNeeds(t, 200, 24, l)
+	mustContain(t, frameLine(viewOf(plain), 1), "Coupon rounding · merge is yours (review) · not in this view")
 }
 
 // A narrow board cuts the waits line to its width, never onto a second

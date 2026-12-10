@@ -3,6 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -25,9 +29,9 @@ import (
 const needsPID = 4242
 
 // needsFixture is an inspect fixture whose registry holds seedNeedsMe's
-// PRs and #11970, which needs attention, titled with a tracker key, and
-// whose factory daemon (pid needsPID, alive) lists task 7's questions and
-// its fix lane's call on #11960, the oldest first.
+// PRs and #11970, which has needed attention for 90 minutes and is titled
+// with a tracker key, and whose factory daemon (pid needsPID, alive) lists
+// task 7's questions and its fix lane's call on #11960, the oldest first.
 func needsFixture(t *testing.T) (*inspFixture, time.Time) {
 	t.Helper()
 	storetest.Serial(t) // swaps controlSys
@@ -47,6 +51,10 @@ func needsFixture(t *testing.T) (*inspFixture, time.Time) {
 		u.Set("last_error", "setup failed: bundle install")
 		u.Set("title", "[PR-28013] Add Tailwind tokens to the theme")
 	})
+	if _, err := st.AppendEvent(context.Background(), store.Event{At: time.Now().Add(-90 * time.Minute), Level: "warn",
+		Subject: new("pr:talkable/talkable#11970"), Kind: store.EventPRNeedsAttention, Message: "needs attention"}); err != nil {
+		t.Fatal(err)
+	}
 	st.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	b, err := json.Marshal(factory.NeedsRecord{PID: needsPID, At: now, Items: []factory.NeedItem{
@@ -129,16 +137,16 @@ func TestNeedsListsWhatWaitsOnYouFromBothDaemons(t *testing.T) {
 	}
 
 	c := loaded(t, f.Ctx)
-	status := factoryNeeds(c, needsPID, nil)
+	status := factoryNeeds(c, needsPID, nil, true)
 	if status == nil || status.Count != got.Count || !slices.Equal(needKeys(status.Items), want) {
 		t.Fatalf("factory status's needs_you = %+v, want the same %d items", status, got.Count)
 	}
 	src := &factoryScreenSource{c: c, now: inspNow}
 	defer src.close()
-	if l := src.needs(context.Background(), needsPID, nil); l.Len() != got.Count || !slices.Equal(needKeys(l.Items), want) {
+	if l := src.needs(context.Background(), needsPID, nil, true); l.Len() != got.Count || !slices.Equal(needKeys(l.Items), want) {
 		t.Fatalf("the factory screen's list = %v, want %v", needKeys(l.Items), want)
 	}
-	if l := src.needs(context.Background(), 0, nil); l.Factory || slices.Contains(needKeys(l.Items), "7") {
+	if l := src.needs(context.Background(), 0, nil, true); l.Factory || slices.Contains(needKeys(l.Items), "7") {
 		t.Fatalf("with no factory daemon the list still has its items: %+v", l)
 	}
 }
@@ -317,7 +325,7 @@ func TestEveryListHasWhatHomePutsInNeedsYou(t *testing.T) {
 	}
 	defer reg.Close()
 	_, home := factoryStatusRows(c, reg, needsPID, now)
-	if status := factoryNeeds(c, needsPID, home); status == nil || !slices.Equal(needKeys(status.Items), keys) {
+	if status := factoryNeeds(c, needsPID, home, true); status == nil || !slices.Equal(needKeys(status.Items), keys) {
 		t.Errorf("factory status's needs_you %+v, want %v", status, keys)
 	}
 }
@@ -359,7 +367,7 @@ func TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds(t *testing.T) {
 	home.src.now = func() time.Time { return at }
 	for _, step := range []time.Duration{0, time.Second, needsRefresh - time.Second, needsRefresh} {
 		at = now.Add(step)
-		if items := home.read(ctx, needsPID); len(items) != 1 {
+		if items, ok := home.read(ctx, needsPID); len(items) != 1 || !ok {
 			t.Fatalf("home's items at +%v: %+v, want your PR", step, items)
 		}
 	}
@@ -384,22 +392,133 @@ func TestFactoryStatusHelpSaysNeedsYouIsTheOneList(t *testing.T) {
 	}
 }
 
-// The PR board and `magnum needs` read home's rows without migrating the
-// factory's registry, even with no factory daemon to refuse it: one of an
-// older schema than this build's gives no rows and stays as it was. Only
-// the factory's own commands migrate it.
-func TestHomesRowsForTheListNeverMigrateTheFactorysRegistry(t *testing.T) {
-	f, _ := needsFixture(t)
+// ownFailsMagnum is magnum's registry whose read of your own PRs fails.
+type ownFailsMagnum struct{ ownOnlyMagnum }
+
+func (ownFailsMagnum) OwnPRs(context.Context) ([]factory.PRState, error) {
+	return nil, errors.New("database is locked")
+}
+
+// When this build cannot read the factory's registry (one of another
+// schema: a factory migration landed while the factory daemon still runs
+// the build before), home's tasks are not read, but your own PRs still
+// are, from magnum's registry, and the list says that home was not read in
+// full (needyou.List.HomeUnread), as `magnum needs` says in its note; the
+// registry stays as it was. A read of your own PRs that fails says the
+// same. Before, every one of home's waits went out of the list, your own
+// PRs' too, and nothing said so.
+func TestAnUnreadableHomeStillListsYourPRsAndSaysSo(t *testing.T) {
+	f, now := needsFixture(t)
 	c := loaded(t, f.Ctx)
 	db := c.Layout.FactoryDB()
 	writeFactoryRegistryAt(t, db, 1)
-	withStatusMagnum(t, ownOnlyMagnum{})
-	home := newHomeNeedsRows(c)
-	defer home.close()
-	if items := home.read(context.Background(), 0); len(items) != 0 {
-		t.Errorf("home's items from a registry of another schema: %+v", items)
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{mergeIsYours(now)}})
+	list := func() needyou.List {
+		t.Helper()
+		b := newBoardNeeds(c, statusDeps{}, nil)
+		defer b.close()
+		return b.list(context.Background())
+	}
+	if l := list(); !slices.Contains(needKeys(l.Items), "example/widget#12") || !l.HomeUnread {
+		t.Errorf("a factory registry of an older schema: home unread %v, items %v; want your PR, and home unread", l.HomeUnread, needKeys(l.Items))
 	}
 	if v := factorySchema(t, db); v != 1 {
 		t.Fatalf("user_version %d after the list's read, want 1 (untouched)", v)
+	}
+	if code := f.run("needs"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.Err.String())
+	}
+	if out := f.Out.String(); !strings.Contains(out, "example/widget#12") || !strings.Contains(out, "the factory's home not read") {
+		t.Errorf("magnum needs:\n%s\nwant your PR and the note that home was not read", out)
+	}
+	f.Out.Reset()
+	if code := f.run("needs", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.Err.String())
+	}
+	var got needyou.List
+	if err := json.Unmarshal(f.Out.Bytes(), &got); err != nil || !got.HomeUnread {
+		t.Errorf("magnum needs --json: home_unread %v (%v):\n%s", got.HomeUnread, err, f.Out)
+	}
+
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(db + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	if l := list(); l.HomeUnread || !slices.Contains(needKeys(l.Items), "example/widget#12") {
+		t.Errorf("no factory registry: home unread %v, items %v; want your PR, home read", l.HomeUnread, needKeys(l.Items))
+	}
+	withStatusMagnum(t, ownFailsMagnum{})
+	if l := list(); !l.HomeUnread {
+		t.Errorf("your PRs not read: home unread %v, items %v", l.HomeUnread, needKeys(l.Items))
+	}
+}
+
+// `magnum needs` only reads: without magnum's registry it creates none, and
+// it leaves one of an older schema as it is (no daemon runs, so the action
+// commands' opening would migrate it); either way it says that magnum's
+// registry was not read. Before, it opened magnum's registry as the action
+// commands do, which creates a missing one and migrates an old one.
+func TestNeedsCreatesNoRegistryAndMigratesNone(t *testing.T) {
+	storetest.Serial(t) // swaps controlSys
+	f := newInspFixture(t)
+	old := controlSys
+	t.Cleanup(func() { controlSys = old })
+	controlSys = controlSeams{
+		FactoryInstalled: func(paths.Layout) bool { return false },
+		FactoryPID:       func(context.Context, paths.Layout) (int, error) { return 0, nil },
+		FactoryAlive:     func(paths.Layout) int { return 0 },
+		FactoryKick:      func(paths.Layout) (int, error) { return 0, nil },
+		Boot:             func(context.Context) (engine.BootID, error) { return controlBoot, nil },
+	}
+	if code := f.run("needs"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.Err.String())
+	}
+	if fsx.Exists(f.Ctx.Layout.DB()) {
+		t.Errorf("magnum needs created magnum's registry")
+	}
+	if out := f.Out.String(); !strings.Contains(out, "nothing waits on you") || !strings.Contains(out, "magnum's registry not read") {
+		t.Errorf("no registry:\n%s", out)
+	}
+	olderRegistry(t, f)
+	f.Out.Reset()
+	if code := f.run("needs", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.Err.String())
+	}
+	if v := registryVersion(t, f.Ctx.Layout.DB()); v != 0 {
+		t.Errorf("user_version %d after magnum needs, want 0 (untouched)", v)
+	}
+	var got needyou.List
+	if err := json.Unmarshal(f.Out.Bytes(), &got); err != nil || got.Review {
+		t.Errorf("an older registry: review %v (%v), want not read:\n%s", got.Review, err, f.Out)
+	}
+}
+
+// With [board] own_prs = "factory" the board leaves your own open PRs to
+// the factory screen, and its waits line names the factory screen for a
+// wait of one of them (tui.PRBoardOptions.OwnOnFactory): the PRs home lists
+// as yours, and the board's rows of your open PRs. A colleague's PR is not
+// one.
+func TestTheBoardKnowsWhichWaitsAreYourOwnPRsOnTheFactoryScreen(t *testing.T) {
+	f, now := needsFixture(t)
+	st := f.store()
+	inspSeedPR(t, st, "talkable/talkable", 11980, store.PRNeedsAttention, func(u *store.PRUpdate) {
+		u.Set("author_login", "zhuravel")
+		u.Set("last_error", "setup failed: yarn install")
+	})
+	st.Close()
+	c := loaded(t, f.Ctx)
+	c.Config.Board.OwnPRs = config.OwnPRsFactory
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{mergeIsYours(now)}})
+	b := newBoardNeeds(c, statusDeps{}, nil)
+	defer b.close()
+	l := b.list(context.Background())
+	for pr, want := range map[string]bool{"example/widget#12": true, "talkable/talkable#11980": true, "talkable/talkable#11970": false} {
+		if !slices.Contains(needKeys(l.Items), pr) {
+			t.Errorf("%s is not in the list %v", pr, needKeys(l.Items))
+		}
+		if got := b.ownOnFactory(pr); got != want {
+			t.Errorf("ownOnFactory(%s) = %v, want %v", pr, got, want)
+		}
 	}
 }

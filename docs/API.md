@@ -15426,7 +15426,9 @@ type Stalemate struct {
 }
     Stalemate is the threads where magnum stopped arguing (KVPRStalemate).
     Since is when the flag went up: the round that raised it, which later rounds
-    that flag more threads keep (zero in a flag written before it was recorded).
+    that flag more threads keep. A flag that a build before it wrote gets,
+    at the daemon's start or at its next round, the time its events prove
+    (stalemateSince).
 
 func ParseStalemate(s string) (Stalemate, bool)
     ParseStalemate reads a KVPRStalemate value; ok is false for "" or a value it
@@ -35106,15 +35108,18 @@ func (it Item) Parts() (name, wait string)
     the line does not end in its wait (the key when it has no line).
 
 type List struct {
-	At      time.Time `json:"at"`
-	Factory bool      `json:"factory"`
-	Review  bool      `json:"review"`
-	Items   []Item    `json:"items"`
+	At         time.Time `json:"at"`
+	Factory    bool      `json:"factory"`
+	Review     bool      `json:"review"`
+	HomeUnread bool      `json:"home_unread"`
+	Items      []Item    `json:"items"`
 }
     List is what waits on you at At, oldest first (Merge). Factory says the
     running factory daemon's list was read: false while no factory daemon runs
     (its waits are then not in Items); Review says the review daemon's registry
-    was read.
+    was read. HomeUnread says the rows the factory screen's home puts in NEEDS
+    YOU were not read in full (its registry or your own PRs could not be read),
+    so Items may miss some of them.
 
 func (l List) Len() int
     Len is how many things wait on you: the count every surface shows.
@@ -43575,8 +43580,9 @@ type BoardRow struct {
 	LastError          string         `json:"last_error"`
 	RoundsToday        int            `json:"rounds_today"` // 0 when the stored count is from an earlier day
 	// AttentionSince is when the PR's needs_attention went up: its newest
-	// event that raised one (attentionRaisedSQL), zero in another state or
-	// when no event records it.
+	// event that raised one (attentionRaisedSQL), which Prune keeps while the
+	// PR stays there; zero in another state, or when no event records it (a
+	// prune of a build before that took it).
 	AttentionSince time.Time `json:"attention_since"`
 	// CIState is the head's check rollup as last seen (prs.ci_state; "" =
 	// none or not seen yet) and CI the last Details' checks (nil until
@@ -45802,6 +45808,11 @@ func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duratio
     like any other; a sequence that did run again would repeat its steps, which
     package steps already requires to be idempotent. Superseded generations are
     pruned by age as before.
+
+    A second kind is kept: the event that raised the attention of a PR still in
+    needs_attention (attentionRaiseKept), however old, since the board and the
+    factory count the wait on you from it (BoardRow.AttentionSince). An earlier
+    raise of the PR, and the raise of a PR in another state, go by age.
 
     The settled delivery records (yes, no, abandoned) go with the events,
     by keepEvents from their creation: they are the history of what was typed,
@@ -48549,10 +48560,11 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item
     on or has in line (since magnum flagged it), your own PR's fresh verdict
     that needs you (since the verdict began), its staging deploy before the
     merge (DeployNeedsYou: likewise), and magnum's approval that needs yours
-    (the state cell's "needs you", needsMeShown: since magnum's review),
-    each about its title without its tracker key (needyou.Topic, the board's
-    issue key named); a start the row does not know is its last write's or its
-    last activity.
+    (the state cell's "needs you", needsMeShown: since magnum's review), each
+    about its title without its tracker key (needyou.Topic, the board's issue
+    key named); a start the row does not know is its last activity, but for an
+    attention or a stalemate, which has none then (never the row's last write,
+    which every poll moves).
 
 func RunDashboard(ctx context.Context, src DashboardSource, act DashboardActions, opts DashboardOptions) error
     RunDashboard shows the live status dashboard until the user quits or
@@ -50058,6 +50070,11 @@ type PRBoardOptions struct {
 	// as of its last load: the status rule says so while it has nothing
 	// else to say.
 	OwnElsewhere func() int
+	// OwnOnFactory, when set, reports whether the PR of a wait on you
+	// ("owner/name#N", needyou.PRKey) is one of your own the board leaves to
+	// the factory screen ([board] own_prs = "factory"): the waits line and n
+	// say that it is there.
+	OwnOnFactory func(pr string) bool
 	// Settings, when set, lets `,` open the settings screen over the board;
 	// esc there comes back to the board as it was left.
 	Settings *SettingsScreen

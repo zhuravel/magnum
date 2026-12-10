@@ -186,11 +186,12 @@ func openFactoryAgentsStore(l paths.Layout) (*store.Store, error) {
 	}})
 }
 
-// hasRegistry reports whether the source holds the factory's registry.
-func (s *factoryScreenSource) hasRegistry() bool {
+// heldRegistry is the factory's registry the source holds, nil when none:
+// it never opens one.
+func (s *factoryScreenSource) heldRegistry() *registry.Registry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.reg != nil
+	return s.reg
 }
 
 // setRegistry has the source read reg, which close closes; a registry it
@@ -291,7 +292,7 @@ func (s *factoryScreenSource) Frame(ctx context.Context) (tui.FactoryData, error
 		defer st.Close()
 	}
 	s.prFacts(ctx, &d, reg, st)
-	needs := s.needs(ctx, fpid, tui.HomeNeeds(d.Rows)) // needs.go: what waits on you, from both daemons and home
+	needs := s.needs(ctx, fpid, tui.HomeNeeds(d.Rows), !d.OwnUnread) // needs.go: what waits on you, from both daemons and home
 	d.Needs = &needs
 	if short, long := factoryScreenControlLines(ctx, s.c, fpid, s.now()); len(short) > 0 { // status_daemons.go: first, the most pressing
 		d.Blocking, d.BlockingLong = append(short, d.Blocking...), append(long, d.BlockingLong...)

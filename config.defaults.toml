@@ -43,6 +43,7 @@ default_repo = ""                 # "owner/name": lets `magnum review 123` omit 
 min_free_disk_gb = 15                # a slot or worktree needs this much free disk (0 = no check)
 keep_events = "30d"               # audit events older than this are pruned on every reconcile ("0" keeps all); the step
                                   # rows a checkout resumes from are kept only while their subject has an event inside it,
+                                  # the event that raised the attention of a PR still in needs_attention is kept,
                                   # and the delivery records that settled go with them (by when they were written)
 keep_requests = "7d"              # handled CLI requests older than this are pruned the same way
 max_round_restarts = 2            # a push while the reviewers run restarts them on the new head (0 = never)

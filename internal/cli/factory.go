@@ -257,12 +257,13 @@ type factoryNeedsJSON struct {
 
 // factoryNeeds is what waits on you while the factory daemon pid runs: the
 // list it last listed joined with the rows its screen's home puts in NEEDS
-// YOU (home: tui.HomeNeeds of the status's own read of home) and with what
+// YOU (home: tui.HomeNeeds of the status's own read of home, homeOK when
+// it read) and with what
 // magnum's registry says waits on you (needs.go: the one list the screens'
 // waits lines and `magnum needs` count), at the time the daemon listed it;
 // nil for no daemon, no record or another pid's (a daemon that stopped
 // left it), with a warning for a record that cannot be read.
-func factoryNeeds(c *Context, pid int, home []needyou.Item) *factoryNeedsJSON {
+func factoryNeeds(c *Context, pid int, home []needyou.Item, homeOK bool) *factoryNeedsJSON {
 	if pid <= 0 {
 		return nil
 	}
@@ -276,7 +277,7 @@ func factoryNeeds(c *Context, pid int, home []needyou.Item) *factoryNeedsJSON {
 	review := newReviewNeedsRows(c, nil)
 	defer review.close()
 	rows, rok := review.read(context.Background(), inspNow())
-	l := needsOf(rec.Items, true, home, rows, rok, inspNow())
+	l := needsOf(rec.Items, true, home, homeOK, rows, rok, inspNow())
 	if l.Items == nil {
 		l.Items = []needyou.Item{}
 	}
@@ -435,7 +436,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		}
 		var home []needyou.Item
 		out.Rows, home = factoryStatusRows(c, reg, pid, now) // factory_status_rows.go: the screen's home
-		out.NeedsYou = factoryNeeds(c, pid, home)
+		out.NeedsYou = factoryNeeds(c, pid, home, out.Rows != nil)
 		if err := writeJSON(c.Stdout, out); err != nil {
 			fmt.Fprintf(c.Stderr, "magnum factory status: %v\n", err)
 			return 1

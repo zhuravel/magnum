@@ -165,6 +165,16 @@ func prsRows(ctx context.Context, st *store.Store, cfg *config.Config, o prsOpti
 	return rows, nil
 }
 
+// ownBoardRow reports whether a board row is one of your own open PRs,
+// which [board] own_prs = "factory" leaves to the factory screen: open, no
+// draft, yours ([identity] logins) and under a watch.
+func ownBoardRow(cfg *config.Config) func(r tui.PRBoardRow) bool {
+	self := cfg.SelfMatch()
+	return func(r tui.PRBoardRow) bool {
+		return !r.Draft && strings.EqualFold(r.GHState, store.GHOpen) && self(r.Author) && cfg.WatchFor(r.Owner+"/"+r.Repo) != nil
+	}
+}
+
 // ownPRsSource is src without your own open PRs when the factory screen
 // lists them ([board] own_prs = "factory": cfg.OwnPRsOnFactory): every row
 // GitHub has open, not a draft (the factory screen lists no drafts), whose
@@ -177,7 +187,7 @@ func ownPRsSource(cfg *config.Config, src tui.PRBoardSourceFunc, hidden *atomic.
 	if !cfg.OwnPRsOnFactory() {
 		return src
 	}
-	self := cfg.SelfMatch()
+	mine := ownBoardRow(cfg)
 	return func(ctx context.Context) ([]tui.PRBoardRow, error) {
 		rows, err := src(ctx)
 		if err != nil {
@@ -185,7 +195,7 @@ func ownPRsSource(cfg *config.Config, src tui.PRBoardSourceFunc, hidden *atomic.
 		}
 		n := 0
 		rows = slices.DeleteFunc(rows, func(r tui.PRBoardRow) bool {
-			own := !r.Draft && strings.EqualFold(r.GHState, store.GHOpen) && self(r.Author) && cfg.WatchFor(r.Owner+"/"+r.Repo) != nil
+			own := mine(r)
 			if own {
 				n++
 			}
@@ -328,6 +338,7 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 		o.HideSkipped = hide
 		if d.Config.OwnPRsOnFactory() {
 			o.OwnElsewhere = func() int { return int(ownHidden.Load()) }
+			o.OwnOnFactory = needs.ownOnFactory // needs.go: a wait of your own PR is on the factory screen
 		}
 		o.HideToggled = func(h bool) {
 			hide = h

@@ -214,12 +214,15 @@ const qaKeyWord = " QA on "
 // List is what waits on you at At, oldest first (Merge). Factory says the
 // running factory daemon's list was read: false while no factory daemon
 // runs (its waits are then not in Items); Review says the review daemon's
-// registry was read.
+// registry was read. HomeUnread says the rows the factory screen's home
+// puts in NEEDS YOU were not read in full (its registry or your own PRs
+// could not be read), so Items may miss some of them.
 type List struct {
-	At      time.Time `json:"at"`
-	Factory bool      `json:"factory"`
-	Review  bool      `json:"review"`
-	Items   []Item    `json:"items"`
+	At         time.Time `json:"at"`
+	Factory    bool      `json:"factory"`
+	Review     bool      `json:"review"`
+	HomeUnread bool      `json:"home_unread"`
+	Items      []Item    `json:"items"`
 }
 
 // Len is how many things wait on you: the count every surface shows.

@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -65,9 +66,11 @@ func openMagnumQuery(l paths.Layout) *store.Store {
 // (home's KindTask items, which the factory's registry gives with or
 // without its daemon), and what the review daemon's rows say waits on you
 // (reviewOK: they were read) with home's own PRs in NEEDS YOU (its KindPR
-// items, from magnum's registry), merged; an item without a topic (the fix
-// lane names a PR by its key alone) takes its PR's title from the rows.
-func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, rows []tui.PRBoardRow, reviewOK bool, now time.Time) needyou.List {
+// items, from magnum's registry), merged; homeOK says home was read in
+// full. An item without a topic (the fix lane names a PR by its key alone)
+// takes its PR's title from the rows.
+func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, homeOK bool, rows []tui.PRBoardRow, reviewOK bool,
+	now time.Time) needyou.List {
 	fside, rside := slices.Clone(factoryItems), tui.ReviewNeeds(rows)
 	for _, it := range home {
 		if it.Kind == needyou.KindPR {
@@ -86,7 +89,7 @@ func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, r
 			items[i].Topic = needyou.Topic(r.Title, r.Issue)
 		}
 	}
-	return needyou.List{At: now.UTC(), Factory: factoryOK, Review: reviewOK, Items: items}
+	return needyou.List{At: now.UTC(), Factory: factoryOK, Review: reviewOK, HomeUnread: !homeOK, Items: items}
 }
 
 // needsRefresh is how often a screen reads again the part of what waits on
@@ -165,37 +168,44 @@ func (r *reviewNeedsRows) close() {
 // at most once per needsRefresh, and `magnum needs`. It reads them as the
 // screen does (factoryScreenSource.homeNeeds), magnum's registry through
 // factoryStatusMagnum, but never migrates the factory's registry: one of
-// another schema than this build's gives no rows (openFactoryRead).
+// another schema than this build's (openFactoryRead) gives your own PRs
+// alone, and home reads as not read in full.
 type homeNeedsRows struct {
 	src *factoryScreenSource
 
 	mu    sync.Mutex
 	at    time.Time
 	items []needyou.Item
+	ok    bool
 }
 
 func newHomeNeedsRows(c *Context) *homeNeedsRows {
 	return &homeNeedsRows{src: &factoryScreenSource{c: c, now: inspNow, magnum: factoryStatusMagnum(c.Layout, c.Config)}}
 }
 
-// read is home's items while the factory daemon of pid runs (0: none).
-func (h *homeNeedsRows) read(ctx context.Context, pid int) []needyou.Item {
+// read is home's items while the factory daemon of pid runs (0: none),
+// and whether home was read in full: false when its registry is there but
+// does not open for a read (its tasks are then not read, your own PRs
+// are), or the read fails.
+func (h *homeNeedsRows) read(ctx context.Context, pid int) ([]needyou.Item, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.src.now()
 	if fresh(h.at, now) {
-		return h.items
+		return h.items, h.ok
 	}
-	h.items, h.at = nil, now
-	if !h.src.hasRegistry() && fsx.Exists(h.src.c.Layout.FactoryDB()) {
-		reg, err := openFactoryRead(h.src.c.Layout)
-		if err != nil {
-			return nil
+	h.at = now
+	whole := true
+	if h.src.heldRegistry() == nil && fsx.Exists(h.src.c.Layout.FactoryDB()) {
+		if reg, err := openFactoryRead(h.src.c.Layout); err == nil {
+			h.src.setRegistry(reg)
+		} else {
+			whole = false
 		}
-		h.src.setRegistry(reg)
 	}
-	h.items = h.src.homeNeeds(ctx, pid)
-	return h.items
+	items, ok := h.src.homeNeeds(ctx, pid, h.src.heldRegistry())
+	h.items, h.ok = items, ok && whole
+	return h.items, h.ok
 }
 
 // openFactoryRead is the factory's registry for a read that never migrates
@@ -216,8 +226,11 @@ func gatherNeeds(ctx context.Context, c *Context, st *store.Store) needyou.List 
 	fitems, fok := readFactoryNeeds(c.Layout, pid)
 	home := newHomeNeedsRows(c)
 	defer home.close()
-	rows, rok := newReviewNeedsRows(c, st).read(ctx, inspNow())
-	return needsOf(fitems, fok, home.read(ctx, pid), rows, rok, inspNow())
+	review := newReviewNeedsRows(c, st)
+	defer review.close()
+	rows, rok := review.read(ctx, inspNow())
+	hitems, hok := home.read(ctx, pid)
+	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow())
 }
 
 // rowsTap keeps the rows of a board source's last load, before any filter
@@ -242,12 +255,14 @@ func (t *rowsTap) wrap(src tui.PRBoardSourceFunc) tui.PRBoardSourceFunc {
 // from the rows of the board's own load when it reads every repository
 // (tap; the board calls Needs right after its rows), else from its own
 // board source on the board's store (review), home's rows (home) and the
-// factory daemon's list.
+// factory daemon's list. own keeps, with [board] own_prs = "factory", the
+// PRs of yours the last list read (ownOnFactory).
 type boardNeeds struct {
 	c      *Context
 	tap    *rowsTap
 	review *reviewNeedsRows
 	home   *homeNeedsRows
+	own    atomic.Pointer[map[string]bool]
 }
 
 func newBoardNeeds(c *Context, d statusDeps, tap *rowsTap) *boardNeeds {
@@ -268,7 +283,39 @@ func (b *boardNeeds) list(ctx context.Context) needyou.List {
 	} else {
 		rows, rok = b.review.read(ctx, inspNow())
 	}
-	return needsOf(fitems, fok, b.home.read(ctx, pid), rows, rok, inspNow())
+	hitems, hok := b.home.read(ctx, pid)
+	if b.c.Config.OwnPRsOnFactory() {
+		own := ownKeys(b.c.Config, hitems, rows)
+		b.own.Store(&own)
+	}
+	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow())
+}
+
+// ownKeys are your own open PRs among home's items (its own PRs) and the
+// rows (ownBoardRow), as needyou.PRKey says them.
+func ownKeys(cfg *config.Config, home []needyou.Item, rows []tui.PRBoardRow) map[string]bool {
+	own := map[string]bool{}
+	for _, it := range home {
+		if k := it.PRKey(); it.Kind == needyou.KindPR && k != "" {
+			own[k] = true
+		}
+	}
+	mine := ownBoardRow(cfg)
+	for _, r := range rows {
+		if mine(r) {
+			own[needyou.PRKey(r.Owner+"/"+r.Repo, r.Number)] = true
+		}
+	}
+	return own
+}
+
+// ownOnFactory is the board's PRBoardOptions.OwnOnFactory with [board]
+// own_prs = "factory": whether pr ("owner/name#N", needyou.PRKey) is one of
+// your own open PRs as the last list read them, home's (its own PRs) and
+// the rows' (ownBoardRow), which the board leaves to the factory screen.
+func (b *boardNeeds) ownOnFactory(pr string) bool {
+	own := b.own.Load()
+	return own != nil && (*own)[pr]
 }
 
 func (b *boardNeeds) close() {
@@ -289,10 +336,13 @@ func newNeedsCmd(c *Context) *cobra.Command {
 			"no fixer works on and no fix in line will take, a thread magnum stopped arguing in, your own PR's verdict or "+
 			"staging deploy before the merge, magnum's approval that GitHub still blocks on yours), one item per PR that "+
 			"lists each of its waits, the oldest wait first. Each line is how long it has waited (an attention since magnum "+
-			"raised it, a stalemate since magnum flagged it), its key, what it is about (its PR's title or its task's "+
-			"summary, without a leading tracker key, cut to about 40 characters) and its short wait. "+
+			"raised it, a stalemate since magnum flagged it; - when no record keeps its start), its key, what it is about "+
+			"(its PR's title or its task's summary, without a leading tracker key, cut to about 40 characters) and its "+
+			"short wait; a last note says which part was not read. The command only reads: it creates no registry and "+
+			"migrates none. "+
 			"--json prints the list: at, whether the factory daemon's list was read (factory: false while it does not run) "+
-			"and magnum's registry (review), count, and items, each with its key, kind (task, pr, factory), daemon (factory, "+
+			"and magnum's registry (review), whether home was not read in full (home_unread: the factory's registry or your "+
+			"own PRs could not be read), count, and items, each with its key, kind (task, pr, factory), daemon (factory, "+
 			"review), line, short wait, each wait of a PR with its lane (waits), words, topic, the fixer's report of a PR "+
 			"held for you, its repository, task and PR, and since when it waits.",
 		func(pos []string) int { return runNeeds(c, asJSON, pos) })
@@ -306,19 +356,23 @@ type needsJSON struct {
 	Count int `json:"count"`
 }
 
+// runNeeds prints what waits on you. It only reads: magnum's registry
+// opens for a query (openMagnumQuery: never created, never migrated) and
+// the factory's for a read (openFactoryRead).
 func runNeeds(c *Context, asJSON bool, pos []string) int {
 	if len(pos) > 0 {
 		return inspUsage(c, "needs", fmt.Sprintf("unexpected argument %q", pos[0]), needsUsage)
 	}
-	a, err := inspOpenApp(c, false)
-	if err != nil {
+	if err := c.LoadConfig(); err != nil {
 		return cmdFail(c, "needs", err)
 	}
-	defer a.Close()
 	ctx, cancel := signalContext()
 	defer cancel()
-	d := newStatusDeps(a, c.Version)
-	l := gatherNeeds(ctx, c, d.Store)
+	st := openMagnumQuery(c.Layout)
+	if st != nil {
+		defer st.Close()
+	}
+	l := gatherNeeds(ctx, c, st)
 	if l.Items == nil {
 		l.Items = []needyou.Item{}
 	}
@@ -341,6 +395,9 @@ func renderNeeds(w io.Writer, l needyou.List, now time.Time) {
 	}
 	if !l.Review {
 		unread = append(unread, "magnum's registry not read")
+	}
+	if l.HomeUnread {
+		unread = append(unread, "the factory's home not read (its tasks or your own PRs)")
 	}
 	switch n := l.Len(); n {
 	case 0:
@@ -375,12 +432,12 @@ func renderNeeds(w io.Writer, l needyou.List, now time.Time) {
 
 // needs is what waits on you for a frame of the factory screen: the
 // factory daemon of pid's list, its home's rows in NEEDS YOU (home, from
-// the frame's own read) and the review daemon's rows, read at most once
-// per needsRefresh (review).
-func (s *factoryScreenSource) needs(ctx context.Context, pid int, home []needyou.Item) needyou.List {
+// the frame's own read, homeOK when it read your PRs) and the review
+// daemon's rows, read at most once per needsRefresh (review).
+func (s *factoryScreenSource) needs(ctx context.Context, pid int, home []needyou.Item, homeOK bool) needyou.List {
 	fitems, fok := readFactoryNeeds(s.c.Layout, pid)
 	rows, rok := s.reviewNeeds().read(ctx, s.now())
-	return needsOf(fitems, fok, home, rows, rok, s.now())
+	return needsOf(fitems, fok, home, homeOK, rows, rok, s.now())
 }
 
 // reviewNeeds is the screen's one reader of the review daemon's rows.
@@ -394,18 +451,36 @@ func (s *factoryScreenSource) reviewNeeds() *reviewNeedsRows {
 }
 
 // homeNeeds is what home puts in NEEDS YOU (tui.HomeNeeds), read as a frame
-// reads home (Frame) while the factory daemon of pid runs (0: none), for a
-// screen that draws no home; none when nothing can be read.
-func (s *factoryScreenSource) homeNeeds(ctx context.Context, pid int) []needyou.Item {
-	reg, err := s.registryFor(false)
-	if err != nil || reg == nil && s.magnum == nil {
-		return nil
+// reads home (Frame) from the factory's registry reg (nil: your own PRs
+// alone) while the factory daemon of pid runs (0: none), for a screen that
+// draws no home, and whether it read every row: a read of reg that fails
+// reads your own PRs alone, and a read of your PRs that fails leaves them
+// out, both reported as not read.
+func (s *factoryScreenSource) homeNeeds(ctx context.Context, pid int, reg *registry.Registry) ([]needyou.Item, bool) {
+	if reg == nil && s.magnum == nil {
+		return nil, true
 	}
 	agents, _ := s.agentsStore() // without them, home's rows still say what waits on you
-	d, err := factory.ScreenData(ctx, reg, agents, s.now(), time.Time{}, factory.ScreenOptions{Config: s.c.Config, Layout: s.c.Layout,
-		DaemonDown: pid == 0, DaemonPID: pid, Magnum: s.magnum})
-	if err != nil {
-		return nil
+	read := func(reg *registry.Registry) ([]needyou.Item, bool, error) {
+		var own *ownReadWatch
+		var magnum factory.Magnum
+		if s.magnum != nil {
+			own = &ownReadWatch{Magnum: s.magnum}
+			magnum = own
+		}
+		d, err := factory.ScreenData(ctx, reg, agents, s.now(), time.Time{}, factory.ScreenOptions{Config: s.c.Config, Layout: s.c.Layout,
+			DaemonDown: pid == 0, DaemonPID: pid, Magnum: magnum})
+		return tui.HomeNeeds(d.Rows), own == nil || !own.failed, err
 	}
-	return tui.HomeNeeds(d.Rows)
+	items, ok, err := read(reg)
+	switch {
+	case err == nil:
+		return items, ok
+	case reg != nil && s.magnum != nil:
+		items, _, err = read(nil) // the registry did not read: your own PRs still do
+		if err == nil {
+			return items, false
+		}
+	}
+	return nil, false
 }

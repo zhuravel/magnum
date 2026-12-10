@@ -851,7 +851,8 @@ The daemon prunes audit events older than `[daemon] keep_events` (default `"30d"
 requests older than `keep_requests` (default `"7d"`) on every reconcile; `"0"` keeps them forever. The
 step rows a checkout resumes from after a crash are the one exception, and only while their subject (a
 checkout, named with the head's sha) has had an event inside the window: a subject quiet for `keep_events`
-loses them with the rest. Delivery records that settled (`yes`, `no`, `abandoned`) go after `keep_events`
+loses them with the rest. The event that raised the attention of a PR still in `needs_attention` is kept too,
+however old, because the board and the factory count that wait from it. Delivery records that settled (`yes`, `no`, `abandoned`) go after `keep_events`
 too, counted from when they were written. The factory keeps its own records. `poll_interval` and `reconcile_interval` must be positive, `observe_interval`
 `"0"` or between 2 seconds and `poll_interval`, the other waits and quiet periods (`close_grace`,
 `push_quiet_period`, ...) and `min_free_disk_gb` not negative, and `default_repo`, when set,
@@ -9424,7 +9425,7 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum watch <ref> [--role <role>] [--ansi]` | Read-only live mirror of a pane in any terminal. `--ansi` keeps the pane's colors and text styles only: links, clipboard writes, cursor moves and screen erases are dropped, and both modes show a control character as a space. `--interval` sets the redraw interval (default `2s`) and `--lines` the lines shown (default: the terminal's height). |
 | `magnum roles [--repo owner/name] [--kinds] [--factory] [--json]` | The effective roles per watch (kind, runs, model, effort, the rounds one session serves (`max_session_rounds`), capture, output, prompt file and whether it is yours or built in, after, judge, aliases), under a first line that names `prompts_dir` and the `[pipeline] spend` profile, followed by each kind whose own `spend` differs (`spend: high (codex: low)`); each watch's roles end with its fallback judge as it resolves (`fallback judge: claude-judge`, or `none`; `judge_fallback` in the JSON). The factory's roles follow the watches at the same spend levels (name, kind, model, effort, prompt, what the agent does); `--repo` leaves them out and `--factory` prints them alone (with `--json`, as a list keyed like config.toml; plain `--json` prints the watch groups only, without the factory's roles). `--kinds` shows how each agent CLI is started and resumed, and which models it switches to when one hits its own limit, instead. |
 | `magnum attention [--list]` | Jump to whatever needs you: a blocked agent, a failed round, an unseen result. A PR in needs_attention is explained in one line (the stage, how many attempts on which head, the line of the output that names the cause) with the next step; `magnum status <ref>` adds the failing step and the end of its output, and the dashboard, the PR board's card and `magnum review --wait` say the same. `--json` omits `since` for an item that has no time. It takes `--no-reveal` and `--new-window` as `magnum open` does. |
-| `magnum needs [--json]` | Print everything that waits on you, oldest first: the list that the red line at the top of the PR board and of the factory screen counts ([What waits on you](#what-waits-on-you)). It joins the running factory daemon's list, the rows that the factory screen's home puts in NEEDS YOU and the open PRs that magnum's registry says wait on you, and gives each PR one item that lists each of its waits. Each line gives how long the item waited, its key, what it is about and its short wait, for example `5h      PR-12345 Credit expiry reminder email · questions` or `2h      example/shop#7 Upgrade Alpine 3.25 and nginx… · your call (fix)`. A last `note:` line says which part was not read. `--json` prints the list: `at`, `factory` (false while the factory daemon does not run), `review` (false when magnum's registry was not read), `count`, and `items`. Each item has `key`, `kind` (`task`, `pr`, `factory`), `daemon` (`factory`, `review`), `line`, `wait`, `waits` (each wait of a PR with several, with its lane), `words`, `topic`, `report`, `repo`, `task`, `pr` and `since`. The command only reads: it creates no registry and migrates none. |
+| `magnum needs [--json]` | Print everything that waits on you, oldest first: the list that the red line at the top of the PR board and of the factory screen counts ([What waits on you](#what-waits-on-you)). It joins the running factory daemon's list, the rows that the factory screen's home puts in NEEDS YOU and the open PRs that magnum's registry says wait on you, and gives each PR one item that lists each of its waits. Each line gives how long the item waited, its key, what it is about and its short wait, for example `5h      PR-12345 Credit expiry reminder email · questions` or `2h      example/shop#7 Upgrade Alpine 3.25 and nginx… · your call (fix)`; `-` is a wait whose start no record keeps. A last `note:` line says which part was not read. `--json` prints the list: `at`, `factory` (false while the factory daemon does not run), `review` (false when magnum's registry was not read), `home_unread` (true when the factory's home was not read in full: its registry or your own PRs), `count`, and `items`. Each item has `key`, `kind` (`task`, `pr`, `factory`), `daemon` (`factory`, `review`), `line`, `wait`, `waits` (each wait of a PR with several, with its lane), `words`, `topic`, `report`, `repo`, `task`, `pr` and `since`. The command only reads: it creates no registry and migrates none. |
 | `magnum pick` | Filterable PR picker; the herdr popup and ctrl+click on PR links use it. `enter` reviews (a reviewed head again too), `ctrl+f` fresh, `ctrl+g` opens the pane, `ctrl+o` the browser, `ctrl+p` pins or unpins, `ctrl+x` releases, `ctrl+r` refreshes the list; a key that cannot act on the PR says why instead (a review while its round runs, a release of a pinned PR). In the herdr popup a failure stays on screen until a key is pressed. `--query` sets the initial filter, and a PR URL or reference there preselects that PR (or offers it when Magnum does not know it); `--limit N` lists at most the N most recently updated PRs (default 300, 0 = all). |
 | `magnum ui open picker\|status\|cleanup\|doctor [--workspace id] [--width 90%] [--height 60%]` | Open one of the herdr plugin's popup panes in the herdr session the plugin runs in (`$HERDR_SOCKET_PATH`, which herdr sets; your `[herdr] socket` outside herdr), what the plugin's keys run; the sizes come from the `[[panes]]` of `herdr-plugin.toml` unless given, the workspace from the plugin's context. |
 | `magnum pin\|unpin\|release\|mute\|unmute <ref>`, `magnum mute <ref> [reason…]` | Hold a PR's slot and sessions, hand them back, stop automation for a PR (on a merged PR `mute` dismisses its merged-unreviewed flag and `unmute` restores it). `pin` of a PR `magnum open` holds makes the hold a lasting pin (the answer says so), and `unpin` ends the hold with the pin. The words after a muted PR are the mute's reason, kept in the request, its answer and the `pr.muted` event, and shown under the head of the board's card (`muted: <reason>`; `mute_reason` in `tui --json`); a mute takes a PR waiting for an automatic round out of the queue at once (ineligible, `muted`), and `unmute` decides its eligibility again. A mute stops every automatic round. To leave only autofix alone, use `magnum fix --off`, which the board shows as `fix off` where it shows `muted`. `unpin` of a PR (or a slot) that no pin holds but a guard does, for a `head_drift` or `unpushed_commits` hold, acknowledges the hold: the folder's HEAD becomes the checkout Magnum expects, and the answer says "acknowledged the head_drift hold of slot <name>: HEAD <sha7> is now the checkout magnum expects; the next release resets it". `release` also takes `--force` (discard tracked changes and release inside the close grace; it never overrides a pin or a running agent), `--wait` (follow the daemon's release to its end instead of printing the queued request) and `--yes` (skip the y/N question a terminal asks first; `--json` there needs it). |
@@ -9500,8 +9501,14 @@ On a narrow screen the line gives up that hint first, then cuts the topic, then 
 second line, and the count and the age always come first. In ASCII mode the mark is `!`.
 
 When nothing waits, the line is dim (`nothing waits on you`). It also says when a part of the list was not read
-(`the factory daemon's list not read` while the factory daemon does not run, `magnum's registry not read`). The
-line stays when nothing waits, so the rows under it and the mouse targets do not move when a wait comes or goes.
+(`the factory daemon's list not read` while the factory daemon does not run, `magnum's registry not read`,
+`the factory's home not read`). The line stays when nothing waits, so the rows under it and the mouse targets do
+not move when a wait comes or goes.
+
+The factory's home is not read in full when this build cannot read the factory's registry (one of another schema,
+while the factory daemon still runs the build before a migration) or the read of your own PRs fails. Your own PRs
+are then still read from magnum's registry, and the red line says so right after the count
+(`▲ 3 WAIT ON YOU (the factory's home not read) · oldest …`), because the count can miss home's tasks.
 
 The list joins three sources and gives each PR one item:
 
@@ -9521,9 +9528,13 @@ The list joins three sources and gives each PR one item:
 When the factory daemon's list names a PR more than once (its fix lane and its staging QA), the item lists each
 wait. When the other sources name a PR that the factory's list names too, the list keeps the factory's words
 with the oldest of the times. The oldest wait comes first. An attention waits since magnum raised it (the
-`pr.needs_attention` or `fix.factory_attention` event), and a stalemate since magnum first flagged its threads.
-A later write of the PR's row, such as a colleague's comment, does not move these times. An attention that no
-event records waits since magnum's last write of the row.
+`pr.needs_attention` or `fix.factory_attention` event, which the prune keeps while the attention waits), and a
+stalemate since magnum first flagged its threads. A later write of the PR's row, such as a colleague's comment,
+does not move these times. A stalemate that an earlier build flagged takes its time at the review daemon's next
+start: the newest `pr.stalemate` event of each of its threads, the oldest of those, else the start itself. An
+attention that no event records (a prune of an earlier build removed it) has no known start: it shows `-` and
+comes last. A muted PR whose attention pill shows still waits on you, as home keeps your own such PR in NEEDS
+YOU.
 
 The topic of an item is its PR's title or its task's summary. Only a leading tracker key is removed, with or
 without brackets (`[PR-28013] Add Tailwind tokens to the theme` and `PR-28013: Add Tailwind tokens to the theme`
@@ -9533,8 +9544,8 @@ word and ends with `…`. An item without a title shows its key alone.
 
 On the PR board, `n` moves the cursor to the oldest wait that the view shows. Each next `n` goes to the next wait,
 oldest first, and after the last it starts again. If the oldest wait is not in the view, the hint says where it is
-(`not in this view`, or `on the factory screen` for the factory daemon's item), and `n` goes to the oldest wait
-that the view has. The board's
+(`not in this view`, or `on the factory screen` for the factory daemon's item and, with `[board] own_prs =
+"factory"`, for your own PR), and `n` goes to the oldest wait that the view has. The board's
 `a` still jumps to the pane that needs you. On the factory screen, `a` opens the card of the oldest wait that home
 has a row of, then the next one: the list's order first, then the other rows of NEEDS YOU. A colleague's PR has
 no row there, so its hint says `on the PR board`. While the line shows, the factory screen's chips do not count

@@ -19,7 +19,8 @@ import (
 // give (a verdict that needs you; an idle one whose merge is yours, whose
 // CI failed, whose reviewers asked for changes, that nobody was asked to
 // review or that waits on the reviewers asked; an attention, a stalemate,
-// either with a fix in line or a loop at work; a stale verdict, a mute)
+// either with a fix in line or a loop at work; a stale verdict, a mute, a
+// mute of a PR in needs_attention, which stays in NEEDS YOU)
 // and of tasks (questions, a ready card, a task at work, a published task
 // whose PR waits on your merge or on its reviewers). Before, the line
 // counted the factory daemon's list and the board's rows alone, so an own
@@ -39,6 +40,7 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 	}
 	attn := func(v *PRState) {
 		v.State, v.Attention, v.AttentionMsg = store.PRNeedsAttention, "fix", "fix: 2 findings need you"
+		v.AttentionSince = screenNow.Add(-26 * time.Hour)
 	}
 	cases := []func(*PRState){
 		func(v *PRState) {
@@ -67,10 +69,13 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 			attn(v)
 			v.Fixing, v.Fix = true, engine.FixState{Cycle: 1, Cap: 3, Phase: "fixing", Head: prHead}
 		},
-		func(v *PRState) { v.OpenWatch, v.ReviewedSHA, v.Stalemate = false, prHead, true },
+		func(v *PRState) {
+			v.OpenWatch, v.ReviewedSHA, v.Stalemate, v.StalemateSince = false, prHead, true, screenNow.Add(-5*time.Hour)
+		},
 		func(v *PRState) {
 			v.OpenWatch, v.ReviewedSHA, v.Stalemate, v.FixHeld = false, prHead, true, "after the restart"
 		},
+		func(v *PRState) { v.OpenWatch, v.Muted = false, true; attn(v) },
 		func(v *PRState) {
 			v.HasOpen, v.Stale, v.Open = true, true, verdict(engine.OpenNeedsYou, "1 item needs you")
 		},
@@ -112,22 +117,23 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 			}
 		}
 	}
-	if needs < 9 || len(items) != needs {
+	if needs < 10 || len(items) != needs {
 		t.Errorf("%d rows in NEEDS YOU, %d items: want every wait above that is yours", needs, len(items))
 	}
 }
 
 // Your own PR's attention and stalemate wait in NEEDS YOU since they went up
 // (PRState.AttentionSince, StalemateSince), and the list counts from there
-// too; only a PR whose start no record holds falls back to magnum's last
-// write of its row. Before, a colleague's comment, which rewrites the row,
-// made a three-day attention read as two minutes.
+// too. One whose start no record keeps has none: its WAITED cell is empty
+// and the list sorts it last, never from magnum's last write of its row
+// or the PR's last activity. Before, a colleague's comment, which rewrites
+// the row, made a three-day attention read as two minutes.
 func TestAnOwnPRsAttentionAndStalemateWaitSinceTheyWentUp(t *testing.T) {
 	r := newScreenRig(t)
 	r.withMagnum()
 	raised, flagged, written := screenNow.Add(-72*time.Hour), screenNow.Add(-30*time.Hour), screenNow.Add(-2*time.Minute)
 	attn := func(v *PRState) {
-		v.OpenWatch, v.UpdatedAt = false, written
+		v.OpenWatch, v.UpdatedAt, v.ActivityAt = false, written, written
 		v.State, v.Attention, v.AttentionMsg = store.PRNeedsAttention, "fix", "fix: 2 findings need you"
 	}
 	r.own(101, 4801, func(v *PRState) { attn(v); v.AttentionSince = raised })
@@ -136,7 +142,7 @@ func TestAnOwnPRsAttentionAndStalemateWaitSinceTheyWentUp(t *testing.T) {
 	})
 	r.own(103, 4803, attn)
 	d := r.data(time.Time{})
-	want := map[string]time.Time{"example/talkable#4801": raised, "example/talkable#4802": flagged, "example/talkable#4803": written}
+	want := map[string]time.Time{"example/talkable#4801": raised, "example/talkable#4802": flagged, "example/talkable#4803": {}}
 	items := tui.HomeNeeds(d.Rows)
 	if len(items) != len(want) {
 		t.Fatalf("items %+v, want one per PR of %v", items, want)
@@ -144,6 +150,11 @@ func TestAnOwnPRsAttentionAndStalemateWaitSinceTheyWentUp(t *testing.T) {
 	for _, it := range items {
 		if !it.Since.Equal(want[it.Key]) {
 			t.Errorf("%s waits since %v, want %v", it.Key, it.Since, want[it.Key])
+		}
+	}
+	for _, row := range d.Rows {
+		if row.PR != nil && !row.ShownWaited().Equal(want[row.PR.Ref]) {
+			t.Errorf("%s's WAITED counts from %v, want %v", row.PR.Ref, row.ShownWaited(), want[row.PR.Ref])
 		}
 	}
 }

@@ -461,8 +461,9 @@ func TestScreenDataReadsMagnumOncePerFrame(t *testing.T) {
 // A published row waited since its PR began to wait as it does, not since
 // the task was published: a verdict's Since (its At in a row of an older
 // build), a loop's start, a close's time and the grace's end, the attention's
-// row change; a reopen after it is the later start. A row that needs you
-// since you were last seen is new for you in the digest.
+// raise (never the row's last change); a reopen after it is the later
+// start. A row that needs you since you were last seen is new for you in
+// the digest.
 func TestAPublishedRowWaitedSinceItsPRBeganToWaitSo(t *testing.T) {
 	since, at := screenNow.Add(-2*time.Hour), screenNow.Add(-5*time.Minute)
 	closed := screenNow.Add(-time.Hour)
@@ -493,7 +494,7 @@ func TestAPublishedRowWaitedSinceItsPRBeganToWaitSo(t *testing.T) {
 			v.OpenWatch, v.Fixing, v.Fix = false, true, engine.FixState{Cycle: 1, Cap: 3, Phase: "fixing", Head: prHead, StartedAt: since}
 		}, false, since},
 		"no verdict, attention": {func(v *PRState) {
-			v.OpenWatch, v.State, v.Attention, v.UpdatedAt = false, store.PRNeedsAttention, "blocked", since
+			v.OpenWatch, v.State, v.Attention, v.AttentionSince, v.UpdatedAt = false, store.PRNeedsAttention, "blocked", since, at
 		}, false, since},
 		"closed within the grace": {func(v *PRState) {
 			closedNow := screenNow.Add(-2 * time.Minute)
