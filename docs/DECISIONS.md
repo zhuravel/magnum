@@ -45245,6 +45245,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     New exports: `config.FactoryHeartbeat` and its `On`, `config.Factory.Heartbeat`, `config.HeartbeatRules`, the
     `config.Beat*` rule names, `factory.ReqHeartbeat`, `factory.HeartbeatPayload`, `fixwork.OpenVerdict.Behind`,
     `fixwork.OpenVerdict.BehindHold` and the `fixwork.Behind*` hold names.
+  - Review fix (2026-12-10, the review of the merged heartbeat, B1 and B2). Many ends need you with words of another
+    cause and the last cycle's calls after them: the re-review's unmatched defaults, a merge by hand, a local stop,
+    the parent's note. `default_proven` read the cause alone, so a proven local default lifted the unmatched defaults
+    too, and the start beside a person's review ("A person's new change request …" above, `loopLeft`)
+    read the record's entries alone, so a new loop started beside such a hold and was handed the findings it waits on
+    you for. Now the end records one fact, `calls` in the loop's attention: its words ask the loop's calls alone
+    (the ends of `settledNeedsYou`, the re-review's calls-only ends, and a manual repository's push with calls alone),
+    and nothing was added to them after (a parent's note or the unread items clear it). `heldOnCalls` reads it, and
+    both `beatDefault` and `loopLeft` use it, so the two sides cannot drift. Chosen over matching the attention's
+    words against `fixwork.LoopNeedsText`: those words depend on the PR's URL source, the `named` flag (each end
+    passes its own), the answered set and the text's format, so a rebuilt text can miss a true hold or drift with
+    a later wording change; the fact is written where the end is decided. A hold written before this build has no
+    `calls`, so neither rule acts on it: `magnum fix --done` as before. Tests:
+    `TestTheHeartbeatLeavesAHoldOnTheUnmatchedDefaultsWhenItsDefaultIsProven` and
+    `TestAHoldOnTheUnmatchedDefaultsStillHoldsAPersonsChangeRequest` (each fails with its side reading the cause
+    alone), and the unmatched end's record is pinned in `TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou`.
+    `TestTheHeartbeatLiftsADefaultTheHandedRoundProves` fails if the re-review's calls-only end records no `calls`.
 
 - **You talk about a task that ended too, and every talk gives the liaison the task's timeline** (2026-12-10, the
   comparison with another factory's "discuss with Claude", which opens on any ticket in any state; amends

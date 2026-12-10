@@ -624,6 +624,9 @@ func TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou(t *testi
 			if evs := r.events(0, "fix.done"); len(evs) != 0 {
 				t.Errorf("fix.done %+v: the default was counted out", evs)
 			}
+			if l := r.loop(w.ID); l.heldOnCalls() { // heartbeat.go and fix_open_left.go act on a hold on the calls alone
+				t.Errorf("the unmatched defaults' end is recorded as a hold on the calls alone: %+v", l.Attention)
+			}
 		})
 	}
 }

@@ -535,10 +535,15 @@ type fixReReview struct {
 // (keptAttention). Row is magnum's row of the PR, as reviewedRow prints
 // it, on which the factory last asked again a raise magnum refused on a row
 // that was not reviewed (raiseWhenReviewed): it asks again once per such
-// row.
+// row. Calls is whether its words ask the loop's calls alone (the calls it
+// carries and its last cycle's entries, as fixwork.LoopNeedsText words
+// them), and nothing of another cause: only such a hold is the one the
+// heartbeat's default_proven lifts and a person's review starts a loop
+// beside (heldOnCalls).
 type loopAttention struct {
 	Why      string    `json:"why"`
 	Cause    string    `json:"cause"`
+	Calls    bool      `json:"calls,omitempty"`
 	Request  int64     `json:"request,omitempty"`
 	At       time.Time `json:"at"`
 	Lifted   time.Time `json:"lifted,omitzero"`
@@ -558,6 +563,18 @@ func (l fixLoop) state() fixwork.FixState {
 // calls says whether the loop has calls of yours to ask at its end: its
 // last cycle's or carried ones.
 func (l fixLoop) calls() bool { return len(l.NeedsYou) > 0 || len(l.Carried) > 0 }
+
+// heldOnCalls says whether the loop is held for you on its calls alone: its
+// attention, not lifted, needs you, and its end recorded that its words ask
+// the calls and nothing else (loopAttention.Calls). The heartbeat's
+// default_proven (beatDefault) and the start beside a person's review
+// (loopLeft) both read this one fact, so neither acts on a hold whose words
+// name another cause (the re-review's unmatched defaults, a merge by hand,
+// a local stop, the parent's note) with the last cycle's entries after it.
+func (l fixLoop) heldOnCalls() bool {
+	a := l.Attention
+	return a != nil && a.Lifted.IsZero() && a.Cause == causeNeedsYou && a.Calls
+}
 
 // alone is why the loop's first cycle answers the other reviewers' items
 // (or merges the base) alone, pr being the PR its run works on: no review
@@ -889,9 +906,11 @@ func overLift(l fixLoop, built map[int64]bool, optional map[int64]string, handed
 // loopEnding is how a loop ends: its event's kind (fix.done, fix.needs_you,
 // fix.capped, fix.failed, fix.ended), the cause of the attention it raises
 // ("" for an end that needs nothing of you: the loop goes idle) and its
-// words.
+// words. calls is an end that needs you for the loop's calls alone, msg
+// being their words (loopAttention.Calls, while nothing is added to msg).
 type loopEnding struct {
 	kind, cause, msg string
+	calls            bool
 }
 
 // endFixLoop ends PR work w's loop as end says (the file's doc): its phase
@@ -905,7 +924,9 @@ type loopEnding struct {
 func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEnding) {
 	l := e.loopOf(w)
 	e.endOpenFixCycles(w, l.StartedAt, cycleEndLoop) // fix_open_loops.go: a cycle no settle ended hands nothing, before the phase moves
-	end, quiet := e.withParent(ctx, w, l, end)       // fix_parent.go: the parent its first cycle did not merge is yours
+	callsAlone := end.calls && end.cause == causeNeedsYou
+	callsWords := end.msg
+	end, quiet := e.withParent(ctx, w, l, end) // fix_parent.go: the parent its first cycle did not merge is yours
 	to := registry.PRWorkIdle
 	if end.cause != "" {
 		to = registry.PRWorkHeld
@@ -929,7 +950,10 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		end.msg += unreadWords(l.OthersUnread, workKey(w))
 	}
 	if end.cause != "" {
-		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
+		// heldOnCalls: words added to the calls' (the parent's note, the
+		// unread items) are another cause, so the end asks the calls alone
+		// only while its words are theirs
+		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, Calls: callsAlone && end.msg == callsWords, At: e.now().UTC()}
 		l.recordCalls(e.now().UTC(), end.cause == causeFailed || end.cause == causeCapped)
 	}
 	// fix_park.go: a fixer still at work (a time-up end while its run works),

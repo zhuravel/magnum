@@ -36,7 +36,7 @@ func (r *lookRig) heldOnLeft(entries ...string) string {
 	r.w = r.work(r.w.ID)
 	why := "fix: " + fixwork.LoopNeedsText(nil, entries, nil, heldLoopReport, shopPage, "example/shop#7", true)
 	if err := r.e.writeLoop(r.w, fixLoop{Work: r.w.ID, StartedAt: asked.Add(-time.Hour), By: "autofix", Report: heldLoopReport, NeedsYou: entries,
-		Ended: causeNeedsYou, Attention: &loopAttention{Why: why, Cause: causeNeedsYou, Request: 1, At: asked, Answered: asked}}); err != nil {
+		Ended: causeNeedsYou, Attention: &loopAttention{Why: why, Cause: causeNeedsYou, Calls: true, Request: 1, At: asked, Answered: asked}}); err != nil {
 		r.t.Fatal(err)
 	}
 	msg := fixwork.AttentionMessage(why)
@@ -71,6 +71,32 @@ func TestAPersonsChangeRequestStartsAtOnceBesideWhatAHeldLoopLeft(t *testing.T) 
 	if len(as) == 0 || !strings.Contains(as[len(as)-1].Why, "local finding F1 P2 docs/adr.md:29") {
 		t.Errorf("attentions %+v, want the loop's end to ask the finding again", as)
 	}
+}
+
+// A held loop whose attention is the re-review's unmatched defaults, with a
+// local finding of its last cycle after them, holds the start beside a
+// person's change request: the loop that started would be handed magnum's
+// review and the unmatched findings that the held end waits on you for.
+// Only a hold on the calls alone (heldOnCalls) lets a loop start beside it.
+// Mutant: loopLeft reading the cause alone (a fixer starts).
+func TestAHoldOnTheUnmatchedDefaultsStillHoldsAPersonsChangeRequest(t *testing.T) {
+	r, look := newLookSettle(t)
+	look.heldOnLeft(leftLocal)
+	l := r.loop(look.w.ID)
+	unmatchedEnd(t, &l)
+	if err := r.e.writeLoop(look.w, l); err != nil {
+		t.Fatal(err)
+	}
+	msg := fixwork.AttentionMessage(l.Attention.Why)
+	look.edit(shopPR, func(fl *FixLook) {
+		fl.PR.State, fl.PR.LastError, fl.Attention = store.PRNeedsAttention, &msg, attention.KindFix
+	})
+	look.reviewsAre(lookChangeRequest(9001, r.clock.Now().Add(-20*time.Minute)))
+	r.fixTick()
+	if n := look.fixersOf(shopPR); n != 0 {
+		t.Errorf("%d fixers started beside a hold on the unmatched defaults", n)
+	}
+	look.wantOpen(fixwork.OpenNeedsYou, "needs your attention (fix)")
 }
 
 // A held loop's call in magnum's own thread still holds the start beside a

@@ -15,11 +15,12 @@ import "github.com/zhuravel/magnum/internal/fixwork"
 // loopLeft is what the fix loop held for you on in's PR left (the calls it
 // carried and its last cycle's entries, as fixwork.CarryOn carries them on),
 // when msg, the PR's attention as the look takes it, is that loop's end:
-// its record's attention of the fixer's calls (needs you), not lifted, in
-// the words magnum stores. nil otherwise.
+// its record's attention of the fixer's calls alone (heldOnCalls: not an
+// end whose words name another cause beside them), in the words magnum
+// stores. nil otherwise.
 func loopLeft(in lookInput, msg string) []fixwork.FixCarry {
 	l, a := in.loop, in.loop.Attention
-	if !in.hasLoop || a == nil || !a.Lifted.IsZero() || a.Cause != causeNeedsYou || fixwork.AttentionMessage(a.Why) != msg {
+	if !in.hasLoop || !l.heldOnCalls() || fixwork.AttentionMessage(a.Why) != msg {
 		return nil
 	}
 	return fixwork.CarryOn(l.Carried, l.Report, l.NeedsYou, l.answeredSet(), l.Details)
