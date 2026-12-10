@@ -10,6 +10,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // fkRefusal is what db:schema:load printed when a table the base schema
@@ -135,6 +136,49 @@ func TestResetRecovering3730RecreatesOnlyAfterALive3730(t *testing.T) {
 			}
 			if err != nil && strings.Contains(err.Error(), "MySQL error 3730") != tc.with3730 {
 				t.Fatalf("ResetRecovering3730 = %v; naming MySQL error 3730 = %v", err, !tc.with3730)
+			}
+		})
+	}
+}
+
+// magnum open's EnsureSchema recovers from 3730 as a release does: a reload
+// that MySQL refuses with it recreates the slot's own databases and loads
+// once more, and the schema is recorded. A second refusal fails the reload,
+// naming 3730, and leaves the schema unknown.
+func TestEnsureSchemaRecreatesTheSlotsDatabasesWhenMySQLRefusesWith3730(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		failures int
+		fails    bool
+	}{
+		{"the load passes on the empty databases", 1, false},
+		{"the load fails again", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			sl, _ := h.claimedCheckout(7, h.shaPR7)
+			h.my.add("1", "talkable_development__review2", "other_development__review1") // not the slot's
+			h.failStderr = fkRefusal
+			h.failScript[h.pool.ResetDB[0]] = tc.failures
+			h.clearScripts()
+			note, err := h.m.EnsureSchema(h.ctx, sl, h.pool)
+			want := h.pool.DBNames(SlotDBSlug(sl))
+			if got := h.my.recreates(); !slices.Equal(got, want) {
+				t.Fatalf("recreated %v, want the slot's own databases %v", got, want)
+			}
+			if n := len(h.scriptCalls(h.pool.ResetDB[0])); n != 2 {
+				t.Fatalf("schema loads = %d, want the first and one more", n)
+			}
+			got := h.slot(sl.Name)
+			if !tc.fails {
+				if err != nil || !strings.HasPrefix(note, "loaded the schema of "+textx.ShortSHA(h.shaPR7)) || store.Deref(got.SchemaSHA) != h.shaPR7 {
+					t.Fatalf("EnsureSchema = %q, %v; recorded schema of %s; want the schema loaded and recorded", note, err, store.Deref(got.SchemaSHA))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "MySQL error 3730") || got.SchemaFP != nil {
+				t.Fatalf("EnsureSchema = %v, schema %v; want an error naming MySQL error 3730 and an unknown schema", err, store.Deref(got.SchemaSHA))
 			}
 		})
 	}
