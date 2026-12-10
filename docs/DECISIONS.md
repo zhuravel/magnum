@@ -9682,6 +9682,53 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the load of `factory start`, its test panics, and the old setup passed it. If a run keeps a loaded config,
   `TestTheHarnessesLeaveTheConfigToTheCommand` fails. AGENTS.md says it.
 
+- **A red line at the top of both screens says what waits on you** (2026-12-10). The operator missed the
+  decisions that waited on him: he did not see them, so he did not pick them. The PR board and the factory
+  screen now draw one line right under their title, on every view, the cards and the help included. While
+  anything waits, the line is bold red: `▲ 11 WAIT ON YOU · oldest 7h12m: example/shop#7 Upgrade Alpine 3.25
+  and nginx… · your call (fix) · n jumps to it`. The count, the age and the name come first. The hint goes
+  first on a narrow screen, then the topic is cut, then the end. The line never wraps.
+
+  One list feeds every count. Before, each surface had its own source: the board showed its `needs you`
+  cells and gave no count, the factory screen counted its NEEDS YOU rows, and the factory's toast and
+  `factory status --json` read `needs.json`, which knows nothing of the review daemon's waits. So the counts
+  did not agree. `internal/needyou` (stdlib only) now holds the item, the merge and the topic. The list joins
+  the factory daemon's `needs.json` (read only while its pid runs, as the screens check it) with what magnum's
+  registry says of the open PRs, as the board's rows show it (`tui.ReviewNeeds`: an attention no fixer works
+  on, a stalemate, your own PR's verdict or staging deploy, magnum's approval that needs yours). It needs no
+  migration: the board's query now also reads the PR row's `updated_at` as the time an attention or a
+  stalemate began. A PR that both daemons name shows once, as the factory's item with the older time. Both
+  waits lines, the factory screen's window title, `magnum needs [--json]` and `magnum factory status --json`'s
+  `needs_you` read this list. The factory screen's chips drop their own NEEDS YOU count while the line shows,
+  so the screen shows one count. `needs_you` stays absent while no factory daemon runs, as before, so the
+  inbox keeps its own fallback.
+
+  Each item carries a `topic`: its PR's title or its task's summary, without a leading tracker key or
+  bracketed tag, cut at a word to about 40 characters with `…`. The operator works on many tasks at once and
+  a key alone did not tell him which one it was. The rule is deterministic, so every surface shows the same
+  words. An item without a title shows its key alone.
+
+  The line stays when nothing waits, dim (`nothing waits on you`), and says which list was not read. A line
+  that came and went would move every row and every mouse target by one line when a wait came or went. A
+  screen whose source gives no list (the tests' fixtures, the status dashboard) draws no line, so their frames
+  are as before. The line's text is part of each screen's frame fingerprint.
+
+  The keys. The board's `a` keeps its meaning (the pane that needs you), and `w` is the whiteboard, so the
+  board's new key is `n`: the oldest wait that the view shows, then the next one, wrapping. The factory
+  screen's `a` already walked NEEDS YOU, and now walks the list's order first. The line names the screen's
+  own key, or where the oldest wait is (`on the factory screen`, `on the PR board`, `not in this view`).
+
+  Not done. The status dashboard has no line. The factory screen reads the review part through the board's
+  source at each frame (every 3 s), with no throttle of its own.
+
+  Tests: TestMergeListsEachPROnceOldestFirst, TestTopicIsTheTitleWithoutItsKeysCutOnAWord,
+  TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou, TestBoardWaitsLineSaysWhatWaitsOnYouInRedUnderTheTitle,
+  TestBoardWaitsLineFitsANarrowScreen, TestWaitsLineShowsTheTopicBesideTheKey, TestBoardNJumpsToTheOldestWait,
+  TestBoardClickHitsTheRowUnderTheWaitsLine, TestBoardFrameFollowsTheWaitsLine,
+  TestFactoryWaitsLineSaysWhatWaitsOnYouOnEveryView, TestFactoryWaitsLineFitsANarrowScreen,
+  TestFactoryAJumpsToTheOldestWait, TestFactoryClickHitsTheRowUnderTheWaitsLine,
+  TestNeedsListsWhatWaitsOnYouFromBothDaemons and TestBoardNeedsReadTheBoardsOwnRows.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);
