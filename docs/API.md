@@ -20608,9 +20608,14 @@ type Runtime interface {
 	// (staging_qa_own.go): it makes the work's fix row first when the work
 	// has none (head, the PR's head). AskFixAgain nudges the live session
 	// AskFix or AskWalk started for role (that walker's verdict the factory
-	// refused).
+	// refused). FixAtWork is who is at work on PR work work's fix row: the
+	// role whose run is in flight, or, you true, the role whose pane you are
+	// in ("" and false for nobody, and for a work with no row); the walk of
+	// your own PR waits for both, since its ask moves the row's workspace
+	// to the PR's folder (agents.EnsureWorkspace parks the row).
 	AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	AskFixAgain(ctx context.Context, w registry.PRWork, role config.Role, text string) error
+	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)

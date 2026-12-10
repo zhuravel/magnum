@@ -44279,8 +44279,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - The gate is live, settled and no fix loop at work. A red CI or a review's findings are what the operator works
       on while he looks at the env, so they do not hold the walk.
     - The walker hangs on the PR work's fix row, as the retake walker does. When the work has no row,
-      `Runtime.AskWalk` makes it as the copies' claim does.
+      `Runtime.AskWalk` makes it as the copies' claim does. The fixer and the retake's walker use that row in the
+      fix copy, and the walker's ask moves the row's workspace to the PR's folder (`agents.EnsureWorkspace` parks
+      the row). So the walk does not start while the PR's retake walks, while another role's turn runs on the row,
+      or while the operator is in a pane of it (`Runtime.FixAtWork`). An ask that still meets the row busy or the
+      operator in a pane (`agents.ErrBusy`, `agents.ErrHumanActive`, or a hold of starts) ends the run interrupted
+      with the cut `held`, uncounted. The next walk at that head starts 5 minutes later. It never needs the
+      operator. A fixer left live at rest after its loop is parked as before (its save-before-discard applies). A
+      row of the walker's own was not chosen: the runtime maps rows to works by the fix row's node, and the
+      observe pass, the watchdog and the sweeps would each need a new row kind.
     - Events and alerts are task 0's. The alerts use the words that the fix lane's delivery reads as that PR's news.
+    - While magnum's registry cannot list the operator's PRs, no walk starts or is cut. Each walk in flight goes on
+      from its record and what the walk keeps (its PR, issue key, title, base and work), with the env's status as
+      the staging client last read it. Its verdict is judged, and its 50-minute cap ends it. The cap also ends a walk
+      whose valid verdict waits for an env status that cannot be read, for a task's walk too, so no browser stays up.
+    - One rule says which PRs a task carries (`carriesPR`: a PR number and a task neither done nor stopped, a failed
+      one included). The screen's rows, the walks of own PRs and `needs.json` all use it, so a PR that the screen
+      shows under a failed task is neither walked nor counted as the operator's own.
   - The operator's answers: bugs go to the PR's fixer like a task's, at most 2 per env. QA runs on void and bastion,
     and bastion is `after` void. Each PR keeps its own site (`magnum-qa-<issue key>`, else `magnum-qa-pr-<n>`), with
     no per-env site key.
@@ -44289,9 +44304,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review round finds it. The walker writes the run's `acceptance.json` from the issue. The verdict must cover those
     checks, as a task's verdict covers the judge's. The walker's own checks are data: the factory still decides from
     the rows and its own checks of the pages.
+  - The fix lane's refusals carry a class (`fixRefusal`). Only the operator's move clears five of them: magnum still
+    fixes the PR (`handover`), the PR is someone else's (`owner`), the operator took it out of the factory's fixes
+    (`fix_off`), the lane is off or no fixer can act (`lane_off`), or the fixer's kind is off the PR (`kind_off`).
+    Every other refusal clears by itself: a fix queued or at work, the drain, records not imported yet, a settle
+    due, a read that failed, a flag that cannot be read now. Staging QA records the class in the env's `refused`.
+    A refusal that clears by itself is a wait ("the QA fix waits for the fix lane"), and the next tick hands the
+    bugs again. A refusal that needs the operator says "the QA fix is not handed".
   - Not built: the fix lane refuses a PR that magnum still fixes ("hand it over first"). A handover by the factory
     is a new write of the factory into magnum's registry (the owner row). So the env shows the bugs with that
-    refusal and waits on the operator: `magnum fix --handover` is his word.
+    refusal and waits on the operator: `magnum fix --handover` is his word. The next tick after his handover hands
+    the recorded bugs, with no new walk.
   - Roles: the factory signs in once per walk with the env's staff account. A check that needs a merchant's role is
     a BLOCKED row with the new cause `role`, its why naming the role. It is no bug and no reason to walk again:
     the walk passes on the rest and its words name the count. A walk whose every check needs a role checked
@@ -44299,16 +44322,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The report: Chrome's one-shot `--print-to-pdf` prints `report.html`, a page that embeds the shots as PNG data
     URIs and loads nothing. No DevTools client exists in the repository, and none is added. A one-shot Chrome with
     a throwaway profile never touches the walk's signed-in session. `[factory] qa_reports_dir` names where the PDF
-    is copied, through an `os.Root`, never replacing a file. The report never fails a walk.
+    is copied, through an `os.Root`, never replacing a file. The report never fails a walk. Chrome runs in a process
+    group of its own, and the factory kills that group each time the run returns, before it removes the profile. A
+    Chrome that exits well while a helper still holds its output (exec's `ErrWaitDelay`) printed the report, and
+    the helper does not outlive the print.
   - The PR status file gets the env's QA result in fixed words and counts (`prstatus.StagingQA`, an optional field
     under v=1), which the status comment shows as a "QA · <env>" row.
   - Where an own PR's QA shows: its row and card on the factory screen show it as a task's do, read from its record
-    once per frame. An env whose QA needs the operator, or whose bugs the fix lane refused, puts the row in NEEDS
-    YOU with the new class `staging_qa`, whatever magnum's look says of the PR. QA is the factory's work, not
-    magnum's review. The same wait is one item per PR and env in `needs.json` (`owner/repo#N QA on <env>`), so the
-    screen, the toast and `factory status --json` agree. It counts while magnum's registry reads the PR open and not
-    a draft. `magnum factory retry <owner/name#N> --staging <env>` is his word on it. The request carries the PR's
-    repository and number in place of a task.
+    once per frame. An env whose QA needs the operator, or whose bugs the fix lane refused with a refusal only he
+    clears, puts the row in NEEDS YOU with the new class `staging_qa`, whatever magnum's look says of the PR. QA is
+    the factory's work, not magnum's review. The row's move is the one that clears the wait: `magnum factory retry
+    <owner/name#N> --staging <env>` for an env that needs him, `magnum fix --handover <owner/name#N>` for bugs
+    magnum still fixes, `magnum fix --on <owner/name#N>` for fixes he switched off, and the PR's page for the rest.
+    A retry would only walk the same head again. The same wait is one item per PR and env in `needs.json`
+    (`owner/repo#N QA on <env>`), so the screen, the toast and `factory status --json` agree. It counts while
+    magnum's registry reads the PR open and not a draft. `magnum factory retry <owner/name#N> --staging <env>` is
+    his word on the env. The request carries the PR's repository and number in place of a task.
   - `magnum doctor` runs each QA-on env's `sign_in` with `--check` appended, so a missing secret shows before a
     walk needs it. magnum's config still never says where the secret lives: the program reads it and names what is
     missing.
@@ -44323,7 +44352,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestTheTicketKeepsTheQANotesFieldButNoComment`, `TestYourOwnPRsRowShowsItsStagingQAAsATasksDoes`,
     `TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth`, `TestYourOwnPRsQAWaitCountsWhileYouCanActOnIt`,
     `TestThePRStatusFileCarriesEachEnvsQA`, `TestYourWordOnYourOwnPRsStagingQA`,
-    `TestFactoryRetryStagingOfYourOwnPRSendsThePR`, the report's tests in `qa_pdf_test.go`, the sign-in check's
+    `TestFactoryRetryStagingOfYourOwnPRSendsThePR`, `TestAQAFixRefusalSaysWhetherOnlyYouClearIt`,
+    `TestYourOwnPRsQAFixDroppedAtItsStartIsMarkedInItsRecord`, `TestYourOwnPRsQAFixThatWaitsForTheFixLaneIsNotOnYou`,
+    `TestYourOwnPRsWalkWaitsWhileItsFixRowIsInUse`, `TestYourOwnPRsWalkerAskThatMeetsABusyRowWaits`,
+    `TestAFailedTasksPRIsNotWalkedAsYourOwn`, `TestPrintPDFEndsTheProcessGroupOfAChromeThatExitedWell`, the
+    report's tests in `qa_pdf_test.go`, the sign-in check's
     in `staging_qa_signin_check_test.go` and `doctor_staging_test.go`, and the status field's in
     `prstatus_qa_test.go` and `status_comment_factory_qa_test.go`.
   - No migration, no new dependency. New configuration key: `[factory] qa_reports_dir`. New exports:
