@@ -792,3 +792,43 @@ func TestTheFactorysLookFollowsTheMergeJudge(t *testing.T) {
 		})
 	}
 }
+
+// Each verdict of the look that says something new is a span of the PR's
+// work (registry.PRWorkSpans), with its words and head, from when the look
+// decided it: a look that says the same again adds none, so what held the
+// PR, and for how long, is one read.
+func TestTheLooksVerdictsAreSpansOfThePRsWork(t *testing.T) {
+	r := newLookRig(t)
+	r.tick()
+	first := r.wantOpen(fixwork.OpenIdle, "nothing open at aaaaaaa")
+	r.tick()
+	r.clock.Add(time.Minute)
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.touch(shopPR)
+	r.tick()
+	second, _ := r.verdictOf(shopPR)
+	if second.Verdict == first.Verdict && second.Why == first.Why {
+		t.Fatalf("the colleague's thread left the verdict %+v: the test needs a new one", second)
+	}
+	spans, err := r.reg.PRWorkSpans(r.ctx, r.w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var looks []registry.PRWorkSpan
+	for _, s := range spans {
+		if s.Kind == registry.SpanLook {
+			looks = append(looks, s)
+		}
+	}
+	if len(looks) != 2 {
+		t.Fatalf("the look's spans %+v, want one per verdict that said something new", looks)
+	}
+	for i, v := range []fixwork.OpenVerdict{first, second} {
+		if s := looks[i]; s.State != v.Verdict || s.Why != v.Why || s.Head != v.Head || !s.At.Equal(v.At) {
+			t.Errorf("span %d = %+v, want verdict %s %q at %s on %s", i, s, v.Verdict, v.Why, v.At, v.Head)
+		}
+	}
+	if !looks[0].Until.Equal(second.At) || !looks[1].Until.IsZero() {
+		t.Errorf("the spans end at %s and %s, want the second verdict's time and none", looks[0].Until, looks[1].Until)
+	}
+}

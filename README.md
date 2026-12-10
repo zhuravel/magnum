@@ -6274,7 +6274,13 @@ stages = [
   the cycles of an earlier handover hand nothing), the items its fixer's file left unanswered and the review it
   fixed, and the heads the factory pushed, which are never your push (no `hands_off_after_push` wait follows
   them). The verdict goes in `open.json` in the PR's folder, rewritten only when it says something else, and the
-  ledger in the PR's fix work; the verdict of a PR GitHub merged or closed is removed at the look's next tick, whatever
+  ledger in the PR's fix work. A verdict whose words the last one did not say, and each move of the fix work's
+  phase, is also a span of the PR's fix work in the factory's registry (`pr_work_spans`: the verdict or phase, who it
+  then waits on, the look's why, the head, from when), so what held a PR, and for how long, is one read, each span
+  lasting until the next of its kind:
+  `sqlite3 -readonly ~/.local/share/magnum/factory/factory.db "SELECT kind, state, who, why, at, LEAD(at) OVER
+  (PARTITION BY kind ORDER BY id) FROM pr_work_spans WHERE work_id = (SELECT id FROM pr_work WHERE repo =
+  'owner/repo' AND number = 7) ORDER BY id"`. The verdict of a PR GitHub merged or closed is removed at the look's next tick, whatever
   Magnum's row still holds (its attention, an old `last_error`), so `magnum factory status` never lists such a PR
   as needing you; the factory's screen shows that verdict for a PR the factory fixes, stale by the
   factory's last look (`look.json`), and Magnum's for every other PR. Where a required check did not run at the

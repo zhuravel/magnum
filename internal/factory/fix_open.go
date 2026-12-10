@@ -671,7 +671,9 @@ func readOpenFile(path string) (fixwork.OpenVerdict, bool) {
 // verdict when it says something else, or the PR's row changed after it (a
 // reader takes such a verdict as stale): an unchanged PR costs no write.
 // The verdict keeps the stored one's Since while it goes on saying the same
-// (GoesOn), and begins at its own time otherwise.
+// (GoesOn), and begins at its own time otherwise; one whose verdict or why
+// the PR's work's last look span did not say is a span of it
+// (registry.NotePRWorkLook).
 func (e *Engine) lookWrite(ctx context.Context, s *lookStep) {
 	w, pr := s.c.in.w, s.f.PR
 	before, err1 := json.Marshal(w.Ledger)
@@ -697,6 +699,9 @@ func (e *Engine) lookWrite(ctx context.Context, s *lookStep) {
 		if prev.SameAs(v) && !pr.UpdatedAt.After(prev.At) {
 			return
 		}
+	}
+	if err := e.reg.NotePRWorkLook(ctx, w.ID, v); err != nil { // a span when it says something new: what held the PR, and how long
+		e.log.Warn("fix lane: the look: write the verdict's span", "work", w.ID, "err", err)
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err == nil {
