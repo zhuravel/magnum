@@ -25715,6 +25715,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
 
+- **2026-12-10: the improvement loop's evidence lists the skills and subagents of the Claude agents.** Another
+  factory found that its sessions loaded the operator's personal chat setup (a plugin that caps lists at five items,
+  a short output style) and turned it off for its steps, whose reader is no person in a chat. Magnum's Claude roles
+  load the operator's user settings and CLAUDE.md too. Over 14 days of this machine's transcripts, 270 of 271
+  claude-simplify sessions loaded a personal "delegate to cheaper subagents" skill and started 3,680 Sonnet subagents,
+  and status-block and QA skills of the operator's own loaded in the reviewers, the fixer and the staging walker; no
+  evidence showed it. `evidence.sh` now prints, per role, the skills the sessions loaded (starred where magnum's
+  prompts, skills or default config name them) and the subagent calls by model, from the transcripts of the sessions
+  the registries started since the run's since; lens 11 reads it. Whether a role should load such a skill stays the
+  operator's call: the loop reports it and never edits the operator's files. Rejected: turning the operator's plugins
+  off in every launch (a decision for each operator; `[kinds.claude] args` can pass `--settings` already) and a
+  `magnum stats` column (the loop is where such a drift is judged).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
