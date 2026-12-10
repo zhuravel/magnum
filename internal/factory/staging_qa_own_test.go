@@ -239,6 +239,32 @@ func TestAFailedTasksPRIsNotWalkedAsYourOwn(t *testing.T) {
 	}
 }
 
+// Your word on the staging QA of a failed task's PR is the task's, as the
+// screen shows the PR on the task's row (carriesPR): `retry
+// owner/name#N --staging` is refused, naming the task's key, and never
+// acts on the PR as your own; once the task is done, it does.
+func TestARetryOfAFailedTasksPRIsTheTasks(t *testing.T) {
+	r := newOwnQARig(t)
+	r.ownToWalk("void")
+	task := r.harness.task("PR-12398", registry.TaskActive, "publish")
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, registry.TaskFailed, func(u *registry.TaskUpdate) { u.Set("pr_number", ownRef.Number) }); err != nil {
+		t.Fatal(err)
+	}
+	word := RetryPayload{Repo: ownRef.Repo, Number: ownRef.Number, Staging: "void", Skip: true}
+	if _, err := r.e.retryTask(r.ctx, word); err == nil || !strings.Contains(err.Error(), "PR-12398") {
+		t.Fatalf("a word on a failed task's PR: %v, want it refused as the task's", err)
+	}
+	if got := r.ownEnv("void"); got.Skipped {
+		t.Fatal("the refused word skipped the env of your PR's record")
+	}
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, registry.TaskDone, func(*registry.TaskUpdate) {}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.e.retryTask(r.ctx, word); err != nil {
+		t.Fatalf("a word on your PR once its task is done: %v", err)
+	}
+}
+
 // Your own PR's bugs go to its fixer as a task's do: the hand names no task
 // and the PR, and the env shows them handed.
 func TestYourOwnPRsBugsGoToItsFixer(t *testing.T) {

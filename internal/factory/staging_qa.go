@@ -166,8 +166,9 @@ type stagingQARecord struct {
 // off says it goes on without it). Refused is the class of the fix lane's
 // refusal of the QA fix of its bugs at its state (stagingQABugs: a
 // fixRefused* of a refusal only you clear, fixRefusedWait of one that
-// clears by itself), "" when the fix lane refused none; each new state
-// clears it.
+// clears by itself; fixRefusedBugs on an env that needs you, whose bugs
+// file cannot be read and is never handed again), "" when the fix lane
+// refused none; each new state clears it.
 type stagingQAEnv struct {
 	Env       string           `json:"env"`
 	Head      string           `json:"head,omitempty"`
@@ -740,6 +741,8 @@ func (e *Engine) stagingQABugs(ctx context.Context, q *qaSubject, env config.Fac
 	case len(fixes) >= stagingQAFixMax:
 		e.stagingQAYou(ctx, q, env, rec, head, fmt.Sprintf("%s at %s after %d QA fixes on %s", bugs, textx.ShortSHA(head), stagingQAFixMax, env.Name))
 		return
+	case rec.State == StagingQAYou && rec.Head == head && rec.Refused == fixRefusedBugs: // their file cannot be read: your retry walks again
+		return
 	}
 	// A hand the fix lane dropped at its start is not handed again by itself
 	// (the drop's cause may stand: a hand each tick would be dropped each
@@ -757,11 +760,18 @@ func (e *Engine) stagingQABugs(ctx context.Context, q *qaSubject, env config.Fac
 	if _, err := hand(ctx, q.t.ID, q.pr, env.Name, head, last.N, path); err != nil {
 		// A refusal only your move clears is not handed; one that clears by
 		// itself (a fix queued, the drain) waits, and the next tick hands again.
+		// A bugs file that cannot be read is staging QA's own: no tick writes
+		// it again, so the env needs you, and your retry walks again.
 		class, words := fixRefusalClass(err), qaFixWaits
+		msg := textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)
+		if class == fixRefusedBugs {
+			e.stagingQAYou(ctx, q, env, rec, head, fmt.Sprintf("%s at %s; %s", bugs, textx.ShortSHA(head), msg))
+			rec.Refused = class // no next tick hands them again
+			return
+		}
 		if class != "" {
 			words = qaFixNotHanded
 		}
-		msg := textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)
 		why := bugs + "; " + words + ": " + msg
 		if rec.Why != why {
 			e.qaEvent(ctx, q, registry.PhaseInfo, fmt.Sprintf("QA on %s, run %d at %s: %s: %s", env.Name, last.N, textx.ShortSHA(head), words, msg))

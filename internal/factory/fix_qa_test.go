@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -159,7 +160,8 @@ func TestAQAFixWhoseHeadMovedIsDropped(t *testing.T) {
 
 // The fix lane's refusal of a QA fix says whether only you clear it
 // (fixRefusalClass): magnum still fixes the PR (hand it over), you took
-// the PR out of the factory's fixes, the fix lane is off. A refusal that
+// the PR out of the factory's fixes, the fix lane is off, staging QA's
+// bugs file cannot be read (only a walk again writes one). A refusal that
 // clears by itself (records not imported yet, a fix queued, the drain) has
 // no class: staging QA hands the bugs again at a next tick.
 func TestAQAFixRefusalSaysWhetherOnlyYouClearIt(t *testing.T) {
@@ -167,43 +169,49 @@ func TestAQAFixRefusalSaysWhetherOnlyYouClearIt(t *testing.T) {
 		r.fixes.handOver(shopPR)
 		r.tick()
 	}
+	missing := filepath.Join(t.TempDir(), "staging-qa", "void", "2-a1b2c3d", QABugsFile)
 	for _, tc := range []struct {
 		name  string
 		setup func(r *settleRig)
 		class string
+		bugs  string
 	}{
-		{"magnum fixes the PR", func(*settleRig) {}, fixRefusedHandover},
+		{"staging QA's bugs file cannot be read", imported, fixRefusedBugs, missing},
+		{"magnum fixes the PR", func(*settleRig) {}, fixRefusedHandover, ""},
 		{"you took it out of the factory's fixes", func(r *settleRig) {
 			imported(r)
 			if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
 				r.t.Fatalf("fix --off: %s %q", q.State, q.Result)
 			}
-		}, fixRefusedFixOff},
+		}, fixRefusedFixOff, ""},
 		{"the fix lane is off", func(r *settleRig) {
 			imported(r)
 			r.cfg.Factory.Fix = config.FactoryFixOff
-		}, fixRefusedLaneOff},
-		{"its records are not imported yet", func(r *settleRig) { r.fixes.handOver(shopPR) }, ""},
+		}, fixRefusedLaneOff, ""},
+		{"its records are not imported yet", func(r *settleRig) { r.fixes.handOver(shopPR) }, "", ""},
 		{"a fix is queued", func(r *settleRig) {
 			imported(r)
 			if _, err := r.e.queueQAFix(r.ctx, 0, shopPR, "void", headA, 1, writeQABugs(r.t)); err != nil {
 				r.t.Fatal(err)
 			}
-		}, ""},
+		}, "", ""},
 		{"the daemon drains", func(r *settleRig) {
 			imported(r)
 			r.e.draining.Store(true)
-		}, ""},
+		}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
 			tc.setup(r)
-			_, err := r.e.queueQAFix(r.ctx, 0, shopPR, "void", headA, 2, writeQABugs(t))
+			_, err := r.e.queueQAFix(r.ctx, 0, shopPR, "void", headA, 2, cmp.Or(tc.bugs, writeQABugs(t)))
 			if err == nil {
 				t.Fatal("the QA fix was handed, want it refused")
 			}
 			if got := fixRefusalClass(err); got != tc.class {
 				t.Fatalf("the refusal %q: class %q, want %q", err, got, tc.class)
+			}
+			if tc.bugs != "" && strings.Contains(err.Error(), tc.bugs) {
+				t.Fatalf("the refusal %q names the file's path", err)
 			}
 		})
 	}

@@ -288,7 +288,10 @@ func (l fixLane) Handoff(context.Context, HandoffPayload) (string, error) {
 // (fixRefusal): magnum still fixes the PR (`magnum fix --handover`), the PR
 // is someone else's to magnum, you took the PR out of the factory's fixes
 // (`magnum fix --on`), the factory's fix lane is off or no fixer can act as
-// its watch says, or the fixer's kind is off the PR (a Codex flag).
+// its watch says, the fixer's kind is off the PR (a Codex flag), or
+// staging QA's bugs file of the QA fix cannot be read (fixRefusedBugs: no
+// tick writes it again, only a walk again does; staging QA puts the env on
+// you, stagingQABugs).
 // fixRefusedWait is no refusal's class: staging QA records with it a
 // refusal that clears by itself (fixRefusalClass "": a fix queued or at
 // work, the drain, records not imported yet, a settle due, a read that
@@ -300,6 +303,7 @@ const (
 	fixRefusedFixOff   = "fix_off"
 	fixRefusedLaneOff  = "lane_off"
 	fixRefusedKindOff  = "kind_off"
+	fixRefusedBugs     = "bugs"
 	fixRefusedWait     = "wait"
 )
 

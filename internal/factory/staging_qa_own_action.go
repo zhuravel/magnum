@@ -7,8 +7,8 @@ package factory
 // at the head its record is at (a new head blocks them again), or skip it.
 // It acts on the PR's record (staging-qa.json in its work folder), which
 // the factory made at the PR's first tick on an env with QA on; a PR QA
-// never walked, an env without QA, and a PR a live task carries (the
-// task's word, by its key) are refused. Its event is the factory's own
+// never walked, an env without QA, and a PR a task carries (carriesPR, a
+// failed task too: the task's word, by its key) are refused. Its event is the factory's own
 // (task 0), after the PR's key, as the walks' events of the PR are.
 
 import (
@@ -88,16 +88,17 @@ func (e *Engine) stagingQAOwnAction(ctx context.Context, p RetryPayload) (string
 	return key + ": " + words, nil
 }
 
-// taskOfPR is the live task that carries PR pr (published, or at work and
-// not ended: its PR is its own, never yours alone), false for none.
+// taskOfPR is the task that carries PR pr (carriesPR: neither done nor
+// stopped, a failed one too, as the screen's row of the task shows the PR:
+// its PR is its own, never yours alone), false for none.
 func (e *Engine) taskOfPR(ctx context.Context, pr PRRef) (registry.Task, bool, error) {
 	tasks, err := e.reg.Tasks(ctx)
 	if err != nil {
 		return registry.Task{}, false, err
 	}
 	i := slices.IndexFunc(tasks, func(t registry.Task) bool {
-		return t.PRNumber == pr.Number && strings.EqualFold(t.Repo, pr.Repo) &&
-			!slices.Contains([]string{registry.TaskDone, registry.TaskStopped, registry.TaskFailed}, t.State)
+		ref := PRRef{Repo: t.Repo, Number: t.PRNumber}
+		return carriesPR(t, ref) && prKey(ref) == prKey(pr)
 	})
 	if i < 0 {
 		return registry.Task{}, false, nil

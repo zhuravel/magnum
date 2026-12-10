@@ -72,8 +72,8 @@ func (e *Engine) qaFixPath(w registry.PRWork) string { return filepath.Join(e.wo
 // the Codex flag that keeps the fixer's kind off the PR, among the rest), by
 // a fix lane switched off or missing, a drain, or a fix already queued (a
 // refusal only your move clears carries its class, fixRefusal: the
-// handover, the owner, your fix off, the lane off, the kind off; the rest
-// clear by themselves);
+// handover, the owner, your fix off, the lane off, the kind off, a bugs
+// file that cannot be read; the rest clear by themselves);
 // else the ask and its bugs file are written in the PR work's folder and the
 // loop's first cycle is queued at head, which waits in line as any fix does.
 // It returns the words of the queued fix.
@@ -95,8 +95,11 @@ func (e *Engine) queueQAFix(ctx context.Context, id int64, ref PRRef, env, head 
 		return "", fmt.Errorf("a fix of %s is queued: the QA fix is handed after it", label)
 	}
 	b, err := os.ReadFile(bugs)
-	if err != nil {
-		return "", fmt.Errorf("staging QA's bugs file cannot be read (%w)", err)
+	if err != nil { // no tick writes it again: only a walk again does (fixRefusedBugs)
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pe.Err // the words name no path
+		}
+		return "", refusedFix(fixRefusedBugs, fmt.Errorf("staging QA's bugs file of run %d cannot be read (%w)", run, err))
 	}
 	dst := filepath.Join(e.workDir(w), "qa", head, QABugsFile)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {

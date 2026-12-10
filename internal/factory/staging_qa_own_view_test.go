@@ -196,6 +196,34 @@ func TestYourOwnPRsQAFixThatWaitsForTheFixLaneIsNotOnYou(t *testing.T) {
 	}
 }
 
+// Bugs whose file the fix lane cannot read (fixRefusedBugs) are no wait:
+// no tick writes the file again, so the env needs you, its move your retry
+// of the env, which walks it again and writes a new one; the row is in
+// NEEDS YOU and the fix lane is not asked again by itself.
+func TestYourOwnPRsBugsWhoseFileCannotBeReadNeedYou(t *testing.T) {
+	r := newOwnQARig(t)
+	r.ownShown()
+	r.refuseQAFixFor(refusedFix(fixRefusedBugs, errors.New("staging QA's bugs file of run 1 cannot be read (no such file or directory)")))
+	run := r.ownToWalk("void")
+	r.ownVerdict(run, failRow)
+	r.step()
+	r.step()
+	env := r.ownEnv("void")
+	if env.State != StagingQAYou || !strings.Contains(env.Why, "bugs file of run 1 cannot be read") {
+		t.Fatalf("void: %s %q, want it on you", env.State, env.Why)
+	}
+	key := prLabel(ownRef)
+	row := ownScreenRow(t, r.screen())
+	if row.Group != tui.GroupNeedsYou || row.Move != "magnum factory retry "+key+" --staging void" {
+		t.Errorf("your PR's row: group %v, move %q; want NEEDS YOU and your retry of void", row.Group, row.Move)
+	}
+	r.refuseQAFixFor(nil)
+	r.step()
+	if h := r.ownHands(); len(h) != 0 {
+		t.Fatalf("hands %+v, want none until your retry walks void again", h)
+	}
+}
+
 // openShopQA is the fix alert rig with QA on void in example/shop, and
 // your own PR example/shop#7's record whose void QA needs you.
 func openShopQA(t *testing.T) *fixAlertRig {
