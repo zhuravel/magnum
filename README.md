@@ -1796,6 +1796,16 @@ since) leaves the decision to the login check alone, so a pause the round's end 
 check. A pause whose login file stays unchanged lifts after 2 hours at most once the login check passes,
 with a warning event; a run that fails again pauses the kind again.
 
+A login that bills per token is no subscription login. Claude Code takes `ANTHROPIC_API_KEY` (or an
+`apiKeyHelper` in its settings) before its claude.ai login, and `CLAUDE_CODE_USE_BEDROCK` or `_VERTEX` routes it
+to that cloud account, so a key left in the environment the panes start with bills every agent per token, and
+no usage limit comes to pause the kind, magnum's one brake on Claude's spend (or each start asks whether to use
+the key, a dialog magnum never answers). `magnum doctor` reads the login check's JSON and, after a passing `claude login`
+line, adds a `claude billing` warning that names the key's source or the provider and where to remove it; a
+subscription login (a `CLAUDE_CODE_OAUTH_TOKEN` too) and a check that prints no JSON add no line; an OAuth
+token while `ANTHROPIC_AUTH_TOKEN` is set in doctor's environment is a gateway's bearer token and warns. The check runs in doctor's own
+environment, which a pane's shell startup files can change.
+
 The `[usage]` section watches the Codex budget, which Magnum reads from Codex's own session files
 (`codex_home`, default `$CODEX_HOME` or `~/.codex`) at most once a minute. At `codex_soft` percent
 (default 80) automatic full re-reviews wait (`re-review · Codex soft cap` on the board), since a full
