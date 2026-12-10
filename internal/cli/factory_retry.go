@@ -5,25 +5,29 @@ package cli
 // task goes on at its stage, whose own checks run again; the daemon refuses
 // a task that does not wait on you. With --staging, your word on a staging
 // env's QA of a published task's PR, or of your own PR that no task carries
-// (named by owner/name#N or its URL in place of a task).
+// (named by owner/name#N or its URL in place of a task). With
+// --same-reason, your retry of the task and of every other task of its
+// repository that waits on you for the same reason.
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
 )
 
 const factoryRetryUsage = "retry <task | owner/name#N> [--accept-qa | --accept-declined] [--staging <env> [--accept-qa | --skip]] " +
-	"[--surface cli|liaison]"
+	"[--same-reason] [--surface cli|liaison]"
 
 func newFactoryRetryCmd(c *Context) *cobra.Command {
-	var acceptQA, acceptDeclined, skip bool
+	var acceptQA, acceptDeclined, skip, sameReason bool
 	var stagingEnv string
 	var where whereFlags
 	cmd := newCommand("", factoryRetryUsage, "let a factory task that waits on you go on at its stage",
@@ -75,22 +79,29 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 			"In place of a task, owner/name#N (or the PR's URL) names your own PR that no task carries, whose staging QA the "+
 			"factory walks too: it takes --staging alone, as above, and the daemon refuses an env QA never walked there, and a "+
 			"PR a live task carries (the task's key takes the word). "+
+			"--same-reason retries the task and every other task of its repository that waits on you for the same "+
+			"reason (the words of the factory's move of it to you, as its why says them), oldest first, one retry "+
+			"each, as many retries of one task each do: it names them, then prints each answer, and the daemon "+
+			"refuses each one alone as above. A task that does not wait on you, or waits on you for a reason this "+
+			"build does not declare (an older build's), is refused before any retry is sent; the flag takes no "+
+			"accept, no --staging and no PR. "+
 			"--surface liaison says the factory's "+
 			"liaison runs the retry for you, on your word in its chat (the default, cli, is you by hand); the factory "+
 			"records it so, as for answer and decide.",
 		func(pos []string) int {
-			return runFactoryRetryCmd(c, acceptQA, acceptDeclined, skip, stagingEnv, where, pos)
+			return runFactoryRetryCmd(c, acceptQA, acceptDeclined, skip, sameReason, stagingEnv, where, pos)
 		})
 	cmd.Flags().BoolVar(&acceptQA, "accept-qa", false, "accept what QA left you at the task's head: the writer's declines, its fixes or declines QA did not walk again, or the states QA could not reach")
 	cmd.Flags().BoolVar(&acceptDeclined, "accept-declined", false, "accept every finding the writer declined in the loop the local review's stop at the round limit or by your end ended, at its head")
 	cmd.Flags().StringVar(&stagingEnv, "staging", "", "a staging env of the task's published PR, or of your own PR: walk its staging QA again (with --accept-qa: accept its bugs at the head; with --skip: skip it)")
+	cmd.Flags().BoolVar(&sameReason, "same-reason", false, "retry every task of the task's repository that waits on you for the same reason as it")
 	cmd.Flags().BoolVar(&skip, "skip", false, "with --staging: end the env's staging QA skipped")
 	cmd.Flags().StringVar(&where.surface, "surface", cliSurface, "where you give this word: "+cliSurface+" (by hand) or "+runtime.SurfaceLiaison+
 		" (the factory's liaison, which runs it for you)")
 	return cmd
 }
 
-func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, stagingEnv string, where whereFlags, pos []string) int {
+func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip, sameReason bool, stagingEnv string, where whereFlags, pos []string) int {
 	if len(pos) != 1 {
 		return inspUsage(c, "factory retry", "which task? its id or its Jira key (or your own PR, owner/name#N, with --staging)", factoryRetryUsage)
 	}
@@ -98,6 +109,9 @@ func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, staging
 	switch {
 	case err != nil:
 		return inspUsage(c, "factory retry", err.Error(), factoryRetryUsage)
+	case sameReason && (isPR || stagingEnv != "" || acceptQA || acceptDeclined):
+		return inspUsage(c, "factory retry", "--same-reason retries the tasks that wait on you for one reason: it takes no PR, no --staging and no accept",
+			factoryRetryUsage)
 	case isPR && stagingEnv == "":
 		return inspUsage(c, "factory retry", "a PR takes --staging <env>: your word on its staging QA (a task's retry names the task)", factoryRetryUsage)
 	case skip && stagingEnv == "":
@@ -136,6 +150,9 @@ func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, staging
 		fmt.Fprintf(c.Stderr, "magnum factory retry: %v\n", err)
 		return 1
 	}
+	if sameReason {
+		return retrySameReason(ctx, c, reg, t, surface)
+	}
 	then := "it lets the task go on"
 	if stagingEnv != "" {
 		then = "it takes your word on the env's staging QA"
@@ -159,4 +176,67 @@ func retryPR(arg string) (pr factory.PRRef, isPR bool, err error) {
 		return factory.PRRef{}, true, fmt.Errorf("%s names no PR as owner/name#N or its URL: %w", arg, err)
 	}
 	return factory.PRRef{Repo: owner + "/" + name, Number: n}, true, nil
+}
+
+// retrySameReason sends your retry of task t and of every other task of its
+// repository that waits on you for the same reason (waitReason), oldest
+// first, one request each, and prints each answer; its exit code is the
+// worst of theirs. A task that does not wait on you, or waits on you for no
+// reason this build declares, is refused before anything is sent.
+func retrySameReason(ctx context.Context, c *Context, reg *registry.Registry, t registry.Task, surface string) int {
+	if t.State != registry.TaskNeedsYou {
+		fmt.Fprintf(c.Stderr, "magnum factory retry: %s is %s, not waiting on you: there is nothing to retry\n", factory.TaskKey(t), t.State)
+		return 1
+	}
+	reason, err := waitReason(ctx, reg, t)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum factory retry: %v\n", err)
+		return 1
+	}
+	if reason == "" {
+		fmt.Fprintf(c.Stderr, "magnum factory retry: %s waits on you for a reason this build does not declare: "+
+			"`magnum factory retry %d` retries it alone\n", factory.TaskKey(t), t.ID)
+		return 1
+	}
+	all, err := reg.Tasks(ctx)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum factory retry: %v\n", err)
+		return 1
+	}
+	var same []registry.Task
+	var keys []string
+	for _, o := range all {
+		if o.Repo != t.Repo {
+			continue
+		}
+		r, err := waitReason(ctx, reg, o)
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "magnum factory retry: %v\n", err)
+			return 1
+		}
+		if r == reason {
+			same, keys = append(same, o), append(keys, factory.TaskKey(o))
+		}
+	}
+	fmt.Fprintf(c.Stdout, "Retry %s of %s that wait on you because %s: %s\n", plural(len(same), "task"), t.Repo, reason, strings.Join(keys, ", "))
+	code := 0
+	for _, o := range same {
+		p := factory.RetryPayload{TaskID: o.ID, Surface: surface}
+		code = max(code, sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, p, "it lets the task go on"))
+	}
+	return code
+}
+
+// waitReason is why task t waits on you: the words of the factory's move of
+// it to you (factory.OnYouReason of its spans); none for a task that is not
+// waiting on you, which takes no retry.
+func waitReason(ctx context.Context, reg *registry.Registry, t registry.Task) (string, error) {
+	if t.State != registry.TaskNeedsYou {
+		return "", nil
+	}
+	spans, err := reg.Spans(ctx, t.ID)
+	if err != nil {
+		return "", err
+	}
+	return factory.OnYouReason(spans), nil
 }
