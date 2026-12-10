@@ -44571,8 +44571,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `e` opened cycle 2's report.
   - The entries (fixerReport). The screen reads the loop's entries, not only the last report's. fixwork.LoopEntries
     gives the carried groups' entries and the last report's. Each entry comes once, by its id or its whole place,
-    and the newest cycle's entry wins, as in fixwork.LoopCalls. Each entry keeps the report that holds it and that
-    report's call details. engine.FixNeedsAsked then keeps the entries that the message still names.
+    and the newest cycle's entry wins, as in fixwork.LoopCalls. The PR's description is one entry, whichever
+    review's id each cycle's entry names. Each entry keeps the report that holds it and that report's call details.
+    engine.FixNeedsAsked then keeps the entries that the message still names.
   - The cards (fixerCalls). The decision calls stay as they were, first and with their options. Every other kept
     entry is a card question too (FixerCall.Item, tui.CardQuestion.Item). The kinds are these:
     - A local review's finding, "the local review's F1 at <path:line>", with no link (no thread carries it).
@@ -44580,11 +44581,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - A review body and a comment, at their anchors.
     - A thread's step, by its call's words.
     - A CI check, a conflict, and an entry magnum cannot read (its words whole).
+  - One thread is one question. If the loop left a thread as an item and the look's raise names it as a call too,
+    the item stays and the call adds nothing (callKey compares an item's comment id with a call's thread).
   - An item has no option, because `magnum fix --decide` cannot answer it. With a `## Call details` block, it
     draws the detail form. Without one, it draws the words form. Its choice part says "YOURS TO DO · no reply goes
     out". Enter notes it read and goes on. The recap names it as yours to do, and the post of the replies sends
     nothing for it. A card of items alone plans no post. Enter on its recap says to do them, and that d marks what
-    the fixer left done.
+    the fixer left done. The call liaison's calls.json marks an item `"item": true`, and its prompt says that an
+    item is the operator's to do and is never decided.
   - The row of a card of items alone has the class `fixer_items` and the move "enter shows the N items it left
     you". So its footer says that the fixer left these items to you, never "needs of several kinds". A card with
     calls keeps `fixer_calls` and "enter answers its N calls".
@@ -44603,18 +44607,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - The loop's head is the PR's head.
   - The gate's safety stays. If someone pushed since the loop's head, the screen shows nothing. If magnum refused
     the raise for another reason, or took it and its row then moved on, the screen shows nothing. The row waits on
-    you with the class `attention`, since the loop's raise.
+    you since the loop's raise, with the class that cardMove gives: `fixer_items` for items alone, else
+    `fixer_calls`.
+  - Magnum refuses d and T on such a card until the raise lands (its row is not needs_attention). So the card is
+    unraised (tui.CardCalls.Unraised) and offers neither key in its hints, its words, its menu or its recap. If you
+    press d or T, the footer says that both wait until magnum holds the fixer's attention.
   - Bot accounts without `[bot]`. A company bot that posts as a user account counted as a person, so its comment
     was a remark need. `[github] bots` (default empty) lists such logins. github.IsBot counts them as bots
     everywhere. When the CLI loads the configuration, it hands the list to github.SetBots, so both daemons and every
-    command read it. The list is personal configuration: the repository names no login in it.
+    command read it. The list is personal configuration: the repository names no login in it. The check of the
+    configuration refuses an entry that is your own login or an identity's login (github.SameLogin). Such an entry
+    would break github.IsAccount and the pipeline's reviewer check, which must find magnum's own reviews.
   - Remarks the fixer judged to ask for nothing. A fixer's `## Other reviewers` line `<id> <author>
     comment|review: no reply: asks for nothing` is read by fixwork.RemarksNothing. If the final cycle handed the
     item, that line now drops it out of the look's needs. A handed bot's receipt drops out in the same way. At a
     final end, endFixCycle records the keys in the cycle's entry (lookCycle.Nothing, from the report's Others).
     lookLoopsEnded copies them into the ledger (fixwork.Ledger.Nothing), and openPrune drops them with Handed. A
-    remark's key names its last edit (fixwork.RemarkKey), so an edit after the judgment is new work. Magnum's own
-    loop does not record these yet.
+    remark's key names its last edit (fixwork.RemarkKey), so an edit after the judgment is new work. A line counts
+    only when its id, its author and its place (`comment` or `review`) are the remark's (fixwork.JudgedRemark.Names).
+    A later final cycle that hands the same remark without that judgment drops its key from the ledger's Nothing
+    (noteNothing), so the newest judgment stands. Magnum's own loop does not record these yet.
   - New tests:
     - `TestALoopWhoseNewestReportSaysNoneShowsTheItemsItCarries`, `TestCarriedItemsWithNoThreadAreCardsBesideACall`,
       `TestAHeldLoopsItemsShowWhileMagnumsRowIsNotReviewed` and `TestEachItemKindHasItsTitleAndLink`.
@@ -44624,12 +44636,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - `TestLoopEntriesNameEachEntryOnceTheNewestCyclesWinning`,
       `TestRemarksNothingReadsTheItemsTheFixerJudgedToAskForNothing`,
       `TestARemarkItsFixerJudgedToAskForNothingHoldsNothing` and `TestAConfiguredBotsCommentIsNoPersonsRemark`.
-    - `TestAConfiguredBotLoginIsABot`, `TestGitHubBotsListsLoginsAndRefusesAnythingElse` and
-      `TestLoadingTheConfigSetsTheBotsItLists`.
-  - No migration: the new fields are JSON fields of files (cycles.json's `nothing`, the ledger's `nothing`). No new
-    dependency. New configuration key: `[github] bots`. New exports: `github.SetBots`, `config.GitHub.Bots`,
-    `fixwork.LoopEntry`, `fixwork.LoopEntries`, `fixwork.RemarksNothing`, `fixwork.Ledger.Nothing`,
-    `factory.FixerCall.Item` and `.Report`, `tui.CardQuestion.Item` and `.Report`.
+    - `TestAConfiguredBotLoginIsABot`, `TestGitHubBotsListsLoginsAndRefusesAnythingElse`,
+      `TestGitHubBotsRefusesMagnumsOwnLogins` and `TestLoadingTheConfigSetsTheBotsItLists`.
+    - `TestAJudgedLineNamesOnlyTheRemarkOfItsAuthorAndPlace`,
+      `TestALaterCycleThatHandsARemarkWithoutTheJudgmentTakesItBack`, `TestLoopEntriesNameThePRsDescriptionOnce`,
+      `TestAThreadLeftAsAnItemAndRaisedAsACallShowsOnce`, `TestATalkMarksTheItemsBesideTheCalls` and
+      `TestACardMagnumHasNotRaisedOffersNoDoneAndNoTalk`.
+  - No migration: the new fields are JSON fields of files (cycles.json's `nothing`, the ledger's `nothing`, the
+    call liaison's `item`). No new dependency. New configuration key: `[github] bots`. New exports:
+    `github.SetBots`, `config.GitHub.Bots`, `fixwork.LoopEntry`, `fixwork.LoopEntries`, `fixwork.RemarksNothing`,
+    `fixwork.JudgedRemark`, `fixwork.DescriptionPlace`, `fixwork.Ledger.Nothing`, `factory.FixerCall.Item` and
+    `.Report`, `tui.CardQuestion.Item` and `.Report`, `tui.CardCalls.Unraised`.
 
 ## Learned rules
 

@@ -53,6 +53,25 @@ func validateLogins(where, key string, logins []string) []error {
 	return errs
 }
 
+// validateBotsNotOwn refuses a [github] bots entry that names one of
+// magnum's own accounts (github.SameLogin): one of SelfLogins or an
+// identity's login. github.IsBot would count it a bot, so github.IsAccount
+// and the pipeline's reviewer check would miss magnum's own reviews and
+// comments.
+func (c *Config) validateBotsNotOwn() []error {
+	own := c.SelfLogins()
+	for _, id := range c.Identities {
+		own = append(own, id.Login)
+	}
+	var errs []error
+	for _, l := range c.GitHub.Bots {
+		if slices.ContainsFunc(own, func(o string) bool { return github.SameLogin(o, l) }) {
+			errs = append(errs, fmt.Errorf("github.bots entry %q is one of magnum's own logins (an identity's or yours): list only other accounts", l))
+		}
+	}
+	return errs
+}
+
 // validateNoAppForm refuses the entries of a login list under key that have a
 // "/" in them: "app/helper" is how GitHub's URLs write an App, but a login
 // has none, and github.NormalizeLogin trims only "[bot]", so such an entry

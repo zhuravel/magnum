@@ -18,7 +18,7 @@ var (
 		Context: "claude-fix: not fixed. The value lives in the deploy repository, and this run cannot push to another repository.",
 		Report:  earlierReport}
 	itemDescription = CardQuestion{Text: "the PR's description", URL: "https://github.com/example/talkable/pull/4602", Recommended: -1,
-		Item: "id 6271637892", Context: "claude-fix: not fixed. The missing item is a template checklist line, which only the author ticks.",
+		Item: "description", Context: "claude-fix: not fixed. The missing item is a template checklist line, which only the author ticks.",
 		Report: earlierReport}
 )
 
@@ -97,4 +97,51 @@ func TestACardOfItemsAloneWalksThemAndPostsNothing(t *testing.T) {
 	h.press("enter")
 	h.wantCalls(nil, nil)
 	mustContain(t, h.view(), "no reply goes out for the fixer's items")
+}
+
+// A card the factory drew from its loop's own record while magnum's row
+// does not hold the fixer's attention yet (CardCalls.Unraised) offers no d
+// and no T, in its hints, its words and its recap, since magnum refuses
+// both until the raise lands: d and T say they wait for it, ask nothing
+// and send nothing.
+func TestACardMagnumHasNotRaisedOffersNoDoneAndNoTalk(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	withItems(h, false, itemLocal, itemDescription)
+	h.src.change(func(d *FactoryData) {
+		c := d.Cards[-72]
+		q := *c.Question
+		calls := *q.Calls
+		calls.Unraised = true
+		q.Calls = &calls
+		c.Question = &q
+		d.Cards[-72] = c
+	})
+	h.press("ctrl+r")
+	h.open("#4602")
+	mustContain(t, h.view(), "#4602 · item 1 of 2", "YOURS TO DO", "Do it on GitHub or in the code")
+	mustNotContain(t, h.view(), "done on GitHub", "T talk", "d marks")
+	for _, k := range []string{"d", "T"} {
+		h.press(k)
+		if h.m.bar.asking != nil {
+			t.Fatalf("%s asked %q", k, h.m.bar.question())
+		}
+		mustContain(t, h.view(), "d and T wait until magnum")
+	}
+	h.press("enter", "enter")
+	if h.m.view != fvRecap {
+		t.Fatalf("view %v, want the recap", h.m.view)
+	}
+	mustNotContain(t, h.view(), "done on GitHub", "T talk", "d marks")
+	h.press("enter")
+	mustContain(t, h.view(), "no reply goes out for the fixer's items")
+	mustNotContain(t, h.view(), "d marks")
+	for _, k := range []string{"d", "T"} {
+		h.press(k)
+		if h.m.bar.asking != nil {
+			t.Fatalf("%s on the recap asked %q", k, h.m.bar.question())
+		}
+	}
+	if got := h.act.donesOf(); len(got) != 0 {
+		t.Errorf("d sent %q, want nothing", got)
+	}
 }

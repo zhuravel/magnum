@@ -237,7 +237,7 @@ budget_floor = 500                # GraphQL points left of an identity's hourly 
                                   # "[bot]" (a company's deploy or status account), e.g. ["example-bot"]: magnum
                                   # counts them as bots everywhere it asks (their comments are no person's remark
                                   # that holds a PR, skip_bot_authors skips their PRs), in any case, with or without
-                                  # "[bot]". Never list your own login or one magnum posts as.
+                                  # "[bot]". The check refuses your own login and any identity's login.
                                   # The CLI and both daemons read it at their start (`magnum daemon-restart --drain`,
                                   # `magnum factory install --drain`).
 

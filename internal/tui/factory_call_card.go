@@ -104,7 +104,7 @@ func (p *cardPainter) callParts(c QuestionCard, cur int) questionParts {
 		parts.context = p.detailBody(cs, c, q)
 		parts.choice = p.pickList(cs, c, q)
 		if q.Item != "" {
-			parts.choice = p.itemChoice(cs)
+			parts.choice = p.itemChoice(cs, c)
 		}
 		return parts
 	}
@@ -112,17 +112,21 @@ func (p *cardPainter) callParts(c QuestionCard, cur int) questionParts {
 	parts.context = p.wordsBody(cs, r, len(fixerOptions(q)))
 	parts.choice = p.callOptions(cs, c, q, r)
 	if q.Item != "" {
-		parts.choice = p.itemChoice(cs)
+		parts.choice = p.itemChoice(cs, c)
 	}
 	return parts
 }
 
-// itemChoice is the choice part of an item (CardQuestion.Item), which has
-// no option: its heading, and that no reply goes out, that it is yours to
-// do, and that d marks what the fixer left done.
-func (p *cardPainter) itemChoice(cs callStyles) []string {
+// itemChoice is the choice part of an item (CardQuestion.Item) of call card
+// c, which has no option: its heading, and that no reply goes out, that it
+// is yours to do, and that d marks what the fixer left done, but on a card
+// magnum has not raised yet (CardCalls.Unraised), which refuses d.
+func (p *cardPainter) itemChoice(cs callStyles, c QuestionCard) []string {
 	out := p.headingLine(cs, "YOURS TO DO", "no reply goes out")
 	words := "Do it on GitHub or in the code; enter shows the next, and d marks what the fixer left done once you did it all."
+	if unraised(c) {
+		words = "Do it on GitHub or in the code; enter shows the next."
+	}
 	return append(out, p.rows(3, wrapSegs([]seg{{words, cs.quiet}}, p.proseW(3)))...)
 }
 

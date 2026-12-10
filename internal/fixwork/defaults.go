@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -199,26 +200,43 @@ const (
 )
 
 // remarkJudgedRe reads a fixer's "## Other reviewers" line of a review body
-// or a conversation comment: its id (group 1) and what it did (group 2),
-// after its author and its place, "review" or "comment"
+// or a conversation comment: its id (group 1), its author (group 2), its
+// place, "review" or "comment" (group 3), and what it did (group 4)
 // (skills/magnum-fix/SKILL.md, section 7).
-var remarkJudgedRe = regexp.MustCompile(`^(\d{1,20}) +\S+ +(?:review|comment): +(.+)$`)
+var remarkJudgedRe = regexp.MustCompile(`^(\d{1,20}) +(\S+) +(review|comment): +(.+)$`)
+
+// JudgedRemark is a fixer's "## Other reviewers" line of a review body or
+// a conversation comment: the id, the author and the place (ItemReview or
+// ItemComment) that the line names.
+type JudgedRemark struct {
+	ID     int64
+	Author string
+	Kind   string
+}
+
+// Names reports whether j is the line of r: the same id, the same place
+// and the same author (github.SameLogin, an "@" before it dropped). A line
+// whose author or place is not r's names nothing.
+func (j JudgedRemark) Names(r ExternalRemark) bool {
+	return j.ID == r.ID && j.Kind == r.Kind && github.SameLogin(strings.TrimPrefix(j.Author, "@"), r.Author)
+}
 
 // RemarksNothing reads lines, a fixer's "## Other reviewers" (its
 // FixReport.Others), for the review bodies and conversation comments it
 // judged to ask for nothing (`no reply: asks for nothing`: a bot's status or
-// summary, a thanks, a body whose asks are all in its review's threads), by
-// id. A thread, and an item it replied to, left waiting or found answered,
-// is none.
-func RemarksNothing(lines []string) []int64 {
-	var out []int64
+// summary, a thanks, a body whose asks are all in its review's threads),
+// each with the author and place its line names (JudgedRemark.Names). A
+// thread, and an item it replied to, left waiting or found answered, is
+// none.
+func RemarksNothing(lines []string) []JudgedRemark {
+	var out []JudgedRemark
 	for _, line := range lines {
 		m := remarkJudgedRe.FindStringSubmatch(strings.TrimSpace(line))
-		if m == nil || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(m[2])), asksForNothing) {
+		if m == nil || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(m[4])), asksForNothing) {
 			continue
 		}
 		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil {
-			out = append(out, id)
+			out = append(out, JudgedRemark{ID: id, Author: m[2], Kind: m[3]})
 		}
 	}
 	return out

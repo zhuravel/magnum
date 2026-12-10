@@ -386,12 +386,14 @@ func handsOf(x fixwork.ExternalItems) []string {
 // nothingOf are the keys of the review bodies and comments of x, a cycle's
 // external file, that its fixer left unanswered and judged to ask for
 // nothing in others, its report's "## Other reviewers"
-// (fixwork.RemarksNothing): a subset of what a final end hands (handsOf).
+// (fixwork.RemarksNothing), each by a line that names its id, its author
+// and its place (JudgedRemark.Names): a subset of what a final end hands
+// (handsOf).
 func nothingOf(x fixwork.ExternalItems, others []string) []string {
-	ids := fixwork.RemarksNothing(others)
+	judged := fixwork.RemarksNothing(others)
 	var keys []string
 	for _, r := range x.Conversation {
-		if !r.Answered && slices.Contains(ids, r.ID) {
+		if !r.Answered && slices.ContainsFunc(judged, func(j fixwork.JudgedRemark) bool { return j.Names(r) }) {
 			keys = append(keys, fixwork.RemarkKey(r))
 		}
 	}
@@ -504,8 +506,9 @@ func lookFixState(in lookInput) *fixwork.FixState {
 // review, and counts toward magnum's threads and the conflict; an end for a
 // cause, or none recorded, hands nothing and counts for nothing, so the
 // other reviewers' items it had stay work. The keys a final end recorded as
-// asking for nothing (Nothing) go in the ledger's Nothing too. The cursor
-// moves past each.
+// asking for nothing (Nothing) go in the ledger's Nothing too, and a key it
+// handed without that judgment leaves it (noteNothing). The cursor moves
+// past each.
 func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 	w, l := s.c.in.w, &s.l
 	rec, err := readCycles(e.cyclesPath(w))
@@ -550,14 +553,7 @@ func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 		for _, k := range keys {
 			hand(k)
 		}
-		for _, k := range c.Nothing { // handed above: the fixer judged them to ask for nothing
-			if l.Nothing == nil {
-				l.Nothing = map[string]time.Time{}
-			}
-			if _, ok := l.Nothing[k]; !ok {
-				l.Nothing[k] = now
-			}
-		}
+		noteNothing(l, keys, c.Nothing, now)
 	}
 	if loops > 0 {
 		for _, it := range fixwork.MagnumItemsOf(l.Read.Mine, nil, false, openFixConflict(l.Conflict, l.Conflict.Head), l.Conflict.Head, nil, false) {
@@ -568,6 +564,26 @@ func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 	}
 	l.Cycles = cursor
 	l.Reviews = lastN(l.Reviews, openReviewsMax)
+}
+
+// noteNothing keeps in l's Nothing what a final cycle that handed keys
+// judged to ask for nothing (nothing, a subset of keys), seen at now, and
+// drops the keys it handed without that judgment: the newest cycle's
+// judgment of an item stands.
+func noteNothing(l *fixwork.Ledger, keys, nothing []string, now time.Time) {
+	for _, k := range keys {
+		if !slices.Contains(nothing, k) {
+			delete(l.Nothing, k)
+		}
+	}
+	for _, k := range nothing {
+		if l.Nothing == nil {
+			l.Nothing = map[string]time.Time{}
+		}
+		if _, ok := l.Nothing[k]; !ok {
+			l.Nothing[k] = now
+		}
+	}
 }
 
 // lastN is the last n of s.

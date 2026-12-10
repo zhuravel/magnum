@@ -548,10 +548,14 @@ type recapChange struct {
 // CardCalls is what a call card is of (QuestionCard.Calls): the PR whose
 // fixer left the calls ("owner/name#4512", as magnum's commands name it),
 // the fixer's name (its report's: "claude-fix", "fx-fixer"), and Optional,
-// calls that hold nothing (a later slice's: never in NEEDS YOU).
+// calls that hold nothing (a later slice's: never in NEEDS YOU). Unraised
+// says the factory drew the card from its loop's own record while magnum's
+// row does not hold the fixer's attention yet: magnum refuses d and T on
+// it until the raise lands, so the card offers neither.
 type CardCalls struct {
 	Ref, Fixer string
 	Optional   bool
+	Unraised   bool
 }
 
 // CardQuestion is one question with its options and, once answered, its answer.

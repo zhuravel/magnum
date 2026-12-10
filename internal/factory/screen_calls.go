@@ -187,7 +187,9 @@ func carriedEntry(thread string, carried []fixwork.FixCarry) (fixwork.LoopEntry,
 // review body and a comment are named so at their own links; a thread is
 // named by the step its call in named (msg's calls) says, at its link, else
 // "the thread at <path:line>"; a conflict names its paths; an entry magnum
-// cannot read is "an item magnum cannot read", its words whole.
+// cannot read is "an item magnum cannot read", its words whole. The key is
+// the entry's comment id ("id <n>", as callKey gives a call's thread), the
+// description's place, a conflict's paths, a local finding's whole name.
 func fixerItem(e fixwork.LoopEntry, prURL string, named []attention.FixCall) FixerCall {
 	item := FixerCall{Report: e.Report, Words: itemWords(e.Entry)}
 	n, ok := fixwork.ReadNeedsYouEntry(e.Entry)
@@ -198,6 +200,9 @@ func fixerItem(e fixwork.LoopEntry, prURL string, named []attention.FixCall) Fix
 		item.Item, item.Title, item.URL = "conflict "+paths, "the conflict with the base in "+paths, prURL
 	case ok:
 		item.Item, item.Priority = "id "+n.ID, n.Priority
+		if n.Place == fixwork.DescriptionPlace { // each cycle's names its own review: one description all the same
+			item.Item = fixwork.DescriptionPlace
+		}
 		item.Title, item.URL, item.Place = itemPlace(n, prURL, named)
 		words, options, authors := callWords(e.Entry)
 		item.Detail = callDetail(e.Details, n.ID, words, options, authors)
@@ -220,7 +225,7 @@ func itemPlace(n fixwork.NeedsYouEntry, prURL string, named []attention.FixCall)
 		return prURL + anchor
 	}
 	switch n.Place {
-	case "description":
+	case fixwork.DescriptionPlace:
 		return "the PR's description", prURL, ""
 	case "review":
 		return "a reviewer's review body", at("#pullrequestreview-" + n.ID), ""
@@ -321,8 +326,8 @@ func magnumLookCalls(ctx context.Context, st *store.Store, pr store.PR, kind str
 // fixer, when it lies under magnum's reviews directory. With no such
 // report, or no call, v is left as it is: no card. Calls v has already
 // (those of a fix loop held for you, which the raise names after its
-// items: fillOwnedFixer) stay, before the look's, each thread once, and so
-// do their entries and report.
+// items: fillOwnedFixer) stay, before the look's, each thread once (callKey:
+// an item of the same thread counts), and so do their entries and report.
 func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *PRState, calls []fixwork.LookCall) {
 	var out []FixerCall
 	var needs []string
@@ -350,12 +355,22 @@ func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *
 		return
 	}
 	for i, c := range out {
-		if !slices.ContainsFunc(v.Calls, func(x FixerCall) bool { return x.Thread == c.Thread }) {
+		if !slices.ContainsFunc(v.Calls, func(x FixerCall) bool { return callKey(x) == callKey(c) }) {
 			v.Calls, v.FixNeeds = append(v.Calls, c), append(v.FixNeeds, needs[i])
 		}
 	}
 	v.FixReport = cmp.Or(v.FixReport, newest.Report)
 	callTitles(ctx, st, v.ID, v.Calls)
+}
+
+// callKey is what names c once among a card's questions: an item's key
+// (fixerItem), else its thread's comment id in the same form ("id <n>"), so
+// a thread left as an item and raised as a call is one question.
+func callKey(c FixerCall) string {
+	if c.Item != "" {
+		return c.Item
+	}
+	return "id " + strconv.FormatInt(c.Thread, 10)
 }
 
 // callTitles fills the title of each of calls, the question its card asks:
@@ -414,14 +429,17 @@ const (
 // the PR's head, the calls' threads and their options (callRevision). An
 // item (FixerCall.Item) is a question with its words, or its details, and
 // no option: no reply answers it. Each question names the report that
-// holds it (FixerCall.Report), which e opens there. The caller names the
-// card (TaskKey); nil without calls.
+// holds it (FixerCall.Report), which e opens there. A card drawn from the
+// loop's own record while magnum's row does not hold its attention
+// (PRState.loopNeeds) is Unraised: magnum refuses d and T on it until the
+// raise lands. The caller names the card (TaskKey); nil without calls.
 func callCard(st PRState, fixer string) *tui.QuestionCard {
 	if len(st.Calls) == 0 {
 		return nil
 	}
 	c := &tui.QuestionCard{Title: st.Title, Asked: callsLeft(st.Calls), Revision: callRevision(st.Head, st.Calls),
-		Calls: &tui.CardCalls{Ref: st.Ref.Repo + "#" + strconv.Itoa(st.Ref.Number), Fixer: fixer}}
+		Calls: &tui.CardCalls{Ref: st.Ref.Repo + "#" + strconv.Itoa(st.Ref.Number), Fixer: fixer,
+			Unraised: st.loopNeeds && st.State != store.PRNeedsAttention}}
 	for _, call := range st.Calls {
 		q := tui.CardQuestion{Text: call.Title, Thread: call.Thread, URL: call.URL, Recommended: -1,
 			Place: strings.TrimSpace(call.Priority + " " + call.Place), Item: call.Item, Report: call.Report}

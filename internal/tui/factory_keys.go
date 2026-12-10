@@ -1265,8 +1265,7 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		case "T":
 			return m.callTalkKey(*c), true
 		case "d":
-			r, _ := m.row(m.task)
-			return m.doneKey(r, followDone), true
+			return m.callDoneKey(*c), true
 		case filesKey:
 			if drawnDetail(q) == nil {
 				return m.note("files: the fixer named no files for this call"), true
@@ -1487,8 +1486,7 @@ func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 		}
 		return m.planReplies(shown), true
 	case c.Calls != nil && k == "d":
-		r, _ := m.row(m.task)
-		return m.doneKey(r, followDone), true
+		return m.callDoneKey(*c), true
 	case c.Calls != nil && k == "T":
 		return m.callTalkKey(*c), true
 	}

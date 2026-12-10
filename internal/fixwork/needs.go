@@ -150,7 +150,7 @@ func CarriedLeft(carried []FixCarry, entries []string, took LaterWork, heldOpen 
 				return true
 			case n.Place == ConflictPlace:
 				return took.Base
-			case n.Place == "description":
+			case n.Place == DescriptionPlace:
 				return took.Description
 			case heldOpen == nil:
 				return false

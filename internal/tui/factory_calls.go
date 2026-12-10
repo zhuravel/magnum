@@ -113,8 +113,24 @@ func callHints(c QuestionCard, q CardQuestion) []hint {
 	if c.Calls != nil && c.Calls.Fixer != "" {
 		hs = append(hs, hint{reportKey, c.Calls.Fixer + ".md"})
 	}
-	return append(hs, hint{"T", "talk"}, hint{"d", "done on GitHub"}, hint{"esc", "back"})
+	return append(append(hs, callActHints(c)...), hint{"esc", "back"})
 }
+
+// callActHints are the talk and done hints of call card c: none on a card
+// magnum has not raised yet (CardCalls.Unraised), which refuses both.
+func callActHints(c QuestionCard) []hint {
+	if unraised(c) {
+		return nil
+	}
+	return []hint{{"T", "talk"}, {"d", "done on GitHub"}}
+}
+
+// unraised reports whether call card c is one magnum has not raised yet
+// (CardCalls.Unraised).
+func unraised(c QuestionCard) bool { return c.Calls != nil && c.Calls.Unraised }
+
+// unraisedNote is d's and T's words on a card magnum has not raised yet.
+const unraisedNote = "d and T wait until magnum holds the fixer's attention on this PR: it refuses both until then"
 
 // callRecapHints are the key hints of call card c's recap: of items alone
 // (onlyItems), with no reply to post, a digit reads one again.
@@ -124,19 +140,33 @@ func callRecapHints(c QuestionCard) []hint {
 	if n > 1 {
 		pick = fmt.Sprintf("1-%d", n)
 	}
+	hs := []hint{{"enter", "plans the post"}, {pick, "change a reply"}}
 	if onlyItems(c) {
-		return []hint{{pick, "read one again"}, {"T", "talk"}, {"d", "done on GitHub"}, {"esc", "back"}}
+		hs = []hint{{pick, "read one again"}}
 	}
-	return []hint{{"enter", "plans the post"}, {pick, "change a reply"}, {"T", "talk"}, {"d", "done on GitHub"}, {"esc", "back"}}
+	return append(append(hs, callActHints(c)...), hint{"esc", "back"})
 }
 
-// callTalkKey is T on call card c and its recap: talk about the calls of
+// callDoneKey is d on call card c and its recap: mark what the fixer left
+// done (doneKey), but on a card magnum has not raised yet, which refuses it.
+func (m *factoryModel) callDoneKey(c QuestionCard) tea.Cmd {
+	if unraised(c) {
+		return m.note(unraisedNote)
+	}
+	r, _ := m.row(m.task)
+	return m.doneKey(r, followDone)
+}
+
+// callTalkKey is T on call card c and its recap (a card magnum has not
+// raised yet refuses it, saying why): talk about the calls of
 // its PR with the PR's call liaison (y/N), as `magnum factory talk
 // <owner/name#N>`; y starts it or finds it and steps into its pane. The
 // card stays, its replies kept: the liaison posts a reply only on your yes
 // in its own pane.
 func (m *factoryModel) callTalkKey(c QuestionCard) tea.Cmd {
 	switch {
+	case unraised(c):
+		return m.note(unraisedNote)
 	case c.Calls == nil || c.Calls.Ref == "":
 		return m.note("T talks about a PR's calls: this card names no PR")
 	case m.act == nil:
@@ -177,9 +207,15 @@ func onlyItems(c QuestionCard) bool {
 	return !slices.ContainsFunc(c.Questions, func(q CardQuestion) bool { return q.Item == "" })
 }
 
-// itemsNote is the footer's words on a call card of items alone, whose
-// recap has no reply to post.
-const itemsNote = "no reply goes out for the fixer's items: do them on GitHub or in the code, then d marks what the fixer left done"
+// itemsNote is the footer's words on call card c of items alone, whose
+// recap has no reply to post: d is named only where magnum takes it.
+func itemsNote(c QuestionCard) string {
+	words := "no reply goes out for the fixer's items: do them on GitHub or in the code"
+	if unraised(c) {
+		return words
+	}
+	return words + ", then d marks what the fixer left done"
+}
 
 // callRecapSummary is the paragraph under a call card's replies: what goes
 // out when you send them, as you, and who builds them.
@@ -306,7 +342,7 @@ func (m *factoryModel) planReplies(c QuestionCard) tea.Cmd {
 	task, ref, key := m.task, c.Calls.Ref, cleanText(c.TaskKey)
 	switch {
 	case len(replies) == 0 && onlyItems(c):
-		return m.note(itemsNote)
+		return m.note(itemsNote(c))
 	case len(replies) == 0:
 		return m.note("no reply to post: answer a call first")
 	}

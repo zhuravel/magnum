@@ -392,6 +392,8 @@ func entryKey(entry string) string {
 	switch {
 	case ok && n.Place == ConflictPlace:
 		return "conflict " + strings.Join(n.Paths, ", ")
+	case ok && n.Place == DescriptionPlace: // each cycle's names its own review: one description all the same
+		return DescriptionPlace
 	case ok && n.ID != "":
 		return "id " + n.ID
 	case local:

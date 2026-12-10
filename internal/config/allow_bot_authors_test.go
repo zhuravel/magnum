@@ -47,6 +47,24 @@ func TestGitHubBotsListsLoginsAndRefusesAnythingElse(t *testing.T) {
 	}
 }
 
+// [github] bots never names one of magnum's own accounts: the operator's
+// logins (SelfLogins) and every identity's login, in any case and with or
+// without "[bot]". github.IsBot would count such a login a bot, and
+// github.IsAccount and the pipeline's reviewer check would then miss magnum's
+// own reviews and comments.
+func TestGitHubBotsRefusesMagnumsOwnLogins(t *testing.T) {
+	for _, own := range []string{"z", "Z", "me", "acme[bot]", "ACME"} {
+		cfg := autoApproveConfig()
+		cfg.GitHub.Bots = []string{"example-bot", own}
+		wantError(t, cfg.Validate(), fmt.Sprintf("github.bots entry %q is one of magnum's own logins", own))
+	}
+	cfg := autoApproveConfig()
+	cfg.GitHub.Bots = []string{"example-bot", "Other[bot]"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("logins of no identity: %v", err)
+	}
+}
+
 // AllowsBotAuthor matches a PR's author against the watch's allow_bot_authors
 // and its repository's [[repo]] addition the way the other login lists match
 // (github.SameLogin): any case, with or without "[bot]", so a bot's GraphQL

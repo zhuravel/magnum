@@ -25889,6 +25889,10 @@ const ConflictPlace = "conflict"
     ConflictPlace is the place of a "## Needs you" entry for a conflict of the
     base merge (needsYouEntryRe), which has no comment id.
 
+const DescriptionPlace = "description"
+    DescriptionPlace is the place of a "## Needs you" entry for the PR's
+    description (its `Description: ✗` finding), whose id is the review's.
+
 const ExternalFile = "external-threads.json"
     ExternalFile is the file of the other reviewers' open items beside a
     fixer's report (the engine's fix_external.go writes it), whose threads
@@ -26755,13 +26759,6 @@ func RemarkState(state string) bool
     skill gives it no verdict and no reply, so listed it was an item no loop
     could answer (a loop on a clean review that pushed nothing, then a leftover
     that needed the operator).
-
-func RemarksNothing(lines []string) []int64
-    RemarksNothing reads lines, a fixer's "## Other reviewers" (its
-    FixReport.Others), for the review bodies and conversation comments it judged
-    to ask for nothing (`no reply: asks for nothing`: a bot's status or summary,
-    a thanks, a body whose asks are all in its review's threads), by id. A
-    thread, and an item it replied to, left waiting or found answered, is none.
 
 func RepairText(path, runID, defect string) string
     RepairText is what the settle tells the fixer of run runID, within its run,
@@ -28319,6 +28316,28 @@ type ItemsInput struct {
     optional calls (Optional, MagnumItemsOf) and whether the review's body has a
     `Description: ✗` line (Described, ReviewDescribes).
 
+type JudgedRemark struct {
+	ID     int64
+	Author string
+	Kind   string
+}
+    JudgedRemark is a fixer's "## Other reviewers" line of a review body or
+    a conversation comment: the id, the author and the place (ItemReview or
+    ItemComment) that the line names.
+
+func RemarksNothing(lines []string) []JudgedRemark
+    RemarksNothing reads lines, a fixer's "## Other reviewers" (its
+    FixReport.Others), for the review bodies and conversation comments it judged
+    to ask for nothing (`no reply: asks for nothing`: a bot's status or summary,
+    a thanks, a body whose asks are all in its review's threads), each with the
+    author and place its line names (JudgedRemark.Names). A thread, and an item
+    it replied to, left waiting or found answered, is none.
+
+func (j JudgedRemark) Names(r ExternalRemark) bool
+    Names reports whether j is the line of r: the same id, the same place and
+    the same author (github.SameLogin, an "@" before it dropped). A line whose
+    author or place is not r's names nothing.
+
 type LaterWork struct{ Description, Base bool }
     LaterWork is what a later cycle's job was handed again of what an earlier
     cycle may have left (CarriedLeft): the description, when the review it fixes
@@ -28404,8 +28423,8 @@ type Ledger struct {
 	// nothing (SortOpen), as a handed bot's receipt does. A remark's key
 	// names its last edit (RemarkKey), so an edit after the judgment is an
 	// item of its own. The factory's look records them (its
-	// fix_open_loops.go) and prunes them with Handed; empty in a ledger of
-	// magnum's.
+	// fix_open_loops.go), drops one a later final cycle handed without that
+	// judgment, and prunes them with Handed; empty in a ledger of magnum's.
 	Nothing map[string]time.Time `json:"nothing,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
@@ -48721,11 +48740,15 @@ type CardAgent struct {
 type CardCalls struct {
 	Ref, Fixer string
 	Optional   bool
+	Unraised   bool
 }
     CardCalls is what a call card is of (QuestionCard.Calls): the PR whose
     fixer left the calls ("owner/name#4512", as magnum's commands name it),
     the fixer's name (its report's: "claude-fix", "fx-fixer"), and Optional,
-    calls that hold nothing (a later slice's: never in NEEDS YOU).
+    calls that hold nothing (a later slice's: never in NEEDS YOU). Unraised says
+    the factory drew the card from its loop's own record while magnum's row does
+    not hold the fixer's attention yet: magnum refuses d and T on it until the
+    raise lands, so the card offers neither.
 
 type CardFile struct {
 	Path           string

@@ -305,8 +305,8 @@ type Ledger struct {
 	// nothing (SortOpen), as a handed bot's receipt does. A remark's key
 	// names its last edit (RemarkKey), so an edit after the judgment is an
 	// item of its own. The factory's look records them (its
-	// fix_open_loops.go) and prunes them with Handed; empty in a ledger of
-	// magnum's.
+	// fix_open_loops.go), drops one a later final cycle handed without that
+	// judgment, and prunes them with Handed; empty in a ledger of magnum's.
 	Nothing map[string]time.Time `json:"nothing,omitempty"`
 }
 

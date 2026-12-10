@@ -53,6 +53,18 @@ func TestLoopEntriesNameEachEntryOnceTheNewestCyclesWinning(t *testing.T) {
 	}
 }
 
+// The PR's description is one item whichever review's id its entry names:
+// each cycle's entry names the review that cycle fixed, so two cycles that
+// left the description leave it once, the newest cycle's entry winning.
+func TestLoopEntriesNameThePRsDescriptionOnce(t *testing.T) {
+	older := "6271637892 description: not fixed. The checklist line is the author's to tick."
+	newer := "6271637999 description: not fixed. The checklist line is still the author's to tick."
+	got := LoopEntries([]FixCarry{{Report: "/r/cycle-1/fx-fixer.md", NeedsYou: []string{older}}}, []string{newer}, "/r/cycle-2/fx-fixer.md", nil)
+	if len(got) != 1 || got[0].Entry != newer || got[0].Report != "/r/cycle-2/fx-fixer.md" {
+		t.Errorf("two cycles' description entries: %+v, want the newest alone", got)
+	}
+}
+
 // The fixer's "## Other reviewers" line `no reply: asks for nothing` of a
 // review body or a conversation comment is its judgment that the item asks
 // nothing of the author (a bot's status comment, a summary of the review's
@@ -67,8 +79,30 @@ func TestRemarksNothingReadsTheItemsTheFixerJudgedToAskForNothing(t *testing.T) 
 		"4304 rev-ann comment: no reply: waits for the author",
 		"none",
 	}
-	if got := RemarksNothing(lines); !slices.Equal(got, []int64{4300, 4301}) {
-		t.Errorf("the remarks judged to ask for nothing: %v, want the comment and the review body", got)
+	want := []JudgedRemark{{ID: 4300, Author: "example-bot", Kind: ItemComment}, {ID: 4301, Author: "rev-ann", Kind: ItemReview}}
+	if got := RemarksNothing(lines); !slices.Equal(got, want) {
+		t.Errorf("the remarks judged to ask for nothing: %+v, want the comment and the review body", got)
+	}
+}
+
+// A judged line names a remark only with its id, its place and its author
+// (github.SameLogin: case and "[bot]" do not matter): a line with the right
+// id but another author or place names nothing, so it drops no item.
+func TestAJudgedLineNamesOnlyTheRemarkOfItsAuthorAndPlace(t *testing.T) {
+	r := ExternalRemark{Kind: ItemComment, ID: 4300, Author: "example-bot"}
+	for _, c := range []struct {
+		j    JudgedRemark
+		want bool
+	}{
+		{JudgedRemark{ID: 4300, Author: "example-bot", Kind: ItemComment}, true},
+		{JudgedRemark{ID: 4300, Author: "Example-Bot[bot]", Kind: ItemComment}, true},
+		{JudgedRemark{ID: 4300, Author: "rev-ann", Kind: ItemComment}, false},
+		{JudgedRemark{ID: 4300, Author: "example-bot", Kind: ItemReview}, false},
+		{JudgedRemark{ID: 4301, Author: "example-bot", Kind: ItemComment}, false},
+	} {
+		if got := c.j.Names(r); got != c.want {
+			t.Errorf("%+v names the comment: %v, want %v", c.j, got, c.want)
+		}
 	}
 }
 

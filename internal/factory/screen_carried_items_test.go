@@ -46,7 +46,7 @@ func carriedQuestions(first string, n int) []tui.CardQuestion {
 		{Text: "the local review's F1 at deploy/app/values-production.yaml:63", Place: "P2 deploy/app/values-production.yaml:63",
 			Context: "fx-fixer: " + carriedLocalWords, Recommended: -1, Item: "local finding F1 P2 deploy/app/values-production.yaml:63", Report: first},
 		{Text: "the PR's description", URL: "https://github.com/example/shop/pull/" + itoa(int64(n)), Context: "fx-fixer: " + carriedDescWords,
-			Recommended: -1, Item: "id 6271637892", Report: first},
+			Recommended: -1, Item: "description", Report: first},
 	}
 }
 
@@ -181,6 +181,9 @@ func TestAHeldLoopsItemsShowWhileMagnumsRowIsNotReviewed(t *testing.T) {
 			if c == nil || !sameItems(c.Questions, carriedQuestions(first, 23)) {
 				t.Fatalf("the card %+v, want the carried items from the loop's record", c)
 			}
+			if !c.Calls.Unraised {
+				t.Errorf("the card's calls %+v, want it unraised: magnum refuses d and T until the raise lands", c.Calls)
+			}
 			row := rowOf(t, d, "shop#23")
 			if row.Group != tui.GroupNeedsYou || row.Move != "enter shows the 2 items it left you" {
 				t.Errorf("the row: group %v, move %q; want NEEDS YOU with the items", row.Group, row.Move)
@@ -210,5 +213,25 @@ func TestEachItemKindHasItsTitleAndLink(t *testing.T) {
 		if got.Title != tc.title || got.URL != tc.url || got.Place != tc.place || got.Item == "" || got.Report != "/r.md" || got.Words == "" {
 			t.Errorf("%q: %+v, want %q at %q, place %q", tc.entry, got, tc.title, tc.url, tc.place)
 		}
+	}
+}
+
+// A thread that the loop left you as an item (its fixer's entry names it,
+// with no decision to make) and that the look's raise names as a call too
+// shows once: the item, which the card holds first, keeps its place, and the
+// look's call of the same thread adds no second question (mutant: compare
+// by Thread alone, which an item does not set).
+func TestAThreadLeftAsAnItemAndRaisedAsACallShowsOnce(t *testing.T) {
+	l, _ := magnumLayout(t)
+	report := filepath.Join(l.ReviewDir("factory-fix", "fix", 1, strings.Repeat("cd", 20)), "fx-fixer.md")
+	writeReport(t, report, reportText("r-cycle-1"))
+	entry := "4100 P2 app/models/offer.rb:12: not fixed. The rename needs the author."
+	item := fixerItem(fixwork.LoopEntry{Entry: entry, Report: report}, "https://github.com/example/shop/pull/7", nil)
+	v := &PRState{ID: 1, Calls: []FixerCall{item}, FixNeeds: []string{entry}, FixReport: report}
+	m := &magnumRegistry{l: l, now: time.Now, dueSince: map[int64]time.Time{}}
+	m.fillLookCalls(t.Context(), nil, v, []fixwork.LookCall{{Thread: 4100, URL: "https://github.com/example/shop/pull/7#discussion_r4100",
+		Report: report, At: time.Now(), Entry: "4100 P2 app/models/offer.rb:12: not fixed. The author's call: (a) rename (b) keep."}})
+	if len(v.Calls) != 1 || v.Calls[0].Item != "id 4100" || len(v.FixNeeds) != 1 {
+		t.Errorf("calls %+v, needs %q; want the item alone", v.Calls, v.FixNeeds)
 	}
 }
