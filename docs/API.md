@@ -20066,6 +20066,11 @@ type PromptData struct {
 	// `magnum factory` commands with it, so they reach the daemon's build,
 	// never whatever magnum the PATH finds first.
 	Magnum string
+	// Ended is, in the liaison's prompt of a task that ended, its state
+	// (done, stopped, failed): the liaison explains what happened and
+	// records nothing: its prompt offers no answer, decision or retry. Empty
+	// for a task that goes on, and in every other role's prompt.
+	Ended string
 	// Tracker names the tracker of Key when it is not Jira's ("linear.app"):
 	// the prompts call the key the issue of that tracker, never a Jira
 	// issue. Empty for a Jira key, and for a task of a free prompt.
@@ -20698,7 +20703,7 @@ type Runtime interface {
 	Proving(entry int64) bool
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
-	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	Talk(ctx context.Context, t registry.Task, prompt, note string) (pane string, err error)
 	// Ask starts a role for one turn beside the task's liaison and sends it
 	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
 	// parks nothing and says so (agents.ErrHumanActive).
@@ -24052,7 +24057,7 @@ func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error
     and those of its live sessions' folders. Its local review rounds' folders
     are held by the same space while their round runs.
 
-func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error)
+func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt, note string) (string, error)
     Talk starts or finds task t's liaison (LiaisonRole, on a row of its own:
     liaisonRow) and returns its pane. A live liaison whose agent herdr shows
     in its pane is kept as it is. A starting or live row herdr does not show so
@@ -24067,17 +24072,22 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
     once a push or a drop freed the copy, and whose env names the daemon's
     MAGNUM_HOME (liaisonEnv). Its agent resumes the role's newest parked or
     lost conversation (ResumeID). Either way the conversation gets prompt,
-    once, as its first (store.RunInitial), while no prompt of it ever went
-    out (firstPromptDue): a fresh one, or one whose first prompt was refused
-    or rejected before it was sent; a conversation that had one gets nothing,
-    and the talk is you in the liaison's pane (its row's human_active_at,
-    which operatorOn reads: a park leaves it for the human cooldown). When that
-    prompt fails, the liaison is live in its pane all the same: Talk returns the
-    pane with the error (you may step in; agents.ErrHumanActive while you typed
-    into it), and the next Talk sends the prompt. Talks take turns, so two never
-    start two liaisons, and a park of the task that comes meanwhile leaves its
-    liaison alone (parkLiaison; the engine parks it again when the task ended
-    while Talk ran, and an observe pass once it may: parkLeftLiaisons).
+    once, as its first (store.RunInitial), while no prompt of it ever went out
+    (firstPromptDue): a fresh one, or one whose first prompt was refused or
+    rejected before it was sent; a conversation that had one gets only note,
+    when set, and otherwise the talk is you in the liaison's pane (its row's
+    human_active_at, which operatorOn reads: a park leaves it for the human
+    cooldown). When that prompt fails, the liaison is live in its pane
+    all the same: Talk returns the pane with the error (you may step in;
+    agents.ErrHumanActive while you typed into it), and the next Talk sends
+    the prompt. Talks take turns, so two never start two liaisons, and a park
+    of the task that comes meanwhile leaves its liaison alone (parkLiaison;
+    the engine parks it again when the task ended while Talk ran, and an observe
+    pass once it may: parkLeftLiaisons).
+
+    note, when set, goes to a liaison whose first prompt went out before,
+    in a turn of its own: the engine's word that the task ended since, which the
+    conversation it resumes does not know.
 
 func (r *Runtime) TalkCall(ctx context.Context, c CallTalk) (string, error)
     TalkCall starts or finds the call liaison of PR c (CallLiaisonRole, on a row
@@ -36351,6 +36361,10 @@ func (l Layout) FactoryCheckouts() string
 func (l Layout) FactoryDB() string
     FactoryDB is the factory's own registry (factory.db in the factory directory
     of the data directory), separate from the review registry.
+
+func (l Layout) FactoryDrafts() string
+    FactoryDrafts is answer-drafts.json, the factory screen's answers not sent
+    yet by task, which the next screen opens with, beside FactoryDB.
 
 func (l Layout) FactoryDrain() string
     FactoryDrain is drain.json, the drain `magnum factory install --drain`
@@ -49626,6 +49640,31 @@ type FactoryData struct {
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
     by task id (FactoryRow.ID).
 
+type FactoryDraft struct {
+	Rev      int                           `json:"rev"`
+	Answers  map[string]FactoryDraftAnswer `json:"answers,omitempty"`
+	Needless map[string]string             `json:"needless,omitempty"`
+}
+    FactoryDraft is a task's answers not sent yet, as the factory screen
+    keeps them across its restarts: for the questions of revision Rev,
+    by the question's text, each answer (the option picked, -1 for typed words,
+    and what it sends) and each needless flag (its reason's key).
+
+type FactoryDraftAnswer struct {
+	Option int       `json:"option"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+}
+    FactoryDraftAnswer is one answer of a FactoryDraft, and when it was given.
+
+type FactoryDrafts interface {
+	Load() (map[int64]FactoryDraft, error)
+	Save(map[int64]FactoryDraft) error
+}
+    FactoryDrafts keeps the factory screen's answers not sent yet, by task:
+    Load gives what the last screen saved (none on a first run), Save replaces
+    it all (an empty map: nothing waits to be sent).
+
 type FactoryGroup int
     FactoryGroup is the band of the home list a task sits in, by who it waits
     on.
@@ -49735,6 +49774,10 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// Drafts, when set, keeps the question card's answers not sent yet
+	// across the screen's restarts: the screen opens with what it holds and
+	// saves each change of them.
+	Drafts FactoryDrafts
 }
     FactoryOptions tune the factory screen.
 

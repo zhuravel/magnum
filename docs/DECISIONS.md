@@ -9697,6 +9697,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the load of `factory start`, its test panics, and the old setup passed it. If a run keeps a loaded config,
   `TestTheHarnessesLeaveTheConfigToTheCommand` fails. AGENTS.md says it.
 
+- **T is offered wherever a task shows** (2026-12-10, the comparison with another factory, whose every card names its
+  "discuss with Claude" key and says what it does; amends "Home's hints speak the approved frames' words").
+  - Why. T opens the one agent that knows the task, and the operator found it only in `?`: home's hint line and every
+    right-click menu left it out, and the question card and the ready card, the two cards where you decide, did not
+    take it at all.
+  - The rule. Home's hints offer `T talk` after `o` on a task's row (never on your PR's row, which has no task), and
+    its menu `talk with its liaison`. The question card and the ready card take `T` (the y/N and the talk of home's),
+    offer it before `esc`, and list it in their menus; the task card's menu lists it too. A call card's `T` stays its
+    call liaison's. The task card's hints also offer `o` in home's words (`o pane finding the cause`, `o follow
+    live.log`), which the card took but did not name.
+  - Tests, failing first: `TestTIsOfferedWhereverATaskShows`, `TestHomesMenuOffersNoTalkOnYourPR` and
+    `TestTheTaskCardOffersO` in internal/tui;
+    the approved frames' hints and `held-140.txt` gain `T talk`.
+
+- **The factory screen's answers not sent yet outlive it** (2026-12-10, the comparison with another factory, which
+  writes each draft to a file as it changes).
+  - Why. The question card's answers waited in the screen's memory until the recap's `y`: a quit, a crash or a
+    rebuild of the screen lost every answer you had given and not sent, and the questions are the factory's slowest
+    wait on you.
+  - The rule. The screen saves its batches after each message that changed them (`FactoryOptions.Drafts`; the CLI's
+    is `answer-drafts.json` beside the factory's registry, 0600, written atomically, removed when empty), only once
+    the factory was read, and without the batches of tasks whose question card it no longer shows (answered through
+    the liaison, ended). A new screen opens with them; `rebind` binds them to the questions it reads, as it binds a
+    batch whose card changed revision. A file that does not read starts the screen with none; a failed save is said
+    in the footer and the next change tries again. Two screens open at once keep the last one's drafts.
+  - Tests, failing first: `TestUnsentAnswersOutliveTheScreen` and `TestSavedAnswersOfQuestionsNoLongerShownAreDropped`
+    in internal/tui; `TestTheFactoryScreensDraftsLiveInAFile` in internal/cli. New exports: `tui.FactoryDraft`,
+    `tui.FactoryDraftAnswer`, `tui.FactoryDrafts`, `FactoryOptions.Drafts`, `paths.Layout.FactoryDrafts`.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);
@@ -44993,6 +45022,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
     New exports: `config.FactoryHeartbeat` and its `On`, `config.Factory.Heartbeat`, `config.HeartbeatRules`, the
     `config.Beat*` rule names, `factory.ReqHeartbeat`, `factory.HeartbeatPayload`, `fixwork.OpenVerdict.Behind`,
     `fixwork.OpenVerdict.BehindHold` and the `fixwork.Behind*` hold names.
+
+- **You talk about a task that ended too, and every talk gives the liaison the task's timeline** (2026-12-10, the
+  comparison with another factory's "discuss with Claude", which opens on any ticket in any state; amends
+  "`magnum factory talk <task>` starts the task's liaison", which refused a task that is done, stopped or failed).
+  - Why. The talk you need most is "why did this fail?", and T refused exactly that task: the screen before anything
+    was asked, the daemon for a stopped or failed one. The liaison also read only the folder's files, which say what
+    the agents found and planned, never what the factory did with them: the stage that failed, the checks' fail
+    lines, the waits. Those are in the registry's events, which no agent reads.
+  - The rule. A talk about a task that ended starts (or finds) its liaison as any talk does, with the prompt's ended
+    variant (`PromptData.Ended`, its state): it explains why the task ended and what it left, and offers no `answer`,
+    `decide` or `retry`, so the liaison records nothing for such a task; for the work done after all it names `factory
+    start` and never runs it. The daemon parks nothing after such a talk: the observe pass parks the liaison of a
+    task that ended once it idled past `human_cooldown`, as before. A task that ends while its talk runs is still
+    parked after it and the talk fails, as before. Before each talk the daemon writes the task's newest 60 events
+    into its folder as `timeline.md` (oldest first, UTC, one line each, the text on one line and scrubbed, as the
+    alerts scrub it), and the prompt lists it first. A write that fails is logged and the talk goes on. A liaison
+    that you talked with before the task ended resumes a conversation that knew the task as live and gets no first
+    prompt again, so the talk sends it a short note in a turn of its own: the task ended, in which state, read
+    `timeline.md` again, explain, and record nothing.
+  - T keeps its y/N on a done task (every action key asks; T starts an agent), with a question that says the talk is
+    about how the task ended and that the liaison records nothing.
+  - Tests, failing first: `TestTalkAboutAnEndedTask` and `TestTalkWritesTheTasksTimeline` in internal/factory;
+    `TestTOnADoneTaskTalksAboutHowItEnded` in internal/tui. No migration, no new configuration key, no new
+    dependency; one new exported field (`factory.PromptData.Ended`).
+
+- **One herdr action talks about the task that waits on you longest** (2026-12-10, the comparison with another
+  factory, whose "open in Herdr" and "discuss" run from its CLI as well as its screen).
+  - Why. The herdr palette could jump to a review that needs you, but nothing in herdr reached the factory: to talk
+    about a task that waited on you, you opened the factory screen and found its row first.
+  - The rule. `magnum factory talk --needs-me` takes the first task of what waits on you, oldest first, as the
+    running factory daemon last listed it (needs.json, only while that pid runs, as `factory status --json` reads
+    it); a PR or a blocker before it is passed over, since the liaison is a task's. It prints which one it took,
+    then talks as `talk <task>` does. No daemon, a list another pid wrote, or no task in it, exits 1 saying so and
+    sends nothing. The plugin's action "Magnum: talk about the task that waits on me" (`talk-needs`, every context)
+    toasts that it began (a liaison's start takes minutes), runs it out of sight and toasts its last line, as
+    `attention` does.
+  - Not done: a PR's item (a call the fixer left you) is not taken, though `talk <owner/name#N>` would reach its
+    call liaison; the toast of an alert opens nothing yet (goto's work, in flight).
+  - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and
+    `TestPluginTalksAboutTheTaskThatWaitsOnMe` in internal/cli. No new export, configuration key or dependency.
 
 ## Learned rules
 

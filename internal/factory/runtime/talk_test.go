@@ -23,7 +23,7 @@ const talkPrompt = "You are the liaison of PR-12345: read the task's folder and 
 // talk calls Talk for the rig's task and returns the liaison's pane.
 func (g *rig) talk() string {
 	g.t.Helper()
-	pane, err := g.r.Talk(g.ctx, g.task, talkPrompt)
+	pane, err := g.r.Talk(g.ctx, g.task, talkPrompt, "")
 	if err != nil {
 		g.t.Fatalf("Talk: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestTalkSendsTheFirstPromptAfterAFailedOne(t *testing.T) {
 	}
 	g.h.mu.Unlock()
 
-	first, err := g.r.Talk(g.ctx, g.task, talkPrompt)
+	first, err := g.r.Talk(g.ctx, g.task, talkPrompt, "")
 	if err == nil {
 		t.Fatal("Talk whose first prompt herdr rejected went through")
 	}
@@ -201,7 +201,7 @@ func TestTalkNamesTheLiaisonsPaneWhenItsFirstPromptWaitsForYou(t *testing.T) {
 		return &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentBlocked, Message: "the agent is not ready"}
 	}
 	g.h.mu.Unlock()
-	if _, err := g.r.Talk(g.ctx, g.task, talkPrompt); err == nil {
+	if _, err := g.r.Talk(g.ctx, g.task, talkPrompt, ""); err == nil {
 		t.Fatal("Talk whose first prompt herdr rejected went through")
 	}
 	g.clock.Add(2 * time.Minute) // past a start's grace: herdr showing the agent at work is you
@@ -212,7 +212,7 @@ func TestTalkNamesTheLiaisonsPaneWhenItsFirstPromptWaitsForYou(t *testing.T) {
 		t.Fatal("herdr did not show you in the liaison's pane")
 	}
 
-	pane, err := g.r.Talk(g.ctx, g.task, talkPrompt)
+	pane, err := g.r.Talk(g.ctx, g.task, talkPrompt, "")
 
 	if !errors.Is(err, agents.ErrHumanActive) {
 		t.Fatalf("Talk while you are in the liaison's pane: %v, want ErrHumanActive", err)
@@ -354,6 +354,29 @@ func TestTalkResumesAParkedLiaison(t *testing.T) {
 	}
 	if got := g.h.promptTexts(); len(got) != 1 {
 		t.Fatalf("prompts %q, want the first Talk's alone: a resumed conversation gets none", got)
+	}
+}
+
+// A liaison you talked with before its task ended resumes that
+// conversation, which knew the task as live: Talk sends it the note in a
+// turn of its own, so it explains how the task ended.
+func TestTalkSendsAResumedLiaisonTheNote(t *testing.T) {
+	g := newRig(t)
+	g.talk()
+	g.h.setSession(g.liaisonAgent(), "sid-liaison")
+	g.endLiaisonTurn()
+	g.endTask(registry.TaskFailed)
+	if err := g.r.Park(g.ctx, g.task); err != nil {
+		t.Fatalf("Park: %v", err)
+	}
+
+	const note = "PR-12345 ended: it is failed."
+	if _, err := g.r.Talk(g.ctx, g.task, talkPrompt, note); err != nil {
+		t.Fatalf("Talk: %v", err)
+	}
+
+	if got := g.h.promptTexts(); len(got) != 2 || got[1] != note {
+		t.Fatalf("prompts %q, want the first Talk's prompt, then the note", got)
 	}
 }
 
@@ -561,7 +584,7 @@ func TestParkLeavesTheLiaisonAloneWhileATalkWorks(t *testing.T) {
 	g.h.mu.Unlock()
 	talkDone := make(chan error, 1)
 	go func() {
-		_, err := g.r.Talk(g.ctx, g.task, talkPrompt)
+		_, err := g.r.Talk(g.ctx, g.task, talkPrompt, "")
 		talkDone <- err
 	}()
 	select {
@@ -612,7 +635,7 @@ func TestParkOfATaskGoesThroughWhileAnotherTasksLiaisonStarts(t *testing.T) {
 	}
 	talkDone := make(chan error, 1)
 	go func() {
-		_, err := g.r.Talk(g.ctx, second, talkPrompt)
+		_, err := g.r.Talk(g.ctx, second, talkPrompt, "")
 		talkDone <- err
 	}()
 	select {

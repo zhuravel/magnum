@@ -78,6 +78,9 @@ func TestFactoryWithoutASubcommandOpensTheScreen(t *testing.T) {
 	if _, ok := actions.(*factoryActions); !ok {
 		t.Errorf("actions %T, want the factory's requests", actions)
 	}
+	if d, ok := opts.Drafts.(factoryDraftsFile); !ok || d.path != l.FactoryDrafts() {
+		t.Errorf("drafts %#v, want answer-drafts.json beside the factory's registry", opts.Drafts)
+	}
 	if opts.Settings == nil || opts.Settings.Source == nil || opts.Settings.Runtime == nil {
 		t.Errorf("settings %+v, want `,` to open the settings screen", opts.Settings)
 	}

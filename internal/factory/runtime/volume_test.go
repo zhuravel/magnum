@@ -661,7 +661,7 @@ func TestAServerRestartedMeanwhileIsNotStoppedAgain(t *testing.T) {
 // you with a line that names it, not the privacy setting alone.
 func TestThisTasksOwnLiaisonHoldsTheStopThenGoesToYou(t *testing.T) {
 	g := newRig(t)
-	if _, err := g.r.Talk(g.ctx, g.task, talkPrompt); err != nil {
+	if _, err := g.r.Talk(g.ctx, g.task, talkPrompt, ""); err != nil {
 		t.Fatal(err)
 	}
 	g.h.exitAtStart = deniedScreen

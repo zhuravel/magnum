@@ -73,7 +73,8 @@ func runFactoryScreen(c *Context, f factoryScreenFlags) int {
 	opts := tui.FactoryOptions{Icons: screenIcons(c.Config), NoMouse: !c.Config.Terminal.Mouse, Now: inspNow,
 		Settings: &tui.SettingsScreen{Source: newSettingsSource(c, acts), Runtime: screenRuntime{acts}},
 		Repo:     repo, DefaultRepo: defaultRepo(c.Config), DefaultOwner: owner,
-		OwnerChanged: func(owner string) { keepScreenOwner(ctx, kv, owner) }}
+		OwnerChanged: func(owner string) { keepScreenOwner(ctx, kv, owner) },
+		Drafts:       factoryDraftsFile{path: c.Layout.FactoryDrafts()}}
 	err = tuiFactory(ctx, src, newFactoryActions(c, src, acts), opts)
 	if fsx.Exists(c.Layout.FactoryDB()) { // a factory with no task has nothing you saw
 		if serr := factory.SaveSeen(c.Layout, inspNow()); serr != nil {
