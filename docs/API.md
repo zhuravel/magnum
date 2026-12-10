@@ -26544,6 +26544,11 @@ func KeepDecisions(old, msg string, open func(thread string) bool) string
     fixer's last word on them (the decisions it did not build went back under
     them), and stays as it is.
 
+func LeftWords(left []FixCarry) string
+    LeftWords name what a fix loop held for you left, which waits beside a loop
+    on a person's review work: "1 finding a loop left waits for you (local
+    finding F1 P2 app/a.rb:19)".
+
 func LocalDefaultsWords(defaults []LocalDefault) string
     LocalDefaultsWords names defaults, the defaults fixers took on local
     findings, as information, with the reports that say the other options:
@@ -27824,6 +27829,12 @@ type Facts struct {
 	// wait beside a loop on other work (rule 2), which the engine carries
 	// them through to its end.
 	Calls []attention.FixCall
+	// Left is what the fix loop held for you left (its calls and entries,
+	// as its record carries them), when the attention is that loop's end
+	// (the factory's look sets it; magnum's own look never does): beside a
+	// person's review work no loop was handed it waits aside of a loop on
+	// that work, which carries it to its end (rule 2, decideLeft, left.go).
+	Left []FixCarry
 	// Optional are the operator's optional calls the whole read shows open
 	// (openOptional, fix_optional.go): no work, and named at the merge;
 	// OptionalP3 counts them against Sum's P3s (OptionalSplit).

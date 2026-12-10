@@ -44852,6 +44852,43 @@ skill versions); people add theirs to the sections before it, at the end of the 
     internal/fixwork; `TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing` in
     internal/factory. No migration, no new configuration key, no new dependency, no new export.
 
+- **A person's new change request starts a fix loop beside what an earlier loop left you** (2026-12-10, an own
+  PR's change request waited 33 minutes behind a held local default; amends rule 2 of "`autofix = "open"`: a fix
+  loop starts on anything open on your own PR once the reviewers settle" and extends "A decision call left to you
+  holds no start on other work").
+  - Why. An own PR's fix loop ended needs_you on one entry: a local review's finding (F1) whose default the fixer
+    had taken. A colleague's change request came an hour later. Rule 2 of the look (an attention that is a loop's
+    own calls starts no loop on new work) held it. The beside rule (beside.go) passes only decision calls in
+    another reviewer's thread, and a local finding has no thread. The change request waited 33 minutes, until
+    `magnum fix --done`.
+  - The rule (internal/fixwork, left.go; internal/factory, fix_open_left.go). The factory's look reads what the
+    held loop left from the loop's record (`Facts.Left`: its carried calls and last entries, as `fixwork.CarryOn`
+    carries them), but only while the PR's attention is that loop's own end, needs you, not lifted, in the words
+    magnum stores. When every entry waits aside of a new loop and a person's review work that no loop was handed
+    is open (a thread or a review body of another reviewer who is not a bot), rule 2 lets the rules after it
+    decide without the attention. Their verdict stands when it is a loop's start on work or what holds that start
+    (the day's cap, a pause, quiet hours, the settle), and its words name what waits: "starts a fix loop on 1
+    review body of a person; 1 finding a loop left waits for you (local finding F1 P2 docs/adr.md:29)".
+  - What waits aside: a local review's finding (no thread on GitHub), and the PR's description while magnum's
+    review of the head has no `Description: ✗` line. No fixer of the new loop is handed either. What still holds
+    the start, as before: a call in magnum's own thread, the description that magnum's review asks for again, a
+    conflict, an entry magnum cannot read, and work that is no person's review (a bot's thread, magnum's own new
+    review, or a conversation comment alone). magnum's own look records nothing left and keeps rule 2.
+  - The old items stay held and shown. The start carries them in the new loop's record (`fixAsk.Carried`, then
+    `fixLoop.Carried`), so the new loop's end asks them again in the PR's attention, with the loop's words. While
+    the loop runs, the PR's row says they wait ("1 finding waits for you", "1 call and 1 finding wait for you":
+    `carriedWaits` now counts local findings beside the calls). magnum's review is no round due for them
+    (`MagnumDue`, as for the calls beside a loop). `magnum fix --done` on the old attention still lifts it.
+  - Rejected: a start beside any held attention (a bot's thread or magnum's own new findings are the loop's
+    unfinished work, which you decide); lifting the old attention at the start (its items would leave the card
+    while nobody answered them).
+  - Tests, failing first: `TestAPersonsChangeRequestStartsALoopBesideWhatAHeldLoopLeft`,
+    `TestTheDescriptionALoopLeftWaitsBesideANewLoop`, `TestALeftoverANewLoopWouldTakeOrNoPersonsReviewStillHoldsTheStart`
+    and `TestWhatALoopLeftIsNamedWhileThePersonsWorkWaits` in internal/fixwork;
+    `TestAPersonsChangeRequestStartsAtOnceBesideWhatAHeldLoopLeft`, `TestACallInMagnumsThreadStillHoldsAPersonsChangeRequest`
+    and `TestALoopsRowSaysTheFindingsALoopLeftWaitForYou` in internal/factory. No migration, no new configuration key,
+    no new dependency. New exports: `fixwork.Facts.Left` and `fixwork.LeftWords`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

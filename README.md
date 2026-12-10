@@ -5179,7 +5179,12 @@ which the next loop builds. Anything else still holds the start: the cap (it nam
 carries), a failed run, a round's attention, a stalemate, a call in Magnum's own thread (its review keeps that
 finding open, so its fixer would be handed it again), a call beside other words, red CI alone (no CI fix
 starts beside a call), and no other work; at `autofix_max_loops` the work and the calls need you ("1 loop
-today: f starts another; 1 call waits for you: <link>"). Magnum's review of a head later than
+today: f starts another; 1 call waits for you: <link>"). A third one, in the factory: a person's review that no
+loop was handed (a thread, or a review body such as a change request, of another reviewer who is not a bot)
+starts a loop at once beside what a loop held for you left, when all it left is a local review's finding or the
+PR's description that Magnum's review does not ask for. The start names them ("1 finding a loop left waits for
+you (local finding F1 P2 docs/adr.md:29)"), the PR's row says they wait while the loop runs, and the loop's end
+asks them again. Magnum's review of a head later than
 `magnum_late_after` past its due time is toasted once per head (`fix.open_magnum_late`). `[daemon]
 quiet_hours` and `magnum pause` (which holds every round you did not force) move that clock, never the review's
 wait: while they hold, no review is late, so no toast goes out at night or while you paused (the wait says

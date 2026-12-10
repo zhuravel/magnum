@@ -1248,20 +1248,31 @@ func FixItemsLeft(v fixwork.OpenVerdict, fresh bool) string {
 // carriedWaits says, after the words of PR st's fix loop at work, the calls
 // the loop carries while it runs ("; 1 call waits for you": a reversal it
 // goes on beside, fix_reversal.go, or the calls of its earlier cycles),
-// counted by their threads; "" for none.
+// counted by their threads, and the local review's findings it carries,
+// which have no thread (what a held loop left beside a person's review,
+// fix_open_left.go: "; 1 call and 1 finding wait for you"); "" for none.
 func carriedWaits(st PRState) string {
-	threads := map[string]bool{}
+	threads, findings := map[string]bool{}, map[string]bool{}
 	for _, c := range st.Fix.Carried {
 		for _, entry := range c.NeedsYou {
-			if n, ok := fixwork.ReadNeedsYouEntry(entry); ok && n.ID != "" {
+			if f, ok := fixwork.ReadLocalEntry(entry); ok {
+				findings[f.ID] = true
+			} else if n, ok := fixwork.ReadNeedsYouEntry(entry); ok && n.ID != "" {
 				threads[n.ID] = true
 			}
 		}
 	}
-	if len(threads) == 0 {
+	var parts []string
+	if len(threads) > 0 {
+		parts = append(parts, textx.Count(len(threads), "call", "calls"))
+	}
+	if len(findings) > 0 {
+		parts = append(parts, textx.Count(len(findings), "finding", "findings"))
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	return "; " + textx.Count(len(threads), "call waits", "calls wait") + " for you"
+	return "; " + strings.Join(parts, " and ") + " " + textx.Plural(len(threads)+len(findings), "waits", "wait") + " for you"
 }
 
 // rereviewAt is the head PR st's fix loop waits on magnum's re-review of:
