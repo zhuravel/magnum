@@ -25928,6 +25928,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the same error), and the line and the toast say "(2 with another error)" (`others` in the JSON). Rejected: listing
   every error (the line is one line; the registry's events have them all).
 
+- **A round parked on an agent fault runs once more** (2026-12-10). On 2026-12-09 talkable#12230's rounds failed
+  three times on one head with "judge prompt refused, also after a restart of the judge: … agent_not_ready", the PR
+  parked in needs_attention as `failed` at 23:14, and it waited 456 minutes until a push moved its head: the
+  daemon ran the same build, config and prompts, so `retryParked` left it, and nothing else tries again. Such a
+  fault is the agent's, not the PR's: herdr never registered the agent a start launched, or the agent, its pane or
+  its session went away. Now the attention record (`pr.<id>.attention_run`) also holds when the PR parked, and
+  `retryAgentFaults` runs at the start (after `retryParked`) and at each tick before dispatch: an open PR in
+  needs_attention as `failed` whose park message names its current head ("3 attempts on <head>: …") and one of
+  herdr's `agent_not_ready`, `agent_not_found`, `pane_not_found`, "no live agent session" or "terminal pane or
+  group gone" goes back to its claimable state, not forced, under the throttle, once the daemon restarted or 30
+  minutes passed since the park. It goes back with 2 of its 3 attempts used and `pr.<id>.fresh` set, so it runs one
+  more round in fresh sessions, as `magnum review --fresh` does, and a second failure parks it again. One retry
+  per head (`pr.<id>.agent_fault_retry` holds the head), and one `pr.retried_agent_fault` event says why ("one
+  more round in fresh sessions on 4d23a69: its rounds failed on an agent fault (agent_not_ready), and 31 minutes
+  passed since the last attempt"). Any other failure, a park on another head, a Codex flag and a PR the watch no
+  longer accepts stay parked as before. Rejected: a full new retry budget (three more rounds of a broken agent);
+  retrying at every restart or every half hour (a really broken agent fails each time, and the cap of one per head
+  bounds the rounds it spends); reading each attempt's error (the park message is the last attempt's, and the
+  earlier attempts' errors live only in events).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
