@@ -25712,15 +25712,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with the match masked (`<redacted>`, a home directory as `~/`), and, for `proposal.md` and the archive, say that
     such a line leaves the notes without going to the archive. The token itself is never quoted, in the nudge,
     the stored reason or the review.
+  - The curator's first prompt names those lines too, by number (`notes.LeakingLines` of the notes it copies, the
+    first 30), so the first turn on a large file need not fail on them: "Lines 541, 981 and 982 of current.md are
+    such lines to magnum's leak rules, even where a word only looks like a token".
   - Rejected: narrowing `execx.Redact`'s token pattern (it is the last line of defence of every log; a looser
     pattern there to suit the notes is the wrong trade) and exempting lines the live notes already hold (the design
     wants such a line out of the notes, `lineLeaks`).
-  - Test: in notes TestALeakProblemNamesTheLinesMasked (written first, failed on the bare problem).
+  - Tests: in notes TestALeakProblemNamesTheLinesMasked and TestLeakingLinesNumbersTheLinesTheLeakRulesRefuse, in
+    engine TestTheCuratorPromptNamesTheLeakingLines (each written first and failed without its change).
   No migration, no new key.
 - **The critic's step-back lasts a week** (2026-12-10, amends "The notes critic decides curation proposals"). The critic
   declined two curations of the largest repository's notes on 2026-11-11 and stepped back. A step-back ended only at an
-  apply or a decision of the operator, and none came: in the month since, 26 curations of those notes (about 800 KB)
-  ran and none was decided. Each waited for the operator, went stale within a day (judges write those notes every
+  apply or a decision of the operator, and none came: in the month since, 22 curations of those notes (about 800 KB)
+  ran and none was decided (17 superseded, 5 invalid). Each waited for the operator, went stale within a day (judges write those notes every
   hour) and was curated anew, or was stored invalid. The repository's misses for its notes, 20 of them, have waited
   since that day, among them the same lesson missed twice (a change with no recorded decision, one with no eval
   case). The operator asked eight times for magnum to "process notes for me" (the critic's entry), so a stall that

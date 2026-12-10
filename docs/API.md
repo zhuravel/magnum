@@ -35321,6 +35321,12 @@ func HarnessDelta(before, after []File) (added, removed, changed []string)
 func IsArchive(p string) bool
     IsArchive reports whether the harness path p is the archive.
 
+func LeakingLines(text []byte) []int
+    LeakingLines are the numbers, from 1, of text's lines that the leak rules
+    refuse (lineLeaks): such a line leaves the notes without the archive,
+    and the curator's first prompt names them, since a word that only reads as a
+    token to the rules is no secret to an agent. nil = none.
+
 func Leftovers(r Repo, cutoff time.Time) ([]string, error)
     Leftovers lists the directories next to r's harness that a write left behind
     (".old-" or ".new-" and WriteState's eight random characters after the

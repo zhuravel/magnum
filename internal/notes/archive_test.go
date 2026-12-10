@@ -309,3 +309,15 @@ func TestALeakProblemNamesTheLinesMasked(t *testing.T) {
 		t.Errorf("problems %q lack %q", problems, want)
 	}
 }
+
+// LeakingLines numbers the lines of a text that the leak rules refuse (a
+// secret's look or a home directory path), for the curator's first prompt.
+func TestLeakingLinesNumbersTheLinesTheLeakRulesRefuse(t *testing.T) {
+	text := "# Notes\n\n- gh-ost names the copy's CHECK `_<table>_gho_chk_1`.\n- Run bin/rspec.\n- Ruby: /Users/someone/.rubies/bin\n"
+	if got := LeakingLines([]byte(text)); !slices.Equal(got, []int{3, 5}) {
+		t.Errorf("LeakingLines = %v, want [3 5]", got)
+	}
+	if got := LeakingLines([]byte("# Notes\n- Run bin/rspec.\n")); got != nil {
+		t.Errorf("LeakingLines of clean notes = %v", got)
+	}
+}
