@@ -154,13 +154,18 @@ type stagingQARecord struct {
 // bugs at, whether you skipped it, when you asked a walk again, the head
 // whose 90-minute flag went up, the words of its last alert (one per
 // cause), and a note the card adds to its line (an env after one with QA
-// off says it goes on without it).
+// off says it goes on without it). Refused is the class of the fix lane's
+// refusal of the QA fix of its bugs at its state (stagingQABugs: a
+// fixRefused* of a refusal only you clear, fixRefusedWait of one that
+// clears by itself), "" when the fix lane refused none; each new state
+// clears it.
 type stagingQAEnv struct {
 	Env       string           `json:"env"`
 	Head      string           `json:"head,omitempty"`
 	State     string           `json:"state"`
 	Why       string           `json:"why,omitempty"`
 	Move      string           `json:"move,omitempty"`
+	Refused   string           `json:"refused,omitempty"`
 	Since     time.Time        `json:"since,omitzero"`
 	Runs      []stagingQARun   `json:"runs,omitempty"`
 	Fixes     []stagingQAFixed `json:"fixes,omitempty"`
@@ -323,13 +328,14 @@ func (r stagingQARecord) find(name string) *stagingQAEnv {
 	return nil
 }
 
-// set makes the env's state state at head, for why (and the move it names);
-// Since moves only with the state or the head.
+// set makes the env's state state at head, for why (and the move it names),
+// with no refusal of the fix lane's (the caller sets one after); Since moves
+// only with the state or the head.
 func (v *stagingQAEnv) set(state, head, why, move string, now time.Time) {
 	if v.State != state || v.Head != head {
 		v.Since = now
 	}
-	v.State, v.Head, v.Why, v.Move = state, head, why, move
+	v.State, v.Head, v.Why, v.Move, v.Refused = state, head, why, move, ""
 }
 
 // inFlight is the env's run that has not ended, nil for none.
@@ -697,10 +703,19 @@ func (e *Engine) stagingQAYou(ctx context.Context, q *qaSubject, env config.Fact
 	}
 }
 
+// The words of an env's bugs whose QA fix the fix lane refused
+// (stagingQABugs): not handed while only your move clears the refusal (its
+// class in the record's Refused), waiting while it clears by itself.
+const (
+	qaFixNotHanded = "the QA fix is not handed"
+	qaFixWaits     = "the QA fix waits for the fix lane"
+)
+
 // stagingQABugs is env rec's state after run last found bugs at its head
 // (one you accepted there is the caller's): handed to the fixer (k of
 // stagingQAFixMax); handed now (stagingQAFix, the QA-only fix), else its
-// refusal said, tried again at the next tick; or, past the cap, yours.
+// refusal said and its class recorded (Refused), tried again at the next
+// tick; or, past the cap, yours.
 func (e *Engine) stagingQABugs(ctx context.Context, q *qaSubject, env config.FactoryStaging, rec *stagingQAEnv, last *stagingQARun) {
 	head, now := last.Head, e.now()
 	bugs := plural(last.Bugs, "bug")
@@ -728,12 +743,19 @@ func (e *Engine) stagingQABugs(ctx context.Context, q *qaSubject, env config.Fac
 	}
 	path := filepath.Join(e.qaDir(q), filepath.FromSlash(last.BugsFile))
 	if _, err := hand(ctx, q.t.ID, q.pr, env.Name, head, last.N, path); err != nil {
-		why := bugs + "; the QA fix is not handed: " + textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)
+		// A refusal only your move clears is not handed; one that clears by
+		// itself (a fix queued, the drain) waits, and the next tick hands again.
+		class, words := fixRefusalClass(err), qaFixWaits
+		if class != "" {
+			words = qaFixNotHanded
+		}
+		msg := textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)
+		why := bugs + "; " + words + ": " + msg
 		if rec.Why != why {
-			e.qaEvent(ctx, q, registry.PhaseInfo, fmt.Sprintf("QA on %s, run %d at %s: the QA fix is not handed: %s", env.Name,
-				last.N, textx.ShortSHA(head), textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)))
+			e.qaEvent(ctx, q, registry.PhaseInfo, fmt.Sprintf("QA on %s, run %d at %s: %s: %s", env.Name, last.N, textx.ShortSHA(head), words, msg))
 		}
 		rec.set(StagingQABugs, head, why, "", now)
+		rec.Refused = cmp.Or(class, fixRefusedWait)
 		return
 	}
 	rec.Fixes = append(rec.Fixes, stagingQAFixed{Head: head, Run: last.N, At: now.UTC()})

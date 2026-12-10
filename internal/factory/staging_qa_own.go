@@ -267,9 +267,11 @@ func ownIssueKey(cfg *config.Config, st PRState) string {
 
 // ownQAPRs are your own open PRs (Magnum.OwnPRs) that staging QA walks
 // this tick, in the list's order: in a repository with an env whose QA is
-// on, and carried by no task of tasks (a task's PR is the task's walk, or
-// none: a task that did not publish yet). ok is false when the list could
-// not be read (logged once per cause): no walk of a PR is cut then.
+// on, and carried by no task of tasks (carriedPRs: a task's PR is the
+// task's walk, or none: a task that did not publish yet, or failed). ok is
+// false when the list could not be read (logged once per cause): no walk
+// of a PR starts or is cut then, and the walks in flight are tended from
+// their records (tendOwnWalks).
 func (e *Engine) ownQAPRs(ctx context.Context, tasks []registry.Task) (prs []PRState, ok bool) {
 	if e.d.Magnum == nil || !e.anyQAOn() {
 		return nil, true
@@ -283,15 +285,10 @@ func (e *Engine) ownQAPRs(ctx context.Context, tasks []registry.Task) (prs []PRS
 		return nil, false
 	}
 	e.ownQAErr = ""
-	carried := map[string]bool{}
-	for _, t := range tasks {
-		if t.PRNumber > 0 && !slices.Contains([]string{registry.TaskDone, registry.TaskStopped, registry.TaskFailed}, t.State) {
-			carried[strings.ToLower(prLabel(PRRef{Repo: t.Repo, Number: t.PRNumber}))] = true
-		}
-	}
+	carried := carriedPRs(tasks)
 	for _, st := range own {
 		repo, found := e.cfg.FactoryRepo(st.Ref.Repo)
-		if !found || len(stagingQAOn(repo)) == 0 || carried[strings.ToLower(prLabel(st.Ref))] {
+		if !found || len(stagingQAOn(repo)) == 0 || carried[prKey(st.Ref)] {
 			continue
 		}
 		prs = append(prs, st)

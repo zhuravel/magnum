@@ -28,6 +28,9 @@ type ownQARig struct {
 	*stagingQARig
 	handMu sync.Mutex
 	handed []ownHand
+	// refuse is what the fix lane answers each hand of a QA fix (nil: it
+	// takes it).
+	refuse error
 }
 
 // ownHand is one hand of a QA fix: the task's id and the PR.
@@ -45,10 +48,20 @@ func newOwnQARig(t *testing.T) *ownQARig {
 	r.e.stagingQAFix = func(_ context.Context, id int64, ref PRRef, env, _ string, _ int, _ string) (string, error) {
 		r.handMu.Lock()
 		defer r.handMu.Unlock()
+		if r.refuse != nil {
+			return "", r.refuse
+		}
 		r.handed = append(r.handed, ownHand{id: id, ref: ref, env: env})
 		return "queued", nil
 	}
 	return r
+}
+
+// ownHands are the hands of QA fixes the fix lane took so far.
+func (r *ownQARig) ownHands() []ownHand {
+	r.handMu.Lock()
+	defer r.handMu.Unlock()
+	return slices.Clone(r.handed)
 }
 
 // ownAt makes magnum list your own PR open at head, edited by edit: CI
@@ -195,6 +208,34 @@ func TestATasksPRIsNeverWalkedAsYourOwn(t *testing.T) {
 	}
 	if n := len(r.copies.startedBrowsers); n != 1 {
 		t.Fatalf("browsers %v, want the task's alone", r.copies.startedBrowsers)
+	}
+}
+
+// A task that failed with its PR open still carries the PR, as the
+// screen's row of the task shows it (carriesPR): staging QA does not walk
+// the PR as your own; once the task is done, it does.
+func TestAFailedTasksPRIsNotWalkedAsYourOwn(t *testing.T) {
+	r := newOwnQARig(t)
+	task := r.harness.task("PR-12398", registry.TaskActive, "publish")
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, registry.TaskFailed, func(u *registry.TaskUpdate) { u.Set("pr_number", ownRef.Number) }); err != nil {
+		t.Fatal(err)
+	}
+	walked := func() bool {
+		tasks, err := r.reg.Tasks(r.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, ok := r.e.ownQAPRs(r.ctx, tasks)
+		return ok && slices.ContainsFunc(own, func(st PRState) bool { return st.Ref == ownRef })
+	}
+	if walked() {
+		t.Fatal("a failed task's PR is walked as your own")
+	}
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, registry.TaskDone, func(*registry.TaskUpdate) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !walked() {
+		t.Fatal("your PR is not walked once its task is done")
 	}
 }
 

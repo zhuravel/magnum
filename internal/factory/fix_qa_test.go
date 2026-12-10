@@ -1,12 +1,14 @@
 package factory
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -152,5 +154,95 @@ func TestAQAFixWhoseHeadMovedIsDropped(t *testing.T) {
 	rec := readStagingQA(dir).find("void")
 	if rec == nil || len(rec.Fixes) != 1 || !strings.Contains(rec.Fixes[0].Dropped, "the head moved to "+headB[:7]) || len(rec.fixes()) != 0 {
 		t.Fatalf("staging QA's record after the drop: %+v, want its hand dropped with why, counted toward none", rec)
+	}
+}
+
+// The fix lane's refusal of a QA fix says whether only you clear it
+// (fixRefusalClass): magnum still fixes the PR (hand it over), you took
+// the PR out of the factory's fixes, the fix lane is off. A refusal that
+// clears by itself (records not imported yet, a fix queued, the drain) has
+// no class: staging QA hands the bugs again at a next tick.
+func TestAQAFixRefusalSaysWhetherOnlyYouClearIt(t *testing.T) {
+	imported := func(r *settleRig) {
+		r.fixes.handOver(shopPR)
+		r.tick()
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(r *settleRig)
+		class string
+	}{
+		{"magnum fixes the PR", func(*settleRig) {}, fixRefusedHandover},
+		{"you took it out of the factory's fixes", func(r *settleRig) {
+			imported(r)
+			if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				r.t.Fatalf("fix --off: %s %q", q.State, q.Result)
+			}
+		}, fixRefusedFixOff},
+		{"the fix lane is off", func(r *settleRig) {
+			imported(r)
+			r.cfg.Factory.Fix = config.FactoryFixOff
+		}, fixRefusedLaneOff},
+		{"its records are not imported yet", func(r *settleRig) { r.fixes.handOver(shopPR) }, ""},
+		{"a fix is queued", func(r *settleRig) {
+			imported(r)
+			if _, err := r.e.queueQAFix(r.ctx, 0, shopPR, "void", headA, 1, writeQABugs(r.t)); err != nil {
+				r.t.Fatal(err)
+			}
+		}, ""},
+		{"the daemon drains", func(r *settleRig) {
+			imported(r)
+			r.e.draining.Store(true)
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			tc.setup(r)
+			_, err := r.e.queueQAFix(r.ctx, 0, shopPR, "void", headA, 2, writeQABugs(t))
+			if err == nil {
+				t.Fatal("the QA fix was handed, want it refused")
+			}
+			if got := fixRefusalClass(err); got != tc.class {
+				t.Fatalf("the refusal %q: class %q, want %q", err, got, tc.class)
+			}
+		})
+	}
+}
+
+// Your own PR's QA fix (task 0) names its PR in its ask, and a drop of it
+// before its loop began (its head moved) marks the hand dropped in the QA
+// record in the PR's work folder, with why: it counts toward none of the
+// env's QA fixes.
+func TestYourOwnPRsQAFixDroppedAtItsStartIsMarkedInItsRecord(t *testing.T) {
+	r := newSettleRig(t)
+	r.fixes.handOver(shopPR)
+	r.tick()
+	dir := r.layout.FactoryPRWork(shopPR.Repo, shopPR.Number)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(filepath.Join(dir, stagingQAFile), stagingQARecord{Version: stagingQAVersion, Envs: []stagingQAEnv{{Env: "void",
+		State: StagingQABugs, Head: headA, Fixes: []stagingQAFixed{{Head: headA, Run: 1, At: t0}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.e.queueQAFix(r.ctx, 0, shopPR, "void", headA, 1, writeQABugs(t)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(r.e.qaFixPath(r.shopWorkOf()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ask qaFixAsk
+	if err := json.Unmarshal(b, &ask); err != nil || ask.Task != 0 || ask.Repo != shopPR.Repo || ask.Number != shopPR.Number {
+		t.Fatalf("the ask %s (%v), want task 0 naming %s", b, err, prLabel(shopPR))
+	}
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = headB })
+	r.fixTick()
+	if w := r.shopWorkOf(); w.Phase != registry.PRWorkIdle {
+		t.Fatalf("the PR work is %s, want the QA fix dropped", w.Phase)
+	}
+	rec := readStagingQA(dir).find("void")
+	if rec == nil || len(rec.Fixes) != 1 || !strings.Contains(rec.Fixes[0].Dropped, "the head moved to "+headB[:7]) || len(rec.fixes()) != 0 {
+		t.Fatalf("your PR's QA record after the drop: %+v, want its hand dropped with why, counted toward none", rec)
 	}
 }

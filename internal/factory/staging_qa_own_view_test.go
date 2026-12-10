@@ -2,7 +2,6 @@ package factory
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"os"
 	"slices"
@@ -46,12 +45,28 @@ func ownScreenRow(t *testing.T, d tui.FactoryData) tui.FactoryRow {
 	return tui.FactoryRow{}
 }
 
-// refuseQAFix makes the fix lane refuse every hand of a QA fix, as it
-// does while magnum fixes the PR.
+// refuseQAFix makes the fix lane refuse every hand of a QA fix as it does
+// while magnum fixes the PR, a refusal only you clear (fixRefusedHandover).
 func (r *ownQARig) refuseQAFix() {
-	r.e.stagingQAFix = func(context.Context, int64, PRRef, string, string, int, string) (string, error) {
-		return "", errors.New("magnum fixes the PR: hand it over first (`magnum fix --handover`)")
-	}
+	r.handMu.Lock()
+	defer r.handMu.Unlock()
+	label := prLabel(ownRef)
+	r.refuse = refusedFix(fixRefusedHandover, errors.New("magnum fixes "+label+": hand it over first (`magnum fix --handover "+label+"`)"))
+}
+
+// refuseQAFixFor makes the fix lane refuse every hand of a QA fix with err,
+// a refusal that clears by itself (nil: it takes the hands again).
+func (r *ownQARig) refuseQAFixFor(err error) {
+	r.handMu.Lock()
+	defer r.handMu.Unlock()
+	r.refuse = err
+}
+
+// walkAsks counts the walker's asks so far (AskWalk).
+func (r *ownQARig) walkAsks() int {
+	r.rt.mu.Lock()
+	defer r.rt.mu.Unlock()
+	return len(r.rt.walkHeads)
 }
 
 // ownNeeds are what waits on you now, as needs.json lists it.
@@ -89,11 +104,13 @@ func TestYourOwnPRsRowShowsItsStagingQAAsATasksDoes(t *testing.T) {
 	}
 }
 
-// Your own PR whose staging QA waits on you (bugs the fix lane would not
-// take, as while magnum fixes the PR, or an env that needs you) is in NEEDS
-// YOU on the screen, with QA as its blocker and your retry as its move,
-// and in what waits on you (needs.json, the toast's count) once per env,
-// by the PR's key and the env: the two say the same.
+// Your own PR whose QA bugs the fix lane refuses with a refusal only you
+// clear (magnum still fixes the PR) is in NEEDS YOU on the screen, with QA
+// as its blocker and the handover as its move, and in what waits on you
+// (needs.json, the toast's count) once per env, by the PR's key and the
+// env: the two say the same. The record keeps the refusal's class. Once you
+// hand the PR over, the next tick hands the recorded bugs, with no new walk,
+// and nothing of it waits on you.
 func TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth(t *testing.T) {
 	r := newOwnQARig(t)
 	r.ownShown()
@@ -103,8 +120,8 @@ func TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth(t *testing.T) {
 	r.step()
 	r.step()
 	env := r.ownEnv("void")
-	if env.State != StagingQABugs || !strings.Contains(env.Why, qaFixNotHanded) {
-		t.Fatalf("void: %s %q, want its bugs not handed", env.State, env.Why)
+	if env.State != StagingQABugs || !strings.Contains(env.Why, qaFixNotHanded) || env.Refused != fixRefusedHandover {
+		t.Fatalf("void: %s %q (refused %q), want its bugs not handed until you hand the PR over", env.State, env.Why, env.Refused)
 	}
 	d := r.screen()
 	row := ownScreenRow(t, d)
@@ -114,8 +131,8 @@ func TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth(t *testing.T) {
 		t.Errorf("your PR's row: group %v, mark %v; want NEEDS YOU", row.Group, row.Mark)
 	case len(row.WaitsOn) == 0 || row.WaitsOn[0].Who != waitsYou || row.WaitsOn[0].What != "QA bugs on void not handed" || !row.WaitsOn[0].OnYou:
 		t.Errorf("its blocker %+v, want you for void's QA bugs", row.WaitsOn)
-	case row.Move != "magnum factory retry "+key+" --staging void" || row.Class != string(waits.ClassStagingQA):
-		t.Errorf("its move %q, class %q; want your retry of void's QA", row.Move, row.Class)
+	case row.Move != "magnum fix --handover "+key || row.MoveShort != "hand over" || row.Class != string(waits.ClassStagingQA):
+		t.Errorf("its move %q (%q), class %q; want the handover of the PR", row.Move, row.MoveShort, row.Class)
 	}
 	if i := slices.IndexFunc(row.Stagings, func(c tui.StagingCell) bool { return c.Name == "void" }); i < 0 || row.Stagings[i].State != "qa-fail" {
 		t.Errorf("void's cell %+v, want its bugs", row.Stagings)
@@ -129,6 +146,53 @@ func TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth(t *testing.T) {
 	if n.Kind != NeedPR || n.Line != key+" QA bugs on void not handed" || n.Wait != "QA bugs on void not handed" || n.Repo != ownRef.Repo ||
 		n.PR != ownRef.Number || n.Task != 0 || !strings.Contains(n.Words, qaFixNotHanded) || n.Report != "" || !n.Since.Equal(env.Since.UTC()) {
 		t.Errorf("the need %+v", n)
+	}
+	asks := r.walkAsks()
+	r.refuseQAFixFor(nil) // you hand the PR over
+	r.step()
+	if h := r.ownHands(); len(h) != 1 || h[0].env != "void" || h[0].ref != ownRef {
+		t.Fatalf("hands after your handover %+v, want void's bugs handed once", h)
+	}
+	if got := r.walkAsks(); got != asks {
+		t.Errorf("%d walker asks after your handover, want %d: the recorded bugs are handed with no new walk", got, asks)
+	}
+	if env := r.ownEnv("void"); !strings.Contains(env.Why, "→ fixer (1 of 2)") || env.Refused != "" {
+		t.Errorf("void after your handover: %q (refused %q), want its bugs with the fixer", env.Why, env.Refused)
+	}
+	if row := ownScreenRow(t, r.screen()); row.Group == tui.GroupNeedsYou {
+		t.Errorf("your PR's row after the hand: %+v, want it out of NEEDS YOU", row.WaitsOn)
+	}
+	if slices.ContainsFunc(r.ownNeeds(), func(n NeedItem) bool { return n.Key == key+" QA on void" }) {
+		t.Error("needs.json still names your PR's QA on void after the hand")
+	}
+}
+
+// A refusal of your own PR's QA fix that clears by itself (a fix of the PR
+// queued, the daemon's drain, its records not imported yet) is a wait, not
+// yours: the row stays out of NEEDS YOU, needs.json names none of it, the
+// record keeps it as a wait, and the next tick hands the bugs again.
+func TestYourOwnPRsQAFixThatWaitsForTheFixLaneIsNotOnYou(t *testing.T) {
+	r := newOwnQARig(t)
+	r.ownShown()
+	r.refuseQAFixFor(errors.New("a fix of " + prLabel(ownRef) + " is queued: the QA fix is handed after it"))
+	run := r.ownToWalk("void")
+	r.ownVerdict(run, failRow)
+	r.step()
+	r.step()
+	env := r.ownEnv("void")
+	if env.State != StagingQABugs || env.Refused != fixRefusedWait || strings.Contains(env.Why, qaFixNotHanded) {
+		t.Fatalf("void: %s %q (refused %q), want its bugs waiting for the fix lane", env.State, env.Why, env.Refused)
+	}
+	if row := ownScreenRow(t, r.screen()); row.Group == tui.GroupNeedsYou {
+		t.Errorf("your PR's row: %+v, want it out of NEEDS YOU while the fix lane is busy", row.WaitsOn)
+	}
+	if slices.ContainsFunc(r.ownNeeds(), func(n NeedItem) bool { return strings.Contains(n.Key, " QA on ") }) {
+		t.Error("needs.json names your PR's QA while the fix lane is busy")
+	}
+	r.refuseQAFixFor(nil)
+	r.step()
+	if h := r.ownHands(); len(h) != 1 {
+		t.Fatalf("hands %+v, want void's bugs handed once the fix lane takes them", h)
 	}
 }
 
@@ -168,8 +232,9 @@ func shopQANeeds(r *fixAlertRig) []string {
 }
 
 // A wait of your own PR's QA counts while you can act on it: its PR open in
-// magnum's registry, no live task carrying it (the task's QA is the
-// task's), the env's QA on. Its line says it needs you.
+// magnum's registry, no task carrying it (the task's QA is the task's; a
+// failed task still carries it, as its row on the screen shows the PR),
+// the env's QA on. Its line says it needs you.
 func TestYourOwnPRsQAWaitCountsWhileYouCanActOnIt(t *testing.T) {
 	r := openShopQA(t)
 	if got := shopQANeeds(r); !slices.Equal(got, []string{"example/shop#7 QA on void"}) {
@@ -197,7 +262,13 @@ func TestYourOwnPRsQAWaitCountsWhileYouCanActOnIt(t *testing.T) {
 	if got := shopQANeeds(r); len(got) != 0 {
 		t.Errorf("a task's PR: %q, want none", got)
 	}
-	if err := r.reg.TransitionTask(r.ctx, task.ID, []string{registry.TaskPublished}, registry.TaskDone, func(*registry.TaskUpdate) {}); err != nil {
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, registry.TaskFailed, func(*registry.TaskUpdate) {}); err != nil {
+		t.Fatal(err)
+	}
+	if got := shopQANeeds(r); len(got) != 0 {
+		t.Errorf("a failed task's PR: %q, want none: its task's row shows the PR", got)
+	}
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, registry.TaskDone, func(*registry.TaskUpdate) {}); err != nil {
 		t.Fatal(err)
 	}
 	if got := shopQANeeds(r); len(got) != 1 {

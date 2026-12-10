@@ -71,20 +71,34 @@ func (s *screen) ownRows(m Magnum) ([]tui.FactoryRow, map[int64]tui.FactoryCards
 	return rows, cards, decisions, nil
 }
 
-// taskPRs are the PRs of the tasks that are neither done nor stopped (by
-// prKey): their rows say what the PRs wait on, so your PRs' rows leave them
-// out.
+// taskPRs are the PRs the tasks carry (carriesPR, by prKey): their rows
+// say what the PRs wait on, so your PRs' rows leave them out.
 func (s *screen) taskPRs() map[string]bool {
-	out := map[string]bool{}
-	live := func(t registry.Task) bool { return t.State != registry.TaskDone && t.State != registry.TaskStopped }
+	out := carriedPRs(s.tasks)
 	for _, v := range s.views {
-		if live(v.t) && prRef(v).Number > 0 {
-			out[prKey(prRef(v))] = true
+		if ref := prRef(v); carriesPR(v.t, ref) {
+			out[prKey(ref)] = true
 		}
 	}
-	for _, t := range s.tasks {
-		if live(t) && t.PRNumber > 0 {
-			out[prKey(PRRef{Repo: t.Repo, Number: t.PRNumber})] = true
+	return out
+}
+
+// carriesPR reports whether task t carries its PR ref: a PR number, and a
+// task neither done nor stopped (a failed one too: its row shows the PR and
+// what it waits on). The screen's rows (taskPRs), the staging QA of your
+// own PRs (ownQAPRs) and what of it waits on you (ownQANeeds) ask it alone,
+// so a PR the screen shows under a task is never walked or counted as
+// yours.
+func carriesPR(t registry.Task, ref PRRef) bool {
+	return ref.Number > 0 && t.State != registry.TaskDone && t.State != registry.TaskStopped
+}
+
+// carriedPRs are the PRs tasks carry (carriesPR), by prKey.
+func carriedPRs(tasks []registry.Task) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range tasks {
+		if ref := (PRRef{Repo: t.Repo, Number: t.PRNumber}); carriesPR(t, ref) {
+			out[prKey(ref)] = true
 		}
 	}
 	return out
@@ -126,8 +140,8 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	}
 	w = deployWait(w, st, st.Files, engine.StagingStatusesOf(st.Stagings))
 	qa := ownQARead(s.cfg, s.l, st.Ref) // staging_qa_own_view.go: the factory's staging QA of the PR
-	if on := ownQAOnYou(s.cfg, st.Ref.Repo, qa); len(on) > 0 && w.group != tui.GroupNeedsYou {
-		w, off = ownQAWait(w, on, prLabel(st.Ref)), ""
+	if on := ownQAOnYou(s.cfg, st.Ref, qa); len(on) > 0 && w.group != tui.GroupNeedsYou {
+		w, off = ownQAWait(w, on), ""
 	}
 	key := s.ownKey(st.Ref)
 	row := tui.FactoryRow{ID: -st.ID, Key: key, GitHub: fmt.Sprintf("#%d", n), Repo: st.Ref.Repo, Title: st.Title,

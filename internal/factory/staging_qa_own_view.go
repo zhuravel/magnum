@@ -9,13 +9,14 @@ package factory
 //     read once per frame and only in a repository with an env whose QA is
 //     on (ownQARead);
 //   - what of your own PR's QA waits on you (ownQAOnYou: an env that needs
-//     you, or bugs the fix lane would not take, as while magnum fixes the
-//     PR) puts its row in NEEDS YOU (ownQAWait) and lists it in what waits
-//     on you (ownQANeeds, needs.go: needs.json and the toast's count), one
-//     item per PR and env, so the screen and needs.json say the same. Its
-//     PR counts while magnum's registry does not read it merged, closed or
-//     a draft, and no live task carries it (the task's QA is the task's,
-//     whose waits stay as they are);
+//     you, or bugs the fix lane refused with a refusal only you clear, as
+//     while magnum fixes the PR) puts its row in NEEDS YOU (ownQAWait) and
+//     lists it in what waits on you (ownQANeeds, needs.go: needs.json and
+//     the toast's count), one item per PR and env, so the screen and
+//     needs.json say the same. Its PR counts while magnum's registry does
+//     not read it merged, closed or a draft, and no task carries it
+//     (carriesPR: the task's QA is the task's, whose waits stay as they
+//     are);
 //   - a task's PR's status file carries each env's QA at the PR's head
 //     (withStagingQAStatus, statusQAOf: prstatus.StagingQA), which
 //     magnum's status comment renders.
@@ -23,7 +24,6 @@ package factory
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
@@ -36,44 +36,66 @@ import (
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
-// qaFixNotHanded are the words of an env's bugs whose QA fix the fix lane
-// refused (stagingQABugs): they wait on you (`magnum fix --handover`, or
-// your word on the env's QA).
-const qaFixNotHanded = "the QA fix is not handed"
-
 // ownQAWhyRunes bound the env's why on the row of your own PR whose QA waits
 // on you (its blocker's long form, its why's first line); the card's
 // STAGING QA line says it whole.
 const ownQAWhyRunes = 200
 
 // qaOnYou is one env whose staging QA of a PR waits on you: its name, its
-// short wait ("QA on void needs you"), the env's why and since when.
+// short wait ("QA on void needs you"), the env's why, your move and its
+// short form ("" for the row's own), and since when.
 type qaOnYou struct {
-	env, wait, why string
-	since          time.Time
+	env, wait, why  string
+	move, moveShort string
+	since           time.Time
 }
 
-// ownQAOnYou are the envs of repository repoName whose QA is on (cfg) and
-// whose staging QA (record f) waits on you, in the config's order: one that
-// needs you (StagingQAYou), or whose bugs the fix lane would not take
-// (qaFixNotHanded).
-func ownQAOnYou(cfg *config.Config, repoName string, f stagingQARecord) []qaOnYou {
-	repo, ok := cfg.FactoryRepo(repoName)
+// ownQAOnYou are the envs of your own PR ref's repository whose QA is on
+// (cfg) and whose staging QA (record f) waits on you, in the config's
+// order: one that needs you (StagingQAYou: your retry of the env is the
+// move), or whose bugs the fix lane refused with a refusal only you clear
+// (Refused, qaRefusedOnYou: its move the one that clears it,
+// refusedMove). A refusal that clears by itself is no wait of yours: the
+// next tick hands the bugs again.
+func ownQAOnYou(cfg *config.Config, ref PRRef, f stagingQARecord) []qaOnYou {
+	repo, ok := cfg.FactoryRepo(ref.Repo)
 	if !ok || len(f.Envs) == 0 {
 		return nil
 	}
+	key := prLabel(ref)
 	var out []qaOnYou
 	for _, env := range stagingQAOn(repo) {
 		rec := f.find(env.Name)
 		switch {
 		case rec == nil:
 		case rec.State == StagingQAYou:
-			out = append(out, qaOnYou{env: env.Name, wait: "QA on " + env.Name + " needs you", why: rec.Why, since: rec.Since})
-		case rec.State == StagingQABugs && strings.Contains(rec.Why, qaFixNotHanded):
-			out = append(out, qaOnYou{env: env.Name, wait: "QA bugs on " + env.Name + " not handed", why: rec.Why, since: rec.Since})
+			out = append(out, qaOnYou{env: env.Name, wait: "QA on " + env.Name + " needs you", why: rec.Why, since: rec.Since,
+				move: "magnum factory retry " + key + " --staging " + env.Name, moveShort: "retry QA"})
+		case rec.State == StagingQABugs && qaRefusedOnYou(rec.Refused):
+			move, short := refusedMove(rec.Refused, key)
+			out = append(out, qaOnYou{env: env.Name, wait: "QA bugs on " + env.Name + " not handed", why: rec.Why, since: rec.Since,
+				move: move, moveShort: short})
 		}
 	}
 	return out
+}
+
+// qaRefusedOnYou reports whether class, an env's Refused, is a refusal of
+// its QA fix that only you clear (fixRefusal's classes), not a wait.
+func qaRefusedOnYou(class string) bool { return class != "" && class != fixRefusedWait }
+
+// refusedMove is the move that clears a refusal of class of your own PR
+// key's QA fix, and its short form: the handover of a PR magnum still
+// fixes, your fixes switched on again; "" for the rest (the row's own move:
+// the PR's page), whose words say what to change.
+func refusedMove(class, key string) (move, short string) {
+	switch class {
+	case fixRefusedHandover:
+		return "magnum fix --handover " + key, "hand over"
+	case fixRefusedFixOff:
+		return "magnum fix --on " + key, "fixes on"
+	}
+	return "", ""
 }
 
 // ownQARead is your own PR ref's QA record for the screen: one read of its
@@ -88,12 +110,11 @@ func ownQARead(cfg *config.Config, l paths.Layout, ref PRRef) stagingQARecord {
 }
 
 // ownQAWait is your own PR's wait w once its staging QA waits on you (on,
-// ownQAOnYou; key the PR's key, as the retry takes it): the first env's,
-// in NEEDS YOU, with QA as its blocker and your retry of that env as its
-// move, whatever magnum's look leaves alone (QA is the factory's, not
-// magnum's review). A wait that puts the PR in NEEDS YOU already keeps its
-// words: its card's STAGING QA says QA's.
-func ownQAWait(w prWait, on []qaOnYou, key string) prWait {
+// ownQAOnYou): the first env's, in NEEDS YOU, with QA as its blocker and
+// that env's move as its move, whatever magnum's look leaves alone (QA is
+// the factory's, not magnum's review). A wait that puts the PR in NEEDS
+// YOU already keeps its words: its card's STAGING QA says QA's.
+func ownQAWait(w prWait, on []qaOnYou) prWait {
 	if len(on) == 0 || w.group == tui.GroupNeedsYou {
 		return w
 	}
@@ -102,7 +123,7 @@ func ownQAWait(w prWait, on []qaOnYou, key string) prWait {
 	w.class, w.cause = waits.ClassStagingQA, q.wait+": "+why
 	w.group, w.mark = tui.GroupNeedsYou, tui.MarkNeedsYou
 	w.on = tui.WaitsOn{Who: waitsYou, What: q.wait, Long: q.wait + ": " + why, OnYou: true}
-	w.move, w.moveShort = "magnum factory retry "+key+" --staging "+q.env, "retry QA"
+	w.move, w.moveShort = q.move, q.moveShort
 	w.since, w.began, w.beganWhat = q.since, time.Time{}, ""
 	w.help, w.card, w.muted = "", "", ""
 	w.calls, w.deploy = nil, false // magnum's calls and deploy first are its own waits', which this is not
@@ -115,8 +136,9 @@ func ownQAWait(w prWait, on []qaOnYou, key string) prWait {
 // short wait, its words the env's why after "you: QA on <env>: ", scrubbed,
 // since the env's state began. Your PRs are the factory's PR works, each
 // read only in a repository with an env whose QA is on (one file); a PR a
-// live task carries (tasks), or that magnum's registry reads merged, closed
-// or a draft, has none; one whose PR cannot be read counts.
+// task carries (carriedPRs of tasks, as the screen leaves its row out), or
+// that magnum's registry reads merged, closed or a draft, has none; one
+// whose PR cannot be read counts.
 func (e *Engine) ownQANeeds(ctx context.Context, tasks []registry.Task) []NeedItem {
 	if !e.anyQAOn() {
 		return nil
@@ -127,19 +149,14 @@ func (e *Engine) ownQANeeds(ctx context.Context, tasks []registry.Task) []NeedIt
 		e.log.Warn("what waits on you: read the PR works for their staging QA", "err", err)
 		return nil
 	}
-	carried := map[string]bool{}
-	for _, t := range tasks {
-		if t.PRNumber > 0 && !slices.Contains([]string{registry.TaskDone, registry.TaskStopped, registry.TaskFailed}, t.State) {
-			carried[prKey(PRRef{Repo: t.Repo, Number: t.PRNumber})] = true
-		}
-	}
+	carried := carriedPRs(tasks)
 	var out []NeedItem
 	for _, w := range works {
 		ref := PRRef{Repo: w.Repo, Number: w.Number}
 		if carried[prKey(ref)] {
 			continue
 		}
-		on := ownQAOnYou(e.cfg, ref.Repo, ownQARead(e.cfg, e.d.Layout, ref))
+		on := ownQAOnYou(e.cfg, ref, ownQARead(e.cfg, e.d.Layout, ref))
 		if len(on) == 0 || !e.ownQAOpen(ctx, w) {
 			continue
 		}

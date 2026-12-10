@@ -769,7 +769,7 @@ func TestHarnessOnlyBlocksWalkOnceMore(t *testing.T) {
 // counts nothing.
 func TestAppBugsGoToAQAOnlyFixCycle(t *testing.T) {
 	r := newStagingQARig(t)
-	r.handErr = errors.New("fx-fixer runs on Codex, and example/shop#4530 is flagged: Codex never works on it again")
+	r.handErr = refusedFix(fixRefusedKindOff, errors.New("fx-fixer runs on Codex, and example/shop#4530 is flagged: Codex never works on it again"))
 	run := r.toWalk("void")
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
@@ -806,7 +806,7 @@ func TestAppBugsGoToAQAOnlyFixCycle(t *testing.T) {
 // stale, and bastion waits for void again).
 func TestAcceptBindsToTheHead(t *testing.T) {
 	r := newStagingQARig(t)
-	r.handErr = errors.New("the fix lane is off")
+	r.handErr = refusedFix(fixRefusedLaneOff, errors.New("the fix lane is off"))
 	run := r.toWalk("void")
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
@@ -822,7 +822,7 @@ func TestAcceptBindsToTheHead(t *testing.T) {
 		t.Fatalf("bastion after void's accept: %s %q, want it walking", got.State, got.Why)
 	}
 	r = newStagingQARig(t)
-	r.handErr = errors.New("the fix lane is off")
+	r.handErr = refusedFix(fixRefusedLaneOff, errors.New("the fix lane is off"))
 	run = r.toWalk("void")
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
@@ -986,7 +986,7 @@ func TestTheScreenShowsEachEnvsQAInOneLine(t *testing.T) {
 	if got := cellStates(row.Stagings); !slices.Equal(got, []string{"void=qa", "bart=latest", "bastion=qa-wait"}) {
 		t.Fatalf("cells while void walks: %v", got)
 	}
-	r.handErr = errors.New("the fix lane is off")
+	r.handErr = refusedFix(fixRefusedLaneOff, errors.New("the fix lane is off"))
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
 	r.step()

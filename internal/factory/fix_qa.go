@@ -70,7 +70,10 @@ func (e *Engine) qaFixPath(w registry.PRWork) string { return filepath.Join(e.wo
 // file bugs, qa-bugs.json in the run's folder) of task id's PR ref (id 0: your own PR without a task) to the
 // PR's fixer: refused as fixWorkAskable refuses a fix ask (its words name
 // the Codex flag that keeps the fixer's kind off the PR, among the rest), by
-// a fix lane switched off or missing, a drain, or a fix already queued;
+// a fix lane switched off or missing, a drain, or a fix already queued (a
+// refusal only your move clears carries its class, fixRefusal: the
+// handover, the owner, your fix off, the lane off, the kind off; the rest
+// clear by themselves);
 // else the ask and its bugs file are written in the PR work's folder and the
 // loop's first cycle is queued at head, which waits in line as any fix does.
 // It returns the words of the queued fix.
@@ -78,9 +81,9 @@ func (e *Engine) queueQAFix(ctx context.Context, id int64, ref PRRef, env, head 
 	label := prLabel(ref)
 	switch {
 	case e.d.Fixes == nil || e.d.Runtime == nil:
-		return "", errors.New("this factory daemon has no fix lane")
+		return "", refusedFix(fixRefusedLaneOff, errors.New("this factory daemon has no fix lane"))
 	case !e.cfg.Factory.Fixes():
-		return "", errors.New(`the factory's fix lane is off ([factory] fix = "off")`)
+		return "", refusedFix(fixRefusedLaneOff, errors.New(`the factory's fix lane is off ([factory] fix = "off")`))
 	case e.drainsHeld():
 		return "", errors.New("the factory daemon drains for a restart: the QA fix is handed after it")
 	}
