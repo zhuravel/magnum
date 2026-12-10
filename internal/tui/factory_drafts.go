@@ -8,6 +8,7 @@ package tui
 
 import (
 	"encoding/json"
+	"maps"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -53,9 +54,7 @@ func (m *factoryModel) loadDrafts() {
 		for q, a := range d.Answers {
 			b.answers[q] = factoryAnswer{option: a.Option, text: a.Text, at: a.At}
 		}
-		for q, why := range d.Needless {
-			b.needless[q] = why
-		}
+		maps.Copy(b.needless, d.Needless)
 		m.batches[id] = b
 	}
 	m.draftsSaved = draftsJSON(m.drafts(false))
@@ -78,10 +77,7 @@ func (m factoryModel) drafts(live bool) map[int64]FactoryDraft {
 			}
 		}
 		if len(b.needless) > 0 {
-			d.Needless = map[string]string{}
-			for q, why := range b.needless {
-				d.Needless[q] = why
-			}
+			d.Needless = maps.Clone(b.needless)
 		}
 		out[id] = d
 	}
