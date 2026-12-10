@@ -132,6 +132,11 @@ func (p Panes) show(ctx context.Context, pane string, raise func(context.Context
 	return ShowPane(ctx, p.Terminal, p.Binding, pane, ShowOptions{Raise: raise, Window: p.Window})
 }
 
+// CoreSession is the herdr-core session whose core's socket is sock
+// (coreSession): `magnum goto` tells by it which Herdr window shows a
+// screen of yours.
+func CoreSession(sock string) string { return coreSession(sock) }
+
 // coreSession is the herdr-core session whose core's socket is sock, as hc
 // lays a session's socket out (<session>/<session>.sock in its state, or
 // <session>.sock in a folder herdr-core); "" for a socket of another shape.

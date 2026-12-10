@@ -90,9 +90,14 @@ func needKeys(items []needyou.Item) []string {
 // PR both name once (the factory's words), the oldest first, each with its
 // daemon and what it is about (the factory's topic, else its PR's title
 // without the tracker key); the factory status's needs_you and the factory
-// screen count the very same list. The printed list says the same.
+// screen count the very same list. The printed list says the same. Each
+// item carries goto, the command a click runs to show where it is acted
+// on: this binary, goto and the item's key.
 func TestNeedsListsWhatWaitsOnYouFromBothDaemons(t *testing.T) {
 	f, _ := needsFixture(t)
+	oldSelf := gotoSelf
+	t.Cleanup(func() { gotoSelf = oldSelf })
+	gotoSelf = func() (string, error) { return gotoBin, nil }
 	if code := f.run("needs", "--json"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err.String())
 	}
@@ -108,6 +113,20 @@ func TestNeedsListsWhatWaitsOnYouFromBothDaemons(t *testing.T) {
 	want := []string{"7", "talkable/talkable#11960", "talkable/talkable#11970", "talkable/talkable#11961", "talkable/talkable#11963"}
 	if !slices.Equal(needKeys(got.Items), want) || got.Count != len(want) || !got.Factory || !got.Review {
 		t.Fatalf("needs = %d %v (factory %v, review %v), want %v from both", got.Count, needKeys(got.Items), got.Factory, got.Review, want)
+	}
+	var gotos struct {
+		Items []struct {
+			Key  string   `json:"key"`
+			Goto []string `json:"goto"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(f.Out.Bytes(), &gotos); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range gotos.Items {
+		if !slices.Equal(it.Goto, []string{gotoBin, "goto", it.Key}) {
+			t.Errorf("%s: goto %q, want this binary's goto of its key", it.Key, it.Goto)
+		}
 	}
 	byKey := map[string]needyou.Item{}
 	for _, it := range got.Items {
@@ -278,7 +297,10 @@ func TestEveryListHasWhatHomePutsInNeedsYou(t *testing.T) {
 	if code := f.run("needs", "--json"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err.String())
 	}
-	var got needsJSON
+	var got struct { // needsJSON's items as the list's, goto aside
+		needyou.List
+		Count int `json:"count"`
+	}
 	if err := json.Unmarshal(f.Out.Bytes(), &got); err != nil {
 		t.Fatalf("%v\n%s", err, f.Out.String())
 	}

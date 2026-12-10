@@ -28,6 +28,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/screens"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -38,12 +39,14 @@ var tuiFactory = tui.RunFactory
 
 // factoryScreenFlags are the flags of `magnum factory` that tune its screen.
 type factoryScreenFlags struct {
-	repo string // the repository scope, as the board's --repo
+	repo   string // the repository scope, as the board's --repo
+	gotoAt string // --goto: the wait the screen opens on (`magnum goto`)
 }
 
 // addFactoryScreenFlags defines the screen's flags on `magnum factory`.
 func addFactoryScreenFlags(c *Context, cmd *cobra.Command, f *factoryScreenFlags) {
 	cmd.Flags().StringVar(&f.repo, "repo", "", "the screen shows one repository (owner/name or name), as the board's --repo")
+	cmd.Flags().StringVar(&f.gotoAt, "goto", "", "open on the card of the wait of this key, as `magnum needs` prints it (`magnum goto` passes it)")
 	_ = cmd.RegisterFlagCompletionFunc("repo", completeFlag(c.completeRepos))
 }
 
@@ -70,11 +73,16 @@ func runFactoryScreen(c *Context, f factoryScreenFlags) int {
 		defer kv.Close()
 	}
 	owner, _ := screenOwner(ctx, kv)
+	self := openScreenSelf(ctx, c.Layout, screens.KindFactory, nil) // `magnum goto` finds the screen by it
+	defer self.close()
 	opts := tui.FactoryOptions{Icons: screenIcons(c.Config), NoMouse: !c.Config.Terminal.Mouse, Now: inspNow,
 		Settings: &tui.SettingsScreen{Source: newSettingsSource(c, acts), Runtime: screenRuntime{acts}},
 		Repo:     repo, DefaultRepo: defaultRepo(c.Config), DefaultOwner: owner,
 		OwnerChanged: func(owner string) { keepScreenOwner(ctx, kv, owner) },
-		Drafts:       factoryDraftsFile{path: c.Layout.FactoryDrafts()}}
+		Drafts:       factoryDraftsFile{path: c.Layout.FactoryDrafts()}, GotoFirst: gotoFirst(f.gotoAt)}
+	if self != nil {
+		opts.Goto, opts.Focused = self.take, self.focused
+	}
 	err = tuiFactory(ctx, src, newFactoryActions(c, src, acts), opts)
 	if fsx.Exists(c.Layout.FactoryDB()) { // a factory with no task has nothing you saw
 		if serr := factory.SaveSeen(c.Layout, inspNow()); serr != nil {

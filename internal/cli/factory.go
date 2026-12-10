@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	factoryUsage          = "factory [--repo owner/name|name] | factory <daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack|spans>"
+	factoryUsage          = "factory [--repo owner/name|name] [--goto key] | factory <daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack|spans>"
 	factoryInstallUsage   = "install [--now | --drain [--timeout D]] [--dry-run]"
 	factoryUninstallUsage = "uninstall [--dry-run]"
 	factoryStatusUsage    = "status [--json]"
@@ -44,7 +44,8 @@ func newFactoryCmd(c *Context) *cobra.Command {
 			"prompt whose delivery is unknown, `codex-never` marks a task never for Codex, `stats` counts what the factory still asks of you against the baseline that "+
 			"`baseline` froze, `fix` runs the switch day's checks of its fixes against magnum's, `stack` stacks a task on another's branch, and `daemon` is what the job runs. With no command, in a terminal, `magnum factory` opens "+
 			"the factory's screen: one line per task, grouped by who it waits on, and the cards behind them (? lists "+
-			"its keys).",
+			"its keys). --goto <key> opens it on the card of that wait on you (`magnum goto` runs it so when no factory "+
+			"screen of yours runs).",
 		func(pos []string) int {
 			if len(pos) == 0 {
 				if inspScreen(c) {

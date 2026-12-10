@@ -114,7 +114,7 @@ func newRoot(c *Context) *cobra.Command {
 		newStatusCmd(c), newPRsCmd(c), newNeedsCmd(c), newWhereCmd(c), newStagingCmd(c), newSlotsCmd(c), newLogsCmd(c), newDoctorCmd(c),
 		newIdentitiesCmd(c), newRolesCmd(c), newNotesCmd(c), newStatsCmd(c), newMissesCmd(c), newLearnCmd(c), newDebtCmd(c), newConfigCmd(c), newVersionCmd(c),
 		// Act
-		newInitCmd(c), newReviewCmd(c), newFixCmd(c), newMergeParentCmd(c), newWhiteboardCmd(c), newOpenCmd(c), newWatchCmd(c), newEvalCmd(c), newRetroCmd(c),
+		newInitCmd(c), newReviewCmd(c), newFixCmd(c), newMergeParentCmd(c), newWhiteboardCmd(c), newOpenCmd(c), newGotoCmd(c), newWatchCmd(c), newEvalCmd(c), newRetroCmd(c),
 	)
 	for _, k := range targetKinds {
 		root.AddCommand(newTargetCmd(c, k))
