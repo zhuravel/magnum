@@ -1187,7 +1187,7 @@ left_blocks = false               # true: the P3 defects a round leaves open (no
                                   # hold whose cause is gone, frees a dead daemon's lease, or asks you once
 enabled = true                    # false turns it off; `magnum heartbeat --dry-run` says what its next sweep would do
 # off = ["moved_on"]              # rules it skips (none by default): "dead_lease", "rereview_posted", "default_proven",
-                                  # "moved_on", "review_waits"
+                                  # "moved_on", "review_waits", "raise_gone"
 
 [factory.kind_words]              # the words of a free prompt that suggest a kind of task (you can change it before the start)
 bug = ["bug", "fix", "broken", "crash", "error", "regression", "fails"]

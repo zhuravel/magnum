@@ -209,10 +209,14 @@ const (
 	// BeatReviewWaits asks you once about a person's review work that
 	// waits behind a hold: the PR's attention, your stop, the day's cap.
 	BeatReviewWaits = "review_waits"
+	// BeatRaiseGone clears the look's raise of a PR once magnum's row no
+	// longer holds its attention, the look's verdict at the head is idle
+	// with nothing open, and none of the raised items is open in its read.
+	BeatRaiseGone = "raise_gone"
 )
 
 // HeartbeatRules are the heartbeat's rules, in the order it runs them.
-var HeartbeatRules = []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits}
+var HeartbeatRules = []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits, BeatRaiseGone}
 
 // On reports whether the heartbeat runs rule.
 func (h FactoryHeartbeat) On(rule string) bool { return h.Enabled && !slices.Contains(h.Off, rule) }

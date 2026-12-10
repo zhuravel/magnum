@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -384,5 +385,141 @@ func TestTheHeartbeatsSwitchesAndItsDryRun(t *testing.T) {
 	}
 	if got := r.work(r.w.ID); got.Phase != registry.PRWorkIdle {
 		t.Errorf("the work is %s after the sweep asked, want it lifted", got.Phase)
+	}
+}
+
+// staleRaise makes the shop PR's work stand as a PR of the operator's did
+// on 2026-12-10 for 504 minutes: idle, its ledger holding the look's raise
+// of it, an item a finished loop was handed; the look's latest read at the
+// head still lists it, the look's verdict there is idle with nothing open,
+// and magnum's row is reviewed (the raise's attention left it). The raise
+// still counted in every toast.
+func (r *lookRig) staleRaise(it fixwork.Item) fixwork.Ledger {
+	r.t.Helper()
+	now := r.clock.Now()
+	l := r.ledger()
+	l.Raised, l.RaisedMsg = []string{it.Key}, fixwork.AttentionMessage("fix: 1 item the fixer left needs you: "+it.URL)
+	l.Handed = map[string]time.Time{it.Key: now.Add(-20 * time.Hour)}
+	l.Read = fixwork.LedgerRead{Print: "p1", At: now.Add(-time.Minute), Head: headA, Others: []fixwork.Item{it}}
+	r.seedLedger(l)
+	r.verdictIs(fixwork.OpenVerdict{Verdict: fixwork.OpenIdle, Why: "nothing open at " + headA[:7], Head: headA, At: now.Add(-time.Minute)})
+	r.mirrorCI()
+	return r.ledger()
+}
+
+// verdictIs writes v as the shop PR's verdict (open.json).
+func (r *lookRig) verdictIs(v fixwork.OpenVerdict) {
+	r.t.Helper()
+	b, err := json.Marshal(v)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(r.e.openPath(r.w)), 0o700)
+	}
+	if err == nil {
+		err = os.WriteFile(r.e.openPath(r.w), b, 0o600)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// botRemark is a bot's conversation comment on the shop PR, which a
+// finished loop was handed: a receipt that holds nothing (fixwork.SortOpen).
+var botRemark = fixwork.Item{Key: "remark:7001@1796859943", Class: fixwork.ClassBot, Kind: fixwork.ItemComment,
+	URL: "https://github.com/example/shop/pull/7#issuecomment-7001", By: "ci-bot"}
+
+// The look's raise outlived its cause: magnum's row no longer holds its
+// attention, the look's verdict at the head is idle with nothing open, and
+// none of the raised items is open in the look's latest read. The look
+// lifts only a raise magnum's row still holds, so the raise stayed in the
+// ledger for 504 minutes and every toast counted it. The heartbeat clears
+// it and says what it checked.
+func TestTheHeartbeatClearsALookRaiseThatOutlivedItsCause(t *testing.T) {
+	r := newLookRig(t)
+	r.staleRaise(botRemark)
+	dry, err := r.e.heartbeatRequest(r.ctx, HeartbeatPayload{DryRun: true})
+	if err != nil || !strings.Contains(dry, "example/shop#7: raise_gone: lift: ") {
+		t.Errorf("dry run = %q, %v; want the lift", dry, err)
+	}
+	if l := r.ledger(); len(l.Raised) != 1 {
+		t.Fatalf("the dry run changed the raise: %v", l.Raised)
+	}
+	r.e.heartbeat(r.ctx)
+	if l := r.ledger(); len(l.Raised) != 0 || l.RaisedMsg != "" {
+		t.Fatalf("raised %v %q after the sweep, want the raise cleared", l.Raised, l.RaisedMsg)
+	}
+	if got := r.work(r.w.ID); got.Phase != registry.PRWorkIdle {
+		t.Errorf("the work is %s, want it idle", got.Phase)
+	}
+	evs := r.heartbeatEvents("lift", "example/shop#7: raise_gone: ")
+	if len(evs) != 1 || !strings.Contains(evs[0].Text, botRemark.Key) || !strings.Contains(evs[0].Text, "idle with nothing open") {
+		t.Errorf("heartbeat.lift %+v, want one naming the raised key and the facts", r.events(0, "heartbeat.lift"))
+	}
+}
+
+// The heartbeat keeps the look's raise while any of its facts fails:
+// magnum's row still holds the raise's attention, the look's verdict at the
+// head is not idle with nothing open (or is of another head), or a raised
+// item is still open in the look's latest read (a person's comment the
+// loop left, a thread of magnum's not answered), or that read is not of the
+// head. It drops nothing you have not handled.
+func TestTheHeartbeatKeepsALookRaiseWhileItsCauseMayStand(t *testing.T) {
+	person := fixwork.Item{Key: "remark:7002@1796859944", Class: fixwork.ClassPerson, Kind: fixwork.ItemComment,
+		URL: "https://github.com/example/shop/pull/7#issuecomment-7002", By: "rev-ann"}
+	for _, tc := range []struct {
+		name string
+		item fixwork.Item
+		edit func(r *lookRig, l fixwork.Ledger)
+		why  string
+	}{
+		{"magnum's row holds the raise", botRemark, func(r *lookRig, l fixwork.Ledger) {
+			r.edit(shopPR, func(f *FixLook) {
+				f.PR.State, f.PR.LastError, f.Attention = store.PRNeedsAttention, new(l.RaisedMsg), attention.KindFix
+			})
+			r.mirrorCI()
+		}, "magnum's row still holds the raise's attention"},
+		{"the verdict needs you", botRemark, func(r *lookRig, _ fixwork.Ledger) {
+			r.verdictIs(fixwork.OpenVerdict{Verdict: fixwork.OpenNeedsYou, Why: "needs your attention (review)", Head: headA, At: r.clock.Now()})
+		}, "the look's verdict on " + headA[:7] + " is needs_you"},
+		{"the verdict is idle with an item open", botRemark, func(r *lookRig, _ fixwork.Ledger) {
+			r.verdictIs(fixwork.OpenVerdict{Verdict: fixwork.OpenIdle, Head: headA, At: r.clock.Now(), Open: 1})
+		}, "with 1 open"},
+		{"the verdict is of another head", botRemark, func(r *lookRig, _ fixwork.Ledger) {
+			r.verdictIs(fixwork.OpenVerdict{Verdict: fixwork.OpenIdle, Head: headB, At: r.clock.Now()})
+		}, "the look's verdict is of " + headB[:7]},
+		{"a person's raised comment is open", person, func(*lookRig, fixwork.Ledger) {}, person.Key + " is still open"},
+		{"magnum's raised thread is not answered", fixwork.Item{Key: "mthread:4400000911@4400000990"}, func(r *lookRig, l fixwork.Ledger) {
+			l.Read.Others = nil
+			l.Read.Mine = []fixwork.MagnumThread{{RootID: 4400000911, LatestID: 4400000990, Rebuttal: true}}
+			r.seedLedger(l)
+		}, "mthread:4400000911@4400000990 is still open"},
+		{"the look asked magnum to lift it", botRemark, func(r *lookRig, l fixwork.Ledger) {
+			l.Asked = &fixwork.LookAsk{Request: 5, Lift: true, Keys: l.Raised, Why: l.RaisedMsg}
+			r.seedLedger(l)
+		}, "the look's request to magnum waits for its answer"},
+		{"the PR is closed", botRemark, func(r *lookRig, _ fixwork.Ledger) {
+			r.edit(shopPR, func(f *FixLook) { f.PR.GHState = store.GHClosed })
+			r.mirrorCI()
+		}, "the PR is not open in magnum's registry"},
+		{"the read is of another head", botRemark, func(r *lookRig, l fixwork.Ledger) {
+			l.Read.Head = headB
+			r.seedLedger(l)
+		}, "the look's latest read is not of the PR's head"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLookRig(t)
+			l := r.staleRaise(tc.item)
+			tc.edit(r, l)
+			dry, err := r.e.heartbeatRequest(r.ctx, HeartbeatPayload{DryRun: true})
+			if err != nil || !strings.Contains(dry, "example/shop#7: raise_gone: leave: ") || !strings.Contains(dry, tc.why) {
+				t.Errorf("dry run = %q, %v; want the leave and %q", dry, err, tc.why)
+			}
+			r.e.heartbeat(r.ctx)
+			if got := r.ledger(); !slices.Equal(got.Raised, []string{tc.item.Key}) || got.RaisedMsg != l.RaisedMsg {
+				t.Errorf("raised %v %q after the sweep, want the raise kept", got.Raised, got.RaisedMsg)
+			}
+			if evs := r.heartbeatEvents("lift", "raise_gone"); len(evs) != 0 {
+				t.Errorf("heartbeat.lift %+v, want none", evs)
+			}
+		})
 	}
 }

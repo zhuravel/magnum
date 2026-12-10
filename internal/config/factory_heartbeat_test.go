@@ -20,7 +20,7 @@ func TestFactoryHeartbeatIsOnByDefaultAndTakesItsRulesOff(t *testing.T) {
 			}
 		}
 	}
-	want := []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits}
+	want := []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits, BeatRaiseGone}
 	if strings.Join(HeartbeatRules, ",") != strings.Join(want, ",") {
 		t.Errorf("HeartbeatRules = %v, want %v", HeartbeatRules, want)
 	}
