@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -141,6 +142,36 @@ func TestTheLockHashMovesOnlyWithTheLockfilesAndTheCommands(t *testing.T) {
 	}
 	if got := hash(cmds); got != base {
 		t.Errorf("lockHash after the files went = %s, want %s", got, base)
+	}
+	// The files of post_checkout_paths: none keeps the pinned hash (a pool
+	// without the key reruns nothing), each line and their split move it.
+	files := func(lines ...string) string {
+		t.Helper()
+		got, err := lockHash(dir, cmds, lines...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := files(); got != base {
+		t.Errorf("no files of post_checkout_paths moved the hash to %s", got)
+	}
+	one := files("100644 aaaa app/packs/a.js")
+	seen := map[string]string{base: "none"}
+	for _, lines := range [][]string{
+		{"100644 aaaa app/packs/a.js"},
+		{"100644 bbbb app/packs/a.js"},
+		{"100644 aaaa app/packs/a.js", "100644 cccc app/packs/b.scss"},
+		{"100644 aaaa app/packs/a.js100644 cccc app/packs/b.scss"},
+	} {
+		got := files(lines...)
+		if prev, dup := seen[got]; dup {
+			t.Errorf("files %q hash as %s do", lines, prev)
+		}
+		seen[got] = strings.Join(lines, "|")
+	}
+	if files("100644 aaaa app/packs/a.js") != one {
+		t.Error("the same files hash apart")
 	}
 }
 

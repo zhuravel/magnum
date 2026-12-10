@@ -1687,6 +1687,12 @@ stages = [
 #                                         # one the checkout lacks counts for nothing), so an edit here reruns
 #                                         # them at each slot's next checkout; a new slot runs them once after its
 #                                         # setup and its checks, before it is free
+# post_checkout_paths = ["app/javascript/packs/", "config/webpack/"]   # pathspecs (schema_paths' rules) whose
+#                                         # files at the checkout's head join those lockfiles: a head whose
+#                                         # matching files differ from the last run's reruns post_checkout, so a
+#                                         # build the code reads (webpack's manifest of its entry points, a
+#                                         # post_checkout command after the installs) follows a base or a PR
+#                                         # that adds an entry; none matching counts for nothing
 # databases = ["your_app_development__{slug}", "your_app_test__{slug}"]   # each must end in __{slug}
 # services = ["mysql", "redis"]           # the machine services the slots need (mysql, redis, postgres), each checked
 #                                         # with a connect once a minute: a round waits while one is down. Unset: the

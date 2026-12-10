@@ -708,7 +708,7 @@ func (c *copySet) readyData(ctx context.Context, repo config.FactoryRepo, sl sto
 		if sum == "" {
 			continue
 		}
-		if err := step.run("install "+in.Lock, func(ctx context.Context) error { return c.install(ctx, cp, in, sum) }); err != nil {
+		if err := step.run("install "+in.Name(), func(ctx context.Context) error { return c.install(ctx, cp, in, sum) }); err != nil {
 			return err
 		}
 	}
@@ -817,7 +817,8 @@ func (c *copySet) ownHead(ctx context.Context, t registry.Task, sl store.Slot, c
 }
 
 // installKey is the kv key that holds the hash of the lockfile lock copy
-// name last installed.
+// name last installed (an entry with paths: of the files they matched,
+// under FactoryInstall.Name).
 func installKey(name, lock string) string { return "factory.copy." + name + ".install." + lock }
 
 // mustSwitch reports whether the claim checks the task's branch out in the
@@ -1020,25 +1021,50 @@ const lockFileMax = 16 << 20
 // installNeeded is the hash of installs entry in's lockfile in the copy
 // when it differs from the one the copy last installed (installKey; a copy
 // that never installed needs them all), "" when the entry has nothing to
-// do: the same lockfile, or none in the checkout.
+// do: the same lockfile, or none in the checkout. An entry with paths
+// hashes the files they match at the copy's HEAD instead (installPathsSum),
+// and none matching has nothing to do either.
 func (c *copySet) installNeeded(ctx context.Context, cp Copy, in config.FactoryInstall) (string, error) {
-	if !filepath.IsLocal(in.Lock) {
-		return "", fmt.Errorf("installs lock %q is not a path inside the checkout", in.Lock)
+	var sum string
+	if len(in.Paths) > 0 {
+		var err error
+		if sum, err = c.installPathsSum(ctx, cp, in.Paths); err != nil {
+			return "", err
+		}
+	} else {
+		if !filepath.IsLocal(in.Lock) {
+			return "", fmt.Errorf("installs lock %q is not a path inside the checkout", in.Lock)
+		}
+		b, err := fsx.ReadRegular(filepath.Join(cp.Path, in.Lock), lockFileMax)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("read %s: %w", in.Lock, err)
+		}
+		h := sha256.Sum256(b)
+		sum = hex.EncodeToString(h[:])
 	}
-	b, err := fsx.ReadRegular(filepath.Join(cp.Path, in.Lock), lockFileMax)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read %s: %w", in.Lock, err)
-	}
-	h := sha256.Sum256(b)
-	sum := hex.EncodeToString(h[:])
-	last, ok, err := c.st.GetKV(ctx, installKey(cp.Name, in.Lock))
+	last, ok, err := c.st.GetKV(ctx, installKey(cp.Name, in.Name()))
 	if err != nil || (ok && last == sum) {
 		return "", err
 	}
 	return sum, nil
+}
+
+// installPathsSum hashes the lines git lists for the files pathspecs match
+// at the copy's HEAD (gitx.TreeFiles: mode, blob id and path of each), ""
+// when none matches.
+func (c *copySet) installPathsSum(ctx context.Context, cp Copy, pathspecs []string) (string, error) {
+	files, err := c.git.TreeFiles(ctx, cp.Path, "HEAD", pathspecs...)
+	if err != nil || len(files) == 0 {
+		return "", err
+	}
+	h := sha256.New()
+	for _, f := range files {
+		fmt.Fprintf(h, "%d\x00%s", len(f), f)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // install runs installs entry in's command in the copy and records sum, its
@@ -1047,7 +1073,7 @@ func (c *copySet) install(ctx context.Context, cp Copy, in config.FactoryInstall
 	if err := c.script(ctx, cp, in.Run, slots.DepsTimeout); err != nil {
 		return err
 	}
-	return c.st.SetKV(ctx, installKey(cp.Name, in.Lock), sum)
+	return c.st.SetKV(ctx, installKey(cp.Name, in.Name()), sum)
 }
 
 // redisFlushTimeout bounds one FLUSHDB.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,8 +80,12 @@ func TestReviewThreads(t *testing.T) {
 	if call.Mutates || call.Env["GH_CONFIG_DIR"] != "/state/gh/talkable-app" {
 		t.Errorf("call = %+v", call)
 	}
-	q := oneLine(decodeReq(t, call).Query)
-	for _, want := range []string{"reviewThreads(first: 100, after: $cursor)", "id isResolved isOutdated path line originalLine startLine originalStartLine",
+	req := decodeReq(t, call)
+	if req.Variables["first"] != float64(100) {
+		t.Errorf("first = %v, want 100", req.Variables["first"])
+	}
+	q := oneLine(req.Query)
+	for _, want := range []string{"reviewThreads(first: $first, after: $cursor)", "id isResolved isOutdated path line originalLine startLine originalStartLine",
 		"resolvedBy { login __typename }",
 		"comments(first: 50)", "authorAssociation author { login __typename } pullRequestReview { databaseId }",
 		"root: comments(first: 1) { nodes { originalCommit { oid } diffHunk } }"} {
@@ -150,6 +155,84 @@ func TestAllReviewThreadsSaysWhetherTheListIsComplete(t *testing.T) {
 	}
 	if MaxReviewThreads != threadsPageSize*threadsMaxPages {
 		t.Errorf("MaxReviewThreads = %d", MaxReviewThreads)
+	}
+}
+
+// A page of threads whose answer passes execx.MaxOutput (diff hunks of
+// generated files can make one 100-thread page 17 MB) came back cut, and
+// the decode failed on the truncation marker ("invalid character '\n' in
+// string"), so every read of the pull request's threads failed. Now the
+// page is asked again at half the size, from the same cursor, down to one
+// thread, and the pages after it keep the smaller size; one thread that
+// still does not fit is an error that says the answer was too large.
+func TestReviewThreadsAskSmallerPagesWhenAnAnswerIsCut(t *testing.T) {
+	cut := func(body []byte) (execx.Result, error) {
+		half := slices.Concat(body[:len(body)/2], []byte(execx.TruncationMarker))
+		return execx.Result{Stdout: half, Truncated: true}, nil
+	}
+	type ask struct {
+		first  float64
+		cursor any
+	}
+	var asks []ask
+	f := &execx.Fake{Rules: []execx.Rule{gqlRule(t, func(c execx.Cmd, req gqlReq) (execx.Result, error) {
+		first, _ := req.Variables["first"].(float64)
+		asks = append(asks, ask{first, req.Variables["cursor"]})
+		page := threadsPage1
+		if req.Variables["cursor"] != nil {
+			page = threadsPage2
+		}
+		if first > 25 {
+			return cut(compact(t, page))
+		}
+		return okResult(compact(t, page))
+	})}}
+	got, complete, err := (&Client{Run: f}).AllReviewThreads(context.Background(), "talkable", "talkable", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !complete || len(got) != 3 || got[0].ID != "PRRT_1" || got[2].ID != "PRRT_3" {
+		t.Fatalf("threads = %+v, complete %v; want the 3 threads of both pages", got, complete)
+	}
+	want := []ask{{100, nil}, {50, nil}, {25, nil}, {25, "Y3Vyc29yOjE="}}
+	if !reflect.DeepEqual(asks, want) {
+		t.Fatalf("asked %v, want %v", asks, want)
+	}
+
+	asks = nil
+	always := &execx.Fake{Rules: []execx.Rule{gqlRule(t, func(c execx.Cmd, req gqlReq) (execx.Result, error) {
+		first, _ := req.Variables["first"].(float64)
+		asks = append(asks, ask{first, req.Variables["cursor"]})
+		return cut(compact(t, threadsPage1))
+	})}}
+	_, _, err = (&Client{Run: always}).AllReviewThreads(context.Background(), "talkable", "talkable", 5)
+	if !errors.Is(err, ErrAnswerTooLarge) || !strings.Contains(err.Error(), "8 MiB") {
+		t.Fatalf("err = %v, want ErrAnswerTooLarge that names the cap", err)
+	}
+	var firsts []float64
+	for _, a := range asks {
+		firsts = append(firsts, a.first)
+	}
+	if !reflect.DeepEqual(firsts, []float64{100, 50, 25, 12, 6, 3, 1}) {
+		t.Fatalf("page sizes asked = %v", firsts)
+	}
+
+	// Smaller pages still ask for MaxReviewThreads threads in all, no more.
+	asked, calls := 0, 0
+	endless := &execx.Fake{Rules: []execx.Rule{gqlRule(t, func(c execx.Cmd, req gqlReq) (execx.Result, error) {
+		first, _ := req.Variables["first"].(float64)
+		calls++
+		page := compact(t, fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true,"endCursor":"c%d"},"nodes":[
+		 {"id":"PRRT_%d","isResolved":true,"isOutdated":false,"path":"a.rb","line":1,"originalLine":1,"comments":{"totalCount":0,"nodes":[]}}]}}}}}`, calls, calls))
+		if first > 12 {
+			return cut(page)
+		}
+		asked += int(first)
+		return okResult(page)
+	})}}
+	_, complete, err = (&Client{Run: endless}).AllReviewThreads(context.Background(), "talkable", "talkable", 5)
+	if err != nil || complete || asked != MaxReviewThreads {
+		t.Fatalf("pages of 12 asked for %d threads in all (complete %v, %v), want %d", asked, complete, err, MaxReviewThreads)
 	}
 }
 
