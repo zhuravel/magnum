@@ -324,8 +324,10 @@ func TestRunReportsARefusedReviewWithoutRetrying(t *testing.T) {
 }
 
 // A failure whose outcome is unclear (a 502, a dropped connection) is
-// settled by the marker: a review carrying it is the posted review;
-// without one the outcome is error, and nothing is posted twice.
+// settled by the marker: a review carrying it is the posted review, also
+// one GitHub lists only a few seconds later; with none after those looks
+// the review is posted once more, and a second unclear failure is an error.
+// Nothing is posted twice.
 func TestRunSettlesAnUnclearFailureByTheMarker(t *testing.T) {
 	w := newWorld(t)
 	w.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
@@ -338,13 +340,63 @@ func TestRunSettlesAnUnclearFailureByTheMarker(t *testing.T) {
 		t.Fatalf("outcome = %+v after %d POSTs", out, w.postCount())
 	}
 
-	w2 := newWorld(t)
-	w2.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
+	// GitHub lists the review it created only at the third look.
+	late := newWorld(t)
+	late.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
+		late.lateNodes, late.lateAt = []node{{ID: 906, Body: late.sent[0].Body, Author: "talkable", Bot: true}}, 4
+		return execx.Result{Stdout: []byte(""), Stderr: []byte("unexpected end of JSON input\n"), Code: 1},
+			&execx.ExitError{Cmd: c, Code: 1, Stderr: "unexpected end of JSON input"}
+	}}
+	out = late.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusPosted || out.ReviewID != 906 || late.postCount() != 1 || len(late.slept) == 0 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, late.postCount(), late.slept)
+	}
+
+	// No review carries the marker after the looks: it is posted once more.
+	again := newWorld(t)
+	again.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
 		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("connection reset by peer")}
 	}}
+	out = again.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusPosted || out.ReviewID != 900 || again.postCount() != 2 || len(again.slept) == 0 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, again.postCount(), again.slept)
+	}
+	if lists := again.calls("gh", "api", "graphql"); lists < 3 {
+		t.Errorf("%d lists; want one before each POST and the looks after the failure", lists)
+	}
+
+	// A second unclear failure is an error.
+	w2 := newWorld(t)
+	reset := func(c execx.Cmd) (execx.Result, error) {
+		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("connection reset by peer")}
+	}
+	w2.posts = []func(execx.Cmd) (execx.Result, error){reset, reset}
 	out = w2.run(opts(), review("COMMENT", "x"))
-	if out.Status != StatusError || out.ExitCode() != 1 || w2.postCount() != 1 || !strings.Contains(out.Message, "no review carries the run marker") {
+	if out.Status != StatusError || out.ExitCode() != 1 || w2.postCount() != 2 || !strings.Contains(out.Message, "no review carries the run marker") {
 		t.Fatalf("outcome = %+v after %d POSTs", out, w2.postCount())
+	}
+}
+
+// GitHub can answer 404 for a review it created a moment ago (talkable
+// round of 2026-12-10: the review read back 404, and was there 2 s later):
+// the read-back waits and reads it again, a few times, before it says so.
+func TestRunReadsBackAReviewGitHubShowsLate(t *testing.T) {
+	w := newWorld(t)
+	w.readMisses = 2
+	out := w.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusPosted || out.ReviewID != 900 || w.postCount() != 1 || *out.Comments != 1 || len(w.slept) != 2 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, w.postCount(), w.slept)
+	}
+
+	never := newWorld(t)
+	never.readMisses = 100
+	out = never.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusError || out.ReviewID != 900 || never.postCount() != 1 ||
+		!strings.Contains(out.Message, "read review 900 back") || !strings.Contains(out.Message, "404") {
+		t.Fatalf("outcome = %+v after %d POSTs", out, never.postCount())
+	}
+	if gets, want := never.calls("gh", "api", reviews+"/900"), len(readBackWaits)+1; gets != want {
+		t.Errorf("%d reads of the review; want %d", gets, want)
 	}
 }
 

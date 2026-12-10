@@ -38190,9 +38190,11 @@ type Deps struct {
 	GitHub GitHub
 	Git    Git
 	Dir    string
+	Sleep  func(ctx context.Context, d time.Duration) error
 }
     Deps are Run's GitHub, as the judge's identity, and git in Dir, the checkout
-    ("." = the current directory).
+    ("." = the current directory). Sleep waits between GitHub's looks (nil:
+    the clock, cut short by ctx).
 
 type FixReplyGitHub interface {
 	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)

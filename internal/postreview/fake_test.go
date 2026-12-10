@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
@@ -69,6 +70,15 @@ type world struct {
 	// readback overrides the review GET returns (user, commit, state, body).
 	readUser, readCommit, readState, readBody string
 	readComments                              int // -1: as many as were sent
+	// readMisses: the next readMisses GETs of a review (its comments too)
+	// answer 404, as GitHub does for a review it created a moment ago.
+	readMisses int
+	// lateNodes are listed from the reviews list's lateAt-th read on: a
+	// review GitHub created while the POST's answer was lost, listed late.
+	lateNodes []node
+	lateAt    int
+	lists     int // the reviews lists read
+	slept     []time.Duration
 
 	gitDiffs map[string]string // path → git diff output
 	missing  map[string]bool   // commits git does not have
@@ -110,7 +120,8 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) deps() Deps {
-	return Deps{GitHub: &github.Client{Run: w.fake, Env: map[string]string{"GH_CONFIG_DIR": "/state/gh/talkable-app"}}, Git: gitx.New(w.fake), Dir: "."}
+	return Deps{GitHub: &github.Client{Run: w.fake, Env: map[string]string{"GH_CONFIG_DIR": "/state/gh/talkable-app"}}, Git: gitx.New(w.fake), Dir: ".",
+		Sleep: func(_ context.Context, d time.Duration) error { w.slept = append(w.slept, d); return nil }}
 }
 
 func (w *world) run(o Options, file string) Outcome {
@@ -146,6 +157,9 @@ func (w *world) gh(c execx.Cmd) (execx.Result, error) {
 		}
 		if w.listErr != nil {
 			return execx.Result{}, w.listErr
+		}
+		if w.lists++; w.lists == w.lateAt {
+			w.nodes = append(w.nodes, w.lateNodes...)
 		}
 		var nodes []map[string]any
 		for _, n := range w.nodes {
@@ -192,6 +206,10 @@ func (w *world) gh(c execx.Cmd) (execx.Result, error) {
 	case strings.HasPrefix(path, "repos/talkable/talkable/compare/"):
 		return ok(map[string]any{"status": "ahead", "files": w.compareFiles})
 	case strings.HasPrefix(path, reviews+"/"):
+		if w.readMisses > 0 {
+			w.readMisses--
+			return apiFail(c, 404, "Not Found")
+		}
 		rest := strings.TrimPrefix(path, reviews+"/")
 		id, tail, _ := strings.Cut(rest, "/")
 		if tail != "" {

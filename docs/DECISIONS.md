@@ -25701,6 +25701,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
 
+- **post-review waits out GitHub's late answers before it gives up** (2026-12-10). In one hour three judges'
+  `magnum post-review` ended in `error`, and `magnum status` showed them as one machine line ("3 rounds of
+  talkable"). Two were a review POST that gh ended with "unexpected end of JSON input" (an error answer with an
+  empty body), with no review carrying the marker. Each round ended in error, and the daemon ran the whole round
+  again (reviewers and judge, about 10 minutes of agents each). The third was the read-back: the POST worked, and
+  the GET of that review answered 404, while the daemon's footer read the same review 2 seconds later. Now:
+  - the read-back reads a review (and its comments) that answers 404 again after 2, 4 and 8 seconds before it
+    reports `error`;
+  - after an unclear POST failure with no marker found at once, it looks for the marker again after 3 and 10
+    seconds, and with none it posts once more (two POSTs at most). Each POST still follows a look that found no
+    review carrying the marker, as the judge's own second run of the tool did before (a 502 on 2026-11-25 was
+    posted at the judge's third try). A refusal (4xx) is still never retried.
+  Rejected: retrying in the judge's skill (each judge would spend a turn on it, and some ended the round instead);
+  a retry on every error (a refusal is GitHub's answer, not a lost one).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

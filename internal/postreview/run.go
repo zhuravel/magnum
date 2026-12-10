@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -38,12 +39,34 @@ type Git interface {
 }
 
 // Deps are Run's GitHub, as the judge's identity, and git in Dir, the
-// checkout ("." = the current directory).
+// checkout ("." = the current directory). Sleep waits between GitHub's
+// looks (nil: the clock, cut short by ctx).
 type Deps struct {
 	GitHub GitHub
 	Git    Git
 	Dir    string
+	Sleep  func(ctx context.Context, d time.Duration) error
 }
+
+// readBackWaits are the waits before each read of a review again that
+// GitHub answered 404 for: it can answer so for a review it created a
+// moment ago (a round of 2026-12-10 read its review back 404, and the
+// daemon read it 2 s later).
+var readBackWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+// lateLookWaits are the waits before each look again for the run's marker
+// after a POST whose outcome is unclear found none at once: GitHub may list
+// a review whose answer was lost a few seconds late. With none after them
+// the review is posted once more (postTries).
+var lateLookWaits = []time.Duration{3 * time.Second, 10 * time.Second}
+
+// postTries is how many POSTs a review gets whose outcome stays unclear (a
+// 502 or an empty answer, a dropped connection) with no review carrying the
+// run's marker after the looks: each one went before only after a look
+// found none, as a judge's own run of the tool again would (two rounds of
+// 2026-12-10 ended in error on one such failure, and each cost a whole round
+// again).
+const postTries = 2
 
 // Options are the run's facts, from the judge's <magnum> block.
 type Options struct {
@@ -238,22 +261,29 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 		return Outcome{Status: StatusDryRun, Event: req.Event, CommitID: req.CommitID, Comments: &n, PlannedReview: &req}
 	}
 	downgraded := false
-	for {
+	for try := 1; ; try++ {
 		posted, err := r.d.GitHub.SubmitReview(ctx, r.o.Owner, r.o.Repo, r.o.Number, req)
 		if err == nil {
 			return r.readBack(ctx, posted.ID, posted.HTMLURL, &req, downgraded)
 		}
 		if !downgraded && req.Event != EventComment && selfVerdict(err) {
 			req.Event, downgraded = EventComment, true
+			try--
 			continue
 		}
 		// Refused or unclear: a review carrying the marker counts as posted.
 		found, lerr := r.findPosted(ctx)
+		if lerr == nil && found == nil && !refused(err) {
+			found, lerr = r.lookLate(ctx)
+		}
 		if lerr == nil && found != nil {
 			return r.readBack(ctx, found.DatabaseID, found.URL, &req, downgraded)
 		}
 		if lerr == nil && refused(err) {
 			return Outcome{Status: StatusRejected, Message: err.Error(), Event: req.Event, EventDowngraded: downgraded}
+		}
+		if lerr == nil && try < postTries {
+			continue
 		}
 		msg := "post the review: " + err.Error()
 		if lerr != nil {
@@ -263,6 +293,51 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 		}
 		return Outcome{Status: StatusError, Message: msg, Event: req.Event, EventDowngraded: downgraded}
 	}
+}
+
+// lookLate looks for a review carrying the run's marker again after each
+// of lateLookWaits, and returns the first it finds (nil: none).
+func (r *run) lookLate(ctx context.Context) (*github.Review, error) {
+	for _, d := range lateLookWaits {
+		if err := r.sleep(ctx, d); err != nil {
+			return nil, err
+		}
+		if found, err := r.findPosted(ctx); err != nil || found != nil {
+			return found, err
+		}
+	}
+	return nil, nil
+}
+
+// sleep waits d (Deps.Sleep), or until ctx ends.
+func (r *run) sleep(ctx context.Context, d time.Duration) error {
+	if r.d.Sleep != nil {
+		return r.d.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// again runs read, and again after each of readBackWaits while GitHub
+// answers it 404 (github.ErrNotFound): a review created a moment ago.
+func (r *run) again(ctx context.Context, read func() error) error {
+	err := read()
+	for _, d := range readBackWaits {
+		if !errors.Is(err, github.ErrNotFound) {
+			return err
+		}
+		if serr := r.sleep(ctx, d); serr != nil {
+			return err
+		}
+		err = read()
+	}
+	return err
 }
 
 // selfVerdict reports whether err is GitHub refusing an APPROVE or
@@ -350,12 +425,20 @@ func (r *run) readBack(ctx context.Context, id int64, url string, sent *github.R
 	} else {
 		out.Event = sent.Event
 	}
-	rest, err := r.d.GitHub.ReviewREST(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+	var rest github.RESTReview
+	err := r.again(ctx, func() (err error) {
+		rest, err = r.d.GitHub.ReviewREST(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+		return err
+	})
 	if err != nil {
 		out.Status, out.Message = StatusError, fmt.Sprintf("read review %d back: %v", id, err)
 		return out
 	}
-	comments, err := r.d.GitHub.ReviewComments(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+	var comments []github.ReviewComment
+	err = r.again(ctx, func() (err error) {
+		comments, err = r.d.GitHub.ReviewComments(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+		return err
+	})
 	if err != nil {
 		out.Status, out.Message = StatusError, fmt.Sprintf("read the comments of review %d back: %v", id, err)
 		return out
