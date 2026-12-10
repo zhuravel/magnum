@@ -186,7 +186,7 @@ const authorsCallSentence = "This is the author's call."
 
 // typographicApostrophe is the apostrophe ("’", U+2019) a reviewer's or a
 // fixer's model may write for the typed one: every reader of the author's
-// call takes either (typedApostrophes, AuthorsCallPattern).
+// call takes either (callWords, AuthorsCallPattern).
 const typographicApostrophe = "’"
 
 // AuthorsCallPattern is the fixed words of an author's call in a regular
@@ -196,22 +196,26 @@ const typographicApostrophe = "’"
 // them so.
 const AuthorsCallPattern = `the author['` + typographicApostrophe + `]s call`
 
-// typedApostrophes is s with each typographic apostrophe as the typed one,
-// as every check of the author's call sentence reads s (HasAuthorsCall,
-// EndsAuthorsCall).
-func typedApostrophes(s string) string { return strings.ReplaceAll(s, typographicApostrophe, "'") }
+// callWords is s as every check of the author's call sentence reads it
+// (HasAuthorsCall, EndsAuthorsCall): each typographic apostrophe as the
+// typed one, and in lower case, since a judge may write the sentence inside
+// its Fix ("…, so this is the author's call.").
+func callWords(s string) string {
+	return strings.ToLower(strings.ReplaceAll(s, typographicApostrophe, "'"))
+}
 
 // HasAuthorsCall reports whether text holds the author's call ("This is
-// the author's call."), its apostrophe typed or typographic.
+// the author's call."), its apostrophe typed or typographic, in any case.
 func HasAuthorsCall(text string) bool {
-	return strings.Contains(typedApostrophes(text), authorsCallSentence)
+	return strings.Contains(callWords(text), callWords(authorsCallSentence))
 }
 
 // EndsAuthorsCall reports whether fix, a finding's Fix, ends with the
-// author's call, its apostrophe typed or typographic: the factory's local
-// review reads a judge's Fix so (review_question.go's fixRecommendation).
+// author's call, its apostrophe typed or typographic, in any case: the
+// factory's local review reads a judge's Fix so (review_question.go's
+// fixRecommendation).
 func EndsAuthorsCall(fix string) bool {
-	return strings.HasSuffix(typedApostrophes(strings.TrimSpace(fix)), authorsCallSentence)
+	return strings.HasSuffix(callWords(strings.TrimSpace(fix)), callWords(authorsCallSentence))
 }
 
 // OptionalBody reports whether body, a comment of magnum's, is a P3 whose

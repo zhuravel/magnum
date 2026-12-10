@@ -290,6 +290,20 @@ func TestADefaultOnALocalFindingIsNoCallBesideACall(t *testing.T) {
 	r.wantLocalDefault(w, l, run)
 }
 
+// The local round's judge may say the author's call in lower case inside
+// its Fix, before the options, as one did on 2026-12-10 ("Users see a
+// different result with each option, so this is the author's call.", then
+// both options): the finding still leaves the choice to the author, so the
+// default the fixer took on it holds nothing. Mutant: the sentence read in
+// its capitalized form alone, which held F1 as your call ("F1 of
+// review-1.json is no author's call") and the PR in needs attention.
+func TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing(t *testing.T) {
+	body := "The cap applies after the discount.\n\n**Fix**\n\nUsers see a different total with each option, so this is the " +
+		"author's call.\n\n- Cap the total before the discount.\n- Drop the cap."
+	r, w, run := localDefaultCycle(t, findingRound("P2", 19, body), nil, localDefault)
+	r.wantLocalDefault(w, r.loop(w.ID), run)
+}
+
 // A default on a local finding holds nothing only where the factory proves
 // it, as a thread's default holds nothing only where magnum's comment is an
 // author's call (defaultPlaced; DECISIONS 2026-11-08: a person's decision
