@@ -156,7 +156,10 @@ func Fields() []Field {
 			Description: "from this % of the Codex week full re-reviews wait (0 = off); below the hard cap"},
 		{ID: "usage.codex_hard", Section: SectionCaps, Label: "Codex hard cap", Key: "usage.codex_hard", Type: TypePercent,
 			Validate: validatePercent, DefaultText: "95",
-			Description: "from this % of the Codex week every round that needs Codex waits (0 = off)"},
+			Description: "from this % of the Codex week Codex pauses: rounds run without it or wait (0 = off)"},
+		{ID: "usage.codex_hard_fallback", Section: SectionCaps, Label: "rounds without Codex", Key: "usage.codex_hard_fallback", Type: TypeBool,
+			Options: []string{"true", "false"}, DefaultText: "false",
+			Description: "at the hard cap a round runs without Codex, its judge_fallback judging, and never approves; false: it waits"},
 
 		// Watches.
 		{ID: "watch.roles", Section: SectionWatches, Label: "roles", Key: "watch.roles", Scope: ScopeWatch, Type: TypeRoles,

@@ -1812,7 +1812,18 @@ The `[usage]` section watches the Codex budget, which Magnum reads from Codex's 
 (default 80) automatic full re-reviews wait (`re-review · Codex soft cap` on the board), since a full
 re-review costs about twice a first review and finds no more; first reviews, delta checks, re-reviews of
 the same head, reply rounds, a review request and `magnum review` still run. At `codex_hard` (default 95)
-every round that needs Codex waits until the budget is below it again. The factory reads the same budget (at
+Codex pauses until the budget is below it again, and with `codex_hard_fallback = true` (default false) a round goes on
+without it: the watch's `judge_fallback` (claude-judge) judges in a Codex judge's place and the Codex reviewers,
+codex-review too, sit out. Each such round says so in a `round.without_codex` event on its PR ("Codex at the hard
+cap (97% used, [usage] codex_hard 95%), so the round runs without it: claude-judge judges in codex-judge's place;
+codex-review sits out"), and `magnum status` names them on its codex line since the reset ("2 rounds ran without
+Codex since the reset: talkable/talkable#5 11:00, …"; `hard_fallback` and `without_codex` in the JSON). A watch
+with no `judge_fallback` of another kind, and every round with `codex_hard_fallback = false`, waits for the cap
+instead. A round without Codex never approves: its judge posts a clean verdict as a comment (a `round.approval_refused`
+event, "Codex did not review it"), and auto-approval leaves that head to you. It still posts its findings.
+The factory's local review, a task's and a fix cycle's, which yields its Codex to magnum's reviews from
+`codex_soft` on, runs without Codex the same way at the hard cap (the task's `review.without_codex` event, the
+daemon's `fix.local_without_codex`), so a fixer's commits are not held until the reset. The factory reads the same budget (at
 each launch of a stage with a Codex role, and each pass of a local review that runs one): at `codex_soft` its
 local review waits, and its stages' Codex roles yield, each running as its Claude `codex_fallback` (see
 [Factory](#factory-writing-code-from-a-jira-key-or-a-prompt), Roles). `magnum status`

@@ -416,6 +416,23 @@ type statusCodexUsage struct {
 	SoftAt        *time.Time `json:"soft_at,omitempty"`
 	HardAt        *time.Time `json:"hard_at,omitempty"`
 	OverruledAt   *time.Time `json:"overruled_at,omitempty"`
+	// HardFallback is [usage] codex_hard_fallback: at the hard cap rounds
+	// run without Codex instead of waiting.
+	HardFallback bool `json:"hard_fallback"`
+	// WithoutCodex are the rounds that started without Codex at the hard
+	// cap since the window began (engine.EventRoundWithoutCodex), newest
+	// first.
+	WithoutCodex []statusWithoutCodex `json:"without_codex,omitempty"`
+}
+
+// statusWithoutCodex is one round that ran without Codex at the hard cap:
+// its PR ("owner/name#N"), when it started and the event's sentence, which
+// names the role that judged in the Codex judge's place and those that sat
+// out.
+type statusWithoutCodex struct {
+	PR      string    `json:"pr"`
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
 }
 
 // statusRetro is the learning loop: whether [learn] schedules the daily
