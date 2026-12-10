@@ -324,9 +324,7 @@ func (e *Engine) checkBudget(ctx context.Context) {
 			e.setToolPause(ctx, kind, BudgetPauseReason, detail, until)
 			if !ours {
 				e.event(ctx, "warn", "tool:"+kind, "tool.paused", fmt.Sprintf("%s paused (%s) until %s: %s", kind, BudgetPauseReason, until.Local().Format("15:04"), detail), nil)
-				e.urgent(budgetToastKey, fmt.Sprintf("magnum: Codex budget at %.0f%%", snap.Used()),
-					fmt.Sprintf("Rounds that need Codex pause until it is below %g%% (resets %s).", e.cfg.Usage.CodexHard, until.Local().Format("Mon 15:04")),
-					budgetToastWindow)
+				e.urgent(budgetToastKey, fmt.Sprintf("magnum: Codex budget at %.0f%%", snap.Used()), e.hardCapToast(until), budgetToastWindow)
 			}
 		case level != usage.Hard && ours:
 			if e.d.DryRun {
@@ -338,6 +336,17 @@ func (e *Engine) checkBudget(ctx context.Context) {
 			e.event(ctx, "info", "tool:"+kind, "tool.resumed", fmt.Sprintf("%s pause (%s) ended: Codex budget %.0f%% used", kind, BudgetPauseReason, snap.Used()), nil)
 		}
 	}
+}
+
+// hardCapToast is the hard cap's toast: what rounds do until the budget is
+// below the cap or the window resets at until, without Codex when [usage]
+// codex_hard_fallback is on (budget_fallback.go).
+func (e *Engine) hardCapToast(until time.Time) string {
+	if e.cfg.Usage.CodexHardFallback {
+		return fmt.Sprintf("Rounds run without Codex until it is below %g%% (resets %s): the judge_fallback judges, the Codex reviewers sit out.",
+			e.cfg.Usage.CodexHard, until.Local().Format("Mon 15:04"))
+	}
+	return fmt.Sprintf("Rounds that need Codex pause until it is below %g%% (resets %s).", e.cfg.Usage.CodexHard, until.Local().Format("Mon 15:04"))
 }
 
 // notePace warns, once per window, that the budget is spent faster than the

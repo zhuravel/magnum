@@ -148,6 +148,7 @@ func TestLoadReadsWhatTheFileSetsAndWhatApplies(t *testing.T) {
 		{g("daemon.push_quiet_period"), "15m", "15m", "your file, line 7", StateSet, 7},
 		{g("daemon.park_idle_after"), "", "15m", "built-in default", StateDefault, 0},
 		{g("usage.codex_soft"), "90", "90", "your file, line 46", StateSet, 46},
+		{g("usage.codex_hard_fallback"), "", "true", "built-in default", StateDefault, 0},
 		{g("kinds.codex.spend"), "", "inherit (high)", "[pipeline] spend", StateDefault, 0},
 		{g("spend.burn.codex-judge.model"), "gpt-astra", "gpt-astra", "your file, line 53", StateSet, 53},
 		{g("spend.high.claude-review.effort"), "", "inherit (xhigh)", "", StateDefault, 0},

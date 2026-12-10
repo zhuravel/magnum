@@ -397,6 +397,8 @@ func statusCodexText(u statusCodexUsage, now time.Time) string {
 	switch {
 	case u.OverruledAt != nil:
 		s += "; lifted by magnum resume " + inspClock(now, *u.OverruledAt) + ": the caps wait for Codex's next reading"
+	case u.Hard > 0 && pct >= u.Hard && u.HardFallback:
+		s += fmt.Sprintf("; at the hard cap %g%%: rounds run without Codex, the judge_fallback judging", u.Hard)
 	case u.Hard > 0 && pct >= u.Hard:
 		s += fmt.Sprintf("; at the hard cap %g%%: rounds that need Codex pause", u.Hard)
 	case u.Soft > 0 && pct >= u.Soft:
@@ -423,7 +425,33 @@ func statusCodexText(u statusCodexUsage, now time.Time) string {
 			s += ": within the window"
 		}
 	}
-	return s
+	return s + statusWithoutCodexText(u.WithoutCodex, now)
+}
+
+// statusWithoutCodexShown is how many of the rounds that ran without Codex
+// the codex line names; the JSON has them all.
+const statusWithoutCodexShown = 5
+
+// statusWithoutCodexText names the rounds that ran without Codex at the
+// hard cap since the reset, newest first: "; 2 rounds ran without Codex
+// since the reset: talkable/talkable#5 11:00, talkable/talkable#2 10:00"
+// ("" for none).
+func statusWithoutCodexText(rounds []statusWithoutCodex, now time.Time) string {
+	if len(rounds) == 0 {
+		return ""
+	}
+	what := "1 round ran"
+	if len(rounds) > 1 {
+		what = strconv.Itoa(len(rounds)) + " rounds ran"
+	}
+	var names []string
+	for _, r := range rounds[:min(len(rounds), statusWithoutCodexShown)] {
+		names = append(names, statusSafe(r.PR, 80)+" "+inspClock(now, r.At))
+	}
+	if more := len(rounds) - len(names); more > 0 {
+		names = append(names, fmt.Sprintf("%d more", more))
+	}
+	return "; " + what + " without Codex since the reset: " + strings.Join(names, ", ")
 }
 
 // statusRetroText is the retro line's value: when the last retro finished

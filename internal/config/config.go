@@ -290,6 +290,11 @@ type Usage struct {
 	// CodexHard: at or above this share every kind backed by Codex pauses
 	// until the budget drops below it again. 0 = off.
 	CodexHard float64 `toml:"codex_hard"`
+	// CodexHardFallback: while CodexHard pauses Codex, a review round runs
+	// without Codex instead of waiting: the watch's judge_fallback judges in
+	// a Codex judge's place, and the Codex reviewers (agent and shell roles)
+	// sit out. A Codex judge without a fallback still waits. Default true.
+	CodexHardFallback bool `toml:"codex_hard_fallback"`
 	// CodexHome is the CODEX_HOME whose sessions are read; "" = $CODEX_HOME,
 	// else ~/.codex.
 	CodexHome string `toml:"codex_home"`
@@ -1166,7 +1171,7 @@ func Defaults() *Config {
 		HerdrCore: DefaultHerdrCore(),
 		GitHub:    GitHub{Transport: "gh", BudgetFloor: DefaultBudgetFloor},
 		Pipeline:  Pipeline{PromptsDir: "{{repo}}/prompts", JudgeOwnPass: OwnPassParallel, RelatedLookback: Duration{14 * 24 * time.Hour}, RelatedIgnore: DefaultRelatedIgnore(), JudgeFreshAfter: Duration{90 * time.Minute}, FullPassEvery: DefaultFullPassEvery, AuditEvery: DefaultAuditEvery, ApproveAfterFullPass: DefaultApproveAfterFullPass, MaxSimplifications: DefaultMaxSimplifications, FullPassLines: DefaultFullPassLines, FullPassFiles: DefaultFullPassFiles, FullPassAfter: Duration{DefaultFullPassAfter}, JudgeFallback: DefaultJudgeFallback, FixRole: RoleClaudeFix, FixCycles: DefaultFixCycles, Autofix: AutofixNever, SettleQuiet: Duration{3 * time.Minute}, SettleMax: Duration{20 * time.Minute}, MagnumLateAfter: Duration{2 * time.Hour}, AutofixMaxLoops: DefaultAutofixMaxLoops, HandsOffAfterPush: Duration{30 * time.Minute}, FixCompactAt: DefaultFixCompactAt, WhiteboardRole: RoleClaudeWhiteboard, Spend: SpendMedium},
-		Usage:     Usage{CodexSoft: 80, CodexHard: 95},
+		Usage:     Usage{CodexSoft: 80, CodexHard: 95, CodexHardFallback: true},
 		Staging:   Staging{StaleCleanup: StaleCleanupPush, AutoDeploy: true},
 		Triage:    DefaultTriage(),
 		Learn:     DefaultLearn(),

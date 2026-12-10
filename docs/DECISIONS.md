@@ -1565,6 +1565,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
   that the head is a commit of the PR's own after the merge, the full pass). Mutants, each killed: the key
   without the head, the pending guess kept, a failed measure kept as "no", an own diff not read counted as
   measured.
+- **At the Codex hard cap a round runs without Codex** (2026-12-10; amends "The Codex budget gates dispatch").
+  On 2026-12-10 Codex sat at 98% of its weekly limit with four days to the reset, and the hard cap's pause held
+  every review round that needed Codex for those days while Claude had room. The design already prefers a
+  fallback to a wait: a shared launch failure's hold runs the watch's `judge_fallback` instead of holding the
+  rounds ("A launch failure shared across PRs holds its kind until a probe launches it", which rejected a tool
+  pause because "it holds every round that uses the kind instead of running the fallback"), and the factory's
+  stages yield their Codex roles to Claude at `codex_soft`. Now `[usage] codex_hard_fallback` (default true) runs
+  a round without Codex while the hard cap's pause lasts (`cappedRoles`, before the kind holds in `rolesForPR`,
+  so dispatch, the setup, the settle and `magnum review`'s answer see the same roles): the watch's
+  `judge_fallback` judges in a Codex judge's place, and every other Codex role sits out, codex-review's shell
+  `codex review` too, since unlike a kind hold's TUI failure the cap is about the budget the shell role spends.
+  The pause, not the reading, decides, so `magnum resume --tool codex` gives rounds their Codex roles back. A
+  Codex judge without a `judge_fallback` of another kind keeps its roles and the round waits, as before. Each
+  round that starts so writes an info `round.without_codex` event on its PR before its `engine.round_start`,
+  naming the judge that took over and the roles that sat out; `magnum status` lists those rounds since the
+  window's reset on the codex line (`hard_fallback` and `without_codex` in the JSON), the line and the codex
+  pause's fix say that rounds run without Codex, and the hard cap's toast says the same. A PR flagged for Codex
+  already runs without it and writes no event. Not done: the soft cap's hold of full re-reviews (it saves the
+  budget for first reviews; a fallback there would spend Claude on rounds the cap means to defer), and the
+  factory's local review and the fix loop's local rounds, which still wait at `codex_soft`. Rejected: running
+  Codex's review on Claude as a second Claude reviewer (a second reader of the same model adds little and
+  doubles Claude's spend). Tests, failing first: TestAtTheHardCapARoundRunsWithoutCodex,
+  TestAtTheHardCapWithTheFallbackOffARoundWaits, TestAtTheHardCapAWatchWithoutAJudgeFallbackWaits,
+  TestAForcedReviewAtTheHardCapSaysWhetherItWaits, TestStatusNamesTheRoundsThatRanWithoutCodex.
 
 ## Agents in panes
 
