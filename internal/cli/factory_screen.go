@@ -271,7 +271,7 @@ func (s *factoryScreenSource) Frame(ctx context.Context) (tui.FactoryData, error
 	needs := s.needs(ctx, st, fpid) // needs.go: what waits on you, from both daemons
 	d.Needs = &needs
 	// nudge.go: the waits line says till when the nudges are snoozed
-	d.NudgeSnoozed = nudgeSnoozedUntil(s.c.Layout, s.now())
+	d.NudgeSnoozed = screenNudgeSnoozed(s.c, s.now())
 	if short, long := factoryScreenControlLines(ctx, s.c, fpid, s.now()); len(short) > 0 { // status_daemons.go: first, the most pressing
 		d.Blocking, d.BlockingLong = append(short, d.Blocking...), append(long, d.BlockingLong...)
 	}

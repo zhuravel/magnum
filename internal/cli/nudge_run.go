@@ -152,16 +152,15 @@ func nudgeUnread(l needyou.List) []string {
 
 // nudgeRecord is nudge.json: the pid of the `magnum nudge run` that wrote
 // it, its last pass and the hold that kept that pass silent, when macOS last
-// refused terminal-notifier (zero once a post went out), since when each
-// daemon's list is not read (needyou.DaemonFactory, needyou.DaemonReview),
-// and the planner's state.
+// refused terminal-notifier (zero once a post went out), and the planner's
+// state, which also keeps since when each daemon's list is not read
+// (nudge.State.Unread).
 type nudgeRecord struct {
-	PID            int                  `json:"pid"`
-	At             time.Time            `json:"at"`
-	Hold           string               `json:"hold,omitempty"`
-	NotifierDenied time.Time            `json:"notifier_denied,omitzero"`
-	Unread         map[string]time.Time `json:"unread,omitempty"`
-	State          nudge.State          `json:"state"`
+	PID            int         `json:"pid"`
+	At             time.Time   `json:"at"`
+	Hold           string      `json:"hold,omitempty"`
+	NotifierDenied time.Time   `json:"notifier_denied,omitzero"`
+	State          nudge.State `json:"state"`
 }
 
 // readNudgeRecord reads nudge.json; ok is false when there is none.
@@ -248,7 +247,7 @@ var (
 	nudgeConsoleLockedRe = regexp.MustCompile(`"IOConsoleLocked"\s*=\s*Yes`)
 	nudgeSessionRe       = regexp.MustCompile(`\{[^{}]*\}`)
 	nudgeSessionUIDRe    = regexp.MustCompile(`"kCGSSessionUserIDKey"\s*=\s*(\d+)`)
-	nudgeOnConsoleRe     = regexp.MustCompile(`"kCGSSessionOnConsoleKey"\s*=\s*Yes`)
+	nudgeOnConsoleRe     = regexp.MustCompile(`"kCGSSessionOnConsoleKey"\s*=\s*(Yes|No)`)
 	nudgeSessionLockedRe = regexp.MustCompile(`"CGSSessionScreenIsLocked"\s*=\s*Yes`)
 )
 
@@ -256,23 +255,31 @@ var (
 // hold for the operator of uid: they speak only while his own session is
 // on the console and unlocked. Under fast user switching another user's
 // session may be on the console (his PR titles are not read to it), and
-// another's left locked in the background says nothing of his.
-func nudgeScreenLocked(ioreg []byte, uid int) bool {
+// another's left locked in the background says nothing of his; no session
+// on the console is the login window. known is false when no session
+// reads (no uid, or no on-console key: a macOS that renamed one, or put
+// the property on several lines): the caller then counts the screen as
+// unlocked, so a layout it cannot read never silences the nudges for good.
+func nudgeScreenLocked(ioreg []byte, uid int) (locked, known bool) {
 	if nudgeConsoleLockedRe.Match(ioreg) {
-		return true
+		return true, true
 	}
 	for line := range bytes.Lines(ioreg) {
 		if !bytes.Contains(line, []byte(`"IOConsoleUsers"`)) {
 			continue
 		}
 		for _, s := range nudgeSessionRe.FindAll(line, -1) {
-			m := nudgeSessionUIDRe.FindSubmatch(s)
-			if m != nil && string(m[1]) == strconv.Itoa(uid) && nudgeOnConsoleRe.Match(s) {
-				return nudgeSessionLockedRe.Match(s)
+			id, on := nudgeSessionUIDRe.FindSubmatch(s), nudgeOnConsoleRe.FindSubmatch(s)
+			if id == nil || on == nil {
+				continue
+			}
+			known = true
+			if string(on[1]) == "Yes" {
+				return string(id[1]) != strconv.Itoa(uid) || nudgeSessionLockedRe.Match(s), true
 			}
 		}
 	}
-	return true
+	return known, known
 }
 
 // nudgeLoop is one `magnum nudge run`: its config, the planner's settings,
@@ -310,7 +317,7 @@ func newNudgeLoop(c *Context, log *slog.Logger) *nudgeLoop {
 	// list unread since then is unread since now, and the pass before is
 	// this run's first.
 	if nudgeSys.now().Sub(rec.At) > nudgeStale {
-		rec.Unread, rec.State.Unread = nil, nil
+		rec.State.Unread = nil
 	}
 	n.rec = rec
 	return n
@@ -360,7 +367,8 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 }
 
 // pass reads the list, the snooze and the screen's lock, asks the planner,
-// posts and says its line, and saves the state. A line the shutdown cut
+// posts and says its line, and saves the state. A notification that did
+// not go out does not count (nudge.Unnote), and a line the shutdown cut
 // short is not saved as said, so the next run says it. A registry a newer
 // build migrated ends the loop with errNudgeNewBuild once that build is
 // installed in place of this one; until then the pass goes on without the
@@ -376,12 +384,12 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 		n.warn(now, "schema", "nudge: magnum's registry is newer than this build: the review daemon's waits are not read until "+
 			"the new build is installed", "binary", n.bin)
 	}
-	n.trackUnread(list, why, now)
 	p := nudge.Pass{Now: now, Items: list.Items, First: n.first, Snoozed: readNudgeSnooze(n.c.Layout),
 		Locked: n.locked(ctx, now), Unread: nudgeUnread(list)}
 	n.first = false
 	before := n.rec.State.Clone()
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
+	n.trackUnread(why, now)
 	n.rec.PID, n.rec.At, n.rec.Hold = os.Getpid(), now, n.set.Hold(p)
 	var posted []string
 	if ok && ctx.Err() == nil {
@@ -389,38 +397,37 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 		n.log.Info("nudge", "why", line.Why, "items", len(line.Keys), "keys", line.Keys, "notes", len(line.Notes))
 		posted = n.deliver(ctx, line, now)
 	}
-	if ok && ctx.Err() != nil {
+	switch {
+	case ok && ctx.Err() != nil:
 		nudge.Unsay(&n.rec.State, before, line, posted)
+	case ok:
+		nudge.Unnote(&n.rec.State, before, line, posted)
 	}
 	n.save(now)
 	return nil
 }
 
-// trackUnread keeps since when each daemon's list is not read, and logs
-// one that stays unread nudgeUnreadWarn or longer, once an hour, with why
-// (the review daemon's registry did not open).
-func (n *nudgeLoop) trackUnread(l needyou.List, why error, now time.Time) {
-	unread := nudgeUnread(l)
-	if n.rec.Unread == nil {
-		n.rec.Unread = map[string]time.Time{}
-	}
-	maps.DeleteFunc(n.rec.Unread, func(d string, _ time.Time) bool { return !slices.Contains(unread, d) })
-	if !slices.Contains(unread, needyou.DaemonFactory) {
+// nudgeKept is what the log and status say of an unread list's waits.
+var nudgeKept = fmt.Sprintf("nothing new of it is said, and its waits are kept for %d minutes", int(nudge.KeepUnread.Minutes()))
+
+// trackUnread logs a daemon's list that stays unread nudgeUnreadWarn or
+// longer (since when: the planner's nudge.State.Unread), once an hour,
+// with why (the review daemon's registry did not open); a factory daemon
+// that does not run, once.
+func (n *nudgeLoop) trackUnread(why error, now time.Time) {
+	unread := n.rec.State.Unread
+	if _, ok := unread[needyou.DaemonFactory]; !ok {
 		n.factoryOff = false
 	}
-	for _, d := range unread {
-		since, ok := n.rec.Unread[d]
-		if !ok || since.After(now) {
-			since = now
-			n.rec.Unread[d] = since
-		}
+	for _, d := range slices.Sorted(maps.Keys(unread)) {
+		since := unread[d]
 		if now.Sub(since) < nudgeUnreadWarn {
 			continue
 		}
 		if d == needyou.DaemonFactory && !nudgeSys.factoryRuns(n.c) {
 			if !n.factoryOff {
 				n.factoryOff = true
-				n.log.Info("nudge: the factory daemon does not run: its waits are kept, and this is said once", "since", since.Format(time.RFC3339))
+				n.log.Info("nudge: the factory daemon does not run: "+nudgeKept+"; this is said once", "since", since.Format(time.RFC3339))
 			}
 			continue
 		}
@@ -428,7 +435,7 @@ func (n *nudgeLoop) trackUnread(l needyou.List, why error, now time.Time) {
 		if d == needyou.DaemonReview && why != nil {
 			attrs = append(attrs, "why", execx.Redact(why.Error()))
 		}
-		n.warn(now, "unread "+d, "nudge: the "+d+" daemon's list is not read: its waits are kept, and nothing new of it is said", attrs...)
+		n.warn(now, "unread "+d, "nudge: the "+d+" daemon's list is not read: "+nudgeKept, attrs...)
 	}
 }
 
@@ -476,17 +483,28 @@ func nudgeSpeak(ctx context.Context, run execx.Runner, argv []string, text strin
 	return nil
 }
 
-// nudgeFailureText says how a command failed, in fixed words: it ran out of
-// time, exited with a status, or did not start.
+// nudgeFailureText says how a command failed: it ran out of time, the
+// shutdown cut it short, it exited with a status, it did not start (no
+// exit status: a program that is not there), or it failed otherwise. The
+// last two name the cause, never the command line (execx.RunError's text):
+// a notification's holds a PR's title and words.
 func nudgeFailureText(res execx.Result, err error, timeout time.Duration) string {
 	_, exited := errors.AsType[*execx.ExitError](err)
+	cause := err
+	if re, ok := errors.AsType[*execx.RunError](err); ok && re.Err != nil {
+		cause = re.Err
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "it did not end within " + timeout.String()
-	case exited || res.Code != 0:
+	case errors.Is(err, context.Canceled):
+		return "the shutdown cut it short"
+	case exited || res.Code > 0:
 		return fmt.Sprintf("it exited with status %d", res.Code)
+	case res.Code < 0:
+		return "it did not start: " + execx.Redact(cause.Error())
 	}
-	return "it did not start: " + execx.Redact(err.Error())
+	return "it failed: " + execx.Redact(cause.Error())
 }
 
 // nudgeFailure is nudgeFailureText as a log attribute.
@@ -543,8 +561,8 @@ func nudgeNotifyCmd(notifier, env, bin string, note nudge.Note) execx.Cmd {
 	return execx.Cmd{Name: notifier, Args: args, Timeout: nudgeNotifyTimeout, NoTTY: true, Quiet: true, Label: "nudge notification"}
 }
 
-// locked reads whether the screen is locked; a read that fails is logged
-// once an hour and counts as unlocked.
+// locked reads whether the screen is locked; a read that fails, or whose
+// sessions do not read, is logged once an hour and counts as unlocked.
 func (n *nudgeLoop) locked(ctx context.Context, now time.Time) bool {
 	res, err := n.run.Run(ctx, execx.Cmd{Name: nudgeIoreg, Args: []string{"-n", "Root", "-d1"}, Timeout: 10 * time.Second,
 		NoTTY: true, Quiet: true, Label: "ioreg console"})
@@ -552,7 +570,12 @@ func (n *nudgeLoop) locked(ctx context.Context, now time.Time) bool {
 		n.warn(now, "lock", "nudge: ioreg does not say whether the screen is locked; taken as unlocked", nudgeFailure(res, err, 10*time.Second)...)
 		return false
 	}
-	return nudgeScreenLocked(res.Stdout, daemonSys.UID())
+	locked, known := nudgeScreenLocked(res.Stdout, daemonSys.UID())
+	if !known {
+		n.warn(now, "lock layout", "nudge: ioreg does not say whose session is on the console (no session of IOConsoleUsers reads); "+
+			"taken as unlocked")
+	}
+	return locked
 }
 
 // save writes the record; a write that fails is logged once an hour.

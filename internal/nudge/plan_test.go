@@ -552,3 +552,186 @@ func TestSaysEmbeddedCommandsInATitleAreNotSpoken(t *testing.T) {
 		t.Errorf("said %q, want the commands as words", l.Text)
 	}
 }
+
+// passes plans a pass every 30 seconds from base+from to base+to (to
+// excluded), each pass's list and unread daemons given by at; they are the
+// lines said, "<time after base> <why> <keys>".
+func passes(s Settings, st *State, from, to time.Duration, at func(d time.Duration) Pass) []string {
+	var out []string
+	for d := from; d < to; d += 30 * time.Second {
+		p := at(d)
+		p.Now = base.Add(d)
+		if l, ok := Plan(s, st, p); ok {
+			out = append(out, fmt.Sprintf("%v %s %s", d, l.Why, strings.Join(l.Keys, ",")))
+		}
+	}
+	return out
+}
+
+// listed is a pass of the factory's items and the review daemon's, as
+// needyou.Merge shows them, with both lists read.
+func listed(factory []needyou.Item, review ...needyou.Item) func(time.Duration) Pass {
+	return func(time.Duration) Pass { return Pass{Items: needyou.Merge(factory, review)} }
+}
+
+// factoryUnread is a pass of the review daemon's items while the
+// factory's list is not read.
+func factoryUnread(review ...needyou.Item) func(time.Duration) Pass {
+	return func(time.Duration) Pass {
+		return Pass{Items: needyou.Merge(nil, review), Unread: []string{needyou.DaemonFactory}}
+	}
+}
+
+// The fix lane's wait on a PR (the factory's "your call") has the review
+// daemon's key of the PR, owner/name#N. A new one on a PR whose review
+// wait is reminded of is a new wait all the same, said at once with its
+// sound; and once it is answered, the review wait it hid is new again.
+func TestAFixLaneWaitUnderTheReviewKeyIsSaidAsNewAndSoIsTheReviewWaitAfterIt(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	review := prItem(false, "example/talkable#12363", "your approval")
+	call := prItem(true, "example/talkable#12363", "your call")
+	passes(s, st, 0, 70*time.Minute, listed(nil, review))
+	l, ok := Plan(s, st, Pass{Now: base.Add(70 * time.Minute), Items: needyou.Merge([]needyou.Item{call}, []needyou.Item{review})})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound || !strings.Contains(l.Text, "your call") {
+		t.Fatalf("the fixer's new call: %+v %v, want it said as new, with a sound", l, ok)
+	}
+	if got := passes(s, st, 70*time.Minute+30*time.Second, 80*time.Minute, listed([]needyou.Item{call}, review)); len(got) != 0 {
+		t.Errorf("the call before its first reminder: %q", got)
+	}
+	l, ok = Plan(s, st, Pass{Now: base.Add(80 * time.Minute), Items: needyou.Merge(nil, []needyou.Item{review})})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound || !strings.Contains(l.Text, "your approval") {
+		t.Errorf("the review wait after the call's answer: %+v %v, want it said as new, with a sound", l, ok)
+	}
+}
+
+// A factory restart still moves a fix-lane wait to the review wait it hid
+// under the same key, and back, unsaid: the call goes on with its own
+// schedule.
+func TestAFactoryRestartKeepsAFixLaneWaitUnderTheReviewKey(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	review := prItem(false, "example/talkable#12363", "your approval")
+	call := prItem(true, "example/talkable#12363", "your call")
+	both := listed([]needyou.Item{call}, review)
+	if got := passes(s, st, 0, time.Minute, both); len(got) != 1 {
+		t.Fatalf("the call: %q", got)
+	}
+	got := passes(s, st, time.Minute, 3*time.Minute, factoryUnread(review))
+	if got = append(got, passes(s, st, 3*time.Minute, 15*time.Minute, both)...); len(got) != 0 {
+		t.Errorf("the factory's restart said %q", got)
+	}
+	l, ok := Plan(s, st, Pass{Now: base.Add(15 * time.Minute), Items: both(0).Items})
+	if !ok || l.Why != WhyReminder || len(l.Notes) != 1 || l.Notes[0].Sound || !strings.Contains(l.Text, "your call") {
+		t.Errorf("the reminder at 15 minutes: %+v %v, want the call's, without a sound", l, ok)
+	}
+}
+
+// Two factory items on one PR (a task and the QA of its PR on a staging)
+// keep their own schedules through a factory restart, although the review
+// wait they hide stands for the PR while the factory's list is unread.
+func TestAFactoryRestartKeepsTwoFactoryItemsOfAPRApart(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := prItem(true, "PR-12340", "questions")
+	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void")
+	review := prItem(false, "example/talkable#12363", "your move")
+	passes(s, st, 0, 160*time.Minute, listed([]needyou.Item{task}, review))
+	got := passes(s, st, 160*time.Minute, 200*time.Minute, func(d time.Duration) Pass {
+		if d == 165*time.Minute {
+			return factoryUnread(review)(d)
+		}
+		return listed([]needyou.Item{task, qa}, review)(d)
+	})
+	want := []string{"2h40m0s new " + qa.Key, "2h55m0s reminder " + qa.Key, "3h0m0s reminder PR-12340", "3h10m0s reminder " + qa.Key}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines around the restart:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A factory back from its restart with a new wait on a PR whose review
+// wait was said (no factory item hid it before) says the new wait as new:
+// it takes over nothing, since the factory's list was read before.
+func TestANewFactoryWaitRightAfterARestartIsSaidAsNew(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	review := prItem(false, "example/talkable#12363", "your move")
+	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void")
+	passes(s, st, 0, 20*time.Minute, listed(nil, review))
+	if got := passes(s, st, 20*time.Minute, 21*time.Minute, factoryUnread(review)); len(got) != 0 {
+		t.Errorf("the restart said %q", got)
+	}
+	l, ok := Plan(s, st, Pass{Now: base.Add(21 * time.Minute), Items: needyou.Merge([]needyou.Item{qa}, []needyou.Item{review})})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound || !strings.Contains(l.Text, "QA on void") {
+		t.Errorf("the QA wait after the restart: %+v %v, want it said as new, with a sound", l, ok)
+	}
+}
+
+// A review wait that began while the factory's list is unread is a wait of
+// its own, even on a PR whose task the factory's list held: it is said as
+// new, not as the task's reminder.
+func TestAReviewWaitThatBeginsWhileTheFactorysListIsUnreadIsNew(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := prItem(true, "PR-12340", "questions")
+	passes(s, st, 0, 20*time.Minute, listed([]needyou.Item{task}))
+	passes(s, st, 20*time.Minute, 20*time.Minute+30*time.Second, factoryUnread())
+	review := prItem(false, "example/talkable#12363", "your move")
+	review.Since = base.Add(20*time.Minute + 15*time.Second)
+	l, ok := Plan(s, st, Pass{Now: base.Add(20*time.Minute + 30*time.Second), Items: factoryUnread(review)(0).Items,
+		Unread: []string{needyou.DaemonFactory}})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound {
+		t.Errorf("the review wait that began in the restart: %+v %v, want it said as new, with a sound", l, ok)
+	}
+}
+
+// A daemon's list unread for KeepUnread (the factory daemon is down, not
+// restarting) has its items forgotten: a review wait that shows then on a
+// PR the factory's task held is new, and the task back on the factory's
+// list later goes on with the review wait's schedule, as at the nudges'
+// first start.
+func TestAnUnreadDaemonsItemsAreKeptForKeepUnreadOnly(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := prItem(true, "PR-12340", "questions")
+	passes(s, st, 0, 5*time.Minute, listed([]needyou.Item{task}))
+	passes(s, st, 5*time.Minute, 5*time.Minute+KeepUnread, factoryUnread())
+	if _, ok := st.Items[task.Key]; !ok || !st.Unread[needyou.DaemonFactory].Equal(base.Add(5*time.Minute)) {
+		t.Fatalf("just before KeepUnread: the task kept %v, the factory unread since %v; want it kept, since 10:05", ok,
+			st.Unread[needyou.DaemonFactory])
+	}
+	passes(s, st, 5*time.Minute+KeepUnread, 30*time.Minute, factoryUnread())
+	if _, ok := st.Items[task.Key]; ok || slices.Contains(st.Known, needyou.DaemonFactory) {
+		t.Fatalf("after KeepUnread: the task kept, or the factory's list known: %+v %v", st.Items, st.Known)
+	}
+	review := prItem(false, "example/talkable#12363", "your move")
+	l, ok := Plan(s, st, Pass{Now: base.Add(30 * time.Minute), Items: factoryUnread(review)(0).Items, Unread: []string{needyou.DaemonFactory}})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound {
+		t.Errorf("the review wait after KeepUnread: %+v %v, want it said as new, with a sound", l, ok)
+	}
+	if l, ok := Plan(s, st, Pass{Now: base.Add(31 * time.Minute), Items: needyou.Merge([]needyou.Item{task}, []needyou.Item{review})}); ok {
+		t.Errorf("the task back said %q (notes %+v)", l.Text, l.Notes)
+	}
+}
+
+// A notification that did not go out (macOS refused it, or it failed)
+// does not count: Unnote puts its item's count and turn back, so the first
+// one that shows plays the sound; the line still counts as said.
+func TestUnnoteForgetsTheNotificationsThatDidNotGoOut(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	a := pr(12363, "Upgrade Alpine", base)
+	before := st.Clone()
+	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{a}})
+	if !ok || len(l.Notes) != 1 {
+		t.Fatalf("the line: %+v %v", l, ok)
+	}
+	Unnote(st, before, l, nil)
+	if e := st.Items[a.Key]; e.Alerts != 0 || e.Noted != 0 || e.Times != 1 {
+		t.Errorf("the entry after its note failed: %+v, want it said, with no note", e)
+	}
+	l, ok = Plan(s, st, Pass{Now: base.Add(15 * time.Minute), Items: []needyou.Item{a}})
+	if !ok || l.Why != WhyReminder || len(l.Notes) != 1 || !l.Notes[0].Sound {
+		t.Errorf("the reminder: %+v %v, want its note with the sound", l, ok)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -296,9 +298,33 @@ func TestNudgeTestSaysOneLineAndPostsIt(t *testing.T) {
 // ioreg says a screen is locked by the console user's
 // CGSSessionScreenIsLocked or the console's IOConsoleLocked.
 func TestNudgeScreenLockedReadsIoreg(t *testing.T) {
-	if nudgeScreenLocked([]byte(ioregUnlocked), 501) || !nudgeScreenLocked([]byte(ioregLocked), 501) ||
-		!nudgeScreenLocked([]byte(`"IOConsoleLocked" = Yes`), 501) {
-		t.Error("nudgeScreenLocked misreads ioreg")
+	for _, tc := range []struct {
+		ioreg  string
+		locked bool
+	}{{ioregUnlocked, false}, {ioregLocked, true}, {`"IOConsoleLocked" = Yes`, true}} {
+		if locked, known := nudgeScreenLocked([]byte(tc.ioreg), 501); locked != tc.locked || !known {
+			t.Errorf("nudgeScreenLocked(%q) = %v, %v; want %v, known", tc.ioreg, locked, known, tc.locked)
+		}
+	}
+}
+
+// An ioreg whose sessions do not read (a macOS that renames a key, or puts
+// the property on several lines) cannot silence the nudges for good: the
+// screen counts as unlocked, and the loop says so once an hour.
+func TestAnIoregLayoutThatDoesNotReadCountsAsUnlockedAndIsLogged(t *testing.T) {
+	h := newNudgeHarness(t, execx.Rule{Prefix: []string{nudgeIoreg}, Result: execx.Result{Stdout: []byte("\"IOConsoleLocked\" = No\n" +
+		"\"IOConsoleUsers\" = ({\"kCGSessionOnConsole\"=Yes,\"kCGSessionUID\"=501})\n")}})
+	h.items = []needyou.Item{talkable(12363, "Upgrade Alpine", h.now)}
+	n := h.loop(t)
+	for range 3 {
+		n.pass(t.Context())
+		h.now = h.now.Add(30 * time.Second)
+	}
+	if len(h.said()) == 0 {
+		t.Error("an ioreg that does not read held the nudges")
+	}
+	if got := strings.Count(h.log.String(), "ioreg does not say whose session is on the console"); got != 1 {
+		t.Errorf("logged %d times, want once:\n%s", got, h.log)
 	}
 }
 
@@ -320,18 +346,19 @@ func TestNudgeScreenLockedHoldsUnlessTheOperatorsSessionIsOnTheConsole(t *testin
 		return []byte("\"IOConsoleLocked\" = No\n\"IOConsoleUsers\" = (" + strings.Join(sessions, ",") + ")\n")
 	}
 	for _, tc := range []struct {
-		name   string
-		ioreg  []byte
-		locked bool
+		name          string
+		ioreg         []byte
+		locked, known bool
 	}{
-		{"mine on the console, another locked behind", users(session(502, false, true), session(501, true, false)), false},
-		{"mine on the console and locked", users(session(502, false, false), session(501, true, true)), true},
-		{"another user's on the console", users(session(502, true, false), session(501, false, false)), true},
-		{"no session of mine", users(session(502, true, false)), true},
-		{"no console users at all", []byte(`"IOConsoleLocked" = No`), true},
+		{"mine on the console, another locked behind", users(session(502, false, true), session(501, true, false)), false, true},
+		{"mine on the console and locked", users(session(502, false, false), session(501, true, true)), true, true},
+		{"another user's on the console", users(session(502, true, false), session(501, false, false)), true, true},
+		{"no session of mine", users(session(502, true, false)), true, true},
+		{"the login window: no session on the console", users(session(501, false, false)), true, true},
+		{"no console users at all", []byte(`"IOConsoleLocked" = No`), false, false},
 	} {
-		if got := nudgeScreenLocked(tc.ioreg, 501); got != tc.locked {
-			t.Errorf("%s: locked %v, want %v", tc.name, got, tc.locked)
+		if locked, known := nudgeScreenLocked(tc.ioreg, 501); locked != tc.locked || known != tc.known {
+			t.Errorf("%s: locked %v, known %v; want %v, %v", tc.name, locked, known, tc.locked, tc.known)
 		}
 	}
 }
@@ -421,7 +448,7 @@ func TestARestartStartsTheUnreadListsAfreshAndAFactoryThatIsOffIsSaidOnce(t *tes
 	h := newNudgeHarness(t)
 	old := h.now.Add(-3 * time.Hour)
 	if err := writeNudgeRecord(h.ctx.Layout, nudgeRecord{At: h.now.Add(-time.Hour),
-		Unread: map[string]time.Time{needyou.DaemonReview: old, needyou.DaemonFactory: old}}); err != nil {
+		State: nudge.State{Unread: map[string]time.Time{needyou.DaemonReview: old, needyou.DaemonFactory: old}}}); err != nil {
 		t.Fatal(err)
 	}
 	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
@@ -429,8 +456,8 @@ func TestARestartStartsTheUnreadListsAfreshAndAFactoryThatIsOffIsSaidOnce(t *tes
 	}
 	start, n := h.now, h.loop(t)
 	n.pass(t.Context())
-	if rec, _, _ := readNudgeRecord(h.ctx.Layout); !rec.Unread[needyou.DaemonReview].Equal(start) {
-		t.Errorf("unread since %v after the restart, want %v", rec.Unread, start)
+	if rec, _, _ := readNudgeRecord(h.ctx.Layout); !rec.State.Unread[needyou.DaemonReview].Equal(start) {
+		t.Errorf("unread since %v after the restart, want %v", rec.State.Unread, start)
 	}
 	if strings.Contains(h.log.String(), "not read") || strings.Contains(h.log.String(), "does not run") {
 		t.Errorf("the first pass after the restart warned:\n%s", h.log)
@@ -494,9 +521,10 @@ func TestANewerRegistryRestartsTheNudgesOnTheNewBuild(t *testing.T) {
 	}
 }
 
-// While a daemon's list is not read, its waits are kept and nothing new of
-// it is said: after 5 minutes that is logged, once an hour, with why, and
-// `magnum nudge status` says since when.
+// While a daemon's list is not read, nothing new of it is said and its
+// waits are kept for nudge.KeepUnread: after 5 minutes that is logged,
+// once an hour, with why, and `magnum nudge status` says since when, and
+// till when its waits are kept.
 func TestAnUnreadListIsLoggedAndStatusSaysSinceWhen(t *testing.T) {
 	h := newNudgeHarness(t, daemonRuleExit([]string{"launchctl", "print"}, 113, "Could not find service"))
 	why := errors.New("magnum's registry is at schema 3 and this build reads 4")
@@ -509,9 +537,17 @@ func TestAnUnreadListIsLoggedAndStatusSaysSinceWhen(t *testing.T) {
 		h.now = h.now.Add(30 * time.Second)
 	}
 	logged := func() int { return strings.Count(h.log.String(), "the review daemon's list is not read") }
-	if got := logged(); got != 1 || !strings.Contains(h.log.String(), "schema 3") {
+	if got := logged(); got != 1 || !strings.Contains(h.log.String(), "schema 3") ||
+		!strings.Contains(h.log.String(), "its waits are kept for 15 minutes") {
 		t.Errorf("logged %d times in 5 minutes:\n%s", got, h.log)
 	}
+	if code := h.run("nudge", "status"); code != 0 {
+		t.Fatalf("status: %d: %s", code, h.stderr)
+	}
+	if out, kept := h.stdout.String(), nudgeClock(start.Add(nudge.KeepUnread), h.now); !strings.Contains(out, "its waits are kept till "+kept) {
+		t.Errorf("status at 5 minutes, want the waits kept till %s:\n%s", kept, out)
+	}
+	h.stdout.Reset()
 	h.now = start.Add(30 * time.Minute)
 	n.pass(t.Context())
 	h.now = start.Add(66 * time.Minute)
@@ -522,8 +558,110 @@ func TestAnUnreadListIsLoggedAndStatusSaysSinceWhen(t *testing.T) {
 	if code := h.run("nudge", "status"); code != 0 {
 		t.Fatalf("status: %d: %s", code, h.stderr)
 	}
-	if out := h.stdout.String(); !strings.Contains(out, "review list unread since "+nudgeClock(start, h.now)) {
+	if out := h.stdout.String(); !strings.Contains(out, "review list unread since "+nudgeClock(start, h.now)) ||
+		!strings.Contains(out, "its waits are forgotten") {
 		t.Errorf("status:\n%s", out)
+	}
+}
+
+// A command of the nudges that did not start (a voice script removed) is
+// said as such, not as "exited with status -1", and its words never carry
+// its command line: a notification's holds a PR's title.
+func TestANudgeCommandThatDidNotStartIsSaidSoWithoutItsCommandLine(t *testing.T) {
+	cmd := execx.Cmd{Name: "/Users/alice/bin/my-voice", Args: []string{"-title", "Upgrade Alpine"}}
+	for _, tc := range []struct {
+		res  execx.Result
+		err  error
+		want string
+	}{
+		{execx.Result{Code: -1}, &execx.RunError{Cmd: cmd, Err: &exec.Error{Name: cmd.Name, Err: exec.ErrNotFound}},
+			`it did not start: exec: "/Users/alice/bin/my-voice": executable file not found in $PATH`},
+		{execx.Result{}, &execx.RunError{Cmd: cmd, Err: exec.ErrWaitDelay}, "it failed: exec: WaitDelay expired before I/O complete"},
+		{execx.Result{Code: 2}, &execx.ExitError{Cmd: cmd, Code: 2}, "it exited with status 2"},
+		{execx.Result{Code: -1}, &execx.RunError{Cmd: cmd, Err: context.DeadlineExceeded}, "it did not end within 1m0s"},
+		{execx.Result{Code: -1}, &execx.RunError{Cmd: cmd, Err: context.Canceled}, "the shutdown cut it short"},
+	} {
+		if got := nudgeFailureText(tc.res, tc.err, time.Minute); got != tc.want || strings.Contains(got, "Upgrade Alpine") {
+			t.Errorf("nudgeFailureText(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+// A notification macOS refused does not count: once terminal-notifier is
+// allowed, the item's first notification that shows plays the sound.
+func TestARefusedNotificationLeavesTheSoundToTheFirstThatShows(t *testing.T) {
+	denied := true
+	h := newNudgeHarness(t, execx.Rule{Prefix: []string{testNotifier}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		if denied {
+			return execx.Result{Code: 3}, &execx.ExitError{Cmd: c, Code: 3}
+		}
+		return execx.Result{}, nil
+	}})
+	h.items = []needyou.Item{talkable(12363, "Upgrade Alpine", h.now)}
+	n := h.loop(t)
+	n.pass(t.Context())
+	denied = false
+	h.now = h.now.Add(15 * time.Minute)
+	n.pass(t.Context())
+	notes := h.fake.CallsWithPrefix(testNotifier)
+	if len(notes) != 2 || !slices.Contains(notes[0].Args, "-sound") || !slices.Contains(notes[1].Args, "-sound") {
+		t.Errorf("notifications %v, want the refused one and the first that shows, both with the sound", notes)
+	}
+}
+
+// Z on the screens: nothing while [nudge] enabled is false (the screens
+// then say the nudges are not available, and the waits line says no
+// snooze), and a snooze already longer than an hour is kept, not cut.
+func TestTheScreensSnoozeIsOffWithTheNudgesAndKeepsALongerOne(t *testing.T) {
+	h := newNudgeHarness(t)
+	c := loaded(t, h.ctx)
+	snoozed, snooze := screenNudges(c)
+	if snoozed == nil || snooze == nil {
+		t.Fatal("no snooze on the screens with the nudges on")
+	}
+	day := h.now.Add(24 * time.Hour)
+	if err := writeNudgeSnooze(c.Layout, day); err != nil {
+		t.Fatal(err)
+	}
+	if until, err := snooze(t.Context()); err != nil || !until.Equal(day) || !readNudgeSnooze(c.Layout).Equal(day) {
+		t.Errorf("Z over a day's snooze: %v %v, file %v; want the day's kept", until, err, readNudgeSnooze(c.Layout))
+	}
+	if err := writeNudgeSnooze(c.Layout, h.now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if until, err := snooze(t.Context()); err != nil || !until.Equal(h.now.Add(time.Hour)) {
+		t.Errorf("Z over a 10 minutes' snooze: %v %v, want an hour from now", until, err)
+	}
+	c.Config.Nudge.Enabled = false
+	if snoozed, snooze := screenNudges(c); snoozed != nil || snooze != nil {
+		t.Error("the screens snooze the nudges while [nudge] enabled is false")
+	}
+	if got := screenNudgeSnoozed(c, h.now); !got.IsZero() {
+		t.Errorf("the factory screen's waits line says a snooze till %v while the nudges are off", got)
+	}
+}
+
+// `magnum nudge run` reads the login shell's PATH as the daemons do: a
+// read that answered nothing in time at the start is logged and made
+// again in the background, and the one that gives the PATH is logged
+// once, without its directories.
+func TestTheNudgesReadTheLoginShellsPATHAgainAfterATimeout(t *testing.T) {
+	shell := &fakeShell{answerAt: 3, path: "/usr/bin:/opt/voice/bin:/bin"}
+	st, _ := newRetryTest(t, shell)
+	_, watch := daemonEnv(t.Context(), st.cfg)
+	var log bytes.Buffer
+	select {
+	case <-nudgeShellPATH(t.Context(), watch, slog.New(slog.NewTextHandler(&log, nil))):
+	case <-time.After(30 * time.Second):
+		t.Fatal("the retry did not end")
+	}
+	if want := launchdTestPATH + ":/opt/voice/bin"; st.get("PATH") != want {
+		t.Errorf("PATH after the retry = %s, want %s", st.get("PATH"), want)
+	}
+	out := log.String()
+	if !strings.Contains(out, "The launchd PATH stays") || strings.Count(out, "PATH from zsh: 1 directory added on a retry") != 1 ||
+		strings.Contains(out, "/opt/voice") {
+		t.Errorf("the log does not say the start's timeout and the retry's PATH once, or names a directory:\n%s", out)
 	}
 }
 

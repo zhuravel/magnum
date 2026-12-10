@@ -36113,6 +36113,12 @@ const (
 )
     Why a line is said (Line.Why).
 
+const KeepUnread = 15 * time.Minute
+    KeepUnread is how long the planner keeps the items of a daemon whose list is
+    not read (Pass.Unread): longer than a daemon's restart. A list unread longer
+    is forgotten with its items, so that they, and the other daemon's new waits
+    on their PRs, are new when they show.
+
 const MaxNotes = 5
     MaxNotes is how many notifications one line posts at most: a summary of more
     due items posts those that went longest without one, so they take turns.
@@ -36132,12 +36138,19 @@ func SpellNumber(n int) string
     ("twelve one oh four", "twelve thousand"), and a longer one as its leading
     digits and the last three.
 
+func Unnote(st, before *State, line Line, posted []string)
+    Unnote undoes what Plan counted in st for line's notifications that did not
+    go out (posted are the keys of those that did; before is st as it was before
+    Plan): macOS refused them, they failed, or the shutdown cut them short.
+    Each one's item has the count and the turn it had, so its first notification
+    that shows plays the sound, and it keeps its turn.
+
 func Unsay(st, before *State, line Line, posted []string)
     Unsay undoes what Plan recorded in st for line when line was not said (the
     shutdown cut it short; before is st as it was before Plan): its items are
     not said, and their notifications count only when they went out (posted,
-    by key), so an item's next one has no sound. An item that was new and got
-    none is forgotten, to be new again.
+    by key: Unnote), so an item's next one has no sound. An item that was new
+    and got none is forgotten, to be new again.
 
 func What(it needyou.Item, names map[string]string) string
     What names item it aloud: a task by its id ("task eleven"), a PR by its
@@ -36179,17 +36192,17 @@ type Line struct {
     the items it speaks of, and its notifications.
 
 func Plan(s Settings, st *State, p Pass) (Line, bool)
-    Plan is what pass p says, at most one line, and the state after it.
-    Every listed item st does not know is heard now (but one that takes over the
-    wait of its PR from the other daemon while the factory's list comes or goes,
-    which goes on with its schedule: takesOver), and every item st knows that
-    left the list is forgotten. A hold (Hold) says nothing and marks st held.
-    The first free pass after a hold, or the first pass after the start while
-    some item is new to st, says one summary of everything listed. Otherwise
-    one new item is said at once with its opener, several new ones in one line,
-    and the items whose reminder is due (next) as a reminder of one or a summary
-    of several. Each line notes every item it names and that is due, at most
-    MaxNotes, those that went longest without one first.
+    Plan is what pass p says, at most one line, and the state after it. Every
+    listed item st does not know is heard now (but one that goes on with the
+    wait of its PR the other daemon's item had while the factory's list comes
+    or goes: carry), and every item st knows that left the list is forgotten
+    (those of an unread list after KeepUnread). A hold (Hold) says nothing and
+    marks st held. The first free pass after a hold, or the first pass after the
+    start while some item is new to st, says one summary of everything listed.
+    Otherwise one new item is said at once with its opener, several new ones in
+    one line, and the items whose reminder is due (next) as a reminder of one or
+    a summary of several. Each line notes every item it names and that is due,
+    at most MaxNotes, those that went longest without one first.
 
 type Note struct {
 	Key     string
@@ -36215,8 +36228,8 @@ type Pass struct {
     it is the first pass since the command started, until when the nudges are
     snoozed (zero: not snoozed), whether the screen is locked, and the daemons
     whose lists were not read (needyou.DaemonFactory while the factory daemon
-    does not run): the items st heard from those are kept, not forgotten,
-    so a daemon's restart does not make its items new again.
+    does not run): the items st heard from those are kept for KeepUnread,
+    not forgotten, so a daemon's restart does not make its items new again.
 
 type Quiet struct {
 	// From and To are minutes after midnight; equal means no quiet hours.
@@ -36261,18 +36274,20 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
     item; ok is false when the state holds none.
 
 type State struct {
-	Items  map[string]Entry `json:"items"`
-	Opener int              `json:"opener,omitempty"`
-	Notes  int              `json:"notes,omitempty"`
-	Held   bool             `json:"held,omitempty"`
-	Unread []string         `json:"unread,omitempty"`
+	Items  map[string]Entry     `json:"items"`
+	Opener int                  `json:"opener,omitempty"`
+	Notes  int                  `json:"notes,omitempty"`
+	Held   bool                 `json:"held,omitempty"`
+	Unread map[string]time.Time `json:"unread_since,omitempty"`
+	Known  []string             `json:"known,omitempty"`
 }
     State is what the planner keeps between passes, which `magnum nudge run`
     saves so that a restart does not say everything again: each listed item's
     Entry by its key, the next opener's index, how many notifications went out
     (each one's turn, Entry.Noted), whether a hold kept a pass silent (the next
-    free pass then says one summary), and the daemons whose lists the last pass
-    did not read (Pass.Unread).
+    free pass then says one summary), since when each daemon's list is not read
+    (the first pass of Pass.Unread that named it), and the daemons whose lists
+    it read and still keeps (Known: a list unread KeepUnread is forgotten).
 
 func (st *State) Clone() *State
     Clone is a copy of st that shares nothing with it.

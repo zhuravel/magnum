@@ -126,10 +126,14 @@ func runNudgeRun(c *Context, pos []string) int {
 	ctx, stop := daemonSys.signals()
 	defer stop()
 	// The daemons' environment: a locale, and with [daemon] shell_path the
-	// login shell's PATH, which a voice script installed with mise needs.
-	locale, _ := daemonEnv(ctx, c.Config)
+	// login shell's PATH, which a voice script installed with mise needs,
+	// read again in the background while the start's read timed out.
+	locale, shell := daemonEnv(ctx, c.Config)
 	log := slog.New(slog.NewTextHandler(c.Stderr, nil))
 	locale.log(log)
+	rctx, cancel := context.WithCancel(ctx)
+	retried := nudgeShellPATH(rctx, shell, log)
+	defer func() { cancel(); <-retried }()
 	log.Info("nudge: started", "voice", c.Config.Nudge.Voice, "notifier", c.Config.Nudge.Notifier != "")
 	n := newNudgeLoop(c, log)
 	n.binInfo = started
@@ -137,6 +141,38 @@ func runNudgeRun(c *Context, pos []string) int {
 		return 1
 	}
 	return 0
+}
+
+// nudgeShellPATH logs what the start's read of the login shell's PATH
+// ([daemon] shell_path) did, and while that read answered nothing in time
+// reads it again in the background, as the daemons do (shellPATHWatch.run),
+// until a read gives the PATH or ctx ends: a voice script that only the
+// shell's exports find is found then. The read that gives the PATH is
+// logged, never its directories. done is closed when the reads end, at
+// once without a read to make again (or with the key off: no watch).
+func nudgeShellPATH(ctx context.Context, shell *shellPATHWatch, log *slog.Logger) (done <-chan struct{}) {
+	ch := make(chan struct{})
+	s := shell.state()
+	switch {
+	case s == nil:
+	case s.Failed != "":
+		log.Warn("nudge: " + s.Message())
+	default:
+		log.Info("nudge: " + s.Message())
+	}
+	if s == nil || !s.Retrying() {
+		close(ch)
+		return ch
+	}
+	go func() {
+		defer close(ch)
+		shell.run(ctx, func(_ context.Context, s engine.ShellPATH) {
+			if s.Failed == "" {
+				log.Info("nudge: " + s.Message())
+			}
+		})
+	}()
+	return ch
 }
 
 func runNudgeSnooze(c *Context, pos []string) int {
@@ -247,8 +283,13 @@ func runNudgeStatus(c *Context, pos []string) int {
 		}
 		fmt.Fprintf(w, "last pass: %s by pid %d%s\n", nudgeClock(rec.At, now), rec.PID, hold)
 	}
-	for _, d := range slices.Sorted(maps.Keys(rec.Unread)) {
-		fmt.Fprintf(w, "%s list unread since %s: its waits are kept, and nothing new of it is said\n", d, nudgeClock(rec.Unread[d], now))
+	for _, d := range slices.Sorted(maps.Keys(rec.State.Unread)) {
+		since := rec.State.Unread[d]
+		kept := "its waits are forgotten (unread " + fmt.Sprint(int(nudge.KeepUnread.Minutes())) + " minutes or longer)"
+		if until := since.Add(nudge.KeepUnread); until.After(now) {
+			kept = "its waits are kept till " + nudgeClock(until, now)
+		}
+		fmt.Fprintf(w, "%s list unread since %s: nothing new of it is said, and %s\n", d, nudgeClock(since, now), kept)
 	}
 	if !rec.NotifierDenied.IsZero() {
 		fmt.Fprintf(w, "notifications: macOS refused terminal-notifier at %s; allow it in %s\n", nudgeClock(rec.NotifierDenied, now), nudgeAllow)
@@ -423,13 +464,32 @@ func runNudgeUninstall(c *Context, dry bool, pos []string) int {
 }
 
 // screenNudges are the screens' reader of the nudges' snooze (for the
-// waits line) and their Z: a snooze of tui.NudgeSnoozeFor from now.
+// waits line) and their Z: a snooze of tui.NudgeSnoozeFor from now, or
+// the snooze already set when it lasts longer (Z never cuts
+// `magnum nudge snooze 1d` short). Both are nil while [nudge] enabled is
+// false: the screens then say the nudges are not available.
 func screenNudges(c *Context) (snoozed func() time.Time, snooze func(context.Context) (time.Time, error)) {
-	snoozed = func() time.Time { return nudgeSnoozedUntil(c.Layout, nudgeSys.now()) }
+	if !c.Config.Nudge.Enabled {
+		return nil, nil
+	}
+	snoozed = func() time.Time { return screenNudgeSnoozed(c, nudgeSys.now()) }
 	snooze = func(context.Context) (time.Time, error) {
-		return snoozeNudges(c.Layout, nudgeSys.now(), tui.NudgeSnoozeFor)
+		now := nudgeSys.now()
+		if until := nudgeSnoozedUntil(c.Layout, now); until.After(now.Add(tui.NudgeSnoozeFor)) {
+			return until, nil
+		}
+		return snoozeNudges(c.Layout, now, tui.NudgeSnoozeFor)
 	}
 	return snoozed, snooze
+}
+
+// screenNudgeSnoozed is until when the nudges are snoozed, for the screens'
+// waits line; zero when they are not, and while [nudge] enabled is false.
+func screenNudgeSnoozed(c *Context, now time.Time) time.Time {
+	if !c.Config.Nudge.Enabled {
+		return time.Time{}
+	}
+	return nudgeSnoozedUntil(c.Layout, now)
 }
 
 // nudgeSnoozedUntil is until when the nudges are snoozed, for the screens'

@@ -9546,7 +9546,9 @@ notifier = "/opt/homebrew/bin/terminal-notifier"   # brew install terminal-notif
 
 Then run `magnum nudge test` to hear a line and to see a notification, and `magnum nudge install` to load its own
 LaunchAgent (`zhuravel.magnum.nudge`, which runs `magnum nudge run` in your GUI session; its log is
-`logs/nudge.log`). The install is refused while `enabled` is false.
+`logs/nudge.log`). The install is refused while `enabled` is false. Like the daemons, `magnum nudge run` takes the
+login shell's PATH (`[daemon] shell_path`), so a voice script installed with mise is found. If that read times out
+at the start, it reads the PATH again in the background, and the log says when a read gives it.
 
 Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints and decides what to say:
 
@@ -9564,19 +9566,26 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   day (`quiet_days`), while the nudges are snoozed, or unless your own session is on the console and unlocked
   (macOS's `ioreg`: `IOConsoleLocked`, and the session of your uid in `IOConsoleUsers`, its
   `kCGSSessionOnConsoleKey` and `CGSSessionScreenIsLocked`). With fast user switching, another user's session on
-  the console holds them too, so your PR titles are not read to it. Nothing piles up: when such a hold ends, one
-  summary line says what still waits.
-- The first pass after a start says one summary of what is new since the last run. What it said is kept in
-  `nudge.json` in the state directory, so a restart does not say everything again, and a line that a shutdown cut
-  short is said by the next run (its notifications that went out still count). While a daemon's list is not read
-  (the factory daemon restarts), its items are kept, so they are not new again when it is back. The factory's item
-  of a PR hides the review daemon's item of the same PR, so a PR's wait moves between the two when the factory's
-  list goes (to the review item, while it is unread) and comes back (to the factory's item, on the first pass that
-  reads it): then it goes on with its schedule and is not said again. Any other change is a new wait, said at
-  once: a new wait of the factory on a PR that waits for review, the review wait that shows when a task is
-  answered, and an item that leaves as another item of the same daemon comes.
+  the console holds them too, so your PR titles are not read to it. If no session in `ioreg`'s output can be read
+  (a later macOS can rename a key), the screen counts as unlocked, and the log says so once an hour. Nothing piles
+  up: when such a hold ends, one summary line says what still waits.
+- If any item is new since the last run, the first pass after a start says one summary of all that waits. What it
+  said is kept in `nudge.json` in the state directory, so a restart does not say everything again, and a line that
+  a shutdown cut short is said by the next run (its notifications that went out still count). While a daemon's
+  list is not read (the factory daemon restarts), its items are kept for 15 minutes, so they are not new again when
+  it is back. A list that stays unread longer is forgotten with its items.
+- The factory's item of a PR hides the review daemon's item of the same PR. So a PR's wait moves between the two
+  when the factory's list goes and comes back, and then it goes on with its schedule and is not said again. While
+  the factory's list is unread, the review item goes on with the schedule of the factory's items of its PR, if its
+  wait began before. When the list is back, each factory item goes on with its own schedule. A factory item without
+  one goes on with the review item's only when the nudges did not know the factory's list: they started before the
+  factory wrote it, or they forgot it. Any other change is a new wait, said at once. Examples are a new wait of the
+  factory on a PR that waits for review (also the fixer's `your call`, whose key is the review daemon's, and one that
+  comes as the factory is back from a restart), the review wait that shows when a task is answered or that began
+  while the factory's list was unread, and an item that leaves as another item of the same daemon comes.
 - A daemon's list that stays unread for 5 minutes is logged once an hour, and `magnum nudge status` says since
-  when (`review list unread since 14:02`). A factory daemon that does not run is logged once. A start after a
+  when, and till when its waits are kept (`review list unread since 14:02: nothing new of it is said, and its waits
+  are kept till 14:17`). A factory daemon that does not run is logged once. A start after a
   downtime (the last pass more than a minute ago) counts these from the start. A registry that a newer build
   migrated cannot be read by this one:
   once the new build is installed in place of this one, `magnum nudge run` exits with status 1 and launchd starts
@@ -9586,8 +9595,9 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
 Each line posts one notification per item it names (at most 5 for a summary, and only the items that are due;
 those that went longest without one go first, so with more than 5 they take turns): the title is the item's
 name and topic (`talkable #12363 Upgrade Alpine`), the message its words and how long it has waited. A newer
-notification of the same wait replaces the older one (`-group <key>`), the first one of an item plays the default
-sound, and a click on it runs `magnum goto -- <key>`, which opens the pane where you act on it. The click runs in
+notification of the same wait replaces the older one (`-group <key>`), the first one of an item that goes out plays
+the default sound (one that macOS refused or that failed does not count), and a click on it runs
+`magnum goto -- <key>`, which opens the pane where you act on it. The click runs in
 the environment of macOS's LaunchServices, so its command line sets the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`
 when they are set. A title or a wait may hold `say`'s embedded commands (`[[slnc 59000]]`): the voice gets the
 line without square brackets. The voice and the notifications drop Unicode's format characters (such as the
@@ -9595,15 +9605,17 @@ right-to-left override, U+202E), which can make a title read as other words. The
 notifications go out. A `sounds` entry plays a sound file of yours (with `player`, `afplay` by default) before a
 line about an item of that kind (`pr`, `task`, `factory`); none ships with magnum.
 
-A voice, a player or a notifier that fails or does not end in time (60 s for the voice) is logged once an hour and
-never stops the loop. The log names the items' keys, never the words, which hold PR titles. When macOS has not
+A voice, a player or a notifier that fails, does not start or does not end in time (60 s for the voice) is logged
+once an hour and never stops the loop. The log names the items' keys and why the program failed, never the words
+or the command line, which hold PR titles. When macOS has not
 allowed terminal-notifier yet, it exits 3 (`Notifications are not allowed for this application`): the voice goes
 on, and `magnum nudge status` and `magnum doctor` say where to allow it: System Settings > Notifications >
 terminal-notifier > Allow.
 
 `magnum nudge snooze 1h` (any duration up to 7 days) holds the voice and the notifications; `magnum nudge snooze
-off` ends the hold. `Z` on the PR board and on the factory screen asks y/N, then snoozes them for an hour. While
-they are snoozed, the red line ends with `nudges snoozed till 14:30`. `magnum nudge status` says whether they are
+off` ends the hold. `Z` on the PR board and on the factory screen asks y/N, then snoozes them for an hour; a longer
+snooze already set is kept. While `enabled` is false, `Z` says that the nudges are not available. While they are
+snoozed, the red line ends with `nudges snoozed till 14:30`. `magnum nudge status` says whether they are
 on, the LaunchAgent, the last pass, the snooze, whether it is quiet now, and what a pass now would say.
 
 ### The PR board

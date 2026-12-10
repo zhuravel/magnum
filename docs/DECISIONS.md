@@ -9845,6 +9845,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestARebuildWhileNudgeRunStartsStillEndsIt and
   TestARestartStartsTheUnreadListsAfreshAndAFactoryThatIsOffIsSaidOnce.
 
+- **A PR's wait passes between the daemons by entry, not by PR, and an unread list is kept for 15 minutes**
+  (2026-12-10). A third review found two holes in the entry above. The fix lane's wait ("your call") has the
+  review daemon's key of the PR (`owner/name#N`), so a new call on a PR in its review reminders found an entry
+  under its own key and went on with it: no line for about 50 minutes, then a reminder without a sound. And a
+  factory restart joined the schedules of two factory items of one PR (a task and its staging QA) through the
+  review item that stood for the PR while the list was unread, so the QA wait lost its 15- and 30-minute
+  reminders. The planner (`State.carry`) now asks the same question of an entry of the other daemon under the
+  item's own key as of one under another key. A review item goes on with the factory's entries of its PR only
+  while the factory's list is unread, and only if its own wait began before that (`Item.Since`). Under the item's
+  own key, the entry stays the factory's for its item back. A factory item goes on with the review entry of its PR
+  only when it has no entry of its own and the state did not know the factory's list (the nudges started before
+  the factory wrote it, or forgot it): one item only, so two factory items never share a schedule. A factory back
+  from a restart with a new wait says it as new, because the state knew its list before. `State.Unread` keeps
+  since when each list is unread, and an unread list's items are kept for `nudge.KeepUnread` (15 minutes, longer
+  than a restart). After that they are forgotten, so a factory that stays down does not make a new review wait on
+  its PR read as an old reminder. The log and `magnum nudge status` say till when the waits are kept.
+
+  Smaller fixes from the same review: a notification that did not go out (macOS refused it, it failed) does not
+  count (`nudge.Unnote`), so the first one that shows plays the sound; a program that did not start is logged as
+  "it did not start" with its cause, never as "exited with status -1", and the words never carry the command line,
+  which holds a PR's title; an `ioreg` whose sessions do not read counts as unlocked and is logged once an hour
+  instead of holding the nudges for good, while no session on the console (the login window) still holds them;
+  `Z` is not available while `[nudge] enabled` is false, and keeps a longer snooze already set; and `nudge run`
+  reads the login shell's PATH again in the background after a timeout at its start, as the daemons do. A click
+  that fails runs in terminal-notifier's shell, so nothing of it reaches `nudge.log`, and its command line holds
+  only paths and the item's key. Tests: TestAFixLaneWaitUnderTheReviewKeyIsSaidAsNewAndSoIsTheReviewWaitAfterIt,
+  TestAFactoryRestartKeepsAFixLaneWaitUnderTheReviewKey, TestAFactoryRestartKeepsTwoFactoryItemsOfAPRApart,
+  TestANewFactoryWaitRightAfterARestartIsSaidAsNew, TestAReviewWaitThatBeginsWhileTheFactorysListIsUnreadIsNew,
+  TestAnUnreadDaemonsItemsAreKeptForKeepUnreadOnly, TestUnnoteForgetsTheNotificationsThatDidNotGoOut,
+  TestARefusedNotificationLeavesTheSoundToTheFirstThatShows,
+  TestANudgeCommandThatDidNotStartIsSaidSoWithoutItsCommandLine,
+  TestAnIoregLayoutThatDoesNotReadCountsAsUnlockedAndIsLogged,
+  TestTheScreensSnoozeIsOffWithTheNudgesAndKeepsALongerOne and
+  TestTheNudgesReadTheLoginShellsPATHAgainAfterATimeout.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);
