@@ -132,10 +132,14 @@ const (
 // at most stagingHeldMax at a head; stagingCutUnjudged, a run whose valid
 // verdict the walk's cap could not judge (the env's deployments unread):
 // its browser and its walker gone, its verdict kept in its folder and
-// judged once the deployments read (judgeKept), never walked again for it.
+// judged once the deployments read (judgeKept), never walked again for it;
+// stagingCutDeployed, a kept verdict judgeKept set aside for a deployment
+// since the walk ended whose time the env's status does not give:
+// uncounted, and the next walk is a fresh one.
 const (
 	stagingCutHeld     = "held"
 	stagingCutUnjudged = "unjudged"
+	stagingCutDeployed = "deployed"
 )
 
 // The states of an env's staging QA (stagingQAEnv.State).
@@ -608,7 +612,11 @@ func (e *Engine) stagingQAEnvStep(ctx context.Context, q *qaSubject, st PRState,
 		e.tendWalk(ctx, q, s, sok, env, rec, run)
 		return
 	}
-	if run := rec.keptRun(); run != nil && !rec.Skipped && !rec.WalkAsked.After(run.Started) { // your skip or retry leaves it unjudged
+	// A kept verdict is judged at the PR's open head alone: one of a head the
+	// PR left, or of a PR no longer open, would need you for a head nobody
+	// walks; your skip or retry leaves it unjudged too.
+	if run := rec.keptRun(); run != nil && run.Head == head && st.Found && st.GHState == store.GHOpen && !rec.Skipped &&
+		!rec.WalkAsked.After(run.Started) {
 		e.judgeKept(ctx, q, s, sok, env, rec, run)
 		return
 	}
@@ -1472,7 +1480,7 @@ func (e *Engine) checkWalk(ctx context.Context, q *qaSubject, s staging.EnvStatu
 		}
 		return
 	}
-	outcome, why := e.judgeWalk(dir, env, run, v, s)
+	outcome, why := e.judgeWalk(dir, env, run, v, s, deployedDuring(s, *run))
 	e.endRun(ctx, q, env, rec, run, outcome, why, "")
 	e.reportWalk(q, env, *run, v)
 }
@@ -1509,10 +1517,53 @@ func (e *Engine) readStagingVerdict(dir, checks string, env config.FactoryStagin
 		Env: env.Name, Host: env.Host()})
 }
 
+// How a deployment of the env bears on a walk's verdict (judgeWalk):
+// deployNone, the env's newest deployment is the one the walk began on, or
+// for a kept verdict one the env's status dates after the run ended;
+// deployDuring, one during the walk; deploySince, for a kept verdict, one
+// since the walk ended that the status does not date (judgeKept): judged
+// with the same care as one during it, but said apart.
+const (
+	deployNone   = ""
+	deployDuring = "during"
+	deploySince  = "since"
+)
+
+// deployedDuring is deployDuring when the env's newest deployment (s) is
+// not the one run began on (its tip or its time moved), deployNone
+// otherwise: a walk's end reads it.
+func deployedDuring(s staging.EnvStatus, run stagingQARun) string {
+	if s.DeployedTip != run.Tip || !s.DeployedAt.Equal(run.TipAt) {
+		return deployDuring
+	}
+	return deployNone
+}
+
+// keptDeploy is how the env's newest deployment (s) bears on run's kept
+// verdict, judged after the run ended at the cap: none when it is the one
+// the walk began on, or when the status dates it after the run ended (no
+// page the walker saw came from it); during when the status dates it
+// before; since when the status gives no time. The env's status names its
+// newest deployment alone, so one during the walk that a later one
+// replaced is not seen.
+func keptDeploy(s staging.EnvStatus, run stagingQARun) string {
+	switch {
+	case deployedDuring(s, run) == deployNone:
+		return deployNone
+	case s.DeployedAt.IsZero():
+		return deploySince
+	case s.DeployedAt.After(run.Ended):
+		return deployNone
+	}
+	return deployDuring
+}
+
 // judgeWalk decides run from its valid verdict v and the factory's own
-// checks of the pages, s the env's status at its end: see the file's
-// comment. Bugs are written to qa-bugs.json in the run's folder.
-func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQARun, v QAVerdict, s staging.EnvStatus) (string, string) {
+// checks of the pages, s the env's status at its end and dist how a
+// deployment of the env bears on it (deployedDuring, keptDeploy): see the
+// file's comment. Bugs are written to qa-bugs.json in the run's folder.
+func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQARun, v QAVerdict, s staging.EnvStatus,
+	dist string) (string, string) {
 	runPath := filepath.Join(dir, filepath.FromSlash(run.Dir))
 	pages, serverErr := map[string]QAPage{}, map[string]bool{}
 	var found []QADefect
@@ -1570,7 +1621,11 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 	// its tip or its time) disturbs it. A pass stands while the head is still
 	// in the env's tip: what the walker saw is the head. One whose head left
 	// the tip walks again after the next settle, once the head is live there.
-	disturbed := s.DeployedTip != run.Tip || !s.DeployedAt.Equal(run.TipAt)
+	disturbed := dist != deployNone
+	when := "during the walk"
+	if dist == deploySince {
+		when = "since the walk ended (undated)"
+	}
 	live := s.State == staging.StateLatest && s.InTip == run.Head
 	clean := len(bugs) == 0 && run.Blocked == 0 && run.Fail == 0
 	switch {
@@ -1580,10 +1635,10 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 	case clean && (!disturbed || live):
 		return walkPassed, passedWords(*run)
 	case clean:
-		return walkDisturbed, fmt.Sprintf("%s had a deployment during the walk that no longer holds %s: its pass counts none", env.Name,
+		return walkDisturbed, fmt.Sprintf("%s had a deployment %s that no longer holds %s: its pass counts none", env.Name, when,
 			textx.ShortSHA(run.Head))
 	case disturbed:
-		return walkDisturbed, fmt.Sprintf("%s had a deployment during the walk: its %s and %s count none", env.Name, plural(len(bugs), "bug"),
+		return walkDisturbed, fmt.Sprintf("%s had a deployment %s: its %s and %s count none", env.Name, when, plural(len(bugs), "bug"),
 			plural(run.Blocked, "blocked check"))
 	case len(bugs) > 0:
 		run.BugsFile = path.Join(run.Dir, QABugsFile)
@@ -1699,10 +1754,17 @@ func (v *stagingQAEnv) keptRun() *stagingQARun {
 
 // judgeKept judges run's kept verdict (keptRun) against its own head and
 // tip once the env's deployments read (s), as checkWalk would have at its
-// end: its outcome replaces the cut, with its event and its report; while
-// they cannot be read, the env waits and no walk starts. A verdict that no
-// longer reads (its files moved since) needs you, as one refused after
-// its nudge does.
+// end: its outcome replaces the cut, with its event and its report, and the
+// run keeps the cap as its end; while they cannot be read, the env waits
+// and no walk starts. Only a deployment the status dates before the cap
+// disturbs it (keptDeploy). One it does not date is said as one since the
+// walk ended and spends nothing: nothing of the verdict counts (a pass
+// stands while the head is in the env's tip), and the run ends uncounted
+// (stagingCutDeployed), so the next walk is a fresh one, not the one walk
+// again after a disturbed run. A verdict that no longer reads (its files
+// moved since) needs you, as one refused after its nudge does. The caller
+// judges it only at the PR's open head: a kept verdict of a head the PR
+// left stays unjudged.
 func (e *Engine) judgeKept(ctx context.Context, q *qaSubject, s staging.EnvStatus, sok bool, env config.FactoryStaging, rec *stagingQAEnv,
 	run *stagingQARun) {
 	if !sok || s.State == staging.StateUnknown {
@@ -1710,14 +1772,21 @@ func (e *Engine) judgeKept(ctx context.Context, q *qaSubject, s staging.EnvStatu
 			run.N, textx.ShortSHA(run.Head)), "", e.now())
 		return
 	}
-	dir := e.qaDir(q)
+	dir, ended := e.qaDir(q), run.Ended
 	v, p := e.readStagingVerdict(dir, e.checksDir(q, *run), env, *run)
 	if p != nil {
 		e.runEnds(ctx, q, env, rec, run, walkUnavailable, "the walker's kept verdict no longer reads: "+p.String(), "")
+		run.Ended = ended
 		return
 	}
-	outcome, why := e.judgeWalk(dir, env, run, v, s)
-	e.runEnds(ctx, q, env, rec, run, outcome, why, "")
+	dist := keptDeploy(s, *run)
+	outcome, why := e.judgeWalk(dir, env, run, v, s, dist)
+	cut := ""
+	if outcome == walkDisturbed && dist == deploySince {
+		outcome, cut = walkInterrupted, stagingCutDeployed
+	}
+	e.runEnds(ctx, q, env, rec, run, outcome, why, cut)
+	run.Ended = ended // the walk ended at the cap
 	e.reportWalk(q, env, *run, v)
 }
 

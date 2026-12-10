@@ -5,11 +5,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/staging"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -178,5 +180,109 @@ func TestAVerdictTheCapCannotJudgeIsJudgedOnceTheEnvReads(t *testing.T) {
 	}
 	if evs := r.events(r.task.ID, "staging_qa"); !slices.ContainsFunc(evs, func(ev registry.Event) bool { return strings.Contains(ev.Text, ": passed: ") }) {
 		t.Errorf("events %+v, want the late judgment's", evs)
+	}
+}
+
+// keptAtCap walks the task's void alone to a valid verdict of rows that the
+// cap cannot judge (the env's deployments unread) and returns the run the
+// cap kept, its Ended the cap's time.
+func keptAtCap(t *testing.T, r *stagingQARig, rows ...QARow) stagingQARun {
+	t.Helper()
+	r.cfg.Factory.Repos[0].Staging[2].URL = "" // bastion off: void alone walks
+	run := r.toWalk("void")
+	r.stg.set("void", staging.EnvStatus{State: staging.StateUnknown, Why: "the mirror is not mounted"})
+	r.verdictOf(run, rows, "", voidPage)
+	r.step()
+	r.clock.Add(stagingWalkCap)
+	r.step()
+	got := r.env("void")
+	if len(got.Runs) != 1 || got.Runs[0].Cut != stagingCutUnjudged {
+		t.Fatalf("void past the cap: %+v, want its verdict kept", got.Runs)
+	}
+	return got.Runs[0]
+}
+
+// A kept verdict is judged against what disturbed the walk itself: a
+// deployment the env's status dates after the run ended (the cap) is not
+// one during the walk, so the verdict's bugs are handed; one dated before
+// the cap disturbs it as at a walk's end. A deployment whose time the
+// status does not give is judged with care, said as one since the walk
+// ended: nothing of the verdict counts, the run ends uncounted (cut
+// "deployed"), and the next walk is a fresh one, not the one walk again
+// after a disturbed run.
+func TestAKeptVerdictCountsOnlyADeploymentDuringTheWalk(t *testing.T) {
+	t.Run("a deployment after the cap", func(t *testing.T) {
+		r := newStagingQARig(t)
+		run := keptAtCap(t, r, failRow)
+		r.clock.Add(20 * time.Minute)
+		r.live("void", prHead, run.Ended.Add(10*time.Minute))
+		r.step()
+		r.step()
+		got := r.env("void")
+		if got.Runs[0].Outcome != walkBugs || len(r.handList()) != 1 {
+			t.Fatalf("void after a deployment past the cap: runs %+v, hands %+v; want its bugs handed", got.Runs, r.handList())
+		}
+		if !got.Runs[0].Ended.Equal(run.Ended) {
+			t.Errorf("the judged run ended at %s, want the cap's %s", got.Runs[0].Ended, run.Ended)
+		}
+	})
+	t.Run("a deployment during the walk", func(t *testing.T) {
+		r := newStagingQARig(t)
+		run := keptAtCap(t, r, failRow)
+		r.live("void", prHead, run.Ended.Add(-10*time.Minute))
+		r.step()
+		if got := r.env("void"); got.Runs[0].Outcome != walkDisturbed || !strings.Contains(got.Runs[0].Why, "during the walk") {
+			t.Fatalf("void after a deployment before the cap: %+v, want it disturbed", got.Runs)
+		}
+	})
+	t.Run("a deployment whose time is unknown", func(t *testing.T) {
+		r := newStagingQARig(t)
+		keptAtCap(t, r, failRow)
+		r.stg.set("void", staging.EnvStatus{State: staging.StateLatest, InTip: prHead, DeployedTip: "d-void-later"})
+		r.step()
+		got := r.env("void")
+		if run := got.Runs[0]; run.Outcome != walkInterrupted || run.Cut != stagingCutDeployed || !strings.Contains(run.Why, "since the walk ended") {
+			t.Fatalf("void after a deployment of unknown time: %+v, want its run cut, said as one since the walk ended", got.Runs)
+		}
+		if got.State != StagingQAWaiting || len(r.handList()) != 0 {
+			t.Fatalf("void: %s %q, hands %+v; want it waiting to walk again, nothing handed", got.State, got.Why, r.handList())
+		}
+		r.live("void", prHead, r.clock.Now().Add(-time.Hour)) // a walk waits for a dated deployment
+		next := r.toWalk("void")
+		if next.N != 2 || next.Again != "" {
+			t.Fatalf("the next walk %+v, want a fresh run 2, not the walk again after a disturbed run", next)
+		}
+	})
+}
+
+// A kept verdict at a head the PR left (a new push), or of a PR no longer
+// open, is never judged: it would need you, with an alert, for a head
+// nobody walks any more. The run stays unjudged, and the env goes on with
+// the PR as it is now.
+func TestAKeptVerdictOfAHeadThePRLeftIsNotJudged(t *testing.T) {
+	blocked := QARow{Check: "A1", Result: QARowBlocked, Cause: QACauseApp, Why: "the settings page does not load"}
+	next := strings.Repeat("b", 40)
+	for name, move := range map[string]func(r *stagingQARig){
+		"the PR moved to a new head": func(r *stagingQARig) { r.settled(next) },
+		"the PR closed":              func(r *stagingQARig) { r.prEdit(func(p *PRState) { p.GHState = store.GHClosed }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStagingQARig(t)
+			run := keptAtCap(t, r, blocked)
+			qaAlerts := func() []registry.Event { // the PR's own news (a close) is the task's alert, not QA's
+				return slices.DeleteFunc(r.events(r.task.ID, "alert"), func(ev registry.Event) bool { return !strings.Contains(ev.Text, "QA on void") })
+			}
+			alerts := len(qaAlerts())
+			move(r)
+			r.live("void", prHead, run.TipAt)
+			r.step()
+			got := r.env("void")
+			if got.Runs[0].Cut != stagingCutUnjudged || got.Runs[0].Outcome != walkInterrupted || got.State == StagingQAYou {
+				t.Fatalf("void once its env reads: %s %q, runs %+v; want the old head's verdict left unjudged", got.State, got.Why, got.Runs)
+			}
+			if evs := qaAlerts(); len(evs) != alerts {
+				t.Fatalf("QA alerts %+v, want %d: none for a head the PR left", evs[alerts:], alerts)
+			}
+		})
 	}
 }
