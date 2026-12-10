@@ -20677,13 +20677,16 @@ type SchemaGap struct {
 	DB      string
 	Missing int
 	Newest  string
+	Absent  bool
 }
     SchemaGap is how a copy's development database lacks the code checked out
-    in the copy: the database it read (devDatabase), how many of the versions a
-    load of the code's db/schema.rb records it lacks (dumpedVersions), and the
-    newest of them. Missing is 0 when it lacks none, and when nothing was read:
-    no MySQL, no reset_db, no db/schema.rb that declares a version, or no such
-    database or schema_migrations table.
+    in the copy: the database it read (devDatabase), how many of the versions
+    a load of the code's db/schema.rb records it lacks (dumpedVersions), and
+    the newest of them. Absent is a database with no schema_migrations (no such
+    table, or no such database: a recreation whose reset_db failed after it),
+    which lacks every one of those versions. Missing is 0 when it lacks none,
+    and when nothing was read: no MySQL, no reset_db, or no db/schema.rb that
+    declares a version.
 
 type ScreenOptions struct {
 	Config *config.Config
@@ -42331,6 +42334,11 @@ func Step(ctx context.Context, st *store.Store, subject, name string, fn func(ct
     instead of level "error", and one of a normal stop (ErrStopped) at level
     "info" as "stopped"; either is still a fail row, so the step is not done and
     runs again on resume.
+
+func Unfinished(ctx context.Context, st *store.Store, subject, name string) (bool, error)
+    Unfinished reports whether (subject, name) began in the current generation
+    and has no ok row since: a run that failed, or one cut short before it wrote
+    its end. A step that never began, or one that is done, is not.
 
 func WithFailpoint(ctx context.Context, fp Failpoint) context.Context
     WithFailpoint returns a context whose Step calls consult fp.

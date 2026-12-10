@@ -79,8 +79,8 @@ type qaReloadWait struct {
 // net's words once a boot failed with pending migrations (reset_db_due),
 // else the check of the copy's development database (Copies.SchemaBehind,
 // one query, on the loop within qaSchemaReadCap) when it lacks some of the
-// code's migrations. A read that fails ends nothing: the boot goes ahead,
-// and the net decides.
+// code's migrations or has no schema_migrations. A read that fails ends
+// nothing: the boot goes ahead, and the net decides.
 func (e *Engine) qaReloadDue(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, run qaRun) string {
 	switch {
 	case run.ResetDB != nil || len(repo.ResetDB) == 0:
@@ -98,8 +98,11 @@ func (e *Engine) qaReloadDue(ctx context.Context, t registry.Task, c Copy, repo 
 			textx.Clip(textx.FirstLine(scrub.Text(err.Error())), qaWhyRunes)))
 		return ""
 	}
-	if gap.Missing == 0 {
+	switch {
+	case gap.Missing == 0:
 		return ""
+	case gap.Absent:
+		return fmt.Sprintf("%s's development database %s: reset_db before its server starts", c.Name, gap.lacks())
 	}
 	return fmt.Sprintf("%s's development database lacked %d of the code's migrations (newest %s): reset_db before its server starts",
 		c.Name, gap.Missing, gap.Newest)

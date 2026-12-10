@@ -74,6 +74,9 @@ type copiesRig struct {
 	// change with every run.
 	setupStderr string
 	stderrFor   map[string]string
+	// stderrNext, when it holds a copy's name, is what its next failed
+	// commands write in turn, before stderrFor.
+	stderrNext map[string][]string
 	// atWorkRole and atWorkYou are what the runtime's AtWork answers, and
 	// fixRole and fixYou what its FixAtWork answers.
 	atWorkRole string
@@ -613,10 +616,14 @@ func (r *copiesRig) mise(c execx.Cmd) (execx.Result, error) {
 	if fail {
 		r.mu.Lock()
 		run := len(r.scripts)
+		written := cmp.Or(r.stderrFor[slot], r.setupStderr, "setup failed")
+		if next := r.stderrNext[slot]; len(next) > 0 {
+			written, r.stderrNext[slot] = next[0], next[1:]
+		}
 		stderr := strings.NewReplacer("{copy}", slot, "{dir}", mc.Dir, "{port}", mc.Env["PORT"],
 			"{time}", r.clock.Now().Add(time.Duration(run)*time.Second).UTC().Format(time.RFC3339),
 			"{took}", fmt.Sprintf("%dms", run*run*run+1), "{tmp}", filepath.Join(os.TempDir(), fmt.Sprintf("worktree-setup.%d.log", run)),
-		).Replace(cmp.Or(r.stderrFor[slot], r.setupStderr, "setup failed"))
+		).Replace(written)
 		r.mu.Unlock()
 		return execx.Result{Code: 1, Stderr: []byte(stderr)}, &execx.ExitError{Cmd: c, Code: 1, Stderr: stderr}
 	}
@@ -803,17 +810,25 @@ type copyDBs struct {
 	ins       int
 	inErr     error
 	recreated []string // the databases Recreate emptied, in order
+	// bare are the databases that exist with no table, as Recreate leaves
+	// them: listed, while a read of their schema_migrations is not found
+	// (MySQL's 1146), as it is for a database that does not exist (1049).
+	bare map[string]bool
 }
 
 // Recreate empties database name after the guard, as *mysqlx.Client's
-// does: it is there, with no migration in it.
+// does: it drops it and creates it again, with no table in it.
 func (d *copyDBs) Recreate(_ context.Context, name string, g mysqlx.Guard) error {
 	if err := g.Check(name); err != nil {
 		return err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.version[name] = map[string]bool{}
+	delete(d.version, name)
+	if d.bare == nil {
+		d.bare = map[string]bool{}
+	}
+	d.bare[name] = true
 	d.recreated = append(d.recreated, name)
 	return nil
 }
@@ -832,6 +847,7 @@ func (d *copyDBs) set(version string, names ...string) {
 	defer d.mu.Unlock()
 	for _, n := range names {
 		d.version[n] = map[string]bool{version: true}
+		delete(d.bare, n)
 	}
 }
 
@@ -851,6 +867,7 @@ func (d *copyDBs) load(dir string, names ...string) {
 	defer d.mu.Unlock()
 	for _, n := range names {
 		d.version[n] = maps.Clone(vs)
+		delete(d.bare, n)
 	}
 }
 
@@ -893,6 +910,12 @@ func (d *copyDBs) ListPrefixed(_ context.Context, prefixes []string) ([]mysqlx.D
 	}
 	var out []mysqlx.Database
 	for n := range d.version {
+		slug, ok := mysqlx.Slug(n)
+		if ok && slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(n, p) }) {
+			out = append(out, mysqlx.Database{Name: n, Slug: slug, SizeMB: 1})
+		}
+	}
+	for n := range d.bare {
 		slug, ok := mysqlx.Slug(n)
 		if ok && slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(n, p) }) {
 			out = append(out, mysqlx.Database{Name: n, Slug: slug, SizeMB: 1})
@@ -950,6 +973,7 @@ func (d *copyDBs) DropAll(_ context.Context, names []string, _ mysqlx.Guard) []m
 	var out []mysqlx.DropResult
 	for _, n := range names {
 		delete(d.version, n)
+		delete(d.bare, n)
 		out = append(out, mysqlx.DropResult{Name: n})
 	}
 	return out

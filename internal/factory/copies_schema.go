@@ -50,23 +50,34 @@ const kindCopyResetDB = "factory.copy_reset_db"
 // SchemaGap is how a copy's development database lacks the code checked out
 // in the copy: the database it read (devDatabase), how many of the versions
 // a load of the code's db/schema.rb records it lacks (dumpedVersions), and
-// the newest of them. Missing is 0 when it lacks none, and when nothing was
-// read: no MySQL, no reset_db, no db/schema.rb that declares a version, or
-// no such database or schema_migrations table.
+// the newest of them. Absent is a database with no schema_migrations (no
+// such table, or no such database: a recreation whose reset_db failed after
+// it), which lacks every one of those versions. Missing is 0 when it lacks
+// none, and when nothing was read: no MySQL, no reset_db, or no db/schema.rb
+// that declares a version.
 type SchemaGap struct {
 	DB      string
 	Missing int
 	Newest  string
+	Absent  bool
 }
 
 // lacks says what gap lacks ("" for nothing), as a claim's reset_db names
-// it: "<db> lacks 3 of the code's migrations (newest <v>)".
+// it: "<db> lacks 3 of the code's migrations (newest <v>)", or "<db> has no
+// schema_migrations".
 func (g SchemaGap) lacks() string {
-	if g.Missing == 0 {
+	switch {
+	case g.Missing == 0:
 		return ""
+	case g.Absent:
+		return noSchemaMigrations(g.DB)
 	}
 	return fmt.Sprintf("%s lacks %d of the code's migrations (newest %s)", g.DB, g.Missing, g.Newest)
 }
+
+// noSchemaMigrations is why database db, which has no schema_migrations
+// (mysqlx.ErrNotFound: no such table or no such database), needs reset_db.
+func noSchemaMigrations(db string) string { return db + " has no schema_migrations" }
 
 // schemaGap is how copy cp's development database lacks the code checked
 // out in it: one query (SchemaMigrationsIn) for the versions a load of the
@@ -74,9 +85,10 @@ func (g SchemaGap) lacks() string {
 // one is a migration not dumped yet (a task's own, which its writer runs
 // and whose migrate dumps db/schema.rb): it is never asked, so it never
 // reloads the database, and since a schema load records every version it
-// asks, one reload meets the check. Only the development database is read:
-// a reload loads every database, and a shard or reporting database that is
-// behind shows in QA's boot (qaPendingMigrations).
+// asks, one reload meets the check. A database with no schema_migrations
+// lacks them all (Absent). Only the development database is read: a reload
+// loads every database, and a shard or reporting database that is behind
+// shows in QA's boot (qaPendingMigrations).
 func (c *copySet) schemaGap(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) (SchemaGap, error) {
 	db := devDatabase(repo.Pool().DBNames(slots.SlotDBSlug(sl)))
 	if c.my == nil || db == "" || len(repo.ResetDB) == 0 {
@@ -89,7 +101,7 @@ func (c *copySet) schemaGap(ctx context.Context, repo config.FactoryRepo, sl sto
 	have, err := c.my.SchemaMigrationsIn(ctx, db, want)
 	switch {
 	case errors.Is(err, mysqlx.ErrNotFound):
-		return SchemaGap{}, nil
+		return SchemaGap{DB: db, Missing: len(want), Newest: want[0], Absent: true}, nil
 	case err != nil:
 		return SchemaGap{}, fmt.Errorf("the migrations of %s: %w", db, err)
 	}

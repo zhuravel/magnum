@@ -108,6 +108,26 @@ func Done(ctx context.Context, st *store.Store, subject, name string) (bool, err
 	return st.StepDone(ctx, subject, name)
 }
 
+// Unfinished reports whether (subject, name) began in the current generation
+// and has no ok row since: a run that failed, or one cut short before it
+// wrote its end. A step that never began, or one that is done, is not.
+func Unfinished(ctx context.Context, st *store.Store, subject, name string) (bool, error) {
+	evs, err := st.EventsBySubject(ctx, subject, 0)
+	if err != nil {
+		return false, fmt.Errorf("step %s %s: %w", subject, name, err)
+	}
+	last := "" // the step's last phase in the current generation
+	for _, e := range evs {
+		switch {
+		case e.Kind == store.KindStepReset:
+			last = ""
+		case e.Kind == store.KindStep && store.Deref(e.Step) == name:
+			last = store.Deref(e.Phase)
+		}
+	}
+	return last == store.PhaseBegin || last == store.PhaseFail, nil
+}
+
 // ResetSubject starts a new step generation for subject: earlier ok rows are
 // kept for history but no longer cause steps to be skipped.
 func ResetSubject(ctx context.Context, st *store.Store, subject string) error {
