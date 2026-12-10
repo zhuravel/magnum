@@ -6,7 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // busyClaims has every fix claim of rig h find no checkout free, or, with
@@ -232,5 +236,386 @@ func TestAnOperatorsFixDuringTheBackoffStartsAtOnce(t *testing.T) {
 	}
 	if f := r.ledger().StartFail; f != nil {
 		t.Fatalf("the backoff %+v after your fix, want none", f)
+	}
+}
+
+// errResetFails is the live claim's failure: reset_db's schema load in the
+// fix copy, which MySQL refuses, its error naming the copy's folder and a
+// variable's value.
+var errResetFails = errors.New("claim factory4 for example/shop#7: step slot:factory4:fix:1:aaaaaaa reset_db: step " +
+	"slot:factory4:fix:1:aaaaaaa reset_db_load: bin/rails db:schema:load in factory4: exit status 1: load of " +
+	"/Volumes/Work/copies/factory4/db/schema.rb failed (RAILS_ENV=development)\nMysql2::Error: Cannot drop table 'accounts' " +
+	"referenced by a foreign key constraint")
+
+// newStartFailsRig is the look rig on the shop PR with a colleague's
+// thread to fix, which magnum's registry reads open at headA: what a wait
+// on you counts against (fixAlertPR).
+func newStartFailsRig(t *testing.T) *lookRig {
+	t.Helper()
+	r := newLookRig(t)
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.fixes.setCI(func(c *FixCIPR) {
+		c.Found, c.PR.Number, c.PR.HeadSHA, c.PR.GHState, c.PR.State = true, shopPR.Number, headA, store.GHOpen, store.PRReviewed
+	})
+	return r
+}
+
+// failStarts has autofix start the shop PR's loop n times, each one once
+// the backoff before it passed, each claim failing with err.
+func (r *lookRig) failStarts(err error, n int) {
+	r.t.Helper()
+	r.failingClaims(err)
+	for range n {
+		if f := r.ledger().StartFail; f != nil && f.Next.After(r.clock.Now()) {
+			r.clock.Add(f.Next.Sub(r.clock.Now()))
+		}
+		r.fixTick()
+	}
+}
+
+// needsNow is what waits on you now, as needs.json lists it (no alert read).
+func (r *lookRig) needsNow() []NeedItem {
+	r.t.Helper()
+	tasks, err := r.reg.Tasks(r.ctx)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return r.e.needsOf(r.ctx, tasks, nil)
+}
+
+// startFailsNeed is the shop PR's item of what waits on you (false: none).
+func (r *lookRig) startFailsNeed() (NeedItem, bool) {
+	r.t.Helper()
+	for _, n := range r.needsNow() {
+		if n.Key == prLabel(shopPR) {
+			return n, true
+		}
+	}
+	return NeedItem{}, false
+}
+
+// startFailsAlerts are the alerts that failed starts wait on you.
+func (r *lookRig) startFailsAlerts() []registry.Event {
+	return r.eventsWith("alert", fixwork.StartFailsLead)
+}
+
+// The live case (W0.5): a fix loop whose claim failed in reset_db about a
+// hundred times over nine days was never in NEEDS YOU, and autofix's
+// backoff went on alone. Three failed starts in a row of one class on one
+// head now wait on you: needs.json lists the PR by its key, naming the
+// class, how many tries since when, the error's first line (with no path
+// and no variable's value) and when autofix tries next, with your moves and
+// the factory's pick. Two do not.
+func TestThreeFailedStartsOfOneClassWaitOnYouInNeeds(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 2)
+	if n, ok := r.startFailsNeed(); ok {
+		t.Fatalf("two failed starts wait on you: %+v", n)
+	}
+	first := r.ledger().StartFail.Since
+	r.failStarts(errResetFails, 1)
+	f := r.ledger().StartFail
+	if f == nil || f.Run != 3 || f.Fails != 3 || f.Cause != startCauseResetDB || !f.Since.Equal(first) {
+		t.Fatalf("the backoff %+v after three failed resets, want a run of 3 since the first", f)
+	}
+	n, ok := r.startFailsNeed()
+	if !ok {
+		t.Fatalf("needs %+v, want the PR whose start failed three times", r.needsNow())
+	}
+	now := r.clock.Now()
+	for _, want := range []string{"example/shop#7 needs you: " + fixwork.StartFailsLead + "3 times in a row at aaaaaaa since",
+		"(" + startCauseResetDB + "): claim factory4 for example/shop#7:", "bin/rails db:schema:load in factory4",
+		"load of … failed (RAILS_ENV=…)", "autofix tries again at " + fixwork.WaitClock(f.Next, now), "the factory picks (2)",
+		"(2) recreate the copy's databases and retry: `magnum fix --recreate-dbs example/shop#7`",
+		"(1) retry now: `magnum fix example/shop#7`", "(3) stop autofix on it: `magnum fix --off example/shop#7`"} {
+		if !strings.Contains(n.Words, want) {
+			t.Errorf("the need's words %q lack %q", n.Words, want)
+		}
+	}
+	for _, leak := range []string{"/Volumes", "development", "Cannot drop table"} {
+		if strings.Contains(n.Words, leak) {
+			t.Errorf("the need's words %q name %q: a path, a variable's value or a line past the first", n.Words, leak)
+		}
+	}
+	if n.Kind != NeedPR || n.Line != "example/shop#7 "+startFailsShort || n.Wait != startFailsShort || n.Repo != shopPR.Repo ||
+		n.PR != shopPR.Number || !n.Since.Equal(first.UTC()) {
+		t.Errorf("the need %+v", n)
+	}
+}
+
+// A failure of another class starts the run again: two failed resets and
+// a refused MySQL wait on nobody, and two more refusals (three of that
+// class in a row) do, naming that class.
+func TestADifferentClassStartsTheRunOfFailedStartsAgain(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 2)
+	r.failStarts(errDBRefused, 1)
+	if f := r.ledger().StartFail; f == nil || f.Fails != 3 || f.Run != 1 || f.Cause != startCauseDBRefuses {
+		t.Fatalf("the backoff %+v, want 3 failures in a row and a run of 1 of the new class", f)
+	}
+	if n, ok := r.startFailsNeed(); ok {
+		t.Fatalf("a run of one waits on you: %+v", n)
+	}
+	r.failStarts(errDBRefused, 2)
+	n, ok := r.startFailsNeed()
+	if !ok || !strings.Contains(n.Words, "3 times in a row") || !strings.Contains(n.Words, "("+startCauseDBRefuses+")") ||
+		!strings.Contains(n.Words, "the factory picks (1)") || strings.Contains(n.Words, "--recreate-dbs") {
+		t.Fatalf("needs %+v, want the PR for three refusals in a row, retry picked, no recreate offered", r.needsNow())
+	}
+}
+
+// The run's first failure alerts as news (once per head and cause), its
+// third that it waits on you, and then at most one alert an hour while it
+// lasts, each with the count so far: the fourth, 20 minutes after the
+// third, says nothing, and the fifth, an hour after it, alerts again. The
+// first's mark (once per head and cause: startTrouble) holds back none of
+// them; each is an alert event of its own, which the toasts' dedupe store
+// keys by the event (alertKey), so it holds back none either. The first's
+// alert names the error's first line as the wait does, with no path and no
+// variable's value.
+func TestFailedStartsAlertAtTheFirstAndTheThirdThenHourly(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 2)
+	evs := r.eventsWith("alert", endedEarlyLead)
+	if len(evs) != 1 {
+		t.Fatalf("alerts %+v after two failures, want the first's", r.events(0, "alert"))
+	}
+	if first := evs[0].Text; !strings.Contains(first, "load of … failed (RAILS_ENV=…)") || strings.Contains(first, "/Volumes") ||
+		strings.Contains(first, "development") {
+		t.Fatalf("the first's alert %q, want the error's line with no path and no value", first)
+	}
+	if evs := r.startFailsAlerts(); len(evs) != 0 {
+		t.Fatalf("waits on you alerted after two failures: %+v", evs)
+	}
+	r.failStarts(errResetFails, 1)
+	evs = r.startFailsAlerts()
+	if len(evs) != 1 || !strings.Contains(evs[0].Text, "3 times in a row") || !strings.Contains(evs[0].Text, startCauseResetDB) {
+		t.Fatalf("alerts %+v after the third failure, want one that it waits on you", r.events(0, "alert"))
+	}
+	if a, ok := readFixAlert(evs[0].Text); !ok || a.kind != fixAlertStartFails || a.line() != "example/shop#7 "+startFailsShort ||
+		!r.e.alertCounts(r.ctx, nil, evs[0]) {
+		t.Fatalf("the alert reads %+v (%v), counts %v; want a wait on you that stands", a, ok, r.e.alertCounts(r.ctx, nil, evs[0]))
+	}
+	r.failStarts(errResetFails, 1)
+	if f := r.ledger().StartFail; f.Run != 4 || r.clock.Now().Sub(f.AlertedAt) >= fixwork.StartFailsAlertEvery || len(r.startFailsAlerts()) != 1 {
+		t.Fatalf("after the fourth failure within the hour: %+v, %d alerts; want still one", f, len(r.startFailsAlerts()))
+	}
+	r.failStarts(errResetFails, 1)
+	evs = r.startFailsAlerts()
+	if len(evs) != 2 || !strings.Contains(evs[1].Text, "5 times in a row") {
+		t.Fatalf("alerts %+v after the fifth failure an hour after the third's, want a second with the count", evs)
+	}
+	if evs := r.eventsWith("alert", endedEarlyLead); len(evs) != 1 {
+		t.Fatalf("news alerts %+v, want still the first's alone", evs)
+	}
+}
+
+// The wait never stops the healing: while failed starts wait on you,
+// autofix's verdict still says the backoff and starts the loop again once
+// it passed; a turn that goes out ends the wait, in needs.json and in its
+// alert, which no longer counts.
+func TestAutofixBackoffGoesOnWhileFailedStartsWaitOnYouAndATurnEndsTheWait(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 3)
+	if _, ok := r.startFailsNeed(); !ok {
+		t.Fatal("three failed starts do not wait on you")
+	}
+	r.wantOpen(fixwork.OpenWaits, "the fix loop's start failed at aaaaaaa ("+startCauseResetDB+"; 3 failures in a row): autofix starts it again at")
+	r.failStarts(errResetFails, 1)
+	if n := r.autofixStarts(); n != 4 {
+		t.Fatalf("%d starts, want autofix's fourth once the backoff passed while the PR waits on you", n)
+	}
+	alert := r.startFailsAlerts()[0]
+	r.failingClaims(nil)
+	r.clock.Add(r.ledger().StartFail.Next.Sub(r.clock.Now()))
+	r.fixTick()
+	r.fixTick()
+	if n := r.fixersOf(shopPR); n != 1 {
+		t.Fatalf("%d fixers, want the turn out once the claim took", n)
+	}
+	if n, ok := r.startFailsNeed(); ok {
+		t.Fatalf("a loop whose turn went out still waits on you: %+v", n)
+	}
+	if r.e.alertCounts(r.ctx, nil, alert) {
+		t.Fatalf("the alert %q still counts after the turn went out", alert.Text)
+	}
+}
+
+// Fix off is your answer to failed starts that wait on you (the card's
+// (3)): neither needs.json nor the alert counts the PR then.
+func TestFixOffEndsTheWaitOfFailedStarts(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 3)
+	alert := r.startFailsAlerts()[0]
+	if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("fix off: %s %q", q.State, q.Result)
+	}
+	if n, ok := r.startFailsNeed(); ok {
+		t.Fatalf("a PR out of the factory's fixes still waits on you for its failed starts: %+v", n)
+	}
+	if r.e.alertCounts(r.ctx, nil, alert) {
+		t.Fatalf("the alert %q still counts after fix off", alert.Text)
+	}
+}
+
+// The wait of failed starts stands only while the factory's autofix still
+// works the PR at the head they failed at (the reviewer's P2-2 on W0.5): a
+// PR handed back to magnum, a watch whose autofix is no longer "open", or a
+// push magnum's registry reads before the look does is in neither
+// needs.json nor the alert's count at once, and the look that no longer
+// looks at the PR ends the backoff, so no stale wait comes back.
+func TestTheWaitOfFailedStartsEndsWhenThePRLeavesTheFactorysAutofix(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		leave func(r *lookRig)
+		ends  bool // the next tick's look ends the backoff
+	}{
+		{"handed back to magnum", func(r *lookRig) {
+			r.fixes.mu.Lock()
+			delete(r.fixes.owners, shopPR)
+			r.fixes.mu.Unlock()
+		}, true},
+		{"on its way back to magnum", func(r *lookRig) {
+			r.fixes.mu.Lock()
+			r.fixes.owners[shopPR] = fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: flipAt, Flipped: flipAt}
+			r.fixes.mu.Unlock()
+		}, true},
+		{"autofix no longer open", func(r *lookRig) { r.cfg.Pipeline.Autofix = config.AutofixOwn }, true},
+		// the reviewer's P3-3 on 8ef4cf3f: with the key off the factory refuses every move of the card
+		{"the factory's fixes key off", func(r *lookRig) { r.cfg.Factory.Fix = config.FactoryFixOff }, true},
+		{"a push", func(r *lookRig) { r.fixes.setCI(func(c *FixCIPR) { c.PR.HeadSHA = headB }) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newStartFailsRig(t)
+			r.failStarts(errResetFails, 3)
+			alert := r.startFailsAlerts()[0]
+			c.leave(r)
+			if n, ok := r.startFailsNeed(); ok {
+				t.Fatalf("the PR still waits on you: %+v", n)
+			}
+			if r.e.alertCounts(r.ctx, nil, alert) {
+				t.Fatalf("the alert %q still counts", alert.Text)
+			}
+			if !c.ends {
+				return
+			}
+			r.failingClaims(nil)
+			r.fixTick()
+			if w := r.work(r.w.ID); w.Ledger.StartFail != nil {
+				t.Fatalf("the backoff %+v after the look left the PR, want it ended", w.Ledger.StartFail)
+			}
+		})
+	}
+}
+
+// Your stop (K) of autofix's retry, while its claim waits, holds autofix off
+// the head: the wait stands, and what waits on you says your stop holds
+// autofix, never a next try that will not come (the reviewer's P3-3 on
+// 8ef4cf3f).
+func TestTheWaitOfFailedStartsSaysYourStopInPlaceOfANextTry(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 3)
+	r.clock.Add(r.ledger().StartFail.Next.Sub(r.clock.Now()))
+	r.busyClaims(true)
+	r.fixTick()
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("the stop: %s %q", q.State, q.Result)
+	}
+	r.fixTick()
+	n, ok := r.startFailsNeed()
+	if !ok || !strings.Contains(n.Words, "your stop holds autofix off aaaaaaa") || strings.Contains(n.Words, "autofix tries again at") {
+		t.Fatalf("needs %+v, want the wait naming your stop and no next try", r.needsNow())
+	}
+}
+
+// The class of a failed start comes from the claim's step that failed, not
+// from words an error may hold anywhere (the reviewer's P3-4 on 8ef4cf3f):
+// a failure in reset_db, its load, or the recreate you asked is a reset of
+// the copy's databases, whatever script reset_db runs; MySQL's refusal
+// (connection refused, can't connect, a socket, access denied) is the
+// machine's database, which a recreate never cures, in reset_db too; a
+// failure of another step that names db:schema:load is the claim's.
+func TestTheClassOfAFailedStartComesFromItsStep(t *testing.T) {
+	step := func(name, rest string) string {
+		return failClaimLead + "claim factory4 for example/shop#7: step slot:factory4:fix:1:aaaaaaa " + name + ": " + rest
+	}
+	for _, c := range []struct{ why, want string }{
+		{failClaimLead + errResetFails.Error(), startCauseResetDB},
+		{step("reset_db", "bin/setup-db in factory4: exit status 1"), startCauseResetDB},
+		{step(recreateAskedStep, "recreate talkable_test__factory4: exit status 1"), startCauseResetDB},
+		{step("guard", "MySQL refused with 3730: "+slots.Refused3730), startCauseResetDB},
+		{step("reset_db", "Mysql2::Error::ConnectionError: Can't connect to MySQL server on '127.0.0.1' (61)"), startCauseDBRefuses},
+		{step("reset_db", "Can't connect to local MySQL server through socket '/tmp/mysql.sock' (2)"), startCauseDBRefuses},
+		{step("reset_db", "Mysql2::Error: Access denied for user 'root'@'localhost'"), startCauseDBRefuses},
+		{step("readiness", "the copy is behind: run bin/rails db:schema:load"), startCauseClaim},
+		{failClaimLead + "claim factory4: reset_db is not configured", startCauseClaim},
+	} {
+		if got := startFailCause(c.why); got != c.want {
+			t.Errorf("startFailCause(%q) = %q, want %q", c.why, got, c.want)
+		}
+	}
+}
+
+// The events of a failed start (fix.failed, and fix.claim's failure) leave
+// out the paths and the variables' values the wait leaves out (the
+// reviewer's P3-6 on 8ef4cf3f): `magnum logs` and the screens' event views
+// show them.
+func TestTheEventsOfAFailedStartLeaveOutPathsAndValues(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 1)
+	for _, kind := range []string{"fix.failed", "fix.claim"} {
+		evs := r.eventsWith(kind, "reset_db_load")
+		if len(evs) == 0 {
+			t.Fatalf("%s %+v, want the failed start's", kind, r.events(0, kind))
+		}
+		for _, ev := range evs {
+			if strings.Contains(ev.Text, "/Volumes") || strings.Contains(ev.Text, "development") {
+				t.Errorf("%s says %q: a path or a variable's value", kind, ev.Text)
+			}
+		}
+	}
+}
+
+// The line a wait on you names leaves out every absolute or home path and
+// every variable's value, wherever they stand in it (the reviewer's P3 on
+// W0.5): after a backtick, an angle bracket, an at sign or a pipe, and a
+// quoted assignment as a whole; a path relative to the copy stays.
+func TestTheLineOfAFailedStartLeavesOutPathsAndValues(t *testing.T) {
+	for _, c := range []struct{ why, want string }{
+		{"load of `/Users/alice/copies/factory4/db/schema.rb` failed", "load of `…` failed"},
+		{"read <~/work/factory4/.env> failed", "read <…> failed"},
+		{"git@/srv/git/shop.git refused", "git@… refused"},
+		{"exit 1|/opt/tools/bin/mysql: refused", "exit 1|…: refused"},
+		{"env 'APP_DIR=a b' was refused", "env 'APP_DIR=…' was refused"},
+		{`env "APP_LABEL=x y z", then it failed`, `env "APP_LABEL=…", then it failed`},
+		{"RAILS_ENV=development bin/rails db:schema:load failed", "RAILS_ENV=… bin/rails db:schema:load failed"},
+		{"./bin/setup and db/schema.rb in factory4", "./bin/setup and db/schema.rb in factory4"},
+	} {
+		if got := startFailLine(c.why); got != c.want {
+			t.Errorf("startFailLine(%q) = %q, want %q", c.why, got, c.want)
+		}
+	}
+	// A URL's password goes too (the reviewer's P2 on e6316b30): the scrub
+	// reads the URL before the path pass cuts it.
+	for _, c := range []struct{ why, secret string }{
+		{"reset_db: Access denied for mysql2://root:s3cretpw@localhost:3306/shop_dev", "s3cretpw"},
+		{"could not connect to postgres://app:pgs3cret@db.internal:5432/shop", "pgs3cret"},
+		{"fetch https://user:token@host/x failed", "token"},
+		{"redis://:r3dispw@cache:6379 refused the connection", "r3dispw"},
+		// the reviewer's P3-1 on 8ef4cf3f: credentials the scrub does not read
+		{"connect root:hunter2@localhost failed", "hunter2"},
+		{"dsn root:hunter3@tcp(127.0.0.1:3306)/shop", "hunter3"},
+		{"url=//root:hunter4@host/db", "hunter4"},
+		{"mysql2://root:p#ss5@127.0.0.1/shop", "p#ss5"},
+		{"mysql2://root:p/ss6@db/shop", "p/ss6"},
+		{"bin/db --password hunter7 refused", "hunter7"},
+		{"bin/db --password=hunter8 refused", "hunter8"},
+		{"my_secret_value=hunter9 refused", "hunter9"},
+		{"api_token_key: 'tok en10' refused", "en10"},
+		{"db_password_file=hunter11 refused", "hunter11"},
+	} {
+		if got := startFailLine(c.why); strings.Contains(got, c.secret) {
+			t.Errorf("startFailLine(%q) = %q, which names the secret %q", c.why, got, c.secret)
+		}
 	}
 }

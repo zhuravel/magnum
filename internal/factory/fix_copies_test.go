@@ -51,6 +51,9 @@ type fakeFixes struct {
 	onMove     func(head string) // runs at each move that answers, with no lock held (a rig's checkout follows it)
 	clone      string
 	cloneErr   error
+	// recreates says, for each claim, whether it carried your ask to
+	// recreate the fix copy's databases (fixwork.Ledger.Recreate).
+	recreates []bool
 }
 
 func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string) (FixCheckout, error) {
@@ -95,9 +98,10 @@ func (f *fakeCopies) fixMoves() []string {
 	return slices.Clone(f.fix.moves)
 }
 
-func (f *fakeCopies) ClaimFix(ctx context.Context, _ registry.PRWork) (FixCheckout, error) {
+func (f *fakeCopies) ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error) {
 	f.mu.Lock()
 	f.fix.claims++
+	f.fix.recreates = append(f.fix.recreates, w.Ledger.Recreate.For(w.Head)) // the claim at the work's head, as GitHub has it
 	block, cloning := f.fix.block, f.fix.cloning
 	f.mu.Unlock()
 	if cloning != "" {

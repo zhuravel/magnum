@@ -343,7 +343,8 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 // the next look decides on the PR.
 func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	autofix := e.autofixQueued(w)
-	e.dropAsk(w) // fix_open_start.go
+	e.dropAsk(w)              // fix_open_start.go
+	e.dropRecreate(ctx, w.ID) // fix_recreate.go: your ask to recreate the copy's databases goes with the fix that carried it
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, registry.PRWorkIdle, nil); err != nil {
 		e.log.Warn("fix lane: drop a queued fix whose head moved", "work", w.ID, "err", err)
 	}
@@ -413,8 +414,14 @@ func (e *Engine) reviewDescribes(repo string, number int, sha string) bool {
 // checkout: a refusal at the owner row's second read (startTurn, after the
 // claim) leaves the claimed checkout to the idle sweep, which lets it go
 // once the work stayed idle for fixIdleEnd (payFixDebts), and a retry of
-// the same cycle gets the checkout it holds (claimFix).
+// the same cycle gets the checkout it holds (claimFix). A start refused for
+// good drops your ask to recreate the fix copy's databases with it
+// (fix_recreate.go): no later claim, autofix's at the same head among
+// them, recreates them unasked.
 func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string, retry bool) {
+	if !retry {
+		e.dropRecreate(ctx, w.ID)
+	}
 	if !retry && w.Cycle > 1 { // a loop's next cycle: the loop ends, its calls with it
 		w.Phase = registry.PRWorkFixing
 		e.releaseLease(ctx, w)
@@ -442,8 +449,10 @@ func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string,
 }
 
 // dropQueued moves PR work w's queued fix back to idle, saying why
-// (fix.refused).
+// (fix.refused), and drops your ask to recreate the fix copy's databases
+// with it (fix_recreate.go).
 func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) {
+	e.dropRecreate(ctx, w.ID)
 	if w.Cycle > 1 { // a loop's next cycle: the loop ends, its calls with it
 		e.cycleNotStarted(ctx, w, why)
 		return

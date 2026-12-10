@@ -187,7 +187,7 @@ func cleanTaskCard(c TaskCard) TaskCard {
 	c.OpensNothing, c.StagingUnread = cleanText(c.OpensNothing), cleanText(c.StagingUnread)
 	c.Report, c.Learned, c.Hints = cleanAll(c.Report), cleanAll(c.Learned), cleanHints(c.Hints)
 	c.StagingQA, c.StackLine = cleanAll(c.StagingQA), cleanText(c.StackLine)
-	c.Links, c.FixNeeds, c.Findings = cleanAll(c.Links), cleanAll(c.FixNeeds), cleanAll(c.Findings)
+	c.Links, c.FixNeeds, c.Findings, c.Options = cleanAll(c.Links), cleanAll(c.FixNeeds), cleanAll(c.Findings), cleanAll(c.Options)
 	// The painter draws none of these (a path the pager opens, a page b and t
 	// open, the words of a y/N or a note, which the footer cleans again), and
 	// only the painter's copy changes: m.data's own are what the keys use.

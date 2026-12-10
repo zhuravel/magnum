@@ -21,17 +21,19 @@ import (
 // holdAutofix records your stop of PR work w's loop at its head in the
 // look's ledger (fixwork.StopHold): autofix starts no loop on that head
 // until it moves, magnum reviews the PR again, or you ask for a fix. It
-// raises no attention or alert: you made the stop. It returns the hold in
-// the stop's words ("" when nothing was held: no head, or a ledger that
-// cannot be written, logged).
+// raises no attention or alert: you made the stop. Your ask to recreate the
+// fix copy's databases ends with the stop (fix_recreate.go). It returns the
+// hold in the stop's words ("" when nothing was held: no head, or a ledger
+// that cannot be written, logged).
 func (e *Engine) holdAutofix(ctx context.Context, w registry.PRWork) string {
 	if w.Head == "" {
+		e.dropRecreate(ctx, w.ID)
 		return ""
 	}
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
 	if err == nil {
 		l := cur.Ledger
-		l.Stopped = &fixwork.StopHold{Head: w.Head, At: e.now().UTC()}
+		l.Stopped, l.Recreate = &fixwork.StopHold{Head: w.Head, At: e.now().UTC()}, nil
 		err = e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) })
 	}
 	if err != nil {
@@ -44,13 +46,19 @@ func (e *Engine) holdAutofix(ctx context.Context, w registry.PRWork) string {
 // endAutofixHolds ends what keeps autofix off PR work w (your stop's hold,
 // the failed starts' backoff) when you ask for a fix (`magnum fix`, its
 // decide, `--on`): your own fix is never held, and autofix goes on after it.
-func (e *Engine) endAutofixHolds(ctx context.Context, w registry.PRWork) {
+// Your ask to recreate the fix copy's databases (fix_recreate.go) stays only
+// for a fix queued at the head it was asked at (head; "" for none: `--on`).
+func (e *Engine) endAutofixHolds(ctx context.Context, w registry.PRWork, head string) {
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
-	if err != nil || cur.Ledger.Stopped == nil && cur.Ledger.StartFail == nil {
+	keep := cur.Ledger.Recreate.For(head)
+	if err != nil || cur.Ledger.Stopped == nil && cur.Ledger.StartFail == nil && (cur.Ledger.Recreate == nil || keep) {
 		return
 	}
 	l := cur.Ledger
 	l.Stopped, l.StartFail = nil, nil
+	if !keep {
+		l.Recreate = nil
+	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
 		e.log.Warn("fix lane: end the holds of autofix at your fix", "work", w.ID, "err", err)
 	}

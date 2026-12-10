@@ -265,6 +265,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixRecreate is D on your PR ref whose factory fix failed to start for
+	// its fix copy's databases (FactoryPR.RecreateDBs): `magnum fix
+	// --recreate-dbs`, the factory's fix whose claim recreates that copy's
+	// databases first. The screen asked y/N first.
+	FixRecreate(ctx context.Context, ref string) (ActionResult, error)
 	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
 	// seen, the digest of the attention the screen showed (one that changed
 	// since is refused), through the board's call, which routes it by
@@ -1587,6 +1592,9 @@ func (m factoryModel) homeHints() []hint {
 			enter = "answer"
 		}
 		hs = append(hs, hint{"enter", enter}, hint{"f", "fix"}, hint{"F", prFixOffVerb(*r.PR)})
+		if r.PR.RecreateDBs {
+			hs = append(hs, recreateHint)
+		}
 		if r.PR.Fixing {
 			hs = append(hs, hint{"K", "stop"})
 		}

@@ -507,6 +507,18 @@ func (a *factoryActions) FixOff(ctx context.Context, ref string, off bool) (tui.
 	return a.board.FixOff(ctx, ref, off)
 }
 
+// FixRecreate is D on your PR ref (`magnum fix --recreate-dbs`): the
+// factory's fix whose claim recreates the fix copy's databases first; the
+// screen asked first.
+func (a *factoryActions) FixRecreate(ctx context.Context, ref string) (tui.ActionResult, error) {
+	if a.board == nil {
+		return tui.ActionResult{}, errNoBoard
+	}
+	return a.board.do(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
+		return fixMain(ctx, c, d, ref, fixOpts{yes: true, recreateDBs: true, surface: screenSurface})
+	})
+}
+
 // Abort stops what runs on your PR ref (its fix loop, the re-review the
 // loop forced), as the board's K does (magnum abort: the factory's stop of
 // its loop for a PR it fixes); the screen asked first.

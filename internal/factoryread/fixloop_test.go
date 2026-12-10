@@ -272,6 +272,35 @@ func TestAFixLoopReadsTheHeadItsKeptAttentionWasKeptAt(t *testing.T) {
 	}
 }
 
+// The backoff after a loop's failed starts reads from the PR work's ledger
+// with the run of its class (FixLoop.Look.StartFail), which the factory
+// screen puts in NEEDS YOU once it waits on you; a ledger without one reads
+// none. Your stop's hold reads beside it (FixLoop.Look.Stopped), which the
+// wait names in place of a next try. Mutant: the ledger's start_fail, or
+// its stopped, not read.
+func TestAFixLoopReadsTheBackoffOfItsFailedStarts(t *testing.T) {
+	ledger := `{"start_fail":{"head":"c3c3c3c3c3","fails":4,"cause":"its copy's databases could not be reset","at":"2026-11-16T09:00:00Z",` +
+		`"next":"2026-11-16T09:40:00Z","run":3,"since":"2026-11-16T08:20:00Z","line":"claim factory4: reset_db failed"},` +
+		`"stopped":{"head":"c3c3c3c3c3","at":"2026-11-16T09:10:00Z"}}`
+	l := loopsLayout(t, loopRow("example/shop", 7, "idle", 0, ""), loopRow("example/shop", 8, "idle", 0, ""),
+		`UPDATE pr_work SET ledger_json = '`+strings.ReplaceAll(ledger, "'", "''")+`' WHERE number = 7`)
+	loops, err := ReadFixLoops(context.Background(), l, []PR{{"example/shop", 7}, {"example/shop", 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seven, _ := loops.Of("example/shop", 7)
+	if f := seven.Look.StartFail; f == nil || f.Run != 3 || f.Fails != 4 || f.Cause != "its copy's databases could not be reset" ||
+		f.Line != "claim factory4: reset_db failed" || !f.OnYou("c3c3c3c3c3") {
+		t.Errorf("#7's backoff %+v, want the run of 3 that waits on you", f)
+	}
+	if s := seven.Look.Stopped; !s.Holds("c3c3c3c3c3", time.Time{}) {
+		t.Errorf("#7's stop %+v, want your stop's hold of its head", s)
+	}
+	if eight, _ := loops.Of("example/shop", 8); eight.Look.StartFail != nil {
+		t.Errorf("#8's backoff %+v, want none", eight.Look.StartFail)
+	}
+}
+
 // A kept attention stands while its loop is held for you with it and it is
 // not lifted (FixLoop.KeptAttention), in the words magnum would store
 // (fixwork.AttentionMessage), which `magnum fix --done` and d send as the

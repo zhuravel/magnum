@@ -65,6 +65,14 @@ func (m *Manager) EmptyDatabases(ctx context.Context, slot store.Slot, pool conf
 	return m.recreateDatabases(ctx, slot, pool, func(names string) string { return why + ": recreating " + names })
 }
 
+// RecreateDatabasesFor is RecreateDatabases for another reason than 3730,
+// why, and then what the caller does after, as its event says them ("<why>:
+// recreating <names>, <then>"): the factory's fix claim whose copy's
+// databases you asked it to recreate.
+func (m *Manager) RecreateDatabasesFor(ctx context.Context, slot store.Slot, pool config.Pool, why, then string) error {
+	return m.recreateDatabases(ctx, slot, pool, func(names string) string { return why + ": recreating " + names + ", " + then })
+}
+
 // RecreateRefusal is a recreation of slot Slot's databases refused before
 // anything was dropped, for a reason another try meets the same way (Why):
 // a dry run, a slot with no list of databases, a pool without a drop guard

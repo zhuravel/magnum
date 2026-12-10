@@ -308,6 +308,9 @@ type Ledger struct {
 	// fix_open_loops.go), drops one a later final cycle handed without that
 	// judgment, and prunes them with Handed; empty in a ledger of magnum's.
 	Nothing map[string]time.Time `json:"nothing,omitempty"`
+	// Recreate is your ask that the PR's next fix claim recreate its fix
+	// copy's databases (RecreateAsk); nil for none.
+	Recreate *RecreateAsk `json:"recreate,omitempty"`
 }
 
 // Clone is a copy of l that shares no map, slice or request with it: the
@@ -337,6 +340,10 @@ func (l Ledger) Clone() Ledger {
 	if l.StartFail != nil {
 		f := *l.StartFail
 		l.StartFail = &f
+	}
+	if l.Recreate != nil {
+		r := *l.Recreate
+		l.Recreate = &r
 	}
 	return l
 }

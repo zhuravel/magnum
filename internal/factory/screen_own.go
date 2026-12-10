@@ -163,7 +163,7 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	whyOf(&row, w.class, w.cause, s.now)
 	mutedWhy(&row, w)
 	card := tui.TaskCard{Key: key, Title: st.Title, Repo: st.Ref.Repo, PR: fmt.Sprintf("#%d", n), PRURL: cmp.Or(st.URL, githubPR(st.Ref)),
-		WaitingFor: cmp.Or(w.card, blockerWords(w.on, w.on.What)), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
+		WaitingFor: cmp.Or(w.card, blockerWords(w.on, w.on.What)), Links: w.links, FixNeeds: w.needs, Options: w.options, FixReport: w.report,
 		PRInfo: cardPR(st, c), Stagings: row.Stagings, StagingUnread: w.unread, StagingQA: stagingQALines(s.cfg, st.Ref.Repo, qa)}
 	card.Issue, card.IssueURL = config.Issue(st.Title, trackers)
 	cards := tui.FactoryCards{Task: card}
@@ -181,8 +181,9 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 // re-review of its push and magnum's round of it runs (rereviewRuns), fix
 // off (the factory's opt-out for such a PR), the attention the factory's
 // loop kept for you that magnum's row does not hold (d lifts it), why
-// magnum's look leaves it alone (offOf), and whether magnum's open of it
-// restores it in a slot (never for a PR the factory fixes: openFacts).
+// magnum's look leaves it alone (offOf), whether magnum's open of it
+// restores it in a slot (never for a PR the factory fixes: openFacts), and
+// whether D recreates its fix copy's databases (recreateDBs).
 func screenPR(st PRState, c prClock) *tui.FactoryPR {
 	if !st.Found || st.GHState != store.GHOpen {
 		return nil
@@ -191,7 +192,16 @@ func screenPR(st PRState, c prClock) *tui.FactoryPR {
 	rereview := st.Fixing && st.Fix.Phase == engine.FixPhaseReviewing
 	return &tui.FactoryPR{Ref: fmt.Sprintf("%s#%d", st.Ref.Repo, st.Ref.Number), FixOff: st.FixOff, KeptAttention: st.KeptAttention, Off: offOf(st, c),
 		Fixing: st.Fixing || fresh && st.Open.Verdict == engine.OpenFixing, Rereview: rereview, ReviewRuns: rereview && rereviewRuns(st),
-		Restores: st.OpenRestores, Hold: st.OpenHold}
+		Restores: st.OpenRestores, Hold: st.OpenHold, RecreateDBs: recreateDBs(st)}
+}
+
+// recreateDBs reports whether failed starts of PR st's fix that wait on you
+// are of the reset class, for which D recreates the fix copy's databases
+// (fix_recreate.go): the moves of the row say it (startFailWait). While a
+// claim of the loop runs (st.Fixing) the factory refuses it, so the row
+// offers no D then.
+func recreateDBs(st PRState) bool {
+	return !st.FixOff && !st.Fixing && st.StartFail.OnYou(st.Head) && st.StartFail.Cause == startCauseResetDB
 }
 
 // offOf is why magnum's look leaves PR st alone at c, as its row says it:
