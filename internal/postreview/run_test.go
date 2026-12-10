@@ -325,9 +325,9 @@ func TestRunReportsARefusedReviewWithoutRetrying(t *testing.T) {
 
 // A failure whose outcome is unclear (a 502, a dropped connection) is
 // settled by the marker: a review carrying it is the posted review, also
-// one GitHub lists only a few seconds later; with none after those looks
-// the review is posted once more, and a second unclear failure is an error.
-// Nothing is posted twice.
+// one GitHub lists only a few seconds later. With none after those looks
+// the run is an error, and the review is not posted again: GitHub cannot
+// delete a submitted review, and it can list one later still.
 func TestRunSettlesAnUnclearFailureByTheMarker(t *testing.T) {
 	w := newWorld(t)
 	w.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
@@ -352,28 +352,19 @@ func TestRunSettlesAnUnclearFailureByTheMarker(t *testing.T) {
 		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, late.postCount(), late.slept)
 	}
 
-	// No review carries the marker after the looks: it is posted once more.
-	again := newWorld(t)
-	again.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
-		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("connection reset by peer")}
-	}}
-	out = again.run(opts(), review("COMMENT", "x"))
-	if out.Status != StatusPosted || out.ReviewID != 900 || again.postCount() != 2 || len(again.slept) == 0 {
-		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, again.postCount(), again.slept)
-	}
-	if lists := again.calls("gh", "api", "graphql"); lists < 3 {
-		t.Errorf("%d lists; want one before each POST and the looks after the failure", lists)
-	}
-
-	// A second unclear failure is an error.
-	w2 := newWorld(t)
+	// No review carries the marker after the looks: an error, one POST.
+	none := newWorld(t)
 	reset := func(c execx.Cmd) (execx.Result, error) {
 		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("connection reset by peer")}
 	}
-	w2.posts = []func(execx.Cmd) (execx.Result, error){reset, reset}
-	out = w2.run(opts(), review("COMMENT", "x"))
-	if out.Status != StatusError || out.ExitCode() != 1 || w2.postCount() != 2 || !strings.Contains(out.Message, "no review carries the run marker") {
-		t.Fatalf("outcome = %+v after %d POSTs", out, w2.postCount())
+	none.posts = []func(execx.Cmd) (execx.Result, error){reset, reset}
+	out = none.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusError || out.ExitCode() != 1 || none.postCount() != 1 || len(none.slept) != len(lateLookWaits) ||
+		!strings.Contains(out.Message, "no review carries the run marker") {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, none.postCount(), none.slept)
+	}
+	if lists := none.calls("gh", "api", "graphql"); lists != 2+len(lateLookWaits) {
+		t.Errorf("%d lists; want one before the POST, one at once and one per late look", lists)
 	}
 }
 

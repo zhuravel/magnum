@@ -57,16 +57,10 @@ var readBackWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.S
 // lateLookWaits are the waits before each look again for the run's marker
 // after a POST whose outcome is unclear found none at once: GitHub may list
 // a review whose answer was lost a few seconds late. With none after them
-// the review is posted once more (postTries).
+// the run is an error, and the review is never posted again: GitHub may list
+// it later still, and the pipeline's own look for the marker after the
+// judge's turn adopts it then.
 var lateLookWaits = []time.Duration{3 * time.Second, 10 * time.Second}
-
-// postTries is how many POSTs a review gets whose outcome stays unclear (a
-// 502 or an empty answer, a dropped connection) with no review carrying the
-// run's marker after the looks: each one went before only after a look
-// found none, as a judge's own run of the tool again would (two rounds of
-// 2026-12-10 ended in error on one such failure, and each cost a whole round
-// again).
-const postTries = 2
 
 // Options are the run's facts, from the judge's <magnum> block.
 type Options struct {
@@ -261,17 +255,18 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 		return Outcome{Status: StatusDryRun, Event: req.Event, CommitID: req.CommitID, Comments: &n, PlannedReview: &req}
 	}
 	downgraded := false
-	for try := 1; ; try++ {
+	for {
 		posted, err := r.d.GitHub.SubmitReview(ctx, r.o.Owner, r.o.Repo, r.o.Number, req)
 		if err == nil {
 			return r.readBack(ctx, posted.ID, posted.HTMLURL, &req, downgraded)
 		}
 		if !downgraded && req.Event != EventComment && selfVerdict(err) {
 			req.Event, downgraded = EventComment, true
-			try--
 			continue
 		}
 		// Refused or unclear: a review carrying the marker counts as posted.
+		// It is never posted again: GitHub can list a review it made seconds
+		// late, and a submitted review cannot be deleted.
 		found, lerr := r.findPosted(ctx)
 		if lerr == nil && found == nil && !refused(err) {
 			found, lerr = r.lookLate(ctx)
@@ -281,9 +276,6 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 		}
 		if lerr == nil && refused(err) {
 			return Outcome{Status: StatusRejected, Message: err.Error(), Event: req.Event, EventDowngraded: downgraded}
-		}
-		if lerr == nil && try < postTries {
-			continue
 		}
 		msg := "post the review: " + err.Error()
 		if lerr != nil {

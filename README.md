@@ -4055,8 +4055,9 @@ there and runs the line, which:
    identity's own PR is retried once as `COMMENT` (`event_downgraded`), another refusal is `rejected`,
    and a failure whose outcome is unclear (a 502, an empty answer, a dropped connection) is settled by
    looking for the marker again, at once and after 3 and 10 more seconds (GitHub can list a review whose
-   answer was lost a little late); with no review carrying it, the review is posted once more, and a
-   second unclear failure is `error`;
+   answer was lost a little late); with no review carrying it, it is `error`, and the review is never
+   posted again (GitHub can list it later still, and cannot delete a submitted review; the pipeline's own
+   look for the marker after the judge's turn adopts a review that lands late);
 5. reads the review back: author, commit, state, marker and the number of inline comments. A review
    GitHub answers 404 for (it can, for one it created a moment ago) is read again after 2, 4 and 8
    seconds before that is an `error`.
