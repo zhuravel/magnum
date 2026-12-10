@@ -317,7 +317,8 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 		o.NoMouse, o.MouseToggled, o.Widths, o.Log, o.Settings = !mouse, toggled, widths, log, settings
 		o.Facts = func(ctx context.Context) tui.DaemonFacts { return screenFacts(ctx, d) }
 		o.Needs = boardNeeds(c, d, tap) // needs.go: the waits line
-		o.NudgeSnoozed, o.SnoozeNudges = screenNudges(c) // nudge.go: Z and the snooze on the waits line
+		// nudge.go: Z, and the snooze on the waits line
+		o.NudgeSnoozed, o.SnoozeNudges = screenNudges(c)
 		o.ViewChanged = func(v tui.PRView) { po.View = v }
 		o.OwnerChanged = func(owner string) {
 			po.Owner = owner // the tab round-trip's, whatever the registry keeps

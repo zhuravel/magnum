@@ -9729,6 +9729,71 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestFactoryAJumpsToTheOldestWait, TestFactoryClickHitsTheRowUnderTheWaitsLine,
   TestNeedsListsWhatWaitsOnYouFromBothDaemons and TestBoardNeedsReadTheBoardsOwnRows.
 
+- **magnum nudges you about what waits on you, aloud and in a notification** (2026-12-10). The red line helps
+  only while the operator looks at a screen; he works on many tasks at once and missed what waited on him. He
+  asked magnum to speak now and then, to say what each thing is about and not only a number, and to remind him
+  until he acts; then, that every spoken line also post a clickable Mac notification that opens the pane where
+  he acts on that wait. `magnum nudge run` does both, from the list `magnum needs` prints, every 30 s.
+
+  What to say and when is a pure planner, `internal/nudge` (stdlib and needyou): a new item at once, reminders
+  15, 30 and 60 minutes after it was first heard, then hourly (`remind_after`, `remind_every`); several due in
+  one pass are one summary line, so a busy afternoon is not a stream of voices; at most one line per pass. Holds
+  (quiet hours, quiet days, a snooze, a locked screen) say nothing and pile nothing up: their end says one
+  summary of what still waits, and that summary counts as a reminder of every item, so their reminders do not
+  all fall due a pass later. The schedule is anchored at when an item was first heard, so the 15/30/60 steps do
+  not drift with the 30 s passes. The first pass after a start sums up only what is new since the last run:
+  the state (when each item was first heard, last said, how many times) is kept in `nudge.json`, so a restart
+  says nothing again. An item of a daemon whose list was not read in a pass (the factory daemon restarts) is
+  kept: forgetting it would make it new, and said again, a minute later.
+
+  Words: an item is named as a person says it, the repository's short name (or its `names` entry) and the
+  number in pairs (`talkable twelve one oh four`, `twelve hundred`, `three forty-six`), `task eleven`, `the
+  factory`; then its topic (Item.Topic, its ellipsis dropped) and its short wait, not its full words, which
+  repeat the key in a form a voice reads badly. An item without a topic has no colon. The openers are plain
+  words in turn; none quotes a game.
+
+  Notifications: one per item a line names, for a summary only the due items, at most 5, never one combined
+  card, since a click must open one wait's pane. Title the written name and topic (`talkable #12363 Upgrade
+  Alpine`: digits read better than the spoken number), message the item's words and age, `-group <key>` so a
+  newer card replaces the older, the default sound on an item's first card only, and `-execute` running this
+  binary's `goto <key>` shell-quoted (`magnum goto` is another builder's; magnum calls it by argv). A value that
+  opens with a character terminal-notifier would read as a property list or a flag gets a zero-width space.
+  terminal-notifier exits 3 while macOS has not allowed it: the voice goes on, the refusal is logged once an
+  hour and kept in `nudge.json`, and `magnum nudge status` and `magnum doctor` say where to allow it.
+
+  The voice is the operator's own command (`voice_command`, `say` by default; his Kokoro voice is a script
+  outside this repository): the line goes to its stdin, never argv, with no shell, at most 60 s. A voice, a
+  player or a notifier that fails or hangs is logged once an hour per cause and never stops the loop, and the
+  log names keys and counts, never the words, which hold PR titles. The lock is read with `ioreg -n Root -d1`:
+  `IOConsoleLocked` and the console user's `CGSSessionScreenIsLocked` (present only while locked on this
+  macOS); a read that fails counts as unlocked, so a broken ioreg cannot silence the nudges for good.
+
+  It runs as a LaunchAgent of its own (`zhuravel.magnum.nudge`), built by `magnumPlistOptions` like the
+  daemons' (the same PATH, `MAGNUM_HOME` and config override, Interactive), and applies the daemons' locale
+  and `[daemon] shell_path` login-shell PATH at its start, so a voice script installed with mise runs; it takes
+  no mise prefix, since it reads no App key. Install is refused while `[nudge] enabled` is false, and `nudge
+  run` exits 0 then, which launchd does not restart. A second `nudge run` exits at once (a flock beside
+  `nudge.json`). The snooze is its own file (`nudge-snooze.json`), written by `magnum nudge snooze` and by `Z`
+  on both screens (y/N, one hour; Z was free on both, and pairs with z, a PR's snooze), so the loop's writes
+  never race it; the red line ends with `nudges snoozed till 14:30` while it holds.
+
+  Not done: no sounds ship with magnum, and the status dashboard has no Z.
+
+  Tests: TestSpellNumberSaysANumberAsAPersonDoes, TestWhatSaysTheRepositoryAndTheNumber,
+  TestAgeSaysHowLongInWords, TestANewItemIsSaidAtOnceWithItsTopic,
+  TestRemindersComeAt15And30And60MinutesThenHourly, TestSeveralDueBecomeOneSummaryLine,
+  TestQuietHoursSayNothingAndEndWithOneSummary, TestASnoozeSaysNothingAndEndsWithOneSummary,
+  TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary, TestTheFirstPassAfterTheStartSaysOneSummary,
+  TestAnItemThatLeavesTheListIsForgotten, TestAnUnreadDaemonsItemsAreKeptNotForgotten,
+  TestSeveralNewItemsAreOneLineAndOpenersTakeTurns, TestQuietHoursSpanMidnightAndQuietDaysAreWhole,
+  TestEveryLinePostsANotificationPerItemItNames, TestANudgePassPostsANotificationPerItemThenSaysTheLine,
+  TestAFailingVoiceDoesNotStopTheLoop, TestALockedScreenHoldsTheLinesAndTheUnlockGivesOneSummary,
+  TestARefusedNotifierIsLoggedOnceAndTheVoiceGoesOn, TestNudgeInstallRefusesWhenNotEnabled,
+  TestNudgeSnoozeHoldsThePassesAndOffEndsIt, TestNudgeTestSaysOneLineAndPostsIt, TestNudgeScreenLockedReadsIoreg,
+  TestDoctorSaysWhereToAllowARefusedNotifier, TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt,
+  TestNudgeValidateRefusesWhatItCannotRun, TestBoardZSnoozesTheNudgesAfterYes, TestFactoryZSnoozesTheNudgesAfterYes
+  and TestWaitsLineSaysTheNudgesSnoozeAfterTheHint.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

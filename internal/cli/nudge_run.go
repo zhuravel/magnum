@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -288,7 +289,7 @@ func (n *nudgeLoop) deliver(ctx context.Context, line nudge.Line, now time.Time)
 		return
 	}
 	if f := n.cfg.Sounds[line.Kind]; f != "" && len(n.cfg.Player) > 0 {
-		cmd := execx.Cmd{Name: n.cfg.Player[0], Args: append(append([]string(nil), n.cfg.Player[1:]...), f),
+		cmd := execx.Cmd{Name: n.cfg.Player[0], Args: slices.Concat(n.cfg.Player[1:], []string{f}),
 			Timeout: nudgeSoundTimeout, NoTTY: true, Quiet: true, Label: "nudge sound"}
 		if res, err := n.run.Run(ctx, cmd); err != nil {
 			n.warn(now, "sound", "nudge: the player failed; the line is still said", nudgeFailure(res, err, nudgeSoundTimeout)...)
@@ -316,11 +317,11 @@ func nudgeSpeak(ctx context.Context, run execx.Runner, argv []string, text strin
 // nudgeFailureText says how a command failed, in fixed words: it ran out of
 // time, exited with a status, or did not start.
 func nudgeFailureText(res execx.Result, err error, timeout time.Duration) string {
-	var ee *execx.ExitError
+	_, exited := errors.AsType[*execx.ExitError](err)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "it did not end within " + timeout.String()
-	case errors.As(err, &ee) || res.Code != 0:
+	case exited || res.Code != 0:
 		return fmt.Sprintf("it exited with status %d", res.Code)
 	}
 	return "it did not start: " + execx.Redact(err.Error())

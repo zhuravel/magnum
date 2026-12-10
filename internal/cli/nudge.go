@@ -247,8 +247,11 @@ func runNudgeStatus(c *Context, pos []string) int {
 		fmt.Fprintln(w, "snoozed: no")
 	}
 	quiet := "no"
-	if set.Quiet.In(now) {
-		quiet = "yes (quiet_hours " + n.QuietHours + ", quiet_days " + strings.Join(n.QuietDays, ", ") + ")"
+	switch {
+	case set.Quiet.Days[now.Weekday()]:
+		quiet = "yes (" + now.Weekday().String() + " is a quiet day)"
+	case set.Quiet.In(now):
+		quiet = "yes (quiet hours " + n.QuietHours + ")"
 	}
 	fmt.Fprintf(w, "quiet now: %s\n", quiet)
 	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, ok, snoozed, now))

@@ -9425,6 +9425,7 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum roles [--repo owner/name] [--kinds] [--factory] [--json]` | The effective roles per watch (kind, runs, model, effort, the rounds one session serves (`max_session_rounds`), capture, output, prompt file and whether it is yours or built in, after, judge, aliases), under a first line that names `prompts_dir` and the `[pipeline] spend` profile, followed by each kind whose own `spend` differs (`spend: high (codex: low)`); each watch's roles end with its fallback judge as it resolves (`fallback judge: claude-judge`, or `none`; `judge_fallback` in the JSON). The factory's roles follow the watches at the same spend levels (name, kind, model, effort, prompt, what the agent does); `--repo` leaves them out and `--factory` prints them alone (with `--json`, as a list keyed like config.toml; plain `--json` prints the watch groups only, without the factory's roles). `--kinds` shows how each agent CLI is started and resumed, and which models it switches to when one hits its own limit, instead. |
 | `magnum attention [--list]` | Jump to whatever needs you: a blocked agent, a failed round, an unseen result. A PR in needs_attention is explained in one line (the stage, how many attempts on which head, the line of the output that names the cause) with the next step; `magnum status <ref>` adds the failing step and the end of its output, and the dashboard, the PR board's card and `magnum review --wait` say the same. `--json` omits `since` for an item that has no time. It takes `--no-reveal` and `--new-window` as `magnum open` does. |
 | `magnum needs [--json]` | Print everything that waits on you, oldest first: the list that the red line at the top of the PR board and of the factory screen counts ([What waits on you](#what-waits-on-you)). It joins the running factory daemon's list with the open PRs that magnum's registry says wait on you, and names each PR once. Each line gives how long the item waited, its key, what it is about and its short wait, for example `5h      PR-12345 Credit expiry reminder email · questions` or `2h      example/shop#7 Upgrade Alpine 3.25 and nginx… · your call (fix)`. A last `note:` line says which part was not read. `--json` prints the list: `at`, `factory` (false while the factory daemon does not run), `review` (false when magnum's registry was not read), `count`, and `items`. Each item has `key`, `kind` (`task`, `pr`, `factory`), `daemon` (`factory`, `review`), `line`, `wait`, `words`, `topic`, `report`, `repo`, `task`, `pr` and `since`. The command only reads: it creates no registry and migrates none. |
+| `magnum nudge [run \| snooze <duration>\|off \| test [text] \| status \| install [--dry-run] \| uninstall [--dry-run]]` | Say aloud and post a Mac notification when something waits on you, and remind you until you act ([Nudges](#nudges-hearing-and-seeing-what-waits-on-you), `[nudge]`, off by default). `run` is the loop (its LaunchAgent runs it); `snooze` holds it for a while (`off` ends that; `Z` on both screens snoozes for 1h); `test` says one line and posts one notification now; `status` (also `magnum nudge` alone) says whether it is on, snoozed or quiet, whether macOS refused terminal-notifier, and what it would say next; `install` writes and loads the LaunchAgent `zhuravel.magnum.nudge` (refused while `[nudge] enabled` is false), `uninstall` removes it. |
 | `magnum pick` | Filterable PR picker; the herdr popup and ctrl+click on PR links use it. `enter` reviews (a reviewed head again too), `ctrl+f` fresh, `ctrl+g` opens the pane, `ctrl+o` the browser, `ctrl+p` pins or unpins, `ctrl+x` releases, `ctrl+r` refreshes the list; a key that cannot act on the PR says why instead (a review while its round runs, a release of a pinned PR). In the herdr popup a failure stays on screen until a key is pressed. `--query` sets the initial filter, and a PR URL or reference there preselects that PR (or offers it when Magnum does not know it); `--limit N` lists at most the N most recently updated PRs (default 300, 0 = all). |
 | `magnum ui open picker\|status\|cleanup\|doctor [--workspace id] [--width 90%] [--height 60%]` | Open one of the herdr plugin's popup panes in the herdr session the plugin runs in (`$HERDR_SOCKET_PATH`, which herdr sets; your `[herdr] socket` outside herdr), what the plugin's keys run; the sizes come from the `[[panes]]` of `herdr-plugin.toml` unless given, the workspace from the plugin's context. |
 | `magnum pin\|unpin\|release\|mute\|unmute <ref>`, `magnum mute <ref> [reason…]` | Hold a PR's slot and sessions, hand them back, stop automation for a PR (on a merged PR `mute` dismisses its merged-unreviewed flag and `unmute` restores it). `pin` of a PR `magnum open` holds makes the hold a lasting pin (the answer says so), and `unpin` ends the hold with the pin. The words after a muted PR are the mute's reason, kept in the request, its answer and the `pr.muted` event, and shown under the head of the board's card (`muted: <reason>`; `mute_reason` in `tui --json`); a mute takes a PR waiting for an automatic round out of the queue at once (ineligible, `muted`), and `unmute` decides its eligibility again. A mute stops every automatic round. To leave only autofix alone, use `magnum fix --off`, which the board shows as `fix off` where it shows `muted`. `unpin` of a PR (or a slot) that no pin holds but a guard does, for a `head_drift` or `unpushed_commits` hold, acknowledges the hold: the folder's HEAD becomes the checkout Magnum expects, and the answer says "acknowledged the head_drift hold of slot <name>: HEAD <sha7> is now the checkout magnum expects; the next release resets it". `release` also takes `--force` (discard tracked changes and release inside the close grace; it never overrides a pin or a running agent), `--wait` (follow the daemon's release to its end instead of printing the queued request) and `--yes` (skip the y/N question a terminal asks first; `--json` there needs it). |
@@ -9530,6 +9531,62 @@ NEEDS YOU again, and the window title counts the list (`factory · 4 need you`).
 Both screens read the list again at each refresh. `magnum needs` prints the same list in the same order, and
 `magnum factory status --json` gives it as `needs_you`.
 
+#### Nudges: hearing and seeing what waits on you
+
+A red line helps only while you look at a screen. When you work on many things at once, `magnum nudge` tells you
+instead. It says aloud when something new waits on you, posts a Mac notification for it, and reminds you until
+you act. It is off by default:
+
+```toml
+[nudge]
+enabled = true
+notifier = "/opt/homebrew/bin/terminal-notifier"   # brew install terminal-notifier; "" = no notification
+# voice_command = ["~/bin/my-voice"]               # your own voice; magnum writes the line to its stdin
+```
+
+Then run `magnum nudge test` to hear a line and to see a notification, and `magnum nudge install` to load its own
+LaunchAgent (`zhuravel.magnum.nudge`, which runs `magnum nudge run` in your GUI session; its log is
+`logs/nudge.log`). The install is refused while `enabled` is false.
+
+Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints and decides what to say:
+
+- A new item is said at once: `Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.` The name is
+  the repository's short name (the part after the slash, or its entry in `names`) and the number as a person says
+  it (`twelve one oh four`, `twelve hundred`, `three forty-six`); a task is `task eleven`, the factory's own
+  blocker `the factory`. Then comes the item's topic, then its short wait. An item without a topic has no colon.
+- Reminders follow 15, 30 and 60 minutes after the item was first heard (`remind_after`), then every hour
+  (`remind_every`), until the item leaves the list: `Hey there. talkable twelve three sixty-three Upgrade Alpine:
+  your call, for 40 minutes.` An item that leaves the list is forgotten, and is new again if it comes back.
+- Several items due in one pass are one line: `Three things wait on you. The oldest, talkable twelve three
+  sixty-three Upgrade Alpine, for 2 hours.` A line about one item, or about new items, starts with the next
+  word of `openers`, in turn.
+- Nothing is said or posted in the quiet hours (`quiet_hours`, local time, `22:00-08:00` by default), on a quiet
+  day (`quiet_days`), while the nudges are snoozed, or while the screen is locked (macOS's `ioreg`:
+  `IOConsoleLocked`, or the console user's `CGSSessionScreenIsLocked`). Nothing piles up: when such a hold ends,
+  one summary line says what still waits.
+- The first pass after a start says one summary of what is new since the last run. What it said is kept in
+  `nudge.json` in the state directory, so a restart does not say everything again. While a daemon's list is not
+  read (the factory daemon restarts), its items are kept, so they are not new again when it is back.
+
+Each line posts one notification per item it names (at most 5 for a summary, the oldest first, and only the
+items that are due): the title is the item's name and topic (`talkable #12363 Upgrade Alpine`), the message its
+words and how long it has waited. A newer notification of the same wait replaces the older one (`-group <key>`),
+the first one of an item plays the default sound, and a click on it runs `magnum goto <key>`, which opens the pane
+where you act on it. The notifications go out first, then the voice speaks. With `voice = false` only the
+notifications go out. A `sounds` entry plays a sound file of yours (with `player`, `afplay` by default) before a
+line about an item of that kind (`pr`, `task`, `factory`); none ships with magnum.
+
+A voice, a player or a notifier that fails or does not end in time (60 s for the voice) is logged once an hour and
+never stops the loop. The log names the items' keys, never the words, which hold PR titles. When macOS has not
+allowed terminal-notifier yet, it exits 3 (`Notifications are not allowed for this application`): the voice goes
+on, and `magnum nudge status` and `magnum doctor` say where to allow it: System Settings > Notifications >
+terminal-notifier > Allow.
+
+`magnum nudge snooze 1h` (any duration up to 7 days) holds the voice and the notifications; `magnum nudge snooze
+off` ends the hold. `Z` on the PR board and on the factory screen asks y/N, then snoozes them for an hour. While
+they are snoozed, the red line ends with `nudges snoozed till 14:30`. `magnum nudge status` says whether they are
+on, the LaunchAgent, the last pass, the snooze, whether it is quiet now, and what a pass now would say.
+
 ### The PR board
 
 One row per open PR, newest activity first: repository and PR number (two columns, so a long repository name never hides the number), title, author, assignee, updated age (the PR's last activity:
@@ -9558,7 +9615,8 @@ round's stage timings (fetch/checkout, each role, verify, total), which roles th
 kind, a continue running the judge alone, what triage skipped and its reason, a role whose code changed
 enough to run again, the roles asked for), and the PR's agent time over 7 days with its rounds; `g`/`G` jump
 to the first and last PR; `a` jumps to what needs you; `n` goes to the oldest wait on you that the view shows, then
-the next one ([What waits on you](#what-waits-on-you)); `ctrl+r` or `F5` refreshes now; `/`
+the next one ([What waits on you](#what-waits-on-you)); `Z` snoozes the nudges for an hour, after y/N
+([Nudges](#nudges-hearing-and-seeing-what-waits-on-you)); `ctrl+r` or `F5` refreshes now; `/`
 filters (the editing keys of [Typing in the screens](#typing-in-the-screens)); `v` cycles the views; `s`/`S` sort (updated, last review, reviewer activity, requested, changes,
 state; the requested sort puts the newest request first, the one the column shows, and PRs nobody asked
 last); `r`, `R`, `i` start review variants (a post-merge review on a
