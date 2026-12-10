@@ -44559,6 +44559,52 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `prstatus.StagingQA`, `prstatus.QAState` and its states, `factory.RetryPayload.Repo` and `.Number`,
     `waits.ClassStagingQA`.
 
+- **The staging resolver empties the slot's databases before its agent loads the pool's reset_db, and a give-up on
+  MySQL 3730 starts the deploy's second try** (2026-12-10).
+  - The failure: on 2026-12-09 and 12-10 three staging deploys ended after try 1 with "the agent gave up: The first
+    schema-load command (… db:schema:load …) failed with exit status 1: MySQL error 3730, it cannot drop table …".
+    The slot's databases held a table of an earlier load of another schema that refers to one the load drops. Magnum
+    heals 3730 where it runs a reset itself (`ResetRecovering3730`, a round's `Recreate`, the factory's copies);
+    the resolver is the one path where the agent runs the load, and its prompt rightly makes a failed load a
+    give-up, never a workaround (kept).
+  - The fix: a job that offers its agent the pool's `reset_db` (resolveLoads' fallback, `resolveEmpties`) in a pool
+    that lists its `databases` empties the slot's databases right after `forgetSchema` and before its agent starts
+    (`emptyDatabases`), through the new `slots.Manager.EmptyDatabases`: the same code as `RecreateDatabases` (the
+    slot's own list, the pool's drop guard, the step `recreate_dbs` with its events), its `slot.databases_recreate`
+    event saying why in the caller's words, since no 3730 was met yet (`RecreateDatabases`' event names 3730 and
+    "then the reset once more", which would have been false here). The load then starts from nothing, as the
+    release's and a round's reload after 3730 do. The slot's schema is forgotten and `dirty_schema` set already, so
+    nothing takes the empty databases for loaded ones: the next round reloads ("the schema its databases carry is
+    unknown"), a fix job reloads first (fixSchema), and a release of a pool that reloads on a schema change keeps
+    them as "schema unknown" (keptSchemaDrifted checks only a recorded schema).
+  - Not with `prepare` commands: a repository's `prepare` may expect databases that hold a schema (a round runs it
+    after `reset_db`, never on empty databases), and a migrate-style `prepare` would run every migration from zero.
+    Nor in a pool that lists no `databases`: there is nothing of the slot's own to name, and a warning each job
+    would only say so.
+  - An emptying that fails (a dry run, no drop guard, MySQL) ends nothing: the agent starts as before, on the
+    databases as they are, and one `slot.databases_recreate_failed` warning on `slot:<name>` says why, one line
+    through `oneLine` (redacted). A cancelled job writes none.
+  - The backstop: the agent's why paraphrases MySQL ("MySQL error 3730, it cannot drop table x because foreign key
+    …", "Trilogy 3730: cannot drop table …"), which `slots.ForeignKeyDropRefused` (MySQL's own "referenced by a
+    foreign key constraint") does not match: `named3730` takes that or the number 3730 as a word with "drop" or
+    "foreign key" ("3730 examples" is none). A give-up that names it, in a job that empties its slot's databases, on
+    the effect's first try, asks the deploy for its next try: the job records `Again`, `Result` answers
+    `staging.ResolveResult.Again` (a new field), and the job's why ends "(MySQL error 3730: try 2 empties the slot's
+    databases before its agent starts)". The deploy (`resolution`) starts try 2 on the same tip and head while
+    `Resolves < maxResolves`, its begin event saying "the resolver's try 1 failed: …; it works on it again (try 2)";
+    try 2's job empties the databases again and its prompt carries try 1's why (lastWhy). The last try, a job that
+    empties nothing and a give-up for any other reason ask for nothing and end the deploy as before. This reuses
+    the deploy's own two tries (no new counter, no migration: the job's row is JSON in kv).
+  - The prompt is unchanged: a sentence that the databases were emptied would be false when the emptying failed or
+    the load is `prepare`'s, and the agent needs none to run the load.
+  - Tests, failing first: `TestAResolveThatOffersResetDBEmptiesTheSlotsOwnDatabasesBeforeItsAgentStarts`,
+    `TestAResolveThatOffersNoResetDBEmptiesNoDatabase`, `TestAResolveWhoseEmptyingFailsStillStartsItsAgentAndWarns`,
+    `TestAGiveUpOnMySQLs3730AsksTheDeployForTheNextTry` and `TestTheResolverReadsMySQLs3730InItsAgentsWords` (the
+    live whys) in internal/engine; `TestEmptyDatabasesRecreatesOnlyTheSlotsOwnDatabasesAndSaysWhy` and the
+    `EmptyDatabases` rows of `TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList` in internal/slots;
+    `TestAResolverFailureThatAsksForAnotherTryStartsTheNextOne` in internal/staging. No migration, no new
+    configuration, no prompt change. New exports: `slots.Manager.EmptyDatabases`, `staging.ResolveResult.Again`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

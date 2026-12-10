@@ -478,7 +478,7 @@ func (r *stepRun) merge(ctx context.Context) error {
 	r.j.MergeTree, r.j.Conflicted = m.tree, len(m.conflicts)
 	r.j.Conflicts = slices.Clone(m.conflicts[:min(len(m.conflicts), maxStored)])
 	if len(m.conflicts) > 0 {
-		return r.resolve(ctx)
+		return r.resolve(ctx, "")
 	}
 	if r.c.d.CommitIdentity == nil {
 		return r.end(ctx, EffectFailed, "commit identity not configured")
@@ -512,8 +512,10 @@ func (r *stepRun) conflict() string {
 	return "conflict in " + textx.Count(r.j.Conflicted, "path", "paths")
 }
 
-// resolve starts a resolver's job on the conflict.
-func (r *stepRun) resolve(ctx context.Context) error {
+// resolve starts a resolver's job on the conflict; failed is the Why of the
+// effect's last job when it failed and asked for this try
+// (ResolveResult.Again), which the step's event names.
+func (r *stepRun) resolve(ctx context.Context, failed string) error {
 	paths := listed(r.j.Conflicts)
 	if r.j.Conflicted > len(r.j.Conflicts) && len(r.j.Conflicts) <= maxListed {
 		paths += fmt.Sprintf(" and %d more", r.j.Conflicted-len(r.j.Conflicts))
@@ -536,13 +538,18 @@ func (r *stepRun) resolve(ctx context.Context) error {
 	r.j.Job, r.j.JobAt = job, r.c.d.Now()
 	r.j.Resolves++
 	r.j.Why = fmt.Sprintf("%s: the resolver works on it (try %d)", r.conflict(), r.j.Resolves)
+	if failed != "" {
+		r.j.Why = fmt.Sprintf("%s: the resolver's try %d failed: %s; it works on it again (try %d)", r.conflict(), r.j.Resolves-1, failed, r.j.Resolves)
+	}
 	r.event(StepMerge, PhaseBegin, r.j.Why)
 	return r.save()
 }
 
 // resolution reads the resolver's job: running waits (at most
-// resolveWait), failed fails, done hands its merge off into the mirror
-// (handOver) for verify; a merge handOver refuses fails at once.
+// resolveWait), failed fails (a job that asks for another try, Again,
+// starts the effect's next one while it has one left), done hands its merge
+// off into the mirror (handOver) for verify; a merge handOver refuses fails
+// at once.
 func (r *stepRun) resolution(ctx context.Context) error {
 	if r.c.d.Resolver == nil {
 		return r.end(ctx, EffectFailed, "conflict: resolver not configured: "+listed(r.j.Conflicts))
@@ -558,6 +565,10 @@ func (r *stepRun) resolution(ctx context.Context) error {
 		}
 		return r.wait(fmt.Sprintf("%s: the resolver works on it (try %d)", r.conflict(), r.j.Resolves))
 	case ResolveFailed:
+		if res.Again && r.j.Resolves < maxResolves {
+			r.j.Job = "" // ended: the next try's job takes its place
+			return r.resolve(ctx, oneLine(res.Why))
+		}
 		return r.end(ctx, EffectFailed, ResolverGaveUp+" failed: "+oneLine(res.Why))
 	case ResolveDone:
 	default:
