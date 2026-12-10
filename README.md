@@ -9546,7 +9546,9 @@ notifier = "/opt/homebrew/bin/terminal-notifier"   # brew install terminal-notif
 
 Then run `magnum nudge test` to hear a line and to see a notification, and `magnum nudge install` to load its own
 LaunchAgent (`zhuravel.magnum.nudge`, which runs `magnum nudge run` in your GUI session; its log is
-`logs/nudge.log`). The install is refused while `enabled` is false. Like the daemons, `magnum nudge run` takes the
+`logs/nudge.log`). The install is refused while `enabled` is false. Each pass reads `enabled` again: set it to false
+and the running agent ends at its next pass (within 30 seconds), and launchd leaves it down. After you set it to true
+again, run `magnum nudge install` to start it. Like the daemons, `magnum nudge run` takes the
 login shell's PATH (`[daemon] shell_path`), so a voice script installed with mise is found. If that read times out
 at the start, it reads the PATH again in the background, and the log says when a read gives it.
 
@@ -9577,12 +9579,16 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
 - The factory's item of a PR hides the review daemon's item of the same PR. So a PR's wait moves between the two
   when the factory's list goes and comes back, and then it goes on with its schedule and is not said again. While
   the factory's list is unread, the review item goes on with the schedule of the factory's items of its PR, if its
-  wait began before. When the list is back, each factory item goes on with its own schedule. A factory item without
-  one goes on with the review item's only when the nudges did not know the factory's list: they started before the
-  factory wrote it, or they forgot it. Any other change is a new wait, said at once. Examples are a new wait of the
-  factory on a PR that waits for review (also the fixer's `your call`, whose key is the review daemon's, and one that
-  comes as the factory is back from a restart), the review wait that shows when a task is answered or that began
-  while the factory's list was unread, and an item that leaves as another item of the same daemon comes.
+  wait began before. When the list is back, each factory item goes on with its own schedule, moved on by the lines
+  that the review item said meanwhile, so a reminder that fell due in the restart is not said twice. A factory item
+  without a schedule goes on with the review item's only when the nudges did not know the factory's list: they
+  started before the factory wrote it, or they forgot it. Any other change is a new wait, said at once. Examples are
+  a new wait of the factory on a PR that waits for review (also the fixer's `your call`, whose key is the review
+  daemon's, and one that comes as the factory is back from a restart), the review wait that shows when a task is
+  answered (also while the factory's list was unread) or that began while the factory's list was unread, and an item
+  that leaves as another item of the same daemon comes. A review wait that begins during a restart under the key of
+  the fixer's `your call` does not take the call's schedule away: the call back on the factory's list goes on with
+  it.
 - A daemon's list that stays unread for 5 minutes is logged once an hour, and `magnum nudge status` says since
   when, and till when its waits are kept (`review list unread since 14:02: nothing new of it is said, and its waits
   are kept till 14:17`). A factory daemon that does not run is logged once. A start after a

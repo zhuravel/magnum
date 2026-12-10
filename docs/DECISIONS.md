@@ -9880,6 +9880,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheScreensSnoozeIsOffWithTheNudgesAndKeepsALongerOne and
   TestTheNudgesReadTheLoginShellsPATHAgainAfterATimeout.
 
+- **The review item stands for the factory's entries without taking them, and the config can stop the nudges**
+  (2026-12-10). A fourth review found three gaps in the entry above, all inside one factory restart, and one in
+  the agent's life. First, the review item that stood for a PR said a reminder that fell due in the restart, and the
+  task back on the list said it again, because its own entry had not moved: the factory item back now joins its
+  own entry with the factory's entry of its PR that was said since the list became unread (`State.caughtUp`), its
+  first heard kept. Second, the joined stand-in was stored as the review daemon's entry, so a task answered in the
+  restart left the review wait it hid going on with the task's schedule, silent: the stand-in now stays the
+  factory's while the list is kept (as the entry under the item's own key already did), so a list back without the
+  task makes the review wait new. Third, a review wait that began in the restart under the key of the fixer's
+  call wrote over the call's kept entry, and the call back was said as new: the entry it displaces now waits in
+  `State.Aside` for its item back, for as long as its list is kept, and `nudge.Unsay` puts it back when the line
+  that displaced it was not said. Last, `[nudge] enabled = false` left a running agent speaking (daemon-restart
+  and factory install skip a disabled agent) while `Z` already said the nudges were not available: each pass now
+  reads `enabled` from the config and exits 0 when it is false, which launchd does not restart. A config that
+  does not load leaves the nudges on and is logged once an hour. Tests: TestAReminderDueDuringAFactoryRestartIsSaidOnce,
+  TestAReviewWaitATaskHidIsSaidWhenTheTaskIsAnsweredInARestart,
+  TestANewReviewWaitInARestartLeavesTheFixLaneCallItsSchedule, TestUnsayPutsBackAnEntryANewItemSetAside and
+  TestTurningTheNudgesOffEndsTheRunningAgent.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

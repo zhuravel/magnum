@@ -68,8 +68,11 @@ const KeepUnread = 15 * time.Minute
 // went out (each one's turn, Entry.Noted), whether a hold kept a pass
 // silent (the next free pass then says one summary), since when each
 // daemon's list is not read (the first pass of Pass.Unread that named it),
-// and the daemons whose lists it read and still keeps (Known: a list
-// unread KeepUnread is forgotten).
+// the daemons whose lists it read and still keeps (Known: a list unread
+// KeepUnread is forgotten), and the entries set aside by key (Aside): an
+// unread list's entry whose key a new item of the other daemon took (the
+// fix lane's waits share the review daemon's key of a PR), kept for its
+// item back as long as that list is kept.
 type State struct {
 	Items  map[string]Entry     `json:"items"`
 	Opener int                  `json:"opener,omitempty"`
@@ -77,6 +80,7 @@ type State struct {
 	Held   bool                 `json:"held,omitempty"`
 	Unread map[string]time.Time `json:"unread_since,omitempty"`
 	Known  []string             `json:"known,omitempty"`
+	Aside  map[string]Entry     `json:"aside,omitempty"`
 }
 
 // Clone is a copy of st that shares nothing with it.
@@ -88,6 +92,7 @@ func (st *State) Clone() *State {
 	c.Items = maps.Clone(st.Items)
 	c.Unread = maps.Clone(st.Unread)
 	c.Known = slices.Clone(st.Known)
+	c.Aside = maps.Clone(st.Aside)
 	return &c
 }
 
@@ -262,14 +267,11 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 	if st.Items == nil {
 		st.Items = map[string]Entry{}
 	}
-	for k, e := range st.Items {
-		if e.First.After(now) {
-			e.First = now
+	for _, m := range []map[string]Entry{st.Items, st.Aside} {
+		for k, e := range m {
+			e.First, e.Last = notAfter(e.First, now), notAfter(e.Last, now)
+			m[k] = e
 		}
-		if e.Last.After(now) {
-			e.Last = now
-		}
-		st.Items[k] = e
 	}
 	listed := make(map[string]bool, len(items))
 	for _, it := range items {
@@ -285,6 +287,7 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 	for _, it := range items {
 		e, ok := st.carry(it, gone[it.PRKey()], taken, prev, now)
 		if !ok {
+			st.setAside(it.Key, now)
 			e = Entry{First: now, Daemon: it.Daemon}
 			fresh = append(fresh, it)
 		}
@@ -292,7 +295,30 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 		st.Items[it.Key] = e
 	}
 	maps.DeleteFunc(st.Items, func(k string, e Entry) bool { return !listed[k] && !st.keeps(e.Daemon, now) })
+	maps.DeleteFunc(st.Aside, func(_ string, e Entry) bool { return !st.keeps(e.Daemon, now) })
 	return fresh
+}
+
+// notAfter is t, or now when t is after it.
+func notAfter(t, now time.Time) time.Time {
+	if t.After(now) {
+		return now
+	}
+	return t
+}
+
+// setAside keeps the entry under key aside (State.Aside) when a new item
+// takes the key from a daemon whose list st keeps unread, so that its item
+// back on that list goes on with it.
+func (st *State) setAside(key string, now time.Time) {
+	e, ok := st.Items[key]
+	if !ok || !st.keeps(e.Daemon, now) {
+		return
+	}
+	if st.Aside == nil {
+		st.Aside = map[string]Entry{}
+	}
+	st.Aside[key] = e
 }
 
 // lists is what st knew of the daemons' lists before a pass: since when
@@ -335,14 +361,18 @@ func (st *State) keeps(d string, now time.Time) bool {
 }
 
 // carry is the entry listed item it goes on with: its own, or of no
-// daemon; ok is false when it is new. needyou.Merge shows a PR once, the
-// factory's item of it hiding the review daemon's, so while the factory's
-// list comes or goes the PR's wait moves between the daemons:
+// daemon, or the one set aside under its key for it (State.Aside); ok is
+// false when it is new. needyou.Merge shows a PR once, the factory's item
+// of it hiding the review daemon's, so while the factory's list comes or
+// goes the PR's wait moves between the daemons:
 //   - a review item that waited before the factory's list became unread
-//     goes on with the factory's entries of its PR that st keeps (an
-//     entry under the item's own key, which the fix lane's waits share
-//     with the review daemon's, stays the factory's for its item back;
-//     several are one schedule);
+//     stands for the factory's entries of its PR that st keeps: it goes on
+//     with them as one schedule, which stays the factory's while st keeps
+//     the list (an entry under the item's own key, which the fix lane's
+//     waits share with the review daemon's, the same), so that a list back
+//     without the factory's item of the PR makes the review wait new;
+//   - a factory item back on that list goes on with its own entry, moved
+//     on by the lines its stand-in said meanwhile (caughtUp);
 //   - a factory item on a list st did not know (the nudges started before
 //     the factory wrote it, or it was forgotten after KeepUnread) goes on
 //     with the review daemon's entry of its PR, the first such item only.
@@ -356,7 +386,11 @@ func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, pr
 	e, ok = st.Items[it.Key]
 	if ok && (e.Daemon == "" || it.Daemon == "" || e.Daemon == it.Daemon) {
 		e.Daemon = it.Daemon
-		return e, true
+		return st.caughtUp(e, it, gone, prev), true
+	}
+	if a, set := st.Aside[it.Key]; set && a.Daemon == it.Daemon {
+		delete(st.Aside, it.Key)
+		return a, true
 	}
 	switch it.Daemon {
 	case needyou.DaemonReview:
@@ -384,8 +418,7 @@ func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, pr
 				e, found = from, true
 			}
 		}
-		e.Daemon = it.Daemon
-		return e, found
+		return e, found // the factory's while st keeps its list
 	case needyou.DaemonFactory:
 		if _, back := prev.unread[needyou.DaemonFactory]; !back || slices.Contains(prev.known, needyou.DaemonFactory) {
 			return Entry{}, false
@@ -403,6 +436,27 @@ func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, pr
 		}
 	}
 	return Entry{}, false
+}
+
+// caughtUp is e, the own entry of factory item it, on the factory's list
+// back after it was unread, moved on by what the review item that stood
+// for its PR said meanwhile: the factory's entry of the PR left off the
+// list (that stand-in) that was said since the list became unread joins
+// it, its first heard kept, so a reminder that fell due in the restart is
+// not said again.
+func (st *State) caughtUp(e Entry, it needyou.Item, gone []string, prev lists) Entry {
+	since, back := prev.unread[needyou.DaemonFactory]
+	if !back || it.Daemon != needyou.DaemonFactory {
+		return e
+	}
+	for _, k := range gone {
+		if g := st.Items[k]; g.Daemon == needyou.DaemonFactory && !g.Last.Before(since) {
+			first := e.First
+			e = joinEntries(e, g)
+			e.First = first
+		}
+	}
+	return e
 }
 
 // Unnote undoes what Plan counted in st for line's notifications that did
@@ -425,7 +479,8 @@ func Unnote(st, before *State, line Line, posted []string) {
 // (the shutdown cut it short; before is st as it was before Plan): its
 // items are not said, and their notifications count only when they went
 // out (posted, by key: Unnote), so an item's next one has no sound. An
-// item that was new and got none is forgotten, to be new again.
+// item that was new and got none is forgotten, to be new again, and the
+// entry it set aside under its key (State.Aside) is put back.
 func Unsay(st, before *State, line Line, posted []string) {
 	Unnote(st, before, line, posted)
 	st.Held = before.Held
@@ -435,7 +490,17 @@ func Unsay(st, before *State, line Line, posted []string) {
 			continue
 		}
 		b, was := before.Items[k]
-		if !was && !slices.Contains(posted, k) {
+		sent := slices.Contains(posted, k)
+		_, wasAside := before.Aside[k]
+		if a, aside := st.Aside[k]; aside && !wasAside { // the new item took the key in this pass
+			if !sent {
+				st.Items[k] = a
+				delete(st.Aside, k)
+				continue
+			}
+			b, was = Entry{}, false
+		}
+		if !was && !sent {
 			delete(st.Items, k)
 			continue
 		}

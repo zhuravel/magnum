@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -137,7 +138,10 @@ func runNudgeRun(c *Context, pos []string) int {
 	log.Info("nudge: started", "voice", c.Config.Nudge.Voice, "notifier", c.Config.Nudge.Notifier != "")
 	n := newNudgeLoop(c, log)
 	n.binInfo = started
-	if n.loop(ctx) != nil {
+	switch err := n.loop(ctx); {
+	case errors.Is(err, errNudgeOff):
+		return 0 // a clean exit, which launchd does not restart
+	case err != nil:
 		return 1
 	}
 	return 0

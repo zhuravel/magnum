@@ -138,6 +138,24 @@ func nudgeOpenRegistry(l paths.Layout) (*store.Store, error) {
 // launchd's KeepAlive (SuccessfulExit false) restarts on the new build.
 var errNudgeNewBuild = errors.New("magnum's registry is newer than this build, and a new build is installed: exiting for launchd to start it")
 
+// errNudgeOff ends `magnum nudge run` with status 0, which launchd does not
+// restart: the config turned the nudges off while it ran.
+var errNudgeOff = errors.New("[nudge] enabled is false: exiting")
+
+// nudgeEnabledNow reads [nudge] enabled from the config as it is now (as
+// Context.LoadConfig loads it, without keeping it), for a run that started
+// with it on.
+func nudgeEnabledNow(c *Context) (bool, error) {
+	if c.preset != nil {
+		return c.preset.Nudge.Enabled, nil
+	}
+	cfg, err := config.Load(c.Layout, c.cfgPath)
+	if err != nil {
+		return false, err
+	}
+	return cfg.Nudge.Enabled, nil
+}
+
 // nudgeUnread are the daemons whose lists l does not hold.
 func nudgeUnread(l needyou.List) []string {
 	var out []string
@@ -350,7 +368,8 @@ func nudgeClickEnv() string {
 }
 
 // loop runs a pass at once and then at each tick until ctx ends, or until
-// a pass asks for a restart on a new build (errNudgeNewBuild).
+// a pass asks for a restart on a new build (errNudgeNewBuild), or the config
+// turned the nudges off (errNudgeOff).
 func (n *nudgeLoop) loop(ctx context.Context) error {
 	tick, stop := nudgeSys.ticker(nudgeEvery)
 	defer stop()
@@ -372,9 +391,18 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 // short is not saved as said, so the next run says it. A registry a newer
 // build migrated ends the loop with errNudgeNewBuild once that build is
 // installed in place of this one; until then the pass goes on without the
-// review daemon's list, and says so once an hour.
+// review daemon's list, and says so once an hour. A config that turned the
+// nudges off ends the loop with errNudgeOff, before the pass says anything;
+// one that does not load leaves them on, and is logged once an hour.
 func (n *nudgeLoop) pass(ctx context.Context) error {
 	now := nudgeSys.now()
+	switch on, err := nudgeEnabledNow(n.c); {
+	case err != nil:
+		n.warn(now, "config", "nudge: the config does not load; the nudges go on as they started", "err", err)
+	case !on:
+		n.log.Info("nudge: " + errNudgeOff.Error())
+		return errNudgeOff
+	}
 	list, why := nudgeSys.needs(ctx, n.c)
 	if errors.Is(why, store.ErrSchemaNewer) {
 		if n.newBuild() {

@@ -36150,7 +36150,8 @@ func Unsay(st, before *State, line Line, posted []string)
     shutdown cut it short; before is st as it was before Plan): its items are
     not said, and their notifications count only when they went out (posted,
     by key: Unnote), so an item's next one has no sound. An item that was new
-    and got none is forgotten, to be new again.
+    and got none is forgotten, to be new again, and the entry it set aside under
+    its key (State.Aside) is put back.
 
 func What(it needyou.Item, names map[string]string) string
     What names item it aloud: a task by its id ("task eleven"), a PR by its
@@ -36280,14 +36281,18 @@ type State struct {
 	Held   bool                 `json:"held,omitempty"`
 	Unread map[string]time.Time `json:"unread_since,omitempty"`
 	Known  []string             `json:"known,omitempty"`
+	Aside  map[string]Entry     `json:"aside,omitempty"`
 }
     State is what the planner keeps between passes, which `magnum nudge run`
     saves so that a restart does not say everything again: each listed item's
     Entry by its key, the next opener's index, how many notifications went out
     (each one's turn, Entry.Noted), whether a hold kept a pass silent (the next
     free pass then says one summary), since when each daemon's list is not read
-    (the first pass of Pass.Unread that named it), and the daemons whose lists
-    it read and still keeps (Known: a list unread KeepUnread is forgotten).
+    (the first pass of Pass.Unread that named it), the daemons whose lists
+    it read and still keeps (Known: a list unread KeepUnread is forgotten),
+    and the entries set aside by key (Aside): an unread list's entry whose key
+    a new item of the other daemon took (the fix lane's waits share the review
+    daemon's key of a PR), kept for its item back as long as that list is kept.
 
 func (st *State) Clone() *State
     Clone is a copy of st that shares nothing with it.

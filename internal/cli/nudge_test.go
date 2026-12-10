@@ -441,6 +441,40 @@ func TestARebuildWhileNudgeRunStartsStillEndsIt(t *testing.T) {
 	}
 }
 
+// Turning the nudges off in the config ends a running agent: its next
+// pass says nothing and exits with status 0, which launchd does not
+// restart, so the voice stops as Z on the screens goes off with it.
+func TestTurningTheNudgesOffEndsTheRunningAgent(t *testing.T) {
+	h := newNudgeHarness(t)
+	h.items = []needyou.Item{talkable(12363, "Upgrade Alpine", h.now)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	daemonSys.Signals = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	ticks := make(chan time.Time, 3)
+	for range 3 {
+		ticks <- time.Time{}
+	}
+	nudgeSys.Ticker = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	passes := 0
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		switch passes++; passes {
+		case 1:
+			h.ctx.preset.Nudge.Enabled = false // the operator turns them off after the first pass
+		case 3:
+			cancel() // a run that goes on ends here
+		}
+		h.now = h.now.Add(30 * time.Second)
+		return needyou.List{At: h.now, Factory: true, Review: true, Items: slices.Clone(h.items)}, nil
+	}
+	if code := h.run("nudge", "run"); code != 0 || passes != 1 || len(h.said()) != 1 {
+		t.Errorf("nudge run: exit %d after %d passes and %d lines, want 0 after the first pass's line; stderr %s",
+			code, passes, len(h.said()), h.stderr)
+	}
+	if !strings.Contains(h.stderr.String(), "nudge: [nudge] enabled is false") {
+		t.Errorf("the log does not say why the run ended:\n%s", h.stderr)
+	}
+}
+
 // After a downtime the saved record's unread lists are stale: a restart
 // starts them afresh, so it does not warn at once with an old since. A
 // factory daemon that does not run is said once, not every hour.
