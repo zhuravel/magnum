@@ -29606,6 +29606,11 @@ var (
 )
     Errors matched by *APIError through errors.Is.
 
+var ErrAnswerTooLarge = fmt.Errorf("github: the answer passed the %d MiB a call keeps", execx.MaxOutput>>20)
+    ErrAnswerTooLarge is a GraphQL answer longer than the execx.MaxOutput a call
+    keeps of gh's stdout: it came back cut, and reading the rest needs a smaller
+    question (fewer nodes on a page).
+
 var ErrFileTooLarge = errors.New("github: file too large")
     ErrFileTooLarge matches FileAt's error for a file above FileAtLimit; callers
     skip such a file.
@@ -30288,8 +30293,10 @@ func (c *Client) ReviewREST(ctx context.Context, owner, repo string, number int,
 
 func (c *Client) ReviewThreads(ctx context.Context, owner, repo string, number int) ([]Thread, error)
     ReviewThreads lists the inline review threads of a pull request with
-    their comments, oldest thread first (at most threadsMaxPages pages of
-    threadsPageSize threads, threadCommentsMax comments each, and the newest
+    their comments, oldest thread first (at most MaxReviewThreads, in pages of
+    threadsPageSize threads; a page whose answer was cut, ErrAnswerTooLarge,
+    is asked again at half the size, down to one thread, and the pages after
+    it keep the smaller size; threadCommentsMax comments each, and the newest
     threadTailMax of a longer thread as its Tail, read in one more query per
     threadTailBatch such threads). The diff hunk and the original commit are
     read once per thread, for its first comment only (see ThreadComment),

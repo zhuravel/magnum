@@ -4584,7 +4584,9 @@ comment of other reviewers"). When nothing waits, the request is refused with "n
 them, the request is refused with the cause, since the fixer would have nothing to do. GitHub lists at most
 1,000 review threads, 500 reviews and 1,000 comments back to your last, so a read cut short that shows nothing
 waiting is refused with what was cut ("... could not all be read (over 1000 review threads); answer them by
-hand"), and the `fix.external` event of any fix names the lists cut short. A request that a whiteboard writer
+hand"), and the `fix.external` event of any fix names the lists cut short. A page of threads whose answer
+passes the 8 MiB a read keeps (long diff hunks of generated files) is read again in smaller pages, down to one
+thread a page. A request that a whiteboard writer
 yields to reads them once, before the yield. The board leaves the
 call to the daemon: on such a review `f` asks "Answer the other reviewers' open threads and comments on …, and
 merge its base if it conflicts, as <the fixer's login> (magnum's review of <sha> found nothing to fix)?" and the daemon's refusal

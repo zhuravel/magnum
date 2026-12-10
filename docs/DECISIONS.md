@@ -25720,6 +25720,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
+- **A page of review threads whose answer is cut is asked again at half the size** (2026-12-10). execx
+  keeps at most 8 MiB of a command's stdout and appends a marker that starts with a newline. One pull request's
+  first page of 100 review threads was 17 MB (each thread's diff hunk, up to 260 KB on generated files), so
+  the decode failed on the marker ("decode response: invalid character '\n' in string") at every read of its
+  threads: two judge rounds could not read them to post their replies, and every other read of them (the
+  engine's, the factory's) fails the same way. Now a GraphQL answer cut at the cap is
+  github.ErrAnswerTooLarge, which names the cap, and AllReviewThreads asks the same cursor again at half the
+  page size (`first` is a variable of the query now), down to one thread; the pages after it keep the smaller
+  size, and the pages ask for MaxReviewThreads threads in all, as before. One thread that alone passes the
+  cap is that error. Rejected: a larger cap (memory for every call, and one hunk can still pass it) and
+  dropping the diff hunk from the page (the learn loop's candidates read it). Tests, failing first:
+  TestReviewThreadsAskSmallerPagesWhenAnAnswerIsCut (mutants: no truncation check in graphqlOnce, which
+  fails with the live error's words; no smaller page; no cap of the last page, which asks for 1008 threads).
 
 ## The factory (2026-11-03)
 
