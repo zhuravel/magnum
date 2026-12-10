@@ -99,3 +99,56 @@ func TestNoTOnAPRRowWithoutATask(t *testing.T) {
 		t.Errorf("the card open is %q, want #4602's", h.m.cardName)
 	}
 }
+
+// T is offered wherever a task shows: home's hint line and right-click menu
+// on a task's row, and its question card and ready card, whose T asks the
+// same y/N as home's and talks with the same liaison. Before, T worked only
+// on home and the task card, and no hint line of home and no menu named it:
+// the key that opens an agent that knows the task was found only in ?.
+func TestTIsOfferedWhereverATaskShows(t *testing.T) {
+	h := testFactory(t, 160, 40)
+	h.press("g")
+	h.selectRow("PR-12371")
+	mustContain(t, h.hintLine(), "T talk")
+	if ok, in := menuState(h.m.menuItems())["talk with its liaison"]; !ok || !in {
+		t.Errorf("home's menu on a task's row: talk %v, offered %v", ok, in)
+	}
+
+	for _, c := range []struct {
+		key  string
+		view factoryView
+	}{{"PR-12345", fvQuestion}, {"PR-12360", fvReady}} {
+		h.press("esc", "esc", "g")
+		h.selectRow(c.key)
+		id := h.m.selID
+		h.press("enter")
+		if h.m.view != c.view {
+			t.Fatalf("enter on %s opened view %v, want %v", c.key, h.m.view, c.view)
+		}
+		mustContain(t, h.hintLine(), "T talk")
+		if ok, in := menuState(h.m.menuItems())["talk with its liaison"]; !ok || !in {
+			t.Errorf("%s's card menu: talk %v, offered %v", c.key, ok, in)
+		}
+		before := len(h.act.talked())
+		h.press("T")
+		want := "Talk with " + c.key + "'s liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there"
+		if got := h.m.bar.question(); got != want {
+			t.Fatalf("T on %s's card asks %q, want %q", c.key, got, want)
+		}
+		h.press("y")
+		if got := h.act.talked(); len(got) != before+1 || got[before] != id {
+			t.Fatalf("y on %s's card talked with %v, want task %d", c.key, got, id)
+		}
+	}
+}
+
+// Your PR's row has no task: home's menu there offers no talk.
+func TestHomesMenuOffersNoTalkOnYourPR(t *testing.T) {
+	h := testYours(t, 140, 40)
+	h.press("g")
+	h.selectRow("#4602")
+	if _, in := menuState(h.m.menuItems())["talk with its liaison"]; in {
+		t.Errorf("home's menu offers a talk on your PR's row")
+	}
+	mustNotContain(t, h.hintLine(), "T talk")
+}

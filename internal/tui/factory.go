@@ -1576,7 +1576,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 }
 
 // homeHints are home's key hints for the row under the cursor: on your
-// PR's row its card and its PR's keys, O while the rows span several
+// PR's row its card and its PR's keys, T on a task's row, O while the rows span several
 // owners, and E on a row it deploys (dropped first on a narrow line);
 // while the filter is typed, its own.
 func (m factoryModel) homeHints() []hint {
@@ -1617,6 +1617,9 @@ func (m factoryModel) homeHints() []hint {
 		hs = append(hs, hint{"o", follow})
 	} else if pane := m.paneHint(r); ok && m.act != nil && pane != "" {
 		hs = append(hs, hint{"o", pane})
+	}
+	if ok && m.act != nil && !r.yourPR() { // the task's liaison (talkKey); your PR has no task
+		hs = append(hs, hint{"T", "talk"})
 	}
 	if m.act != nil {
 		hs = append(hs, hint{"n", "new task"})

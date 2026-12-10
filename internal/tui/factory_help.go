@@ -144,7 +144,8 @@ var factoryKeyHelp = []struct {
 		{"enter", "take the marked one"}, {"−", "then a digit: the question was needless, and why"},
 		{"pgdn pgup", "scroll the question, its context and its example when the pane is too short for them (also ctrl+d, ctrl+u)"},
 		{"backspace", "the previous question"}, {"esc", "back, the answers kept"},
-		{"o", "on an answer the factory gave from your past answers: override it with the marked option, or your own words (y/N)"}}},
+		{"o", "on an answer the factory gave from your past answers: override it with the marked option, or your own words (y/N)"},
+		{"T", "talk with the task's liaison about the questions, as on home (y/N); your answers here stay"}}},
 	{"Recap", []hint{{"y", "send the batch (the one y)"}, {"1-9", "change that answer"}, {"pgdn pgup", "scroll a recap longer than the pane (j k a line, the wheel)"},
 		{"esc", "back to the questions"}}},
 	{"Call card", []hint{{"", "the decision calls a PR's fixer left you (enter on its row, a walks to it): the finding, the fixer's words, " +
@@ -171,7 +172,8 @@ var factoryKeyHelp = []struct {
 		{knownKey, "send the defects KNOWN lists back to the writer, in one key (y/N names how many; offered when the local review " +
 			"left some; not the simplifications, doubts or declined findings)"},
 		{reportKey, "the QA run's report (summary.md) in the pager, when QA walked the change (asks nothing)"},
-		{"o", "the answers the factory gave from your past answers (ANSWERED FOR YOU), to override one (y/N); offered when it lists some"}}},
+		{"o", "the answers the factory gave from your past answers (ANSWERED FOR YOU), to override one (y/N); offered when it lists some"},
+		{"T", "talk with the task's liaison about the card, as on home (y/N)"}}},
 	{"Task card", []hint{{"j k", "move"}, {"enter", "the decision card its task waits on: its questions, its ready card"},
 		{"r", "retry: it goes on at its stage (y/N, when it can); on a card that offers no retry, the review of its PR, as on home"},
 		{"R z M U", "on a card with a PR: a fresh review, snooze, mute, unmute, as on home (y/N)"},

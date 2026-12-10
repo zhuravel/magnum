@@ -9682,6 +9682,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the load of `factory start`, its test panics, and the old setup passed it. If a run keeps a loaded config,
   `TestTheHarnessesLeaveTheConfigToTheCommand` fails. AGENTS.md says it.
 
+- **T is offered wherever a task shows** (2026-12-10, the comparison with another factory, whose every card names its
+  "discuss with Claude" key and says what it does; amends "Home's hints speak the approved frames' words").
+  - Why. T opens the one agent that knows the task, and the operator found it only in `?`: home's hint line and every
+    right-click menu left it out, and the question card and the ready card, the two cards where you decide, did not
+    take it at all.
+  - The rule. Home's hints offer `T talk` after `o` on a task's row (never on your PR's row, which has no task), and
+    its menu `talk with its liaison`. The question card and the ready card take `T` (the y/N and the talk of home's),
+    offer it before `esc`, and list it in their menus; the task card's menu lists it too. A call card's `T` stays its
+    call liaison's.
+  - Tests, failing first: `TestTIsOfferedWhereverATaskShows` and `TestHomesMenuOffersNoTalkOnYourPR` in internal/tui;
+    the approved frames' hints and `held-140.txt` gain `T talk`.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

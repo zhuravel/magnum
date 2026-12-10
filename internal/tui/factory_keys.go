@@ -242,6 +242,10 @@ func (m *factoryModel) commonKey(k string) tea.Cmd {
 		return m.reload()
 	case reportKey:
 		return m.openReport()
+	case "T": // a task's decision cards (a call card's T is its call liaison's, questionKey); home and the task card have their own
+		if m.view == fvQuestion || m.view == fvReady {
+			return m.talkKey(m.task)
+		}
 	case "o":
 		r, ok := m.row(m.task)
 		if m.view == fvHome {
@@ -1213,7 +1217,7 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 		c.Hints = callRecapHints(c)
 	case m.view == fvQuestion:
 		p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
-		c.Hints = dropHints(p.questionHints(c, c.Questions[c.Current], c.Current), "z")
+		c.Hints = m.talkHint(dropHints(p.questionHints(c, c.Questions[c.Current], c.Current), "z"))
 	}
 	return c, true
 }
@@ -1620,8 +1624,18 @@ func (m factoryModel) readyCard() (ReadyCard, bool) {
 		c.input = &cardInput{label: "Your note to the writer · enter asks y/N · esc drops it", text: t.text, after: t.after}
 	}
 	c.rule = m.rule()
-	c.Hints = newCardPainter(m.viewWidth(), m.st, m.g, m.now()).readyHints(c)
+	c.Hints = m.talkHint(newCardPainter(m.viewWidth(), m.st, m.g, m.now()).readyHints(c))
 	return c, true
+}
+
+// talkHint is a task's decision card's hints hs with T's talk before the
+// last one (esc), where the screen runs actions: T talks with the task's
+// liaison there as on home (commonKey).
+func (m factoryModel) talkHint(hs []hint) []hint {
+	if m.act == nil || len(hs) == 0 {
+		return hs
+	}
+	return slices.Insert(hs, len(hs)-1, hint{"T", "talk"})
 }
 
 func (m *factoryModel) readyKey(k string) (tea.Cmd, bool) {
