@@ -478,7 +478,7 @@ func (r *stepRun) merge(ctx context.Context) error {
 	r.j.MergeTree, r.j.Conflicted = m.tree, len(m.conflicts)
 	r.j.Conflicts = slices.Clone(m.conflicts[:min(len(m.conflicts), maxStored)])
 	if len(m.conflicts) > 0 {
-		return r.resolve(ctx, "")
+		return r.resolve(ctx)
 	}
 	if r.c.d.CommitIdentity == nil {
 		return r.end(ctx, EffectFailed, "commit identity not configured")
@@ -512,10 +512,8 @@ func (r *stepRun) conflict() string {
 	return "conflict in " + textx.Count(r.j.Conflicted, "path", "paths")
 }
 
-// resolve starts a resolver's job on the conflict; failed is the Why of the
-// effect's last job when it failed and asked for this try
-// (ResolveResult.Again), which the step's event names.
-func (r *stepRun) resolve(ctx context.Context, failed string) error {
+// resolve starts a resolver's job on the conflict.
+func (r *stepRun) resolve(ctx context.Context) error {
 	paths := listed(r.j.Conflicts)
 	if r.j.Conflicted > len(r.j.Conflicts) && len(r.j.Conflicts) <= maxListed {
 		paths += fmt.Sprintf(" and %d more", r.j.Conflicted-len(r.j.Conflicts))
@@ -538,9 +536,6 @@ func (r *stepRun) resolve(ctx context.Context, failed string) error {
 	r.j.Job, r.j.JobAt = job, r.c.d.Now()
 	r.j.Resolves++
 	r.j.Why = fmt.Sprintf("%s: the resolver works on it (try %d)", r.conflict(), r.j.Resolves)
-	if failed != "" {
-		r.j.Why = fmt.Sprintf("%s: the resolver's try %d failed: %s; it works on it again (try %d)", r.conflict(), r.j.Resolves-1, failed, r.j.Resolves)
-	}
 	r.event(StepMerge, PhaseBegin, r.j.Why)
 	return r.save()
 }
@@ -566,8 +561,19 @@ func (r *stepRun) resolution(ctx context.Context) error {
 		return r.wait(fmt.Sprintf("%s: the resolver works on it (try %d)", r.conflict(), r.j.Resolves))
 	case ResolveFailed:
 		if res.Again && r.j.Resolves < maxResolves {
-			r.j.Job = "" // ended: the next try's job takes its place
-			return r.resolve(ctx, oneLine(res.Why))
+			// The try's end is a fail of the step, with its why, in a write
+			// of its own: the registry keeps one event per Seq, step and
+			// phase, and a next try that does not start ends the effect
+			// with a fail of its own. The next try's job takes its place,
+			// with the begin it writes (a run that stops in between merges
+			// again and starts it).
+			r.event(StepMerge, PhaseFail, fmt.Sprintf("%s: the resolver's try %d failed: %s; try %d follows", r.conflict(), r.j.Resolves,
+				oneLine(res.Why), r.j.Resolves+1))
+			r.j.Job = ""
+			if err := r.save(); err != nil {
+				return err
+			}
+			return r.resolve(ctx)
 		}
 		return r.end(ctx, EffectFailed, ResolverGaveUp+" failed: "+oneLine(res.Why))
 	case ResolveDone:

@@ -40886,8 +40886,9 @@ func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool c
     is dropped and created again through the pool's drop guard (DropGuard),
     as the step recreate_dbs of subject slot:<name>:recreate_dbs with its begin,
     ok or fail event; the caller then runs the reset once more. A dry run,
-    a pool without databases or a guard, or a MySQL that cannot recreate
-    (DBRecreator) drops nothing and says why.
+    a pool without databases or a guard, a listed database the guard refuses,
+    or a MySQL that cannot recreate (DBRecreator) drops nothing and says why
+    (RecreateRefusal).
 
 func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error
     Release hands a claimed or held pool slot back to the pool. Steps (subject
@@ -41088,6 +41089,15 @@ func PlanPerPR(rc *config.Repo, repo, slug, path, clone, base string) (PerPRPlan
     (PRSlug of the number for a PR's own worktree; the env is WorktreeEnv's,
     and wt.toml's {{ branch }} is slug) for a PR based on base. A wt.toml that
     cannot be read, parsed or templated is ErrHook.
+
+type RecreateRefusal struct{ Slot, Why string }
+    RecreateRefusal is a recreation of slot Slot's databases refused before
+    anything was dropped, for a reason another try meets the same way (Why):
+    a dry run, a slot with no list of databases, a pool without a drop guard
+    or with a listed database its guard refuses, a MySQL that cannot recreate.
+    MySQL's own failure during a recreation is none.
+
+func (r RecreateRefusal) Error() string
 
 type SaveFailure struct {
 	Slot  string    `json:"slot"`

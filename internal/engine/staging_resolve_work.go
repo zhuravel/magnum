@@ -497,9 +497,10 @@ func (w *resolveWork) offerLoad(ctx context.Context, slot store.Slot) error {
 // databases and its drop guard, the step recreate_dbs. The slot's schema is
 // forgotten already (forgetSchema), so nothing takes the empty databases
 // for loaded ones: its next round reloads them. An emptying that fails ends
-// nothing: the agent loads into the databases as they are, as before, and a
-// slot.databases_recreate_failed warning says why (none when the job's
-// context ended: the job ends with it).
+// nothing: the agent loads into the databases as they are, as before, a
+// slot.databases_recreate_failed warning says why, and the job records it
+// (EmptyFailed, and EmptyRefused for a refusal the next try meets the same
+// way); none of it when the job's context ended: the job ends with it.
 func (w *resolveWork) emptyDatabases(ctx context.Context, slot store.Slot) {
 	e, job := w.e, w.job
 	pool := e.cfg.PoolFor(job.Repo)
@@ -510,6 +511,10 @@ func (w *resolveWork) emptyDatabases(ctx context.Context, slot store.Slot) {
 		" merged into "+job.Target+" with the pool's reset_db next")
 	if err == nil || ctx.Err() != nil {
 		return
+	}
+	job.EmptyFailed = oneLine(err.Error(), 200)
+	if r, ok := errors.AsType[slots.RecreateRefusal](err); ok {
+		job.EmptyRefused = cmp.Or(oneLine(r.Why, 120), "refused")
 	}
 	e.event(ctx, "warn", "slot:"+slot.Name, "slot.databases_recreate_failed",
 		"the slot's databases were not emptied before the staging resolver's agent loads the merge's schema into them as they are: "+
@@ -564,27 +569,41 @@ func (w *resolveWork) gaveUp(res resolveResultFile) error {
 // (EmptyDBs; the emptying failed, or a later load met it) on the effect's
 // first try asks the deploy for its next try (Again), which empties them
 // again before its agent starts; the note says so after the agent's why.
-// "" for any other give-up, and on the last try.
+// An emptying refused before anything was dropped (EmptyRefused: no drop
+// guard, no list, a dry run, no MySQL that can) refuses the next try's the
+// same way, so such a job asks for nothing (a try 2 would spend an agent's
+// run and the deploy's last try on the same failure), and the note says
+// that the databases cannot be emptied and why. "" for any other give-up,
+// and on the last try.
 func (w *resolveWork) again3730(why string) string {
 	job := w.job
-	if !job.EmptyDBs || job.Try >= maxResolveTry || !named3730(why) {
+	switch {
+	case !job.EmptyDBs || job.Try >= maxResolveTry || !named3730(why):
 		return ""
+	case job.EmptyRefused != "":
+		return fmt.Sprintf(" (MySQL error 3730; no try %d: the slot's databases cannot be emptied: %s)", job.Try+1, job.EmptyRefused)
 	}
 	job.Again = true
 	return fmt.Sprintf(" (MySQL error 3730: try %d empties the slot's databases before its agent starts)", job.Try+1)
 }
 
-// named3730Re is MySQL's 3730 as an agent's why says it in its own words:
-// the error's number with the drop it refused or the foreign key ("MySQL
-// error 3730, it cannot drop table x because foreign key y refers to it";
-// "Trilogy 3730: cannot drop table x").
-var named3730Re = regexp.MustCompile(`(?i)\b3730\b.*\b(drop|foreign key)\b|\b(drop|foreign key)\b.*\b3730\b`)
+// named3730Number is MySQL's error number 3730 as a word, and
+// named3730Refusal what an agent's why says of the refusal with it: a table
+// drop ("cannot drop table x", "while dropping table x"), the foreign key,
+// or MySQL's name of the error (ER_FK_CANNOT_DROP_PARENT).
+var (
+	named3730Number  = regexp.MustCompile(`\b3730\b`)
+	named3730Refusal = regexp.MustCompile(`(?i)\bdrop\w*\s+(?:\w+\s+)?tables?\b|\bforeign[- ]key\b|FK_CANNOT_DROP`)
+)
 
 // named3730 reports whether an agent's why says that MySQL refused a load
 // with 3730: its message as MySQL prints it (slots.ForeignKeyDropRefused),
-// which an agent rarely quotes whole, or named3730Re.
+// which an agent rarely quotes whole, or the number with the refusal in
+// the agent's words ("MySQL error 3730, it cannot drop table x because
+// foreign key y refers to it"; "Trilogy 3730: cannot drop table x"), not
+// the number with another drop ("issue 3730: drop the column").
 func named3730(why string) bool {
-	return slots.ForeignKeyDropRefused(why) || named3730Re.MatchString(why)
+	return slots.ForeignKeyDropRefused(why) || named3730Number.MatchString(why) && named3730Refusal.MatchString(why)
 }
 
 // refuseConflicts fails the job on a conflict whose rules say give up,

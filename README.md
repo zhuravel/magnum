@@ -9105,7 +9105,9 @@ through the pool's drop guard, the step `recreate_dbs`, as after a reload MySQL 
 starts from nothing and no table another schema left there can make MySQL refuse it with error 3730; an emptying
 that fails ends nothing (the agent loads into the databases as they are, and a `slot.databases_recreate_failed`
 warning says why), and an agent that gives up on 3730 all the same on the deploy's first try makes the deploy
-start its second, which empties them again. Before the agent starts, the slot's
+start its second, which empties them again, unless the emptying was refused before anything was dropped (a dry
+run, no drop guard, a database the guard refuses, a MySQL that cannot): then the job's why says so and the deploy
+ends. Before the agent starts, the slot's
 recorded schema is forgotten and `dirty_schema` set (a `slot.schema_forgotten` event), however the job ends
 (resolved, given up, cut by its deadline, cancelled, restarted), so whatever the commands left there, a migration
 of a `prepare` that migrates or the development database `reset_db` loads and seeds, is safe: the slot's next round
