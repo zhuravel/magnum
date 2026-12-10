@@ -36282,6 +36282,10 @@ func (l Layout) FactoryDB() string
     FactoryDB is the factory's own registry (factory.db in the factory directory
     of the data directory), separate from the review registry.
 
+func (l Layout) FactoryDrafts() string
+    FactoryDrafts is answer-drafts.json, the factory screen's answers not sent
+    yet by task, which the next screen opens with, beside FactoryDB.
+
 func (l Layout) FactoryDrain() string
     FactoryDrain is drain.json, the drain `magnum factory install --drain`
     asks of the factory daemon (when it started and the command's pid), beside
@@ -49556,6 +49560,31 @@ type FactoryData struct {
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
     by task id (FactoryRow.ID).
 
+type FactoryDraft struct {
+	Rev      int                           `json:"rev"`
+	Answers  map[string]FactoryDraftAnswer `json:"answers,omitempty"`
+	Needless map[string]string             `json:"needless,omitempty"`
+}
+    FactoryDraft is a task's answers not sent yet, as the factory screen
+    keeps them across its restarts: for the questions of revision Rev,
+    by the question's text, each answer (the option picked, -1 for typed words,
+    and what it sends) and each needless flag (its reason's key).
+
+type FactoryDraftAnswer struct {
+	Option int       `json:"option"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+}
+    FactoryDraftAnswer is one answer of a FactoryDraft, and when it was given.
+
+type FactoryDrafts interface {
+	Load() (map[int64]FactoryDraft, error)
+	Save(map[int64]FactoryDraft) error
+}
+    FactoryDrafts keeps the factory screen's answers not sent yet, by task:
+    Load gives what the last screen saved (none on a first run), Save replaces
+    it all (an empty map: nothing waits to be sent).
+
 type FactoryGroup int
     FactoryGroup is the band of the home list a task sits in, by who it waits
     on.
@@ -49665,6 +49694,10 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// Drafts, when set, keeps the question card's answers not sent yet
+	// across the screen's restarts: the screen opens with what it holds and
+	// saves each change of them.
+	Drafts FactoryDrafts
 }
     FactoryOptions tune the factory screen.
 

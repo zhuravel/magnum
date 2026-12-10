@@ -9694,6 +9694,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestTIsOfferedWhereverATaskShows` and `TestHomesMenuOffersNoTalkOnYourPR` in internal/tui;
     the approved frames' hints and `held-140.txt` gain `T talk`.
 
+- **The factory screen's answers not sent yet outlive it** (2026-12-10, the comparison with another factory, which
+  writes each draft to a file as it changes).
+  - Why. The question card's answers waited in the screen's memory until the recap's `y`: a quit, a crash or a
+    rebuild of the screen lost every answer you had given and not sent, and the questions are the factory's slowest
+    wait on you.
+  - The rule. The screen saves its batches after each message that changed them (`FactoryOptions.Drafts`; the CLI's
+    is `answer-drafts.json` beside the factory's registry, 0600, written atomically, removed when empty), only once
+    the factory was read, and without the batches of tasks whose question card it no longer shows (answered through
+    the liaison, ended). A new screen opens with them; `rebind` binds them to the questions it reads, as it binds a
+    batch whose card changed revision. A file that does not read starts the screen with none; a failed save is said
+    in the footer and the next change tries again. Two screens open at once keep the last one's drafts.
+  - Tests, failing first: `TestUnsentAnswersOutliveTheScreen` and `TestSavedAnswersOfQuestionsNoLongerShownAreDropped`
+    in internal/tui; `TestTheFactoryScreensDraftsLiveInAFile` in internal/cli. New exports: `tui.FactoryDraft`,
+    `tui.FactoryDraftAnswer`, `tui.FactoryDrafts`, `FactoryOptions.Drafts`, `paths.Layout.FactoryDrafts`.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);
