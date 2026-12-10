@@ -65,6 +65,20 @@ func TestGitHubBotsRefusesMagnumsOwnLogins(t *testing.T) {
 	}
 }
 
+// An identity of magnum's that no watch uses (SelfLogins reads only the
+// watches' identities and the gh ones) is magnum's own login all the same:
+// [github] bots refuses it too, with or without "[bot]". Mutant: the check
+// reads SelfLogins alone, which let the app identity's login through.
+func TestGitHubBotsRefusesTheLoginOfAnIdentityNoWatchUses(t *testing.T) {
+	for _, own := range []string{"spare[bot]", "Spare", "spare"} {
+		cfg := autoApproveConfig()
+		cfg.Identities = append(cfg.Identities, Identity{Name: "spare", Kind: "app", Login: "spare[bot]", AppID: 3, InstallationID: 4,
+			ClientID: "Iv-y", PrivateKeyEnv: "KEY2"})
+		cfg.GitHub.Bots = []string{"example-bot", own}
+		wantError(t, cfg.Validate(), fmt.Sprintf("github.bots entry %q is one of magnum's own logins", own))
+	}
+}
+
 // AllowsBotAuthor matches a PR's author against the watch's allow_bot_authors
 // and its repository's [[repo]] addition the way the other login lists match
 // (github.SameLogin): any case, with or without "[bot]", so a bot's GraphQL
